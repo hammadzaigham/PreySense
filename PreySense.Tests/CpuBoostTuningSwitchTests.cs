@@ -37,7 +37,7 @@ public class CpuBoostTuningSwitchTests
             int writes = 0;
             vm.CpuBoostWriter = value => { writes++; Assert.AreEqual(boost, value); return true; };
             vm.DriverTuningExecutor = _ => throw new AssertFailedException("Boost-only save must skip CPU/GPU driver writes.");
-            Assert.IsTrue(await vm.ApplyTuningProfileAsync(5, 0, 0, 0, null, persist: true,
+            Assert.IsTrue(await vm.ApplyTuningProfileAsync(5, 0, 0, 0, persist: true,
                 applyCpuLimits: false, applyCpuBoost: enabled), vm.DiagnosticMessage);
             var saved = new ConfigurationService(Path.Combine(folder, "preysense.json")).GetCurrent().Tuning.Turbo;
             Assert.AreEqual(enabled, saved.ApplyCpuBoost);
@@ -45,7 +45,6 @@ public class CpuBoostTuningSwitchTests
             Assert.AreEqual(!enabled || boost > 0, saved.CpuBoost);
             Assert.AreEqual(enabled && active ? 1 : 0, writes);
             Assert.IsFalse(saved.ApplyCpuLimits);
-            Assert.IsNull(saved.GpuRuntimeLimitWatts);
             Assert.AreEqual(active ? (byte)5 : (byte)1, hardware.CurrentPowerMode);
         }
         finally { Directory.Delete(folder, true); }

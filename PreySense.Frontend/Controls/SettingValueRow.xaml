@@ -16,12 +16,38 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBox x:Name="InnerValueBox"
                      IsEnabled="{Binding IsValueEnabled, ElementName=RootValueRow}"
                      Style="{DynamicResource CompactValueTextBoxStyle}"
                      AutomationProperties.AutomationId="{Binding ValueAutomationId, ElementName=RootValueRow}" />
-            <TextBlock Grid.Column="1"
+            <StackPanel x:Name="StepperPanel"
+                        Grid.Column="1"
+                        Margin="4,0,0,0"
+                        VerticalAlignment="Center"
+                        IsEnabled="{Binding IsValueEnabled, ElementName=RootValueRow}"
+                        Visibility="Collapsed">
+                <RepeatButton x:Name="BtnStepUp"
+                              Width="18" Height="13" Padding="0"
+                              Content="&#x25B2;" FontSize="7"
+                              Click="StepUp_Click"
+                              Background="{DynamicResource ButtonMainBrush}"
+                              Foreground="{DynamicResource TextPrimaryBrush}"
+                              BorderBrush="{DynamicResource BorderMainBrush}"
+                              BorderThickness="1,1,1,0"
+                              Focusable="False" />
+                <RepeatButton x:Name="BtnStepDown"
+                              Width="18" Height="13" Padding="0"
+                              Content="&#x25BC;" FontSize="7"
+                              Click="StepDown_Click"
+                              Background="{DynamicResource ButtonMainBrush}"
+                              Foreground="{DynamicResource TextPrimaryBrush}"
+                              BorderBrush="{DynamicResource BorderMainBrush}"
+                              BorderThickness="1"
+                              Focusable="False" />
+            </StackPanel>
+            <TextBlock Grid.Column="2"
                        Text="{Binding Unit, ElementName=RootValueRow}"
                        Margin="6,0,0,0"
                        VerticalAlignment="Center"

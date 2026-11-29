@@ -17,7 +17,8 @@ namespace PreySense.Frontend.Views
         private const double BottomOffsetPhysicalPixels = 72;
 
         private static readonly Duration FadeInDuration = new(TimeSpan.FromMilliseconds(150));
-        private static readonly Duration FadeOutDuration = new(TimeSpan.FromMilliseconds(250));
+        private static readonly Duration FadeOutDuration = new(TimeSpan.FromMilliseconds(220));
+        private const double ToastSlideOffsetY = 8.0;
         private static ModeToastWindow? _currentToast;
 
         private readonly DispatcherTimer _hideTimer;
@@ -37,7 +38,7 @@ namespace PreySense.Frontend.Views
             App.Current?.Dispatcher?.InvokeAsync(() =>
             {
                 _currentToast ??= new ModeToastWindow();
-                _currentToast.Display(modeName, GetModeAppearance(mode));
+                _currentToast.Display(modeName, GetModeGeometry(mode));
             });
         }
 
@@ -48,6 +49,7 @@ namespace PreySense.Frontend.Views
 
             _currentToast._isShuttingDown = true;
             _currentToast._hideTimer.Stop();
+            _currentToast.ClearAnimations();
             _currentToast.Close();
             _currentToast = null;
         }
@@ -64,54 +66,74 @@ namespace PreySense.Frontend.Views
         {
             _hideTimer.Stop();
             _hideTimer.Tick -= OnHideTimerTick;
+            ClearAnimations();
             if (!_isShuttingDown && ReferenceEquals(_currentToast, this))
                 _currentToast = null;
             base.OnClosed(e);
         }
 
-        private void Display(string modeName, string iconPath)
+        private void ClearAnimations()
+        {
+            BeginAnimation(OpacityProperty, null);
+            ToastSlide.BeginAnimation(TranslateTransform.YProperty, null);
+        }
+
+        private void Display(string modeName, Geometry iconGeometry)
         {
             long generation = ++_displayGeneration;
             _hideTimer.Stop();
-            BeginAnimation(OpacityProperty, null);
+
+            bool wasVisible = IsVisible && Opacity > 0.05;
+            double startOpacity = wasVisible ? Opacity : 0.0;
+            double startY = wasVisible ? ToastSlide.Y : ToastSlideOffsetY;
+            ClearAnimations();
 
             ModeLabel.Text = modeName;
-            IconPathShape.Data = Geometry.Parse(iconPath);
+            IconPathShape.Data = iconGeometry;
             ToastBorder.BorderThickness = new Thickness(0);
-            Opacity = 0;
 
             if (!IsVisible)
+            {
+                Opacity = 0;
+                ToastSlide.Y = ToastSlideOffsetY;
+                UpdateLayout();
+                PositionOnMainWindowMonitor();
                 Show();
+            }
 
             UpdateLayout();
             PositionOnMainWindowMonitor();
 
-            var fadeIn = new DoubleAnimation(0, 1, FadeInDuration)
-            {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut }
-            };
+            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            var fadeIn = new DoubleAnimation(startOpacity, 1.0, FadeInDuration) { EasingFunction = ease };
+            var slideIn = new DoubleAnimation(startY, 0.0, FadeInDuration) { EasingFunction = ease };
             fadeIn.Completed += (_, _) =>
             {
                 if (IsVisible && generation == _displayGeneration)
                     _hideTimer.Start();
             };
             BeginAnimation(OpacityProperty, fadeIn, HandoffBehavior.SnapshotAndReplace);
+            ToastSlide.BeginAnimation(TranslateTransform.YProperty, slideIn, HandoffBehavior.SnapshotAndReplace);
         }
 
         private void OnHideTimerTick(object? sender, EventArgs e)
         {
             _hideTimer.Stop();
             long generation = _displayGeneration;
-            var fadeOut = new DoubleAnimation(Opacity, 0, FadeOutDuration)
-            {
-                EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseIn }
-            };
+            var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+            var fadeOut = new DoubleAnimation(Opacity, 0, FadeOutDuration) { EasingFunction = ease };
+            var slideOut = new DoubleAnimation(ToastSlide.Y, 4.0, FadeOutDuration) { EasingFunction = ease };
             fadeOut.Completed += (_, _) =>
             {
                 if (generation == _displayGeneration && Opacity <= 0.01)
+                {
+                    ClearAnimations();
+                    ToastSlide.Y = 0;
                     Hide();
+                }
             };
             BeginAnimation(OpacityProperty, fadeOut, HandoffBehavior.SnapshotAndReplace);
+            ToastSlide.BeginAnimation(TranslateTransform.YProperty, slideOut, HandoffBehavior.SnapshotAndReplace);
         }
 
         private void PositionOnMainWindowMonitor()
@@ -137,14 +159,14 @@ namespace PreySense.Frontend.Views
             Top = workBottom - ActualHeight - (BottomOffsetPhysicalPixels / scale);
         }
 
-        private static string GetModeAppearance(byte mode) => mode switch
+        private static Geometry GetModeGeometry(byte mode) => mode switch
         {
-            0x00 => ModeIconData.Quiet,
-            0x01 => ModeIconData.Balanced,
-            0x04 => ModeIconData.Performance,
-            0x05 => ModeIconData.Turbo,
-            0x06 => ModeIconData.Eco,
-            _ => ModeIconData.Balanced
+            0x00 => ModeIconData.QuietGeometry,
+            0x01 => ModeIconData.BalancedGeometry,
+            0x04 => ModeIconData.PerformanceGeometry,
+            0x05 => ModeIconData.TurboGeometry,
+            0x06 => ModeIconData.EcoGeometry,
+            _ => ModeIconData.BalancedGeometry
         };
 
         [StructLayout(LayoutKind.Sequential)]

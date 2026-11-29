@@ -48,7 +48,6 @@ internal static partial class UiText
             "Efficient Aggressive At Guaranteed",
             "Apply CPU power limits",
             "Apply GPU power limits",
-            "GPU Delta",
             "Another power limit ({0} W) is currently overriding PreySense's GPU power limit.",
         ];
         string[][] extraText =
@@ -67,7 +66,6 @@ internal static partial class UiText
                 "保证频率下高效激进",
                 "应用 CPU 功耗限制",
                 "应用 GPU 功耗限制",
-                "GPU 增量",
                 "另一个功耗限制（{0} W）当前正在覆盖 PreySense 的 GPU 功耗上限。",
             ],
             [
@@ -84,7 +82,6 @@ internal static partial class UiText
                 "गारंटीड पर कुशल आक्रामक",
                 "CPU पावर सीमाएँ लागू करें",
                 "GPU पावर सीमाएँ लागू करें",
-                "GPU डेल्टा",
                 "एक अन्य पावर सीमा ({0} W) वर्तमान में PreySense की GPU पावर कैप को ओवरराइड कर रही है।",
             ],
             [
@@ -101,7 +98,6 @@ internal static partial class UiText
                 "Eficiente agresivo en garantizado",
                 "Aplicar límites de potencia de CPU",
                 "Aplicar límites de potencia de GPU",
-                "Delta de GPU",
                 "Otro límite de potencia ({0} W) está anulando actualmente el límite de GPU de PreySense.",
             ],
             [
@@ -118,7 +114,6 @@ internal static partial class UiText
                 "Efficace agressif au garanti",
                 "Appliquer les limites de puissance CPU",
                 "Appliquer les limites de puissance GPU",
-                "Delta GPU",
                 "Une autre limite de puissance ({0} W) remplace actuellement la limite GPU de PreySense.",
             ],
         ];

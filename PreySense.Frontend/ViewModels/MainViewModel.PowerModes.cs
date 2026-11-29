@@ -373,7 +373,7 @@ namespace PreySense.Frontend.ViewModels
                 DiagnosticMessage = "Mode selected, but CPU boost failed.";
             // OnPowerModeChanged skips RestoreFanMode while the mode-switch gate is held — load here.
             await Task.Run(RestoreFanMode).ConfigureAwait(true);
-            PersistSessionSettings();
+            QueuePersistSessionSettings();
             return true;
         }
 
@@ -439,7 +439,7 @@ namespace PreySense.Frontend.ViewModels
             if (_suppressPowerProfile || value < 0)
                 return;
 
-            PersistSessionSettings();
+            QueuePersistSessionSettings();
             if (_currentPowerSource == PowerSourceKind.Ac)
                 ApplyPowerProfileForSource(_currentPowerSource);
         }
@@ -455,13 +455,13 @@ namespace PreySense.Frontend.ViewModels
                 _suppressPowerProfile = true;
                 BatteryPowerModeIndex = ProfileManager.SourceProfileIndex(ProfileManager.DefaultBatterySourceMode);
                 _suppressPowerProfile = false;
-                PersistSessionSettings();
+                QueuePersistSessionSettings();
                 if (_currentPowerSource == PowerSourceKind.Battery)
                     ApplyPowerProfileForSource(PowerSourceKind.Battery);
                 return;
             }
 
-            PersistSessionSettings();
+            QueuePersistSessionSettings();
             if (_currentPowerSource == PowerSourceKind.Battery)
                 ApplyPowerProfileForSource(PowerSourceKind.Battery);
         }

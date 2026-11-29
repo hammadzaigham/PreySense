@@ -302,40 +302,92 @@
                           <Trigger.EnterActions>
                             <BeginStoryboard>
                               <Storyboard>
-                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleX" To="1.35" Duration="0:0:0.18" DecelerationRatio="0.3"/>
-                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleY" To="1.35" Duration="0:0:0.18" DecelerationRatio="0.3"/>
+                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleX" To="1.35" Duration="0:0:0.16">
+                                  <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleY" To="1.35" Duration="0:0:0.16">
+                                  <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
                               </Storyboard>
                             </BeginStoryboard>
                           </Trigger.EnterActions>
                           <Trigger.ExitActions>
                             <BeginStoryboard>
                               <Storyboard>
-                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.18" AccelerationRatio="0.3"/>
-                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.18" AccelerationRatio="0.3"/>
+                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.16">
+                                  <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.16">
+                                  <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
                               </Storyboard>
                             </BeginStoryboard>
                           </Trigger.ExitActions>
                         </Trigger>
-                        <Trigger Property="Thumb.IsDragging" Value="True">
+                        <MultiTrigger>
+                          <MultiTrigger.Conditions>
+                            <Condition Property="UIElement.IsMouseOver" Value="True" />
+                            <Condition Property="Thumb.IsDragging" Value="True" />
+                          </MultiTrigger.Conditions>
                           <Setter TargetName="ThumbBody" Property="Shape.StrokeThickness" Value="2.5" />
                           <Setter TargetName="ThumbBody" Property="Shape.Fill" Value="{DynamicResource ControlThumbPressedBrush}" />
-                          <Trigger.EnterActions>
+                          <MultiTrigger.EnterActions>
                             <BeginStoryboard>
                               <Storyboard>
-                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleX" To="1.45" Duration="0:0:0.15" DecelerationRatio="0.3"/>
-                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleY" To="1.45" Duration="0:0:0.15" DecelerationRatio="0.3"/>
+                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleX" To="1.45" Duration="0:0:0.12">
+                                  <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleY" To="1.45" Duration="0:0:0.12">
+                                  <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
                               </Storyboard>
                             </BeginStoryboard>
-                          </Trigger.EnterActions>
-                          <Trigger.ExitActions>
+                          </MultiTrigger.EnterActions>
+                          <MultiTrigger.ExitActions>
                             <BeginStoryboard>
                               <Storyboard>
-                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.18" AccelerationRatio="0.3"/>
-                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.18" AccelerationRatio="0.3"/>
+                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleX" To="1.35" Duration="0:0:0.14">
+                                  <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleY" To="1.35" Duration="0:0:0.14">
+                                  <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
                               </Storyboard>
                             </BeginStoryboard>
-                          </Trigger.ExitActions>
-                        </Trigger>
+                          </MultiTrigger.ExitActions>
+                        </MultiTrigger>
+                        <MultiTrigger>
+                          <MultiTrigger.Conditions>
+                            <Condition Property="UIElement.IsMouseOver" Value="False" />
+                            <Condition Property="Thumb.IsDragging" Value="True" />
+                          </MultiTrigger.Conditions>
+                          <Setter TargetName="ThumbBody" Property="Shape.StrokeThickness" Value="2.5" />
+                          <Setter TargetName="ThumbBody" Property="Shape.Fill" Value="{DynamicResource ControlThumbPressedBrush}" />
+                          <MultiTrigger.EnterActions>
+                            <BeginStoryboard>
+                              <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleX" To="1.45" Duration="0:0:0.12">
+                                  <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleY" To="1.45" Duration="0:0:0.12">
+                                  <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                              </Storyboard>
+                            </BeginStoryboard>
+                          </MultiTrigger.EnterActions>
+                          <MultiTrigger.ExitActions>
+                            <BeginStoryboard>
+                              <Storyboard>
+                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleX" To="1.0" Duration="0:0:0.16">
+                                  <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                                <DoubleAnimation Storyboard.TargetName="ThumbScale" Storyboard.TargetProperty="ScaleY" To="1.0" Duration="0:0:0.16">
+                                  <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseInOut"/></DoubleAnimation.EasingFunction>
+                                </DoubleAnimation>
+                              </Storyboard>
+                            </BeginStoryboard>
+                          </MultiTrigger.ExitActions>
+                        </MultiTrigger>
                       </ControlTemplate.Triggers>
                     </ControlTemplate>
                   </Control.Template>
@@ -706,8 +758,12 @@
               <Trigger.EnterActions>
                 <BeginStoryboard>
                   <Storyboard>
-                    <DoubleAnimation Storyboard.TargetName="DropDownBorder" Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.11"/>
-                    <DoubleAnimation Storyboard.TargetName="DropDownShift" Storyboard.TargetProperty="Y" From="-6" To="0" Duration="0:0:0.11" DecelerationRatio="0.7"/>
+                    <DoubleAnimation Storyboard.TargetName="DropDownBorder" Storyboard.TargetProperty="Opacity" From="0" To="1" Duration="0:0:0.13">
+                      <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
+                    <DoubleAnimation Storyboard.TargetName="DropDownShift" Storyboard.TargetProperty="Y" From="-6" To="0" Duration="0:0:0.15">
+                      <DoubleAnimation.EasingFunction><CubicEase EasingMode="EaseOut"/></DoubleAnimation.EasingFunction>
+                    </DoubleAnimation>
                   </Storyboard>
                 </BeginStoryboard>
               </Trigger.EnterActions>

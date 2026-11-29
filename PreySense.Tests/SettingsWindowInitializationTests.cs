@@ -109,7 +109,9 @@ public class SettingsWindowInitializationTests
                             Assert.IsNull(tuning.FindName("RowGpuMemoryClock"));
                             var cap = (SettingSliderRow)tuning.FindName("RowGpuPowerCap");
                             Assert.AreEqual(5d, cap.Minimum);
-                            Assert.AreEqual(1d, cap.TickFrequency);
+                            Assert.AreEqual(5d, cap.TickFrequency);
+                            Assert.AreEqual(5d, cap.StepIncrement);
+                            Assert.IsTrue(cap.ShowStepper);
                             Assert.IsTrue(cap.IsSnapToTickEnabled);
                             _ = new System.Windows.Interop.WindowInteropHelper(tuning).EnsureHandle();
                             PreySense.Frontend.Services.ThemeManager.Apply(PreySense.Core.Configuration.ApplicationTheme.Dark, persist: false);

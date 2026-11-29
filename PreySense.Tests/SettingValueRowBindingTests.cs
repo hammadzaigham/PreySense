@@ -70,4 +70,38 @@ public class SettingValueRowBindingTests
         Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(10)));
         if (failure != null) throw new AssertFailedException("Number box binding failed.", failure);
     }
+
+    [TestMethod]
+    public void StepIncrementRoundsCommittedTextToNearestFiveWatts()
+    {
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var row = new SettingValueRow
+                {
+                    Minimum = 5,
+                    Maximum = 140,
+                    StepIncrement = 5,
+                    ShowStepper = true,
+                    Value = 60
+                };
+                var text = (TextBox)row.FindName("InnerValueBox");
+                text.Text = "63";
+                row.CommitText();
+                Assert.AreEqual(65d, row.Value);
+                Assert.AreEqual("65", text.Text);
+
+                text.Text = "62";
+                row.CommitText();
+                Assert.AreEqual(60d, row.Value);
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(10)));
+        if (failure is not null) throw new AssertFailedException("Step increment rounding failed.", failure);
+    }
 }

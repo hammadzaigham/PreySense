@@ -17,7 +17,6 @@ namespace PreySense.Gpu
         [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetClockInfo(IntPtr device, int clockType, out uint clockMHz);
         [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetCurrentClocksThrottleReasons(IntPtr device, out ulong clocksThrottleReasons);
         [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetEnforcedPowerLimit(IntPtr device, out uint limitMilliWatts);
-        [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetPowerManagementLimitConstraints(IntPtr device, out uint minLimitMilliWatts, out uint maxLimitMilliWatts);
 
         [StructLayout(LayoutKind.Sequential)]
         struct nvmlMemory_t { public ulong total; public ulong free; public ulong used; }
@@ -80,27 +79,6 @@ namespace PreySense.Gpu
                 catch { return null; }
             }
         }
-
-        public static (int MinWatts, int MaxWatts)? GetGpuPowerLimitConstraintsWatts(uint gpuIndex = 0)
-        {
-            lock (_lock)
-            {
-                try
-                {
-                    if (!TryGetDeviceLocked(gpuIndex, out IntPtr device)) return null;
-                    if (nvmlDeviceGetPowerManagementLimitConstraints(device, out uint minMw, out uint maxMw) != NVML_SUCCESS) return null;
-                    int? minW = PreySense.Core.Driver.GpuPowerBaseline.FromMilliwatts(minMw);
-                    int? maxW = PreySense.Core.Driver.GpuPowerBaseline.FromMilliwatts(maxMw);
-                    return minW.HasValue && maxW.HasValue && maxW.Value >= minW.Value
-                        ? (minW.Value, maxW.Value)
-                        : null;
-                }
-                catch { return null; }
-            }
-        }
-
-        public static int? GetGpuMaxPowerLimitWatts(uint gpuIndex = 0) =>
-            GetGpuPowerLimitConstraintsWatts(gpuIndex)?.MaxWatts;
 
         public static float? GetGpuPower(uint gpuIndex = 0)
         {

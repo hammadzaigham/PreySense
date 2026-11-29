@@ -77,9 +77,9 @@ public partial class GamesWindow : Window
             GameGpuPowerPanel.IsEnabled = state is not null;
             GameGpuPowerCap.Minimum = state?.MinimumWatts ?? 5;
             int? target = game is null ? null : _viewModel?.GetGameGpuCapTarget(game);
-            GameGpuPowerCap.Maximum = state?.MaximumWatts ?? Math.Max(5, game?.GpuPowerCapWatts ?? _viewModel?.GpuMaxVbiosWatts ?? 5);
-            GameGpuPowerCap.Value = Math.Clamp(target ?? 5, (int)GameGpuPowerCap.Minimum, (int)GameGpuPowerCap.Maximum);
-            GameGpuPowerCap.ValueText = target.HasValue && (state is not null || game?.GpuPowerCapWatts.HasValue == true || _viewModel?.IsGpuProfileTuningAvailable == false)
+            GameGpuPowerCap.Maximum = state?.MaximumWatts ?? Math.Max(5, game?.GpuPowerCapWatts ?? 5);
+            GameGpuPowerCap.Value = MainViewModel.SnapToFiveWatts(target ?? 5, (int)GameGpuPowerCap.Minimum, (int)GameGpuPowerCap.Maximum);
+            GameGpuPowerCap.ValueText = target.HasValue && (state is not null || game?.GpuPowerCapWatts.HasValue == true)
                 ? $"{GameGpuPowerCap.Value:0} W" : "—";
             UpdateLabels();
         }
@@ -103,14 +103,18 @@ public partial class GamesWindow : Window
 
     private void GameGpuCap_DraftChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (!_updatingEditor) GameGpuPowerCap.ValueText = $"{e.NewValue:0} W";
+        if (!_updatingEditor)
+        {
+            int watts = MainViewModel.SnapToFiveWatts(e.NewValue, (int)GameGpuPowerCap.Minimum, (int)GameGpuPowerCap.Maximum);
+            GameGpuPowerCap.ValueText = $"{watts} W";
+        }
     }
 
     private void GameGpuCap_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         GameGpuCap_DraftChanged(sender, e);
         if (!_updatingEditor && _viewModel?.SelectedGameProfile is { } game)
-            game.GpuPowerCapWatts = (int)Math.Round(e.NewValue);
+            game.GpuPowerCapWatts = MainViewModel.SnapToFiveWatts(e.NewValue, (int)GameGpuPowerCap.Minimum, (int)GameGpuPowerCap.Maximum);
     }
 
     private void SaveSelectedProfileWithPendingInputs()

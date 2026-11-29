@@ -21,8 +21,11 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(CanChangeUsbCharging));
         try
         {
-            await Task.Run(() => ApplyUsbChargingCutoff(percent));
-            ConfigurationService.Instance.Update(cfg => cfg.Battery.UsbPowerOffChargingCutoffPercent = percent);
+            await Task.Run(() =>
+            {
+                ApplyUsbChargingCutoff(percent);
+                ConfigurationService.Instance.Update(cfg => cfg.Battery.UsbPowerOffChargingCutoffPercent = percent);
+            });
             _usbChargingCutoffPercent = percent;
             DiagnosticMessage = "USB power-off charging applied and read back successfully.";
         }

@@ -1,6 +1,6 @@
 # Driver tuning
 
-PreySense applies per-mode CPU limits and legacy Acer GPU offsets through **PreySenseDriver**. On supported adapters, PreySense applies absolute per-mode GPU caps through its built-in GPU power library.
+PreySense applies per-mode CPU limits through **PreySenseDriver**. On supported adapters, PreySense applies absolute per-mode GPU caps through its built-in GPU power library.
 
 ## Core Ultra 200HX register discovery
 
@@ -22,7 +22,7 @@ PreySense extracts `PreySenseDriver.sys` to `%ProgramData%\PreySense\Drivers` an
 
 ## Enablement and persistence
 
-Enable Tuning is stored as `General.HardwareTuningEnabled` in `preysense.json`. When it is on, mode changes, AC/battery source profiles, startup, and resume apply that mode's saved CPU PL1/PL2/Tau and saved GPU caps or legacy Delta/Dynamic Boost values from JSON. Unsaved editor values are not used for automatic restores.
+Enable Tuning is stored as `General.HardwareTuningEnabled` in `preysense.json`. When it is on, mode changes, AC/battery source profiles, startup, and resume apply that mode's saved CPU PL1/PL2/Tau and saved GPU power limit (`GpuPowerCapWatts`) from JSON. Unsaved editor values are not used for automatic restores.
 
 - **Apply** writes the current editor values to hardware.
 - **Save** applies those values and persists the mode profile after a successful driver transaction.
@@ -35,7 +35,7 @@ Unset user tuning fields stay null in JSON. The editor shows captured factory de
 
 At startup, missing factory defaults are captured automatically into `Tuning.FactoryDefaults` without a prompt. Calibration also reads global static CPU PL1/PL2 from MSR 0x610 into `FactoryStaticCpuPl1Watts` / `FactoryStaticCpuPl2Watts`. Existing complete defaults (including static floors) are preserved. Failed or incomplete captures are not saved.
 
-When an Acer ERM4 (`"Predator"`) profile table is present, calibration reads all five mode CPU and GPU offsets from that table without switching modes. On SKUs without ERM4 (for example PHN16-72), calibration switches each Acer mode briefly, settles, and reads live MCHBAR MMIO CPU PL1/PL2/Tau only. GPU Delta, Dynamic Boost, and platform fields are unavailable on that path. Calibration saves `Erm4GpuProfilesSupported: false` and leaves the GPU baseline unset. A saved CPU-only calibration can be recognized without switching modes again. Each selected mode is checked after the 2-second settling interval. The original mode is restored, allowed to settle, and read back before any captured defaults can be saved; restoration failure is reported, including the original capture error if both operations fail. Read-only locked MMIO limits can be captured, but later writes still honor the lock.
+When an Acer ERM4 (`"Predator"`) profile table is present, calibration reads all five mode CPU limits and GPU per-mode wattage baselines from that table without switching modes. On SKUs without ERM4 (for example PHN16-72), calibration switches each Acer mode briefly, settles, and reads live MCHBAR MMIO CPU PL1/PL2/Tau only. Calibration saves `Erm4GpuProfilesSupported: false` and leaves the GPU baseline unset. A saved CPU-only calibration can be recognized without switching modes again. Each selected mode is checked after the 2-second settling interval. The original mode is restored, allowed to settle, and read back before any captured defaults can be saved; restoration failure is reported, including the original capture error if both operations fail. Read-only locked MMIO limits can be captured, but later writes still honor the lock.
 
 When applying CPU limits at or below those calibrated static floors, PreySense writes MMIO only and leaves MSR 0x610 unchanged. Raises above the floors still write both MSR and MMIO. Reset restores MSR 0x610 to the calibrated static floors when live MSR is above them, then writes the mode’s factory MMIO limits.
 
@@ -43,13 +43,11 @@ When applying CPU limits at or below those calibrated static floors, PreySense w
 
 All manual, automatic, and session-restore operations share the mode-switch semaphore.
 
-1. Stage the GPU profile on an alternate Acer mode (ERM4 Dynamic Boost / Delta bytes; platform-offset byte preserved). Manual Apply/Save with GPU limits off skips this and does not change Acer mode.
-2. Verify the inactive profile, wait 2 s for the EC, then reactivate the target mode. CPU-only applies do not wait.
+1. Apply or clear the NVIDIA GPU runtime power limit via `PreySense.GpuPower` (`NVAPI`/`NVPCF` PCF V2 Bank 5) when GPU limits are managed.
+2. Switch the Acer performance mode when restoring or switching modes. Manual Apply/Save with CPU-only changes does not switch Acer mode.
 3. Write CPU package MSR and MCHBAR MMIO limits last, because an EC transition can reload CPU limits. Mode restores still switch Acer mode before CPU-only writes.
 
-CPU writes snapshot register state, validate finite time windows and power ranges before conversion, check lock bits, verify readback, and attempt rollback on failure. A driver write returning failure is treated as potentially partial and also triggers verified rollback. Combined transaction results carry rollback facts directly instead of inferring success from diagnostic wording. GPU staging failures use verified rollback. A CPU failure after GPU staging reports that GPU staging already completed. Startup restore reports partial failure rather than claiming full success.
-
-User controls accept Delta in 5 W steps from 0 to 100 W and Dynamic Boost in 5 W steps from 0 to 25 W (including 5 W). Nominal GPU watts are the detected NVIDIA default plus those offsets; sustained draw remains subject to NVIDIA driver and firmware policy. On a given SKU, Delta or Dynamic Boost above the VBIOS/TGP ceiling may write successfully but not raise measured power.
+CPU writes snapshot register state, validate finite time windows and power ranges before conversion, check lock bits, verify readback, and attempt rollback on failure. A driver write returning failure is treated as potentially partial and also triggers verified rollback. Startup restore reports partial failure rather than claiming full success.
 
 ## Hardware discovery
 
@@ -59,7 +57,7 @@ No laptop-model or BIOS-version name check is required. Tuning still needs:
 - A supported Raptor Lake host bridge / MCHBAR layout (including `7D1C`, `4637`, `463B`)
 - Either live ERM4 discovery (`OperationRegion(ERM4)` / `"Predator"` signature at known bases such as `0xFE800400` / `0xFE708400`) **or** Acer mode switching plus readable MCHBAR package limits for CPU-only factory capture
 
-CPU tuning work without ERM4. Legacy GPU offset writes require ERM4 GPU bytes. A supported NVIDIA adapter enables the GPU cap independently of ERM4.
+CPU tuning works without ERM4. ERM4 provides per-mode GPU wattage baselines when present, while a supported NVIDIA adapter enables the GPU power limit independently of ERM4.
 
 GPU thermal-trip editing and injected ACPI controls are removed. Temperature telemetry and NVIDIA thermal-throttle reporting are unchanged.
 
@@ -81,7 +79,7 @@ Enabling tuning waits for any active capture and requires both complete mode def
 
 `PreySense.GpuPower` controls the GPU runtime power limit through the NVIDIA user-mode driver (`nvapi64.dll` / `nvapi64_impl.dll` / `nvpcf.sys`) using dynamic PE entry-point resolution, adapter identity binding, and NVML min/max power constraints. Runtime caps are written to PCF V2 Bank 5 (`selector = 4`), while `selector = 8` reads the unoverridden live policy baseline and Bank 6/7 (`selector = 5`/`6`) are inspected to warn when an external power limit is overriding PreySense's cap.
 
-On ERM4 systems, the GPU Power Limit slider defaults to the captured Acer factory wattage for the selected mode when available. On non-ERM4 systems (`Erm4GpuProfilesSupported == false`), it defaults to the adapter's max VBIOS power limit across all modes and in Games. A saved `GpuPowerCapWatts` takes precedence. The allowed range starts at 5 W (or the adapter's reported minimum if higher) up to the adapter's reported maximum.
+On ERM4 systems, the GPU Power Limit slider defaults to the captured Acer factory wattage for the selected mode when available. On non-ERM4 systems (`Erm4GpuProfilesSupported == false`), it defaults to the GPU power-cap backend's reported maximum across all modes and in Games. When the backend is unavailable, the slider is disabled and no substitute range is reported. A saved `GpuPowerCapWatts` takes precedence. The allowed range starts at 5 W (or the adapter's reported minimum if higher) up to the adapter's reported maximum.
 
 Apply a watt limit with its Acer mode already selected. Editing the watt limit does not switch modes. Saved limits are reapplied when you select a mode, and switching to a mode or game without a saved limit clears any active Bank 5 override. On supported laptops, the limit may affect Dynamic Boost and the shared CPU+GPU power budget. The enforced limit and actual power draw depend on the driver, firmware, and workload.
 

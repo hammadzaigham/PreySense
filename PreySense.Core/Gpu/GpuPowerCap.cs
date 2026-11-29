@@ -25,14 +25,6 @@ public sealed class GpuPowerCap
 
     public static GpuPowerCap Find() => Instance;
 
-    public int? ReadMaxPowerWatts()
-    {
-        int? nvmlMax = NvmlHelper.GetGpuMaxPowerLimitWatts();
-        if (nvmlMax.HasValue) return nvmlMax;
-        try { return Read().MaximumWatts; }
-        catch { return null; }
-    }
-
     public GpuPowerCapState Read()
     {
         using var transport = new NativeRuntimeTransport(authorizedExperiment: true);

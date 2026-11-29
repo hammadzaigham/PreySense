@@ -44,11 +44,7 @@
               "CpuPl2Watts": { "type": ["integer", "null"], "minimum": 5, "maximum": 300 },
               "TauSeconds": { "type": ["integer", "null"], "minimum": 0, "maximum": 449 },
               "ApplyGpuLimits": { "type": "boolean", "default": false },
-              "GpuDeltaWatts": { "type": ["integer", "null"], "minimum": 0, "maximum": 255, "multipleOf": 5 },
-              "GpuDynamicBoostWatts": { "type": ["integer", "null"], "minimum": 0, "maximum": 25, "multipleOf": 5 },
-              "PlatformPowerOffsetWatts": { "type": ["integer", "null"], "minimum": 0, "maximum": 255, "multipleOf": 5 },
               "GpuPowerCapWatts": { "type": ["integer", "null"], "minimum": 5, "maximum": 999 },
-              "GpuPowerWatts": { "type": ["integer", "null"], "minimum": 5, "maximum": 999 },
               "ApplyCpuBoost": { "type": "boolean", "default": false },
               "CpuBoostMode": { "type": ["integer", "null"], "minimum": 0, "maximum": 6 }
             }
@@ -620,39 +616,10 @@
         },
         "ApplyGpuLimits": { "type": "boolean", "default": false },
         "GpuPowerCapWatts": { "type": ["integer", "null"], "minimum": 5, "maximum": 999, "description": "Absolute GPU runtime power cap in watts." },
-        "GpuRuntimeLimitWatts": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 5,
-          "maximum": 999,
-          "title": "GPU Runtime Target Watts",
-          "description": "GPU target in Watts: null uses the factory profile; custom targets are staged through verified Acer ERM4 profiles."
-        },
         "ApplyCpuBoost": {
           "type": "boolean",
           "default": false,
           "description": "Apply the Windows CPU boost policy independently of CPU/GPU power limits."
-        },
-        "GpuPowerOffsetWatts": {
-          "type": ["integer", "null"], "minimum": 0, "maximum": 255, "multipleOf": 5,
-          "title": "GPU Delta (W)"
-        },
-        "GpuDynamicBoostWatts": {
-          "type": ["integer", "null"], "minimum": 0, "maximum": 25, "multipleOf": 5,
-          "title": "GPU Dynamic Boost (W)"
-        },
-        "PlatformPowerOffsetWatts": {
-          "title": "Platform power offset (W)",
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 0,
-          "maximum": 255,
-          "multipleOf": 5,
-          "description": "Acer ERM4 CP offset. This does not add to the nominal GPU wattage reference."
         }
       }
     },

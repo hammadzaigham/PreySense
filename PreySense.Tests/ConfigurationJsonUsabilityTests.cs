@@ -25,14 +25,15 @@ public class ConfigurationJsonUsabilityTests
     {
         File.WriteAllText(_path, """
             {"SchemaVersion":2,"Tuning":{"Balanced":{
-              "CpuTurboTimeLimitSeconds":null,"GpuRuntimeLimitWatts":140,
+              "CpuTurboTimeLimitSeconds":null,"GpuPowerCapWatts":140,
+              "GpuRuntimeLimitWatts":120,"GpuDeltaWatts":20,
               "GpuNominalPowerWatts":null}},
              "Overlay":{"BackgroundOpacityPercent":0,"TextOpacityPercent":0}}
             """);
         var service = new ConfigurationService(_path);
         var config = service.GetCurrent();
         Assert.IsNull(config.Tuning.Balanced.TauSeconds);
-        Assert.AreEqual(140, config.Tuning.Balanced.GpuRuntimeLimitWatts);
+        Assert.AreEqual(140, config.Tuning.Balanced.GpuPowerCapWatts);
         Assert.IsNull(config.Tuning.Balanced.GpuWatts);
         Assert.AreEqual(0, config.Overlay.BackgroundAlphaPercent);
         Assert.AreEqual(0, config.Overlay.TextAlphaPercent);
@@ -40,9 +41,11 @@ public class ConfigurationJsonUsabilityTests
         using var saved = JsonDocument.Parse(File.ReadAllText(_path));
         var profile = saved.RootElement.GetProperty("Tuning").GetProperty("Balanced");
         Assert.AreEqual(JsonValueKind.Null, profile.GetProperty("CpuTurboTimeLimitSeconds").ValueKind);
-        Assert.AreEqual(140, profile.GetProperty("GpuRuntimeLimitWatts").GetInt32());
+        Assert.AreEqual(140, profile.GetProperty("GpuPowerCapWatts").GetInt32());
         Assert.AreEqual(JsonValueKind.Null, profile.GetProperty("GpuNominalPowerWatts").ValueKind);
         Assert.IsFalse(profile.TryGetProperty("TauSeconds", out _));
+        Assert.IsFalse(profile.TryGetProperty("GpuRuntimeLimitWatts", out _));
+        Assert.IsFalse(profile.TryGetProperty("GpuDeltaWatts", out _));
     }
 
     [TestMethod]
@@ -50,7 +53,7 @@ public class ConfigurationJsonUsabilityTests
     {
         File.WriteAllText(_path, """
             {"SchemaVersion":2,"ExtraRoot":{"Keep":true},"Tuning":{"ExtraTuning":[1,2],
-              "Balanced":{"ExtraProfile":"keep","PlatformPowerOffsetWatts":15},
+              "Balanced":{"ExtraProfile":"keep","GpuPowerCapWatts":120},
               "FactoryDefaults":{
                 "Turbo":{"CpuPl1Watts":85,"CpuPl2Watts":140,"CpuTurboTimeLimitSeconds":56},
                 "Performance":{"CpuPl1Watts":75,"CpuPl2Watts":140,"CpuTurboTimeLimitSeconds":56},
@@ -67,7 +70,7 @@ public class ConfigurationJsonUsabilityTests
         var tuning = saved.RootElement.GetProperty("Tuning");
         Assert.AreEqual(2, tuning.GetProperty("ExtraTuning").GetArrayLength());
         Assert.AreEqual("keep", tuning.GetProperty("Balanced").GetProperty("ExtraProfile").GetString());
-        Assert.AreEqual(15, tuning.GetProperty("Balanced").GetProperty("PlatformPowerOffsetWatts").GetInt32());
+        Assert.AreEqual(120, tuning.GetProperty("Balanced").GetProperty("GpuPowerCapWatts").GetInt32());
         CollectionAssert.AreEqual(new[] { "Quiet", "Eco", "Balanced", "Performance", "Turbo" },
             tuning.GetProperty("FactoryDefaults").EnumerateObject().Select(p => p.Name).ToArray());
         var fields = tuning.GetProperty("Balanced").EnumerateObject().Select(p => p.Name).ToList();
@@ -116,7 +119,7 @@ public class ConfigurationJsonUsabilityTests
         using var schema = JsonDocument.Parse(File.ReadAllText(Path.Combine(root, "preysense.schema.json")));
         var mode = schema.RootElement.GetProperty("definitions").GetProperty("ModeTuning").GetProperty("properties");
         Assert.IsTrue(mode.TryGetProperty("CpuTurboTimeLimitSeconds", out _));
-        Assert.IsTrue(mode.TryGetProperty("GpuRuntimeLimitWatts", out _));
+        Assert.IsTrue(mode.TryGetProperty("GpuPowerCapWatts", out _));
         Assert.Contains("not an enforced", mode.GetProperty("GpuNominalPowerWatts").GetProperty("description").GetString()!);
         Assert.AreEqual(2, schema.RootElement.GetProperty("properties").GetProperty("SchemaVersion").GetProperty("const").GetInt32());
     }

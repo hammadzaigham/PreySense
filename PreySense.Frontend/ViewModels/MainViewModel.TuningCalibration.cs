@@ -87,20 +87,24 @@ public partial class MainViewModel
                 throw new InvalidOperationException("Factory defaults are incomplete.");
             // Commit the complete fresh capture together. Missing optional readings stay null,
             // rather than inheriting metadata from an earlier capture.
-            TuningStore.Update(cfg =>
+            var saved = await Task.Run(() =>
             {
-                cfg.Tuning.FactoryDefaults = capture.Profiles;
-                cfg.Tuning.Erm4GpuProfilesSupported = capturedTuning.HasFactoryGpuProfiles;
-                cfg.Tuning.GpuBasePowerWatts = cfg.Tuning.Erm4GpuProfilesSupported == true ? capture.GpuBaselineWatts : null;
-                if (cfg.Tuning.Erm4GpuProfilesSupported == false)
+                TuningStore.Update(cfg =>
                 {
-                    foreach (var profile in cfg.Tuning.FactoryDefaults.Values)
-                        profile.GpuWatts = null;
-                }
-                cfg.Tuning.FactoryStaticCpuPl1Watts = capture.StaticCpuPl1Watts;
-                cfg.Tuning.FactoryStaticCpuPl2Watts = capture.StaticCpuPl2Watts;
+                    cfg.Tuning.FactoryDefaults = capture.Profiles;
+                    cfg.Tuning.Erm4GpuProfilesSupported = capturedTuning.HasFactoryGpuProfiles;
+                    cfg.Tuning.GpuBasePowerWatts = cfg.Tuning.Erm4GpuProfilesSupported == true ? capture.GpuBaselineWatts : null;
+                    if (cfg.Tuning.Erm4GpuProfilesSupported == false)
+                    {
+                        foreach (var profile in cfg.Tuning.FactoryDefaults.Values)
+                            profile.GpuWatts = null;
+                    }
+                    cfg.Tuning.FactoryStaticCpuPl1Watts = capture.StaticCpuPl1Watts;
+                    cfg.Tuning.FactoryStaticCpuPl2Watts = capture.StaticCpuPl2Watts;
+                });
+                return TuningStore.GetCurrent();
             });
-            var saved = TuningStore.GetCurrent();
+            if (_disposed) return;
             RefreshFactoryTuningFlags(saved.Tuning);
             void NotifyCalibrated()
             {
@@ -185,14 +189,14 @@ public partial class MainViewModel
             }
             gateHeld = true;
 
-            if (!HasCompleteFactoryDefaults(TuningStore.GetCurrent().Tuning))
+            if (!HasCompleteFactoryDefaults(await Task.Run(() => TuningStore.GetCurrent().Tuning)))
             {
                 SetTuningEnabledState(false);
-                try { TuningStore.Update(cfg => cfg.General.HardwareTuningEnabled = false); } catch { }
+                try { await Task.Run(() => TuningStore.Update(cfg => cfg.General.HardwareTuningEnabled = false)); } catch { }
                 DiagnosticMessage = "Tuning stays off until factory defaults are ready.";
                 return;
             }
-            TuningStore.Update(cfg => cfg.General.HardwareTuningEnabled = true);
+            await Task.Run(() => TuningStore.Update(cfg => cfg.General.HardwareTuningEnabled = true));
             SetTuningEnabledState(true);
             DiagnosticMessage = "Tuning enabled.";
         }
@@ -235,11 +239,7 @@ public partial class MainViewModel
             CpuBoost = saved.CpuBoost ?? factory?.CpuBoost,
             CpuBoostMode = saved.EffectiveCpuBoostMode ?? factory?.EffectiveCpuBoostMode,
             GpuWatts = saved.GpuWatts ?? factory?.GpuWatts,
-            GpuRuntimeLimitWatts = saved.GpuRuntimeLimitWatts,
             GpuPowerCapWatts = saved.GpuPowerCapWatts,
-            GpuDeltaWatts = saved.GpuDeltaWatts ?? factory?.GpuDeltaWatts,
-            GpuDynamicBoostWatts = saved.GpuDynamicBoostWatts ?? factory?.GpuDynamicBoostWatts,
-            PlatformPowerOffsetWatts = saved.PlatformPowerOffsetWatts ?? factory?.PlatformPowerOffsetWatts,
             ApplyCpuLimits = saved.ApplyCpuLimits,
             ApplyGpuLimits = saved.ApplyGpuLimits,
             ApplyCpuBoost = saved.ApplyCpuBoost

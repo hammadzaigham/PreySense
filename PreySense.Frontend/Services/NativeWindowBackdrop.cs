@@ -19,9 +19,11 @@ internal static class NativeWindowBackdrop
     {
         if (source.IsDisposed || source.Handle == IntPtr.Zero) return false;
         IntPtr hwnd = source.Handle;
-        // Remove the old material before changing the render surface or applying a new one.
         int none = NoBackdrop;
-        _ = DwmSetWindowAttribute(hwnd, SystemBackdropType, ref none, sizeof(int));
+        bool alreadyTransparent = source.CompositionTarget?.BackgroundColor == Colors.Transparent;
+        // Only strip the old material when switching off acrylic or changing the render surface.
+        if (!acrylic || !alreadyTransparent)
+            _ = DwmSetWindowAttribute(hwnd, SystemBackdropType, ref none, sizeof(int));
         if (source.CompositionTarget is { } target)
             target.BackgroundColor = acrylic ? Colors.Transparent : SolidBackground;
 

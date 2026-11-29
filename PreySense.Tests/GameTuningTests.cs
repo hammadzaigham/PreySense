@@ -20,7 +20,7 @@ public class GameTuningTests
             config.Tuning.FactoryDefaults[mode] = new()
             {
                 CpuPl1Watts = 45, CpuPl2Watts = 80, TauSeconds = 56,
-                GpuDeltaWatts = 40, GpuDynamicBoostWatts = 15, PlatformPowerOffsetWatts = 25
+                GpuWatts = 140
             };
         var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
         var hardware = new MockHardwareService();
@@ -41,8 +41,15 @@ public class GameTuningTests
     private static GameProfile Game() => new()
     {
         PowerMode = 5, ApplyCpuLimits = true, CpuPl1Watts = 65, CpuPl2Watts = 95, TauSeconds = 28,
-        ApplyGpuLimits = true, GpuPowerWatts = 150, ApplyCpuBoost = true, CpuBoostMode = 0
+        ApplyGpuLimits = true, GpuPowerCapWatts = 150, ApplyCpuBoost = true, CpuBoostMode = 0
     };
+
+    private static GameProfile GameWithoutGpuCap()
+    {
+        var game = Game();
+        game.ApplyGpuLimits = false;
+        return game;
+    }
 
     [TestMethod]
     public void ClearingGameSelectionClearsDisplayedPerformanceMode()
@@ -74,7 +81,6 @@ public class GameTuningTests
     {
         var (vm, config, _) = Create();
         vm.GameModeSwitcher = _ => throw new AssertFailedException("No mode writes before preflight.");
-        vm.GameGpuProfileReader = _ => throw new AssertFailedException("No hardware reads before preflight.");
         var game = Game(); game.CpuPl2Watts = 5;
         Assert.IsFalse(await vm.ApplyGameProfileWithOverridesAsync(game));
         game = Game(); config.Tuning.FactoryDefaults.Clear();
@@ -86,23 +92,20 @@ public class GameTuningTests
     [DataRow((byte)1)]
     [DataRow((byte)5)]
     [DataRow((byte)6)]
-    public async Task GameExitRestoresExactGpuAndBoostWithoutChangingSavedProfiles(byte finalMode)
+    public async Task GameExitRestoresCpuAndBoostWithoutChangingSavedProfiles(byte finalMode)
     {
         var (vm, config, select) = Create();
-        var original = new MainViewModel.GameGpuProfile(5, 35, 10, 30);
         var boost = new CpuBoostPolicySnapshot(Guid.NewGuid(), 4, 2);
         string saved = JsonSerializer.Serialize(config.Tuning);
         var writes = new List<string>();
-        vm.GameGpuProfileReader = mode => { Assert.AreEqual((byte)5, mode); return original; };
         vm.GameBoostPolicyReader = () => boost;
-        vm.GameGpuProfileRestorer = snapshot => { Assert.AreEqual(original, snapshot); writes.Add("gpu restore"); return new(true, "ok"); };
         vm.GameBoostPolicyRestorer = snapshot => { Assert.AreEqual(boost, snapshot); writes.Add("boost restore"); return true; };
         vm.DriverTuningExecutor = request => { writes.Add(request.Pl1 == 65 ? "apply" : "cpu restore"); return new(true, "ok"); };
         vm.CpuBoostWriter = value => { Assert.AreEqual(0, value); writes.Add("boost off"); return true; };
-        Assert.IsTrue(await vm.ApplyGameProfileWithOverridesAsync(Game()), vm.GameModeStatus);
+        Assert.IsTrue(await vm.ApplyGameProfileWithOverridesAsync(GameWithoutGpuCap()), vm.GameModeStatus);
         if (finalMode != 1) select(finalMode); // Manual/AC change, or original game mode still active.
         await vm.RestoreModeAfterGameAsync();
-        CollectionAssert.AreEqual(new[] { "apply", "boost off", "gpu restore", "cpu restore", "boost restore" }, writes);
+        CollectionAssert.AreEqual(new[] { "apply", "boost off", "cpu restore", "boost restore" }, writes);
         Assert.AreEqual(finalMode == 5 ? (byte)1 : finalMode, vm.ActivePowerMode);
         Assert.AreEqual(saved, JsonSerializer.Serialize(config.Tuning));
     }
@@ -111,32 +114,16 @@ public class GameTuningTests
     public async Task PartialApplyFailureRollsBackAndDoesNotCommitAGameSession()
     {
         var (vm, _, _) = Create();
-        vm.GameGpuProfileReader = _ => new(5, 40, 15, 25);
         vm.GameBoostPolicyReader = () => new(Guid.NewGuid(), 3, 1);
         int restores = 0;
-        vm.GameGpuProfileRestorer = _ => { restores++; return new(true, "ok"); };
         vm.GameBoostPolicyRestorer = _ => { restores++; return true; };
         vm.DriverTuningExecutor = request => new(request.Pl1 != 65, "simulated CPU failure after GPU staging");
         vm.CpuBoostWriter = _ => throw new AssertFailedException("Boost must not be written after driver failure.");
-        Assert.IsFalse(await vm.ApplyGameProfileWithOverridesAsync(Game()));
-        Assert.AreEqual(2, restores);
+        Assert.IsFalse(await vm.ApplyGameProfileWithOverridesAsync(GameWithoutGpuCap()));
+        Assert.AreEqual(1, restores);
         Assert.AreEqual((byte)1, vm.ActivePowerMode);
         var session = (GameModeSession)typeof(MainViewModel).GetField("_gameModeSession", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
         Assert.IsNull(session.End(5));
-    }
-
-    [TestMethod]
-    public void CleanupTriesCpuAndBoostEvenWhenGpuRestoreThrows()
-    {
-        var (vm, _, _) = Create();
-        Assert.IsTrue(vm.TryCreateGameTuningPlan(Game(), out var plan, out _));
-        vm.GameGpuProfileRestorer = _ => throw new IOException("GPU unavailable");
-        int attempts = 0;
-        vm.DriverTuningExecutor = _ => { attempts++; return new(true, "ok"); };
-        vm.GameBoostPolicyRestorer = _ => { attempts++; return true; };
-        var result = vm.RestoreGameTuningPlan(plan, new(5, 40, 15, 25), new(Guid.NewGuid(), 4, 2));
-        Assert.IsFalse(result.Success);
-        Assert.AreEqual(2, attempts);
     }
 
     [TestMethod]
@@ -157,7 +144,7 @@ public class GameTuningTests
         Assert.AreEqual(65, game.CpuPl1Watts);
         var loaded = JsonSerializer.Deserialize<GameProfile>(JsonSerializer.Serialize(game))!;
         Assert.AreEqual(65, loaded.CpuPl1Watts);
-        Assert.AreEqual(150, loaded.GpuPowerWatts);
+        Assert.AreEqual(150, loaded.GpuPowerCapWatts);
         Assert.AreEqual(0, loaded.CpuBoostMode);
         Assert.IsTrue(loaded.ApplyCpuLimits && loaded.ApplyGpuLimits && loaded.ApplyCpuBoost);
     }
@@ -166,43 +153,31 @@ public class GameTuningTests
     public async Task PendingRestoreFailureCannotBeOverwrittenByAnotherGame()
     {
         var (vm, _, _) = Create();
-        int reads = 0;
-        vm.GameGpuProfileReader = _ => { reads++; return new(5, 40, 15, 25); };
         vm.GameBoostPolicyReader = () => new(Guid.NewGuid(), 4, 2);
-        vm.GameBoostPolicyRestorer = _ => true;
+        bool allowRestore = false;
+        vm.GameBoostPolicyRestorer = _ => allowRestore;
         vm.CpuBoostWriter = _ => true;
         vm.DriverTuningExecutor = _ => new(true, "ok");
-        bool allowRestore = false;
-        vm.GameGpuProfileRestorer = _ => new(allowRestore, "GPU restoration failed");
-        Assert.IsTrue(await vm.ApplyGameProfileWithOverridesAsync(Game()));
+        Assert.IsTrue(await vm.ApplyGameProfileWithOverridesAsync(GameWithoutGpuCap()));
         Assert.IsFalse(await vm.RestoreModeAfterGameAsync());
-        Assert.IsFalse(await vm.ApplyGameProfileWithOverridesAsync(Game()));
-        Assert.AreEqual(1, reads, "A pending rollback must retain the only original snapshot.");
+        Assert.IsFalse(await vm.ApplyGameProfileWithOverridesAsync(GameWithoutGpuCap()));
         allowRestore = true;
         Assert.IsTrue(await vm.RestoreModeAfterGameAsync());
-        Assert.AreEqual(1, reads);
     }
 
     [TestMethod]
     public async Task ReapplyingTrackedGameRestoresBeforeTakingNewSnapshotsAndShutdownUndoesIt()
     {
         var (vm, _, _) = Create();
-        var originalGpu = new MainViewModel.GameGpuProfile(5, 35, 10, 30);
-        var gpu = originalGpu;
         var originalBoost = new CpuBoostPolicySnapshot(Guid.NewGuid(), 4, 2);
         var boost = originalBoost;
-        int reads = 0;
-        vm.GameGpuProfileReader = _ => { reads++; Assert.AreEqual(originalGpu, gpu); return gpu; };
-        vm.GameGpuProfileRestorer = snapshot => { gpu = snapshot; return new(true, "ok"); };
         vm.GameBoostPolicyReader = () => { Assert.AreEqual(originalBoost, boost); return boost; };
         vm.GameBoostPolicyRestorer = snapshot => { boost = snapshot; return true; };
-        vm.DriverTuningExecutor = request => { if (request.ApplyGpuLimits) gpu = new(5, 50, 15, 30); return new(true, "ok"); };
+        vm.DriverTuningExecutor = request => { return new(true, "ok"); };
         vm.CpuBoostWriter = value => { boost = boost with { AcMode = (uint)value, DcMode = (uint)value }; return true; };
-        Assert.IsTrue(await vm.ApplyGameProfileWithOverridesAsync(Game()));
-        Assert.IsTrue(await vm.ApplyGameProfileWithOverridesAsync(Game()), "Resume/reapply must not snapshot its own override.");
-        Assert.AreEqual(2, reads);
+        Assert.IsTrue(await vm.ApplyGameProfileWithOverridesAsync(GameWithoutGpuCap()));
+        Assert.IsTrue(await vm.ApplyGameProfileWithOverridesAsync(GameWithoutGpuCap()), "Resume/reapply must not snapshot its own override.");
         await vm.PrepareGameModeShutdownAsync();
-        Assert.AreEqual(originalGpu, gpu);
         Assert.AreEqual(originalBoost, boost);
         Assert.AreEqual((byte)1, vm.ActivePowerMode);
     }
@@ -246,21 +221,6 @@ public class GameTuningTests
     }
 
     [TestMethod]
-    public void GameGpuOffsetsAreIndependentAndIncludeBoth255Endpoints()
-    {
-        var (vm, _, _) = Create();
-        var game = Game(); game.GpuDeltaWatts = 255; game.GpuDynamicBoostWatts = 25; game.PlatformPowerOffsetWatts = 255;
-        Assert.IsTrue(vm.TryCreateGameTuningPlan(game, out var plan, out string status), status);
-        Assert.AreEqual(new PreySense.Core.Driver.GpuPowerOffsets(255, 25, 255), plan.Apply.GpuOffsets);
-        Assert.IsNull(plan.Apply.GpuRuntimeLimitWatts);
-        var loaded = JsonSerializer.Deserialize<GameProfile>(JsonSerializer.Serialize(game))!;
-        Assert.AreEqual(255, loaded.GpuDeltaWatts); Assert.AreEqual(25, loaded.GpuDynamicBoostWatts);
-        Assert.AreEqual(255, loaded.PlatformPowerOffsetWatts);
-        game.GpuDynamicBoostWatts = 30;
-        Assert.IsFalse(vm.TryCreateGameTuningPlan(game, out _, out _));
-    }
-
-    [TestMethod]
     public void GamesControlsMatchModeOrderTypesAndTauLadder()
     {
         string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
@@ -289,14 +249,13 @@ public class GameTuningTests
         config.Tuning.EnableGpuPowerLimitControl = false;
         config.Tuning.EnableCpuBoostTuningControl = false;
         config.Tuning.FactoryDefaults.Clear();
-        var game = Game(); game.CpuPl1Watts = -1; game.GpuPowerWatts = -1; game.CpuBoostMode = 100;
-        vm.GameGpuProfileReader = _ => throw new AssertFailedException("Disabled GPU section must not read hardware.");
+        var game = Game(); game.CpuPl1Watts = -1; game.GpuPowerCapWatts = -1; game.CpuBoostMode = 100;
         vm.GameBoostPolicyReader = () => throw new AssertFailedException("Disabled boost must not snapshot Windows policy.");
         vm.GameBoostPolicyRestorer = _ => throw new AssertFailedException("Disabled boost must not restore Windows policy.");
         vm.CpuBoostWriter = _ => throw new AssertFailedException("Disabled boost must not write Windows policy.");
         vm.DriverTuningExecutor = _ => throw new AssertFailedException("Disabled sections must not write driver registers.");
         Assert.IsTrue(vm.TryCreateGameTuningPlan(game, out var plan, out string status), status);
-        Assert.IsFalse(plan.Apply.ApplyCpuLimits); Assert.IsFalse(plan.Apply.ApplyGpuLimits); Assert.IsNull(plan.CpuBoost);
+        Assert.IsFalse(plan.Apply.ApplyCpuLimits); Assert.IsFalse(plan.Apply.GpuPowerCapWatts.HasValue); Assert.IsNull(plan.CpuBoost);
         Assert.IsTrue(await vm.ApplyGameProfileWithOverridesAsync(game), vm.GameModeStatus);
         Assert.AreEqual((byte)5, vm.ActivePowerMode);
         Assert.IsTrue(await vm.RestoreModeAfterGameAsync(), vm.GameModeStatus);
@@ -313,7 +272,7 @@ public class GameTuningTests
         config.Tuning.EnableCpuPowerLimitControl = cpu; config.Tuning.EnableGpuPowerLimitControl = gpu;
         config.Tuning.EnableCpuBoostTuningControl = boost;
         Assert.IsTrue(vm.TryCreateGameTuningPlan(Game(), out var plan, out string status), status);
-        Assert.AreEqual(cpu, plan.Apply.ApplyCpuLimits); Assert.AreEqual(gpu, plan.Apply.ApplyGpuLimits);
+        Assert.AreEqual(cpu, plan.Apply.ApplyCpuLimits); Assert.AreEqual(gpu, plan.Apply.GpuPowerCapWatts.HasValue);
         Assert.AreEqual(boost, plan.CpuBoost.HasValue);
     }
 

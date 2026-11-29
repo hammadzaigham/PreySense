@@ -17,9 +17,6 @@ public class GpuBaselineAndSummaryTests
         Assert.IsNull(GpuPowerBaseline.VerifiedSavedWatts(0));
         Assert.AreEqual(85, GpuPowerBaseline.VerifiedSavedWatts(85));
         Assert.AreEqual(115, GpuPowerBaseline.VerifiedSavedWatts(115));
-        Assert.AreEqual(150, new GpuPowerOffsets(10, 25).NominalReferenceWatts(115));
-        Assert.AreEqual(20, GpuPowerOffsets.FromLegacyTarget(150, 115).DeltaWatts);
-        Assert.AreEqual(15, GpuPowerOffsets.FromLegacyTarget(150, 115).DynamicBoostWatts);
     }
 
 }

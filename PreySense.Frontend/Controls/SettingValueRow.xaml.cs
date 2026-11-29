@@ -129,6 +129,62 @@ namespace PreySense.Frontend.Controls
             set => SetValue(ValueAutomationIdProperty, value);
         }
 
+        public static readonly DependencyProperty StepIncrementProperty =
+            DependencyProperty.Register(
+                nameof(StepIncrement),
+                typeof(double),
+                typeof(SettingValueRow),
+                new PropertyMetadata(0d));
+
+        public double StepIncrement
+        {
+            get => (double)GetValue(StepIncrementProperty);
+            set => SetValue(StepIncrementProperty, value);
+        }
+
+        public static readonly DependencyProperty ShowStepperProperty =
+            DependencyProperty.Register(
+                nameof(ShowStepper),
+                typeof(bool),
+                typeof(SettingValueRow),
+                new PropertyMetadata(false, OnShowStepperChanged));
+
+        public bool ShowStepper
+        {
+            get => (bool)GetValue(ShowStepperProperty);
+            set => SetValue(ShowStepperProperty, value);
+        }
+
+        private static void OnShowStepperChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            var row = (SettingValueRow)d;
+            if (row.StepperPanel != null)
+                row.StepperPanel.Visibility = (bool)e.NewValue ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void StepUp_Click(object sender, RoutedEventArgs e) => StepBy(1);
+        private void StepDown_Click(object sender, RoutedEventArgs e) => StepBy(-1);
+
+        private void StepBy(int direction)
+        {
+            double step = StepIncrement > 0 ? StepIncrement : 1d;
+            double current = double.IsFinite(Value)
+                ? Value
+                : (double.IsFinite(Minimum) ? Minimum : 0d);
+            double raw = double.IsFinite(Value) ? current + direction * step : current;
+            double next = Clamp(SnapToStep(raw));
+            SetCurrentValue(ValueProperty, next);
+            SyncTextFromValue();
+            ValueCommitted?.Invoke(this, EventArgs.Empty);
+        }
+
+        private double SnapToStep(double value)
+        {
+            if (StepIncrement <= 0 || double.IsNaN(value) || double.IsInfinity(value))
+                return value;
+            return Math.Round(value / StepIncrement, MidpointRounding.AwayFromZero) * StepIncrement;
+        }
+
         private static void OnValueChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             var row = (SettingValueRow)d;
@@ -189,7 +245,7 @@ namespace PreySense.Frontend.Controls
                 SyncTextFromValue();
                 return;
             }
-            SetCurrentValue(ValueProperty, Clamp(parsed));
+            SetCurrentValue(ValueProperty, Clamp(SnapToStep(parsed)));
             SyncTextFromValue();
             if (notify)
                 ValueCommitted?.Invoke(this, EventArgs.Empty);

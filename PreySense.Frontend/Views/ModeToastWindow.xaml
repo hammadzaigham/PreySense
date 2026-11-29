@@ -22,6 +22,9 @@
             BorderThickness="0"
             CornerRadius="20"
             Padding="12,0">
+        <Border.RenderTransform>
+            <TranslateTransform x:Name="ToastSlide" Y="0"/>
+        </Border.RenderTransform>
         <StackPanel Orientation="Horizontal"
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center">

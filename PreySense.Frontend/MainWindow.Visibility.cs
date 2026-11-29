@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using PreySense.Frontend.Services;
 
 namespace PreySense.Frontend;
 
@@ -14,20 +15,36 @@ public partial class MainWindow
         RunOnUi(() =>
         {
             if (_isExplicitExit) return;
+            if (!_visibilitySession.IsHidden && IsVisible && !_visibilitySession.IsRestoring
+                && IsApplicationForeground(GetForegroundWindow()) == true)
+            {
+                WindowTransition.PlayEnter(this);
+                return;
+            }
             long revision = _visibilitySession.BeginRestore();
             try
             {
                 ShowInTaskbar = true;
                 Topmost = true;
                 if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-                if (!IsVisible) Show();
+                if (!IsVisible)
+                {
+                    WindowTransition.PrepareEnter(this);
+                    Show();
+                }
+                WindowTransition.PlayEnter(this);
                 foreach (Window window in _visibilitySession.HiddenWindows)
                 {
                     try
                     {
                         if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
                         window.Topmost = true;
-                        if (!window.IsVisible) window.Show();
+                        if (!window.IsVisible)
+                        {
+                            WindowTransition.PrepareEnter(window);
+                            window.Show();
+                        }
+                        WindowTransition.PlayEnter(window);
                     }
                     catch (InvalidOperationException) { /* Window closed while hidden. */ }
                 }
@@ -105,20 +122,42 @@ public partial class MainWindow
                 ?? visibleWindows.OrderBy(OwnerDepth).LastOrDefault();
             SetApplicationTopmost(false);
             if (!_visibilitySession.BeginHide(visibleWindows.Where(window => window != this), activeWindow)) return;
+            long hideRevision = _visibilitySession.Revision;
+            bool instantHide = WindowState == WindowState.Minimized;
             // Snapshot first: hiding owned windows changes WPF's window/activation state.
             foreach (Window window in visibleWindows.Where(window => window != this).OrderByDescending(OwnerDepth))
             {
-                try
-                {
-                    window.ShowInTaskbar = false;
-                    window.Hide();
-                }
-                catch (InvalidOperationException) { /* Window closed during this hide cycle. */ }
+                HideWindowWithTransition(window, hideRevision, instantHide);
             }
-            ShowInTaskbar = false;
-            if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-            Hide();
+            HideWindowWithTransition(this, hideRevision, instantHide);
         });
+    }
+
+    private void HideWindowWithTransition(Window window, long hideRevision, bool instant)
+    {
+        void CommitHide()
+        {
+            try
+            {
+                window.ShowInTaskbar = false;
+                if (window == this && window.WindowState == WindowState.Minimized)
+                    window.WindowState = WindowState.Normal;
+                window.Hide();
+            }
+            catch (InvalidOperationException) { /* Window closed during this hide cycle. */ }
+        }
+
+        if (instant)
+        {
+            WindowTransition.Cancel(window);
+            CommitHide();
+            return;
+        }
+
+        WindowTransition.PlayExit(
+            window,
+            shouldCommit: () => !_isExplicitExit && _visibilitySession.IsHidden && _visibilitySession.Revision == hideRevision,
+            commitHide: CommitHide);
     }
 
     public void ToggleAppVisibility()
@@ -126,7 +165,8 @@ public partial class MainWindow
         RunOnUi(() =>
         {
             if (_isExplicitExit) return;
-            if (IsVisible && !App.SuppressAutoHide && IsApplicationForeground(GetForegroundWindow()) == true)
+            if (!_visibilitySession.IsHidden && IsVisible && !App.SuppressAutoHide
+                && IsApplicationForeground(GetForegroundWindow()) == true)
                 HideApplicationWindowsForAutoHide();
             else ShowAndRestore();
         });

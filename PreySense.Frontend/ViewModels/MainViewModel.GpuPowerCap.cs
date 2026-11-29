@@ -6,7 +6,6 @@ namespace PreySense.Frontend.ViewModels;
 public partial class MainViewModel
 {
     public GpuPowerCapState? GpuPowerCapState { get; private set; }
-    public int? GpuMaxVbiosWatts { get; private set; }
     public bool IsModeGpuPowerTuningAvailable => GpuPowerCapState is not null || IsGpuProfileTuningAvailable;
     public int? GpuPolicyBaselineWatts => GpuPowerCapState?.UnoverriddenBaselineMilliwatts is int mw
         ? (int)Math.Round(mw / 1000.0)
@@ -42,22 +41,12 @@ public partial class MainViewModel
     {
         try
         {
-            var (state, maxVbiosWatts) = await Task.Run(() =>
+            var state = await Task.Run(() =>
             {
-                GpuPowerCapState? readState = null;
-                int? maxWatts = null;
-                try { readState = GpuPowerCap.Find().Read(); }
-                catch (Exception ex) { AppLogger.Log($"[GPU Power Cap] {ex.Message}"); }
-                maxWatts = readState?.MaximumWatts;
-                if (maxWatts is null)
-                {
-                    try { maxWatts = GpuPowerCap.Find().ReadMaxPowerWatts(); }
-                    catch (Exception ex) { AppLogger.Log($"[GPU Power Cap] {ex.Message}"); }
-                }
-                return (readState, maxWatts);
+                try { return GpuPowerCap.Find().Read(); }
+                catch (Exception ex) { AppLogger.Log($"[GPU Power Cap] {ex.Message}"); return null; }
             });
             if (_disposed) return;
-            GpuMaxVbiosWatts = maxVbiosWatts ?? GpuMaxVbiosWatts;
             UpdateGpuPowerCapState(state);
         }
         finally
@@ -66,28 +55,27 @@ public partial class MainViewModel
         }
     }
 
-    internal int? ResolveDefaultGpuPowerCapTarget(int modeIndex, int? customWatts, int? legacyWatts = null)
+    internal static int SnapToFiveWatts(double watts, int min, int max)
+    {
+        int snapped = (int)(Math.Round(watts / 5.0, MidpointRounding.AwayFromZero) * 5);
+        return Math.Clamp(snapped, min, Math.Max(min, max));
+    }
+
+    internal int? ResolveDefaultGpuPowerCapTarget(int modeIndex, int? customWatts)
     {
         if (customWatts.HasValue)
             return customWatts.Value;
         if (!IsGpuProfileTuningAvailable)
-            return GpuPowerCapState?.MaximumWatts ?? GpuMaxVbiosWatts;
+            return GpuPowerCapState?.MaximumWatts;
 
         var factory = FactoryTuningMode(modeIndex);
-        int? factoryWatts = factory?.GpuWatts;
-        if (factoryWatts is null && factory?.HasGpuLimitValues == true && GpuBasePowerWatts is int baseline)
-            factoryWatts = baseline + factory.GpuDeltaWatts!.Value + factory.GpuDynamicBoostWatts!.Value;
-        return legacyWatts ?? factoryWatts ?? GpuPolicyBaselineWatts
-            ?? GpuPowerCapState?.EnforcedMilliwatts / 1000 ?? GpuPowerCapState?.MaximumWatts;
+        return factory?.GpuWatts;
     }
 
     private void UpdateGpuPowerCapState(GpuPowerCapState? state)
     {
         GpuPowerCapState = state;
-        if (state is not null)
-            GpuMaxVbiosWatts = state.MaximumWatts;
         OnPropertyChanged(nameof(GpuPowerCapState));
-        OnPropertyChanged(nameof(GpuMaxVbiosWatts));
         OnPropertyChanged(nameof(IsModeGpuPowerTuningAvailable));
         OnPropertyChanged(nameof(GpuPolicyBaselineWatts));
         OnPropertyChanged(nameof(HasHigherPriorityGpuOverride));
@@ -116,9 +104,19 @@ public partial class MainViewModel
 
     private void PublishGpuPowerCapRange(GpuPowerCapState state)
     {
-        _dispatcher.Invoke(() =>
+        if (_disposed || _dispatcher == null || _dispatcher.HasShutdownStarted)
+            return;
+
+        if (_dispatcher.CheckAccess())
         {
             if (!Equals(GpuPowerCapState, state))
+                UpdateGpuPowerCapState(state);
+            return;
+        }
+
+        _ = _dispatcher.BeginInvoke(() =>
+        {
+            if (!_disposed && !Equals(GpuPowerCapState, state))
                 UpdateGpuPowerCapState(state);
         });
     }

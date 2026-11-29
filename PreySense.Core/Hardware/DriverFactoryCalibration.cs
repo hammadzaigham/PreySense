@@ -11,8 +11,8 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
     /// UI/apply Delta ceiling. Hardware stores CT as a byte (0–255); Acer factory Turbo on PH16-73
     /// uses 55 W. Values above a SKU's VBIOS/TGP ceiling do not raise sustained draw on that machine.
     /// </summary>
-    public const int MaxGpuDeltaWatts = 255;
-    public const int MaxGpuDynamicBoostWatts = 25;
+    private const int MaxGpuDeltaWatts = 255;
+    private const int MaxGpuDynamicBoostWatts = 25;
 
     /// <summary>Wait after Acer mode switch before reading live MMIO (EC reloads package limits).</summary>
     public const int LiveModeSettleMilliseconds = AcerOperatingModeTiming.TransitionMilliseconds;
@@ -81,14 +81,11 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
                     throw new InvalidOperationException($"{name} changed while reading; try again.");
             int gpuDelta = SnapGpuDelta(record[5]);
             int gpuDynamicBoost = SnapGpuDynamicBoost(record[4]);
-            int platformOffset = SnapPlatformPowerOffset(record[6]);
             captured[name] = new ModeTuningConfig
             {
                 CpuBoost = cpuBoost,
                 CpuBoostMode = cpuBoost == true ? 1 : cpuBoost == false ? 0 : null,
                 CpuPl1Watts = record[1], CpuPl2Watts = record[3], TauSeconds = record[2],
-                GpuDeltaWatts = gpuDelta, GpuDynamicBoostWatts = gpuDynamicBoost,
-                PlatformPowerOffsetWatts = platformOffset,
                 GpuWatts = gpuBaselineWatts.HasValue ? gpuBaselineWatts.Value + gpuDelta + gpuDynamicBoost : null
             };
         }
@@ -166,17 +163,9 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
         ("Eco", 6), ("Quiet", 0), ("Balanced", 1), ("Performance", 4), ("Turbo", 5)
     ];
 
-    /// <summary>Clamp to 0–255 W in steps of 5 (same as ModeSettingsWindow apply constraints).</summary>
-    public static int SnapGpuDelta(int watts) =>
+    private static int SnapGpuDelta(int watts) =>
         (int)Math.Round(Math.Clamp(watts, 0, MaxGpuDeltaWatts) / 5.0, MidpointRounding.AwayFromZero) * 5;
-    /// <summary>Clamp to 0–25 W in steps of 5 (includes 5 W; same as ModeSettingsWindow).</summary>
-    public static int SnapGpuDynamicBoost(int watts) =>
+
+    private static int SnapGpuDynamicBoost(int watts) =>
         (int)Math.Round(Math.Clamp(watts, 0, MaxGpuDynamicBoostWatts) / 5.0, MidpointRounding.AwayFromZero) * 5;
-
-    public static bool IsLegalGpuDynamicBoost(int watts) =>
-        watts is >= 0 and <= MaxGpuDynamicBoostWatts && watts % 5 == 0;
-
-    /// <summary>Platform power offset (CP): 0–255 W in steps of 5 (hardware byte allows up to 255).</summary>
-    public static int SnapPlatformPowerOffset(int watts) =>
-        (int)Math.Round(Math.Clamp(watts, 0, 255) / 5.0, MidpointRounding.AwayFromZero) * 5;
 }

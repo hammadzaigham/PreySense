@@ -49,14 +49,49 @@ public partial class MainViewModel
         }
     }
 
+    private bool _fanPreferencesLoaded;
+    private bool _fanCustomUseSlider;
+    private int _fanCpuMaxRpm = 5000;
+    private int _fanGpuMaxRpm = 5000;
+
+    private void LoadFanPreferences(PreySense.Core.Configuration.PreySenseConfig? initialConfig = null)
+    {
+        try
+        {
+            var fans = (initialConfig ?? PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent()).Fans;
+            _fanCustomUseSlider = fans.UseSlider;
+            _fanCpuMaxRpm = Math.Clamp(fans.CpuMaxRpm, 1000, 10000);
+            _fanGpuMaxRpm = Math.Clamp(fans.GpuMaxRpm, 1000, 10000);
+        }
+        catch { }
+        _fanPreferencesLoaded = true;
+    }
+
+    private void EnsureFanPreferencesLoaded()
+    {
+        if (!_fanPreferencesLoaded)
+            LoadFanPreferences();
+    }
+
     public bool FanCustomUseSlider
     {
-        get => PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Fans.UseSlider;
+        get
+        {
+            EnsureFanPreferencesLoaded();
+            return _fanCustomUseSlider;
+        }
         set
         {
-            PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.Fans.UseSlider = value);
+            EnsureFanPreferencesLoaded();
+            if (_fanCustomUseSlider == value) return;
+            _fanCustomUseSlider = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(FanCustomUseCurve));
+            _ = Task.Run(() =>
+            {
+                try { PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.Fans.UseSlider = value); }
+                catch (Exception ex) { AppLogger.Log($"Fan slider preference save failed: {ex.Message}"); }
+            });
             if (_runningFanProfile?.ControlMode == FanControlMode.Custom)
                 _ = ApplyFanProfileAsync();
         }
@@ -70,23 +105,45 @@ public partial class MainViewModel
 
     public int FanCpuMaxRpm
     {
-        get => Math.Clamp(PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Fans.CpuMaxRpm, 1000, 10000);
+        get
+        {
+            EnsureFanPreferencesLoaded();
+            return _fanCpuMaxRpm;
+        }
         set
         {
+            EnsureFanPreferencesLoaded();
             int clamped = Math.Clamp(value, 1000, 10000);
-            PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.Fans.CpuMaxRpm = clamped);
+            if (_fanCpuMaxRpm == clamped) return;
+            _fanCpuMaxRpm = clamped;
             OnPropertyChanged();
+            _ = Task.Run(() =>
+            {
+                try { PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.Fans.CpuMaxRpm = clamped); }
+                catch (Exception ex) { AppLogger.Log($"CPU max RPM preference save failed: {ex.Message}"); }
+            });
         }
     }
 
     public int FanGpuMaxRpm
     {
-        get => Math.Clamp(PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Fans.GpuMaxRpm, 1000, 10000);
+        get
+        {
+            EnsureFanPreferencesLoaded();
+            return _fanGpuMaxRpm;
+        }
         set
         {
+            EnsureFanPreferencesLoaded();
             int clamped = Math.Clamp(value, 1000, 10000);
-            PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.Fans.GpuMaxRpm = clamped);
+            if (_fanGpuMaxRpm == clamped) return;
+            _fanGpuMaxRpm = clamped;
             OnPropertyChanged();
+            _ = Task.Run(() =>
+            {
+                try { PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.Fans.GpuMaxRpm = clamped); }
+                catch (Exception ex) { AppLogger.Log($"GPU max RPM preference save failed: {ex.Message}"); }
+            });
         }
     }
 

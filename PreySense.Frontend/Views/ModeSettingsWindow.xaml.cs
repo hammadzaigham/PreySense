@@ -265,9 +265,9 @@ namespace PreySense.Frontend.Views
 
                 RowGpuPowerCap.Minimum = state?.MinimumWatts ?? 5;
                 int? target = vm.ResolveDefaultGpuPowerCapTarget(_selectedModeIndex, Draft.GpuPowerCapWatts);
-                RowGpuPowerCap.Maximum = state?.MaximumWatts ?? Math.Max(5, Draft.GpuPowerCapWatts ?? vm.GpuMaxVbiosWatts ?? 5);
-                RowGpuPowerCap.Value = Math.Clamp(target ?? 5, (int)RowGpuPowerCap.Minimum, (int)RowGpuPowerCap.Maximum);
-                RowGpuPowerCap.ValueText = target.HasValue && (state is not null || Draft.GpuPowerCapWatts.HasValue || !vm.IsGpuProfileTuningAvailable)
+                RowGpuPowerCap.Maximum = state?.MaximumWatts ?? Math.Max(5, Draft.GpuPowerCapWatts ?? 5);
+                RowGpuPowerCap.Value = MainViewModel.SnapToFiveWatts(target ?? 5, (int)RowGpuPowerCap.Minimum, (int)RowGpuPowerCap.Maximum);
+                RowGpuPowerCap.ValueText = target.HasValue && (state is not null || Draft.GpuPowerCapWatts.HasValue)
                     ? $"{RowGpuPowerCap.Value:0} W" : "—";
             }
             finally
@@ -279,13 +279,16 @@ namespace PreySense.Frontend.Views
         private void GpuPowerCap_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (!_isUpdatingUi)
-                RowGpuPowerCap.ValueText = $"{e.NewValue:0} W";
+            {
+                int watts = MainViewModel.SnapToFiveWatts(e.NewValue, (int)RowGpuPowerCap.Minimum, (int)RowGpuPowerCap.Maximum);
+                RowGpuPowerCap.ValueText = $"{watts} W";
+            }
         }
 
         private void GpuPowerCap_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex)) return;
-            int watts = (int)Math.Round(e.NewValue);
+            int watts = MainViewModel.SnapToFiveWatts(e.NewValue, (int)RowGpuPowerCap.Minimum, (int)RowGpuPowerCap.Maximum);
             Draft.GpuPowerCapWatts = watts;
             RowGpuPowerCap.ValueText = $"{watts} W";
         }
@@ -398,7 +401,6 @@ namespace PreySense.Frontend.Views
             Draft.ApplyCpuLimits = false;
             Draft.ApplyCpuBoost = false;
             Draft.ApplyGpuLimits = false;
-            Draft.GpuRuntimeLimitWatts = null;
             _isUpdatingUi = false;
             LoadModeData();
 
@@ -411,12 +413,10 @@ namespace PreySense.Frontend.Views
             try
             {
                 bool verified = await vm.ApplyTuningProfileAsync(mode, pl1, pl2, tau,
-                    null,
                     persist: true,
                     applyCpuLimits: true, persistApplySwitches: false, restoreMsrToStaticFloor: true,
                     manageGpuPowerCap: resetGpuCap);
                 Draft.ApplyCpuLimits = false;
-                Draft.GpuRuntimeLimitWatts = null;
                 LoadModeData();
                 string message = verified
                     ? Services.LocalizationService.Translate("Applied and read back successfully.")
@@ -486,7 +486,7 @@ namespace PreySense.Frontend.Views
             try
             {
                 bool verified = await vm.ApplyTuningProfileAsync(mode, pl1, pl2, tau,
-                    null, persist,
+                    persist,
                     applyCpuLimits,
                     applyCpuBoost: applyCpuBoost,
                     gpuPowerCapWatts: gpuPowerCapWatts, manageGpuPowerCap: manageGpuCap);
