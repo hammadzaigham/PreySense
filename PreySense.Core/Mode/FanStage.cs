@@ -28,11 +28,6 @@ public sealed class FanStage
         else CpuTargetRpm = DutyToRpm(dutyPercent, CpuMaximumRpm);
     }
 
-    /// <summary>True when every trip is the EC disabled sentinel (filler plateau stages).</summary>
-    public bool IsDisabled =>
-        CpuRiseC >= DisabledTripCelsius && CpuFallC >= DisabledTripCelsius
-        && GpuRiseC >= DisabledTripCelsius && GpuFallC >= DisabledTripCelsius;
-
     public int RiseCelsius(bool gpu) => gpu ? GpuRiseC : CpuRiseC;
 
     public bool HasActiveRise(bool gpu) => RiseCelsius(gpu) < DisabledTripCelsius;

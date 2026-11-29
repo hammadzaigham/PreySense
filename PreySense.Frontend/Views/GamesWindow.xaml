@@ -142,26 +142,26 @@
                                 </StackPanel>
                             </Border>
                         </StackPanel>
-                        <StackPanel Visibility="{Binding EnableGpuPowerLimitControl, Converter={StaticResource BoolToVis}}">
+                        <StackPanel x:Name="GameGpuPowerPanel" Visibility="{Binding EnableGpuPowerLimitControl, Converter={StaticResource BoolToVis}}">
                             <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource StandardSectionMargin}">
                                 <StackPanel>
-                                    <controls:SettingSwitchRow x:Name="GameGpuLimits" Title="GPU Power Limits"
+                                    <controls:SettingSwitchRow x:Name="GameGpuLimits" Title="GPU Power Limit"
                                         Icon="pack://application:,,,/PreySense;component/Resources/icons8-video-card-32.png"
                                         IsChecked="{Binding SelectedGameProfile.ApplyGpuLimits, Mode=TwoWay}"/>
-                                    <StackPanel IsEnabled="{Binding IsChecked, ElementName=GameGpuLimits}">
-                                        <StackPanel Margin="{StaticResource StandardRowMargin}">
-                                            <Grid><TextBlock Text="Delta" Style="{DynamicResource SettingLabelStyle}"/><TextBlock x:Name="GameDeltaLabel" Style="{DynamicResource SettingValueStyle}"/></Grid>
-                                            <Slider x:Name="GameDeltaSlider" Minimum="0" Maximum="255" SmallChange="5" LargeChange="5" TickFrequency="5" IsSnapToTickEnabled="True" Margin="0,4,0,0" services:SliderDebounce.DraftValueChanged="GameGpuOffsets_ValueChanged" ValueChanged="GameGpuOffsets_ValueChanged"/>
-                                        </StackPanel>
-                                        <StackPanel Margin="{StaticResource StandardRowMargin}">
-                                            <Grid><TextBlock Text="Dynamic Boost" Style="{DynamicResource SettingLabelStyle}"/><TextBlock x:Name="GameDynamicBoostLabel" Style="{DynamicResource SettingValueStyle}"/></Grid>
-                                            <Slider x:Name="GameDynamicBoostSlider" Minimum="0" Maximum="25" SmallChange="5" LargeChange="5" TickFrequency="5" IsSnapToTickEnabled="True" Margin="0,4,0,0" services:SliderDebounce.DraftValueChanged="GameGpuOffsets_ValueChanged" ValueChanged="GameGpuOffsets_ValueChanged"/>
-                                        </StackPanel>
-                                        <StackPanel Margin="{StaticResource StandardRowMargin}">
-                                            <Grid><TextBlock Text="Platform Power Limit Offset" Style="{DynamicResource SettingLabelStyle}"/><TextBlock x:Name="GamePlatformLabel" Style="{DynamicResource SettingValueStyle}"/></Grid>
-                                            <Slider x:Name="GamePlatformSlider" Minimum="0" Maximum="255" SmallChange="5" LargeChange="5" TickFrequency="5" IsSnapToTickEnabled="True" Margin="0,4,0,0" services:SliderDebounce.DraftValueChanged="GameGpuOffsets_ValueChanged" ValueChanged="GameGpuOffsets_ValueChanged"/>
-                                        </StackPanel>
-                                    </StackPanel>
+                                    <controls:SettingSliderRow x:Name="GameGpuPowerCap" Title="GPU Power Limit"
+                                        IsEnabled="{Binding IsChecked, ElementName=GameGpuLimits}"
+                                        Minimum="5" Maximum="5" TickFrequency="1" SmallChange="1" LargeChange="5"
+                                        IsSnapToTickEnabled="True" DraftValueChanged="GameGpuCap_DraftChanged"
+                                        ValueChanged="GameGpuCap_ValueChanged"/>
+                                    <Border x:Name="GameGpuOverrideWarningBanner"
+                                        Visibility="{Binding HasHigherPriorityGpuOverride, Converter={StaticResource BoolToVis}}"
+                                        Background="{DynamicResource WarningSurfaceBrush}"
+                                        CornerRadius="6" Padding="10,7" Margin="0,8,0,0">
+                                        <TextBlock Text="{Binding GpuOverrideWarningText}"
+                                            FontSize="{DynamicResource FontSizeBody}"
+                                            Foreground="{DynamicResource WarningTextBrush}"
+                                            TextWrapping="Wrap"/>
+                                    </Border>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

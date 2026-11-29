@@ -96,15 +96,7 @@ namespace PreySense.Frontend.ViewModels
 
             var result = await Task.Run(() =>
             {
-                bool biosDiscrete = false;
-                try { biosDiscrete = _hw.IsBiosDiscreteGpuActive; } catch { }
-
-                DdsStatus? dds = null;
-                if (!biosDiscrete && _hw.IsDdsAvailable)
-                {
-                    try { dds = _hw.GetDdsStatus(); }
-                    catch (Exception ex) { AppLogger.Error($"GPU display status read failed: {ex.Message}"); }
-                }
+                var (biosDiscrete, dds) = ReadGpuDisplayState();
 
                 System.Collections.Generic.List<int>? supportedRates = null;
                 int currentRate = 0;
@@ -143,11 +135,12 @@ namespace PreySense.Frontend.ViewModels
                 revision != Volatile.Read(ref _gpuDisplayRevision))
                 return;
 
+            bool wasBiosDiscrete = IsBiosDiscreteGpuActive;
             IsBiosDiscreteGpuActive = result.biosDiscrete;
             if (IsBiosDiscreteGpuActive)
                 GpuMuxModeName = "dGPU Only";
 
-            if (result.dds != null)
+            if (result.dds != null || wasBiosDiscrete)
             {
                 ApplyDdsStatus(result.dds);
             }

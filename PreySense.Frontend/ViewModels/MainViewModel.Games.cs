@@ -217,10 +217,7 @@ public partial class MainViewModel
         profile.CpuPl1Watts = saved.CpuPl1Watts ?? factory?.CpuPl1Watts;
         profile.CpuPl2Watts = saved.CpuPl2Watts ?? factory?.CpuPl2Watts;
         profile.TauSeconds = saved.TauSeconds ?? factory?.TauSeconds;
-        profile.GpuPowerWatts = saved.GpuRuntimeLimitWatts ?? saved.GpuWatts ?? factory?.GpuWatts;
-        profile.GpuDeltaWatts = saved.GpuDeltaWatts ?? factory?.GpuDeltaWatts;
-        profile.GpuDynamicBoostWatts = saved.GpuDynamicBoostWatts ?? factory?.GpuDynamicBoostWatts;
-        profile.PlatformPowerOffsetWatts = saved.PlatformPowerOffsetWatts ?? factory?.PlatformPowerOffsetWatts;
+        profile.GpuPowerCapWatts = saved.GpuPowerCapWatts;
         profile.CpuBoostMode = saved.EffectiveCpuBoostMode ?? 1;
         GameProfiles.Add(profile);
         OnPropertyChanged(nameof(GameListHeight));

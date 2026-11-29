@@ -61,15 +61,16 @@ The five user profiles are `Quiet`, `Eco`, `Balanced`, `Performance` and `Turbo`
 | `CpuTurboTimeLimitSeconds` | Turbo time-window selection; **449 means Infinite**, not literal seconds. |
 | `CpuBoostMode` | Windows PERFBOOSTMODE, 0–6. |
 | `CpuBoost` | Retained legacy on/off field within supported-version profiles; `CpuBoostMode` takes priority. |
-| `ApplyGpuLimits` | Whether this profile's GPU offsets should be applied. |
+| `ApplyGpuLimits` | Whether this profile's legacy Acer GPU offsets should be applied. |
+| `GpuPowerCapWatts` | Absolute GPU runtime power cap in whole watts. Null leaves the mode without a saved GPU cap. |
 | `GpuPowerOffsetWatts` | Acer GPU base-power offset (CT), 0–255 W in steps of 5. |
 | `GpuDynamicBoostWatts` | Separate Dynamic Boost offset, 0–25 W in steps of 5. |
 | `PlatformPowerOffsetWatts` | Separate Acer platform-power offset (CP), 0–255 W in steps of 5. |
 | `GpuNominalPowerWatts` | Arithmetic reference from the verified GPU baseline plus GPU offsets. **Not measured draw or an enforced power-limit reading.** Null when the baseline is unavailable. |
 
-`FactoryDefaults` is a separate map of driver-read mode records. Missing records are captured by the app's calibration path; they do not populate saved user profiles. CPU-only capture can be complete without GPU ERM4 fields; GPU tuning requires the GPU fields. `FactoryStaticCpuPl1Watts` and `FactoryStaticCpuPl2Watts` store global MSR limits used by the existing tuning policy. `GpuBasePowerWatts` is verified baseline metadata, not a live board-power sample.
+`FactoryDefaults` is a separate map of driver-read mode records. Missing records are captured by the app's calibration path; they do not populate saved user profiles. CPU-only capture can be complete without GPU ERM4 fields. `Erm4GpuProfilesSupported` records GPU profile support. Null means unknown. A native GPU cap can be applied independently. `FactoryStaticCpuPl1Watts` and `FactoryStaticCpuPl2Watts` store global MSR limits used by the existing tuning policy. `GpuBasePowerWatts` stores verified baseline metadata only when ERM4 factory GPU profiles are available.
 
-Global PROCHOT fields are `ApplyProchotOffset`, `ProchotOffsetCelsius`, `FactoryProchotOffsetCelsius`, `FactoryProchotOffsetLocked` and `FactoryTjMaxCelsius`. Offsets are 0–63 °C below Tj-Max. They are not per-mode values. An unreadable value is null; a locked or unavailable control is disabled. CPU boost is per-mode only (`CpuBoostMode` on each profile).
+CPU boost is per-mode only (`CpuBoostMode` on each profile).
 
 Example of an unset user profile (an excerpt, not a complete configuration):
 
@@ -118,8 +119,8 @@ GPU offset controls use independent `GpuPowerOffsetWatts` (Delta, 0–255 W), `G
 
 Shared Mode lighting colors are stored in `Lighting.PowerModeColors`, keyed by the Acer performance-mode hex byte (`06` Eco, `00` Quiet, `01` Balanced, `04` Performance, `05` Turbo). The Lighting Settings window edits this single palette for every device set to Mode. Missing entries use the firmware colors. Returning an entry to its firmware color removes the custom override. Explicit device effects and static colors are unchanged. Older keyboard/device-local `PowerModeColors` fields are retained for file compatibility but do not override the shared palette; no migration is performed.
 
-Game tuning uses the same CPU PL1/PL2 rows, discrete Tau ladder (Off through infinity), and independent GPU Delta/Dynamic Boost/Platform Power Offset controls as the mode editor. When CPU boost tuning is globally enabled, each game applies its selected CPU boost policy and restores the prior policy on exit; the legacy per-game `ApplyCpuBoost` field no longer gates it. Existing game watt targets are still readable, while new offset edits use the three independent fields.
+Game tuning uses CPU PL1/PL2, the discrete Tau ladder, CPU boost, and an absolute GPU Power Limit in watts. The cap is stored in GpuPowerCapWatts. Existing Acer offset profiles retain their saved behavior until saved with a watt cap.
 
 `Lighting.ModeBrightness` (0–100, default 100) is shared by all devices using Mode lighting. Their ordinary per-device brightness values remain saved for other effects. Fn keyboard brightness steps adjust this shared value when the keyboard uses Mode.
 
-The Tuning Settings master section toggles also govern game overrides. Disabled CPU limits, GPU limits, or CPU boost sections are hidden in Games and skipped during validation, snapshots, writes, and restoration. The game retains its saved selections for re-enabling later. Games has no separate GPU overclocking controls; the selected performance mode's normal overclocking policy remains authoritative.
+The Tuning Settings master section toggles also govern game overrides. Disabled CPU limits, GPU limits, or CPU boost sections are hidden in Games and skipped during validation, snapshots, writes, and restoration. The game retains its saved selections for re-enabling later.

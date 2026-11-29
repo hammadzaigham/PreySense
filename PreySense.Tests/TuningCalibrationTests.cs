@@ -89,15 +89,11 @@ public class TuningCalibrationTests
         {
             cfg.Tuning.FactoryDefaults = Defaults();
             cfg.Tuning.FactoryDefaults["Turbo"].CpuPl1Watts = 70;
-            cfg.Tuning.FactoryProchotOffsetCelsius = 9;
-            cfg.Tuning.FactoryTjMaxCelsius = 100;
         });
         _vm.CaptureTuningDefaults = Capture;
         await _vm.CaptureMissingFactoryDefaultsAsync();
         var saved = _store.Reload().Tuning;
         Assert.AreEqual(45, saved.FactoryDefaults["Turbo"].CpuPl1Watts);
-        Assert.IsNull(saved.FactoryProchotOffsetCelsius);
-        Assert.IsNull(saved.FactoryTjMaxCelsius);
     }
 
     [TestMethod]
@@ -176,8 +172,6 @@ public class TuningCalibrationTests
             cfg.Tuning.Turbo.TauSeconds = 32;
             cfg.Tuning.Turbo.GpuRuntimeLimitWatts = 150;
             cfg.Tuning.Turbo.CpuBoostMode = 1;
-            cfg.Tuning.ProchotOffsetCelsius = 7;
-            cfg.Tuning.ApplyProchotOffset = true;
             cfg.General.HardwareTuningEnabled = true;
         });
         typeof(MainViewModel).GetField("_isHardwareTuningEnabled", BindingFlags.Instance | BindingFlags.NonPublic)!
@@ -191,8 +185,6 @@ public class TuningCalibrationTests
         Assert.IsNull(saved.Tuning.Turbo.CpuPl2Watts);
         Assert.IsNull(saved.Tuning.Turbo.TauSeconds);
         Assert.IsNull(saved.Tuning.Turbo.GpuRuntimeLimitWatts);
-        Assert.IsNull(saved.Tuning.ProchotOffsetCelsius);
-        Assert.IsFalse(saved.Tuning.ApplyProchotOffset);
         await Task.CompletedTask;
     }
 
@@ -203,17 +195,14 @@ public class TuningCalibrationTests
         {
             cfg.Tuning.FactoryDefaults = Defaults();
             cfg.Tuning.Turbo.CpuPl1Watts = 60;
-            cfg.Tuning.FactoryProchotOffsetCelsius = 5;
         });
         var draft = _vm.TuningEditorMode(4);
         Assert.AreEqual(60, draft.CpuPl1Watts);
         Assert.AreEqual(80, draft.CpuPl2Watts);
         Assert.IsNull(draft.GpuRuntimeLimitWatts, "Factory defaults must not become a saved custom GPU target.");
-        Assert.AreEqual(5, _vm.TuningEditorProchotOffset);
         draft.CpuPl2Watts = 100;
         Assert.IsNull(_store.GetCurrent().Tuning.Turbo.CpuPl2Watts);
         Assert.AreEqual(80, _store.GetCurrent().Tuning.FactoryDefaults["Turbo"].CpuPl2Watts);
-        Assert.IsNull(_store.GetCurrent().Tuning.ProchotOffsetCelsius);
     }
 
     [TestMethod]
@@ -265,46 +254,22 @@ public class TuningCalibrationTests
     }
 
     [TestMethod]
-    public async Task StartupCapture_DoesNotReuseSavedProchotMetadata()
+    public async Task CpuOnlyCalibrationPersistsUnsupportedErm4AndDiscardsGpuBaselines()
     {
         _store.Update(cfg =>
         {
-            cfg.Tuning.FactoryProchotOffsetCelsius = 12;
-            cfg.Tuning.FactoryProchotOffsetLocked = true;
+            cfg.Tuning.GpuBasePowerWatts = 70;
+            cfg.Tuning.Balanced.GpuPowerCapWatts = 90;
         });
-        _vm.CaptureTuningDefaults = Capture;
+        _vm.CaptureTuningDefaults = () => new(Defaults(), 55, 80,
+            GpuBaselineWatts: 85, Erm4GpuProfilesSupported: false);
+
         await _vm.CaptureMissingFactoryDefaultsAsync();
+
         var saved = _store.Reload().Tuning;
-        Assert.IsTrue(saved.HasFactoryDefaults);
-        Assert.IsNull(saved.FactoryProchotOffsetCelsius);
-        Assert.IsNull(saved.FactoryProchotOffsetLocked);
-    }
-
-    [TestMethod]
-    public async Task StartupCapture_MissingProchotReadStaysNull()
-    {
-        _store.Update(cfg => cfg.Tuning.FactoryProchotOffsetCelsius = 12);
-        _vm.CaptureTuningDefaults = Capture;
-        await _vm.CaptureMissingFactoryDefaultsAsync();
-        Assert.IsNull(_store.Reload().Tuning.FactoryProchotOffsetCelsius);
-    }
-
-    [TestMethod]
-    public void ResetMode_RestoresFactoryProchotOffset()
-    {
-        _store.Update(cfg =>
-        {
-            cfg.Tuning.FactoryDefaults = Defaults();
-            cfg.Tuning.FactoryProchotOffsetCelsius = 8;
-            cfg.Tuning.FactoryProchotOffsetLocked = false;
-            cfg.Tuning.ProchotOffsetCelsius = 20;
-            cfg.Tuning.ApplyProchotOffset = true;
-        });
-        _vm.ProchotOffsetCelsius = 20;
-        _vm.IsProchotOffsetEnabled = true;
-        _vm.ResetModeToCapturedFactoryDefaults(4);
-        Assert.AreEqual(8, _vm.ProchotOffsetCelsius);
-        Assert.IsFalse(_vm.IsProchotOffsetEnabled, "Reset restores the factory offset and clears the apply switch.");
-        Assert.IsFalse(_vm.IsProchotOffsetLocked);
+        Assert.IsFalse(saved.Erm4GpuProfilesSupported);
+        Assert.IsNull(saved.GpuBasePowerWatts);
+        Assert.IsTrue(saved.FactoryDefaults.Values.All(profile => profile.GpuWatts is null));
+        Assert.AreEqual(90, saved.Balanced.GpuPowerCapWatts);
     }
 }

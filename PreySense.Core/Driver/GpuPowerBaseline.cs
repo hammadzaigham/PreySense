@@ -5,7 +5,6 @@ namespace PreySense.Core.Driver;
 
 public static class GpuPowerBaseline
 {
-    private static readonly object Gate = new();
     public static int? FromMilliwatts(uint value)
     {
         if (value < 1000 || value > GpuPowerLimitConfiguration.MaximumPowerLimitWatts * 1000U) return null;
@@ -16,28 +15,13 @@ public static class GpuPowerBaseline
         try
         {
             var config = ConfigurationService.Instance.GetCurrent();
-            return VerifiedSavedWatts(config.Tuning.GpuBasePowerWatts);
+            return config.Tuning.HasFactoryGpuProfiles
+                ? VerifiedSavedWatts(config.Tuning.GpuBasePowerWatts)
+                : null;
         }
         catch { return null; }
     }
 
     public static int? VerifiedSavedWatts(int? watts) =>
         watts is > 0 and <= GpuPowerLimitConfiguration.MaximumPowerLimitWatts ? watts : null;
-
-    public static int? SaveOnce(int watts)
-    {
-        if (watts is <= 0 or > GpuPowerLimitConfiguration.MaximumPowerLimitWatts) return null;
-        lock (Gate)
-        {
-            var config = ConfigurationService.Instance.GetCurrent();
-            if (!VerifiedSavedWatts(config.Tuning.GpuBasePowerWatts).HasValue)
-            {
-                ConfigurationService.Instance.Update(cfg =>
-                {
-                    cfg.Tuning.GpuBasePowerWatts = watts;
-                });
-            }
-            return ReadWatts();
-        }
-    }
 }

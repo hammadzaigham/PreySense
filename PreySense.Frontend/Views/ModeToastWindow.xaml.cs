@@ -29,6 +29,7 @@ namespace PreySense.Frontend.Views
             InitializeComponent();
             _hideTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1800) };
             _hideTimer.Tick += OnHideTimerTick;
+            Closed += (_, _) => _hideTimer.Stop();
         }
 
         public static void ShowConfirmedMode(byte mode, string modeName)

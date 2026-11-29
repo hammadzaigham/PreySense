@@ -1,0 +1,317 @@
+using System.Buffers.Binary;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Windows.Threading;
+using PreySense.Core.Configuration;
+using PreySense.Frontend.ViewModels;
+using PreySense.Gpu;
+using PreySense.GpuPower.Core;
+using PreySense.GpuPower.Runtime;
+using PreySense.Mode;
+
+namespace PreySense.Tests;
+
+[TestClass]
+public class GpuPowerCapTests
+{
+    [TestMethod]
+    public void IdentityBinding_BindsUniqueAdapterWithNormalizedBdf()
+    {
+        var runtime = new Adapter("hash-r", "00000001:00:00.0", "2860", "10251789");
+        var physical = new Adapter("hash-p", "0001:00:00.0", "2860", "10251789");
+
+        var binding = IdentityBinding.Bind(runtime, [physical]);
+
+        Assert.IsTrue(binding.Readable);
+        Assert.IsTrue(binding.Writable);
+        Assert.AreEqual(physical, binding.Physical);
+        Assert.AreEqual(runtime, binding.Runtime);
+    }
+
+    [TestMethod]
+    public void IdentityBinding_RejectsMissingBdfOrAmbiguousPhysicalMatches()
+    {
+        var noBdf = new Adapter("hash-r", "", "2860", "10251789");
+        var physical = new Adapter("hash-p", "00000001:00:00.0", "2860", "10251789");
+
+        var missing = IdentityBinding.Bind(noBdf, [physical]);
+        Assert.IsFalse(missing.Readable);
+        Assert.IsFalse(missing.Writable);
+
+        var runtime = new Adapter("hash-r", "00000001:00:00.0", "2860", "10251789");
+        var ambiguous = IdentityBinding.Bind(runtime, [physical, physical with { InstanceHash = "hash-p2" }]);
+        Assert.IsFalse(ambiguous.Readable);
+        Assert.IsFalse(ambiguous.Writable);
+    }
+
+    [TestMethod]
+    public void IdentityBinding_AllowsCrossFlashedSubsystemMismatch()
+    {
+        var runtime = new Adapter("hash-r", "00000001:00:00.0", "2860", "10DE0001");
+        var physical = new Adapter("hash-p", "00000001:00:00.0", "2860", "10251789");
+
+        var binding = IdentityBinding.Bind(runtime, [physical]);
+
+        Assert.IsTrue(binding.Readable);
+        Assert.IsTrue(binding.Writable);
+        Assert.Contains("cross-flashed VBIOS", binding.Reason);
+    }
+
+    [TestMethod]
+    public void TelemetryValues_ConvertsValidMicrovoltsOnly()
+    {
+        Assert.AreEqual(0.925m, TelemetryValues.VoltsFromMicrovolts(925_000, 0));
+        Assert.IsNull(TelemetryValues.VoltsFromMicrovolts(0, 0));
+        Assert.IsNull(TelemetryValues.VoltsFromMicrovolts(925_000, -1));
+        Assert.IsNull(TelemetryValues.VoltsFromMicrovolts(null, 0));
+    }
+
+    [TestMethod]
+    public void GpuPowerCapState_DefaultsMinimumWattsToFiveAndTracksValueChanges()
+    {
+        var a = new GpuPowerCapState("gpu0", 140, 140_000, null, false);
+        var b = new GpuPowerCapState("gpu0", 140, 95_000, 95_000, true);
+
+        Assert.AreEqual(5, a.MinimumWatts);
+        Assert.AreNotEqual(a, b);
+    }
+
+    [TestMethod]
+    public async Task RuntimeClient_ReadsDriverMaxAndMinPowerLimitsFromObservation()
+    {
+        using var transport = new FakeRuntimeTransport(new RuntimeObservation(
+            Identity: "gpu0",
+            GpuName: "NVIDIA GeForce RTX",
+            Driver: "621.40",
+            Vbios: "95.00",
+            MaximumWatts: 140m,
+            RawF7: null,
+            F8: null,
+            FE: null,
+            EnforcedWatts: 115m,
+            DrawWatts: 25m,
+            Temperature: 45m,
+            Qualification: new RuntimeQualification(true, "ok"),
+            PcfRuntimeMw: null,
+            NvmlRequestedWatts: 115m,
+            MinimumWatts: 5m));
+        var client = new RuntimeClient(transport, new FakeRuntimeRecovery(), RuntimePath.PcfUpstream);
+
+        var limits = await client.GetNativeGpuPowerLimitsAsync("gpu0");
+
+        Assert.AreEqual(140m, limits.MaximumLimitWatts.Value);
+        Assert.AreEqual(5m, limits.MinimumLimitWatts.Value);
+        Assert.AreEqual(115m, limits.EnforcedLimitWatts.Value);
+        Assert.AreEqual(TelemetryConfidence.Observed, limits.MaximumLimitWatts.Confidence);
+        Assert.IsNotNull(GpuPowerCap.Find());
+    }
+
+    [TestMethod]
+    public void RuntimePcfPacket_BuildsAndParsesSelector8UnoverriddenBaseline()
+    {
+        byte[] packet = RuntimePcfPacket.BuildV2GetRequest(RuntimePcfPacket.V2UnoverriddenBank0Type);
+        Assert.HasCount(RuntimePcfPacket.V2Bytes, packet);
+        Assert.AreEqual((byte)8, packet[RuntimePcfPacket.V2HeaderBytes + 0x22]);
+        Assert.AreEqual((byte)0, packet[106]);
+
+        Span<byte> rec = packet.AsSpan(RuntimePcfPacket.V2HeaderBytes);
+        BinaryPrimitives.WriteUInt32LittleEndian(rec[0x08..], 140_000);
+        BinaryPrimitives.WriteUInt32LittleEndian(rec[0x0C..], 115_000);
+        BinaryPrimitives.WriteUInt32LittleEndian(rec[0x10..], 5_000);
+        BinaryPrimitives.WriteUInt32LittleEndian(rec[0x14..], 125_000);
+        BinaryPrimitives.WriteUInt32LittleEndian(rec[RuntimePcfPacket.V2RuntimeOverrideRelativeOffset..], 0);
+
+        Assert.IsNull(RuntimePcfPacket.ReadBank0Summary(packet), "Strict Bank 0 reader must reject selector = 8.");
+        var summary = RuntimePcfPacket.ReadUnoverriddenBank0Summary(packet);
+        Assert.IsNotNull(summary);
+        Assert.AreEqual(140_000u, summary.TotalMw);
+        Assert.AreEqual(115_000u, summary.DefaultMw);
+        Assert.AreEqual(5_000u, summary.MinMw);
+        Assert.AreEqual(125_000u, summary.TargetMw);
+        Assert.AreEqual(0u, summary.RuntimeOverrideMw);
+    }
+
+    [TestMethod]
+    public void RuntimePcfPacket_ReadsBank6AndBank7RuntimeOverrides()
+    {
+        byte[] bank6 = RuntimePcfPacket.BuildV2GetRequest(RuntimePcfPacket.V2Bank6Type);
+        BinaryPrimitives.WriteUInt32LittleEndian(
+            bank6.AsSpan(RuntimePcfPacket.V2HeaderBytes + RuntimePcfPacket.V2RuntimeOverrideRelativeOffset),
+            95_000);
+        Assert.AreEqual(95_000u, RuntimePcfPacket.ReadBank6RuntimeOverrideMw(bank6));
+        Assert.IsNull(RuntimePcfPacket.ReadBank7RuntimeOverrideMw(bank6));
+
+        byte[] bank7 = RuntimePcfPacket.BuildV2GetRequest(RuntimePcfPacket.V2Bank7Type);
+        BinaryPrimitives.WriteUInt32LittleEndian(
+            bank7.AsSpan(RuntimePcfPacket.V2HeaderBytes + RuntimePcfPacket.V2RuntimeOverrideRelativeOffset),
+            85_000);
+        Assert.AreEqual(85_000u, RuntimePcfPacket.ReadBank7RuntimeOverrideMw(bank7));
+        Assert.IsNull(RuntimePcfPacket.ReadBank6RuntimeOverrideMw(bank7));
+    }
+
+    [TestMethod]
+    public void MainViewModel_PropagatesBaselineAndHigherPriorityOverrideFromGpuPowerCapState()
+    {
+        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+        typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, Dispatcher.CurrentDispatcher);
+        var publish = typeof(MainViewModel).GetMethod("PublishGpuPowerCapRange", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+        var changed = new HashSet<string>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is not null)
+                changed.Add(e.PropertyName);
+        };
+
+        var state = new GpuPowerCapState(
+            "gpu0",
+            MaximumWatts: 140,
+            EnforcedMilliwatts: 85_000,
+            CapMilliwatts: 95_000,
+            ManagedCap: true,
+            MinimumWatts: 5,
+            UnoverriddenBaselineMilliwatts: 115_000,
+            HigherPriorityOverrideMilliwatts: 85_000,
+            HigherPriorityOverrideBank: 7);
+
+        publish.Invoke(vm, [state]);
+
+        Assert.AreEqual(115, vm.GpuPolicyBaselineWatts);
+        Assert.IsTrue(vm.HasHigherPriorityGpuOverride);
+        Assert.Contains("85", vm.GpuOverrideWarningText);
+        Assert.DoesNotContain("Bank", vm.GpuOverrideWarningText);
+        Assert.Contains(nameof(MainViewModel.GpuPolicyBaselineWatts), changed);
+        Assert.Contains(nameof(MainViewModel.HasHigherPriorityGpuOverride), changed);
+        Assert.Contains(nameof(MainViewModel.GpuOverrideWarningText), changed);
+    }
+
+    [TestMethod]
+    public void WindowsRawRmSession_DoesNotUnloadProcessWideNvApiOnDispose()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "PreySense.slnx")))
+            dir = dir.Parent;
+        Assert.IsNotNull(dir);
+        string src = File.ReadAllText(Path.Combine(dir.FullName, "PreySense.GpuPower", "Runtime.Windows", "WindowsRawRmSession.cs"));
+        Assert.DoesNotContain("NativeLibrary.Free", src);
+        Assert.DoesNotContain("NvAPI_Unload", src);
+    }
+
+    [TestMethod]
+    public void NonErm4System_DefaultsGpuPowerCapToMaxVbiosAcrossAllModesAndGames()
+    {
+        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+        typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, Dispatcher.CurrentDispatcher);
+        vm.TuningConfigurationReader = () => new PreySenseConfig
+        {
+            Tuning = new() { Erm4GpuProfilesSupported = false }
+        };
+
+        typeof(MainViewModel).GetProperty(nameof(MainViewModel.GpuMaxVbiosWatts))!
+            .SetValue(vm, 140);
+
+        for (int modeIndex = 0; modeIndex < 5; modeIndex++)
+            Assert.AreEqual(140, vm.ResolveDefaultGpuPowerCapTarget(modeIndex, customWatts: null));
+
+        Assert.AreEqual(95, vm.ResolveDefaultGpuPowerCapTarget(2, customWatts: 95));
+
+        var game = new GameProfile { PowerMode = 1 };
+        Assert.AreEqual(140, vm.GetGameGpuCapTarget(game));
+
+        var state = new GpuPowerCapState("gpu0", MaximumWatts: 150, EnforcedMilliwatts: 115_000, CapMilliwatts: null, ManagedCap: false);
+        typeof(MainViewModel).GetMethod("PublishGpuPowerCapRange", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(vm, [state]);
+
+        for (int modeIndex = 0; modeIndex < 5; modeIndex++)
+            Assert.AreEqual(150, vm.ResolveDefaultGpuPowerCapTarget(modeIndex, customWatts: null));
+        Assert.AreEqual(150, vm.GetGameGpuCapTarget(game));
+    }
+
+    [TestMethod]
+    public void Erm4System_RetainsPerModeFactoryBaselinesForGpuPowerCap()
+    {
+        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+        typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, Dispatcher.CurrentDispatcher);
+        vm.TuningConfigurationReader = () => new PreySenseConfig
+        {
+            Tuning = new()
+            {
+                Erm4GpuProfilesSupported = true,
+                FactoryDefaults = new()
+                {
+                    ["Quiet"] = new() { CpuPl1Watts = 25, CpuPl2Watts = 35, TauSeconds = 28, GpuWatts = 60, GpuDeltaWatts = 0, GpuDynamicBoostWatts = 0, PlatformPowerOffsetWatts = 0 },
+                    ["Eco"] = new() { CpuPl1Watts = 25, CpuPl2Watts = 35, TauSeconds = 28, GpuWatts = 65, GpuDeltaWatts = 0, GpuDynamicBoostWatts = 5, PlatformPowerOffsetWatts = 0 },
+                    ["Balanced"] = new() { CpuPl1Watts = 35, CpuPl2Watts = 55, TauSeconds = 28, GpuWatts = 115, GpuDeltaWatts = 15, GpuDynamicBoostWatts = 15, PlatformPowerOffsetWatts = 0 },
+                    ["Performance"] = new() { CpuPl1Watts = 45, CpuPl2Watts = 70, TauSeconds = 28, GpuWatts = 130, GpuDeltaWatts = 25, GpuDynamicBoostWatts = 20, PlatformPowerOffsetWatts = 0 },
+                    ["Turbo"] = new() { CpuPl1Watts = 55, CpuPl2Watts = 80, TauSeconds = 28, GpuWatts = 140, GpuDeltaWatts = 35, GpuDynamicBoostWatts = 20, PlatformPowerOffsetWatts = 0 }
+                }
+            }
+        };
+
+        var state = new GpuPowerCapState("gpu0", MaximumWatts: 150, EnforcedMilliwatts: 115_000, CapMilliwatts: null, ManagedCap: false);
+        typeof(MainViewModel).GetMethod("PublishGpuPowerCapRange", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(vm, [state]);
+
+        Assert.AreEqual(65, vm.ResolveDefaultGpuPowerCapTarget(0, customWatts: null));
+        Assert.AreEqual(60, vm.ResolveDefaultGpuPowerCapTarget(1, customWatts: null));
+        Assert.AreEqual(115, vm.ResolveDefaultGpuPowerCapTarget(2, customWatts: null));
+        Assert.AreEqual(140, vm.ResolveDefaultGpuPowerCapTarget(4, customWatts: null));
+        Assert.AreEqual(100, vm.ResolveDefaultGpuPowerCapTarget(2, customWatts: 100));
+    }
+
+    [TestMethod]
+    public void HasActiveGpuPowerCap_DetectsLeftoverSessionCapFromGpuPowerCapState()
+    {
+        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+        typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, Dispatcher.CurrentDispatcher);
+
+        Assert.IsFalse(vm.HasActiveGpuPowerCap);
+
+        var leftover = new GpuPowerCapState("gpu0", MaximumWatts: 140, EnforcedMilliwatts: 90_000, CapMilliwatts: 90_000, ManagedCap: false);
+        typeof(MainViewModel).GetMethod("PublishGpuPowerCapRange", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(vm, [leftover]);
+
+        Assert.IsTrue(vm.HasActiveGpuPowerCap);
+
+        var cleared = new GpuPowerCapState("gpu0", MaximumWatts: 140, EnforcedMilliwatts: 115_000, CapMilliwatts: null, ManagedCap: false);
+        typeof(MainViewModel).GetMethod("PublishGpuPowerCapRange", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(vm, [cleared]);
+
+        Assert.IsFalse(vm.HasActiveGpuPowerCap);
+    }
+
+    [TestMethod]
+    public void RefreshGpuPowerCapAsync_CoalescesInFlightReadsAndSkipsWhenDisposed()
+    {
+        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+        var tcs = new TaskCompletionSource();
+        typeof(MainViewModel).GetField("_gpuPowerCapRefreshTask", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, tcs.Task);
+
+        Assert.AreSame(tcs.Task, vm.RefreshGpuPowerCapAsync());
+
+        typeof(MainViewModel).GetField("_disposed", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, true);
+        Assert.IsTrue(vm.RefreshGpuPowerCapAsync().IsCompletedSuccessfully);
+        tcs.SetResult();
+    }
+
+    private sealed class FakeRuntimeTransport(RuntimeObservation observation) : IRuntimeTransport
+    {
+        public Task<RuntimeObservation> ReadAsync(string? identity, CancellationToken token) => Task.FromResult(observation);
+        public Task SetPcfRuntimeAsync(string identity, uint target, CancellationToken token) => Task.CompletedTask;
+        public Task SetRawF7Async(string identity, uint target, CancellationToken token) => Task.CompletedTask;
+        public void Dispose() { }
+    }
+
+    private sealed class FakeRuntimeRecovery : IRuntimeRecovery
+    {
+        public RecoveryAssessment Inspect() => new(default, "ok");
+        public void Prepare(string identity, uint target, RuntimeObservation original) { }
+        public void Record(RuntimeState state, string details) { }
+    }
+}

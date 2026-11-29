@@ -46,7 +46,6 @@ public class CpuBoostTuningSwitchTests
             Assert.AreEqual(enabled && active ? 1 : 0, writes);
             Assert.IsFalse(saved.ApplyCpuLimits);
             Assert.IsNull(saved.GpuRuntimeLimitWatts);
-            Assert.IsFalse(saved.ApplyGpuClockOffsets);
             Assert.AreEqual(active ? (byte)5 : (byte)1, hardware.CurrentPowerMode);
         }
         finally { Directory.Delete(folder, true); }

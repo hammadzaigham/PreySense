@@ -26,7 +26,6 @@ public sealed class AcerEcLightingDevice : IDisposable
     public bool IsKeyboard => SideSelector == 0;
     public int SideSelector { get; }
     public int LedCount { get; }
-    public bool ModesAffectAllLightbars => !IsKeyboard;
 
     private AcerEcLightingDevice(string path, AcerEcLightingCapabilities capabilities, int sideSelector, int count)
         : this(capabilities, sideSelector, count, null, null, null)

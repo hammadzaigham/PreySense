@@ -40,18 +40,18 @@ public static class SliderDebounce
         if (target is not Slider slider) return;
         if ((bool)e.NewValue)
         {
-            slider.PreviewMouseLeftButtonUp += Released;
-            slider.LostMouseCapture += Released;
-            slider.PreviewKeyUp += KeyReleased;
+            slider.AddHandler(UIElement.PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler(Released), true);
+            slider.AddHandler(UIElement.LostMouseCaptureEvent, new MouseEventHandler(Released), true);
+            slider.AddHandler(UIElement.PreviewKeyUpEvent, new KeyEventHandler(KeyReleased), true);
             slider.LostKeyboardFocus += Released;
             slider.Unloaded += Released;
         }
         else
         {
             Flush(slider);
-            slider.PreviewMouseLeftButtonUp -= Released;
-            slider.LostMouseCapture -= Released;
-            slider.PreviewKeyUp -= KeyReleased;
+            slider.RemoveHandler(UIElement.PreviewMouseLeftButtonUpEvent, new MouseButtonEventHandler(Released));
+            slider.RemoveHandler(UIElement.LostMouseCaptureEvent, new MouseEventHandler(Released));
+            slider.RemoveHandler(UIElement.PreviewKeyUpEvent, new KeyEventHandler(KeyReleased));
             slider.LostKeyboardFocus -= Released;
             slider.Unloaded -= Released;
         }

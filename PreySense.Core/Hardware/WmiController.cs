@@ -311,16 +311,6 @@ namespace PreySense.Helpers
             }
         }
 
-
-
-
-        public int? GetKeyboardBrightness()
-        {
-            // RGB is controlled through ENEK HID. ACPI-WMI has no verified
-            // keyboard-brightness contract, so return cached state.
-            return Math.Clamp((int)_brightness, 0, 100);
-        }
-
         public void NoteBrightness(byte brightness)
         {
             _brightness = (byte)Math.Clamp((int)brightness, 0, 100);

@@ -19,6 +19,13 @@ public partial class MainViewModel
     internal Func<GameGpuProfile, DriverTuningResult>? GameGpuProfileRestorer { get; set; }
     internal Func<byte, Task<bool>>? GameModeSwitcher { get; set; }
 
+    internal int? GetGameGpuCapTarget(GameProfile game)
+    {
+        int? legacyTarget = game.HasGpuOffsets && GpuBasePowerWatts is int gpuBase
+            ? gpuBase + game.GpuDeltaWatts + game.GpuDynamicBoostWatts : game.GpuPowerWatts;
+        return ResolveDefaultGpuPowerCapTarget(GpuModeIndex(game.PowerMode), game.GpuPowerCapWatts, legacyTarget);
+    }
+
     internal bool TryCreateGameTuningPlan(GameProfile game, out GameTuningPlan plan, out string status)
     {
         plan = default;
@@ -27,6 +34,7 @@ public partial class MainViewModel
         var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
         bool applyCpu = tuning.EnableCpuPowerLimitControl && game.ApplyCpuLimits;
         bool applyGpu = tuning.EnableGpuPowerLimitControl && game.ApplyGpuLimits;
+        int? gpuCap = applyGpu ? game.GpuPowerCapWatts : null;
         bool applyBoost = tuning.EnableCpuBoostTuningControl && game.ApplyCpuBoost;
         tuning.FactoryDefaults.TryGetValue(ProfileManager.ModeToProfileName(game.PowerMode), out var factory);
         if ((applyCpu || applyGpu) && (!IsHardwareTuningEnabled || !tuning.HasFactoryDefaults || factory is null))
@@ -40,7 +48,10 @@ public partial class MainViewModel
         if (applyBoost && game.CpuBoostMode is < 0 or > 6)
         { status = "Choose a CPU boost option."; return false; }
         GpuPowerOffsets? gpuOffsets = null;
-        if (applyGpu)
+        if (gpuCap is < 5 or > 999)
+        { status = "GPU power limit is out of range."; return false; }
+        bool applyLegacyGpu = applyGpu && gpuCap is null;
+        if (applyLegacyGpu)
         {
             if (game.HasGpuOffsets)
             {
@@ -53,15 +64,18 @@ public partial class MainViewModel
             else if (game.GpuPowerWatts is not int watts || !TryResolveGpuTarget(game.PowerMode, watts, out _, out status))
             { if (status.Length == 0) status = "Enter supported GPU offsets."; return false; }
         }
-        bool restoreCpu = applyCpu || (applyGpu && tuning.EnableCpuPowerLimitControl && saved.ApplyCpuLimits);
+        bool restoreCpu = applyCpu || (applyLegacyGpu && tuning.EnableCpuPowerLimitControl && saved.ApplyCpuLimits);
         int pl1 = (saved.ApplyCpuLimits ? saved.CpuPl1Watts ?? factory.CpuPl1Watts : factory.CpuPl1Watts) ?? 0;
         int pl2 = (saved.ApplyCpuLimits ? saved.CpuPl2Watts ?? factory.CpuPl2Watts : factory.CpuPl2Watts) ?? 0;
         int tau = (saved.ApplyCpuLimits ? saved.TauSeconds ?? factory.TauSeconds : factory.TauSeconds) ?? 0;
         if (restoreCpu && (pl1 is < 5 or > 300 || pl2 < pl1 || pl2 > 300 || tau is < 0 or > 449))
         { status = "The saved CPU profile cannot be restored."; return false; }
         plan = new(new(game.PowerMode, game.CpuPl1Watts ?? 0, game.CpuPl2Watts ?? 0, game.TauSeconds ?? 0,
-                applyGpu && gpuOffsets is null ? game.GpuPowerWatts : null, ApplyCpuLimits: applyCpu, GpuOffsets: gpuOffsets),
-            new(game.PowerMode, pl1, pl2, tau, ApplyCpuLimits: restoreCpu),
+                applyLegacyGpu && gpuOffsets is null ? game.GpuPowerWatts : null, ApplyCpuLimits: applyCpu,
+                GpuOffsets: gpuOffsets, GpuPowerCapWatts: gpuCap, ManageGpuPowerCap: tuning.EnableGpuPowerLimitControl),
+            new(game.PowerMode, pl1, pl2, tau, ApplyCpuLimits: restoreCpu,
+                GpuPowerCapWatts: tuning.EnableGpuPowerLimitControl ? saved.GpuPowerCapWatts : null,
+                ManageGpuPowerCap: tuning.EnableGpuPowerLimitControl),
             applyBoost ? game.CpuBoostMode ?? CpuBoostModeForMode(game.PowerMode) : null);
         return true;
     }
@@ -91,7 +105,7 @@ public partial class MainViewModel
 
     internal DriverTuningResult ExecuteGameTuningPlan(GameTuningPlan plan)
     {
-        var applied = ExecuteRequestedTuning(plan.Apply, false, null);
+        var applied = ExecuteRequestedTuning(plan.Apply);
         if (!applied.Success) return applied;
         if (plan.CpuBoost is int boost && !(CpuBoostWriter ?? PowerLimitController.SetCpuBoost)(boost))
             return new(false, "Could not apply CPU boost.");
@@ -163,7 +177,7 @@ public partial class MainViewModel
         }
         try
         {
-            var cpu = ExecuteRequestedTuning(plan.Restore, false, null);
+            var cpu = ExecuteRequestedTuning(plan.Restore);
             if (!cpu.Success) errors.Add(cpu.Status);
         }
         catch (Exception ex) { errors.Add(ex.Message); }

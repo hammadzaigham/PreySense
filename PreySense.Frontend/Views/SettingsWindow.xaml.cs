@@ -30,13 +30,12 @@ namespace PreySense.Frontend.Views
             SettingsScroll.MaxHeight = Math.Max(240, MaxHeight - 56);
         }
 
-        private async void BtnOpenTuningSettings_Click(object sender, RoutedEventArgs e)
+        private void BtnOpenTuningSettings_Click(object sender, RoutedEventArgs e)
         {
             if (_openingTuningSettings || DataContext is not ViewModels.MainViewModel vm || !vm.IsHardwareTuningEnabled) return;
             _openingTuningSettings = true;
             try
             {
-                await vm.RefreshProchotLockStateAsync();
                 if (!IsLoaded || !IsVisible || !vm.IsHardwareTuningEnabled) return;
                 bool previousSuppression = App.SuppressAutoHide;
                 App.SuppressAutoHide = true;

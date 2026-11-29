@@ -20,9 +20,6 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
     /// <summary>Test hook: when &gt;= 0, overrides <see cref="LiveModeSettleMilliseconds"/>.</summary>
     internal static int LiveModeSettleOverrideMilliseconds { get; set; } = -1;
 
-    public int? ProchotOffsetCelsius { get; private set; }
-    public bool? ProchotOffsetLocked { get; private set; }
-    public int? TjMaxCelsius { get; private set; }
     public int? StaticCpuPl1Watts { get; private set; }
     public int? StaticCpuPl2Watts { get; private set; }
 
@@ -36,7 +33,7 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
         if (!backend.IsInitialized)
             throw new InvalidOperationException("CPU driver is not ready.");
 
-        CaptureProchotAndStaticCpu();
+        CaptureStaticCpu();
         bool? cpuBoost = backend.ReadMsr(0x1A0, out ulong miscEnable) ? (miscEnable & (1UL << 38)) == 0 : null;
 
         Dictionary<string, ModeTuningConfig> captured;
@@ -59,12 +56,8 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
         return captured;
     }
 
-    private void CaptureProchotAndStaticCpu()
+    private void CaptureStaticCpu()
     {
-        var prochot = new CpuProchotController(backend).Read();
-        ProchotOffsetCelsius = prochot?.OffsetCelsius;
-        ProchotOffsetLocked = prochot?.Locked;
-        TjMaxCelsius = prochot?.TjMaxCelsius;
         var staticLimits = new CpuPowerLimitController(backend).ReadMsrPowerLimits();
         if (!staticLimits.Success || staticLimits.Pl1Watts < 5 || staticLimits.Pl2Watts < staticLimits.Pl1Watts)
             throw new InvalidOperationException("Could not read factory CPU power limits.");

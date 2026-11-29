@@ -256,8 +256,6 @@ public class AutomaticDriverTuningTests
         config.Tuning.Turbo.CpuPl1Watts = 66;
         config.Tuning.Turbo.CpuPl2Watts = 99;
         config.Tuning.Turbo.TauSeconds = 28;
-        config.Tuning.ApplyProchotOffset = true;
-        config.Tuning.ProchotOffsetCelsius = 11;
         var hw = new MockHardwareService();
         Assert.AreNotEqual((byte)5, hw.CurrentPowerMode);
         var vm = Create(config);
@@ -275,7 +273,6 @@ public class AutomaticDriverTuningTests
         Assert.AreEqual(66, captured.Value.Pl1);
         Assert.AreEqual(99, captured.Value.Pl2);
         Assert.AreEqual(28, captured.Value.Tau);
-        Assert.AreEqual(11, captured.Value.ProchotOffsetCelsius);
         Assert.IsTrue(captured.Value.ApplyCpuLimits);
         Assert.IsFalse(captured.Value.ApplyGpuLimits);
     }
@@ -289,7 +286,7 @@ public class AutomaticDriverTuningTests
         typeof(MainViewModel).GetField("_hw", BindingFlags.NonPublic | BindingFlags.Instance)!
             .SetValue(vm, hw);
         vm.DriverTuningExecutor = _ => new(true, "verified");
-        Assert.IsTrue(await vm.ApplyTuningProfileAsync(5, 60, 100, 56, null, false, 10, true,
+        Assert.IsTrue(await vm.ApplyTuningProfileAsync(5, 60, 100, 56, null, false,
             applyCpuLimits: true));
         Assert.AreEqual(before, hw.CurrentPowerMode);
     }

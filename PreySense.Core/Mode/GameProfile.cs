@@ -14,6 +14,7 @@ public sealed class GameProfile
     public int? CpuPl2Watts { get; set; }
     public int? TauSeconds { get; set; }
     public bool ApplyGpuLimits { get; set; }
+    public int? GpuPowerCapWatts { get; set; }
     public int? GpuPowerWatts { get; set; }
     public int? GpuDeltaWatts { get; set; }
     public int? GpuDynamicBoostWatts { get; set; }

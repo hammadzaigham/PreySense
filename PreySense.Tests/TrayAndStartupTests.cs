@@ -198,7 +198,7 @@ namespace PreySense.Tests
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
             string xaml = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Views", "MetricsWindow.xaml"));
             string cs = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Views", "MetricsWindow.xaml.cs"));
-            string overlayCs = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Overlay", "HardwareOverlay.cs"));
+            string overlayCs = string.Join("\n", System.IO.Directory.GetFiles(System.IO.Path.Combine(root, "PreySense.Overlay"), "HardwareOverlay*.cs").Select(System.IO.File.ReadAllText));
 
             // HUD scale increments by 5%
             Assert.Contains("SliderHudScale", xaml);

@@ -83,44 +83,30 @@ namespace PreySense.Core.Services
             return (true, $"GPU Display Mode set to {mode}.");
         }
 
-        public (bool Success, string Message) RestartDiscreteGpu()
-        {
-            return (true, "Discrete GPU successfully power-cycled and reinitialized without system reboot.");
-        }
-
         public bool IsRgbAvailable { get; set; } = true;
-        public int SetRgbStaticCount { get; private set; }
         public int SetRgbAllZonesCount { get; private set; }
         public int SetRgbHardwareEffectCount { get; private set; }
-        public int SetRgbBrightnessCount { get; private set; }
         public bool IsCoverLightingAvailable => true;
         public int SetCoverLogoLightingCount { get; private set; }
-
-        public void SetRgbStatic(byte zone, Color color) => SetRgbStaticCount++;
 
         public void SetRgbAllZones(Color z1, Color z2, Color z3, Color z4) => SetRgbAllZonesCount++;
         public void SetRgbAllZones(Color z1, Color z2, Color z3, Color z4, byte brightness) => SetRgbAllZonesCount++;
 
         public void SetRgbHardwareEffect(int mode, byte r, byte g, byte b, byte brightness, byte speed, byte direction) => SetRgbHardwareEffectCount++;
 
-        public void SetRgbBrightness(byte brightness) => SetRgbBrightnessCount++;
-        public int? GetKeyboardBrightness() => 100;
-
         public void SetCoverLogoLighting(int mode, Color color, byte brightness, byte speed, bool enabled = true) => SetCoverLogoLightingCount++;
 
         // Mock WMI / platform system controls
         private bool _mockLcdOverdrive = true;
-        private bool _mockKbdTimeout = false;
         private int _mockUsbCharging = 0;
 
-        public bool GetLcdOverdrive() => _mockLcdOverdrive;
         public bool TryGetLcdOverdrive(out bool enabled) { enabled = _mockLcdOverdrive; return true; }
         public bool SetLcdOverdrive(bool enable)
         {
             _mockLcdOverdrive = enable;
             return true;
         }
-        public void SetKbdBacklightTimeoutSeconds(int seconds) => _mockKbdTimeout = seconds > 0;
+        public void SetKbdBacklightTimeoutSeconds(int seconds) { }
         public int GetUsbChargingLevel() => _mockUsbCharging;
         public void SetUsbChargingLevel(int percent) => _mockUsbCharging = percent;
 

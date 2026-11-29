@@ -12,8 +12,8 @@ namespace PreySense.Frontend.ViewModels;
 public partial class MainViewModel
 {
     internal readonly record struct DriverTuningRequest(byte Mode, int Pl1, int Pl2, int Tau,
-        int? GpuRuntimeLimitWatts = null, int? ProchotOffsetCelsius = null,
-        bool ApplyCpuLimits = true, bool RestoreMsrToStaticFloor = false, GpuPowerOffsets? GpuOffsets = null)
+        int? GpuRuntimeLimitWatts = null,
+        bool ApplyCpuLimits = true, bool RestoreMsrToStaticFloor = false, GpuPowerOffsets? GpuOffsets = null, int? GpuPowerCapWatts = null, bool ManageGpuPowerCap = false)
     {
         public bool ApplyGpuLimits => GpuOffsets is not null || GpuRuntimeLimitWatts.HasValue;
     }
@@ -32,12 +32,8 @@ public partial class MainViewModel
             ? initialConfig
             : TuningStore.GetCurrent()).Tuning;
         RefreshFactoryTuningFlags(t);
-        ProchotOffsetCelsius = t.ProchotOffsetCelsius;
-        IsProchotOffsetLocked = t.FactoryProchotOffsetLocked == true;
-        IsProchotOffsetEnabled = t.ApplyProchotOffset && !IsProchotOffsetLocked;
         EnableCpuPowerLimitControl = t.EnableCpuPowerLimitControl;
         EnableGpuPowerLimitControl = t.EnableGpuPowerLimitControl;
-        EnableGpuOverclockingControl = t.EnableGpuOverclockingControl;
         EnableCpuBoostTuningControl = t.EnableCpuBoostTuningControl;
 
         void ApplyEditor(int index, Action<ModeTuningConfig> assign)
@@ -102,8 +98,8 @@ public partial class MainViewModel
     {
         if (request.Mode is not (0 or 1 or 4 or 5 or 6))
             return new(false, "Invalid power mode.");
-        if (!request.ApplyCpuLimits && !request.ApplyGpuLimits && request.ProchotOffsetCelsius is null)
-            return new(false, "Turn on CPU limits, GPU limits, or PROCHOT first.");
+        if (!request.ApplyCpuLimits && !request.ApplyGpuLimits)
+            return new(false, "Turn on CPU limits, GPU limits, or CPU boost first.");
         if (request.ApplyCpuLimits &&
             (request.Pl1 is < 5 or > 300 || request.Pl2 < request.Pl1 || request.Pl2 > 300 || request.Tau is < 0 or > 449))
             return new(false, "CPU limits are out of range.");
@@ -112,17 +108,12 @@ public partial class MainViewModel
         if (request.GpuRuntimeLimitWatts is int requestedGpuWatts &&
             (requestedGpuWatts < minGpu || requestedGpuWatts > maxGpu))
             return new(false, "GPU limit is out of range.");
-        if (request.ProchotOffsetCelsius is < 0 or > 63)
-            return new(false, "PROCHOT offset must be between 0 and 63°C.");
         if (request.GpuOffsets is { } direct && (!direct.IsValid || direct.DeltaWatts % 5 != 0
             || !DriverFactoryCalibration.IsLegalGpuDynamicBoost(direct.DynamicBoostWatts) || direct.PlatformOffsetWatts % 5 != 0))
             return new(false, "GPU offsets are outside the supported Acer profile range or step.");
         if (DriverTuningExecutor is not null) return DriverTuningExecutor(request);
         var backend = CpuDriverRuntime.Backend ?? throw new InvalidOperationException(CpuDriverRuntime.Status);
         var cpu = CpuDriverRuntime.PowerLimits ?? throw new InvalidOperationException(CpuDriverRuntime.Status);
-        var prochot = new CpuProchotController(backend);
-        if (request.ProchotOffsetCelsius is int requestedOffset && !prochot.CanSetOffset(requestedOffset, out string preflight))
-            return new(false, preflight);
         ulong mchbar = 0;
         if (request.ApplyCpuLimits && !backend.TryReadMchbar(out mchbar))
             return new(false, "Could not find CPU power registers.");
@@ -161,11 +152,6 @@ public partial class MainViewModel
                 return new(false, result.Status);
         }
 
-        if (request.ProchotOffsetCelsius is int offset)
-        {
-            if (!prochot.TrySetOffset(offset, out string prochotStatus))
-                return new(false, prochotStatus);
-        }
         return new(true, "Applied and read back successfully.");
     }
 
@@ -178,23 +164,23 @@ public partial class MainViewModel
             5 => tuning.Turbo, 6 => tuning.Eco, _ => throw new ArgumentOutOfRangeException(nameof(mode))
         };
         bool applyCpuLimits = tuning.EnableCpuPowerLimitControl && profile.ApplyCpuLimits;
-        int? prochot = tuning.ApplyProchotOffset && !IsProchotOffsetLocked ? tuning.ProchotOffsetCelsius : null;
-        int? gpuRuntime = tuning.EnableGpuPowerLimitControl && !profile.ApplyGpuLimits ? profile.GpuRuntimeLimitWatts : null;
-        var gpuOffsets = tuning.EnableGpuPowerLimitControl && profile.ApplyGpuLimits && profile.HasGpuLimitValues
+        int? gpuPowerCap = tuning.EnableGpuPowerLimitControl ? profile.GpuPowerCapWatts : null;
+        int? gpuRuntime = gpuPowerCap is null && tuning.EnableGpuPowerLimitControl && !profile.ApplyGpuLimits ? profile.GpuRuntimeLimitWatts : null;
+        var gpuOffsets = gpuPowerCap is null && tuning.EnableGpuPowerLimitControl && profile.ApplyGpuLimits && profile.HasGpuLimitValues
             ? new GpuPowerOffsets(profile.GpuDeltaWatts!.Value, profile.GpuDynamicBoostWatts!.Value, profile.PlatformPowerOffsetWatts!.Value) : null;
-        if (tuning.EnableGpuPowerLimitControl && profile.ApplyGpuLimits && gpuOffsets is null)
+        if (gpuPowerCap is null && tuning.EnableGpuPowerLimitControl && profile.ApplyGpuLimits && gpuOffsets is null)
             return new(false, "Set all GPU offsets before applying.");
-        bool applyClockOffsets = tuning.EnableGpuOverclockingControl && profile.ApplyGpuClockOffsets;
-        if (applyClockOffsets && !profile.HasGpuClockValues)
-            return new(false, "Set GPU core and memory offsets before applying.");
-        DriverTuningResult ApplyProfile(DriverTuningRequest request) => ExecuteRequestedTuning(request with { GpuOffsets = gpuOffsets },
-            applyClockOffsets, profile.HasGpuClockValues
-                ? new(profile.GpuCoreClockOffsetMhz!.Value, profile.GpuMemoryClockOffsetMhz!.Value) : null);
+        DriverTuningResult ApplyProfile(DriverTuningRequest request) => ExecuteRequestedTuning(request with
+        {
+            GpuOffsets = gpuOffsets,
+            GpuPowerCapWatts = gpuPowerCap,
+            ManageGpuPowerCap = true
+        });
         if (!applyCpuLimits && !gpuRuntime.HasValue && gpuOffsets is null)
         {
             if (!_hw.SetPowerMode(mode))
                 return new(false, "Could not switch Acer mode.");
-            return ApplyProfile(new(mode, 0, 0, 0, null, prochot, false));
+            return ApplyProfile(new(mode, 0, 0, 0, null, false));
         }
         if (!profile.HasValues)
             return _hw.SetPowerMode(mode) ? new(true, "Acer mode selected.")
@@ -204,7 +190,7 @@ public partial class MainViewModel
             return new(false, "Could not switch Acer mode.");
         return ApplyProfile(new(mode,
             profile.CpuPl1Watts ?? 0, profile.CpuPl2Watts ?? 0, profile.TauSeconds ?? 0,
-            gpuRuntime, prochot, applyCpuLimits));
+            gpuRuntime, applyCpuLimits));
     }
 
     internal DriverTuningResult RestoreSavedPowerMode(byte mode)
@@ -253,15 +239,11 @@ public partial class MainViewModel
                 profile.ApplyCpuBoost = false;
                 profile.GpuWatts = null;
                 profile.GpuRuntimeLimitWatts = null;
+                profile.GpuPowerCapWatts = null;
                 profile.GpuDeltaWatts = profile.GpuDynamicBoostWatts = profile.PlatformPowerOffsetWatts = null;
                 profile.ApplyCpuLimits = false;
                 profile.ApplyGpuLimits = false;
-                profile.ApplyGpuClockOffsets = false;
-                profile.GpuCoreClockOffsetMhz = null;
-                profile.GpuMemoryClockOffsetMhz = null;
             }
-            cfg.Tuning.ProchotOffsetCelsius = null;
-            cfg.Tuning.ApplyProchotOffset = false;
         });
         RefreshFactoryTuningFlags();
     }
@@ -270,35 +252,27 @@ public partial class MainViewModel
     {
         for (int i = 0; i < 5; i++)
             ResetModeToCapturedFactoryDefaults(i);
-        var tuning = TuningStore.GetCurrent().Tuning;
-        ProchotOffsetCelsius = tuning.FactoryProchotOffsetCelsius;
-        IsProchotOffsetLocked = tuning.FactoryProchotOffsetLocked == true;
-        IsProchotOffsetEnabled = false;
     }
 
     internal async Task<bool> ApplyTuningProfileAsync(byte mode, int pl1, int pl2, int tau,
-        int? gpuRuntimeLimitWatts, bool persist, int? prochotOffsetCelsius = null, bool applyProchotOffset = false,
+        int? gpuRuntimeLimitWatts, bool persist,
         bool applyCpuLimits = true, bool persistApplySwitches = true,
         bool restoreMsrToStaticFloor = false,
-        PreySense.Gpu.GpuClockOffsets? clockOffsets = null, bool applyGpuClockOffsets = false, bool applyCpuBoost = false, GpuPowerOffsets? gpuOffsets = null)
+        bool applyCpuBoost = false, GpuPowerOffsets? gpuOffsets = null,
+        int? gpuPowerCapWatts = null, bool manageGpuPowerCap = false)
     {
-        applyProchotOffset &= !IsProchotOffsetLocked;
-        if (applyProchotOffset && prochotOffsetCelsius is null)
-        {
-            DiagnosticMessage = "Enter a PROCHOT offset, or turn its switch off.";
-            return false;
-        }
         if (!IsHardwareTuningEnabled || IsBusy)
         {
             DiagnosticMessage = IsBusy ? "Tuning is busy. Try again in a moment." : "Tuning is unavailable until factory defaults are ready.";
             AppLogger.Error($"[Tuning] {DiagnosticMessage}");
             return false;
         }
-        if (!applyCpuLimits && !gpuRuntimeLimitWatts.HasValue && gpuOffsets is null && !applyProchotOffset && !applyGpuClockOffsets && applyCpuBoost)
+        bool hasPowerCapOperation = manageGpuPowerCap && (gpuPowerCapWatts.HasValue || HasActiveGpuPowerCap);
+        if (!applyCpuLimits && !gpuRuntimeLimitWatts.HasValue && gpuOffsets is null && !hasPowerCapOperation && applyCpuBoost)
             return await ApplyCpuBoostOnlyAsync(mode, persist, persistApplySwitches);
-        if (!applyCpuLimits && !gpuRuntimeLimitWatts.HasValue && gpuOffsets is null && !applyProchotOffset && !applyGpuClockOffsets)
+        if (!applyCpuLimits && !gpuRuntimeLimitWatts.HasValue && gpuOffsets is null && !hasPowerCapOperation)
         {
-            if (!persist) { DiagnosticMessage = "Turn on CPU limits, GPU limits, GPU overclocking, or PROCHOT first."; return false; }
+            if (!persist) { DiagnosticMessage = "Turn on CPU limits, GPU limits, or CPU boost first."; return false; }
             if (!await TryEnterModeSwitchGateAsync()) return false;
             IsBusy = true;
             try
@@ -309,10 +283,13 @@ public partial class MainViewModel
                     var profile = mode switch { 0 => cfg.Tuning.Quiet, 1 => cfg.Tuning.Balanced,
                         4 => cfg.Tuning.Performance, 5 => cfg.Tuning.Turbo, 6 => cfg.Tuning.Eco,
                         _ => throw new ArgumentOutOfRangeException(nameof(mode)) };
-                    profile.ApplyCpuLimits = profile.ApplyGpuClockOffsets = profile.ApplyCpuBoost = false;
+                    profile.ApplyCpuLimits = profile.ApplyCpuBoost = false;
                     profile.GpuRuntimeLimitWatts = null;
+                    if (manageGpuPowerCap)
+                    {
+                        profile.GpuPowerCapWatts = null;
+                    }
                     profile.ApplyGpuLimits = false;
-                    cfg.Tuning.ApplyProchotOffset = false;
                 }));
                 DiagnosticMessage = "Saved. Disabled tuning sections were skipped.";
                 return true;
@@ -329,10 +306,14 @@ public partial class MainViewModel
         IsBusy = true;
         try
         {
+            if (manageGpuPowerCap && gpuPowerCapWatts.HasValue && await Task.Run(() => _hw.CurrentPowerMode) != mode)
+            {
+                DiagnosticMessage = "Select this Acer mode before applying its GPU power limit.";
+                return false;
+            }
             AppLogger.Log($"[Tuning] Apply mode=0x{mode:X2} CPU={(applyCpuLimits ? $"{pl1}/{pl2}/τ{tau}" : "off")} GPU={(gpuRuntimeLimitWatts.HasValue ? $"{gpuRuntimeLimitWatts}W" : "OEM dynamic")}");
             var applied = await Task.Run(() => ExecuteRequestedTuning(new(mode, pl1, pl2, tau, gpuRuntimeLimitWatts,
-                applyProchotOffset ? prochotOffsetCelsius : null, applyCpuLimits, restoreMsrToStaticFloor, gpuOffsets),
-                applyGpuClockOffsets, clockOffsets));
+                applyCpuLimits, restoreMsrToStaticFloor, gpuOffsets, gpuPowerCapWatts, manageGpuPowerCap)));
             if (!applied.Success) throw new InvalidOperationException(applied.Status);
             ActivePowerMode = await Task.Run(() => _hw.CurrentPowerMode);
             UpdateModeName(ActivePowerMode);
@@ -342,7 +323,6 @@ public partial class MainViewModel
             {
                 int boost = CpuBoostModeForMode(mode);
                 bool saveCpu = persistApplySwitches && applyCpuLimits;
-                bool saveProchot = persistApplySwitches && applyProchotOffset;
                 var store = TuningStore;
                 await Task.Run(() => store.Update(cfg =>
                 {
@@ -350,17 +330,13 @@ public partial class MainViewModel
                         4 => cfg.Tuning.Performance, 5 => cfg.Tuning.Turbo, 6 => cfg.Tuning.Eco,
                         _ => throw new ArgumentOutOfRangeException(nameof(mode)) };
                     profile.ApplyCpuLimits = saveCpu;
-                    profile.ApplyGpuClockOffsets = persistApplySwitches && applyGpuClockOffsets;
-                    if (applyGpuClockOffsets)
-                    {
-                        profile.GpuCoreClockOffsetMhz = clockOffsets!.Value.CoreMhz;
-                        profile.GpuMemoryClockOffsetMhz = clockOffsets.Value.MemoryMhz;
-                    }
                     profile.CpuPl1Watts = pl1; profile.CpuPl2Watts = pl2; profile.TauSeconds = tau;
-                    cfg.Tuning.ProchotOffsetCelsius = prochotOffsetCelsius;
-                    cfg.Tuning.ApplyProchotOffset = saveProchot;
                     profile.GpuRuntimeLimitWatts = gpuOffsets is null && persistApplySwitches ? gpuRuntimeLimitWatts : null;
-                    profile.ApplyGpuLimits = persistApplySwitches && gpuOffsets is not null;
+                    profile.ApplyGpuLimits = persistApplySwitches && (gpuOffsets is not null || (manageGpuPowerCap && gpuPowerCapWatts.HasValue));
+                    if (manageGpuPowerCap)
+                    {
+                        profile.GpuPowerCapWatts = persistApplySwitches ? gpuPowerCapWatts : null;
+                    }
                     if (gpuOffsets is not null)
                     {
                         profile.GpuDeltaWatts = gpuOffsets.DeltaWatts;
@@ -375,8 +351,6 @@ public partial class MainViewModel
                     }
                     profile.GpuWatts = gpuRuntimeLimitWatts ?? profile.GpuWatts;
                 }));
-                if (!persistApplySwitches)
-                    IsProchotOffsetEnabled = false;
             }
             DiagnosticMessage = boostOk
                 ? (persist ? "Applied and saved." : "Applied and read back successfully.")

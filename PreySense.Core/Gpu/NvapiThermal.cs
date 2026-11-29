@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace PreySense.Gpu;
 
-/// <summary>mVolt-aligned read-only thermal queries. Caller must verify D0 before invoking.</summary>
+/// <summary>Read-only NVAPI thermal queries. Caller must verify D0 before invoking.</summary>
 public static class NvapiThermal
 {
     [DllImport("nvapi64.dll", EntryPoint = "nvapi_QueryInterface", CallingConvention = CallingConvention.Cdecl)]
@@ -39,7 +39,7 @@ public static class NvapiThermal
         catch (Exception ex) { AppLogger.Log($"NVAPI thermal initialization failed: {ex.Message}"); }
     }
 
-    // mVolt RVA 0x1ddcf0: bit 30 marks a valid fixed-point sensor sample.
+    // Bit 30 marks a valid fixed-point sensor sample.
     public static float? DecodeHotspotSample(uint raw) =>
         (raw & 0x40000000) != 0 && (raw & 0xffff0000) != 0xbadf0000 &&
         (raw & 0x3fffffff) is > 0 and < 38400 ? (raw & 0x3fffffff) / 256f : null;
@@ -66,7 +66,7 @@ public static class NvapiThermal
                         BitConverter.TryWriteBytes(HotspotRequest.AsSpan(offset), (ushort)0x15);
                         BitConverter.TryWriteBytes(HotspotRequest.AsSpan(offset + 4), SensorIds[i]);
                     }
-                    // Exact read request built at mVolt RVA 0x1dda50; selected sample is entry 4 (RVA 0x2271ab).
+                    // Entry 4 carries the GPU hotspot sensor sample.
                     if (_readSensors(gpu, HotspotRequest) == 0 && BitConverter.ToUInt32(HotspotRequest, 0) == 0x11808 &&
                         BitConverter.ToUInt32(HotspotRequest, 4) == SensorIds.Length)
                     {
@@ -84,7 +84,7 @@ public static class NvapiThermal
                     Array.Clear(ChannelRequest);
                     BitConverter.TryWriteBytes(ChannelRequest.AsSpan(), 0x334c8u);
                     BitConverter.TryWriteBytes(ChannelRequest.AsSpan(8), 6u);
-                    // mVolt RVA 0x212087 -> result +0x20 -> renderer 0x804d2: MEMORY JUNCTION.
+                    // Offset 0x160 holds the memory junction temperature sample.
                     if (_readChannels(gpu, ChannelRequest) == 0 && BitConverter.ToUInt32(ChannelRequest, 0) == 0x334c8 &&
                         BitConverter.ToUInt32(ChannelRequest, 4) >= 2)
                     {

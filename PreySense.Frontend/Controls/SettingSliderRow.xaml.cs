@@ -136,6 +136,7 @@ namespace PreySense.Frontend.Controls
             set => SetValue(IsSnapToTickEnabledProperty, value);
         }
 
+        public event RoutedPropertyChangedEventHandler<double>? DraftValueChanged;
         public event RoutedPropertyChangedEventHandler<double>? ValueChanged;
 
         private void InnerSlider_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -143,6 +144,7 @@ namespace PreySense.Frontend.Controls
             var binding = System.Windows.Data.BindingOperations.GetBinding(this, ValueProperty);
             if (binding?.Mode != System.Windows.Data.BindingMode.TwoWay && Math.Abs(Value - e.NewValue) > 0.0001)
                 SetCurrentValue(ValueProperty, e.NewValue);
+            DraftValueChanged?.Invoke(this, e);
         }
 
         private void InnerSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

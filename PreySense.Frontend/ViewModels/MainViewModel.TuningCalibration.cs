@@ -38,10 +38,8 @@ public partial class MainViewModel
         Dictionary<string, ModeTuningConfig> Profiles,
         int? StaticCpuPl1Watts,
         int? StaticCpuPl2Watts,
-        int? ProchotOffsetCelsius = null,
-        bool? ProchotOffsetLocked = null,
-        int? TjMaxCelsius = null,
-        int? GpuBaselineWatts = null);
+        int? GpuBaselineWatts = null,
+        bool? Erm4GpuProfilesSupported = null);
 
     private object? _factoryCaptureSync;
     private Task? _factoryCaptureTask;
@@ -76,13 +74,14 @@ public partial class MainViewModel
             IsBusy = true;
             busyChanged = true;
             CancelPendingModeSwitch();
-            var capture = await Task.Run(CaptureDefaultsWithDriver);
+            var capture = await Task.Run(CaptureDefaultsWithDriverAsync);
             if (_disposed) return;
             var capturedTuning = new TuningConfig
             {
                 FactoryDefaults = capture.Profiles,
                 FactoryStaticCpuPl1Watts = capture.StaticCpuPl1Watts,
-                FactoryStaticCpuPl2Watts = capture.StaticCpuPl2Watts
+                FactoryStaticCpuPl2Watts = capture.StaticCpuPl2Watts,
+                Erm4GpuProfilesSupported = capture.Erm4GpuProfilesSupported
             };
             if (!HasCompleteFactoryDefaults(capturedTuning))
                 throw new InvalidOperationException("Factory defaults are incomplete.");
@@ -91,23 +90,25 @@ public partial class MainViewModel
             TuningStore.Update(cfg =>
             {
                 cfg.Tuning.FactoryDefaults = capture.Profiles;
+                cfg.Tuning.Erm4GpuProfilesSupported = capturedTuning.HasFactoryGpuProfiles;
+                cfg.Tuning.GpuBasePowerWatts = cfg.Tuning.Erm4GpuProfilesSupported == true ? capture.GpuBaselineWatts : null;
+                if (cfg.Tuning.Erm4GpuProfilesSupported == false)
+                {
+                    foreach (var profile in cfg.Tuning.FactoryDefaults.Values)
+                        profile.GpuWatts = null;
+                }
                 cfg.Tuning.FactoryStaticCpuPl1Watts = capture.StaticCpuPl1Watts;
                 cfg.Tuning.FactoryStaticCpuPl2Watts = capture.StaticCpuPl2Watts;
-                cfg.Tuning.FactoryProchotOffsetCelsius = capture.ProchotOffsetCelsius;
-                cfg.Tuning.FactoryProchotOffsetLocked = capture.ProchotOffsetLocked;
-                cfg.Tuning.FactoryTjMaxCelsius = capture.TjMaxCelsius;
             });
             var saved = TuningStore.GetCurrent();
             RefreshFactoryTuningFlags(saved.Tuning);
             void NotifyCalibrated()
             {
-                if (capture.GpuBaselineWatts.HasValue) GpuBasePowerWatts = capture.GpuBaselineWatts;
+                GpuBasePowerWatts = saved.Tuning.GpuBasePowerWatts;
                 LoadTuningProfilesFromJson(saved);
                 OnPropertyChanged(nameof(IsGpuProfileTuningAvailable));
+                OnPropertyChanged(nameof(IsModeGpuPowerTuningAvailable));
                 OnPropertyChanged(nameof(CanEnableCpuPowerLimitControl));
-                OnPropertyChanged(nameof(CanEnableGpuPowerLimitControl));
-                OnPropertyChanged(nameof(ProchotActivationLabel));
-                OnPropertyChanged(nameof(TjMaxLabel));
                 if (HasCompleteFactoryDefaults(saved.Tuning))
                     SetTuningEnabledState(true);
             }
@@ -136,10 +137,8 @@ public partial class MainViewModel
         string? captureFailure = null;
         if (_hw is not MockHardwareService)
         {
-            await CaptureGpuBaselineOnceAsync();
-            if (_disposed) return;
-            await RefreshProchotLockStateAsync();
             await CaptureMissingFactoryDefaultsAsync();
+            await CaptureGpuBaselineOnceAsync();
             if (!HasCompleteFactoryDefaults(TuningStore.GetCurrent().Tuning))
                 captureFailure = DiagnosticMessage;
         }
@@ -150,15 +149,24 @@ public partial class MainViewModel
             DiagnosticMessage = $"{DiagnosticMessage} {captureFailure}".Trim();
     }
 
-    private FactoryDefaultsCapture CaptureDefaultsWithDriver()
+    private async Task<FactoryDefaultsCapture> CaptureDefaultsWithDriverAsync()
     {
         if (CaptureTuningDefaults is not null) return CaptureTuningDefaults();
-        int? gpuBaselineWatts = GpuBasePowerWatts;
         var backend = CpuDriverRuntime.Backend ?? throw new InvalidOperationException(CpuDriverRuntime.Status);
+        int? gpuBaselineWatts = null;
+        if (backend.IsInitialized && AcerErm4Table.EnsureResolved(backend, out _))
+        {
+            gpuBaselineWatts = GpuBasePowerWatts;
+            if (gpuBaselineWatts is null)
+            {
+                using var lease = await HardwareOperationGate.EnterGpuBaselineCaptureAsync();
+                gpuBaselineWatts = ReadGpuBaseline();
+            }
+        }
         var calibration = new DriverFactoryCalibration(backend, backend);
         var profiles = calibration.Capture(gpuBaselineWatts, new TuningModeController(this));
         return new(profiles, calibration.StaticCpuPl1Watts, calibration.StaticCpuPl2Watts,
-            calibration.ProchotOffsetCelsius, calibration.ProchotOffsetLocked, calibration.TjMaxCelsius, gpuBaselineWatts);
+            gpuBaselineWatts, calibration.CapturedGpuProfiles);
     }
 
     private async Task EnableTuningAsync()
@@ -228,20 +236,16 @@ public partial class MainViewModel
             CpuBoostMode = saved.EffectiveCpuBoostMode ?? factory?.EffectiveCpuBoostMode,
             GpuWatts = saved.GpuWatts ?? factory?.GpuWatts,
             GpuRuntimeLimitWatts = saved.GpuRuntimeLimitWatts,
+            GpuPowerCapWatts = saved.GpuPowerCapWatts,
             GpuDeltaWatts = saved.GpuDeltaWatts ?? factory?.GpuDeltaWatts,
             GpuDynamicBoostWatts = saved.GpuDynamicBoostWatts ?? factory?.GpuDynamicBoostWatts,
             PlatformPowerOffsetWatts = saved.PlatformPowerOffsetWatts ?? factory?.PlatformPowerOffsetWatts,
             ApplyCpuLimits = saved.ApplyCpuLimits,
             ApplyGpuLimits = saved.ApplyGpuLimits,
-            ApplyCpuBoost = saved.ApplyCpuBoost,
-            ApplyGpuClockOffsets = saved.ApplyGpuClockOffsets,
-            GpuCoreClockOffsetMhz = saved.GpuCoreClockOffsetMhz,
-            GpuMemoryClockOffsetMhz = saved.GpuMemoryClockOffsetMhz
+            ApplyCpuBoost = saved.ApplyCpuBoost
         };
     }
 
-    internal int? TuningEditorProchotOffset =>
-        ProchotOffsetCelsius ?? TuningStore.GetCurrent().Tuning.FactoryProchotOffsetCelsius;
 
     internal ModeTuningConfig? FactoryTuningMode(int index, TuningConfig? tuning = null) =>
         (tuning ?? (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning)
@@ -258,5 +262,4 @@ public partial class MainViewModel
             ? (_hasFactoryDefaults && _hasFactoryStaticCpuLimits)
             : HasCompleteFactoryDefaults((TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning);
 
-    public bool CanEnableGpuPowerLimitControl => IsGpuProfileTuningAvailable;
 }

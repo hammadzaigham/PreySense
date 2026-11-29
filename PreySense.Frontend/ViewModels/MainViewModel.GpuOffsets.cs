@@ -28,20 +28,6 @@ public partial class MainViewModel
         _ => 0x01
     };
 
-    public static int ByteToModeIndex(byte mode) => mode switch
-    {
-        0x06 => 0,
-        0x00 => 1,
-        0x04 => 3,
-        0x05 => 4,
-        _ => 2
-    };
-
-    internal bool IsGpuHardwareModeActive(byte mode) => _hw.CurrentPowerMode == mode;
-
-    public int? GpuRuntimeLimitForMode(byte mode) =>
-        GpuRuntimeLimitForModeIndex(GpuModeIndex(mode));
-
     public int? GpuRuntimeLimitForModeIndex(int modeIndex)
     {
         if (SafeGpuRuntimeLimits.TryGetValue(modeIndex, out var draft)) return draft;

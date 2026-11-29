@@ -107,29 +107,5 @@ namespace PreySense.Frontend.ViewModels
             catch (Exception ex) { DiagnosticMessage = $"Battery limit update failed: {ex.Message}"; }
         }
 
-        [RelayCommand]
-        public async Task SetBatteryLimitPercentAsync(object? param)
-        {
-            int percent = param switch
-            {
-                int i => i,
-                double d => (int)Math.Round(d),
-                string s when int.TryParse(s, out int parsed) => parsed,
-                _ => 80
-            };
-
-            if (_disposed) return;
-            bool enable = percent <= 80;
-            try
-            {
-                await Task.Run(() => _hw.SetBatteryChargeLimit(enable ? 1 : 0));
-                if (_disposed) return;
-                BatteryLimitPercent = percent;
-                IsBatteryLimitEnabled = enable;
-                DiagnosticMessage = enable ? $"Battery Care Limit: {percent}% (Preserving Health)" : "Battery Charge Limit: 100% (Full Capacity)";
-            }
-            catch (Exception ex) { DiagnosticMessage = $"Battery limit update failed: {ex.Message}"; }
-        }
-
     }
 }

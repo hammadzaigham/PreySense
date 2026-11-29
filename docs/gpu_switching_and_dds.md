@@ -1,6 +1,6 @@
 # GPU display switching
 
-Two independent mux paths. The main window uses NVIDIA Dynamic Display Switching. Acer firmware mux is only for BIOS dGPU-only (reboot). Acer WMI does not switch the live panel.
+The main window uses NVIDIA Dynamic Display Switching for live panel changes. The Acer firmware MUX switches between BIOS dGPU Only and Auto at restart.
 
 ---
 
@@ -28,7 +28,7 @@ Typical switch is a few seconds. Fullscreen exclusive apps can block it; PreySen
 
 ## Acer BIOS mux (dGPU Only)
 
-Used only by **dGPU Only**:
+Select **dGPU Only** to enter firmware discrete mode. While it is active, select **Auto** and confirm the restart to return to hybrid graphics.
 
 ```text
 SetGamingMiscSetting( ((predatorMode + 1) << 8) | 0x02 )
@@ -36,6 +36,6 @@ SetGamingMiscSetting( ((predatorMode + 1) << 8) | 0x02 )
   → shutdown /r /t 2
 ```
 
-Predator Sense `GPU_MODE` is 0 Optimus, 1 NVIDIA GPU only, 2 Automatic. PreySense stores Automatic as 1 and Discrete as 2, so those two are swapped before the call. NVIDIA GPU only is `0x202`. Firmware byte 1 / 2 / 3 is Optimus / NVIDIA GPU only / Automatic. After reboot, PreySense treats BIOS dGPU-only as active when an Intel/AMD iGPU is missing and NVIDIA is present.
+Predator Sense `GPU_MODE` is 0 Optimus, 1 NVIDIA GPU only, 2 Automatic. PreySense stores Automatic as 1 and Discrete as 2, so those two are swapped before the call. NVIDIA GPU only is `0x202`. Firmware byte 1 / 2 / 3 is Optimus / NVIDIA GPU only / Automatic. PreySense detects a BIOS discrete boot from Windows adapter state. When the adapter state is inconclusive and DDS has no known selection, an Acer firmware Discrete reading enables the restart path back to Auto.
 
 Insyde Setup NVRAM offset for this display-mode byte on PHN16 / PHN16S-class firmware is `0x50`.
