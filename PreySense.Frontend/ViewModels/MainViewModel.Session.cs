@@ -80,29 +80,80 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
+        private readonly object _sessionPersistGate = new();
+        private Task _sessionPersistChain = Task.CompletedTask;
+
         public void PersistSessionSettings(bool includeLighting = false)
         {
             if (_disposed || _isRestoringSession)
                 return;
 
+            PersistSessionSettingsSnapshot(
+                (byte)ActivePowerMode,
+                IsAutoRefreshRateEnabled,
+                IsBatteryLimitEnabled,
+                ProfileManager.SourceProfileMode(AcPowerModeIndex),
+                ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex));
+
+            if (includeLighting)
+                SaveLightingSettings();
+        }
+
+        internal void QueuePersistSessionSettings(bool includeLighting = false)
+        {
+            if (_disposed || _isRestoringSession)
+                return;
+
+            byte activeMode = (byte)ActivePowerMode;
+            bool autoRefresh = IsAutoRefreshRateEnabled;
+            bool batteryLimit = IsBatteryLimitEnabled;
+            byte acMode = ProfileManager.SourceProfileMode(AcPowerModeIndex);
+            byte batteryMode = ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex);
+
+            lock (_sessionPersistGate)
+            {
+                _sessionPersistChain = _sessionPersistChain.ContinueWith(
+                    _ => PersistSessionSettingsSnapshot(activeMode, autoRefresh, batteryLimit, acMode, batteryMode),
+                    System.Threading.CancellationToken.None,
+                    TaskContinuationOptions.None,
+                    TaskScheduler.Default);
+            }
+
+            if (includeLighting)
+                SaveLightingSettings();
+        }
+
+        internal void DrainSessionPersistence()
+        {
+            Task pending;
+            lock (_sessionPersistGate)
+                pending = _sessionPersistChain;
+            try { pending.GetAwaiter().GetResult(); }
+            catch { }
+        }
+
+        private static void PersistSessionSettingsSnapshot(
+            byte activePowerMode,
+            bool autoRefreshRate,
+            bool batteryChargeLimitEnabled,
+            byte acPowerMode,
+            byte batteryPowerMode)
+        {
             try
             {
                 PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg =>
                 {
-                    cfg.Session.ActivePowerMode = (byte)ActivePowerMode;
-                    cfg.Display.AutoRefreshRate = IsAutoRefreshRateEnabled;
-                    cfg.Battery.ChargeLimitEnabled = IsBatteryLimitEnabled;
-                    cfg.Session.AcPowerMode = ProfileManager.SourceProfileMode(AcPowerModeIndex);
-                    cfg.Session.BatteryPowerMode = ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex);
+                    cfg.Session.ActivePowerMode = activePowerMode;
+                    cfg.Display.AutoRefreshRate = autoRefreshRate;
+                    cfg.Battery.ChargeLimitEnabled = batteryChargeLimitEnabled;
+                    cfg.Session.AcPowerMode = acPowerMode;
+                    cfg.Session.BatteryPowerMode = batteryPowerMode;
                 });
             }
             catch (Exception ex)
             {
                 AppLogger.Log($"PersistSessionSettings: {ex.Message}");
             }
-
-            if (includeLighting)
-                SaveLightingSettings();
         }
 
 

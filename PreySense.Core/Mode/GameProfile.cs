@@ -15,11 +15,6 @@ public sealed class GameProfile
     public int? TauSeconds { get; set; }
     public bool ApplyGpuLimits { get; set; }
     public int? GpuPowerCapWatts { get; set; }
-    public int? GpuPowerWatts { get; set; }
-    public int? GpuDeltaWatts { get; set; }
-    public int? GpuDynamicBoostWatts { get; set; }
-    public int? PlatformPowerOffsetWatts { get; set; }
-    [JsonIgnore] public bool HasGpuOffsets => GpuDeltaWatts.HasValue && GpuDynamicBoostWatts.HasValue && PlatformPowerOffsetWatts.HasValue;
     public bool ApplyCpuBoost { get; set; }
     public int? CpuBoostMode { get; set; }
     public GameProfile Copy() => (GameProfile)MemberwiseClone();

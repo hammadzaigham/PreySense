@@ -17,19 +17,15 @@ namespace PreySense.Frontend.ViewModels
             int pl1 = profile.CpuPl1Watts.Value, pl2 = profile.CpuPl2Watts.Value;
             switch (modeIndex)
             {
-                case 0: CustomEcoPl1 = pl1; CustomEcoPl2 = pl2; CustomEcoGpuWatts = profile.GpuWatts ?? 0; break;
-                case 1: CustomQuietPl1 = pl1; CustomQuietPl2 = pl2; CustomQuietGpuWatts = profile.GpuWatts ?? 0; break;
-                case 2: CustomBalancedPl1 = pl1; CustomBalancedPl2 = pl2; CustomBalancedGpuWatts = profile.GpuWatts ?? 0; break;
-                case 3: CustomPerfPl1 = pl1; CustomPerfPl2 = pl2; CustomPerfGpuWatts = profile.GpuWatts ?? 0; break;
-                case 4: CustomTurboPl1 = pl1; CustomTurboPl2 = pl2; CustomTurboGpuWatts = profile.GpuWatts ?? 0; break;
+                case 0: CustomEcoPl1 = pl1; CustomEcoPl2 = pl2; break;
+                case 1: CustomQuietPl1 = pl1; CustomQuietPl2 = pl2; break;
+                case 2: CustomBalancedPl1 = pl1; CustomBalancedPl2 = pl2; break;
+                case 3: CustomPerfPl1 = pl1; CustomPerfPl2 = pl2; break;
+                case 4: CustomTurboPl1 = pl1; CustomTurboPl2 = pl2; break;
             }
             SetTauForModeIndex(modeIndex, profile.TauSeconds.Value);
             if (profile.EffectiveCpuBoostMode is int boost)
                 SetCpuBoostForModeIndex(modeIndex, boost);
-            StoreGpuRuntimeLimit(modeIndex, null);
-            if (profile.HasGpuLimitValues)
-                StoreGpuOffsets(modeIndex, new(profile.GpuDeltaWatts!.Value, profile.GpuDynamicBoostWatts!.Value, profile.PlatformPowerOffsetWatts!.Value));
-
         }
         // Power Limits (PL1/PL2/Turbo Time Limit - Informational / Mode Target)
         [ObservableProperty] private int _pl1Watts = 55;

@@ -270,7 +270,7 @@ public class DriverFactoryCalibrationTests
         var hw = new Hardware();
         foreach (byte mode in new byte[] { 6, 0, 1, 4, 5 })
         {
-            ulong start = AcerProfileApplyTransaction.ProfileAddress(mode) - 4;
+            ulong start = AcerErm4Table.ProfileAddress(mode) - 4;
             hw.Memory[start + 0] = 0;   // PM
             hw.Memory[start + 1] = 45;  // P1 -> 45W
             hw.Memory[start + 2] = 56;  // PT -> 56s
@@ -281,8 +281,5 @@ public class DriverFactoryCalibrationTests
         Assert.AreEqual(75, profiles["Turbo"].CpuPl2Watts);
         Assert.AreEqual(56, profiles["Turbo"].TauSeconds);
         Assert.AreEqual(120, profiles["Turbo"].GpuWatts);
-        Assert.AreEqual(20, profiles["Turbo"].GpuDeltaWatts);
-        Assert.AreEqual(15, profiles["Turbo"].GpuDynamicBoostWatts);
-        Assert.AreEqual(10, profiles["Turbo"].PlatformPowerOffsetWatts);
     }
 }

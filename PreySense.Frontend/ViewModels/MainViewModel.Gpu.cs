@@ -16,36 +16,10 @@ namespace PreySense.Frontend.ViewModels
         private int _gpuDisplayRevision;
 
         // GPU Power Target & Driver Hardware Controls
-        [ObservableProperty] private int _gpuPowerTargetWatts = 130;
-        [ObservableProperty] private int _gpuPowerTargetMin = GpuPowerBaseline.ReadWatts() ?? 70;
-        [ObservableProperty] private int _gpuPowerTargetMax = (GpuPowerBaseline.ReadWatts() ?? 85)
-            + PreySense.Core.Hardware.DriverFactoryCalibration.MaxGpuDeltaWatts
-            + PreySense.Core.Hardware.DriverFactoryCalibration.MaxGpuDynamicBoostWatts;
-        [ObservableProperty] private int? _gpuBasePowerWatts = GpuPowerBaseline.ReadWatts();
+        [ObservableProperty] private int? _gpuBasePowerWatts;
 
-        [ObservableProperty] private int? _customEcoGpuRuntimeWatts;
-        [ObservableProperty] private int? _customQuietGpuRuntimeWatts;
-        [ObservableProperty] private int? _customBalancedGpuRuntimeWatts;
-        [ObservableProperty] private int? _customPerfGpuRuntimeWatts;
-        [ObservableProperty] private int? _customTurboGpuRuntimeWatts;
 
-        public void SetGpuRuntimeLimitForModeIndex(int modeIndex, int? watts)
-        {
-            switch (modeIndex)
-            {
-                case 0: CustomEcoGpuRuntimeWatts = watts; break;
-                case 1: CustomQuietGpuRuntimeWatts = watts; break;
-                case 2: CustomBalancedGpuRuntimeWatts = watts; break;
-                case 3: CustomPerfGpuRuntimeWatts = watts; break;
-                case 4: CustomTurboGpuRuntimeWatts = watts; break;
-            }
-        }
 
-        [ObservableProperty] private int _customQuietGpuWatts = 85;
-        [ObservableProperty] private int _customEcoGpuWatts = 85;
-        [ObservableProperty] private int _customBalancedGpuWatts = 115;
-        [ObservableProperty] private int _customPerfGpuWatts = 125;
-        [ObservableProperty] private int _customTurboGpuWatts = 130;
         [ObservableProperty] private string _gpuStateDescription = "—";
         [ObservableProperty] private string _activeGpuPowerCeiling = "—";
         [ObservableProperty]
@@ -149,7 +123,6 @@ namespace PreySense.Frontend.ViewModels
                 _ => -1
             };
             GpuMuxModeName = GetGpuModeName(ActiveGpuMuxMode);
-            NotifyGpuSelectionsChanged();
         }
 
         private static string GetGpuModeName(int mode) => mode switch

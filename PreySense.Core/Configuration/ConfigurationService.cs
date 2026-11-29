@@ -341,16 +341,8 @@ namespace PreySense.Core.Configuration
             if (mode.GpuWatts is < 1 or > 999)
                 throw new ArgumentOutOfRangeException($"Tuning.{modeName}.GpuWatts", $"GPU target watts for {modeName} must be between 1W and 999W.");
 
-            if (mode.GpuDeltaWatts is < 0 or > 255 || mode.PlatformPowerOffsetWatts is < 0 or > 255
-                || mode.GpuDynamicBoostWatts is < 0 or > 25)
-                throw new ArgumentOutOfRangeException($"Tuning.{modeName}.GpuOffsets",
-                    "GPU Delta and Platform Power Offset must be 0–255W; Dynamic Boost must be 0–25W.");
-
             if (mode.GpuPowerCapWatts is < 5 or > 999)
                 throw new ArgumentOutOfRangeException($"Tuning.{modeName}.GpuPowerCapWatts");
-            if (mode.GpuRuntimeLimitWatts is int target && (target < 5 || target > 999))
-                throw new ArgumentOutOfRangeException($"Tuning.{modeName}.GpuRuntimeLimitWatts",
-                    $"GPU runtime target watts for {modeName} must be between 5W and 999W.");
         }
 
         /// <summary>Promotes legacy boost bools.</summary>

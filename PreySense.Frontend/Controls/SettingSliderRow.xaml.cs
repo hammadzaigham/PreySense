@@ -136,6 +136,57 @@ namespace PreySense.Frontend.Controls
             set => SetValue(IsSnapToTickEnabledProperty, value);
         }
 
+        public static readonly DependencyProperty StepIncrementProperty =
+            DependencyProperty.Register(
+                nameof(StepIncrement),
+                typeof(double),
+                typeof(SettingSliderRow),
+                new PropertyMetadata(0.0));
+
+        public double StepIncrement
+        {
+            get => (double)GetValue(StepIncrementProperty);
+            set => SetValue(StepIncrementProperty, value);
+        }
+
+        public static readonly DependencyProperty ShowStepperProperty =
+            DependencyProperty.Register(
+                nameof(ShowStepper),
+                typeof(bool),
+                typeof(SettingSliderRow),
+                new PropertyMetadata(false, OnShowStepperChanged));
+
+        public bool ShowStepper
+        {
+            get => (bool)GetValue(ShowStepperProperty);
+            set => SetValue(ShowStepperProperty, value);
+        }
+
+        private static void OnShowStepperChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            var row = (SettingSliderRow)d;
+            if (row.StepperPanel != null)
+                row.StepperPanel.Visibility = (bool)e.NewValue ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void StepUp_Click(object sender, RoutedEventArgs e) => StepBy(1);
+        private void StepDown_Click(object sender, RoutedEventArgs e) => StepBy(-1);
+
+        private void StepBy(int direction)
+        {
+            double step = StepIncrement > 0 ? StepIncrement : (TickFrequency > 0 ? TickFrequency : SmallChange);
+            if (step <= 0) step = 1.0;
+            double oldValue = Value;
+            double raw = oldValue + direction * step;
+            double snapped = Math.Round(raw / step, MidpointRounding.AwayFromZero) * step;
+            double next = Math.Clamp(snapped, Minimum, Maximum);
+            if (Math.Abs(next - oldValue) <= 0.0001) return;
+            SetCurrentValue(ValueProperty, next);
+            var args = new RoutedPropertyChangedEventArgs<double>(oldValue, next, System.Windows.Controls.Primitives.RangeBase.ValueChangedEvent);
+            DraftValueChanged?.Invoke(this, args);
+            ValueChanged?.Invoke(this, args);
+        }
+
         public event RoutedPropertyChangedEventHandler<double>? DraftValueChanged;
         public event RoutedPropertyChangedEventHandler<double>? ValueChanged;
 

@@ -110,6 +110,8 @@
                                                               AllowEmpty="True"
                                                               Minimum="5"
                                                               Maximum="300"
+                                                              StepIncrement="5"
+                                                              ShowStepper="True"
                                                               Unit="W"
                                                               ValueAutomationId="ModePl1Value"
                                                               LostFocus="RowPl1_LostFocus"/>
@@ -119,6 +121,8 @@
                                                               AllowEmpty="True"
                                                               Minimum="5"
                                                               Maximum="300"
+                                                              StepIncrement="5"
+                                                              ShowStepper="True"
                                                               Unit="W"
                                                               ValueAutomationId="ModePl2Value"
                                                               LostFocus="RowPl2_LostFocus"/>
@@ -158,8 +162,9 @@
 
                                 <StackPanel x:Name="GpuCapPanel">
                                     <controls:SettingSliderRow x:Name="RowGpuPowerCap" Title="GPU Power Limit"
-                                                               Minimum="5" Maximum="5" TickFrequency="1"
-                                                               SmallChange="1" LargeChange="5" IsSnapToTickEnabled="True"
+                                                               Minimum="5" Maximum="5" TickFrequency="5"
+                                                               SmallChange="5" LargeChange="5" IsSnapToTickEnabled="True"
+                                                               StepIncrement="5" ShowStepper="True"
                                                                DraftValueChanged="GpuPowerCap_DraftValueChanged"
                                                                ValueChanged="GpuPowerCap_ValueChanged"/>
                                     <Border x:Name="GpuOverrideWarningBanner"

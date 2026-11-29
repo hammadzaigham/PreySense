@@ -8,23 +8,15 @@ namespace PreySense.Frontend.ViewModels;
 public partial class MainViewModel
 {
     internal readonly record struct GameTuningPlan(DriverTuningRequest Apply, DriverTuningRequest Restore, int? CpuBoost);
-    internal readonly record struct GameGpuProfile(byte Mode, byte Delta, byte Boost, byte Platform);
     private GameTuningPlan? _activeGameTuning;
-    private GameGpuProfile? _gameGpuBefore;
     private CpuBoostPolicySnapshot? _gameBoostBefore;
     private byte? _gameRollbackMode;
     internal Func<CpuBoostPolicySnapshot?>? GameBoostPolicyReader { get; set; }
     internal Func<CpuBoostPolicySnapshot, bool>? GameBoostPolicyRestorer { get; set; }
-    internal Func<byte, GameGpuProfile?>? GameGpuProfileReader { get; set; }
-    internal Func<GameGpuProfile, DriverTuningResult>? GameGpuProfileRestorer { get; set; }
     internal Func<byte, Task<bool>>? GameModeSwitcher { get; set; }
 
-    internal int? GetGameGpuCapTarget(GameProfile game)
-    {
-        int? legacyTarget = game.HasGpuOffsets && GpuBasePowerWatts is int gpuBase
-            ? gpuBase + game.GpuDeltaWatts + game.GpuDynamicBoostWatts : game.GpuPowerWatts;
-        return ResolveDefaultGpuPowerCapTarget(GpuModeIndex(game.PowerMode), game.GpuPowerCapWatts, legacyTarget);
-    }
+    internal int? GetGameGpuCapTarget(GameProfile game) =>
+        ResolveDefaultGpuPowerCapTarget(GpuModeIndex(game.PowerMode), game.GpuPowerCapWatts);
 
     internal bool TryCreateGameTuningPlan(GameProfile game, out GameTuningPlan plan, out string status)
     {
@@ -47,58 +39,22 @@ public partial class MainViewModel
         { status = "CPU limits are out of range."; return false; }
         if (applyBoost && game.CpuBoostMode is < 0 or > 6)
         { status = "Choose a CPU boost option."; return false; }
-        GpuPowerOffsets? gpuOffsets = null;
         if (gpuCap is < 5 or > 999)
         { status = "GPU power limit is out of range."; return false; }
-        bool applyLegacyGpu = applyGpu && gpuCap is null;
-        if (applyLegacyGpu)
-        {
-            if (game.HasGpuOffsets)
-            {
-                gpuOffsets = new(game.GpuDeltaWatts!.Value, game.GpuDynamicBoostWatts!.Value, game.PlatformPowerOffsetWatts!.Value);
-                if (!gpuOffsets.IsValid || gpuOffsets.DeltaWatts % 5 != 0 || gpuOffsets.PlatformOffsetWatts % 5 != 0
-                    || !DriverFactoryCalibration.IsLegalGpuDynamicBoost(gpuOffsets.DynamicBoostWatts))
-                { status = "GPU offsets are outside the supported Acer profile range or step."; return false; }
-                if (!factory.HasGpuLimitValues) { status = "GPU profile table was not found on this laptop."; return false; }
-            }
-            else if (game.GpuPowerWatts is not int watts || !TryResolveGpuTarget(game.PowerMode, watts, out _, out status))
-            { if (status.Length == 0) status = "Enter supported GPU offsets."; return false; }
-        }
-        bool restoreCpu = applyCpu || (applyLegacyGpu && tuning.EnableCpuPowerLimitControl && saved.ApplyCpuLimits);
+        bool restoreCpu = applyCpu || (tuning.EnableCpuPowerLimitControl && saved.ApplyCpuLimits);
         int pl1 = (saved.ApplyCpuLimits ? saved.CpuPl1Watts ?? factory.CpuPl1Watts : factory.CpuPl1Watts) ?? 0;
         int pl2 = (saved.ApplyCpuLimits ? saved.CpuPl2Watts ?? factory.CpuPl2Watts : factory.CpuPl2Watts) ?? 0;
         int tau = (saved.ApplyCpuLimits ? saved.TauSeconds ?? factory.TauSeconds : factory.TauSeconds) ?? 0;
         if (restoreCpu && (pl1 is < 5 or > 300 || pl2 < pl1 || pl2 > 300 || tau is < 0 or > 449))
         { status = "The saved CPU profile cannot be restored."; return false; }
         plan = new(new(game.PowerMode, game.CpuPl1Watts ?? 0, game.CpuPl2Watts ?? 0, game.TauSeconds ?? 0,
-                applyLegacyGpu && gpuOffsets is null ? game.GpuPowerWatts : null, ApplyCpuLimits: applyCpu,
-                GpuOffsets: gpuOffsets, GpuPowerCapWatts: gpuCap, ManageGpuPowerCap: tuning.EnableGpuPowerLimitControl),
+                ApplyCpuLimits: applyCpu,
+                GpuPowerCapWatts: gpuCap, ManageGpuPowerCap: tuning.EnableGpuPowerLimitControl),
             new(game.PowerMode, pl1, pl2, tau, ApplyCpuLimits: restoreCpu,
                 GpuPowerCapWatts: tuning.EnableGpuPowerLimitControl ? saved.GpuPowerCapWatts : null,
                 ManageGpuPowerCap: tuning.EnableGpuPowerLimitControl),
             applyBoost ? game.CpuBoostMode ?? CpuBoostModeForMode(game.PowerMode) : null);
         return true;
-    }
-
-    private GameGpuProfile? ReadGameGpuProfile(byte mode)
-    {
-        var memory = CpuDriverRuntime.Backend;
-        if (memory == null || !AcerErm4Table.EnsureResolved(memory, out _)) return null;
-        ulong address = AcerProfileApplyTransaction.ProfileAddress(mode);
-        if (!memory.ReadPhysicalByte(address, out byte boost) || !memory.ReadPhysicalByte(address + 1, out byte delta)
-            || !memory.ReadPhysicalByte(address + 2, out byte platform)
-            || delta > DriverFactoryCalibration.MaxGpuDeltaWatts || delta % 5 != 0
-            || !DriverFactoryCalibration.IsLegalGpuDynamicBoost(boost) || platform % 5 != 0) return null;
-        return new(mode, delta, boost, platform);
-    }
-
-    private DriverTuningResult RestoreGameGpuProfile(GameGpuProfile previous)
-    {
-        var memory = CpuDriverRuntime.Backend;
-        if (memory == null) return new(false, "GPU profile table was not found on this laptop.");
-        var result = new AcerProfileApplyTransaction(memory, new TuningModeController(this))
-            .Apply(previous.Mode, previous.Delta, previous.Boost, previous.Platform);
-        return new(result.Success, result.Status);
     }
 
     private Task<bool> SwitchGameModeAsync(byte mode) => GameModeSwitcher?.Invoke(mode) ?? ApplyModeSwitchCoreAsync(mode);
@@ -132,15 +88,10 @@ public partial class MainViewModel
                 _gameModeSession.End(originalMode);
                 originalMode = restore;
             }
-            var gpuBefore = plan.Apply.ApplyGpuLimits
-                ? await Task.Run(() => (GameGpuProfileReader ?? ReadGameGpuProfile)(game.PowerMode)) : null;
-            if (plan.Apply.ApplyGpuLimits && gpuBefore == null)
-            { GameModeStatus = "Could not read the current GPU profile."; return false; }
             var boostBefore = plan.CpuBoost.HasValue ? await Task.Run(GameBoostPolicyReader ?? WindowsCpuBoostPolicy.Read) : null;
             if (plan.CpuBoost.HasValue && boostBefore == null)
             { GameModeStatus = "Could not read the current CPU boost policy."; return false; }
             _activeGameTuning = plan;
-            _gameGpuBefore = gpuBefore;
             _gameBoostBefore = boostBefore;
             _gameRollbackMode = originalMode;
             changedMode = true;
@@ -163,18 +114,9 @@ public partial class MainViewModel
         finally { ExitModeSwitchGate(); }
     }
 
-    internal DriverTuningResult RestoreGameTuningPlan(GameTuningPlan plan, GameGpuProfile? gpu, CpuBoostPolicySnapshot? boost)
+    internal DriverTuningResult RestoreGameTuningPlan(GameTuningPlan plan, CpuBoostPolicySnapshot? boost)
     {
         var errors = new List<string>();
-        if (gpu is { } previousGpu)
-        {
-            try
-            {
-                var result = (GameGpuProfileRestorer ?? RestoreGameGpuProfile)(previousGpu);
-                if (!result.Success) errors.Add(result.Status);
-            }
-            catch (Exception ex) { errors.Add(ex.Message); }
-        }
         try
         {
             var cpu = ExecuteRequestedTuning(plan.Restore);
@@ -193,13 +135,13 @@ public partial class MainViewModel
     private async Task<bool> RestoreActiveGameTuningAsync(byte finalMode)
     {
         if (_activeGameTuning is not { } plan) return true;
-        var cleanup = await Task.Run(() => RestoreGameTuningPlan(plan, _gameGpuBefore, _gameBoostBefore));
+        var cleanup = await Task.Run(() => RestoreGameTuningPlan(plan, _gameBoostBefore));
         bool modeRestored;
         try { modeRestored = await SwitchGameModeAsync(finalMode); }
         catch (Exception ex) { GameModeStatus = ex.Message; return false; }
         if (cleanup.Success && modeRestored)
         {
-            _activeGameTuning = null; _gameGpuBefore = null; _gameBoostBefore = null;
+            _activeGameTuning = null; _gameBoostBefore = null;
             _gameRollbackMode = null;
             return true;
         }

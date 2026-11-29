@@ -4,8 +4,13 @@
              x:Name="RootSliderRow">
     <StackPanel Margin="0,2,0,0" HorizontalAlignment="Stretch">
         <Grid>
-            <TextBlock Text="{Binding Title, ElementName=RootSliderRow}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left" />
-            <TextBlock>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="{Binding Title, ElementName=RootSliderRow}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left" />
+            <TextBlock Grid.Column="1">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock">
                         <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
@@ -23,6 +28,30 @@
                     </Style>
                 </TextBlock.Style>
             </TextBlock>
+            <StackPanel x:Name="StepperPanel"
+                        Grid.Column="2"
+                        Margin="6,0,0,0"
+                        VerticalAlignment="Center"
+                        Visibility="Collapsed">
+                <RepeatButton x:Name="BtnStepUp"
+                              Width="18" Height="11" Padding="0"
+                              Content="&#x25B2;" FontSize="6"
+                              Click="StepUp_Click"
+                              Background="{DynamicResource ButtonMainBrush}"
+                              Foreground="{DynamicResource TextPrimaryBrush}"
+                              BorderBrush="{DynamicResource BorderMainBrush}"
+                              BorderThickness="1,1,1,0"
+                              Focusable="False" />
+                <RepeatButton x:Name="BtnStepDown"
+                              Width="18" Height="11" Padding="0"
+                              Content="&#x25BC;" FontSize="6"
+                              Click="StepDown_Click"
+                              Background="{DynamicResource ButtonMainBrush}"
+                              Foreground="{DynamicResource TextPrimaryBrush}"
+                              BorderBrush="{DynamicResource BorderMainBrush}"
+                              BorderThickness="1"
+                              Focusable="False" />
+            </StackPanel>
         </Grid>
         <Slider x:Name="InnerSlider"
                 Minimum="{Binding Minimum, ElementName=RootSliderRow}"

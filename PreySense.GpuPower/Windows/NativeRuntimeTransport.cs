@@ -61,10 +61,8 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
         {
             qualification = new(false, "Raw Runtime transport unavailable: " + ex.Message);
         }
-        decimal? maxWatts = gpu.ActiveMax ?? gpu.AdditionalMetrics?.GetValueOrDefault("NvmlFiPowerMaxLimitWatts");
-        decimal? minWatts = gpu.AdditionalMetrics?.GetValueOrDefault("PowerMinimumWatts")
-            ?? gpu.AdditionalMetrics?.GetValueOrDefault("NvmlFiPowerMinLimitWatts");
-        return new(id, gpu.Name, gpu.Driver, gpu.Vbios, maxWatts, f7, f8, fe,
+        decimal? minWatts = gpu.AdditionalMetrics?.GetValueOrDefault("PowerMinimumWatts");
+        return new(id, gpu.Name, gpu.Driver, gpu.Vbios, gpu.ActiveMax, f7, f8, fe,
             gpu.Enforced, gpu.Draw, gpu.Temperature, qualification, details,
             PcfRuntimeMw: pcfRuntimeMw, NvmlRequestedWatts: gpu.Requested,
             MinimumWatts: minWatts,

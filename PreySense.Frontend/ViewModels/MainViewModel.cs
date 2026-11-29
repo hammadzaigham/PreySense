@@ -166,7 +166,14 @@ namespace PreySense.Frontend.ViewModels
             LoadCoverLightingSettings(initialConfig);
             LoadRgbSettings(initialConfig);
             LoadTuningProfilesFromJson(initialConfig);
+            LoadFanPreferences(initialConfig);
             LoadSessionPreferences(initialConfig);
+            if (initialConfig != null)
+            {
+                _gpuBasePowerWatts = initialConfig.Tuning.HasFactoryGpuProfiles
+                    ? GpuPowerBaseline.VerifiedSavedWatts(initialConfig.Tuning.GpuBasePowerWatts)
+                    : null;
+            }
             CpuBoostMode = CpuBoostModeForMode(ActivePowerMode);
             CpuBoostModeName = GetCpuBoostModeName(CpuBoostMode);
             UpdateModeName(ActivePowerMode);
@@ -175,7 +182,7 @@ namespace PreySense.Frontend.ViewModels
             NotifyGpuSelectionsChanged();
             NotifyRefreshRateChanged();
             // Lighting is loaded from JSON and applied once at session start — do not rewrite it here.
-            PersistSessionSettings(includeLighting: false);
+            QueuePersistSessionSettings(includeLighting: false);
 
             int startupPl1 = ActivePowerMode switch
             {
@@ -214,7 +221,6 @@ namespace PreySense.Frontend.ViewModels
                 {
                     ApplyDdsStatus(status);
                     GpuMuxModeName = GetGpuModeName(ActiveGpuMuxMode);
-                    NotifyGpuSelectionsChanged();
                 }
             }
             catch { }
@@ -287,7 +293,7 @@ namespace PreySense.Frontend.ViewModels
             NotifyConfirmedPowerMode(mode);
             await ApplyCpuBoostForModeAsync(mode);
             await Task.Run(RestoreFanMode);
-            PersistSessionSettings();
+            QueuePersistSessionSettings();
         }
 
         private void OnTurboKeyPressed(object? sender, HotKeyEventArgs e) => HandleModeKeyPressed();
@@ -313,6 +319,7 @@ namespace PreySense.Frontend.ViewModels
             // Save before the disposed guard suppresses persistence; lighting is drained below.
             StopGameMode();
             PersistSessionSettings(includeLighting: false);
+            DrainSessionPersistence();
             SetMainWindowTelemetryVisible(false);
             // Capture the last edit, including a mode still waiting on the trailing apply.
             // Only explicit shutdown waits: the worker never awaits the dispatcher.

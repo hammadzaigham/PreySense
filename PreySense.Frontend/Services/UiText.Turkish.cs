@@ -241,7 +241,6 @@ internal static partial class UiText
         ["Efficient Aggressive At Guaranteed"] = "Garantide Verimli Agresif",
         ["Apply CPU power limits"] = "CPU güç sınırlarını uygula",
         ["Apply GPU power limits"] = "GPU güç sınırlarını uygula",
-        ["GPU Delta"] = "GPU Delta",
         ["Another power limit ({0} W) is currently overriding PreySense's GPU power limit."] = "Başka bir güç sınırı ({0} W) şu anda PreySense'in GPU güç sınırını geçersiz kılıyor.",
     };
 }

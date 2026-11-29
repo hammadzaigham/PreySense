@@ -64,7 +64,7 @@ namespace PreySense.Core.Configuration
                 && profile != null && HasValidFactoryCpu(profile));
 
         [JsonIgnore]
-        public bool HasFactoryGpuProfiles => Erm4GpuProfilesSupported != false && HasFactoryDefaults && FactoryDefaults.Values.All(p => p.HasGpuLimitValues);
+        public bool HasFactoryGpuProfiles => Erm4GpuProfilesSupported != false && HasFactoryDefaults && FactoryDefaults.Values.All(p => p.GpuWatts is > 0);
 
         private static bool HasValidFactoryCpu(ModeTuningConfig profile) =>
             profile.CpuPl1Watts is >= 5 and <= 300
@@ -111,11 +111,24 @@ namespace PreySense.Core.Configuration
         };
     }
 
-    public sealed class ModeTuningConfig
+    public sealed class ModeTuningConfig : IJsonOnDeserialized
     {
         /// <summary>Preserves unrecognized settings when a newer file is edited by this build.</summary>
         [JsonExtensionData]
         public Dictionary<string, System.Text.Json.JsonElement>? AdditionalSettings { get; set; }
+
+        void IJsonOnDeserialized.OnDeserialized()
+        {
+            if (AdditionalSettings is null) return;
+            foreach (string key in AdditionalSettings.Keys.ToArray())
+            {
+                if (key.Equals("GpuRuntimeLimitWatts", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("GpuDeltaWatts", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("GpuDynamicBoostWatts", StringComparison.OrdinalIgnoreCase)
+                    || key.Equals("PlatformPowerOffsetWatts", StringComparison.OrdinalIgnoreCase))
+                    AdditionalSettings.Remove(key);
+            }
+        }
 
         public ModeTuningConfig Clone()
         {
@@ -129,15 +142,11 @@ namespace PreySense.Core.Configuration
         [JsonIgnore]
         public bool HasCpuLimitValues => CpuPl1Watts.HasValue && CpuPl2Watts.HasValue && TauSeconds.HasValue;
 
-        [JsonIgnore]
-        public bool HasGpuLimitValues => GpuDeltaWatts.HasValue && GpuDynamicBoostWatts.HasValue && PlatformPowerOffsetWatts.HasValue;
-
         /// <summary>True when at least one apply flag or custom GPU target is active.</summary>
         [JsonIgnore]
         public bool HasValues =>
-            (ApplyCpuLimits || ApplyGpuLimits || GpuRuntimeLimitWatts.HasValue || GpuPowerCapWatts.HasValue)
-            && (!ApplyCpuLimits || HasCpuLimitValues)
-            && (!ApplyGpuLimits || HasGpuLimitValues);
+            (ApplyCpuLimits || ApplyGpuLimits || GpuPowerCapWatts.HasValue)
+            && (!ApplyCpuLimits || HasCpuLimitValues);
 
         /// <summary>Windows PERFBOOSTMODE 0–6 from <see cref="CpuBoostMode"/>, or legacy on/off <see cref="CpuBoost"/>.</summary>
         [JsonIgnore]
@@ -183,19 +192,6 @@ namespace PreySense.Core.Configuration
         /// <summary>Apply the independent ERM4 GPU offsets for this mode.</summary>
         public bool ApplyGpuLimits { get; set; }
 
-        /// <summary>
-        /// GPU target in Watts: null uses the factory profile; custom targets are staged through Acer ERM4.
-        /// </summary>
-        [JsonPropertyOrder(6)]
-        public int? GpuRuntimeLimitWatts { get; set; }
         public int? GpuPowerCapWatts { get; set => field = value is >= 1 and < 5 ? 5 : value; }
-
-        [JsonPropertyName("GpuPowerOffsetWatts")]
-        [JsonPropertyOrder(7)]
-        public int? GpuDeltaWatts { get; set; }
-        [JsonPropertyOrder(8)]
-        public int? GpuDynamicBoostWatts { get; set; }
-        [JsonPropertyOrder(9)]
-        public int? PlatformPowerOffsetWatts { get; set; }
     }
 }

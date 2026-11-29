@@ -172,7 +172,13 @@ namespace PreySense.Frontend
                             await closingVm.PrepareModeSwitchShutdownAsync();
                     }
                     catch (Exception ex) { PreySense.AppLogger.Error($"Mode switch shutdown drain failed: {ex}"); }
-                    try { Close(); } catch { }
+                    try
+                    {
+                        foreach (Window w in Application.Current.Windows.Cast<Window>().ToArray())
+                            WindowTransition.Cancel(w);
+                        Close();
+                    }
+                    catch { }
                     Application.Current?.Shutdown();
                 }
             });
@@ -243,7 +249,12 @@ namespace PreySense.Frontend
                 window.Closed += (_, _) => _toolWindows.Remove(typeof(TWindow));
             }
             window.Topmost = true;
-            if (!window.IsVisible) window.Show();
+            if (!window.IsVisible)
+            {
+                WindowTransition.PrepareEnter(window);
+                window.Show();
+            }
+            WindowTransition.PlayEnter(window);
             ForceToForeground(window);
         }
 

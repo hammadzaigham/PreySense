@@ -209,16 +209,13 @@ public class GpuPowerCapTests
             Tuning = new() { Erm4GpuProfilesSupported = false }
         };
 
-        typeof(MainViewModel).GetProperty(nameof(MainViewModel.GpuMaxVbiosWatts))!
-            .SetValue(vm, 140);
-
         for (int modeIndex = 0; modeIndex < 5; modeIndex++)
-            Assert.AreEqual(140, vm.ResolveDefaultGpuPowerCapTarget(modeIndex, customWatts: null));
+            Assert.IsNull(vm.ResolveDefaultGpuPowerCapTarget(modeIndex, customWatts: null));
 
         Assert.AreEqual(95, vm.ResolveDefaultGpuPowerCapTarget(2, customWatts: 95));
 
         var game = new GameProfile { PowerMode = 1 };
-        Assert.AreEqual(140, vm.GetGameGpuCapTarget(game));
+        Assert.IsNull(vm.GetGameGpuCapTarget(game));
 
         var state = new GpuPowerCapState("gpu0", MaximumWatts: 150, EnforcedMilliwatts: 115_000, CapMilliwatts: null, ManagedCap: false);
         typeof(MainViewModel).GetMethod("PublishGpuPowerCapRange", BindingFlags.NonPublic | BindingFlags.Instance)!
@@ -242,11 +239,11 @@ public class GpuPowerCapTests
                 Erm4GpuProfilesSupported = true,
                 FactoryDefaults = new()
                 {
-                    ["Quiet"] = new() { CpuPl1Watts = 25, CpuPl2Watts = 35, TauSeconds = 28, GpuWatts = 60, GpuDeltaWatts = 0, GpuDynamicBoostWatts = 0, PlatformPowerOffsetWatts = 0 },
-                    ["Eco"] = new() { CpuPl1Watts = 25, CpuPl2Watts = 35, TauSeconds = 28, GpuWatts = 65, GpuDeltaWatts = 0, GpuDynamicBoostWatts = 5, PlatformPowerOffsetWatts = 0 },
-                    ["Balanced"] = new() { CpuPl1Watts = 35, CpuPl2Watts = 55, TauSeconds = 28, GpuWatts = 115, GpuDeltaWatts = 15, GpuDynamicBoostWatts = 15, PlatformPowerOffsetWatts = 0 },
-                    ["Performance"] = new() { CpuPl1Watts = 45, CpuPl2Watts = 70, TauSeconds = 28, GpuWatts = 130, GpuDeltaWatts = 25, GpuDynamicBoostWatts = 20, PlatformPowerOffsetWatts = 0 },
-                    ["Turbo"] = new() { CpuPl1Watts = 55, CpuPl2Watts = 80, TauSeconds = 28, GpuWatts = 140, GpuDeltaWatts = 35, GpuDynamicBoostWatts = 20, PlatformPowerOffsetWatts = 0 }
+                    ["Quiet"] = new() { CpuPl1Watts = 25, CpuPl2Watts = 35, TauSeconds = 28, GpuWatts = 60 },
+                    ["Eco"] = new() { CpuPl1Watts = 25, CpuPl2Watts = 35, TauSeconds = 28, GpuWatts = 65 },
+                    ["Balanced"] = new() { CpuPl1Watts = 35, CpuPl2Watts = 55, TauSeconds = 28, GpuWatts = 115 },
+                    ["Performance"] = new() { CpuPl1Watts = 45, CpuPl2Watts = 70, TauSeconds = 28, GpuWatts = 130 },
+                    ["Turbo"] = new() { CpuPl1Watts = 55, CpuPl2Watts = 80, TauSeconds = 28, GpuWatts = 140 }
                 }
             }
         };
@@ -298,6 +295,79 @@ public class GpuPowerCapTests
             .SetValue(vm, true);
         Assert.IsTrue(vm.RefreshGpuPowerCapAsync().IsCompletedSuccessfully);
         tcs.SetResult();
+    }
+
+    [TestMethod]
+    public void ModeGpuPowerControlExposesFiveWattSlider()
+    {
+        string root = SolutionRoot();
+        string xaml = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml"));
+        Assert.Contains("GPU Power Limit", xaml);
+        Assert.Contains("SwitchApplyGpuLimits", xaml);
+        Assert.Contains("BorderGpuPowerLimit", xaml);
+        Assert.Contains("<controls:SettingSliderRow x:Name=\"RowGpuPowerCap\" Title=\"GPU Power Limit\"", xaml);
+        Assert.Contains("TickFrequency=\"5\"", xaml);
+        Assert.Contains("StepIncrement=\"5\"", xaml);
+        Assert.Contains("ShowStepper=\"True\"", xaml);
+        Assert.DoesNotContain("RowGpuFactoryPower", xaml);
+        Assert.DoesNotContain("SliderPlatformPowerOffset", xaml);
+        Assert.DoesNotContain("SliderGpuDelta", xaml);
+        Assert.DoesNotContain("SliderGpuDynamicBoost", xaml);
+    }
+
+    [TestMethod]
+    public void SnapToFiveWatts_RoundsAndClampsToSupportedRange()
+    {
+        Assert.AreEqual(95, MainViewModel.SnapToFiveWatts(93, 5, 140));
+        Assert.AreEqual(95, MainViewModel.SnapToFiveWatts(97, 5, 140));
+        Assert.AreEqual(5, MainViewModel.SnapToFiveWatts(2, 5, 140));
+        Assert.AreEqual(140, MainViewModel.SnapToFiveWatts(142, 5, 140));
+    }
+
+    [TestMethod]
+    public void OldCapsBelowFiveWattsAreClamped()
+    {
+        var profile = new ModeTuningConfig { GpuPowerCapWatts = 3 };
+        Assert.AreEqual(5, profile.GpuPowerCapWatts);
+    }
+
+    [TestMethod]
+    public void PublishGpuPowerCapRange_NotifiesOnSameAdapterEnforcedOrCapChange()
+    {
+        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+        typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, Dispatcher.CurrentDispatcher);
+        var publish = typeof(MainViewModel).GetMethod("PublishGpuPowerCapRange", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+        int notifications = 0;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.GpuPowerCapState))
+                notifications++;
+        };
+
+        var initial = new GpuPowerCapState("gpu0", 140, 140000, null, false);
+        var updated = new GpuPowerCapState("gpu0", 140, 95000, 95000, true);
+        publish.Invoke(vm, [initial]);
+        publish.Invoke(vm, [updated]);
+
+        Assert.AreEqual(updated, vm.GpuPowerCapState);
+        Assert.AreEqual(2, notifications);
+    }
+
+    [TestMethod]
+    public void ModeSettingsWindow_SubscribesToGpuPowerCapStateChanges()
+    {
+        string cs = File.ReadAllText(Path.Combine(SolutionRoot(), "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml.cs"));
+        Assert.Contains("nameof(MainViewModel.GpuPowerCapState)", cs);
+    }
+
+    private static string SolutionRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "PreySense.slnx")))
+            dir = dir.Parent;
+        return dir?.FullName ?? throw new InvalidOperationException("Solution root not found");
     }
 
     private sealed class FakeRuntimeTransport(RuntimeObservation observation) : IRuntimeTransport

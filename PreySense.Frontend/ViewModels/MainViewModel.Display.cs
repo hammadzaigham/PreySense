@@ -69,11 +69,16 @@ namespace PreySense.Frontend.ViewModels
                 _displaySettingsDebounceCts = new CancellationTokenSource();
                 var token = _displaySettingsDebounceCts.Token;
 
-                Task.Delay(300, token).ContinueWith(async t =>
+                _ = Task.Run(async () =>
                 {
-                    if (t.IsCanceled || _disposed) return;
-                    await RefreshDisplayAndDdsStateAsync();
-                }, TaskScheduler.Default);
+                    try
+                    {
+                        await Task.Delay(300, token).ConfigureAwait(false);
+                        if (token.IsCancellationRequested || _disposed) return;
+                        await RefreshDisplayAndDdsStateAsync().ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) { }
+                });
             }
         }
 
@@ -144,7 +149,6 @@ namespace PreySense.Frontend.ViewModels
             {
                 ApplyDdsStatus(result.dds);
             }
-            NotifyGpuSelectionsChanged();
 
             if (result.supportedRates != null && result.supportedRates.Count > 0)
             {
@@ -263,7 +267,7 @@ namespace PreySense.Frontend.ViewModels
         public void ToggleAutoRefreshRate()
         {
             IsAutoRefreshRateEnabled = !IsAutoRefreshRateEnabled;
-            PersistSessionSettings();
+            QueuePersistSessionSettings();
             DiagnosticMessage = IsAutoRefreshRateEnabled
                 ? "Auto Refresh Rate: 60 Hz on battery, highest rate when plugged in"
                 : "Auto Refresh Rate: Disabled";

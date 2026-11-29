@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using PreySense.Core.Services;
-using PreySense.Core.Driver;
 using PreySense.Mode;
 using PreySense.Overlay;
 
@@ -13,7 +12,6 @@ public class FallbackPolicyTests
     [TestMethod]
     public void MissingBaselineAndPowerRemainUnavailable()
     {
-        Assert.IsNull(new GpuPowerOffsets(20, 15).NominalReferenceWatts(null));
         Assert.IsNull(TelemetrySnapshot.Empty.ToHardwareTelemetry().CpuPkgPowerWatts);
         Assert.AreEqual(-1, TelemetrySnapshot.Empty.ToHardwareTelemetry().CpuFanMaxRpm);
         Assert.IsTrue(float.IsNaN(TelemetryGraphValue.Read(TelemetrySnapshot.Empty, "Power", false)));

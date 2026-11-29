@@ -126,9 +126,9 @@
                                         Icon="pack://application:,,,/PreySense;component/Resources/icons8-processor-32.png"
                                         IsChecked="{Binding SelectedGameProfile.ApplyCpuLimits, Mode=TwoWay}"/>
                                     <StackPanel IsEnabled="{Binding IsChecked, ElementName=GameCpuLimits}">
-                                        <controls:SettingValueRow x:Name="GamePl1" Title="Sustained Long Power [PL1]" AllowEmpty="True" Unit="W" Minimum="5" Maximum="300"
+                                        <controls:SettingValueRow x:Name="GamePl1" Title="Sustained Long Power [PL1]" AllowEmpty="True" Unit="W" Minimum="5" Maximum="300" StepIncrement="5" ShowStepper="True"
                                             Value="{Binding SelectedGameProfile.CpuPl1Watts, Mode=TwoWay, TargetNullValue=NaN, UpdateSourceTrigger=PropertyChanged}"/>
-                                        <controls:SettingValueRow x:Name="GamePl2" Title="Burst Peak Power [PL2]" AllowEmpty="True" Unit="W" Minimum="5" Maximum="300"
+                                        <controls:SettingValueRow x:Name="GamePl2" Title="Burst Peak Power [PL2]" AllowEmpty="True" Unit="W" Minimum="5" Maximum="300" StepIncrement="5" ShowStepper="True"
                                             Value="{Binding SelectedGameProfile.CpuPl2Watts, Mode=TwoWay, TargetNullValue=NaN, UpdateSourceTrigger=PropertyChanged}"/>
                                         <StackPanel Margin="{StaticResource StandardRowMargin}">
                                             <Grid Margin="0,4,0,0">
@@ -150,8 +150,9 @@
                                         IsChecked="{Binding SelectedGameProfile.ApplyGpuLimits, Mode=TwoWay}"/>
                                     <controls:SettingSliderRow x:Name="GameGpuPowerCap" Title="GPU Power Limit"
                                         IsEnabled="{Binding IsChecked, ElementName=GameGpuLimits}"
-                                        Minimum="5" Maximum="5" TickFrequency="1" SmallChange="1" LargeChange="5"
-                                        IsSnapToTickEnabled="True" DraftValueChanged="GameGpuCap_DraftChanged"
+                                        Minimum="5" Maximum="5" TickFrequency="5" SmallChange="5" LargeChange="5"
+                                        IsSnapToTickEnabled="True" StepIncrement="5" ShowStepper="True"
+                                        DraftValueChanged="GameGpuCap_DraftChanged"
                                         ValueChanged="GameGpuCap_ValueChanged"/>
                                     <Border x:Name="GameGpuOverrideWarningBanner"
                                         Visibility="{Binding HasHigherPriorityGpuOverride, Converter={StaticResource BoolToVis}}"

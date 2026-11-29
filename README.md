@@ -16,7 +16,7 @@ Quiet, Eco, Balanced, Performance, and Turbo with one-click switching. Source pr
 ### Hardware tuning
 Per-mode CPU and GPU power through the bundled **PreySenseDriver** and NVIDIA user-mode driver (`NVAPI` / `NVPCF`):
 - CPU PL1, PL2, Tau, and CPU Boost
-- GPU Power Limit in watts (via NVIDIA `NVAPI`/`NVPCF`, defaulting to ERM4 per-mode baselines or max VBIOS limit on non-ERM4 systems, with external override warnings) and legacy Acer GPU Delta, Dynamic Boost, and platform power offsets
+- GPU Power Limit in watts (via NVIDIA `NVAPI`/`NVPCF`, defaulting to ERM4 per-mode baselines or max VBIOS limit on non-ERM4 systems, with external override warnings)
 - Factory calibration stored in `preysense.json`, with Reset to captured defaults
 - Apply for a live test, Save to persist; saved profiles follow mode changes, startup, and resume once factory defaults are ready
 - One-shot CLI support (`--tune` with `--pl1`, `--pl2`, `--tau`, `--gpu-power-limit`, `--clear-gpu-power-limit`, plus `--help`/`-h`/`-?`, `--version`, and `--minimized`/`--hidden`/`--tray`)

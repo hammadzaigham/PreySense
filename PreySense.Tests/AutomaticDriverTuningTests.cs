@@ -14,7 +14,6 @@ public class AutomaticDriverTuningTests
         foreach (var profile in new[] { config.Tuning.Quiet, config.Tuning.Eco, config.Tuning.Balanced, config.Tuning.Performance, config.Tuning.Turbo })
         {
             profile.CpuPl1Watts ??= 45; profile.CpuPl2Watts ??= 80; profile.TauSeconds ??= 56;
-            profile.GpuRuntimeLimitWatts ??= 140;
             profile.CpuBoost ??= true; profile.CpuBoostMode ??= profile.CpuBoost == true ? 1 : 0;
             profile.ApplyCpuLimits = true;
         }
@@ -43,7 +42,7 @@ public class AutomaticDriverTuningTests
 
     [TestMethod]
     [DataRow(0)] [DataRow(1)] [DataRow(4)] [DataRow(5)] [DataRow(6)]
-    public void AutomaticApplication_UsesSavedModeValuesIncludingIndependentGpuOffsets(int mode)
+    public void AutomaticApplication_UsesSavedCpuModeValues(int mode)
     {
         var config = new PreySenseConfig();
         var profile = mode switch
@@ -52,7 +51,6 @@ public class AutomaticDriverTuningTests
             5 => config.Tuning.Turbo, _ => config.Tuning.Eco
         };
         profile.CpuPl1Watts = 61; profile.CpuPl2Watts = 103; profile.TauSeconds = 32;
-        profile.GpuRuntimeLimitWatts = 145;
         var vm = Create(config);
         MainViewModel.DriverTuningRequest? captured = null;
         vm.DriverTuningExecutor = request => { captured = request; return new(true, "verified"); };
@@ -63,7 +61,6 @@ public class AutomaticDriverTuningTests
         Assert.AreEqual(61, captured.Value.Pl1);
         Assert.AreEqual(103, captured.Value.Pl2);
         Assert.AreEqual(32, captured.Value.Tau);
-        Assert.AreEqual(145, captured.Value.GpuRuntimeLimitWatts);
         // Re-reading must see newly saved values rather than an old editor draft.
         profile.CpuPl1Watts = 72;
         vm.ApplySavedDriverTuning((byte)mode);
@@ -241,7 +238,7 @@ public class AutomaticDriverTuningTests
             captured = request;
             return new(false, "GPU profile applied; CPU limits failed: locked");
         };
-        bool success = await vm.ApplyTuningProfileAsync(5, 70, 110, 56, 145, persist: false);
+        bool success = await vm.ApplyTuningProfileAsync(5, 70, 110, 56, persist: false);
         Assert.IsFalse(success);
         Assert.IsNotNull(captured);
         Assert.AreEqual(70, captured.Value.Pl1);
@@ -260,7 +257,6 @@ public class AutomaticDriverTuningTests
         Assert.AreNotEqual((byte)5, hw.CurrentPowerMode);
         var vm = Create(config);
         config.Tuning.Turbo.ApplyCpuLimits = true;
-        config.Tuning.Turbo.GpuRuntimeLimitWatts = null;
         typeof(MainViewModel).GetField("_hw", BindingFlags.NonPublic | BindingFlags.Instance)!
             .SetValue(vm, hw);
         MainViewModel.DriverTuningRequest? captured = null;
@@ -274,7 +270,6 @@ public class AutomaticDriverTuningTests
         Assert.AreEqual(99, captured.Value.Pl2);
         Assert.AreEqual(28, captured.Value.Tau);
         Assert.IsTrue(captured.Value.ApplyCpuLimits);
-        Assert.IsFalse(captured.Value.ApplyGpuLimits);
     }
 
     [TestMethod]
@@ -286,7 +281,7 @@ public class AutomaticDriverTuningTests
         typeof(MainViewModel).GetField("_hw", BindingFlags.NonPublic | BindingFlags.Instance)!
             .SetValue(vm, hw);
         vm.DriverTuningExecutor = _ => new(true, "verified");
-        Assert.IsTrue(await vm.ApplyTuningProfileAsync(5, 60, 100, 56, null, false,
+        Assert.IsTrue(await vm.ApplyTuningProfileAsync(5, 60, 100, 56, false,
             applyCpuLimits: true));
         Assert.AreEqual(before, hw.CurrentPowerMode);
     }
