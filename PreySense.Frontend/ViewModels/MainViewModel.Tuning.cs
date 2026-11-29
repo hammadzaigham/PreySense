@@ -30,10 +30,6 @@ namespace PreySense.Frontend.ViewModels
             if (profile.HasGpuLimitValues)
                 StoreGpuOffsets(modeIndex, new(profile.GpuDeltaWatts!.Value, profile.GpuDynamicBoostWatts!.Value, profile.PlatformPowerOffsetWatts!.Value));
 
-            // Restore factory PROCHOT value and clear the apply switch.
-            ProchotOffsetCelsius = tuning.FactoryProchotOffsetCelsius;
-            IsProchotOffsetLocked = tuning.FactoryProchotOffsetLocked == true;
-            IsProchotOffsetEnabled = false;
         }
         // Power Limits (PL1/PL2/Turbo Time Limit - Informational / Mode Target)
         [ObservableProperty] private int _pl1Watts = 55;
@@ -58,7 +54,6 @@ namespace PreySense.Frontend.ViewModels
         // Master tuning control toggles persisted in PreySenseConfig
         [ObservableProperty] private bool _enableCpuPowerLimitControl = true;
         [ObservableProperty] private bool _enableGpuPowerLimitControl = true;
-        [ObservableProperty] private bool _enableGpuOverclockingControl = true;
         [ObservableProperty] private bool _enableCpuBoostTuningControl = true;
 
         partial void OnEnableCpuBoostTuningControlChanged(bool value)
@@ -76,10 +71,6 @@ namespace PreySense.Frontend.ViewModels
             try { TuningStore.Update(cfg => cfg.Tuning.EnableGpuPowerLimitControl = value); } catch { }
         }
 
-        partial void OnEnableGpuOverclockingControlChanged(bool value)
-        {
-            try { TuningStore.Update(cfg => cfg.Tuning.EnableGpuOverclockingControl = value); } catch { }
-        }
         // Per-mode power limits
         [ObservableProperty] private int _customQuietPl1 = CpuPowerLimitConfiguration.FactoryQuietPl1;
         [ObservableProperty] private int _customQuietPl2 = CpuPowerLimitConfiguration.FactoryQuietPl2;
@@ -95,7 +86,6 @@ namespace PreySense.Frontend.ViewModels
         public void RefreshLocalizedText()
         {
             OnPropertyChanged(nameof(UsbChargingStatus));
-            OnPropertyChanged(nameof(ProchotActivationLabel));
             OnPropertyChanged(nameof(EcoOrQuietModeName));
             OnPropertyChanged(nameof(GameCpuBoostNames));
             UpdateModeName(ActivePowerMode);

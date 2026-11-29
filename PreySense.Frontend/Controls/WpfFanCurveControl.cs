@@ -219,15 +219,6 @@ public sealed class WpfFanCurveControl : FrameworkElement
         return (int)Math.Round(MinCelsius + Math.Clamp(t, 0, 1) * (MaxCelsius - MinCelsius));
     }
 
-    /// <summary>Raise any descending duties so the visible curve stays nondecreasing.</summary>
-    public static void EnforceNondecreasing(int[] values)
-    {
-        if (values is null || values.Length == 0) return;
-        values[0] = Math.Clamp(values[0], 0, 100);
-        for (int i = 1; i < values.Length; i++)
-            values[i] = Math.Clamp(values[i], values[i - 1], 100);
-    }
-
     private bool BeginPointEdit(Point p)
     {
         int hit = HitPoint(p);

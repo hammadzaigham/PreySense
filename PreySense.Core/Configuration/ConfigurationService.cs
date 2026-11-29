@@ -220,10 +220,6 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException(nameof(config.SchemaVersion),
                     $"This build requires SchemaVersion {PreySenseConfig.CurrentSchemaVersion}; older and newer configuration files are not migrated.");
 
-            if (config.Tuning.ProchotOffsetCelsius is < 0 or > 63 || config.Tuning.FactoryProchotOffsetCelsius is < 0 or > 63)
-                throw new ArgumentOutOfRangeException("Tuning.ProchotOffsetCelsius", "PROCHOT offset must be between 0 and 63°C.");
-            if (config.Tuning.ApplyProchotOffset && config.Tuning.ProchotOffsetCelsius is null)
-                throw new ArgumentException("Enter a PROCHOT offset, or turn its switch off.");
 
             // Fan duty/RPM conversion uses the laptop-specific speed at 100% duty.
             if (config.Fans.CpuMaxRpm is < 1 or > 65535)
@@ -339,12 +335,6 @@ namespace PreySense.Core.Configuration
             if (mode.TauSeconds is < 0 or > 449)
                 throw new ArgumentOutOfRangeException($"Tuning.{modeName}.TauSeconds", $"Tau for {modeName} must be between 0s and 449s.");
 
-            if (mode.GpuCoreClockOffsetMhz is < 0 or > Gpu.GpuClockTuningState.MaximumCoreOffsetMhz)
-                throw new ArgumentOutOfRangeException($"Tuning.{modeName}.GpuCoreClockOffsetMhz", "GPU core offset must be between 0 and +500 MHz.");
-            // Hardware-specific lower/upper bounds are checked against fresh NVAPI readback before writing.
-            if (mode.GpuMemoryClockOffsetMhz is < 0 or > 2147483)
-                throw new ArgumentOutOfRangeException($"Tuning.{modeName}.GpuClockOffsets", "GPU memory offset must be nonnegative and representable in kHz.");
-
             if (mode.CpuBoostMode is < 0 or > 6)
                 throw new ArgumentOutOfRangeException($"Tuning.{modeName}.CpuBoostMode", $"CpuBoostMode for {modeName} must be between 0 and 6.");
 
@@ -356,6 +346,8 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException($"Tuning.{modeName}.GpuOffsets",
                     "GPU Delta and Platform Power Offset must be 0–255W; Dynamic Boost must be 0–25W.");
 
+            if (mode.GpuPowerCapWatts is < 5 or > 999)
+                throw new ArgumentOutOfRangeException($"Tuning.{modeName}.GpuPowerCapWatts");
             if (mode.GpuRuntimeLimitWatts is int target && (target < 5 || target > 999))
                 throw new ArgumentOutOfRangeException($"Tuning.{modeName}.GpuRuntimeLimitWatts",
                     $"GPU runtime target watts for {modeName} must be between 5W and 999W.");
@@ -412,11 +404,7 @@ namespace PreySense.Core.Configuration
                 loaded.Tuning.Eco ??= new ModeTuningConfig();
                 loaded.Tuning.Balanced ??= new ModeTuningConfig();
                 loaded.Tuning.Performance ??= new ModeTuningConfig();
-                loaded.Tuning.Turbo ??= new ModeTuningConfig
-                {
-                    GpuCoreClockOffsetMhz = 100,
-                    GpuMemoryClockOffsetMhz = 200
-                };
+                loaded.Tuning.Turbo ??= new ModeTuningConfig();
 
                 loaded.Lighting.Keyboard ??= new KeyboardLightingConfig();
                 loaded.Lighting.Cover ??= new CoverLightingConfig();

@@ -7,8 +7,6 @@ namespace PreySense.Frontend.Controls
 {
     public partial class WindowTitleBar : UserControl
     {
-        public const string Brand = "PreySense";
-
         public WindowTitleBar()
         {
             InitializeComponent();

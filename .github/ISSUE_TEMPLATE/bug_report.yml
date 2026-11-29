@@ -49,6 +49,7 @@ body:
         - Telemetry Overlay
         - Game Streaming Control
         - UI / Tray / Startup / Settings
+        - Release Download / Windows Security
         - Other
     validations:
       required: false
@@ -83,6 +84,8 @@ body:
       label: Logs & Configuration
       description: |
         Attach or paste relevant lines from `%AppData%\PreySense\preysense.json` and logs (`debug.log` or files under `%AppData%\PreySense\`). Please redact any personal paths if needed.
+        For antivirus reports, include the exact detection name, affected filename, release URL, and whether Windows Security blocked or quarantined it.
+        For startup failures, include whether PreySense still opens manually and the Last Run Result for the PreySense task in Task Scheduler.
       render: text
     validations:
       required: false

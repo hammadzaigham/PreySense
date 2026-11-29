@@ -12,7 +12,6 @@ public sealed class CpuPowerLimitController
 {
     // MSR Addresses
     public const uint MSR_PLATFORM_INFO     = 0x0CE;
-    public const uint MSR_TURBO_RATIO_LIMIT = 0x1AD;
     public const uint MSR_RAPL_POWER_UNIT   = 0x606;
     public const uint MSR_PKG_POWER_LIMIT   = 0x610;
     public const uint MSR_PKG_ENERGY_STATUS = 0x611;
@@ -29,8 +28,6 @@ public sealed class CpuPowerLimitController
     public const ulong MSR_610_PL2_POWER_MASK  = 0x7FFFUL << 32;
     public const ulong MSR_610_PL2_ENABLE_BIT  = 1UL << 47;
     public const ulong MSR_610_PL2_CLAMP_BIT   = 1UL << 48;
-    public const ulong MSR_610_PL2_TIME_SHIFT  = 49;
-    public const ulong MSR_610_PL2_TIME_MASK   = 0x7FUL << 49;
 
     // MMIO Constants (MCHBAR + 0x59A0 / 0x59A4)
     public const uint MMIO_PL1_OFFSET          = 0x59A0;

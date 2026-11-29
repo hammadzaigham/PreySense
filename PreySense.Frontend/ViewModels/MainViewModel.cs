@@ -28,9 +28,6 @@ namespace PreySense.Frontend.ViewModels
         private TelemetrySnapshot _latestUiSnapshot = TelemetrySnapshot.Empty;
         private bool _disposed;
 
-        public IHardwareService HardwareService => _hw;
-
-
         [ObservableProperty] private bool _isAcConnected = true;
 
         // Status Feedback
@@ -230,20 +227,8 @@ namespace PreySense.Frontend.ViewModels
             int revision = Volatile.Read(ref _gpuDisplayRevision);
             var gpuTask = Task.Run(() =>
             {
-                DdsStatus? liveDdsStatus = null;
-                bool? biosDiscrete = null;
-                try { biosDiscrete = _hw.IsBiosDiscreteGpuActive; } catch { }
-                if (biosDiscrete != true)
-                {
-                    try
-                    {
-                        using var gpuLease = HardwareOperationGate.TryEnterTelemetry();
-                        if (gpuLease != null && _hw.IsDdsAvailable)
-                            liveDdsStatus = _hw.GetDdsStatus();
-                    }
-                    catch { }
-                }
-                return (liveDdsStatus, biosDiscrete);
+                using var gpuLease = HardwareOperationGate.TryEnterTelemetry();
+                return gpuLease == null ? ((bool biosDiscrete, DdsStatus? dds)?)null : ReadGpuDisplayState();
             });
             var refreshTask = Task.Run(() =>
             {
@@ -265,10 +250,11 @@ namespace PreySense.Frontend.ViewModels
             await _dispatcher.InvokeAsync(() =>
             {
                 if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision)) return;
-                if (gpu.biosDiscrete.HasValue)
-                    IsBiosDiscreteGpuActive = gpu.biosDiscrete.Value;
-                if (IsBiosDiscreteGpuActive) GpuMuxModeName = "dGPU Only";
-                else ApplyDdsStatus(gpu.liveDdsStatus);
+                if (gpu is { } state)
+                {
+                    IsBiosDiscreteGpuActive = state.biosDiscrete;
+                    ApplyDdsStatus(state.dds);
+                }
                 ApplyRefreshRateOptions(refresh.rates, refresh.refreshRate);
             });
 

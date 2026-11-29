@@ -154,6 +154,53 @@ public class GpuDisplayStateTests
         Assert.IsTrue(vm.IsGpuAutoActive);
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task FirmwareDiscreteIsHighlightedOnlyWhenLiveDdsCannotReportTheMode(bool liveDds)
+    {
+        var hardware = new FirmwareDiscreteDds(liveDds ? new(true, true, DdsActiveMux.dGPU, 0, 0) : null);
+        var vm = CreateDdsViewModel(hardware);
+        typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, null);
+        await vm.RefreshDisplayAndDdsStateAsync();
+
+        Assert.AreEqual(!liveDds, vm.IsBiosDiscreteGpuActive);
+        Assert.AreEqual(liveDds, vm.IsGpuAutoActive);
+        Assert.AreEqual(liveDds ? "Automatic" : "dGPU Only", vm.GpuMuxModeName);
+        Assert.AreEqual(liveDds ? 0 : 1, hardware.FirmwareReads);
+    }
+
+    [TestMethod]
+    public async Task AutoDetectsFirmwareDiscreteEvenBeforeTheDisplayRefresh()
+    {
+        var hardware = new FirmwareDiscreteDds(null);
+        var vm = CreateDdsViewModel(hardware);
+
+        await vm.SetGpuMuxModeAsync((int)DdsDisplayMode.Automatic);
+
+        Assert.IsTrue(vm.IsBiosDiscreteGpuActive);
+        Assert.AreEqual(1, hardware.FirmwareReads);
+        Assert.AreEqual(0, hardware.DdsWrites);
+        Assert.AreEqual(0, hardware.SetGpuMuxModeCallCount, "A restart must be confirmed before staging a firmware change.");
+    }
+
+    private sealed class FirmwareDiscreteDds(DdsStatus? status) : MockHardwareService, IHardwareService
+    {
+        public int FirmwareReads, DdsWrites;
+        public new DdsStatus? GetDdsStatus() => status;
+        public new int? GetGpuMuxMode()
+        {
+            FirmwareReads++;
+            return PreySense.Helpers.AcerWmi.GpuMux.Discrete;
+        }
+        public new (bool Success, string Message) SetDdsMode(DdsDisplayMode mode)
+        {
+            DdsWrites++;
+            return (false, "unexpected DDS write");
+        }
+    }
+
     private sealed class UnavailableDds : MockHardwareService, IHardwareService
     {
         public int Reads, SupportReads, Writes;

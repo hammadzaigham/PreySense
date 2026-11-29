@@ -11,7 +11,6 @@ namespace PreySense.Frontend.Services
         public const int WM_TRAY_CALLBACK = WM_USER + 2048;
 
         private const int NIM_ADD = 0x00000000;
-        private const int NIM_MODIFY = 0x00000001;
         private const int NIM_DELETE = 0x00000002;
         private const int NIM_SETVERSION = 0x00000004;
 

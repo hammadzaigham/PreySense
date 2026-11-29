@@ -105,13 +105,12 @@ public class SettingsWindowInitializationTests
                         {
                             Assert.AreEqual(new CornerRadius(0), ((System.Windows.Controls.Border)tuning.Content).CornerRadius,
                                 "Only DWM should round the outer window; a second shell radius creates a visible rim.");
-                            var core = (SettingSliderRow)tuning.FindName("RowGpuCoreClock");
-                            var memory = (SettingSliderRow)tuning.FindName("RowGpuMemoryClock");
-                            Assert.AreEqual(5d, core.TickFrequency);
-                            Assert.AreEqual(5d, core.SmallChange);
-                            Assert.AreEqual(100d, memory.TickFrequency);
-                            Assert.AreEqual(100d, memory.SmallChange);
-                            Assert.IsTrue(core.IsSnapToTickEnabled && memory.IsSnapToTickEnabled);
+                            Assert.IsNull(tuning.FindName("RowGpuCoreClock"));
+                            Assert.IsNull(tuning.FindName("RowGpuMemoryClock"));
+                            var cap = (SettingSliderRow)tuning.FindName("RowGpuPowerCap");
+                            Assert.AreEqual(5d, cap.Minimum);
+                            Assert.AreEqual(1d, cap.TickFrequency);
+                            Assert.IsTrue(cap.IsSnapToTickEnabled);
                             _ = new System.Windows.Interop.WindowInteropHelper(tuning).EnsureHandle();
                             PreySense.Frontend.Services.ThemeManager.Apply(PreySense.Core.Configuration.ApplicationTheme.Dark, persist: false);
                             Assert.AreEqual(new Thickness(0, 0, 0, 1), System.Windows.Shell.WindowChrome.GetWindowChrome(tuning).GlassFrameThickness);

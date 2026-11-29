@@ -27,9 +27,16 @@ namespace PreySense.Frontend.Views
         {
             if (!IsVisible || !_isLoaded || DataContext is not MainViewModel vm)
                 return;
-            SyncFromViewModel(vm);
-            await vm.DetectLightingDevicesAsync();
-            UpdateLightingWindowWidth(vm);
+            try
+            {
+                SyncFromViewModel(vm);
+                await vm.DetectLightingDevicesAsync();
+                UpdateLightingWindowWidth(vm);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"KeyboardWindow_IsVisibleChanged: {ex}");
+            }
         }
 
         private void SyncFromViewModel(MainViewModel vm)
@@ -100,12 +107,19 @@ namespace PreySense.Frontend.Views
         {
             if (DataContext is MainViewModel vm)
             {
-                BindLightingViewModel(vm);
-                SyncFromViewModel(vm);
-                _isLoaded = true;
-                PreySense.Core.Hardware.HidArrivalHub.Arrived += OnLightingDevicesChanged;
-                await vm.DetectLightingDevicesAsync();
-                UpdateLightingWindowWidth(vm);
+                try
+                {
+                    BindLightingViewModel(vm);
+                    SyncFromViewModel(vm);
+                    _isLoaded = true;
+                    PreySense.Core.Hardware.HidArrivalHub.Arrived += OnLightingDevicesChanged;
+                    await vm.DetectLightingDevicesAsync();
+                    UpdateLightingWindowWidth(vm);
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Error($"KeyboardWindow_Loaded: {ex}");
+                }
             }
         }
 

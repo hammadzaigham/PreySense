@@ -65,16 +65,56 @@ public class GpuPowerOffsetsTests
     }
 
     [TestMethod]
-    public void GpuPowerLimitControlExposesIndependentOffsets()
+    public void ModeGpuPowerControlExposesOneWattSlider()
     {
         string root = Root();
         string xaml = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml"));
         Assert.Contains("GPU Power Limit", xaml);
         Assert.Contains("SwitchApplyGpuLimits", xaml);
         Assert.Contains("BorderGpuPowerLimit", xaml);
-        Assert.Contains("SliderPlatformPowerOffset", xaml);
-        Assert.Contains("SliderGpuDelta", xaml);
-        Assert.Contains("SliderGpuDynamicBoost", xaml);
+        Assert.Contains("<controls:SettingSliderRow x:Name=\"RowGpuPowerCap\" Title=\"GPU Power Limit\"", xaml);
+        Assert.DoesNotContain("RowGpuFactoryPower", xaml);
+        Assert.DoesNotContain("SliderPlatformPowerOffset", xaml);
+        Assert.DoesNotContain("SliderGpuDelta", xaml);
+        Assert.DoesNotContain("SliderGpuDynamicBoost", xaml);
+    }
+
+    [TestMethod]
+    public void OldCapsBelowFiveWattsAreClamped()
+    {
+        var profile = new PreySense.Core.Configuration.ModeTuningConfig { GpuPowerCapWatts = 3 };
+        Assert.AreEqual(5, profile.GpuPowerCapWatts);
+    }
+
+    [TestMethod]
+    public void PublishGpuPowerCapRange_NotifiesOnSameAdapterEnforcedOrCapChange()
+    {
+        var vm = (PreySense.Frontend.ViewModels.MainViewModel)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(PreySense.Frontend.ViewModels.MainViewModel));
+        typeof(PreySense.Frontend.ViewModels.MainViewModel).GetField("_dispatcher", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .SetValue(vm, System.Windows.Threading.Dispatcher.CurrentDispatcher);
+        var publish = typeof(PreySense.Frontend.ViewModels.MainViewModel).GetMethod("PublishGpuPowerCapRange", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+        int notifications = 0;
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(PreySense.Frontend.ViewModels.MainViewModel.GpuPowerCapState))
+                notifications++;
+        };
+
+        var initial = new PreySense.Gpu.GpuPowerCapState("gpu0", 140, 140000, null, false);
+        var updated = new PreySense.Gpu.GpuPowerCapState("gpu0", 140, 95000, 95000, true);
+        publish.Invoke(vm, [initial]);
+        publish.Invoke(vm, [updated]);
+
+        Assert.AreEqual(updated, vm.GpuPowerCapState);
+        Assert.AreEqual(2, notifications);
+    }
+
+    [TestMethod]
+    public void ModeSettingsWindow_SubscribesToGpuPowerCapStateChanges()
+    {
+        string cs = System.IO.File.ReadAllText(System.IO.Path.Combine(Root(), "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml.cs"));
+        Assert.Contains("nameof(MainViewModel.GpuPowerCapState)", cs);
     }
 
     private static string Root()

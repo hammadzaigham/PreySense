@@ -27,7 +27,18 @@ public partial class GamesWindow : Window
         InitializeComponent();
         MaxHeight = Math.Max(400, SystemParameters.WorkArea.Height - 48);
         UpdateScrollLimit();
-        Loaded += (_, _) => UpdateScrollLimit();
+        Loaded += async (_, _) =>
+        {
+            try
+            {
+                UpdateScrollLimit();
+                if (_viewModel is { } vm) await vm.RefreshGpuPowerCapAsync();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"GamesWindow_Loaded: {ex}");
+            }
+        };
         IsVisibleChanged += (_, _) => { if (IsVisible) LoadGameControls(); };
         DataContextChanged += (_, _) =>
         {
@@ -50,7 +61,8 @@ public partial class GamesWindow : Window
 
     private void ViewModelChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainViewModel.SelectedGameProfile)) LoadGameControls();
+        if (e.PropertyName is nameof(MainViewModel.SelectedGameProfile) or nameof(MainViewModel.SelectedGameModeName)
+            or nameof(MainViewModel.GpuPowerCapState)) LoadGameControls();
     }
 
     private void LoadGameControls()
@@ -59,21 +71,16 @@ public partial class GamesWindow : Window
         try
         {
             var game = _viewModel?.SelectedGameProfile;
-            if (game is not null && _viewModel is not null)
-            {
-                if (!game.HasGpuOffsets && game.GpuPowerWatts is int watts
-                    && _viewModel.TryResolveGpuTarget(game.PowerMode, watts, out var offsets, out _))
-                {
-                    game.GpuDeltaWatts = offsets!.DeltaWatts;
-                    game.GpuDynamicBoostWatts = offsets.DynamicBoostWatts;
-                    game.PlatformPowerOffsetWatts = offsets.PlatformOffsetWatts;
-                }
-            }
             GameTauSlider.Maximum = CpuPowerLimitConfiguration.TauSliderMaximum;
             GameTauSlider.Value = CpuPowerLimitConfiguration.TauStepIndex(game?.TauSeconds ?? 0);
-            GameDeltaSlider.Value = game?.GpuDeltaWatts ?? 0;
-            GameDynamicBoostSlider.Value = game?.GpuDynamicBoostWatts ?? 0;
-            GamePlatformSlider.Value = game?.PlatformPowerOffsetWatts ?? 0;
+            var state = _viewModel?.GpuPowerCapState;
+            GameGpuPowerPanel.IsEnabled = state is not null;
+            GameGpuPowerCap.Minimum = state?.MinimumWatts ?? 5;
+            int? target = game is null ? null : _viewModel?.GetGameGpuCapTarget(game);
+            GameGpuPowerCap.Maximum = state?.MaximumWatts ?? Math.Max(5, game?.GpuPowerCapWatts ?? _viewModel?.GpuMaxVbiosWatts ?? 5);
+            GameGpuPowerCap.Value = Math.Clamp(target ?? 5, (int)GameGpuPowerCap.Minimum, (int)GameGpuPowerCap.Maximum);
+            GameGpuPowerCap.ValueText = target.HasValue && (state is not null || game?.GpuPowerCapWatts.HasValue == true || _viewModel?.IsGpuProfileTuningAvailable == false)
+                ? $"{GameGpuPowerCap.Value:0} W" : "—";
             UpdateLabels();
         }
         finally { _updatingEditor = false; }
@@ -81,13 +88,10 @@ public partial class GamesWindow : Window
 
     private void UpdateLabels()
     {
-        if (GameTauLabel is null || GameDeltaLabel is null || GameDynamicBoostLabel is null || GamePlatformLabel is null) return;
+        if (GameTauLabel is null) return;
         int seconds = CpuPowerLimitConfiguration.TauSecondsForIndex((int)Math.Round(GameTauSlider.Value));
         string tau = CpuPowerLimitConfiguration.FormatTauSelection(seconds);
         GameTauLabel.Text = tau == "Off" ? Services.LocalizationService.Translate(tau) : tau;
-        GameDeltaLabel.Text = $"{GameDeltaSlider.Value:0} W";
-        GameDynamicBoostLabel.Text = $"{GameDynamicBoostSlider.Value:0} W";
-        GamePlatformLabel.Text = $"{GamePlatformSlider.Value:0} W";
     }
 
     private void GameTau_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -97,14 +101,16 @@ public partial class GamesWindow : Window
             game.TauSeconds = CpuPowerLimitConfiguration.TauSecondsForIndex((int)Math.Round(GameTauSlider.Value));
     }
 
-    private void GameGpuOffsets_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void GameGpuCap_DraftChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        UpdateLabels();
-        if (_updatingEditor || _viewModel?.SelectedGameProfile is not { } game) return;
-        game.GpuDeltaWatts = (int)Math.Round(GameDeltaSlider.Value);
-        game.GpuDynamicBoostWatts = (int)Math.Round(GameDynamicBoostSlider.Value);
-        game.PlatformPowerOffsetWatts = (int)Math.Round(GamePlatformSlider.Value);
-        game.GpuPowerWatts = null;
+        if (!_updatingEditor) GameGpuPowerCap.ValueText = $"{e.NewValue:0} W";
+    }
+
+    private void GameGpuCap_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        GameGpuCap_DraftChanged(sender, e);
+        if (!_updatingEditor && _viewModel?.SelectedGameProfile is { } game)
+            game.GpuPowerCapWatts = (int)Math.Round(e.NewValue);
     }
 
     private void SaveSelectedProfileWithPendingInputs()
@@ -113,6 +119,8 @@ public partial class GamesWindow : Window
         GamePl2.CommitText();
         if (_viewModel?.SelectedGameProfile is { } game)
         {
+            if (game.ApplyGpuLimits && _viewModel?.GpuPowerCapState is not null)
+                game.GpuPowerCapWatts = (int)Math.Round(GameGpuPowerCap.Value);
             game.CpuPl1Watts = double.IsFinite(GamePl1.Value) ? (int)Math.Round(GamePl1.Value) : null;
             game.CpuPl2Watts = double.IsFinite(GamePl2.Value) ? (int)Math.Round(GamePl2.Value) : null;
         }

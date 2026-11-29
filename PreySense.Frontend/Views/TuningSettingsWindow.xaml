@@ -19,7 +19,6 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/> <!-- Row 0: Custom Title Bar -->
                 <RowDefinition Height="Auto"/> <!-- Row 1: Content -->
-                <RowDefinition Height="Auto"/> <!-- Row 2: Footer Button -->
             </Grid.RowDefinitions>
 
             <!-- Custom Title Bar -->
@@ -40,51 +39,12 @@
                         <controls:SettingSwitchRow Title="Show CPU Power Limit Control"
                             IsChecked="{Binding EnableCpuPowerLimitControl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                         <controls:SettingSwitchRow Title="Show GPU Power Limit Control"
-                            IsEnabled="{Binding IsGpuProfileTuningAvailable}"
                             IsChecked="{Binding EnableGpuPowerLimitControl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
-                        <controls:SettingSwitchRow Title="Show GPU Overclocking"
-                            IsChecked="{Binding EnableGpuOverclockingControl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
 
-                        <Separator Margin="0,8,0,12"/>
-
-                        <!-- PROCHOT Section -->
-                        <Grid Margin="0,2,0,8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock Text="{Binding ProchotActivationLabel}"
-                                       Style="{StaticResource SettingLabelStyle}"/>
-                            <TextBlock Grid.Column="1" Text="{Binding TjMaxLabel}"
-                                       Style="{StaticResource SettingLabelStyle}"
-                                       HorizontalAlignment="Right"/>
-                        </Grid>
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <controls:SettingValueRow x:Name="RowProchotOffset"
-                                Title="CPU PROCHOT Offset" AllowEmpty="True" Minimum="0" Maximum="63" Unit="&#xB0;C"
-                                IsValueEnabled="{Binding CanEditProchotOffset}"
-                                ValueAutomationId="GlobalProchotOffsetValue" LostFocus="RowProchotOffset_LostFocus"/>
-                            <controls:RectangularSwitch x:Name="SwitchProchotOffset" Grid.Column="1" Width="56" Height="28"
-                                Margin="12,0,0,0" VerticalAlignment="Center"
-                                IsEnabled="{Binding CanToggleProchotOffset}"
-                                IsChecked="{Binding IsProchotOffsetEnabled, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                Checked="ProchotOffsetToggle_Changed" Unchecked="ProchotOffsetToggle_Changed"
-                                AutomationProperties.AutomationId="EnableGlobalProchotOffset"
-                                AutomationProperties.Name="Include PROCHOT offset"/>
-                        </Grid>
                     </StackPanel>
                 </Border>
-                <TextBlock x:Name="SaveStatus" TextWrapping="Wrap" Foreground="{DynamicResource WarningTextBrush}"/>
             </StackPanel>
 
-            <!-- Pinned Footer Button -->
-            <UniformGrid Grid.Row="2" Columns="1" Rows="1" Style="{StaticResource WindowFooterPanelStyle}" Margin="14,-14,14,14">
-                <Button x:Name="BtnSave" Content="Save" Style="{StaticResource WindowFooterButtonStyle}" Click="BtnSave_Click"/>
-            </UniformGrid>
         </Grid>
     </Border>
 </Window>

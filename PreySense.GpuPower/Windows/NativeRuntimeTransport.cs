@@ -1,0 +1,268 @@
+using PreySense.GpuPower.Runtime;
+using PreySense.GpuPower.Runtime.Windows;
+using PreySense.GpuPower.Core;
+
+namespace PreySense.GpuPower.Windows;
+
+public sealed class NativeRuntimeTransport : IRuntimeTransport
+{
+    private readonly ReadOnlyReader reader = new();
+    private bool disposed;
+    private readonly bool authorizedExperiment;
+    public NativeRuntimeTransport(bool authorizedExperiment = false)
+    {
+        this.authorizedExperiment = authorizedExperiment;
+    }
+
+    public async Task<RuntimeObservation> ReadAsync(string? identity, CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        var rows = await reader.ReadAsync(token);
+        var matches = rows.Where(row => row.Binding.Readable &&
+            (identity == null || row.Binding.Physical?.InstanceHash == identity)).ToArray();
+        if (matches.Length != 1)
+            throw new InvalidOperationException("Select one uniquely identified, awake NVIDIA GPU.");
+        var gpu = matches[0];
+        string id = gpu.Binding.Physical?.InstanceHash ?? "";
+        uint? f7 = null, f8 = null, fe = null;
+        uint? pcfRuntimeMw = null;
+        uint? unoverriddenBaselineMw = null;
+        uint? bank6OverrideMw = null;
+        uint? bank7OverrideMw = null;
+        RuntimeQualification qualification;
+        string details = "PCF V2 Type 4 Bank 5 PCF Runtime path.";
+        try
+        {
+            using var native = new WindowsRawRmSession(new(gpu.Binding.Physical!.Bdf, gpu.Binding.Physical.DriverBinding ?? ""));
+            f7 = native.Read(0xF7);
+            f8 = native.Read(0xF8);
+            fe = native.Read(0xFE);
+            bool elevated = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
+                .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
+            var pcf = native.TryReadPcfTelemetrySummary();
+            if (pcf.Bank5OverrideMw.HasValue)
+                pcfRuntimeMw = pcf.Bank5OverrideMw;
+            unoverriddenBaselineMw = pcf.UnoverriddenBank0 is { TargetMw: > 0 }
+                ? pcf.UnoverriddenBank0.TargetMw
+                : pcf.UnoverriddenBank0 is { TotalMw: > 0 }
+                    ? pcf.UnoverriddenBank0.TotalMw
+                    : null;
+            bank6OverrideMw = pcf.Bank6OverrideMw is > 0 and < uint.MaxValue ? pcf.Bank6OverrideMw : null;
+            bank7OverrideMw = pcf.Bank7OverrideMw is > 0 and < uint.MaxValue ? pcf.Bank7OverrideMw : null;
+            bool canWrite = authorizedExperiment && elevated;
+            string qualDetails = !elevated
+                ? "Administrator elevation is required to apply or clear."
+                : !authorizedExperiment
+                    ? "Write access is disabled on this read-only session."
+                    : "PCF V2 Type 4 Bank 5 Runtime control ready.";
+            qualification = new(canWrite, qualDetails, true);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            qualification = new(false, "Raw Runtime transport unavailable: " + ex.Message);
+        }
+        decimal? maxWatts = gpu.ActiveMax ?? gpu.AdditionalMetrics?.GetValueOrDefault("NvmlFiPowerMaxLimitWatts");
+        decimal? minWatts = gpu.AdditionalMetrics?.GetValueOrDefault("PowerMinimumWatts")
+            ?? gpu.AdditionalMetrics?.GetValueOrDefault("NvmlFiPowerMinLimitWatts");
+        return new(id, gpu.Name, gpu.Driver, gpu.Vbios, maxWatts, f7, f8, fe,
+            gpu.Enforced, gpu.Draw, gpu.Temperature, qualification, details,
+            PcfRuntimeMw: pcfRuntimeMw, NvmlRequestedWatts: gpu.Requested,
+            MinimumWatts: minWatts,
+            UnoverriddenBaselineMw: unoverriddenBaselineMw,
+            Bank6OverrideMw: bank6OverrideMw,
+            Bank7OverrideMw: bank7OverrideMw);
+    }
+
+    public async Task<NativeGpuPowerLimits> GetNativeGpuPowerLimitsAsync(string? identity, CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        var rows = await reader.ReadAsync(token);
+        var matches = rows.Where(row => row.Binding.Readable &&
+            (identity == null || row.Binding.Physical?.InstanceHash == identity)).ToArray();
+        if (matches.Length != 1)
+            throw new InvalidOperationException("Select one uniquely identified, awake NVIDIA GPU.");
+        var gpu = matches[0];
+        var extras = gpu.AdditionalMetrics;
+
+        uint? f7 = null, f8 = null, fe = null;
+        PcfTelemetryReadout? pcf = null;
+        string rmFailure = "";
+        try
+        {
+            using var native = new WindowsRawRmSession(new(gpu.Binding.Physical!.Bdf, gpu.Binding.Physical.DriverBinding ?? ""));
+            try { f7 = native.Read(0xF7); } catch (Exception ex) when (ex is not OutOfMemoryException) { rmFailure = ex.Message; }
+            try { f8 = native.Read(0xF8); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            try { fe = native.Read(0xFE); } catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            pcf = native.TryReadPcfTelemetrySummary();
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            rmFailure = ex.Message;
+        }
+
+        decimal? FiWatts(string key) => extras?.GetValueOrDefault(key + "Watts");
+        int? FiStatus(string key) => extras?.GetValueOrDefault(key + "Status") is decimal d ? (int)d : null;
+
+        PowerLimitField<decimal> ReconcileNvmlWatts(
+            decimal? directValue,
+            string directApiName,
+            string fiKey,
+            uint fiId,
+            string extraDetails = "")
+        {
+            decimal? fiValue = FiWatts(fiKey);
+            int? fiStatus = FiStatus(fiKey);
+            string source = $"{directApiName} + NVML_FI_DEV_POWER_* ({fiId})";
+            if (directValue.HasValue && fiValue.HasValue)
+            {
+                bool match = Math.Abs(directValue.Value - fiValue.Value) <= 0.001m;
+                return new(
+                    directValue,
+                    source,
+                    match ? TelemetryConfidence.Verified : TelemetryConfidence.Observed,
+                    (match ? "Direct NVML and FieldId readback agree." : $"Direct={directValue} W, FieldId={fiValue} W.") +
+                        (string.IsNullOrEmpty(extraDetails) ? "" : " " + extraDetails));
+            }
+            if (directValue.HasValue || fiValue.HasValue)
+            {
+                string activeSource = directValue.HasValue ? directApiName : $"NVML FieldId {fiId}";
+                return new(directValue ?? fiValue, activeSource, TelemetryConfidence.Observed, extraDetails);
+            }
+            string unavailableDetail = fiStatus.HasValue
+                ? $"Direct query and FieldId {fiId} unavailable (nvmlReturn={fiStatus.Value})."
+                : $"Direct query and FieldId {fiId} unavailable.";
+            return new(null, source, TelemetryConfidence.Unavailable, unavailableDetail);
+        }
+
+        var enforcedField = ReconcileNvmlWatts(gpu.Enforced, "nvmlDeviceGetEnforcedPowerLimit", "NvmlFiPowerCurrentLimit", 190);
+        var requestedField = ReconcileNvmlWatts(gpu.Requested, "nvmlDeviceGetPowerManagementLimit", "NvmlFiPowerRequestedLimit", 192);
+        var defaultField = ReconcileNvmlWatts(gpu.Default, "nvmlDeviceGetPowerManagementDefaultLimit", "NvmlFiPowerDefaultLimit", 189);
+        var maxField = ReconcileNvmlWatts(gpu.ActiveMax, "nvmlDeviceGetPowerManagementLimitConstraints(max)", "NvmlFiPowerMaxLimit", 188);
+        var minField = ReconcileNvmlWatts(extras?.GetValueOrDefault("PowerMinimumWatts"),
+            "nvmlDeviceGetPowerManagementLimitConstraints(min)", "NvmlFiPowerMinLimit", 187);
+
+        decimal? instantDraw = FiWatts("NvmlFiPowerInstant");
+        string instantNote = instantDraw.HasValue ? $"Instantaneous draw (FieldId 186): {instantDraw.Value:0.###} W." : "";
+        var drawField = ReconcileNvmlWatts(gpu.Draw, "nvmlDeviceGetPowerUsage", "NvmlFiPowerAverage", 185, instantNote);
+
+        var rawF7Field = f7 is > 0 and < uint.MaxValue
+            ? new PowerLimitField<uint>(
+                f7,
+                "Raw RM 0x2080A632 (0xF7)",
+                enforcedField.Value.HasValue && RuntimeSampling.EnforcedMatches(enforcedField.Value, f7.Value / 1000m)
+                    ? TelemetryConfidence.Verified
+                    : TelemetryConfidence.Observed,
+                enforcedField.Value.HasValue ? $"NVML enforced = {enforcedField.Value:0.###} W." : "")
+            : new PowerLimitField<uint>(null, "Raw RM 0x2080A632 (0xF7)", TelemetryConfidence.Unavailable,
+                string.IsNullOrEmpty(rmFailure) ? "Raw F7 query returned invalid or unavailable value." : rmFailure);
+
+        var rawF8Field = f8.HasValue
+            ? new PowerLimitField<uint>(f8, "Raw RM 0x2080A632 (0xF8)", TelemetryConfidence.Observed,
+                f8.Value == uint.MaxValue ? "Inactive sentinel (0xFFFFFFFF)." : $"Finite external cap {f8.Value / 1000m:0.###} W.")
+            : new PowerLimitField<uint>(null, "Raw RM 0x2080A632 (0xF8)", TelemetryConfidence.Unavailable, rmFailure);
+
+        var rawFeField = fe.HasValue
+            ? new PowerLimitField<uint>(fe, "Raw RM 0x2080A632 (0xFE)", TelemetryConfidence.Observed,
+                fe.Value == uint.MaxValue ? "Inactive sentinel (0xFFFFFFFF)." : $"Finite external cap {fe.Value / 1000m:0.###} W.")
+            : new PowerLimitField<uint>(null, "Raw RM 0x2080A632 (0xFE)", TelemetryConfidence.Unavailable, rmFailure);
+
+        uint? ToMw(decimal? watts) => watts.HasValue ? (uint?)Math.Round(watts.Value * 1000m) : null;
+        var oemCeilingField = RuntimePcfPacket.InferOemModeCeiling(
+            ToMw(defaultField.Value),
+            ToMw(minField.Value),
+            ToMw(maxField.Value),
+            pcf?.Bank0,
+            pcf?.Bank3,
+            pcf?.Bank0Status ?? -1,
+            pcf?.Bank3Status ?? -1);
+
+        var pcfTotalConfidence = pcf?.Bank0 is { TotalMw: > 0 }
+            ? (oemCeilingField.Confidence == TelemetryConfidence.Verified ? TelemetryConfidence.Verified : TelemetryConfidence.Observed)
+            : TelemetryConfidence.Unavailable;
+        var pcfTotalField = new PowerLimitField<uint>(
+            pcf?.Bank0?.TotalMw,
+            "PCF V2 GET Bank 0 Total (rec+0x08)",
+            pcfTotalConfidence,
+            pcf?.Details ?? rmFailure);
+
+        var pcfTargetConfidence = pcf?.Bank0 is { TargetMw: > 0 }
+            ? (oemCeilingField.Confidence == TelemetryConfidence.Verified ? TelemetryConfidence.Verified : TelemetryConfidence.Observed)
+            : TelemetryConfidence.Unavailable;
+        var pcfTargetField = new PowerLimitField<uint>(
+            pcf?.Bank0?.TargetMw,
+            "PCF V2 GET Bank 0 Target (rec+0x14)",
+            pcfTargetConfidence,
+            pcf?.Details ?? rmFailure);
+
+        TelemetryConfidence bank5Confidence;
+        if (pcf?.Bank5OverrideMw is not uint b5Value)
+            bank5Confidence = TelemetryConfidence.Unavailable;
+        else if (b5Value == 0 || (f7.HasValue && RuntimeSampling.Matches(f7, b5Value)))
+            bank5Confidence = TelemetryConfidence.Verified;
+        else
+            bank5Confidence = TelemetryConfidence.Observed;
+
+        var pcfBank5Field = new PowerLimitField<uint>(
+            pcf?.Bank5OverrideMw,
+            "PCF V2 GET Bank 5 Runtime Override (rec+0x80)",
+            bank5Confidence,
+            pcf?.Bank5OverrideMw is uint ov
+                ? (ov == 0 ? "Inactive (0 mW; dynamic Bank 4 controls F7)." : $"Active override {ov} mW.")
+                : (pcf?.Details ?? rmFailure));
+
+        return new(
+            gpu.Binding.Physical?.InstanceHash ?? "",
+            gpu.Name,
+            DateTimeOffset.UtcNow,
+            enforcedField,
+            rawF7Field,
+            requestedField,
+            defaultField,
+            maxField,
+            minField,
+            pcfTotalField,
+            pcfTargetField,
+            pcfBank5Field,
+            rawF8Field,
+            rawFeField,
+            oemCeilingField,
+            drawField);
+    }
+
+    public async Task SetPcfRuntimeAsync(string identity, uint target, CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (!authorizedExperiment)
+            throw new InvalidOperationException("Live PCF Runtime SET has not been authorized.");
+        var rows = await reader.ReadAsync(token);
+        var bound = rows.Single(row => row.Binding.Readable && row.Binding.Physical?.InstanceHash == identity);
+        if (bound.ActiveMax is not decimal max || bound.AdditionalMetrics?.GetValueOrDefault("PowerMinimumWatts") is not decimal minimum ||
+            target / 1000m < minimum || target / 1000m > max)
+            throw new InvalidOperationException("Runtime target exceeds the freshly read active GPU limits.");
+        token.ThrowIfCancellationRequested();
+        using var native = new WindowsRawRmSession(new(bound.Binding.Physical!.Bdf, bound.Binding.Physical.DriverBinding ?? ""));
+        _ = native.SetPcfBank5RuntimeOverride(target, authorizedExperiment, expectedExistingOverrideMw: null);
+    }
+
+    public async Task ClearPcfRuntimeAsync(string identity, CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (!authorizedExperiment)
+            throw new InvalidOperationException("Live PCF Runtime clear has not been authorized.");
+        var rows = await reader.ReadAsync(token);
+        var bound = rows.Single(row => row.Binding.Readable && row.Binding.Physical?.InstanceHash == identity);
+        token.ThrowIfCancellationRequested();
+        using var native = new WindowsRawRmSession(new(bound.Binding.Physical!.Bdf, bound.Binding.Physical.DriverBinding ?? ""));
+        _ = native.ClearPcfBank5RuntimeOverride(authorizedExperiment, expectedExistingOverrideMw: null);
+    }
+
+    public Task SetRawF7Async(string identity, uint target, CancellationToken token) =>
+        throw new NotSupportedException("Direct raw Runtime writes are unavailable.");
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        NativeGpuMetrics.Release();
+    }
+}

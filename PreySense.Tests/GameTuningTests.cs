@@ -267,13 +267,16 @@ public class GameTuningTests
         var document = XDocument.Load(Path.Combine(root, "PreySense.Frontend", "Views", "GamesWindow.xaml"));
         string source = document.ToString();
         Assert.IsLessThan(source.IndexOf("Title=\"CPU Power Limits\"", StringComparison.Ordinal), source.IndexOf("Title=\"CPU Boost\"", StringComparison.Ordinal));
-        Assert.IsLessThan(source.IndexOf("Title=\"GPU Power Limits\"", StringComparison.Ordinal), source.IndexOf("Title=\"CPU Power Limits\"", StringComparison.Ordinal));
+        Assert.IsLessThan(source.IndexOf("Title=\"GPU Power Limit\"", StringComparison.Ordinal), source.IndexOf("Title=\"CPU Power Limits\"", StringComparison.Ordinal));
         Assert.Contains("ApplyCpuBoost", source);
         Assert.Contains("Name=\"GameCpuBoost\"", source);
         Assert.DoesNotContain("Name=\"GameBoost\"", source);
         Assert.AreEqual(2, document.Descendants().Count(e => e.Name.LocalName == "SettingValueRow"));
         var sliders = document.Descendants().Where(e => e.Name.LocalName == "Slider").ToArray();
-        CollectionAssert.AreEqual(new[] { "11", "255", "25", "255" }, sliders.Select(e => (string)e.Attribute("Maximum")!).ToArray());
+        CollectionAssert.AreEqual(new[] { "11" }, sliders.Select(e => (string)e.Attribute("Maximum")!).ToArray());
+        var cap = document.Descendants().Single(e => e.Name.LocalName == "SettingSliderRow");
+        Assert.AreEqual("GPU Power Limit", (string?)cap.Attribute("Title"));
+        Assert.AreEqual("5", (string?)cap.Attribute("Minimum"));
         Assert.AreEqual(449, PreySense.Core.Driver.CpuPowerLimitConfiguration.TauSecondsForIndex(11));
         Assert.AreEqual("∞", PreySense.Core.Driver.CpuPowerLimitConfiguration.FormatTauSelection(449));
     }
@@ -312,6 +315,21 @@ public class GameTuningTests
         Assert.IsTrue(vm.TryCreateGameTuningPlan(Game(), out var plan, out string status), status);
         Assert.AreEqual(cpu, plan.Apply.ApplyCpuLimits); Assert.AreEqual(gpu, plan.Apply.ApplyGpuLimits);
         Assert.AreEqual(boost, plan.CpuBoost.HasValue);
+    }
+
+    [TestMethod]
+    public void TryCreateGameTuningPlan_ManagesGpuPowerCapWhenGameHasNoCapAndModeHasSavedCap()
+    {
+        var (vm, config, _) = Create();
+        config.Tuning.EnableGpuPowerLimitControl = true;
+        config.Tuning.Turbo.GpuPowerCapWatts = 95;
+        var game = new GameProfile { PowerMode = 5, ApplyGpuLimits = false, GpuPowerCapWatts = null };
+
+        Assert.IsTrue(vm.TryCreateGameTuningPlan(game, out var plan, out string status), status);
+        Assert.IsTrue(plan.Apply.ManageGpuPowerCap);
+        Assert.IsNull(plan.Apply.GpuPowerCapWatts);
+        Assert.IsTrue(plan.Restore.ManageGpuPowerCap);
+        Assert.AreEqual(95, plan.Restore.GpuPowerCapWatts);
     }
 
 }

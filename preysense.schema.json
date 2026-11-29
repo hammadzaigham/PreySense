@@ -47,6 +47,7 @@
               "GpuDeltaWatts": { "type": ["integer", "null"], "minimum": 0, "maximum": 255, "multipleOf": 5 },
               "GpuDynamicBoostWatts": { "type": ["integer", "null"], "minimum": 0, "maximum": 25, "multipleOf": 5 },
               "PlatformPowerOffsetWatts": { "type": ["integer", "null"], "minimum": 0, "maximum": 255, "multipleOf": 5 },
+              "GpuPowerCapWatts": { "type": ["integer", "null"], "minimum": 5, "maximum": 999 },
               "GpuPowerWatts": { "type": ["integer", "null"], "minimum": 5, "maximum": 999 },
               "ApplyCpuBoost": { "type": "boolean", "default": false },
               "CpuBoostMode": { "type": ["integer", "null"], "minimum": 0, "maximum": 6 }
@@ -169,6 +170,16 @@
     "Tuning": {
       "type": "object",
       "properties": {
+        "EnableCpuPowerLimitControl": {
+          "type": "boolean",
+          "default": true,
+          "title": "Enable CPU Power Limit Control"
+        },
+        "EnableGpuPowerLimitControl": {
+          "type": "boolean",
+          "default": true,
+          "title": "Enable GPU Power Limit Control"
+        },
         "EnableCpuBoostTuningControl": {
           "type": "boolean", "default": true,
           "title": "Enable CPU Boost Tuning",
@@ -202,35 +213,18 @@
           },
           "title": "Factory Defaults"
         },
-        "ApplyProchotOffset": {
-          "type": "boolean",
-          "description": "Include the global PROCHOT offset when applying tuning. False leaves it untouched.",
-          "title": "Apply PROCHOT Offset"
+        "Erm4GpuProfilesSupported": { "type": ["boolean", "null"], "description": "Whether factory calibration found the Acer ERM4 GPU profile table. Null means unknown." },
+        "FactoryStaticCpuPl1Watts": {
+          "type": ["integer", "null"],
+          "minimum": 5,
+          "maximum": 300,
+          "description": "Calibrated global static CPU PL1 floor in watts."
         },
-        "ProchotOffsetCelsius": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 0,
-          "maximum": 63,
-          "title": "PROCHOT Offset Celsius"
-        },
-        "FactoryProchotOffsetLocked": {
-          "type": [
-            "boolean",
-            "null"
-          ],
-          "title": "Factory PROCHOT Offset Locked"
-        },
-        "FactoryProchotOffsetCelsius": {
-          "type": [
-            "integer",
-            "null"
-          ],
-          "minimum": 0,
-          "maximum": 63,
-          "title": "Factory PROCHOT Offset Celsius"
+        "FactoryStaticCpuPl2Watts": {
+          "type": ["integer", "null"],
+          "minimum": 5,
+          "maximum": 300,
+          "description": "Calibrated global static CPU PL2 floor in watts."
         },
         "GpuBasePowerWatts": {
           "type": [
@@ -239,7 +233,7 @@
           ],
           "minimum": 1,
           "maximum": 999,
-          "description": "Hardware default GPU power limit in Watts detected via NVML or factory calibration. Null until captured once. Valid range matches GpuPowerBaseline / GpuPowerLimitConfiguration (1-999 W).",
+          "description": "Hardware default GPU power limit in watts detected via NVML and saved only with verified Acer ERM4 factory profiles. Valid range matches GpuPowerBaseline / GpuPowerLimitConfiguration (1-999 W).",
           "title": "GPU Base Power Watts"
         }
       },
@@ -248,6 +242,11 @@
     "Fans": {
       "type": "object",
       "properties": {
+        "UseSlider": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether manual fan control uses a direct duty slider."
+        },
         "CpuMaxRpm": {
           "type": "integer",
           "minimum": 1,
@@ -400,6 +399,14 @@
             }
           },
           "title": "Cover"
+        },
+        "Devices": {
+          "type": "object",
+          "description": "Per-device RGB lighting settings keyed by device identifier.",
+          "additionalProperties": {
+            "$ref": "#/definitions/DeviceLighting"
+          },
+          "title": "Devices"
         }
       },
       "title": "Lighting"
@@ -612,6 +619,7 @@
           "description": "Nominal power reference from the captured baseline plus GPU offsets; not an enforced power-limit reading. Null if the verified baseline is unavailable."
         },
         "ApplyGpuLimits": { "type": "boolean", "default": false },
+        "GpuPowerCapWatts": { "type": ["integer", "null"], "minimum": 5, "maximum": 999, "description": "Absolute GPU runtime power cap in watts." },
         "GpuRuntimeLimitWatts": {
           "type": [
             "integer",
@@ -626,25 +634,6 @@
           "type": "boolean",
           "default": false,
           "description": "Apply the Windows CPU boost policy independently of CPU/GPU power limits."
-        },
-        "ApplyGpuClockOffsets": {
-          "type": "boolean",
-          "title": "Apply GPU overclocking",
-          "description": "When false, skip all GPU clock-offset writes, including resets."
-        },
-        "GpuCoreClockOffsetMhz": {
-          "type": ["integer", "null"],
-          "minimum": 0,
-          "maximum": 500,
-          "title": "GPU core clock offset (MHz)",
-          "description": "Also constrained by the current NVIDIA driver/firmware range."
-        },
-        "GpuMemoryClockOffsetMhz": {
-          "type": ["integer", "null"],
-          "minimum": 0,
-          "maximum": 2147483,
-          "title": "GPU memory clock offset (MHz)",
-          "description": "Actual limits come from NVAPI P0 memory frequency-delta readback; this schema bound only prevents kHz integer overflow."
         },
         "GpuPowerOffsetWatts": {
           "type": ["integer", "null"], "minimum": 0, "maximum": 255, "multipleOf": 5,
@@ -678,6 +667,25 @@
             2
           ],
           "title": "Control Mode"
+        },
+        "UseSlider": {
+          "type": "boolean",
+          "default": false,
+          "title": "Use Slider"
+        },
+        "ManualCpuDutyPercent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 0,
+          "title": "Manual CPU Duty Percent"
+        },
+        "ManualGpuDutyPercent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 0,
+          "title": "Manual GPU Duty Percent"
         },
         "Stages": {
           "type": "array",
@@ -717,7 +725,42 @@
           "minimum": 0,
           "maximum": 100,
           "title": "GPU Duty Percent"
-        }
+        },
+        "DutyPercent": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "title": "Duty Percent"
+        },
+        "CpuRiseC": { "type": "integer", "minimum": 0, "maximum": 127 },
+        "CpuFallC": { "type": "integer", "minimum": 0, "maximum": 127 },
+        "GpuRiseC": { "type": "integer", "minimum": 0, "maximum": 127 },
+        "GpuFallC": { "type": "integer", "minimum": 0, "maximum": 127 },
+        "CpuTargetRpm": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "GpuTargetRpm": { "type": "integer", "minimum": 0, "maximum": 65535 }
+      }
+    },
+    "DeviceLighting": {
+      "type": "object",
+      "properties": {
+        "Mode": { "type": "integer" },
+        "Brightness": { "type": "integer", "minimum": 0, "maximum": 100, "default": 100 },
+        "Speed": { "type": "integer", "minimum": 0, "maximum": 100, "default": 50 },
+        "AnimationSpeedLevel": { "type": ["integer", "null"] },
+        "Direction": { "type": ["integer", "null"] },
+        "ColorHex": { "type": "string" },
+        "IndividualColors": { "type": "boolean" },
+        "SyncLeds": { "type": "boolean" },
+        "RandomColors": { "type": "boolean" },
+        "LedColors": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+        },
+        "PowerModeColors": {
+          "type": "object",
+          "additionalProperties": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
+        },
+        "SyncWithKeyboard": { "type": "boolean" }
       }
     }
   }

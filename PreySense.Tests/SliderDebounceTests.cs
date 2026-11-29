@@ -118,7 +118,7 @@ public class SliderDebounceTests
 
             captured = false;
             slider.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
-                { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent });
+                { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent, Handled = true });
             Assert.AreEqual(1, events);
             Assert.AreEqual(0d, oldValue);
             Assert.AreEqual(75d, latest);

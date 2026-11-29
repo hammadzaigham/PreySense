@@ -1,7 +1,5 @@
 using System;
-using PreySense.Core.Driver;
 using PreySense.Core.Configuration;
-using PreySense.Helpers;
 
 namespace PreySense.Mode
 {
@@ -13,8 +11,6 @@ namespace PreySense.Mode
     {
         /// <summary>Optional store override for tests; production always uses <see cref="ConfigurationService.Instance"/>.</summary>
         public static ConfigurationService? ConfigurationStore { get; set; }
-
-        private static ConfigurationService Store => ConfigurationStore ?? ConfigurationService.Instance;
 
         public static bool IsSupportedMode(byte mode) => mode is 0 or 1 or 4 or 5 or 6;
 

@@ -13,7 +13,7 @@ using PreySense;
 
 namespace PreySense.Gpu
 {
-    public partial class NvidiaGpuControl : IGpuClockTuning, IDisposable
+    public partial class NvidiaGpuControl : IDisposable
     {
         private static readonly Lazy<NvidiaGpuControl> SharedLazy = new(() => new NvidiaGpuControl(), true);
         public static NvidiaGpuControl Shared => SharedLazy.Value;
@@ -315,14 +315,14 @@ namespace PreySense.Gpu
             return NvmlHelper.GetMemoryInfo();
         }
 
-        /// <summary>NVAPI current graphics clock in kHz, rounded like mVolt's RTSS display.</summary>
+        /// <summary>NVAPI current graphics clock in kHz.</summary>
         private int? GetGpuActiveClock(bool stateChecked)
         {
             var gpu = Volatile.Read(ref _internalGpu);
             if (gpu is null || (!stateChecked && GetGpuState() != GpuState.Active)) return null;
             try
             {
-                // Verified mVolt call: 0x14022786C, NV_GPU_CLOCK_FREQUENCIES_V2 (0x20108), type 0.
+                // NV_GPU_CLOCK_FREQUENCIES_V2 (0x20108), type 0 (CurrentClock).
                 var clock = GPUApi.GetAllClockFrequencies(gpu.Handle,
                     new ClockFrequenciesV2(ClockType.CurrentClock)).GraphicsClock;
                 return GpuClockReading.FromKilohertz(clock.IsPresent, clock.Frequency);
