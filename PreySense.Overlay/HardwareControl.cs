@@ -6,8 +6,6 @@ namespace PreySense.Overlay
     {
         public static float? cpuTemp;
         public static float? gpuTemp;
-        public static float? gpuHotspotTemp;
-        public static float? gpuMemoryTemp;
 
         public static float? cpuPower;
         public static float? gpuPower;
@@ -32,6 +30,7 @@ namespace PreySense.Overlay
         public static float? cpuVoltage;
         public static int?   ramSpeedMhz;
         public static int?   vramSpeedMhz;
+        public static ulong? cpuThrottleReasons;
         public static ulong? gpuThrottleReasons;
 
         public static void ResetMetrics()
@@ -47,12 +46,13 @@ namespace PreySense.Overlay
             cpuActiveMhz = null;
             cpuEffectiveMhz = null;
             cpuVoltage = null;
+            cpuThrottleReasons = null;
             ClearGpuMetrics();
         }
 
         public static void ClearGpuMetrics()
         {
-            gpuTemp = gpuHotspotTemp = gpuMemoryTemp = null;
+            gpuTemp = null;
             gpuUsage = null;
             vramUsedMb = null;
             vramSpeedMhz = null;
@@ -78,6 +78,7 @@ namespace PreySense.Overlay
             cpuVoltage = snapshot.CpuVoltage;
             cpuActiveMhz = snapshot.CpuActiveFrequencyMhz;
             cpuEffectiveMhz = snapshot.CpuEffectiveFrequencyMhz;
+            cpuThrottleReasons = snapshot.CpuThrottleReasons;
 
             // Idle/asleep GPU snapshots must not keep the last active readings on screen.
             if (!snapshot.GpuInUse)
@@ -87,8 +88,6 @@ namespace PreySense.Overlay
             }
 
             gpuTemp = snapshot.GpuTemp >= 0 ? snapshot.GpuTemp : null;
-            gpuHotspotTemp = snapshot.GpuHotspotTemp >= 0 ? snapshot.GpuHotspotTemp : null;
-            gpuMemoryTemp = snapshot.GpuMemoryTemp >= 0 ? snapshot.GpuMemoryTemp : null;
             gpuPower = snapshot.GpuPowerWatts;
             gpuPowerLimit = snapshot.GpuPowerLimitWatts;
             gpuVoltage = snapshot.GpuVoltage;

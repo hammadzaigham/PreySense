@@ -1,3 +1,8 @@
 $ErrorActionPreference = 'Stop'
-& 'C:\Program Files\dotnet\dotnet.exe' 'D:\Development\PreySense\tools\LightingDiagnostics\bin\Release\net10.0-windows\LightingDiagnostics.dll'
+$dll = Join-Path $PSScriptRoot 'bin\Release\net10.0-windows\LightingDiagnostics.dll'
+if (Test-Path -LiteralPath $dll) {
+    & dotnet $dll
+} else {
+    & dotnet run --project (Join-Path $PSScriptRoot 'LightingDiagnostics.csproj') -c Release
+}
 exit $LASTEXITCODE

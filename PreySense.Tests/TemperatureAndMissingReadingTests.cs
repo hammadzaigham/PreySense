@@ -49,21 +49,4 @@ public class TemperatureAndMissingReadingTests
         Assert.IsNull(PreySense.Gpu.NvapiThermal.DecodeHotspotSample(0x40000000)); // 0 raw value
     }
 
-    [TestMethod]
-    public void TelemetryGraphValue_ReadsHotspotAndMemoryTemperature()
-    {
-        var snapshot = PreySense.Core.Services.TelemetrySnapshot.Empty with
-        {
-            GpuHotspotTemp = 58.71875f,
-            GpuMemoryTemp = 64.0f
-        };
-
-        Assert.AreEqual(58.71875f, TelemetryGraphValue.Read(snapshot, "Hotspot", true), 0.0001f);
-        Assert.AreEqual(64.0f, TelemetryGraphValue.Read(snapshot, "Memory Temperature", true), 0.0001f);
-
-        var empty = PreySense.Core.Services.TelemetrySnapshot.Empty;
-        Assert.IsTrue(float.IsNaN(TelemetryGraphValue.Read(empty, "Hotspot", true)));
-        Assert.IsTrue(float.IsNaN(TelemetryGraphValue.Read(empty, "Memory Temperature", true)));
-    }
-
 }

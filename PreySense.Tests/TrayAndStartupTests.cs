@@ -188,16 +188,16 @@ namespace PreySense.Tests
             Assert.Contains("Tag=\"HW:3\"", dynBlock);
             Assert.DoesNotContain("Tag=\"DYN:", dynBlock);
 
-            // Preset Themes combo defaults to Predator (index 1 after Custom)
-            Assert.Contains("x:Name=\"ComboPresetStatic\" SelectedIndex=\"1\"", xaml);
+            // Preset Themes combo defaults to Custom (index 0)
+            Assert.Contains("x:Name=\"ComboPresetStatic\" SelectedIndex=\"0\"", xaml);
         }
 
         [TestMethod]
         public void MetricsWindow_HudScaleAndTextOpacity_FollowConfiguredBehavior()
         {
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
-            string xaml = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Views", "MetricsWindow.xaml"));
-            string cs = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Views", "MetricsWindow.xaml.cs"));
+            string xaml = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Views", "OverlaySettingsWindow.xaml"));
+            string cs = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Views", "OverlaySettingsWindow.xaml.cs"));
             string overlayCs = string.Join("\n", System.IO.Directory.GetFiles(System.IO.Path.Combine(root, "PreySense.Overlay"), "HardwareOverlay*.cs").Select(System.IO.File.ReadAllText));
 
             // HUD scale increments by 5%

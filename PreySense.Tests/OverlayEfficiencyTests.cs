@@ -46,6 +46,41 @@ public class OverlayEfficiencyTests
     }
 
     [TestMethod]
+    public void EnabledGraphCollectsSamplesAfterLoadingSavedSlots()
+    {
+        var store = ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        using var overlay = new HardwareOverlay();
+        try
+        {
+            store.Update(config =>
+            {
+                config.Overlay.ShowCpuMetrics = true;
+                config.Overlay.ShowGpuMetrics = false;
+                config.Overlay.Slots =
+                [
+                    new() { CpuMetric = "Temperature", GpuMetric = "Temperature", ShowGraph = true }
+                ];
+            });
+            typeof(HardwareOverlay).GetMethod("LoadDisplayConfiguration", PrivateInstance)!.Invoke(overlay, null);
+            Set(overlay, "_active", true);
+            Deliver(overlay, TelemetrySnapshot.Empty with { IsValid = true, CpuTemp = 67 });
+            Deliver(overlay, TelemetrySnapshot.Empty with { IsValid = true, CpuTemp = 70 });
+
+            var field = typeof(HardwareOverlay).GetField("_graphHistories", PrivateInstance)!;
+            var histories = (Dictionary<(string, bool), Queue<float>>)field.GetValue(overlay)!;
+            Assert.IsTrue(histories.TryGetValue(("Temperature", false), out var history));
+            CollectionAssert.AreEqual(new[] { 67f, 70f }, history.ToArray());
+        }
+        finally
+        {
+            store.Save(original);
+            TelemetryCoordinator.Reset();
+            HardwareControl.ResetMetrics();
+        }
+    }
+
+    [TestMethod]
     public void RestoringOverlayPlacementDoesNotWriteConfiguration()
     {
         var store = ConfigurationService.Instance;

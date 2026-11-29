@@ -9,11 +9,21 @@ namespace PreySense.Core.Configuration
     public enum OverlayTheme
     {
         Dark = 0,
-        White = 1
+        Light = 1,
+        Grey = 2
+    }
+
+    [JsonConverter(typeof(JsonStringEnumConverter<OverlayOrientation>))]
+    public enum OverlayOrientation
+    {
+        Horizontal = 0,
+        Vertical = 1
     }
 
     public sealed class OverlayConfig
     {
+        public const int MaxMetricSlots = OverlayMetricCoupling.MaxSlots;
+
         public OverlayTheme Theme { get; set; } = OverlayTheme.Dark;
 
         /// <summary>Apply an appearance preset without changing metrics, layout, or polling.</summary>
@@ -21,12 +31,15 @@ namespace PreySense.Core.Configuration
         {
             if (!Enum.IsDefined(theme)) throw new ArgumentOutOfRangeException(nameof(theme));
             Theme = theme;
-            BackgroundColorHex = theme == OverlayTheme.Dark ? "#000000" : "#F5F5F7";
-            CpuTextColorHex = GpuTextColorHex = theme == OverlayTheme.Dark ? "#F5F5F7" : "#17191C";
+            BackgroundColorHex = theme switch
+            {
+                OverlayTheme.Light => "#F5F5F7",
+                OverlayTheme.Grey => "#161616",
+                _ => "#000000"
+            };
+            CpuTextColorHex = GpuTextColorHex = theme == OverlayTheme.Light ? "#17191C" : "#F5F5F7";
             BackgroundAlphaPercent = 100;
             TextAlphaPercent = 100;
-            CpuGraphColorHex = "#2C7CB4";
-            GpuGraphColorHex = theme == OverlayTheme.Dark ? "#3AAA54" : "#218739";
             ShowBackgroundShading = false;
         }
 
@@ -52,12 +65,8 @@ namespace PreySense.Core.Configuration
         public string BackgroundColorHex { get; set; } = "#000000";
         public string CpuTextColorHex { get; set; } = "#F5F5F7";
         public string GpuTextColorHex { get; set; } = "#F5F5F7";
-        public string CpuGraphColorHex { get; set; } = "#2C7CB4";
-        public string GpuGraphColorHex { get; set; } = "#3AAA54";
         /// <summary>Corner radius in base overlay pixels, scaled with ScalePercent.</summary>
         public int CornerRadiusPixels { get; set; } = 6;
-        /// <summary>Graph stroke width in screen pixels.</summary>
-        public float GraphLineWidthPixels { get; set; } = 1.5f;
         public bool ShowBackgroundShading { get; set; } = false;
 
         /// <summary>Horizontal position preset ('Left', 'Center', 'Right').</summary>
@@ -75,18 +84,54 @@ namespace PreySense.Core.Configuration
         /// <summary>Pixel Y offset from screen edge.</summary>
         public int OffsetY { get; set; } = 10;
 
-        /// <summary>Dynamic collection of overlay metric slots.</summary>
+        /// <summary>Overlay layout orientation (Horizontal bar or Vertical stack).</summary>
+        public OverlayOrientation Orientation { get; set; } = OverlayOrientation.Horizontal;
+
+        /// <summary>Number of coupled metric columns (each shows CPU + GPU for one metric).</summary>
+        public int Columns { get; set; } = 6;
+
+        /// <summary>Always 2 for the CPU/GPU device bands after coupled slots are expanded.</summary>
+        public int Rows { get; set; } = 2;
+
+        /// <summary>Show CPU/GPU device headers (vertical header row / horizontal row prefixes).</summary>
+        public bool ShowHeaders { get; set; } = true;
+
+        /// <summary>Show metric labels in vertical orientation.</summary>
+        public bool ShowLabels { get; set; } = true;
+
+        /// <summary>Show CPU metric band (row/column) in the overlay.</summary>
+        public bool ShowCpuMetrics { get; set; } = true;
+
+        /// <summary>Show GPU metric band (row/column) in the overlay.</summary>
+        public bool ShowGpuMetrics { get; set; } = true;
+
+        /// <summary>Restore the default device bands if FPS and both device bands are disabled.</summary>
+        public void EnsureDeviceMetricsVisible()
+        {
+            if (!ShowFps && !ShowCpuMetrics && !ShowGpuMetrics)
+            {
+                ShowCpuMetrics = true;
+                ShowGpuMetrics = true;
+            }
+        }
+
+        /// <summary>
+        /// Gap between metric entries and CPU/GPU headers in base overlay pixels (0-24).
+        /// Horizontal orientation uses this as horizontal spacing; vertical uses it as vertical spacing.
+        /// </summary>
+        public int EntryGapPixels { get; set; } = 6;
+
+        /// <summary>Coupled metric slots (one metric family per entry; CPU and GPU values pair together).</summary>
         public List<OverlaySlotConfig> Slots { get; set; } = CreateDefaultSlots();
 
         public static List<OverlaySlotConfig> CreateDefaultSlots() => new()
         {
-            new() { CpuMetric = "Usage", GpuMetric = "Usage", ShowGraph = false },
-            new() { CpuMetric = "Temperature", GpuMetric = "Temperature", ShowGraph = false },
-            new() { CpuMetric = "Effective Clock", GpuMetric = "Clock", ShowGraph = false },
-            new() { CpuMetric = "Voltage", GpuMetric = "Voltage", ShowGraph = false },
-            new() { CpuMetric = "Power", GpuMetric = "Power", ShowGraph = true },
-            new() { CpuMetric = "Memory", GpuMetric = "Memory", ShowGraph = false },
-            new() { CpuMetric = "Memory Speed", GpuMetric = "Memory Speed", ShowGraph = false }
+            new() { Row = 0, Column = 0, CpuMetric = "Usage", GpuMetric = "Usage" },
+            new() { Row = 0, Column = 1, CpuMetric = "Temperature", GpuMetric = "Temperature" },
+            new() { Row = 0, Column = 2, CpuMetric = "Effective Clock", GpuMetric = "Clock" },
+            new() { Row = 0, Column = 3, CpuMetric = "Voltage", GpuMetric = "Voltage" },
+            new() { Row = 0, Column = 4, CpuMetric = "Power", GpuMetric = "Power" },
+            new() { Row = 0, Column = 5, CpuMetric = "Fan Speed", GpuMetric = "Fan Speed" },
         };
 
         public OverlayConfig Clone()
@@ -95,18 +140,30 @@ namespace PreySense.Core.Configuration
             copy.Slots = Slots?.Select(s => s?.Clone()!).ToList()!;
             return copy;
         }
+
+        public void NormalizeCoupledSlots()
+        {
+            Slots = OverlayMetricCoupling.NormalizeToCoupled(Slots);
+            Columns = Math.Clamp(Slots.Count, 1, MaxMetricSlots);
+            Rows = 2;
+        }
     }
 
     public sealed class OverlaySlotConfig
     {
-        /// <summary>Metric key displayed for CPU row (or 'None').</summary>
+        /// <summary>Zero-based grid row index (coupled slots stay on row 0).</summary>
+        public int? Row { get; set; }
+
+        /// <summary>Zero-based metric column index.</summary>
+        public int? Column { get; set; }
+
+        /// <summary>CPU sensor key for this coupled metric (or 'None').</summary>
         public string CpuMetric { get; set; } = "None";
 
-        /// <summary>Metric key displayed for GPU row (or 'None').</summary>
+        /// <summary>GPU sensor key for this coupled metric (or 'None').</summary>
         public string GpuMetric { get; set; } = "None";
 
-        /// <summary>Whether graph visualization is enabled for this slot.</summary>
-        public bool ShowGraph { get; set; } = false;
+        public bool ShowGraph { get; set; }
 
         public OverlaySlotConfig Clone() => (OverlaySlotConfig)MemberwiseClone();
     }

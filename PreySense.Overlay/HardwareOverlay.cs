@@ -34,7 +34,6 @@ namespace PreySense.Overlay
         private const int BaseLineSpacing = 1;
         private const int BasePadX = 3;
         private const int BasePadY = 2;
-        private const int BaseFpsColWidth = 52;
         private int _cornerRadius = 6;
         private bool _showBackgroundShading;
         private const int MarginFromEdge = 10;
@@ -54,10 +53,6 @@ namespace PreySense.Overlay
         private SolidBrush _bgBrush = new(Color.FromArgb(100, 0, 0, 0));
         private SolidBrush _gpuBrush = new(DefaultGpuColor);
         private SolidBrush _cpuBrush = new(DefaultCpuColor);
-        private readonly Pen _graphCpuPen = new(Color.FromArgb(44, 124, 180), 1.5f);
-        private readonly Pen _graphGpuPen = new(Color.FromArgb(58, 170, 84), 1.5f);
-        private readonly SolidBrush _graphCpuBrush = new(Color.FromArgb(24, 44, 124, 180));
-        private readonly SolidBrush _graphGpuBrush = new(Color.FromArgb(34, 58, 170, 84));
         private readonly GraphicsPath _clipPath = new();
 
         private float _lastScale = 0f;
@@ -65,35 +60,6 @@ namespace PreySense.Overlay
         private Font? _rpmFont;
         private Font? _unitFont;
         private Font? _fpsBold;
-
-        private readonly PointF[] _basePts = new PointF[HistoryLength];
-        private readonly PointF[] _cpuPts  = new PointF[HistoryLength];
-        private readonly PointF[] _gpuPts  = new PointF[HistoryLength];
-
-        private const int HistoryLength = 60;
-        private int _historyHead = 0;
-        private readonly float[] _cpuUsageHistory = new float[HistoryLength];
-        private readonly float[] _gpuUsageHistory = new float[HistoryLength];
-        private readonly float[] _cpuTempHistory = new float[HistoryLength];
-        private readonly float[] _gpuTempHistory = new float[HistoryLength];
-        private readonly float[] _gpuActiveClockHistory = new float[HistoryLength];
-        private readonly float[] _cpuActiveClockHistory = new float[HistoryLength];
-        private readonly float[] _cpuEffectiveClockHistory = new float[HistoryLength];
-        private readonly float[] _cpuPowerHistory = new float[HistoryLength];
-        private readonly float[] _gpuPowerHistory = new float[HistoryLength];
-        private readonly float[] _ramHistory = new float[HistoryLength];
-        private readonly float[] _vramHistory = new float[HistoryLength];
-        private readonly float[] _cpuFanHistory = new float[HistoryLength];
-        private readonly float[] _gpuFanHistory = new float[HistoryLength];
-        private readonly float[] _gpuVoltageHistory = new float[HistoryLength];
-        private readonly float[] _cpuVoltageHistory = new float[HistoryLength];
-        private readonly float[] _ramSpeedHistory = new float[HistoryLength];
-        private readonly float[] _vramSpeedHistory = new float[HistoryLength];
-        private readonly float[] _gpuHotspotHistory = new float[HistoryLength];
-        private readonly float[] _gpuMemoryTempHistory = new float[HistoryLength];
-        private readonly float[] _cpuPowerLimitHistory = new float[HistoryLength];
-        private readonly float[] _gpuPowerLimitHistory = new float[HistoryLength];
-        private static readonly float[] EmptyHistory = new float[HistoryLength];
 
         private const int FpsShowDelayMs = 3000;
         private const int FpsPositiveShowDelayMs = 3000;
@@ -117,10 +83,15 @@ namespace PreySense.Overlay
         private bool _keepOverlayAfterUiHide;
         private readonly object _telemetryLock = new();
         private string[] _columnCpu = [];
-        private readonly List<(string Metric, bool Gpu)> _graphMetrics = new();
         private string[] _columnGpu = [];
-        private bool[] _columnGraphs = [];
+        private int?[] _slotRows = [];
+        private int?[] _slotCols = [];
         private bool _showFps = true;
+        private bool _showHeaders = true;
+        private bool _showLabels = true;
+        private int _entryGapPixels = 6;
+        private OverlayOrientation _orientation = OverlayOrientation.Horizontal;
+        private int _columns = 1;
         private PreySense.Core.Services.TelemetryMetrics _selectedMetrics;
 
         private static readonly HashSet<string> DesktopApps = new(StringComparer.OrdinalIgnoreCase)
@@ -352,17 +323,10 @@ namespace PreySense.Overlay
                     (_selectedMetrics == PreySense.Core.Services.TelemetryMetrics.None && !_showFps)) return;
 
                 if (_showFps) UpdateCurrentFps(snapshot.FramesPerSecond ?? double.NaN);
-                if (_selectedMetrics != PreySense.Core.Services.TelemetryMetrics.None) HardwareControl.ApplySnapshot(snapshot);
-
-                if (_graphMetrics.Count > 0)
+                if (_selectedMetrics != PreySense.Core.Services.TelemetryMetrics.None)
                 {
-                    foreach (var (metric, gpu) in _graphMetrics)
-                    {
-                        var history = HistoryFor(metric, gpu);
-                        if (!ReferenceEquals(history, EmptyHistory))
-                            history[_historyHead] = TelemetryGraphValue.Read(snapshot, metric, gpu);
-                    }
-                    _historyHead = (_historyHead + 1) % HistoryLength;
+                    HardwareControl.ApplySnapshot(snapshot);
+                    RecordGraphSamples(snapshot);
                 }
             }
 
@@ -380,6 +344,13 @@ namespace PreySense.Overlay
             Invalidate();
         }
 
+        protected override void UpdateLayeredWindow()
+        {
+            // Keep telemetry stable while sizing and drawing the same bitmap.
+            lock (_telemetryLock)
+                base.UpdateLayeredWindow();
+        }
+
         protected override void BeforeUpdateLayeredWindow()
         {
             SyncDynamicWidthBeforePaint();
@@ -387,17 +358,19 @@ namespace PreySense.Overlay
 
         private void SyncDynamicWidthBeforePaint()
         {
-            Size targetSize;
-            lock (_telemetryLock) targetSize = CalculateOverlaySize(_scalePercent);
+            Size targetSize = CalculateOverlaySize(_scalePercent);
             if (Size == targetSize) return;
             if (Handle != IntPtr.Zero)
             {
                 Point center = new Point(Location.X + Width / 2, Location.Y + Height / 2);
                 Screen screen = Screen.FromPoint(center);
                 bool isRight = center.X > screen.Bounds.X + screen.Bounds.Width / 2;
+                bool isBottom = center.Y > screen.Bounds.Y + screen.Bounds.Height / 2;
                 int newX = isRight ? Location.X + Width - targetSize.Width : Location.X;
+                int newY = isBottom ? Location.Y + Height - targetSize.Height : Location.Y;
                 newX = ClampToDisplay(newX, screen.Bounds.Left, screen.Bounds.Right, targetSize.Width);
-                SetBoundsCore(newX, Location.Y, targetSize.Width, targetSize.Height);
+                newY = ClampToDisplay(newY, screen.Bounds.Top, screen.Bounds.Bottom, targetSize.Height);
+                SetBoundsCore(newX, newY, targetSize.Width, targetSize.Height);
             }
             else
             {
@@ -411,8 +384,6 @@ namespace PreySense.Overlay
             {
                 StopOverlay();
                 _bgBrush.Dispose(); _cpuBrush.Dispose(); _gpuBrush.Dispose(); _dragBgBrush.Dispose();
-                _graphCpuPen.Dispose(); _graphGpuPen.Dispose();
-                _graphCpuBrush.Dispose(); _graphGpuBrush.Dispose();
                 _clipPath.Dispose();
             }
             base.Dispose(disposing);

@@ -28,7 +28,7 @@ namespace PreySense.Overlay
             UpdateLayeredWindow();
         }
 
-        private void UpdateLayeredWindow()
+        protected virtual void UpdateLayeredWindow()
         {
             if (Handle == IntPtr.Zero) return;
             BeforeUpdateLayeredWindow();

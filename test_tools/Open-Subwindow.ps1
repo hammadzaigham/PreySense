@@ -107,8 +107,8 @@ if ($Window -in @('Fans', 'FanCurve')) {
     Start-Sleep -Milliseconds 500
     $screenPath = $null
     if ($Capture) {
-        $cap = & "$PSScriptRoot\Capture-Window.ps1" -Hwnd $mainWin.HWnd
-        if ($cap -and $cap.Count -gt 0) {
+        $cap = @(& "$PSScriptRoot\Capture-Window.ps1" -Hwnd $mainWin.HWnd)
+        if ($cap.Count -gt 0) {
             $screenPath = $cap[0].FilePath
         }
     }
@@ -155,8 +155,8 @@ Write-Host "     Bounds:  $($subWin.Width)x$($subWin.Height) at ($($subWin.Left)
 $screenPath = $null
 if ($Capture) {
     Write-Host "`n[*] Capturing subwindow screenshot..." -ForegroundColor Gray
-    $cap = & "$PSScriptRoot\Capture-Window.ps1" -Hwnd $subWin.HWnd
-    if ($cap -and $cap.Count -gt 0) {
+    $cap = @(& "$PSScriptRoot\Capture-Window.ps1" -Hwnd $subWin.HWnd)
+    if ($cap.Count -gt 0) {
         $screenPath = $cap[0].FilePath
     }
 }

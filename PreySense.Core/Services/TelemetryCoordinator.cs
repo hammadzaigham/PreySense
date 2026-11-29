@@ -61,7 +61,8 @@ public readonly record struct TelemetrySnapshot(
     double? FramesPerSecond = null,
     double? FrameTimeMilliseconds = null,
     int? FrameProcessId = null,
-    string? DisplayGpuName = null)
+    string? DisplayGpuName = null,
+    ulong? CpuThrottleReasons = null)
 {
     public long EffectiveThermalTicks => ThermalTimestampTicks > 0 ? ThermalTimestampTicks : TimestampTicks;
 
@@ -155,6 +156,7 @@ public readonly record struct TelemetrySnapshot(
                 FrameTimeMilliseconds = null,
                 FrameProcessId = null,
                 DisplayGpuName = null,
+                CpuThrottleReasons = null,
                 TimestampTicks = 0
             };
         }

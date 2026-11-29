@@ -149,7 +149,10 @@ namespace PreySense.Core.Configuration
                     return;
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                AppLogger.Log($"ConfigurationService.RecordPersistedFileMetadata error: {ex.Message}");
+            }
             _persistedLastWriteTimeUtc = default;
             _persistedLength = -1;
         }
@@ -191,6 +194,9 @@ namespace PreySense.Core.Configuration
             {
                 var draft = Clone(_currentConfig);
                 mutator(draft);
+                draft.Overlay.Slots ??= OverlayConfig.CreateDefaultSlots();
+                Validate(draft);
+                draft.Overlay.NormalizeCoupledSlots();
                 Save(draft);
             }
         }
@@ -261,7 +267,7 @@ namespace PreySense.Core.Configuration
 
             // Overlay validation
             if (!Enum.IsDefined(config.Overlay.Theme))
-                throw new ArgumentOutOfRangeException("Overlay.Theme", "Choose Dark or White.");
+                throw new ArgumentOutOfRangeException("Overlay.Theme", "Choose Dark, Light, or Grey.");
             if (config.Overlay.ScalePercent is < 50 or > 200)
                 throw new ArgumentOutOfRangeException(nameof(config.Overlay.ScalePercent), "Overlay scale percent must be between 50 and 200.");
 
@@ -272,15 +278,16 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException(nameof(config.Overlay.TextAlphaPercent), "Overlay text alpha must be between 0 and 100.");
 
             foreach (string color in new[] { config.Overlay.BackgroundColorHex, config.Overlay.CpuTextColorHex,
-                config.Overlay.GpuTextColorHex, config.Overlay.CpuGraphColorHex, config.Overlay.GpuGraphColorHex })
+                config.Overlay.GpuTextColorHex })
                 if (color == null || color.Length != 7 || color[0] != '#' ||
                     !uint.TryParse(color.AsSpan(1), System.Globalization.NumberStyles.AllowHexSpecifier,
                         System.Globalization.CultureInfo.InvariantCulture, out _))
                     throw new ArgumentException("Overlay colors must use #RRGGBB hexadecimal notation.");
             if (config.Overlay.CornerRadiusPixels is < 0 or > 16)
                 throw new ArgumentOutOfRangeException(nameof(config.Overlay.CornerRadiusPixels), "Overlay corner radius must be 0-16 base pixels.");
-            if (!float.IsFinite(config.Overlay.GraphLineWidthPixels) || config.Overlay.GraphLineWidthPixels is < 0.5f or > 4f)
-                throw new ArgumentOutOfRangeException(nameof(config.Overlay.GraphLineWidthPixels), "Overlay graph line width must be 0.5-4 screen pixels.");
+            if (config.Overlay.EntryGapPixels is < 0 or > 24)
+                throw new ArgumentOutOfRangeException(nameof(config.Overlay.EntryGapPixels), "Overlay entry gap must be 0-24 base pixels.");
+            config.Overlay.EnsureDeviceMetricsVisible();
 
             if (config.Overlay.Slots == null)
                 config.Overlay.Slots = new System.Collections.Generic.List<OverlaySlotConfig>();
@@ -418,6 +425,8 @@ namespace PreySense.Core.Configuration
                 // Drop retired root Tuning.CpuBoostMode; boost is per-mode only.
                 loaded.Tuning.AdditionalSettings?.Remove("CpuBoostMode");
 
+                Validate(loaded);
+                loaded.Overlay.NormalizeCoupledSlots();
                 Validate(loaded);
                 _persistedJson = json;
                 RecordPersistedFileMetadata();

@@ -60,7 +60,7 @@
                 <ScrollViewer x:Name="TuningScroll" Grid.Row="1" VerticalAlignment="Stretch" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="14,0,14,2">
 
-                        <Border x:Name="BorderCpuBoost" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8"
+                        <Border x:Name="BorderCpuBoost" Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource StandardSectionMargin}"
                                 Visibility="{Binding EnableCpuBoostTuningControl, Converter={StaticResource BoolToVis}}">
                             <StackPanel>
                                 <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}">
@@ -86,7 +86,7 @@
                         </Border>
 
                         <!-- CPU POWER LIMITS -->
-                        <Border x:Name="BorderCpuLimits" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8">
+                        <Border x:Name="BorderCpuLimits" Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource StandardSectionMargin}">
                             <StackPanel>
                                 <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}">
                                     <Grid.ColumnDefinitions>
@@ -134,7 +134,7 @@
                                                 <TextBlock Text="Turbo Time Limit [Tau]" Style="{DynamicResource SettingLabelStyle}"/>
                                                 <TextBlock x:Name="LabelTau" Text="" Style="{DynamicResource SettingValueStyle}"/>
                                             </Grid>
-                                            <Slider x:Name="SliderTau" Minimum="0" Maximum="11" SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True" Margin="0,4,0,0" services:SliderDebounce.DraftValueChanged="SliderTau_ValueChanged" ValueChanged="SliderTau_ValueChanged"/>
+                                            <Slider x:Name="SliderTau" Minimum="0" Maximum="11" SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True" Margin="{StaticResource SliderTrackMargin}" services:SliderDebounce.DraftValueChanged="SliderTau_ValueChanged" ValueChanged="SliderTau_ValueChanged"/>
                                         </StackPanel>
                                     </Grid>
                                 </StackPanel>
@@ -187,7 +187,7 @@
 
                 <!-- PINNED FOOTER ACTION BUTTONS -->
                 <TextBlock Grid.Row="2" x:Name="TuningVerificationText" TextAlignment="Center" TextWrapping="Wrap" Margin="14,0,14,0" FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextSecondaryBrush}" Visibility="Collapsed"/>
-                <UniformGrid Grid.Row="3" Columns="3" Rows="1" Style="{StaticResource WindowFooterPanelStyle}" Margin="14,8,14,14">
+                <UniformGrid Grid.Row="3" Columns="3" Rows="1" Style="{StaticResource WindowFooterPanelStyle}">
                     <Button x:Name="BtnReset" Content="Reset" Style="{StaticResource WindowFooterButtonStyle}" Click="ResetButton_Click"/>
                     <Button x:Name="BtnApply" Content="Apply" Style="{StaticResource WindowFooterButtonStyle}" Click="ApplyButton_Click"/>
                     <Button x:Name="BtnSave" Content="Save" Style="{StaticResource WindowFooterButtonStyle}" Click="SaveButton_Click"/>

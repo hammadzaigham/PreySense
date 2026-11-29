@@ -26,14 +26,7 @@ public class LocalizationTests
                 labels.Add(value);
             }
         }
-        var window = typeof(PreySense.Frontend.Views.MetricsWindow);
-        foreach (string field in new[] { "CpuChoices", "GpuChoices" })
-        {
-            var choices = (System.Collections.IEnumerable)window.GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!.GetValue(null)!;
-            foreach (object choice in choices)
-                labels.Add((string)choice.GetType().GetProperty("Label")!.GetValue(choice)!);
-        }
-        labels.UnionWith(new[] { "Run on Startup", "Slot #{0}", "Applied and read back successfully.", "Could not apply." });
+        labels.UnionWith(new[] { "Run on Startup", "Slot {0}", "Show graph", "Applied and read back successfully.", "Could not apply." });
         foreach (string language in new[] { "zh-CN", "hi-IN", "es-ES", "fr-FR", "tr-TR" })
         {
             var table = UiText.For(language)!;

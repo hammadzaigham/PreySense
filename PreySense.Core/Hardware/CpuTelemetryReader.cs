@@ -26,6 +26,17 @@ public sealed class CpuTelemetryReader : IDisposable
     public const uint MSR_RAPL_POWER_UNIT    = 0x606;
     public const uint MSR_PKG_ENERGY_STATUS  = 0x611;
 
+    // MSR_IA32_THERM_STATUS (0x19C) / MSR_PACKAGE_THERM_STAT (0x1B1) live status bits (non-sticky)
+    public const ulong ThermStatusThermalBit    = 1UL << 0;
+    public const ulong ThermStatusProchotBit    = 1UL << 2;
+    public const ulong ThermStatusCriticalBit   = 1UL << 4;
+    public const ulong ThermStatusThreshold1Bit = 1UL << 6;
+    public const ulong ThermStatusThreshold2Bit = 1UL << 8;
+    public const ulong ThermStatusPowerLimitBit = 1UL << 10;
+    public const ulong ActiveThrottleStatusMask =
+        ThermStatusThermalBit | ThermStatusProchotBit | ThermStatusCriticalBit
+        | ThermStatusThreshold1Bit | ThermStatusThreshold2Bit | ThermStatusPowerLimitBit;
+
     // RAPL Energy Unit state
     private bool _raplInitialized;
     private double _energyUnitJoules;
@@ -224,6 +235,22 @@ public sealed class CpuTelemetryReader : IDisposable
             }
 
             return null;
+        }
+    }
+
+    /// <summary>Extracts live (non-sticky) package throttle status bits from IA32_PACKAGE_THERM_STATUS (0x1B1).</summary>
+    public static ulong DecodePackageThrottleReasons(ulong packageThermStatusRaw) =>
+        packageThermStatusRaw & ActiveThrottleStatusMask;
+
+    /// <summary>Reads live CPU package throttle reason bits via MSR 0x1B1 (IA32_PACKAGE_THERM_STATUS).</summary>
+    public ulong? ReadPackageThrottleReasons()
+    {
+        lock (_syncLock)
+        {
+            if (!_backend.IsInitialized) return null;
+            return _backend.ReadMsr(MSR_PACKAGE_THERM_STAT, out ulong thermalRaw)
+                ? DecodePackageThrottleReasons(thermalRaw)
+                : null;
         }
     }
 

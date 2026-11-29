@@ -33,22 +33,27 @@ namespace PreySense.Tests
         }
 
         [TestMethod]
-        public void RemovedOverlayMetrics_AreClearedAndNvapiClockIsRetained()
+        public void RemovedOverlayMetrics_AreClearedWithoutLegacyRemap()
         {
             var service = new ConfigurationService(_testConfigPath);
             service.Update(cfg => cfg.Overlay.Slots = new()
             {
                 new() { CpuMetric = "P-Core Usage", GpuMetric = "Effective Clock" },
                 new() { CpuMetric = "E-Core", GpuMetric = "Active Clock" },
-                new() { CpuMetric = "Effective Clock", GpuMetric = "Clock" }
+                new() { CpuMetric = "Effective Clock", GpuMetric = "Clock" },
+                new() { CpuMetric = "PL1", GpuMetric = "Power Limit" }
             });
             var slots = service.Reload().Overlay.Slots;
+            // Unknown / retired names clear; no Active Clock or PL1 remap.
             Assert.AreEqual("None", slots[0].CpuMetric);
             Assert.AreEqual("None", slots[0].GpuMetric);
             Assert.AreEqual("None", slots[1].CpuMetric);
-            Assert.AreEqual("Clock", slots[1].GpuMetric);
+            Assert.AreEqual("None", slots[1].GpuMetric);
             Assert.AreEqual("Effective Clock", slots[2].CpuMetric);
             Assert.AreEqual("Clock", slots[2].GpuMetric);
+            // PL1 clears; remaining GPU Power Limit completes the known couple.
+            Assert.AreEqual("Power Limit", slots[3].CpuMetric);
+            Assert.AreEqual("Power Limit", slots[3].GpuMetric);
         }
 
         [TestMethod]

@@ -28,28 +28,32 @@ public enum TelemetryMetrics
     GpuMemoryTemperature = 1 << 21,
     GpuActiveClock = 1 << 22,
     Temperatures = CpuTemperature | GpuTemperature,
-    Gpu = GpuTemperature | GpuUsage | GpuActiveClock | GpuVoltage | GpuPower | GpuMemory | GpuMemoryClock | GpuHotspot | GpuThrottleReasons | GpuPowerLimit | GpuMemoryTemperature,
+    Gpu = GpuTemperature | GpuUsage | GpuActiveClock | GpuVoltage | GpuPower | GpuMemory | GpuMemoryClock | GpuThrottleReasons | GpuPowerLimit,
     FrameRate = 1 << 23,
     DisplayAdapter = 1 << 24,
-    Hardware = 0x7FFFFF | DisplayAdapter,
+    CpuThrottleReasons = 1 << 25,
+    Hardware = 0x7FFFFF | DisplayAdapter | CpuThrottleReasons,
     All = Hardware | FrameRate
 }
 
 public static class TelemetrySelection
 {
-    public static string NormalizeCpu(string? metric) => Cpu(metric ?? "None") != TelemetryMetrics.None ? metric! : "None";
-    public static string NormalizeGpu(string? metric) => metric == "Active Clock" ? "Clock" : Gpu(metric ?? "None") != TelemetryMetrics.None ? metric! : "None";
+    public static string NormalizeCpu(string? metric) =>
+        Cpu(metric ?? "None") != TelemetryMetrics.None ? metric! : "None";
+
+    public static string NormalizeGpu(string? metric) =>
+        Gpu(metric ?? "None") != TelemetryMetrics.None ? metric! : "None";
 
     public static TelemetryMetrics Cpu(string metric) => metric switch
     {
         "Temperature" => TelemetryMetrics.CpuTemperature,
         "Fan Speed" => TelemetryMetrics.CpuFanRpm,
         "Usage" => TelemetryMetrics.CpuUsage,
-        "Active Clock" => TelemetryMetrics.CpuClock,
         "Effective Clock" => TelemetryMetrics.CpuEffectiveClock,
-        "Voltage" or "VID" or "CPU VID" => TelemetryMetrics.CpuVoltage,
+        "Voltage" => TelemetryMetrics.CpuVoltage,
         "Power" => TelemetryMetrics.CpuPower,
-        "Power Limit" or "PL1" or "PL2" => TelemetryMetrics.CpuPowerLimit,
+        "Power Limit" => TelemetryMetrics.CpuPowerLimit,
+        "PerfCap Reason" or "Throttle Reason" => TelemetryMetrics.CpuThrottleReasons,
         "Memory" => TelemetryMetrics.RamUsage,
         "Memory Speed" => TelemetryMetrics.RamSpeed,
         _ => TelemetryMetrics.None
@@ -58,11 +62,9 @@ public static class TelemetrySelection
     public static TelemetryMetrics Gpu(string metric) => metric switch
     {
         "Temperature" => TelemetryMetrics.GpuTemperature,
-        "Hotspot" or "Hotspot Temperature" => TelemetryMetrics.GpuHotspot,
-        "Memory Temperature" => TelemetryMetrics.GpuMemoryTemperature,
         "Fan Speed" => TelemetryMetrics.GpuFanRpm,
         "Usage" => TelemetryMetrics.GpuUsage,
-        "Clock" or "Active Clock" => TelemetryMetrics.GpuActiveClock,
+        "Clock" => TelemetryMetrics.GpuActiveClock,
         "Voltage" => TelemetryMetrics.GpuVoltage,
         "Power" => TelemetryMetrics.GpuPower,
         "Power Limit" => TelemetryMetrics.GpuPowerLimit,

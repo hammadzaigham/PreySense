@@ -26,7 +26,7 @@
                     RightIcon="pack://application:,,,/PreySense;component/Resources/icons8-video-card-32.png"
                     SelectionChanged="FanTab_Changed"/>
                 <StackPanel>
-                    <UniformGrid Columns="2" Margin="0,0,0,8">
+                    <UniformGrid Columns="2" Margin="{StaticResource StandardSectionMargin}">
                         <StackPanel HorizontalAlignment="Center">
                             <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
                                 <TextBlock x:Name="CpuTemperatureReading" Text="—" FontWeight="SemiBold"/>
@@ -43,7 +43,7 @@
                         </StackPanel>
                     </UniformGrid>
                     <StackPanel x:Name="SliderEditor" Visibility="Collapsed" Margin="0,4,0,8">
-                        <Grid Margin="0,0,0,2">
+                        <Grid Margin="{StaticResource StandardRowMargin}">
                             <TextBlock Text="Fan Speed" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
                             <TextBlock x:Name="ManualSliderPercentText" Text="0%" Style="{DynamicResource SettingValueStyle}"/>
                         </Grid>

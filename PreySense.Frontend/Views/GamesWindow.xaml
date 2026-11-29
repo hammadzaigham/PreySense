@@ -136,7 +136,7 @@
                                                 <TextBlock x:Name="GameTauLabel" Style="{DynamicResource SettingValueStyle}"/>
                                             </Grid>
                                             <Slider x:Name="GameTauSlider" Minimum="0" Maximum="11" SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True"
-                                                Margin="0,4,0,0" services:SliderDebounce.DraftValueChanged="GameTau_ValueChanged" ValueChanged="GameTau_ValueChanged"/>
+                                                Margin="{StaticResource SliderTrackMargin}" services:SliderDebounce.DraftValueChanged="GameTau_ValueChanged" ValueChanged="GameTau_ValueChanged"/>
                                         </StackPanel>
                                     </StackPanel>
                                 </StackPanel>
@@ -179,7 +179,7 @@
                     </TextBlock>
                 </StackPanel>
             </ScrollViewer>
-            <UniformGrid x:Name="GamesFooter" Grid.Row="2" Columns="1" Style="{StaticResource WindowFooterPanelStyle}" Margin="14,-8,14,14">
+            <UniformGrid x:Name="GamesFooter" Grid.Row="2" Columns="1" Style="{StaticResource WindowFooterPanelStyle}">
                 <Button Content="Save" IsEnabled="{Binding HasSelectedGameProfile}"
                     Click="SaveGame_Click" Style="{StaticResource WindowFooterButtonStyle}"/>
             </UniformGrid>

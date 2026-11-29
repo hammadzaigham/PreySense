@@ -1,5 +1,6 @@
 using System.Text.Json;
 using PreySense.Core.Configuration;
+using PreySense.Frontend.Views;
 using PreySense.Mode;
 
 namespace PreySense.Tests;
@@ -78,5 +79,28 @@ public class FanMaxRpmTests
         config.Fans.CpuMaxRpm = cpu;
         config.Fans.GpuMaxRpm = gpu;
         Assert.Throws<ArgumentOutOfRangeException>(() => ConfigurationService.Validate(config));
+    }
+
+    [TestMethod]
+    public void FanCurveWindow_EstimateRpm_UsesConfiguredMaxRpm()
+    {
+        Assert.AreEqual(0, FanCurveWindow.EstimateRpm(0, 7000));
+        Assert.AreEqual(3500, FanCurveWindow.EstimateRpm(50, 7000));
+        Assert.AreEqual(7000, FanCurveWindow.EstimateRpm(100, 7000));
+        Assert.AreEqual(4500, FanCurveWindow.EstimateRpm(75, 6000));
+        Assert.AreEqual(6400, FanCurveWindow.EstimateRpm(150, 6400));
+    }
+
+    [TestMethod]
+    public void FanCurveWindow_SubscribesToMaxRpmPropertyChanges()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "PreySense.slnx")))
+            dir = dir.Parent;
+        Assert.IsNotNull(dir);
+        string src = File.ReadAllText(Path.Combine(dir.FullName, "PreySense.Frontend", "Views", "FanCurveWindow.xaml.cs"));
+        Assert.Contains("nameof(MainViewModel.FanCpuMaxRpm)", src);
+        Assert.Contains("nameof(MainViewModel.FanGpuMaxRpm)", src);
+        Assert.Contains("ConfiguredMaxRpm()", src);
     }
 }

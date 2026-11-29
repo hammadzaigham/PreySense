@@ -34,8 +34,8 @@ if (-not $main -or -not $main.HWnd) {
 
 # 2. Capture MainWindow
 Write-Host "`n[Step 2/5] Capturing MainWindow screenshot..." -ForegroundColor Yellow
-$mainCap = & "$PSScriptRoot\Capture-Window.ps1" -WindowTitle "PreySense"
-$mainCapPath = if ($mainCap -and $mainCap.FilePath) { $mainCap[0].FilePath } else { "" }
+$mainCap = @(& "$PSScriptRoot\Capture-Window.ps1" -WindowTitle "PreySense")
+$mainCapPath = if ($mainCap.Count -gt 0 -and $mainCap[0].FilePath) { $mainCap[0].FilePath } else { "" }
 
 $testResults.Add([PSCustomObject]@{
     Component  = "MainWindow"

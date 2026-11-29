@@ -412,7 +412,7 @@
       "properties": {
         "Theme": {
           "type": "string",
-          "enum": ["Dark", "White"],
+          "enum": ["Dark", "Light", "Grey"],
           "title": "Overlay Theme",
           "description": "Appearance preset selected in the overlay UI. Colors and opacity remain editable independently afterward."
         },
@@ -474,6 +474,63 @@
           "type": "integer",
           "title": "OffsetY"
         },
+        "Orientation": {
+          "type": "string",
+          "enum": [
+            "Horizontal",
+            "Vertical"
+          ],
+          "default": "Horizontal",
+          "title": "Orientation"
+        },
+        "Rows": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 2,
+          "default": 2,
+          "title": "Rows",
+          "description": "Always 2 for the CPU/GPU device bands after coupled metric slots expand."
+        },
+        "Columns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 8,
+          "default": 6,
+          "title": "Columns",
+          "description": "Number of coupled metric slots (each shows CPU and GPU for one metric family)."
+        },
+        "ShowHeaders": {
+          "type": "boolean",
+          "default": true,
+          "title": "Show Headers",
+          "description": "Whether to show CPU/GPU device headers (vertical header row or horizontal row prefixes)."
+        },
+        "ShowLabels": {
+          "type": "boolean",
+          "default": true,
+          "title": "Show Labels",
+          "description": "Whether to show metric labels in vertical orientation."
+        },
+        "ShowCpuMetrics": {
+          "type": "boolean",
+          "default": true,
+          "title": "Show CPU Metrics",
+          "description": "Whether to show the CPU device band in the overlay layout. Both device bands can be disabled when ShowFps is enabled."
+        },
+        "ShowGpuMetrics": {
+          "type": "boolean",
+          "default": true,
+          "title": "Show GPU Metrics",
+          "description": "Whether to show the GPU device band in the overlay layout. Both device bands can be disabled when ShowFps is enabled."
+        },
+        "EntryGapPixels": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 24,
+          "default": 6,
+          "title": "Gap",
+          "description": "Spacing between metric entries and CPU/GPU headers in base overlay pixels. Applied horizontally in horizontal orientation and vertically in vertical orientation."
+        },
         "Slots": {
           "type": "array",
           "items": {
@@ -489,7 +546,20 @@
               },
               "ShowGraph": {
                 "type": "boolean",
-                "title": "Show Graph"
+                "default": false,
+                "description": "Whether to show recent history for this numeric metric slot."
+              },
+              "Row": {
+                "type": ["integer", "null"],
+                "minimum": 0,
+                "title": "Row",
+                "description": "Zero-based grid row index for this metric slot (null uses sequential fallback)."
+              },
+              "Column": {
+                "type": ["integer", "null"],
+                "minimum": 0,
+                "title": "Column",
+                "description": "Zero-based grid column index for this metric slot (null uses sequential fallback)."
               }
             },
             "required": [
@@ -517,31 +587,12 @@
           "default": "#FFFFFF",
           "description": "JSON-only RGB color; edit with PreySense closed."
         },
-        "CpuGraphColorHex": {
-          "type": "string",
-          "pattern": "^#[0-9A-Fa-f]{6}$",
-          "default": "#2C7CB4",
-          "description": "JSON-only RGB color; edit with PreySense closed."
-        },
-        "GpuGraphColorHex": {
-          "type": "string",
-          "pattern": "^#[0-9A-Fa-f]{6}$",
-          "default": "#3AAA54",
-          "description": "JSON-only RGB color; edit with PreySense closed."
-        },
         "CornerRadiusPixels": {
           "type": "integer",
           "minimum": 0,
           "maximum": 16,
           "default": 6,
           "description": "JSON-only corner radius in base overlay pixels; 0 gives square corners. Scales with overlay size."
-        },
-        "GraphLineWidthPixels": {
-          "type": "number",
-          "minimum": 0.5,
-          "maximum": 4,
-          "default": 1.5,
-          "description": "JSON-only graph stroke width in screen pixels."
         },
         "ShowBackgroundShading": {
           "type": "boolean",

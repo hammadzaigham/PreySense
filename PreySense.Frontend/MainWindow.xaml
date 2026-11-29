@@ -272,7 +272,7 @@
             </Grid>
           </StackPanel>
         </Border>
-        <Separator HorizontalAlignment="Center" Width="100" Margin="0,13,0,5"/>
+        <Separator HorizontalAlignment="Center" Width="100"/>
       </StackPanel>
       <Grid Grid.Row="2" Margin="14,2,14,16">
         <Grid.RowDefinitions>

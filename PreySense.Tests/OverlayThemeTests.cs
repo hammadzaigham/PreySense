@@ -7,9 +7,10 @@ namespace PreySense.Tests;
 public class OverlayThemeTests
 {
     [TestMethod]
-    [DataRow(OverlayTheme.Dark, 100, "#F5F5F7")]
-    [DataRow(OverlayTheme.White, 100, "#17191C")]
-    public void Theme_ChangesAppearanceWithoutChangingMetricsOrLayout(OverlayTheme theme, int opacity, string text)
+    [DataRow(OverlayTheme.Dark, 100, "#F5F5F7", "#000000")]
+    [DataRow(OverlayTheme.Light, 100, "#17191C", "#F5F5F7")]
+    [DataRow(OverlayTheme.Grey, 100, "#F5F5F7", "#161616")]
+    public void Theme_ChangesAppearanceWithoutChangingMetricsOrLayout(OverlayTheme theme, int opacity, string text, string background)
     {
         var overlay = new OverlayConfig { Enabled = true, ShowFps = false, ScalePercent = 125,
             PositionHorizontal = "Right", CornerRadiusPixels = 8 };
@@ -19,7 +20,7 @@ public class OverlayThemeTests
         Assert.AreEqual(opacity, overlay.BackgroundAlphaPercent);
         Assert.AreEqual(text, overlay.CpuTextColorHex);
         Assert.AreEqual(text, overlay.GpuTextColorHex);
-        Assert.AreEqual(theme == OverlayTheme.Dark ? "#000000" : "#F5F5F7", overlay.BackgroundColorHex);
+        Assert.AreEqual(background, overlay.BackgroundColorHex);
         Assert.AreEqual(100, overlay.TextAlphaPercent);
         Assert.AreSame(slots, overlay.Slots);
         Assert.AreEqual(125, overlay.ScalePercent);
@@ -33,13 +34,13 @@ public class OverlayThemeTests
     public void SavedTheme_PreservesSubsequentOpacityAndJsonColorEdits()
     {
         var overlay = new OverlayConfig();
-        overlay.ApplyTheme(OverlayTheme.White);
+        overlay.ApplyTheme(OverlayTheme.Light);
         overlay.BackgroundAlphaPercent = 80;
         overlay.CpuTextColorHex = "#123456";
         string json = JsonSerializer.Serialize(overlay);
-        StringAssert.Contains(json, "\"Theme\":\"White\"");
+        StringAssert.Contains(json, "\"Theme\":\"Light\"");
         var loaded = JsonSerializer.Deserialize<OverlayConfig>(json)!;
-        Assert.AreEqual(OverlayTheme.White, loaded.Theme);
+        Assert.AreEqual(OverlayTheme.Light, loaded.Theme);
         Assert.AreEqual(80, loaded.BackgroundAlphaPercent);
         Assert.AreEqual("#123456", loaded.CpuTextColorHex);
     }
@@ -51,4 +52,5 @@ public class OverlayThemeTests
         Assert.AreEqual("#123456", overlay.BackgroundColorHex);
         Assert.AreEqual(70, overlay.BackgroundAlphaPercent);
     }
+
 }

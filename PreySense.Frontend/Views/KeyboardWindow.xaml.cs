@@ -127,7 +127,14 @@ namespace PreySense.Frontend.Views
         {
             _ = Dispatcher.InvokeAsync(async () =>
             {
-                if (IsVisible && DataContext is MainViewModel vm) await vm.DetectLightingDevicesAsync();
+                try
+                {
+                    if (IsVisible && DataContext is MainViewModel vm) await vm.DetectLightingDevicesAsync();
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Error($"OnLightingDevicesChanged: {ex}");
+                }
             });
         }
 
@@ -214,7 +221,7 @@ namespace PreySense.Frontend.Views
         {
             if (ComboPresetStatic == null) return;
 
-            int targetIndex = 1; // Default to "Predator" (index 1 after Custom)
+            int targetIndex = 0; // Default to "Custom" (index 0)
             string preset = vm.SelectedZonePreset;
             if (!string.IsNullOrWhiteSpace(preset) &&
                 !string.Equals(preset, "None", StringComparison.OrdinalIgnoreCase))

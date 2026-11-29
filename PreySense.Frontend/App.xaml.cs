@@ -99,7 +99,6 @@ namespace PreySense.Frontend
 
             Services.LocalizationService.Initialize();
             Services.ThemeManager.LoadAndApply();
-            _ = Task.Run(PreySense.Overlay.WinRing0Cleanup.RemoveInstalledDriver);
 
             // Start cross-process show event listener
             try

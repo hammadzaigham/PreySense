@@ -33,6 +33,9 @@ namespace PreySense.TestTools
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool EnumDesktopWindows(IntPtr hDesktop, EnumWindowsProc lpfn, IntPtr lParam);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        public static extern bool CloseDesktop(IntPtr hDesktop);
+
         [DllImport("user32.dll")]
         public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
 
@@ -333,7 +336,14 @@ namespace PreySense.TestTools
             IntPtr hDesk = OpenDesktop("Default", 0, false, DESKTOP_ALL_ACCESS);
             if (hDesk != IntPtr.Zero)
             {
-                EnumDesktopWindows(hDesk, callback, IntPtr.Zero);
+                try
+                {
+                    EnumDesktopWindows(hDesk, callback, IntPtr.Zero);
+                }
+                finally
+                {
+                    CloseDesktop(hDesk);
+                }
             }
 
             // 2. Also enumerate current thread desktop
@@ -348,7 +358,10 @@ namespace PreySense.TestTools
             var procs = Process.GetProcessesByName("PreySense");
             for (int i = 0; i < procs.Length; i++)
             {
-                results.AddRange(FindWindows((uint)procs[i].Id, titleFilter));
+                using (procs[i])
+                {
+                    results.AddRange(FindWindows((uint)procs[i].Id, titleFilter));
+                }
             }
             return results;
         }
