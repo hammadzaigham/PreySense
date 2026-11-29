@@ -207,7 +207,10 @@ public static class FanCurveStorage
                     GpuRiseC = FanStage.DisabledTripCelsius
                 }).ToArray();
         }
-        catch { }
+        catch (Exception ex)
+        {
+            AppLogger.Log($"FanCurveProfile.Load(0x{mode:X2}) error: {ex.Message}");
+        }
         profile.Normalize(mode);
         return profile;
     }

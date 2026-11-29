@@ -2,6 +2,7 @@ using System.Drawing;
 using System.Drawing.Imaging;
 using System.Windows.Forms;
 using PreySense.Core.Configuration;
+using PreySense.Core.Hardware;
 using PreySense.Overlay;
 
 namespace PreySense.Tests;
@@ -20,21 +21,47 @@ public class OverlayAppearanceTests
             {
                 config.Overlay.BackgroundColorHex = "#102030";
                 config.Overlay.CpuTextColorHex = "#aAbBcC";
-                config.Overlay.GpuGraphColorHex = "#FF8800";
+                config.Overlay.GpuTextColorHex = "#FF8800";
                 config.Overlay.CornerRadiusPixels = 10;
-                config.Overlay.GraphLineWidthPixels = 2.5f;
                 config.Overlay.ShowBackgroundShading = true;
+                config.Overlay.Orientation = OverlayOrientation.Vertical;
+                config.Overlay.Slots =
+                [
+                    new() { Row = 0, Column = 0, CpuMetric = "Usage", GpuMetric = "Usage", ShowGraph = true },
+                    new() { Row = 0, Column = 1, CpuMetric = "Temperature", GpuMetric = "Temperature" },
+                ];
+                config.Overlay.ShowHeaders = false;
             });
             store.Update(config => config.Overlay.ScalePercent = 125);
             var saved = store.Reload().Overlay;
             Assert.AreEqual("#102030", saved.BackgroundColorHex);
             Assert.AreEqual("#aAbBcC", saved.CpuTextColorHex);
-            Assert.AreEqual("#FF8800", saved.GpuGraphColorHex);
+            Assert.AreEqual("#FF8800", saved.GpuTextColorHex);
             Assert.AreEqual(10, saved.CornerRadiusPixels);
-            Assert.AreEqual(2.5f, saved.GraphLineWidthPixels);
             Assert.IsTrue(saved.ShowBackgroundShading);
+            Assert.AreEqual(OverlayOrientation.Vertical, saved.Orientation);
+            Assert.AreEqual(2, saved.Columns);
+            Assert.AreEqual(2, saved.Rows);
+            Assert.IsTrue(saved.Slots[0].ShowGraph);
+            Assert.IsFalse(saved.Slots[1].ShowGraph);
+            Assert.IsFalse(saved.ShowHeaders);
+            Assert.IsFalse(saved.Clone().ShowHeaders);
         }
         finally { if (File.Exists(path)) File.Delete(path); }
+    }
+
+    [TestMethod]
+    public void CpuThrottleReasonText_FormatsLivePackageThrottleBits()
+    {
+        Assert.AreEqual("-", CpuThrottleReasonText.Format(null));
+        Assert.AreEqual("None", CpuThrottleReasonText.Format(0));
+        Assert.AreEqual("Pwr", CpuThrottleReasonText.Format(0x400));
+        Assert.AreEqual("Thrm", CpuThrottleReasonText.Format(0x001));
+        Assert.AreEqual("PROCHOT", CpuThrottleReasonText.Format(0x004));
+        Assert.AreEqual("Pwr/Thrm/PROCHOT", CpuThrottleReasonText.Format(0x405));
+
+        // Sticky log bits (e.g. 0x002, 0x008, 0x800) must be masked out by DecodePackageThrottleReasons.
+        Assert.AreEqual(0x405UL, CpuTelemetryReader.DecodePackageThrottleReasons(0xC0FUL));
     }
 
     [TestMethod]
@@ -46,20 +73,17 @@ public class OverlayAppearanceTests
     public void InvalidColors_AreRejected(string? color)
     {
         var config = new PreySenseConfig();
-        config.Overlay.CpuGraphColorHex = color!;
+        config.Overlay.CpuTextColorHex = color!;
         Assert.Throws<ArgumentException>(() => ConfigurationService.Validate(config));
     }
 
     [TestMethod]
-    [DataRow(-1, 1.5f)]
-    [DataRow(17, 1.5f)]
-    [DataRow(6, 0.49f)]
-    [DataRow(6, 4.01f)]
-    public void OutOfRangeGeometry_IsRejected(int radius, float width)
+    [DataRow(-1)]
+    [DataRow(17)]
+    public void OutOfRangeGeometry_IsRejected(int radius)
     {
         var config = new PreySenseConfig();
         config.Overlay.CornerRadiusPixels = radius;
-        config.Overlay.GraphLineWidthPixels = width;
         Assert.Throws<ArgumentOutOfRangeException>(() => ConfigurationService.Validate(config));
     }
 
@@ -67,6 +91,9 @@ public class OverlayAppearanceTests
     public void RoundedOverlayPaint_LeavesAllFourCornerPixelsTransparent()
     {
         using var overlay = new PaintableOverlay();
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        typeof(HardwareOverlay).GetField("_columnCpu", flags)!.SetValue(overlay, new[] { "Usage" });
+        typeof(HardwareOverlay).GetField("_columnGpu", flags)!.SetValue(overlay, new[] { "None" });
         using var bitmap = new Bitmap(350, 100, PixelFormat.Format32bppArgb);
         using var graphics = Graphics.FromImage(bitmap);
         overlay.Paint(graphics);
@@ -85,6 +112,8 @@ public class OverlayAppearanceTests
     {
         using var overlay = new PaintableOverlay();
         var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        typeof(HardwareOverlay).GetField("_columnCpu", flags)!.SetValue(overlay, new[] { "Temperature" });
+        typeof(HardwareOverlay).GetField("_columnGpu", flags)!.SetValue(overlay, new[] { "None" });
         typeof(HardwareOverlay).GetField("_scalePercent", flags)!.SetValue(overlay, scale);
         typeof(HardwareOverlay).GetMethod("ApplyColors", flags)!.Invoke(overlay,
             [new OverlayConfig { BackgroundAlphaPercent = backgroundOpacity, TextAlphaPercent = 100 }]);
@@ -97,6 +126,526 @@ public class OverlayAppearanceTests
                 if (bitmap.GetPixel(x, y).A == 255) opaqueGlyphPixels++;
         Assert.IsGreaterThan(0, opaqueGlyphPixels, "Text must remain opaque even on a fully transparent background.");
         Assert.AreEqual(System.Drawing.Text.TextRenderingHint.AntiAliasGridFit, graphics.TextRenderingHint);
+    }
+
+    [TestMethod]
+    public void VerticalOverlay_LayoutHeadersAndLabels()
+    {
+        using var overlay = new PaintableOverlay();
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        typeof(HardwareOverlay).GetField("_orientation", flags)!.SetValue(overlay, OverlayOrientation.Vertical);
+        typeof(HardwareOverlay).GetField("_columns", flags)!.SetValue(overlay, 2);
+        typeof(HardwareOverlay).GetField("_columnCpu", flags)!.SetValue(overlay, new[] { "Temperature", "None", "Usage", "None" });
+        typeof(HardwareOverlay).GetField("_columnGpu", flags)!.SetValue(overlay, new[] { "None", "Temperature", "None", "Usage" });
+        typeof(HardwareOverlay).GetField("_slotRows", flags)!.SetValue(overlay, new int?[] { 0, 0, 1, 1 });
+        typeof(HardwareOverlay).GetField("_slotCols", flags)!.SetValue(overlay, new int?[] { 0, 1, 0, 1 });
+        var compute = typeof(HardwareOverlay).GetMethod("ComputeOverlayLayout", flags)!;
+
+        typeof(HardwareOverlay).GetField("_showHeaders", flags)!.SetValue(overlay, true);
+        object withHeaders = compute.Invoke(overlay, [2.0f])!;
+        var layoutType = withHeaders.GetType();
+        Assert.AreEqual(2, (int)layoutType.GetProperty("SlotsPerRow")!.GetValue(withHeaders)!);
+        Assert.IsTrue((bool)layoutType.GetProperty("ShowHeaders")!.GetValue(withHeaders)!);
+        Assert.IsTrue((bool)layoutType.GetProperty("ShowLabels")!.GetValue(withHeaders)!,
+            "Vertical orientation shows metric labels by default.");
+        Assert.IsGreaterThan(0, (int)layoutType.GetProperty("DeviceHeaderHeight")!.GetValue(withHeaders)!);
+        var panels = (List<Rectangle>)layoutType.GetProperty("TextPanelRects")!.GetValue(withHeaders)!;
+        // 2 header chips + 2 label chips + 4 metric chips
+        Assert.HasCount(8, panels);
+        Assert.IsGreaterThan(
+            ((Rectangle)layoutType.GetProperty("TextPanelRect")!.GetValue(withHeaders)!).Left,
+            panels[0].Left,
+            "Header chips start at value columns, not over the label column.");
+        // Metric chips on the same row are separate (not one shared row background).
+        Assert.IsGreaterThan(panels[3].Right, panels[4].Left);
+
+        typeof(HardwareOverlay).GetField("_showHeaders", flags)!.SetValue(overlay, false);
+        object layout = compute.Invoke(overlay, [2.0f])!;
+        Assert.IsFalse((bool)layoutType.GetProperty("ShowHeaders")!.GetValue(layout)!);
+        Assert.IsTrue((bool)layoutType.GetProperty("ShowLabels")!.GetValue(layout)!,
+            "Labels stay on in vertical even when headers are hidden.");
+        Assert.AreEqual(0, (int)layoutType.GetProperty("DeviceHeaderHeight")!.GetValue(layout)!);
+        Assert.HasCount(6, (List<Rectangle>)layoutType.GetProperty("TextPanelRects")!.GetValue(layout)!);
+
+        typeof(HardwareOverlay).GetField("_showLabels", flags)!.SetValue(overlay, false);
+        object withoutLabels = compute.Invoke(overlay, [2.0f])!;
+        Assert.IsFalse((bool)layoutType.GetProperty("ShowLabels")!.GetValue(withoutLabels)!);
+        Assert.HasCount(4, (List<Rectangle>)layoutType.GetProperty("TextPanelRects")!.GetValue(withoutLabels)!);
+
+        var descLabel = typeof(HardwareOverlay).GetMethod("DescriptiveLabel", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        Assert.AreEqual("Tmp", (string)descLabel.Invoke(null, ["Temperature", false])!);
+        Assert.AreEqual("Tmp", (string)descLabel.Invoke(null, ["Temperature", true])!);
+        Assert.AreEqual("Usg", (string)descLabel.Invoke(null, ["Usage", false])!);
+        Assert.AreEqual("Clk", (string)descLabel.Invoke(null, ["Effective Clock", false])!);
+        Assert.AreEqual("Clk", (string)descLabel.Invoke(null, ["Clock", true])!);
+        Assert.AreEqual("Vlt", (string)descLabel.Invoke(null, ["Voltage", true])!);
+        Assert.AreEqual("Lmt", (string)descLabel.Invoke(null, ["Power Limit", true])!);
+        Assert.AreEqual("Cap", (string)descLabel.Invoke(null, ["PerfCap Reason", true])!);
+    }
+
+    [TestMethod]
+    public void OverlayGridSlots_RoundTripAndComputeExplicitCellLayout()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "PreySenseGrid-" + Guid.NewGuid() + ".json");
+        try
+        {
+            var store = new ConfigurationService(path);
+            store.Update(config =>
+            {
+                config.Overlay.Slots =
+                [
+                    new OverlaySlotConfig { CpuMetric = "Temperature", GpuMetric = "None", Row = 0, Column = 0 },
+                    new OverlaySlotConfig { CpuMetric = "None", GpuMetric = "Usage", Row = 1, Column = 1 }
+                ];
+            });
+            var saved = store.Reload().Overlay;
+            Assert.AreEqual(2, saved.Rows);
+            Assert.AreEqual(2, saved.Columns);
+            Assert.HasCount(2, saved.Slots);
+            Assert.AreEqual(0, saved.Slots[0].Row);
+            Assert.AreEqual(0, saved.Slots[0].Column);
+            Assert.AreEqual("Temperature", saved.Slots[0].CpuMetric);
+            Assert.AreEqual("Temperature", saved.Slots[0].GpuMetric);
+            Assert.AreEqual(0, saved.Slots[1].Row);
+            Assert.AreEqual(1, saved.Slots[1].Column);
+            Assert.AreEqual("Usage", saved.Slots[1].CpuMetric);
+            Assert.AreEqual("Usage", saved.Slots[1].GpuMetric);
+        }
+        finally { if (File.Exists(path)) File.Delete(path); }
+
+        using var overlay = new PaintableOverlay();
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        typeof(HardwareOverlay).GetField("_orientation", flags)!.SetValue(overlay, OverlayOrientation.Horizontal);
+        typeof(HardwareOverlay).GetField("_columns", flags)!.SetValue(overlay, 2);
+        typeof(HardwareOverlay).GetField("_columnCpu", flags)!.SetValue(overlay, new[] { "Temperature", "None" });
+        typeof(HardwareOverlay).GetField("_columnGpu", flags)!.SetValue(overlay, new[] { "None", "Usage" });
+        typeof(HardwareOverlay).GetField("_slotRows", flags)!.SetValue(overlay, new int?[] { 0, 1 });
+        typeof(HardwareOverlay).GetField("_slotCols", flags)!.SetValue(overlay, new int?[] { 0, 1 });
+
+        object layout = typeof(HardwareOverlay).GetMethod("ComputeOverlayLayout", flags)!.Invoke(overlay, [2.0f])!;
+        var layoutType = layout.GetType();
+        Assert.AreEqual(2, (int)layoutType.GetProperty("RowCount")!.GetValue(layout)!);
+        Assert.AreEqual(2, (int)layoutType.GetProperty("SlotsPerRow")!.GetValue(layout)!);
+        int[] colWidths = (int[])layoutType.GetProperty("ColWidths")!.GetValue(layout)!;
+        Assert.HasCount(2, colWidths);
+        Assert.IsGreaterThan(0, colWidths[0]);
+        Assert.IsGreaterThan(0, colWidths[1]);
+    }
+
+    [TestMethod]
+    public void OverlayMetricCoupling_NormalizesSequentialCoupledSlots()
+    {
+        var slots = new List<OverlaySlotConfig>
+        {
+            new() { Row = 0, Column = 0, CpuMetric = "Usage", GpuMetric = "Usage" },
+            new() { Row = 0, Column = 1, CpuMetric = "Temperature", GpuMetric = "None" },
+            new() { Row = 0, Column = 2, CpuMetric = "None", GpuMetric = "Clock" },
+        };
+
+        var coupled = OverlayMetricCoupling.NormalizeToCoupled(slots);
+        Assert.HasCount(3, coupled);
+        Assert.AreEqual("Usage", coupled[0].CpuMetric);
+        Assert.AreEqual("Usage", coupled[0].GpuMetric);
+        Assert.AreEqual("Temperature", coupled[1].CpuMetric);
+        Assert.AreEqual("Temperature", coupled[1].GpuMetric);
+        Assert.AreEqual("Effective Clock", coupled[2].CpuMetric);
+        Assert.AreEqual("Clock", coupled[2].GpuMetric);
+        Assert.AreEqual(0, coupled[0].Row);
+        Assert.AreEqual(0, coupled[0].Column);
+        Assert.AreEqual(1, coupled[1].Column);
+        Assert.AreEqual(2, coupled[2].Column);
+    }
+
+    [TestMethod]
+    public void OverlayMetricCoupling_ExpandForLayout_BuildsCpuGpuBands()
+    {
+        var coupled = new List<OverlaySlotConfig>
+        {
+            new() { Row = 0, Column = 0, CpuMetric = "Power", GpuMetric = "Power" },
+            new() { Row = 0, Column = 1, CpuMetric = "Temperature", GpuMetric = "Temperature" },
+        };
+
+        var horizontal = OverlayMetricCoupling.ExpandForLayout(coupled, OverlayOrientation.Horizontal);
+        Assert.HasCount(4, horizontal);
+        Assert.AreEqual(0, horizontal[0].Row);
+        Assert.AreEqual(0, horizontal[0].Column);
+        Assert.AreEqual("Power", horizontal[0].CpuMetric);
+        Assert.AreEqual(1, horizontal[1].Row);
+        Assert.AreEqual("Power", horizontal[1].GpuMetric);
+
+        var vertical = OverlayMetricCoupling.ExpandForLayout(coupled, OverlayOrientation.Vertical);
+        Assert.HasCount(4, vertical);
+        Assert.AreEqual(0, vertical[0].Column);
+        Assert.AreEqual("Power", vertical[0].CpuMetric);
+        Assert.AreEqual(1, vertical[1].Column);
+        Assert.AreEqual("Power", vertical[1].GpuMetric);
+        Assert.AreEqual(1, vertical[2].Row);
+        Assert.AreEqual("Temperature", vertical[2].CpuMetric);
+    }
+
+    [TestMethod]
+    public void OverlayMetricCoupling_ExpandForLayout_HidesSuppressedDeviceBands()
+    {
+        var coupled = new List<OverlaySlotConfig>
+        {
+            new() { Row = 0, Column = 0, CpuMetric = "Usage", GpuMetric = "Usage" },
+        };
+
+        var cpuOnly = OverlayMetricCoupling.ExpandForLayout(coupled, OverlayOrientation.Horizontal, showCpu: true, showGpu: false);
+        Assert.HasCount(1, cpuOnly);
+        Assert.AreEqual(0, cpuOnly[0].Row);
+        Assert.AreEqual("Usage", cpuOnly[0].CpuMetric);
+
+        var gpuOnly = OverlayMetricCoupling.ExpandForLayout(coupled, OverlayOrientation.Horizontal, showCpu: false, showGpu: true);
+        Assert.HasCount(1, gpuOnly);
+        Assert.AreEqual(0, gpuOnly[0].Row);
+        Assert.AreEqual("Usage", gpuOnly[0].GpuMetric);
+
+        var bothOff = OverlayMetricCoupling.ExpandForLayout(coupled, OverlayOrientation.Horizontal, showCpu: false, showGpu: false);
+        Assert.HasCount(0, bothOff);
+    }
+
+    [TestMethod]
+    public void MetricsWindow_ExposesCoupledColumnsWithoutAddRow()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "PreySense.slnx")))
+            dir = dir.Parent;
+        Assert.IsNotNull(dir);
+
+        string xaml = File.ReadAllText(Path.Combine(dir.FullName, "PreySense.Frontend", "Views", "MetricsWindow.xaml"));
+        string settingsXaml = File.ReadAllText(Path.Combine(dir.FullName, "PreySense.Frontend", "Views", "OverlaySettingsWindow.xaml"));
+        string cs = File.ReadAllText(Path.Combine(dir.FullName, "PreySense.Frontend", "Views", "MetricsWindow.xaml.cs"));
+        string settingsCs = File.ReadAllText(Path.Combine(dir.FullName, "PreySense.Frontend", "Views", "OverlaySettingsWindow.xaml.cs"));
+
+        Assert.Contains("x:Name=\"RowOverlaySettings\"", xaml);
+        Assert.Contains("x:Name=\"ButtonAddColumn\"", xaml);
+        Assert.DoesNotContain("ButtonAddRow", xaml);
+        Assert.DoesNotContain("SlotsHorizontalScroll", xaml);
+        Assert.DoesNotContain("ButtonAddSlot", xaml);
+        Assert.Contains("SizeToContent=\"WidthAndHeight\"", xaml);
+        Assert.Contains("DropdownWidth=\"NaN\"", settingsXaml);
+        Assert.DoesNotContain("DropdownGraphPlacement", settingsXaml);
+        Assert.DoesNotContain("GraphPlacement", settingsCs);
+        Assert.Contains("x:Name=\"SliderEntryGap\"", settingsXaml);
+        Assert.Contains("EntryGapPixels", settingsCs);
+        Assert.Contains("x:Name=\"SwitchShowCpuMetrics\"", settingsXaml);
+        Assert.Contains("x:Name=\"SwitchShowGpuMetrics\"", settingsXaml);
+        Assert.Contains("x:Name=\"SwitchShowHeaders\"", settingsXaml);
+        Assert.Contains("SwitchShowLabels", settingsXaml);
+        Assert.Contains("ShowLabels", settingsCs);
+        Assert.Contains("ShowCpuMetrics", settingsCs);
+        Assert.Contains("ShowGpuMetrics", settingsCs);
+        Assert.Contains("ShowHeaders", settingsCs);
+        Assert.Contains("Content=\"Light\"", settingsXaml);
+        Assert.DoesNotContain("Content=\"White\"", settingsXaml);
+        Assert.Contains("HorizontalAlignment = HorizontalAlignment.Stretch", cs);
+        Assert.DoesNotContain("Title=\"Style\"", settingsXaml);
+        Assert.DoesNotContain("DropdownBackgroundMode", settingsXaml);
+        Assert.DoesNotContain("BackgroundMode", settingsCs);
+        Assert.Contains("Title=\"Gap\"", settingsXaml);
+        Assert.DoesNotContain("Title=\"Background\"", settingsXaml);
+        Assert.DoesNotContain("Title=\"Entry Gap\"", settingsXaml);
+        Assert.Contains("OverlayMetricCoupling", cs);
+        Assert.DoesNotContain("ButtonAddRow_Click", cs);
+        Assert.DoesNotContain("SlotsHorizontalScroll", cs);
+        Assert.DoesNotContain("WmMouseHWheel", cs);
+    }
+
+    [TestMethod]
+    public void SplitLayout_ProducesOneTextPanelRectPerRow()
+    {
+        using var overlay = new PaintableOverlay();
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        typeof(HardwareOverlay).GetField("_orientation", flags)!.SetValue(overlay, OverlayOrientation.Horizontal);
+        typeof(HardwareOverlay).GetField("_columns", flags)!.SetValue(overlay, 1);
+        typeof(HardwareOverlay).GetField("_columnCpu", flags)!.SetValue(overlay, new[] { "Temperature", "None" });
+        typeof(HardwareOverlay).GetField("_columnGpu", flags)!.SetValue(overlay, new[] { "None", "Temperature" });
+        typeof(HardwareOverlay).GetField("_slotRows", flags)!.SetValue(overlay, new int?[] { 0, 1 });
+        typeof(HardwareOverlay).GetField("_slotCols", flags)!.SetValue(overlay, new int?[] { 0, 0 });
+
+        object layout = typeof(HardwareOverlay).GetMethod("ComputeOverlayLayout", flags)!.Invoke(overlay, [2.0f])!;
+        var rects = (List<Rectangle>)layout.GetType().GetProperty("TextPanelRects")!.GetValue(layout)!;
+        Assert.HasCount(2, rects);
+        Assert.IsGreaterThan(rects[0].Bottom, rects[1].Top);
+    }
+
+    [TestMethod]
+    public void VerticalOrientation_PlacesFpsOnItsOwnTopRow()
+    {
+        using var overlay = new PaintableOverlay();
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        typeof(HardwareOverlay).GetField("_orientation", flags)!.SetValue(overlay, OverlayOrientation.Vertical);
+        typeof(HardwareOverlay).GetField("_showFps", flags)!.SetValue(overlay, true);
+        typeof(HardwareOverlay).GetField("_currentFps", flags)!.SetValue(overlay, 120);
+        typeof(HardwareOverlay).GetField("_fpsPositiveSinceTick", flags)!.SetValue(overlay, Environment.TickCount64 - 5000);
+        typeof(HardwareOverlay).GetField("_columns", flags)!.SetValue(overlay, 1);
+        typeof(HardwareOverlay).GetField("_columnCpu", flags)!.SetValue(overlay, new[] { "Temperature", "None" });
+        typeof(HardwareOverlay).GetField("_columnGpu", flags)!.SetValue(overlay, new[] { "None", "Temperature" });
+        typeof(HardwareOverlay).GetField("_slotRows", flags)!.SetValue(overlay, new int?[] { 0, 0 });
+        typeof(HardwareOverlay).GetField("_slotCols", flags)!.SetValue(overlay, new int?[] { 0, 1 });
+
+        object layout = typeof(HardwareOverlay).GetMethod("ComputeOverlayLayout", flags)!.Invoke(overlay, [2.0f])!;
+        var layoutType = layout.GetType();
+        var fpsPanel = (Rectangle)layoutType.GetProperty("FpsPanelRect")!.GetValue(layout)!;
+        var textRect = (Rectangle)layoutType.GetProperty("TextPanelRect")!.GetValue(layout)!;
+        int metricsOriginY = (int)layoutType.GetProperty("MetricsOriginY")!.GetValue(layout)!;
+        Assert.IsGreaterThan(0, fpsPanel.Width);
+        Assert.IsGreaterThan(0, fpsPanel.Height);
+        Assert.IsGreaterThan(0, metricsOriginY);
+        Assert.IsLessThanOrEqualTo(metricsOriginY, fpsPanel.Bottom);
+        Assert.IsGreaterThanOrEqualTo(textRect.Top, metricsOriginY);
+        Assert.IsLessThan(textRect.Bottom, fpsPanel.Bottom); // FPS row above metrics content
+        Assert.AreEqual(0, fpsPanel.Left);
+        Assert.AreEqual((int)layoutType.GetProperty("Width")!.GetValue(layout)!, fpsPanel.Width);
+    }
+
+    [TestMethod]
+    public void SplitLayout_GivesFpsItsOwnCenteredPanel()
+    {
+        using var overlay = new PaintableOverlay();
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        typeof(HardwareOverlay).GetField("_orientation", flags)!.SetValue(overlay, OverlayOrientation.Horizontal);
+        typeof(HardwareOverlay).GetField("_showFps", flags)!.SetValue(overlay, true);
+        typeof(HardwareOverlay).GetField("_currentFps", flags)!.SetValue(overlay, 120);
+        typeof(HardwareOverlay).GetField("_fpsPositiveSinceTick", flags)!.SetValue(overlay, Environment.TickCount64 - 5000);
+        typeof(HardwareOverlay).GetField("_columns", flags)!.SetValue(overlay, 1);
+        typeof(HardwareOverlay).GetField("_columnCpu", flags)!.SetValue(overlay, new[] { "Temperature", "None" });
+        typeof(HardwareOverlay).GetField("_columnGpu", flags)!.SetValue(overlay, new[] { "None", "Temperature" });
+        typeof(HardwareOverlay).GetField("_slotRows", flags)!.SetValue(overlay, new int?[] { 0, 1 });
+        typeof(HardwareOverlay).GetField("_slotCols", flags)!.SetValue(overlay, new int?[] { 0, 0 });
+
+        object layout = typeof(HardwareOverlay).GetMethod("ComputeOverlayLayout", flags)!.Invoke(overlay, [2.0f])!;
+        var layoutType = layout.GetType();
+        Assert.IsTrue((bool)layoutType.GetProperty("SeparateFpsPanel")!.GetValue(layout)!);
+        var fpsPanel = (Rectangle)layoutType.GetProperty("FpsPanelRect")!.GetValue(layout)!;
+        var textRect = (Rectangle)layoutType.GetProperty("TextPanelRect")!.GetValue(layout)!;
+        var rects = (List<Rectangle>)layoutType.GetProperty("TextPanelRects")!.GetValue(layout)!;
+        Assert.IsGreaterThan(0, fpsPanel.Width);
+        Assert.IsGreaterThanOrEqualTo(textRect.Height, fpsPanel.Height);
+        Assert.IsGreaterThan(fpsPanel.Right, textRect.Left); // metrics start after FPS column
+        Assert.HasCount(2, rects);
+        Assert.IsGreaterThan(0, (int)layoutType.GetProperty("LeftX")!.GetValue(layout)!);
+    }
+
+    [TestMethod]
+    public void OverlayColumnsGrowAndShrinkWithLiveValues()
+    {
+        using var overlay = new PaintableOverlay();
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        typeof(HardwareOverlay).GetField("_columnCpu", flags)!.SetValue(overlay, new[] { "Memory", "Usage" });
+        typeof(HardwareOverlay).GetField("_columnGpu", flags)!.SetValue(overlay, new[] { "None", "None" });
+        int? original = HardwareControl.ramUsedMb;
+        try
+        {
+            HardwareControl.ramUsedMb = 1024;
+            int narrow = overlay.CalculateOverlaySize(100).Width;
+            HardwareControl.ramUsedMb = 128 * 1024;
+            Assert.IsGreaterThan(narrow, overlay.CalculateOverlaySize(100).Width);
+            HardwareControl.ramUsedMb = 1024;
+            Assert.AreEqual(narrow, overlay.CalculateOverlaySize(100).Width);
+        }
+        finally
+        {
+            HardwareControl.ramUsedMb = original;
+        }
+    }
+
+    [TestMethod]
+    [DataRow(OverlayOrientation.Horizontal)]
+    [DataRow(OverlayOrientation.Vertical)]
+    public void OverlayCentersVisibleFpsGlyphs(OverlayOrientation orientation)
+    {
+        using var overlay = new PaintableOverlay();
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        typeof(HardwareOverlay).GetField("_orientation", flags)!.SetValue(overlay, orientation);
+        typeof(HardwareOverlay).GetField("_showFps", flags)!.SetValue(overlay, true);
+        typeof(HardwareOverlay).GetField("_currentFps", flags)!.SetValue(overlay, 1200);
+        typeof(HardwareOverlay).GetField("_fpsPositiveSinceTick", flags)!.SetValue(overlay, Environment.TickCount64 - 5000);
+        typeof(HardwareOverlay).GetField("_columnCpu", flags)!.SetValue(overlay, Array.Empty<string>());
+        typeof(HardwareOverlay).GetMethod("ApplyColors", flags)!
+            .Invoke(overlay, [new OverlayConfig { BackgroundAlphaPercent = 0, TextAlphaPercent = 100 }]);
+
+        typeof(HardwareOverlay).GetField("_scalePercent", flags)!.SetValue(overlay, 100);
+        overlay.Size = overlay.CalculateOverlaySize(100);
+        object layout = typeof(HardwareOverlay).GetMethod("ComputeOverlayLayout", flags)!
+            .Invoke(overlay, [2.0f])!;
+        var panel = (Rectangle)layout.GetType().GetProperty("FpsPanelRect")!.GetValue(layout)!;
+        Assert.AreEqual(panel.Size, overlay.Size);
+        using var bitmap = new Bitmap(overlay.Width, overlay.Height);
+        using var graphics = Graphics.FromImage(bitmap);
+        overlay.Paint(graphics);
+
+        int first = bitmap.Height, last = -1;
+        for (int y = 0; y < bitmap.Height; y++)
+            for (int x = 0; x < bitmap.Width; x++)
+                if (bitmap.GetPixel(x, y).A > 128)
+                {
+                    first = Math.Min(first, y);
+                    last = Math.Max(last, y);
+                }
+
+        Assert.IsTrue(first > panel.Top && last < panel.Bottom - 1 && first <= last);
+        Assert.AreEqual(panel.Top + panel.Height / 2.0, (first + last + 1) / 2.0, 1.0);
+    }
+
+    [TestMethod]
+    public void GraphSettingSurvivesNormalizationAndDeviceExpansion()
+    {
+        var slots = OverlayMetricCoupling.NormalizeToCoupled([
+            new() { CpuMetric = "Usage", ShowGraph = true },
+            new() { CpuMetric = "Temperature" }
+        ]);
+
+        foreach (var orientation in new[] { OverlayOrientation.Horizontal, OverlayOrientation.Vertical })
+        {
+            var expanded = OverlayMetricCoupling.ExpandForLayout(slots, orientation);
+            Assert.IsTrue(expanded[0].ShowGraph);
+            Assert.IsTrue(expanded[1].ShowGraph);
+            Assert.IsFalse(expanded[2].ShowGraph);
+            Assert.IsFalse(expanded[3].ShowGraph);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(OverlayOrientation.Horizontal)]
+    [DataRow(OverlayOrientation.Vertical)]
+    public void OverlayReservesSpaceForGraphInItsOrientation(OverlayOrientation orientation)
+    {
+        using var overlay = new PaintableOverlay();
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var type = typeof(HardwareOverlay);
+        type.GetField("_orientation", flags)!.SetValue(overlay, orientation);
+        type.GetField("_columnCpu", flags)!.SetValue(overlay, new[] { "Usage" });
+        type.GetField("_columnGpu", flags)!.SetValue(overlay, new[] { "None" });
+        var original = overlay.CalculateOverlaySize(100);
+        type.GetMethod("ConfigureGraphHistories", flags)!.Invoke(overlay,
+            [new[] { new OverlaySlotConfig { CpuMetric = "Usage", ShowGraph = true } }]);
+        var withGraph = overlay.CalculateOverlaySize(100);
+        type.GetField("_showHeaders", flags)!.SetValue(overlay, false);
+        var gap = type.GetField("_entryGapPixels", flags)!;
+        gap.SetValue(overlay, 0);
+        var noGap = overlay.CalculateOverlaySize(100);
+        gap.SetValue(overlay, 10);
+        var largerGap = overlay.CalculateOverlaySize(100);
+        Assert.AreEqual(orientation == OverlayOrientation.Horizontal ? new Size(20, 0) : new Size(0, 20),
+            largerGap - noGap);
+
+        if (orientation == OverlayOrientation.Horizontal)
+        {
+            Assert.AreEqual(original.Width + 140, withGraph.Width);
+            Assert.AreEqual(original.Height, withGraph.Height);
+        }
+        else
+        {
+            Assert.AreEqual(original.Width, withGraph.Width);
+            Assert.AreEqual(original.Height + 48, withGraph.Height);
+        }
+    }
+
+    [TestMethod]
+    public void VerticalGraphPaintsDistinctTracesAndFillAcrossLabelArea()
+    {
+        using var overlay = new PaintableOverlay();
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var type = typeof(HardwareOverlay);
+        type.GetField("_orientation", flags)!.SetValue(overlay, OverlayOrientation.Vertical);
+        type.GetField("_scalePercent", flags)!.SetValue(overlay, 100);
+        type.GetField("_showFps", flags)!.SetValue(overlay, false);
+        type.GetField("_columnCpu", flags)!.SetValue(overlay, new[] { "Usage", "None" });
+        type.GetField("_columnGpu", flags)!.SetValue(overlay, new[] { "None", "Usage" });
+        type.GetMethod("ApplyColors", flags)!.Invoke(overlay,
+            [new OverlayConfig { BackgroundAlphaPercent = 0, TextAlphaPercent = 100 }]);
+        type.GetMethod("ConfigureGraphHistories", flags)!.Invoke(overlay,
+            [new[] { new OverlaySlotConfig { ShowGraph = true }, new OverlaySlotConfig { ShowGraph = true } }]);
+        var histories = (Dictionary<(string, bool), Queue<float>>)type.GetField("_graphHistories", flags)!.GetValue(overlay)!;
+        for (int i = 0; i < 60; i++)
+        {
+            histories[("Usage", false)].Enqueue(75);
+            histories[("Usage", true)].Enqueue(35);
+        }
+
+        overlay.Size = overlay.CalculateOverlaySize(100);
+        object layout = type.GetMethod("ComputeOverlayLayout", flags)!.Invoke(overlay, [2.0f])!;
+        int valuesStart = (int)layout.GetType().GetProperty("ColumnsStartX")!.GetValue(layout)!;
+        using var bitmap = new Bitmap(overlay.Width, overlay.Height);
+        using var graphics = Graphics.FromImage(bitmap);
+        overlay.Paint(graphics);
+
+        foreach (int x in new[] { valuesStart / 2, overlay.Width - 2 })
+        {
+            var pixels = Enumerable.Range(0, bitmap.Height).Select(y => bitmap.GetPixel(x, y)).ToArray();
+            Assert.IsTrue(pixels.Any(pixel => pixel.A >= 128 && pixel.B > pixel.R + 30), "CPU line");
+            Assert.IsTrue(pixels.Any(pixel => pixel.A >= 128 && pixel.R > pixel.B + 30), "GPU line");
+            Assert.IsTrue(pixels.Any(pixel => pixel.A is > 0 and < 100 && pixel.R > pixel.B + 30), "Dim GPU fill");
+        }
+    }
+
+    [TestMethod]
+    public void GraphTraceStaysInsideRoundedBorderAtMaximumScale()
+    {
+        using var overlay = new PaintableOverlay();
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var type = typeof(HardwareOverlay);
+        type.GetField("_orientation", flags)!.SetValue(overlay, OverlayOrientation.Vertical);
+        type.GetField("_scalePercent", flags)!.SetValue(overlay, 200);
+        type.GetField("_showFps", flags)!.SetValue(overlay, false);
+        type.GetField("_columnCpu", flags)!.SetValue(overlay, new[] { "Usage" });
+        type.GetField("_columnGpu", flags)!.SetValue(overlay, new[] { "None" });
+        type.GetMethod("ApplyColors", flags)!.Invoke(overlay,
+            [new OverlayConfig { BackgroundAlphaPercent = 0, TextAlphaPercent = 100 }]);
+        type.GetMethod("ConfigureGraphHistories", flags)!.Invoke(overlay,
+            [new[] { new OverlaySlotConfig { ShowGraph = true } }]);
+        var histories = (Dictionary<(string, bool), Queue<float>>)type.GetField("_graphHistories", flags)!.GetValue(overlay)!;
+        for (int i = 0; i < 60; i++) histories[("Usage", false)].Enqueue(0);
+
+        overlay.Size = overlay.CalculateOverlaySize(200);
+        int bottom = overlay.Height;
+        using var bitmap = new Bitmap(overlay.Width + 4, bottom + 4);
+        using var graphics = Graphics.FromImage(bitmap);
+        overlay.Paint(graphics);
+
+        Assert.IsGreaterThan(0, bitmap.GetPixel(overlay.Width / 2, bottom - 1).A);
+        Assert.AreEqual(0, bitmap.GetPixel(overlay.Width / 2, bottom).A, "Trace must stay above the bottom edge.");
+        Assert.AreEqual(0, bitmap.GetPixel(0, bottom - 2).A, "Trace must stay inside the rounded corner.");
+    }
+
+    [TestMethod]
+    public void FpsDigitFourKeepsOverlappingStrokesFilled()
+    {
+        using var overlay = new PaintableOverlay();
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var type = typeof(HardwareOverlay);
+        type.GetField("_currentFps", flags)!.SetValue(overlay, 4);
+        using var font = new Font("Bahnschrift", 54, FontStyle.Bold, GraphicsUnit.Pixel);
+        using var glyph = (System.Drawing.Drawing2D.GraphicsPath)type.GetMethod("CreateFpsGlyphs", flags)!
+            .Invoke(overlay, [font])!;
+        using var alternate = (System.Drawing.Drawing2D.GraphicsPath)glyph.Clone();
+        alternate.FillMode = System.Drawing.Drawing2D.FillMode.Alternate;
+        using var winding = (System.Drawing.Drawing2D.GraphicsPath)glyph.Clone();
+        winding.FillMode = System.Drawing.Drawing2D.FillMode.Winding;
+        Rectangle bounds = Rectangle.Ceiling(glyph.GetBounds());
+        var overlapPixels = new List<Point>();
+        for (int y = bounds.Top; y < bounds.Bottom; y++)
+            for (int x = bounds.Left; x < bounds.Right; x++)
+                if (winding.IsVisible(x, y) && !alternate.IsVisible(x, y))
+                    overlapPixels.Add(new Point(x, y));
+
+        Assert.IsNotEmpty(overlapPixels, "The digit 4 has overlapping outlines.");
+        Assert.IsTrue(overlapPixels.All(point => glyph.IsVisible(point)));
+    }
+
+    [TestMethod]
+    public void FpsOnlyConfigurationAllowsBothDeviceMetricsOff()
+    {
+        var config = new OverlayConfig { ShowFps = true, ShowCpuMetrics = false, ShowGpuMetrics = false };
+        config.EnsureDeviceMetricsVisible();
+        Assert.IsFalse(config.ShowCpuMetrics);
+        Assert.IsFalse(config.ShowGpuMetrics);
+
+        config.ShowFps = false;
+        config.EnsureDeviceMetricsVisible();
+        Assert.IsTrue(config.ShowCpuMetrics || config.ShowGpuMetrics);
     }
 
     private sealed class PaintableOverlay : HardwareOverlay

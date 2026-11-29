@@ -29,23 +29,17 @@
                         IsEnabled="{Binding IsValueEnabled, ElementName=RootValueRow}"
                         Visibility="Collapsed">
                 <RepeatButton x:Name="BtnStepUp"
-                              Width="18" Height="13" Padding="0"
+                              Height="13"
                               Content="&#x25B2;" FontSize="7"
                               Click="StepUp_Click"
-                              Background="{DynamicResource ButtonMainBrush}"
-                              Foreground="{DynamicResource TextPrimaryBrush}"
-                              BorderBrush="{DynamicResource BorderMainBrush}"
-                              BorderThickness="1,1,1,0"
-                              Focusable="False" />
+                              Style="{DynamicResource StepperArrowButtonStyle}"
+                              BorderThickness="1,1,1,0" />
                 <RepeatButton x:Name="BtnStepDown"
-                              Width="18" Height="13" Padding="0"
+                              Height="13"
                               Content="&#x25BC;" FontSize="7"
                               Click="StepDown_Click"
-                              Background="{DynamicResource ButtonMainBrush}"
-                              Foreground="{DynamicResource TextPrimaryBrush}"
-                              BorderBrush="{DynamicResource BorderMainBrush}"
-                              BorderThickness="1"
-                              Focusable="False" />
+                              Style="{DynamicResource StepperArrowButtonStyle}"
+                              BorderThickness="1" />
             </StackPanel>
             <TextBlock Grid.Column="2"
                        Text="{Binding Unit, ElementName=RootValueRow}"

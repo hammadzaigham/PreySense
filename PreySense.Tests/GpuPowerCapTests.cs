@@ -196,6 +196,8 @@ public class GpuPowerCapTests
         string src = File.ReadAllText(Path.Combine(dir.FullName, "PreySense.GpuPower", "Runtime.Windows", "WindowsRawRmSession.cs"));
         Assert.DoesNotContain("NativeLibrary.Free", src);
         Assert.DoesNotContain("NvAPI_Unload", src);
+        string metricsSrc = File.ReadAllText(Path.Combine(dir.FullName, "PreySense.GpuPower", "Windows", "NativeGpuMetrics.cs"));
+        Assert.DoesNotContain("NVIDIA.Unload", metricsSrc);
     }
 
     [TestMethod]

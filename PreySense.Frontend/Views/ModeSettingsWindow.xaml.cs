@@ -376,7 +376,7 @@ namespace PreySense.Frontend.Views
                     vm.IsBusy
                         ? Services.LocalizationService.Translate("Tuning is busy. Try again in a moment.")
                         : Services.LocalizationService.Translate("Tuning is unavailable until factory defaults are ready."),
-                    TryFindResource("WarningTextBrush") as Brush ?? Brushes.OrangeRed);
+                    TryFindResource("WarningTextBrush") as Brush);
                 return;
             }
 
@@ -423,11 +423,14 @@ namespace PreySense.Frontend.Views
                     : (string.IsNullOrWhiteSpace(vm.DiagnosticMessage)
                         ? Services.LocalizationService.Translate("Could not apply.")
                         : vm.DiagnosticMessage);
-                SetVerificationText(message, verified
-                    ? TryFindResource("SuccessTextBrush") as Brush ?? Brushes.LightGreen
-                    : TryFindResource("WarningTextBrush") as Brush ?? Brushes.OrangeRed);
+                SetVerificationText(message, TryFindResource(verified ? "SuccessTextBrush" : "WarningTextBrush") as Brush);
                 _verificationTimer.Stop();
                 if (IsLoaded) _verificationTimer.Start();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"ResetButton_Click: {ex}");
+                SetVerificationText(ex.Message, TryFindResource("WarningTextBrush") as Brush);
             }
             finally
             {
@@ -450,7 +453,7 @@ namespace PreySense.Frontend.Views
                     vm.IsBusy
                         ? Services.LocalizationService.Translate("Tuning is busy. Try again in a moment.")
                         : Services.LocalizationService.Translate("Tuning is unavailable until factory defaults are ready."),
-                    TryFindResource("WarningTextBrush") as Brush ?? Brushes.OrangeRed);
+                    TryFindResource("WarningTextBrush") as Brush);
                 return;
             }
             SetVerificationText(string.Empty);
@@ -470,13 +473,13 @@ namespace PreySense.Frontend.Views
             if (!persist && !applyCpuLimits && gpuPowerCapWatts is null && !applyCpuBoost)
             {
                 SetVerificationText(Services.LocalizationService.Translate("Turn on CPU limits, GPU limits, or CPU boost first."),
-                    TryFindResource("WarningTextBrush") as Brush ?? Brushes.OrangeRed);
+                    TryFindResource("WarningTextBrush") as Brush);
                 return;
             }
             if (applyCpuLimits && !Draft.HasCpuLimitValues)
             {
                 SetVerificationText(Services.LocalizationService.Translate("Set CPU limits and time limit before applying."),
-                    TryFindResource("WarningTextBrush") as Brush ?? Brushes.OrangeRed);
+                    TryFindResource("WarningTextBrush") as Brush);
                 return;
             }
             var (pl1, pl2, tau) = StoreEditorSettings(vm, updateActiveValues: true);
@@ -496,12 +499,15 @@ namespace PreySense.Frontend.Views
                     : (string.IsNullOrWhiteSpace(vm.DiagnosticMessage)
                         ? Services.LocalizationService.Translate("Could not apply.")
                         : vm.DiagnosticMessage);
-                SetVerificationText(message, verified
-                    ? TryFindResource("SuccessTextBrush") as Brush ?? Brushes.LightGreen
-                    : TryFindResource("WarningTextBrush") as Brush ?? Brushes.OrangeRed);
+                SetVerificationText(message, TryFindResource(verified ? "SuccessTextBrush" : "WarningTextBrush") as Brush);
 
                 _verificationTimer.Stop();
                 if (IsLoaded) _verificationTimer.Start();
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"ApplySelectedModeAsync: {ex}");
+                SetVerificationText(ex.Message, TryFindResource("WarningTextBrush") as Brush);
             }
             finally
             {

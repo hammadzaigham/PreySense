@@ -14,6 +14,7 @@ public class SelectedTelemetryTests
     [DataRow(TelemetryMetrics.CpuPower, "cpuPower")]
     [DataRow(TelemetryMetrics.CpuClock, "cpuClock")]
     [DataRow(TelemetryMetrics.CpuEffectiveClock, "cpuClock")]
+    [DataRow(TelemetryMetrics.CpuThrottleReasons, "cpuThrottle")]
     [DataRow(TelemetryMetrics.RamUsage, "ramUsage")]
     [DataRow(TelemetryMetrics.RamSpeed, "ramSpeed")]
     [DataRow(TelemetryMetrics.CpuFanRpm, "fans")]
@@ -131,28 +132,29 @@ public class SelectedTelemetryTests
             CpuPl1Watts = 75,
             CpuPl2Watts = 140,
             CpuPkgPowerWatts = 65.5f,
-            GpuHotspotTemp = 74,
             GpuVoltage = 0.925f,
             GpuPowerWatts = 115.0f,
             GpuPowerLimitWatts = 140.0f,
             GpuThrottleReasons = 0x8000000000000000UL
         };
 
-        Assert.AreEqual(4800f, PreySense.Overlay.TelemetryGraphValue.Read(snapshot, "Active Clock", false));
         Assert.AreEqual(3200f, PreySense.Overlay.TelemetryGraphValue.Read(snapshot, "Effective Clock", false));
-        Assert.AreEqual(1.125f, PreySense.Overlay.TelemetryGraphValue.Read(snapshot, "CPU VID", false));
-        Assert.AreEqual(75f, PreySense.Overlay.TelemetryGraphValue.Read(snapshot, "PL1", false));
-        Assert.AreEqual(140f, PreySense.Overlay.TelemetryGraphValue.Read(snapshot, "PL2", false));
-        Assert.AreEqual(74f, PreySense.Overlay.TelemetryGraphValue.Read(snapshot, "Hotspot", true));
+        Assert.IsTrue(float.IsNaN(PreySense.Overlay.TelemetryGraphValue.Read(snapshot, "Active Clock", false)));
+        Assert.IsTrue(float.IsNaN(PreySense.Overlay.TelemetryGraphValue.Read(snapshot, "CPU VID", false)));
+        Assert.AreEqual(1.125f, PreySense.Overlay.TelemetryGraphValue.Read(snapshot, "Voltage", false));
+        Assert.AreEqual(75f, PreySense.Overlay.TelemetryGraphValue.Read(snapshot, "Power Limit", false));
+        Assert.IsTrue(float.IsNaN(PreySense.Overlay.TelemetryGraphValue.Read(snapshot, "PL1", false)));
+        Assert.IsTrue(float.IsNaN(PreySense.Overlay.TelemetryGraphValue.Read(snapshot, "PL2", false)));
         Assert.AreEqual(140f, PreySense.Overlay.TelemetryGraphValue.Read(snapshot, "Power Limit", true));
 
-        // Demand selection
         Assert.AreEqual(TelemetryMetrics.CpuEffectiveClock, TelemetrySelection.Cpu("Effective Clock"));
-        Assert.AreEqual(TelemetryMetrics.CpuPowerLimit, TelemetrySelection.Cpu("PL1"));
-        Assert.AreEqual(TelemetryMetrics.CpuPowerLimit, TelemetrySelection.Cpu("PL2"));
+        Assert.AreEqual("None", TelemetrySelection.NormalizeCpu("PL1"));
+        Assert.AreEqual("None", TelemetrySelection.NormalizeCpu("PL2"));
+        Assert.AreEqual(TelemetryMetrics.None, TelemetrySelection.Cpu("PL1"));
         Assert.AreEqual(TelemetryMetrics.CpuPowerLimit, TelemetrySelection.Cpu("Power Limit"));
-        Assert.AreEqual(TelemetryMetrics.CpuVoltage, TelemetrySelection.Cpu("CPU VID"));
-        Assert.AreEqual(TelemetryMetrics.GpuHotspot, TelemetrySelection.Gpu("Hotspot"));
+        Assert.AreEqual(TelemetryMetrics.None, TelemetrySelection.Cpu("CPU VID"));
+        Assert.AreEqual(TelemetryMetrics.CpuVoltage, TelemetrySelection.Cpu("Voltage"));
+        Assert.AreEqual(TelemetryMetrics.None, TelemetrySelection.Gpu("Hotspot"));
         Assert.AreEqual(TelemetryMetrics.GpuPowerLimit, TelemetrySelection.Gpu("Power Limit"));
         Assert.AreEqual(TelemetryMetrics.GpuThrottleReasons, TelemetrySelection.Gpu("PerfCap Reason"));
     }
@@ -212,6 +214,7 @@ public class SelectedTelemetryTests
         public (int? Performance, int? Efficiency) ReadCpuClocks() { Calls.Add("cpuClock"); return (4000, 2500); }
         public (int? Percent, int? UsedMb) ReadRamUsage() { Calls.Add("ramUsage"); return (40, 4000); }
         public int? ReadRamSpeed() { Calls.Add("ramSpeed"); return 5600; }
+        public ulong? ReadCpuThrottleReasons() { Calls.Add("cpuThrottle"); return 0x400UL; }
         public (int? Cpu, int? Gpu) ReadFanRpms(bool cpu, bool gpu)
         {
             Calls.Add("fans"); CpuFanRequested = cpu; GpuFanRequested = gpu;
@@ -236,5 +239,12 @@ public class SelectedTelemetryTests
         Assert.AreEqual(TelemetryMetrics.GpuActiveClock, TelemetrySelection.Gpu("Clock"));
         Assert.AreEqual(TelemetryMetrics.None, TelemetrySelection.Gpu("Effective Clock"));
         CollectionAssert.AreEqual(new[] { "gpu" }, sources.Calls);
+    }
+
+    [TestMethod]
+    public void CpuThrottleReasonSelection_MapsPerfCapAndThrottleReasonLabels()
+    {
+        Assert.AreEqual(TelemetryMetrics.CpuThrottleReasons, TelemetrySelection.Cpu("PerfCap Reason"));
+        Assert.AreEqual(TelemetryMetrics.CpuThrottleReasons, TelemetrySelection.Cpu("Throttle Reason"));
     }
 }

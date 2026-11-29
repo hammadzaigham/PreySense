@@ -73,7 +73,7 @@
                     <StackPanel Margin="{StaticResource WindowContentMargin}">
 
                 <!-- Detected devices replace Keyboard/Logo when OEM lighting targets are present. -->
-                <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8"
+                <Border Style="{StaticResource OriginalSectionPanelStyle}"
                         Visibility="{Binding ShowLightingDeviceTabs, Converter={StaticResource BoolToVis}}">
                     <ListBox ItemsSource="{Binding LightingDevices}" SelectedItem="{Binding SelectedLightingDevice, Mode=TwoWay}"
                              SelectionMode="Single" Background="Transparent" BorderThickness="0" Padding="0"
@@ -156,8 +156,8 @@
 
 
                     <!-- Lighting Mode Dropdown (Static vs Dynamic) - Clean Row Layout -->
-                    <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8">
-                        <Grid Margin="0,2">
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}">
+                        <Grid Margin="{StaticResource StandardRowMargin}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
@@ -201,7 +201,7 @@
 
 
                     <!-- Zone Selection & Palette (Static Mode Only) -->
-                    <Border x:Name="PanelStaticControls" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8">
+                    <Border x:Name="PanelStaticControls" Style="{StaticResource OriginalSectionPanelStyle}">
                         <StackPanel>
                             <!-- Synchronize All Zones Switch -->
                             <controls:SettingSwitchRow Title="Sync All Zones"
@@ -227,28 +227,18 @@
 
                                 <TextBlock Text="Preset Themes" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
 
-                                <ComboBox Grid.Column="1" x:Name="ComboPresetStatic" SelectedIndex="1" Width="210" Height="28" MaxDropDownHeight="360"
+                                <ComboBox Grid.Column="1" x:Name="ComboPresetStatic" SelectedIndex="0" Width="210" Height="28" MaxDropDownHeight="360"
                                           HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
                                           SelectionChanged="ComboPresetStatic_SelectionChanged">
                                     <ComboBoxItem Content="Custom" Tag="Custom"/>
                                     <ComboBoxItem Content="Predator" Tag="Predator"/>
-                                    <ComboBoxItem Content="Cyberpunk" Tag="Cyberpunk"/>
-                                    <ComboBoxItem Content="Fire &amp; Ice" Tag="FireIce"/>
-                                    <ComboBoxItem Content="Matrix" Tag="Matrix"/>
                                     <ComboBoxItem Content="Stealth" Tag="Stealth"/>
-                                    <ComboBoxItem Content="Sunset" Tag="Sunset"/>
-                                    <ComboBoxItem Content="Ocean" Tag="Ocean"/>
-                                    <ComboBoxItem Content="Ember" Tag="Ember"/>
-                                    <ComboBoxItem Content="Vaporwave" Tag="Vaporwave"/>
+                                    <ComboBoxItem Content="Nord" Tag="Nord"/>
+                                    <ComboBoxItem Content="Gruvbox" Tag="Gruvbox"/>
+                                    <ComboBoxItem Content="Fire &amp; Ice" Tag="FireIce"/>
+                                    <ComboBoxItem Content="Synthwave" Tag="Synthwave"/>
                                     <ComboBoxItem Content="Sakura" Tag="Sakura"/>
-                                    <ComboBoxItem Content="Rainbow" Tag="Rainbow"/>
-                                    <ComboBoxItem Content="Toxic" Tag="Toxic"/>
-                                    <ComboBoxItem Content="Midnight" Tag="Midnight"/>
-                                    <ComboBoxItem Content="Dracula" Tag="Dracula"/>
-                                    <ComboBoxItem Content="Neon Haze" Tag="NeonHaze"/>
-                                    <ComboBoxItem Content="Deep Space" Tag="DeepSpace"/>
-                                    <ComboBoxItem Content="Cyber Storm" Tag="CyberStorm"/>
-                                    <ComboBoxItem Content="Royal" Tag="Royal"/>
+                                    <ComboBoxItem Content="Aurora" Tag="Aurora"/>
                                 </ComboBox>
                             </Grid>
 
@@ -289,7 +279,7 @@
                     </Border>
 
                     <!-- Dynamic Hardware Effects (Dynamic Mode Only) -->
-                    <Border x:Name="PanelDynamicControls" Visibility="Collapsed" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8">
+                    <Border x:Name="PanelDynamicControls" Visibility="Collapsed" Style="{StaticResource OriginalSectionPanelStyle}">
                         <StackPanel>
                             <Grid Margin="{StaticResource StandardRowMargin}">
                                 <Grid.ColumnDefinitions>
@@ -336,13 +326,13 @@
                                     <TextBlock Text="{Binding Value, ElementName=SliderKbdAnimSpeed, StringFormat='{}{0:0}'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                 </Grid>
                                 <Slider x:Name="SliderKbdAnimSpeed" Grid.Row="1" Minimum="1" Maximum="10" Value="{Binding KeyboardAnimationSpeedLevel, Mode=TwoWay, Delay=150}"
-                                        SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True" Margin="0,2,0,0"/>
+                                        SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True" Margin="{StaticResource SliderTrackMargin}"/>
                             </Grid>
                         </StackPanel>
                     </Border>
 
                     <!-- Software Effects (Software Mode Only) -->
-                    <Border x:Name="PanelSoftwareControls" Visibility="Collapsed" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8">
+                    <Border x:Name="PanelSoftwareControls" Visibility="Collapsed" Style="{StaticResource OriginalSectionPanelStyle}">
                         <StackPanel>
                             <Grid Margin="{StaticResource StandardRowMargin}">
                                 <Grid.ColumnDefinitions>
@@ -386,7 +376,7 @@
                                     <TextBlock Text="{Binding Value, ElementName=SliderRgbSpeed, StringFormat='{}{0:0}'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                 </Grid>
                                 <Slider x:Name="SliderRgbSpeed" Grid.Row="1" Minimum="0" Maximum="100" Value="{Binding RgbSpeed, Mode=TwoWay, Delay=150}"
-                                        SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True" Margin="0,2,0,0"/>
+                                        SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True" Margin="{StaticResource SliderTrackMargin}"/>
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -396,7 +386,7 @@
                 <!-- SECTION 2: LOGO BACKLIGHT CONTROLS -->
                 <StackPanel x:Name="SectionCover" Visibility="{Binding IsLegacyCoverEditorVisible, Converter={StaticResource BoolToVis}}">
 
-                    <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8">
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}">
                         <controls:SettingSwitchRow Title="Sync With Keyboard"
                                                   IsChecked="{Binding IsCoverSyncWithKeyboard, Mode=TwoWay}"/>
                     </Border>
@@ -412,7 +402,7 @@
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
-                        <Grid Margin="0,2">
+                        <Grid Margin="{StaticResource StandardRowMargin}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
@@ -556,7 +546,7 @@
 
                 <!-- SECTION 3: OEM device editor (Mode key, lightbars, per-key keyboards, etc.) -->
                 <StackPanel Visibility="{Binding IsDeviceLightingEditorVisible, Converter={StaticResource BoolToVis}}">
-                    <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8"
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}"
                             Visibility="{Binding IsModeKeyLightingDevice, Converter={StaticResource BoolToVis}}">
                         <controls:SettingSwitchRow Title="Sync With Keyboard"
                                                    IsChecked="{Binding IsModeKeySyncWithKeyboard, Mode=TwoWay}"/>
@@ -573,7 +563,7 @@
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
-                        <Grid Margin="0,2">
+                        <Grid Margin="{StaticResource StandardRowMargin}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
@@ -615,7 +605,7 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8"
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}"
                             Visibility="{Binding HasDeviceLightingSpeed, Converter={StaticResource BoolToVis}}">
                         <StackPanel>
                             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}" Margin="0,0,0,2">
@@ -631,7 +621,7 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8">
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}">
                         <StackPanel>
                             <Grid Margin="0,0,0,8" Visibility="{Binding HasDeviceLightingDirection, Converter={StaticResource BoolToVis}}">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

@@ -10,16 +10,16 @@
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <controls:WindowTitleBar Title="Lighting Settings"/>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="500">
-                <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="14,8,14,8">
+                <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource WindowContentMargin}">
                     <StackPanel>
-                        <Grid Margin="0,0,0,2">
+                        <Grid Margin="{StaticResource StandardRowMargin}">
                             <TextBlock Text="Brightness" Style="{DynamicResource SettingLabelStyle}"/>
                             <TextBlock Text="{Binding Value, ElementName=SliderModeBrightness, StringFormat='{}{0:0}%'}" Style="{DynamicResource SettingValueStyle}"/>
                         </Grid>
                         <Slider x:Name="SliderModeBrightness" Minimum="0" Maximum="100" SmallChange="1" LargeChange="5" TickFrequency="1"
                                 IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" Margin="0,0,0,8"
                                 Value="{Binding ModeLightingBrightness, Mode=TwoWay, Delay=150}"/>
-<StackPanel Margin="0,2,0,6">
+                        <StackPanel Margin="{StaticResource StandardSectionMargin}">
                                 <controls:ColorSwatchPicker ItemsSource="{Binding KeyboardModeColorEditors}"
                                     SelectedItem="{Binding SelectedKeyboardModeColor, Mode=TwoWay}" Margin="0,0,0,8"/>
                                 <StackPanel HorizontalAlignment="Center">

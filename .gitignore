@@ -27,6 +27,10 @@ debug.log
 
 scratch/
 tmp/
+.pytest_cache/
+**/.pytest_cache/
+__pycache__/
+**/__pycache__/
 
 # Local reports, settings, firmware research, and development tools
 outputs/

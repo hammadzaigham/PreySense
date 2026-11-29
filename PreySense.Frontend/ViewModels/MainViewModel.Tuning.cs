@@ -52,20 +52,20 @@ namespace PreySense.Frontend.ViewModels
         [ObservableProperty] private bool _enableGpuPowerLimitControl = true;
         [ObservableProperty] private bool _enableCpuBoostTuningControl = true;
 
-        partial void OnEnableCpuBoostTuningControlChanged(bool value)
+        private void PersistTuningFlag(Action<PreySense.Core.Configuration.TuningConfig> update)
         {
-            try { TuningStore.Update(cfg => cfg.Tuning.EnableCpuBoostTuningControl = value); } catch { }
+            try { TuningStore.Update(cfg => update(cfg.Tuning)); }
+            catch (Exception ex) { AppLogger.Log($"[Tuning] Could not persist setting: {ex.Message}"); }
         }
 
-        partial void OnEnableCpuPowerLimitControlChanged(bool value)
-        {
-            try { TuningStore.Update(cfg => cfg.Tuning.EnableCpuPowerLimitControl = value); } catch { }
-        }
+        partial void OnEnableCpuBoostTuningControlChanged(bool value) =>
+            PersistTuningFlag(tuning => tuning.EnableCpuBoostTuningControl = value);
 
-        partial void OnEnableGpuPowerLimitControlChanged(bool value)
-        {
-            try { TuningStore.Update(cfg => cfg.Tuning.EnableGpuPowerLimitControl = value); } catch { }
-        }
+        partial void OnEnableCpuPowerLimitControlChanged(bool value) =>
+            PersistTuningFlag(tuning => tuning.EnableCpuPowerLimitControl = value);
+
+        partial void OnEnableGpuPowerLimitControlChanged(bool value) =>
+            PersistTuningFlag(tuning => tuning.EnableGpuPowerLimitControl = value);
 
         // Per-mode power limits
         [ObservableProperty] private int _customQuietPl1 = CpuPowerLimitConfiguration.FactoryQuietPl1;

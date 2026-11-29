@@ -381,12 +381,23 @@ namespace PreySense.Frontend.ViewModels
                     z1 = z2 = z3 = z4 = ColorTranslator.FromHtml("#00AEC7");
                     displayName = "Predator Preset";
                     break;
-                case "cyberpunk":
-                    z1 = ColorTranslator.FromHtml("#FFDF00");
-                    z2 = ColorTranslator.FromHtml("#FF007F");
-                    z3 = ColorTranslator.FromHtml("#00E5FF");
-                    z4 = ColorTranslator.FromHtml("#9D4EDD");
-                    displayName = "Cyberpunk Preset";
+                case "stealth":
+                    z1 = Color.White; z2 = Color.White; z3 = Color.White; z4 = Color.White;
+                    displayName = "Stealth White Preset";
+                    break;
+                case "nord":
+                    z1 = ColorTranslator.FromHtml("#88C0D0");
+                    z2 = ColorTranslator.FromHtml("#81A1C1");
+                    z3 = ColorTranslator.FromHtml("#5E81AC");
+                    z4 = ColorTranslator.FromHtml("#BF616A");
+                    displayName = "Nord Preset";
+                    break;
+                case "gruvbox":
+                    z1 = ColorTranslator.FromHtml("#FB4934");
+                    z2 = ColorTranslator.FromHtml("#FE8019");
+                    z3 = ColorTranslator.FromHtml("#FABD2F");
+                    z4 = ColorTranslator.FromHtml("#B8BB26");
+                    displayName = "Gruvbox Preset";
                     break;
                 case "fireice":
                     z1 = ColorTranslator.FromHtml("#00E5FF");
@@ -395,44 +406,12 @@ namespace PreySense.Frontend.ViewModels
                     z4 = ColorTranslator.FromHtml("#E71D36");
                     displayName = "Fire & Ice Preset";
                     break;
-                case "matrix":
-                    z1 = ColorTranslator.FromHtml("#00FF66");
-                    z2 = ColorTranslator.FromHtml("#2EC4B6");
-                    z3 = ColorTranslator.FromHtml("#00FF66");
-                    z4 = ColorTranslator.FromHtml("#00FF66");
-                    displayName = "Matrix Code Preset";
-                    break;
-                case "stealth":
-                    z1 = Color.White; z2 = Color.White; z3 = Color.White; z4 = Color.White;
-                    displayName = "Stealth White Preset";
-                    break;
-                case "sunset":
-                    z1 = ColorTranslator.FromHtml("#FF6B00");
-                    z2 = ColorTranslator.FromHtml("#FF3D5A");
-                    z3 = ColorTranslator.FromHtml("#C9184A");
-                    z4 = ColorTranslator.FromHtml("#7209B7");
-                    displayName = "Sunset Preset";
-                    break;
-                case "ocean":
-                    z1 = ColorTranslator.FromHtml("#003566");
-                    z2 = ColorTranslator.FromHtml("#0077B6");
-                    z3 = ColorTranslator.FromHtml("#00B4D8");
-                    z4 = ColorTranslator.FromHtml("#CAF0F8");
-                    displayName = "Ocean Preset";
-                    break;
-                case "ember":
-                    z1 = ColorTranslator.FromHtml("#6A040F");
-                    z2 = ColorTranslator.FromHtml("#DC2F02");
-                    z3 = ColorTranslator.FromHtml("#F48C06");
-                    z4 = ColorTranslator.FromHtml("#FFBA08");
-                    displayName = "Ember Preset";
-                    break;
-                case "vaporwave":
-                    z1 = ColorTranslator.FromHtml("#FF71CE");
-                    z2 = ColorTranslator.FromHtml("#B967FF");
-                    z3 = ColorTranslator.FromHtml("#01CDFE");
-                    z4 = ColorTranslator.FromHtml("#05FFA1");
-                    displayName = "Vaporwave Preset";
+                case "synthwave":
+                    z1 = ColorTranslator.FromHtml("#FF79C6");
+                    z2 = ColorTranslator.FromHtml("#9D4EDD");
+                    z3 = ColorTranslator.FromHtml("#36F9F6");
+                    z4 = ColorTranslator.FromHtml("#FEDE5D");
+                    displayName = "Synthwave Preset";
                     break;
                 case "sakura":
                     z1 = ColorTranslator.FromHtml("#FF8FAB");
@@ -441,61 +420,12 @@ namespace PreySense.Frontend.ViewModels
                     z4 = ColorTranslator.FromHtml("#FB6F92");
                     displayName = "Sakura Preset";
                     break;
-                case "rainbow":
-                    z1 = ColorTranslator.FromHtml("#FF0000");
-                    z2 = ColorTranslator.FromHtml("#FFD000");
-                    z3 = ColorTranslator.FromHtml("#00E676");
-                    z4 = ColorTranslator.FromHtml("#2979FF");
-                    displayName = "Rainbow Preset";
-                    break;
-                case "toxic":
-                    z1 = ColorTranslator.FromHtml("#C8FF00");
-                    z2 = ColorTranslator.FromHtml("#7CFC00");
-                    z3 = ColorTranslator.FromHtml("#39FF14");
-                    z4 = ColorTranslator.FromHtml("#0B6E4F");
-                    displayName = "Toxic Preset";
-                    break;
-                case "midnight":
-                    z1 = ColorTranslator.FromHtml("#10002B");
-                    z2 = ColorTranslator.FromHtml("#3A0CA3");
-                    z3 = ColorTranslator.FromHtml("#4361EE");
-                    z4 = ColorTranslator.FromHtml("#4CC9F0");
-                    displayName = "Midnight Preset";
-                    break;
-                case "dracula":
-                    z1 = ColorTranslator.FromHtml("#BD93F9");
-                    z2 = ColorTranslator.FromHtml("#FF79C6");
-                    z3 = ColorTranslator.FromHtml("#8BE9FD");
-                    z4 = ColorTranslator.FromHtml("#50FA7B");
-                    displayName = "Dracula Preset";
-                    break;
-                case "neonhaze":
-                    z1 = ColorTranslator.FromHtml("#FF00FF");
-                    z2 = ColorTranslator.FromHtml("#7700FF");
-                    z3 = ColorTranslator.FromHtml("#00FFFF");
-                    z4 = ColorTranslator.FromHtml("#FF00AA");
-                    displayName = "Neon Haze Preset";
-                    break;
-                case "deepspace":
-                    z1 = ColorTranslator.FromHtml("#000033");
-                    z2 = ColorTranslator.FromHtml("#001166");
-                    z3 = ColorTranslator.FromHtml("#4400AA");
-                    z4 = ColorTranslator.FromHtml("#AAAAFF");
-                    displayName = "Deep Space Preset";
-                    break;
-                case "cyberstorm":
-                    z1 = ColorTranslator.FromHtml("#00FF88");
-                    z2 = ColorTranslator.FromHtml("#00CCFF");
-                    z3 = ColorTranslator.FromHtml("#FF00FF");
-                    z4 = ColorTranslator.FromHtml("#FFFF00");
-                    displayName = "Cyber Storm Preset";
-                    break;
-                case "royal":
-                    z1 = ColorTranslator.FromHtml("#FFAA00");
-                    z2 = ColorTranslator.FromHtml("#FFD000");
-                    z3 = ColorTranslator.FromHtml("#FFE040");
-                    z4 = ColorTranslator.FromHtml("#FF9900");
-                    displayName = "Royal Preset";
+                case "aurora":
+                    z1 = ColorTranslator.FromHtml("#00FFCC");
+                    z2 = ColorTranslator.FromHtml("#00B4D8");
+                    z3 = ColorTranslator.FromHtml("#5E60CE");
+                    z4 = ColorTranslator.FromHtml("#7209B7");
+                    displayName = "Aurora Preset";
                     break;
                 default:
                     colors = Array.Empty<Color>();
@@ -532,7 +462,14 @@ namespace PreySense.Frontend.ViewModels
         {
             if (string.IsNullOrWhiteSpace(tag))
                 return;
+            bool switchingToStatic = string.Equals(tag, "HW:0", StringComparison.OrdinalIgnoreCase) &&
+                                     !string.Equals(_lightingEffectTag, "HW:0", StringComparison.OrdinalIgnoreCase);
             _lightingEffectTag = tag;
+            if (switchingToStatic)
+            {
+                _pendingZonePreset = null;
+                SelectedZonePreset = "Custom";
+            }
             NotifyKeyboardLightingDirection();
             UpdateKeyboardForMode(ActivePowerMode);
             OnPropertyChanged(nameof(LightingEffectTag));
@@ -674,7 +611,12 @@ namespace PreySense.Frontend.ViewModels
                 string preset = string.IsNullOrWhiteSpace(kbd.PresetTheme) ? "Mode" : kbd.PresetTheme;
                 if (string.Equals(preset, "None", StringComparison.OrdinalIgnoreCase))
                     preset = "Custom";
-                SelectedZonePreset = IsValidZonePreset(preset) ? preset : "Mode";
+                bool isStaticEffect = string.Equals(_lightingEffectTag, "HW:0", StringComparison.OrdinalIgnoreCase);
+                string fallbackPreset = isStaticEffect ? "Custom" : "Mode";
+                SelectedZonePreset = IsValidZonePreset(preset) &&
+                    !(isStaticEffect && string.Equals(preset, "Mode", StringComparison.OrdinalIgnoreCase))
+                    ? preset
+                    : fallbackPreset;
                 _pendingZonePreset = null;
                 ActiveEffectName = GetEffectDisplayName(_lightingEffectTag, _selectedZonePreset);
                 OnPropertyChanged(nameof(LightingEffectTag));
@@ -818,10 +760,8 @@ namespace PreySense.Frontend.ViewModels
         }
 
         private static bool IsValidZonePreset(string preset) => preset is
-            "Mode" or "Custom" or "None" or "Predator" or "Cyberpunk" or "FireIce" or "Matrix" or "Stealth" or
-            "Sunset" or "Ocean" or "Ember" or "Vaporwave" or
-            "Sakura" or "Rainbow" or "Toxic" or "Midnight" or "Dracula" or
-            "NeonHaze" or "DeepSpace" or "CyberStorm" or "Royal";
+            "Mode" or "Custom" or "None" or "Predator" or "Stealth" or
+            "Nord" or "Gruvbox" or "FireIce" or "Synthwave" or "Sakura" or "Aurora";
 
         private static string GetEffectDisplayName(string effectTag, string preset)
         {

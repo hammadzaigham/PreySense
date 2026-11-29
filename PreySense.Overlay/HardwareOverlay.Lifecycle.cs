@@ -60,14 +60,20 @@ public partial class HardwareOverlay
 
     public void StartOverlay()
     {
-        ClearGraphHistory();
         var config = LoadDisplayConfiguration();
-        lock (_telemetryLock) HardwareControl.ResetMetrics();
+        lock (_telemetryLock)
+        {
+            HardwareControl.ResetMetrics();
+            foreach (var history in _graphHistories.Values) history.Clear();
+        }
         _active = true; _lastFgPid = 0; _hidden = false;
         _shownPid = 0; _classifiedPid = 0; _classifiedProcessName = null; _fgDesktop = false;
         _wasOwnWindow = false; _keepOverlayAfterUiHide = false;
         _scalePercent = Math.Clamp(config.ScalePercent, MinScalePercent, MaxScalePercent);
-        ApplyColors(config); SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        ApplyColors(config);
+        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+        SystemEvents.PowerModeChanged -= OnOverlayPowerModeChanged;
         SystemEvents.PowerModeChanged += OnOverlayPowerModeChanged;
         _fps?.Dispose(); _fps = null; ResetFpsDisplayState(); Size = CalculateOverlaySize(_scalePercent);
         RestorePosition(config); base.Show();
@@ -93,35 +99,31 @@ public partial class HardwareOverlay
     private OverlayConfig LoadDisplayConfiguration()
     {
         var config = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Overlay;
-        var slots = config.Slots;
+        bool showCpu = config.ShowCpuMetrics;
+        bool showGpu = config.ShowGpuMetrics;
+        var slots = OverlayMetricCoupling.ExpandForLayout(config.Slots, config.Orientation, showCpu, showGpu);
         PreySense.Core.Services.TelemetryMetrics metrics;
         lock (_telemetryLock)
         {
             _columnCpu = slots.Select(slot => slot.CpuMetric).ToArray();
             _columnGpu = slots.Select(slot => slot.GpuMetric).ToArray();
-            _columnGraphs = slots.Select(slot => slot.ShowGraph).ToArray();
-            var previousGraphs = _graphMetrics.ToHashSet();
-            _graphMetrics.Clear();
-            for (int i = 0; i < _columnCpu.Length; i++)
-            {
-                if (!_columnGraphs[i]) continue;
-                AddGraph(_columnCpu[i], false);
-                AddGraph(_columnGpu[i], true);
-            }
-            void AddGraph(string metric, bool gpu)
-            {
-                if (metric == "None") return;
-                if (metric == "Max Core Usage") metric = "Max Core";
-                var graph = (metric, gpu);
-                if (_graphMetrics.Contains(graph)) return;
-                _graphMetrics.Add(graph);
-                if (!previousGraphs.Contains(graph)) Array.Fill(HistoryFor(metric, gpu), float.NaN);
-            }
+            _slotRows = slots.Select(slot => slot.Row).ToArray();
+            _slotCols = slots.Select(slot => slot.Column).ToArray();
+            ConfigureGraphHistories(slots);
             metrics = PreySense.Core.Services.TelemetryMetrics.None;
             for (int i = 0; i < _columnCpu.Length; i++)
                 metrics |= PreySense.Core.Services.TelemetrySelection.Cpu(_columnCpu[i]) | PreySense.Core.Services.TelemetrySelection.Gpu(_columnGpu[i]);
             _selectedMetrics = metrics;
             _showFps = config.ShowFps;
+            _showHeaders = config.ShowHeaders;
+            _showLabels = config.ShowLabels;
+            _entryGapPixels = Math.Clamp(config.EntryGapPixels, 0, 24);
+            _orientation = config.Orientation;
+            int coupledCount = Math.Clamp(config.Slots?.Count ?? config.Columns, 1, OverlayConfig.MaxMetricSlots);
+            int deviceBands = (showCpu ? 1 : 0) + (showGpu ? 1 : 0);
+            _columns = config.Orientation == OverlayOrientation.Horizontal
+                ? coupledCount
+                : Math.Max(1, deviceBands);
         }
         PreySense.Core.Services.TelemetryCoordinator.SetOverlayMetrics(metrics);
         return config;
@@ -138,7 +140,6 @@ public partial class HardwareOverlay
         PreySense.Core.Services.TelemetryCoordinator.SnapshotAvailable -= OnTelemetrySnapshot;
         PreySense.Core.Services.TelemetryCoordinator.SetDemand(PreySense.Core.Services.TelemetryDemand.Overlay, false);
         PreySense.Core.Services.TelemetryCoordinator.SetOverlayMetrics(PreySense.Core.Services.TelemetryMetrics.None);
-        ClearGraphHistory();
         _dragModeActive = false; _dragging = false; _fps?.Dispose(); _fps = null; ResetFpsDisplayState();
         _font?.Dispose(); _font = null; _rpmFont?.Dispose(); _rpmFont = null; _unitFont?.Dispose(); _unitFont = null;
         _fpsBold?.Dispose(); _fpsBold = null;

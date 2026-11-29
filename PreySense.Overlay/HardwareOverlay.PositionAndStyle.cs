@@ -28,24 +28,28 @@ namespace PreySense.Overlay
             }
         }
 
+        private bool FpsSampleIsVisible()
+        {
+            if (_currentFps > 0)
+            {
+                long positiveSince = _fpsPositiveSinceTick;
+                return positiveSince != 0 && Environment.TickCount64 - positiveSince >= FpsPositiveShowDelayMs;
+            }
+            if (_currentFps < 0) return false;
+            long zeroSince = _fpsZeroSinceTick;
+            bool linger = zeroSince != 0 &&
+                          Environment.TickCount64 - zeroSince < FpsShowDelayMs &&
+                          _fpsWasVisible;
+            if (!linger)
+                _fpsWasVisible = false;
+            return linger;
+        }
+
         private bool ShouldShowFps()
         {
             lock (_telemetryLock)
             {
-                if (!_showFps) return false;
-                if (_currentFps > 0)
-                {
-                    long positiveSince = _fpsPositiveSinceTick;
-                    return positiveSince != 0 && Environment.TickCount64 - positiveSince >= FpsPositiveShowDelayMs;
-                }
-                if (_currentFps < 0) return false;
-                long zeroSince = _fpsZeroSinceTick;
-                bool linger = zeroSince != 0 &&
-                              Environment.TickCount64 - zeroSince < FpsShowDelayMs &&
-                              _fpsWasVisible;
-                if (!linger)
-                    _fpsWasVisible = false;
-                return linger;
+                return _showFps && FpsSampleIsVisible();
             }
         }
 
@@ -172,17 +176,10 @@ namespace PreySense.Overlay
             _cornerRadius = config.CornerRadiusPixels;
             _showBackgroundShading = config.ShowBackgroundShading;
             Color background = ColorTranslator.FromHtml(config.BackgroundColorHex);
-            Color cpuGraph = ColorTranslator.FromHtml(config.CpuGraphColorHex);
-            Color gpuGraph = ColorTranslator.FromHtml(config.GpuGraphColorHex);
             _cpuBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(config.CpuTextColorHex));
             _gpuBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(config.GpuTextColorHex));
             _bgBrush.Color = Color.FromArgb(_bgAlpha, background);
             _dragBgBrush.Color = Color.FromArgb(DragMinAlpha, background);
-            _graphCpuPen.Color = Color.FromArgb(textAlpha, cpuGraph);
-            _graphGpuPen.Color = Color.FromArgb(textAlpha, gpuGraph);
-            _graphCpuPen.Width = _graphGpuPen.Width = config.GraphLineWidthPixels;
-            _graphCpuBrush.Color = Color.FromArgb((int)Math.Round(24 * textAlpha / 255.0), cpuGraph);
-            _graphGpuBrush.Color = Color.FromArgb((int)Math.Round(34 * textAlpha / 255.0), gpuGraph);
         }
 
         /// <summary>Called by MetricsWindow when the user changes settings while the overlay is running.</summary>

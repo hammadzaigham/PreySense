@@ -29,7 +29,7 @@
                 <StackPanel Margin="{StaticResource WindowContentMargin}">
 
                     <!-- Section: General Policies -->
-                    <Border Style="{StaticResource OriginalSectionPanelStyle}" CornerRadius="4" Margin="{StaticResource StandardSectionMargin}">
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}" CornerRadius="4" Margin="0">
                         <StackPanel>
                             <!-- Run on Startup Toggle -->
                             <controls:SettingSwitchRow Title="Run on Startup"
@@ -56,7 +56,7 @@
                                 <ComboBoxItem Content="Glass"/>
                             </controls:SettingDropdownRow>
 
-                            <Separator Margin="0,8,0,12"/>
+                            <Separator/>
 
                             <controls:SettingSwitchRow Title="Battery Charge Limit"
                                                       IsChecked="{Binding IsBatteryLimitEnabled, Mode=OneWay}"
@@ -75,8 +75,7 @@
                                                        Value="{Binding UsbChargingCutoffPercent, Mode=OneWay}"
                                                        services:SliderDebounce.DraftValueChanged="UsbCharging_DraftValueChanged"
                                                        ValueChanged="UsbCharging_ValueChanged"
-                                                       IsEnabled="{Binding CanChangeUsbCharging}"
-                                                       Margin="0,4,0,0"/>
+                                                       IsEnabled="{Binding CanChangeUsbCharging}"/>
                             <TextBlock Text="{Binding UsbChargingStatus}" TextWrapping="Wrap" Margin="0,2,0,4"
                                        Foreground="{DynamicResource TextSecondaryBrush}">
                                 <TextBlock.Style>
@@ -92,9 +91,9 @@
                         </StackPanel>
                     </Border>
 
-                    <Separator HorizontalAlignment="Stretch" Margin="0,4,0,12"/>
+                    <Separator/>
 
-                    <Border x:Name="TuningSection" Style="{StaticResource OriginalSectionPanelStyle}" CornerRadius="4" Margin="{StaticResource StandardSectionMargin}">
+                    <Border x:Name="TuningSection" Style="{StaticResource OriginalSectionPanelStyle}" CornerRadius="4" Margin="0">
                         <StackPanel>
                             <controls:SettingActionRow x:Name="RowTuningSettings" Title="Tuning Settings" ActionText="Open"
                                 IsEnabled="{Binding IsHardwareTuningEnabled}"
@@ -106,9 +105,9 @@
                         </StackPanel>
                     </Border>
 
-                    <Separator HorizontalAlignment="Stretch" Margin="0,4,0,12"/>
+                    <Separator/>
 
-                    <Border Style="{StaticResource OriginalSectionPanelStyle}" CornerRadius="4" Margin="{StaticResource StandardSectionMargin}">
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}" CornerRadius="4" Margin="0">
                         <StackPanel>
                             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}">
                                 <TextBlock Text="Performance Mode" Style="{StaticResource OriginalSectionTitleStyle}"/>

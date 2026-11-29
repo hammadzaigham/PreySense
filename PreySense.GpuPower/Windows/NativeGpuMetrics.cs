@@ -74,8 +74,8 @@ public static class NativeGpuMetrics {
   lock(Gate){token.ThrowIfCancellationRequested();var physical=WindowsAdapters.Read();var rows=new List<PowerSnapshot>();bool ml=initializedMl;PhysicalGPU[] devices=[];
    try {
     if(physical.Any(p=>p.PowerState==1)){
-     try{_=Shim.Value;if(!initializedApi){NVIDIA.Initialize();initializedApi=true;}devices=PhysicalGPU.GetPhysicalGPUs();}catch{}
-     try{if(!initializedMl)initializedMl=nvmlInit_v2()==0;ml=initializedMl;}catch{}
+     try{_=Shim.Value;if(!initializedApi){NVIDIA.Initialize();initializedApi=true;}devices=PhysicalGPU.GetPhysicalGPUs();}catch(Exception ex){System.Diagnostics.Debug.WriteLine($"NativeGpuMetrics NVAPI init/enum failed: {ex.Message}");}
+     try{if(!initializedMl)initializedMl=nvmlInit_v2()==0;ml=initializedMl;}catch(Exception ex){System.Diagnostics.Debug.WriteLine($"NativeGpuMetrics NVML init failed: {ex.Message}");}
     }
     string driver=ml?Text(s=>nvmlSystemGetDriverVersion(s,128)):"N/A";
     foreach(var p in physical){token.ThrowIfCancellationRequested();if(p.PowerState!=1){rows.Add(new(DateTimeOffset.Now,p.Name,driver,"N/A",p.Identity.Bdf,p.Identity.Subsystem??"N/A",null,null,null,null,null,new(false,false,"GPU is asleep or Windows power state is unavailable; sensor queries skipped.",p.Identity,null),"Windows CM_POWER_DATA checked before initializing NVIDIA APIs."));continue;}
@@ -129,14 +129,14 @@ public static class NativeGpuMetrics {
         extras[key+"Status"]=entryRc;
         extras[key+"Watts"]=fiRc==0?FieldMilliwattsToWatts(fi[idx]):null;
        }
-      }catch{}
+      }catch(Exception ex){System.Diagnostics.Debug.WriteLine($"NativeGpuMetrics field query failed: {ex.Message}");}
      }
      rows.Add(new(DateTimeOffset.Now,linked?Text(s=>nvmlDeviceGetName(gpu,s,128)):p.Name,driver,linked?Text(s=>nvmlDeviceGetVbiosVersion(gpu,s,128)):"N/A",p.Identity.Bdf,runtime?.Subsystem??"N/A",max,def,enforced,requested,draw,binding,"PreySense-style read-only NVAPI/NVML batch; no external telemetry process. PCF, Base and requested runtime originals remain unavailable.",temp,clock,voltage,Reasons(reasons),null,extras));
     }return rows;
-   }finally{if(initializedMl){try{nvmlShutdown();}catch{}initializedMl=false;}if(!physical.Any(p=>p.PowerState==1))Release();}
+   }finally{if(initializedMl){try{nvmlShutdown();}catch{}initializedMl=false;}}
   }
  }
- public static void Release(){lock(Gate){if(initializedApi){try{NVIDIA.Unload();}catch{}initializedApi=false;}if(initializedMl){try{nvmlShutdown();}catch{}initializedMl=false;}}}
+ public static void Release(){lock(Gate){initializedApi=false;if(initializedMl){try{nvmlShutdown();}catch{}initializedMl=false;}}}
  public static string? Reasons(ulong? raw){if(raw is null)return null;if(raw==0)return "None active";string[] names=["GPU idle","Application clocks","Power cap","Hardware slowdown","Sync boost","Thermal cap","Hardware thermal","Power brake","Display clocks","Board limit","Reliability"];var parts=new List<string>();ulong known=0;for(int i=0;i<names.Length;i++){ulong bit=1UL<<i;known|=bit;if((raw&bit)!=0)parts.Add(names[i]);}if((raw.Value&~known)!=0)parts.Add($"Other 0x{raw.Value&~known:X}");return string.Join(", ",parts);}
 }
 internal static class GPUApiExtensions {

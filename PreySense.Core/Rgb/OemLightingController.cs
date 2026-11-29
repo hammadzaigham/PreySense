@@ -199,9 +199,10 @@ public sealed class OemLightingController : IDisposable
                     "Acer Lighting Service • LED numbers follow the controller's order; physical key names are unavailable");
                 _devices.Add(info.Id, new(info, settings =>
                 {
+                    using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                     // Service indices can be reassigned after hotplug. Verify identity/count before any write.
-                    var live = pipe.GetDeviceInfoAsync(device.Index).GetAwaiter().GetResult();
-                    var liveColors = pipe.GetDeviceLedsAsync(device.Index).GetAwaiter().GetResult();
+                    var live = pipe.GetDeviceInfoAsync(device.Index, cts.Token).GetAwaiter().GetResult();
+                    var liveColors = pipe.GetDeviceLedsAsync(device.Index, cts.Token).GetAwaiter().GetResult();
                     if (live.Name != device.Name || live.DeviceType != device.DeviceType || liveColors.Length != leds.Length)
                         throw new IOException("The lighting device changed. Close and reopen the Lighting window if it is not detected automatically.");
                     bool followMode = ModeKeyLighting.IsFollowMode(settings.Mode);
@@ -217,9 +218,9 @@ public sealed class OemLightingController : IDisposable
                     int speed = ResolveAnimationSpeed(settings, mode.SpeedMinimum, mode.SpeedMaximum);
                     uint packedColor = Pack(ColorTranslator.FromHtml(settings.ColorHex)) | (settings.RandomColors ? 0x01000000u : 0);
                     pipe.SetDeviceModeAsync(device.Index, modeValue, packedColor,
-                        speed, brightness, info.Modes.Single(m => m.Value == settings.Mode).ResolveDirection(settings.Direction)).GetAwaiter().GetResult();
+                        speed, brightness, info.Modes.Single(m => m.Value == settings.Mode).ResolveDirection(settings.Direction), cts.Token).GetAwaiter().GetResult();
                     if (settings.Mode == -1 || (followMode && direct != null))
-                        pipe.SetDeviceLedsAsync(device.Index, leds.Select(l => Pack(ColorFor(settings, l.Index))).ToArray()).GetAwaiter().GetResult();
+                        pipe.SetDeviceLedsAsync(device.Index, leds.Select(l => Pack(ColorFor(settings, l.Index))).ToArray(), cts.Token).GetAwaiter().GetResult();
                 }));
             }
         }

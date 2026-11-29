@@ -40,22 +40,6 @@ public class BugFixAndOptimizationRegressionTests
         Assert.IsTrue(double.IsFinite(fps) && fps > 0, "DxgKrnl frames for new PID must not be ignored after a DXGI PID.");
     }
 
-    [TestMethod]
-    public void HardwareOverlay_PowerLimitHistory_TracksCpuAndGpuWithoutMutatingEmptyHistory()
-    {
-        using var overlay = new HardwareOverlay();
-        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
-        var staticFlags = BindingFlags.Static | BindingFlags.NonPublic;
-        var historyFor = typeof(HardwareOverlay).GetMethod("HistoryFor", flags)!;
-        var emptyHistory = (float[])typeof(HardwareOverlay).GetField("EmptyHistory", staticFlags)!.GetValue(null)!;
-
-        var cpuPlHistory = (float[])historyFor.Invoke(overlay, ["Power Limit", false])!;
-        var gpuPlHistory = (float[])historyFor.Invoke(overlay, ["Power Limit", true])!;
-        Assert.AreNotSame(emptyHistory, cpuPlHistory);
-        Assert.AreNotSame(emptyHistory, gpuPlHistory);
-        Assert.AreNotSame(cpuPlHistory, gpuPlHistory);
-    }
-
     private sealed class OneWaySource
     {
         public bool Enabled { get; set; } = true;

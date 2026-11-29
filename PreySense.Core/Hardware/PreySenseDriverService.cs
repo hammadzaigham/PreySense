@@ -229,8 +229,9 @@ public class PreySenseDriverService : IPreySenseDriverService
                 {
                     StopServiceIfOwned(out _);
                 }
-                catch
+                catch (Exception ex)
                 {
+                    AppLogger.Log($"PreySenseDriverService.Dispose stop error: {ex.Message}");
                 }
 
                 if (_instanceMutex != null)

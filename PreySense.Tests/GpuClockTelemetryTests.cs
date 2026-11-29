@@ -44,12 +44,16 @@ public class GpuClockTelemetryTests
             CpuActiveFrequencyMhz = 4800, CpuEffectiveFrequencyMhz = 3200,
             GpuPowerWatts = 88.5f
         };
-        Assert.AreEqual(2070f, TelemetryGraphValue.Read(snapshot, "Active Clock", true));
+        Assert.IsTrue(float.IsNaN(TelemetryGraphValue.Read(snapshot, "Active Clock", true)));
+        Assert.IsTrue(float.IsNaN(TelemetryGraphValue.Read(snapshot, "Active Clock", false)));
         Assert.IsTrue(float.IsNaN(TelemetryGraphValue.Read(snapshot, "Effective Clock", true)));
         Assert.AreEqual(2070f, TelemetryGraphValue.Read(snapshot, "Clock", true));
-        Assert.AreEqual(4800f, TelemetryGraphValue.Read(snapshot, "Active Clock", false));
         Assert.AreEqual(3200f, TelemetryGraphValue.Read(snapshot, "Effective Clock", false));
         Assert.AreEqual(88.5f, TelemetryGraphValue.Read(snapshot, "Power", true));
+        Assert.AreEqual("None", TelemetrySelection.NormalizeCpu("Active Clock"));
+        Assert.AreEqual("None", TelemetrySelection.NormalizeGpu("Active Clock"));
+        Assert.AreEqual(TelemetryMetrics.None, TelemetrySelection.Cpu("Active Clock"));
+        Assert.AreEqual(TelemetryMetrics.None, TelemetrySelection.Gpu("Active Clock"));
     }
 
     [TestMethod]

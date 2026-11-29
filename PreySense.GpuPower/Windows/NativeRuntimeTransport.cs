@@ -14,7 +14,7 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
         this.authorizedExperiment = authorizedExperiment;
     }
 
-    public async Task<RuntimeObservation> ReadAsync(string? identity, CancellationToken token)
+    private async Task<PowerSnapshot> ReadSingleGpuAsync(string? identity, CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         var rows = await reader.ReadAsync(token);
@@ -22,7 +22,12 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
             (identity == null || row.Binding.Physical?.InstanceHash == identity)).ToArray();
         if (matches.Length != 1)
             throw new InvalidOperationException("Select one uniquely identified, awake NVIDIA GPU.");
-        var gpu = matches[0];
+        return matches[0];
+    }
+
+    public async Task<RuntimeObservation> ReadAsync(string? identity, CancellationToken token)
+    {
+        var gpu = await ReadSingleGpuAsync(identity, token);
         string id = gpu.Binding.Physical?.InstanceHash ?? "";
         uint? f7 = null, f8 = null, fe = null;
         uint? pcfRuntimeMw = null;
@@ -73,13 +78,7 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
 
     public async Task<NativeGpuPowerLimits> GetNativeGpuPowerLimitsAsync(string? identity, CancellationToken token)
     {
-        ObjectDisposedException.ThrowIf(disposed, this);
-        var rows = await reader.ReadAsync(token);
-        var matches = rows.Where(row => row.Binding.Readable &&
-            (identity == null || row.Binding.Physical?.InstanceHash == identity)).ToArray();
-        if (matches.Length != 1)
-            throw new InvalidOperationException("Select one uniquely identified, awake NVIDIA GPU.");
-        var gpu = matches[0];
+        var gpu = await ReadSingleGpuAsync(identity, token);
         var extras = gpu.AdditionalMetrics;
 
         uint? f7 = null, f8 = null, fe = null;

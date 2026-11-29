@@ -67,11 +67,17 @@ public class SettingsWindowInitializationTests
                     var metrics = new MetricsWindow();
                     try
                     {
-                        var overlayThemes = (SettingDropdownRow)metrics.FindName("DropdownOverlayTheme");
-                        CollectionAssert.AreEqual(new[] { "Dark", "White" }, overlayThemes.Items
-                            .Cast<System.Windows.Controls.ComboBoxItem>().Select(item => (string)item.Content).ToArray());
+                        Assert.IsNotNull(metrics.FindName("RowOverlaySettings"));
                     }
                     finally { metrics.Close(); }
+                    var overlaySettings = new OverlaySettingsWindow();
+                    try
+                    {
+                        var overlayThemes = (SettingDropdownRow)overlaySettings.FindName("DropdownOverlayTheme");
+                        CollectionAssert.AreEqual(new[] { "Dark", "Light", "Grey" }, overlayThemes.Items
+                            .Cast<System.Windows.Controls.ComboBoxItem>().Select(item => (string)item.Content).ToArray());
+                    }
+                    finally { overlaySettings.Close(); }
                     var original = PreySense.Frontend.Services.ThemeManager.CurrentTheme;
                     try
                     {

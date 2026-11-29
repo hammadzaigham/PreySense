@@ -24,7 +24,7 @@ public partial class FanCurveWindow : Window
     private byte _mode = 1;
     private bool _gpu, _loading, _applying;
     private FanCurveProfile _profile = new();
-    private readonly FanReferenceResolution _fanReference = FanReferenceResolver.BundledFallback;
+    private MainViewModel? _subscribedVm;
     private MainViewModel? Vm => DataContext as MainViewModel;
 
     public FanCurveWindow()
@@ -32,6 +32,12 @@ public partial class FanCurveWindow : Window
         InitializeComponent();
         MaxHeight = SystemParameters.WorkArea.Height - 40;
         _fanTelemetry.SnapshotAvailable += OnFanWindowSnapshot;
+        DataContextChanged += (_, _) =>
+        {
+            if (_subscribedVm != null) _subscribedVm.PropertyChanged -= OnVmPropertyChanged;
+            _subscribedVm = Vm;
+            if (_subscribedVm != null) _subscribedVm.PropertyChanged += OnVmPropertyChanged;
+        };
         IsVisibleChanged += (_, _) =>
         {
             _fanTelemetryRevision++;
@@ -53,6 +59,11 @@ public partial class FanCurveWindow : Window
             _fanTelemetryRevision++;
             _fanTelemetry.Dispose();
             _fanTelemetry.SnapshotAvailable -= OnFanWindowSnapshot;
+            if (_subscribedVm != null)
+            {
+                _subscribedVm.PropertyChanged -= OnVmPropertyChanged;
+                _subscribedVm = null;
+            }
         };
         Curve.Edited += (_, _) => OnCurveEdited();
         Curve.SelectionChanged += (_, _) => SyncSelectedStage();
@@ -252,6 +263,26 @@ public partial class FanCurveWindow : Window
         UpdateEditor();
     }
 
+    private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(MainViewModel.FanCpuMaxRpm) or nameof(MainViewModel.FanGpuMaxRpm))
+        {
+            UpdateRpmEstimate();
+            if (ManualDutySlider != null)
+                UpdateManualSliderLabels(Math.Clamp((int)Math.Round(ManualDutySlider.Value), 0, 100));
+        }
+        else if (e.PropertyName == nameof(MainViewModel.FanCustomUseSlider))
+        {
+            UpdateEditor();
+        }
+    }
+
+    private int ConfiguredMaxRpm() =>
+        _gpu ? (Vm?.FanGpuMaxRpm ?? _profile.GpuMaxRpm) : (Vm?.FanCpuMaxRpm ?? _profile.CpuMaxRpm);
+
+    internal static int EstimateRpm(int dutyPercent, int maxRpm) =>
+        (int)Math.Round(Math.Clamp(dutyPercent, 0, 100) / 100.0 * Math.Max(0, maxRpm));
+
     private void UpdateRpmEstimate()
     {
         if (!Modes.Contains(_mode) || SelectedStage is not FanStage stage)
@@ -259,13 +290,8 @@ public partial class FanCurveWindow : Window
             EstimatedRpmReading.Text = "—";
             return;
         }
-        int visible = Curve.SelectedIndex;
-        int temperature = _temperatureLabels[visible];
-        var estimate = _fanReference.EstimateAtTemperature(_mode, temperature, stage.DutyPercent(_gpu), _gpu);
-        // Selected-temperature reference only; do not display unrelated hotter stages.
-        int roundedRpm = (int)Math.Round(estimate.MinimumRpm / 100.0,
-            MidpointRounding.AwayFromZero) * 100;
-        EstimatedRpmReading.Text = $"{roundedRpm:N0}";
+        int estimated = EstimateRpm(stage.DutyPercent(_gpu), ConfiguredMaxRpm());
+        EstimatedRpmReading.Text = $"{estimated:N0}";
     }
 
     internal static void ApplyGraphDuties(FanStage[] stages, IReadOnlyList<int> stageIndices, int[] values, bool gpu)
@@ -353,9 +379,8 @@ public partial class FanCurveWindow : Window
             ManualSliderPercentText.Text = $"{duty}%";
         if (ManualEstimatedRpmReading != null)
         {
-            int maxRpm = _gpu ? (Vm?.FanGpuMaxRpm ?? _profile.GpuMaxRpm) : (Vm?.FanCpuMaxRpm ?? _profile.CpuMaxRpm);
-            int estimated = (int)Math.Round(duty / 100.0 * maxRpm);
-            ManualEstimatedRpmReading.Text = estimated.ToString();
+            int estimated = EstimateRpm(duty, ConfiguredMaxRpm());
+            ManualEstimatedRpmReading.Text = $"{estimated:N0}";
         }
     }
 

@@ -69,6 +69,7 @@ namespace PreySense.Frontend.Services
         int? ITelemetrySources.ReadCpuTemperature() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackageTemperature();
         float? ITelemetrySources.ReadCpuVoltage() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadCoreVoltageVid();
         float? ITelemetrySources.ReadCpuPower() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackagePowerWatts();
+        ulong? ITelemetrySources.ReadCpuThrottleReasons() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackageThrottleReasons();
         int? ITelemetrySources.ReadRamSpeed() => _memorySpeed.Value;
         string? ITelemetrySources.ReadDisplayGpuName() => DisplayManager.GetPrimaryDisplayGpuName();
         NvidiaGpuControl.Metrics ITelemetrySources.ReadGpu(TelemetryMetrics metrics)
@@ -112,13 +113,16 @@ namespace PreySense.Frontend.Services
 
         (int? Pl1Watts, int? Pl2Watts) ITelemetrySources.ReadCpuPowerLimits()
         {
-            var snap = PreySense.Core.Hardware.CpuDriverRuntime.PowerLimits?.ReadMsrPowerLimits();
-            if (snap is { Success: true } s)
-            {
-                return (s.Pl1Watts > 0 ? s.Pl1Watts : null, s.Pl2Watts > 0 ? s.Pl2Watts : null);
-            }
+            var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
+            var controller = PreySense.Core.Hardware.CpuDriverRuntime.PowerLimits;
+            if (backend is null || controller is null || !backend.TryReadMchbar(out ulong mchbar))
+                return default;
 
-            return default;
+            var snap = controller.ReadMmioPowerLimits(mchbar);
+            if (snap is not { Success: true })
+                return default;
+
+            return (snap.Pl1Watts > 0 ? snap.Pl1Watts : null, snap.Pl2Watts > 0 ? snap.Pl2Watts : null);
         }
 
         (int? Percent, int? UsedMb) ITelemetrySources.ReadRamUsage()
