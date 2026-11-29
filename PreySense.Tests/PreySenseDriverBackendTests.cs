@@ -10,6 +10,18 @@ namespace PreySense.Tests;
 [TestClass]
 public class PreySenseDriverBackendTests
 {
+    private sealed class MockDriverExtractor : IPreySenseDriverExtractor
+    {
+        public string DriverFilePath { get; } = Path.Combine(Path.GetTempPath(), "PreySenseDriver.sys");
+
+        public bool EnsureDriverExtracted(out string? extractedPath, out string? errorMessage)
+        {
+            extractedPath = DriverFilePath;
+            errorMessage = null;
+            return true;
+        }
+    }
+
     private sealed class MockDriverDeviceOps : IPreySenseDriverDeviceOperations
     {
         public bool IsOpen { get; set; }
@@ -334,10 +346,11 @@ public class PreySenseDriverBackendTests
             ServiceStartShouldSucceed = true
         };
 
-        using var backend = new PreySenseDriverBackend("PreySenseDriver", mockOps);
+        using var service = new PreySenseDriverService("PreySenseDriver", mockOps, new MockDriverExtractor());
+        using var backend = new PreySenseDriverBackend("PreySenseDriver", mockOps, service);
 
         bool ok = backend.Initialize(out string? err, attemptStartService: true);
-        Assert.IsTrue(ok);
+        Assert.IsTrue(ok, err);
         Assert.IsNull(err);
         Assert.IsTrue(backend.IsInitialized);
         Assert.AreEqual(1, mockOps.StartServiceCallCount);
@@ -511,7 +524,8 @@ public class PreySenseDriverBackendTests
             ServiceStartShouldSucceed = true
         };
 
-        using (var backend = new PreySenseDriverBackend("PreySenseDriver", mockOps))
+        using var service = new PreySenseDriverService("PreySenseDriver", mockOps, new MockDriverExtractor());
+        using (var backend = new PreySenseDriverBackend("PreySenseDriver", mockOps, service))
         {
             bool init = backend.Initialize(out string? err, attemptStartService: true);
             Assert.IsTrue(init, $"Initialize failed with error: {err}");
