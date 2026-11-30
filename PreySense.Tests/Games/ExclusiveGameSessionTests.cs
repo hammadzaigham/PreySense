@@ -78,6 +78,17 @@ public class ExclusiveGameSessionTests
         public string? GetProcessExecutablePath(uint pid)
             => _exeByPid.TryGetValue(pid, out var path) ? path : null;
 
+        public IReadOnlyList<uint> GetRunningProcessIds()
+        {
+            var pids = new List<uint>();
+            foreach (var kv in _processesByPid)
+            {
+                if (!kv.Value.HasExited)
+                    pids.Add(kv.Key);
+            }
+            return pids;
+        }
+
         public ITrackedGameProcess? TryOpenProcess(uint pid)
             => _processesByPid.TryGetValue(pid, out var proc) && !proc.HasExited ? proc : null;
     }
@@ -266,6 +277,147 @@ public class ExclusiveGameSessionTests
 
         await watcher.EvaluateForegroundNowAsync();
         Assert.AreEqual(0, launchCount);
+        Assert.IsFalse(watcher.IsSessionActive);
+    }
+
+    [TestMethod]
+    public async Task GameLaunchWatcher_HandoffsToForegroundReplacementProcessWithoutBouncing()
+    {
+        var platform = new FakeWatcherPlatform();
+        var launcherProc = new FakeTrackedProcess(500, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var gameProc = new FakeTrackedProcess(501, new DateTime(2026, 1, 1, 0, 0, 2, DateTimeKind.Utc));
+        var game = new GameProfile
+        {
+            Id = "g5",
+            DisplayName = "Game 5",
+            ExecutablePath = @"D:\Games\G5\launcher.exe",
+            RuntimeExecutables = [@"D:\Games\G5\Binaries\game5-shipping.exe"],
+            PowerMode = 5
+        };
+
+        platform.RegisterProcess(500, @"D:\Games\G5\launcher.exe", launcherProc);
+        platform.RegisterProcess(501, @"D:\Games\G5\Binaries\game5-shipping.exe", gameProc);
+        platform.ForegroundPid = 500;
+
+        int launchCount = 0;
+        int exitCount = 0;
+        var launchedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exitedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var watcher = new GameLaunchWatcher(
+            () => [game],
+            (_, _) =>
+            {
+                Interlocked.Increment(ref launchCount);
+                launchedTcs.TrySetResult();
+                return Task.CompletedTask;
+            },
+            () =>
+            {
+                Interlocked.Increment(ref exitCount);
+                exitedTcs.TrySetResult();
+                return Task.CompletedTask;
+            },
+            platform);
+
+        await launchedTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.AreEqual(1, launchCount);
+        Assert.IsTrue(watcher.IsSessionActive);
+
+        // Launcher exits while the real game process is now foreground.
+        platform.ForegroundPid = 501;
+        launcherProc.TriggerExit();
+
+        // Wait briefly for the async exit handler to transfer the session.
+        for (int i = 0; i < 30 && !launcherProc.Disposed; i++)
+            await Task.Delay(20);
+
+        Assert.IsTrue(launcherProc.Disposed);
+        Assert.AreEqual(1, launchCount);
+        Assert.AreEqual(0, exitCount);
+        Assert.IsTrue(watcher.IsSessionActive);
+        Assert.IsFalse(watcher.IsHookRegistered);
+
+        // Now the real game exits with no replacement -> session ends cleanly.
+        platform.ForegroundPid = 0;
+        gameProc.TriggerExit();
+        await exitedTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.AreEqual(1, exitCount);
+        Assert.IsTrue(gameProc.Disposed);
+        Assert.IsFalse(watcher.IsSessionActive);
+        Assert.IsTrue(watcher.IsHookRegistered);
+    }
+
+    [TestMethod]
+    public async Task GameLaunchWatcher_HandoffsToRunningProcessWhenForegroundIsNotGame_AndDoesNotHandoffToDifferentGame()
+    {
+        var platform = new FakeWatcherPlatform();
+        var launcherProc = new FakeTrackedProcess(600, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var game1Proc = new FakeTrackedProcess(601, new DateTime(2026, 1, 1, 0, 0, 2, DateTimeKind.Utc));
+        var otherGameProc = new FakeTrackedProcess(700, new DateTime(2026, 1, 1, 0, 0, 3, DateTimeKind.Utc));
+        var game1 = new GameProfile
+        {
+            Id = "g6",
+            DisplayName = "Game 6",
+            ExecutablePath = @"D:\Games\G6\splash.exe",
+            RuntimeExecutables = [@"D:\Games\G6\g6.exe"],
+            PowerMode = 5
+        };
+        var game2 = new GameProfile
+        {
+            Id = "g7",
+            DisplayName = "Game 7",
+            ExecutablePath = @"D:\Games\G7\g7.exe",
+            PowerMode = 4
+        };
+
+        platform.RegisterProcess(600, @"D:\Games\G6\splash.exe", launcherProc);
+        platform.RegisterProcess(601, @"D:\Games\G6\g6.exe", game1Proc);
+        platform.RegisterProcess(700, @"D:\Games\G7\g7.exe", otherGameProc);
+        platform.ForegroundPid = 600;
+
+        int launchCount = 0;
+        int exitCount = 0;
+        var launchedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var exitedTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        using var watcher = new GameLaunchWatcher(
+            () => [game1, game2],
+            (_, _) =>
+            {
+                Interlocked.Increment(ref launchCount);
+                launchedTcs.TrySetResult();
+                return Task.CompletedTask;
+            },
+            () =>
+            {
+                Interlocked.Increment(ref exitCount);
+                exitedTcs.TrySetResult();
+                return Task.CompletedTask;
+            },
+            platform);
+
+        await launchedTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+        // Splash exits while foreground is desktop (0), but g6.exe (601) is running -> should hand off via running process scan.
+        platform.ForegroundPid = 0;
+        launcherProc.TriggerExit();
+
+        for (int i = 0; i < 30 && !launcherProc.Disposed; i++)
+            await Task.Delay(20);
+
+        Assert.IsTrue(launcherProc.Disposed);
+        Assert.AreEqual(1, launchCount);
+        Assert.AreEqual(0, exitCount);
+        Assert.IsTrue(watcher.IsSessionActive);
+
+        // Now g6.exe exits while only game2 (700) is running -> must NOT hand off to game2; must end session.
+        game1Proc.TriggerExit();
+        await exitedTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.AreEqual(1, exitCount);
+        Assert.IsTrue(game1Proc.Disposed);
         Assert.IsFalse(watcher.IsSessionActive);
     }
 }

@@ -12,7 +12,8 @@ namespace PreySense.Frontend.Views;
 public enum GameDiscoveryMode
 {
     FolderScan,
-    SteamImport
+    SteamImport,
+    StoreImport
 }
 
 public sealed partial class DiscoveryCandidateItem : ObservableObject
@@ -59,6 +60,13 @@ public partial class GameDiscoveryDialog : Window
                 ? "Add one or more folders to scan for games."
                 : "Click Scan Now to search your configured folders.";
         }
+        else if (_mode == GameDiscoveryMode.StoreImport)
+        {
+            Title = "PreySense • Import Stores";
+            TitleBar.Title = "Import Epic / GOG / Xbox";
+            ConfirmButton.Content = "Import Selected";
+            FoldersPanel.Visibility = Visibility.Collapsed;
+        }
         else
         {
             Title = "PreySense • Import Steam";
@@ -71,6 +79,8 @@ public partial class GameDiscoveryDialog : Window
         {
             if (_mode == GameDiscoveryMode.SteamImport)
                 await RunSteamImportAsync();
+            else if (_mode == GameDiscoveryMode.StoreImport)
+                await RunStoreImportAsync();
             else if (_scanFolders.Count > 0)
                 await RunFolderScanAsync();
         };
@@ -268,6 +278,75 @@ public partial class GameDiscoveryDialog : Window
         }
     }
 
+    private async Task RunStoreImportAsync()
+    {
+        CancelActiveScan();
+        var cts = new CancellationTokenSource();
+        _scanCts = cts;
+
+        _candidates.Clear();
+        EmptyResultsText.Visibility = Visibility.Collapsed;
+        UpdateConfirmButton();
+        SetBusyState(true, "Discovering Epic, GOG, and Xbox libraries...");
+
+        try
+        {
+            var existing = _viewModel.GameProfiles.ToArray();
+            var epicTask = new EpicLibraryImporter().ImportInstalledGamesAsync(null, existing, cts.Token);
+            var gogTask = new GogLibraryImporter().ImportInstalledGamesAsync(existing, cts.Token);
+            var xboxTask = new XboxLibraryImporter().ImportInstalledGamesAsync(null, existing, cts.Token);
+
+            IReadOnlyList<StoreGameEntry>[] batches = await Task.WhenAll(epicTask, gogTask, xboxTask);
+            if (cts.IsCancellationRequested) return;
+
+            var entries = batches
+                .SelectMany(b => b)
+                .OrderBy(e => e.Platform)
+                .ThenBy(e => e.Name, StringComparer.OrdinalIgnoreCase);
+
+            foreach (var entry in entries)
+            {
+                string platformLabel = entry.Platform switch
+                {
+                    GameStorePlatform.Epic => "Epic Games",
+                    GameStorePlatform.Gog => "GOG",
+                    GameStorePlatform.Xbox => "Xbox / MS Store",
+                    _ => entry.Platform.ToString()
+                };
+                string detail = !string.IsNullOrWhiteSpace(entry.InstallDirectory)
+                    ? entry.InstallDirectory
+                    : entry.LaunchTarget;
+
+                _candidates.Add(new DiscoveryCandidateItem
+                {
+                    DisplayName = entry.Name,
+                    Subtitle = $"{platformLabel} • {detail}",
+                    AlreadyExists = entry.AlreadyExists,
+                    IsSelected = !entry.AlreadyExists,
+                    ToProfile = entry.ToGameProfile
+                });
+            }
+
+            if (_candidates.Count == 0)
+            {
+                EmptyResultsText.Text = "No installed Epic, GOG, or Xbox games found.";
+                EmptyResultsText.Visibility = Visibility.Visible;
+            }
+
+            int newCount = _candidates.Count(c => !c.AlreadyExists);
+            SetBusyState(false, $"Found {_candidates.Count} store game(s) ({newCount} new).");
+            UpdateConfirmButton();
+        }
+        catch (OperationCanceledException)
+        {
+            SetBusyState(false, "Store import cancelled.");
+        }
+        catch (Exception ex)
+        {
+            SetBusyState(false, $"Store import failed: {ex.Message}");
+        }
+    }
+
     private void CandidateCheck_Changed(object sender, RoutedEventArgs e) => UpdateConfirmButton();
 
     private void SelectNew_Click(object sender, RoutedEventArgs e)
@@ -287,7 +366,9 @@ public partial class GameDiscoveryDialog : Window
     private void UpdateConfirmButton()
     {
         int count = _candidates.Count(c => c.IsSelected);
-        string verb = _mode == GameDiscoveryMode.SteamImport ? "Import Selected" : "Add Selected";
+        string verb = _mode is GameDiscoveryMode.SteamImport or GameDiscoveryMode.StoreImport
+            ? "Import Selected"
+            : "Add Selected";
         ConfirmButton.Content = count > 0 ? $"{verb} ({count})" : verb;
         ConfirmButton.IsEnabled = count > 0;
     }

@@ -107,7 +107,6 @@ public partial class MetricsWindow : Window
     {
         PanelColumnsContainer.Children.Clear();
         double fontSize = (TryFindResource("FontSizeBody") as double?) ?? 12.0;
-        double controlFontSize = (TryFindResource("FontSizeControl") as double?) ?? 10.0;
         List<OverlaySlotConfig> slots = NormalizeCoupledSlots();
         ButtonAddColumn.IsEnabled = slots.Count < OverlayConfig.MaxMetricSlots;
 
@@ -192,22 +191,21 @@ public partial class MetricsWindow : Window
             {
                 Button removeCol = new Button
                 {
-                    Content = "–",
-                    Padding = new Thickness(6, 1, 6, 1),
-                    FontSize = controlFontSize,
-                    FontWeight = FontWeights.Bold,
-                    VerticalAlignment = VerticalAlignment.Center
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(8, 0, 0, 0)
                 };
+                removeCol.SetResourceReference(StyleProperty, "SettingIconButtonStyle");
+                removeCol.SetResourceReference(ContentControl.ContentProperty, "Lucide.Minus");
+                System.Windows.Automation.AutomationProperties.SetName(removeCol, LocalizationService.Translate("Remove Slot"));
                 removeCol.Click += (_, _) => RemoveColumn(colIndex);
-                removeCol.Margin = new Thickness(8, 0, 0, 0);
                 Grid.SetColumn(removeCol, 3);
                 cellGrid.Children.Add(removeCol);
             }
 
             Border cellBorder = new Border
             {
-                Padding = new Thickness(8, 6, 8, 6),
-                Margin = new Thickness(0, 0, 0, 6),
+                Padding = new Thickness(8, 3, 8, 3),
+                Margin = new Thickness(0, 0, 0, 2),
                 CornerRadius = new CornerRadius(4),
                 BorderThickness = new Thickness(1),
                 HorizontalAlignment = HorizontalAlignment.Stretch,

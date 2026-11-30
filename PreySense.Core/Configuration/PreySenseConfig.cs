@@ -69,7 +69,6 @@ namespace PreySense.Core.Configuration
 
     public sealed class GamesConfig
     {
-        public bool Enabled { get; set; } = false;
         public bool ShowPerformanceModeControl { get; set; } = true;
         public bool ShowCpuBoostControl { get; set; } = true;
         public bool ShowCpuPowerLimitControl { get; set; } = true;
@@ -82,7 +81,6 @@ namespace PreySense.Core.Configuration
 
         public GamesConfig Clone() => new()
         {
-            Enabled = Enabled,
             ShowPerformanceModeControl = ShowPerformanceModeControl,
             ShowCpuBoostControl = ShowCpuBoostControl,
             ShowCpuPowerLimitControl = ShowCpuPowerLimitControl,

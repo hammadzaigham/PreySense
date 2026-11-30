@@ -95,12 +95,12 @@
 
                     <Border x:Name="TuningSection" Style="{StaticResource OriginalSectionPanelStyle}" CornerRadius="4" Margin="0">
                         <StackPanel>
-                            <controls:SettingActionRow x:Name="RowTuningSettings" Title="Tuning Settings" ActionText="Open"
+                            <controls:SettingActionRow x:Name="RowTuningSettings" Title="Tuning Settings" ActionIcon="{StaticResource Lucide.SlidersHorizontal}"
                                 IsEnabled="{Binding IsHardwareTuningEnabled}"
                                 Click="BtnOpenTuningSettings_Click"/>
-                            <controls:SettingActionRow x:Name="RowLightingModeSettings" Title="Lighting Settings" ActionText="Open"
+                            <controls:SettingActionRow x:Name="RowLightingModeSettings" Title="Lighting Settings" ActionIcon="{StaticResource Lucide.Palette}"
                                 Click="BtnOpenLightingModeSettings_Click"/>
-                            <controls:SettingActionRow x:Name="RowFanSettings" Title="Fan Settings" ActionText="Open"
+                            <controls:SettingActionRow x:Name="RowFanSettings" Title="Fan Settings" ActionIcon="{StaticResource Lucide.Fan}"
                                 Click="BtnOpenFanSettings_Click"/>
                         </StackPanel>
                     </Border>

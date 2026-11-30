@@ -41,7 +41,7 @@ public class GameModeTests
     }
 
     [TestMethod]
-    public void GameModeDefaultsOffAndProfilesPersistInTheCurrentConfiguration()
+    public void GameProfilesPersistInTheCurrentConfiguration()
     {
         string directory = Path.Combine(Path.GetTempPath(), "preysense-games-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -49,14 +49,11 @@ public class GameModeTests
         {
             string path = Path.Combine(directory, "preysense.json");
             var store = new ConfigurationService(path);
-            Assert.IsFalse(store.GetCurrent().Games.Enabled);
             store.Update(config =>
             {
-                config.Games.Enabled = true;
                 config.Games.Profiles.Add(new() { ExecutablePath = @"D:\Games\game.exe", DisplayName = "Game", PowerMode = 5 });
             });
             var saved = new ConfigurationService(path).GetCurrent();
-            Assert.IsTrue(saved.Games.Enabled);
             Assert.HasCount(1, saved.Games.Profiles);
             Assert.AreEqual((byte)5, saved.Games.Profiles[0].PowerMode);
             Assert.AreEqual(@"D:\Games\game.exe", saved.Games.Profiles[0].ExecutablePath);

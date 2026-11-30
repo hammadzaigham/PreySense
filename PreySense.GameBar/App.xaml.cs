@@ -53,6 +53,7 @@ namespace PreySense.GameBar
                 if (widgetArgs.IsLaunchActivation)
                 {
                     Frame rootFrame = new Frame();
+                    rootFrame.RequestedTheme = ElementTheme.Dark;
                     rootFrame.NavigationFailed += OnNavigationFailed;
                     Window.Current.Content = rootFrame;
 

@@ -28,6 +28,7 @@ internal interface IGameWatcherPlatform
     void Unhook(IntPtr hook);
     uint GetForegroundProcessId();
     string? GetProcessExecutablePath(uint pid);
+    IReadOnlyList<uint> GetRunningProcessIds();
     ITrackedGameProcess? TryOpenProcess(uint pid);
 }
 
@@ -325,10 +326,10 @@ public sealed class GameLaunchWatcher : IDisposable
             var context = new GameLaunchContext(pid, _activeStartTimeUtc, executablePath);
             await RunCallbackAsync(() => _onLaunch(profileCopy, context), $"game launch ({profileCopy.ExeName})").ConfigureAwait(false);
 
-            // If the process exited rapidly during _onLaunch, clean up immediately.
+            // If the process exited rapidly during _onLaunch, attempt one-shot handoff or clean up immediately.
             if (ReferenceEquals(_activeProcess, process) && process.HasExited)
             {
-                await EndActiveSessionCoreAsync(rehookIfEnabled: true).ConfigureAwait(false);
+                await TryHandoffOrEndSessionAsync(process.ProcessId).ConfigureAwait(false);
             }
         }
         catch (Exception ex)
@@ -382,7 +383,7 @@ public sealed class GameLaunchWatcher : IDisposable
                 return;
             }
 
-            await EndActiveSessionCoreAsync(rehookIfEnabled: true).ConfigureAwait(false);
+            await TryHandoffOrEndSessionAsync(process.ProcessId).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -392,6 +393,83 @@ public sealed class GameLaunchWatcher : IDisposable
         {
             _transitionGate.Release();
         }
+    }
+
+    private async Task TryHandoffOrEndSessionAsync(uint exitedPid)
+    {
+        if (_activeProfile != null && _enabled && IsActiveProfileStillEnabled(_profilesSnapshot) &&
+            TryHandoffActiveProcess(exitedPid, _activeProfile))
+        {
+            return;
+        }
+
+        await EndActiveSessionCoreAsync(rehookIfEnabled: true).ConfigureAwait(false);
+    }
+
+    private bool TryHandoffActiveProcess(uint exitedPid, GameProfile activeProfile)
+    {
+        var activeMatcher = new GameProfileMatcher(new[] { activeProfile });
+        uint fgPid = _platform.GetForegroundProcessId();
+        ITrackedGameProcess? replacement = TryClaimReplacementProcess(fgPid, exitedPid, activeMatcher);
+
+        if (replacement == null)
+        {
+            foreach (uint candidatePid in _platform.GetRunningProcessIds())
+            {
+                if (candidatePid == fgPid)
+                    continue;
+
+                replacement = TryClaimReplacementProcess(candidatePid, exitedPid, activeMatcher);
+                if (replacement != null)
+                    break;
+            }
+        }
+
+        if (replacement == null)
+            return false;
+
+        var oldCts = _sessionCts;
+        _sessionCts = null;
+        if (oldCts != null)
+        {
+            try { oldCts.Cancel(); } catch { }
+            try { oldCts.Dispose(); } catch { }
+        }
+
+        var oldProcess = _activeProcess;
+        _activeProcess = null;
+        if (oldProcess != null)
+        {
+            try { oldProcess.Dispose(); } catch { }
+        }
+
+        var sessionCts = new CancellationTokenSource();
+        _activeProcess = replacement;
+        Volatile.Write(ref _activeProcessId, replacement.ProcessId);
+        _activeStartTimeUtc = replacement.StartTimeUtc;
+        _sessionCts = sessionCts;
+
+        _ = MonitorProcessExitAsync(replacement, sessionCts.Token);
+        return true;
+    }
+
+    private ITrackedGameProcess? TryClaimReplacementProcess(uint candidatePid, uint exitedPid, GameProfileMatcher activeMatcher)
+    {
+        if (candidatePid == 0 || candidatePid == 4 || candidatePid == exitedPid)
+            return null;
+
+        string? exePath = _platform.GetProcessExecutablePath(candidatePid);
+        if (activeMatcher.Match(exePath) == null)
+            return null;
+
+        ITrackedGameProcess? candidate = _platform.TryOpenProcess(candidatePid);
+        if (candidate == null || candidate.HasExited || candidate.ProcessId != candidatePid)
+        {
+            candidate?.Dispose();
+            return null;
+        }
+
+        return candidate;
     }
 
     private async Task EndActiveSessionCoreAsync(bool rehookIfEnabled)
@@ -484,11 +562,19 @@ public sealed class GameLaunchWatcher : IDisposable
         private delegate void WinEventDelegate(IntPtr hook, uint eventType, IntPtr window,
             int objectId, int childId, uint eventThreadId, uint eventTime);
 
+        private delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
         [DllImport("user32.dll")]
         private static extern IntPtr GetForegroundWindow();
 
         [DllImport("user32.dll")]
         private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+        [DllImport("user32.dll")]
+        private static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern int GetClassName(IntPtr hWnd, StringBuilder lpClassName, int nMaxCount);
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern IntPtr SetWinEventHook(uint eventMin, uint eventMax, IntPtr module,
@@ -548,7 +634,64 @@ public sealed class GameLaunchWatcher : IDisposable
                 return 0;
 
             GetWindowThreadProcessId(window, out uint pid);
+            if (pid == 0)
+                return 0;
+
+            string? exePath = GetProcessExecutablePath(pid);
+            if (!string.IsNullOrWhiteSpace(exePath) &&
+                string.Equals(Path.GetFileName(exePath), "ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase))
+            {
+                uint uwpPid = FindUwpCoreWindowProcessId(window, pid);
+                if (uwpPid != 0)
+                    return uwpPid;
+            }
+
             return pid;
+        }
+
+        private static uint FindUwpCoreWindowProcessId(IntPtr frameWindow, uint hostPid)
+        {
+            uint resolvedPid = 0;
+            var classNameBuffer = new StringBuilder(64);
+            EnumWindowsProc callback = (childHwnd, _) =>
+            {
+                classNameBuffer.Clear();
+                int len = GetClassName(childHwnd, classNameBuffer, classNameBuffer.Capacity);
+                if (len > 0 && string.Equals(classNameBuffer.ToString(), "Windows.UI.Core.CoreWindow", StringComparison.Ordinal))
+                {
+                    GetWindowThreadProcessId(childHwnd, out uint childPid);
+                    if (childPid != 0 && childPid != hostPid)
+                    {
+                        resolvedPid = childPid;
+                        return false;
+                    }
+                }
+                return true;
+            };
+
+            EnumChildWindows(frameWindow, callback, IntPtr.Zero);
+            GC.KeepAlive(callback);
+            return resolvedPid;
+        }
+
+        public IReadOnlyList<uint> GetRunningProcessIds()
+        {
+            var pids = new List<uint>();
+            foreach (Process process in Process.GetProcesses())
+            {
+                try
+                {
+                    pids.Add((uint)process.Id);
+                }
+                catch
+                {
+                }
+                finally
+                {
+                    process.Dispose();
+                }
+            }
+            return pids;
         }
 
         public string? GetProcessExecutablePath(uint pid)

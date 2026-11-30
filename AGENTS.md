@@ -4,15 +4,6 @@ Repository guidance for AI coding agents working in `PreySense`.
 
 ## Hard Rules
 
-### No iGPU-Only Mode
-- **Do NOT add, re-enable, or restore an iGPU-only GPU mode** (such as disabling or powering off the discrete NVIDIA GPU).
-- PreySense intentionally supports only:
-  - **NVIDIA Advanced Optimus (DDS)** via `PreySense.Core/Gpu/NvidiaDdsService.cs` (`DdsDisplayMode`, reboot-free):
-    - `Optimus` (`0`): iGPU drives the display while the dGPU remains available on demand.
-    - `Automatic` (`1`): Automatic Dynamic Display Switch.
-    - `NvidiaGpuOnly` (`2`): dGPU drives the display directly.
-  - **BIOS MUX switching** via `AcerWmi.GpuMux` (requires restart, managed in `PreySense.Frontend/ViewModels/MainViewModel.Gpu.cs`): `Automatic` (Optimus) and Discrete/dGPU.
-
 ### Build & Test Cadence
 - **Do NOT run `dotnet build` or `dotnet test` after every single edit.**
 - Batch edits first, use targeted `--filter` test runs only when needed, and reserve a full solution build/test for the end of a multi-file task or when explicitly requested.

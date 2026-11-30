@@ -203,7 +203,7 @@ public partial class GamesWindow : Window
 
         var config = ConfigurationService.Instance.GetCurrent().Games ?? new GamesConfig();
         config = config.Clone();
-        config.ArtworkCacheEnabled = _viewModel.ArtworkCacheEnabled;
+        config.ArtworkCacheEnabled = true;
 
         _ = Task.Run(async () =>
         {
@@ -326,6 +326,17 @@ public partial class GamesWindow : Window
         }
     }
 
+    private void ImportStores_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null) return;
+        var dialog = new GameDiscoveryDialog(GameDiscoveryMode.StoreImport, _viewModel) { Owner = this };
+        if (dialog.ShowDialog() == true && dialog.SelectedProfiles.Count > 0)
+        {
+            int added = _viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles);
+            UpdateStatusBanner($"Imported {added} store game(s).");
+        }
+    }
+
     private void ClearCache_Click(object sender, RoutedEventArgs e)
     {
         ReleaseArtworkAndCancelLoading();
@@ -333,13 +344,6 @@ public partial class GamesWindow : Window
         _viewModel?.ClearCachedArtworkPaths();
         StartArtworkLoadingIfVisible();
         UpdateStatusBanner("Artwork cache cleared.");
-    }
-
-    private void ArtworkCache_Changed(object sender, RoutedEventArgs e)
-    {
-        if (!IsLoaded) return;
-        ReleaseArtworkAndCancelLoading();
-        StartArtworkLoadingIfVisible();
     }
 
     private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)

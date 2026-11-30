@@ -29,12 +29,6 @@
             <StackPanel Grid.Row="1" Margin="{StaticResource WindowContentMargin}">
                 <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
                     <StackPanel>
-                        <!-- Master Toggles -->
-                        <controls:SettingSwitchRow Title="Enable Game Profiles"
-                            IsChecked="{Binding IsGameModeEnabled, Mode=TwoWay}"/>
-
-                        <Separator/>
-
                         <controls:SettingSwitchRow Title="Show CPU Boost Tuning"
                             IsChecked="{Binding EnableCpuBoostTuningControl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                         <controls:SettingSwitchRow Title="Show CPU Power Limit Control"

@@ -184,6 +184,20 @@
       </Setter.Value>
     </Setter>
   </Style>
+  <Style x:Key="SettingIconButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource OriginalRButtonActionStyle}">
+    <Setter Property="Width" Value="40" />
+    <Setter Property="Height" Value="28" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="ContentTemplate">
+      <Setter.Value>
+        <DataTemplate>
+          <controls:ThemedIcon Data="{Binding}" Width="18" Height="18"
+                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+        </DataTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <Style x:Key="WindowFooterPanelStyle" TargetType="{x:Type UniformGrid}">
     <Setter Property="Margin" Value="{StaticResource WindowFooterMargin}" />
     <Setter Property="HorizontalAlignment" Value="Stretch" />

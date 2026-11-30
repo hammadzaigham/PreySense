@@ -18,7 +18,7 @@ public class GameProfileSerializationTests
             {
               "SchemaVersion": 2,
               "Games": {
-                "Enabled": true,
+                "Enabled": false,
                 "ShowPerformanceModeControl": false,
                 "Profiles": [
                   {
@@ -39,7 +39,6 @@ public class GameProfileSerializationTests
             var service = new ConfigurationService(configPath);
             var cfg = service.GetCurrent();
 
-            Assert.IsTrue(cfg.Games.Enabled);
             Assert.IsFalse(cfg.Games.ShowPerformanceModeControl);
             Assert.IsTrue(cfg.Games.ArtworkCacheEnabled);
             Assert.IsTrue(cfg.Games.EnableGameBarIpc);
@@ -49,6 +48,7 @@ public class GameProfileSerializationTests
 
             Assert.HasCount(1, cfg.Games.Profiles);
             var profile = cfg.Games.Profiles[0];
+            Assert.IsTrue(profile.Enabled);
             Assert.AreEqual(@"C:\Games\OldGame\old.exe", profile.ExecutablePath);
             Assert.AreEqual("Old Game", profile.DisplayName);
             Assert.AreEqual((byte)4, profile.PowerMode);
@@ -82,7 +82,6 @@ public class GameProfileSerializationTests
 
             service.Update(cfg =>
             {
-                cfg.Games.Enabled = true;
                 cfg.Games.ArtworkCacheEnabled = false;
                 cfg.Games.EnableGameBarIpc = false;
                 cfg.Games.SteamGridDbApiKey = "secret-key";

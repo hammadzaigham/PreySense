@@ -62,7 +62,10 @@ if ($Mode -eq "Register") {
 if (-not $PackagePath) {
     $appxDir = Join-Path $projectDir "AppPackages"
     if (Test-Path $appxDir) {
-        $found = Get-ChildItem -Path $appxDir -Recurse -Include *.msix,*.appx | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+        $found = Get-ChildItem -Path $appxDir -Recurse -Include *.msix,*.appx |
+            Where-Object { $_.FullName -notlike "*\Dependencies\*" } |
+            Sort-Object LastWriteTime -Descending |
+            Select-Object -First 1
         if ($found) {
             $PackagePath = $found.FullName
         }
