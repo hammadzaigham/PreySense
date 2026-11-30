@@ -74,6 +74,10 @@ namespace PreySense.Core.Configuration
         public bool ShowCpuBoostControl { get; set; } = true;
         public bool ShowCpuPowerLimitControl { get; set; } = true;
         public bool ShowGpuPowerLimitControl { get; set; } = true;
+        public List<string> ScanDirectories { get; set; } = new();
+        public bool ArtworkCacheEnabled { get; set; } = true;
+        public bool EnableGameBarIpc { get; set; } = true;
+        public string? SteamGridDbApiKey { get; set; }
         public List<GameProfile> Profiles { get; set; } = new();
 
         public GamesConfig Clone() => new()
@@ -83,7 +87,11 @@ namespace PreySense.Core.Configuration
             ShowCpuBoostControl = ShowCpuBoostControl,
             ShowCpuPowerLimitControl = ShowCpuPowerLimitControl,
             ShowGpuPowerLimitControl = ShowGpuPowerLimitControl,
-            Profiles = Profiles?.Select(p => p?.Copy()!).ToList()!
+            ScanDirectories = ScanDirectories?.ToList() ?? new(),
+            ArtworkCacheEnabled = ArtworkCacheEnabled,
+            EnableGameBarIpc = EnableGameBarIpc,
+            SteamGridDbApiKey = SteamGridDbApiKey,
+            Profiles = Profiles?.Select(p => p?.Copy()!).ToList() ?? new()
         };
     }
 

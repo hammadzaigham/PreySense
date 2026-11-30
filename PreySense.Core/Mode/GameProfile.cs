@@ -17,7 +17,27 @@ public sealed class GameProfile
     public int? GpuPowerCapWatts { get; set; }
     public bool ApplyCpuBoost { get; set; }
     public int? CpuBoostMode { get; set; }
-    public GameProfile Copy() => (GameProfile)MemberwiseClone();
+    public string Id { get; set; } = Guid.NewGuid().ToString("D");
+    public List<string> RuntimeExecutables { get; set; } = new();
+    public string? LaunchTarget { get; set; }
+    public string? LaunchArguments { get; set; }
+    public string? WorkingDirectory { get; set; }
+    public bool RunAsAdministrator { get; set; }
+    public int? SteamAppId { get; set; }
+    public string? InstallDirectory { get; set; }
+    public string? CustomArtworkPath { get; set; }
+    public string? CachedArtworkPath { get; set; }
+    public bool ApplyFanSettings { get; set; }
+    public byte FanMode { get; set; }
+    public int ManualCpuFanPercent { get; set; }
+    public int ManualGpuFanPercent { get; set; }
+
+    public GameProfile Copy()
+    {
+        var copy = (GameProfile)MemberwiseClone();
+        copy.RuntimeExecutables = RuntimeExecutables != null ? new List<string>(RuntimeExecutables) : new List<string>();
+        return copy;
+    }
     [JsonIgnore] public string ExeName => Path.GetFileName(ExecutablePath);
     [JsonIgnore] public string ModeTitle => ProfileManager.ModeToProfileName(PowerMode);
 }
