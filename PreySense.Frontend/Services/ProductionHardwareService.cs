@@ -15,7 +15,6 @@ namespace PreySense.Frontend.Services
         private readonly Lazy<CustomLightingEffectsEngine> _lightingEngine;
         private readonly Lazy<int?> _memorySpeed = new(ReadMemorySpeed);
         private int _kbdTimeoutSeconds;
-        private readonly HardwareKeyboardIdleTimeout? _hardwareIdleTimeout;
 
         public event EventHandler<byte>? PowerModeChanged;
 
@@ -48,15 +47,6 @@ namespace PreySense.Frontend.Services
             _ = LightingEngine;
             // Hardwired Acer targets: probe HID/EC once at process start, never again.
             _ = _wmi.OemLighting.Discover();
-            // Some models store the EC backlight timeout but never apply it to the ENE keyboard.
-            if (PreySense.Core.Hardware.AcerModel.RequiresSoftwareKeyboardIdleTimeout && _wmi.IsEnekRgbAvailable)
-            {
-                _hardwareIdleTimeout = new HardwareKeyboardIdleTimeout(
-                    _wmi.TurnOffKeyboardBacklight,
-                    _wmi.ApplyRgbState,
-                    () => _lightingEngine.IsValueCreated && LightingEngine.IsRunning);
-                _wmi.KeyboardLightingWritten += _hardwareIdleTimeout.NoteLightingWritten;
-            }
             TelemetryCoordinator.ConfigureMetricSampler(SampleTelemetrySnapshot);
         }
 
@@ -224,9 +214,7 @@ namespace PreySense.Frontend.Services
                 LightingEngine.StopAndWait();
             // The view model already resolved the shared palette for the confirmed mode.
             // Reading firmware again here can return the previous mode during a transition.
-            _wmi.OemLighting.Apply(deviceId, settings);
-            if (_hardwareIdleTimeout != null && _wmi.OemLighting.Discover().Any(d => d.Id == deviceId && d.Kind == "Keyboard"))
-                _hardwareIdleTimeout.NoteLightingWritten();
+            _wmi.ApplyLightingDevice(deviceId, settings);
         }
 
         public void SetRgbAllZones(Color z1, Color z2, Color z3, Color z4) =>
@@ -267,7 +255,6 @@ namespace PreySense.Frontend.Services
             {
                 if (_lightingEngine.IsValueCreated)
                     LightingEngine.SetIdleTimeoutSeconds(_kbdTimeoutSeconds);
-                _hardwareIdleTimeout?.SetTimeoutSeconds(_kbdTimeoutSeconds);
             }
         }
 
@@ -283,11 +270,6 @@ namespace PreySense.Frontend.Services
 
         public void Dispose()
         {
-            if (_hardwareIdleTimeout != null)
-            {
-                _wmi.KeyboardLightingWritten -= _hardwareIdleTimeout.NoteLightingWritten;
-                _hardwareIdleTimeout.Dispose();
-            }
             if (_lightingEngine.IsValueCreated)
                 _lightingEngine.Value.Dispose();
             _wmi.Dispose();
