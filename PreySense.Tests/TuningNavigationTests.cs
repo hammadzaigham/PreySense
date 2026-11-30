@@ -28,9 +28,13 @@ public class TuningNavigationTests
         Assert.IsFalse(section.Descendants().Any(e => (string?)e.Attribute("Text") == "Tuning"));
         Assert.AreEqual("Separator", section.ElementsAfterSelf().First().Name.LocalName);
         var gamesButton = main.Descendants().Single(e => e.Attributes().Any(a => a.Name.LocalName == "AutomationProperties.AutomationId" && a.Value == "BtnNavGames"));
-        Assert.AreEqual("{Binding IsGameModeEnabled, Converter={StaticResource BoolToVis}}", (string?)gamesButton.Attribute("Visibility"));
+        Assert.IsNull(gamesButton.Attribute("Visibility"));
         Assert.AreEqual("1", (string?)gamesButton.Parent!.Attribute("Rows"));
-        Assert.AreEqual("{Binding FooterBottomRowColumns}", (string?)gamesButton.Parent!.Attribute("Columns"));
+        Assert.AreEqual("3", (string?)gamesButton.Parent!.Attribute("Columns"));
+        var tuningOptions = XDocument.Load(Path.Combine(Root(), "PreySense.Frontend", "Views", "TuningSettingsWindow.xaml"));
+        var games = XDocument.Load(Path.Combine(Root(), "PreySense.Frontend", "Views", "GamesWindow.xaml"));
+        Assert.IsFalse(tuningOptions.Descendants().Any(e => (string?)e.Attribute("Title") == "Enable Game Profiles"));
+        Assert.IsFalse(games.Descendants().Any(e => (string?)e.Attribute("Title") == "Enable Game Profiles"));
 
         var modeButton = main.Descendants().Single(e => e.Attributes().Any(a => a.Name.LocalName == "AutomationProperties.AutomationId" && a.Value == "BtnNavMode"));
         Assert.IsNull(modeButton.Attribute("Visibility"));

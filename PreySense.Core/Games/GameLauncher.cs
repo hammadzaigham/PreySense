@@ -27,6 +27,7 @@ public sealed class GameLauncher
 {
     private const int ErrorCancelled = 1223;
     private const int SwShowNormal = 1;
+    private const string AppsFolderPrefix = "shell:AppsFolder";
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint TokenDuplicate = 0x0002;
     private const uint TokenQuery = 0x0008;
@@ -70,10 +71,39 @@ public sealed class GameLauncher
             return false;
 
         string trimmed = target.Trim();
-        if (trimmed.StartsWith("steam://", StringComparison.OrdinalIgnoreCase))
+        if (trimmed.StartsWith("steam://", StringComparison.OrdinalIgnoreCase) ||
+            IsAppsFolderTarget(trimmed))
             return true;
 
         return Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) && !uri.IsFile;
+    }
+
+    public static bool IsAppsFolderTarget(string? target)
+        => TryExtractAppsFolderAumid(target, out _);
+
+    public static bool TryExtractAppsFolderAumid(string? target, out string aumid)
+    {
+        aumid = string.Empty;
+        if (string.IsNullOrWhiteSpace(target))
+            return false;
+
+        string trimmed = target.Trim();
+        if (!trimmed.StartsWith(AppsFolderPrefix, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (trimmed.Length <= AppsFolderPrefix.Length)
+            return false;
+
+        char sep = trimmed[AppsFolderPrefix.Length];
+        if (sep != '\\' && sep != '/')
+            return false;
+
+        string candidate = trimmed[(AppsFolderPrefix.Length + 1)..].Trim();
+        if (string.IsNullOrWhiteSpace(candidate))
+            return false;
+
+        aumid = candidate;
+        return true;
     }
 
     public static bool IsInternetShortcutTarget(string? target)
@@ -95,6 +125,14 @@ public sealed class GameLauncher
         var request = BuildLaunchRequest(profile, runAsAdminOverride);
         if (string.IsNullOrWhiteSpace(request.Target))
             return new GameLaunchResult(false, ErrorMessage: "No launch target or executable path is configured.");
+
+        if (TryExtractAppsFolderAumid(request.Target, out string aumid))
+        {
+            if (TryActivateApplication(aumid, request.Arguments))
+                return new GameLaunchResult(true);
+
+            return LaunchNonElevated(request);
+        }
 
         if (!request.IsUriOrShortcut &&
             !request.Target.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) &&
@@ -355,6 +393,67 @@ public sealed class GameLauncher
             if (desktopDispatch != null && Marshal.IsComObject(desktopDispatch)) Marshal.ReleaseComObject(desktopDispatch);
             if (shellWindowsObj != null && Marshal.IsComObject(shellWindowsObj)) Marshal.ReleaseComObject(shellWindowsObj);
         }
+    }
+
+    private static bool TryActivateApplication(string aumid, string? arguments)
+    {
+        object? managerObj = null;
+        try
+        {
+            var managerType = Type.GetTypeFromCLSID(new Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C"));
+            if (managerType == null)
+                return false;
+
+            managerObj = Activator.CreateInstance(managerType);
+            if (managerObj is not IApplicationActivationManager manager)
+                return false;
+
+            string? args = string.IsNullOrWhiteSpace(arguments) ? null : arguments;
+            int hr = manager.ActivateApplication(aumid, args, ActivateOptions.None, out _);
+            return hr == 0;
+        }
+        catch
+        {
+            return false;
+        }
+        finally
+        {
+            if (managerObj != null && Marshal.IsComObject(managerObj))
+                Marshal.ReleaseComObject(managerObj);
+        }
+    }
+
+    [ComImport, Guid("2E941141-7F97-4756-BA1D-9DECDE894A3D"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IApplicationActivationManager
+    {
+        [PreserveSig]
+        int ActivateApplication(
+            [MarshalAs(UnmanagedType.LPWStr)] string appUserModelId,
+            [MarshalAs(UnmanagedType.LPWStr)] string? arguments,
+            ActivateOptions options,
+            out uint processId);
+
+        [PreserveSig]
+        int ActivateForFile(
+            [MarshalAs(UnmanagedType.LPWStr)] string appUserModelId,
+            IntPtr itemArray,
+            [MarshalAs(UnmanagedType.LPWStr)] string verb,
+            out uint processId);
+
+        [PreserveSig]
+        int ActivateForProtocol(
+            [MarshalAs(UnmanagedType.LPWStr)] string appUserModelId,
+            IntPtr itemArray,
+            out uint processId);
+    }
+
+    [Flags]
+    private enum ActivateOptions : uint
+    {
+        None = 0x00000000,
+        DesignMode = 0x00000001,
+        NoErrorUI = 0x00000002,
+        NoSplashScreen = 0x00000004
     }
 
     [ComImport, Guid("85CB6900-4D95-11CF-960C-0080C7F4EE85"), InterfaceType(ComInterfaceType.InterfaceIsDual)]

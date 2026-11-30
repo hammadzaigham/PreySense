@@ -55,7 +55,6 @@ public partial class MainViewModel
             if (profile != null && ProfileManager.IsSupportedMode(profile.PowerMode)) GameProfiles.Add(profile.Copy());
         SelectedGameProfile = GameProfiles.FirstOrDefault();
         OnPropertyChanged(nameof(GameListHeight));
-        OnPropertyChanged(nameof(IsGameModeEnabled));
         _gameModeReady = true;
         _ = UpdateGameWatcherAsync();
     }
@@ -523,7 +522,7 @@ public partial class MainViewModel
         { GameModeStatus = status; return; }
         SaveGameProfiles();
         // Recreate only on explicit edits; not on every foreground notification.
-        if (IsGameModeEnabled && _gameModeReady) _ = UpdateGameWatcherAsync();
+        if (_gameModeReady) _ = UpdateGameWatcherAsync();
     }
 
     [RelayCommand]

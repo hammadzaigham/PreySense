@@ -4,6 +4,6 @@
   <Thickness x:Key="MainSectionMargin">0,0,0,8</Thickness>
   <Thickness x:Key="SliderTrackMargin">0,4,0,0</Thickness>
   <Thickness x:Key="WindowContentMargin">14,10,14,8</Thickness>
-  <Thickness x:Key="WindowFooterMargin">14,10,14,16</Thickness>
+  <Thickness x:Key="WindowFooterMargin">14,8,14,14</Thickness>
 </ResourceDictionary>
 

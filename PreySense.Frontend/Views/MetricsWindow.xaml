@@ -43,7 +43,7 @@
 
                             <controls:SettingActionRow x:Name="RowOverlaySettings"
                                                        Title="Overlay Settings"
-                                                       ActionText="Open"
+                                                       ActionIcon="{StaticResource Lucide.Settings}"
                                                        Click="BtnOpenOverlaySettings_Click"/>
                         </StackPanel>
                     </Border>

@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
 
 namespace PreySense.Frontend.Controls
 {
@@ -35,6 +36,15 @@ namespace PreySense.Frontend.Controls
         {
             get => (string)GetValue(ActionTextProperty);
             set => SetValue(ActionTextProperty, value);
+        }
+
+        public static readonly DependencyProperty ActionIconProperty =
+            DependencyProperty.Register(nameof(ActionIcon), typeof(Geometry), typeof(SettingActionRow));
+
+        public Geometry? ActionIcon
+        {
+            get => (Geometry?)GetValue(ActionIconProperty);
+            set => SetValue(ActionIconProperty, value);
         }
 
         public static readonly DependencyProperty CommandProperty =

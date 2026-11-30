@@ -23,7 +23,7 @@ public class StartupSourceModeTests
                 cfg.Session.ActivePowerMode = 5;
                 cfg.Session.AcPowerMode = 4;
                 cfg.Session.BatteryPowerMode = 6;
-                cfg.Games.Enabled = false;
+                cfg.Games.Profiles.Clear();
             });
             using var vm = new MainViewModel(new SourceHardware(source));
             Assert.AreEqual(expected, vm.ActivePowerMode);

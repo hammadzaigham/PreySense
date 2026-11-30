@@ -42,13 +42,30 @@ Write-Host "Building PreySense.GameBar ($Configuration|$Platform)..." -Foregroun
 
 $appxPackagesDir = Join-Path $projectDir "AppPackages"
 
-& $msbuild $csprojPath `
-    /t:Restore,Build `
-    /p:Configuration=$Configuration `
-    /p:Platform=$Platform `
-    /p:UapAppxPackageBuildMode=SideloadOnly `
-    /p:AppxPackageSigningEnabled=false `
-    /p:AppxPackageDir="$appxPackagesDir\"
+$msbuildArgs = @(
+    $csprojPath
+    "/t:Restore,Build"
+    "/p:Configuration=$Configuration"
+    "/p:Platform=$Platform"
+    "/p:UapAppxPackageBuildMode=SideloadOnly"
+    "/p:AppxPackageSigningEnabled=false"
+    "/p:AppxPackageDir=$appxPackagesDir\"
+)
+
+$uapPlatformsRoot = Join-Path ${env:ProgramFiles(x86)} "Windows Kits\10\Platforms\UAP"
+$preferredSdk = "10.0.22621.0"
+if (-not (Test-Path (Join-Path $uapPlatformsRoot $preferredSdk)) -and (Test-Path $uapPlatformsRoot)) {
+    $fallbackSdk = Get-ChildItem -Path $uapPlatformsRoot -Directory |
+        Where-Object { $_.Name -match '^\d+\.\d+\.\d+\.\d+$' } |
+        Sort-Object { [version]$_.Name } -Descending |
+        Select-Object -First 1
+    if ($fallbackSdk) {
+        Write-Host "Windows SDK $preferredSdk not found; using installed UAP SDK $($fallbackSdk.Name)." -ForegroundColor Yellow
+        $msbuildArgs += "/p:TargetPlatformVersion=$($fallbackSdk.Name)"
+    }
+}
+
+& $msbuild @msbuildArgs
 
 if ($LASTEXITCODE -ne 0) {
     throw "MSBuild failed with exit code $LASTEXITCODE."

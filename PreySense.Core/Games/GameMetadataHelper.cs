@@ -1,5 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
 
 namespace PreySense.Core.Games;
 
@@ -12,6 +14,17 @@ public sealed record GameExecutableMetadata(
     string? ProductName,
     string? FileDescription,
     string? CompanyName);
+
+/// <summary>
+/// Resolved target details from a Windows .lnk shortcut file.
+/// </summary>
+public sealed record ShortcutTargetInfo(
+    string TargetPath,
+    string? WorkingDirectory,
+    string? Arguments,
+    string? Description,
+    string? IconLocation,
+    int IconIndex);
 
 /// <summary>
 /// Extracts display name, working directory, and icon data from Windows executables
@@ -30,27 +43,133 @@ public static class GameMetadataHelper
         if (string.IsNullOrWhiteSpace(executablePath))
             return new GameExecutableMetadata(string.Empty, null, null, null, null);
 
-        string? workingDir = GetWorkingDirectory(executablePath);
-        string fallbackName = Path.GetFileNameWithoutExtension(executablePath);
-        if (string.IsNullOrWhiteSpace(fallbackName))
-            fallbackName = Path.GetFileName(executablePath);
+        string resolvedPath = executablePath.Trim();
+        string? workingDirOverride = null;
+        string? shortcutDescription = null;
 
-        if (!File.Exists(executablePath))
-            return new GameExecutableMetadata(fallbackName, workingDir, null, null, null);
+        if (resolvedPath.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+        {
+            var shortcut = ResolveShortcut(resolvedPath);
+            if (shortcut != null && !string.IsNullOrWhiteSpace(shortcut.TargetPath))
+            {
+                resolvedPath = shortcut.TargetPath;
+                workingDirOverride = shortcut.WorkingDirectory;
+                shortcutDescription = shortcut.Description;
+            }
+        }
+
+        string? workingDir = !string.IsNullOrWhiteSpace(workingDirOverride)
+            ? workingDirOverride
+            : GetWorkingDirectory(resolvedPath);
+        string fallbackName = Path.GetFileNameWithoutExtension(executablePath.Trim());
+        if (string.IsNullOrWhiteSpace(fallbackName))
+            fallbackName = Path.GetFileName(resolvedPath);
+
+        if (!File.Exists(resolvedPath))
+            return new GameExecutableMetadata(shortcutDescription ?? fallbackName, workingDir, null, null, null);
 
         try
         {
-            var info = FileVersionInfo.GetVersionInfo(executablePath);
+            var info = FileVersionInfo.GetVersionInfo(resolvedPath);
             string? product = CleanMetadataString(info.ProductName);
             string? description = CleanMetadataString(info.FileDescription);
             string? company = CleanMetadataString(info.CompanyName);
 
-            string displayName = product ?? description ?? fallbackName;
+            string displayName = product ?? description ?? shortcutDescription ?? fallbackName;
             return new GameExecutableMetadata(displayName, workingDir, product, description, company);
         }
         catch
         {
-            return new GameExecutableMetadata(fallbackName, workingDir, null, null, null);
+            return new GameExecutableMetadata(shortcutDescription ?? fallbackName, workingDir, null, null, null);
+        }
+    }
+
+    /// <summary>
+    /// Resolves a Windows .lnk shortcut using COM IShellLinkW and IPersistFile.
+    /// </summary>
+    public static ShortcutTargetInfo? ResolveShortcut(string? shortcutPath)
+    {
+        if (string.IsNullOrWhiteSpace(shortcutPath))
+            return null;
+
+        string trimmed = shortcutPath.Trim();
+        if (!trimmed.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(trimmed);
+        }
+        catch
+        {
+            return null;
+        }
+
+        if (!File.Exists(fullPath))
+            return null;
+
+        object? shellLinkObj = null;
+        try
+        {
+            var shellLinkType = Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046"));
+            if (shellLinkType == null)
+                return null;
+
+            shellLinkObj = Activator.CreateInstance(shellLinkType);
+            if (shellLinkObj is not IPersistFile persistFile || shellLinkObj is not IShellLinkW shellLink)
+                return null;
+
+            const int stgmRead = 0;
+            persistFile.Load(fullPath, stgmRead);
+
+            var targetBuffer = new StringBuilder(1024);
+            _ = shellLink.GetPath(targetBuffer, targetBuffer.Capacity, IntPtr.Zero, 0);
+            string targetPath = CleanMetadataString(targetBuffer.ToString()) ?? string.Empty;
+            if (targetPath.Length > 0)
+                targetPath = Environment.ExpandEnvironmentVariables(targetPath);
+
+            var workingDirBuffer = new StringBuilder(1024);
+            _ = shellLink.GetWorkingDirectory(workingDirBuffer, workingDirBuffer.Capacity);
+            string? workingDir = CleanMetadataString(workingDirBuffer.ToString());
+            if (!string.IsNullOrWhiteSpace(workingDir))
+                workingDir = Environment.ExpandEnvironmentVariables(workingDir);
+            else if (targetPath.Length > 0)
+                workingDir = GetWorkingDirectory(targetPath);
+
+            var argsBuffer = new StringBuilder(2048);
+            _ = shellLink.GetArguments(argsBuffer, argsBuffer.Capacity);
+            string? arguments = CleanMetadataString(argsBuffer.ToString());
+
+            var descBuffer = new StringBuilder(1024);
+            _ = shellLink.GetDescription(descBuffer, descBuffer.Capacity);
+            string? description = CleanMetadataString(descBuffer.ToString());
+
+            var iconBuffer = new StringBuilder(1024);
+            _ = shellLink.GetIconLocation(iconBuffer, iconBuffer.Capacity, out int iconIndex);
+            string? iconLocation = CleanMetadataString(iconBuffer.ToString());
+            if (!string.IsNullOrWhiteSpace(iconLocation))
+                iconLocation = Environment.ExpandEnvironmentVariables(iconLocation);
+
+            if (string.IsNullOrWhiteSpace(targetPath))
+                return null;
+
+            return new ShortcutTargetInfo(
+                targetPath,
+                workingDir,
+                arguments,
+                description,
+                iconLocation,
+                iconIndex);
+        }
+        catch
+        {
+            return null;
+        }
+        finally
+        {
+            if (shellLinkObj != null && Marshal.IsComObject(shellLinkObj))
+                Marshal.ReleaseComObject(shellLinkObj);
         }
     }
 
@@ -84,7 +203,29 @@ public static class GameMetadataHelper
     /// </summary>
     public static byte[]? ExtractIconBytes(string executablePath, int desiredSize = 48)
     {
-        if (string.IsNullOrWhiteSpace(executablePath) || !File.Exists(executablePath))
+        if (string.IsNullOrWhiteSpace(executablePath))
+            return null;
+
+        string iconSource = executablePath.Trim();
+        int iconIndex = 0;
+        if (iconSource.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase))
+        {
+            var shortcut = ResolveShortcut(iconSource);
+            if (shortcut != null)
+            {
+                if (!string.IsNullOrWhiteSpace(shortcut.IconLocation) && File.Exists(shortcut.IconLocation))
+                {
+                    iconSource = shortcut.IconLocation;
+                    iconIndex = shortcut.IconIndex;
+                }
+                else if (!string.IsNullOrWhiteSpace(shortcut.TargetPath))
+                {
+                    iconSource = shortcut.TargetPath;
+                }
+            }
+        }
+
+        if (!File.Exists(iconSource))
             return null;
 
         int size = Math.Clamp(desiredSize, 16, 256);
@@ -94,7 +235,7 @@ public static class GameMetadataHelper
         {
             IntPtr[] icons = new IntPtr[1];
             uint[] ids = new uint[1];
-            uint extracted = PrivateExtractIconsW(executablePath, 0, size, size, icons, ids, 1, 0);
+            uint extracted = PrivateExtractIconsW(iconSource, iconIndex, size, size, icons, ids, 1, 0);
             if (extracted > 0 && icons[0] != IntPtr.Zero)
             {
                 hIcon = icons[0];
@@ -103,7 +244,7 @@ public static class GameMetadataHelper
             {
                 IntPtr[] large = new IntPtr[1];
                 IntPtr[] small = new IntPtr[1];
-                uint count = ExtractIconExW(executablePath, 0, large, small, 1);
+                uint count = ExtractIconExW(iconSource, iconIndex, large, small, 1);
                 if (count > 0)
                 {
                     if (large[0] != IntPtr.Zero)
@@ -356,6 +497,47 @@ public static class GameMetadataHelper
         [Out] byte[] lpvBits,
         ref BITMAPINFO lpbmi,
         uint usage);
+
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellLinkW
+    {
+        [PreserveSig]
+        int GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, IntPtr pfd, uint fFlags);
+        [PreserveSig]
+        int GetIDList(out IntPtr ppidl);
+        [PreserveSig]
+        int SetIDList(IntPtr pidl);
+        [PreserveSig]
+        int GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cchMaxName);
+        [PreserveSig]
+        int SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        [PreserveSig]
+        int GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cchMaxPath);
+        [PreserveSig]
+        int SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+        [PreserveSig]
+        int GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cchMaxPath);
+        [PreserveSig]
+        int SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+        [PreserveSig]
+        int GetHotkey(out short pwHotkey);
+        [PreserveSig]
+        int SetHotkey(short wHotkey);
+        [PreserveSig]
+        int GetShowCmd(out int piShowCmd);
+        [PreserveSig]
+        int SetShowCmd(int iShowCmd);
+        [PreserveSig]
+        int GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cchIconPath, out int piIcon);
+        [PreserveSig]
+        int SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+        [PreserveSig]
+        int SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
+        [PreserveSig]
+        int Resolve(IntPtr hwnd, uint fFlags);
+        [PreserveSig]
+        int SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+    }
 
     [DllImport("gdi32.dll")]
     private static extern bool DeleteObject(IntPtr hObject);
