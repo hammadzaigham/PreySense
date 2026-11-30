@@ -18,7 +18,13 @@ namespace PreySense.GameBar
             InitializeComponent();
             ViewModel = new WidgetViewModel();
             DataContext = ViewModel;
+            Loaded += MainPage_Loaded;
             Unloaded += MainPage_Unloaded;
+            if (Application.Current != null)
+            {
+                Application.Current.Suspending += App_Suspending;
+                Application.Current.Resuming += App_Resuming;
+            }
         }
 
         public WidgetViewModel ViewModel { get; }
@@ -48,9 +54,14 @@ namespace PreySense.GameBar
             _widget.CompactModeEnabledChanged += Widget_CompactModeEnabledChanged;
             _widget.PinnedChanged += Widget_PinnedChanged;
             _widget.WindowBoundsChanged += Widget_WindowBoundsChanged;
+            _widget.VisibleChanged += Widget_VisibleChanged;
             _widget.CloseRequested += Widget_CloseRequested;
 
             SyncWidgetState();
+            if (_widget.Visible)
+            {
+                _ = ViewModel.ConnectAndSyncAsync();
+            }
         }
 
         private void DetachWidget()
@@ -63,13 +74,46 @@ namespace PreySense.GameBar
             _widget.CompactModeEnabledChanged -= Widget_CompactModeEnabledChanged;
             _widget.PinnedChanged -= Widget_PinnedChanged;
             _widget.WindowBoundsChanged -= Widget_WindowBoundsChanged;
+            _widget.VisibleChanged -= Widget_VisibleChanged;
             _widget.CloseRequested -= Widget_CloseRequested;
             _widget = null;
         }
 
+        private async void MainPage_Loaded(object sender, RoutedEventArgs e)
+        {
+            if (_widget == null)
+            {
+                await ViewModel.ConnectAndSyncAsync();
+            }
+        }
+
         private void MainPage_Unloaded(object sender, RoutedEventArgs e)
         {
+            Loaded -= MainPage_Loaded;
+            Unloaded -= MainPage_Unloaded;
+            if (Application.Current != null)
+            {
+                Application.Current.Suspending -= App_Suspending;
+                Application.Current.Resuming -= App_Resuming;
+            }
             DetachWidget();
+            ViewModel.Dispose();
+        }
+
+        private void App_Suspending(object sender, Windows.ApplicationModel.SuspendingEventArgs e)
+        {
+            ViewModel.Disconnect();
+        }
+
+        private async void App_Resuming(object sender, object e)
+        {
+            await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, async () =>
+            {
+                if (_widget == null || _widget.Visible)
+                {
+                    await ViewModel.ConnectAndSyncAsync();
+                }
+            });
         }
 
         private void SyncWidgetState()
@@ -117,8 +161,29 @@ namespace PreySense.GameBar
             });
         }
 
+        private async void Widget_VisibleChanged(XboxGameBarWidget sender, object args)
+        {
+            await Dispatcher.RunAsync(CoreDispatcherPriority.Normal, async () =>
+            {
+                if (_widget == null)
+                {
+                    return;
+                }
+
+                if (_widget.Visible)
+                {
+                    await ViewModel.ConnectAndSyncAsync();
+                }
+                else
+                {
+                    ViewModel.Disconnect();
+                }
+            });
+        }
+
         private void Widget_CloseRequested(XboxGameBarWidget sender, XboxGameBarWidgetCloseRequestedEventArgs args)
         {
+            ViewModel.Disconnect();
             DetachWidget();
         }
 

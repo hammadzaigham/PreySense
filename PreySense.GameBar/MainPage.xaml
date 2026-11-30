@@ -5,6 +5,8 @@
     xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
     xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
     mc:Ignorable="d"
+    RequestedTheme="Dark"
+    FontFamily="{StaticResource AppFontFamily}"
     Background="{StaticResource WindowBgBrush}"
     Foreground="{StaticResource TextPrimaryBrush}"
     XYFocusKeyboardNavigation="Enabled">
@@ -37,33 +39,90 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <!-- Prototype Simulated-State Banner -->
+        <!-- Widget Header & IPC Connection Banner -->
         <Border Grid.Row="0"
-                Background="{StaticResource WarningSurfaceBrush}"
-                BorderBrush="{StaticResource WarningBorderBrush}"
+                Background="{StaticResource CardBgBrush}"
+                BorderBrush="{StaticResource BorderSecondBrush}"
                 BorderThickness="0,0,0,1"
-                Padding="12,7">
+                Padding="12,8">
             <Grid>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <Viewbox Width="14" Height="14" Margin="0,0,8,0" VerticalAlignment="Center">
-                    <Path Data="{StaticResource Lucide.TriangleAlert}"
-                          Width="24" Height="24"
-                          Stroke="{StaticResource WarningTextBrush}"
-                          StrokeThickness="2"
-                          StrokeStartLineCap="Round"
-                          StrokeEndLineCap="Round"
-                          StrokeLineJoin="Round" />
-                </Viewbox>
-                <TextBlock Grid.Column="1"
-                           Text="{Binding PrototypeBannerText}"
-                           Foreground="{StaticResource WarningTextBrush}"
-                           FontSize="11"
-                           FontWeight="SemiBold"
-                           TextWrapping="Wrap"
-                           VerticalAlignment="Center" />
+
+                <Image Grid.Column="0"
+                       Source="ms-appx:///Assets/PreySenseLogo.png"
+                       Width="24"
+                       Height="24"
+                       Margin="0,0,10,0"
+                       VerticalAlignment="Center" />
+
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock Text="PreySense"
+                               FontSize="13"
+                               FontWeight="Bold"
+                               Foreground="{StaticResource TextPrimaryBrush}" />
+
+                    <!-- Connected status -->
+                    <StackPanel Orientation="Horizontal"
+                                Visibility="{Binding IsConnected, Converter={StaticResource BoolToVis}}">
+                        <Ellipse Width="7"
+                                 Height="7"
+                                 Fill="{StaticResource SuccessBorderBrush}"
+                                 Margin="0,0,6,0"
+                                 VerticalAlignment="Center" />
+                        <TextBlock Text="{Binding ConnectionBannerText}"
+                                   Foreground="{StaticResource SuccessTextBrush}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <!-- Preview / Disconnected status -->
+                    <StackPanel Orientation="Horizontal"
+                                Visibility="{Binding IsPreviewMode, Converter={StaticResource BoolToVis}}">
+                        <Viewbox Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
+                            <Path Data="{StaticResource Lucide.TriangleAlert}"
+                                  Width="24" Height="24"
+                                  Stroke="{StaticResource WarningTextBrush}"
+                                  StrokeThickness="2"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round" />
+                        </Viewbox>
+                        <TextBlock Text="{Binding ConnectionBannerText}"
+                                   Foreground="{StaticResource WarningTextBrush}"
+                                   FontSize="11"
+                                   FontWeight="SemiBold"
+                                   TextWrapping="Wrap"
+                                   VerticalAlignment="Center" />
+                    </StackPanel>
+                </StackPanel>
+
+                <Button Grid.Column="2"
+                        Style="{StaticResource ControllerActionButtonStyle}"
+                        MinHeight="30"
+                        Padding="10,4"
+                        Margin="8,0,0,0"
+                        Command="{Binding ReconnectCommand}"
+                        Visibility="{Binding IsPreviewMode, Converter={StaticResource BoolToVis}}"
+                        AutomationProperties.Name="Reconnect to PreySense"
+                        TabIndex="5">
+                    <StackPanel Orientation="Horizontal">
+                        <Viewbox Width="12" Height="12" Margin="0,0,5,0">
+                            <Path Data="{StaticResource Lucide.RotateCcw}"
+                                  Width="24" Height="24"
+                                  Stroke="{StaticResource IconForegroundBrush}"
+                                  StrokeThickness="1.85"
+                                  StrokeStartLineCap="Round"
+                                  StrokeEndLineCap="Round"
+                                  StrokeLineJoin="Round" />
+                        </Viewbox>
+                        <TextBlock Text="Reconnect" FontSize="11" />
+                    </StackPanel>
+                </Button>
             </Grid>
         </Border>
 
@@ -145,8 +204,9 @@
                                        TextWrapping="Wrap" />
                         </Border>
 
-                        <!-- Prototype Session Simulator Toggle -->
-                        <Grid Margin="0,0,0,8">
+                        <!-- Preview Mode Session Simulator Toggle -->
+                        <Grid Margin="0,0,0,8"
+                              Visibility="{Binding IsPreviewMode, Converter={StaticResource BoolToVis}}">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
@@ -264,57 +324,77 @@
 
                             <Button Grid.Row="0" Grid.Column="0"
                                     Click="ModeEco_Click"
-                                    Style="{StaticResource ControllerActionButtonStyle}"
+                                    Style="{StaticResource ModeTileButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     TabIndex="30">
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse Width="7" Height="7" Fill="{StaticResource ModeEcoBrush}" Margin="0,0,5,0" Visibility="{Binding IsEcoMode, Converter={StaticResource BoolToVis}}" />
-                                    <TextBlock Text="Eco" />
-                                </StackPanel>
+                                <Grid>
+                                    <Border CornerRadius="5" BorderBrush="{StaticResource BorderSecondBrush}" BorderThickness="1" />
+                                    <Border CornerRadius="5" Background="{StaticResource ControlSelectedBrush}" BorderBrush="{StaticResource ModeEcoBrush}" BorderThickness="2" Visibility="{Binding IsEcoMode, Converter={StaticResource BoolToVis}}" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,6">
+                                        <Ellipse Width="7" Height="7" Fill="{StaticResource ModeEcoBrush}" Margin="0,0,5,0" Visibility="{Binding IsEcoMode, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Text="Eco" />
+                                    </StackPanel>
+                                </Grid>
                             </Button>
 
                             <Button Grid.Row="0" Grid.Column="2"
                                     Click="ModeQuiet_Click"
-                                    Style="{StaticResource ControllerActionButtonStyle}"
+                                    Style="{StaticResource ModeTileButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     TabIndex="31">
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse Width="7" Height="7" Fill="{StaticResource ModeQuietBrush}" Margin="0,0,5,0" Visibility="{Binding IsQuietMode, Converter={StaticResource BoolToVis}}" />
-                                    <TextBlock Text="Quiet" />
-                                </StackPanel>
+                                <Grid>
+                                    <Border CornerRadius="5" BorderBrush="{StaticResource BorderSecondBrush}" BorderThickness="1" />
+                                    <Border CornerRadius="5" Background="{StaticResource ControlSelectedBrush}" BorderBrush="{StaticResource ModeQuietBrush}" BorderThickness="2" Visibility="{Binding IsQuietMode, Converter={StaticResource BoolToVis}}" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,6">
+                                        <Ellipse Width="7" Height="7" Fill="{StaticResource ModeQuietBrush}" Margin="0,0,5,0" Visibility="{Binding IsQuietMode, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Text="Quiet" />
+                                    </StackPanel>
+                                </Grid>
                             </Button>
 
                             <Button Grid.Row="0" Grid.Column="4"
                                     Click="ModeBalanced_Click"
-                                    Style="{StaticResource ControllerActionButtonStyle}"
+                                    Style="{StaticResource ModeTileButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     TabIndex="32">
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse Width="7" Height="7" Fill="{StaticResource ModeBalancedBrush}" Margin="0,0,5,0" Visibility="{Binding IsBalancedMode, Converter={StaticResource BoolToVis}}" />
-                                    <TextBlock Text="Balanced" />
-                                </StackPanel>
+                                <Grid>
+                                    <Border CornerRadius="5" BorderBrush="{StaticResource BorderSecondBrush}" BorderThickness="1" />
+                                    <Border CornerRadius="5" Background="{StaticResource ControlSelectedBrush}" BorderBrush="{StaticResource ModeBalancedBrush}" BorderThickness="2" Visibility="{Binding IsBalancedMode, Converter={StaticResource BoolToVis}}" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,6">
+                                        <Ellipse Width="7" Height="7" Fill="{StaticResource ModeBalancedBrush}" Margin="0,0,5,0" Visibility="{Binding IsBalancedMode, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Text="Balanced" />
+                                    </StackPanel>
+                                </Grid>
                             </Button>
 
                             <Button Grid.Row="2" Grid.Column="0" Grid.ColumnSpan="2"
                                     Click="ModePerformance_Click"
-                                    Style="{StaticResource ControllerActionButtonStyle}"
+                                    Style="{StaticResource ModeTileButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     TabIndex="33">
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse Width="7" Height="7" Fill="{StaticResource ModePerformanceBrush}" Margin="0,0,5,0" Visibility="{Binding IsPerformanceMode, Converter={StaticResource BoolToVis}}" />
-                                    <TextBlock Text="Performance" />
-                                </StackPanel>
+                                <Grid>
+                                    <Border CornerRadius="5" BorderBrush="{StaticResource BorderSecondBrush}" BorderThickness="1" />
+                                    <Border CornerRadius="5" Background="{StaticResource ControlSelectedBrush}" BorderBrush="{StaticResource ModePerformanceBrush}" BorderThickness="2" Visibility="{Binding IsPerformanceMode, Converter={StaticResource BoolToVis}}" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,6">
+                                        <Ellipse Width="7" Height="7" Fill="{StaticResource ModePerformanceBrush}" Margin="0,0,5,0" Visibility="{Binding IsPerformanceMode, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Text="Performance" />
+                                    </StackPanel>
+                                </Grid>
                             </Button>
 
                             <Button Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="3"
                                     Click="ModeTurbo_Click"
-                                    Style="{StaticResource ControllerActionButtonStyle}"
+                                    Style="{StaticResource ModeTileButtonStyle}"
                                     HorizontalAlignment="Stretch"
                                     TabIndex="34">
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse Width="7" Height="7" Fill="{StaticResource ModeTurboBrush}" Margin="0,0,5,0" Visibility="{Binding IsTurboMode, Converter={StaticResource BoolToVis}}" />
-                                    <TextBlock Text="Turbo" />
-                                </StackPanel>
+                                <Grid>
+                                    <Border CornerRadius="5" BorderBrush="{StaticResource BorderSecondBrush}" BorderThickness="1" />
+                                    <Border CornerRadius="5" Background="{StaticResource ControlSelectedBrush}" BorderBrush="{StaticResource ModeTurboBrush}" BorderThickness="2" Visibility="{Binding IsTurboMode, Converter={StaticResource BoolToVis}}" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,6">
+                                        <Ellipse Width="7" Height="7" Fill="{StaticResource ModeTurboBrush}" Margin="0,0,5,0" Visibility="{Binding IsTurboMode, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Text="Turbo" />
+                                    </StackPanel>
+                                </Grid>
                             </Button>
                         </Grid>
                     </StackPanel>
@@ -330,21 +410,16 @@
                             <TextBlock Text="Power &amp; Boost" Style="{StaticResource SectionTitleStyle}" />
                         </StackPanel>
 
-                        <!-- CPU Turbo Boost Toggle -->
-                        <Grid Margin="0,0,0,8">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*" />
-                                <ColumnDefinition Width="Auto" />
-                            </Grid.ColumnDefinitions>
-                            <StackPanel VerticalAlignment="Center">
-                                <TextBlock Text="CPU Turbo Boost" Style="{StaticResource LabelTextStyle}" />
-                                <TextBlock Text="{Binding CpuBoostPolicyLabel}" Style="{StaticResource MutedCaptionStyle}" />
-                            </StackPanel>
-                            <ToggleSwitch Grid.Column="1"
-                                          Style="{StaticResource PreyToggleSwitchStyle}"
-                                          IsOn="{Binding CpuBoostEnabled, Mode=TwoWay}"
-                                          TabIndex="40" />
-                        </Grid>
+                        <!-- CPU Turbo Boost Dropdown (7 PERFBOOSTMODE options) -->
+                        <StackPanel Margin="0,0,0,8">
+                            <TextBlock Text="CPU Turbo Boost" Style="{StaticResource LabelTextStyle}" Margin="0,0,0,4" />
+                            <ComboBox Style="{StaticResource PreyComboBoxStyle}"
+                                      HorizontalAlignment="Stretch"
+                                      ItemsSource="{Binding CpuBoostPolicyOptions}"
+                                      SelectedIndex="{Binding CpuBoostPolicyIndex, Mode=TwoWay}"
+                                      AutomationProperties.Name="CPU Turbo Boost"
+                                      TabIndex="40" />
+                        </StackPanel>
 
                         <!-- CPU Sustained Power Limit (PL1): 5-300 W, step 5 W -->
                         <StackPanel Margin="0,0,0,8">
@@ -414,23 +489,35 @@
                                 <ColumnDefinition Width="6" />
                                 <ColumnDefinition Width="*" />
                             </Grid.ColumnDefinitions>
-                            <Button Grid.Column="0" Click="FanAuto_Click" Style="{StaticResource ControllerActionButtonStyle}" HorizontalAlignment="Stretch" TabIndex="50">
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse Width="7" Height="7" Fill="{StaticResource AccentBrush}" Margin="0,0,5,0" Visibility="{Binding IsAutoFanMode, Converter={StaticResource BoolToVis}}" />
-                                    <TextBlock Text="Auto" />
-                                </StackPanel>
+                            <Button Grid.Column="0" Click="FanAuto_Click" Style="{StaticResource ModeTileButtonStyle}" HorizontalAlignment="Stretch" TabIndex="50">
+                                <Grid>
+                                    <Border CornerRadius="5" BorderBrush="{StaticResource BorderSecondBrush}" BorderThickness="1" />
+                                    <Border CornerRadius="5" Background="{StaticResource ControlSelectedBrush}" BorderBrush="{StaticResource AccentBrush}" BorderThickness="2" Visibility="{Binding IsAutoFanMode, Converter={StaticResource BoolToVis}}" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,6">
+                                        <Ellipse Width="7" Height="7" Fill="{StaticResource AccentBrush}" Margin="0,0,5,0" Visibility="{Binding IsAutoFanMode, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Text="Auto" />
+                                    </StackPanel>
+                                </Grid>
                             </Button>
-                            <Button Grid.Column="2" Click="FanMax_Click" Style="{StaticResource ControllerActionButtonStyle}" HorizontalAlignment="Stretch" TabIndex="51">
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse Width="7" Height="7" Fill="{StaticResource AccentBrush}" Margin="0,0,5,0" Visibility="{Binding IsMaxFanMode, Converter={StaticResource BoolToVis}}" />
-                                    <TextBlock Text="Max" />
-                                </StackPanel>
+                            <Button Grid.Column="2" Click="FanMax_Click" Style="{StaticResource ModeTileButtonStyle}" HorizontalAlignment="Stretch" TabIndex="51">
+                                <Grid>
+                                    <Border CornerRadius="5" BorderBrush="{StaticResource BorderSecondBrush}" BorderThickness="1" />
+                                    <Border CornerRadius="5" Background="{StaticResource ControlSelectedBrush}" BorderBrush="{StaticResource AccentBrush}" BorderThickness="2" Visibility="{Binding IsMaxFanMode, Converter={StaticResource BoolToVis}}" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,6">
+                                        <Ellipse Width="7" Height="7" Fill="{StaticResource AccentBrush}" Margin="0,0,5,0" Visibility="{Binding IsMaxFanMode, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Text="Max" />
+                                    </StackPanel>
+                                </Grid>
                             </Button>
-                            <Button Grid.Column="4" Click="FanCustom_Click" Style="{StaticResource ControllerActionButtonStyle}" HorizontalAlignment="Stretch" TabIndex="52">
-                                <StackPanel Orientation="Horizontal">
-                                    <Ellipse Width="7" Height="7" Fill="{StaticResource AccentBrush}" Margin="0,0,5,0" Visibility="{Binding IsCustomFanMode, Converter={StaticResource BoolToVis}}" />
-                                    <TextBlock Text="Custom" />
-                                </StackPanel>
+                            <Button Grid.Column="4" Click="FanCustom_Click" Style="{StaticResource ModeTileButtonStyle}" HorizontalAlignment="Stretch" TabIndex="52">
+                                <Grid>
+                                    <Border CornerRadius="5" BorderBrush="{StaticResource BorderSecondBrush}" BorderThickness="1" />
+                                    <Border CornerRadius="5" Background="{StaticResource ControlSelectedBrush}" BorderBrush="{StaticResource AccentBrush}" BorderThickness="2" Visibility="{Binding IsCustomFanMode, Converter={StaticResource BoolToVis}}" />
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="8,6">
+                                        <Ellipse Width="7" Height="7" Fill="{StaticResource AccentBrush}" Margin="0,0,5,0" Visibility="{Binding IsCustomFanMode, Converter={StaticResource BoolToVis}}" />
+                                        <TextBlock Text="Custom" />
+                                    </StackPanel>
+                                </Grid>
                             </Button>
                         </Grid>
 
@@ -512,16 +599,6 @@
                                 </Grid>
                             </StackPanel>
 
-                            <!-- CPU Boost Policy (7 PERFBOOSTMODE options) -->
-                            <StackPanel Margin="0,0,0,8">
-                                <TextBlock Text="CPU Boost Policy (PERFBOOSTMODE)" Style="{StaticResource LabelTextStyle}" Margin="0,0,0,4" />
-                                <ComboBox Style="{StaticResource PreyComboBoxStyle}"
-                                          HorizontalAlignment="Stretch"
-                                          ItemsSource="{Binding CpuBoostPolicyOptions}"
-                                          SelectedIndex="{Binding CpuBoostPolicyIndex, Mode=TwoWay}"
-                                          TabIndex="67" />
-                            </StackPanel>
-
                             <!-- Custom Fan Duty (0-100% CPU & GPU when Fan Mode = Custom) -->
                             <StackPanel Visibility="{Binding IsCustomFanMode, Converter={StaticResource BoolToVis}}">
                                 <StackPanel Margin="0,0,0,8">
@@ -575,7 +652,7 @@
                         </Viewbox>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <TextBlock Text="Show Performance Overlay" Style="{StaticResource LabelTextStyle}" />
-                            <TextBlock Text="Toggles PreySense's existing metrics overlay (simulated)" Style="{StaticResource MutedCaptionStyle}" />
+                            <TextBlock Text="{Binding OverlaySubtitleText}" Style="{StaticResource MutedCaptionStyle}" />
                         </StackPanel>
                         <ToggleSwitch Grid.Column="2"
                                       Style="{StaticResource PreyToggleSwitchStyle}"
