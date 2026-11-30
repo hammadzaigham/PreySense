@@ -214,7 +214,7 @@ namespace PreySense.Frontend.Services
                 LightingEngine.StopAndWait();
             // The view model already resolved the shared palette for the confirmed mode.
             // Reading firmware again here can return the previous mode during a transition.
-            _wmi.OemLighting.Apply(deviceId, settings);
+            _wmi.ApplyLightingDevice(deviceId, settings);
         }
 
         public void SetRgbAllZones(Color z1, Color z2, Color z3, Color z4) =>
