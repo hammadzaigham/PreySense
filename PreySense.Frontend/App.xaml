@@ -9,6 +9,7 @@
                 <ResourceDictionary Source="Styles/Colors.xaml" />
                 <ResourceDictionary Source="Styles/Typography.xaml" />
                 <ResourceDictionary Source="Styles/Spacing.xaml" />
+                <ResourceDictionary Source="Styles/LucideIcons.xaml" />
                 <ResourceDictionary Source="Styles/Controls.xaml" />
             </ResourceDictionary.MergedDictionaries>
             <Style x:Key="AppWindowRenderingStyle" TargetType="{x:Type Window}">

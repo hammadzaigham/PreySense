@@ -29,7 +29,13 @@
                     HorizontalAlignment="Center"
                     VerticalAlignment="Center">
             <Path x:Name="IconPathShape" Width="18" Height="18" Stretch="Uniform"
-                  Fill="{DynamicResource IconForegroundBrush}" VerticalAlignment="Center"/>
+                  Stroke="{DynamicResource IconForegroundBrush}"
+                  StrokeThickness="1.85"
+                  StrokeStartLineCap="Round"
+                  StrokeEndLineCap="Round"
+                  StrokeLineJoin="Round"
+                  Fill="Transparent"
+                  VerticalAlignment="Center"/>
             <TextBlock x:Name="ModeLabel" Text="Balanced" Margin="9,0,0,0"
                        Foreground="{DynamicResource TextPrimaryBrush}" TextAlignment="Center"
                        VerticalAlignment="Center" FontFamily="Segoe UI"

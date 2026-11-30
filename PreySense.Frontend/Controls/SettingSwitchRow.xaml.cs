@@ -15,13 +15,13 @@ namespace PreySense.Frontend.Controls
         public static readonly DependencyProperty IconProperty =
             DependencyProperty.Register(
                 nameof(Icon),
-                typeof(ImageSource),
+                typeof(Geometry),
                 typeof(SettingSwitchRow),
                 new PropertyMetadata(null));
 
-        public ImageSource? Icon
+        public Geometry? Icon
         {
-            get => (ImageSource?)GetValue(IconProperty);
+            get => (Geometry?)GetValue(IconProperty);
             set => SetValue(IconProperty, value);
         }
 

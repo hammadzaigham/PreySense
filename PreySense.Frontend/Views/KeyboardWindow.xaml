@@ -119,8 +119,8 @@
                                              Margin="{StaticResource StandardSectionMargin}"
                                              LeftText="Keyboard"
                                              RightText="Logo"
-                                             LeftIcon="pack://application:,,,/Resources/icons8-keyboard-32.png"
-                                             RightIcon="pack://application:,,,/Resources/icons8-laptop-32.png"
+                                             LeftIcon="{StaticResource Lucide.Keyboard}"
+                                             RightIcon="{StaticResource Lucide.Laptop}"
                                              SelectedIndex="{Binding SelectedLightingTab, Mode=TwoWay}"/>
 
                 <!-- Single EC keyboard idle timeout (no separate Cover Logo timeout). -->
@@ -129,7 +129,7 @@
                     <StackPanel>
                         <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <controls:ThemedIcon Source="pack://application:,,,/Resources/icons8-controls-32.png" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                <controls:ThemedIcon Data="{StaticResource Lucide.SlidersHorizontal}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                 <TextBlock Text="Backlight Timeout" Style="{StaticResource OriginalSectionTitleStyle}"/>
                             </StackPanel>
                             <TextBlock HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}">
@@ -187,7 +187,7 @@
                     <StackPanel>
                         <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}" Margin="0,0,0,2">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <controls:ThemedIcon Source="pack://application:,,,/Resources/icons8-brightness-32.png" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                <controls:ThemedIcon Data="{StaticResource Lucide.Sun}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                 <TextBlock Text="Brightness" Style="{StaticResource OriginalSectionTitleStyle}"/>
                             </StackPanel>
                             <TextBlock Text="{Binding Value, ElementName=SliderRgbBrightness, StringFormat='{}{0:0}%'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -320,7 +320,7 @@
                                 </Grid.RowDefinitions>
                                 <Grid Grid.Row="0" Margin="0,8,0,0">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <controls:ThemedIcon Source="pack://application:,,,/Resources/icons8-animation-32.png" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                        <controls:ThemedIcon Data="{StaticResource Lucide.Sparkles}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                         <TextBlock Text="Animation Speed" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <TextBlock Text="{Binding Value, ElementName=SliderKbdAnimSpeed, StringFormat='{}{0:0}'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -370,7 +370,7 @@
                                 </Grid.RowDefinitions>
                                 <Grid Grid.Row="0" Margin="0,8,0,0">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <controls:ThemedIcon Source="pack://application:,,,/Resources/icons8-animation-32.png" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                        <controls:ThemedIcon Data="{StaticResource Lucide.Sparkles}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                         <TextBlock Text="Animation Speed" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <TextBlock Text="{Binding Value, ElementName=SliderRgbSpeed, StringFormat='{}{0:0}'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -435,7 +435,7 @@
                         <StackPanel>
                             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}" Margin="0,0,0,2">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <controls:ThemedIcon Source="pack://application:,,,/Resources/icons8-brightness-32.png" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.Sun}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                     <TextBlock Text="Brightness" Style="{StaticResource OriginalSectionTitleStyle}"/>
                                 </StackPanel>
                                 <TextBlock Text="{Binding Value, ElementName=SliderCoverBrightness, StringFormat='{}{0:0}%'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -531,7 +531,7 @@
                         <StackPanel>
                             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}" Margin="0,0,0,2">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <controls:ThemedIcon Source="pack://application:,,,/Resources/icons8-animation-32.png" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.Sparkles}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                     <TextBlock Text="Animation Speed" Style="{StaticResource OriginalSectionTitleStyle}"/>
                                 </StackPanel>
                                 <TextBlock Text="{Binding Value, ElementName=SliderLogoAnimSpeed, StringFormat='{}{0:0}'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -590,7 +590,7 @@
                         <StackPanel>
                             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}" Margin="0,0,0,2">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <controls:ThemedIcon Source="pack://application:,,,/Resources/icons8-brightness-32.png" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.Sun}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                     <TextBlock Text="Brightness" Style="{StaticResource OriginalSectionTitleStyle}"/>
                                 </StackPanel>
                                 <TextBlock Text="{Binding Value, ElementName=SliderDeviceBrightness, StringFormat='{}{0:0}%'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
@@ -610,7 +610,7 @@
                         <StackPanel>
                             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}" Margin="0,0,0,2">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <controls:ThemedIcon Source="pack://application:,,,/Resources/icons8-animation-32.png" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.Sparkles}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
                                     <TextBlock Text="Animation Speed" Style="{StaticResource OriginalSectionTitleStyle}"/>
                                 </StackPanel>
                                 <TextBlock Text="{Binding Value, ElementName=SliderDeviceSpeed, StringFormat='{}{0:0}'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>

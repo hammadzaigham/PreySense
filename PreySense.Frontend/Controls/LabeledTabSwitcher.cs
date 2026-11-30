@@ -34,20 +34,20 @@ namespace PreySense.Frontend.Controls
         }
 
         public static readonly DependencyProperty LeftIconProperty =
-            DependencyProperty.Register(nameof(LeftIcon), typeof(ImageSource), typeof(LabeledTabSwitcher), new PropertyMetadata(null));
+            DependencyProperty.Register(nameof(LeftIcon), typeof(Geometry), typeof(LabeledTabSwitcher), new PropertyMetadata(null));
 
-        public System.Windows.Media.ImageSource? LeftIcon
+        public Geometry? LeftIcon
         {
-            get => (System.Windows.Media.ImageSource?)GetValue(LeftIconProperty);
+            get => (Geometry?)GetValue(LeftIconProperty);
             set => SetValue(LeftIconProperty, value);
         }
 
         public static readonly DependencyProperty RightIconProperty =
-            DependencyProperty.Register(nameof(RightIcon), typeof(System.Windows.Media.ImageSource), typeof(LabeledTabSwitcher), new PropertyMetadata(null));
+            DependencyProperty.Register(nameof(RightIcon), typeof(Geometry), typeof(LabeledTabSwitcher), new PropertyMetadata(null));
 
-        public System.Windows.Media.ImageSource? RightIcon
+        public Geometry? RightIcon
         {
-            get => (System.Windows.Media.ImageSource?)GetValue(RightIconProperty);
+            get => (Geometry?)GetValue(RightIconProperty);
             set => SetValue(RightIconProperty, value);
         }
 
