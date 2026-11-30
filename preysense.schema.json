@@ -30,11 +30,19 @@
         "ShowCpuBoostControl": { "type": "boolean", "default": true },
         "ShowCpuPowerLimitControl": { "type": "boolean", "default": true },
         "ShowGpuPowerLimitControl": { "type": "boolean", "default": true },
+        "ScanDirectories": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "ArtworkCacheEnabled": { "type": "boolean", "default": true },
+        "EnableGameBarIpc": { "type": "boolean", "default": true },
+        "SteamGridDbApiKey": { "type": ["string", "null"] },
         "Profiles": {
           "type": "array",
           "items": {
             "type": "object",
             "properties": {
+              "Id": { "type": "string" },
               "ExecutablePath": { "type": "string" },
               "DisplayName": { "type": "string" },
               "PowerMode": { "type": "integer", "enum": [0, 1, 4, 5, 6], "default": 5 },
@@ -46,7 +54,23 @@
               "ApplyGpuLimits": { "type": "boolean", "default": false },
               "GpuPowerCapWatts": { "type": ["integer", "null"], "minimum": 5, "maximum": 999 },
               "ApplyCpuBoost": { "type": "boolean", "default": false },
-              "CpuBoostMode": { "type": ["integer", "null"], "minimum": 0, "maximum": 6 }
+              "CpuBoostMode": { "type": ["integer", "null"], "minimum": 0, "maximum": 6 },
+              "RuntimeExecutables": {
+                "type": "array",
+                "items": { "type": "string" }
+              },
+              "LaunchTarget": { "type": ["string", "null"] },
+              "LaunchArguments": { "type": ["string", "null"] },
+              "WorkingDirectory": { "type": ["string", "null"] },
+              "RunAsAdministrator": { "type": "boolean", "default": false },
+              "SteamAppId": { "type": ["integer", "null"] },
+              "InstallDirectory": { "type": ["string", "null"] },
+              "CustomArtworkPath": { "type": ["string", "null"] },
+              "CachedArtworkPath": { "type": ["string", "null"] },
+              "ApplyFanSettings": { "type": "boolean", "default": false },
+              "FanMode": { "type": "integer", "minimum": 0, "maximum": 255, "default": 0 },
+              "ManualCpuFanPercent": { "type": "integer", "minimum": 0, "maximum": 100, "default": 0 },
+              "ManualGpuFanPercent": { "type": "integer", "minimum": 0, "maximum": 100, "default": 0 }
             }
           }
         }

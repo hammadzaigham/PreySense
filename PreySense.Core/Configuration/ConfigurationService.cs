@@ -323,7 +323,17 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException(nameof(config.Lighting.Cover.Speed), "Cover speed must be 0-100.");
 
             config.Games ??= new GamesConfig();
+            config.Games.ScanDirectories ??= new();
             config.Games.Profiles ??= new();
+            foreach (var profile in config.Games.Profiles)
+            {
+                if (profile != null)
+                {
+                    profile.RuntimeExecutables ??= new();
+                    if (string.IsNullOrWhiteSpace(profile.Id))
+                        profile.Id = Guid.NewGuid().ToString("D");
+                }
+            }
         }
 
         private static void ValidateModeTuning(string modeName, ModeTuningConfig mode)
@@ -397,7 +407,17 @@ namespace PreySense.Core.Configuration
                 loaded.Lighting ??= new LightingConfig();
                 loaded.Overlay ??= new OverlayConfig();
                 loaded.Games ??= new GamesConfig();
+                loaded.Games.ScanDirectories ??= new();
                 loaded.Games.Profiles ??= new();
+                foreach (var profile in loaded.Games.Profiles)
+                {
+                    if (profile != null)
+                    {
+                        profile.RuntimeExecutables ??= new();
+                        if (string.IsNullOrWhiteSpace(profile.Id))
+                            profile.Id = Guid.NewGuid().ToString("D");
+                    }
+                }
 
                 loaded.Tuning.Quiet ??= new ModeTuningConfig();
                 loaded.Tuning.Eco ??= new ModeTuningConfig();
