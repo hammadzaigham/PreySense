@@ -1,138 +1,487 @@
+using System.Collections.ObjectModel;
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Windows;
-using PreySense.Core.Driver;
+using System.Windows.Controls;
+using System.Windows.Input;
+using PreySense.Core.Configuration;
+using PreySense.Core.Games;
+using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
+using PreySense.Mode;
 
 namespace PreySense.Frontend.Views;
 
 public partial class GamesWindow : Window
 {
-    private bool _updatingEditor;
+    private readonly GameArtworkService _artworkService = new();
+    private readonly GameLauncher _gameLauncher = new();
+    private readonly ObservableCollection<GameCardRow> _cardRows = new();
+    private readonly List<GameCardItem> _allCardItems = new();
     private MainViewModel? _viewModel;
-
-    private void GameEnabled_Changed(object sender, RoutedEventArgs e)
-    {
-        if (sender is System.Windows.Controls.Primitives.ToggleButton { DataContext: PreySense.Mode.GameProfile game } toggle
-            && _viewModel is { } vm)
-        {
-            game.Enabled = toggle.IsChecked == true;
-            if (ReferenceEquals(vm.SelectedGameProfile, game)) vm.SelectedGameEnabled = game.Enabled;
-            if (IsLoaded && !_updatingEditor)
-                SaveSelectedProfileWithPendingInputs();
-        }
-    }
+    private CancellationTokenSource? _artworkCts;
+    private int _currentColumns = 3;
+    private bool _isClosed;
 
     public GamesWindow()
     {
         InitializeComponent();
-        MaxHeight = Math.Max(400, SystemParameters.WorkArea.Height - 48);
-        UpdateScrollLimit();
-        Loaded += async (_, _) =>
+
+        MaxHeight = Math.Max(440, SystemParameters.WorkArea.Height - 48);
+        GameRowsControl.ItemsSource = _cardRows;
+
+        Loaded += (_, _) =>
         {
+            UpdateResponsiveColumns();
+            RebuildLibraryItems();
+            StartArtworkLoadingIfVisible();
+        };
+
+        SizeChanged += (_, _) =>
+        {
+            if (UpdateResponsiveColumns())
+                RebuildRowsOnly();
+        };
+
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible)
+            {
+                SyncActiveSessionBadges();
+                StartArtworkLoadingIfVisible();
+            }
+            else
+            {
+                ReleaseArtworkAndCancelLoading();
+            }
+        };
+
+        DataContextChanged += (_, _) => AttachViewModel(DataContext as MainViewModel);
+
+        Closed += (_, _) =>
+        {
+            _isClosed = true;
+            DetachViewModel();
+            ReleaseArtworkAndCancelLoading();
+            _artworkService.Dispose();
+        };
+    }
+
+    private void AttachViewModel(MainViewModel? vm)
+    {
+        DetachViewModel();
+        _viewModel = vm;
+        if (_viewModel is null) return;
+
+        _viewModel.PropertyChanged += ViewModel_PropertyChanged;
+        _viewModel.GameProfiles.CollectionChanged += GameProfiles_CollectionChanged;
+        RebuildLibraryItems();
+        StartArtworkLoadingIfVisible();
+    }
+
+    private void DetachViewModel()
+    {
+        if (_viewModel is null) return;
+        _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
+        _viewModel.GameProfiles.CollectionChanged -= GameProfiles_CollectionChanged;
+        _viewModel = null;
+    }
+
+    private void ViewModel_PropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.GameModeStatus))
+        {
+            SyncActiveSessionBadges();
+            UpdateStatusBanner(_viewModel?.GameModeStatus);
+        }
+    }
+
+    private void GameProfiles_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        RebuildLibraryItems();
+        StartArtworkLoadingIfVisible();
+    }
+
+    private bool UpdateResponsiveColumns()
+    {
+        int nextColumns = ActualWidth >= 720 ? 3 : (ActualWidth >= 480 ? 2 : 1);
+        if (nextColumns == _currentColumns) return false;
+        _currentColumns = nextColumns;
+        return true;
+    }
+
+    private void RebuildLibraryItems()
+    {
+        _allCardItems.Clear();
+        if (_viewModel is not null)
+        {
+            foreach (var profile in _viewModel.GameProfiles)
+            {
+                if (profile is not null)
+                    _allCardItems.Add(new GameCardItem(profile));
+            }
+        }
+
+        SyncActiveSessionBadges();
+        RebuildRowsOnly();
+    }
+
+    private void RebuildRowsOnly()
+    {
+        string query = SearchBox?.Text?.Trim() ?? string.Empty;
+        int sortIndex = SortDropdown?.SelectedIndex ?? 0;
+
+        IEnumerable<GameCardItem> filtered = _allCardItems;
+        if (!string.IsNullOrEmpty(query))
+        {
+            filtered = filtered.Where(item =>
+                item.DisplayName.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                item.ModeTitle.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                item.SubtitleText.Contains(query, StringComparison.OrdinalIgnoreCase));
+        }
+
+        IOrderedEnumerable<GameCardItem> sorted = sortIndex switch
+        {
+            1 => filtered.OrderBy(i => i.Profile.PowerMode).ThenBy(i => i.DisplayName, StringComparer.OrdinalIgnoreCase),
+            2 => filtered.OrderByDescending(i => i.IsSteamGame).ThenBy(i => i.DisplayName, StringComparer.OrdinalIgnoreCase),
+            _ => filtered.OrderBy(i => i.DisplayName, StringComparer.OrdinalIgnoreCase)
+        };
+
+        var list = sorted.ToList();
+        _cardRows.Clear();
+
+        for (int i = 0; i < list.Count; i += _currentColumns)
+        {
+            int count = Math.Min(_currentColumns, list.Count - i);
+            _cardRows.Add(new GameCardRow(list.GetRange(i, count), _currentColumns));
+        }
+
+        int totalCount = _allCardItems.Count;
+        LibraryCountText.Text = string.IsNullOrEmpty(query)
+            ? $"{totalCount} {(totalCount == 1 ? "game" : "games")}"
+            : $"{list.Count} of {totalCount}";
+
+        if (list.Count == 0)
+        {
+            EmptyLibraryPanel.Visibility = Visibility.Visible;
+            EmptyLibraryTitle.Text = totalCount == 0 ? "No games in your library" : "No matching games";
+            EmptyLibrarySubtitle.Text = totalCount == 0
+                ? "Add a game executable, scan a folder, or import your Steam library to get started."
+                : "Try a different search term or clear your search filter.";
+        }
+        else
+        {
+            EmptyLibraryPanel.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void SyncActiveSessionBadges()
+    {
+        string activeName = _viewModel?.GameModeStatus?.Trim() ?? string.Empty;
+        foreach (var item in _allCardItems)
+        {
+            bool active = !string.IsNullOrEmpty(activeName) &&
+                          string.Equals(item.Profile.DisplayName, activeName, StringComparison.OrdinalIgnoreCase);
+            item.IsActiveSession = active;
+        }
+    }
+
+    private void StartArtworkLoadingIfVisible()
+    {
+        if (_isClosed || !IsVisible || _viewModel is null)
+            return;
+
+        CancelArtworkLoading();
+
+        var itemsToLoad = _allCardItems.Where(i => !i.HasArtwork).ToList();
+        if (itemsToLoad.Count == 0)
+            return;
+
+        var cts = new CancellationTokenSource();
+        _artworkCts = cts;
+        CancellationToken token = cts.Token;
+
+        var config = ConfigurationService.Instance.GetCurrent().Games ?? new GamesConfig();
+        config = config.Clone();
+        config.ArtworkCacheEnabled = _viewModel.ArtworkCacheEnabled;
+
+        _ = Task.Run(async () =>
+        {
+            using var gate = new SemaphoreSlim(4, 4);
+            var tasks = itemsToLoad.Select(async item =>
+            {
+                await gate.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    if (token.IsCancellationRequested) return;
+                    string? path = await _artworkService.ResolveArtworkAsync(item.Profile, config, token).ConfigureAwait(false);
+                    if (token.IsCancellationRequested || string.IsNullOrWhiteSpace(path)) return;
+
+                    var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(path, decodeWidth: 320);
+                    if (bitmap is null || token.IsCancellationRequested) return;
+
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        if (!token.IsCancellationRequested && !_isClosed && IsVisible)
+                            item.SetArtwork(bitmap);
+                    });
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex)
+                {
+                    AppLogger.Error($"Game artwork load failed for {item.DisplayName}: {ex.Message}");
+                }
+                finally
+                {
+                    gate.Release();
+                }
+            });
+
             try
             {
-                UpdateScrollLimit();
-                if (_viewModel is { } vm) await vm.RefreshGpuPowerCapAsync();
+                await Task.WhenAll(tasks).ConfigureAwait(false);
             }
-            catch (Exception ex)
-            {
-                AppLogger.Error($"GamesWindow_Loaded: {ex}");
-            }
-        };
-        IsVisibleChanged += (_, _) => { if (IsVisible) LoadGameControls(); };
-        DataContextChanged += (_, _) =>
-        {
-            if (_viewModel is not null) _viewModel.PropertyChanged -= ViewModelChanged;
-            _viewModel = DataContext as MainViewModel;
-            if (_viewModel is not null) _viewModel.PropertyChanged += ViewModelChanged;
-            LoadGameControls();
-        };
-        Closed += (_, _) => { if (_viewModel is not null) _viewModel.PropertyChanged -= ViewModelChanged; };
+            catch (OperationCanceledException) { }
+        }, token);
     }
 
-    private void UpdateScrollLimit()
+    private void CancelArtworkLoading()
     {
-        var available = new Size(Width, double.PositiveInfinity);
-        GamesTitleBar.Measure(available);
-        GamesFooter.Measure(available);
-        GamesScroll.MaxHeight = Math.Max(1, MaxHeight - GamesTitleBar.DesiredSize.Height - GamesFooter.DesiredSize.Height);
-        InvalidateMeasure();
-    }
-
-    private void ViewModelChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(MainViewModel.SelectedGameProfile) or nameof(MainViewModel.SelectedGameModeName)
-            or nameof(MainViewModel.GpuPowerCapState)) LoadGameControls();
-    }
-
-    private void LoadGameControls()
-    {
-        _updatingEditor = true;
         try
         {
-            var game = _viewModel?.SelectedGameProfile;
-            GameTauSlider.Maximum = CpuPowerLimitConfiguration.TauSliderMaximum;
-            GameTauSlider.Value = CpuPowerLimitConfiguration.TauStepIndex(game?.TauSeconds ?? 0);
-            var state = _viewModel?.GpuPowerCapState;
-            GameGpuPowerPanel.IsEnabled = state is not null;
-            GameGpuPowerCap.Minimum = state?.MinimumWatts ?? 5;
-            int? target = game is null ? null : _viewModel?.GetGameGpuCapTarget(game);
-            GameGpuPowerCap.Maximum = state?.MaximumWatts ?? Math.Max(5, game?.GpuPowerCapWatts ?? 5);
-            GameGpuPowerCap.Value = MainViewModel.SnapToFiveWatts(target ?? 5, (int)GameGpuPowerCap.Minimum, (int)GameGpuPowerCap.Maximum);
-            GameGpuPowerCap.ValueText = target.HasValue && (state is not null || game?.GpuPowerCapWatts.HasValue == true)
-                ? $"{GameGpuPowerCap.Value:0} W" : "—";
-            UpdateLabels();
+            _artworkCts?.Cancel();
+            _artworkCts?.Dispose();
         }
-        finally { _updatingEditor = false; }
-    }
-
-    private void UpdateLabels()
-    {
-        if (GameTauLabel is null) return;
-        int seconds = CpuPowerLimitConfiguration.TauSecondsForIndex((int)Math.Round(GameTauSlider.Value));
-        string tau = CpuPowerLimitConfiguration.FormatTauSelection(seconds);
-        GameTauLabel.Text = tau == "Off" ? Services.LocalizationService.Translate(tau) : tau;
-    }
-
-    private void GameTau_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        UpdateLabels();
-        if (!_updatingEditor && _viewModel?.SelectedGameProfile is { } game)
-            game.TauSeconds = CpuPowerLimitConfiguration.TauSecondsForIndex((int)Math.Round(GameTauSlider.Value));
-    }
-
-    private void GameGpuCap_DraftChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (!_updatingEditor)
+        catch { }
+        finally
         {
-            int watts = MainViewModel.SnapToFiveWatts(e.NewValue, (int)GameGpuPowerCap.Minimum, (int)GameGpuPowerCap.Maximum);
-            GameGpuPowerCap.ValueText = $"{watts} W";
+            _artworkCts = null;
         }
     }
 
-    private void GameGpuCap_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void ReleaseArtworkAndCancelLoading()
     {
-        GameGpuCap_DraftChanged(sender, e);
-        if (!_updatingEditor && _viewModel?.SelectedGameProfile is { } game)
-            game.GpuPowerCapWatts = MainViewModel.SnapToFiveWatts(e.NewValue, (int)GameGpuPowerCap.Minimum, (int)GameGpuPowerCap.Maximum);
+        CancelArtworkLoading();
+        foreach (var item in _allCardItems)
+            item.ClearArtwork();
     }
 
-    private void SaveSelectedProfileWithPendingInputs()
+    private void UpdateStatusBanner(string? message)
     {
-        GamePl1.CommitText();
-        GamePl2.CommitText();
-        if (_viewModel?.SelectedGameProfile is { } game)
+        if (string.IsNullOrWhiteSpace(message))
         {
-            if (game.ApplyGpuLimits && _viewModel?.GpuPowerCapState is not null)
-                game.GpuPowerCapWatts = (int)Math.Round(GameGpuPowerCap.Value);
-            game.CpuPl1Watts = double.IsFinite(GamePl1.Value) ? (int)Math.Round(GamePl1.Value) : null;
-            game.CpuPl2Watts = double.IsFinite(GamePl2.Value) ? (int)Math.Round(GamePl2.Value) : null;
+            WindowStatusText.Text = string.Empty;
+            WindowStatusText.Visibility = Visibility.Collapsed;
         }
-        _viewModel?.SaveSelectedGameProfile();
+        else
+        {
+            WindowStatusText.Text = message;
+            WindowStatusText.Visibility = Visibility.Visible;
+        }
     }
 
-    private void SaveGame_Click(object sender, RoutedEventArgs e)
+    private void AddGame_Click(object sender, RoutedEventArgs e)
     {
-        SaveSelectedProfileWithPendingInputs();
+        if (_viewModel is null) return;
+        bool prev = App.SuppressAutoHide;
+        App.SuppressAutoHide = true;
+        try
+        {
+            var picker = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = LocalizationService.Translate("Select a game executable"),
+                Filter = "Executable (*.exe)|*.exe",
+                CheckFileExists = true
+            };
+            if (picker.ShowDialog(this) != true) return;
+            var added = _viewModel.AddGameProfilePath(picker.FileName);
+            if (added is not null)
+                UpdateStatusBanner($"Added {added.DisplayName}.");
+        }
+        finally
+        {
+            App.SuppressAutoHide = prev;
+        }
+    }
+
+    private void ScanFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null) return;
+        var dialog = new GameDiscoveryDialog(GameDiscoveryMode.FolderScan, _viewModel) { Owner = this };
+        if (dialog.ShowDialog() == true && dialog.SelectedProfiles.Count > 0)
+        {
+            int added = _viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles);
+            UpdateStatusBanner($"Added {added} game(s) from folder scan.");
+        }
+    }
+
+    private void ImportSteam_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null) return;
+        var dialog = new GameDiscoveryDialog(GameDiscoveryMode.SteamImport, _viewModel) { Owner = this };
+        if (dialog.ShowDialog() == true && dialog.SelectedProfiles.Count > 0)
+        {
+            int added = _viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles);
+            UpdateStatusBanner($"Imported {added} Steam game(s).");
+        }
+    }
+
+    private void ClearCache_Click(object sender, RoutedEventArgs e)
+    {
+        ReleaseArtworkAndCancelLoading();
+        _artworkService.ClearCache();
+        _viewModel?.ClearCachedArtworkPaths();
+        StartArtworkLoadingIfVisible();
+        UpdateStatusBanner("Artwork cache cleared.");
+    }
+
+    private void ArtworkCache_Changed(object sender, RoutedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        ReleaseArtworkAndCancelLoading();
+        StartArtworkLoadingIfVisible();
+    }
+
+    private void SearchBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        ClearSearchButton.Visibility = string.IsNullOrEmpty(SearchBox.Text) ? Visibility.Collapsed : Visibility.Visible;
+        RebuildRowsOnly();
+    }
+
+    private void ClearSearch_Click(object sender, RoutedEventArgs e)
+    {
+        SearchBox.Text = string.Empty;
+        SearchBox.Focus();
+    }
+
+    private void SortDropdown_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (IsLoaded)
+            RebuildRowsOnly();
+    }
+
+    private void GameCard_Click(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: GameCardItem item })
+            OpenConfigForCard(item);
+    }
+
+    private void OpenConfigForCard(GameCardItem item)
+    {
+        if (_viewModel is null) return;
+        _viewModel.SelectedGameProfile = item.Profile;
+
+        bool prev = App.SuppressAutoHide;
+        App.SuppressAutoHide = true;
+        try
+        {
+            var configWindow = new GameConfigWindow(_viewModel, item.Profile) { Owner = this };
+            configWindow.ShowDialog();
+            if (configWindow.WasRemoved || configWindow.WasModified)
+            {
+                RebuildLibraryItems();
+                StartArtworkLoadingIfVisible();
+            }
+        }
+        finally
+        {
+            App.SuppressAutoHide = prev;
+        }
+    }
+
+    private void LaunchCard_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is FrameworkElement { DataContext: GameCardItem item })
+            LaunchProfile(item.Profile, runAsAdminOverride: null);
+    }
+
+    private void CardMoreActions_Click(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not Button btn) return;
+
+        FrameworkElement? current = btn;
+        while (current is not null && current.ContextMenu is null)
+            current = VisualTreeHelperParent(current);
+
+        if (current?.ContextMenu is { } menu)
+        {
+            menu.PlacementTarget = btn;
+            menu.DataContext = btn.DataContext;
+            menu.IsOpen = true;
+        }
+    }
+
+    private static FrameworkElement? VisualTreeHelperParent(DependencyObject obj)
+        => System.Windows.Media.VisualTreeHelper.GetParent(obj) as FrameworkElement;
+
+    private GameCardItem? GetContextCardItem(object sender)
+    {
+        if (sender is MenuItem { DataContext: GameCardItem direct })
+            return direct;
+        if (sender is MenuItem menuItem && menuItem.Parent is ContextMenu { PlacementTarget: FrameworkElement target } &&
+            target.DataContext is GameCardItem targetItem)
+            return targetItem;
+        return null;
+    }
+
+    private void ContextLaunch_Click(object sender, RoutedEventArgs e)
+    {
+        if (GetContextCardItem(sender) is { } item)
+            LaunchProfile(item.Profile, runAsAdminOverride: null);
+    }
+
+    private void ContextLaunchAdmin_Click(object sender, RoutedEventArgs e)
+    {
+        if (GetContextCardItem(sender) is { } item)
+            LaunchProfile(item.Profile, runAsAdminOverride: true);
+    }
+
+    private void ContextConfigure_Click(object sender, RoutedEventArgs e)
+    {
+        if (GetContextCardItem(sender) is { } item)
+            OpenConfigForCard(item);
+    }
+
+    private void ContextToggleEnabled_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || GetContextCardItem(sender) is not { } item) return;
+        var edited = item.Profile.Copy();
+        edited.Enabled = !edited.Enabled;
+        if (_viewModel.SaveEditedGameProfile(item.Profile, edited, out string error))
+        {
+            RebuildLibraryItems();
+            StartArtworkLoadingIfVisible();
+        }
+        else
+        {
+            UpdateStatusBanner(error);
+        }
+    }
+
+    private void ContextRemove_Click(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel is null || GetContextCardItem(sender) is not { } item) return;
+        var confirm = new CustomModalDialog
+        {
+            Owner = this,
+            HeaderSubtitle = "Remove Game",
+            Message = $"Remove '{item.DisplayName}' from your PreySense game library?",
+            ConfirmText = "Remove",
+            CancelText = "Cancel",
+            ShowCancelButton = true
+        };
+        if (confirm.ShowDialog() == true)
+            _viewModel.RemoveGameProfile(item.Profile);
+    }
+
+    private void LaunchProfile(GameProfile profile, bool? runAsAdminOverride)
+    {
+        var result = _gameLauncher.Launch(profile, runAsAdminOverride);
+        if (result.Success)
+            UpdateStatusBanner($"Launched {profile.DisplayName}.");
+        else if (!result.WasCancelled)
+            UpdateStatusBanner(result.ErrorMessage ?? $"Could not launch {profile.DisplayName}.");
     }
 }

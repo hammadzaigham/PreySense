@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PreySense.Core.Configuration;
+using PreySense.Core.Games;
 using PreySense.Frontend.Services;
 using PreySense.Mode;
 
@@ -10,6 +11,7 @@ namespace PreySense.Frontend.ViewModels;
 public partial class MainViewModel
 {
     public ObservableCollection<GameProfile> GameProfiles { get; } = new();
+    public ObservableCollection<string> ScanDirectories { get; } = new();
     public double GameListHeight => 5 * 32 + 2;
     public IReadOnlyList<string> GameModeNames => ProfileManager.SourceProfileNames;
     public IReadOnlyList<string> GameCpuBoostNames => CpuBoostModeNames.Select(LocalizationService.Translate).ToArray();
@@ -17,6 +19,7 @@ public partial class MainViewModel
     [NotifyPropertyChangedFor(nameof(FooterBottomRowColumns))]
     private bool _isGameModeEnabled;
     public int FooterBottomRowColumns => IsGameModeEnabled ? 3 : 2;
+    [ObservableProperty] private bool _artworkCacheEnabled = true;
     [ObservableProperty] private bool _showGamePerformanceModeControl = true;
     [ObservableProperty] private bool _showGameCpuBoostControl = true;
     [ObservableProperty] private bool _showGameCpuPowerLimitControl = true;
@@ -39,10 +42,14 @@ public partial class MainViewModel
         if (_disposed || _gameModeReady) return;
         var saved = ConfigurationService.Instance.GetCurrent().Games ?? new();
         IsGameModeEnabled = saved.Enabled;
+        ArtworkCacheEnabled = saved.ArtworkCacheEnabled;
         ShowGamePerformanceModeControl = saved.ShowPerformanceModeControl;
         ShowGameCpuBoostControl = saved.ShowCpuBoostControl;
         ShowGameCpuPowerLimitControl = saved.ShowCpuPowerLimitControl;
         ShowGameGpuPowerLimitControl = saved.ShowGpuPowerLimitControl;
+        ScanDirectories.Clear();
+        foreach (string dir in saved.ScanDirectories ?? [])
+            if (!string.IsNullOrWhiteSpace(dir)) ScanDirectories.Add(dir);
         foreach (var profile in saved.Profiles ?? [])
             if (profile != null && ProfileManager.IsSupportedMode(profile.PowerMode)) GameProfiles.Add(profile.Copy());
         SelectedGameProfile = GameProfiles.FirstOrDefault();
@@ -57,6 +64,11 @@ public partial class MainViewModel
         if (!_gameModeReady || _disposed) return;
         SaveGameProfiles();
         _ = UpdateGameWatcherAsync();
+    }
+
+    partial void OnArtworkCacheEnabledChanged(bool value)
+    {
+        if (_gameModeReady && !_disposed) SaveGameProfiles();
     }
 
     partial void OnShowGamePerformanceModeControlChanged(bool value)
@@ -176,14 +188,22 @@ public partial class MainViewModel
         if (!_loadingGameProfile && SelectedGameProfile != null) SelectedGameProfile.Enabled = value;
     }
 
-    private void SaveGameProfiles() => ConfigurationService.Instance.Update(config => config.Games = new()
+    private void SaveGameProfiles() => ConfigurationService.Instance.Update(config =>
     {
-        Enabled = IsGameModeEnabled,
-        ShowPerformanceModeControl = ShowGamePerformanceModeControl,
-        ShowCpuBoostControl = ShowGameCpuBoostControl,
-        ShowCpuPowerLimitControl = ShowGameCpuPowerLimitControl,
-        ShowGpuPowerLimitControl = ShowGameGpuPowerLimitControl,
-        Profiles = GameProfiles.Select(profile => profile.Copy()).ToList()
+        var prev = config.Games;
+        config.Games = new()
+        {
+            Enabled = IsGameModeEnabled,
+            ArtworkCacheEnabled = ArtworkCacheEnabled,
+            EnableGameBarIpc = prev?.EnableGameBarIpc ?? true,
+            SteamGridDbApiKey = prev?.SteamGridDbApiKey,
+            ShowPerformanceModeControl = ShowGamePerformanceModeControl,
+            ShowCpuBoostControl = ShowGameCpuBoostControl,
+            ShowCpuPowerLimitControl = ShowGameCpuPowerLimitControl,
+            ShowGpuPowerLimitControl = ShowGameGpuPowerLimitControl,
+            ScanDirectories = ScanDirectories.Where(d => !string.IsNullOrWhiteSpace(d)).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
+            Profiles = GameProfiles.Select(profile => profile.Copy()).ToList()
+        };
     });
 
     [RelayCommand]
@@ -204,26 +224,129 @@ public partial class MainViewModel
         finally { App.SuppressAutoHide = previousSuppression; }
     }
 
-    internal void AddGameProfilePath(string executablePath)
+    internal GameProfile? AddGameProfilePath(string executablePath)
     {
         string path = GameProfileStore.NormalizeExecutablePath(executablePath);
-        if (string.IsNullOrWhiteSpace(path) || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return;
+        if (string.IsNullOrWhiteSpace(path) || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return null;
         var existing = GameProfiles.FirstOrDefault(p => string.Equals(p.ExecutablePath, path, StringComparison.OrdinalIgnoreCase));
-        if (existing != null) { SelectedGameProfile = existing; return; }
-        var profile = new GameProfile { ExecutablePath = path, DisplayName = System.IO.Path.GetFileNameWithoutExtension(path) };
-        var tuning = TuningStore.GetCurrent().Tuning;
-        var saved = ProfileForMode(tuning, profile.PowerMode);
-        tuning.FactoryDefaults.TryGetValue(ProfileManager.ModeToProfileName(profile.PowerMode), out var factory);
-        profile.CpuPl1Watts = saved.CpuPl1Watts ?? factory?.CpuPl1Watts;
-        profile.CpuPl2Watts = saved.CpuPl2Watts ?? factory?.CpuPl2Watts;
-        profile.TauSeconds = saved.TauSeconds ?? factory?.TauSeconds;
-        profile.GpuPowerCapWatts = saved.GpuPowerCapWatts;
-        profile.CpuBoostMode = saved.EffectiveCpuBoostMode ?? 1;
+        if (existing != null) { SelectedGameProfile = existing; return existing; }
+        var metadata = GameMetadataHelper.ExtractMetadata(path);
+        var profile = new GameProfile
+        {
+            ExecutablePath = path,
+            DisplayName = string.IsNullOrWhiteSpace(metadata.DisplayName)
+                ? System.IO.Path.GetFileNameWithoutExtension(path)
+                : metadata.DisplayName,
+            WorkingDirectory = metadata.WorkingDirectory,
+            InstallDirectory = metadata.WorkingDirectory
+        };
+        PopulateDefaultTuning(profile);
         GameProfiles.Add(profile);
         OnPropertyChanged(nameof(GameListHeight));
         SelectedGameProfile = profile;
         SaveGameProfiles();
         if (IsGameModeEnabled && _gameModeReady) _ = UpdateGameWatcherAsync();
+        return profile;
+    }
+
+    internal void PopulateDefaultTuning(GameProfile profile)
+    {
+        var tuning = TuningStore.GetCurrent().Tuning;
+        var saved = ProfileForMode(tuning, profile.PowerMode);
+        tuning.FactoryDefaults.TryGetValue(ProfileManager.ModeToProfileName(profile.PowerMode), out var factory);
+        profile.CpuPl1Watts ??= saved.CpuPl1Watts ?? factory?.CpuPl1Watts;
+        profile.CpuPl2Watts ??= saved.CpuPl2Watts ?? factory?.CpuPl2Watts;
+        profile.TauSeconds ??= saved.TauSeconds ?? factory?.TauSeconds;
+        profile.GpuPowerCapWatts ??= saved.GpuPowerCapWatts;
+        profile.CpuBoostMode ??= saved.EffectiveCpuBoostMode ?? 1;
+    }
+
+    internal bool SaveEditedGameProfile(GameProfile original, GameProfile edited, out string errorStatus)
+    {
+        if (!TryCreateGameTuningPlan(edited, out _, out errorStatus))
+        {
+            GameModeStatus = errorStatus;
+            return false;
+        }
+
+        int index = GameProfiles.IndexOf(original);
+        var committed = edited.Copy();
+        if (index >= 0)
+            GameProfiles[index] = committed;
+        else
+            GameProfiles.Add(committed);
+
+        SelectedGameProfile = committed;
+        SaveGameProfiles();
+        if (IsGameModeEnabled && _gameModeReady) _ = UpdateGameWatcherAsync();
+        return true;
+    }
+
+    internal void RemoveGameProfile(GameProfile profile)
+    {
+        if (profile == null) return;
+        bool wasSelected = ReferenceEquals(SelectedGameProfile, profile);
+        if (!GameProfiles.Remove(profile)) return;
+        OnPropertyChanged(nameof(GameListHeight));
+        if (wasSelected)
+            SelectedGameProfile = GameProfiles.FirstOrDefault();
+        SaveGameProfiles();
+        if (_gameModeReady) _ = UpdateGameWatcherAsync();
+    }
+
+    internal int AddDiscoveredGameProfiles(IEnumerable<GameProfile> candidates)
+    {
+        int added = 0;
+        GameProfile? lastAdded = null;
+        foreach (var candidate in candidates)
+        {
+            if (candidate == null) continue;
+            string normExe = GameProfileStore.NormalizeExecutablePath(candidate.ExecutablePath);
+            bool duplicate = GameProfiles.Any(existing =>
+                (!string.IsNullOrEmpty(existing.Id) && string.Equals(existing.Id, candidate.Id, StringComparison.OrdinalIgnoreCase)) ||
+                (candidate.SteamAppId is int appId && appId > 0 && existing.SteamAppId == appId) ||
+                (!string.IsNullOrEmpty(normExe) && string.Equals(GameProfileStore.NormalizeExecutablePath(existing.ExecutablePath), normExe, StringComparison.OrdinalIgnoreCase)));
+            if (duplicate) continue;
+
+            var profile = candidate.Copy();
+            if (!ProfileManager.IsSupportedMode(profile.PowerMode))
+                profile.PowerMode = 5;
+            PopulateDefaultTuning(profile);
+            GameProfiles.Add(profile);
+            lastAdded = profile;
+            added++;
+        }
+
+        if (added > 0)
+        {
+            OnPropertyChanged(nameof(GameListHeight));
+            SelectedGameProfile = lastAdded ?? SelectedGameProfile;
+            SaveGameProfiles();
+            if (IsGameModeEnabled && _gameModeReady) _ = UpdateGameWatcherAsync();
+        }
+        return added;
+    }
+
+    internal void UpdateScanDirectories(IEnumerable<string> directories)
+    {
+        ScanDirectories.Clear();
+        foreach (string dir in directories.Where(d => !string.IsNullOrWhiteSpace(d)).Distinct(StringComparer.OrdinalIgnoreCase))
+            ScanDirectories.Add(dir);
+        SaveGameProfiles();
+    }
+
+    internal void ClearCachedArtworkPaths()
+    {
+        bool changed = false;
+        foreach (var profile in GameProfiles)
+        {
+            if (!string.IsNullOrEmpty(profile.CachedArtworkPath))
+            {
+                profile.CachedArtworkPath = null;
+                changed = true;
+            }
+        }
+        if (changed) SaveGameProfiles();
     }
 
     [RelayCommand]
