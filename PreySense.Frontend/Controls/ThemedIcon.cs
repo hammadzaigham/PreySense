@@ -1,3 +1,4 @@
+using System;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -6,11 +7,21 @@ namespace PreySense.Frontend.Controls;
 
 public sealed class ThemedIcon : Control
 {
+    private const double LucideViewBoxSize = 24.0;
+
     static ThemedIcon()
     {
         ForegroundProperty.OverrideMetadata(typeof(ThemedIcon),
             new FrameworkPropertyMetadata(Brushes.White, FrameworkPropertyMetadataOptions.Inherits | FrameworkPropertyMetadataOptions.AffectsRender));
     }
+
+    public static readonly DependencyProperty DataProperty = DependencyProperty.Register(
+        nameof(Data), typeof(Geometry), typeof(ThemedIcon),
+        new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty StrokeThicknessProperty = DependencyProperty.Register(
+        nameof(StrokeThickness), typeof(double), typeof(ThemedIcon),
+        new FrameworkPropertyMetadata(1.85, FrameworkPropertyMetadataOptions.AffectsRender));
 
     public static readonly DependencyProperty SourceProperty = DependencyProperty.Register(
         nameof(Source), typeof(ImageSource), typeof(ThemedIcon),
@@ -34,6 +45,18 @@ public sealed class ThemedIcon : Control
         }
     }
 
+    public Geometry? Data
+    {
+        get => (Geometry?)GetValue(DataProperty);
+        set => SetValue(DataProperty, value);
+    }
+
+    public double StrokeThickness
+    {
+        get => (double)GetValue(StrokeThicknessProperty);
+        set => SetValue(StrokeThicknessProperty, value);
+    }
+
     public ImageSource? Source
     {
         get => (ImageSource?)GetValue(SourceProperty);
@@ -43,7 +66,33 @@ public sealed class ThemedIcon : Control
     protected override void OnRender(DrawingContext drawingContext)
     {
         base.OnRender(drawingContext);
-        if (_cachedMask == null || ActualWidth <= 0 || ActualHeight <= 0) return;
+        if (ActualWidth <= 0 || ActualHeight <= 0) return;
+
+        if (Data is { } geometry)
+        {
+            double scale = Math.Min(ActualWidth / LucideViewBoxSize, ActualHeight / LucideViewBoxSize);
+            if (scale <= 0) return;
+
+            double offsetX = (ActualWidth - LucideViewBoxSize * scale) / 2.0;
+            double offsetY = (ActualHeight - LucideViewBoxSize * scale) / 2.0;
+
+            var pen = new Pen(Foreground, StrokeThickness)
+            {
+                StartLineCap = PenLineCap.Round,
+                EndLineCap = PenLineCap.Round,
+                LineJoin = PenLineJoin.Round
+            };
+            if (pen.CanFreeze) pen.Freeze();
+
+            drawingContext.PushTransform(new TranslateTransform(offsetX, offsetY));
+            drawingContext.PushTransform(new ScaleTransform(scale, scale));
+            drawingContext.DrawGeometry(null, pen, geometry);
+            drawingContext.Pop();
+            drawingContext.Pop();
+            return;
+        }
+
+        if (_cachedMask == null) return;
 
         drawingContext.PushOpacityMask(_cachedMask);
         drawingContext.DrawRectangle(Foreground, null, new Rect(0, 0, ActualWidth, ActualHeight));

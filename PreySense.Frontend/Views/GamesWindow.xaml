@@ -109,7 +109,7 @@
                             <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource StandardSectionMargin}">
                                 <StackPanel>
                                     <controls:SettingSwitchRow x:Name="GameCpuBoost" Title="CPU Boost Tuning"
-                                        Icon="pack://application:,,,/PreySense;component/Resources/icons8-automation-32.png"
+                                        Icon="{StaticResource Lucide.Rocket}"
                                         IsChecked="{Binding SelectedGameProfile.ApplyCpuBoost, Mode=TwoWay}"/>
                                     <StackPanel IsEnabled="{Binding IsChecked, ElementName=GameCpuBoost}">
                                         <controls:SettingDropdownRow Title="CPU Boost" DropdownMinWidth="220"
@@ -123,7 +123,7 @@
                             <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource StandardSectionMargin}">
                                 <StackPanel>
                                     <controls:SettingSwitchRow x:Name="GameCpuLimits" Title="CPU Power Limits"
-                                        Icon="pack://application:,,,/PreySense;component/Resources/icons8-processor-32.png"
+                                        Icon="{StaticResource Lucide.Cpu}"
                                         IsChecked="{Binding SelectedGameProfile.ApplyCpuLimits, Mode=TwoWay}"/>
                                     <StackPanel IsEnabled="{Binding IsChecked, ElementName=GameCpuLimits}">
                                         <controls:SettingValueRow x:Name="GamePl1" Title="Sustained Long Power [PL1]" AllowEmpty="True" Unit="W" Minimum="5" Maximum="300" StepIncrement="5" ShowStepper="True"
@@ -146,7 +146,7 @@
                             <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource StandardSectionMargin}">
                                 <StackPanel>
                                     <controls:SettingSwitchRow x:Name="GameGpuLimits" Title="GPU Power Limit"
-                                        Icon="pack://application:,,,/PreySense;component/Resources/icons8-video-card-32.png"
+                                        Icon="{StaticResource Lucide.CircuitBoard}"
                                         IsChecked="{Binding SelectedGameProfile.ApplyGpuLimits, Mode=TwoWay}"/>
                                     <controls:SettingSliderRow x:Name="GameGpuPowerCap" Title="GPU Power Limit"
                                         IsEnabled="{Binding IsChecked, ElementName=GameGpuLimits}"

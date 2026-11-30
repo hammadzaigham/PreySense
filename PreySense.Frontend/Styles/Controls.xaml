@@ -819,11 +819,11 @@
           <UniformGrid Columns="2" Rows="1">
             <RadioButton x:Name="PART_LeftRadio" Style="{StaticResource SegmentedTabRadioStyle}">
               <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <controls:ThemedIcon Source="{Binding LeftIcon, RelativeSource={RelativeSource TemplatedParent}}" Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center">
+                <controls:ThemedIcon Data="{Binding LeftIcon, RelativeSource={RelativeSource TemplatedParent}}" Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center">
                   <controls:ThemedIcon.Style>
                     <Style TargetType="controls:ThemedIcon" BasedOn="{StaticResource {x:Type controls:ThemedIcon}}">
                       <Style.Triggers>
-                        <Trigger Property="Source" Value="{x:Null}">
+                        <Trigger Property="Data" Value="{x:Null}">
                           <Setter Property="Visibility" Value="Collapsed"/>
                         </Trigger>
                       </Style.Triggers>
@@ -835,11 +835,11 @@
             </RadioButton>
             <RadioButton x:Name="PART_RightRadio" Style="{StaticResource SegmentedTabRadioStyle}">
               <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                <controls:ThemedIcon Source="{Binding RightIcon, RelativeSource={RelativeSource TemplatedParent}}" Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center">
+                <controls:ThemedIcon Data="{Binding RightIcon, RelativeSource={RelativeSource TemplatedParent}}" Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center">
                   <controls:ThemedIcon.Style>
                     <Style TargetType="controls:ThemedIcon" BasedOn="{StaticResource {x:Type controls:ThemedIcon}}">
                       <Style.Triggers>
-                        <Trigger Property="Source" Value="{x:Null}">
+                        <Trigger Property="Data" Value="{x:Null}">
                           <Setter Property="Visibility" Value="Collapsed"/>
                         </Trigger>
                       </Style.Triggers>
