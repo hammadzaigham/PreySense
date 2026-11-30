@@ -4,6 +4,7 @@
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
+        xmlns:services="clr-namespace:PreySense.Frontend.Services"
         mc:Ignorable="d"
         Title="PreySense &#x2022; Tuning Settings"
         Width="460"
@@ -40,6 +41,58 @@
                             IsChecked="{Binding EnableCpuPowerLimitControl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
                         <controls:SettingSwitchRow Title="Show GPU Power Limit Control"
                             IsChecked="{Binding EnableGpuPowerLimitControl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
+
+                        <Separator/>
+
+                        <controls:SettingSliderRow x:Name="AdapterPowerLimitSlider"
+                                                   Title="Adapter Power Limit (ACTP)"
+                                                   Minimum="0"
+                                                   Maximum="2"
+                                                   SmallChange="1"
+                                                   LargeChange="1"
+                                                   TickFrequency="1"
+                                                   IsSnapToTickEnabled="True"
+                                                   Value="{Binding AdapterPowerLimitPresetIndex, Mode=OneWay}"
+                                                   ValueText="{Binding AdapterPowerLimitValueText}"
+                                                   IsEnabled="{Binding CanChangeAdapterPowerLimit}"
+                                                   services:SliderDebounce.DraftValueChanged="AdapterPowerLimit_DraftValueChanged"
+                                                   ValueChanged="AdapterPowerLimit_ValueChanged"/>
+
+                        <TextBlock x:Name="AdapterPowerLimitReadbackText"
+                                   Text="{Binding AdapterPowerLimitReadbackText}"
+                                   FontSize="{DynamicResource FontSizeBody}"
+                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,2,0,2"/>
+
+                        <TextBlock x:Name="AdapterPowerLimitStatusText"
+                                   Text="{Binding AdapterPowerLimitStatus}"
+                                   FontSize="{DynamicResource FontSizeBody}"
+                                   Foreground="{DynamicResource TextMutedBrush}"
+                                   TextWrapping="Wrap"
+                                   Margin="0,2,0,0">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding AdapterPowerLimitStatus}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+
+                        <Border x:Name="Adapter330WWarningBanner"
+                                Visibility="{Binding IsAdapterPowerLimit330WSelected, Converter={StaticResource BoolToVis}}"
+                                Background="{DynamicResource WarningSurfaceBrush}"
+                                CornerRadius="6"
+                                Padding="10,7"
+                                Margin="0,8,0,0">
+                            <TextBlock Text="{Binding AdapterPowerLimitWarningText}"
+                                       FontSize="{DynamicResource FontSizeBody}"
+                                       Foreground="{DynamicResource WarningTextBrush}"
+                                       TextWrapping="Wrap"/>
+                        </Border>
 
                     </StackPanel>
                 </Border>
