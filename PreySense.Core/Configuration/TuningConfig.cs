@@ -55,6 +55,10 @@ namespace PreySense.Core.Configuration
         [JsonPropertyOrder(14)]
         public Dictionary<string, ModeTuningConfig> FactoryDefaults { get; set; } = new();
 
+        /// <summary>Requested EC ACTP adapter power-limit preset in Watts (180, 230, or 330).</summary>
+        [JsonPropertyOrder(15)]
+        public int? AdapterPowerLimitWatts { get; set; }
+
         /// <summary>
         /// True when all five modes have valid CPU factory limits. GPU ERM4 fields may be
         /// </summary>
@@ -103,6 +107,7 @@ namespace PreySense.Core.Configuration
             FactoryStaticCpuPl1Watts = FactoryStaticCpuPl1Watts,
             FactoryStaticCpuPl2Watts = FactoryStaticCpuPl2Watts,
             FactoryDefaults = FactoryDefaults?.ToDictionary(kvp => kvp.Key, kvp => kvp.Value?.Clone()!)!,
+            AdapterPowerLimitWatts = AdapterPowerLimitWatts,
             Quiet = Quiet?.Clone()!,
             Eco = Eco?.Clone()!,
             Balanced = Balanced?.Clone()!,

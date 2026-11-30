@@ -31,6 +31,7 @@ public partial class MainViewModel
         EnableCpuPowerLimitControl = t.EnableCpuPowerLimitControl;
         EnableGpuPowerLimitControl = t.EnableGpuPowerLimitControl;
         EnableCpuBoostTuningControl = t.EnableCpuBoostTuningControl;
+        LoadAdapterPowerLimitFromConfig(t.AdapterPowerLimitWatts);
 
         void ApplyEditor(int index, Action<ModeTuningConfig> assign)
         {
