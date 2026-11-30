@@ -227,7 +227,9 @@ public sealed class OemLightingController : IDisposable
         catch (Exception ex) { AppLogger.Log($"Acer lighting service discovery: {ex.Message}"); }
     }
 
-    public void Apply(string id, DeviceLightingConfig settings)
+    public void Apply(string id, DeviceLightingConfig settings) => ApplyAndCheckBuiltInKeyboard(id, settings);
+
+    internal bool ApplyAndCheckBuiltInKeyboard(string id, DeviceLightingConfig settings)
     {
         Validate(settings);
         lock (_gate)
@@ -241,6 +243,7 @@ public sealed class OemLightingController : IDisposable
             if (settings.Direction is int direction && !mode.Directions.Any(d => d.Value == direction))
                 throw new InvalidOperationException("Direction is not supported by this effect.");
             device.Apply(settings);
+            return device.Info.Kind == "Keyboard" && !id.StartsWith("usb:", StringComparison.Ordinal);
         }
     }
 
