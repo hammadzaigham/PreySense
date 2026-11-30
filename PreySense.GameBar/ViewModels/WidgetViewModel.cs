@@ -2,8 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Input;
 using PreySense.GameBar.Models;
+using PreySense.GameBar.Services;
+using Windows.UI.Core;
+using Windows.UI.Xaml;
 
 namespace PreySense.GameBar.ViewModels
 {
@@ -39,14 +44,32 @@ namespace PreySense.GameBar.ViewModels
         }
     }
 
-    public sealed class WidgetViewModel : INotifyPropertyChanged
+    public sealed class WidgetViewModel : INotifyPropertyChanged, IDisposable
     {
+        private static readonly TimeSpan SliderDebounceInterval = TimeSpan.FromMilliseconds(150);
+
+        private readonly GameBarIpcClient _ipcClient;
+        private readonly CoreDispatcher _dispatcher;
+        private readonly DispatcherTimer _cpuPowerDebounceTimer;
+        private readonly DispatcherTimer _gpuPowerDebounceTimer;
+        private readonly DispatcherTimer _fanDutyDebounceTimer;
+
         private readonly TuningSnapshot _globalSavedConfig;
         private TuningSnapshot _gameSavedProfile;
         private TuningSnapshot _current;
+        private GameBarIpcCapabilities _capabilities;
+
+        private bool _isConnected;
+        private bool _isConnecting;
+        private bool _isApplyingRemoteState;
+        private bool _isDisposed;
+
+        private bool _remoteIsCustomTuning;
+        private bool _remoteHasSavedProfile;
+        private bool _remoteHasTemporaryOverrides;
 
         private bool _isGameSessionActive;
-        private string _simulatedGameTitle;
+        private string _activeGameTitle;
         private bool _isAdvancedExpanded;
         private bool _isCompactMode;
         private bool _isPinned;
@@ -55,29 +78,41 @@ namespace PreySense.GameBar.ViewModels
 
         public WidgetViewModel()
         {
+            _ipcClient = new GameBarIpcClient();
+            _ipcClient.StateChanged += IpcClient_StateChanged;
+            _ipcClient.Disconnected += IpcClient_Disconnected;
+
+            _dispatcher = Window.Current != null ? Window.Current.Dispatcher : null;
+
+            _cpuPowerDebounceTimer = CreateDebounceTimer(CpuPowerDebounceTimer_Tick);
+            _gpuPowerDebounceTimer = CreateDebounceTimer(GpuPowerDebounceTimer_Tick);
+            _fanDutyDebounceTimer = CreateDebounceTimer(FanDutyDebounceTimer_Tick);
+
+            _capabilities = new GameBarIpcCapabilities();
             _globalSavedConfig = TuningSnapshot.CreateModeDefault(PerformanceMode.Balanced);
             _gameSavedProfile = TuningSnapshot.CreateModeDefault(PerformanceMode.Performance);
             _gameSavedProfile.ShowPerformanceOverlay = true;
 
             _isGameSessionActive = true;
-            _simulatedGameTitle = "Cyberpunk 2077";
+            _activeGameTitle = "Cyberpunk 2077";
             _current = _gameSavedProfile.Clone();
             _widgetWidth = 400;
-            _statusMessage = "Loaded saved game profile for Cyberpunk 2077 (simulated).";
+            _statusMessage = "PreySense not running \u2014 Preview Mode";
 
+            ReconnectCommand = new RelayCommand(ExecuteReconnect, () => !IsConnecting);
             SaveForGameCommand = new RelayCommand(SaveForCurrentGame, () => IsGameSessionActive);
             RestoreSavedProfileCommand = new RelayCommand(RestoreSavedGameProfile, () => IsGameSessionActive && HasSavedGameProfile);
-            RestoreGlobalConfigCommand = new RelayCommand(RestoreGlobalConfig, () => IsGameSessionActive || HasTemporarySessionChanges);
+            RestoreGlobalConfigCommand = new RelayCommand(RestoreGlobalConfig, () => IsConnected || IsGameSessionActive || HasTemporarySessionChanges);
             ToggleAdvancedCommand = new RelayCommand(() => IsAdvancedExpanded = !IsAdvancedExpanded);
 
             DecrementPl1Command = new RelayCommand(() => CpuPl1Watts -= TuningSnapshot.PowerStepWatts, () => CpuPl1Watts > TuningSnapshot.MinPowerWatts);
-            IncrementPl1Command = new RelayCommand(() => CpuPl1Watts += TuningSnapshot.PowerStepWatts, () => CpuPl1Watts < TuningSnapshot.MaxCpuPowerWatts);
+            IncrementPl1Command = new RelayCommand(() => CpuPl1Watts += TuningSnapshot.PowerStepWatts, () => CpuPl1Watts < MaxCpuPowerWatts);
 
             DecrementPl2Command = new RelayCommand(() => CpuPl2Watts -= TuningSnapshot.PowerStepWatts, () => CpuPl2Watts > TuningSnapshot.MinPowerWatts);
-            IncrementPl2Command = new RelayCommand(() => CpuPl2Watts += TuningSnapshot.PowerStepWatts, () => CpuPl2Watts < TuningSnapshot.MaxCpuPowerWatts);
+            IncrementPl2Command = new RelayCommand(() => CpuPl2Watts += TuningSnapshot.PowerStepWatts, () => CpuPl2Watts < MaxCpuPowerWatts);
 
             DecrementGpuPowerCommand = new RelayCommand(() => GpuPowerLimitWatts -= TuningSnapshot.PowerStepWatts, () => GpuPowerLimitWatts > TuningSnapshot.MinPowerWatts);
-            IncrementGpuPowerCommand = new RelayCommand(() => GpuPowerLimitWatts += TuningSnapshot.PowerStepWatts, () => GpuPowerLimitWatts < TuningSnapshot.MaxGpuPowerWatts);
+            IncrementGpuPowerCommand = new RelayCommand(() => GpuPowerLimitWatts += TuningSnapshot.PowerStepWatts, () => GpuPowerLimitWatts < MaxGpuPowerWatts);
 
             DecrementTauCommand = new RelayCommand(() => CpuTauIndex -= 1, () => CpuTauIndex > 0);
             IncrementTauCommand = new RelayCommand(() => CpuTauIndex += 1, () => CpuTauIndex < TuningSnapshot.TauSteps.Length - 1);
@@ -91,10 +126,61 @@ namespace PreySense.GameBar.ViewModels
 
         public event PropertyChangedEventHandler PropertyChanged;
 
-        public string PrototypeBannerText => "PROTOTYPE \u2014 SIMULATED STATE (Not connected to PreySense hardware)";
+        public string ConnectionBannerText
+        {
+            get
+            {
+                if (IsConnecting)
+                {
+                    return "Connecting to PreySense...";
+                }
+
+                return IsConnected
+                    ? "Connected to PreySense"
+                    : "PreySense not running \u2014 Preview Mode";
+            }
+        }
+
+        public bool IsConnected
+        {
+            get { return _isConnected; }
+            private set
+            {
+                if (SetField(ref _isConnected, value))
+                {
+                    OnPropertyChanged(nameof(IsPreviewMode));
+                    OnPropertyChanged(nameof(ConnectionBannerText));
+                    OnPropertyChanged(nameof(OverlaySubtitleText));
+                    RefreshBaselineIndicators();
+                }
+            }
+        }
+
+        public bool IsPreviewMode => !IsConnected;
+
+        public bool IsConnecting
+        {
+            get { return _isConnecting; }
+            private set
+            {
+                if (SetField(ref _isConnecting, value))
+                {
+                    OnPropertyChanged(nameof(ConnectionBannerText));
+                    ReconnectCommand.RaiseCanExecuteChanged();
+                }
+            }
+        }
+
+        public string OverlaySubtitleText => IsConnected
+            ? "Toggles PreySense's metrics overlay"
+            : "Toggles PreySense's existing metrics overlay (preview)";
+
+        public int MaxCpuPowerWatts => _capabilities != null ? _capabilities.CpuPl1MaxWatts : TuningSnapshot.MaxCpuPowerWatts;
+        public int MaxGpuPowerWatts => _capabilities != null ? _capabilities.GpuMaxWatts : TuningSnapshot.MaxGpuPowerWatts;
 
         public IReadOnlyList<string> CpuBoostPolicyOptions => TuningSnapshot.CpuBoostPolicies;
 
+        public RelayCommand ReconnectCommand { get; }
         public RelayCommand SaveForGameCommand { get; }
         public RelayCommand RestoreSavedProfileCommand { get; }
         public RelayCommand RestoreGlobalConfigCommand { get; }
@@ -113,6 +199,69 @@ namespace PreySense.GameBar.ViewModels
         public RelayCommand DecrementGpuFanCommand { get; }
         public RelayCommand IncrementGpuFanCommand { get; }
 
+        public async Task ConnectAndSyncAsync(CancellationToken cancellationToken = default(CancellationToken))
+        {
+            if (_isDisposed || IsConnecting)
+            {
+                return;
+            }
+
+            IsConnecting = true;
+            try
+            {
+                bool connected = await _ipcClient.ConnectAsync(cancellationToken);
+                if (!connected)
+                {
+                    IsConnected = false;
+                    StatusMessage = "PreySense not running \u2014 Preview Mode";
+                    return;
+                }
+
+                GameBarIpcResponse capResponse = await _ipcClient.GetCapabilitiesAsync(cancellationToken);
+                if (capResponse.Success && capResponse.Capabilities != null)
+                {
+                    _capabilities = capResponse.Capabilities;
+                    OnPropertyChanged(nameof(MaxCpuPowerWatts));
+                    OnPropertyChanged(nameof(MaxGpuPowerWatts));
+                }
+
+                GameBarIpcResponse stateResponse = await _ipcClient.GetStateSnapshotAsync(cancellationToken);
+                if (stateResponse.Success && stateResponse.State != null)
+                {
+                    IsConnected = true;
+                    ApplyRemoteStateSnapshot(stateResponse.State);
+                    StatusMessage = "Connected to PreySense.";
+                }
+                else
+                {
+                    _ipcClient.Disconnect();
+                    IsConnected = false;
+                    StatusMessage = stateResponse.ErrorMessage ?? "Failed to read PreySense state.";
+                }
+            }
+            catch (Exception ex)
+            {
+                _ipcClient.Disconnect();
+                IsConnected = false;
+                StatusMessage = "Connection error: " + ex.Message;
+            }
+            finally
+            {
+                IsConnecting = false;
+            }
+        }
+
+        public void Disconnect()
+        {
+            StopAllDebounceTimers();
+            _ipcClient.Disconnect();
+            if (IsConnected)
+            {
+                IsConnected = false;
+                StatusMessage = "Disconnected from PreySense.";
+            }
+        }
+
         public bool IsGameSessionActive
         {
             get { return _isGameSessionActive; }
@@ -124,20 +273,24 @@ namespace PreySense.GameBar.ViewModels
                 }
 
                 _isGameSessionActive = value;
-                if (_isGameSessionActive)
+                if (!_isApplyingRemoteState && !IsConnected)
                 {
-                    _current = (_gameSavedProfile ?? _globalSavedConfig).Clone();
-                    StatusMessage = HasSavedGameProfile
-                        ? "Gaming session active: loaded saved profile for " + _simulatedGameTitle + "."
-                        : "Gaming session active: using global config for " + _simulatedGameTitle + ".";
-                }
-                else
-                {
-                    _current = _globalSavedConfig.Clone();
-                    StatusMessage = "No active game session: reverted to global configuration.";
+                    if (_isGameSessionActive)
+                    {
+                        _current = (_gameSavedProfile ?? _globalSavedConfig).Clone();
+                        StatusMessage = HasSavedGameProfile
+                            ? "Gaming session active: loaded saved profile for " + _activeGameTitle + "."
+                            : "Gaming session active: using global config for " + _activeGameTitle + ".";
+                    }
+                    else
+                    {
+                        _current = _globalSavedConfig.Clone();
+                        StatusMessage = "No active game session: reverted to global configuration.";
+                    }
+
+                    RaiseAllTuningPropertiesChanged();
                 }
 
-                RaiseAllTuningPropertiesChanged();
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(ActiveGameName));
                 OnPropertyChanged(nameof(SessionStateBadgeText));
@@ -148,16 +301,23 @@ namespace PreySense.GameBar.ViewModels
             }
         }
 
-        public string ActiveGameName => IsGameSessionActive ? _simulatedGameTitle : "No Active Game";
+        public string ActiveGameName => IsGameSessionActive
+            ? (!string.IsNullOrWhiteSpace(_activeGameTitle) ? _activeGameTitle : "Active Game")
+            : "No Active Game";
 
         public string SessionStateBadgeText => IsGameSessionActive ? "GAMING SESSION ACTIVE" : "IDLE / GLOBAL";
 
-        public bool HasSavedGameProfile => _gameSavedProfile != null;
+        public bool HasSavedGameProfile => IsConnected ? _remoteHasSavedProfile : (_gameSavedProfile != null);
 
         public bool HasTemporarySessionChanges
         {
             get
             {
+                if (IsConnected)
+                {
+                    return _remoteHasTemporaryOverrides;
+                }
+
                 TuningSnapshot baseline = IsGameSessionActive && _gameSavedProfile != null
                     ? _gameSavedProfile
                     : _globalSavedConfig;
@@ -176,9 +336,9 @@ namespace PreySense.GameBar.ViewModels
                         : "Unsaved Global Adjustment";
                 }
 
-                if (IsGameSessionActive && _gameSavedProfile != null)
+                if (IsGameSessionActive && HasSavedGameProfile)
                 {
-                    return "Saved Game Profile (" + _simulatedGameTitle + ")";
+                    return "Saved Game Profile (" + ActiveGameName + ")";
                 }
 
                 return "Global Config";
@@ -196,7 +356,9 @@ namespace PreySense.GameBar.ViewModels
 
                 if (IsGameSessionActive)
                 {
-                    return "Matches saved profile for " + _simulatedGameTitle + ".";
+                    return HasSavedGameProfile
+                        ? "Matches saved profile for " + ActiveGameName + "."
+                        : "Using PreySense global baseline for " + ActiveGameName + ".";
                 }
 
                 return "Using PreySense global baseline.";
@@ -222,9 +384,27 @@ namespace PreySense.GameBar.ViewModels
                 bool preserveOverlay = _current.ShowPerformanceOverlay;
                 _current = TuningSnapshot.CreateModeDefault(value);
                 _current.ShowPerformanceOverlay = preserveOverlay;
-                StatusMessage = "Switched to " + value + " mode defaults (simulated).";
-                RaiseAllTuningPropertiesChanged();
-                RefreshBaselineIndicators();
+
+                if (_isApplyingRemoteState)
+                {
+                    RaiseAllTuningPropertiesChanged();
+                    RefreshBaselineIndicators();
+                    return;
+                }
+
+                if (IsConnected)
+                {
+                    StatusMessage = "Applying " + value + " mode...";
+                    RaiseAllTuningPropertiesChanged();
+                    RefreshBaselineIndicators();
+                    FireAndForgetCommand(() => _ipcClient.SetPerformanceModeAsync(MapModeToByte(value)));
+                }
+                else
+                {
+                    StatusMessage = "Switched to " + value + " mode defaults (preview).";
+                    RaiseAllTuningPropertiesChanged();
+                    RefreshBaselineIndicators();
+                }
             }
         }
 
@@ -238,6 +418,11 @@ namespace PreySense.GameBar.ViewModels
         {
             get
             {
+                if (IsConnected)
+                {
+                    return _remoteIsCustomTuning;
+                }
+
                 TuningSnapshot factory = TuningSnapshot.CreateModeDefault(_current.Mode);
                 factory.ShowPerformanceOverlay = _current.ShowPerformanceOverlay;
                 return !_current.MatchesTuning(factory);
@@ -265,13 +450,19 @@ namespace PreySense.GameBar.ViewModels
                 }
                 else if (_current.CpuBoostPolicyIndex == 0)
                 {
-                    _current.CpuBoostPolicyIndex = 4; // Efficient Aggressive
+                    _current.CpuBoostPolicyIndex = 4;
                 }
 
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(CpuBoostPolicyIndex));
                 OnPropertyChanged(nameof(CpuBoostPolicyLabel));
                 RefreshBaselineIndicators();
+
+                if (!_isApplyingRemoteState && IsConnected)
+                {
+                    int boostMode = _current.CpuBoostPolicyIndex;
+                    FireAndForgetCommand(() => _ipcClient.SetCpuBoostAsync(boostMode));
+                }
             }
         }
 
@@ -292,6 +483,11 @@ namespace PreySense.GameBar.ViewModels
                 OnPropertyChanged(nameof(CpuBoostEnabled));
                 OnPropertyChanged(nameof(CpuBoostPolicyLabel));
                 RefreshBaselineIndicators();
+
+                if (!_isApplyingRemoteState && IsConnected)
+                {
+                    FireAndForgetCommand(() => _ipcClient.SetCpuBoostAsync(clamped));
+                }
             }
         }
 
@@ -302,17 +498,29 @@ namespace PreySense.GameBar.ViewModels
             get { return _current.CpuPl1Watts; }
             set
             {
-                int snapped = SnapPower(value, TuningSnapshot.MinPowerWatts, TuningSnapshot.MaxCpuPowerWatts);
+                int snapped = SnapPower(value, TuningSnapshot.MinPowerWatts, MaxCpuPowerWatts);
                 if (_current.CpuPl1Watts == snapped)
                 {
                     return;
                 }
 
                 _current.CpuPl1Watts = snapped;
+                if (_current.CpuPl2Watts < snapped)
+                {
+                    _current.CpuPl2Watts = snapped;
+                    OnPropertyChanged(nameof(CpuPl2Watts));
+                    OnPropertyChanged(nameof(CpuPl2Label));
+                }
+
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(CpuPl1Label));
                 RefreshBaselineIndicators();
                 RefreshCommandStates();
+
+                if (!_isApplyingRemoteState && IsConnected)
+                {
+                    RestartTimer(_cpuPowerDebounceTimer);
+                }
             }
         }
 
@@ -323,7 +531,12 @@ namespace PreySense.GameBar.ViewModels
             get { return _current.CpuPl2Watts; }
             set
             {
-                int snapped = SnapPower(value, TuningSnapshot.MinPowerWatts, TuningSnapshot.MaxCpuPowerWatts);
+                int snapped = SnapPower(value, TuningSnapshot.MinPowerWatts, MaxCpuPowerWatts);
+                if (snapped < _current.CpuPl1Watts)
+                {
+                    snapped = _current.CpuPl1Watts;
+                }
+
                 if (_current.CpuPl2Watts == snapped)
                 {
                     return;
@@ -334,6 +547,11 @@ namespace PreySense.GameBar.ViewModels
                 OnPropertyChanged(nameof(CpuPl2Label));
                 RefreshBaselineIndicators();
                 RefreshCommandStates();
+
+                if (!_isApplyingRemoteState && IsConnected)
+                {
+                    RestartTimer(_cpuPowerDebounceTimer);
+                }
             }
         }
 
@@ -355,6 +573,11 @@ namespace PreySense.GameBar.ViewModels
                 OnPropertyChanged(nameof(CpuTauLabel));
                 RefreshBaselineIndicators();
                 RefreshCommandStates();
+
+                if (!_isApplyingRemoteState && IsConnected)
+                {
+                    RestartTimer(_cpuPowerDebounceTimer);
+                }
             }
         }
 
@@ -365,7 +588,7 @@ namespace PreySense.GameBar.ViewModels
             get { return _current.GpuPowerLimitWatts; }
             set
             {
-                int snapped = SnapPower(value, TuningSnapshot.MinPowerWatts, TuningSnapshot.MaxGpuPowerWatts);
+                int snapped = SnapPower(value, TuningSnapshot.MinPowerWatts, MaxGpuPowerWatts);
                 if (_current.GpuPowerLimitWatts == snapped)
                 {
                     return;
@@ -376,6 +599,11 @@ namespace PreySense.GameBar.ViewModels
                 OnPropertyChanged(nameof(GpuPowerLimitLabel));
                 RefreshBaselineIndicators();
                 RefreshCommandStates();
+
+                if (!_isApplyingRemoteState && IsConnected)
+                {
+                    RestartTimer(_gpuPowerDebounceTimer);
+                }
             }
         }
 
@@ -399,6 +627,13 @@ namespace PreySense.GameBar.ViewModels
                 OnPropertyChanged(nameof(IsMaxFanQuickToggle));
                 RefreshBaselineIndicators();
                 RefreshCommandStates();
+
+                if (!_isApplyingRemoteState && IsConnected)
+                {
+                    int? cpuDuty = value == FanMode.Custom ? _current.CustomCpuFanPercent : (int?)null;
+                    int? gpuDuty = value == FanMode.Custom ? _current.CustomGpuFanPercent : (int?)null;
+                    FireAndForgetCommand(() => _ipcClient.SetFanModeAsync(value, cpuDuty, gpuDuty));
+                }
             }
         }
 
@@ -411,7 +646,25 @@ namespace PreySense.GameBar.ViewModels
             get { return SelectedFanMode == FanMode.Max; }
             set
             {
-                SelectedFanMode = value ? FanMode.Max : FanMode.Auto;
+                FanMode target = value ? FanMode.Max : FanMode.Auto;
+                if (_current.FanMode == target)
+                {
+                    return;
+                }
+
+                _current.FanMode = target;
+                OnPropertyChanged(nameof(SelectedFanMode));
+                OnPropertyChanged(nameof(IsAutoFanMode));
+                OnPropertyChanged(nameof(IsMaxFanMode));
+                OnPropertyChanged(nameof(IsCustomFanMode));
+                OnPropertyChanged();
+                RefreshBaselineIndicators();
+                RefreshCommandStates();
+
+                if (!_isApplyingRemoteState && IsConnected)
+                {
+                    FireAndForgetCommand(() => _ipcClient.SetMaxFanAsync(value));
+                }
             }
         }
 
@@ -431,6 +684,11 @@ namespace PreySense.GameBar.ViewModels
                 OnPropertyChanged(nameof(CustomCpuFanLabel));
                 RefreshBaselineIndicators();
                 RefreshCommandStates();
+
+                if (!_isApplyingRemoteState && IsConnected && SelectedFanMode == FanMode.Custom)
+                {
+                    RestartTimer(_fanDutyDebounceTimer);
+                }
             }
         }
 
@@ -452,6 +710,11 @@ namespace PreySense.GameBar.ViewModels
                 OnPropertyChanged(nameof(CustomGpuFanLabel));
                 RefreshBaselineIndicators();
                 RefreshCommandStates();
+
+                if (!_isApplyingRemoteState && IsConnected && SelectedFanMode == FanMode.Custom)
+                {
+                    RestartTimer(_fanDutyDebounceTimer);
+                }
             }
         }
 
@@ -469,10 +732,26 @@ namespace PreySense.GameBar.ViewModels
 
                 _current.ShowPerformanceOverlay = value;
                 OnPropertyChanged();
-                StatusMessage = value
-                    ? "Simulated PreySense Performance Overlay enabled."
-                    : "Simulated PreySense Performance Overlay disabled.";
                 RefreshBaselineIndicators();
+
+                if (_isApplyingRemoteState)
+                {
+                    return;
+                }
+
+                if (IsConnected)
+                {
+                    StatusMessage = value
+                        ? "Enabling PreySense Performance Overlay..."
+                        : "Disabling PreySense Performance Overlay...";
+                    FireAndForgetCommand(() => _ipcClient.SetOverlayVisibilityAsync(value));
+                }
+                else
+                {
+                    StatusMessage = value
+                        ? "Simulated PreySense Performance Overlay enabled."
+                        : "Simulated PreySense Performance Overlay disabled.";
+                }
             }
         }
 
@@ -522,6 +801,11 @@ namespace PreySense.GameBar.ViewModels
 
         public bool IsNarrowLayout => IsCompactMode || WidgetWidth < 380;
 
+        private async void ExecuteReconnect()
+        {
+            await ConnectAndSyncAsync();
+        }
+
         private void SaveForCurrentGame()
         {
             if (!IsGameSessionActive)
@@ -529,8 +813,15 @@ namespace PreySense.GameBar.ViewModels
                 return;
             }
 
+            if (IsConnected)
+            {
+                StatusMessage = "Saving profile for " + ActiveGameName + "...";
+                FireAndForgetCommand(() => _ipcClient.SaveActiveGameProfileAsync());
+                return;
+            }
+
             _gameSavedProfile = _current.Clone();
-            StatusMessage = "Saved current tuning to profile for " + _simulatedGameTitle + " (simulated).";
+            StatusMessage = "Saved current tuning to profile for " + ActiveGameName + " (preview).";
             OnPropertyChanged(nameof(HasSavedGameProfile));
             RefreshBaselineIndicators();
             RefreshCommandStates();
@@ -538,13 +829,20 @@ namespace PreySense.GameBar.ViewModels
 
         private void RestoreSavedGameProfile()
         {
-            if (!IsGameSessionActive || _gameSavedProfile == null)
+            if (!IsGameSessionActive || !HasSavedGameProfile)
             {
                 return;
             }
 
+            if (IsConnected)
+            {
+                StatusMessage = "Restoring saved profile for " + ActiveGameName + "...";
+                FireAndForgetCommand(() => _ipcClient.RestoreSavedGameProfileAsync());
+                return;
+            }
+
             _current = _gameSavedProfile.Clone();
-            StatusMessage = "Restored saved profile for " + _simulatedGameTitle + " (simulated).";
+            StatusMessage = "Restored saved profile for " + ActiveGameName + " (preview).";
             RaiseAllTuningPropertiesChanged();
             RefreshBaselineIndicators();
             RefreshCommandStates();
@@ -552,11 +850,279 @@ namespace PreySense.GameBar.ViewModels
 
         private void RestoreGlobalConfig()
         {
+            if (IsConnected)
+            {
+                StatusMessage = "Restoring PreySense global config...";
+                FireAndForgetCommand(() => _ipcClient.RestoreGlobalConfigAsync());
+                return;
+            }
+
             _current = _globalSavedConfig.Clone();
-            StatusMessage = "Restored PreySense global config (simulated).";
+            StatusMessage = "Restored PreySense global config (preview).";
             RaiseAllTuningPropertiesChanged();
             RefreshBaselineIndicators();
             RefreshCommandStates();
+        }
+
+        private async void FireAndForgetCommand(Func<Task<GameBarIpcResponse>> action)
+        {
+            try
+            {
+                GameBarIpcResponse response = await action();
+                await RunOnUiThreadAsync(() =>
+                {
+                    if (_isDisposed)
+                    {
+                        return;
+                    }
+
+                    if (response.Success)
+                    {
+                        if (response.State != null)
+                        {
+                            ApplyRemoteStateSnapshot(response.State);
+                        }
+                        StatusMessage = "Applied to PreySense.";
+                    }
+                    else
+                    {
+                        StatusMessage = response.ErrorMessage ?? "PreySense command failed.";
+                    }
+                });
+            }
+            catch (Exception ex)
+            {
+                await RunOnUiThreadAsync(() =>
+                {
+                    if (!_isDisposed)
+                    {
+                        StatusMessage = "IPC error: " + ex.Message;
+                    }
+                });
+            }
+        }
+
+        private async void IpcClient_StateChanged(object sender, GameBarStateChangedEventArgs e)
+        {
+            if (_isDisposed || e == null || e.State == null)
+            {
+                return;
+            }
+
+            await RunOnUiThreadAsync(() =>
+            {
+                if (_isDisposed || !IsConnected)
+                {
+                    return;
+                }
+
+                ApplyRemoteStateSnapshot(e.State);
+                if (!string.IsNullOrWhiteSpace(e.Reason))
+                {
+                    StatusMessage = "Synced: " + e.Reason;
+                }
+            });
+        }
+
+        private async void IpcClient_Disconnected(object sender, EventArgs e)
+        {
+            if (_isDisposed)
+            {
+                return;
+            }
+
+            await RunOnUiThreadAsync(() =>
+            {
+                if (_isDisposed)
+                {
+                    return;
+                }
+
+                StopAllDebounceTimers();
+                IsConnected = false;
+                StatusMessage = "PreySense not running \u2014 Preview Mode";
+            });
+        }
+
+        private void ApplyRemoteStateSnapshot(GameBarIpcStateSnapshot snapshot)
+        {
+            if (snapshot == null)
+            {
+                return;
+            }
+
+            _isApplyingRemoteState = true;
+            try
+            {
+                _current.Mode = MapByteToMode(snapshot.PerformanceMode);
+                _current.CpuPl1Watts = SnapPower(snapshot.CpuPl1Watts, TuningSnapshot.MinPowerWatts, MaxCpuPowerWatts);
+                _current.CpuPl2Watts = SnapPower(snapshot.CpuPl2Watts, TuningSnapshot.MinPowerWatts, MaxCpuPowerWatts);
+                _current.CpuTauIndex = FindClosestTauIndex(snapshot.CpuTauSeconds);
+                _current.CpuBoostPolicyIndex = Math.Max(0, Math.Min(TuningSnapshot.CpuBoostPolicies.Length - 1, snapshot.CpuBoostMode));
+                _current.CpuBoostEnabled = _current.CpuBoostPolicyIndex > 0;
+                _current.GpuPowerLimitWatts = snapshot.GpuPowerLimitWatts.HasValue
+                    ? SnapPower(snapshot.GpuPowerLimitWatts.Value, TuningSnapshot.MinPowerWatts, MaxGpuPowerWatts)
+                    : MaxGpuPowerWatts;
+                _current.FanMode = snapshot.IsMaxFanEnabled ? FanMode.Max : snapshot.FanMode;
+                _current.CustomCpuFanPercent = Math.Max(0, Math.Min(100, snapshot.ManualCpuFanDutyPercent));
+                _current.CustomGpuFanPercent = Math.Max(0, Math.Min(100, snapshot.ManualGpuFanDutyPercent));
+                _current.ShowPerformanceOverlay = snapshot.IsOverlayVisible;
+
+                _remoteIsCustomTuning = snapshot.IsCustomTuning;
+
+                if (snapshot.ActiveSession != null)
+                {
+                    _isGameSessionActive = snapshot.ActiveSession.IsActive;
+                    _activeGameTitle = !string.IsNullOrWhiteSpace(snapshot.ActiveSession.GameName)
+                        ? snapshot.ActiveSession.GameName
+                        : snapshot.ActiveSession.ProcessName;
+                    _remoteHasSavedProfile = snapshot.ActiveSession.HasSavedProfile;
+                    _remoteHasTemporaryOverrides = snapshot.ActiveSession.HasTemporaryOverrides;
+                }
+                else
+                {
+                    _isGameSessionActive = false;
+                    _activeGameTitle = null;
+                    _remoteHasSavedProfile = false;
+                    _remoteHasTemporaryOverrides = false;
+                }
+
+                RaiseAllTuningPropertiesChanged();
+                OnPropertyChanged(nameof(IsGameSessionActive));
+                OnPropertyChanged(nameof(ActiveGameName));
+                OnPropertyChanged(nameof(SessionStateBadgeText));
+                OnPropertyChanged(nameof(HasSavedGameProfile));
+                RefreshBaselineIndicators();
+            }
+            finally
+            {
+                _isApplyingRemoteState = false;
+            }
+        }
+
+        private DispatcherTimer CreateDebounceTimer(EventHandler<object> handler)
+        {
+            DispatcherTimer timer = new DispatcherTimer
+            {
+                Interval = SliderDebounceInterval
+            };
+            timer.Tick += handler;
+            return timer;
+        }
+
+        private void RestartTimer(DispatcherTimer timer)
+        {
+            timer.Stop();
+            timer.Start();
+        }
+
+        private void StopAllDebounceTimers()
+        {
+            _cpuPowerDebounceTimer.Stop();
+            _gpuPowerDebounceTimer.Stop();
+            _fanDutyDebounceTimer.Stop();
+        }
+
+        private void CpuPowerDebounceTimer_Tick(object sender, object e)
+        {
+            _cpuPowerDebounceTimer.Stop();
+            if (_isDisposed || !IsConnected)
+            {
+                return;
+            }
+
+            int pl1 = _current.CpuPl1Watts;
+            int pl2 = _current.CpuPl2Watts;
+            int tauSeconds = TuningSnapshot.TauSteps[_current.CpuTauIndex];
+            FireAndForgetCommand(() => _ipcClient.SetCpuPowerLimitsAsync(pl1, pl2, tauSeconds));
+        }
+
+        private void GpuPowerDebounceTimer_Tick(object sender, object e)
+        {
+            _gpuPowerDebounceTimer.Stop();
+            if (_isDisposed || !IsConnected)
+            {
+                return;
+            }
+
+            int watts = _current.GpuPowerLimitWatts;
+            FireAndForgetCommand(() => _ipcClient.SetGpuPowerLimitAsync(watts));
+        }
+
+        private void FanDutyDebounceTimer_Tick(object sender, object e)
+        {
+            _fanDutyDebounceTimer.Stop();
+            if (_isDisposed || !IsConnected || SelectedFanMode != FanMode.Custom)
+            {
+                return;
+            }
+
+            int cpuDuty = _current.CustomCpuFanPercent;
+            int gpuDuty = _current.CustomGpuFanPercent;
+            FireAndForgetCommand(() => _ipcClient.SetFanModeAsync(FanMode.Custom, cpuDuty, gpuDuty));
+        }
+
+        private Task RunOnUiThreadAsync(Action action)
+        {
+            if (_dispatcher == null || _dispatcher.HasThreadAccess)
+            {
+                action();
+                return Task.CompletedTask;
+            }
+
+            return _dispatcher.RunAsync(CoreDispatcherPriority.Normal, () => action()).AsTask();
+        }
+
+        private static byte MapModeToByte(PerformanceMode mode)
+        {
+            switch (mode)
+            {
+                case PerformanceMode.Eco:
+                    return 0x06;
+                case PerformanceMode.Quiet:
+                    return 0x00;
+                case PerformanceMode.Performance:
+                    return 0x04;
+                case PerformanceMode.Turbo:
+                    return 0x05;
+                case PerformanceMode.Balanced:
+                default:
+                    return 0x01;
+            }
+        }
+
+        private static PerformanceMode MapByteToMode(byte mode)
+        {
+            switch (mode)
+            {
+                case 0x06:
+                    return PerformanceMode.Eco;
+                case 0x00:
+                    return PerformanceMode.Quiet;
+                case 0x04:
+                    return PerformanceMode.Performance;
+                case 0x05:
+                    return PerformanceMode.Turbo;
+                case 0x01:
+                default:
+                    return PerformanceMode.Balanced;
+            }
+        }
+
+        private static int FindClosestTauIndex(int tauSeconds)
+        {
+            int bestIndex = TuningSnapshot.FactoryTauIndex;
+            int bestDiff = int.MaxValue;
+            for (int i = 0; i < TuningSnapshot.TauSteps.Length; i++)
+            {
+                int diff = Math.Abs(TuningSnapshot.TauSteps[i] - tauSeconds);
+                if (diff < bestDiff)
+                {
+                    bestDiff = diff;
+                    bestIndex = i;
+                }
+            }
+            return bestIndex;
         }
 
         private static int SnapPower(int watts, int min, int max)
@@ -611,6 +1177,7 @@ namespace PreySense.GameBar.ViewModels
 
         private void RefreshCommandStates()
         {
+            ReconnectCommand.RaiseCanExecuteChanged();
             SaveForGameCommand.RaiseCanExecuteChanged();
             RestoreSavedProfileCommand.RaiseCanExecuteChanged();
             RestoreGlobalConfigCommand.RaiseCanExecuteChanged();
@@ -643,6 +1210,20 @@ namespace PreySense.GameBar.ViewModels
         private void OnPropertyChanged([CallerMemberName] string propertyName = null)
         {
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        }
+
+        public void Dispose()
+        {
+            if (_isDisposed)
+            {
+                return;
+            }
+
+            _isDisposed = true;
+            StopAllDebounceTimers();
+            _ipcClient.StateChanged -= IpcClient_StateChanged;
+            _ipcClient.Disconnected -= IpcClient_Disconnected;
+            _ipcClient.Dispose();
         }
     }
 }
