@@ -193,6 +193,16 @@ namespace PreySense.Frontend.ViewModels
             if (_disposed)
                 return;
 
+            if (string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase) && _gameLaunchWatcher != null)
+                await _gameLaunchWatcher.RecheckForegroundAfterResumeAsync();
+
+            if (string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase) && _exclusiveGameSession?.IsActive == true)
+            {
+                if (OverlayBridge.ShouldRun)
+                    await _dispatcher.InvokeAsync(OverlayBridge.StartIfNeeded);
+                return;
+            }
+
             bool gateHeld = false;
             try
             {

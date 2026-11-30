@@ -37,6 +37,7 @@ namespace PreySense.Frontend.ViewModels
             else
                 _dispatcher.Invoke(UpdateUi);
             ScheduleHotkeyLightingRestoreAfterModeSwitch();
+            NotifyGameBarStateChanged("PerformanceModeChanged");
             if (ModeToastPresenter is { } presenter) presenter(mode, GetModeTitle(mode));
             else ModeToastWindow.ShowConfirmedMode(mode, GetModeTitle(mode));
         }

@@ -317,6 +317,7 @@ namespace PreySense.Frontend.ViewModels
         {
             if (_disposed) return;
             // Save before the disposed guard suppresses persistence; lighting is drained below.
+            StopGameBarIpc();
             StopGameMode();
             PersistSessionSettings(includeLighting: false);
             DrainSessionPersistence();
