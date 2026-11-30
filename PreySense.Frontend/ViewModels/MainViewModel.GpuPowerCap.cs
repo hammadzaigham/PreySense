@@ -80,6 +80,7 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(GpuPolicyBaselineWatts));
         OnPropertyChanged(nameof(HasHigherPriorityGpuOverride));
         OnPropertyChanged(nameof(GpuOverrideWarningText));
+        NotifyGameBarStateChanged("GpuPowerLimitChanged");
     }
 
     internal bool HasActiveGpuPowerCap => _ownedGpuPowerCap is not null || GpuPowerCapState?.CapMilliwatts is > 0;

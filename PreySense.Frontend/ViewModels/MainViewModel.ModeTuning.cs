@@ -72,6 +72,7 @@ public partial class MainViewModel
         else _ = _dispatcher.BeginInvoke(() => CpuBoostMode = boost);
         _lastCpuBoostApplySucceeded = (CpuBoostWriter ?? PowerLimitController.SetCpuBoost)(boost);
         if (!_lastCpuBoostApplySucceeded) DiagnosticMessage = "Could not apply CPU boost.";
+        else NotifyGameBarStateChanged("CpuBoostChanged");
         return _lastCpuBoostApplySucceeded;
     }
 

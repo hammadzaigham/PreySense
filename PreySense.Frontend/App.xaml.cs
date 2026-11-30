@@ -151,6 +151,7 @@ namespace PreySense.Frontend
             // Hidden launches must initialize without waiting for WPF Loaded.
             var viewModel = (ViewModels.MainViewModel)mainWindow.DataContext;
             viewModel.NotifyApplicationReady();
+            viewModel.StartGameBarIpcIfEnabled();
             Services.OverlayBridge.StartIfNeeded();
 
             _ = Services.UpdateCheckService.CheckForUpdatesAsync();

@@ -363,6 +363,7 @@ public partial class MainViewModel
                 throw new InvalidOperationException("Fan settings could not be applied.");
         }
         DiagnosticMessage = "Fan settings saved; following the selected mode.";
+        NotifyGameBarStateChanged("FanModeChanged");
     }
 
     public async Task ApplyManualFanDutyAsync(byte mode, FanCurveProfile snapshot)
@@ -402,6 +403,7 @@ public partial class MainViewModel
             });
             string name = ProfileManager.ModeToProfileName(mode);
             DiagnosticMessage = applied ? $"{name} fan speed set ({cpu}% / {gpu}%)." : $"{name} fan speeds saved.";
+            if (applied) NotifyGameBarStateChanged("FanModeChanged");
         }
         finally { ExitModeSwitchGate(); }
     }
