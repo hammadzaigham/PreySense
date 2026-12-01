@@ -104,6 +104,11 @@ public partial class GamesWindow : Window
 
     private void GameProfiles_CollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => GameProfiles_CollectionChanged(sender, e));
+            return;
+        }
         RebuildLibraryItems();
         StartArtworkLoadingIfVisible();
     }
@@ -113,6 +118,19 @@ public partial class GamesWindow : Window
         _allCardItems.FirstOrDefault(card => card.Profile.Id == profile.Id)?.RefreshFavorite();
         if (SortDropdown.SelectedIndex is (int)GameLibrarySort.Favorites)
             RebuildRowsOnly();
+    }
+
+    private void CardTitle_ToolTipOpening(object sender, ToolTipEventArgs e)
+    {
+        if (sender is not TextBlock title)
+        {
+            e.Handled = true;
+            return;
+        }
+
+        title.Measure(new Size(double.PositiveInfinity, title.ActualHeight));
+        if (title.DesiredSize.Width <= title.ActualWidth + 0.5)
+            e.Handled = true;
     }
 
     private void ToggleFavorite_Click(object sender, RoutedEventArgs e)

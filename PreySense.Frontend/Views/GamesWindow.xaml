@@ -225,7 +225,9 @@
 
                                                     <TextBlock Grid.Row="0" Margin="0,0,0,8" Text="{Binding DisplayName}"
                                                                FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis"
-                                                               ToolTip="{Binding DisplayName}"/>
+                                                               ToolTip="{Binding DisplayName}"
+                                                               ToolTipService.InitialShowDelay="400"
+                                                               ToolTipOpening="CardTitle_ToolTipOpening"/>
 
                                                     <Grid Grid.Row="1">
                                                         <Grid.ColumnDefinitions>

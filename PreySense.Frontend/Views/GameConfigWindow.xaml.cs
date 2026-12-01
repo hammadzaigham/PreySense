@@ -52,7 +52,9 @@ public partial class GameConfigWindow : Window
             try
             {
                 await _viewModel.RefreshGpuPowerCapAsync();
-                LoadDraftIntoControls();
+                _updatingControls = true;
+                try { UpdateGpuPowerCapControls(); }
+                finally { _updatingControls = false; }
             }
             catch (Exception ex)
             {
@@ -121,18 +123,7 @@ public partial class GameConfigWindow : Window
             UpdateTauLabel();
 
             GpuLimitsSwitch.IsChecked = _draft.ApplyGpuLimits;
-            var gpuState = _viewModel.GpuPowerCapState;
-            GpuLimitsSection.IsEnabled = gpuState is not null || _draft.GpuPowerCapWatts.HasValue;
-            GpuPowerSlider.Minimum = gpuState?.MinimumWatts ?? 5;
-            int? target = _viewModel.GetGameGpuCapTarget(_draft);
-            GpuPowerSlider.Maximum = gpuState?.MaximumWatts ?? Math.Max(5, _draft.GpuPowerCapWatts ?? 5);
-            GpuPowerSlider.Value = MainViewModel.SnapToFiveWatts(target ?? 5, (int)GpuPowerSlider.Minimum, (int)GpuPowerSlider.Maximum);
-            GpuPowerSlider.ValueText = target.HasValue && (gpuState is not null || _draft.GpuPowerCapWatts.HasValue)
-                ? $"{GpuPowerSlider.Value:0} W"
-                : "—";
-
-            GpuOverrideWarningBanner.Visibility = _viewModel.HasHigherPriorityGpuOverride ? Visibility.Visible : Visibility.Collapsed;
-            GpuOverrideWarningText.Text = _viewModel.GpuOverrideWarningText;
+            UpdateGpuPowerCapControls();
             FanModeDropdown.SelectedIndex = (int)_draft.FanMode;
 
             HideStatus();
@@ -141,6 +132,22 @@ public partial class GameConfigWindow : Window
         {
             _updatingControls = false;
         }
+    }
+
+    private void UpdateGpuPowerCapControls()
+    {
+        var gpuState = _viewModel.GpuPowerCapState;
+        GpuLimitsSection.IsEnabled = gpuState is not null || _draft.GpuPowerCapWatts.HasValue;
+        GpuPowerSlider.Minimum = gpuState?.MinimumWatts ?? 5;
+        int? target = _viewModel.GetGameGpuCapTarget(_draft);
+        GpuPowerSlider.Maximum = gpuState?.MaximumWatts ?? Math.Max(5, _draft.GpuPowerCapWatts ?? 5);
+        GpuPowerSlider.Value = MainViewModel.SnapToFiveWatts(target ?? 5, (int)GpuPowerSlider.Minimum, (int)GpuPowerSlider.Maximum);
+        GpuPowerSlider.ValueText = target.HasValue && (gpuState is not null || _draft.GpuPowerCapWatts.HasValue)
+            ? $"{GpuPowerSlider.Value:0} W"
+            : "—";
+
+        GpuOverrideWarningBanner.Visibility = _viewModel.HasHigherPriorityGpuOverride ? Visibility.Visible : Visibility.Collapsed;
+        GpuOverrideWarningText.Text = _viewModel.GpuOverrideWarningText;
     }
 
     private void CommitControlsToDraft()
@@ -349,7 +356,7 @@ public partial class GameConfigWindow : Window
             };
             if (picker.ShowDialog(this) != true) return;
             string path = GameProfileStore.NormalizeExecutablePath(picker.FileName);
-            string primaryExe = GameProfileStore.NormalizeExecutablePath(_draft.ExecutablePath ?? string.Empty);
+            string primaryExe = GameProfileStore.NormalizeExecutablePath(ExecutablePathBox.Text ?? string.Empty);
             if (!string.IsNullOrWhiteSpace(path) &&
                 !string.Equals(path, primaryExe, StringComparison.OrdinalIgnoreCase) &&
                 !_runtimeExecutables.Any(x => string.Equals(x, path, StringComparison.OrdinalIgnoreCase)))

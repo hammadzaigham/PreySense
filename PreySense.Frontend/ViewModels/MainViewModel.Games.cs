@@ -479,7 +479,8 @@ public partial class MainViewModel
     {
         string path = GameProfileStore.NormalizeExecutablePath(executablePath);
         if (string.IsNullOrWhiteSpace(path) || !path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) return null;
-        var existing = GameProfiles.FirstOrDefault(p => string.Equals(p.ExecutablePath, path, StringComparison.OrdinalIgnoreCase));
+        var existing = GameProfiles.FirstOrDefault(p =>
+            string.Equals(GameProfileStore.NormalizeExecutablePath(p.ExecutablePath), path, StringComparison.OrdinalIgnoreCase));
         if (existing != null) { SelectedGameProfile = existing; return existing; }
         var metadata = GameMetadataHelper.ExtractMetadata(path);
         var profile = new GameProfile
@@ -523,8 +524,10 @@ public partial class MainViewModel
 
         int index = GameProfiles.IndexOf(original);
         var committed = edited.Copy();
-        // A favorite can be toggled while the profile editor has an older draft open.
+        // A favorite or Last Played timestamp can update while the profile editor has an older draft open.
         committed.IsFavorite = original.IsFavorite;
+        committed.DateAddedUtc ??= original.DateAddedUtc;
+        committed.LastPlayedUtc = original.LastPlayedUtc ?? committed.LastPlayedUtc;
         var updatedProfiles = GameProfiles.ToList();
         if (index >= 0)
             updatedProfiles[index] = committed;
