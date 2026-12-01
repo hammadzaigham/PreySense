@@ -19,7 +19,6 @@ namespace PreySense.Frontend.Views;
 public partial class QuickGamingWindow : Window
 {
     private readonly MainViewModel _viewModel;
-    private readonly Action _openGames;
     private readonly GameLauncher _launcher = new();
     private readonly UiDebouncer _gpuDebouncer = new(TimeSpan.FromMilliseconds(180));
     private readonly long _generation;
@@ -41,10 +40,10 @@ public partial class QuickGamingWindow : Window
     internal bool SuppressFocusRestore { get; set; }
     internal event Action? DismissStarted;
 
-    internal QuickGamingWindow(MainViewModel viewModel, Action openGames)
+    internal QuickGamingWindow(MainViewModel viewModel, Action? openGames = null)
     {
         _viewModel = viewModel;
-        _openGames = openGames;
+        _ = openGames;
         InitializeComponent();
         _isTuning = viewModel.TryGetQuickTuningSession(out _generation, out var profile) && profile is not null;
 
@@ -104,8 +103,11 @@ public partial class QuickGamingWindow : Window
         base.OnPreviewKeyDown(e);
         if (!_isTuning && !e.Handled && e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
         {
-            SearchBox.Focus();
-            SearchBox.SelectAll();
+            if (SearchBox.IsEnabled)
+            {
+                SearchBox.Focus();
+                SearchBox.SelectAll();
+            }
             e.Handled = true;
             return;
         }
@@ -212,10 +214,6 @@ public partial class QuickGamingWindow : Window
         {
             RefreshTuning();
         }
-        else
-        {
-            UpdateEmptyText();
-        }
         if (_statusKey is not null)
             Status.Text = LocalizationService.Format(_statusKey, _statusArguments);
     }
@@ -297,19 +295,23 @@ public partial class QuickGamingWindow : Window
 
     private void RefreshLibrary()
     {
-        string query = SearchBox.Text.Trim();
+        bool hasGames = _allCards.Length > 0;
+        SearchBox.IsEnabled = hasGames;
+        if (!hasGames && !string.IsNullOrEmpty(SearchBox.Text))
+        {
+            SearchBox.Clear();
+            return;
+        }
+
+        string query = hasGames ? SearchBox.Text.Trim() : string.Empty;
         IEnumerable<GameCardItem> filtered = string.IsNullOrEmpty(query)
             ? _allCards
             : _allCards.Where(card => CultureInfo.CurrentUICulture.CompareInfo.IndexOf(card.DisplayName, query, CompareOptions.IgnoreCase) >= 0);
         var cards = GameCardItem.OrderFavoritesFirst(filtered).Chunk(3).ToArray();
         GameRows.ItemsSource = cards;
-        EmptyState.Visibility = cards.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        OpenGamesButton.Visibility = _allCards.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        UpdateEmptyText();
+        EmptyLibraryPanel.Visibility = hasGames ? Visibility.Collapsed : Visibility.Visible;
+        EmptyText.Visibility = hasGames && cards.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
-
-    private void UpdateEmptyText() => EmptyText.Text = LocalizationService.Get(
-        _allCards.Length == 0 ? "No_games_in_your_library" : "No_games_found");
 
     private void LoadCardArtwork(object sender, RoutedEventArgs e) => SetCardArtwork((Image)sender);
 
@@ -385,10 +387,52 @@ public partial class QuickGamingWindow : Window
 
     private void ReleaseCardArtwork(object sender, RoutedEventArgs e) => ((Image)sender).Source = null;
 
-    private void OpenGames(object sender, RoutedEventArgs e)
+    private void AddGame_Click(object sender, RoutedEventArgs e)
     {
-        CloseImmediately(suppressFocusRestore: true);
-        _openGames();
+        using var scope = AutoHideScope.Enter();
+        var picker = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = LocalizationService.Get("Select_a_game_executable"),
+            Filter = LocalizationService.Get("Executable_filter"),
+            CheckFileExists = true
+        };
+        if (picker.ShowDialog(this) != true)
+            return;
+        _ = _viewModel.AddGameProfilePath(picker.FileName);
+    }
+
+    private void ImportMenuButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement anchor && Resources["LibraryImportMenu"] is ContextMenu menu)
+        {
+            menu.PlacementTarget = anchor;
+            menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen = true;
+        }
+    }
+
+    private void ScanFolder_Click(object sender, RoutedEventArgs e) =>
+        RunDiscoveryDialog(GameDiscoveryMode.FolderScan, store: null);
+
+    private void ImportSteam_Click(object sender, RoutedEventArgs e) => ImportStore(GameStorePlatform.Steam);
+
+    private void ImportEpic_Click(object sender, RoutedEventArgs e) => ImportStore(GameStorePlatform.Epic);
+
+    private void ImportGog_Click(object sender, RoutedEventArgs e) => ImportStore(GameStorePlatform.Gog);
+
+    private void ImportXbox_Click(object sender, RoutedEventArgs e) => ImportStore(GameStorePlatform.Xbox);
+
+    private void ImportStores_Click(object sender, RoutedEventArgs e) => ImportStore(null);
+
+    private void ImportStore(GameStorePlatform? store) =>
+        RunDiscoveryDialog(GameDiscoveryMode.StoreImport, store);
+
+    private void RunDiscoveryDialog(GameDiscoveryMode mode, GameStorePlatform? store)
+    {
+        using var scope = AutoHideScope.Enter();
+        var dialog = new GameDiscoveryDialog(mode, _viewModel, store) { Owner = this };
+        if (dialog.ShowDialog() == true && dialog.SelectedProfiles.Count > 0)
+            _ = _viewModel.AddDiscoveredGameProfiles(dialog.SelectedProfiles);
     }
 
     private void LaunchGame(object sender, RoutedEventArgs e)

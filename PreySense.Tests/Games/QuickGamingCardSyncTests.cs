@@ -296,4 +296,60 @@ public class QuickGamingCardSyncTests
             }
         });
     }
+
+    [TestMethod]
+    public void QuickGamingWindow_EmptyStateShowsAddAndImportWithoutOpenGamesAndDisablesSearch()
+    {
+        RunIsolatedSta(nameof(QuickGamingWindow_EmptyStateShowsAddAndImportWithoutOpenGamesAndDisablesSearch), () =>
+        {
+            using var vm = new MainViewModel(new MockHardwareService());
+            vm.GameProfiles.Clear();
+
+            var window = new QuickGamingWindow(vm) { ShowActivated = false };
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+
+                Assert.IsNull(window.FindName("OpenGamesButton"), "OpenGamesButton must be removed from QuickGamingWindow.");
+
+                var emptyPanel = (StackPanel)window.FindName("EmptyLibraryPanel")!;
+                var emptyText = (TextBlock)window.FindName("EmptyText")!;
+                var addGameButton = (Button)window.FindName("AddGameButton")!;
+                var importButton = (Button)window.FindName("ImportButton")!;
+                var searchBox = (TextBox)window.FindName("SearchBox")!;
+
+                Assert.AreEqual(Visibility.Visible, emptyPanel.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, emptyText.Visibility);
+                Assert.IsTrue(addGameButton.IsVisible);
+                Assert.IsTrue(importButton.IsVisible);
+                Assert.IsFalse(searchBox.IsEnabled, "SearchBox must be disabled when the library is empty.");
+
+                // Adding a game enables SearchBox and hides EmptyLibraryPanel.
+                vm.GameProfiles.Add(new GameProfile
+                {
+                    Id = "g-added",
+                    DisplayName = "Added Game",
+                    ExecutablePath = @"C:\Games\added.exe"
+                });
+                window.UpdateLayout();
+
+                Assert.AreEqual(Visibility.Collapsed, emptyPanel.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, emptyText.Visibility);
+                Assert.IsTrue(searchBox.IsEnabled, "SearchBox must be enabled once the library has games.");
+
+                // Non-matching search shows EmptyText without showing EmptyLibraryPanel.
+                searchBox.Text = "nonexistent-title";
+                window.UpdateLayout();
+
+                Assert.AreEqual(Visibility.Collapsed, emptyPanel.Visibility);
+                Assert.AreEqual(Visibility.Visible, emptyText.Visibility);
+                Assert.IsTrue(searchBox.IsEnabled);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
 }

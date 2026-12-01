@@ -73,8 +73,19 @@ public partial class QuickGamingWindow
         Services.DashboardNavigationFocus.NotifyControllerNavigation();
         if (GameRows.Items.Count == 0)
         {
-            if (OpenGamesButton.IsVisible)
-                OpenGamesButton.Focus();
+            if (EmptyLibraryPanel.IsVisible)
+            {
+                if (Keyboard.FocusedElement == AddGameButton && columns > 0)
+                    ImportButton.Focus();
+                else if (Keyboard.FocusedElement == ImportButton && columns < 0)
+                    AddGameButton.Focus();
+                else
+                    AddGameButton.Focus();
+            }
+            else if (SearchBox.IsEnabled)
+            {
+                SearchBox.Focus();
+            }
             return;
         }
 

@@ -7,6 +7,33 @@
         Title="{loc:Translate Game_Launcher}" Width="652" Height="470"
         ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="Manual"
         Style="{DynamicResource AppWindowRenderingStyle}" AutomationProperties.AutomationId="QuickGaming.Window">
+    <Window.Resources>
+        <ContextMenu x:Key="LibraryImportMenu">
+            <MenuItem Header="{loc:Translate Import_All_Stores}" Click="ImportStores_Click" AutomationProperties.AutomationId="QuickGaming.ImportStoresMenu"/>
+            <Separator/>
+            <MenuItem Header="{loc:Translate Store_Steam}" Click="ImportSteam_Click" AutomationProperties.AutomationId="QuickGaming.ImportSteamMenu"/>
+            <MenuItem Header="{loc:Translate Store_Epic}" Click="ImportEpic_Click" AutomationProperties.AutomationId="QuickGaming.ImportEpicMenu"/>
+            <MenuItem Header="{loc:Translate Store_Gog}" Click="ImportGog_Click" AutomationProperties.AutomationId="QuickGaming.ImportGogMenu"/>
+            <MenuItem Header="{loc:Translate Store_Xbox}" Click="ImportXbox_Click" AutomationProperties.AutomationId="QuickGaming.ImportXboxMenu"/>
+            <Separator/>
+            <MenuItem Header="{loc:Translate Scan_Folder}" Click="ScanFolder_Click" AutomationProperties.AutomationId="QuickGaming.ScanFolderMenu"/>
+        </ContextMenu>
+        <Style x:Key="LibraryImportButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource {x:Type Button}}">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Padding" Value="14,0"/>
+            <Setter Property="Content" Value="{loc:Translate Import}"/>
+            <Setter Property="ContentTemplate">
+                <Setter.Value>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="{Binding}" VerticalAlignment="Center" Margin="0,0,6,0"/>
+                            <controls:ThemedIcon Data="{StaticResource Lucide.ChevronDown}" Width="12" Height="12" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
     <Border Style="{DynamicResource AppWindowShellStyle}"
             TextElement.Foreground="{DynamicResource TextPrimaryBrush}"
             TextElement.FontFamily="{StaticResource AppFontFamily}">
@@ -110,11 +137,39 @@
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
-                        <StackPanel x:Name="EmptyState" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed">
-                            <TextBlock x:Name="EmptyText" HorizontalAlignment="Center" Margin="0,0,0,8"/>
-                            <Button x:Name="OpenGamesButton" Content="{loc:Translate Open_Games}" Click="OpenGames"
-                                    Style="{DynamicResource PrimaryButtonStyle}" Height="32" AutomationProperties.AutomationId="QuickGaming.OpenGames"/>
+                        <StackPanel x:Name="EmptyLibraryPanel" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                    MaxWidth="320" Visibility="Collapsed">
+                            <Grid Width="64" Height="64" HorizontalAlignment="Center" Margin="0,0,0,14">
+                                <Border CornerRadius="32" Background="{DynamicResource AccentBrush}" Opacity="0.14"/>
+                                <controls:ThemedIcon Data="{StaticResource Lucide.Gamepad2}" Width="28" Height="28"
+                                                     Foreground="{DynamicResource AccentBrush}" Opacity="0.9"
+                                                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                            <TextBlock x:Name="EmptyLibraryTitle" Text="{loc:Translate No_games_in_your_library}"
+                                       FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"
+                                       Foreground="{DynamicResource TextPrimaryBrush}" Margin="0,0,0,6"/>
+                            <TextBlock x:Name="EmptyLibrarySubtitle"
+                                       Text="{loc:Translate Games_Empty_Library_Description}"
+                                       TextWrapping="Wrap" TextAlignment="Center" MaxWidth="280"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,0,16"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <Button x:Name="AddGameButton" Style="{DynamicResource PrimaryButtonStyle}" Height="32" Padding="14,0" Margin="0,0,8,0"
+                                        Click="AddGame_Click" AutomationProperties.Name="{loc:Translate Add_Game}"
+                                        AutomationProperties.AutomationId="QuickGaming.AddGame">
+                                    <StackPanel Orientation="Horizontal">
+                                        <controls:ThemedIcon Data="{StaticResource Lucide.Plus}" Width="14" Height="14" Margin="0,0,6,0"
+                                                             Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                             VerticalAlignment="Center"/>
+                                        <TextBlock Text="{loc:Translate Add_Game}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                                <Button x:Name="ImportButton" Style="{StaticResource LibraryImportButtonStyle}" Height="32" Padding="14,0"
+                                        Click="ImportMenuButton_Click" AutomationProperties.AutomationId="QuickGaming.Import"/>
+                            </StackPanel>
                         </StackPanel>
+                        <TextBlock x:Name="EmptyText" Text="{loc:Translate No_games_found}"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextSecondaryBrush}" Visibility="Collapsed"/>
                     </Grid>
                 </DockPanel>
                 <DockPanel x:Name="Tuning" Visibility="Collapsed">
