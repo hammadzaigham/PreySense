@@ -80,25 +80,30 @@ public sealed class GameArtworkService : IDisposable
         if (IsValidImageFile(profile.CustomArtworkPath))
             return Path.GetFullPath(profile.CustomArtworkPath!);
 
-        // Existing valid CachedArtworkPath (if still on disk, not corrupt, and not landscape)
+        // Existing valid portrait CachedArtworkPath
+        string? existingValidPortrait = null;
         if (cacheEnabled && IsValidImageFile(profile.CachedArtworkPath))
         {
             string fullCached = Path.GetFullPath(profile.CachedArtworkPath!);
-            if (!IsLandscapeImageFile(fullCached) && !refresh)
-                return fullCached;
+            if (IsPortraitImageFile(fullCached))
+            {
+                if (!refresh)
+                    return fullCached;
+                existingValidPortrait = fullCached;
+            }
         }
 
-        // 2) Local Steam librarycache (2:3 portrait exclusively; never fall back to landscape header.jpg)
+        // 2) Local Steam librarycache (2:3 portrait exclusively)
         if (profile.SteamAppId is int steamAppId && steamAppId > 0)
         {
             string? steamPath = ResolveSteamPath(refresh);
             string? localPortrait = FindLocalSteamPortraitArtwork(steamPath, steamAppId);
-            if (IsValidImageFile(localPortrait) && !IsLandscapeImageFile(localPortrait))
+            if (IsValidImageFile(localPortrait) && IsPortraitImageFile(localPortrait))
                 return localPortrait;
         }
 
         if (!cacheEnabled)
-            return null;
+            return existingValidPortrait;
 
         EnsureCacheDirectory();
         string stableId = GetStableProfileId(profile);
@@ -107,12 +112,14 @@ public sealed class GameArtworkService : IDisposable
         string? existingCached = FindExistingCachedFile(stableId);
         if (existingCached != null)
         {
-            if (!IsLandscapeImageFile(existingCached))
+            bool isIco = existingCached.EndsWith(".ico", StringComparison.OrdinalIgnoreCase);
+            if (!isIco && IsPortraitImageFile(existingCached))
             {
                 if (!refresh)
                     return existingCached;
+                existingValidPortrait ??= existingCached;
             }
-            else
+            else if (!isIco && IsLandscapeImageFile(existingCached))
             {
                 // Stale landscape cache in portrait slot: remove it so portrait or icon can replace it.
                 TryDeleteFile(existingCached);
@@ -129,26 +136,32 @@ public sealed class GameArtworkService : IDisposable
                 return sgdbPath;
         }
 
-        // 4) Steam CDN (2:3 portrait exclusively; never fall back to landscape header.jpg)
+        // 4) Steam CDN (2:3 portrait exclusively)
         if (profile.SteamAppId is int cdnAppId && cdnAppId > 0)
         {
-            string? downloaded = await TryDownloadSteamCdnArtworkAsync(cdnAppId, stableId, portraitOnly: true, cancellationToken)
+            string? downloaded = await TryDownloadSteamCdnArtworkAsync(cdnAppId, stableId, cancellationToken)
                 .ConfigureAwait(false);
             if (downloaded != null)
                 return downloaded;
         }
 
-        // 5) Steam Store Search fallback (2:3 portrait exclusively when no SteamAppId and DisplayName is non-empty)
-        if ((profile.SteamAppId is not int existingAppId || existingAppId <= 0) &&
-            !string.IsNullOrWhiteSpace(profile.DisplayName))
+        // 5) Steam Store Search fallback (2:3 portrait exclusively when no SteamAppId)
+        if (profile.SteamAppId is not int existingAppId || existingAppId <= 0)
         {
-            string? storeSearchPath = await TryDownloadSteamStoreSearchArtworkAsync(profile.DisplayName, stableId, portraitOnly: true, cancellationToken)
-                .ConfigureAwait(false);
-            if (storeSearchPath != null)
-                return storeSearchPath;
+            foreach (string candidateTitle in BuildSearchTitleCandidates(profile))
+            {
+                string? storeSearchPath = await TryDownloadSteamStoreSearchArtworkAsync(candidateTitle, stableId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (storeSearchPath != null)
+                    return storeSearchPath;
+            }
         }
 
-        // 6) Exe icon extraction (used by GamesWindow dark placeholder when portrait cover is unavailable)
+        // Failed refresh returns null so callers retain existing valid CachedArtworkPath on disk.
+        if (refresh)
+            return null;
+
+        // 6) Exe icon extraction (used by dark placeholder when portrait cover is unavailable)
         if (!string.IsNullOrWhiteSpace(profile.ExecutablePath) && File.Exists(profile.ExecutablePath))
         {
             string icoPath = Path.Combine(_cacheDirectory, $"{stableId}.ico");
@@ -162,122 +175,6 @@ public sealed class GameArtworkService : IDisposable
         }
 
         // 7) null / placeholder
-        return null;
-    }
-
-    /// <summary>
-    /// Resolves the best available 460×215 landscape artwork file path for <paramref name="profile"/>
-    /// (used by Game Launcher and Game Configuration) without overwriting <see cref="GameProfile.CachedArtworkPath"/>.
-    /// </summary>
-    public async Task<string?> ResolveLandscapeArtworkAsync(
-        GameProfile profile,
-        GamesConfig? config = null,
-        CancellationToken cancellationToken = default,
-        bool refresh = false)
-    {
-        if (profile == null)
-            return null;
-
-        bool cacheEnabled = config?.ArtworkCacheEnabled ?? true;
-
-        // 1) CustomArtworkPath (always preserved regardless of aspect ratio)
-        if (IsValidImageFile(profile.CustomArtworkPath))
-            return Path.GetFullPath(profile.CustomArtworkPath!);
-
-        // Existing valid landscape cache
-        if (!refresh && cacheEnabled && IsValidImageFile(profile.CachedLandscapeArtworkPath))
-            return Path.GetFullPath(profile.CachedLandscapeArtworkPath!);
-
-        // Reuse existing CachedArtworkPath only if it is already landscape
-        if (!refresh && cacheEnabled && IsValidImageFile(profile.CachedArtworkPath))
-        {
-            string fullPortraitOrLandscape = Path.GetFullPath(profile.CachedArtworkPath!);
-            if (IsLandscapeImageFile(fullPortraitOrLandscape))
-                return fullPortraitOrLandscape;
-        }
-
-        // 2) Local Steam librarycache landscape (header.jpg)
-        if (profile.SteamAppId is int steamAppId && steamAppId > 0)
-        {
-            string? steamPath = ResolveSteamPath(refresh);
-            string? localSteamArt = SteamLibraryImporter.FindLocalLibraryCacheArtwork(steamPath, steamAppId);
-            if (IsValidImageFile(localSteamArt) && IsLandscapeImageFile(localSteamArt))
-                return localSteamArt;
-        }
-
-        if (!cacheEnabled)
-            return null;
-
-        EnsureCacheDirectory();
-        string stableId = GetStableProfileId(profile);
-        string landscapeCacheKey = $"{stableId}-landscape";
-
-        string? existingCached = FindExistingCachedFile(landscapeCacheKey);
-        if (!refresh && existingCached != null)
-            return existingCached;
-
-        // 3) SteamGridDB landscape pool (460×215 / 920×430)
-        string? apiKey = config?.SteamGridDbApiKey?.Trim();
-        if (!string.IsNullOrWhiteSpace(apiKey))
-        {
-            string? sgdbPath = await TryDownloadSteamGridDbArtworkAsync(
-                profile, apiKey, landscapeCacheKey, cancellationToken, landscape: true).ConfigureAwait(false);
-            if (sgdbPath != null)
-                return sgdbPath;
-        }
-
-        // 4) Steam CDN landscape (header.jpg / capsule_616x353.jpg)
-        if (profile.SteamAppId is int cdnAppId && cdnAppId > 0)
-        {
-            string? downloaded = await TryDownloadSteamCdnLandscapeArtworkAsync(cdnAppId, landscapeCacheKey, cancellationToken)
-                .ConfigureAwait(false);
-            if (downloaded != null)
-                return downloaded;
-        }
-
-        // 5) Steam Store Search landscape fallback
-        if ((profile.SteamAppId is not int existingAppId || existingAppId <= 0) &&
-            !string.IsNullOrWhiteSpace(profile.DisplayName))
-        {
-            string? storeSearchPath = await TryDownloadSteamStoreSearchArtworkAsync(
-                profile.DisplayName, landscapeCacheKey, portraitOnly: false, cancellationToken, landscapeOnly: true)
-                .ConfigureAwait(false);
-            if (storeSearchPath != null)
-                return storeSearchPath;
-        }
-
-        return null;
-    }
-
-    private async Task<string?> TryDownloadSteamCdnLandscapeArtworkAsync(
-        int steamAppId,
-        string cacheKey,
-        CancellationToken cancellationToken)
-    {
-        string[] landscapeUrls =
-        [
-            $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{steamAppId}/header.jpg",
-            $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{steamAppId}/capsule_616x353.jpg"
-        ];
-
-        foreach (string url in landscapeUrls)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            string targetPath = Path.Combine(_cacheDirectory, $"{cacheKey}.jpg");
-            if (await TryDownloadAndValidateImageAsync(url, targetPath, cacheKey, cancellationToken, requireLandscape: true).ConfigureAwait(false))
-                return targetPath;
-        }
-
-        string? appDetailsHeader = await TryQuerySteamAppDetailsHeaderUrlAsync(steamAppId, cancellationToken)
-            .ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(appDetailsHeader))
-        {
-            string ext = appDetailsHeader.Split('?', 2)[0].EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
-            string targetPath = Path.Combine(_cacheDirectory, $"{cacheKey}{ext}");
-            if (await TryDownloadAndValidateImageAsync(appDetailsHeader, targetPath, cacheKey, cancellationToken, requireLandscape: true).ConfigureAwait(false))
-                return targetPath;
-        }
-
         return null;
     }
 
@@ -308,7 +205,6 @@ public sealed class GameArtworkService : IDisposable
     private async Task<string?> TryDownloadSteamCdnArtworkAsync(
         int steamAppId,
         string stableId,
-        bool portraitOnly,
         CancellationToken cancellationToken)
     {
         // Prefer Steam 600×900 library capsule (2x then 1x), then keyless library_capsule fallback.
@@ -324,81 +220,9 @@ public sealed class GameArtworkService : IDisposable
         {
             cancellationToken.ThrowIfCancellationRequested();
             string targetPath = Path.Combine(_cacheDirectory, $"{stableId}.jpg");
-            if (await TryDownloadAndValidateImageAsync(url, targetPath, stableId, cancellationToken, requireLandscape: false).ConfigureAwait(false))
+            if (await TryDownloadAndValidateImageAsync(url, targetPath, stableId, cancellationToken, requirePortrait: true).ConfigureAwait(false))
                 return targetPath;
         }
-
-        if (portraitOnly)
-            return null;
-
-        // Fall back to Steam header (460×215) or 616×353 capsule when portrait artwork is unavailable.
-        string[] landscapeUrls =
-        [
-            $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{steamAppId}/header.jpg",
-            $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{steamAppId}/capsule_616x353.jpg"
-        ];
-
-        foreach (string url in landscapeUrls)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            string targetPath = Path.Combine(_cacheDirectory, $"{stableId}.jpg");
-            if (await TryDownloadAndValidateImageAsync(url, targetPath, stableId, cancellationToken).ConfigureAwait(false))
-                return targetPath;
-        }
-
-        // Modern Steam apps often store header.jpg under a content-hash subdirectory discoverable via appdetails.
-        string? appDetailsHeader = await TryQuerySteamAppDetailsHeaderUrlAsync(steamAppId, cancellationToken)
-            .ConfigureAwait(false);
-        if (!string.IsNullOrWhiteSpace(appDetailsHeader))
-        {
-            string ext = appDetailsHeader.Split('?', 2)[0].EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
-            string targetPath = Path.Combine(_cacheDirectory, $"{stableId}{ext}");
-            if (await TryDownloadAndValidateImageAsync(appDetailsHeader, targetPath, stableId, cancellationToken).ConfigureAwait(false))
-                return targetPath;
-        }
-
-        return null;
-    }
-
-    private async Task<string?> TryQuerySteamAppDetailsHeaderUrlAsync(int steamAppId, CancellationToken cancellationToken)
-    {
-        try
-        {
-            string detailsUrl = $"https://store.steampowered.com/api/appdetails?appids={steamAppId}&filters=basic";
-            using var request = new HttpRequestMessage(HttpMethod.Get, detailsUrl);
-            using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-                return null;
-
-            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-            if (!doc.RootElement.TryGetProperty(steamAppId.ToString(), out var appEntry) ||
-                !appEntry.TryGetProperty("success", out var successProp) ||
-                !successProp.GetBoolean() ||
-                !appEntry.TryGetProperty("data", out var dataProp) ||
-                dataProp.ValueKind != JsonValueKind.Object)
-            {
-                return null;
-            }
-
-            if (dataProp.TryGetProperty("header_image", out var headerProp) &&
-                headerProp.ValueKind == JsonValueKind.String)
-            {
-                string? headerUrl = headerProp.GetString();
-                if (!string.IsNullOrWhiteSpace(headerUrl) &&
-                    Uri.TryCreate(headerUrl, UriKind.Absolute, out var uri) &&
-                    string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
-                {
-                    return headerUrl;
-                }
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch { }
 
         return null;
     }
@@ -406,9 +230,7 @@ public sealed class GameArtworkService : IDisposable
     private async Task<string?> TryDownloadSteamStoreSearchArtworkAsync(
         string displayName,
         string stableId,
-        bool portraitOnly,
-        CancellationToken cancellationToken,
-        bool landscapeOnly = false)
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -427,7 +249,7 @@ public sealed class GameArtworkService : IDisposable
                 return null;
             }
 
-            var candidates = new List<(int AppId, string Name, string? HeaderUrl, string? TinyUrl)>();
+            var candidates = new List<(int AppId, string Name)>();
             foreach (var item in itemsProp.EnumerateArray())
             {
                 cancellationToken.ThrowIfCancellationRequested();
@@ -448,14 +270,7 @@ public sealed class GameArtworkService : IDisposable
                 if (!item.TryGetProperty("id", out var idProp) || !idProp.TryGetInt32(out int appId) || appId <= 0)
                     continue;
 
-                string? headerUrl = item.TryGetProperty("header_image", out var headerProp) && headerProp.ValueKind == JsonValueKind.String
-                    ? headerProp.GetString()
-                    : null;
-                string? tinyUrl = item.TryGetProperty("tiny_image", out var tinyProp) && tinyProp.ValueKind == JsonValueKind.String
-                    ? tinyProp.GetString()
-                    : null;
-
-                candidates.Add((appId, itemName, headerUrl, tinyUrl));
+                candidates.Add((appId, itemName));
             }
 
             int matchedIndex = SelectBestTitleMatchIndex(displayName, candidates.Select(c => c.Name).ToList());
@@ -463,68 +278,19 @@ public sealed class GameArtworkService : IDisposable
                 return null;
 
             var matched = candidates[matchedIndex];
-            if (!landscapeOnly)
-            {
-                // Prefer Steam 600×900 portrait capsule first, then keyless library_capsule fallback.
-                string[] portraitUrls =
-                [
-                    $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/library_600x900_2x.jpg",
-                    $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/library_600x900.jpg",
-                    $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/library_capsule_2x.jpg",
-                    $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/library_capsule.jpg"
-                ];
+            string[] portraitUrls =
+            [
+                $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/library_600x900_2x.jpg",
+                $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/library_600x900.jpg",
+                $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/library_capsule_2x.jpg",
+                $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/library_capsule.jpg"
+            ];
 
-                foreach (string url in portraitUrls)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    string targetPath = Path.Combine(_cacheDirectory, $"{stableId}.jpg");
-                    if (await TryDownloadAndValidateImageAsync(url, targetPath, stableId, cancellationToken, requireLandscape: false).ConfigureAwait(false))
-                        return targetPath;
-                }
-            }
-
-            if (portraitOnly)
-                return null;
-
-            // Fall back to header.jpg, store-provided header URL when distinct, then 616×353 capsule.
-            var highResUrls = new List<string>(3)
-            {
-                $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/header.jpg"
-            };
-            if (!string.IsNullOrWhiteSpace(matched.HeaderUrl) &&
-                !highResUrls.Exists(u => string.Equals(u, matched.HeaderUrl, StringComparison.OrdinalIgnoreCase)))
-                highResUrls.Add(matched.HeaderUrl!);
-            highResUrls.Add($"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/capsule_616x353.jpg");
-
-            foreach (string url in highResUrls.Distinct(StringComparer.OrdinalIgnoreCase))
+            foreach (string url in portraitUrls)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                string pathNoQuery = url.Split('?', 2)[0];
-                string ext = pathNoQuery.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
-                string targetPath = Path.Combine(_cacheDirectory, $"{stableId}{ext}");
-                if (await TryDownloadAndValidateImageAsync(url, targetPath, stableId, cancellationToken).ConfigureAwait(false))
-                    return targetPath;
-            }
-
-            // Modern Steam apps store header.jpg under a content-hash directory; query appdetails before falling back to tiny_image (231x87).
-            string? appDetailsHeader = await TryQuerySteamAppDetailsHeaderUrlAsync(matched.AppId, cancellationToken)
-                .ConfigureAwait(false);
-            if (!string.IsNullOrWhiteSpace(appDetailsHeader))
-            {
-                string pathNoQuery = appDetailsHeader.Split('?', 2)[0];
-                string ext = pathNoQuery.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
-                string targetPath = Path.Combine(_cacheDirectory, $"{stableId}{ext}");
-                if (await TryDownloadAndValidateImageAsync(appDetailsHeader, targetPath, stableId, cancellationToken).ConfigureAwait(false))
-                    return targetPath;
-            }
-
-            if (!string.IsNullOrWhiteSpace(matched.TinyUrl))
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                string pathNoQuery = matched.TinyUrl.Split('?', 2)[0];
-                string ext = pathNoQuery.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
-                string targetPath = Path.Combine(_cacheDirectory, $"{stableId}{ext}");
-                if (await TryDownloadAndValidateImageAsync(matched.TinyUrl, targetPath, stableId, cancellationToken).ConfigureAwait(false))
+                string targetPath = Path.Combine(_cacheDirectory, $"{stableId}.jpg");
+                if (await TryDownloadAndValidateImageAsync(url, targetPath, stableId, cancellationToken, requirePortrait: true).ConfigureAwait(false))
                     return targetPath;
             }
         }
@@ -658,10 +424,9 @@ public sealed class GameArtworkService : IDisposable
         GameProfile profile,
         string apiKey,
         string stableId,
-        CancellationToken cancellationToken,
-        bool landscape = false)
+        CancellationToken cancellationToken)
     {
-        string filter = landscape ? SteamGridDbLandscapeFilter : SteamGridDbPortraitFilter;
+        string filter = SteamGridDbPortraitFilter;
         try
         {
             string? imageUrl = null;
@@ -695,7 +460,7 @@ public sealed class GameArtworkService : IDisposable
             string pathNoQuery = imageUrl.Split('?', 2)[0];
             string ext = pathNoQuery.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
             string targetPath = Path.Combine(_cacheDirectory, $"{stableId}{ext}");
-            if (await TryDownloadAndValidateImageAsync(imageUrl, targetPath, stableId, cancellationToken, requireLandscape: landscape).ConfigureAwait(false))
+            if (await TryDownloadAndValidateImageAsync(imageUrl, targetPath, stableId, cancellationToken, requirePortrait: true).ConfigureAwait(false))
                 return targetPath;
         }
         catch (OperationCanceledException)
@@ -850,7 +615,7 @@ public sealed class GameArtworkService : IDisposable
         string targetPath,
         string stableId,
         CancellationToken cancellationToken,
-        bool? requireLandscape = null)
+        bool requirePortrait = true)
     {
         string temporaryPath = targetPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -899,10 +664,10 @@ public sealed class GameArtworkService : IDisposable
                 if (_imageDecodeValidator is not null && !_imageDecodeValidator(bytes))
                     return false;
 
-                if (requireLandscape is bool expectedLandscape)
+                if (requirePortrait)
                 {
                     using var ms = new MemoryStream(bytes, writable: false);
-                    if (TryGetImageDimensions(ms, out int width, out int height) && (width > height) != expectedLandscape)
+                    if (TryGetImageDimensions(ms, out int width, out int height) && (width <= 0 || height <= width))
                         return false;
                 }
 
@@ -1014,6 +779,60 @@ public sealed class GameArtworkService : IDisposable
         }
 
         return null;
+    }
+
+    private static readonly string[] IgnorableSearchSuffixes =
+    [
+        "Single Player", "Singleplayer", "Single-Player",
+        "Multiplayer", "Multi-Player", "Co-op",
+        "Launcher", "Win64-Shipping", "Win64", "x64", "Game"
+    ];
+
+    internal static IReadOnlyList<string> BuildSearchTitleCandidates(GameProfile profile)
+    {
+        var results = new List<string>(3);
+        void AddCandidate(string? raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return;
+            string cleaned = raw.Trim();
+            foreach (string suffix in IgnorableSearchSuffixes)
+            {
+                if (cleaned.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && cleaned.Length > suffix.Length + 2)
+                {
+                    cleaned = cleaned[..^suffix.Length].TrimEnd(' ', '-', '_', ':');
+                }
+            }
+            if (cleaned.Length >= 2 && !results.Contains(cleaned, StringComparer.OrdinalIgnoreCase))
+                results.Add(cleaned);
+        }
+
+        // Prefer InstallDirectory folder name or executable name when DisplayName is generic/modified,
+        // while keeping DisplayName first when present.
+        AddCandidate(profile.DisplayName);
+        if (!string.IsNullOrWhiteSpace(profile.InstallDirectory))
+            AddCandidate(Path.GetFileName(profile.InstallDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+        if (!string.IsNullOrWhiteSpace(profile.ExecutablePath))
+            AddCandidate(Path.GetFileNameWithoutExtension(profile.ExecutablePath));
+
+        return results;
+    }
+
+    public static bool IsPortraitImageFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+            return false;
+
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 64);
+            if (TryGetImageDimensions(fs, out int width, out int height))
+                return width > 0 && height > width;
+            return IsValidImageFile(path);
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     public static bool IsLandscapeImageFile(string? path)

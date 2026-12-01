@@ -1483,4 +1483,9 @@
   <data name="Stepped" xml:space="preserve">
     <value>阶梯</value>
   </data>
+  <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
+    <value>与 Optimus 不同，仅集成显卡模式会在 Windows 中禁用 NVIDIA GPU，以防止应用程序使用或唤醒它，从而可能延长电池续航。
+
+连接到 NVIDIA GPU 的外接显示器可能会断开连接。选择 Auto 无需重启即可重新启用 GPU。</value>
+  </data>
 </root>

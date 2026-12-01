@@ -116,6 +116,7 @@ public static class ConfigurationMigrations
             if (node is not JsonObject profile)
                 continue;
 
+            profile.Remove("CachedLandscapeArtworkPath");
             if (profile["ApplyFanOverride"] is null)
             {
                 int? fanMode = TryGetInt(profile, "FanMode");

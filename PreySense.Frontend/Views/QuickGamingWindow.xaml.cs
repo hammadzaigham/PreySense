@@ -69,10 +69,11 @@ public partial class QuickGamingWindow : Window
                     if (!_closed)
                         RefreshTuning();
                 }
-                string? artworkPath = GetPreferredLandscapePath(profile!);
-                if (!string.IsNullOrWhiteSpace(artworkPath))
+                string? artworkPath = GetPreferredPortraitPath(profile!);
+                if (!string.IsNullOrWhiteSpace(artworkPath) &&
+                    !artworkPath.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
                 {
-                    int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(ActiveArtwork, ActiveArtwork.ActualWidth, minWidth: 160);
+                    int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(ActiveArtwork, 72, minWidth: 160);
                     _ = Task.Run(() => ArtworkDecodeHelper.LoadFrozenBitmap(artworkPath, decodeWidth))
                         .ContinueWith(t =>
                         {
@@ -352,11 +353,26 @@ public partial class QuickGamingWindow : Window
             return;
         }
 
-        string? path = GetPreferredLandscapePath(card.Profile);
+        string? path = GetPreferredPortraitPath(card.Profile);
         if (string.IsNullOrWhiteSpace(path))
         {
             image.Source = null;
-            ResolveLandscapeArtworkForCard(card, image);
+            ResolvePortraitArtworkForCard(card, image);
+            return;
+        }
+
+        if (path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
+        {
+            image.Source = null;
+            int iconDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(image, 44, minWidth: 96);
+            _ = Task.Run(() => ArtworkDecodeHelper.LoadFrozenBitmap(path, iconDecodeWidth))
+                .ContinueWith(t =>
+                {
+                    if (_closed || !ReferenceEquals(image.DataContext, card))
+                        return;
+                    if (t.IsCompletedSuccessfully && t.Result is { } iconBitmap)
+                        card.SetAppIcon(iconBitmap);
+                }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
             return;
         }
 
@@ -366,11 +382,13 @@ public partial class QuickGamingWindow : Window
             cached.Length == length)
         {
             image.Source = cached.Bitmap;
+            if (cached.Bitmap is not null)
+                card.SetArtwork(cached.Bitmap);
             return;
         }
 
         image.Source = null;
-        int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(image, 206, minWidth: 224);
+        int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(image, 206, minWidth: 300);
         _ = Task.Run(() =>
             {
                 TryGetFileStamp(path, out var stampUtc, out long stampLength);
@@ -386,49 +404,69 @@ public partial class QuickGamingWindow : Window
                     _artworkCache.Clear();
                 _artworkCache[path] = (stampUtc, stampLength, bitmap);
                 if (ReferenceEquals(image.DataContext, card) && image.IsLoaded)
+                {
                     image.Source = bitmap;
+                    if (bitmap is not null)
+                        card.SetArtwork(bitmap);
+                }
             }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
-    private static string? GetPreferredLandscapePath(GameProfile profile)
+    private static string? GetPreferredPortraitPath(GameProfile profile)
     {
         if (!string.IsNullOrWhiteSpace(profile.CustomArtworkPath) && File.Exists(profile.CustomArtworkPath))
             return profile.CustomArtworkPath;
-        if (!string.IsNullOrWhiteSpace(profile.CachedLandscapeArtworkPath) && File.Exists(profile.CachedLandscapeArtworkPath))
-            return profile.CachedLandscapeArtworkPath;
-        if (!string.IsNullOrWhiteSpace(profile.CachedArtworkPath) && GameArtworkService.IsLandscapeImageFile(profile.CachedArtworkPath))
-            return profile.CachedArtworkPath;
+        if (!string.IsNullOrWhiteSpace(profile.CachedArtworkPath) && File.Exists(profile.CachedArtworkPath))
+        {
+            if (profile.CachedArtworkPath.EndsWith(".ico", StringComparison.OrdinalIgnoreCase) ||
+                GameArtworkService.IsPortraitImageFile(profile.CachedArtworkPath))
+                return profile.CachedArtworkPath;
+        }
         return null;
     }
 
-    private void ResolveLandscapeArtworkForCard(GameCardItem card, Image image)
+    private void ResolvePortraitArtworkForCard(GameCardItem card, Image image)
     {
         if (_closed)
             return;
 
-        int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(image, 206, minWidth: 224);
+        int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(image, 206, minWidth: 300);
+        int iconDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(image, 44, minWidth: 96);
         var profileSnapshot = card.Profile.Copy();
         var gamesConfig = Core.Configuration.ConfigurationService.Instance.GetCurrent().Games;
         _ = Task.Run(async () =>
             {
                 using var artwork = new GameArtworkService(imageDecodeValidator: ArtworkDecodeHelper.CanDecode);
-                string? resolvedPath = await artwork.ResolveLandscapeArtworkAsync(profileSnapshot, gamesConfig).ConfigureAwait(false);
+                string? resolvedPath = await artwork.ResolveArtworkAsync(profileSnapshot, gamesConfig).ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(resolvedPath))
-                    return (Path: (string?)null, Stamp: DateTime.MinValue, Length: 0L, Bitmap: (System.Windows.Media.Imaging.BitmapSource?)null);
+                    return (Path: (string?)null, IsIcon: false, Stamp: DateTime.MinValue, Length: 0L, Bitmap: (System.Windows.Media.Imaging.BitmapSource?)null);
+                bool isIcon = resolvedPath.EndsWith(".ico", StringComparison.OrdinalIgnoreCase);
+                if (!isIcon && !GameArtworkService.IsPortraitImageFile(resolvedPath) && string.IsNullOrWhiteSpace(profileSnapshot.CustomArtworkPath))
+                    return (Path: (string?)null, IsIcon: false, Stamp: DateTime.MinValue, Length: 0L, Bitmap: (System.Windows.Media.Imaging.BitmapSource?)null);
                 TryGetFileStamp(resolvedPath, out var stampUtc, out long stampLength);
-                var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(resolvedPath, decodeWidth);
-                return (Path: (string?)resolvedPath, Stamp: stampUtc, Length: stampLength, Bitmap: bitmap);
+                var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(resolvedPath, isIcon ? iconDecodeWidth : decodeWidth);
+                return (Path: (string?)resolvedPath, IsIcon: isIcon, Stamp: stampUtc, Length: stampLength, Bitmap: bitmap);
             })
             .ContinueWith(t =>
             {
                 if (_closed || !t.IsCompletedSuccessfully || t.Result.Path is not { } resolvedPath)
                     return;
-                card.Profile.CachedLandscapeArtworkPath = resolvedPath;
+                card.Profile.CachedArtworkPath = resolvedPath;
+                if (t.Result.IsIcon)
+                {
+                    if (ReferenceEquals(image.DataContext, card) && t.Result.Bitmap is { } iconBitmap)
+                        card.SetAppIcon(iconBitmap);
+                    return;
+                }
                 if (_artworkCache.Count >= MaxCachedBitmaps)
                     _artworkCache.Clear();
                 _artworkCache[resolvedPath] = (t.Result.Stamp, t.Result.Length, t.Result.Bitmap);
                 if (ReferenceEquals(image.DataContext, card) && image.IsLoaded)
+                {
                     image.Source = t.Result.Bitmap;
+                    if (t.Result.Bitmap is not null)
+                        card.SetArtwork(t.Result.Bitmap);
+                }
             }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
     }
 

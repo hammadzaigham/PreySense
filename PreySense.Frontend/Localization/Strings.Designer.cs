@@ -211,6 +211,7 @@ public static class Strings
     public static string General => Get(nameof(General));
     public static string Glass => Get(nameof(Glass));
     public static string Glitch_Storm => Get(nameof(Glitch_Storm));
+    public static string GpuMode_IgpuOnly_ConfirmMessage => Get(nameof(GpuMode_IgpuOnly_ConfirmMessage));
     public static string Graphite => Get(nameof(Graphite));
     public static string Grey => Get(nameof(Grey));
     public static string Gruvbox => Get(nameof(Gruvbox));

@@ -1483,4 +1483,9 @@
   <data name="Stepped" xml:space="preserve">
     <value>Kademeli</value>
   </data>
+  <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
+    <value>Optimus'tan farklı olarak Yalnızca iGPU, uygulamaların NVIDIA GPU'yu kullanmasını veya uyandırmasını önlemek için onu Windows'ta devre dışı bırakır ve pil ömrünü uzatabilir.
+
+NVIDIA GPU'ya bağlı harici ekranların bağlantısı kesilebilir. Yeniden başlatmadan GPU'yu yeniden etkinleştirmek için Auto'yu seçin.</value>
+  </data>
 </root>

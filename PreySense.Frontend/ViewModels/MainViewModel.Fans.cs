@@ -36,7 +36,7 @@ public partial class MainViewModel
 
     public FactoryFanTable? TryGetFactoryFanTable(byte mode)
     {
-        if (_liveEcTables.TryGetValue(mode, out var live))
+        if (_liveEcTables is not null && _liveEcTables.TryGetValue(mode, out var live))
             return live;
         return GetFanReferenceResolution().TryGetTable(mode);
     }

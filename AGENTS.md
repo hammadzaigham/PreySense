@@ -46,6 +46,7 @@
 - Synchronize Dashboard and active primary feature subwindow visibility centrally via `MainWindow` (at most one primary feature subwindow open at a time; hiding/minimizing the Dashboard hides the active subwindow without discarding unsaved edits and restoring the Dashboard restores it; closing a subwindow independently never closes the Dashboard; native metrics overlay remains independent).
 - Use existing UiDebouncer for hardware writes.
 - Keep the approved Games, Game Launcher and Game Tuning behavior.
+- **Shared Interface Convention**: Related interfaces (e.g., Games, Game Launcher, Game Configuration, Game Tuning) must share reusable components, semantic resources, artwork resolvers (canonical 2:3 portrait pipeline), and interaction conventions. Changes to one representation must be evaluated across every related interface to prevent design drift.
 - Do not reintroduce Xbox Game Bar widgets or IPC.
 - **Window Closing and Dismissal**: Use the existing top-right `X` (`WindowTitleBar`) as the single close/dismiss control on dialogs, popups, and secondary windows, with consistent appearance, hover state, tooltip, and accessible name. Do not add standalone `Close` buttons in footers or action bars on existing or new windows/dialogs; preserve meaningful functional action buttons (`Save`, `Apply`, `Cancel`, `Discard`, `Later`, `Retry`, `OK`).
 

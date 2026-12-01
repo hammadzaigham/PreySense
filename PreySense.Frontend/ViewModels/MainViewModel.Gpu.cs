@@ -367,6 +367,19 @@ namespace PreySense.Frontend.ViewModels
             };
             if (muxVal < 0 || muxVal > 2) return;
 
+            var targetCap = muxVal switch
+            {
+                0 => GpuCapabilities.Optimus,
+                1 => GpuCapabilities.Auto,
+                2 => GpuCapabilities.AdvancedOptimus,
+                _ => GpuCapabilities.Auto
+            };
+            if (!targetCap.IsEnabled)
+            {
+                DiagnosticMessage = targetCap.Reason ?? $"{GetGpuModeName(muxVal)} is unavailable.";
+                return;
+            }
+
             if (IsBiosDiscreteGpuActive)
             {
                 if (muxVal == 1)
@@ -700,9 +713,9 @@ namespace PreySense.Frontend.ViewModels
         {
             if (IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive)
                 return;
-            if (_isBiosMuxSupported == false)
+            if (!IsBiosDiscreteTileEnabled)
             {
-                DiagnosticMessage = "Hardware dGPU Only MUX is not supported on this system.";
+                DiagnosticMessage = BiosDiscreteTileTooltip ?? "Hardware dGPU Only MUX is not supported on this system.";
                 return;
             }
 
@@ -715,7 +728,12 @@ namespace PreySense.Frontend.ViewModels
 
         private async Task ApplyIgpuOnlyAsync()
         {
-            if (!ShowIgpuOnlyTile || IsGpuIgpuOnlyActive ||
+            if (!IsIgpuOnlyTileEnabled)
+            {
+                DiagnosticMessage = IgpuOnlyTileTooltip ?? "iGPU Only is unavailable.";
+                return;
+            }
+            if (IsGpuIgpuOnlyActive ||
                 System.Threading.Interlocked.CompareExchange(ref _gpuSwitchInProgress, 1, 0) != 0)
                 return;
 
@@ -742,7 +760,7 @@ namespace PreySense.Frontend.ViewModels
                     var processSnapshot = await Task.Run(DetectActiveNvidiaGpuProcesses);
                     var request = BuildGpuChangeConfirmationRequest(
                         LocalizeOrFallback("GpuMode_IgpuOnly_ConfirmMessage",
-                            "Switching to iGPU Only disables the NVIDIA GPU in Windows. Displays connected to it may disconnect. Select Auto to re-enable it."),
+                            "Unlike Optimus, iGPU Only disables the NVIDIA GPU in Windows to prevent applications from using or waking it, potentially improving battery life.\n\nExternal displays connected to the NVIDIA GPU may disconnect. Select Auto to re-enable the GPU without restarting."),
                         LocalizeOrFallback("GpuMode_IgpuOnly_ConfirmTitle", "PreySense • iGPU Only"),
                         LocalizeOrFallback("GpuMode_IgpuOnly_ConfirmSubtitle", " • iGPU Only"),
                         LocalizeOrFallback("Switch", "Switch"),

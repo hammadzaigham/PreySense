@@ -131,6 +131,34 @@ public static class FactoryFanReference
             return false;
         }
 
+        // Validate monotonic non-decreasing stage RPMs and terminal 127°C slot coherence.
+        int prevCpuRpm = 0, prevGpuRpm = 0;
+        int prevCpuRise = 0, prevGpuRise = 0;
+        for (int i = 0; i < 11; i++)
+        {
+            var s = stages[i];
+            if (s.CpuTargetRpm < prevCpuRpm || s.GpuTargetRpm < prevGpuRpm ||
+                s.CpuTargetRpm > stages[11].CpuTargetRpm || s.GpuTargetRpm > stages[11].GpuTargetRpm)
+            {
+                error = $"Stage {i} RPM ordering inconsistent ({s.CpuTargetRpm}/{s.GpuTargetRpm} vs max {stages[11].CpuTargetRpm}/{stages[11].GpuTargetRpm}).";
+                return false;
+            }
+            if (s.CpuRiseC < prevCpuRise || s.GpuRiseC < prevGpuRise)
+            {
+                error = $"Stage {i} rising temperature ordering inconsistent.";
+                return false;
+            }
+            prevCpuRpm = s.CpuTargetRpm;
+            prevGpuRpm = s.GpuTargetRpm;
+            prevCpuRise = s.CpuRiseC;
+            prevGpuRise = s.GpuRiseC;
+        }
+        if (stages[11].CpuRiseC != DisabledTransitionCelsius || stages[11].GpuRiseC != DisabledTransitionCelsius)
+        {
+            error = "Terminal stage 11 must use 127°C sentinel.";
+            return false;
+        }
+
         string modeName = wmiMode switch
         {
             5 => "Turbo",

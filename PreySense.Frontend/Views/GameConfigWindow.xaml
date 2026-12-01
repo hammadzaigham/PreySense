@@ -54,13 +54,13 @@
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
-                                        <controls:GameArtworkFrame Grid.Column="0" Width="196" CornerRadius="6"
+                                        <controls:GameArtworkFrame Grid.Column="0" IsPortrait="True" Width="88" CornerRadius="8"
                                                                    VerticalAlignment="Center"
                                                                    AutomationProperties.AutomationId="GameConfiguration.ArtworkPreview">
                                             <Grid>
                                                 <controls:ThemedIcon x:Name="ArtworkPlaceholderIcon" Data="{StaticResource Lucide.Gamepad2}"
                                                                      Width="28" Height="28" Opacity="0.35" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                <Image x:Name="ArtworkPreviewImage" Stretch="Uniform" StretchDirection="Both"
+                                                <Image x:Name="ArtworkPreviewImage" Stretch="UniformToFill" StretchDirection="Both"
                                                        SnapsToDevicePixels="True" UseLayoutRounding="True"
                                                        RenderOptions.BitmapScalingMode="HighQuality"/>
                                             </Grid>

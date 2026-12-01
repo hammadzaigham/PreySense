@@ -245,9 +245,9 @@ public partial class GameConfigWindow : Window
         bool hasCustom = !string.IsNullOrWhiteSpace(_draft.CustomArtworkPath);
         string? path = hasCustom
             ? _draft.CustomArtworkPath!.Trim()
-            : (_draft.CachedLandscapeArtworkPath ?? _draft.CachedArtworkPath);
+            : _draft.CachedArtworkPath;
 
-        int previewDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(this, 200, minWidth: 320);
+        int previewDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(this, 132, minWidth: 220);
         var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(path, decodeWidth: previewDecodeWidth);
         ArtworkPreviewImage.Source = bitmap;
         ArtworkPlaceholderIcon.Visibility = bitmap is null ? Visibility.Visible : Visibility.Collapsed;
@@ -432,20 +432,19 @@ public partial class GameConfigWindow : Window
             var result = await Task.Run(async () =>
             {
                 string? portraitPath = await artwork.ResolveArtworkAsync(profile, config, cancellation, refresh: true);
-                string? landscapePath = await artwork.ResolveLandscapeArtworkAsync(profile, config, cancellation, refresh: true);
-                string? previewPath = landscapePath ?? portraitPath;
-                return (PortraitPath: portraitPath, LandscapePath: landscapePath, Bitmap: ArtworkDecodeHelper.LoadFrozenBitmap(previewPath, decodeWidth: cardDecodeWidth));
+                bool isPortrait = GameArtworkService.IsPortraitImageFile(portraitPath);
+                return (PortraitPath: portraitPath, IsPortrait: isPortrait, Bitmap: isPortrait ? ArtworkDecodeHelper.LoadFrozenBitmap(portraitPath, decodeWidth: cardDecodeWidth) : null);
             }, cancellation);
             if (cancellation.IsCancellationRequested) return;
-            if (result.Bitmap is null)
+            if (result.Bitmap is null || !result.IsPortrait)
             {
                 ShowStatus(LocalizationService.Get("Artwork_Unavailable"));
                 return;
             }
             _draft.CachedArtworkPath = result.PortraitPath;
             _originalProfile.CachedArtworkPath = result.PortraitPath;
-            _draft.CachedLandscapeArtworkPath = result.LandscapePath;
-            _originalProfile.CachedLandscapeArtworkPath = result.LandscapePath;
+            _draft.CachedLandscapeArtworkPath = null;
+            _originalProfile.CachedLandscapeArtworkPath = null;
             UpdateArtworkPreview();
             if (string.IsNullOrWhiteSpace(_draft.CustomArtworkPath))
                 ArtworkRefreshed?.Invoke(result.Bitmap);

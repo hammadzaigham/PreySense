@@ -1483,4 +1483,9 @@
   <data name="Stepped" xml:space="preserve">
     <value>Stepped</value>
   </data>
+  <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
+    <value>Unlike Optimus, iGPU Only disables the NVIDIA GPU in Windows to prevent applications from using or waking it, potentially improving battery life.
+
+External displays connected to the NVIDIA GPU may disconnect. Select Auto to re-enable the GPU without restarting.</value>
+  </data>
 </root>

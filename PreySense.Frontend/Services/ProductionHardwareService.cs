@@ -199,10 +199,33 @@ namespace PreySense.Frontend.Services
             if (backend is null || !backend.IsInitialized)
                 return false;
 
+            int? expectedEcMode = wmiMode switch
+            {
+                5 => 0,
+                4 => 1,
+                1 => 2,
+                0 => 3,
+                6 => 4,
+                _ => null
+            };
+            if (expectedEcMode is null)
+                return false;
+
             byte[] first = new byte[132];
             byte[] second = new byte[132];
-            for (int attempt = 0; attempt < 2; attempt++)
+            for (int attempt = 0; attempt < 3; attempt++)
             {
+                if (!TryGetPowerMode(out byte modeBefore) || modeBefore != wmiMode)
+                {
+                    sourceDetail = $"WMI mode mismatch before read (requested=0x{wmiMode:X2}).";
+                    return false;
+                }
+                if (!backend.TryReadIteEcXramByte(0x0554, out byte ecModeBefore, out string ecDetail) || ecModeBefore != expectedEcMode.Value)
+                {
+                    sourceDetail = $"EC FANM mismatch before read (expected={expectedEcMode.Value}, actual={ecModeBefore}; {ecDetail}).";
+                    return false;
+                }
+
                 if (!backend.TryReadIteEcXramBytes(0x0800, first, out string d1) ||
                     !backend.TryReadIteEcXramBytes(0x0800, second, out _))
                 {
@@ -210,11 +233,17 @@ namespace PreySense.Frontend.Services
                     return false;
                 }
 
+                if (!TryGetPowerMode(out byte modeAfter) || modeAfter != wmiMode ||
+                    !backend.TryReadIteEcXramByte(0x0554, out byte ecModeAfter, out _) || ecModeAfter != expectedEcMode.Value)
+                {
+                    continue;
+                }
+
                 if (first.AsSpan().SequenceEqual(second))
                 {
                     if (PreySense.Mode.FactoryFanReference.TryDecodeLiveXramTable(first, wmiMode, variantBit, out table, out string? decodeError))
                     {
-                        sourceDetail = $"{d1} XRAM[0x0800..0x0883]";
+                        sourceDetail = $"{d1} FANM={ecModeAfter} XRAM[0x0800..0x0883]";
                         return true;
                     }
                     sourceDetail = decodeError;
@@ -222,7 +251,7 @@ namespace PreySense.Frontend.Services
                 }
             }
 
-            sourceDetail = "EC XRAM[0x0800..0x0883] changed during read (mode transition in progress).";
+            sourceDetail = "EC XRAM[0x0800..0x0883] did not stabilize for the requested mode.";
             return false;
         }
         public bool TryReadEcFanTableVariant(out int variantBit, out string? sourceDetail)

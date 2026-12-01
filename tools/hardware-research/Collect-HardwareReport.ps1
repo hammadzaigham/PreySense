@@ -1387,78 +1387,216 @@ $CapabilitiesJson = [ordered]@{
     capabilities     = $Capabilities
 }
 
-# Optional read-only live EC XRAM 0x054E / 0x0800..0x0883 collection when PreySenseDriver is running and PreySense.Core.dll is available
+# Optional read-only live EC XRAM 0x054E / 0x0554 / 0x0800..0x0883 collection when PreySenseDriver is already running (PS 5.1 & PS 7 compatible)
 $FansReport['liveEcXram'] = [ordered]@{
     status = 'unavailable'
-    detail = 'PreySenseDriver not running or PreySense.Core.dll not available locally'
+    detail = 'PreySenseDriver service is not running'
 }
-if ($CpuReport.preySenseDriver.status -eq 'supported' -and $PSVersionTable.PSVersion.Major -ge 7) {
-    $coreCandidates = @(
-        (Join-Path $PSScriptRoot '..\..\PreySense.Core\bin\Release\net10.0-windows\PreySense.Core.dll'),
-        (Join-Path $PSScriptRoot '..\..\PreySense.Frontend\bin\Release\net10.0-windows\PreySense.Core.dll')
-    )
-    $coreDll = $coreCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if ($coreDll) {
-        try {
-            Add-Type -Path $coreDll -ErrorAction Stop
-            $ecBackend = [PreySense.Core.Hardware.PreySenseDriverBackend]::new('PreySenseDriver')
-            $initErr = $null
-            if ($ecBackend.Initialize([ref]$initErr)) {
-                try {
-                    [byte]$selVal = 0
-                    $selDetail = $null
-                    $okSel = $ecBackend.TryReadIteEcXramByte(0x054E, [ref]$selVal, [ref]$selDetail)
-                    $buf1 = New-Object byte[] 132
-                    $buf2 = New-Object byte[] 132
-                    $tblDetail = $null
-                    $okTbl = $ecBackend.TryReadIteEcXramBytes(0x0800, $buf1, [ref]$tblDetail) -and
-                             $ecBackend.TryReadIteEcXramBytes(0x0800, $buf2, [ref]$tblDetail)
-                    $coherent = $okTbl -and ([System.Linq.Enumerable]::SequenceEqual($buf1, $buf2))
-                    $decodedObj = $null
-                    $decodeErr = $null
-                    if ($coherent) {
-                        $decodedTable = $null
-                        $varBit = if ($okSel) { [int]($selVal -band 1) } else { 0 }
-                        if ([PreySense.Mode.FactoryFanReference]::TryDecodeLiveXramTable($buf1, 1, $varBit, [ref]$decodedTable, [ref]$decodeErr) -and $decodedTable) {
-                            $decodedObj = [ordered]@{
-                                maxCpuRpm = $decodedTable.MaxCpuRpm
-                                maxGpuRpm = $decodedTable.MaxGpuRpm
-                                stages    = @($decodedTable.Stages | ForEach-Object {
-                                    [ordered]@{
-                                        index        = $_.Index
-                                        cpuRiseC     = $_.CpuRiseC
-                                        cpuFallC     = $_.CpuFallC
-                                        gpuRiseC     = $_.GpuRiseC
-                                        gpuFallC     = $_.GpuFallC
-                                        cpuTargetRpm = $_.CpuTargetRpm
-                                        gpuTargetRpm = $_.GpuTargetRpm
-                                    }
-                                })
-                            }
-                        }
+if ($CpuReport.preySenseDriver.status -eq 'supported') {
+    try {
+        if (-not ('PreySenseEcProbe' -as [type])) {
+            Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class PreySenseEcProbe
+{
+    private const uint GENERIC_READ = 0x80000000;
+    private const uint GENERIC_WRITE = 0x40000000;
+    private const uint OPEN_EXISTING = 3;
+    private const uint IOCTL_PORT_READ = 0x80006430;
+    private const uint IOCTL_PORT_WRITE = 0x80006434;
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateFileW(string lpFileName, uint dwDesiredAccess, uint dwShareMode, IntPtr lpSecurityAttributes, uint dwCreationDisposition, uint dwFlagsAndAttributes, IntPtr hTemplateFile);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool DeviceIoControl(IntPtr hDevice, uint dwIoControlCode, byte[] lpInBuffer, int nInBufferSize, byte[] lpOutBuffer, int nOutBufferSize, out int lpBytesReturned, IntPtr lpOverlapped);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool CloseHandle(IntPtr hObject);
+
+    private static bool ReadPortByte(IntPtr h, ushort port, out byte value)
+    {
+        value = 0;
+        byte[] inBuf = BitConverter.GetBytes(port);
+        byte[] outBuf = new byte[1];
+        int ret;
+        if (!DeviceIoControl(h, IOCTL_PORT_READ, inBuf, inBuf.Length, outBuf, 1, out ret, IntPtr.Zero) || ret != 1)
+            return false;
+        value = outBuf[0];
+        return true;
+    }
+
+    private static bool WritePortByte(IntPtr h, ushort port, byte val)
+    {
+        byte[] inBuf = new byte[5];
+        BitConverter.GetBytes(port).CopyTo(inBuf, 0);
+        inBuf[4] = val;
+        int ret;
+        return DeviceIoControl(h, IOCTL_PORT_WRITE, inBuf, inBuf.Length, null, 0, out ret, IntPtr.Zero);
+    }
+
+    public static bool TryReadIteXram(out ushort chipId, out byte xram054E, out byte xram0554, out byte[] table132, out bool coherent, out string detail)
+    {
+        chipId = 0;
+        xram054E = 0;
+        xram0554 = 0;
+        table132 = new byte[132];
+        coherent = false;
+        detail = "Could not open \\\\.\\PreySenseDriver";
+
+        IntPtr h = CreateFileW("\\\\.\\PreySenseDriver", GENERIC_READ | GENERIC_WRITE, 0, IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+        if (h == IntPtr.Zero || h == new IntPtr(-1))
+        {
+            detail = "CreateFileW(\\\\.\\PreySenseDriver) failed (Win32=" + Marshal.GetLastWin32Error() + ")";
+            return false;
+        }
+        try
+        {
+            ushort idxPort = 0, datPort = 0;
+            ushort[] pairs = new ushort[] { 0x2E, 0x2F, 0x4E, 0x4F };
+            for (int p = 0; p < pairs.Length; p += 2)
+            {
+                byte hi, lo;
+                if (WritePortByte(h, pairs[p], 0x20) && ReadPortByte(h, pairs[p + 1], out hi) &&
+                    WritePortByte(h, pairs[p], 0x21) && ReadPortByte(h, pairs[p + 1], out lo))
+                {
+                    ushort id = (ushort)((hi << 8) | lo);
+                    if (id != 0xFFFF && id != 0x0000 && (hi == 0x55 || hi == 0x85 || hi == 0x89 || hi == 0x82))
+                    {
+                        idxPort = pairs[p];
+                        datPort = pairs[p + 1];
+                        chipId = id;
+                        break;
                     }
-                    $FansReport['liveEcXram'] = [ordered]@{
-                        status          = if ($okSel -or $coherent) { 'supported' } else { 'unavailable' }
-                        xram054E        = if ($okSel) { ('0x{0:X2}' -f $selVal) } else { $null }
-                        selectorDetail  = $selDetail
-                        tableCoherent   = $coherent
-                        tableDetail     = $tblDetail
-                        raw0800Hex      = if ($coherent) { [System.BitConverter]::ToString($buf1).Replace('-', '').ToLowerInvariant() } else { $null }
-                        decodedTable    = $decodedObj
-                        decodeError     = $decodeErr
-                    }
-                    $Capabilities.Add((New-ProbeResult -Name 'LiveEcXramFanTable' -Status $FansReport['liveEcXram'].status -Detail "$selDetail; coherent=$coherent" -Source 'PreySenseDriver EC2I'))
                 }
-                finally {
-                    $ecBackend.Dispose()
+            }
+            if (idxPort == 0)
+            {
+                detail = "No supported ITE Super I/O chip detected at 0x2E/0x2F or 0x4E/0x4F.";
+                return false;
+            }
+
+            if (!ReadXramByte(h, idxPort, datPort, 0x054E, out xram054E) ||
+                !ReadXramByte(h, idxPort, datPort, 0x0554, out xram0554))
+            {
+                detail = "EC2I XRAM read failed at 0x054E/0x0554.";
+                return false;
+            }
+
+            byte[] second = new byte[132];
+            if (!ReadXramRange(h, idxPort, datPort, 0x0800, table132) ||
+                !ReadXramRange(h, idxPort, datPort, 0x0800, second))
+            {
+                detail = "EC2I XRAM read failed at 0x0800..0x0883.";
+                return false;
+            }
+
+            coherent = true;
+            for (int i = 0; i < 132; i++)
+            {
+                if (table132[i] != second[i]) { coherent = false; break; }
+            }
+            detail = string.Format("ITE EC2I 0x{0:X2}/0x{1:X2} ChipID=0x{2:X4}", idxPort, datPort, chipId);
+            return true;
+        }
+        finally
+        {
+            CloseHandle(h);
+        }
+    }
+
+    private static bool ReadXramByte(IntPtr h, ushort idxPort, ushort datPort, ushort addr, out byte val)
+    {
+        val = 0;
+        return WritePortByte(h, idxPort, 0x2E) && WritePortByte(h, datPort, 0x11) &&
+               WritePortByte(h, idxPort, 0x2F) && WritePortByte(h, datPort, (byte)(addr >> 8)) &&
+               WritePortByte(h, idxPort, 0x2E) && WritePortByte(h, datPort, 0x10) &&
+               WritePortByte(h, idxPort, 0x2F) && WritePortByte(h, datPort, (byte)(addr & 0xFF)) &&
+               WritePortByte(h, idxPort, 0x2E) && WritePortByte(h, datPort, 0x12) &&
+               WritePortByte(h, idxPort, 0x2F) && ReadPortByte(h, datPort, out val);
+    }
+
+    private static bool ReadXramRange(IntPtr h, ushort idxPort, ushort datPort, ushort start, byte[] buf)
+    {
+        int lastHi = -1;
+        for (int i = 0; i < buf.Length; i++)
+        {
+            ushort addr = (ushort)(start + i);
+            byte hi = (byte)(addr >> 8);
+            if (hi != lastHi)
+            {
+                if (!WritePortByte(h, idxPort, 0x2E) || !WritePortByte(h, datPort, 0x11) ||
+                    !WritePortByte(h, idxPort, 0x2F) || !WritePortByte(h, datPort, hi))
+                    return false;
+                lastHi = hi;
+            }
+            if (!WritePortByte(h, idxPort, 0x2E) || !WritePortByte(h, datPort, 0x10) ||
+                !WritePortByte(h, idxPort, 0x2F) || !WritePortByte(h, datPort, (byte)(addr & 0xFF)) ||
+                !WritePortByte(h, idxPort, 0x2E) || !WritePortByte(h, datPort, 0x12) ||
+                !WritePortByte(h, idxPort, 0x2F) || !ReadPortByte(h, datPort, out buf[i]))
+                return false;
+        }
+        return true;
+    }
+}
+'@ -ErrorAction Stop
+        }
+
+        [uint16]$chipId = 0
+        [byte]$xram054E = 0
+        [byte]$xram0554 = 0
+        $table132 = $null
+        [bool]$coherent = $false
+        [string]$ecDetail = $null
+        $okEc = [PreySenseEcProbe]::TryReadIteXram([ref]$chipId, [ref]$xram054E, [ref]$xram0554, [ref]$table132, [ref]$coherent, [ref]$ecDetail)
+
+        $decodedObj = $null
+        if ($okEc -and $coherent -and $table132 -and $table132.Length -eq 132) {
+            $stages = New-Object System.Collections.Generic.List[object]
+            $validStages = $true
+            for ($i = 0; $i -lt 12; $i++) {
+                $p = $i * 11
+                if ($table132[$p] -ne $i) { $validStages = $false; break }
+                $cpuRpm = ([int]$table132[$p + 6] * 256) + [int]$table132[$p + 7]
+                $gpuRpm = ([int]$table132[$p + 8] * 256) + [int]$table132[$p + 9]
+                $stages.Add([ordered]@{
+                    index        = $i
+                    cpuRiseC     = [int]$table132[$p + 2]
+                    cpuFallC     = [int]$table132[$p + 3]
+                    gpuRiseC     = [int]$table132[$p + 4]
+                    gpuFallC     = [int]$table132[$p + 5]
+                    cpuTargetRpm = $cpuRpm
+                    gpuTargetRpm = $gpuRpm
+                })
+            }
+            if ($validStages) {
+                $decodedObj = [ordered]@{
+                    maxCpuRpm = $stages[11].cpuTargetRpm
+                    maxGpuRpm = $stages[11].gpuTargetRpm
+                    stages    = @($stages)
                 }
             }
         }
-        catch {
-            $FansReport['liveEcXram'] = [ordered]@{
-                status = 'failed'
-                detail = $_.Exception.Message
-            }
+
+        $FansReport['liveEcXram'] = [ordered]@{
+            status        = if ($okEc) { 'supported' } else { 'unavailable' }
+            chipId        = if ($okEc) { ('0x{0:X4}' -f $chipId) } else { $null }
+            xram054E      = if ($okEc) { ('0x{0:X2}' -f $xram054E) } else { $null }
+            esidVariant   = if ($okEc) { [int]($xram054E -band 1) } else { $null }
+            xram0554Fanm  = if ($okEc) { [int]$xram0554 } else { $null }
+            detail        = $ecDetail
+            tableCoherent = $coherent
+            raw0800Hex    = if ($okEc -and $coherent) { [System.BitConverter]::ToString($table132).Replace('-', '').ToLowerInvariant() } else { $null }
+            decodedTable  = $decodedObj
+        }
+        $Capabilities.Add((New-ProbeResult -Name 'LiveEcXramFanTable' -Status $FansReport['liveEcXram'].status -Detail "$ecDetail; 0x054E=$(('0x{0:X2}' -f $xram054E)); coherent=$coherent" -Source 'PreySenseDriver EC2I'))
+    }
+    catch {
+        $FansReport['liveEcXram'] = [ordered]@{
+            status = 'unavailable'
+            detail = $_.Exception.Message
         }
     }
 }

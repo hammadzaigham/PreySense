@@ -2,7 +2,8 @@
 
 **Target Hardware & Firmware:** Acer Predator Helios Neo 16S AI (`PHN16S-71`)  
 **EC Firmware:** `ZBJ-KQ EC 1.08` extracted from `C:\Windows\Firmware\BIOS_V1.26.fd` at file offset `0x1E6B50` (128 KB / `0x20000` bytes; ITE `IT5570` 8051 core)  
-**Live ACPI Table:** `DSDT.aml` (`ACRSYS ACRPRDCT`, `512,018` bytes) from `HKLM\HARDWARE\ACPI\DSDT`
+**Live ACPI Table:** `DSDT.aml` (`ACRSYS ACRPRDCT`, `512,018` bytes) from `HKLM\HARDWARE\ACPI\DSDT`  
+**Related:** [ec-native-igpu-and-power-research.md](ec-native-igpu-and-power-research.md) (`VGAF`/`UMAS`, Acer WMI/ACPI MUX, and additional EC capabilities)
 
 ---
 

@@ -51,6 +51,7 @@ public sealed class GameProfile
     public string? InstallDirectory { get; set; }
     public string? CustomArtworkPath { get; set; }
     public string? CachedArtworkPath { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? CachedLandscapeArtworkPath { get; set; }
 
     public GameProfile Copy()

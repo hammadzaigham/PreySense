@@ -7,9 +7,16 @@ namespace PreySense.Frontend.ViewModels;
 
 public partial class MainViewModel
 {
+    private bool CanDispatchToUi() =>
+        _dispatcher is not null &&
+        !_dispatcher.HasShutdownStarted &&
+        !_dispatcher.HasShutdownFinished &&
+        System.Windows.Application.Current is { } app &&
+        ReferenceEquals(_dispatcher, app.Dispatcher);
+
     private Task RunOnDispatcherAsync(Action action)
     {
-        if (_dispatcher == null || _dispatcher.CheckAccess())
+        if (!CanDispatchToUi() || _dispatcher!.CheckAccess())
         {
             action();
             return Task.CompletedTask;
@@ -20,7 +27,7 @@ public partial class MainViewModel
 
     private Task RunOnDispatcherAsync(Func<Task> action)
     {
-        if (_dispatcher == null || _dispatcher.CheckAccess())
+        if (!CanDispatchToUi() || _dispatcher!.CheckAccess())
             return action();
 
         return _dispatcher.InvokeAsync(action).Task.Unwrap();

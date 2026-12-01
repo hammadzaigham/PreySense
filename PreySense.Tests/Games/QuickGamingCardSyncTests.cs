@@ -145,7 +145,7 @@ public class QuickGamingCardSyncTests
                     Id = "g-art",
                     DisplayName = "Art Game",
                     ExecutablePath = @"C:\Games\art.exe",
-                    CachedLandscapeArtworkPath = artPath
+                    CustomArtworkPath = artPath
                 };
                 vm.GameProfiles.Add(profile);
 

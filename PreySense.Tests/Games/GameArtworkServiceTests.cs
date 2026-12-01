@@ -410,7 +410,7 @@ public class GameArtworkServiceTests
     }
 
     [TestMethod]
-    public async Task PortraitAndLandscapeArtwork_CoexistIndependently_AndRefreshNeverOverwritesPortraitWithLandscape()
+    public async Task PortraitArtwork_RefreshRetainsExistingValidPortrait_WhenReplacementFails()
     {
         string root = Directory.CreateTempSubdirectory("preysense-art-variants-").FullName;
         try
@@ -432,15 +432,12 @@ public class GameArtworkServiceTests
             using var service = new GameArtworkService(root, http, () => null);
 
             string? portraitPath = await service.ResolveArtworkAsync(profile, new GamesConfig());
-            string? landscapePath = await service.ResolveLandscapeArtworkAsync(profile, new GamesConfig());
 
             Assert.IsNotNull(portraitPath);
-            Assert.IsNotNull(landscapePath);
-            Assert.AreNotEqual(portraitPath, landscapePath);
+            Assert.IsTrue(GameArtworkService.IsPortraitImageFile(portraitPath));
             Assert.IsFalse(GameArtworkService.IsLandscapeImageFile(portraitPath));
-            Assert.IsTrue(GameArtworkService.IsLandscapeImageFile(landscapePath));
 
-            // Even if refresh runs when portrait CDN returns 404, valid portrait cover is retained and not replaced by header.jpg.
+            // If refresh runs when portrait CDN returns 404, existing valid portrait cover is retained and not replaced by header.jpg.
             profile.CachedArtworkPath = portraitPath;
             var failPortraitHandler = new StubHttpHandler(req =>
             {
@@ -452,9 +449,39 @@ public class GameArtworkServiceTests
             using var failHttp = new HttpClient(failPortraitHandler);
             using var failService = new GameArtworkService(root, failHttp, () => null);
             string? refreshedPortrait = await failService.ResolveArtworkAsync(profile, new GamesConfig(), refresh: true);
-            Assert.IsNull(refreshedPortrait, "Failed portrait refresh must return null rather than falling back to landscape.");
+            Assert.IsNull(refreshedPortrait, "Failed portrait refresh must return null so callers retain existing valid portrait artwork.");
             Assert.IsTrue(File.Exists(portraitPath));
-            Assert.IsFalse(GameArtworkService.IsLandscapeImageFile(portraitPath));
+            Assert.IsTrue(GameArtworkService.IsPortraitImageFile(portraitPath));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public void BuildSearchTitleCandidates_NormalizesSuffixes_AndIsPortraitRejectsSquareAndLandscape()
+    {
+        var profile = new GameProfile
+        {
+            DisplayName = "Call of Duty: Modern Warfare - Single Player",
+            InstallDirectory = @"D:\Games\Call of Duty Modern Warfare",
+            ExecutablePath = @"D:\Games\Call of Duty Modern Warfare\ModernWarfare.exe"
+        };
+        var candidates = GameArtworkService.BuildSearchTitleCandidates(profile);
+        Assert.AreEqual("Call of Duty: Modern Warfare", candidates[0]);
+        Assert.IsTrue(candidates.Contains("Call of Duty Modern Warfare"));
+
+        string root = Directory.CreateTempSubdirectory("preysense-art-dim-").FullName;
+        try
+        {
+            string square = Path.Combine(root, "sq.png");
+            string landscape = Path.Combine(root, "land.png");
+            string portrait = Path.Combine(root, "port.png");
+            File.WriteAllBytes(square, BuildPngWithDimensions(500, 500));
+            File.WriteAllBytes(landscape, BuildPngWithDimensions(460, 215));
+            File.WriteAllBytes(portrait, BuildPngWithDimensions(600, 900));
+
+            Assert.IsFalse(GameArtworkService.IsPortraitImageFile(square));
+            Assert.IsFalse(GameArtworkService.IsPortraitImageFile(landscape));
+            Assert.IsTrue(GameArtworkService.IsPortraitImageFile(portrait));
         }
         finally { Directory.Delete(root, recursive: true); }
     }
@@ -542,11 +569,6 @@ public class GameArtworkServiceTests
             Assert.IsTrue(portraitResult is null || portraitResult.EndsWith(".ico", StringComparison.OrdinalIgnoreCase),
                 "Portrait artwork resolution must not fall back to landscape header/tiny_image.");
             Assert.IsNull(downloadedUrl, "Portrait artwork resolution must not download landscape header.jpg.");
-
-            string? resolved = await service.ResolveLandscapeArtworkAsync(profile, new GamesConfig());
-            Assert.IsNotNull(resolved);
-            Assert.IsTrue(File.Exists(resolved));
-            Assert.AreEqual("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4435490/hash2/header.jpg", downloadedUrl);
         }
         finally { Directory.Delete(root, recursive: true); }
     }
@@ -720,11 +742,6 @@ public class GameArtworkServiceTests
             Assert.IsTrue(requestedUrls.Any(u => u.EndsWith("/library_600x900.jpg", StringComparison.OrdinalIgnoreCase)));
             Assert.IsTrue(requestedUrls.Any(u => u.EndsWith("/library_capsule.jpg", StringComparison.OrdinalIgnoreCase)));
             Assert.IsFalse(requestedUrls.Any(u => u.EndsWith("/header.jpg", StringComparison.OrdinalIgnoreCase)));
-
-            string? landscape = await service.ResolveLandscapeArtworkAsync(profile, new GamesConfig());
-            Assert.IsNotNull(landscape);
-            Assert.IsTrue(File.Exists(landscape));
-            Assert.IsTrue(requestedUrls.Last().EndsWith("/header.jpg", StringComparison.OrdinalIgnoreCase));
         }
         finally { Directory.Delete(root, recursive: true); }
     }

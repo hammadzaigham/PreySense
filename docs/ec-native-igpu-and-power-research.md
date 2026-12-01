@@ -1,0 +1,68 @@
+# ZBJ-KQ EC 1.08 (`PHN16S-71`) — Native EC iGPU-Only (`VGAF`/`UMAS`) & Additional EC Capabilities
+
+**Target Hardware & Firmware:** Acer Predator Helios Neo 16S AI (`PHN16S-71`)  
+**EC Firmware:** `ZBJ-KQ EC 1.08` (`C:\Windows\Firmware\BIOS_V1.26.fd` @ `0x1E6B50`, 128 KB `0x20000` bytes; ITE `IT5570` 8051)  
+**Live ACPI Tables (`HKLM\HARDWARE\ACPI`):** `DSDT` (`00000002`, 512,018 B), `SSDG` (`00001000`, 20,131 B), `SSDJ` (`00001000`, 37,087 B, `WMID`/`APGe`), `SSDK` (`00000002`, 34,703 B, `RP09` PXP), `SSDO` (`00001000`, 26,025 B, `PXSX`/`NVOP`/`NVJT`)  
+**Related:** [ec-xram-0x054e-research.md](ec-xram-0x054e-research.md), [gpu_switching_and_dds.md](gpu_switching_and_dds.md), [hardware_wmi_and_services.md](hardware_wmi_and_services.md)
+
+---
+
+## 1. Native EC iGPU-Only (`XRAM 0x054E` Bit 4 `VGAF` & Bit 6 `UMAS`)
+
+### 1.1 Confirmed Bit Ownership & Lifecycle
+
+In `DSDT` `Field(ERAM)` (`0x341DE..0x341ED`, mapped at host physical `0xFE800500..0xFE8005FF` = EC `XRAM 0x0500..0x05FF`), `EC[0x4E]` (`XRAM 0x054E`) contains:
+- **Bit 4 (`0x10`, `VGAF`)**: dGPU active/awake flag.
+- **Bit 6 (`0x40`, `UMAS`)**: UMA/iGPU-only SKU flag.
+
+Exhaustive disassembly of all 128 KB of `ZBJ-KQ EC 1.08` and all live ACPI tables (`DSDT` + `SSD1..SSDU`) establishes:
+
+1. **`UMAS` (`0x054E` bit 6) has zero writers anywhere in EC or ACPI:**
+   - Declared in `DSDT` `Field(ERAM)` (`0x341ED`) and `External` in `SSDG` (`0x8DB`), with **0** ASL reads or writes across `DSDT` and `SSD1..SSDU`.
+   - Never written in `ZBJ-KQ EC 1.08` (all 16 real `MOV DPTR, #0x054E` sites were audited; only `B0:ABCB` clears `ESID[3:0]`, `B0:BE9F` clears `EDTS` bit 5, and `B1:9200` sets `VGAF` bit 4).
+   - `UMAS` is an unpopulated/compile-time UMA-SKU flag and **must not be assumed writable or toggled at runtime**.
+2. **`VGAF` (`0x054E` bit 4) is set once in EC and dynamically toggled by ACPI dGPU power transitions:**
+   - **EC writer (`B1:9200..9210` / `0x11200`):** Inside `B1:91D5` (called via trampoline `C:6992` from `B0:B286`), once `XRAM[0x010D]` counts down to `0`, EC sets `EDTS` (`0x054E |= 0x20`) and sets `VGAF` (`0x054E |= 0x10`) if `0`. **No EC instruction ever clears `VGAF`.**
+   - **ACPI writers (`SSDK` & `SSDO`):**
+     - `SSDK` (`\_SB.PC00.RP09` PowerResource): `_ON_` (`0x3DCE`) sets `\_SB.PC00.LPCB.EC0.VGAF = One` (and asserts `EC0.Q29D = 1`, `E3CS = 0xD1`, `E3DT = 0x05`); `_OFF` (`0x4094`) sets `\_SB.PC00.LPCB.EC0.VGAF = Zero`.
+     - `SSDO` (`\_SB.PC00.RP09.PXSX`): `GC6I` (`0x0F3F`, enter GC6/D3cold) sets `EC0.VGAF = Zero`; `GC6O` (`0x0FCE`, exit GC6) waits for `PXSX.NVID == 0x10DE` and sets `EC0.VGAF = One`.
+3. **EC readers of `VGAF` and `UMAS` (`B0:F4AF` and `B1:921E`):**
+   - **`B1:921E` (`0x1121E`):** Checks `XRAM[0x0500].0` (skips if 1), then checks `UMAS` (`0x054E.6`) and `VGAF` (`0x054E.4`). If `UMAS == 1` **or** `VGAF == 0`, it clears `GTMP` (`XRAM[0x0559] = 0`) before calling `0x958E` (`CTMP` read) and fan control (`0x95FB`/`0x964E`).
+   - **`B0:F4AF` (`0x0F4AF`, called from `B0:B292`):** Checks `UMAS == 1`, `VGAF == 0`, or `XRAM[0x0540].7 == 0`. If any holds, `B0:F4CF` zeroes `GTMP` (`0x0559`), `0x08E4`, and `0x0247`, skipping the GPU thermal-trip check (`0x01E9` / event `0x1A`).
+   - **Effect:** `VGAF == 0` tells the EC that the dGPU is powered off / in RTD3/GC6 so the EC suppresses `GTMP` and avoids waking the dGPU.
+4. **`XRAM[0x0A0C]` is NOT a mirror of `0x054E`:**
+   - Cleared to `0` at `B0:AB91`, bit 3 cleared at `B0:BEA6` (sleep/power-down cleanup), bit 4 set/cleared at `B1:DC55`/`B1:DCC7` based on `0x0B16.0` (USB-C/PD). Zero reads/writes link it to `VGAF` or `UMAS`.
+
+### 1.2 Acer WMI/ACPI MUX Support & GPU State Matrix
+
+- **No native UMA-only WMI/ACPI mode on `PHN16S-71`:**
+  - `SSDJ` `WMBH` (`0x7D55`, `AcerGamingFunction`) routes `SetGamingMiscSetting` / `GetGamingMiscSetting` (`0x02`) through `WSMI` (`0x39F8`) -> `WSSP = 0xD0` (`SMI 0xD0`) -> Insyde NVRAM display-mode byte (`1` = Optimus, `2` = NVIDIA GPU only / dGPU Only, `3` = Automatic / DDS).
+  - `SSDO` `MXDS` (`0x62E0`) toggles display MUX GPIO `DMMP`; `MXDM` (`0x6355`) queries `\_SB.NVDP` or invokes `IOB2 = 0x7C` for DDS. Neither exposes a firmware UMA-only / dGPU-disable mode.
+- **State Distinction:**
+
+| State | `GetGamingMiscSetting(0x02)` | `XRAM[0x054E]` (`VGAF`/`UMAS`) | `GTMP` (`0x0559`) | Distinguishing Behavior |
+| :--- | :---: | :---: | :---: | :--- |
+| **Optimus** (dGPU awake) | `0x0100` (byte 1 = `1`) | `VGAF=1, UMAS=0` (`0x30`) | Live GPU °C | iGPU drives panel; dGPU active |
+| **Optimus / Auto** (dGPU RTD3/GC6) | `0x0100` / `0x0300` | `VGAF=0, UMAS=0` (`0x20`) | `0x00` | ACPI `_OFF`/`GC6I` cleared `VGAF` |
+| **Advanced Optimus** (dGPU active) | `0x0300` (byte 1 = `3`) | `VGAF=1, UMAS=0` (`0x30`) | Live GPU °C | DDS switched panel to dGPU |
+| **BIOS dGPU Only** | `0x0200` (byte 1 = `2`) | `VGAF=1, UMAS=0` (`0x30`) | Live GPU °C | iGPU absent after POST; MUX on dGPU |
+| **Windows-disabled NVIDIA** | `0x0100` / `0x0300` | `VGAF=0` if `_OFF` ran, else `1` | `0x00` if `VGAF=0` | `Win32_VideoController` `ConfigManagerErrorCode == 22` (disabled); not a firmware UMA mode |
+
+- **Live Read-Only Verification (`PHN16S-71`, idle on AC, `Automatic` / DDS):**
+  - `GetGamingMiscSetting(0x02) = 0x00000300` (`Automatic`), `0x0B = 0x00000100` (Mode 1).
+  - `XRAM[0x054E] = 0x20` (`ESID=0`, `VGAF=0`, `EDTS=1`, `UMAS=0`), `GTMP (0x0559) = 0x00`, `XRAM[0x0A0C] = 0x08` (via read-only `IOCTL_PHYS_READ` `0x80006498`).
+
+---
+
+## 2. Additional Verified EC Capabilities (Diagnostics Candidates)
+
+| Capability | EC XRAM / ERAM Offset | Format / Units | Confirmed Firmware Evidence | Live Read-Only (`PHN16S-71`) | Unestablished / Caveats |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **EC-requested CPU `PL1` / `PL2`** | `0x0514..0x0515` (`PL1H/L`), `0x0516..0x0517` (`PL2H/L`) | 16-bit **BE**, `0.125 W` LSB (`1/8 W`) | Written by `B0:9A62..9D04` & `B1:9B78`; forwarded to PECI at `B2:E939..E964` (`Tau = 0x21` PL1, `0x00` PL2). | `PL1 = 0x02D0` (`90.0 W`), `PL2 = 0x0500` (`160.0 W`) | Enforced CPU limit may differ if OS/DPTF/MSR `0x610` overrides PECI; multi-byte `ERAM` reads can tear without retry-until-equal. |
+| **Hybrid-power / PECI limit (`0x05A4`)** | `0x05A4..0x05A5` | 16-bit (packed `& 0x1F` at `B2:E926`) | Updated in `B1:9C2A` (`B1:9B78` step-down path) when `0x0540.0 == 1`; sent to PECI `0x0221` at `B2:E91C..E930`. | `0x0A78` (at `ACTP = 0x0A`) | Exact physical units and CPU-vs-PSYS/GPU PECI domain remain unestablished. |
+| **Battery over-discharge throttle** | `XRAM 0x013C` bit 5 (`0x20`) | 1-bit flag | Set at `B1:9CD5..9DF7` when `\|MCUR\|` > `7840`/`8957 mA` (50 samples); cleared below `7300 mA` (`ESID[0]=0`). | Not in `ERAM` (`0x0500..0x05FF`) | Requires `EC2I` (`0x2E`/`0x2F`) to read `0x013C` (outside `ERAM` MMIO). |
+| **AC adapter ID & wattage (`ACTP`)** | `0x056D` (`ACTP`), `0x012E..0x012F` (wattage) | `ACTP`: enum `0..12`; `0x012E..0x012F`: 16-bit **BE** Watts | `B1:F8C7..F952` maps `ACTP`: `0->45W`, `1->65W`, `4->90W`, `5->100W`, `6->135W`, `7->140W`, `8->180W`, `9->230W`, `0xA->280W`, `0xB->330W`, `0xC->400W` (default `45W`). | `ACTP = 0x0A` (`280 W`) | `0x012E..0x012F` is outside `ERAM` MMIO; `ACTP` (`0xFE80056D`) is directly readable via `ERAM`. |
+| **dGPU power / active state** | `0x054E` bit 4 (`VGAF`), `0x0559` (`GTMP`) | `VGAF`: 1-bit; `GTMP`: `uint8` °C | `SSDK` `_ON`/`_OFF` & `SSDO` `GC6I`/`GC6O` toggle `VGAF`; EC zeroes `GTMP` when `VGAF == 0`. | `VGAF = 0`, `GTMP = 0x00` (dGPU asleep) | `VGAF` tracks ACPI D0/GC6/D3cold transitions, not instantaneous GPU board power draw. |
+| **Active fan stage & target RPM** | `0x0555` (stage), `0x0800..0x0883` (table), `0x055C`/`0x056A` (`CPUF`/`GPUF`) | `0x0555`: `0..11`; table `b6..7` CPU / `b8..9` GPU **BE** RPM | `B1:93A4..93B1` clamps `0x0555` (`0..11`); `B1:95AB` indexes `0x0800 + stage*11 + 6` for CPU target RPM. **`0x08E1..0x08E2` is NOT target RPM** — it is the CPU fan-stuck watchdog (`B1:9431..9464`). | `0x0555 = 3`, `CPUF = 1992 RPM`, `GPUF = 1994 RPM` | Active table `0x0800..0x0883` is outside `ERAM` (`0x0500..0x05FF`), requiring `EC2I` or static `B1:8190` lookup by `FANM`/`ESID[0]`. |
+| **Additional EC temperature sensors** | `ETP1..ETP6`: `0x0551`, `0x0552`, `0x055A`, `0x055B`, `0x055E`, `0x055F`; `MTMP`: `0x057A..0x057B` | `ETP*`: `uint8` °C; `MTMP`: 16-bit **LE** `0.1 K` | `ETP6` (`0x055F`) exposed via `SSDJ` `GGSI(1,3)`; `ETP4` (`0x055B`) computed from PECI `0x0754` + `TJMX` (`0x05EC`) at `B2:E9B1`; `ETP1`/`ETP2` monitored at `B0:889E`/`88D9`; `MTMP` polled from SBS battery at `C:1349`. | `CTMP=54°C`, `ETP1=48°C`, `ETP2=50°C`, `ETP3=0°C`, `ETP4=49°C`, `ETP5=48°C`, `ETP6=44°C`, `MTMP=31.1°C` | Exact physical board placement of `ETP1`/`ETP2`/`ETP5`/`ETP6` (e.g. VRM/SSD/skin/ambient) is not labeled in EC/DSDT; `ETP3` (`0x055A`) mirrors `GTMP` (`B1:91CC`) when active. |
+| **Battery / charger current & voltage** | `MCUR` (`0x057E`), `MBRM` (`0x0580`), `MBVG` (`0x0582`), `B1CC` (`0x05E0`), `B1CV` (`0x05E2`), `B1C1..B1C4` (`0x0522..0x0529`) | 16-bit **LE** (`MCUR` signed `mA`, `MBRM` `mAh`, `MBVG`/`B1C*`/`B1CV` `mV`, `B1CC` `mA`) | Polled in `C:12F9..1370` & `C:1BB0..1BC5`; charger IC `0x0256==5` (TI `BQ24780S`/`BQ24800`) configured at `B0:C0AF..C37F`. | `MCUR=0 mA`, `MBRM=3827 mAh`, `MBVG=15392 mV`, `B1CC=5313 mA`, `B1CV=17800 mV`, cells `[3847, 3848, 3848, 3849] mV` | `B1TM` (`0x0520..0x0521` = `24705`) units are unestablished (not `0.1 K` on this pack). Multi-byte `ERAM` reads require retry-until-equal. |

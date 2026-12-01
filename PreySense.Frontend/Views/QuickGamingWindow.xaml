@@ -4,7 +4,7 @@
         xmlns:loc="clr-namespace:PreySense.Frontend.Services"
         xmlns:services="clr-namespace:PreySense.Frontend.Services"
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
-        Title="{loc:Translate Game_Launcher}" Width="652" Height="470"
+        Title="{loc:Translate Game_Launcher}" Width="652" SizeToContent="Height"
         ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="Manual"
         Style="{DynamicResource AppWindowRenderingStyle}" AutomationProperties.AutomationId="QuickGaming.Window">
     <Window.Resources>
@@ -92,18 +92,57 @@
                                                         AutomationProperties.Name="{Binding DisplayName}"
                                                         ToolTip="{Binding DisplayName}"
                                                         ToolTipService.InitialShowDelay="400">
-                                                    <controls:GameArtworkFrame CornerRadius="8">
+                                                    <controls:GameArtworkFrame IsPortrait="True" CornerRadius="8">
                                                         <Grid>
-                                                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="10">
-                                                                <controls:ThemedIcon Data="{StaticResource Lucide.Gamepad2}" Width="24" Height="24"
-                                                                                     HorizontalAlignment="Center" Margin="0,0,0,6"/>
-                                                                <TextBlock Text="{Binding DisplayName}"
-                                                                           HorizontalAlignment="Center" TextAlignment="Center"
-                                                                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
-                                                                           FontWeight="SemiBold" FontSize="12"
-                                                                           Foreground="{DynamicResource TextMutedBrush}"/>
-                                                            </StackPanel>
-                                                            <Image Stretch="Uniform" StretchDirection="Both"
+                                                            <Border IsHitTestVisible="False">
+                                                                <Border.Style>
+                                                                    <Style TargetType="Border">
+                                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding HasArtwork}" Value="False">
+                                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Border.Style>
+                                                                <Border.Background>
+                                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                                        <GradientStop Color="#14FFFFFF" Offset="0"/>
+                                                                        <GradientStop Color="#00000000" Offset="0.55"/>
+                                                                        <GradientStop Color="#26000000" Offset="1"/>
+                                                                    </LinearGradientBrush>
+                                                                </Border.Background>
+                                                                <Grid VerticalAlignment="Center" HorizontalAlignment="Center">
+                                                                    <Image Source="{Binding AppIcon}" Width="44" Height="44"
+                                                                           Stretch="Uniform" SnapsToDevicePixels="True" UseLayoutRounding="True"
+                                                                           RenderOptions.BitmapScalingMode="HighQuality">
+                                                                        <Image.Style>
+                                                                            <Style TargetType="Image">
+                                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding HasAppIcon}" Value="True">
+                                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </Image.Style>
+                                                                    </Image>
+                                                                    <controls:ThemedIcon Data="{StaticResource Lucide.Gamepad2}"
+                                                                                         Width="30" Height="30" Opacity="0.38">
+                                                                        <controls:ThemedIcon.Style>
+                                                                            <Style TargetType="controls:ThemedIcon">
+                                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding HasAppIcon}" Value="True">
+                                                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </controls:ThemedIcon.Style>
+                                                                    </controls:ThemedIcon>
+                                                                </Grid>
+                                                            </Border>
+                                                            <Image Stretch="UniformToFill" StretchDirection="Both"
                                                                    SnapsToDevicePixels="True" UseLayoutRounding="True"
                                                                    Loaded="LoadCardArtwork" Unloaded="ReleaseCardArtwork"
                                                                    DataContextChanged="CardArtworkChanged"
@@ -204,19 +243,17 @@
                 </DockPanel>
                 <DockPanel x:Name="Tuning" Visibility="Collapsed">
                     <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="96"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                        <Border Height="45" Width="96" VerticalAlignment="Center" CornerRadius="6"
-                                Background="{DynamicResource CardBgBrush}" ClipToBounds="True"
-                                UseLayoutRounding="True" SnapsToDevicePixels="True">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <controls:GameArtworkFrame IsPortrait="True" Width="48" CornerRadius="6" VerticalAlignment="Center">
                             <Grid>
-                                <controls:ThemedIcon Data="{StaticResource Lucide.Gamepad2}" Width="24" Height="24"
-                                                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                <Image x:Name="ActiveArtwork" Stretch="Uniform" StretchDirection="Both"
+                                <controls:ThemedIcon Data="{StaticResource Lucide.Gamepad2}" Width="20" Height="20"
+                                                     Opacity="0.4" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                <Image x:Name="ActiveArtwork" Stretch="UniformToFill" StretchDirection="Both"
                                        SnapsToDevicePixels="True" UseLayoutRounding="True"
                                        RenderOptions.BitmapScalingMode="HighQuality"/>
                             </Grid>
-                        </Border>
-                        <TextBlock x:Name="ActiveTitle" Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center"
+                        </controls:GameArtworkFrame>
+                        <TextBlock x:Name="ActiveTitle" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center"
                                    FontSize="{DynamicResource FontSizeTitle}" FontWeight="SemiBold" TextWrapping="Wrap"
                                    ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                     </Grid>

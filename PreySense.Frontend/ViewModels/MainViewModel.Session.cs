@@ -334,6 +334,7 @@ namespace PreySense.Frontend.ViewModels
 
             PreySense.Core.Services.CpuUsageMonitor.InvalidateBaseline();
             PreySense.Core.Services.TelemetryCoordinator.InvalidateCurrentSnapshot();
+            _liveEcTables?.Clear();
             TriggerDisplayStateRefresh();
 
             _ = (_dispatcher ?? App.Current?.Dispatcher)?.InvokeAsync(async () =>
