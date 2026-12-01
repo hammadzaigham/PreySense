@@ -494,6 +494,12 @@ namespace PreySense.Core.Configuration
             loaded.Session ??= new SessionConfig();
             loaded.Tuning ??= new TuningConfig();
             loaded.Tuning.FactoryDefaults ??= new();
+            if (loaded.Tuning.AdapterPowerPresetVersion < 1)
+            {
+                if (loaded.Tuning.AdapterPowerLimitWatts == 330)
+                    loaded.Tuning.AdapterPowerLimitWatts = null;
+                loaded.Tuning.AdapterPowerPresetVersion = 1;
+            }
             loaded.Fans ??= new FanConfig();
             loaded.Lighting ??= new LightingConfig();
             loaded.Overlay ??= new OverlayConfig();

@@ -760,7 +760,7 @@ namespace PreySense.Frontend.ViewModels
                     var processSnapshot = await Task.Run(DetectActiveNvidiaGpuProcesses);
                     var request = BuildGpuChangeConfirmationRequest(
                         LocalizeOrFallback("GpuMode_IgpuOnly_ConfirmMessage",
-                            "Unlike Optimus, iGPU Only disables the NVIDIA GPU in Windows to prevent applications from using or waking it, potentially improving battery life.\n\nExternal displays connected to the NVIDIA GPU may disconnect. Select Auto to re-enable the GPU without restarting."),
+                            "iGPU Only disables the NVIDIA GPU, preventing applications from accessing it and helping reduce power consumption.\n\nSelect Auto to re-enable the GPU without restarting."),
                         LocalizeOrFallback("GpuMode_IgpuOnly_ConfirmTitle", "PreySense • iGPU Only"),
                         LocalizeOrFallback("GpuMode_IgpuOnly_ConfirmSubtitle", " • iGPU Only"),
                         LocalizeOrFallback("Switch", "Switch"),

@@ -1484,9 +1484,9 @@
     <value>चरणबद्ध</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
-    <value>Optimus के विपरीत, iGPU Only Windows में NVIDIA GPU को अक्षम कर देता है ताकि ऐप्स इसका उपयोग न कर सकें या इसे जगा न सकें, जिससे बैटरी लाइफ बेहतर हो सकती है।
+    <value>iGPU Only NVIDIA GPU को अक्षम कर देता है, जिससे ऐप्स इसका उपयोग नहीं कर पाते और बिजली की खपत कम करने में मदद मिलती है।
 
-NVIDIA GPU से जुड़े बाहरी डिस्प्ले डिस्कनेक्ट हो सकते हैं। बिना रीस्टार्ट किए GPU को फिर से सक्षम करने के लिए Auto चुनें।</value>
+बिना पुनः आरंभ किए GPU को फिर से सक्षम करने के लिए Auto चुनें।</value>
   </data>
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / BIOS MUX</value>

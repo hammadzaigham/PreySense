@@ -1484,9 +1484,9 @@
     <value>Par paliers</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
-    <value>Contrairement à Optimus, iGPU uniquement désactive le GPU NVIDIA dans Windows pour empêcher les applications de l'utiliser ou de le réveiller, ce qui peut améliorer l'autonomie.
+    <value>iGPU Only désactive le GPU NVIDIA, empêchant les applications d'y accéder et contribuant à réduire la consommation d'énergie.
 
-Les écrans externes connectés au GPU NVIDIA peuvent se déconnecter. Sélectionnez Auto pour réactiver le GPU sans redémarrer.</value>
+Sélectionnez Auto pour réactiver le GPU sans redémarrer.</value>
   </data>
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / MUX BIOS</value>

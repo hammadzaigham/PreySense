@@ -1484,9 +1484,9 @@
     <value>Escalonada</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
-    <value>A diferencia de Optimus, Solo iGPU deshabilita la GPU NVIDIA en Windows para evitar que las aplicaciones la usen o la activen, lo que puede mejorar la duración de la batería.
+    <value>iGPU Only desactiva la GPU NVIDIA, impidiendo que las aplicaciones accedan a ella y ayudando a reducir el consumo de energía.
 
-Las pantallas externas conectadas a la GPU NVIDIA pueden desconectarse. Selecciona Auto para volver a habilitar la GPU sin reiniciar.</value>
+Selecciona Auto para volver a habilitar la GPU sin reiniciar.</value>
   </data>
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / MUX de BIOS</value>

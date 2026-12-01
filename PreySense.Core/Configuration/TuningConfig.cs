@@ -48,6 +48,10 @@ namespace PreySense.Core.Configuration
         [JsonPropertyOrder(15)]
         public int? AdapterPowerLimitWatts { get; set; }
 
+        /// <summary>Tracks migration of legacy 330 W (0x0A -> 0x09) ACTP preset configs across SchemaVersion 4 builds.</summary>
+        [JsonPropertyOrder(16)]
+        public int AdapterPowerPresetVersion { get; set; }
+
         /// <summary>
         /// True when all five modes have valid CPU factory limits. GPU ERM4 fields may be
         /// </summary>
@@ -94,6 +98,7 @@ namespace PreySense.Core.Configuration
             FactoryStaticCpuPl2Watts = FactoryStaticCpuPl2Watts,
             FactoryDefaults = FactoryDefaults?.ToDictionary(kvp => kvp.Key, kvp => kvp.Value?.Clone()!)!,
             AdapterPowerLimitWatts = AdapterPowerLimitWatts,
+            AdapterPowerPresetVersion = AdapterPowerPresetVersion,
             Quiet = Quiet?.Clone()!,
             Eco = Eco?.Clone()!,
             Balanced = Balanced?.Clone()!,

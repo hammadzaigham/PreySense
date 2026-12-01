@@ -1484,9 +1484,9 @@
     <value>Kademeli</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
-    <value>Optimus'tan farklı olarak Yalnızca iGPU, uygulamaların NVIDIA GPU'yu kullanmasını veya uyandırmasını önlemek için onu Windows'ta devre dışı bırakır ve pil ömrünü uzatabilir.
+    <value>iGPU Only, NVIDIA GPU'yu devre dışı bırakarak uygulamaların erişmesini engeller ve güç tüketimini azaltmaya yardımcı olur.
 
-NVIDIA GPU'ya bağlı harici ekranların bağlantısı kesilebilir. Yeniden başlatmadan GPU'yu yeniden etkinleştirmek için Auto'yu seçin.</value>
+Yeniden başlatmadan GPU'yu tekrar etkinleştirmek için Auto'yu seçin.</value>
   </data>
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / BIOS MUX</value>

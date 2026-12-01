@@ -305,4 +305,42 @@ public class AdapterPowerLimitTests
             PreySense.Frontend.Services.LocalizationService.SetLanguage(previous, persist: false);
         }
     }
+
+    [TestMethod]
+    public void ApplyPreset_AllowsTransitionFromLegacy0x0ACode_AndSchema4MigrationResetsLegacy330W()
+    {
+        var mem = new FakePhysicalMemory();
+        mem.WritePhysicalByte(AdapterPowerLimitService.ActpPhysicalAddress, 0x0A);
+        var svc = new AdapterPowerLimitService(mem, "Predator PHN16S-71");
+
+        var read = svc.ReadPreset();
+        Assert.IsTrue(read.Success);
+        Assert.AreEqual((byte)0x0A, read.RawCode);
+        Assert.AreEqual(140, read.Watts);
+
+        var apply = svc.ApplyPreset(230);
+        Assert.IsTrue(apply.Success);
+        Assert.AreEqual((byte)0x08, apply.ReadbackCode);
+        Assert.AreEqual(230, apply.ReadbackWatts);
+
+        string tempPath = Path.Combine(Path.GetTempPath(), $"preysense_actp_mig_{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(tempPath, """
+                {
+                  "SchemaVersion": 4,
+                  "Tuning": {
+                    "AdapterPowerLimitWatts": 330
+                  }
+                }
+                """);
+            var cfg = new PreySense.Core.Configuration.ConfigurationService(tempPath).GetCurrent();
+            Assert.IsNull(cfg.Tuning.AdapterPowerLimitWatts);
+            Assert.AreEqual(1, cfg.Tuning.AdapterPowerPresetVersion);
+        }
+        finally
+        {
+            if (File.Exists(tempPath)) File.Delete(tempPath);
+        }
+    }
 }

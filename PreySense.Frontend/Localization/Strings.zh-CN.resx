@@ -1484,9 +1484,9 @@
     <value>阶梯</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
-    <value>与 Optimus 不同，仅集成显卡模式会在 Windows 中禁用 NVIDIA GPU，以防止应用程序使用或唤醒它，从而可能延长电池续航。
+    <value>iGPU Only 会禁用 NVIDIA GPU，防止应用程序访问它并有助于降低功耗。
 
-连接到 NVIDIA GPU 的外接显示器可能会断开连接。选择 Auto 无需重启即可重新启用 GPU。</value>
+选择 Auto 即可无需重启重新启用 GPU。</value>
   </data>
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / BIOS MUX</value>

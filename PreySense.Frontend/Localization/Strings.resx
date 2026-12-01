@@ -1484,9 +1484,9 @@
     <value>Stepped</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
-    <value>Unlike Optimus, iGPU Only disables the NVIDIA GPU in Windows to prevent applications from using or waking it, potentially improving battery life.
+    <value>iGPU Only disables the NVIDIA GPU, preventing applications from accessing it and helping reduce power consumption.
 
-External displays connected to the NVIDIA GPU may disconnect. Select Auto to re-enable the GPU without restarting.</value>
+Select Auto to re-enable the GPU without restarting.</value>
   </data>
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / BIOS MUX</value>

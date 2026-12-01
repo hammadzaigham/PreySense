@@ -291,10 +291,26 @@ public sealed class AdapterPowerLimitService
         if (!memory.ReadPhysicalByte(profile.PhysicalAddress, out byte code))
             return new(false, null, null, $"Could not read {profile.RegisterName} register at 0x{profile.PhysicalAddress:X8}.");
 
-        if (TryDecodeCode(profile.Presets, code, out int watts))
+        if (TryDecodeProfileOrFirmwareCode(profile, code, out int watts))
             return new(true, code, watts, $"Read {watts} W (0x{code:X2}).");
 
         return new(false, code, null, $"Unrecognized {profile.RegisterName} preset code 0x{code:X2} at 0x{profile.PhysicalAddress:X8}.");
+    }
+
+    private static bool TryDecodeProfileOrFirmwareCode(AdapterPowerLimitProfile profile, byte code, out int watts)
+    {
+        if (TryDecodeCode(profile.Presets, code, out watts))
+            return true;
+
+        if (profile.ModelId.Equals("PHN16S-71", StringComparison.OrdinalIgnoreCase)
+            && DecodePhn16s71ActpWatts(code) is int firmwareWatts)
+        {
+            watts = firmwareWatts;
+            return true;
+        }
+
+        watts = 0;
+        return false;
     }
 
     public AdapterPowerLimitApplyResult ApplyPreset(int watts)
@@ -320,7 +336,7 @@ public sealed class AdapterPowerLimitService
                 $"Could not verify {profile.RegisterName} register at 0x{profile.PhysicalAddress:X8} before writing.");
         }
 
-        if (!TryDecodeCode(profile.Presets, beforeCode, out int beforeWatts))
+        if (!TryDecodeProfileOrFirmwareCode(profile, beforeCode, out int beforeWatts))
         {
             return new(false, watts, requestedCode, null, beforeCode,
                 $"Safety abort: {profile.RegisterName} at 0x{profile.PhysicalAddress:X8} returned unexpected value 0x{beforeCode:X2}.");

@@ -333,4 +333,60 @@ public class FanReferenceResolverTests
         Assert.Contains("0x05 = 'Turbo'", script);
         Assert.Contains("0x06 = 'Eco'", script);
     }
+
+    [TestMethod]
+    [TestCategory("Hardware")]
+    public void Hardware_ControlledNativeFanTableWriteAndRestore_VerifiesBehavior()
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable("PREYSENSE_RUN_HARDWARE_TESTS"), "1", StringComparison.Ordinal))
+            Assert.Inconclusive("Set PREYSENSE_RUN_HARDWARE_TESTS=1 to run physical hardware tests.");
+
+        var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
+        Assert.IsNotNull(backend);
+        Assert.IsTrue(backend.IsInitialized, "PreySenseDriver must be initialized.");
+
+        byte[] original = new byte[132];
+        byte[] verify = new byte[132];
+        Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, original, out string detail));
+        Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, verify, out _));
+        CollectionAssert.AreEqual(original, verify, "Expected coherent initial XRAM 0x0800..0x0883 read.");
+
+        Assert.IsTrue(backend.TryReadIteEcXramByte(0x0555, out byte stage, out _));
+        Assert.IsLessThan(11, (int)stage, "Expected non-max active fan stage for conservative test.");
+
+        int offset = stage * 11 + 6; // cpu_target_rpm (16-bit BE)
+        ushort origTarget = (ushort)((original[offset] << 8) | original[offset + 1]);
+        ushort boostedTarget = (ushort)Math.Min(origTarget + 400, 4500);
+
+        PreySense.Core.Hardware.EcDiagnosticsReader.TryReadFanRpmsEram(backend, "Predator PHN16S-71", out int beforeCpu, out int beforeGpu);
+        Console.WriteLine($"BEFORE: {detail}, stage={stage}, origTarget={origTarget} RPM, liveCPU={beforeCpu} RPM, liveGPU={beforeGpu} RPM");
+
+        try
+        {
+            byte[] modified = (byte[])original.Clone();
+            modified[offset] = (byte)(boostedTarget >> 8);
+            modified[offset + 1] = (byte)(boostedTarget & 0xFF);
+            Assert.IsTrue(backend.TryWriteIteEcXramBytes((ushort)(0x0800 + offset), modified.AsSpan(offset, 2), out _));
+
+            byte[] readback = new byte[132];
+            Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, readback, out _));
+            ushort rbTarget = (ushort)((readback[offset] << 8) | readback[offset + 1]);
+            Assert.AreEqual(boostedTarget, rbTarget, "Expected XRAM write to persist on readback.");
+
+            for (int t = 1; t <= 4; t++)
+            {
+                Thread.Sleep(1000);
+                PreySense.Core.Hardware.EcDiagnosticsReader.TryReadFanRpmsEram(backend, "Predator PHN16S-71", out int cpu, out int gpu);
+                Console.WriteLine($"T+{t}s (target={rbTarget} RPM): liveCPU={cpu} RPM, liveGPU={gpu} RPM");
+            }
+        }
+        finally
+        {
+            bool restored = backend.TryWriteIteEcXramBytes((ushort)(0x0800 + offset), original.AsSpan(offset, 2), out _);
+            byte[] post = new byte[132];
+            backend.TryReadIteEcXramBytes(0x0800, post, out _);
+            Console.WriteLine($"RESTORE: ok={restored}, exactMatch={original.SequenceEqual(post)}");
+            CollectionAssert.AreEqual(original, post, "Original factory fan table must be restored byte-for-byte.");
+        }
+    }
 }
