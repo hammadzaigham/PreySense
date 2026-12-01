@@ -145,7 +145,7 @@ public class QuickGamingCardSyncTests
                     Id = "g-art",
                     DisplayName = "Art Game",
                     ExecutablePath = @"C:\Games\art.exe",
-                    CachedArtworkPath = artPath
+                    CachedLandscapeArtworkPath = artPath
                 };
                 vm.GameProfiles.Add(profile);
 
@@ -206,7 +206,7 @@ public class QuickGamingCardSyncTests
             e.Attributes().Any(a => a.Name.LocalName == "Name" && a.Value == "GameRows"));
 
         var cardButtons = gameRows.Descendants().Where(e => e.Name.LocalName == "Button").ToArray();
-        Assert.HasCount(2, cardButtons, "Each launcher card must keep only the card LaunchGame button and Favorite button.");
+        Assert.HasCount(3, cardButtons, "Each launcher card must keep only LaunchGame, ConfigureGame, and Favorite buttons.");
         var launchButton = cardButtons.Single(b => (string?)b.Attribute("Click") == "LaunchGame");
         Assert.IsTrue(launchButton.Descendants().Any(e =>
             e.Name.LocalName == "ThemedIcon" &&

@@ -86,49 +86,79 @@
                                             <DataTemplate>
                                                 <Grid x:Name="Card" Margin="6,0">
                                                 <Button x:Name="LaunchButton" Padding="0" Height="Auto" Click="LaunchGame"
-                                                        Background="{DynamicResource ElevatedCardBgBrush}"
+                                                        Background="Transparent" BorderThickness="0"
                                                         HorizontalContentAlignment="Stretch"
                                                         AutomationProperties.AutomationId="{Binding Profile.Id, StringFormat=QuickGaming.Launch.{0}}"
-                                                        AutomationProperties.Name="{Binding DisplayName}">
-                                                    <StackPanel>
-                                                        <controls:GameArtworkFrame>
-                                                            <Grid>
+                                                        AutomationProperties.Name="{Binding DisplayName}"
+                                                        ToolTip="{Binding DisplayName}"
+                                                        ToolTipService.InitialShowDelay="400">
+                                                    <controls:GameArtworkFrame CornerRadius="8">
+                                                        <Grid>
+                                                            <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="10">
                                                                 <controls:ThemedIcon Data="{StaticResource Lucide.Gamepad2}" Width="24" Height="24"
-                                                                                     HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                                <Image Stretch="Uniform" StretchDirection="Both"
-                                                                       SnapsToDevicePixels="True" UseLayoutRounding="True"
-                                                                       Loaded="LoadCardArtwork" Unloaded="ReleaseCardArtwork"
-                                                                       DataContextChanged="CardArtworkChanged"
-                                                                       RenderOptions.BitmapScalingMode="HighQuality"/>
-                                                                <Border x:Name="LaunchOverlay" Opacity="0" IsHitTestVisible="False"
-                                                                        Background="#40000000" CornerRadius="7,7,0,0">
-                                                                    <Border Width="40" Height="40" CornerRadius="20"
-                                                                            HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                                            Background="{DynamicResource AccentBrush}">
-                                                                        <controls:ThemedIcon Data="{StaticResource Lucide.Play}" Width="20" Height="20"
-                                                                                             HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                                                             Foreground="{DynamicResource TextOnAccentBrush}"/>
-                                                                    </Border>
+                                                                                     HorizontalAlignment="Center" Margin="0,0,0,6"/>
+                                                                <TextBlock Text="{Binding DisplayName}"
+                                                                           HorizontalAlignment="Center" TextAlignment="Center"
+                                                                           TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                                                                           FontWeight="SemiBold" FontSize="12"
+                                                                           Foreground="{DynamicResource TextMutedBrush}"/>
+                                                            </StackPanel>
+                                                            <Image Stretch="Uniform" StretchDirection="Both"
+                                                                   SnapsToDevicePixels="True" UseLayoutRounding="True"
+                                                                   Loaded="LoadCardArtwork" Unloaded="ReleaseCardArtwork"
+                                                                   DataContextChanged="CardArtworkChanged"
+                                                                   RenderOptions.BitmapScalingMode="HighQuality"/>
+                                                            <Border x:Name="LaunchOverlay" Opacity="0" IsHitTestVisible="False"
+                                                                    Background="#2E000000" CornerRadius="8">
+                                                                <Border Width="34" Height="34" CornerRadius="17"
+                                                                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                        Background="{DynamicResource AccentBrush}">
+                                                                    <controls:ThemedIcon Data="{StaticResource Lucide.Play}" Width="16" Height="16"
+                                                                                         HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                                         Foreground="{DynamicResource TextOnAccentBrush}"/>
                                                                 </Border>
-                                                            </Grid>
-                                                        </controls:GameArtworkFrame>
-                                                        <TextBlock Margin="10" Text="{Binding DisplayName}" FontWeight="SemiBold" FontSize="13.5"
-                                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                                                   ToolTip="{Binding DisplayName}"
-                                                                   ToolTipService.InitialShowDelay="400"
-                                                                   ToolTipOpening="LauncherTitle_ToolTipOpening"/>
-                                                    </StackPanel>
+                                                            </Border>
+                                                        </Grid>
+                                                    </controls:GameArtworkFrame>
                                                 </Button>
+                                                <Border x:Name="LauncherActionBar" Opacity="0" VerticalAlignment="Bottom"
+                                                        CornerRadius="0,0,8,8" Padding="10,18,6,6">
+                                                    <Border.Background>
+                                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                            <GradientStop Color="#00000000" Offset="0"/>
+                                                            <GradientStop Color="#CC000000" Offset="1"/>
+                                                        </LinearGradientBrush>
+                                                    </Border.Background>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="{Binding DisplayName}"
+                                                                   Foreground="#FFFFFF" FontWeight="SemiBold" FontSize="12.5"
+                                                                   TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                                   Margin="0,0,6,0" IsHitTestVisible="False"/>
+                                                        <Button Grid.Column="1" Width="28" Height="28" Padding="0"
+                                                                Content="{StaticResource Lucide.Settings}"
+                                                                Style="{StaticResource SettingIconButtonStyle}"
+                                                                Click="ConfigureGame"
+                                                                ToolTip="{loc:Translate Configure}"
+                                                                AutomationProperties.Name="{loc:Translate Configure}"
+                                                                AutomationProperties.AutomationId="{Binding Profile.Id, StringFormat=QuickGaming.Configure.{0}}"/>
+                                                    </Grid>
+                                                </Border>
                                                 <Button Style="{StaticResource GameFavoriteButtonStyle}"
                                                         AutomationProperties.AutomationId="{Binding Profile.Id, StringFormat=QuickGaming.Favorite.{0}}"
                                                         Click="ToggleFavorite_Click"/>
                                                 </Grid>
                                                 <DataTemplate.Triggers>
-                                                    <Trigger SourceName="LaunchButton" Property="IsMouseOver" Value="True">
-                                                        <Setter TargetName="LaunchOverlay" Property="services:Motion.SelectionVisible" Value="True"/>
+                                                    <Trigger SourceName="Card" Property="IsMouseOver" Value="True">
+                                                        <Setter TargetName="LaunchOverlay" Property="services:Motion.HoverVisible" Value="True"/>
+                                                        <Setter TargetName="LauncherActionBar" Property="services:Motion.SlideUpVisible" Value="True"/>
                                                     </Trigger>
-                                                    <Trigger SourceName="LaunchButton" Property="IsKeyboardFocusWithin" Value="True">
-                                                        <Setter TargetName="LaunchOverlay" Property="services:Motion.SelectionVisible" Value="True"/>
+                                                    <Trigger SourceName="Card" Property="IsKeyboardFocusWithin" Value="True">
+                                                        <Setter TargetName="LaunchOverlay" Property="services:Motion.HoverVisible" Value="True"/>
+                                                        <Setter TargetName="LauncherActionBar" Property="services:Motion.SlideUpVisible" Value="True"/>
                                                     </Trigger>
                                                 </DataTemplate.Triggers>
                                             </DataTemplate>
@@ -245,12 +275,14 @@
                                                                    ValueChanged="GpuChanged" InputAutomationId="QuickGaming.GpuPower"/>
                                     </StackPanel>
                                 </StackPanel>
-                                <controls:SettingDropdownRow x:Name="FanRow" Title="{loc:Translate Fan_Mode}" DropdownMinWidth="152"
-                                                             SelectionChanged="FanChanged" InputAutomationId="QuickGaming.FanMode">
-                                    <ComboBoxItem Content="{loc:Translate Auto}"/>
-                                    <ComboBoxItem Content="{loc:Translate Max}"/>
-                                    <ComboBoxItem Content="{loc:Translate Custom}"/>
-                                </controls:SettingDropdownRow>
+                                <StackPanel Margin="{StaticResource StandardRowMargin}">
+                                    <TextBlock Text="{loc:Translate Fan_Mode}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,0,8"/>
+                                    <UniformGrid Columns="3">
+                                        <RadioButton x:Name="FanAutoOption" Content="{loc:Translate Auto}" GroupName="QuickTuningFanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanOption_Checked" AutomationProperties.AutomationId="QuickGaming.FanMode.Auto"/>
+                                        <RadioButton x:Name="FanMaxOption" Content="{loc:Translate Max}" GroupName="QuickTuningFanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanOption_Checked" AutomationProperties.AutomationId="QuickGaming.FanMode.Max"/>
+                                        <RadioButton x:Name="FanCustomOption" Content="{loc:Translate Custom}" GroupName="QuickTuningFanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanOption_Checked" AutomationProperties.AutomationId="QuickGaming.FanMode.Custom"/>
+                                    </UniformGrid>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
                     </ScrollViewer>

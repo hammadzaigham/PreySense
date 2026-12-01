@@ -242,13 +242,13 @@
                                                     <!-- Hover / Keyboard Focus Overlay -->
                                                     <Border x:Name="CardOverlay" Opacity="0" CornerRadius="8" IsHitTestVisible="False">
                                                         <Grid>
-                                                            <Border Background="#40000000" CornerRadius="8"/>
+                                                            <Border Background="#2E000000" CornerRadius="8"/>
 
                                                             <!-- Central circular accent Play button -->
-                                                            <Border Width="42" Height="42" CornerRadius="21"
+                                                            <Border Width="34" Height="34" CornerRadius="17"
                                                                     HorizontalAlignment="Center" VerticalAlignment="Center"
                                                                     Background="{DynamicResource AccentBrush}">
-                                                                <controls:ThemedIcon Data="{StaticResource Lucide.Play}" Width="20" Height="20"
+                                                                <controls:ThemedIcon Data="{StaticResource Lucide.Play}" Width="16" Height="16"
                                                                                      HorizontalAlignment="Center" VerticalAlignment="Center"
                                                                                      Foreground="{DynamicResource TextOnAccentBrush}"/>
                                                             </Border>
@@ -288,10 +288,10 @@
                                                                 <Setter Property="Opacity" Value="0"/>
                                                                 <Style.Triggers>
                                                                     <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardRoot}" Value="True">
-                                                                        <Setter Property="Opacity" Value="1"/>
+                                                                        <Setter Property="services:Motion.HoverVisible" Value="True"/>
                                                                     </DataTrigger>
                                                                     <DataTrigger Binding="{Binding IsKeyboardFocusWithin, ElementName=CardRoot}" Value="True">
-                                                                        <Setter Property="Opacity" Value="1"/>
+                                                                        <Setter Property="services:Motion.HoverVisible" Value="True"/>
                                                                     </DataTrigger>
                                                                 </Style.Triggers>
                                                             </Style>
@@ -302,10 +302,10 @@
                                         </Grid>
                                         <DataTemplate.Triggers>
                                             <Trigger SourceName="CardRoot" Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="CardOverlay" Property="services:Motion.SelectionVisible" Value="True"/>
+                                                <Setter TargetName="CardOverlay" Property="services:Motion.HoverVisible" Value="True"/>
                                             </Trigger>
                                             <Trigger SourceName="CardRoot" Property="IsKeyboardFocusWithin" Value="True">
-                                                <Setter TargetName="CardOverlay" Property="services:Motion.SelectionVisible" Value="True"/>
+                                                <Setter TargetName="CardOverlay" Property="services:Motion.HoverVisible" Value="True"/>
                                             </Trigger>
                                         </DataTemplate.Triggers>
                                     </DataTemplate>

@@ -45,7 +45,7 @@ public class SettingsWindowInitializationTests
         Exception? failure = null;
         var thread = new Thread(() =>
         {
-            var app = new PreySense.Frontend.App();
+            var app = new PreySense.Frontend.App { SuppressStartupForTests = true };
             try
             {
                 // Load the real resource dictionaries without running application startup/hardware.
@@ -610,7 +610,7 @@ public class SettingsWindowInitializationTests
             Assert.IsLessThan(548d, window.ActualHeight);
             Assert.IsNull(window.FindName("TelemetryStrip"));
             Assert.IsNull(window.FindName("OverlayRow"));
-            AssertFanModeOptions((SettingDropdownRow)window.FindName("FanRow"));
+            AssertFanModeOptions(window);
             var cpuBoostSwitch = (SettingSwitchRow)window.FindName("CpuBoostSwitch");
             var cpuLimitsSwitch = (SettingSwitchRow)window.FindName("CpuLimitsSwitch");
             var gpuLimitsSwitch = (SettingSwitchRow)window.FindName("GpuLimitsSwitch");
@@ -631,18 +631,19 @@ public class SettingsWindowInitializationTests
             gpuLimitsSwitch.IsChecked = false;
             window.UpdateLayout();
             var card = (System.Windows.Controls.Border)window.FindName("TuningControls");
-            var fan = (SettingDropdownRow)window.FindName("FanRow");
+            var fan = (System.Windows.Controls.RadioButton)window.FindName("FanAutoOption");
             var save = (System.Windows.Controls.Button)window.FindName("Save");
-            Assert.AreSame(card.Child, fan.Parent);
+            Assert.IsNotNull(fan);
             Assert.AreEqual(card.ActualWidth, save.ActualWidth, 1);
             CaptureQuickGaming(window, "QuickTuning");
 
             try
             {
+                WaitForTuningFixture(() => card.IsEnabled);
                 PreySense.Frontend.Services.LocalizationService.SetLanguage("fr-FR", persist: false);
                 window.UpdateLayout();
                 Assert.AreEqual(500d, window.ActualWidth, 1);
-                AssertFanModeOptions(fan);
+                AssertFanModeOptions(window);
                 Assert.AreEqual("Enregistrer dans le profil du jeu", AutomationProperties.GetName(save));
                 CaptureQuickGaming(window, "QuickTuning-fr-FR");
             }
@@ -697,9 +698,14 @@ public class SettingsWindowInitializationTests
         }
     }
 
-    private static void AssertFanModeOptions(SettingDropdownRow row)
+    private static void AssertFanModeOptions(Window window)
     {
-        var options = row.Items.Cast<System.Windows.Controls.ComboBoxItem>().ToArray();
+        var options = new[]
+        {
+            (System.Windows.Controls.RadioButton)window.FindName("FanAutoOption"),
+            (System.Windows.Controls.RadioButton)window.FindName("FanMaxOption"),
+            (System.Windows.Controls.RadioButton)window.FindName("FanCustomOption")
+        };
         CollectionAssert.AreEqual(new[] { "Auto", "Max", "Custom" }
             .Select(PreySense.Frontend.Services.LocalizationService.Get).ToArray(),
             options.Select(option => option.Content?.ToString()).ToArray());
@@ -777,9 +783,8 @@ public class SettingsWindowInitializationTests
 
     private static void VerifyGameConfigurationTabs(GameConfigWindow window)
     {
-        var fan = (SettingDropdownRow)window.FindName("FanModeDropdown");
-        AssertFanModeOptions(fan);
-        Assert.AreEqual(0, fan.SelectedIndex);
+        AssertFanModeOptions(window);
+        Assert.IsTrue(((System.Windows.Controls.RadioButton)window.FindName("FanAutoOption")).IsChecked);
         Assert.IsNull(window.FindName("FanSection"));
         Assert.IsNull(window.FindName("FanSettingsSwitch"));
         Assert.IsNull(window.FindName("ManualFanSlidersPanel"));
@@ -787,18 +792,19 @@ public class SettingsWindowInitializationTests
 
         var enabled = (SettingSwitchRow)window.FindName("EnabledSwitch");
         var profileControls = (FrameworkElement)window.FindName("GameProfileControls");
+        var fanCustom = (System.Windows.Controls.RadioButton)window.FindName("FanCustomOption");
         ((System.Windows.Controls.RadioButton)window.FindName("TabPerformanceRadio")).IsChecked = true;
         window.UpdateLayout();
         Assert.IsTrue(enabled.IsVisible);
-        fan.SelectedIndex = 2;
+        fanCustom.IsChecked = true;
         enabled.IsChecked = false;
         window.UpdateLayout();
         Assert.AreEqual(Visibility.Collapsed, profileControls.Visibility);
-        Assert.AreEqual(2, fan.SelectedIndex);
+        Assert.IsTrue(fanCustom.IsChecked);
         enabled.IsChecked = true;
         window.UpdateLayout();
         Assert.IsTrue(profileControls.IsVisible);
-        Assert.AreEqual(2, fan.SelectedIndex);
+        Assert.IsTrue(fanCustom.IsChecked);
         var scroll = (System.Windows.Controls.ScrollViewer)window.FindName("ConfigScroll");
         var footer = (System.Windows.Controls.Primitives.UniformGrid)window.FindName("ConfigFooter");
         foreach (string name in new[] { "TabGeneralRadio", "TabLaunchingRadio", "TabPerformanceRadio", "TabGeneralRadio" })

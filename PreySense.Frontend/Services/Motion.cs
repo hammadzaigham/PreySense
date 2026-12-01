@@ -251,6 +251,110 @@ public static class Motion
         indicator.BeginAnimation(UIElement.OpacityProperty, animation);
     }
 
+    public static readonly DependencyProperty HoverVisibleProperty = DependencyProperty.RegisterAttached(
+        "HoverVisible", typeof(bool), typeof(Motion), new PropertyMetadata(false, OnHoverVisibleChanged));
+
+    public static bool GetHoverVisible(DependencyObject target) => (bool)target.GetValue(HoverVisibleProperty);
+    public static void SetHoverVisible(DependencyObject target, bool value) => target.SetValue(HoverVisibleProperty, value);
+
+    private static void OnHoverVisibleChanged(DependencyObject target, DependencyPropertyChangedEventArgs args)
+    {
+        if (target is not FrameworkElement element)
+            return;
+
+        bool visible = (bool)args.NewValue;
+        double targetOpacity = visible ? 1d : 0d;
+        int revision = AdvanceRevision(element);
+
+        if (!IsAllowed(element))
+        {
+            element.BeginAnimation(UIElement.OpacityProperty, null);
+            element.Opacity = targetOpacity;
+            return;
+        }
+
+        double currentOpacity = element.Opacity;
+        if (Math.Abs(currentOpacity - targetOpacity) < 0.001)
+        {
+            element.BeginAnimation(UIElement.OpacityProperty, null);
+            element.Opacity = targetOpacity;
+            return;
+        }
+
+        var animation = new DoubleAnimation(currentOpacity, targetOpacity, visible ? Selection : Hover)
+        {
+            EasingFunction = visible ? EaseOut : EaseIn
+        };
+        animation.Completed += (_, _) =>
+        {
+            if ((int)element.GetValue(AnimationRevisionProperty) == revision)
+            {
+                element.BeginAnimation(UIElement.OpacityProperty, null);
+                element.Opacity = targetOpacity;
+            }
+        };
+        element.BeginAnimation(UIElement.OpacityProperty, animation, HandoffBehavior.SnapshotAndReplace);
+    }
+
+    public static readonly DependencyProperty SlideUpVisibleProperty = DependencyProperty.RegisterAttached(
+        "SlideUpVisible", typeof(bool), typeof(Motion), new PropertyMetadata(false, OnSlideUpVisibleChanged));
+
+    public static bool GetSlideUpVisible(DependencyObject target) => (bool)target.GetValue(SlideUpVisibleProperty);
+    public static void SetSlideUpVisible(DependencyObject target, bool value) => target.SetValue(SlideUpVisibleProperty, value);
+
+    private static void OnSlideUpVisibleChanged(DependencyObject target, DependencyPropertyChangedEventArgs args)
+    {
+        if (target is not FrameworkElement element)
+            return;
+
+        bool visible = (bool)args.NewValue;
+        double targetOpacity = visible ? 1d : 0d;
+        double targetY = visible ? 0d : 10d;
+        int revision = AdvanceRevision(element);
+
+        if (element.RenderTransform is not TranslateTransform transform || transform.IsFrozen)
+        {
+            transform = new TranslateTransform(0d, targetY);
+            element.RenderTransform = transform;
+        }
+
+        if (!IsAllowed(element))
+        {
+            element.BeginAnimation(UIElement.OpacityProperty, null);
+            element.Opacity = targetOpacity;
+            transform.BeginAnimation(TranslateTransform.YProperty, null);
+            transform.Y = targetY;
+            return;
+        }
+
+        double currentOpacity = element.Opacity;
+        double currentY = transform.Y;
+        Duration duration = visible ? Selection : Hover;
+        IEasingFunction easing = visible ? EaseOut : EaseIn;
+
+        var opacityAnim = new DoubleAnimation(currentOpacity, targetOpacity, duration) { EasingFunction = easing };
+        opacityAnim.Completed += (_, _) =>
+        {
+            if ((int)element.GetValue(AnimationRevisionProperty) == revision)
+            {
+                element.BeginAnimation(UIElement.OpacityProperty, null);
+                element.Opacity = targetOpacity;
+            }
+        };
+        element.BeginAnimation(UIElement.OpacityProperty, opacityAnim, HandoffBehavior.SnapshotAndReplace);
+
+        var yAnim = new DoubleAnimation(currentY, targetY, duration) { EasingFunction = easing };
+        yAnim.Completed += (_, _) =>
+        {
+            if ((int)element.GetValue(AnimationRevisionProperty) == revision)
+            {
+                transform.BeginAnimation(TranslateTransform.YProperty, null);
+                transform.Y = targetY;
+            }
+        };
+        transform.BeginAnimation(TranslateTransform.YProperty, yAnim, HandoffBehavior.SnapshotAndReplace);
+    }
+
     private static int AdvanceRevision(DependencyObject target)
     {
         int revision = unchecked((int)target.GetValue(AnimationRevisionProperty) + 1);

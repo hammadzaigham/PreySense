@@ -329,12 +329,14 @@
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,8,0,0">
-                                <controls:SettingDropdownRow x:Name="FanModeDropdown" Title="{loc:Translate Fan_Mode}" DropdownMinWidth="152"
-                                                             InputAutomationId="GameConfiguration.FanModeDropdown">
-                                    <ComboBoxItem Content="{loc:Translate Auto}"/>
-                                    <ComboBoxItem Content="{loc:Translate Max}"/>
-                                    <ComboBoxItem Content="{loc:Translate Custom}"/>
-                                </controls:SettingDropdownRow>
+                                <StackPanel>
+                                    <TextBlock Text="{loc:Translate Fan_Mode}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,0,8"/>
+                                    <UniformGrid Columns="3">
+                                        <RadioButton x:Name="FanAutoOption" Content="{loc:Translate Auto}" GroupName="GameConfigFanControl" Style="{StaticResource SegmentedTabRadioStyle}" AutomationProperties.AutomationId="GameConfiguration.FanMode.Auto"/>
+                                        <RadioButton x:Name="FanMaxOption" Content="{loc:Translate Max}" GroupName="GameConfigFanControl" Style="{StaticResource SegmentedTabRadioStyle}" AutomationProperties.AutomationId="GameConfiguration.FanMode.Max"/>
+                                        <RadioButton x:Name="FanCustomOption" Content="{loc:Translate Custom}" GroupName="GameConfigFanControl" Style="{StaticResource SegmentedTabRadioStyle}" AutomationProperties.AutomationId="GameConfiguration.FanMode.Custom"/>
+                                    </UniformGrid>
+                                </StackPanel>
                             </Border>
                         </StackPanel>
                     </StackPanel>

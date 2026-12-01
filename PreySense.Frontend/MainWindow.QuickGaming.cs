@@ -64,6 +64,7 @@ public partial class MainWindow
         window.Show();
         WindowTransition.PlayEnter(window);
         RequestForegroundFromHotkey(window);
+        window.FocusSearchOnOpen();
 
         _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
         {

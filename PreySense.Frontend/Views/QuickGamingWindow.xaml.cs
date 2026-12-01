@@ -69,7 +69,7 @@ public partial class QuickGamingWindow : Window
                     if (!_closed)
                         RefreshTuning();
                 }
-                string? artworkPath = profile!.CachedArtworkPath;
+                string? artworkPath = GetPreferredLandscapePath(profile!);
                 if (!string.IsNullOrWhiteSpace(artworkPath))
                 {
                     int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(ActiveArtwork, ActiveArtwork.ActualWidth, minWidth: 160);
@@ -98,9 +98,31 @@ public partial class QuickGamingWindow : Window
         _isTuning && GetWindowThreadProcessId(hwnd, out uint pid) != 0 &&
         _viewModel.IsQuickTuningSessionProcess(_generation, (int)pid);
 
+    internal void FocusSearchOnOpen()
+    {
+        if (_closed || _isTuning || _allCards.Length == 0 || !SearchBox.IsEnabled)
+            return;
+
+        _ = Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Input, () =>
+        {
+            if (_closed || _isTuning || _allCards.Length == 0 || !SearchBox.IsEnabled)
+                return;
+            SearchBox.Focus();
+            SearchBox.CaretIndex = SearchBox.Text.Length;
+        });
+    }
+
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
+        if (!_isTuning && !e.Handled && e.Key == Key.Down && SearchBox.IsKeyboardFocused && GameRows.Items.Count > 0)
+        {
+            DashboardNavigationFocus.NotifyControllerNavigation();
+            FocusCardButton(0, 0);
+            e.Handled = true;
+            return;
+        }
+
         if (!_isTuning && !e.Handled && e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
         {
             if (SearchBox.IsEnabled)
@@ -330,10 +352,11 @@ public partial class QuickGamingWindow : Window
             return;
         }
 
-        string? path = card.Profile.CachedArtworkPath;
+        string? path = GetPreferredLandscapePath(card.Profile);
         if (string.IsNullOrWhiteSpace(path))
         {
             image.Source = null;
+            ResolveLandscapeArtworkForCard(card, image);
             return;
         }
 
@@ -364,6 +387,48 @@ public partial class QuickGamingWindow : Window
                 _artworkCache[path] = (stampUtc, stampLength, bitmap);
                 if (ReferenceEquals(image.DataContext, card) && image.IsLoaded)
                     image.Source = bitmap;
+            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
+    }
+
+    private static string? GetPreferredLandscapePath(GameProfile profile)
+    {
+        if (!string.IsNullOrWhiteSpace(profile.CustomArtworkPath) && File.Exists(profile.CustomArtworkPath))
+            return profile.CustomArtworkPath;
+        if (!string.IsNullOrWhiteSpace(profile.CachedLandscapeArtworkPath) && File.Exists(profile.CachedLandscapeArtworkPath))
+            return profile.CachedLandscapeArtworkPath;
+        if (!string.IsNullOrWhiteSpace(profile.CachedArtworkPath) && GameArtworkService.IsLandscapeImageFile(profile.CachedArtworkPath))
+            return profile.CachedArtworkPath;
+        return null;
+    }
+
+    private void ResolveLandscapeArtworkForCard(GameCardItem card, Image image)
+    {
+        if (_closed)
+            return;
+
+        int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(image, 206, minWidth: 224);
+        var profileSnapshot = card.Profile.Copy();
+        var gamesConfig = Core.Configuration.ConfigurationService.Instance.GetCurrent().Games;
+        _ = Task.Run(async () =>
+            {
+                using var artwork = new GameArtworkService(imageDecodeValidator: ArtworkDecodeHelper.CanDecode);
+                string? resolvedPath = await artwork.ResolveLandscapeArtworkAsync(profileSnapshot, gamesConfig).ConfigureAwait(false);
+                if (string.IsNullOrWhiteSpace(resolvedPath))
+                    return (Path: (string?)null, Stamp: DateTime.MinValue, Length: 0L, Bitmap: (System.Windows.Media.Imaging.BitmapSource?)null);
+                TryGetFileStamp(resolvedPath, out var stampUtc, out long stampLength);
+                var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(resolvedPath, decodeWidth);
+                return (Path: (string?)resolvedPath, Stamp: stampUtc, Length: stampLength, Bitmap: bitmap);
+            })
+            .ContinueWith(t =>
+            {
+                if (_closed || !t.IsCompletedSuccessfully || t.Result.Path is not { } resolvedPath)
+                    return;
+                card.Profile.CachedLandscapeArtworkPath = resolvedPath;
+                if (_artworkCache.Count >= MaxCachedBitmaps)
+                    _artworkCache.Clear();
+                _artworkCache[resolvedPath] = (t.Result.Stamp, t.Result.Length, t.Result.Bitmap);
+                if (ReferenceEquals(image.DataContext, card) && image.IsLoaded)
+                    image.Source = t.Result.Bitmap;
             }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
     }
 
@@ -440,6 +505,19 @@ public partial class QuickGamingWindow : Window
         if (sender is not FrameworkElement { DataContext: GameCardItem card })
             return;
         TryLaunchCard(card);
+    }
+
+    private void ConfigureGame(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: GameCardItem card })
+            return;
+
+        using var _ = AutoHideScope.Enter();
+        var configWindow = new GameConfigWindow(_viewModel, card.Profile)
+        {
+            Owner = this
+        };
+        configWindow.Show();
     }
 
     private void RetryLaunch(object sender, RoutedEventArgs e)
@@ -548,7 +626,9 @@ public partial class QuickGamingWindow : Window
                 GpuRow.ValueText = $"{watts} W";
             }
 
-            FanRow.SelectedIndex = (int)state.FanMode;
+            FanAutoOption.IsChecked = state.FanMode == FanControlMode.Auto;
+            FanMaxOption.IsChecked = state.FanMode == FanControlMode.Max;
+            FanCustomOption.IsChecked = state.FanMode == FanControlMode.Custom;
         }
         finally
         {
@@ -620,12 +700,14 @@ public partial class QuickGamingWindow : Window
         _gpuDebouncer.Debounce(async () => await Apply(new()));
     }
 
-    private async void FanChanged(object sender, SelectionChangedEventArgs e)
+    private async void FanOption_Checked(object sender, RoutedEventArgs e)
     {
         if (_refreshing || _busy || _closed || !_isTuning)
             return;
-        if (FanRow.SelectedIndex is >= 0 and <= 2)
-            await Apply(new(FanMode: (FanControlMode)FanRow.SelectedIndex));
+        FanControlMode mode = sender == FanMaxOption ? FanControlMode.Max
+            : sender == FanCustomOption ? FanControlMode.Custom
+            : FanControlMode.Auto;
+        await Apply(new(FanMode: mode));
     }
 
     private async void SaveProfile(object sender, RoutedEventArgs e) => await Apply(new(), save: true);

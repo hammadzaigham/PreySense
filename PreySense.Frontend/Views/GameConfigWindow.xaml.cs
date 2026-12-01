@@ -126,7 +126,9 @@ public partial class GameConfigWindow : Window
 
             GpuLimitsSwitch.IsChecked = _draft.ApplyGpuLimits;
             UpdateGpuPowerCapControls();
-            FanModeDropdown.SelectedIndex = (int)_draft.FanMode;
+            FanAutoOption.IsChecked = _draft.FanMode == FanControlMode.Auto;
+            FanMaxOption.IsChecked = _draft.FanMode == FanControlMode.Max;
+            FanCustomOption.IsChecked = _draft.FanMode == FanControlMode.Custom;
 
             HideStatus();
         }
@@ -225,8 +227,9 @@ public partial class GameConfigWindow : Window
         _draft.ApplyGpuLimits = GpuLimitsSwitch.IsChecked == true;
         if (_draft.ApplyGpuLimits && (_viewModel.GpuPowerCapState is not null || _draft.GpuPowerCapWatts.HasValue))
             _draft.GpuPowerCapWatts = MainViewModel.SnapToFiveWatts(GpuPowerSlider.Value, (int)GpuPowerSlider.Minimum, (int)GpuPowerSlider.Maximum);
-        _draft.FanMode = FanModeDropdown.SelectedIndex is >= 0 and <= 2
-            ? (FanControlMode)FanModeDropdown.SelectedIndex : FanControlMode.Auto;
+        _draft.FanMode = FanMaxOption.IsChecked == true ? FanControlMode.Max
+            : FanCustomOption.IsChecked == true ? FanControlMode.Custom
+            : FanControlMode.Auto;
     }
 
     private void UpdateRuntimeExecutablesVisibility()
@@ -238,7 +241,9 @@ public partial class GameConfigWindow : Window
     private void UpdateArtworkPreview()
     {
         bool hasCustom = !string.IsNullOrWhiteSpace(_draft.CustomArtworkPath);
-        string? path = hasCustom ? _draft.CustomArtworkPath!.Trim() : _draft.CachedArtworkPath;
+        string? path = hasCustom
+            ? _draft.CustomArtworkPath!.Trim()
+            : (_draft.CachedLandscapeArtworkPath ?? _draft.CachedArtworkPath);
 
         int previewDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(this, 200, minWidth: 320);
         var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(path, decodeWidth: previewDecodeWidth);
@@ -424,8 +429,10 @@ public partial class GameConfigWindow : Window
             using var artwork = new GameArtworkService(imageDecodeValidator: ArtworkDecodeHelper.CanDecode);
             var result = await Task.Run(async () =>
             {
-                string? path = await artwork.ResolveArtworkAsync(profile, config, cancellation, refresh: true);
-                return (Path: path, Bitmap: ArtworkDecodeHelper.LoadFrozenBitmap(path, decodeWidth: cardDecodeWidth));
+                string? portraitPath = await artwork.ResolveArtworkAsync(profile, config, cancellation, refresh: true);
+                string? landscapePath = await artwork.ResolveLandscapeArtworkAsync(profile, config, cancellation, refresh: true);
+                string? previewPath = landscapePath ?? portraitPath;
+                return (PortraitPath: portraitPath, LandscapePath: landscapePath, Bitmap: ArtworkDecodeHelper.LoadFrozenBitmap(previewPath, decodeWidth: cardDecodeWidth));
             }, cancellation);
             if (cancellation.IsCancellationRequested) return;
             if (result.Bitmap is null)
@@ -433,8 +440,10 @@ public partial class GameConfigWindow : Window
                 ShowStatus(LocalizationService.Get("Artwork_Unavailable"));
                 return;
             }
-            _draft.CachedArtworkPath = result.Path;
-            _originalProfile.CachedArtworkPath = result.Path;
+            _draft.CachedArtworkPath = result.PortraitPath;
+            _originalProfile.CachedArtworkPath = result.PortraitPath;
+            _draft.CachedLandscapeArtworkPath = result.LandscapePath;
+            _originalProfile.CachedLandscapeArtworkPath = result.LandscapePath;
             UpdateArtworkPreview();
             if (string.IsNullOrWhiteSpace(_draft.CustomArtworkPath))
                 ArtworkRefreshed?.Invoke(result.Bitmap);

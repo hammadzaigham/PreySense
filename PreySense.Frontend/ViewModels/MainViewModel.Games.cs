@@ -606,6 +606,11 @@ public partial class MainViewModel
                 profile.CachedArtworkPath = null;
                 changed = true;
             }
+            if (!string.IsNullOrEmpty(profile.CachedLandscapeArtworkPath))
+            {
+                profile.CachedLandscapeArtworkPath = null;
+                changed = true;
+            }
         }
         if (changed) SaveGameProfiles();
     }

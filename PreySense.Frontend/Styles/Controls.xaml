@@ -616,13 +616,13 @@
     </Setter>
     <Style.Triggers>
       <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Grid}}" Value="True">
-        <Setter Property="Opacity" Value="1" />
+        <Setter Property="services:Motion.HoverVisible" Value="True" />
       </DataTrigger>
       <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=Grid}}" Value="True">
-        <Setter Property="Opacity" Value="1" />
+        <Setter Property="services:Motion.HoverVisible" Value="True" />
       </DataTrigger>
       <DataTrigger Binding="{Binding IsFavorite}" Value="True">
-        <Setter Property="Opacity" Value="1" />
+        <Setter Property="services:Motion.HoverVisible" Value="True" />
         <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
         <Setter Property="AutomationProperties.Name" Value="{loc:Translate Remove_from_Favorites}" />
       </DataTrigger>

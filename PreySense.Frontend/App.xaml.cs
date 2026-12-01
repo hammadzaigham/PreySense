@@ -44,8 +44,13 @@ namespace PreySense.Frontend
                     ?? new Exception(args.ExceptionObject?.ToString() ?? "Unknown application failure."));
         }
 
+        internal bool SuppressStartupForTests { get; set; }
+
         protected override void OnStartup(StartupEventArgs e)
         {
+            if (SuppressStartupForTests)
+                return;
+
             try
             {
                 if (Services.TuningCommand.IsCliInvocation(e.Args))

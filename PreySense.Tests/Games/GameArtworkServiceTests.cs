@@ -410,6 +410,71 @@ public class GameArtworkServiceTests
     }
 
     [TestMethod]
+    public async Task PortraitAndLandscapeArtwork_CoexistIndependently_AndRefreshNeverOverwritesPortraitWithLandscape()
+    {
+        string root = Directory.CreateTempSubdirectory("preysense-art-variants-").FullName;
+        try
+        {
+            byte[] portraitPng = BuildPngWithDimensions(600, 900);
+            byte[] landscapePng = BuildPngWithDimensions(460, 215);
+            var profile = new GameProfile { Id = "variant-test", DisplayName = "Variant Test", SteamAppId = 424242 };
+            var handler = new StubHttpHandler(req =>
+            {
+                string url = req.RequestUri!.ToString();
+                if (url.Contains("library_600x900", StringComparison.OrdinalIgnoreCase))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(portraitPng) };
+                if (url.Contains("header.jpg", StringComparison.OrdinalIgnoreCase))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(landscapePng) };
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+
+            using var http = new HttpClient(handler);
+            using var service = new GameArtworkService(root, http, () => null);
+
+            string? portraitPath = await service.ResolveArtworkAsync(profile, new GamesConfig());
+            string? landscapePath = await service.ResolveLandscapeArtworkAsync(profile, new GamesConfig());
+
+            Assert.IsNotNull(portraitPath);
+            Assert.IsNotNull(landscapePath);
+            Assert.AreNotEqual(portraitPath, landscapePath);
+            Assert.IsFalse(GameArtworkService.IsLandscapeImageFile(portraitPath));
+            Assert.IsTrue(GameArtworkService.IsLandscapeImageFile(landscapePath));
+
+            // Even if refresh runs when portrait CDN returns 404, valid portrait cover is retained and not replaced by header.jpg.
+            profile.CachedArtworkPath = portraitPath;
+            var failPortraitHandler = new StubHttpHandler(req =>
+            {
+                string url = req.RequestUri!.ToString();
+                if (url.Contains("header.jpg", StringComparison.OrdinalIgnoreCase))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(landscapePng) };
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+            using var failHttp = new HttpClient(failPortraitHandler);
+            using var failService = new GameArtworkService(root, failHttp, () => null);
+            string? refreshedPortrait = await failService.ResolveArtworkAsync(profile, new GamesConfig(), refresh: true);
+            Assert.IsNull(refreshedPortrait, "Failed portrait refresh must return null rather than falling back to landscape.");
+            Assert.IsTrue(File.Exists(portraitPath));
+            Assert.IsFalse(GameArtworkService.IsLandscapeImageFile(portraitPath));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private static byte[] BuildPngWithDimensions(int width, int height)
+    {
+        byte[] png = new byte[26];
+        Array.Copy(ValidPng, png, ValidPng.Length);
+        png[16] = (byte)((width >> 24) & 0xFF);
+        png[17] = (byte)((width >> 16) & 0xFF);
+        png[18] = (byte)((width >> 8) & 0xFF);
+        png[19] = (byte)(width & 0xFF);
+        png[20] = (byte)((height >> 24) & 0xFF);
+        png[21] = (byte)((height >> 16) & 0xFF);
+        png[22] = (byte)((height >> 8) & 0xFF);
+        png[23] = (byte)(height & 0xFF);
+        return png;
+    }
+
+    [TestMethod]
     public async Task SteamStoreSearch_PrefersAppDetailsHeaderOverTinyThumbnail()
     {
         string root = Directory.CreateTempSubdirectory("preysense-art-appdetails-").FullName;
