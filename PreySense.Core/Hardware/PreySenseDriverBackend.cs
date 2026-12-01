@@ -314,12 +314,30 @@ public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryB
     /// <summary>
     /// Reads a byte from ITE EC internal XRAM via Super I/O EC2I (0x2E/0x2F or 0x4E/0x4F, registers 0x10/0x11/0x12).
     /// Returns false if no supported ITE Super I/O chip ID is present or the EC2I interface is disabled.
+    /// Internal _lock serializes PreySense access; external system software touching 0x2E/0x2F is not synchronized.
     /// </summary>
     public bool TryReadIteEcXramByte(ushort xramAddress, out byte value, out string detail)
     {
+        byte[] single = new byte[1];
+        bool ok = TryReadIteEcXramBytes(xramAddress, single, out detail);
+        value = single[0];
+        if (ok)
+            detail = $"{detail} XRAM[0x{xramAddress:X4}]=0x{value:X2}";
+        return ok;
+    }
+
+    /// <summary>
+    /// Reads contiguous bytes from ITE EC internal XRAM via Super I/O EC2I under a single lock acquisition.
+    /// Internal _lock serializes PreySense access; external system software touching 0x2E/0x2F is not synchronized.
+    /// </summary>
+    public bool TryReadIteEcXramBytes(ushort startAddress, byte[] buffer, out string detail)
+    {
+        if (buffer is null || buffer.Length == 0)
+            throw new ArgumentException("Buffer must be non-empty.", nameof(buffer));
+
         lock (_lock)
         {
-            value = 0;
+            Array.Clear(buffer);
             detail = "Driver not initialized.";
             if (_disposed || !IsInitialized)
                 return false;
@@ -350,18 +368,35 @@ public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryB
                 return false;
             }
 
-            if (!WriteSuperIoByte(foundIndex, foundData, 0x2E, 0x11) ||
-                !WriteSuperIoByte(foundIndex, foundData, 0x2F, (byte)(xramAddress >> 8)) ||
-                !WriteSuperIoByte(foundIndex, foundData, 0x2E, 0x10) ||
-                !WriteSuperIoByte(foundIndex, foundData, 0x2F, (byte)(xramAddress & 0xFF)) ||
-                !WriteSuperIoByte(foundIndex, foundData, 0x2E, 0x12) ||
-                !TryReadSuperIoByte(foundIndex, foundData, 0x2F, out value))
+            int lastHi = -1;
+            for (int i = 0; i < buffer.Length; i++)
             {
-                detail = $"ITE EC2I XRAM read failed at 0x{xramAddress:X4} (ChipID=0x{foundChipId:X4}).";
-                return false;
+                ushort addr = (ushort)(startAddress + i);
+                byte hi = (byte)(addr >> 8);
+                byte lo = (byte)(addr & 0xFF);
+
+                if (hi != lastHi)
+                {
+                    if (!WriteSuperIoByte(foundIndex, foundData, 0x2E, 0x11) ||
+                        !WriteSuperIoByte(foundIndex, foundData, 0x2F, hi))
+                    {
+                        detail = $"ITE EC2I XRAM high-byte write failed at 0x{addr:X4} (ChipID=0x{foundChipId:X4}).";
+                        return false;
+                    }
+                    lastHi = hi;
+                }
+
+                if (!WriteSuperIoByte(foundIndex, foundData, 0x2E, 0x10) ||
+                    !WriteSuperIoByte(foundIndex, foundData, 0x2F, lo) ||
+                    !WriteSuperIoByte(foundIndex, foundData, 0x2E, 0x12) ||
+                    !TryReadSuperIoByte(foundIndex, foundData, 0x2F, out buffer[i]))
+                {
+                    detail = $"ITE EC2I XRAM read failed at 0x{addr:X4} (ChipID=0x{foundChipId:X4}).";
+                    return false;
+                }
             }
 
-            detail = $"ITE EC2I D2ADR/D2DAT 0x{foundIndex:X2}/0x{foundData:X2} (ChipID=0x{foundChipId:X4}) XRAM[0x{xramAddress:X4}]=0x{value:X2}";
+            detail = $"ITE EC2I D2ADR/D2DAT 0x{foundIndex:X2}/0x{foundData:X2} (ChipID=0x{foundChipId:X4})";
             return true;
         }
     }

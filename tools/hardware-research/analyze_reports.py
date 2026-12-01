@@ -20,6 +20,11 @@ from pathlib import Path
 from typing import Any
 
 
+MAX_ZIP_ENTRIES = 256
+MAX_ZIP_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
+MAX_FILE_BYTES = 10 * 1024 * 1024
+
+
 @dataclass
 class ReportData:
     source_name: str
@@ -77,19 +82,29 @@ def load_report(path: Path) -> ReportData:
 
     if path.is_file() and path.suffix.lower() == ".zip":
         with zipfile.ZipFile(path, "r") as zf:
-            names = [info.filename for info in zf.infolist() if not info.is_dir()]
+            infos = [info for info in zf.infolist() if not info.is_dir()]
+            if len(infos) > MAX_ZIP_ENTRIES:
+                raise ValueError(f"Archive exceeds maximum entry limit ({len(infos)} > {MAX_ZIP_ENTRIES}).")
+            total_uncompressed = sum(max(0, info.file_size) for info in infos)
+            if total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
+                raise ValueError(f"Archive exceeds maximum uncompressed size ({total_uncompressed} > {MAX_ZIP_UNCOMPRESSED_BYTES}).")
+            names = [info.filename for info in infos]
             # Strip common single top-level directory if present
             top_prefixes = {n.split("/", 1)[0] for n in names if "/" in n}
             strip_prefix = ""
             if len(top_prefixes) == 1 and all("/" in n for n in names):
                 strip_prefix = next(iter(top_prefixes)) + "/"
-            for info in zf.infolist():
-                if info.is_dir():
+            for info in infos:
+                rel = info.filename.replace("\\", "/")
+                if rel.startswith("/") or ".." in Path(rel).parts:
                     continue
-                rel = info.filename
+                if info.file_size > MAX_FILE_BYTES:
+                    continue
                 if strip_prefix and rel.startswith(strip_prefix):
                     rel = rel[len(strip_prefix):]
-                report.files[rel] = zf.read(info.filename)
+                raw = zf.read(info.filename)
+                if len(raw) <= MAX_FILE_BYTES:
+                    report.files[rel] = raw
         return report
 
     raise ValueError(f"Unsupported report input (expected directory or .zip): {path}")

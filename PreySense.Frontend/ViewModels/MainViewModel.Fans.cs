@@ -22,6 +22,7 @@ public partial class MainViewModel
 
     private FanReferenceResolution? _fanReferenceResolution;
     private FanReferenceIdentity? _cachedFanIdentity;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<byte, FactoryFanTable> _liveEcTables = new();
     private int _fanCapabilitiesProbeStarted;
     private bool _fanCapabilitiesProbed;
     private bool _coolBoostSupported;
@@ -32,6 +33,13 @@ public partial class MainViewModel
 
     public FanReferenceResolution GetFanReferenceResolution() =>
         _fanReferenceResolution ?? FanReferenceResolver.Unsupported(_cachedFanIdentity);
+
+    public FactoryFanTable? TryGetFactoryFanTable(byte mode)
+    {
+        if (_liveEcTables.TryGetValue(mode, out var live))
+            return live;
+        return GetFanReferenceResolution().TryGetTable(mode);
+    }
 
     public PreySense.Core.Configuration.FanCalibrationConfig? GetValidFanCalibration(FanReferenceIdentity? identity = null)
     {
@@ -80,6 +88,14 @@ public partial class MainViewModel
                 bool nativeSupported = _hw.IsNativeFanTableSupported;
 
                 _fanReferenceResolution = resolved;
+                if (resolved.HasVerifiedReference &&
+                    _hw.TryGetPowerMode(out byte activeMode) &&
+                    _hw.TryReadLiveEcFanTable(activeMode, resolved.VariantBit, out var liveTable, out string? liveDetail) &&
+                    liveTable is not null)
+                {
+                    _liveEcTables[activeMode] = liveTable;
+                    AppLogger.Info($"Live EC fan table verified for mode 0x{activeMode:X2}: {liveDetail}.");
+                }
                 _coolBoostSupported = coolSupported;
                 _coolBoostEnabled = coolEnabled;
                 _nativeFanTableSupported = nativeSupported;
@@ -465,7 +481,7 @@ public partial class MainViewModel
         get { lock (_fanControlGate) return !_fanOverrideActive ? null : _sentMaxFanMode ? 100 : _sentGpuFan; }
     }
     public FanCurveProfile LoadFanProfile(byte mode) =>
-        FanCurveStorage.Load(mode, GetFanReferenceResolution().TryGetTable(mode));
+        FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
     public void SaveFanProfile(byte mode, FanCurveProfile profile)
     {
         FanCurveStorage.Save(mode, profile);
@@ -496,7 +512,7 @@ public partial class MainViewModel
             if (_runningFanProfileMode != mode || _runningFanProfile == null)
             {
                 ResetFanFollower();
-                _runningFanProfile = FanCurveStorage.Load(mode, GetFanReferenceResolution().TryGetTable(mode));
+                _runningFanProfile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
                 _runningFanProfile.UseSlider = FanCustomUseSlider;
                 _runningFanProfileMode = mode;
                 _hw.InvalidateFanTargets();
@@ -561,7 +577,7 @@ public partial class MainViewModel
                 return;
             }
             int gpuTemp = telemetry.GpuTemp is > 0 and <= 125 ? telemetry.GpuTemp : 0;
-            var factoryTable = GetFanReferenceResolution().TryGetTable(_runningFanProfileMode);
+            var factoryTable = TryGetFactoryFanTable(_runningFanProfileMode);
             var (cpu, gpu, _) = _fanFollower.EvaluateProfile(
                 telemetry.CpuTemp,
                 gpuTemp,
@@ -601,7 +617,15 @@ public partial class MainViewModel
                 UpdateFanDemand();
                 return;
             }
-            var profile = FanCurveStorage.Load(mode, GetFanReferenceResolution().TryGetTable(mode));
+            var resolved = GetFanReferenceResolution();
+            if (resolved.HasVerifiedReference &&
+                !_liveEcTables.ContainsKey(mode) &&
+                _hw.TryReadLiveEcFanTable(mode, resolved.VariantBit, out var liveTable, out _) &&
+                liveTable is not null)
+            {
+                _liveEcTables[mode] = liveTable;
+            }
+            var profile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
             profile.UseSlider = FanCustomUseSlider;
             var (gameActive, applyOverride, overrideMode) = GetActiveGameFanOverride();
             if (gameActive && applyOverride)

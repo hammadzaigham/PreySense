@@ -181,7 +181,7 @@ public partial class FanCurveWindow : Window
     }
 
     private FactoryFanTable? ActiveFactoryTable =>
-        Vm?.GetFanReferenceResolution().TryGetTable(_mode);
+        Vm?.TryGetFactoryFanTable(_mode);
 
     internal static (int[] StageIndices, int[] Temperatures, int[] BoostPercents, int LeadInBoost)
         BuildGraph(FanStage[] stages, bool gpu)

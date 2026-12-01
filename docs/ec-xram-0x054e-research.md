@@ -16,7 +16,7 @@
   - **Bit 7**: Unused.
 - **Why `ESID[0]` is always `0` on `PHN16S-71`:** `B0:ABCB` (`0x0ABCB`) unconditionally clears `ESID[3:0]` to `0` during EC initialization. Exhaustive static analysis of all 128 KB of `ZBJ-KQ EC 1.08`, `DSDT.aml`, and `BIOS_V1.26.fd` confirms **no runtime setter** (no GPIO/board strap, ADC, SMBus/I2C/EEPROM, PECI/GPU PCI/VBIOS strap, or ACPI/WMI/SMM write) ever sets `ESID[0] = 1`.
 - **Why `ESID[0]` must never be toggled at runtime:** Across 13 read sites, `ESID[0]` simultaneously gates **CPU PL1/PL2**, **battery-discharge power step-down**, **battery over-discharge recovery current**, **charger IC PROCHOT/overcurrent thresholds**, **power-meter scaling**, and **all 5 fan curve tables**. It is a compile-time/unpopulated SKU flag.
-- **ACPI EC `0x4E` (`0x62`/`0x66`) vs. EC2I (`0x2E`/`0x2F`):** EC firmware's ACPI `0x80` (`Read_EC`) handler (`C:0EC7 -> C:64CA -> B0:950A -> B0:9709`) maps `EC[0x4E]` directly to `XRAM[0x054E]`. However, `PreySenseDriver.sys` only exposes raw I/O port IOCTLs without acquiring Windows `ACPI.sys`'s EC Global Lock, so polling `0x62`/`0x66` directly would race with `ACPI.sys`. `PreySenseDriverBackend.TryReadIteEcXramByte` via Super I/O `0x2E`/`0x2F` (`EC2I` `D2ADR`/`D2DAT`) remains the safe, race-free read path.
+- **ACPI EC `0x4E` (`0x62`/`0x66`) vs. EC2I (`0x2E`/`0x2F`) vs. `ERAM` MMIO (`0xFE80054E`):** EC firmware's ACPI `0x80` (`Read_EC`) handler (`C:0EC7 -> C:64CA -> B0:950A -> B0:9709`) maps `EC[0x4E]` directly to `XRAM[0x054E]`. However, `PreySenseDriver.sys` only exposes raw I/O port IOCTLs without acquiring Windows `ACPI.sys`'s EC Global Lock, so polling `0x62`/`0x66` directly would race with `ACPI.sys`. `PreySenseDriverBackend.TryReadIteEcXramByte` via Super I/O `0x2E`/`0x2F` (`EC2I` `D2ADR`/`D2DAT`) avoids `0x62`/`0x66` and serializes PreySense's own internal EC2I accesses under `_lock` (though `_lock` does not synchronize against external system software touching `0x2E`/`0x2F`). A single-byte read-only MMIO read of `ERAM` (`0xFE80054E`) via `IOCTL_PHYS_READ` (`0x80006498`) is also safe and stateless on `PHN16S-71`.
 
 ---
 
@@ -66,8 +66,8 @@ A full-image scan for `05 4E` across all 128 KB yields **17** occurrences:
 | 4 | `B0:9BB5` (`0x09BB5`) | CPU PL1/PL2 (Mode 2 fallback) | `25–40 W` PL1 / `37–50 W` PL2 | `25–40 W` PL1 / `31–50 W` PL2 |
 | 5 | `B0:9C70` (`0x09C70`) | CPU PL1/PL2 (Mode 4) | `PL1 = 25.0 W`, `PL2 = 37.0 W` | `PL1 = 25.0 W`, `PL2 = 25.0 W` |
 | 6 | `B0:9CFD` (`0x09CFD`) | Shared `0x054E` read helper | Returns `A = XRAM[0x054E]`, `DPTR = 0x0514` | Same (used by Sites 1, 2, 5) |
-| 7 | `B0:C1A3` (`0x0C1A3`) | Charger IC (`0x0256==5`) reg `0x3C` (`ProchotOption0`) | High byte `|= 0x48 \| 0x02` (`ILIM2_VTH` bit 6 set) | High byte `|= 0x18 \| 0x02` (`ILIM2_VTH` bit 6 clear) |
-| 8 | `B0:C347` (`0x0C347`) | Charger IC (`0x0256==5`) reg `0x37` (`ChargeOption2`) | Low byte `|= 0x10` (bit 4 set) | Low byte bit 4 unchanged |
+| 7 | `B0:C1A3` (`0x0C1A3`) | Charger IC (`0x0256==5`, TI `BQ24780S`/`BQ24800`) reg `0x3C` (`ProchotOption0`) | High byte `\|= 0x48 \| 0x02` (`ILIM2_VTH = 01001b` = **150% `IDPM`**) | High byte `\|= 0x18 \| 0x02` (`ILIM2_VTH = 00011b` = **120% `IDPM`**) |
+| 8 | `B0:C347` (`0x0C347`) | Charger IC (`0x0256==5`, TI `BQ24780S`/`BQ24800`) reg `0x37` (`ChargeOption3`) | Low byte `\|= 0x10` (bit 4 `INOM` = **1**, enabled) | Low byte bit 4 unchanged (not forced to `1`) |
 | 9 | `B1:9023` (`0x11023`) | Fan Curve Table (`B1:8190`) | Tables `0..4` (Max `6800 / 6400 RPM`) | Tables `5..9` (Max `4850 / 4900 RPM`) |
 | 10 | `B1:9CA8` (`0x11CA8`) | Hybrid-Power PL1/PL2 Step-Down (AC) | Table `6` (`20/24W..15/18W`) or `7` (`35/42W..15/18W`) | Table `9` (`18/18W, 16/16W, 15/15W`) |
 | 11 | `B1:9CC0` (`0x11CC0`) | Hybrid-Power PL1/PL2 Step-Down (DC) | Table `4` (`20/24W..15/18W`) or `5` (`35/42W..15/18W`) | Table `8` (`18/18W, 16/16W, 15/15W`) |
@@ -118,14 +118,14 @@ A full-image scan for `05 4E` across all 128 KB yields **17** occurrences:
 
 #### Sites 7–8: AC Adapter / Charger IC (`0x0256 == 5`) SMBus Registers — `B0:C1A3`, `B0:C347`
 
-Both sites execute inside the charger-IC configuration dispatcher (`B0:C0AF..C37F`) when `XRAM[0x0256]` maps to Charger ID `5` (TI BQ24780S/BQ257xx-family SMBus charger), `AC` is present (`0x0540.0 == 1` for Site 7), and operating mode `XRAM[0x0B4D] != 3`:
+`XRAM[0x0256] == 5` selects entry 5 in the charger descriptor table at `B0:8313` (`05 16 10 03 11 20 02 40 ...`; Manufacturer ID `0x0040` = Texas Instruments). The dispatcher (`B0:C0AF..C37F`) configures SMBus registers `0x12` (`ChargeOption0`), `0x37` (`ChargeOption3`), `0x39` (`DischargeCurrent` / `ChargeOption4`), `0x3B` (`ChargeOption1`), `0x3C` (`ProchotOption0`), and `0x3D` (`ProchotOption1`), identifying the IC as the **TI `BQ24780S` / `BQ24800`** 1–4 cell buck charger family (note: on `BQ24780S`/`BQ24800`, `0x37` is `ChargeOption3`, whereas `ChargeOption2` is `0x38`). Both `ESID[0]` sites execute when `AC` is present (`0x0540.0 == 1` for Site 7) and operating mode `XRAM[0x0B4D] != 3`:
 
 - **Site 7 (`B0:C1A3` / `0x0C1A3`):** Configures SMBus register `0x3C` (`ProchotOption0`, staged in `XRAM[0x078E..0x078F]` and committed to `XRAM[0x059E..0x059F]`):
-  - `ESID[0] == 0` (`B0:C1AD`): `high = (high & 0x07) | 0x48 | 0x02` (`ILIM2_VTH` bits `14:11` = `0b1001`, higher adapter peak overcurrent PROCHOT threshold).
-  - `ESID[0] == 1` (`B0:C1B4`): `high = (high & 0x07) | 0x18 | 0x02` (`ILIM2_VTH` bits `14:11` = `0b0011`, lower adapter peak overcurrent PROCHOT threshold).
-- **Site 8 (`B0:C347` / `0x0C347`):** Configures SMBus register `0x37` (`ChargeOption2`, staged in `XRAM[0x078E..0x078F]` and committed to `XRAM[0x0116..0x0117]`):
-  - `ESID[0] == 0` (`B0:C351`): `low |= 0x10` (sets bit 4 of low byte).
-  - `ESID[0] == 1` (`B0:C35A`): leaves `low` bit 4 unchanged.
+  - `ESID[0] == 0` (`B0:C1AD`): `high = (high & 0x07) | 0x48 | 0x02` -> bits `15:11` (`ILIM2_VTH[4:0]`) = `01001b` (**150% of `IDPM`**, the `BQ24780S` POR default, where `IDPM` is programmed in `REG0x3F`), and bit `9` (`0x02`, `ICRIT_DEG[0]`) = `1`.
+  - `ESID[0] == 1` (`B0:C1B4`): `high = (high & 0x07) | 0x18 | 0x02` -> bits `15:11` (`ILIM2_VTH[4:0]`) = `00011b` (**120% of `IDPM`**), lowering the peak adapter overcurrent threshold before `ILIM2`/`ICRIT` `PROCHOT` throttling engages.
+- **Site 8 (`B0:C347` / `0x0C347`):** Configures SMBus register `0x37` (`ChargeOption3`, staged in `XRAM[0x078E..0x078F]` and committed to `XRAM[0x0116..0x0117]`):
+  - `ESID[0] == 0` (`B0:C351`): `low |= 0x10` (sets bit 4 = `1`). On `BQ24780S`, `ChargeOption3` bit 4 is **`INOM`** (`0` = disabled at POR, `1` = enabled to qualify input-nominal current `PROCHOT`/DPM behavior).
+  - `ESID[0] == 1` (`B0:C35A`): leaves `low` bit 4 unchanged (does not force `INOM = 1`).
 
 ---
 
@@ -214,14 +214,34 @@ In `B1:F660..F74E`, when `0x0B4D` is `1` (`0x0B40..0x0B41`), `2` (`0x0B42..0x0B4
    - `MOV P2, #imm` (`75 A0`) and `MOV P2, A` (`F5 A0`) have **0** occurrences in the 128 KB image.
    - `MOV DPH, #0x05` (`75 83 05`) occurs **once** at `B0:9714`, which is the `DPTR = 0x0500 | R7` helper called **only** by `B0:950A` (read) and `B0:9510` (write), which in turn are called **only** by `C:0EC7` (ACPI EC `0x80` Read) and `C:0EE7` (ACPI EC `0x81` Write).
    - No `0x0500` pointer-clear loop (`B0:A355`, `B0:B649`) touches `0x054E`.
-3. **BIOS / DSDT / GPU SKU Check:**
+3. **BIOS / DSDT / GPU SKU Check & Reconciling 4800/4900 RPM Community Reports:**
    - `BIOS_V1.26.fd` has **0** occurrences of `0xFE80054E` (`4E 05 80 FE`) and **0** occurrences of `ESID` outside `DSDT.aml` `Field(ERAM)` (`0x341DE`).
    - `DSDT.aml` has **0** ASL methods that read or write `ESID`.
-   - `ZBJ-KQ EC 1.08` contains **0** GPU PCI IDs or SKU strings (`5060`, `5070`, `10DE`, `NVIDIA`, `GN22`). Thus, while `ESID[0] == 1` (`4850/4900 RPM`) clearly represents a lower-RPM / altered-power-budget sibling SKU table compiled into the shared EC codebase, **no runtime hardware strap** in `ZBJ-KQ EC 1.08` selects it.
+   - `ZBJ-KQ EC 1.08` contains **0** GPU PCI IDs or SKU strings (`5060`, `5070`, `10DE`, `NVIDIA`, `GN22`).
+   - **Why another `PHN16S-71` (RTX 5060) measured `4800 / 4900 RPM`:** Those speeds match Variant 1 (`4850 / 4900 RPM` in `B1:8190` Tables `5..9`). Because `ZBJ-KQ EC 1.08` unconditionally clears `ESID[3:0] = 0` at `B0:ABCB..ABDD` with zero runtime setters in EC, DSDT, or `BIOS_V1.26.fd`, a unit running `4800 / 4900 RPM` cannot be toggling `ESID[0]` at runtime in `ZBJ-KQ EC 1.08`. Instead, it must be running a **separate compile-time EC build / board-ID binary** (e.g., an RTX 5060 SKU EC image compiled with `ESID[0] = 1` or Variant 1 fan tables) or a **different EC revision** that either sets `ESID[0] = 1` or reads a hardware strap not present in `ZBJ-KQ EC 1.08`.
 
 ---
 
-## 5. ACPI EC `0x4E` (`0x62`/`0x66`) vs. Super I/O EC2I (`0x2E`/`0x2F`)
+## 5. GPU Power Limits (`0x08C2`, `0x05A4`) & Thermal Throttling Thresholds
 
-- **Does ACPI EC `0x4E` read `XRAM[0x054E]`?** **Yes.** `C:0EC0..0ECF` implements ACPI EC command `0x80` (`Read_EC`), calling `C:64CA -> B0:950A -> B0:9709` to read `XRAM[0x0500 | addr]` and write the byte to `XRAM 0x1501` (`PM1DO` / port `0x62`). `DSDT.aml` also declares `OperationRegion(VERM, EmbeddedControl, 0x00, 0xFF)` at `0x33B7A`.
-- **Why `PreySense.Core/Hardware/` must NOT use `0x62`/`0x66`:** `PreySenseDriver.sys` only exposes raw `IOCTL_PORT_READ` (`0x80006430`) and `IOCTL_PORT_WRITE` (`0x80006434`) without acquiring Windows `ACPI.sys`'s EC Global Lock. A search of `PreySense.Core/Hardware/` confirms `0x62`/`0x66` are unused. Reading `0x62`/`0x66` directly would race with `ACPI.sys` battery/thermal/lid transactions. `PreySenseDriverBackend.TryReadIteEcXramByte` (`0x2E`/`0x2F` `EC2I` `D2ADR`/`D2DAT` registers `0x11`/`0x10`/`0x12`, serialized under `_lock`) is completely independent of `0x62`/`0x66` and remains the authoritative, safe method.
+- **No Bank 3 (`B3:`) in `ZBJ-KQ EC 1.08`:** `ZBJ-KQ EC 1.08` is 128 KB (`0x00000..0x1FFFF`: Common + `B0:` + `B1:` + `B2:`). Offsets in `B3:` (`0x25D06` / `0x25DA1` / `0x25F8B`) do not exist in this image (`B1:DD06` / `B1:DDA1` / `B1:DF8B` at `0x15D06..0x15F8B` are unrelated USB/Type-C/system state routines).
+- **`XRAM 0x08C2` & `0x05A4` (Confirmed vs. Unestablished):**
+  - **Confirmed (`0x08C2`):** Read once at **`B2:E8BD` (`0x1E8BD`)** when `XRAM[0x0A11].0 == 1` (PECI ready), packed via `B2:EDEA`/`B2:EE0E` with `Tau = 0x21` (matching `PL1` at `B2:E939`). No `ESID[0]` site writes `0x08C2`, and its EC-side writer/exact PECI domain is **unestablished** from `0x08C2` alone.
+  - **Confirmed (`0x05A4`):** Updated via **`B1:9C2B` (`0x11C2B`)** (`LCALL 0xA169; MOV DPTR, #0x05A4; LCALL 0xA273`) inside the same `B1:9B78` hybrid-power / battery-discharge step-down path as Sites 10–11 (`B1:9CA8`/`B1:9CC0`), and read at **`B2:E91D` (`0x1E91D`)** (masked `& 0x1F` into PECI packet byte `XRAM[0x0221]`). Live hardware testing previously observed `0xFE8005A4` (`16-bit`) change from `0x0918` to `0x0A78` when `ACTP` (`0xFE80056D`) was lowered, confirming it participates in adapter/hybrid-power PECI limiting; its exact physical units and CPU-vs-GPU scope remain **unestablished**.
+  - **GPU TGP / Dynamic Boost:** `ZBJ-KQ EC 1.08` contains no `ESID[0]`-gated GPU `TGP` table; GPU power limits are governed by NVIDIA Dynamic Boost / VBIOS / `NVVK`/`DGDM` ACPI rather than `0x054E`.
+- **Thermal Throttling & Hybrid-Power Tables (Confirmed):**
+  - **Hybrid-Power Step-Down (`B1:9CA8`, `B1:9CC0` -> `B1:8030`):** 10-row × 8-triple `(PL1_W, PL2_W, StepTimer)` table; `ESID[0] == 0` uses Rows `4..7` (`20/24W..15/18W` or `35/42W..15/18W`), `ESID[0] == 1` uses Rows `8..9` (`18/18W -> 16/16W -> 15/15W`).
+  - **Battery Over-Discharge Hysteresis (`B1:9D77`):** Triggers `0x013C.5` above `7840 mA` / `8957 mA` (50 samples) and recovers below `7300 mA` (`ESID[0]=0`) or `7200 mA` / `8226 mA` (`ESID[0]=1`).
+  - **Power/Load Bargraph (`B1:F6B8`):** Normalizes `XRAM[0x0799]` by `70` (`ESID[0]=0`) or `96` (`ESID[0]=1`).
+  - **Critical CPU/GPU Thermal Trip (`B0:879B..8820`):** Compares `CTMP` (`XRAM[0x0558]`) and `GTMP` (`XRAM[0x0559]`) against thresholds selected by `B0:896D` (`FANM < 2` vs. `FANM >= 2`). For `FANM < 2` (Modes 0/1: Auto/Performance/Turbo), trip = **`115 °C`** (`0x73`) and recovery = **`113 °C`** (`0x71`); for `FANM >= 2` (Modes 2+: Balanced/Quiet), trip = **`103 °C`** (`0x67`) and recovery = **`101 °C`** (`0x65`). Three consecutive trips (`XRAM[0x08CE] >= 3`) assert `XRAM[0x1607].0` and `XRAM[0x01A1].4`. (Not gated by `ESID[0]`.)
+
+---
+
+## 6. ACPI `VERM` (`0x62`/`0x66`) vs. `ERAM` `SystemMemory` (`0xFE800500`) vs. EC2I (`0x2E`/`0x2F`)
+
+- **DSDT `VERM` vs. `ERAM` (`HKLM\HARDWARE\ACPI\DSDT\ACRSYS\ACRPRDCT\00000002`):**
+  - `0x33B7A`: `OperationRegion(VERM, EmbeddedControl, 0x00, 0xFF)` (255 bytes over ACPI EC `0x62`/`0x66`). EC's `0x80` (`Read_EC`) handler (`C:0EC7 -> C:64CA -> B0:950A -> B0:9709`) maps `EC[0x4E]` to `XRAM[0x054E]`.
+  - `0x340BE`: `OperationRegion(ERAM, SystemMemory, 0xFE800500, 0x0100)` (256 bytes at host physical MMIO `0xFE800500..0xFE8005FF`, directly mapped to EC `XRAM 0x0500..0x05FF`; `Field(ERAM)` uses `ByteAcc, NoLock, Preserve`). Adjacent `SystemMemory` regions in `DSDT.aml` include `EMBX`/`EMBY` (`0xFE800A00`, `0x0100`), `ERM4` (`0xFE800400`, `0x0100`), `ERM6` (`0xFE800600`, `0x0100`), `EROM` (`0xFE800900`, `0x0100`), `EUBC` (`0xFE800B00`, `0x0100`), and `ERM2` (`0xFE800F00`, `0x0100`).
+- **Why `PreySense.Core/Hardware/` must NOT use `0x62`/`0x66`:** `PreySenseDriver.sys` only exposes raw `IOCTL_PORT_READ` (`0x80006430`) and `IOCTL_PORT_WRITE` (`0x80006434`) without acquiring Windows `ACPI.sys`'s EC Global Lock. Reading `0x62`/`0x66` directly would race with `ACPI.sys` battery/thermal/lid transactions.
+- **EC2I (`0x2E`/`0x2F`) Synchronization Caveat:** `PreySenseDriverBackend.TryReadIteEcXramByte` (`0x2E`/`0x2F` `EC2I` `D2ADR`/`D2DAT` registers `0x11`/`0x10`/`0x12`) avoids `0x62`/`0x66`. Its `_lock` serializes **PreySense's own internal threads**, **not** external system software (BIOS/SMM, ACPI, or third-party monitors) that might concurrently touch `0x2E`/`0x2F`.
+- **Read-Only `ERAM` MMIO (`PreySenseDriver.sys` `IOCTL_PHYS_READ` `0x80006498`):** `PreySenseDriverBackend.ReadPhysicalByte(0xFE80054E)` can safely read `0x054E` read-only without touching `0x62`/`0x66` or `0x2E`/`0x2F` (single-byte MMIO reads are stateless and byte-atomic, and PreySense already uses `IOCTL_PHYS_READ` for `ERM4` `0xFE800400` and `ERAM` `ACTP` `0xFE80056D`). Caveats: (1) multi-byte `ERAM` fields (`PL1H/L`, `MCUR`, `0x05A4..0x05A5`) updated bytewise by the 8051 EC can experience torn reads without retry-until-equal; (2) host MMIO reads do not acquire ACPI `MUT1` (`0x33B74`) and must remain strictly read-only; (3) `0xFE800500` is platform/BIOS-specific (e.g., `PHN16-71` uses `0xFE708400`/`0xFE708500`), whereas EC2I addresses `XRAM 0x054E` directly.

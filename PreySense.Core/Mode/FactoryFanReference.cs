@@ -68,6 +68,81 @@ public static class FactoryFanReference
         }
         return Array.AsReadOnly(tables);
     }
+
+    /// <summary>
+    /// Decodes and validates a 132-byte (12 × 11-byte) live EC XRAM fan table (e.g. XRAM 0x0800–0x0883).
+    /// Rejects incoherent or unsupported layouts rather than guessing.
+    /// </summary>
+    public static bool TryDecodeLiveXramTable(
+        ReadOnlySpan<byte> raw132,
+        byte wmiMode,
+        int variantBit,
+        out FactoryFanTable? table,
+        out string? error)
+    {
+        table = null;
+        error = null;
+        if (raw132.Length != 132)
+        {
+            error = $"Expected 132 bytes, got {raw132.Length}.";
+            return false;
+        }
+
+        var stages = new FactoryFanStage[12];
+        for (int i = 0; i < 12; i++)
+        {
+            int p = i * 11;
+            if (raw132[p] != i)
+            {
+                error = $"Stage {i} index mismatch: got 0x{raw132[p]:X2}.";
+                return false;
+            }
+            if (raw132[p + 10] is not (0 or 1))
+            {
+                error = $"Stage {i} filter flag invalid: 0x{raw132[p + 10]:X2}.";
+                return false;
+            }
+            int cpuRise = raw132[p + 2];
+            int cpuFall = raw132[p + 3];
+            int gpuRise = raw132[p + 4];
+            int gpuFall = raw132[p + 5];
+            if (Math.Max(Math.Max(cpuRise, cpuFall), Math.Max(gpuRise, gpuFall)) > DisabledTransitionCelsius)
+            {
+                error = $"Stage {i} temperature out of range.";
+                return false;
+            }
+            int cpuRpm = raw132[p + 6] * 256 + raw132[p + 7];
+            int gpuRpm = raw132[p + 8] * 256 + raw132[p + 9];
+            if (cpuRpm > 12000 || gpuRpm > 12000)
+            {
+                error = $"Stage {i} RPM out of range ({cpuRpm}/{gpuRpm}).";
+                return false;
+            }
+
+            stages[i] = new FactoryFanStage(
+                i, raw132[p + 1], cpuRise, cpuFall, gpuRise, gpuFall,
+                cpuRpm, gpuRpm, raw132[p + 10],
+                Convert.ToHexString(raw132.Slice(p, 11)).ToLowerInvariant());
+        }
+
+        if (stages[11].CpuTargetRpm <= 0 || stages[11].GpuTargetRpm <= 0)
+        {
+            error = "Terminal max-RPM slot is zero.";
+            return false;
+        }
+
+        string modeName = wmiMode switch
+        {
+            5 => "Turbo",
+            4 => "Performance",
+            1 => "Balanced",
+            0 => "Quiet",
+            6 => "Eco",
+            _ => $"Mode 0x{wmiMode:X2}"
+        };
+        table = new FactoryFanTable(modeName, wmiMode, variantBit, 0, 0x0800, Array.AsReadOnly(stages));
+        return true;
+    }
 }
 
 /// <summary>Original EC row; rising thresholds leave this row for the next stage.</summary>

@@ -679,5 +679,62 @@ public class PreySenseDriverBackendTests
         public void Dispose() => CloseDevice();
     }
 
+    [TestMethod]
+    public void TryDecodeLiveXramTable_DecodesValidTable_AndRejectsInvalidData()
+    {
+        var expected = PreySense.Mode.FactoryFanReference.GetTable(1, 0);
+        byte[] raw = expected.Stages.SelectMany(s => Convert.FromHexString(s.RawHex)).ToArray();
+
+        Assert.IsTrue(PreySense.Mode.FactoryFanReference.TryDecodeLiveXramTable(raw, 1, 0, out var decoded, out string? error), error);
+        Assert.IsNotNull(decoded);
+        Assert.AreEqual(expected.MaxCpuRpm, decoded.MaxCpuRpm);
+        Assert.AreEqual(expected.MaxGpuRpm, decoded.MaxGpuRpm);
+        for (int i = 0; i < 12; i++)
+            Assert.AreEqual(expected.Stages[i].RawHex, decoded.Stages[i].RawHex);
+
+        raw[0] = 0x55; // Corrupt stage index 0.
+        Assert.IsFalse(PreySense.Mode.FactoryFanReference.TryDecodeLiveXramTable(raw, 1, 0, out _, out _));
+    }
+
+    [TestMethod]
+    [TestCategory("Hardware")]
+    public void Hardware_ReadLiveEcFanTable_MatchesBundledReference()
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable("PREYSENSE_RUN_HARDWARE_TESTS"), "1", StringComparison.Ordinal))
+            Assert.Inconclusive("Set PREYSENSE_RUN_HARDWARE_TESTS=1 to run physical EC hardware tests.");
+
+        using var backend = new PreySenseDriverBackend("PreySenseDriver");
+        Assert.IsTrue(backend.Initialize(out var initError), $"Driver init failed: {initError}");
+
+        Assert.IsTrue(backend.TryReadIteEcXramByte(0x054E, out byte val054E, out string detail054E), detail054E);
+        int variantBit = val054E & 1;
+
+        var hw = new PreySense.Frontend.Services.ProductionHardwareService();
+        Assert.IsTrue(hw.TryGetPowerMode(out byte activeMode), "Could not read active WMI power mode.");
+
+        byte[] read1 = new byte[132];
+        byte[] read2 = new byte[132];
+        Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, read1, out string detail1), detail1);
+        Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, read2, out string detail2), detail2);
+        CollectionAssert.AreEqual(read1, read2, "Coherent double-read of XRAM 0x0800..0x0883 differed.");
+
+        Assert.IsTrue(PreySense.Mode.FactoryFanReference.TryDecodeLiveXramTable(read1, activeMode, variantBit, out var liveTable, out string? decodeError), decodeError);
+        Assert.IsNotNull(liveTable);
+
+        var expected = PreySense.Mode.FactoryFanReference.GetTable(activeMode, variantBit);
+        Console.WriteLine($"ActiveMode=0x{activeMode:X2} ({expected.ModeName}), Variant={variantBit}, XRAM[0x054E]=0x{val054E:X2}");
+        Console.WriteLine($"Live MaxRPM: CPU={liveTable.MaxCpuRpm}, GPU={liveTable.MaxGpuRpm}; Expected: CPU={expected.MaxCpuRpm}, GPU={expected.MaxGpuRpm}");
+
+        for (int i = 0; i < 12; i++)
+        {
+            Assert.AreEqual(expected.Stages[i].CpuRiseC, liveTable.Stages[i].CpuRiseC, $"Stage {i} CpuRiseC");
+            Assert.AreEqual(expected.Stages[i].CpuFallC, liveTable.Stages[i].CpuFallC, $"Stage {i} CpuFallC");
+            Assert.AreEqual(expected.Stages[i].GpuRiseC, liveTable.Stages[i].GpuRiseC, $"Stage {i} GpuRiseC");
+            Assert.AreEqual(expected.Stages[i].GpuFallC, liveTable.Stages[i].GpuFallC, $"Stage {i} GpuFallC");
+            Assert.AreEqual(expected.Stages[i].CpuTargetRpm, liveTable.Stages[i].CpuTargetRpm, $"Stage {i} CpuTargetRpm");
+            Assert.AreEqual(expected.Stages[i].GpuTargetRpm, liveTable.Stages[i].GpuTargetRpm, $"Stage {i} GpuTargetRpm");
+        }
+    }
+
     #endregion
 }

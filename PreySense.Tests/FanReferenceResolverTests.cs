@@ -317,4 +317,20 @@ public class FanReferenceResolverTests
         }
         finally { if (File.Exists(path)) File.Delete(path); }
     }
+
+    [TestMethod]
+    public void HardwareResearchCollector_UsesVerifiedWmiConstantsAndModeMapping()
+    {
+        string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+        string script = File.ReadAllText(Path.Combine(repoRoot, "tools", "hardware-research", "Collect-HardwareReport.ps1"));
+
+        Assert.Contains("0x820009", script);
+        Assert.Contains("0x410009", script);
+        Assert.DoesNotContain("-InputValue 0xC30009", script);
+        Assert.Contains("0x00 = 'Quiet'", script);
+        Assert.Contains("0x01 = 'Balanced'", script);
+        Assert.Contains("0x04 = 'Performance'", script);
+        Assert.Contains("0x05 = 'Turbo'", script);
+        Assert.Contains("0x06 = 'Eco'", script);
+    }
 }

@@ -42,7 +42,10 @@ param(
     [int]$FanSampleTimeoutSeconds = 20,
 
     [Parameter()]
-    [switch]$NoZip
+    [switch]$NoZip,
+
+    [Parameter()]
+    [switch]$IncludeAcpiBinaries
 )
 
 Set-StrictMode -Version Latest
@@ -525,9 +528,11 @@ try {
                         $revision = $val[8]
                         $length = [BitConverter]::ToUInt32($val, 4)
 
-                        $safeFileName = ($relPath -replace '[\\/:*?"<>| ]', '_') + '_' + $exportedCount + '.bin'
-                        $outFile = Join-Path $AcpiDir $safeFileName
-                        [System.IO.File]::WriteAllBytes($outFile, $val)
+                        if ($IncludeAcpiBinaries) {
+                            $safeFileName = ($relPath -replace '[\\/:*?"<>| ]', '_') + '_' + $exportedCount + '.bin'
+                            $outFile = Join-Path $AcpiDir $safeFileName
+                            [System.IO.File]::WriteAllBytes($outFile, $val)
+                        }
                         $exportedCount++
 
                         $AcpiIndex.Add([ordered]@{
@@ -537,7 +542,7 @@ try {
                             revision   = $revision
                             oemId      = $oemId
                             oemTableId = $oemTableId
-                            file       = "acpi/$safeFileName"
+                            file       = if ($IncludeAcpiBinaries) { "acpi/$safeFileName" } else { $null }
                         })
 
                         if ($sig -eq 'DSDT') {
@@ -566,7 +571,12 @@ try {
         $acpiRoot.Dispose()
 
         Write-SafeJson -Data $AcpiIndex -Path (Join-Path $AcpiDir 'acpi-index.json')
-        $Capabilities.Add((New-ProbeResult -Name 'AcpiTables' -Status 'supported' -Detail "Exported $exportedCount ACPI table binaries (MSDM/SLIC excluded)" -Source 'HKLM\HARDWARE\ACPI'))
+        $acpiDetail = if ($IncludeAcpiBinaries) {
+            "Indexed $exportedCount ACPI tables and exported raw unredacted binaries (MSDM/SLIC excluded)"
+        } else {
+            "Indexed $exportedCount ACPI tables (raw binaries omitted; pass -IncludeAcpiBinaries to export unredacted tables)"
+        }
+        $Capabilities.Add((New-ProbeResult -Name 'AcpiTables' -Status 'supported' -Detail $acpiDetail -Source 'HKLM\HARDWARE\ACPI'))
         Write-CollectorLog -Level 'INFO' -Message "Exported $exportedCount ACPI tables."
     }
 }
@@ -652,10 +662,10 @@ try {
         if ($modesRes.ok) {
             $mask = [byte](($modesRes.outputU64 -shr 8) -band 0xFF)
             $modeMap = @{
-                0x00 = 'Balanced'
-                0x01 = 'Performance'
-                0x04 = 'Turbo'
-                0x05 = 'Quiet'
+                0x00 = 'Quiet'
+                0x01 = 'Balanced'
+                0x04 = 'Performance'
+                0x05 = 'Turbo'
                 0x06 = 'Eco'
             }
             $decoded = [System.Collections.Generic.List[string]]::new()
@@ -799,7 +809,12 @@ $FansReport = [ordered]@{
 }
 
 if ($MeasureFans) {
-    if ($FanControlStatus -ne 'supported') {
+    $activeControllers = @(Get-Process -Name 'PreySense', 'PredatorSense', 'NitroSense' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ProcessName -Unique)
+    if ($activeControllers.Count -gt 0) {
+        $FansReport.maxFanMeasurement.status = 'unavailable'
+        $FansReport.maxFanMeasurement.note = "Active fan controller detected ($($activeControllers -join ', ')). Close it first so -MeasureFans does not compete with it."
+    }
+    elseif ($FanControlStatus -ne 'supported') {
         $FansReport.maxFanMeasurement.status = 'unsupported'
         $FansReport.maxFanMeasurement.note = 'SetGamingFanBehavior not supported on this machine.'
     }
@@ -811,12 +826,14 @@ if ($MeasureFans) {
         }
         $origCoolBoost = $CoolBoostEnabled
         $samples = [System.Collections.Generic.List[object]]::new()
+        $stabilized = $false
 
         try {
-            $maxRes = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'SetGamingFanBehavior' -InputValue 0xC30009
+            # 0x820009 = Max fan mode (0x410009 = Auto, 0xC30009 = Custom)
+            $maxRes = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'SetGamingFanBehavior' -InputValue 0x820009
             if (-not $maxRes.ok) {
                 $FansReport.maxFanMeasurement.status = 'failed'
-                $FansReport.maxFanMeasurement.note = "Failed to set Max fan behavior: $($maxRes.error)"
+                $FansReport.maxFanMeasurement.note = "Failed to set Max fan behavior (0x820009): $($maxRes.error)"
             }
             else {
                 $FansReport.maxFanMeasurement.executed = $true
@@ -838,11 +855,14 @@ if ($MeasureFans) {
                         gpuFanRpm  = $gRpm
                     })
 
-                    if ($samples.Count -ge 4 -and
+                    if ($cRpm -gt 0 -and $gRpm -gt 0 -and $prevCpu -gt 0 -and $prevGpu -gt 0 -and
                         [math]::Abs($cRpm - $prevCpu) -le 100 -and
                         [math]::Abs($gRpm - $prevGpu) -le 100) {
                         $stableCount++
-                        if ($stableCount -ge 3) { break }
+                        if ($stableCount -ge 3) {
+                            $stabilized = $true
+                            break
+                        }
                     }
                     else {
                         $stableCount = 0
@@ -851,11 +871,26 @@ if ($MeasureFans) {
                     $prevGpu = $gRpm
                 }
                 $sw.Stop()
-                $FansReport.maxFanMeasurement.status = 'supported'
+                $validCpu = @($samples | Where-Object { $_.cpuFanRpm -gt 0 } | ForEach-Object { $_.cpuFanRpm })
+                $validGpu = @($samples | Where-Object { $_.gpuFanRpm -gt 0 } | ForEach-Object { $_.gpuFanRpm })
+                $FansReport.maxFanMeasurement.status = if ($validCpu.Count -eq 0 -and $validGpu.Count -eq 0) {
+                    'failed'
+                } elseif ($stabilized) {
+                    'verified_stabilized'
+                } else {
+                    'timeout_peak'
+                }
+                $FansReport.maxFanMeasurement.stabilized = $stabilized
                 $FansReport.maxFanMeasurement.samples = @($samples)
-                $FansReport.maxFanMeasurement.peakCpuRpm = ($samples | Measure-Object -Property cpuFanRpm -Maximum).Maximum
-                $FansReport.maxFanMeasurement.peakGpuRpm = ($samples | Measure-Object -Property gpuFanRpm -Maximum).Maximum
-                $FansReport.maxFanMeasurement.note = "Sampled $($samples.Count) points over $([math]::Round($sw.Elapsed.TotalSeconds, 1))s."
+                $FansReport.maxFanMeasurement.stabilizedCpuRpm = if ($stabilized -and $validCpu.Count -gt 0) { $validCpu[-1] } else { $null }
+                $FansReport.maxFanMeasurement.stabilizedGpuRpm = if ($stabilized -and $validGpu.Count -gt 0) { $validGpu[-1] } else { $null }
+                $FansReport.maxFanMeasurement.peakCpuRpm = if ($validCpu.Count -gt 0) { ($validCpu | Measure-Object -Maximum).Maximum } else { $null }
+                $FansReport.maxFanMeasurement.peakGpuRpm = if ($validGpu.Count -gt 0) { ($validGpu | Measure-Object -Maximum).Maximum } else { $null }
+                $FansReport.maxFanMeasurement.note = if ($stabilized) {
+                    "Stabilized after $([math]::Round($sw.Elapsed.TotalSeconds, 1))s ($($samples.Count) samples)."
+                } else {
+                    "Timed out at $([math]::Round($sw.Elapsed.TotalSeconds, 1))s before stabilization; peak RPM recorded."
+                }
             }
         }
         catch {
@@ -864,22 +899,31 @@ if ($MeasureFans) {
             Write-CollectorLog -Level 'ERROR' -Message "-MeasureFans failed: $($_.Exception.Message)"
         }
         finally {
-            # Always restore Auto fan behavior and original operating mode / CoolBoost
+            # Restore Auto fan behavior (0x410009) and original operating mode / CoolBoost
             $restoreFan = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'SetGamingFanBehavior' -InputValue 0x410009
             $restoreMode = $null
             if ($null -ne $origMode) {
                 $payload = [uint64](0x0B -bor (([uint64]$origMode) -shl 8))
                 $restoreMode = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'SetGamingMiscSetting' -InputValue $payload
             }
+            $restoreCb = $null
             if ($CoolBoostStatus -eq 'supported' -and $null -ne $origCoolBoost) {
                 $cbPayload = if ($origCoolBoost) { 0x10007 } else { 0x0007 }
-                [void](Invoke-AcerWmiMethod -ClassName 'APGeAction' -MethodName 'SetFunction' -InputValue $cbPayload)
+                $restoreCb = Invoke-AcerWmiMethod -ClassName 'APGeAction' -MethodName 'SetFunction' -InputValue $cbPayload
             }
+            $restoreAllOk = $restoreFan.ok -and ($null -eq $restoreMode -or $restoreMode.ok) -and ($null -eq $restoreCb -or $restoreCb.ok)
             $FansReport.maxFanMeasurement.restored = [ordered]@{
+                allOk         = $restoreAllOk
                 fanAutoOk     = $restoreFan.ok
                 operatingMode = if ($restoreMode) { $restoreMode.ok } else { $null }
+                coolBoostOk   = if ($restoreCb) { $restoreCb.ok } else { $null }
             }
-            Write-CollectorLog -Level 'INFO' -Message "Restored fan Auto=$($restoreFan.ok)."
+            if (-not $restoreAllOk) {
+                $FansReport.maxFanMeasurement.note += ' WARNING: Fan/mode restoration failed; verify Auto fan mode manually.'
+                Write-CollectorLog -Level 'ERROR' -Message "Fan restoration failed: fanAuto=$($restoreFan.ok), mode=$(if($restoreMode){$restoreMode.ok}else{'n/a'})."
+            } else {
+                Write-CollectorLog -Level 'INFO' -Message "Restored fan Auto=$($restoreFan.ok)."
+            }
         }
     }
 }
@@ -973,7 +1017,7 @@ try {
 
     $isIntel = @($CpuReport.processors | Where-Object { $_.manufacturer -match 'GenuineIntel' }).Count -gt 0
     if ($isIntel) {
-        $CpuReport.mchbarCapability = if ($CpuReport.preySenseDriver.status -eq 'supported') { 'supported' } else { 'unverified' }
+        $CpuReport.mchbarCapability = if ($CpuReport.preySenseDriver.status -eq 'supported' -and $PSVersionTable.PSVersion.Major -ge 7) { 'supported' } else { 'unverified' }
         $Capabilities.Add((New-ProbeResult -Name 'CpuPowerLimitsMchbar' -Status $CpuReport.mchbarCapability -Detail "Intel CPU + HostBridge present; PreySenseDriver=$($CpuReport.preySenseDriver.status)" -Source 'Win32_Processor, Win32_SystemDriver'))
     }
     else {
@@ -1341,6 +1385,82 @@ $CapabilitiesJson = [ordered]@{
     collectedAtUtc   = $SystemInfo.collectedAtUtc
     taxonomy         = @('supported', 'unsupported', 'unavailable', 'unverified', 'failed')
     capabilities     = $Capabilities
+}
+
+# Optional read-only live EC XRAM 0x054E / 0x0800..0x0883 collection when PreySenseDriver is running and PreySense.Core.dll is available
+$FansReport['liveEcXram'] = [ordered]@{
+    status = 'unavailable'
+    detail = 'PreySenseDriver not running or PreySense.Core.dll not available locally'
+}
+if ($CpuReport.preySenseDriver.status -eq 'supported' -and $PSVersionTable.PSVersion.Major -ge 7) {
+    $coreCandidates = @(
+        (Join-Path $PSScriptRoot '..\..\PreySense.Core\bin\Release\net10.0-windows\PreySense.Core.dll'),
+        (Join-Path $PSScriptRoot '..\..\PreySense.Frontend\bin\Release\net10.0-windows\PreySense.Core.dll')
+    )
+    $coreDll = $coreCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($coreDll) {
+        try {
+            Add-Type -Path $coreDll -ErrorAction Stop
+            $ecBackend = [PreySense.Core.Hardware.PreySenseDriverBackend]::new('PreySenseDriver')
+            $initErr = $null
+            if ($ecBackend.Initialize([ref]$initErr)) {
+                try {
+                    [byte]$selVal = 0
+                    $selDetail = $null
+                    $okSel = $ecBackend.TryReadIteEcXramByte(0x054E, [ref]$selVal, [ref]$selDetail)
+                    $buf1 = New-Object byte[] 132
+                    $buf2 = New-Object byte[] 132
+                    $tblDetail = $null
+                    $okTbl = $ecBackend.TryReadIteEcXramBytes(0x0800, $buf1, [ref]$tblDetail) -and
+                             $ecBackend.TryReadIteEcXramBytes(0x0800, $buf2, [ref]$tblDetail)
+                    $coherent = $okTbl -and ([System.Linq.Enumerable]::SequenceEqual($buf1, $buf2))
+                    $decodedObj = $null
+                    $decodeErr = $null
+                    if ($coherent) {
+                        $decodedTable = $null
+                        $varBit = if ($okSel) { [int]($selVal -band 1) } else { 0 }
+                        if ([PreySense.Mode.FactoryFanReference]::TryDecodeLiveXramTable($buf1, 1, $varBit, [ref]$decodedTable, [ref]$decodeErr) -and $decodedTable) {
+                            $decodedObj = [ordered]@{
+                                maxCpuRpm = $decodedTable.MaxCpuRpm
+                                maxGpuRpm = $decodedTable.MaxGpuRpm
+                                stages    = @($decodedTable.Stages | ForEach-Object {
+                                    [ordered]@{
+                                        index        = $_.Index
+                                        cpuRiseC     = $_.CpuRiseC
+                                        cpuFallC     = $_.CpuFallC
+                                        gpuRiseC     = $_.GpuRiseC
+                                        gpuFallC     = $_.GpuFallC
+                                        cpuTargetRpm = $_.CpuTargetRpm
+                                        gpuTargetRpm = $_.GpuTargetRpm
+                                    }
+                                })
+                            }
+                        }
+                    }
+                    $FansReport['liveEcXram'] = [ordered]@{
+                        status          = if ($okSel -or $coherent) { 'supported' } else { 'unavailable' }
+                        xram054E        = if ($okSel) { ('0x{0:X2}' -f $selVal) } else { $null }
+                        selectorDetail  = $selDetail
+                        tableCoherent   = $coherent
+                        tableDetail     = $tblDetail
+                        raw0800Hex      = if ($coherent) { [System.BitConverter]::ToString($buf1).Replace('-', '').ToLowerInvariant() } else { $null }
+                        decodedTable    = $decodedObj
+                        decodeError     = $decodeErr
+                    }
+                    $Capabilities.Add((New-ProbeResult -Name 'LiveEcXramFanTable' -Status $FansReport['liveEcXram'].status -Detail "$selDetail; coherent=$coherent" -Source 'PreySenseDriver EC2I'))
+                }
+                finally {
+                    $ecBackend.Dispose()
+                }
+            }
+        }
+        catch {
+            $FansReport['liveEcXram'] = [ordered]@{
+                status = 'failed'
+                detail = $_.Exception.Message
+            }
+        }
+    }
 }
 
 Write-SafeJson -Data $HardwareJson -Path (Join-Path $ReportDir 'hardware.json')

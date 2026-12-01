@@ -191,6 +191,40 @@ namespace PreySense.Frontend.Services
         public bool? GetCoolBoostEnabled() => _wmi.GetCoolBoostEnabled();
         public bool SetCoolBoostEnabled(bool enabled) => _wmi.SetCoolBoostEnabled(enabled);
         public bool IsNativeFanTableSupported => _wmi.ProbeNativeFanTableSupport();
+        public bool TryReadLiveEcFanTable(byte wmiMode, int variantBit, out PreySense.Mode.FactoryFanTable? table, out string? sourceDetail)
+        {
+            table = null;
+            sourceDetail = null;
+            var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
+            if (backend is null || !backend.IsInitialized)
+                return false;
+
+            byte[] first = new byte[132];
+            byte[] second = new byte[132];
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                if (!backend.TryReadIteEcXramBytes(0x0800, first, out string d1) ||
+                    !backend.TryReadIteEcXramBytes(0x0800, second, out _))
+                {
+                    sourceDetail = d1;
+                    return false;
+                }
+
+                if (first.AsSpan().SequenceEqual(second))
+                {
+                    if (PreySense.Mode.FactoryFanReference.TryDecodeLiveXramTable(first, wmiMode, variantBit, out table, out string? decodeError))
+                    {
+                        sourceDetail = $"{d1} XRAM[0x0800..0x0883]";
+                        return true;
+                    }
+                    sourceDetail = decodeError;
+                    return false;
+                }
+            }
+
+            sourceDetail = "EC XRAM[0x0800..0x0883] changed during read (mode transition in progress).";
+            return false;
+        }
         public bool TryReadEcFanTableVariant(out int variantBit, out string? sourceDetail)
         {
             variantBit = 0;

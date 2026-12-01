@@ -11,11 +11,14 @@ powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-Hardw
 # Optional: save to a specific parent directory
 powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1 -OutputRoot .\artifacts
 
-# Optional: measure stabilized Max fan RPMs (temporarily sets Max, samples RPMs, restores original settings)
+# Optional: measure stabilized Max fan RPMs (close PreySense/PredatorSense first; uses 0x820009 Max and restores 0x410009 Auto)
 powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1 -MeasureFans
+
+# Optional: include raw unredacted ACPI table binaries (MSDM/SLIC are always excluded)
+powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1 -IncludeAcpiBinaries
 ```
 
-> **Note:** Running as Administrator is optional, though some `root\wmi` Acer Gaming WMI queries and `PreySenseDriver` inspection may report richer status when elevated.
+> **Note:** Running as Administrator is optional, though some `root\wmi` Acer Gaming WMI queries, `PreySenseDriver` inspection, and read-only `liveEcXram` (`0x054E` / `0x0800..0x0883`) collection may report richer status when elevated. Raw ACPI binaries are omitted by default because they are not text-redacted.
 
 ## Capability Status Taxonomy
 
