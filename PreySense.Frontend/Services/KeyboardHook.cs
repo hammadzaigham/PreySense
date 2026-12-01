@@ -212,6 +212,7 @@ namespace PreySense.Frontend.Services
                 _isPredatorKeyPressed = false;
                 _predatorUsedInCombo = false;
                 _predatorRComboDown = false;
+                _predatorGUsed = false;
                 _suppressPredatorReleaseAction = false;
                 _activePredatorNumber = null;
             }
@@ -265,6 +266,7 @@ namespace PreySense.Frontend.Services
                         _isPredatorKeyPressed = true;
                         _predatorDownTick = now;
                         _predatorUsedInCombo = false;
+                        _predatorGUsed = false;
                     }
                 }
                 else if (isKeyUp)

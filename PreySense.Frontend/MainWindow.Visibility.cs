@@ -78,7 +78,10 @@ public partial class MainWindow
             && !_visibilitySession.IsClosing)
         {
             Topmost = true;
-            RequestForeground(this);
+            if (reason is DashboardShowReason.Hotkey or DashboardShowReason.SecondInstance)
+                RequestForegroundFromHotkey(this);
+            else
+                RequestForeground(this);
             _visibilitySession.RecordForeground(IsDashboardForeground());
             return;
         }
@@ -113,7 +116,10 @@ public partial class MainWindow
             if (needsEnter)
                 WindowTransition.PlayEnter(this, wasMinimized);
 
-            RequestForeground(this);
+            if (reason is DashboardShowReason.Hotkey or DashboardShowReason.SecondInstance)
+                RequestForegroundFromHotkey(this);
+            else
+                RequestForeground(this);
             _visibilitySession.RecordForeground(IsDashboardForeground());
         }
         finally

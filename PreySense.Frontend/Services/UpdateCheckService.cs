@@ -194,6 +194,16 @@ public static class UpdateCheckService
                 return SetState(UpdateState.UpToDate);
             }
 
+            if (!userInitiated)
+            {
+                string? skippedText = ConfigurationService.Instance.GetCurrent().General.SkippedUpdateVersion;
+                if (Version.TryParse(skippedText, out var skipped) && parsed.Version <= skipped)
+                {
+                    AvailableRelease = null;
+                    return SetState(UpdateState.UpToDate);
+                }
+            }
+
             AvailableRelease = parsed;
             return SetState(UpdateState.UpdateAvailable);
         }
