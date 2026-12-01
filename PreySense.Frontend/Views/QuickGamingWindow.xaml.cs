@@ -442,8 +442,8 @@ public partial class QuickGamingWindow : Window
         _refreshing = true;
         try
         {
-            ModeRow.ItemsSource = _viewModel.GameModeNames.Select(LocalizationService.Get).ToArray();
-            ModeRow.SelectedIndex = ProfileManager.SourceProfileIndex(state.PowerMode);
+            ModeRow.ItemsSource = _viewModel.SourceProfileNames.Select(LocalizationService.Get).ToArray();
+            ModeRow.SelectedIndex = _viewModel.SupportedProfileIndex(state.PowerMode);
 
             CpuBoostSection.Visibility = VisibilityFor(_viewModel.CanQuickTuneCpuBoost);
             CpuBoostSwitch.IsChecked = state.ApplyCpuBoost;
@@ -494,7 +494,7 @@ public partial class QuickGamingWindow : Window
         if (_refreshing || _busy || _closed || !_isTuning)
             return;
         if (ModeRow.SelectedIndex >= 0)
-            await Apply(new(PowerMode: ProfileManager.SourceProfileMode(ModeRow.SelectedIndex)));
+            await Apply(new(PowerMode: _viewModel.SupportedProfileMode(ModeRow.SelectedIndex)));
     }
 
     private async void CpuBoostSwitch_Changed(object sender, RoutedEventArgs e)

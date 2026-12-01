@@ -1,9 +1,22 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using PreySense.Mode;
+using PreySense.Rgb;
 
 namespace PreySense.Core.Services
 {
+    public enum CapabilitySupportState
+    {
+        Unknown = 0,
+        Detecting = 1,
+        Supported = 2,
+        Unsupported = 3
+    }
+
     public enum PowerSourceKind
     {
         Unknown = -1,
@@ -39,6 +52,8 @@ namespace PreySense.Core.Services
         bool TryGetPowerMode(out byte mode) { mode = CurrentPowerMode; return true; }
         bool SetPowerMode(byte mode);
         event EventHandler<byte>? PowerModeChanged;
+        IReadOnlyList<byte> GetSupportedPowerModes() => ProfileManager.AllModes;
+        bool IsPowerModeSupported(byte mode) => GetSupportedPowerModes().Contains(mode);
 
         // Fan Control
         bool SetFanMode(byte cpuMode, byte gpuMode);
@@ -66,6 +81,10 @@ namespace PreySense.Core.Services
 
         // RGB Keyboard Lighting
         bool IsRgbAvailable => true;
+        CapabilitySupportState KeyboardLightingCapabilityState => IsRgbAvailable ? CapabilitySupportState.Supported : CapabilitySupportState.Unsupported;
+        IReadOnlyList<LightingDeviceInfo> CachedLightingDevices => Array.Empty<LightingDeviceInfo>();
+        Task EnsureLightingCapabilitiesDiscoveredAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        event EventHandler? CapabilitiesChanged { add { } remove { } }
         void SetRgbAllZones(Color z1, Color z2, Color z3, Color z4);
         void SetRgbAllZones(Color z1, Color z2, Color z3, Color z4, byte brightness);
         void SetRgbHardwareEffect(int mode, byte r, byte g, byte b, byte brightness, byte speed, byte direction);

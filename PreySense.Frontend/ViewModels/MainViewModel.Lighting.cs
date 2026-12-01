@@ -621,6 +621,7 @@ namespace PreySense.Frontend.ViewModels
                 ActiveEffectName = GetEffectDisplayName(_lightingEffectTag, _selectedZonePreset);
                 OnPropertyChanged(nameof(LightingEffectTag));
                 NotifyKeyboardLightingDirection();
+                EnsureLightingCapabilitiesHooked();
             }
             catch (Exception ex)
             {

@@ -36,8 +36,8 @@
                 </StackPanel>
               </Border>
             </Grid>
-            <UniformGrid Columns="5" Rows="1" Margin="0,2,0,0">
-              <Button AutomationProperties.AutomationId="BtnModeEco" Command="{Binding SetModeCommand}" CommandParameter="6">
+            <UniformGrid Rows="1" Margin="0,2,0,0">
+              <Button AutomationProperties.AutomationId="BtnModeEco" Command="{Binding SetModeCommand}" CommandParameter="6" Visibility="{Binding IsEcoSupported, Converter={StaticResource BoolToVis}}" IsEnabled="{Binding IsEcoAvailable}">
                 <FrameworkElement.Style>
                   <Style BasedOn="{StaticResource OriginalRButtonTileStyle}" TargetType="{x:Type Button}">
                     <Style.Triggers>
@@ -52,7 +52,7 @@
                   <TextBlock FontSize="{DynamicResource FontSizeTile}" HorizontalAlignment="Center" TextAlignment="Center" TextTrimming="CharacterEllipsis" Text="{loc:Translate Eco}" />
                 </StackPanel>
               </Button>
-              <Button AutomationProperties.AutomationId="BtnModeQuiet" Command="{Binding SetModeCommand}" CommandParameter="0">
+              <Button AutomationProperties.AutomationId="BtnModeQuiet" Command="{Binding SetModeCommand}" CommandParameter="0" Visibility="{Binding IsQuietSupported, Converter={StaticResource BoolToVis}}" IsEnabled="{Binding IsQuietAvailable}">
                 <FrameworkElement.Style>
                   <Style BasedOn="{StaticResource OriginalRButtonTileStyle}" TargetType="{x:Type Button}">
                     <Style.Triggers>
@@ -67,7 +67,7 @@
                   <TextBlock Text="{loc:Translate Quiet}" FontSize="{DynamicResource FontSizeTile}" HorizontalAlignment="Center" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
               </Button>
-              <Button AutomationProperties.AutomationId="BtnModeBalanced" CommandParameter="1" Command="{Binding SetModeCommand}">
+              <Button AutomationProperties.AutomationId="BtnModeBalanced" CommandParameter="1" Command="{Binding SetModeCommand}" Visibility="{Binding IsBalancedSupported, Converter={StaticResource BoolToVis}}" IsEnabled="{Binding IsBalancedAvailable}">
                 <FrameworkElement.Style>
                   <Style BasedOn="{StaticResource OriginalRButtonTileStyle}" TargetType="{x:Type Button}">
                     <Style.Triggers>
@@ -82,7 +82,7 @@
                   <TextBlock Text="{loc:Translate Balanced}" FontSize="{DynamicResource FontSizeTile}" HorizontalAlignment="Center" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
               </Button>
-              <Button AutomationProperties.AutomationId="BtnModePerformance" CommandParameter="4" Command="{Binding SetModeCommand}">
+              <Button AutomationProperties.AutomationId="BtnModePerformance" CommandParameter="4" Command="{Binding SetModeCommand}" Visibility="{Binding IsPerformanceSupported, Converter={StaticResource BoolToVis}}" IsEnabled="{Binding IsPerformanceAvailable}">
                 <FrameworkElement.Style>
                   <Style BasedOn="{StaticResource OriginalRButtonTileStyle}" TargetType="{x:Type Button}">
                     <Style.Triggers>
@@ -97,7 +97,7 @@
                   <TextBlock Text="{loc:Translate Performance}" FontSize="{DynamicResource FontSizeTile}" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" />
                 </StackPanel>
               </Button>
-              <Button AutomationProperties.AutomationId="BtnModeTurbo" CommandParameter="5" Command="{Binding SetModeCommand}">
+              <Button AutomationProperties.AutomationId="BtnModeTurbo" CommandParameter="5" Command="{Binding SetModeCommand}" Visibility="{Binding IsTurboSupported, Converter={StaticResource BoolToVis}}" IsEnabled="{Binding IsTurboAvailable}">
                 <FrameworkElement.Style>
                   <Style BasedOn="{StaticResource OriginalRButtonTileStyle}" TargetType="{x:Type Button}">
                     <Style.Triggers>

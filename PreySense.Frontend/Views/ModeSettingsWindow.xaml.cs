@@ -98,6 +98,13 @@ namespace PreySense.Frontend.Views
                 if (ModeByteToIndex(activeVm.ActivePowerMode) != _selectedModeIndex)
                     SyncFromViewModel();
             }
+            else if (e.PropertyName is nameof(MainViewModel.SupportedPowerModes)
+                or nameof(MainViewModel.IsPerformanceAvailable)
+                or nameof(MainViewModel.IsTurboAvailable) && IsLoaded)
+            {
+                PopulateModeCombo();
+                LoadModeData();
+            }
             else if (e.PropertyName == nameof(MainViewModel.IsHardwareTuningEnabled) && IsLoaded)
                 LoadModeData();
             else if ((e.PropertyName is nameof(MainViewModel.GpuBasePowerWatts)
@@ -121,21 +128,54 @@ namespace PreySense.Frontend.Views
 
         internal void SyncFromViewModel()
         {
+            PopulateModeCombo();
             if (DataContext is MainViewModel vm)
-                _selectedModeIndex = ModeByteToIndex(vm.ActivePowerMode);
+            {
+                byte active = vm.IsModeSupported(vm.ActivePowerMode)
+                    ? vm.ActivePowerMode
+                    : vm.SupportedProfileMode(0);
+                _selectedModeIndex = ModeByteToIndex(active);
+            }
 
             LoadModeData();
         }
 
+        private void PopulateModeCombo()
+        {
+            if (ComboModeSelect == null || DataContext is not MainViewModel vm) return;
+            bool wasUpdating = _isUpdatingUi;
+            _isUpdatingUi = true;
+            try
+            {
+                ComboModeSelect.Items.Clear();
+                foreach (byte mode in vm.SupportedPowerModes)
+                {
+                    int canonicalIndex = ModeByteToIndex(mode);
+                    string key = PreySense.Mode.ProfileManager.ModeToProfileName(mode);
+                    var item = new System.Windows.Controls.ComboBoxItem
+                    {
+                        Content = Services.LocalizationService.Get(key),
+                        Tag = canonicalIndex,
+                        IsEnabled = vm.IsModeAvailable(mode)
+                    };
+                    ComboModeSelect.Items.Add(item);
+                }
+            }
+            finally
+            {
+                _isUpdatingUi = wasUpdating;
+            }
+        }
+
         private async void ComboModeSelect_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         {
-            if (ComboModeSelect == null || _isUpdatingUi || !IsLoaded || ComboModeSelect.SelectedIndex < 0) return;
-            _selectedModeIndex = ComboModeSelect.SelectedIndex;
+            if (ComboModeSelect == null || _isUpdatingUi || !IsLoaded || ComboModeSelect.SelectedItem is not System.Windows.Controls.ComboBoxItem item || item.Tag is not int canonicalIndex) return;
+            _selectedModeIndex = canonicalIndex;
             LoadModeData();
             if (DataContext is MainViewModel vm)
             {
                 byte targetMode = ModeIndexToByte(_selectedModeIndex);
-                if (targetMode != vm.PeekPendingOrActiveMode())
+                if (vm.IsModeAvailable(targetMode) && targetMode != vm.PeekPendingOrActiveMode())
                 {
                     try { await vm.SetModeCommand.ExecuteAsync(targetMode); }
                     catch (Exception ex) { AppLogger.Error($"ComboModeSelect_SelectionChanged: {ex}"); }
@@ -169,9 +209,17 @@ namespace PreySense.Frontend.Views
             if (!_drafts.ContainsKey(_selectedModeIndex)) _drafts[_selectedModeIndex] = vm.TuningEditorMode(_selectedModeIndex);
             SetVerificationText(string.Empty);
 
-            if (ComboModeSelect != null && ComboModeSelect.SelectedIndex != _selectedModeIndex)
+            if (ComboModeSelect != null)
             {
-                ComboModeSelect.SelectedIndex = _selectedModeIndex;
+                for (int i = 0; i < ComboModeSelect.Items.Count; i++)
+                {
+                    if (ComboModeSelect.Items[i] is System.Windows.Controls.ComboBoxItem item && item.Tag is int idx && idx == _selectedModeIndex)
+                    {
+                        if (ComboModeSelect.SelectedIndex != i)
+                            ComboModeSelect.SelectedIndex = i;
+                        break;
+                    }
+                }
             }
 
             int pl1 = Draft.CpuPl1Watts ?? 0;

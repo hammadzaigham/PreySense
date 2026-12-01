@@ -44,7 +44,7 @@ public partial class GameConfigWindow : Window
 
         RuntimeExecutablesList.ItemsSource = _runtimeExecutables;
         _runtimeExecutables.CollectionChanged += (_, _) => UpdateRuntimeExecutablesVisibility();
-        PerfModeDropdown.ItemsSource = _viewModel.GameModeNames;
+        PerfModeDropdown.ItemsSource = _viewModel.SourceProfileNames;
         CpuBoostDropdown.ItemsSource = _viewModel.GameCpuBoostNames;
 
         Loaded += async (_, _) =>
@@ -109,7 +109,7 @@ public partial class GameConfigWindow : Window
             CpuCard.Visibility = Visibility.Visible;
             GpuLimitsSection.Visibility = Visibility.Visible;
 
-            PerfModeDropdown.SelectedItem = _draft.ModeTitle;
+            PerfModeDropdown.SelectedItem = _viewModel.IsModeSupported(_draft.PowerMode) ? _draft.ModeTitle : null;
 
             CpuBoostSwitch.IsChecked = _draft.ApplyCpuBoost;
             CpuBoostDropdown.SelectedIndex = Math.Clamp(_draft.CpuBoostMode ?? 1, 0, Math.Max(0, _viewModel.GameCpuBoostNames.Count - 1));

@@ -45,6 +45,7 @@ namespace PreySense.Helpers
         // fails or returns an unknown byte on some firmwares. Cache the last known
         // Quiet/Balanced/Performance/Turbo/Eco value so mode-gated GPU apply can proceed.
         private byte? _lastKnownPowerMode;
+        private IReadOnlyList<byte>? _cachedSupportedPowerModes;
         private Color[] _zoneColors = new Color[4] { 
             Color.FromArgb(0, 150, 255), 
             Color.FromArgb(0, 150, 255), 
@@ -143,6 +144,7 @@ namespace PreySense.Helpers
                 _cachedApgeObj = null;
                 _cachedBatteryObj?.Dispose();
                 _cachedBatteryObj = null;
+                _cachedSupportedPowerModes = null;
             }
         }
 
@@ -492,8 +494,58 @@ namespace PreySense.Helpers
         }
 
 
+        /// <summary>
+        /// Queries AcerGamingFunction.GetGamingMiscSetting(0x000A) for firmware-supported operating modes
+        /// without cycling hardware modes. Falls back to all known modes only when 0x000A is unimplemented
+        /// on a firmware that still exposes GetGamingMiscSetting(0x0B).
+        /// </summary>
+        public IReadOnlyList<byte> GetSupportedPowerModes()
+        {
+            lock (_lock)
+            {
+                if (_cachedSupportedPowerModes is { } cached)
+                    return cached;
+            }
+
+            IReadOnlyList<byte> detected = ProbeSupportedPowerModes();
+            lock (_lock)
+            {
+                _cachedSupportedPowerModes ??= detected;
+                return _cachedSupportedPowerModes;
+            }
+        }
+
+        private IReadOnlyList<byte> ProbeSupportedPowerModes()
+        {
+            var (success, output) = SendCommand(AcerWmi.GamingMethods.GetMiscSetting, 0x000Aul);
+            if (success)
+            {
+                byte mask = (byte)((output >> 8) & 0xFF);
+                var parsed = ProfileManager.ParseSupportedProfilesMask(mask);
+                if (parsed.Count > 0)
+                {
+                    AppLogger.Log($"Supported power modes from firmware (0x000A mask=0x{mask:X2}): [{string.Join(", ", parsed.Select(m => $"0x{m:X2}"))}]");
+                    return parsed;
+                }
+            }
+
+            if (TryGetPowerProfileWmi(out _))
+            {
+                AppLogger.Log("Supported power modes: 0x000A unavailable; WMI 0x0B readable so falling back to standard modes.");
+                return ProfileManager.AllModes;
+            }
+
+            return ProfileManager.AllModes;
+        }
+
         public bool SetPowerMode(byte mode)
         {
+            if (!GetSupportedPowerModes().Contains(mode))
+            {
+                AppLogger.Log($"SetPowerMode: mode 0x{mode:X2} is not supported by firmware; ignoring.");
+                return false;
+            }
+
             ulong payload = (ulong)0x0B | ((ulong)mode << 8);
             AppLogger.Log($"[SetPowerMode-Diag] START: Requesting mode 0x{mode:X2} (Payload: 0x{payload:X8})");
 

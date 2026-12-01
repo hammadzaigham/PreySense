@@ -23,7 +23,7 @@ public partial class MainViewModel
     {
         plan = default;
         status = "";
-        if (!ProfileManager.IsSupportedMode(game.PowerMode)) { status = LocalizationService.Get("Invalid_power_mode"); return false; }
+        if (!IsModeSupported(game.PowerMode)) { status = LocalizationService.Get("Invalid_power_mode"); return false; }
         var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
         bool applyCpu = game.ApplyCpuLimits;
         bool applyGpu = game.ApplyGpuLimits;

@@ -1,5 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using PreySense.Battery;
 using PreySense.Core.Services;
 using PreySense.Gpu;
@@ -15,9 +19,15 @@ namespace PreySense.Frontend.Services
         private readonly BatteryPowerReader _batteryPowerReader = new();
         private readonly Lazy<CustomLightingEffectsEngine> _lightingEngine;
         private readonly Lazy<int?> _memorySpeed = new(ReadMemorySpeed);
+        private readonly object _lightingDiscoveryGate = new();
+        private Task? _lightingDiscoveryTask;
+        private volatile bool _lightingDiscoveryCompleted;
+        private volatile bool _lightingDiscoveryStarted;
+        private volatile bool _isRgbAvailable;
         private int _kbdTimeoutSeconds;
 
         public event EventHandler<byte>? PowerModeChanged;
+        public event EventHandler? CapabilitiesChanged;
 
         public byte CurrentPowerMode
         {
@@ -46,8 +56,8 @@ namespace PreySense.Frontend.Services
             }, true);
             // Force attach before any WMI lighting path can lazy-create a second engine.
             _ = LightingEngine;
-            // Hardwired Acer targets: probe HID/EC once at process start, never again.
-            _ = _wmi.OemLighting.Discover();
+            // Probe hardwired lighting capabilities asynchronously without blocking startup or instantiating UI.
+            _ = EnsureLightingCapabilitiesDiscoveredAsync();
             TelemetryCoordinator.ConfigureMetricSampler(SampleTelemetrySnapshot);
         }
 
@@ -207,7 +217,50 @@ namespace PreySense.Frontend.Services
         public bool HasDdsBlockers() => NvidiaDdsService.Instance.HasBlockingApps();
         public (bool Success, string Message) SetDdsMode(DdsDisplayMode mode) => NvidiaDdsService.Instance.SetMode(mode);
 
-        public bool IsRgbAvailable => _wmi.IsEnekRgbAvailable || _wmi.OemLighting.HasKeyboard;
+        public IReadOnlyList<byte> GetSupportedPowerModes() => _wmi.GetSupportedPowerModes();
+        public bool IsPowerModeSupported(byte mode) => _wmi.GetSupportedPowerModes().Contains(mode);
+
+        public CapabilitySupportState KeyboardLightingCapabilityState
+        {
+            get
+            {
+                if (_lightingDiscoveryCompleted)
+                    return _isRgbAvailable ? CapabilitySupportState.Supported : CapabilitySupportState.Unsupported;
+                return _lightingDiscoveryStarted ? CapabilitySupportState.Detecting : CapabilitySupportState.Unknown;
+            }
+        }
+
+        public IReadOnlyList<LightingDeviceInfo> CachedLightingDevices => _wmi.OemLighting.CachedDevices;
+
+        public Task EnsureLightingCapabilitiesDiscoveredAsync(CancellationToken cancellationToken = default)
+        {
+            Task discoveryTask;
+            lock (_lightingDiscoveryGate)
+            {
+                if (_lightingDiscoveryCompleted)
+                    return Task.CompletedTask;
+
+                _lightingDiscoveryStarted = true;
+                _lightingDiscoveryTask ??= Task.Run(() =>
+                {
+                    try
+                    {
+                        _ = _wmi.OemLighting.Discover();
+                        _isRgbAvailable = _wmi.IsEnekRgbAvailable || _wmi.OemLighting.HasCachedKeyboard;
+                    }
+                    finally
+                    {
+                        _lightingDiscoveryCompleted = true;
+                        CapabilitiesChanged?.Invoke(this, EventArgs.Empty);
+                    }
+                });
+                discoveryTask = _lightingDiscoveryTask;
+            }
+
+            return cancellationToken.CanBeCanceled ? discoveryTask.WaitAsync(cancellationToken) : discoveryTask;
+        }
+
+        public bool IsRgbAvailable => _lightingDiscoveryCompleted ? _isRgbAvailable : (_wmi.IsEnekRgbAvailable || _wmi.OemLighting.HasKeyboard);
         public System.Collections.Generic.IReadOnlyList<LightingDeviceInfo> DiscoverLightingDevices(bool refresh = false) =>
             _wmi.OemLighting.Discover(refresh: refresh);
         public int? TryGetLightingDeviceBrightness(string deviceId) =>

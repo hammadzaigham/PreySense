@@ -1,5 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using PreySense.Mode;
+using PreySense.Rgb;
 
 namespace PreySense.Core.Services
 {
@@ -15,6 +21,15 @@ namespace PreySense.Core.Services
         public byte CurrentPowerMode => _powerMode;
 
         public event EventHandler<byte>? PowerModeChanged;
+        public event EventHandler? CapabilitiesChanged;
+
+        public IReadOnlyList<byte> SupportedPowerModes { get; set; } = ProfileManager.AllModes;
+
+        public virtual IReadOnlyList<byte> GetSupportedPowerModes() => SupportedPowerModes;
+
+        public virtual bool IsPowerModeSupported(byte mode) => SupportedPowerModes.Contains(mode);
+
+        public void RaiseCapabilitiesChanged() => CapabilitiesChanged?.Invoke(this, EventArgs.Empty);
 
         public virtual PowerSourceKind GetPowerSource() => PowerSourceKind.Ac;
 
@@ -84,6 +99,9 @@ namespace PreySense.Core.Services
         }
 
         public bool IsRgbAvailable { get; set; } = true;
+        public CapabilitySupportState KeyboardLightingCapabilityState { get; set; } = CapabilitySupportState.Supported;
+        public IReadOnlyList<LightingDeviceInfo> CachedLightingDevices { get; set; } = Array.Empty<LightingDeviceInfo>();
+        public Task EnsureLightingCapabilitiesDiscoveredAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         public int SetRgbAllZonesCount { get; private set; }
         public int SetRgbHardwareEffectCount { get; private set; }
         public bool IsCoverLightingAvailable => true;

@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.ServiceProcess;
 using System.Text;
 using PreySense.Core.Configuration;
+using PreySense.Core.Services;
 
 namespace PreySense.Rgb;
 
@@ -14,20 +15,73 @@ public sealed class OemLightingController : IDisposable
     private readonly Dictionary<string, Device> _devices = new(StringComparer.Ordinal);
     private readonly List<IDisposable> _transports = new();
     private IReadOnlyList<AcerEcLightingDevice> _ecDevices = Array.Empty<AcerEcLightingDevice>();
-    private bool _discovered, _disposed;
+    private bool _discovered, _discovering, _disposed;
     private IReadOnlyList<LightingDeviceInfo>? _deviceSnapshot;
+
+    public event EventHandler? DiscoveryCompleted;
+
+    public CapabilitySupportState DiscoveryState
+    {
+        get
+        {
+            lock (_gate)
+            {
+                if (_discovering) return CapabilitySupportState.Detecting;
+                if (!_discovered) return CapabilitySupportState.Unknown;
+                return _devices.Count > 0 ? CapabilitySupportState.Supported : CapabilitySupportState.Unsupported;
+            }
+        }
+    }
+
+    public IReadOnlyList<LightingDeviceInfo> CachedDevices
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _deviceSnapshot ?? Array.Empty<LightingDeviceInfo>();
+            }
+        }
+    }
+
+    public bool HasCachedKeyboard
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _deviceSnapshot?.Any(d => d.Kind == "Keyboard") == true;
+            }
+        }
+    }
 
     public IReadOnlyList<LightingDeviceInfo> Discover(bool refresh = false)
     {
+        bool completedNow = false;
+        IReadOnlyList<LightingDeviceInfo> snapshot;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             // Acer KYD/ENEK targets are hardwired for the laptop lifetime — probe once at
             // startup (or first use). refresh is ignored so animation/sync paths cannot re-scan.
             if (!_discovered)
-                DiscoverCore();
-            return _deviceSnapshot ??= Array.AsReadOnly(LightingDeviceInfo.UniqueTargets(_devices.Values.Select(d => d.Info)).ToArray());
+            {
+                _discovering = true;
+                try
+                {
+                    DiscoverCore();
+                    completedNow = true;
+                }
+                finally
+                {
+                    _discovering = false;
+                }
+            }
+            snapshot = _deviceSnapshot ??= Array.AsReadOnly(LightingDeviceInfo.UniqueTargets(_devices.Values.Select(d => d.Info)).ToArray());
         }
+        if (completedNow)
+            DiscoveryCompleted?.Invoke(this, EventArgs.Empty);
+        return snapshot;
     }
 
     private void InvalidateTransports_NoLock()

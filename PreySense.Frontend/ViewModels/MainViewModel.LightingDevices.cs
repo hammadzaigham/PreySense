@@ -356,6 +356,52 @@ public partial class MainViewModel
     private string _lightingDeviceStatus = "Detecting lighting devices…";
     public string LightingDeviceStatus { get => _lightingDeviceStatus; private set => SetProperty(ref _lightingDeviceStatus, value); }
     public bool HasLightingDevices => LightingDevices.Count != 0;
+    public PreySense.Core.Services.CapabilitySupportState KeyboardLightingCapabilityState => _hw.KeyboardLightingCapabilityState;
+    public bool IsKeyboardLightingDetecting =>
+        KeyboardLightingCapabilityState is PreySense.Core.Services.CapabilitySupportState.Unknown
+            or PreySense.Core.Services.CapabilitySupportState.Detecting;
+    private bool _lightingCapabilitiesHooked;
+
+    private void EnsureLightingCapabilitiesHooked()
+    {
+        if (_lightingCapabilitiesHooked || _disposed) return;
+        _lightingCapabilitiesHooked = true;
+        _hw.CapabilitiesChanged += OnHardwareCapabilitiesChanged;
+        _ = EnsureLightingCapabilitiesReadyAsync();
+    }
+
+    private void OnHardwareCapabilitiesChanged(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            _hw.CapabilitiesChanged -= OnHardwareCapabilitiesChanged;
+            return;
+        }
+        _ = _dispatcher.InvokeAsync(async () =>
+        {
+            if (_disposed) return;
+            OnPropertyChanged(nameof(KeyboardLightingCapabilityState));
+            OnPropertyChanged(nameof(IsKeyboardLightingDetecting));
+            await DetectLightingDevicesAsync();
+        });
+    }
+
+    public async Task EnsureLightingCapabilitiesReadyAsync()
+    {
+        if (_disposed) return;
+        OnPropertyChanged(nameof(KeyboardLightingCapabilityState));
+        OnPropertyChanged(nameof(IsKeyboardLightingDetecting));
+        await _hw.EnsureLightingCapabilitiesDiscoveredAsync().ConfigureAwait(false);
+        if (_disposed) return;
+        await _dispatcher.InvokeAsync(async () =>
+        {
+            if (_disposed) return;
+            OnPropertyChanged(nameof(KeyboardLightingCapabilityState));
+            OnPropertyChanged(nameof(IsKeyboardLightingDetecting));
+            if (_hw is IExtendedLightingHardware)
+                await DetectLightingDevicesAsync();
+        }).Task.Unwrap();
+    }
     private bool _hasCoverLighting;
     public bool HasCoverLighting { get => _hasCoverLighting; private set => SetProperty(ref _hasCoverLighting, value); }
     private LatestBackgroundWorker<Dictionary<string, ExtendedLightingRequest>>? _extendedLightingWorker;
@@ -397,6 +443,8 @@ public partial class MainViewModel
                 if (draft.IndividualColors) SelectedLightingKey = LightingLedEditors.FirstOrDefault(k => k.Index == selectedKey);
             }
             OnPropertyChanged(nameof(HasLightingDevices));
+            OnPropertyChanged(nameof(KeyboardLightingCapabilityState));
+            OnPropertyChanged(nameof(IsKeyboardLightingDetecting));
             OnPropertyChanged(nameof(ShowLegacyLightingControls));
             OnPropertyChanged(nameof(LightingDeviceTabColumns));
             NotifyKeyboardLightingDirection();
