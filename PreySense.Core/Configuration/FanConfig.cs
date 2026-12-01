@@ -145,13 +145,18 @@ namespace PreySense.Core.Configuration
 
         public int ManualGpuBoostPercent { get; set; } = 0;
 
+        public int LeadInCpuBoostPercent { get; set; } = 0;
+
+        public int LeadInGpuBoostPercent { get; set; } = 0;
+
         public FanPointConfig[]? CpuPoints { get; set; }
 
         public FanPointConfig[]? GpuPoints { get; set; }
 
         private FanStageConfig[]? _stages;
 
-        /// <summary>Reachable stages, including the terminal plateau; unused EC slots are omitted.</summary>
+        /// <summary>Legacy stage array retained solely for deserializing and migrating pre-point configurations.</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public FanStageConfig[]? Stages
         {
             get => _stages;
@@ -172,23 +177,18 @@ namespace PreySense.Core.Configuration
             }
         }
 
-        public static ModeFanCurveConfig CreateDefaultQuiet() => FromProfile(FanCurveProfile.CreateDefault(0));
-        public static ModeFanCurveConfig CreateDefaultEco() => FromProfile(FanCurveProfile.CreateDefault(6));
-        public static ModeFanCurveConfig CreateDefaultBalanced() => FromProfile(FanCurveProfile.CreateDefault(1));
-        public static ModeFanCurveConfig CreateDefaultPerformance() => FromProfile(FanCurveProfile.CreateDefault(4));
-        public static ModeFanCurveConfig CreateDefaultTurbo() => FromProfile(FanCurveProfile.CreateDefault(5));
+        public static ModeFanCurveConfig CreateDefaultQuiet() => CreateEmptyModeDefault();
+        public static ModeFanCurveConfig CreateDefaultEco() => CreateEmptyModeDefault();
+        public static ModeFanCurveConfig CreateDefaultBalanced() => CreateEmptyModeDefault();
+        public static ModeFanCurveConfig CreateDefaultPerformance() => CreateEmptyModeDefault();
+        public static ModeFanCurveConfig CreateDefaultTurbo() => CreateEmptyModeDefault();
 
-        private static ModeFanCurveConfig FromProfile(FanCurveProfile profile) => new()
+        private static ModeFanCurveConfig CreateEmptyModeDefault() => new()
         {
-            ControlMode = (int)profile.ControlMode,
-            InterpolationMode = (int)profile.InterpolationMode,
-            HysteresisCelsius = profile.HysteresisCelsius,
-            DecreaseDelaySeconds = profile.DecreaseDelaySeconds,
-            ManualCpuBoostPercent = profile.ManualCpuBoostPercent,
-            ManualGpuBoostPercent = profile.ManualGpuBoostPercent,
-            CpuPoints = profile.CpuPoints.Select(p => new FanPointConfig(p)).ToArray(),
-            GpuPoints = profile.GpuPoints.Select(p => new FanPointConfig(p)).ToArray(),
-            Stages = profile.Stages.Select(s => new FanStageConfig(s)).ToArray()
+            ControlMode = (int)FanControlMode.Auto,
+            InterpolationMode = (int)FanCurveInterpolationMode.Linear,
+            HysteresisCelsius = FanCurveProfile.DefaultHysteresisCelsius,
+            DecreaseDelaySeconds = FanCurveProfile.DefaultDecreaseDelaySeconds
         };
 
         public ModeFanCurveConfig Clone() => new()
@@ -199,6 +199,8 @@ namespace PreySense.Core.Configuration
             DecreaseDelaySeconds = DecreaseDelaySeconds,
             ManualCpuBoostPercent = ManualCpuBoostPercent,
             ManualGpuBoostPercent = ManualGpuBoostPercent,
+            LeadInCpuBoostPercent = LeadInCpuBoostPercent,
+            LeadInGpuBoostPercent = LeadInGpuBoostPercent,
             CpuPoints = CpuPoints?.Select(p => p?.Clone()!).ToArray(),
             GpuPoints = GpuPoints?.Select(p => p?.Clone()!).ToArray(),
             _stages = _stages?.Select(s => s?.Clone()!).ToArray()

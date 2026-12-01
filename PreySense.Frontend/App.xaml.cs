@@ -168,8 +168,7 @@ namespace PreySense.Frontend
 
             if (startMinimized)
             {
-                // Ensure HWND/tray exist without a taskbar button; stay tray-only until opened.
-                mainWindow.ShowInTaskbar = false;
+                // Stay tray-only while hidden; ShowInTaskbar=True on MainWindow shows it in taskbar once opened.
                 mainWindow.WindowState = WindowState.Normal;
                 mainWindow.Hide();
             }

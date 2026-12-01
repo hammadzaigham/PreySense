@@ -33,7 +33,7 @@ public partial class MainViewModel
         PreySense.Core.Games.GlobalTuningSnapshot? snapshot = null) =>
         Task.Run(() =>
         {
-            var profile = FanCurveStorage.Load(mode);
+            var profile = FanCurveStorage.Load(mode, GetFanReferenceResolution().TryGetTable(mode));
             profile.ControlMode = fanMode;
             profile.UseSlider = snapshot?.FanCustomUseSlider ?? FanCustomUseSlider;
             if (snapshot is not null)

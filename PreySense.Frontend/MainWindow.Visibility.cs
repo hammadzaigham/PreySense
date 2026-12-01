@@ -90,7 +90,7 @@ public partial class MainWindow
         long revision = _visibilitySession.BeginShow();
         try
         {
-            // Keep ShowInTaskbar=false (XAML) to avoid HWND composition recreation.
+            // Keep ShowInTaskbar=True (XAML) so visible Dashboard appears in taskbar without HWND recreation.
             Topmost = true;
             bool nearTray = reason is DashboardShowReason.TrayToggle or DashboardShowReason.TrayMenuOpen
                 or DashboardShowReason.TrayDoubleClick;

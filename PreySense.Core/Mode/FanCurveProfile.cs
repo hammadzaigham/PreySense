@@ -38,18 +38,20 @@ public sealed class FanCurveProfile
     public bool UseSlider { get; set; }
     public int ManualCpuBoostPercent { get; set; } = 0;
     public int ManualGpuBoostPercent { get; set; } = 0;
+    public int LeadInCpuBoostPercent { get; set; } = 0;
+    public int LeadInGpuBoostPercent { get; set; } = 0;
     public List<FanControlPoint> CpuPoints { get; set; } = CreateGenericPoints();
     public List<FanControlPoint> GpuPoints { get; set; } = CreateGenericPoints();
     public FanStage[] Stages { get; set; } = DefaultRequestStages(1);
 
     public IReadOnlyList<FanControlPoint> GetPoints(bool gpu) => gpu ? GpuPoints : CpuPoints;
+    public int LeadInBoostPercent(bool gpu) => gpu ? LeadInGpuBoostPercent : LeadInCpuBoostPercent;
 
     public void SetPoints(bool gpu, IEnumerable<FanControlPoint> points)
     {
         var normalized = NormalizePoints(points);
         if (gpu) GpuPoints = normalized;
         else CpuPoints = normalized;
-        SyncStagesFromPoints();
     }
 
     public static List<FanControlPoint> CreateDefaultPoints(bool gpu, FactoryFanTable? factoryTable)
@@ -103,6 +105,8 @@ public sealed class FanCurveProfile
         UseSlider = UseSlider,
         ManualCpuBoostPercent = ManualCpuBoostPercent,
         ManualGpuBoostPercent = ManualGpuBoostPercent,
+        LeadInCpuBoostPercent = LeadInCpuBoostPercent,
+        LeadInGpuBoostPercent = LeadInGpuBoostPercent,
         CpuPoints = CpuPoints.Select(p => p.Copy()).ToList(),
         GpuPoints = GpuPoints.Select(p => p.Copy()).ToList(),
         Stages = Clone(Stages)
@@ -118,15 +122,29 @@ public sealed class FanCurveProfile
         DecreaseDelaySeconds = Math.Clamp(DecreaseDelaySeconds, 0, MaxDecreaseDelaySeconds);
         ManualCpuBoostPercent = Math.Clamp(ManualCpuBoostPercent, 0, 100);
         ManualGpuBoostPercent = Math.Clamp(ManualGpuBoostPercent, 0, 100);
+        LeadInCpuBoostPercent = Math.Clamp(LeadInCpuBoostPercent, 0, 100);
+        LeadInGpuBoostPercent = Math.Clamp(LeadInGpuBoostPercent, 0, 100);
         Stages = NormalizeStages(Stages, mode);
-        if (CpuPoints.Count == 0) CpuPoints = ExtractPointsFromStages(Stages, gpu: false);
+        if (CpuPoints.Count == 0)
+        {
+            CpuPoints = ExtractPointsFromStages(Stages, gpu: false, out int cpuLead);
+            LeadInCpuBoostPercent = Math.Max(LeadInCpuBoostPercent, cpuLead);
+        }
         else CpuPoints = NormalizePoints(CpuPoints);
-        if (GpuPoints.Count == 0) GpuPoints = ExtractPointsFromStages(Stages, gpu: true);
+        if (GpuPoints.Count == 0)
+        {
+            GpuPoints = ExtractPointsFromStages(Stages, gpu: true, out int gpuLead);
+            LeadInGpuBoostPercent = Math.Max(LeadInGpuBoostPercent, gpuLead);
+        }
         else GpuPoints = NormalizePoints(GpuPoints);
     }
 
-    public static List<FanControlPoint> ExtractPointsFromStages(FanStage[] stages, bool gpu)
+    public static List<FanControlPoint> ExtractPointsFromStages(FanStage[] stages, bool gpu) =>
+        ExtractPointsFromStages(stages, gpu, out _);
+
+    public static List<FanControlPoint> ExtractPointsFromStages(FanStage[] stages, bool gpu, out int leadInBoostPercent)
     {
+        leadInBoostPercent = stages.Length > 0 ? Math.Clamp(stages[0].BoostPercent(gpu), 0, 100) : 0;
         var points = new List<FanControlPoint>(MaxControlPointsPerFan);
         for (int i = 0; i < stages.Length - 1 && points.Count < MaxControlPointsPerFan; i++)
         {
@@ -342,6 +360,8 @@ public static class FanCurveStorage
             profile.UseSlider = cfg.Fans.UseSlider;
             profile.ManualCpuBoostPercent = fanMode.ManualCpuBoostPercent;
             profile.ManualGpuBoostPercent = fanMode.ManualGpuBoostPercent;
+            profile.LeadInCpuBoostPercent = fanMode.LeadInCpuBoostPercent;
+            profile.LeadInGpuBoostPercent = fanMode.LeadInGpuBoostPercent;
             if (fanMode.Stages is { Length: > 0 } stages)
                 profile.Stages = stages.Select(stage => stage?.ToFanStage() ?? new FanStage
                 {
@@ -352,12 +372,18 @@ public static class FanCurveStorage
             if (fanMode.CpuPoints is { Length: > 0 } cpuPts)
                 profile.CpuPoints = cpuPts.Where(p => p is not null).Select(p => p.ToControlPoint()).ToList();
             else if (fanMode.Stages is { Length: > 0 })
-                profile.CpuPoints = FanCurveProfile.ExtractPointsFromStages(profile.Stages, gpu: false);
+            {
+                profile.CpuPoints = FanCurveProfile.ExtractPointsFromStages(profile.Stages, gpu: false, out int cpuLead);
+                profile.LeadInCpuBoostPercent = Math.Max(profile.LeadInCpuBoostPercent, cpuLead);
+            }
 
             if (fanMode.GpuPoints is { Length: > 0 } gpuPts)
                 profile.GpuPoints = gpuPts.Where(p => p is not null).Select(p => p.ToControlPoint()).ToList();
             else if (fanMode.Stages is { Length: > 0 })
-                profile.GpuPoints = FanCurveProfile.ExtractPointsFromStages(profile.Stages, gpu: true);
+            {
+                profile.GpuPoints = FanCurveProfile.ExtractPointsFromStages(profile.Stages, gpu: true, out int gpuLead);
+                profile.LeadInGpuBoostPercent = Math.Max(profile.LeadInGpuBoostPercent, gpuLead);
+            }
         }
         catch (Exception ex)
         {
@@ -388,10 +414,11 @@ public static class FanCurveStorage
             fanMode.DecreaseDelaySeconds = saved.DecreaseDelaySeconds;
             fanMode.ManualCpuBoostPercent = saved.ManualCpuBoostPercent;
             fanMode.ManualGpuBoostPercent = saved.ManualGpuBoostPercent;
+            fanMode.LeadInCpuBoostPercent = saved.LeadInCpuBoostPercent;
+            fanMode.LeadInGpuBoostPercent = saved.LeadInGpuBoostPercent;
             fanMode.CpuPoints = saved.CpuPoints.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();
             fanMode.GpuPoints = saved.GpuPoints.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();
-            fanMode.Stages = saved.Stages.Select(stage =>
-                new PreySense.Core.Configuration.FanStageConfig(stage)).ToArray();
+            fanMode.Stages = null;
         });
     }
 }

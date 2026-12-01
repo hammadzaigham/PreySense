@@ -56,15 +56,15 @@ public sealed class FanCurveFollower
         {
             cpuStage = FollowPoints(actualCpu, profile.CpuPoints, _cpuStage, clampedHyst);
             gpuStage = FollowPoints(actualGpu, profile.GpuPoints, _gpuStage, clampedHyst);
-            rawCpuBoost = PointBoostForStage(profile.CpuPoints, cpuStage);
-            rawGpuBoost = PointBoostForStage(profile.GpuPoints, gpuStage);
+            rawCpuBoost = PointBoostForStage(profile.CpuPoints, cpuStage, profile.LeadInCpuBoostPercent);
+            rawGpuBoost = PointBoostForStage(profile.GpuPoints, gpuStage, profile.LeadInGpuBoostPercent);
         }
         else
         {
             int effectiveCpu = UpdateEffectiveTemp(actualCpu, ref _cpuEffectiveTemp, clampedHyst);
             int effectiveGpu = UpdateEffectiveTemp(actualGpu, ref _gpuEffectiveTemp, clampedHyst);
-            rawCpuBoost = EvaluateSingleContinuousPoints(effectiveCpu, actualCpu, profile.CpuPoints, gpu: false, factoryTable, out cpuStage);
-            rawGpuBoost = EvaluateSingleContinuousPoints(effectiveGpu, actualGpu, profile.GpuPoints, gpu: true, factoryTable, out gpuStage);
+            rawCpuBoost = EvaluateSingleContinuousPoints(effectiveCpu, actualCpu, profile.CpuPoints, profile.LeadInCpuBoostPercent, gpu: false, factoryTable, out cpuStage);
+            rawGpuBoost = EvaluateSingleContinuousPoints(effectiveGpu, actualGpu, profile.GpuPoints, profile.LeadInGpuBoostPercent, gpu: true, factoryTable, out gpuStage);
         }
 
         _cpuStage = cpuStage;
@@ -155,20 +155,20 @@ public sealed class FanCurveFollower
         int effectiveTemp,
         int actualTemp,
         IReadOnlyList<FanControlPoint> points,
+        int leadInBoostPercent,
         bool gpu,
         FactoryFanTable? factoryTable,
         out int nearestStage)
     {
-        if (points.Count == 0)
+        int leadInBoost = Math.Clamp(leadInBoostPercent, 0, 100);
+        if (points.Count == 0 || effectiveTemp < points[0].TempC)
         {
             nearestStage = 0;
-            return 0;
-        }
-
-        if (effectiveTemp < points[0].TempC)
-        {
-            nearestStage = 0;
-            return 0;
+            if (factoryTable is null || leadInBoost == 0)
+                return leadInBoost;
+            int leadInRpm = factoryTable.EstimateCustomTargetRpm(0, leadInBoost, gpu);
+            int floor = factoryTable.GetSelectableRpmRange(actualTemp, gpu).FactoryRpm;
+            return factoryTable.EstimateBoostPercentAtTemperature(actualTemp, Math.Max(leadInRpm, floor), gpu);
         }
 
         nearestStage = 0;
@@ -215,18 +215,21 @@ public sealed class FanCurveFollower
         return 0;
     }
 
+    private static bool Cooled(int temperature, int rise, int hysteresisCelsius) =>
+        rise >= FanStage.DisabledTripCelsius || (hysteresisCelsius <= 0 ? temperature < rise : temperature <= rise - hysteresisCelsius);
+
     private static int FollowPoints(int temperature, IReadOnlyList<FanControlPoint> points, int current, int hysteresisCelsius)
     {
         if (points.Count == 0) return 0;
         int stage = Math.Clamp(current, 0, points.Count);
         while (stage < points.Count && temperature >= points[stage].TempC) stage++;
-        while (stage > 0 && temperature <= points[stage - 1].TempC - hysteresisCelsius) stage--;
+        while (stage > 0 && Cooled(temperature, points[stage - 1].TempC, hysteresisCelsius)) stage--;
         return stage;
     }
 
-    private static int PointBoostForStage(IReadOnlyList<FanControlPoint> points, int stage)
+    private static int PointBoostForStage(IReadOnlyList<FanControlPoint> points, int stage, int leadInBoostPercent)
     {
-        if (points.Count == 0 || stage <= 0) return 0;
+        if (points.Count == 0 || stage <= 0) return Math.Clamp(leadInBoostPercent, 0, 100);
         int idx = Math.Min(stage - 1, points.Count - 1);
         return Math.Clamp(points[idx].BoostPercent, 0, 100);
     }
@@ -307,8 +310,6 @@ public sealed class FanCurveFollower
     }
 
     private static bool Reached(int temperature, int rise) => rise < FanStage.DisabledTripCelsius && temperature >= rise;
-    private static bool Cooled(int temperature, int rise, int hysteresisCelsius) =>
-        rise >= FanStage.DisabledTripCelsius || temperature <= rise - hysteresisCelsius;
     private static int Follow(int temperature, FanStage[] stages, bool gpu, int current, int hysteresisCelsius)
     {
         int stage = Math.Clamp(current, 0, stages.Length - 1);

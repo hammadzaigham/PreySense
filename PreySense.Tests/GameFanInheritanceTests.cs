@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Xml.Linq;
 using PreySense.Core.Configuration;
 using PreySense.Core.Games;
 using PreySense.Core.Services;
@@ -15,7 +16,9 @@ namespace PreySense.Tests;
 [DoNotParallelize]
 public class GameFanInheritanceTests
 {
-    private static (MainViewModel Vm, MockHardwareService Hardware, PreySenseConfig OriginalConfig) CreateTestHarness(byte initialMode = 1)
+    private static (MainViewModel Vm, MockHardwareService Hardware, PreySenseConfig OriginalConfig) CreateTestHarness(
+        byte initialMode = 1,
+        MockHardwareService? hardwareOverride = null)
     {
         var store = ConfigurationService.Instance;
         var original = store.GetCurrent();
@@ -39,9 +42,10 @@ public class GameFanInheritanceTests
         store.Save(cfg);
 
         var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
-        var hardware = new MockHardwareService();
+        var hardware = hardwareOverride ?? new MockHardwareService();
         void Set(string name, object value) => typeof(MainViewModel).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, value);
         Set("_hw", hardware);
+        Set("_dispatcher", System.Windows.Threading.Dispatcher.CurrentDispatcher);
         Set("_modeSwitchGate", new SemaphoreSlim(1, 1));
         Set("_modeSwitchLock", new object());
         Set("_exclusiveGameSession", new GameSessionCoordinator());
@@ -186,5 +190,78 @@ public class GameFanInheritanceTests
         Assert.IsFalse(profiles[0]!["ApplyFanOverride"]!.GetValue<bool>());
         Assert.IsTrue(profiles[1]!["ApplyFanOverride"]!.GetValue<bool>());
         Assert.IsTrue(profiles[2]!["ApplyFanOverride"]!.GetValue<bool>());
+    }
+
+    private sealed class FailingFanHardware : MockHardwareService, IHardwareService
+    {
+        public bool FailFanWrites { get; set; }
+        public new bool SetFanMode(byte cpuMode, byte gpuMode) => !FailFanWrites;
+        public new bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage) => !FailFanWrites;
+    }
+
+    [TestMethod]
+    public async Task QuickTuningModeSwitch_InheritFalse_InheritsNewModeFanProfile()
+    {
+        var (vm, _, original) = CreateTestHarness(initialMode: 1);
+        try
+        {
+            var game = new GameProfile
+            {
+                ExecutablePath = @"C:\Games\Test\game.exe",
+                DisplayName = "Test Game",
+                PowerMode = 1,
+                ApplyFanOverride = false,
+                FanMode = FanControlMode.Auto
+            };
+
+            Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, DateTime.UtcNow, game.ExecutablePath)));
+            Assert.AreEqual(FanControlMode.Auto, GetRunningFanProfile(vm)?.ControlMode);
+
+            long gen = vm.ExclusiveGameSession.Generation;
+            Assert.IsNull(await vm.ApplyQuickTuningAsync(gen, new(PowerMode: 5)));
+            Assert.AreEqual((byte)5, vm.ActivePowerMode);
+            Assert.AreEqual(FanControlMode.Custom, GetRunningFanProfile(vm)?.ControlMode);
+            Assert.IsFalse(vm.GetQuickTuningState(gen)!.ApplyFanOverride);
+        }
+        finally { Cleanup(vm, original); }
+    }
+
+    [TestMethod]
+    public async Task QuickTuningFailedFanWrite_DoesNotMarkOverrideAsApplied()
+    {
+        var hardware = new FailingFanHardware();
+        var (vm, _, original) = CreateTestHarness(initialMode: 1, hardwareOverride: hardware);
+        try
+        {
+            var game = new GameProfile
+            {
+                ExecutablePath = @"C:\Games\Test\game.exe",
+                DisplayName = "Test Game",
+                PowerMode = 1,
+                ApplyFanOverride = false,
+                FanMode = FanControlMode.Auto
+            };
+
+            Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, DateTime.UtcNow, game.ExecutablePath)));
+            long gen = vm.ExclusiveGameSession.Generation;
+
+            hardware.FailFanWrites = true;
+            string? error = await vm.ApplyQuickTuningAsync(gen, new(ApplyFanOverride: true, FanMode: FanControlMode.Max));
+            Assert.IsNotNull(error);
+            Assert.IsFalse(vm.GetQuickTuningState(gen)!.ApplyFanOverride);
+        }
+        finally { Cleanup(vm, original); }
+    }
+
+    [TestMethod]
+    public void MainWindowXaml_HasShowInTaskbarTrue()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "PreySense.slnx")))
+            dir = dir.Parent;
+        Assert.IsNotNull(dir, "Could not locate repository root.");
+
+        var doc = XDocument.Load(Path.Combine(dir.FullName, "PreySense.Frontend", "MainWindow.xaml"));
+        Assert.AreEqual("True", doc.Root?.Attribute("ShowInTaskbar")?.Value);
     }
 }

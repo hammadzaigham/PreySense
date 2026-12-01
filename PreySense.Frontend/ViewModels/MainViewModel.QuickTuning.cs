@@ -199,7 +199,8 @@ public partial class MainViewModel
                     int? overridePl2 = hadApplyCpuLimits ? current.CpuPl2Watts : null;
                     bool hadApplyGpuLimits = current.ApplyGpuLimits;
                     int? overrideGpu = hadApplyGpuLimits ? current.GpuPowerLimitWatts : null;
-                    var selectedFanMode = _quickTuningEdits.FanMode;
+                    bool hadApplyFanOverride = current.ApplyFanOverride;
+                    FanControlMode? selectedFanMode = hadApplyFanOverride ? current.FanMode : null;
 
                     _quickTuningBoostPolicyMayHaveChanged |= IsModeCpuBoostTuningEnabled(mode) || hadApplyCpuBoost;
                     if (!await SwitchGameModeAsync(mode))
@@ -216,14 +217,16 @@ public partial class MainViewModel
                         CpuPl2Watts: overridePl2,
                         ApplyGpuLimits: hadApplyGpuLimits,
                         GpuPowerLimitWatts: overrideGpu,
+                        ApplyFanOverride: hadApplyFanOverride,
                         FanMode: selectedFanMode);
 
                     if (!IsQuickTuningSessionCurrent(generation))
                         return LocalizationService.Get("Could_not_apply");
 
-                    await ApplyTemporaryFanModeAsync(mode,
-                        selectedFanMode ?? _exclusiveGameSession.ActiveProfile?.FanMode ?? FanControlMode.Auto,
-                        CancellationToken.None);
+                    if (hadApplyFanOverride && selectedFanMode is { } overrideFan)
+                        await ApplyTemporaryFanModeAsync(mode, overrideFan, CancellationToken.None);
+                    else
+                        await Task.Run(RestoreFanMode);
 
                     current = GetQuickTuningState(generation) ?? current;
 
@@ -362,8 +365,17 @@ public partial class MainViewModel
 
                 if (change.ApplyFanOverride == false)
                 {
+                    var prevEdits = _quickTuningEdits;
                     _quickTuningEdits = _quickTuningEdits with { ApplyFanOverride = false, FanMode = null };
                     await Task.Run(RestoreFanMode);
+                    lock (_fanControlGate)
+                    {
+                        if (_fanWriteFailed)
+                        {
+                            _quickTuningEdits = prevEdits;
+                            return LocalizationService.Get("Could_not_apply");
+                        }
+                    }
                 }
                 else if (change.ApplyFanOverride == true || change.FanMode.HasValue)
                 {
@@ -371,8 +383,8 @@ public partial class MainViewModel
                         ?? _quickTuningEdits.FanMode
                         ?? _exclusiveGameSession.ActiveProfile?.FanMode
                         ?? FanControlMode.Auto;
-                    _quickTuningEdits = _quickTuningEdits with { ApplyFanOverride = true, FanMode = targetFan };
                     await ApplyTemporaryFanModeAsync(current.PowerMode, targetFan, CancellationToken.None);
+                    _quickTuningEdits = _quickTuningEdits with { ApplyFanOverride = true, FanMode = targetFan };
                 }
 
                 _exclusiveGameSession.MarkTemporaryOverride();
