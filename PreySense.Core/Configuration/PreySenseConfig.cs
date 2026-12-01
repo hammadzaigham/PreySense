@@ -161,6 +161,9 @@ namespace PreySense.Core.Configuration
         /// <summary>Whether hardware tuning controls are enabled.</summary>
         public bool HardwareTuningEnabled { get; set; } = false;
 
+        /// <summary>Whether verbose debug logging is enabled.</summary>
+        public bool DebugLogging { get; set; } = false;
+
         public DateTimeOffset? LastUpdateCheckUtc { get; set; }
 
         public string? SkippedUpdateVersion { get; set; }

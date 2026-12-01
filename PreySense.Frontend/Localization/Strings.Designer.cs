@@ -100,7 +100,10 @@ public static class Strings
     public static string Charcoal => Get(nameof(Charcoal));
     public static string Check_for_Updates => Get(nameof(Check_for_Updates));
     public static string Choose_a_CPU_boost_option => Get(nameof(Choose_a_CPU_boost_option));
+    public static string Clear => Get(nameof(Clear));
     public static string Clear_Cache => Get(nameof(Clear_Cache));
+    public static string Clear_Logs => Get(nameof(Clear_Logs));
+    public static string Clear_all_log_files_question => Get(nameof(Clear_all_log_files_question));
     public static string Click_Scan_Now_to_search_your_configured_folders => Get(nameof(Click_Scan_Now_to_search_your_configured_folders));
     public static string Clock => Get(nameof(Clock));
     public static string Close => Get(nameof(Close));
@@ -127,6 +130,7 @@ public static class Strings
     public static string Cyberpunk => Get(nameof(Cyberpunk));
     public static string Cylon_Scanner => Get(nameof(Cylon_Scanner));
     public static string Dark => Get(nameof(Dark));
+    public static string Debug_Logging => Get(nameof(Debug_Logging));
     public static string Deep_Violet => Get(nameof(Deep_Violet));
     public static string Delta => Get(nameof(Delta));
     public static string Deselect_All => Get(nameof(Deselect_All));
@@ -252,6 +256,7 @@ public static class Strings
     public static string Lighting_Mode => Get(nameof(Lighting_Mode));
     public static string Lighting_Settings => Get(nameof(Lighting_Settings));
     public static string Lightning_Storm => Get(nameof(Lightning_Storm));
+    public static string Logging => Get(nameof(Logging));
     public static string Logo => Get(nameof(Logo));
     public static string MUX_DDS => Get(nameof(MUX_DDS));
     public static string Manual => Get(nameof(Manual));
@@ -292,6 +297,7 @@ public static class Strings
     public static string Open => Get(nameof(Open));
     public static string Open_Game_Folder => Get(nameof(Open_Game_Folder));
     public static string Open_Games => Get(nameof(Open_Games));
+    public static string Open_Logs => Get(nameof(Open_Logs));
     public static string Optimus => Get(nameof(Optimus));
     public static string Optional => Get(nameof(Optional));
     public static string Orientation => Get(nameof(Orientation));

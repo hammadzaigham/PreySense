@@ -100,6 +100,8 @@ namespace PreySense.Frontend
             }
 
             Services.LocalizationService.Initialize();
+            Core.Configuration.ConfigurationService.Instance.ConfigurationChanged += OnConfigurationChanged;
+            AppLogger.SetDebugLogging(Core.Configuration.ConfigurationService.Instance.GetCurrent().General.DebugLogging);
             Services.ThemeManager.LoadAndApply();
             Services.DashboardNavigationFocus.Initialize();
 
@@ -171,6 +173,12 @@ namespace PreySense.Frontend
                 mainWindow.ShowDashboard();
             }
             _startupCompleted = true;
+            AppLogger.Info($"PreySense {typeof(App).Assembly.GetName().Version} started (minimized={startMinimized}).");
+        }
+
+        private static void OnConfigurationChanged(object? sender, Core.Configuration.ConfigurationChangeEventArgs e)
+        {
+            AppLogger.SetDebugLogging(e.Snapshot.General.DebugLogging);
         }
 
         protected override void OnExit(ExitEventArgs e)
@@ -190,6 +198,8 @@ namespace PreySense.Frontend
             catch (Exception ex) { AppLogger.Error($"Application exit cleanup failed: {ex}"); }
             finally
             {
+                AppLogger.Info("PreySense shutting down.");
+                Core.Configuration.ConfigurationService.Instance.ConfigurationChanged -= OnConfigurationChanged;
                 AppLogger.Shutdown();
                 try { _showAppThread?.Join(250); } catch { }
                 _startupBackgroundCts?.Dispose();

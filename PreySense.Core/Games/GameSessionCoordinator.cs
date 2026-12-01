@@ -81,6 +81,8 @@ public sealed class GameSessionCoordinator
                 else
                     _phase = restored ? GameSessionPhase.Active : GameSessionPhase.RecoveryRequired;
             }
+            if (!restored)
+                AppLogger.Warn("Game session restoration failed; recovery required.");
         }
     }
 
@@ -184,7 +186,10 @@ public sealed class GameSessionCoordinator
         }
 
         if (begun)
+        {
+            AppLogger.Info($"Game session started: {profile.DisplayName} (PID {processId}).");
             SessionActiveChanged?.Invoke(this, true);
+        }
         return begun;
     }
 
@@ -258,7 +263,10 @@ public sealed class GameSessionCoordinator
         }
 
         if (wasActive)
+        {
+            AppLogger.Info("Game session ended.");
             SessionActiveChanged?.Invoke(this, false);
+        }
         return captured;
     }
 

@@ -1432,4 +1432,22 @@
   <data name="Keyboard_Lighting" xml:space="preserve">
     <value>Klavye Aydınlatması</value>
   </data>
+  <data name="Logging" xml:space="preserve">
+    <value>Günlükleme</value>
+  </data>
+  <data name="Debug_Logging" xml:space="preserve">
+    <value>Hata Ayıklama Günlüğü</value>
+  </data>
+  <data name="Open_Logs" xml:space="preserve">
+    <value>Günlükleri Aç</value>
+  </data>
+  <data name="Clear_Logs" xml:space="preserve">
+    <value>Günlükleri Temizle</value>
+  </data>
+  <data name="Clear_all_log_files_question" xml:space="preserve">
+    <value>Tüm günlük dosyaları temizlensin mi?</value>
+  </data>
+  <data name="Clear" xml:space="preserve">
+    <value>Temizle</value>
+  </data>
 </root>

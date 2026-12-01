@@ -1432,4 +1432,22 @@
   <data name="Keyboard_Lighting" xml:space="preserve">
     <value>कीबोर्ड लाइटिंग</value>
   </data>
+  <data name="Logging" xml:space="preserve">
+    <value>लॉगिंग</value>
+  </data>
+  <data name="Debug_Logging" xml:space="preserve">
+    <value>डीबग लॉगिंग</value>
+  </data>
+  <data name="Open_Logs" xml:space="preserve">
+    <value>लॉग खोलें</value>
+  </data>
+  <data name="Clear_Logs" xml:space="preserve">
+    <value>लॉग साफ़ करें</value>
+  </data>
+  <data name="Clear_all_log_files_question" xml:space="preserve">
+    <value>सभी लॉग फ़ाइलें साफ़ करें?</value>
+  </data>
+  <data name="Clear" xml:space="preserve">
+    <value>साफ़ करें</value>
+  </data>
 </root>

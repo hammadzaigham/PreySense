@@ -1432,4 +1432,22 @@
   <data name="Keyboard_Lighting" xml:space="preserve">
     <value>键盘灯效</value>
   </data>
+  <data name="Logging" xml:space="preserve">
+    <value>日志记录</value>
+  </data>
+  <data name="Debug_Logging" xml:space="preserve">
+    <value>调试日志</value>
+  </data>
+  <data name="Open_Logs" xml:space="preserve">
+    <value>打开日志</value>
+  </data>
+  <data name="Clear_Logs" xml:space="preserve">
+    <value>清除日志</value>
+  </data>
+  <data name="Clear_all_log_files_question" xml:space="preserve">
+    <value>清除所有日志文件？</value>
+  </data>
+  <data name="Clear" xml:space="preserve">
+    <value>清除</value>
+  </data>
 </root>

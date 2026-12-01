@@ -347,12 +347,12 @@ public static class UpdateCheckService
         }
         catch (HttpRequestException ex)
         {
-            AppLogger.Log($"Update check network error: {ex.Message}");
+            AppLogger.Warn($"Update check network error: {ex.Message}");
             return Fail(Loc("Update_Error_Offline", "Could not connect to GitHub. Check your internet connection and try again."));
         }
         catch (Exception ex)
         {
-            AppLogger.Log($"Update check failed: {ex.Message}");
+            AppLogger.Error("Update check failed", ex);
             return Fail(Loc("Update_Error_Generic", "Unable to check for updates right now."));
         }
         finally
@@ -469,13 +469,13 @@ public static class UpdateCheckService
         catch (HttpRequestException ex)
         {
             TryDeleteFile(partPath);
-            AppLogger.Log($"Update download error: {ex.Message}");
+            AppLogger.Warn($"Update download network error: {ex.Message}");
             return Fail(Loc("Update_Error_Interrupted", "The update download was interrupted. Please try again."));
         }
         catch (Exception ex)
         {
             TryDeleteFile(partPath);
-            AppLogger.Log($"Update download failed: {ex.Message}");
+            AppLogger.Error("Update download failed", ex);
             return Fail(Loc("Update_Error_DownloadGeneric", "Failed to download the update package."));
         }
         finally

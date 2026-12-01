@@ -1432,4 +1432,22 @@
   <data name="Keyboard_Lighting" xml:space="preserve">
     <value>Éclairage du clavier</value>
   </data>
+  <data name="Logging" xml:space="preserve">
+    <value>Journalisation</value>
+  </data>
+  <data name="Debug_Logging" xml:space="preserve">
+    <value>Journalisation de débogage</value>
+  </data>
+  <data name="Open_Logs" xml:space="preserve">
+    <value>Ouvrir les journaux</value>
+  </data>
+  <data name="Clear_Logs" xml:space="preserve">
+    <value>Effacer les journaux</value>
+  </data>
+  <data name="Clear_all_log_files_question" xml:space="preserve">
+    <value>Effacer tous les fichiers journaux ?</value>
+  </data>
+  <data name="Clear" xml:space="preserve">
+    <value>Effacer</value>
+  </data>
 </root>

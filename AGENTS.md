@@ -31,6 +31,13 @@
 - No separate databases, secrets files, custom themes or redundant configuration systems.
 - See docs/configuration_json.md for the current schema and supported upgrade baseline.
 
+## Logging
+
+- Log meaningful lifecycle, hardware, game-session, update, and error events only; never log continuous telemetry ticks, polls, raw input, or frame loops.
+- Keep logging asynchronous, bounded, and lightweight via `AppLogger`; gate verbose `Debug` formatting behind `AppLogger.IsDebugEnabled` or `AppLogger.Debug(Func<string>)`.
+- Include error codes and concise context on failure; do not silently swallow unexpected exceptions or duplicate logs across layers.
+- Never log credentials, tokens, API keys, serial numbers, unique device IDs, or personal paths.
+
 ## UI
 
 - Read DESIGN.md before UI changes.

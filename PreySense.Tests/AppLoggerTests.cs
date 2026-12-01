@@ -1,0 +1,250 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using PreySense.Core.Configuration;
+
+namespace PreySense.Tests;
+
+[TestClass]
+public class AppLoggerTests
+{
+    private static string CreateTempDir()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "PreySense_AppLoggerTests_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        return path;
+    }
+
+    private static string ReadLogText(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    }
+
+    private static void SafeDeleteDir(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+                Directory.Delete(path, recursive: true);
+        }
+        catch
+        {
+        }
+    }
+
+    [TestMethod]
+    public void SeverityFiltering_SkipsDebugByDefault_AndAvoidsFormatting()
+    {
+        string dir = CreateTempDir();
+        try
+        {
+            using var logger = new RollingFileLogger(dir, rateLimitWindow: TimeSpan.Zero);
+            Assert.AreEqual(LogLevel.Information, logger.MinimumLevel);
+            Assert.IsFalse(logger.IsDebugEnabled);
+
+            bool factoryCalled = false;
+            logger.Log(LogLevel.Debug, "should-not-write");
+            if (logger.IsDebugEnabled)
+            {
+                factoryCalled = true;
+                logger.Log(LogLevel.Debug, "expensive");
+            }
+            logger.Log(LogLevel.Information, "info-entry");
+            logger.Log(LogLevel.Warning, "warn-entry");
+            logger.Flush(TimeSpan.FromSeconds(2));
+
+            Assert.IsFalse(factoryCalled);
+            string content = ReadLogText(logger.ActiveLogFilePath);
+            Assert.IsFalse(content.Contains("should-not-write", StringComparison.Ordinal));
+            Assert.IsTrue(content.Contains("[INF] info-entry", StringComparison.Ordinal));
+            Assert.IsTrue(content.Contains("[WRN] warn-entry", StringComparison.Ordinal));
+
+            logger.MinimumLevel = LogLevel.Debug;
+            Assert.IsTrue(logger.IsDebugEnabled);
+            logger.Log(LogLevel.Debug, "debug-now-enabled");
+            logger.Flush(TimeSpan.FromSeconds(2));
+
+            content = ReadLogText(logger.ActiveLogFilePath);
+            Assert.IsTrue(content.Contains("[DBG] debug-now-enabled", StringComparison.Ordinal));
+        }
+        finally
+        {
+            SafeDeleteDir(dir);
+        }
+    }
+
+    [TestMethod]
+    public void RotationAndRetention_EnforcesMaxFilesAndReusesActiveFileAcrossRestarts()
+    {
+        string dir = CreateTempDir();
+        try
+        {
+            // First session writes a small entry; second session reuses the same file.
+            using (var logger1 = new RollingFileLogger(dir, maxFileBytes: 512, maxFiles: 5, rateLimitWindow: TimeSpan.Zero))
+            {
+                logger1.Log(LogLevel.Information, "session-1-entry");
+                logger1.Flush(TimeSpan.FromSeconds(2));
+            }
+
+            string activePath = Path.Combine(dir, RollingFileLogger.DefaultLogFileName);
+            Assert.IsTrue(File.Exists(activePath));
+            long sizeAfterSession1 = new FileInfo(activePath).Length;
+
+            using (var logger2 = new RollingFileLogger(dir, maxFileBytes: 512, maxFiles: 5, rateLimitWindow: TimeSpan.Zero))
+            {
+                logger2.Log(LogLevel.Information, "session-2-entry");
+                logger2.Flush(TimeSpan.FromSeconds(2));
+
+                string afterReuse = ReadLogText(activePath);
+                Assert.IsTrue(afterReuse.Contains("session-1-entry", StringComparison.Ordinal));
+                Assert.IsTrue(afterReuse.Contains("session-2-entry", StringComparison.Ordinal));
+                Assert.IsGreaterThan(sizeAfterSession1, new FileInfo(activePath).Length);
+
+                // Write enough lines to trigger multiple rotations beyond maxFiles=5.
+                for (int i = 0; i < 45; i++)
+                    logger2.Log(LogLevel.Information, $"rotation-payload-line-{i:D2}-" + new string('X', 60));
+
+                logger2.Flush(TimeSpan.FromSeconds(3));
+            }
+
+            var logFiles = Directory.GetFiles(dir, "preysense*.log");
+            Assert.IsLessThanOrEqualTo(5, logFiles.Length);
+            Assert.IsTrue(File.Exists(activePath));
+            Assert.IsTrue(File.Exists(Path.Combine(dir, "preysense.1.log")));
+            Assert.IsFalse(File.Exists(Path.Combine(dir, "preysense.5.log")));
+        }
+        finally
+        {
+            SafeDeleteDir(dir);
+        }
+    }
+
+    [TestMethod]
+    public void Sanitization_RedactsSecretsPathsAndSerialsInLogsAndRecentIssues()
+    {
+        string dir = CreateTempDir();
+        try
+        {
+            using var logger = new RollingFileLogger(dir, rateLimitWindow: TimeSpan.Zero);
+            logger.Log(LogLevel.Error,
+                @"Failed loading C:\Users\TestUser\AppData\Local\PreySense\preysense.json " +
+                @"steamgriddb_api_key=sgdb_secret_987654 Authorization: Bearer tok_secret_abc " +
+                @"SerialNumber=SN123456789 --api-key cli_secret_xyz");
+            logger.Flush(TimeSpan.FromSeconds(2));
+
+            string content = ReadLogText(logger.ActiveLogFilePath);
+            Assert.IsFalse(content.Contains("TestUser", StringComparison.OrdinalIgnoreCase));
+            Assert.IsFalse(content.Contains("sgdb_secret_987654", StringComparison.Ordinal));
+            Assert.IsFalse(content.Contains("tok_secret_abc", StringComparison.Ordinal));
+            Assert.IsFalse(content.Contains("SN123456789", StringComparison.Ordinal));
+            Assert.IsFalse(content.Contains("cli_secret_xyz", StringComparison.Ordinal));
+
+            var recent = logger.GetRecentWarningsAndErrors(5);
+            Assert.HasCount(1, recent);
+            Assert.IsFalse(recent[0].Contains("sgdb_secret_987654", StringComparison.Ordinal));
+            Assert.IsFalse(recent[0].Contains("TestUser", StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            SafeDeleteDir(dir);
+        }
+    }
+
+    [TestMethod]
+    public async Task ConcurrentLogging_AndBoundedOverflow_NeverDeadlocksOrThrows()
+    {
+        string dir = CreateTempDir();
+        try
+        {
+            using var logger = new RollingFileLogger(dir, queueCapacity: 32, rateLimitWindow: TimeSpan.Zero);
+            var tasks = Enumerable.Range(0, 8).Select(worker => Task.Run(() =>
+            {
+                for (int i = 0; i < 100; i++)
+                    logger.Log(LogLevel.Information, $"worker-{worker}-msg-{i}");
+            })).ToArray();
+
+            await Task.WhenAll(tasks);
+            Assert.IsTrue(logger.Flush(TimeSpan.FromSeconds(5)));
+
+            string content = ReadLogText(logger.ActiveLogFilePath);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(content));
+        }
+        finally
+        {
+            SafeDeleteDir(dir);
+        }
+    }
+
+    [TestMethod]
+    public void WriteFailures_FallBackGracefullyAndNeverThrow()
+    {
+        string tempRoot = CreateTempDir();
+        string fileBlockingPrimaryDir = Path.Combine(tempRoot, "not-a-directory");
+        File.WriteAllText(fileBlockingPrimaryDir, "occupy-path");
+        string fallbackDir = Path.Combine(tempRoot, "fallback-logs");
+
+        try
+        {
+            using var logger = new RollingFileLogger(fileBlockingPrimaryDir, fallbackDir, rateLimitWindow: TimeSpan.Zero);
+            logger.Log(LogLevel.Error, "fallback-write-test");
+            Assert.IsTrue(logger.Flush(TimeSpan.FromSeconds(2)));
+
+            Assert.AreEqual(fallbackDir, logger.ActiveDirectory);
+            Assert.IsTrue(File.Exists(logger.ActiveLogFilePath));
+            Assert.IsTrue(ReadLogText(logger.ActiveLogFilePath).Contains("fallback-write-test", StringComparison.Ordinal));
+
+            // Both primary and fallback blocked: must not throw.
+            string blockedFallback = Path.Combine(tempRoot, "also-blocked");
+            File.WriteAllText(blockedFallback, "occupy");
+            using var disabledLogger = new RollingFileLogger(fileBlockingPrimaryDir, blockedFallback, rateLimitWindow: TimeSpan.Zero);
+            disabledLogger.Log(LogLevel.Error, "unwritable-sink-entry");
+            Assert.IsTrue(disabledLogger.Flush(TimeSpan.FromSeconds(2)));
+        }
+        finally
+        {
+            SafeDeleteDir(tempRoot);
+        }
+    }
+
+    [TestMethod]
+    public void RateLimiting_SuppressesRepeatedWarnings_AndClearRemovesLogs()
+    {
+        string dir = CreateTempDir();
+        try
+        {
+            DateTimeOffset now = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+            using var logger = new RollingFileLogger(
+                dir,
+                rateLimitWindow: TimeSpan.FromSeconds(10),
+                utcNow: () => now);
+
+            for (int i = 0; i < 5; i++)
+                logger.Log(LogLevel.Warning, "repeated-ec-warning");
+
+            now = now.AddSeconds(15);
+            logger.Log(LogLevel.Warning, "repeated-ec-warning");
+            logger.Flush(TimeSpan.FromSeconds(2));
+
+            string content = ReadLogText(logger.ActiveLogFilePath);
+            Assert.IsTrue(content.Contains("(suppressed 4 similar)", StringComparison.Ordinal));
+
+            logger.Clear();
+            Assert.IsEmpty(Directory.GetFiles(dir, "preysense*.log"));
+            Assert.IsEmpty(logger.GetRecentWarningsAndErrors(5));
+        }
+        finally
+        {
+            SafeDeleteDir(dir);
+        }
+    }
+
+    [TestMethod]
+    public void ConfigDefault_DebugLoggingIsFalse()
+    {
+        var config = new PreySenseConfig();
+        Assert.IsFalse(config.General.DebugLogging);
+    }
+}
