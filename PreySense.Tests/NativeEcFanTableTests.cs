@@ -1,3 +1,4 @@
+using PreySense.Core.Configuration;
 using PreySense.Mode;
 
 namespace PreySense.Tests;
