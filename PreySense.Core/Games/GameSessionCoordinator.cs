@@ -19,8 +19,8 @@ public sealed record GlobalTuningSnapshot
     public CpuBoostPolicySnapshot? CpuBoostPolicy { get; init; }
     public int? GpuPowerLimitWatts { get; init; }
     public FanControlMode FanMode { get; init; } = FanControlMode.Auto;
-    public int ManualCpuFanDutyPercent { get; init; } = 50;
-    public int ManualGpuFanDutyPercent { get; init; } = 50;
+    public int ManualCpuFanBoostPercent { get; init; } = 0;
+    public int ManualGpuFanBoostPercent { get; init; } = 0;
     public bool FanCustomUseSlider { get; init; }
 }
 

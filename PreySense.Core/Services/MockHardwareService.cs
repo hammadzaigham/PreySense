@@ -56,6 +56,23 @@ namespace PreySense.Core.Services
             return true;
         }
 
+        public FanReferenceIdentity FanReferenceIdentity { get; set; } =
+            new("Predator PHN16S-71", "V1.28", "1.08");
+        public bool CoolBoostSupported { get; set; }
+        public bool CoolBoostState { get; set; }
+        public bool NativeFanTableSupported { get; set; }
+
+        public FanReferenceIdentity GetFanReferenceIdentity() => FanReferenceIdentity;
+        public bool IsCoolBoostSupported => CoolBoostSupported;
+        public bool? GetCoolBoostEnabled() => CoolBoostSupported ? CoolBoostState : null;
+        public bool SetCoolBoostEnabled(bool enabled)
+        {
+            if (!CoolBoostSupported) return false;
+            CoolBoostState = enabled;
+            return true;
+        }
+        public bool IsNativeFanTableSupported => NativeFanTableSupported;
+
         public bool SetFanMode(byte cpuMode, byte gpuMode) => true;
 
         public bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage) => true;

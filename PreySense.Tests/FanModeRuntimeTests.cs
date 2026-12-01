@@ -22,8 +22,6 @@ public class FanModeRuntimeTests
     }
     private static FanStage[] FixedDutyStages(int cpuPercent, int gpuPercent)
     {
-        int cpuRpm = cpuPercent * FanStage.CpuMaxRpm / 100;
-        int gpuRpm = gpuPercent * FanStage.GpuMaxRpm / 100;
         var stages = new FanStage[FanCurveProfile.StageCount];
         for (int i = 0; i < stages.Length; i++)
         {
@@ -33,8 +31,8 @@ public class FanModeRuntimeTests
                 CpuFallC = FanStage.DisabledTripCelsius,
                 GpuRiseC = FanStage.DisabledTripCelsius,
                 GpuFallC = FanStage.DisabledTripCelsius,
-                CpuTargetRpm = cpuRpm,
-                GpuTargetRpm = gpuRpm
+                CpuBoostPercent = cpuPercent,
+                GpuBoostPercent = gpuPercent
             };
         }
         return stages;

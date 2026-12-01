@@ -243,10 +243,13 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException(nameof(config.SchemaVersion),
                     $"This build requires SchemaVersion {PreySenseConfig.CurrentSchemaVersion}.");
 
-            if (config.Fans.CpuMaxRpm is < 1 or > 65535)
-                throw new ArgumentOutOfRangeException("Fans.CpuMaxRpm", "CPU maximum fan RPM must be between 1 and 65535.");
-            if (config.Fans.GpuMaxRpm is < 1 or > 65535)
-                throw new ArgumentOutOfRangeException("Fans.GpuMaxRpm", "GPU maximum fan RPM must be between 1 and 65535.");
+            if (config.Fans.Calibration is { } cal)
+            {
+                if (cal.CpuMeasuredMaxRpm is < 1 or > 65535)
+                    throw new ArgumentOutOfRangeException("Fans.Calibration.CpuMeasuredMaxRpm", "CPU measured maximum fan RPM must be between 1 and 65535.");
+                if (cal.GpuMeasuredMaxRpm is < 1 or > 65535)
+                    throw new ArgumentOutOfRangeException("Fans.Calibration.GpuMeasuredMaxRpm", "GPU measured maximum fan RPM must be between 1 and 65535.");
+            }
 
             ValidateModeTuning("Quiet", config.Tuning.Quiet);
             ValidateModeTuning("Eco", config.Tuning.Eco);

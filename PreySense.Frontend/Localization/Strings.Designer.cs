@@ -112,6 +112,7 @@ public static class Strings
     public static string Color_Wave => Get(nameof(Color_Wave));
     public static string Columns => Get(nameof(Columns));
     public static string Configure => Get(nameof(Configure));
+    public static string CoolBoost => Get(nameof(CoolBoost));
     public static string Copied_to_Clipboard => Get(nameof(Copied_to_Clipboard));
     public static string Copy_Report => Get(nameof(Copy_Report));
     public static string Could_not_apply => Get(nameof(Could_not_apply));
@@ -171,6 +172,8 @@ public static class Strings
     public static string Estimated_RPM => Get(nameof(Estimated_RPM));
     public static string Executable_Icon => Get(nameof(Executable_Icon));
     public static string Executable_filter => Get(nameof(Executable_filter));
+    public static string Factory => Get(nameof(Factory));
+    public static string Factory_Reference_At_N_0 => Get(nameof(Factory_Reference_At_N_0));
     public static string Failed_to_launch_game => Get(nameof(Failed_to_launch_game));
     public static string Fall => Get(nameof(Fall));
     public static string Fan_Control => Get(nameof(Fan_Control));
@@ -268,6 +271,7 @@ public static class Strings
     public static string Max_CPU_Fan_RPM => Get(nameof(Max_CPU_Fan_RPM));
     public static string Max_GPU_Fan_RPM => Get(nameof(Max_GPU_Fan_RPM));
     public static string Measure => Get(nameof(Measure));
+    public static string Measure_Fan_RPM => Get(nameof(Measure_Fan_RPM));
     public static string Memory => Get(nameof(Memory));
     public static string Memory_Speed => Get(nameof(Memory_Speed));
     public static string Metrics => Get(nameof(Metrics));
@@ -413,6 +417,7 @@ public static class Strings
     public static string Synthwave => Get(nameof(Synthwave));
     public static string System_Information => Get(nameof(System_Information));
     public static string Tactical_Amber => Get(nameof(Tactical_Amber));
+    public static string Target_RPM => Get(nameof(Target_RPM));
     public static string Temp => Get(nameof(Temp));
     public static string Temperature => Get(nameof(Temperature));
     public static string Temporary_session_tuning => Get(nameof(Temporary_session_tuning));

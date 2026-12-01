@@ -19,10 +19,10 @@ public class FanBoostEditorTests
         foreach (var stage in stages.Skip(1))
         {
             var saved = new FanStageConfig(stage);
-            Assert.AreEqual(40, saved.CpuDutyPercent);
-            Assert.AreEqual(0, saved.GpuDutyPercent);
+            Assert.AreEqual(40, saved.CpuBoostPercent);
+            Assert.AreEqual(0, saved.GpuBoostPercent);
         }
-        Assert.AreEqual(0, stages[0].CpuDutyPercent);
+        Assert.AreEqual(0, stages[0].CpuBoostPercent);
     }
 
     [TestMethod]
@@ -33,7 +33,7 @@ public class FanBoostEditorTests
         CollectionAssert.AreEqual(new[] { 20, 20, 80 }, values);
         var stages = Enumerable.Range(0, 3).Select(_ => new FanStage()).ToArray();
         FanCurveWindow.ApplyGraphDuties(stages, [0, 1, 2], values, gpu: true);
-        CollectionAssert.AreEqual(values, stages.Select(s => s.GpuDutyPercent).ToArray());
-        Assert.IsTrue(stages.All(s => s.CpuDutyPercent == 0));
+        CollectionAssert.AreEqual(values, stages.Select(s => s.GpuBoostPercent).ToArray());
+        Assert.IsTrue(stages.All(s => s.CpuBoostPercent == 0));
     }
 }

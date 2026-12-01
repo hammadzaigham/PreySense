@@ -71,7 +71,7 @@ public class FactoryFanReferenceTests
         var reference = FactoryFanReference.GetTable(1);
         var profile = FanCurveProfile.CreateDefault(1);
         profile.Stages[0].CpuRiseC = 99;
-        profile.Stages[11].CpuTargetRpm = 1234;
+        profile.Stages[11].CpuBoostPercent = 50;
         Assert.AreEqual(56, reference.Stages[0].CpuRiseC);
         Assert.AreEqual(6800, reference.Stages[11].CpuTargetRpm);
         Assert.IsTrue(((ICollection<FactoryFanStage>)reference.Stages).IsReadOnly);

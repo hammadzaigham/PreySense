@@ -80,3 +80,15 @@ Concise reference library for PreySense development. Consult this file before re
   - **Native Overlay:** `HardwareOverlay` shares `OverlayLayoutMetrics` between `SyncDynamicWidthBeforePaint` and `PerformPaint`, caches FPS glyphs and graph `GraphicsPath`/`Pen`/`SolidBrush` instances, and runs `UpdateForegroundState` in `TickCore()` *before* the `_hidden || _screenshotHidden` early return so visibility recovery and foreground transitions remain active.
   - **Hardware & telemetry:** `DeviceHelper` uses `stackalloc` + `MemoryMarshal.Cast<byte, char>`, `TurboKeyWatcher` disposes `ManagementBaseObject` on each WMI event, and `HardwareKeyboardIdleTimeout` pulses `_wake` only when waking from idle dim.
 - **Validation:** `OverlayEfficiencyTests`, `SharedUiRegressionTests`, `WindowVisibilitySessionTests`, `NativeWindowBackdropTests`, `TelemetryCoordinator` / `GpuDisplayState` tests, and elevated 60 s-per-scenario benchmarks in [performance.md](file:///d:/Development/PreySense/docs/performance.md).
+
+### Fan Control Overhaul, CoolBoost & Native Fan Tables (SchemaVersion 4)
+- **Problem:** Replace misleading `DutyPercent` / linear `MaxRpm` estimation with verified headroom semantics, model-specific factory reference resolution, CoolBoost support where genuine, and calibration provenance.
+- **Sources:**
+  - [archivesteak/opensense](https://github.com/archivesteak/opensense) (`GPL-3.0`, pattern/protocol inspection only — `AcerProtocol.cs`, `Capabilities.cs`, `AcerFirmwareProfile.cs`, `AcerModelProfile.cs`).
+  - [cleyton1986/predator-sense](https://github.com/cleyton1986/predator-sense) (`GPL-3.0`, pattern inspection only).
+  - [phaax/FanControl.AcerPredatorPH315](https://github.com/phaax/FanControl.AcerPredatorPH315) (`MIT`, `PredatorRegisters.cs`).
+- **Decision:**
+  - **Headroom & RPM Editor:** On `PHN16S-71 ZBJ-KQ EC 1.08`, `SetGamingFanSpeed` requests `BoostPercent = 100 * (RequestedRPM - FactoryRPM) / (MaximumRPM - FactoryRPM)`. `FanStage` stores `CpuBoostPercent` / `GpuBoostPercent` directly; `FanReferenceResolver.Resolve` matches model + EC identity (`PHN16S-71` EC `1.08`) and falls back to `PercentageBoost` on unrelated models without fabricating PHN16S-71 RPMs.
+  - **CoolBoost (`APGeAction` function `7`):** Query `GetFunction(0x0007)` first; only treat function `7` as CoolBoost when byte 2 == `1` (`KindCoolBoost`) and not on known stub/operating-mode models (`PHN16S-71` returns `0x060000`, `KindOperatingMode`).
+  - **Native Fan Tables:** Upstream confirms `GetGamingFanTable` / `SetGamingFanTable` selects discrete preset indices on select NitroSense 3.01 models (`AN515-46/47/58`, `AN517-42/43/55`), not a writable custom RPM curve array (`PHN16S-71` returns `gmOutput = 1`).
+- **Validation:** `FactoryFanReferenceTests`, `FanReferenceResolverTests`, `FanBoostEditorTests`, `FanCurveFollowerTests`, `FanCurveStorageTests`, `FanDefaultRequestTests`, `FanMaxRpmTests`, `FanModeRuntimeTests`, and live read-only WMI probe on `PHN16S-71` BIOS `V1.28` / EC `1.08`.

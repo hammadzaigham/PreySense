@@ -50,8 +50,8 @@ public class FanDefaultRequestTests
             Assert.IsNotEmpty(mode.Stages);
             foreach (var stage in mode.Stages)
             {
-                Assert.AreEqual(0, stage.CpuDutyPercent);
-                Assert.AreEqual(0, stage.GpuDutyPercent);
+                Assert.AreEqual(0, stage.CpuBoostPercent);
+                Assert.AreEqual(0, stage.GpuBoostPercent);
             }
         }
     }
@@ -61,8 +61,8 @@ public class FanDefaultRequestTests
     {
         const string saved = """
             {"ControlMode":2,"Stages":[
-              {"CpuTempC":60,"GpuTempC":55,"CpuDutyPercent":23,"GpuDutyPercent":41},
-              {"CpuTempC":127,"GpuTempC":127,"CpuDutyPercent":67,"GpuDutyPercent":89}]}
+              {"CpuTempC":60,"GpuTempC":55,"CpuBoostPercent":23,"GpuBoostPercent":41},
+              {"CpuTempC":127,"GpuTempC":127,"CpuBoostPercent":67,"GpuBoostPercent":89}]}
             """;
         var stored = JsonSerializer.Deserialize<ModeFanCurveConfig>(saved)!;
         var restored = new FanCurveProfile
@@ -72,14 +72,14 @@ public class FanDefaultRequestTests
         };
         restored.Normalize(5);
         Assert.AreEqual(FanControlMode.Custom, restored.ControlMode);
-        Assert.AreEqual(23, restored.Stages[0].CpuDutyPercent);
-        Assert.AreEqual(41, restored.Stages[0].GpuDutyPercent);
-        Assert.AreEqual(67, restored.Stages[1].CpuDutyPercent);
-        Assert.AreEqual(89, restored.Stages[1].GpuDutyPercent);
+        Assert.AreEqual(23, restored.Stages[0].CpuBoostPercent);
+        Assert.AreEqual(41, restored.Stages[0].GpuBoostPercent);
+        Assert.AreEqual(67, restored.Stages[1].CpuBoostPercent);
+        Assert.AreEqual(89, restored.Stages[1].GpuBoostPercent);
         foreach (var stage in restored.Stages.Skip(1))
         {
-            Assert.AreEqual(67, stage.CpuDutyPercent);
-            Assert.AreEqual(89, stage.GpuDutyPercent);
+            Assert.AreEqual(67, stage.CpuBoostPercent);
+            Assert.AreEqual(89, stage.GpuBoostPercent);
             Assert.IsFalse(stage.HasActiveRise(false));
             Assert.IsFalse(stage.HasActiveRise(true));
         }
@@ -90,28 +90,27 @@ public class FanDefaultRequestTests
                 Stages = restored.Stages.Select(stage => new FanStageConfig(stage)).ToArray()
             }))!;
         Assert.HasCount(2, roundTrip.Stages!);
-        Assert.AreEqual(67, roundTrip.Stages![1].CpuDutyPercent);
-        Assert.AreEqual(89, roundTrip.Stages[1].GpuDutyPercent);
+        Assert.AreEqual(67, roundTrip.Stages![1].CpuBoostPercent);
+        Assert.AreEqual(89, roundTrip.Stages[1].GpuBoostPercent);
     }
 
     [TestMethod]
     public void ResetRequestsDoNotMutateFactoryReferenceData()
     {
-        var before = FanCurveProfile.DefaultStages(1);
+        var before = FactoryFanReference.GetTable(1);
         var reset = FanCurveProfile.CreateDefault(1);
-        reset.Stages[1].CpuTargetRpm = 0;
-        var after = FanCurveProfile.DefaultStages(1);
-        Assert.AreEqual(1800, before[1].CpuTargetRpm);
-        Assert.AreEqual(1800, after[1].CpuTargetRpm);
-        Assert.AreNotSame(before[1], after[1]);
+        reset.Stages[1].CpuBoostPercent = 50;
+        var after = FactoryFanReference.GetTable(1);
+        Assert.AreEqual(1800, before.Stages[1].CpuTargetRpm);
+        Assert.AreEqual(1800, after.Stages[1].CpuTargetRpm);
     }
 
     private static void AssertZeroRequests(FanStage[] stages)
     {
         foreach (var stage in stages)
         {
-            Assert.AreEqual(0, stage.CpuDutyPercent);
-            Assert.AreEqual(0, stage.GpuDutyPercent);
+            Assert.AreEqual(0, stage.CpuBoostPercent);
+            Assert.AreEqual(0, stage.GpuBoostPercent);
         }
     }
 }

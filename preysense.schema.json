@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PreySense Settings",
-  "description": "Readable PreySense schema version 3 settings. Public v3.1.6 (SchemaVersion 2) and SchemaVersion 1 files are normalized on load. Unsupported future versions and files without a version are rejected without modifying the file. SteamGridDB credentials are DPAPI-protected Base64 values in Games.SteamGridDbApiKeyProtected. Custom themes are not supported.",
+  "description": "Readable PreySense schema version 4 settings. Public v3.1.6 (SchemaVersion 2), v3.2.0 (SchemaVersion 3), and SchemaVersion 1 files are normalized on load. Unsupported future versions and files without a version are rejected without modifying the file. SteamGridDB credentials are DPAPI-protected Base64 values in Games.SteamGridDbApiKeyProtected. Custom themes are not supported.",
   "type": "object",
   "required": [
     "SchemaVersion",
@@ -17,9 +17,9 @@
   "properties": {
     "SchemaVersion": {
       "type": "integer",
-      "const": 3,
+      "const": 4,
       "title": "Settings Format Version",
-      "description": "Must be 3. Public v3.1.6 (SchemaVersion 2) and SchemaVersion 1 files are normalized on load. Future versions and files without a version are rejected without modifying the file. Decrypted API keys are never written to this document."
+      "description": "Must be 4. Public v3.1.6 (SchemaVersion 2), v3.2.0 (SchemaVersion 3), and SchemaVersion 1 files are normalized on load. Future versions and files without a version are rejected without modifying the file. Decrypted API keys are never written to this document."
     },
     "Games": {
       "type": "object",
@@ -258,21 +258,24 @@
         "UseSlider": {
           "type": "boolean",
           "default": false,
-          "description": "Whether manual fan control uses a direct duty slider."
+          "description": "Whether manual fan control uses a boost slider instead of a temperature curve."
         },
-        "CpuMaxRpm": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 65535,
-          "default": 6400,
-          "description": "CPU fan RPM at 100% duty, used for fan curve RPM/percentage conversion."
+        "CoolBoostEnabled": {
+          "type": ["boolean", "null"],
+          "default": null,
+          "description": "Persisted Acer CoolBoost toggle state when supported by the laptop firmware."
         },
-        "GpuMaxRpm": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 65535,
-          "default": 6400,
-          "description": "GPU fan RPM at 100% duty, used for fan curve RPM/percentage conversion."
+        "Calibration": {
+          "type": ["object", "null"],
+          "description": "Measured maximum fan RPMs with hardware and firmware provenance.",
+          "properties": {
+            "CpuMeasuredMaxRpm": { "type": ["integer", "null"], "minimum": 1, "maximum": 65535 },
+            "GpuMeasuredMaxRpm": { "type": ["integer", "null"], "minimum": 1, "maximum": 65535 },
+            "Model": { "type": ["string", "null"] },
+            "BiosVersion": { "type": ["string", "null"] },
+            "EcVersion": { "type": ["string", "null"] },
+            "MeasuredAtUtc": { "type": ["string", "null"], "format": "date-time" }
+          }
         },
         "Quiet": {
           "$ref": "#/definitions/ModeFanCurve",
@@ -703,24 +706,29 @@
           ],
           "title": "Control Mode"
         },
-        "UseSlider": {
-          "type": "boolean",
-          "default": false,
-          "title": "Use Slider"
+        "InterpolationMode": {
+          "type": "integer",
+          "enum": [
+            0,
+            1
+          ],
+          "default": 1,
+          "title": "Interpolation Mode",
+          "description": "0 = Stepped (preserved for migrated legacy curves), 1 = Linear (piecewise linear interpolation)."
         },
-        "ManualCpuDutyPercent": {
+        "ManualCpuBoostPercent": {
           "type": "integer",
           "minimum": 0,
           "maximum": 100,
           "default": 0,
-          "title": "Manual CPU Duty Percent"
+          "title": "Manual CPU Boost Percent"
         },
-        "ManualGpuDutyPercent": {
+        "ManualGpuBoostPercent": {
           "type": "integer",
           "minimum": 0,
           "maximum": 100,
           "default": 0,
-          "title": "Manual GPU Duty Percent"
+          "title": "Manual GPU Boost Percent"
         },
         "Stages": {
           "type": "array",
@@ -749,30 +757,18 @@
           "maximum": 127,
           "title": "GPU temperature threshold (°C)"
         },
-        "CpuDutyPercent": {
+        "CpuBoostPercent": {
           "type": "integer",
           "minimum": 0,
           "maximum": 100,
-          "title": "CPU Duty Percent"
+          "title": "CPU Boost Percent"
         },
-        "GpuDutyPercent": {
+        "GpuBoostPercent": {
           "type": "integer",
           "minimum": 0,
           "maximum": 100,
-          "title": "GPU Duty Percent"
-        },
-        "DutyPercent": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 100,
-          "title": "Duty Percent"
-        },
-        "CpuRiseC": { "type": "integer", "minimum": 0, "maximum": 127 },
-        "CpuFallC": { "type": "integer", "minimum": 0, "maximum": 127 },
-        "GpuRiseC": { "type": "integer", "minimum": 0, "maximum": 127 },
-        "GpuFallC": { "type": "integer", "minimum": 0, "maximum": 127 },
-        "CpuTargetRpm": { "type": "integer", "minimum": 0, "maximum": 65535 },
-        "GpuTargetRpm": { "type": "integer", "minimum": 0, "maximum": 65535 }
+          "title": "GPU Boost Percent"
+        }
       }
     },
     "DeviceLighting": {

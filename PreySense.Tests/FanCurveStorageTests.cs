@@ -52,11 +52,11 @@ public class FanCurveStorageTests
         var stages = new[]
         {
             new FanStage { CpuRiseC = 60, GpuRiseC = 60 },
-            new FanStage { CpuRiseC = 127, GpuRiseC = 127, CpuTargetRpm = 6400 }
+            new FanStage { CpuRiseC = 127, GpuRiseC = 127, CpuBoostPercent = 100 }
         };
         var graph = FanCurveWindow.BuildGraph(stages, gpu: false);
         CollectionAssert.AreEqual(new[] { 1 }, graph.StageIndices);
-        CollectionAssert.AreEqual(new[] { 100 }, graph.Duties);
+        CollectionAssert.AreEqual(new[] { 100 }, graph.BoostPercents);
     }
 
     [TestMethod]

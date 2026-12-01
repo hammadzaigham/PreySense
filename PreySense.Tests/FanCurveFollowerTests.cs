@@ -29,8 +29,8 @@ public class FanCurveFollowerTests
     {
         var stages = new[]
         {
-            new FanStage { CpuRiseC = 75, GpuRiseC = 90, CpuTargetRpm = 1920, GpuTargetRpm = 1920 },
-            new FanStage { CpuRiseC = 127, GpuRiseC = 127, CpuTargetRpm = 6400, GpuTargetRpm = 6400 }
+            new FanStage { CpuRiseC = 75, GpuRiseC = 90, CpuBoostPercent = 30, GpuBoostPercent = 30 },
+            new FanStage { CpuRiseC = 127, GpuRiseC = 127, CpuBoostPercent = 100, GpuBoostPercent = 100 }
         };
         var follower = new FanCurveFollower();
         Assert.AreEqual((100, 30, 1), follower.Evaluate(90, 45, stages, 0, 0));
@@ -57,28 +57,28 @@ public class FanCurveFollowerTests
     {
         var follower = new FanCurveFollower();
         var stages = Balanced();
+        stages[1].CpuBoostPercent = 35;
         var (cpu, gpu, stage) = follower.Evaluate(40, 40, stages, 0, 0);
         Assert.AreEqual(0, stage);
         Assert.AreEqual(0, cpu);
         Assert.AreEqual(0, gpu);
         (cpu, gpu, stage) = follower.Evaluate(56, 40, stages, 0, 1000);
         Assert.AreEqual(1, stage);
-        Assert.AreEqual(FanStage.RpmToDuty(1800, FanStage.CpuMaxRpm), cpu);
+        Assert.AreEqual(35, cpu);
         Assert.AreEqual(0, gpu);
     }
 
     [TestMethod]
-    public void IndependentFansEvaluateTheirOwnDuties()
+    public void IndependentFansEvaluateTheirOwnBoosts()
     {
         var follower = new FanCurveFollower();
         var stages = Balanced();
-        int cpuDuty = FanStage.RpmToDuty(1800, FanStage.CpuMaxRpm);
-        int gpuDuty = FanStage.RpmToDuty(1850, FanStage.GpuMaxRpm);
-        Assert.AreNotEqual(cpuDuty, gpuDuty);
+        stages[1].CpuBoostPercent = 28;
+        stages[1].GpuBoostPercent = 44;
 
         var (indCpu, indGpu, _) = follower.Evaluate(56, 40, stages, 0, 2000);
-        Assert.AreEqual(cpuDuty, indCpu);
-        Assert.AreEqual(stages[0].GpuDutyPercent, indGpu, "A cool GPU must stay on its own stage.");
+        Assert.AreEqual(28, indCpu);
+        Assert.AreEqual(stages[0].GpuBoostPercent, indGpu, "A cool GPU must stay on its own stage.");
     }
 
     [TestMethod]
@@ -152,26 +152,27 @@ public class FanCurveFollowerTests
     {
         var balanced = FanCurveProfile.CreateDefault(1);
         Assert.HasCount(12, balanced.Stages);
-        Assert.AreEqual(0, balanced.Stages[0].CpuTargetRpm);
-        Assert.AreEqual(0, balanced.Stages[1].CpuDutyPercent);
-        Assert.AreEqual(0, balanced.Stages[3].CpuDutyPercent);
-        Assert.AreEqual(0, balanced.Stages[11].CpuDutyPercent);
+        Assert.AreEqual(0, balanced.Stages[0].CpuBoostPercent);
+        Assert.AreEqual(0, balanced.Stages[1].CpuBoostPercent);
+        Assert.AreEqual(0, balanced.Stages[3].CpuBoostPercent);
+        Assert.AreEqual(0, balanced.Stages[11].CpuBoostPercent);
         CollectionAssert.AreEqual(
-            FanCurveProfile.DefaultStages(0).Select(s => s.CpuTargetRpm).ToArray(),
-            FanCurveProfile.DefaultStages(6).Select(s => s.CpuTargetRpm).ToArray());
+            FanCurveProfile.DefaultStages(0).Select(s => s.CpuRiseC).ToArray(),
+            FanCurveProfile.DefaultStages(6).Select(s => s.CpuRiseC).ToArray());
     }
 
     [TestMethod]
     public void PerModeMaxChoiceDoesNotReplaceSavedStagesOrLeakToAnotherProfile()
     {
         var turbo = new FanCurveProfile { ControlMode = FanControlMode.Max, Stages = FanCurveProfile.DefaultStages(5) };
+        turbo.Stages[1].CpuBoostPercent = 45;
         var balanced = new FanCurveProfile();
         var draft = turbo.Copy();
         Assert.AreEqual(FanControlMode.Max, draft.ControlMode);
         Assert.AreEqual(FanControlMode.Auto, balanced.ControlMode);
         draft.ControlMode = FanControlMode.Custom;
         Assert.AreEqual(FanControlMode.Max, turbo.ControlMode);
-        Assert.AreEqual(2150, turbo.Stages[1].CpuTargetRpm);
+        Assert.AreEqual(45, turbo.Stages[1].CpuBoostPercent);
     }
 
     [TestMethod]

@@ -31,7 +31,7 @@ public class ThemeConfigurationTests
         {
             File.WriteAllText(path, """{"SchemaVersion":3,"General":{"Theme":"System"},"Overlay":{"Theme":"MatchApplication"}}""");
             var loaded = new ConfigurationService(path).GetCurrent();
-            Assert.AreEqual(3, loaded.SchemaVersion);
+            Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, loaded.SchemaVersion);
             Assert.AreEqual(ApplicationTheme.Dark, loaded.General.Theme);
             Assert.AreEqual(OverlayTheme.MatchApplication, loaded.Overlay.Theme);
             using var document = JsonDocument.Parse(File.ReadAllText(path));

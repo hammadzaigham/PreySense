@@ -64,7 +64,7 @@ public class ConfigurationJsonUsabilityTests
         var service = new ConfigurationService(_path);
         service.Update(config => config.General.Theme = ApplicationTheme.Light);
         string text = File.ReadAllText(_path);
-        Assert.Contains("\n  \"SchemaVersion\": 3", text);
+        Assert.Contains("\n  \"SchemaVersion\": 4", text);
         using var saved = JsonDocument.Parse(text);
         Assert.IsTrue(saved.RootElement.GetProperty("ExtraRoot").GetProperty("Keep").GetBoolean());
         var tuning = saved.RootElement.GetProperty("Tuning");
@@ -132,7 +132,7 @@ public class ConfigurationJsonUsabilityTests
         Assert.AreEqual(OverlayTheme.Dark, config.Overlay.Theme);
         Assert.AreEqual(120, config.Overlay.ScalePercent);
         using var saved = JsonDocument.Parse(File.ReadAllText(_path));
-        Assert.AreEqual(3, saved.RootElement.GetProperty("SchemaVersion").GetInt32());
+        Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, saved.RootElement.GetProperty("SchemaVersion").GetInt32());
         Assert.AreEqual("Dark", saved.RootElement.GetProperty("General").GetProperty("Theme").GetString());
         Assert.IsFalse(saved.RootElement.GetProperty("General").TryGetProperty("CustomTheme", out _));
         Assert.IsFalse(saved.RootElement.GetProperty("Overlay").TryGetProperty("CustomTheme", out _));

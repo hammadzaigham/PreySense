@@ -13,8 +13,9 @@ public enum FanControllerState
 }
 
 /// <summary>
-/// Software controller state only. Requests are WMI-reported successful commands,
-/// not measured PWM, EC ownership, or proof the firmware accepted the transaction.
+/// Software controller state and resolved hardware fan capabilities.
+/// Requests are WMI-reported successful commands, not measured PWM, EC ownership,
+/// or proof the firmware accepted the transaction.
 /// </summary>
 public sealed record FanControlDiagnostics(
     FanControllerState State,
@@ -24,4 +25,22 @@ public sealed record FanControlDiagnostics(
     int? CpuStage,
     int? GpuStage,
     int? CpuPendingStage,
-    int? GpuPendingStage);
+    int? GpuPendingStage)
+{
+    public FanControlBackend Backend { get; init; } = FanControlBackend.PercentageBoost;
+    public string SupportedMechanisms { get; init; } = "Percentage Boost";
+    public string FactoryReferenceSource { get; init; } = "Unavailable";
+    public string DetectedModel { get; init; } = "Unknown";
+    public string DetectedBiosVersion { get; init; } = "Unknown";
+    public string DetectedEcVersion { get; init; } = "Unknown";
+    public string TableVariant { get; init; } = "Unknown";
+    public int? FirmwareMaxCpuRpm { get; init; }
+    public int? FirmwareMaxGpuRpm { get; init; }
+    public int? MeasuredMaxCpuRpm { get; init; }
+    public int? MeasuredMaxGpuRpm { get; init; }
+    public string CalibrationStatus { get; init; } = "Not measured";
+    public bool RpmEditorAvailable { get; init; }
+    public bool CoolBoostSupported { get; init; }
+    public bool? CoolBoostEnabled { get; init; }
+    public bool NativeFanTableSupported { get; init; }
+}

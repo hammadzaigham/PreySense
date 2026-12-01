@@ -39,13 +39,14 @@ public partial class FanCurveWindow : Window
     }
     private readonly Dictionary<byte, FanCurveProfile> _drafts = new();
     private readonly List<int> _visibleStageIndices = new();
-    private int[] _dutyValues = Array.Empty<int>();
+    private int[] _graphValues = Array.Empty<int>();
     private int[] _temperatureLabels = Array.Empty<int>();
-    private int _leadInDuty;
+    private int _leadInValue;
     private byte _mode = 1;
     private bool _gpu, _loading, _applying;
     private FanCurveProfile _profile = new();
     private MainViewModel? _subscribedVm;
+    private System.Threading.CancellationTokenSource? _calibrationCts;
     private MainViewModel? Vm => DataContext as MainViewModel;
 
     public FanCurveWindow()
@@ -76,8 +77,7 @@ public partial class FanCurveWindow : Window
         };
         Closing += (_, _) =>
         {
-            RowCpuMaxRpm.CommitText();
-            RowGpuMaxRpm.CommitText();
+            _calibrationCts?.Cancel();
         };
         Closed += (_, _) =>
         {
@@ -96,6 +96,7 @@ public partial class FanCurveWindow : Window
         Loaded += (_, _) =>
         {
             if (Vm == null) return;
+            CoolBoostSwitch.Visibility = Vm.IsCoolBoostSupported ? Visibility.Visible : Visibility.Collapsed;
             _loading = true;
             // Unknown hardware mode still opens an explicitly labelled Balanced editor.
             _mode = ResolveTargetMode(Vm.ActivePowerMode);
@@ -148,11 +149,14 @@ public partial class FanCurveWindow : Window
         SyncCurve();
     }
 
-    internal static (int[] StageIndices, int[] Temperatures, int[] Duties, int LeadInDuty)
+    private FactoryFanTable? ActiveFactoryTable =>
+        Vm?.GetFanReferenceResolution().TryGetTable(_mode);
+
+    internal static (int[] StageIndices, int[] Temperatures, int[] BoostPercents, int LeadInBoost)
         BuildGraph(FanStage[] stages, bool gpu)
     {
         // Reachable via this fan's rise. Disabled (127) rise stops the chain.
-        var candidates = new List<(int Stage, int EntryC, int Duty)>();
+        var candidates = new List<(int Stage, int EntryC, int Boost)>();
         var reachable = new List<int>();
         for (int i = 0; i < stages.Length; i++)
         {
@@ -161,7 +165,7 @@ public partial class FanCurveWindow : Window
             reachable.Add(i);
         }
 
-        int leadInDuty = reachable.Count > 0 ? stages[0].DutyPercent(gpu) : 0;
+        int leadInBoost = reachable.Count > 0 ? stages[0].BoostPercent(gpu) : 0;
         for (int v = 0; v < reachable.Count; v++)
         {
             int stageIndex = reachable[v];
@@ -169,7 +173,7 @@ public partial class FanCurveWindow : Window
                 continue;
 
             var stage = stages[stageIndex];
-            int duty = stage.DutyPercent(gpu);
+            int boost = stage.BoostPercent(gpu);
             if (!stages[stageIndex - 1].HasActiveRise(gpu))
                 continue;
             int entryC = Math.Clamp(
@@ -182,12 +186,12 @@ public partial class FanCurveWindow : Window
                 entryC = Math.Min(WpfFanCurveControl.MaxCelsius, candidates[^1].EntryC + 1);
             if (entryC > WpfFanCurveControl.MaxCelsius)
                 continue;
-            candidates.Add((stageIndex, entryC, duty));
+            candidates.Add((stageIndex, entryC, boost));
         }
 
         return (candidates.Select(point => point.Stage).ToArray(),
             candidates.Select(point => point.EntryC).ToArray(),
-            candidates.Select(point => point.Duty).ToArray(), leadInDuty);
+            candidates.Select(point => point.Boost).ToArray(), leadInBoost);
     }
 
     private void RebuildVisibleStages()
@@ -196,17 +200,59 @@ public partial class FanCurveWindow : Window
         _visibleStageIndices.Clear();
         _visibleStageIndices.AddRange(graph.StageIndices);
         _temperatureLabels = graph.Temperatures;
-        _dutyValues = graph.Duties;
-        _leadInDuty = graph.LeadInDuty;
+
+        if (ActiveFactoryTable is { } table)
+        {
+            _graphValues = new int[graph.BoostPercents.Length];
+            for (int i = 0; i < graph.BoostPercents.Length; i++)
+                _graphValues[i] = table.EstimateTargetRpmAtTemperature(_temperatureLabels[i], graph.BoostPercents[i], _gpu);
+            _leadInValue = table.EstimateCustomTargetRpm(0, graph.LeadInBoost, _gpu);
+        }
+        else
+        {
+            _graphValues = graph.BoostPercents;
+            _leadInValue = graph.LeadInBoost;
+        }
     }
 
     private void SyncCurve()
     {
         int previousStage = SelectedStageIndex;
         RebuildVisibleStages();
+        var table = ActiveFactoryTable;
+        bool useRpm = table is not null;
+        Curve.UseRpmMode = useRpm;
+        Curve.IsLinearCurve = _profile.InterpolationMode == FanCurveInterpolationMode.Linear;
+        if (CurveLegendRow is not null)
+            CurveLegendRow.Visibility = useRpm ? Visibility.Visible : Visibility.Collapsed;
+
+        if (table is not null)
+        {
+            Curve.MaximumRpm = table.MaxRpm(_gpu);
+            int lastFactory = table.LastNormalStageIndex();
+            var fTemps = new List<int>();
+            var fRpms = new List<int>();
+            for (int i = 1; i <= lastFactory; i++)
+            {
+                int rise = _gpu ? table.Stages[i - 1].GpuRiseC : table.Stages[i - 1].CpuRiseC;
+                if (rise >= FactoryFanReference.DisabledTransitionCelsius) break;
+                fTemps.Add(Math.Clamp(rise, WpfFanCurveControl.MinCelsius, WpfFanCurveControl.MaxCelsius));
+                fRpms.Add(table.FactoryTargetRpm(i, _gpu));
+            }
+            Curve.LeadInFactoryRpm = table.FactoryTargetRpm(0, _gpu);
+            Curve.FactoryTemperatures = fTemps.ToArray();
+            Curve.FactoryRpms = fRpms.ToArray();
+        }
+        else
+        {
+            Curve.FactoryTemperatures = Array.Empty<int>();
+            Curve.FactoryRpms = Array.Empty<int>();
+            Curve.LeadInFactoryRpm = null;
+        }
+
         Curve.Temperatures = _temperatureLabels;
-        Curve.Values = _dutyValues;
-        Curve.LeadInDuty = _leadInDuty;
+        Curve.Values = _graphValues;
+        Curve.LeadInDuty = _leadInValue;
         int visible = previousStage < 0 ? -1 : _visibleStageIndices.IndexOf(previousStage);
         Curve.SelectedIndex = visible;
         Curve.InvalidateVisual();
@@ -237,9 +283,24 @@ public partial class FanCurveWindow : Window
             FanStage.ApplyEntryTemperatures(_profile.Stages, _visibleStageIndices, _temperatureLabels, _gpu);
         }
 
-        ApplyGraphDuties(_profile.Stages, _visibleStageIndices, _dutyValues, _gpu);
+        ApplyGraphValuesToStages();
         SyncSelectedStage();
         SaveDraft();
+    }
+
+    private void ApplyGraphValuesToStages()
+    {
+        if (ActiveFactoryTable is { } table)
+        {
+            int[] boosts = new int[_graphValues.Length];
+            for (int i = 0; i < _graphValues.Length && i < _temperatureLabels.Length; i++)
+                boosts[i] = table.EstimateBoostPercentAtTemperature(_temperatureLabels[i], _graphValues[i], _gpu);
+            ApplyGraphDuties(_profile.Stages, _visibleStageIndices, boosts, _gpu);
+        }
+        else
+        {
+            ApplyGraphDuties(_profile.Stages, _visibleStageIndices, _graphValues, _gpu);
+        }
     }
 
     private FanStage? SelectedStage
@@ -253,12 +314,16 @@ public partial class FanCurveWindow : Window
 
     private void SyncSelectedStage()
     {
+        var table = ActiveFactoryTable;
         if (SelectedStage is not FanStage stage)
         {
             RowTemp.IsEnabled = false;
             RowDuty.IsEnabled = false;
             RowTemp.Title = Services.LocalizationService.Get("Temp");
-            RowDuty.Title = LocalizationService.Format("N_0_Fan_Boost", _gpu ? "GPU" : "CPU");
+            RowDuty.Title = table is not null
+                ? LocalizationService.Get("Target_RPM")
+                : LocalizationService.Format("N_0_Fan_Boost", _gpu ? "GPU" : "CPU");
+            RowDuty.Unit = table is not null ? "RPM" : "%";
             UpdateRpmEstimate();
             return;
         }
@@ -273,15 +338,32 @@ public partial class FanCurveWindow : Window
             ? _temperatureLabels[visible]
             : WpfFanCurveControl.MinCelsius;
         RowTemp.Title = $"{fan} Temp";
-        RowDuty.Title = LocalizationService.Format("N_0_Fan_Boost", _gpu ? "GPU" : "CPU");
-        RowDuty.Minimum = 0;
-        RowDuty.Maximum = 100;
         var (minTemp, maxTemp) = WpfFanCurveControl.TemperatureBounds(_temperatureLabels, visible);
         RowTemp.Minimum = minTemp;
         RowTemp.Maximum = maxTemp;
         RowTemp.Value = celsius;
-        int duty = stage.DutyPercent(_gpu);
-        RowDuty.Value = duty;
+
+        if (table is not null)
+        {
+            var (factoryRpm, maxRpm) = table.GetSelectableRpmRange(celsius, _gpu);
+            int targetRpm = visible >= 0 && visible < _graphValues.Length
+                ? _graphValues[visible]
+                : table.EstimateTargetRpmAtTemperature(celsius, stage.BoostPercent(_gpu), _gpu);
+            RowDuty.Title = LocalizationService.Get("Target_RPM");
+            RowDuty.Unit = "RPM";
+            RowDuty.Minimum = factoryRpm;
+            RowDuty.Maximum = maxRpm;
+            RowDuty.Value = Math.Clamp(targetRpm, factoryRpm, maxRpm);
+        }
+        else
+        {
+            RowDuty.Title = LocalizationService.Format("N_0_Fan_Boost", _gpu ? "GPU" : "CPU");
+            RowDuty.Unit = "%";
+            RowDuty.Minimum = 0;
+            RowDuty.Maximum = 100;
+            RowDuty.Value = stage.BoostPercent(_gpu);
+        }
+
         UpdateRpmEstimate();
         _loading = false;
         UpdateEditor();
@@ -289,13 +371,7 @@ public partial class FanCurveWindow : Window
 
     private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MainViewModel.FanCpuMaxRpm) or nameof(MainViewModel.FanGpuMaxRpm))
-        {
-            UpdateRpmEstimate();
-            if (ManualDutySlider != null)
-                UpdateManualSliderLabels(Math.Clamp((int)Math.Round(ManualDutySlider.Value), 0, 100));
-        }
-        else if (e.PropertyName == nameof(MainViewModel.FanCustomUseSlider))
+        if (e.PropertyName == nameof(MainViewModel.FanCustomUseSlider))
         {
             UpdateEditor();
         }
@@ -314,21 +390,33 @@ public partial class FanCurveWindow : Window
         }
     }
 
-    private int ConfiguredMaxRpm() =>
-        _gpu ? (Vm?.FanGpuMaxRpm ?? _profile.GpuMaxRpm) : (Vm?.FanCpuMaxRpm ?? _profile.CpuMaxRpm);
-
-    internal static int EstimateRpm(int dutyPercent, int maxRpm) =>
-        (int)Math.Round(Math.Clamp(dutyPercent, 0, 100) / 100.0 * Math.Max(0, maxRpm));
-
     private void UpdateRpmEstimate()
     {
-        if (!SupportedModes.Contains(_mode) || SelectedStage is not FanStage stage)
+        if (EstimatedRpmRow is null || EstimatedRpmLabel is null)
+            return;
+
+        if (ActiveFactoryTable is not { } table)
         {
+            EstimatedRpmRow.Visibility = Visibility.Collapsed;
             EstimatedRpmReading.Text = "—";
             return;
         }
-        int estimated = EstimateRpm(stage.DutyPercent(_gpu), ConfiguredMaxRpm());
-        EstimatedRpmReading.Text = $"{estimated:N0}";
+
+        EstimatedRpmRow.Visibility = Visibility.Visible;
+        if (!SupportedModes.Contains(_mode) || SelectedStage is null)
+        {
+            EstimatedRpmLabel.Text = LocalizationService.Get("Estimated_RPM");
+            EstimatedRpmReading.Text = "—";
+            return;
+        }
+
+        int visible = Curve.SelectedIndex;
+        int celsius = visible >= 0 && visible < _temperatureLabels.Length
+            ? _temperatureLabels[visible]
+            : WpfFanCurveControl.MinCelsius;
+        var (factoryRpm, _) = table.GetSelectableRpmRange(celsius, _gpu);
+        EstimatedRpmLabel.Text = LocalizationService.Format("Factory_Reference_At_N_0", celsius);
+        EstimatedRpmReading.Text = $"{factoryRpm:N0}";
     }
 
     internal static void ApplyGraphDuties(FanStage[] stages, IReadOnlyList<int> stageIndices, int[] values, bool gpu)
@@ -336,7 +424,7 @@ public partial class FanCurveWindow : Window
         for (int i = 0; i < stageIndices.Count && i < values.Length; i++)
         {
             var stage = stages[stageIndices[i]];
-            stage.SetDuty(gpu, values[i]);
+            stage.SetBoostPercent(gpu, values[i]);
             stage.Normalize();
         }
     }
@@ -355,8 +443,8 @@ public partial class FanCurveWindow : Window
         }
         else if (ReferenceEquals(sender, RowDuty))
         {
-            WpfFanCurveControl.SetDuty(_dutyValues, visible, (int)Math.Round(RowDuty.Value));
-            ApplyGraphDuties(_profile.Stages, _visibleStageIndices, _dutyValues, _gpu);
+            Curve.SetPointValue(visible, (int)Math.Round(RowDuty.Value));
+            ApplyGraphValuesToStages();
         }
         stage.Normalize();
         SyncCurve();
@@ -408,35 +496,47 @@ public partial class FanCurveWindow : Window
     private void SyncManualSlider()
     {
         if (ManualDutySlider == null) return;
-        int duty = Math.Clamp(_gpu ? _profile.ManualGpuDutyPercent : _profile.ManualCpuDutyPercent, 0, 100);
-        ManualDutySlider.Value = duty;
-        UpdateManualSliderLabels(duty);
+        int boost = Math.Clamp(_gpu ? _profile.ManualGpuBoostPercent : _profile.ManualCpuBoostPercent, 0, 100);
+        ManualDutySlider.Value = boost;
+        UpdateManualSliderLabels(boost);
     }
 
-    private void UpdateManualSliderLabels(int duty)
+    private void UpdateManualSliderLabels(int boost)
     {
         if (ManualSliderPercentText != null)
-            ManualSliderPercentText.Text = $"{duty}%";
-        if (ManualEstimatedRpmReading != null)
+            ManualSliderPercentText.Text = $"{boost}%";
+        if (ManualEstimatedRpmRow != null && ManualEstimatedRpmReading != null)
         {
-            int estimated = EstimateRpm(duty, ConfiguredMaxRpm());
-            ManualEstimatedRpmReading.Text = $"{estimated:N0}";
+            var resolved = Vm?.GetFanReferenceResolution();
+            if (resolved?.HasVerifiedReference == true)
+            {
+                ManualEstimatedRpmRow.Visibility = Visibility.Visible;
+                var est = resolved.EstimateRange(_mode, boost, _gpu);
+                ManualEstimatedRpmReading.Text = est.MinimumRpm == est.MaximumRpm
+                    ? $"{est.MinimumRpm:N0}"
+                    : $"{est.MinimumRpm:N0}–{est.MaximumRpm:N0}";
+            }
+            else
+            {
+                ManualEstimatedRpmRow.Visibility = Visibility.Collapsed;
+                ManualEstimatedRpmReading.Text = "—";
+            }
         }
     }
 
     private void ManualSlider_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        int duty = Math.Clamp((int)Math.Round(e.NewValue), 0, 100);
-        UpdateManualSliderLabels(duty);
+        int boost = Math.Clamp((int)Math.Round(e.NewValue), 0, 100);
+        UpdateManualSliderLabels(boost);
     }
 
     private async void ManualSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        int duty = Math.Clamp((int)Math.Round(e.NewValue), 0, 100);
-        UpdateManualSliderLabels(duty);
+        int boost = Math.Clamp((int)Math.Round(e.NewValue), 0, 100);
+        UpdateManualSliderLabels(boost);
         if (_loading || _applying || CustomOption.IsChecked != true || Vm?.FanCustomUseSlider != true) return;
-        if (_gpu) _profile.ManualGpuDutyPercent = duty;
-        else _profile.ManualCpuDutyPercent = duty;
+        if (_gpu) _profile.ManualGpuBoostPercent = boost;
+        else _profile.ManualCpuBoostPercent = boost;
         SaveDraft();
         byte mode = _mode;
         var draft = _profile;
@@ -446,8 +546,8 @@ public partial class FanCurveWindow : Window
             await Vm.ApplyManualFanDutyAsync(mode, snapshot);
             if (_drafts.TryGetValue(mode, out var current) && ReferenceEquals(current, draft)
                 && current.ControlMode == snapshot.ControlMode && current.UseSlider == snapshot.UseSlider
-                && current.ManualCpuDutyPercent == snapshot.ManualCpuDutyPercent
-                && current.ManualGpuDutyPercent == snapshot.ManualGpuDutyPercent)
+                && current.ManualCpuBoostPercent == snapshot.ManualCpuBoostPercent
+                && current.ManualGpuBoostPercent == snapshot.ManualGpuBoostPercent)
                 _drafts.Remove(mode);
         }
         catch (Exception ex) { ReportFailure(ex); }
@@ -554,12 +654,37 @@ public partial class FanCurveWindow : Window
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
         if (_applying) return;
-        RowCpuMaxRpm.CommitText();
-        RowGpuMaxRpm.CommitText();
+        RowTemp.CommitText();
+        RowDuty.CommitText();
         SetApplying(true);
         try { await SaveAllAsync(); }
         catch (Exception ex) { ReportFailure(ex); }
         finally { SetApplying(false); }
+    }
+
+    private async void MeasureFanRpm_Click(object sender, RoutedEventArgs e)
+    {
+        if (Vm is not { } vm) return;
+        if (_calibrationCts is not null)
+        {
+            _calibrationCts.Cancel();
+            return;
+        }
+
+        _calibrationCts = new System.Threading.CancellationTokenSource();
+        MeasureFanRpmButton.Content = LocalizationService.Get("Cancel");
+        try
+        {
+            var result = await vm.MeasureFanMaxRpmAsync(_calibrationCts.Token);
+            if (result.Success)
+                SyncCurve();
+        }
+        finally
+        {
+            _calibrationCts.Dispose();
+            _calibrationCts = null;
+            MeasureFanRpmButton.Content = LocalizationService.Get("Measure_Fan_RPM");
+        }
     }
 
 }

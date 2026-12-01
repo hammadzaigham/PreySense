@@ -55,8 +55,8 @@ public class TelemetryAndBoostRegressionTests
                 CpuFallC = FanStage.DisabledTripCelsius,
                 GpuRiseC = FanStage.DisabledTripCelsius,
                 GpuFallC = FanStage.DisabledTripCelsius,
-                CpuTargetRpm = 40 * FanStage.CpuMaxRpm / 100,
-                GpuTargetRpm = 50 * FanStage.GpuMaxRpm / 100
+                CpuBoostPercent = 40,
+                GpuBoostPercent = 50
             };
         }
         Set(vm, "_runningFanProfile", new FanCurveProfile

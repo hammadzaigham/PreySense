@@ -49,6 +49,7 @@ public sealed class DiagnosticHardwareContext
     public CapabilitySupportState? KeyboardLightingCapabilityState { get; init; }
     public IReadOnlyList<string>? LightingDeviceSummaries { get; init; }
     public string? FanControlStateSummary { get; init; }
+    public string? FanControlDetailsSummary { get; init; }
     public IReadOnlyList<string>? SupportedPerformanceModes { get; init; }
     public string? RecentDiagnosticMessage { get; init; }
     public bool IsMockHardware { get; init; }

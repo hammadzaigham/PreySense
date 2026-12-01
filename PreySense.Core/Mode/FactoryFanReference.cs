@@ -95,6 +95,50 @@ public sealed class FactoryFanTable
     public int EcImageOffset { get; }
     public IReadOnlyList<FactoryFanStage> Stages { get; }
 
+    public int MaxCpuRpm => Stages[^1].CpuTargetRpm;
+    public int MaxGpuRpm => Stages[^1].GpuTargetRpm;
+    public int MaxRpm(bool gpu) => gpu ? MaxGpuRpm : MaxCpuRpm;
+
+    public int FactoryTargetRpm(int stage, bool gpu = false)
+    {
+        if ((uint)stage >= (uint)Stages.Count) throw new ArgumentOutOfRangeException(nameof(stage));
+        return gpu ? Stages[stage].GpuTargetRpm : Stages[stage].CpuTargetRpm;
+    }
+
+    public int LastNormalStageIndex()
+    {
+        for (int i = 0; i < Stages.Count; i++)
+        {
+            var stage = Stages[i];
+            if (stage.CpuRiseC >= FactoryFanReference.DisabledTransitionCelsius &&
+                stage.GpuRiseC >= FactoryFanReference.DisabledTransitionCelsius)
+                return i;
+        }
+        return Stages.Count - 1;
+    }
+
+    public int FindRisingStage(int temperatureC, bool gpu = false)
+    {
+        int clampedTemp = Math.Clamp(temperatureC, 0, 125);
+        int last = LastNormalStageIndex();
+        int risingStage = 0;
+        while (risingStage < last)
+        {
+            var stage = Stages[risingStage];
+            int trip = gpu ? stage.GpuRiseC : stage.CpuRiseC;
+            if (trip >= FactoryFanReference.DisabledTransitionCelsius || clampedTemp < trip)
+                break;
+            risingStage++;
+        }
+        return risingStage;
+    }
+
+    public (int FactoryRpm, int MaximumRpm) GetSelectableRpmRange(int temperatureC, bool gpu = false)
+    {
+        int stage = FindRisingStage(temperatureC, gpu);
+        return (FactoryTargetRpm(stage, gpu), MaxRpm(gpu));
+    }
+
     /// <summary>
     /// Reference arithmetic decoded at EC payload 0x11466 / 0x21285 for this image only.
     /// Acer Custom adds a percentage of remaining RPM headroom to the factory stage target.
@@ -104,8 +148,38 @@ public sealed class FactoryFanTable
     {
         if ((uint)stage >= (uint)Stages.Count) throw new ArgumentOutOfRangeException(nameof(stage));
         if (percent is < 0 or > 100) throw new ArgumentOutOfRangeException(nameof(percent));
-        int baseline = gpu ? Stages[stage].GpuTargetRpm : Stages[stage].CpuTargetRpm;
-        int maximum = gpu ? Stages[^1].GpuTargetRpm : Stages[^1].CpuTargetRpm;
-        return baseline + (maximum - baseline) * percent / 100;
+        int baseline = FactoryTargetRpm(stage, gpu);
+        int maximum = MaxRpm(gpu);
+        return baseline + (int)Math.Round((maximum - baseline) * percent / 100.0, MidpointRounding.AwayFromZero);
+    }
+
+    public int EstimateTargetRpmAtTemperature(int temperatureC, int boostPercent, bool gpu = false)
+    {
+        int stage = FindRisingStage(temperatureC, gpu);
+        return EstimateCustomTargetRpm(stage, Math.Clamp(boostPercent, 0, 100), gpu);
+    }
+
+    /// <summary>
+    /// Converts a requested target RPM into EC boost percentage over the factory stage target.
+    /// Returns 0 when no headroom remains (maximum <= baseline).
+    /// </summary>
+    public int EstimateBoostPercent(int stage, int requestedRpm, bool gpu = false)
+    {
+        if ((uint)stage >= (uint)Stages.Count) throw new ArgumentOutOfRangeException(nameof(stage));
+        int baseline = FactoryTargetRpm(stage, gpu);
+        int maximum = MaxRpm(gpu);
+        int headroom = maximum - baseline;
+        if (headroom <= 0)
+            return 0;
+        int clampedRpm = Math.Clamp(requestedRpm, baseline, maximum);
+        return Math.Clamp(
+            (int)Math.Round(100.0 * (clampedRpm - baseline) / headroom, MidpointRounding.AwayFromZero),
+            0, 100);
+    }
+
+    public int EstimateBoostPercentAtTemperature(int temperatureC, int requestedRpm, bool gpu = false)
+    {
+        int stage = FindRisingStage(temperatureC, gpu);
+        return EstimateBoostPercent(stage, requestedRpm, gpu);
     }
 }

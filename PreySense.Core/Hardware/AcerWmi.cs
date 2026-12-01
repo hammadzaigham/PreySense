@@ -20,6 +20,8 @@ namespace PreySense.Helpers
             public const string GetSystemInfo = "GetGamingSysInfo";
             public const string SetFanSpeed = "SetGamingFanSpeed";
             public const string SetFanBehavior = "SetGamingFanBehavior";
+            public const string GetFanTable = "GetGamingFanTable";
+            public const string SetFanTable = "SetGamingFanTable";
             public const string SetProfile = "SetGamingProfile";
         }
 
@@ -27,6 +29,16 @@ namespace PreySense.Helpers
         {
             public const string GetFunction = "GetFunction";
             public const string SetFunction = "SetFunction";
+        }
+
+        public static class ApgeFunctions
+        {
+            public const ulong CoolBoostKindQuery = 0x0007ul;
+            public const ulong CoolBoostStateQuery = 0x0207ul;
+            public const ulong CoolBoostEnable = 0x10007ul;
+            public const ulong CoolBoostDisable = 0x0007ul;
+            public const byte KindCoolBoost = 1;
+            public const byte KindOperatingMode = 6;
         }
 
         public static class BatteryMethods

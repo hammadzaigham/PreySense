@@ -1450,4 +1450,19 @@
   <data name="Clear" xml:space="preserve">
     <value>Effacer</value>
   </data>
+  <data name="Target_RPM" xml:space="preserve">
+    <value>RPM cible</value>
+  </data>
+  <data name="Factory" xml:space="preserve">
+    <value>Usine</value>
+  </data>
+  <data name="Factory_Reference_At_N_0" xml:space="preserve">
+    <value>Référence usine à {0}°C</value>
+  </data>
+  <data name="Measure_Fan_RPM" xml:space="preserve">
+    <value>Mesurer les RPM</value>
+  </data>
+  <data name="CoolBoost" xml:space="preserve">
+    <value>CoolBoost</value>
+  </data>
 </root>

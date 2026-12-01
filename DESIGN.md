@@ -111,6 +111,8 @@ Application windows are non-resizable unless explicitly designed otherwise. Use 
 | Game Tuning | 500 wide, content height |
 | Tuning, Fans, Lighting, Overlay, Settings | Independent tools, existing widths and content sizing |
 
+In Fans, hardware with a verified factory reference (`PHN16S-71` EC `1.08`) displays a Target RPM graph with a muted dashed stepped Factory reference and shaded unavailable region below it, `Target RPM`, `Factory reference at {temp}°C`, and `Measure Fan RPM` calibration; unsupported hardware falls back cleanly to boost-percentage editing without fabricated RPMs, and `CoolBoost` appears in Fan Settings only when verified by firmware capability probing.
+
 ### Window lifecycle and placement
 
 - Dashboard is tray-resident (`ShowInTaskbar=false`); external foreground loss (including desktop/non-app clicks), Escape, close and tray toggle hide it, clearing any temporary `Topmost`. Internal tools, popups and dialogs do not count as external focus loss. Use the existing `WindowVisibilitySession` and nestable `AutoHideScope` for native dialogs.

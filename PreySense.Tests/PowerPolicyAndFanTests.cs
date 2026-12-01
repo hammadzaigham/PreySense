@@ -144,7 +144,7 @@ namespace PreySense.Tests
             Assert.Contains("CustomContent.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
             Assert.Contains("CurveEditor.Visibility = isCustom && !useSlider ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
             Assert.Contains("CurveEditor.IsEnabled = isCustom && !useSlider && !_applying;", fanWindowCs);
-            Assert.Contains("FooterPanel.Visibility = isCustom && !useSlider ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
+            Assert.Contains("FooterPanel.Visibility = showFooter ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
         }
 
         [TestMethod]
@@ -163,7 +163,7 @@ namespace PreySense.Tests
             var def = FanCurveProfile.CreateDefault(1);
             Assert.AreEqual(FanControlMode.Auto, def.ControlMode);
             Assert.HasCount(FanCurveProfile.StageCount, def.Stages);
-            Assert.AreEqual(0, def.Stages[1].CpuDutyPercent);
+            Assert.AreEqual(0, def.Stages[1].CpuBoostPercent);
         }
 
         [TestMethod]
@@ -196,8 +196,8 @@ namespace PreySense.Tests
             string fanWindowXaml = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml"));
             string fanWindowCs = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml.cs"));
 
-            Assert.Contains("RowCpuMaxRpm", fanWindowXaml);
-            Assert.Contains("RowGpuMaxRpm", fanWindowXaml);
+            Assert.Contains("MeasureFanRpmButton", fanWindowXaml);
+            Assert.Contains("CoolBoostSwitch", fanWindowXaml);
             Assert.IsTrue(File.Exists(Path.Combine(root, "PreySense.Frontend", "Views", "FanSettingsWindow.xaml")));
             Assert.DoesNotContain("SynchronizeFanSpeeds", fanWindowCs);
         }

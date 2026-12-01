@@ -4,8 +4,8 @@ using System.Text.Json.Nodes;
 namespace PreySense.Core.Configuration;
 
 /// <summary>
-/// Direct normalization of publicly released configuration documents into SchemaVersion 3.
-/// Supported upgrade baseline: public v3.1.6 (SchemaVersion 2) and earlier SchemaVersion 1 files.
+/// Direct normalization of publicly released configuration documents into SchemaVersion 4.
+/// Supported upgrade baseline: public v3.1.6 (SchemaVersion 2), v3.2.0 (SchemaVersion 3), and earlier SchemaVersion 1 files.
 /// No intermediate schema models or chained migration classes.
 /// </summary>
 public static class ConfigurationMigrations
@@ -98,7 +98,99 @@ public static class ConfigurationMigrations
             tuning.Remove("FactoryTjMaxCelsius");
             tuning.Remove("CpuBoostMode");
         }
+
+        if (root["Fans"] is JsonObject fans)
+            NormalizeFans(fans);
     }
+
+    private static void NormalizeFans(JsonObject fans)
+    {
+        int legacyCpuMax = TryGetInt(fans, "CpuMaxRpm") is > 0 and var cm ? cm : 6400;
+        int legacyGpuMax = TryGetInt(fans, "GpuMaxRpm") is > 0 and var gm ? gm : 6400;
+        fans.Remove("CpuMaxRpm");
+        fans.Remove("GpuMaxRpm");
+
+        bool hasGlobalSlider = fans["UseSlider"] is not null;
+        bool anyModeSlider = false;
+
+        foreach (string mode in new[] { "Quiet", "Eco", "Balanced", "Performance", "Turbo" })
+        {
+            if (fans[mode] is not JsonObject modeObj) continue;
+
+            if (!hasGlobalSlider && modeObj["UseSlider"] is JsonValue sliderVal &&
+                sliderVal.TryGetValue<bool>(out bool useSlider) && useSlider)
+            {
+                anyModeSlider = true;
+            }
+            modeObj.Remove("UseSlider");
+
+            Rename(modeObj, "ManualCpuDutyPercent", "ManualCpuBoostPercent");
+            Rename(modeObj, "ManualGpuDutyPercent", "ManualGpuBoostPercent");
+
+            bool hasCustomBoosts = false;
+            if (modeObj["Stages"] is JsonArray stages)
+            {
+                foreach (var node in stages)
+                {
+                    if (node is not JsonObject stage) continue;
+
+                    if (stage["CpuTempC"] is null)
+                    {
+                        int rise = TryGetInt(stage, "CpuRiseC") ?? 0;
+                        stage["CpuTempC"] = rise != 0 ? rise : 127;
+                    }
+                    if (stage["GpuTempC"] is null)
+                    {
+                        int rise = TryGetInt(stage, "GpuRiseC") ?? 0;
+                        stage["GpuTempC"] = rise != 0 ? rise : 127;
+                    }
+                    stage.Remove("CpuRiseC");
+                    stage.Remove("CpuFallC");
+                    stage.Remove("GpuRiseC");
+                    stage.Remove("GpuFallC");
+
+                    if (stage["CpuBoostPercent"] is null)
+                    {
+                        int? boost = TryGetInt(stage, "CpuDutyPercent") ?? TryGetInt(stage, "DutyPercent");
+                        if (!boost.HasValue && TryGetInt(stage, "CpuTargetRpm") is int targetRpm)
+                            boost = RpmToPercent(targetRpm, legacyCpuMax);
+                        stage["CpuBoostPercent"] = Math.Clamp(boost ?? 0, 0, 100);
+                    }
+                    if ((TryGetInt(stage, "CpuBoostPercent") ?? 0) > 0)
+                        hasCustomBoosts = true;
+                    if (stage["GpuBoostPercent"] is null)
+                    {
+                        int? boost = TryGetInt(stage, "GpuDutyPercent") ?? TryGetInt(stage, "DutyPercent");
+                        if (!boost.HasValue && TryGetInt(stage, "GpuTargetRpm") is int targetRpm)
+                            boost = RpmToPercent(targetRpm, legacyGpuMax);
+                        stage["GpuBoostPercent"] = Math.Clamp(boost ?? 0, 0, 100);
+                    }
+                    if ((TryGetInt(stage, "GpuBoostPercent") ?? 0) > 0)
+                        hasCustomBoosts = true;
+                    stage.Remove("CpuDutyPercent");
+                    stage.Remove("GpuDutyPercent");
+                    stage.Remove("DutyPercent");
+                    stage.Remove("CpuTargetRpm");
+                    stage.Remove("GpuTargetRpm");
+                }
+            }
+
+            if (modeObj["InterpolationMode"] is null)
+            {
+                bool isCustom = TryGetInt(modeObj, "ControlMode") == 2;
+                modeObj["InterpolationMode"] = (isCustom || hasCustomBoosts) ? 0 : 1;
+            }
+        }
+
+        if (!hasGlobalSlider && anyModeSlider)
+            fans["UseSlider"] = true;
+    }
+
+    private static int? TryGetInt(JsonObject obj, string key) =>
+        obj[key] is JsonValue val && val.TryGetValue<int>(out int num) ? num : null;
+
+    private static int RpmToPercent(int rpm, int maxRpm) => maxRpm <= 0 ? 0 :
+        Math.Clamp((int)Math.Round(Math.Clamp(rpm, 0, maxRpm) * 100.0 / maxRpm, MidpointRounding.AwayFromZero), 0, 100);
 
     private static void Rename(JsonObject obj, string from, string to)
     {

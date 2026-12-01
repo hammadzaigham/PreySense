@@ -4,7 +4,14 @@
 
 ## Format and compatibility
 
-Files use `"SchemaVersion": 3`. Supported upgrade baseline is the last public release (**v3.1.6**, SchemaVersion **2**) and earlier SchemaVersion **1** files. Older documents are normalized directly into schema 3 in one pass (no intermediate schema models). Unsupported future versions and files without a version are rejected **without modifying** the original file. A missing file starts with fresh version 3 defaults in memory; loading alone does not create the file.
+Files use `"SchemaVersion": 4`. Supported upgrade baseline is public **v3.1.6** (`SchemaVersion` **2**), **v3.2.0** (`SchemaVersion` **3**), and earlier `SchemaVersion` **1** files. Older documents are normalized directly into schema 4 in one pass (no intermediate schema models). Unsupported future versions and files without a version are rejected **without modifying** the original file. A missing file starts with fresh version 4 defaults in memory; loading alone does not create the file.
+
+SchemaVersion **4** changes relative to public v3.2.0:
+
+- `Fans` stages use `CpuBoostPercent` / `GpuBoostPercent`, per-mode `ManualCpuBoostPercent` / `ManualGpuBoostPercent`, and `InterpolationMode` (`0` = Stepped for migrated custom curves, `1` = Linear piecewise interpolation for new/reset curves).
+- `Fans.UseSlider` is stored once on `Fans` rather than duplicated per mode.
+- Unverified default `Fans.CpuMaxRpm` / `Fans.GpuMaxRpm` fields are removed; measured maximums are stored in `Fans.Calibration` with model, BIOS, and EC provenance.
+- `Fans.CoolBoostEnabled` persists CoolBoost state on supported hardware.
 
 SchemaVersion **3** changes relative to public v3.1.6:
 
@@ -54,9 +61,9 @@ A game profile can store its source in `Store` and the platform identifier in `S
 
 Game profiles store `FanMode` as Auto (0), Max (1), or Custom (2). A missing value defaults to Auto. Custom uses the existing Fans profile for the selected performance mode. Retired override switches and per-game fan percentages are ignored on load and omitted on save. Game sessions restore the pre-game fan settings.
 
-## Fan maximum RPM
+## Fan maximum RPM & calibration
 
-`Fans.CpuMaxRpm` and `Fans.GpuMaxRpm` specify the speed corresponding to 100% duty for each fan. Both default to `6400` when omitted and accept integers from `1` to `65535` (the UI clamps edits to 1000–10000). Set them to the measured maximum RPM of the respective fans on your laptop for accurate conversion between curve RPM targets and duty percentages.
+`Fans.Calibration` stores `CpuMeasuredMaxRpm` and `GpuMeasuredMaxRpm` measured via **Measure Fan RPM**, alongside `Model`, `BiosVersion`, `EcVersion`, and `MeasuredAtUtc`. Measurements are ignored if the laptop's model, BIOS, or EC identity no longer matches. On laptops with a verified factory reference (`PHN16S-71` EC `1.08`), measured maximums also disambiguate hardware fan-table variants.
 
 ## USB power-off charging
 

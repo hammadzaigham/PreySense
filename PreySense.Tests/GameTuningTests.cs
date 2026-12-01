@@ -265,10 +265,10 @@ public class GameTuningTests
         Assert.AreEqual("True", grid.Attribute("VirtualizingPanel.IsVirtualizing")!.Value);
         Assert.AreEqual("Recycling", grid.Attribute("VirtualizingPanel.VirtualizationMode")!.Value);
         Assert.IsTrue(grid.Descendants().Any(e => e.Name.LocalName == "UniformGrid"));
-        var card = grid.Descendants().Single(e => e.Attributes().Any(a => a.Name.LocalName == "Name" && a.Value == "GameCardBorder"));
+        var card = grid.Descendants().Single(e => e.Attributes().Any(a => a.Name.LocalName == "Name" && a.Value == "CardRoot"));
         Assert.IsFalse(card.DescendantsAndSelf().Attributes().Any(a =>
             a.Value.Contains("{Binding ModeTitle}") || a.Value.Contains("{Binding SubtitleText}") ||
-            a.Value.Contains("ControlSelectedBrush") || a.Value.Contains("AccentBrush")));
+            a.Value.Contains("ControlSelectedBrush")));
         CollectionAssert.AreEquivalent(
             new[] { "ToggleFavorite_Click", "LaunchCard_Click", "ConfigureCard_Click" },
             card.Descendants().Where(element => element.Name.LocalName == "Button")

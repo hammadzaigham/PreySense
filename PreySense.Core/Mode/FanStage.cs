@@ -1,63 +1,50 @@
 namespace PreySense.Mode;
 
-/// <summary>One EC-style fan gear: rise advances to the next stage; RPM targets for both fans.</summary>
+/// <summary>One EC-style fan stage: rise advances to the next stage; boost percentages for both fans.</summary>
 public sealed class FanStage
 {
-    public const int CpuMaxRpm = 6400;
-    public const int GpuMaxRpm = 6400;
     public const int DisabledTripCelsius = 127;
 
     public int CpuRiseC { get; set; }
     public int CpuFallC { get; set; }
     public int GpuRiseC { get; set; }
     public int GpuFallC { get; set; }
-    public int CpuTargetRpm { get; set; }
-    public int GpuTargetRpm { get; set; }
+    public int CpuBoostPercent { get; set; }
+    public int GpuBoostPercent { get; set; }
 
-    public int CpuMaximumRpm { get; set; } = CpuMaxRpm;
-    public int GpuMaximumRpm { get; set; } = GpuMaxRpm;
+    public int BoostPercent(bool gpu) => gpu ? GpuBoostPercent : CpuBoostPercent;
 
-    public int CpuDutyPercent => RpmToDuty(CpuTargetRpm, CpuMaximumRpm);
-    public int GpuDutyPercent => RpmToDuty(GpuTargetRpm, GpuMaximumRpm);
-
-    public int DutyPercent(bool gpu) => gpu ? GpuDutyPercent : CpuDutyPercent;
-
-    public void SetDuty(bool gpu, int dutyPercent)
+    public void SetBoostPercent(bool gpu, int boostPercent)
     {
-        if (gpu) GpuTargetRpm = DutyToRpm(dutyPercent, GpuMaximumRpm);
-        else CpuTargetRpm = DutyToRpm(dutyPercent, CpuMaximumRpm);
+        int clamped = Math.Clamp(boostPercent, 0, 100);
+        if (gpu) GpuBoostPercent = clamped;
+        else CpuBoostPercent = clamped;
     }
 
     public int RiseCelsius(bool gpu) => gpu ? GpuRiseC : CpuRiseC;
 
     public bool HasActiveRise(bool gpu) => RiseCelsius(gpu) < DisabledTripCelsius;
 
-    public static int RpmToDuty(int rpm, int maxRpm) => maxRpm <= 0 ? 0 :
-        Math.Clamp((int)Math.Round(Math.Clamp(rpm, 0, maxRpm) * 100.0 / maxRpm, MidpointRounding.AwayFromZero), 0, 100);
-
-    public static int DutyToRpm(int dutyPercent, int maxRpm) => maxRpm <= 0 ? 0 :
-        Math.Clamp((int)Math.Round(Math.Clamp(dutyPercent, 0, 100) * maxRpm / 100.0, MidpointRounding.AwayFromZero), 0, maxRpm);
-
     public FanStage Copy() => new()
     {
-        CpuRiseC = CpuRiseC, CpuFallC = CpuFallC,
-        GpuRiseC = GpuRiseC, GpuFallC = GpuFallC,
-        CpuTargetRpm = CpuTargetRpm, GpuTargetRpm = GpuTargetRpm,
-        CpuMaximumRpm = CpuMaximumRpm, GpuMaximumRpm = GpuMaximumRpm
+        CpuRiseC = CpuRiseC,
+        CpuFallC = CpuFallC,
+        GpuRiseC = GpuRiseC,
+        GpuFallC = GpuFallC,
+        CpuBoostPercent = CpuBoostPercent,
+        GpuBoostPercent = GpuBoostPercent
     };
 
     public void Normalize()
     {
         CpuRiseC = ClampTrip(CpuRiseC);
         GpuRiseC = ClampTrip(GpuRiseC);
-        // Fall is unused by the follower (retreat uses the previous rise). Keep storage
+        // Fall is unused by the software follower (retreat uses the previous rise). Keep storage
         // fields coherent: fall mirrors previous-rise semantics as rise - 1 when active.
         CpuFallC = DeriveFall(CpuRiseC, CpuFallC);
         GpuFallC = DeriveFall(GpuRiseC, GpuFallC);
-        CpuMaximumRpm = Math.Clamp(CpuMaximumRpm, 1, ushort.MaxValue);
-        GpuMaximumRpm = Math.Clamp(GpuMaximumRpm, 1, ushort.MaxValue);
-        CpuTargetRpm = Math.Clamp(CpuTargetRpm, 0, CpuMaximumRpm);
-        GpuTargetRpm = Math.Clamp(GpuTargetRpm, 0, GpuMaximumRpm);
+        CpuBoostPercent = Math.Clamp(CpuBoostPercent, 0, 100);
+        GpuBoostPercent = Math.Clamp(GpuBoostPercent, 0, 100);
     }
 
     /// <summary>
@@ -101,65 +88,42 @@ public sealed class FanStage
         }
     }
 
-    /// <summary>Keeps active rises strictly increasing so graph X values stay unique.</summary>
-    public static int ClampRiseBetweenNeighbors(int riseC, int? previousRiseC, int? nextRiseC)
+    private static int ClampTrip(int value)
     {
-        riseC = ClampTrip(riseC);
-        if (riseC >= DisabledTripCelsius)
-            return DisabledTripCelsius;
-        int min = previousRiseC is int prev && prev < DisabledTripCelsius ? prev + 1 : 0;
-        int max = nextRiseC is int next && next < DisabledTripCelsius ? next - 1 : DisabledTripCelsius - 1;
-        if (min > max) return Math.Clamp(min, 0, DisabledTripCelsius - 1);
-        return Math.Clamp(riseC, min, max);
+        if (value >= DisabledTripCelsius) return DisabledTripCelsius;
+        return Math.Clamp(value, 1, DisabledTripCelsius - 1);
     }
 
-    public static void EnforceStrictlyIncreasing(int[] temperatures)
+    private static int DeriveFall(int rise, int fall)
     {
-        if (temperatures is null || temperatures.Length == 0) return;
-        temperatures[0] = ClampTrip(temperatures[0]);
-        if (temperatures[0] >= DisabledTripCelsius)
-            temperatures[0] = DisabledTripCelsius - 1;
-        for (int i = 1; i < temperatures.Length; i++)
-        {
-            temperatures[i] = ClampTrip(temperatures[i]);
-            if (temperatures[i] >= DisabledTripCelsius)
-                temperatures[i] = DisabledTripCelsius - 1;
-            if (temperatures[i] <= temperatures[i - 1])
-                temperatures[i] = Math.Min(DisabledTripCelsius - 1, temperatures[i - 1] + 1);
-        }
-        for (int i = temperatures.Length - 2; i >= 0; i--)
-        {
-            if (temperatures[i] >= temperatures[i + 1])
-                temperatures[i] = Math.Max(0, temperatures[i + 1] - 1);
-        }
+        if (rise >= DisabledTripCelsius) return DisabledTripCelsius;
+        if (fall <= 0) return 0;
+        return Math.Clamp(fall, 0, rise - 1);
     }
 
-    private static int DeriveFall(int riseC, int fallC)
+    private static int DeriveFallFromPreviousRise(int previousRise) =>
+        previousRise >= DisabledTripCelsius ? 0 : Math.Clamp(previousRise - 1, 0, DisabledTripCelsius - 2);
+
+    private static void SetRise(FanStage stage, bool gpu, int value)
     {
-        if (riseC >= DisabledTripCelsius) return DisabledTripCelsius;
-        fallC = ClampTrip(fallC);
-        if (fallC >= DisabledTripCelsius) return Math.Max(0, riseC - 1);
-        if (fallC >= riseC) return Math.Max(0, riseC - 1);
-        return fallC;
+        if (gpu) stage.GpuRiseC = value;
+        else stage.CpuRiseC = value;
     }
 
-    private static int DeriveFallFromPreviousRise(int previousRiseC)
+    private static void SetFall(FanStage stage, bool gpu, int value)
     {
-        if (previousRiseC >= DisabledTripCelsius) return DisabledTripCelsius;
-        return Math.Max(0, previousRiseC - 1);
+        if (gpu) stage.GpuFallC = value;
+        else stage.CpuFallC = value;
     }
 
-    private static void SetRise(FanStage stage, bool gpu, int riseC)
-    {
-        if (gpu) stage.GpuRiseC = riseC;
-        else stage.CpuRiseC = riseC;
-    }
+    internal static int ClampRiseBetweenNeighbors(int value, int min, int max) =>
+        value >= DisabledTripCelsius ? DisabledTripCelsius : Math.Clamp(value, min + 1, max - 1);
 
-    private static void SetFall(FanStage stage, bool gpu, int fallC)
+    internal static void EnforceStrictlyIncreasing(int[] temps)
     {
-        if (gpu) stage.GpuFallC = fallC;
-        else stage.CpuFallC = fallC;
+        for (int i = 1; i < temps.Length; i++)
+            if (temps[i] <= temps[i - 1]) temps[i] = Math.Min(DisabledTripCelsius - 1, temps[i - 1] + 1);
+        for (int i = temps.Length - 2; i >= 0; i--)
+            if (temps[i] >= temps[i + 1]) temps[i] = Math.Max(1, temps[i + 1] - 1);
     }
-
-    private static int ClampTrip(int celsius) => Math.Clamp(celsius, 0, DisabledTripCelsius);
 }

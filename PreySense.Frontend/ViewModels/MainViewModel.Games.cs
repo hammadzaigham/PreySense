@@ -175,8 +175,8 @@ public partial class MainViewModel
             CpuBoostMode = boost,
             GpuPowerLimitWatts = gpuCap,
             FanMode = fanProfile.ControlMode,
-            ManualCpuFanDutyPercent = Math.Clamp(fanProfile.ManualCpuDutyPercent, 0, 100),
-            ManualGpuFanDutyPercent = Math.Clamp(fanProfile.ManualGpuDutyPercent, 0, 100),
+            ManualCpuFanBoostPercent = Math.Clamp(fanProfile.ManualCpuBoostPercent, 0, 100),
+            ManualGpuFanBoostPercent = Math.Clamp(fanProfile.ManualGpuBoostPercent, 0, 100),
             FanCustomUseSlider = FanCustomUseSlider
         };
     }

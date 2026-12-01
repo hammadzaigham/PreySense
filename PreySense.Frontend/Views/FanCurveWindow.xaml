@@ -69,12 +69,12 @@
                                     TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
                                     services:SliderDebounce.DraftValueChanged="ManualSlider_DraftValueChanged"
                                     ValueChanged="ManualSlider_ValueChanged" AutomationProperties.AutomationId="Fans.ManualDutySlider"/>
-                            <Grid Margin="{StaticResource StandardRowMargin}">
+                            <Grid Margin="{StaticResource StandardRowMargin}" x:Name="ManualEstimatedRpmRow">
                                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <TextBlock Text="{loc:Translate Estimated_RPM}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBox x:Name="ManualEstimatedRpmReading" Text="—" IsReadOnly="True" IsReadOnlyCaretVisible="False"
-                                             Focusable="False" IsTabStop="False" MinWidth="72"
+                                             Focusable="False" IsTabStop="False" MinWidth="110"
                                              Style="{DynamicResource CompactValueTextBoxStyle}" AutomationProperties.AutomationId="Fans.ManualEstimatedRpmReading"/>
                                     <TextBlock Text="RPM" Margin="6,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
                                 </StackPanel>
@@ -82,13 +82,19 @@
                         </StackPanel>
 
                         <StackPanel x:Name="CurveEditor">
+                            <StackPanel x:Name="CurveLegendRow" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,4" Visibility="Collapsed">
+                                <Line X1="0" Y1="6" X2="14" Y2="6" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.5" StrokeDashArray="3,2" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                <TextBlock Text="{loc:Translate Factory}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                <Line X1="0" Y1="6" X2="14" Y2="6" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                <TextBlock Text="{loc:Translate Custom}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                            </StackPanel>
                             <controls:WpfFanCurveControl x:Name="Curve" Height="230"/>
                             <controls:SettingValueRow x:Name="RowTemp" Title="{loc:Translate Temp}" Minimum="40" Maximum="100" Unit="&#xB0;C" ValueCommitted="StageField_Committed" Margin="0,8,0,0" AutomationProperties.AutomationId="Fans.RowTemp"/>
-                            <controls:SettingValueRow x:Name="RowDuty" Title="{loc:Translate CPU_Fan_Boost}" Minimum="0" Maximum="100" Unit="%" ValueCommitted="StageField_Committed" AutomationProperties.AutomationId="Fans.RowDuty"/>
+                            <controls:SettingValueRow x:Name="RowDuty" Title="{loc:Translate Target_RPM}" Minimum="0" Maximum="100" Unit="%" ValueCommitted="StageField_Committed" AutomationProperties.AutomationId="Fans.RowDuty"/>
                             <Grid x:Name="EstimatedRpmRow" Margin="{DynamicResource StandardRowMargin}"
                                   IsEnabled="{Binding IsEnabled, ElementName=RowDuty}">
                                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="{loc:Translate Estimated_RPM}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
+                                <TextBlock x:Name="EstimatedRpmLabel" Text="{loc:Translate Estimated_RPM}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
                                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                                     <TextBox x:Name="EstimatedRpmReading" Text="—" IsReadOnly="True" IsReadOnlyCaretVisible="False"
                                              Focusable="False" IsTabStop="False" MinWidth="72"
@@ -110,18 +116,32 @@
                                                        OnText="{loc:Translate Curve}"
                                                        OffText="{loc:Translate Slider}"
                                                        SwitchWidth="110"/>
-                            <controls:SettingValueRow x:Name="RowCpuMaxRpm"
-                                                      Title="{loc:Translate Max_CPU_Fan_RPM}"
-                                                      Minimum="1000"
-                                                      Maximum="10000"
-                                                      Unit="RPM"
-                                                      Value="{Binding FanCpuMaxRpm, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" AutomationProperties.AutomationId="Fans.RowCpuMaxRpm"/>
-                            <controls:SettingValueRow x:Name="RowGpuMaxRpm"
-                                                      Title="{loc:Translate Max_GPU_Fan_RPM}"
-                                                      Minimum="1000"
-                                                      Maximum="10000"
-                                                      Unit="RPM"
-                                                      Value="{Binding FanGpuMaxRpm, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" AutomationProperties.AutomationId="Fans.RowGpuMaxRpm"/>
+                            <controls:SettingSwitchRow x:Name="CoolBoostSwitch"
+                                                       Title="{loc:Translate CoolBoost}"
+                                                       IsChecked="{Binding CoolBoostEnabled, Mode=TwoWay}"
+                                                       Visibility="Collapsed"
+                                                       AutomationProperties.AutomationId="Fans.CoolBoostSwitch"/>
+                            <Grid Margin="{StaticResource StandardRowMargin}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="{loc:Translate Measure_Fan_RPM}" Style="{DynamicResource SettingLabelStyle}"/>
+                                    <TextBlock x:Name="CalibrationStatusText"
+                                               Text="{Binding FanCalibrationStatusText}"
+                                               Style="{StaticResource OriginalStatusTextStyle}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <Button x:Name="MeasureFanRpmButton"
+                                        Grid.Column="1"
+                                        Content="{loc:Translate Measure_Fan_RPM}"
+                                        Click="MeasureFanRpm_Click"
+                                        Style="{DynamicResource SecondaryButtonStyle}"
+                                        VerticalAlignment="Center"
+                                        AutomationProperties.AutomationId="Fans.MeasureFanRpmButton"/>
+                            </Grid>
                         </StackPanel>
                     </Expander>
                 </Border>

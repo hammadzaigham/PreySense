@@ -77,7 +77,7 @@ public class UpdateCheckFrequencyTests
             string json = JsonSerializer.Serialize(cfg);
             var roundTripped = JsonSerializer.Deserialize<PreySenseConfig>(json);
             Assert.IsNotNull(roundTripped);
-            Assert.AreEqual(3, roundTripped.SchemaVersion);
+            Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, roundTripped.SchemaVersion);
             Assert.AreEqual(freq, roundTripped.General.UpdateCheckFrequency);
         }
 

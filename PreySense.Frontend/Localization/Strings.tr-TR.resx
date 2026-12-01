@@ -1450,4 +1450,19 @@
   <data name="Clear" xml:space="preserve">
     <value>Temizle</value>
   </data>
+  <data name="Target_RPM" xml:space="preserve">
+    <value>Hedef RPM</value>
+  </data>
+  <data name="Factory" xml:space="preserve">
+    <value>Fabrika</value>
+  </data>
+  <data name="Factory_Reference_At_N_0" xml:space="preserve">
+    <value>{0}°C fabrika referansı</value>
+  </data>
+  <data name="Measure_Fan_RPM" xml:space="preserve">
+    <value>Fan RPM Ölç</value>
+  </data>
+  <data name="CoolBoost" xml:space="preserve">
+    <value>CoolBoost</value>
+  </data>
 </root>

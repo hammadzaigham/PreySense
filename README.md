@@ -21,7 +21,7 @@ PreySense combines hardware tuning, automatic game profiles, an integrated game 
 - Eco, Quiet, Balanced, Performance, and Turbo, with separate AC and battery preferences where supported
 - CPU boost, CPU power limits, and GPU power limits when the PreySense driver and GPU stack allow it
 - AC Adapter Power Limit presets on supported models
-- Fan Auto, Max, and custom fan curves with live temperatures
+- Fan Auto, Max, and RPM-based custom fan curves (with model-aware factory reference or boost-percentage fallback), CoolBoost on supported firmware, and live temperatures
 - Keyboard, logo, light bar, and mode key lighting when your hardware exposes them
 - Battery charge limit and USB power-off charging cutoff on supported firmware
 - GPU mode and display refresh-rate controls, including automatic 60 Hz on battery

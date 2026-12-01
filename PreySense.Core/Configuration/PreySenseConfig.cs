@@ -20,8 +20,8 @@ namespace PreySense.Core.Configuration
         [JsonExtensionData]
         public Dictionary<string, System.Text.Json.JsonElement>? AdditionalSettings { get; set; }
 
-        /// <summary>v3 stores the DPAPI-protected SteamGridDB API key in preysense.json. Upgrade baseline: public v3.1.6 SchemaVersion 2.</summary>
-        public const int CurrentSchemaVersion = 3;
+        /// <summary>v4 introduces boost-based fan configuration, calibration provenance, and CoolBoost preference. Upgrade baseline: v3.1.6 SchemaVersion 2 and v3.2.0 SchemaVersion 3.</summary>
+        public const int CurrentSchemaVersion = 4;
 
         /// <summary>Schema version of the configuration file.</summary>
         public int SchemaVersion { get; set; } = CurrentSchemaVersion;

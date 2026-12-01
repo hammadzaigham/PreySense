@@ -38,8 +38,8 @@ public partial class MainViewModel
             profile.UseSlider = snapshot?.FanCustomUseSlider ?? FanCustomUseSlider;
             if (snapshot is not null)
             {
-                profile.ManualCpuDutyPercent = snapshot.ManualCpuFanDutyPercent;
-                profile.ManualGpuDutyPercent = snapshot.ManualGpuFanDutyPercent;
+                profile.ManualCpuBoostPercent = snapshot.ManualCpuFanBoostPercent;
+                profile.ManualGpuBoostPercent = snapshot.ManualGpuFanBoostPercent;
             }
 
             lock (_fanControlGate)

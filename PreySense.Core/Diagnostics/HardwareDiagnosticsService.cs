@@ -205,9 +205,12 @@ public sealed class HardwareDiagnosticsService
 
         if (hasGamingWmi == true)
         {
-            string? detail = string.IsNullOrWhiteSpace(context?.FanControlStateSummary)
+            string? raw = !string.IsNullOrWhiteSpace(context?.FanControlDetailsSummary)
+                ? context.FanControlDetailsSummary
+                : context?.FanControlStateSummary;
+            string? detail = string.IsNullOrWhiteSpace(raw)
                 ? "WMI fan control"
-                : DiagnosticReportSanitizer.Sanitize(context.FanControlStateSummary);
+                : DiagnosticReportSanitizer.Sanitize(raw);
             return new("FanControl", DiagnosticCapabilityStatus.Supported, detail);
         }
 

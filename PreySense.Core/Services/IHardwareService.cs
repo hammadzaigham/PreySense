@@ -59,6 +59,11 @@ namespace PreySense.Core.Services
         bool SetFanMode(byte cpuMode, byte gpuMode);
         bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage);
         void InvalidateFanTargets() { }
+        FanReferenceIdentity GetFanReferenceIdentity() => new(null, null, null);
+        bool IsCoolBoostSupported => false;
+        bool? GetCoolBoostEnabled() => null;
+        bool SetCoolBoostEnabled(bool enabled) => false;
+        bool IsNativeFanTableSupported => false;
 
         // Battery Control
         int GetBatteryChargeLimit();

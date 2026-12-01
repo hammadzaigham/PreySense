@@ -1,3 +1,5 @@
+using System.Management;
+using System.Text.RegularExpressions;
 using PreySense.Core.Services;
 using PreySense.Mode;
 
@@ -5,6 +7,10 @@ namespace PreySense.Helpers;
 
 public partial class WmiController
 {
+    private FanReferenceIdentity? _cachedSystemIdentity;
+    private bool? _cachedCoolBoostSupported;
+    private bool? _cachedNativeFanTableSupported;
+
     public bool SetFanBehavior(byte mode)
     {
         ulong value = mode switch
@@ -52,5 +58,121 @@ public partial class WmiController
             _lastSetGpuSpeed = gpuSpeed;
             return true;
         }
+    }
+
+    public FanReferenceIdentity GetSystemIdentity()
+    {
+        if (_cachedSystemIdentity is not null)
+            return _cachedSystemIdentity;
+
+        string? model = null;
+        string? bios = null;
+        string? ec = null;
+
+        try
+        {
+            using var csSearcher = new ManagementObjectSearcher("root\\CIMV2", "SELECT Model FROM Win32_ComputerSystem");
+            foreach (ManagementObject obj in csSearcher.Get())
+            {
+                using (obj)
+                {
+                    model = obj["Model"]?.ToString()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(model)) break;
+                }
+            }
+        }
+        catch { }
+
+        try
+        {
+            using var biosSearcher = new ManagementObjectSearcher(
+                "root\\CIMV2",
+                "SELECT SMBIOSBIOSVersion, EmbeddedControllerMajorVersion, EmbeddedControllerMinorVersion FROM Win32_BIOS");
+            foreach (ManagementObject obj in biosSearcher.Get())
+            {
+                using (obj)
+                {
+                    bios = obj["SMBIOSBIOSVersion"]?.ToString()?.Trim();
+                    if (obj["EmbeddedControllerMajorVersion"] is byte major &&
+                        obj["EmbeddedControllerMinorVersion"] is byte minor &&
+                        major != 0xFF)
+                    {
+                        ec = $"{major}.{minor:D2}";
+                    }
+                    break;
+                }
+            }
+        }
+        catch { }
+
+        return _cachedSystemIdentity = new FanReferenceIdentity(model, bios, ec);
+    }
+
+    public bool ProbeCoolBoostSupport()
+    {
+        if (_cachedCoolBoostSupported.HasValue)
+            return _cachedCoolBoostSupported.Value;
+
+        string? model = GetSystemIdentity().Model;
+        if (IsKnownCoolBoostStubModel(model))
+            return (_cachedCoolBoostSupported = false).Value;
+
+        ulong? kindOutput = SendApgeCommand(AcerWmi.ApgeMethods.GetFunction, AcerWmi.ApgeFunctions.CoolBoostKindQuery);
+        if (!kindOutput.HasValue || (kindOutput.Value & 0xFF) != 0)
+            return (_cachedCoolBoostSupported = false).Value;
+
+        byte kind = (byte)((kindOutput.Value >> 16) & 0xFF);
+        if (kind != AcerWmi.ApgeFunctions.KindCoolBoost)
+            return (_cachedCoolBoostSupported = false).Value;
+
+        ulong? stateOutput = SendApgeCommand(AcerWmi.ApgeMethods.GetFunction, AcerWmi.ApgeFunctions.CoolBoostStateQuery);
+        bool supported = stateOutput.HasValue && (stateOutput.Value & 0xFF) == 0;
+        _cachedCoolBoostSupported = supported;
+        return supported;
+    }
+
+    public bool? GetCoolBoostEnabled()
+    {
+        if (!ProbeCoolBoostSupport())
+            return null;
+
+        ulong? output = SendApgeCommand(AcerWmi.ApgeMethods.GetFunction, AcerWmi.ApgeFunctions.CoolBoostStateQuery);
+        if (!output.HasValue || (output.Value & 0xFF) != 0)
+            return null;
+
+        return ((output.Value >> 8) & 0xFF) == 1;
+    }
+
+    public bool SetCoolBoostEnabled(bool enabled)
+    {
+        if (!ProbeCoolBoostSupport())
+            return false;
+
+        ulong payload = enabled
+            ? AcerWmi.ApgeFunctions.CoolBoostEnable
+            : AcerWmi.ApgeFunctions.CoolBoostDisable;
+        ulong? output = SendApgeCommand(AcerWmi.ApgeMethods.SetFunction, payload);
+        return output.HasValue && (output.Value & 0xFF) == 0;
+    }
+
+    public bool ProbeNativeFanTableSupport()
+    {
+        if (_cachedNativeFanTableSupported.HasValue)
+            return _cachedNativeFanTableSupported.Value;
+
+        // Acer's GetGamingFanTable/SetGamingFanTable only selects discrete preset tables on select
+        // NitroSense 3.01 models; no writable custom RPM curve table is confirmed via Acer WMI.
+        _cachedNativeFanTableSupported = false;
+        return false;
+    }
+
+    private static bool IsKnownCoolBoostStubModel(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+            return false;
+        return Regex.IsMatch(
+            model,
+            @"(?<![A-Za-z0-9])(ANV16-[A-Za-z0-9]+|ANV16S-[A-Za-z0-9]+|ANV15-51|NL16-71G|PHN16-73|PHN16S-71)(?![A-Za-z0-9])",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
     }
 }

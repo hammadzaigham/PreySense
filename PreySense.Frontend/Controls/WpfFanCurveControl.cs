@@ -1,15 +1,25 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
-using PreySense.Mode;
 
 namespace PreySense.Frontend.Controls;
 
-/// <summary>Editable software cooling-request graph (X = °C, Y = requested percentage).</summary>
+/// <summary>Editable software cooling-request graph (X = °C, Y = target RPM or boost %).</summary>
 public sealed class WpfFanCurveControl : FrameworkElement
 {
+    public static readonly DependencyProperty UseRpmModeProperty = DependencyProperty.Register(
+        nameof(UseRpmMode), typeof(bool), typeof(WpfFanCurveControl),
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+    public bool UseRpmMode { get => (bool)GetValue(UseRpmModeProperty); set => SetValue(UseRpmModeProperty, value); }
+
+    public static readonly DependencyProperty IsLinearCurveProperty = DependencyProperty.Register(
+        nameof(IsLinearCurve), typeof(bool), typeof(WpfFanCurveControl),
+        new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
+    public bool IsLinearCurve { get => (bool)GetValue(IsLinearCurveProperty); set => SetValue(IsLinearCurveProperty, value); }
+
     public static readonly DependencyProperty MaximumRpmProperty = DependencyProperty.Register(
         nameof(MaximumRpm), typeof(int), typeof(WpfFanCurveControl),
         new FrameworkPropertyMetadata(6400, FrameworkPropertyMetadataOptions.AffectsRender), value => (int)value > 0);
@@ -21,6 +31,14 @@ public sealed class WpfFanCurveControl : FrameworkElement
         nameof(Temperatures), typeof(int[]), typeof(WpfFanCurveControl), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
     public static readonly DependencyProperty LeadInDutyProperty = DependencyProperty.Register(
         nameof(LeadInDuty), typeof(int?), typeof(WpfFanCurveControl), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public static readonly DependencyProperty FactoryTemperaturesProperty = DependencyProperty.Register(
+        nameof(FactoryTemperatures), typeof(int[]), typeof(WpfFanCurveControl), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty FactoryRpmsProperty = DependencyProperty.Register(
+        nameof(FactoryRpms), typeof(int[]), typeof(WpfFanCurveControl), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty LeadInFactoryRpmProperty = DependencyProperty.Register(
+        nameof(LeadInFactoryRpm), typeof(int?), typeof(WpfFanCurveControl), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
     public static readonly DependencyProperty AccentProperty = DependencyProperty.Register(
         nameof(Accent), typeof(Brush), typeof(WpfFanCurveControl), new FrameworkPropertyMetadata(Brushes.SkyBlue, FrameworkPropertyMetadataOptions.AffectsRender));
     public static readonly DependencyProperty TextBrushProperty = DependencyProperty.Register(
@@ -32,8 +50,13 @@ public sealed class WpfFanCurveControl : FrameworkElement
 
     public int[] Values { get => (int[]?)GetValue(ValuesProperty) ?? Array.Empty<int>(); set => SetValue(ValuesProperty, value); }
     public int[] Temperatures { get => (int[]?)GetValue(TemperaturesProperty) ?? Array.Empty<int>(); set => SetValue(TemperaturesProperty, value); }
-    /// <summary>Duty held from the left edge until the first stage point (pre-first-rise floor).</summary>
+    /// <summary>Value held from the left edge until the first stage point (pre-first-rise floor).</summary>
     public int? LeadInDuty { get => (int?)GetValue(LeadInDutyProperty); set => SetValue(LeadInDutyProperty, value); }
+
+    public int[] FactoryTemperatures { get => (int[]?)GetValue(FactoryTemperaturesProperty) ?? Array.Empty<int>(); set => SetValue(FactoryTemperaturesProperty, value); }
+    public int[] FactoryRpms { get => (int[]?)GetValue(FactoryRpmsProperty) ?? Array.Empty<int>(); set => SetValue(FactoryRpmsProperty, value); }
+    public int? LeadInFactoryRpm { get => (int?)GetValue(LeadInFactoryRpmProperty); set => SetValue(LeadInFactoryRpmProperty, value); }
+
     public Brush Accent { get => (Brush)GetValue(AccentProperty); set => SetValue(AccentProperty, value); }
     public Brush TextBrush { get => (Brush)GetValue(TextBrushProperty); set => SetValue(TextBrushProperty, value); }
     public Brush GridBrush { get => (Brush)GetValue(GridBrushProperty); set => SetValue(GridBrushProperty, value); }
@@ -57,7 +80,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
 
     private bool _editingPoint, _dragging;
     private Point _dragOrigin;
-    private int _dragStartDuty;
+    private int _dragStartValue;
     private int _dragStartCelsius;
     private int[] _dragStartValues = Array.Empty<int>();
 
@@ -67,17 +90,16 @@ public sealed class WpfFanCurveControl : FrameworkElement
         Cursor = Cursors.Arrow;
         SetResourceReference(AccentProperty, "AccentBrush");
         SetResourceReference(TextBrushProperty, "TextSecondaryBrush");
-        // SeparatorBrush stays visible in Glass (Border* brushes are cleared there).
         SetResourceReference(GridBrushProperty, "SeparatorBrush");
-        // Transparent so the window shell shows through (Glass shell is already tinted;
-        // painting WindowShellBgBrush again would double the alpha).
         SetResourceReference(SurfaceProperty, "TransparentBrush");
     }
 
     public const int MinCelsius = 40;
     public const int MaxCelsius = 100;
 
-    private Rect Plot => new(32, 14, Math.Max(1, ActualWidth - 48), Math.Max(1, ActualHeight - 42));
+    private int MaxYValue => UseRpmMode ? Math.Max(1000, MaximumRpm) : 100;
+
+    private Rect Plot => new(UseRpmMode ? 42 : 32, 14, Math.Max(1, ActualWidth - (UseRpmMode ? 58 : 48)), Math.Max(1, ActualHeight - 42));
     private int PointCount => Values.Length;
 
     private double CelsiusToX(int celsius)
@@ -87,10 +109,31 @@ public sealed class WpfFanCurveControl : FrameworkElement
         return r.Left + r.Width * (t - MinCelsius) / (MaxCelsius - MinCelsius);
     }
 
-    private Point At(int index, int duty)
+    private double ValueToY(int value)
+    {
+        var r = Plot;
+        double max = MaxYValue;
+        return r.Bottom - r.Height * Math.Clamp(value, 0, max) / max;
+    }
+
+    private Point At(int index, int value)
     {
         int celsius = index < Temperatures.Length ? Temperatures[index] : MinCelsius;
-        return new(CelsiusToX(celsius), Plot.Bottom - Plot.Height * Math.Clamp(duty, 0, 100) / 100.0);
+        return new(CelsiusToX(celsius), ValueToY(value));
+    }
+
+    public int FactoryRpmAtTemperature(int celsius)
+    {
+        if (!UseRpmMode) return 0;
+        int rpm = LeadInFactoryRpm ?? 0;
+        for (int i = 0; i < FactoryTemperatures.Length && i < FactoryRpms.Length; i++)
+        {
+            if (celsius >= FactoryTemperatures[i])
+                rpm = FactoryRpms[i];
+            else
+                break;
+        }
+        return Math.Clamp(rpm, 0, MaxYValue);
     }
 
     private Pen? _cachedGridPen;
@@ -99,11 +142,17 @@ public sealed class WpfFanCurveControl : FrameworkElement
     private Pen? _cachedAccentPen;
     private Brush? _lastAccentBrush;
     private Color? _lastAccentColor;
+    private Pen? _cachedFactoryPen;
+    private Brush? _lastFactoryBrush;
+    private Color? _lastFactoryColor;
+    private Brush? _cachedUnavailableBrush;
     private Typeface? _cachedTypeface;
     private Brush? _lastLabelBrush;
     private Color? _lastLabelColor;
     private double _lastLabelDpi = double.NaN;
-    private readonly FormattedText?[] _cachedPercentLabels = new FormattedText?[6];
+    private int _lastLabelMaxY = -1;
+    private bool _lastLabelRpmMode;
+    private readonly FormattedText?[] _cachedYLabels = new FormattedText?[6];
     private readonly Dictionary<int, FormattedText> _cachedTempLabels = new();
 
     protected override void OnRender(DrawingContext dc)
@@ -119,25 +168,48 @@ public sealed class WpfFanCurveControl : FrameworkElement
             _cachedGridPen = new Pen(GridBrush, 1);
             if (GridBrush.IsFrozen) _cachedGridPen.Freeze();
         }
+
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         var labelColor = (TextBrush as SolidColorBrush)?.Color;
-        if (!ReferenceEquals(TextBrush, _lastLabelBrush) || _lastLabelColor != labelColor || _lastLabelDpi != dpi)
+        int maxY = MaxYValue;
+        if (!ReferenceEquals(TextBrush, _lastLabelBrush) || _lastLabelColor != labelColor ||
+            _lastLabelDpi != dpi || _lastLabelMaxY != maxY || _lastLabelRpmMode != UseRpmMode)
         {
             _lastLabelBrush = TextBrush;
             _lastLabelColor = labelColor;
             _lastLabelDpi = dpi;
-            Array.Clear(_cachedPercentLabels);
+            _lastLabelMaxY = maxY;
+            _lastLabelRpmMode = UseRpmMode;
+            Array.Clear(_cachedYLabels);
             _cachedTempLabels.Clear();
         }
+
         var thin = _cachedGridPen;
-        for (int idx = 0, percent = 0; percent <= 100; percent += 20, idx++)
+        if (UseRpmMode)
         {
-            double y = plot.Bottom - plot.Height * percent / 100;
-            dc.DrawLine(thin, new(plot.Left, y), new(plot.Right, y));
-            var label = _cachedPercentLabels[idx] ??= CreateLabel(percent + "%", dpi);
-            dc.DrawText(label, new(0, y - 7));
+            const int intervals = 4;
+            for (int idx = 0; idx <= intervals; idx++)
+            {
+                int rpm = (int)Math.Round(maxY * (idx / (double)intervals) / 50.0) * 50;
+                if (idx == 0) rpm = 0;
+                if (idx == intervals) rpm = maxY;
+                double y = ValueToY(rpm);
+                dc.DrawLine(thin, new(plot.Left, y), new(plot.Right, y));
+                var label = _cachedYLabels[idx] ??= CreateLabel(rpm.ToString("N0", CultureInfo.CurrentUICulture), dpi);
+                dc.DrawText(label, new(0, y - 7));
+            }
         }
-        // X legend uses each visible stage's °C, not a fixed 5/10°C grid.
+        else
+        {
+            for (int idx = 0, percent = 0; percent <= 100; percent += 20, idx++)
+            {
+                double y = plot.Bottom - plot.Height * percent / 100.0;
+                dc.DrawLine(thin, new(plot.Left, y), new(plot.Right, y));
+                var label = _cachedYLabels[idx] ??= CreateLabel(percent + "%", dpi);
+                dc.DrawText(label, new(0, y - 7));
+            }
+        }
+
         for (int i = 0; i < Temperatures.Length; i++)
         {
             int temp = Temperatures[i];
@@ -150,6 +222,10 @@ public sealed class WpfFanCurveControl : FrameworkElement
             }
             dc.DrawText(label, new(x - 10, plot.Bottom + 7));
         }
+
+        if (UseRpmMode && FactoryRpms.Length > 0)
+            DrawFactoryReference(dc, plot, labelColor);
+
         if (PointCount == 0) return;
         var accentColor = (Accent as SolidColorBrush)?.Color;
         if (!ReferenceEquals(Accent, _lastAccentBrush) || _lastAccentColor != accentColor || _cachedAccentPen == null)
@@ -160,26 +236,95 @@ public sealed class WpfFanCurveControl : FrameworkElement
             if (Accent.IsFrozen) _cachedAccentPen.Freeze();
         }
         var line = _cachedAccentPen;
-        int leadDuty = LeadInDuty ?? Values[0];
         Point first = At(0, Values[0]);
         Point last = At(PointCount - 1, Values[PointCount - 1]);
-        double leadY = plot.Bottom - plot.Height * Math.Clamp(leadDuty, 0, 100) / 100.0;
-        // Hold duty on Y until the next stage X (step curve), with lead-in/out.
-        dc.DrawLine(line, new(plot.Left, leadY), new(first.X, leadY));
-        if (Math.Abs(leadY - first.Y) > 0.5)
-            dc.DrawLine(line, new(first.X, leadY), first);
-        for (int i = 1; i < PointCount; i++)
+
+        if (IsLinearCurve)
         {
-            Point previous = At(i - 1, Values[i - 1]);
-            Point next = At(i, Values[i]);
-            dc.DrawLine(line, previous, new(next.X, previous.Y));
-            if (Math.Abs(previous.Y - next.Y) > 0.5)
-                dc.DrawLine(line, new(next.X, previous.Y), next);
+            dc.DrawLine(line, new(plot.Left, first.Y), first);
+            for (int i = 1; i < PointCount; i++)
+                dc.DrawLine(line, At(i - 1, Values[i - 1]), At(i, Values[i]));
+            if (last.X < plot.Right)
+                dc.DrawLine(line, last, new(plot.Right, last.Y));
         }
-        if (last.X < plot.Right)
-            dc.DrawLine(line, last, new(plot.Right, last.Y));
+        else
+        {
+            int leadValue = LeadInDuty ?? Values[0];
+            double leadY = ValueToY(leadValue);
+            dc.DrawLine(line, new(plot.Left, leadY), new(first.X, leadY));
+            if (Math.Abs(leadY - first.Y) > 0.5)
+                dc.DrawLine(line, new(first.X, leadY), first);
+            for (int i = 1; i < PointCount; i++)
+            {
+                Point previous = At(i - 1, Values[i - 1]);
+                Point next = At(i, Values[i]);
+                dc.DrawLine(line, previous, new(next.X, previous.Y));
+                if (Math.Abs(previous.Y - next.Y) > 0.5)
+                    dc.DrawLine(line, new(next.X, previous.Y), next);
+            }
+            if (last.X < plot.Right)
+                dc.DrawLine(line, last, new(plot.Right, last.Y));
+        }
         for (int i = 0; i < PointCount; i++)
             dc.DrawEllipse(i == SelectedIndex ? Accent : Surface, line, At(i, Values[i]), i == SelectedIndex ? 5 : 3, i == SelectedIndex ? 5 : 3);
+    }
+
+    private void DrawFactoryReference(DrawingContext dc, Rect plot, Color? labelColor)
+    {
+        if (!ReferenceEquals(TextBrush, _lastFactoryBrush) || _lastFactoryColor != labelColor || _cachedFactoryPen == null)
+        {
+            _lastFactoryBrush = TextBrush;
+            _lastFactoryColor = labelColor;
+            var mutedColor = labelColor ?? Color.FromRgb(160, 160, 160);
+            var mutedBrush = new SolidColorBrush(Color.FromArgb(145, mutedColor.R, mutedColor.G, mutedColor.B));
+            mutedBrush.Freeze();
+            _cachedFactoryPen = new Pen(mutedBrush, 1.5) { DashStyle = DashStyles.Dash };
+            _cachedFactoryPen.Freeze();
+
+            var shadeBrush = new SolidColorBrush(Color.FromArgb(24, mutedColor.R, mutedColor.G, mutedColor.B));
+            shadeBrush.Freeze();
+            _cachedUnavailableBrush = shadeBrush;
+        }
+
+        int count = Math.Min(FactoryTemperatures.Length, FactoryRpms.Length);
+        if (count == 0) return;
+
+        int leadRpm = LeadInFactoryRpm ?? FactoryRpms[0];
+        var segments = new List<(double X0, double X1, double Y)>(count + 1);
+        double curX = plot.Left;
+        double curY = ValueToY(leadRpm);
+
+        for (int i = 0; i < count; i++)
+        {
+            double nextX = CelsiusToX(FactoryTemperatures[i]);
+            if (nextX > curX)
+                segments.Add((curX, nextX, curY));
+            curX = nextX;
+            curY = ValueToY(FactoryRpms[i]);
+        }
+        if (curX < plot.Right)
+            segments.Add((curX, plot.Right, curY));
+
+        if (_cachedUnavailableBrush is not null)
+        {
+            foreach (var seg in segments)
+            {
+                double h = Math.Max(0, plot.Bottom - seg.Y);
+                if (h > 0.5 && seg.X1 > seg.X0)
+                    dc.DrawRectangle(_cachedUnavailableBrush, null, new Rect(seg.X0, seg.Y, seg.X1 - seg.X0, h));
+            }
+        }
+
+        var pen = _cachedFactoryPen!;
+        double prevY = ValueToY(leadRpm);
+        for (int i = 0; i < segments.Count; i++)
+        {
+            var seg = segments[i];
+            if (i > 0 && Math.Abs(prevY - seg.Y) > 0.5)
+                dc.DrawLine(pen, new(seg.X0, prevY), new(seg.X0, seg.Y));
+            dc.DrawLine(pen, new(seg.X0, seg.Y), new(seg.X1, seg.Y));
+            prevY = seg.Y;
+        }
     }
 
     private FormattedText CreateLabel(string text, double dpi)
@@ -203,22 +348,40 @@ public sealed class WpfFanCurveControl : FrameworkElement
         return hit;
     }
 
-    public static void SetDuty(int[] values, int index, int duty)
+    public static void SetDuty(int[] values, int index, int duty) =>
+        SetBoundedValue(values, index, duty, 0, 100);
+
+    public static void SetBoundedValue(int[] values, int index, int target, int minFloor, int maxCap)
     {
         if (values is null || index < 0 || index >= values.Length) return;
-        values[index] = Math.Clamp(duty, 0, 100);
+        values[index] = Math.Clamp(target, minFloor, maxCap);
         for (int i = index - 1; i >= 0; i--)
             values[i] = Math.Min(values[i], values[index]);
         for (int i = index + 1; i < values.Length; i++)
             values[i] = Math.Max(values[i], values[index]);
     }
 
-    public static (int Min, int Max) DutyBounds(int[] values, int index)
+    public void SetPointValue(int index, int target)
     {
-        if (values is null || index < 0 || index >= values.Length) return (0, 100);
-        int min = index == 0 ? 0 : values[index - 1];
-        int max = index == values.Length - 1 ? 100 : values[index + 1];
-        return min <= max ? (min, max) : (max, min);
+        if (index < 0 || index >= Values.Length) return;
+        int minFloor = index < Temperatures.Length ? FactoryRpmAtTemperature(Temperatures[index]) : 0;
+        SetBoundedValue(Values, index, target, minFloor, MaxYValue);
+        for (int i = 0; i < Values.Length && i < Temperatures.Length; i++)
+        {
+            int floor = FactoryRpmAtTemperature(Temperatures[i]);
+            if (Values[i] < floor) Values[i] = floor;
+        }
+    }
+
+    public static (int Min, int Max) DutyBounds(int[] values, int index) =>
+        ValueBounds(values, index, 0, 100);
+
+    public static (int Min, int Max) ValueBounds(int[] values, int index, int minFloor, int maxCap)
+    {
+        if (values is null || index < 0 || index >= values.Length) return (minFloor, maxCap);
+        int min = Math.Max(minFloor, index == 0 ? minFloor : values[index - 1]);
+        int max = index == values.Length - 1 ? maxCap : values[index + 1];
+        return min <= max ? (min, max) : (minFloor, Math.Max(minFloor, maxCap));
     }
 
     public static void SetTemperature(int[] temperatures, int index, int celsius)
@@ -232,7 +395,6 @@ public sealed class WpfFanCurveControl : FrameworkElement
     {
         if (temperatures is null || index < 0 || index >= temperatures.Length)
             return (MinCelsius, MaxCelsius);
-        // Strictly unique X: cannot share a °C with the previous or next point.
         int min = index == 0 ? MinCelsius : temperatures[index - 1] + 1;
         int max = index == temperatures.Length - 1 ? MaxCelsius : temperatures[index + 1] - 1;
         if (min > max) return (temperatures[index], temperatures[index]);
@@ -257,7 +419,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         }
         SelectedIndex = hit;
         _dragOrigin = p;
-        _dragStartDuty = Values[hit];
+        _dragStartValue = Values[hit];
         _dragStartValues = (int[])Values.Clone();
         _dragStartCelsius = hit < Temperatures.Length ? Temperatures[hit] : MinCelsius;
         _editingPoint = true;
@@ -275,14 +437,15 @@ public sealed class WpfFanCurveControl : FrameworkElement
             && Math.Abs(deltaY) < SystemParameters.MinimumVerticalDragDistance)
             return;
         _dragging = true;
-        int previousDuty = Values[SelectedIndex];
+        int previousValue = Values[SelectedIndex];
         int previousCelsius = SelectedIndex < Temperatures.Length ? Temperatures[SelectedIndex] : MinCelsius;
         if (_dragStartValues.Length == Values.Length)
             Array.Copy(_dragStartValues, Values, Values.Length);
-        SetDuty(Values, SelectedIndex, _dragStartDuty + (int)Math.Round(deltaY / Plot.Height * 100));
         if (SelectedIndex < Temperatures.Length)
             SetTemperature(Temperatures, SelectedIndex, XToCelsius(CelsiusToX(_dragStartCelsius) + deltaX));
-        if (Values[SelectedIndex] == previousDuty
+        int nextValue = _dragStartValue + (int)Math.Round(deltaY / Plot.Height * MaxYValue);
+        SetPointValue(SelectedIndex, nextValue);
+        if (Values[SelectedIndex] == previousValue
             && (SelectedIndex >= Temperatures.Length || Temperatures[SelectedIndex] == previousCelsius))
             return;
         InvalidateVisual();
@@ -347,7 +510,8 @@ public sealed class WpfFanCurveControl : FrameworkElement
         else if (e.Key is Key.Up or Key.Down)
         {
             if (SelectedIndex < 0) return;
-            SetDuty(Values, SelectedIndex, Values[SelectedIndex] + (e.Key == Key.Up ? 1 : -1));
+            int step = UseRpmMode ? 50 : 1;
+            SetPointValue(SelectedIndex, Values[SelectedIndex] + (e.Key == Key.Up ? step : -step));
             InvalidateVisual();
             Edited?.Invoke(this, EventArgs.Empty);
         }

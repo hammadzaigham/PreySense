@@ -4,21 +4,22 @@ namespace PreySense.Mode;
 
 public enum FanControlMode { Auto = 0, Max = 1, Custom = 2 }
 
+public enum FanCurveInterpolationMode { Stepped = 0, Linear = 1 }
+
 public sealed class FanCurveProfile
 {
     public const int StageCount = 12;
     public static bool ValidTemperatures(int cpu, int gpu) => cpu is > 0 and <= 125;
     public static int CoolingTemperature(int cpu, int gpu) => gpu is > 0 and <= 125 ? Math.Max(cpu, gpu) : cpu;
 
-    public int CpuMaxRpm { get; set; } = FanStage.CpuMaxRpm;
-    public int GpuMaxRpm { get; set; } = FanStage.GpuMaxRpm;
     public FanControlMode ControlMode { get; set; } = FanControlMode.Auto;
+    public FanCurveInterpolationMode InterpolationMode { get; set; } = FanCurveInterpolationMode.Linear;
     public bool UseSlider { get; set; }
-    public int ManualCpuDutyPercent { get; set; } = 0;
-    public int ManualGpuDutyPercent { get; set; } = 0;
+    public int ManualCpuBoostPercent { get; set; } = 0;
+    public int ManualGpuBoostPercent { get; set; } = 0;
     public FanStage[] Stages { get; set; } = DefaultRequestStages(1);
 
-    /// <summary>Factory ZBJ-KQ EC 1.08 variant-0 stage tables (RPM targets, rise/fall °C).</summary>
+    /// <summary>Factory ZBJ-KQ EC 1.08 stage temperature ladders (rise/fall °C, 0% boost).</summary>
     public static FanStage[] DefaultStages(byte mode) => mode switch
     {
         5 => Clone(Turbo),
@@ -28,16 +29,9 @@ public sealed class FanCurveProfile
     };
 
     /// <summary>
-    /// New software curves retain the reference temperature ladder but request no
-    /// additional cooling. The separate factory reference keeps original RPM targets.
+    /// New software curves retain the reference temperature ladder with 0% additional boost.
     /// </summary>
-    public static FanStage[] DefaultRequestStages(byte mode)
-    {
-        var stages = DefaultStages(mode);
-        foreach (var stage in stages)
-            stage.CpuTargetRpm = stage.GpuTargetRpm = 0;
-        return stages;
-    }
+    public static FanStage[] DefaultRequestStages(byte mode) => DefaultStages(mode);
 
     public static FanCurveProfile CreateDefault(byte mode) => new()
     {
@@ -47,11 +41,11 @@ public sealed class FanCurveProfile
 
     public FanCurveProfile Copy() => new()
     {
-        CpuMaxRpm = CpuMaxRpm, GpuMaxRpm = GpuMaxRpm,
         ControlMode = ControlMode,
+        InterpolationMode = InterpolationMode,
         UseSlider = UseSlider,
-        ManualCpuDutyPercent = ManualCpuDutyPercent,
-        ManualGpuDutyPercent = ManualGpuDutyPercent,
+        ManualCpuBoostPercent = ManualCpuBoostPercent,
+        ManualGpuBoostPercent = ManualGpuBoostPercent,
         Stages = Clone(Stages)
     };
 
@@ -60,28 +54,21 @@ public sealed class FanCurveProfile
     public void Normalize(byte mode)
     {
         if (!Enum.IsDefined(ControlMode)) ControlMode = FanControlMode.Auto;
-        CpuMaxRpm = Math.Clamp(CpuMaxRpm, 1, ushort.MaxValue);
-        GpuMaxRpm = Math.Clamp(GpuMaxRpm, 1, ushort.MaxValue);
-        ManualCpuDutyPercent = Math.Clamp(ManualCpuDutyPercent, 0, 100);
-        ManualGpuDutyPercent = Math.Clamp(ManualGpuDutyPercent, 0, 100);
-        Stages = NormalizeStages(Stages, mode, CpuMaxRpm, GpuMaxRpm);
+        if (!Enum.IsDefined(InterpolationMode)) InterpolationMode = FanCurveInterpolationMode.Linear;
+        ManualCpuBoostPercent = Math.Clamp(ManualCpuBoostPercent, 0, 100);
+        ManualGpuBoostPercent = Math.Clamp(ManualGpuBoostPercent, 0, 100);
+        Stages = NormalizeStages(Stages, mode);
     }
 
-    private static FanStage[] NormalizeStages(FanStage[]? source, byte mode, int cpuMaxRpm, int gpuMaxRpm)
+    private static FanStage[] NormalizeStages(FanStage[]? source, byte mode)
     {
         var result = DefaultRequestStages(mode);
         foreach (var stage in result)
-        {
-            stage.CpuMaximumRpm = cpuMaxRpm;
-            stage.GpuMaximumRpm = gpuMaxRpm;
             stage.Normalize();
-        }
         if (source is not { Length: > 0 }) return result;
         for (int i = 0; i < StageCount && i < source.Length; i++)
         {
             result[i] = source[i]?.Copy() ?? result[i];
-            result[i].CpuMaximumRpm = cpuMaxRpm;
-            result[i].GpuMaximumRpm = gpuMaxRpm;
             result[i].Normalize();
         }
         // Compact storage ends at a terminal plateau. Never restore factory trips
@@ -103,75 +90,75 @@ public sealed class FanCurveProfile
         return copy;
     }
 
-    private static FanStage S(int cpuRise, int cpuFall, int gpuRise, int gpuFall, int cpuRpm, int gpuRpm) => new()
+    private static FanStage S(int cpuRise, int cpuFall, int gpuRise, int gpuFall) => new()
     {
         CpuRiseC = cpuRise, CpuFallC = cpuFall, GpuRiseC = gpuRise, GpuFallC = gpuFall,
-        CpuTargetRpm = cpuRpm, GpuTargetRpm = gpuRpm
+        CpuBoostPercent = 0, GpuBoostPercent = 0
     };
 
-    // Quiet and Eco share the same EC table.
+    // Quiet and Eco share the same EC temperature ladder.
     private static readonly FanStage[] QuietEco =
     [
-        S(57, 0, 57, 0, 0, 0),
-        S(64, 40, 62, 40, 1800, 1850),
-        S(70, 56, 66, 56, 1970, 1980),
-        S(76, 65, 71, 61, 2150, 2150),
-        S(81, 71, 75, 65, 2350, 2350),
-        S(127, 77, 80, 70, 2550, 2550),
-        S(127, 127, 127, 74, 2850, 2850),
-        S(127, 127, 127, 127, 2850, 2850),
-        S(127, 127, 127, 127, 2850, 2850),
-        S(127, 127, 127, 127, 2850, 2850),
-        S(127, 127, 127, 127, 2850, 2850),
-        S(127, 127, 127, 127, 6400, 6400),
+        S(57, 0, 57, 0),
+        S(64, 40, 62, 40),
+        S(70, 56, 66, 56),
+        S(76, 65, 71, 61),
+        S(81, 71, 75, 65),
+        S(127, 77, 80, 70),
+        S(127, 127, 127, 74),
+        S(127, 127, 127, 127),
+        S(127, 127, 127, 127),
+        S(127, 127, 127, 127),
+        S(127, 127, 127, 127),
+        S(127, 127, 127, 127),
     ];
 
     private static readonly FanStage[] Balanced =
     [
-        S(56, 0, 50, 0, 0, 0),
-        S(65, 40, 56, 40, 1800, 1850),
-        S(72, 55, 62, 51, 1970, 1980),
-        S(78, 64, 68, 57, 2350, 2350),
-        S(84, 71, 73, 63, 2550, 2550),
-        S(89, 77, 77, 69, 3180, 3170),
-        S(127, 83, 127, 74, 3600, 3600),
-        S(127, 127, 127, 127, 3600, 3600),
-        S(127, 127, 127, 127, 3600, 3600),
-        S(127, 127, 127, 127, 3600, 3600),
-        S(127, 127, 127, 127, 3600, 3600),
-        S(127, 127, 127, 127, 6400, 6400),
+        S(56, 0, 50, 0),
+        S(65, 40, 56, 40),
+        S(72, 55, 62, 51),
+        S(78, 64, 68, 57),
+        S(84, 71, 73, 63),
+        S(89, 77, 77, 69),
+        S(127, 83, 127, 74),
+        S(127, 127, 127, 127),
+        S(127, 127, 127, 127),
+        S(127, 127, 127, 127),
+        S(127, 127, 127, 127),
+        S(127, 127, 127, 127),
     ];
 
     private static readonly FanStage[] Performance =
     [
-        S(50, 0, 50, 0, 0, 0),
-        S(54, 40, 56, 40, 1970, 1980),
-        S(60, 51, 61, 51, 2350, 2350),
-        S(65, 55, 66, 57, 2550, 2550),
-        S(70, 61, 71, 62, 3180, 3170),
-        S(75, 66, 76, 67, 3900, 3900),
-        S(127, 71, 127, 72, 4350, 4350),
-        S(127, 127, 127, 127, 4350, 4350),
-        S(127, 127, 127, 127, 4350, 4350),
-        S(127, 127, 127, 127, 4350, 4350),
-        S(127, 127, 127, 127, 4350, 4350),
-        S(127, 127, 127, 127, 6400, 6400),
+        S(50, 0, 50, 0),
+        S(54, 40, 56, 40),
+        S(60, 51, 61, 51),
+        S(65, 55, 66, 57),
+        S(70, 61, 71, 62),
+        S(75, 66, 76, 67),
+        S(127, 71, 127, 72),
+        S(127, 127, 127, 127),
+        S(127, 127, 127, 127),
+        S(127, 127, 127, 127),
+        S(127, 127, 127, 127),
+        S(127, 127, 127, 127),
     ];
 
     private static readonly FanStage[] Turbo =
     [
-        S(55, 0, 52, 0, 0, 0),
-        S(60, 40, 55, 40, 2150, 2150),
-        S(65, 56, 58, 53, 2350, 2350),
-        S(70, 61, 61, 56, 2550, 2550),
-        S(74, 66, 64, 59, 3180, 3170),
-        S(78, 71, 67, 62, 3950, 3900),
-        S(95, 75, 86, 65, 4950, 4950),
-        S(127, 85, 127, 78, 5500, 5500),
-        S(127, 127, 127, 127, 5500, 5500),
-        S(127, 127, 127, 127, 5500, 5500),
-        S(127, 127, 127, 127, 5500, 5500),
-        S(127, 127, 127, 127, 6400, 6400),
+        S(55, 0, 52, 0),
+        S(60, 40, 55, 40),
+        S(65, 56, 58, 53),
+        S(70, 61, 61, 56),
+        S(74, 66, 64, 59),
+        S(78, 71, 67, 62),
+        S(95, 75, 86, 65),
+        S(127, 85, 127, 78),
+        S(127, 127, 127, 127),
+        S(127, 127, 127, 127),
+        S(127, 127, 127, 127),
+        S(127, 127, 127, 127),
     ];
 }
 
@@ -194,14 +181,15 @@ public static class FanCurveStorage
         {
             var cfg = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent();
             var fanMode = GetModeFanConfig(cfg, mode);
-            profile.CpuMaxRpm = cfg.Fans.CpuMaxRpm;
-            profile.GpuMaxRpm = cfg.Fans.GpuMaxRpm;
             profile.ControlMode = (FanControlMode)Math.Clamp(fanMode.ControlMode, 0, 2);
-            profile.UseSlider = fanMode.UseSlider;
-            profile.ManualCpuDutyPercent = fanMode.ManualCpuDutyPercent;
-            profile.ManualGpuDutyPercent = fanMode.ManualGpuDutyPercent;
+            profile.InterpolationMode = Enum.IsDefined((FanCurveInterpolationMode)fanMode.InterpolationMode)
+                ? (FanCurveInterpolationMode)fanMode.InterpolationMode
+                : FanCurveInterpolationMode.Linear;
+            profile.UseSlider = cfg.Fans.UseSlider;
+            profile.ManualCpuBoostPercent = fanMode.ManualCpuBoostPercent;
+            profile.ManualGpuBoostPercent = fanMode.ManualGpuBoostPercent;
             if (fanMode.Stages is { Length: > 0 } stages)
-                profile.Stages = stages.Select(stage => stage?.ToFanStage(profile.CpuMaxRpm, profile.GpuMaxRpm) ?? new FanStage
+                profile.Stages = stages.Select(stage => stage?.ToFanStage() ?? new FanStage
                 {
                     CpuRiseC = FanStage.DisabledTripCelsius,
                     GpuRiseC = FanStage.DisabledTripCelsius
@@ -231,9 +219,9 @@ public static class FanCurveStorage
         {
             var fanMode = GetModeFanConfig(cfg, mode);
             fanMode.ControlMode = (int)saved.ControlMode;
-            fanMode.UseSlider = saved.UseSlider;
-            fanMode.ManualCpuDutyPercent = saved.ManualCpuDutyPercent;
-            fanMode.ManualGpuDutyPercent = saved.ManualGpuDutyPercent;
+            fanMode.InterpolationMode = (int)saved.InterpolationMode;
+            fanMode.ManualCpuBoostPercent = saved.ManualCpuBoostPercent;
+            fanMode.ManualGpuBoostPercent = saved.ManualGpuBoostPercent;
             fanMode.Stages = saved.Stages.Select(stage =>
                 new PreySense.Core.Configuration.FanStageConfig(stage)).ToArray();
         });

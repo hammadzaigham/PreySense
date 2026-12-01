@@ -28,18 +28,29 @@
                                                    OnText="{loc:Translate Curve}"
                                                    OffText="{loc:Translate Slider}"
                                                    SwitchWidth="110"/>
-                        <controls:SettingValueRow x:Name="RowCpuMaxRpm"
-                                                  Title="{loc:Translate Max_CPU_Fan_RPM}"
-                                                  Minimum="1000"
-                                                  Maximum="10000"
-                                                  Unit="RPM"
-                                                  Value="{Binding FanCpuMaxRpm, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
-                        <controls:SettingValueRow x:Name="RowGpuMaxRpm"
-                                                  Title="{loc:Translate Max_GPU_Fan_RPM}"
-                                                  Minimum="1000"
-                                                  Maximum="10000"
-                                                  Unit="RPM"
-                                                  Value="{Binding FanGpuMaxRpm, Mode=TwoWay, UpdateSourceTrigger=LostFocus}"/>
+                        <controls:SettingSwitchRow x:Name="CoolBoostSwitch"
+                                                   Title="{loc:Translate CoolBoost}"
+                                                   IsChecked="{Binding CoolBoostEnabled, Mode=TwoWay}"
+                                                   Visibility="Collapsed"/>
+                        <Grid Margin="{StaticResource StandardRowMargin}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="{loc:Translate Measure_Fan_RPM}" Style="{DynamicResource SettingLabelStyle}"/>
+                                <TextBlock Text="{Binding FanCalibrationStatusText}"
+                                           Style="{StaticResource OriginalStatusTextStyle}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <Button x:Name="MeasureFanRpmButton"
+                                    Grid.Column="1"
+                                    Content="{loc:Translate Measure_Fan_RPM}"
+                                    Click="MeasureFanRpm_Click"
+                                    Style="{DynamicResource SecondaryButtonStyle}"
+                                    VerticalAlignment="Center"/>
+                        </Grid>
                     </StackPanel>
                 </Border>
             </StackPanel>

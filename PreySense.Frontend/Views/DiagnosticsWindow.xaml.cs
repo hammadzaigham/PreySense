@@ -236,6 +236,14 @@ public partial class DiagnosticsWindow : Window
             },
             LightingDeviceSummaries = lightingSummaries,
             FanControlStateSummary = fanDiag.State.ToString(),
+            FanControlDetailsSummary =
+                $"{fanDiag.State}; backend={fanDiag.Backend}; mechanisms=[{fanDiag.SupportedMechanisms}]; " +
+                $"ref={fanDiag.FactoryReferenceSource}; model={fanDiag.DetectedModel}; bios={fanDiag.DetectedBiosVersion}; ec={fanDiag.DetectedEcVersion}; " +
+                $"variant={fanDiag.TableVariant}; fwMax={fanDiag.FirmwareMaxCpuRpm?.ToString() ?? "—"}/{fanDiag.FirmwareMaxGpuRpm?.ToString() ?? "—"}; " +
+                $"measuredMax={fanDiag.MeasuredMaxCpuRpm?.ToString() ?? "—"}/{fanDiag.MeasuredMaxGpuRpm?.ToString() ?? "—"}; " +
+                $"calibration={fanDiag.CalibrationStatus}; rpmEditor={fanDiag.RpmEditorAvailable}; " +
+                $"coolBoost={(fanDiag.CoolBoostSupported ? (fanDiag.CoolBoostEnabled == true ? "On" : "Off") : "Unsupported")}; " +
+                $"nativeTable={fanDiag.NativeFanTableSupported}",
             SupportedPerformanceModes = vm.SourceProfileNames.Count > 0
                 ? vm.SourceProfileNames
                 : ProfileManager.BuildProfileNames(vm.SupportedPowerModes),

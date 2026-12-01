@@ -181,6 +181,11 @@ namespace PreySense.Frontend.Services
         }
 
         public void InvalidateFanTargets() => _wmi.InvalidateFanTargets();
+        public FanReferenceIdentity GetFanReferenceIdentity() => _wmi.GetSystemIdentity();
+        public bool IsCoolBoostSupported => _wmi.ProbeCoolBoostSupport();
+        public bool? GetCoolBoostEnabled() => _wmi.GetCoolBoostEnabled();
+        public bool SetCoolBoostEnabled(bool enabled) => _wmi.SetCoolBoostEnabled(enabled);
+        public bool IsNativeFanTableSupported => _wmi.ProbeNativeFanTableSupport();
 
         public int GetBatteryChargeLimit()
         {
