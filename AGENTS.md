@@ -7,6 +7,7 @@
 - Use relevant skills and subagents selectively.
 - Preserve other agents' work and coordinate shared-file ownership.
 - Remove obsolete code and development-only compatibility. Base migration requirements on publicly released versions.
+- Commit with the repository owner's configured Git identity; never add automated AI-agent branding or co-author trailers (`Co-authored-by`, `Made-with`, etc.) in owner-directed commits.
 
 ## Architecture
 
