@@ -99,8 +99,7 @@ public partial class UpdateWindow : Window
                 SetIcon("Lucide.Check", "SuccessTextBrush");
                 TextStatusTitle.Text = Loc("Update_Up_To_Date", "PreySense is up to date");
                 TextStatusSubtitle.Text = LocalizationService.Format("Update_Version_Is_Latest_0", UpdateCheckService.DisplayVersion);
-                BtnSecondary.Content = Loc("Close", "Close");
-                BtnSecondary.Visibility = Visibility.Visible;
+                BtnSecondary.Visibility = Visibility.Collapsed;
                 BtnPrimary.Content = Loc("Update_Check_Again", "Check Again");
                 BtnPrimary.Visibility = Visibility.Visible;
                 break;
@@ -164,8 +163,7 @@ public partial class UpdateWindow : Window
                 SetIcon("Lucide.X", "TextSecondaryBrush");
                 TextStatusTitle.Text = Loc("Update_Cancelled", "Update cancelled");
                 TextStatusSubtitle.Text = Loc("Update_Cancelled_Subtitle", "Your current PreySense installation was not changed.");
-                BtnSecondary.Content = Loc("Close", "Close");
-                BtnSecondary.Visibility = Visibility.Visible;
+                BtnSecondary.Visibility = Visibility.Collapsed;
                 BtnPrimary.Content = Loc("Retry", "Retry");
                 BtnPrimary.Visibility = Visibility.Visible;
                 break;
@@ -174,8 +172,7 @@ public partial class UpdateWindow : Window
                 SetIcon("Lucide.AlertTriangle", "WarningTextBrush");
                 TextStatusTitle.Text = Loc("Update_Failed", "Update failed");
                 TextStatusSubtitle.Text = UpdateCheckService.ErrorMessage ?? Loc("Update_Error_Generic", "Unable to complete the update.");
-                BtnSecondary.Content = Loc("Close", "Close");
-                BtnSecondary.Visibility = Visibility.Visible;
+                BtnSecondary.Visibility = Visibility.Collapsed;
                 BtnPrimary.Content = Loc("Retry", "Retry");
                 BtnPrimary.Visibility = Visibility.Visible;
                 break;

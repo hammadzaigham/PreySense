@@ -273,6 +273,19 @@ public class GameTuningTests
             new[] { "ToggleFavorite_Click", "LaunchCard_Click", "ConfigureCard_Click" },
             card.Descendants().Where(element => element.Name.LocalName == "Button")
                 .Select(button => button.Attribute("Click")?.Value).ToArray());
+        var frame = card.Descendants().Single(e => e.Name.LocalName == "GameArtworkFrame");
+        Assert.AreEqual("True", frame.Attribute("IsPortrait")?.Value);
+        Assert.IsTrue(card.Descendants().Any(e =>
+            e.Attributes().Any(a => a.Name.LocalName == "Name" && a.Value == "CardActionStrip")));
+        Assert.IsTrue(card.Descendants().Any(e =>
+            e.Attributes().Any(a => a.Name.LocalName == "Property" && a.Value == "services:Motion.SlideUpVisible" &&
+                                    e.Attribute("Value")?.Value == "True") ||
+            e.Attributes().Any(a => a.Name.LocalName == "Name" && a.Value == "CardActionStrip")) &&
+            document.Descendants().Any(e =>
+                e.Name.LocalName == "Setter" &&
+                e.Attribute("TargetName")?.Value == "CardActionStrip" &&
+                e.Attribute("Property")?.Value == "services:Motion.SlideUpVisible" &&
+                e.Attribute("Value")?.Value == "True"));
     }
     [TestMethod]
     [DataRow(0)] [DataRow(6)]

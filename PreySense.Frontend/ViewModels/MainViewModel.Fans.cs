@@ -58,10 +58,20 @@ public partial class MainViewModel
                 var identity = _hw.GetFanReferenceIdentity();
                 _cachedFanIdentity = identity;
                 var calibration = GetValidFanCalibration(identity);
+                int? directVariant = null;
+                string? directDetail = null;
+                if (FanReferenceResolver.Resolve(identity).HasVerifiedReference &&
+                    _hw.TryReadEcFanTableVariant(out int ecBit, out string? ecDetail))
+                {
+                    directVariant = ecBit;
+                    directDetail = ecDetail;
+                }
                 var resolved = FanReferenceResolver.Resolve(
                     identity,
                     calibration?.CpuMeasuredMaxRpm,
-                    calibration?.GpuMeasuredMaxRpm);
+                    calibration?.GpuMeasuredMaxRpm,
+                    directVariant,
+                    directDetail);
                 bool coolSupported = _hw.IsCoolBoostSupported;
                 bool coolEnabled = coolSupported
                     ? (_hw.GetCoolBoostEnabled()
@@ -247,10 +257,20 @@ public partial class MainViewModel
             }, CancellationToken.None);
 
             _cachedFanIdentity = identity;
+            int? directVariant = null;
+            string? directDetail = null;
+            if (FanReferenceResolver.Resolve(identity).HasVerifiedReference &&
+                _hw.TryReadEcFanTableVariant(out int ecBit, out string? ecDetail))
+            {
+                directVariant = ecBit;
+                directDetail = ecDetail;
+            }
             _fanReferenceResolution = FanReferenceResolver.Resolve(
                 identity,
                 calibration.CpuMeasuredMaxRpm,
-                calibration.GpuMeasuredMaxRpm);
+                calibration.GpuMeasuredMaxRpm,
+                directVariant,
+                directDetail);
             var resolved = GetFanReferenceResolution();
             string summary = $"Measured CPU {calibration.CpuMeasuredMaxRpm?.ToString() ?? "—"} / GPU {calibration.GpuMeasuredMaxRpm?.ToString() ?? "—"} RPM (variant {resolved.VariantBit}).";
             FanCalibrationStatusText = summary;
@@ -298,9 +318,14 @@ public partial class MainViewModel
 
         string variantDesc = !resolved.HasVerifiedReference
             ? "N/A"
-            : resolved.VariantSource == FanVariantSource.InferredFromMeasuredMaxRpm
-                ? $"Variant {resolved.VariantBit} (inferred from measured Max RPM)"
-                : $"Variant {resolved.VariantBit} (assumed; unmeasured)";
+            : resolved.VariantSource switch
+            {
+                FanVariantSource.DirectEcXramSelector =>
+                    $"Variant {resolved.VariantBit} (direct EC XRAM 0x054E bit 0{(string.IsNullOrWhiteSpace(resolved.VariantDetail) ? "" : $"; {resolved.VariantDetail}")})",
+                FanVariantSource.InferredFromMeasuredMaxRpm =>
+                    $"Variant {resolved.VariantBit} (inferred from measured Max RPM)",
+                _ => $"Variant {resolved.VariantBit} (assumed; unmeasured)"
+            };
 
         string calStatus = cal is not null
             ? $"Measured ({cal.MeasuredAtUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "saved"})"

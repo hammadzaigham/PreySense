@@ -538,7 +538,12 @@ public class GameArtworkServiceTests
                 ExecutablePath = @"D:\Games\Call of Duty Modern Warfare 4\cod.exe"
             };
 
-            string? resolved = await service.ResolveArtworkAsync(profile, new GamesConfig());
+            string? portraitResult = await service.ResolveArtworkAsync(profile, new GamesConfig());
+            Assert.IsTrue(portraitResult is null || portraitResult.EndsWith(".ico", StringComparison.OrdinalIgnoreCase),
+                "Portrait artwork resolution must not fall back to landscape header/tiny_image.");
+            Assert.IsNull(downloadedUrl, "Portrait artwork resolution must not download landscape header.jpg.");
+
+            string? resolved = await service.ResolveLandscapeArtworkAsync(profile, new GamesConfig());
             Assert.IsNotNull(resolved);
             Assert.IsTrue(File.Exists(resolved));
             Assert.AreEqual("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4435490/hash2/header.jpg", downloadedUrl);
@@ -689,7 +694,7 @@ public class GameArtworkServiceTests
     }
 
     [TestMethod]
-    public async Task SteamCdn_FallsBackToKeylessLibraryCapsuleAndHeaderWhen600x900Missing()
+    public async Task SteamCdn_DoesNotFallBackToHeaderWhen600x900Missing()
     {
         string root = Directory.CreateTempSubdirectory("preysense-art-fallback-").FullName;
         try
@@ -710,18 +715,22 @@ public class GameArtworkServiceTests
             var profile = new GameProfile { SteamAppId = 1091500 };
 
             string? resolved = await service.ResolveArtworkAsync(profile, new GamesConfig());
-            Assert.IsNotNull(resolved);
-            Assert.IsTrue(File.Exists(resolved));
+            Assert.IsNull(resolved, "Portrait resolution must return null rather than falling back to landscape header.jpg.");
             Assert.IsTrue(requestedUrls.Any(u => u.EndsWith("/library_600x900_2x.jpg", StringComparison.OrdinalIgnoreCase)));
             Assert.IsTrue(requestedUrls.Any(u => u.EndsWith("/library_600x900.jpg", StringComparison.OrdinalIgnoreCase)));
             Assert.IsTrue(requestedUrls.Any(u => u.EndsWith("/library_capsule.jpg", StringComparison.OrdinalIgnoreCase)));
+            Assert.IsFalse(requestedUrls.Any(u => u.EndsWith("/header.jpg", StringComparison.OrdinalIgnoreCase)));
+
+            string? landscape = await service.ResolveLandscapeArtworkAsync(profile, new GamesConfig());
+            Assert.IsNotNull(landscape);
+            Assert.IsTrue(File.Exists(landscape));
             Assert.IsTrue(requestedUrls.Last().EndsWith("/header.jpg", StringComparison.OrdinalIgnoreCase));
         }
         finally { Directory.Delete(root, recursive: true); }
     }
 
     [TestMethod]
-    public async Task AutomaticLandscapeCache_RefreshesToPortraitWhilePreservingLandscapeFallbackAndCustomArtwork()
+    public async Task AutomaticLandscapeCache_RefreshesToPortraitAndNeverFallsBackToLandscape()
     {
         string root = Directory.CreateTempSubdirectory("preysense-art-landscape-refresh-").FullName;
         try
@@ -752,7 +761,7 @@ public class GameArtworkServiceTests
                 Assert.IsFalse(GameArtworkService.IsLandscapeImageFile(resolved), "Refreshed artwork should be portrait.");
             }
 
-            // 2) When portrait fetch fails, existing automatic landscape cache is preserved as fallback.
+            // 2) When portrait fetch fails, stale landscape cache is not returned as portrait artwork.
             foreach (string existing in Directory.GetFiles(root, "steam_730.*"))
                 File.Delete(existing);
             await File.WriteAllBytesAsync(cachedLandscape, landscapePng);
@@ -762,7 +771,7 @@ public class GameArtworkServiceTests
             {
                 var profile = new GameProfile { SteamAppId = 730, CachedArtworkPath = cachedLandscape };
                 string? resolved = await service.ResolveArtworkAsync(profile, new GamesConfig());
-                Assert.AreEqual(Path.GetFullPath(cachedLandscape), resolved);
+                Assert.IsNull(resolved, "Portrait resolution must not fall back to cached landscape artwork.");
                 Assert.IsGreaterThan(0, offlineHandler.RequestCount);
             }
 

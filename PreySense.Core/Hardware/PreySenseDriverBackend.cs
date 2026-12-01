@@ -14,6 +14,8 @@ namespace PreySense.Core.Hardware;
 public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryByteAccess
 {
     // Verified PreySenseDriver IOCTL codes
+    public const uint IOCTL_PORT_READ  = 0x80006430;
+    public const uint IOCTL_PORT_WRITE = 0x80006434;
     public const uint IOCTL_MSR_READ   = 0x80006448;
     public const uint IOCTL_MSR_WRITE  = 0x8000644C;
     public const uint IOCTL_PHYS_READ  = 0x80006498;
@@ -277,6 +279,122 @@ public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryB
 
             return _deviceOps.DeviceIoControl(IOCTL_MSR_WRITE, inBuf, Span<byte>.Empty, out _);
         }
+    }
+
+    public bool ReadIoPortByte(ushort port, out byte value)
+    {
+        lock (_lock)
+        {
+            value = 0;
+            if (_disposed || !IsInitialized) return false;
+            Span<byte> input = stackalloc byte[2];
+            MemoryMarshal.Write(input, in port);
+            Span<byte> output = stackalloc byte[1];
+            if (!_deviceOps.DeviceIoControl(IOCTL_PORT_READ, input, output, out uint count) || count != 1)
+                return false;
+            value = output[0];
+            return true;
+        }
+    }
+
+    public bool WriteIoPortByte(ushort port, byte value)
+    {
+        lock (_lock)
+        {
+            if (_disposed || !IsInitialized) return false;
+            Span<byte> input = stackalloc byte[5];
+            MemoryMarshal.Write(input[..2], in port);
+            input[2] = 0;
+            input[3] = 0;
+            input[4] = value;
+            return _deviceOps.DeviceIoControl(IOCTL_PORT_WRITE, input, Span<byte>.Empty, out _);
+        }
+    }
+
+    /// <summary>
+    /// Reads a byte from ITE EC internal XRAM via Super I/O EC2I (0x2E/0x2F or 0x4E/0x4F, registers 0x10/0x11/0x12).
+    /// Returns false if no supported ITE Super I/O chip ID is present or the EC2I interface is disabled.
+    /// </summary>
+    public bool TryReadIteEcXramByte(ushort xramAddress, out byte value, out string detail)
+    {
+        lock (_lock)
+        {
+            value = 0;
+            detail = "Driver not initialized.";
+            if (_disposed || !IsInitialized)
+                return false;
+
+            ushort foundIndex = 0;
+            ushort foundData = 0;
+            ushort foundChipId = 0;
+
+            foreach (var (idxPort, datPort) in new (ushort, ushort)[] { (0x2E, 0x2F), (0x4E, 0x4F) })
+            {
+                if (!TryReadSuperIoByte(idxPort, datPort, 0x20, out byte idHigh) ||
+                    !TryReadSuperIoByte(idxPort, datPort, 0x21, out byte idLow))
+                    continue;
+
+                ushort chipId = (ushort)((idHigh << 8) | idLow);
+                if (chipId is not (0xFFFF or 0x0000) && (idHigh is 0x55 or 0x85 or 0x89 or 0x82))
+                {
+                    foundIndex = idxPort;
+                    foundData = datPort;
+                    foundChipId = chipId;
+                    break;
+                }
+            }
+
+            if (foundIndex == 0)
+            {
+                detail = "No supported ITE EC2I Super I/O chip detected at 0x2E/0x2F or 0x4E/0x4F.";
+                return false;
+            }
+
+            if (!WriteSuperIoByte(foundIndex, foundData, 0x2E, 0x11) ||
+                !WriteSuperIoByte(foundIndex, foundData, 0x2F, (byte)(xramAddress >> 8)) ||
+                !WriteSuperIoByte(foundIndex, foundData, 0x2E, 0x10) ||
+                !WriteSuperIoByte(foundIndex, foundData, 0x2F, (byte)(xramAddress & 0xFF)) ||
+                !WriteSuperIoByte(foundIndex, foundData, 0x2E, 0x12) ||
+                !TryReadSuperIoByte(foundIndex, foundData, 0x2F, out value))
+            {
+                detail = $"ITE EC2I XRAM read failed at 0x{xramAddress:X4} (ChipID=0x{foundChipId:X4}).";
+                return false;
+            }
+
+            detail = $"ITE EC2I D2ADR/D2DAT 0x{foundIndex:X2}/0x{foundData:X2} (ChipID=0x{foundChipId:X4}) XRAM[0x{xramAddress:X4}]=0x{value:X2}";
+            return true;
+        }
+    }
+
+    private bool TryReadSuperIoByte(ushort indexPort, ushort dataPort, byte index, out byte value)
+    {
+        value = 0;
+        return WriteIoPortByteUnsafe(indexPort, index) && ReadIoPortByteUnsafe(dataPort, out value);
+    }
+
+    private bool WriteSuperIoByte(ushort indexPort, ushort dataPort, byte index, byte value) =>
+        WriteIoPortByteUnsafe(indexPort, index) && WriteIoPortByteUnsafe(dataPort, value);
+
+    private bool ReadIoPortByteUnsafe(ushort port, out byte value)
+    {
+        value = 0;
+        Span<byte> input = stackalloc byte[2];
+        MemoryMarshal.Write(input, in port);
+        Span<byte> output = stackalloc byte[1];
+        if (!_deviceOps.DeviceIoControl(IOCTL_PORT_READ, input, output, out uint count) || count != 1)
+            return false;
+        value = output[0];
+        return true;
+    }
+
+    private bool WriteIoPortByteUnsafe(ushort port, byte value)
+    {
+        Span<byte> input = stackalloc byte[5];
+        MemoryMarshal.Write(input[..2], in port);
+        input[2] = 0;
+        input[3] = 0;
+        input[4] = value;
+        return _deviceOps.DeviceIoControl(IOCTL_PORT_WRITE, input, Span<byte>.Empty, out _);
     }
 
     public bool ReadPhysicalByte(ulong physicalAddress, out byte value)

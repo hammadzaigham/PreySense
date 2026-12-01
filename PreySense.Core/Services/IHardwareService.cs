@@ -64,6 +64,12 @@ namespace PreySense.Core.Services
         bool? GetCoolBoostEnabled() => null;
         bool SetCoolBoostEnabled(bool enabled) => false;
         bool IsNativeFanTableSupported => false;
+        bool TryReadEcFanTableVariant(out int variantBit, out string? sourceDetail)
+        {
+            variantBit = 0;
+            sourceDetail = null;
+            return false;
+        }
 
         // Battery Control
         int GetBatteryChargeLimit();

@@ -46,6 +46,7 @@
 - Use existing UiDebouncer for hardware writes.
 - Keep the approved Games, Game Launcher and Game Tuning behavior.
 - Do not reintroduce Xbox Game Bar widgets or IPC.
+- **Window Closing and Dismissal**: Use the existing top-right `X` (`WindowTitleBar`) as the single close/dismiss control on dialogs, popups, and secondary windows, with consistent appearance, hover state, tooltip, and accessible name. Do not add standalone `Close` buttons in footers or action bars on existing or new windows/dialogs; preserve meaningful functional action buttons (`Save`, `Apply`, `Cancel`, `Discard`, `Later`, `Retry`, `OK`).
 
 ## Localization
 

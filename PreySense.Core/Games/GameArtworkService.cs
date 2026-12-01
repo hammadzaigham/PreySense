@@ -80,50 +80,30 @@ public sealed class GameArtworkService : IDisposable
         if (IsValidImageFile(profile.CustomArtworkPath))
             return Path.GetFullPath(profile.CustomArtworkPath!);
 
-        string? landscapeFallback = null;
-        bool hadPortraitCache = false;
-
-        // Existing valid CachedArtworkPath (if still on disk, not corrupt, and not landscape needing portrait refresh)
+        // Existing valid CachedArtworkPath (if still on disk, not corrupt, and not landscape)
         if (cacheEnabled && IsValidImageFile(profile.CachedArtworkPath))
         {
             string fullCached = Path.GetFullPath(profile.CachedArtworkPath!);
-            if (!IsLandscapeImageFile(fullCached))
-            {
-                if (!refresh)
-                    return fullCached;
-                hadPortraitCache = true;
-            }
-            else
-            {
-                landscapeFallback = fullCached;
-            }
+            if (!IsLandscapeImageFile(fullCached) && !refresh)
+                return fullCached;
         }
 
-        // 2) Local Steam librarycache (prefer 600x900 portrait; keep landscape only as fallback)
+        // 2) Local Steam librarycache (2:3 portrait exclusively; never fall back to landscape header.jpg)
         if (profile.SteamAppId is int steamAppId && steamAppId > 0)
         {
             string? steamPath = ResolveSteamPath(refresh);
             string? localPortrait = FindLocalSteamPortraitArtwork(steamPath, steamAppId);
-            if (IsValidImageFile(localPortrait))
+            if (IsValidImageFile(localPortrait) && !IsLandscapeImageFile(localPortrait))
                 return localPortrait;
-
-            string? localSteamArt = SteamLibraryImporter.FindLocalLibraryCacheArtwork(steamPath, steamAppId);
-            if (IsValidImageFile(localSteamArt))
-            {
-                if (!IsLandscapeImageFile(localSteamArt))
-                    return localSteamArt;
-
-                landscapeFallback ??= localSteamArt;
-            }
         }
 
         if (!cacheEnabled)
-            return landscapeFallback;
+            return null;
 
         EnsureCacheDirectory();
         string stableId = GetStableProfileId(profile);
 
-        // Check if we already have a cached image for this stableId
+        // Check if we already have a cached portrait/icon file for this stableId
         string? existingCached = FindExistingCachedFile(stableId);
         if (existingCached != null)
         {
@@ -131,15 +111,13 @@ public sealed class GameArtworkService : IDisposable
             {
                 if (!refresh)
                     return existingCached;
-                hadPortraitCache = true;
             }
             else
             {
-                landscapeFallback ??= existingCached;
+                // Stale landscape cache in portrait slot: remove it so portrait or icon can replace it.
+                TryDeleteFile(existingCached);
             }
         }
-
-        bool portraitOnly = hadPortraitCache || (landscapeFallback != null && !refresh);
 
         // 3) SteamGridDB portrait pool (600x900)
         string? apiKey = config?.SteamGridDbApiKey?.Trim();
@@ -151,34 +129,34 @@ public sealed class GameArtworkService : IDisposable
                 return sgdbPath;
         }
 
-        // 4) Steam CDN (prefer 600x900 portrait; fall back to header.jpg if no landscape fallback exists)
+        // 4) Steam CDN (2:3 portrait exclusively; never fall back to landscape header.jpg)
         if (profile.SteamAppId is int cdnAppId && cdnAppId > 0)
         {
-            string? downloaded = await TryDownloadSteamCdnArtworkAsync(cdnAppId, stableId, portraitOnly, cancellationToken)
+            string? downloaded = await TryDownloadSteamCdnArtworkAsync(cdnAppId, stableId, portraitOnly: true, cancellationToken)
                 .ConfigureAwait(false);
             if (downloaded != null)
                 return downloaded;
         }
 
-        // 5) Steam Store Search fallback (when no SteamAppId and DisplayName is non-empty)
+        // 5) Steam Store Search fallback (2:3 portrait exclusively when no SteamAppId and DisplayName is non-empty)
         if ((profile.SteamAppId is not int existingAppId || existingAppId <= 0) &&
             !string.IsNullOrWhiteSpace(profile.DisplayName))
         {
-            string? storeSearchPath = await TryDownloadSteamStoreSearchArtworkAsync(profile.DisplayName, stableId, portraitOnly, cancellationToken)
+            string? storeSearchPath = await TryDownloadSteamStoreSearchArtworkAsync(profile.DisplayName, stableId, portraitOnly: true, cancellationToken)
                 .ConfigureAwait(false);
             if (storeSearchPath != null)
                 return storeSearchPath;
         }
 
-        if (landscapeFallback != null && !refresh)
-            return landscapeFallback;
-
-        // 6) Exe icon extraction
-        if (existingCached is null && !string.IsNullOrWhiteSpace(profile.ExecutablePath) && File.Exists(profile.ExecutablePath))
+        // 6) Exe icon extraction (used by GamesWindow dark placeholder when portrait cover is unavailable)
+        if (!string.IsNullOrWhiteSpace(profile.ExecutablePath) && File.Exists(profile.ExecutablePath))
         {
             string icoPath = Path.Combine(_cacheDirectory, $"{stableId}.ico");
-            if (GameMetadataHelper.ExtractIconToFile(profile.ExecutablePath, icoPath) && IsValidImageFile(icoPath))
+            if (IsValidImageFile(icoPath) ||
+                (GameMetadataHelper.ExtractIconToFile(profile.ExecutablePath, icoPath) && IsValidImageFile(icoPath)))
+            {
                 return icoPath;
+            }
 
             TryDeleteFile(icoPath);
         }

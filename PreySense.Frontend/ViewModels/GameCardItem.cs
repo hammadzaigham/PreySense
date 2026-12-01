@@ -25,6 +25,12 @@ public sealed partial class GameCardItem : ObservableObject
     [ObservableProperty]
     private bool _hasArtwork;
 
+    [ObservableProperty]
+    private ImageSource? _appIcon;
+
+    [ObservableProperty]
+    private bool _hasAppIcon;
+
     public GameCardItem(GameProfile profile)
     {
         Profile = profile ?? throw new ArgumentNullException(nameof(profile));
@@ -65,12 +71,25 @@ public sealed partial class GameCardItem : ObservableObject
     {
         Artwork = image;
         HasArtwork = image is not null;
+        if (HasArtwork)
+        {
+            AppIcon = null;
+            HasAppIcon = false;
+        }
+    }
+
+    public void SetAppIcon(ImageSource? icon)
+    {
+        AppIcon = icon;
+        HasAppIcon = icon is not null;
     }
 
     public void ClearArtwork()
     {
         Artwork = null;
         HasArtwork = false;
+        AppIcon = null;
+        HasAppIcon = false;
     }
 }
 

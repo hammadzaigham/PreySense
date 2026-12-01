@@ -151,9 +151,8 @@
             </Border>
 
             <!-- Footer -->
-            <Border Grid.Row="5" Style="{DynamicResource WindowFooterSurfaceStyle}">
-                <UniformGrid x:Name="DiscoveryFooter" Columns="0" Rows="1" Style="{DynamicResource WindowFooterPanelStyle}">
-                    <Button Content="{loc:Translate Close}" Style="{DynamicResource WindowFooterButtonStyle}" Click="CloseButton_Click"/>
+            <Border x:Name="DiscoveryFooterBorder" Grid.Row="5" Visibility="Collapsed" Style="{DynamicResource WindowFooterSurfaceStyle}">
+                <UniformGrid x:Name="DiscoveryFooter" Columns="1" Rows="1" Style="{DynamicResource WindowFooterPanelStyle}">
                     <Button x:Name="ConfirmButton" Visibility="Collapsed" Content="{loc:Translate Add_Selected}" Style="{DynamicResource PrimaryButtonStyle}"
                             Click="ConfirmButton_Click" IsEnabled="False" AutomationProperties.AutomationId="GameDiscovery.ConfirmButton"/>
                 </UniformGrid>

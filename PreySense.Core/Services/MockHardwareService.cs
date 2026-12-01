@@ -61,6 +61,8 @@ namespace PreySense.Core.Services
         public bool CoolBoostSupported { get; set; }
         public bool CoolBoostState { get; set; }
         public bool NativeFanTableSupported { get; set; }
+        public int? DirectEcFanTableVariant { get; set; }
+        public string? DirectEcFanTableDetail { get; set; }
 
         public FanReferenceIdentity GetFanReferenceIdentity() => FanReferenceIdentity;
         public bool IsCoolBoostSupported => CoolBoostSupported;
@@ -72,6 +74,18 @@ namespace PreySense.Core.Services
             return true;
         }
         public bool IsNativeFanTableSupported => NativeFanTableSupported;
+        public bool TryReadEcFanTableVariant(out int variantBit, out string? sourceDetail)
+        {
+            if (DirectEcFanTableVariant is int bit and (0 or 1))
+            {
+                variantBit = bit;
+                sourceDetail = DirectEcFanTableDetail ?? $"Mock EC XRAM 0x054E bit 0 = {bit}";
+                return true;
+            }
+            variantBit = 0;
+            sourceDetail = null;
+            return false;
+        }
 
         public bool SetFanMode(byte cpuMode, byte gpuMode) => true;
 

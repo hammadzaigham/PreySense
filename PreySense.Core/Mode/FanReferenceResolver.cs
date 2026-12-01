@@ -11,7 +11,8 @@ public enum FanVariantSource
 {
     None = 0,
     AssumedDefaultVariant0 = 1,
-    InferredFromMeasuredMaxRpm = 2
+    InferredFromMeasuredMaxRpm = 2,
+    DirectEcXramSelector = 3
 }
 
 public sealed record FanReferenceIdentity(string? Model, string? BiosVersion = null, string? EcVersion = null);
@@ -30,13 +31,15 @@ public sealed class FanReferenceResolution
         string referenceSource,
         int variantBit,
         FanVariantSource variantSource,
-        FanReferenceIdentity? identity = null)
+        FanReferenceIdentity? identity = null,
+        string? variantDetail = null)
     {
         HasVerifiedReference = hasVerifiedReference;
         ReferenceSource = referenceSource;
         VariantBit = variantBit;
         VariantSource = variantSource;
         Identity = identity;
+        VariantDetail = variantDetail;
     }
 
     public bool HasVerifiedReference { get; }
@@ -45,6 +48,7 @@ public sealed class FanReferenceResolution
     public FanVariantSource VariantSource { get; }
     public bool IsVariantAssumed => HasVerifiedReference && VariantSource == FanVariantSource.AssumedDefaultVariant0;
     public FanReferenceIdentity? Identity { get; }
+    public string? VariantDetail { get; }
 
     public int? FirmwareMaxCpuRpm => HasVerifiedReference ? FactoryFanReference.GetTable(1, VariantBit).MaxCpuRpm : null;
     public int? FirmwareMaxGpuRpm => HasVerifiedReference ? FactoryFanReference.GetTable(1, VariantBit).MaxGpuRpm : null;
@@ -116,7 +120,9 @@ public static class FanReferenceResolver
     public static FanReferenceResolution Resolve(
         FanReferenceIdentity? identity,
         int? measuredCpuMaxRpm = null,
-        int? measuredGpuMaxRpm = null)
+        int? measuredGpuMaxRpm = null,
+        int? directEcVariantBit = null,
+        string? directEcDetail = null)
     {
         if (identity is null || string.IsNullOrWhiteSpace(identity.Model) ||
             !identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase))
@@ -128,6 +134,17 @@ public static class FanReferenceResolver
         {
             string ecLabel = string.IsNullOrWhiteSpace(identity.EcVersion) ? "unknown" : identity.EcVersion.Trim();
             return Unsupported(identity, $"Unverified EC version '{ecLabel}' (percentage boost only)");
+        }
+
+        if (directEcVariantBit is 0 or 1)
+        {
+            return new(
+                hasVerifiedReference: true,
+                referenceSource: $"{FactoryFanReference.Model} (ZBJ-KQ EC {FactoryFanReference.EcVersion})",
+                variantBit: directEcVariantBit.Value,
+                variantSource: FanVariantSource.DirectEcXramSelector,
+                identity: identity,
+                variantDetail: directEcDetail);
         }
 
         var (variantBit, variantSource) = InferPhn16s71Variant(measuredCpuMaxRpm, measuredGpuMaxRpm);

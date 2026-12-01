@@ -215,7 +215,7 @@ public partial class GamesWindow : Window
 
         CancelArtworkLoading();
 
-        var itemsToLoad = _allCardItems.Where(i => !i.HasArtwork).ToList();
+        var itemsToLoad = _allCardItems.Where(i => !i.HasArtwork && !i.HasAppIcon).ToList();
         if (itemsToLoad.Count == 0)
             return;
 
@@ -227,6 +227,7 @@ public partial class GamesWindow : Window
         config = config.Clone();
         config.ArtworkCacheEnabled = true;
         int targetDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(this, 200, minWidth: 400);
+        int iconDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(this, 48, minWidth: 48);
 
         _ = Task.Run(async () =>
         {
@@ -240,7 +241,11 @@ public partial class GamesWindow : Window
                     string? path = await _artworkService.ResolveArtworkAsync(item.Profile, config, token).ConfigureAwait(false);
                     if (token.IsCancellationRequested || string.IsNullOrWhiteSpace(path)) return;
 
-                    var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(path, decodeWidth: targetDecodeWidth);
+                    bool isIcon = path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase);
+                    if (!isIcon && GameArtworkService.IsLandscapeImageFile(path))
+                        return;
+
+                    var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(path, decodeWidth: isIcon ? iconDecodeWidth : targetDecodeWidth);
                     if (bitmap is null || token.IsCancellationRequested) return;
 
                     await Dispatcher.InvokeAsync(() =>
@@ -248,7 +253,10 @@ public partial class GamesWindow : Window
                         if (!token.IsCancellationRequested && !_isClosed && IsVisible)
                         {
                             item.Profile.CachedArtworkPath = path;
-                            item.SetArtwork(bitmap);
+                            if (isIcon)
+                                item.SetAppIcon(bitmap);
+                            else
+                                item.SetArtwork(bitmap);
                         }
                     });
                 }
@@ -396,7 +404,14 @@ public partial class GamesWindow : Window
 
         ConfigurationService.Instance.SetSteamGridDbApiKey(nextKey);
         if (nextKey is not null)
+        {
+            foreach (var item in _allCardItems)
+            {
+                if (!item.HasArtwork)
+                    item.ClearArtwork();
+            }
             StartArtworkLoadingIfVisible();
+        }
     }
 
     private void AddGame_Click(object sender, RoutedEventArgs e)
@@ -543,6 +558,17 @@ public partial class GamesWindow : Window
                 RebuildLibraryItems();
                 StartArtworkLoadingIfVisible();
             }
+        }
+    }
+
+    private void CardArtwork_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (e.Handled)
+            return;
+        if (sender is FrameworkElement { DataContext: GameCardItem item })
+        {
+            e.Handled = true;
+            LaunchProfile(item.Profile, runAsAdminOverride: null);
         }
     }
 

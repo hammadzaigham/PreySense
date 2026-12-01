@@ -564,5 +564,120 @@ public class PreySenseDriverBackendTests
         Assert.AreEqual(0x0FU, erm4Dword & 0xFF, "Dynamic Boost byte must be 15 (0x0F).");
     }
 
+    [TestMethod]
+    [TestCategory("Hardware")]
+    public void Hardware_ReadEcXramSelector_ReportsLiveChipIdAndSelector()
+    {
+        if (Environment.GetEnvironmentVariable("PREYSENSE_RUN_HARDWARE_TESTS") != "1")
+        {
+            Assert.Inconclusive("Hardware tests require PREYSENSE_RUN_HARDWARE_TESTS=1 environment variable.");
+            return;
+        }
+
+        using var backend = new PreySenseDriverBackend("PreySenseDriver");
+        Assert.IsTrue(backend.Initialize(out string? err, attemptStartService: true), $"Initialize failed: {err}");
+
+        bool ok2e = backend.TryReadIteEcXramByte(0x054E, out byte xram054E, out string detail2e);
+        Console.WriteLine($"EC2I D2ADR/D2DAT: ok={ok2e}, val=0x{xram054E:X2}, detail={detail2e}");
+
+        var xram0400 = new byte[26];
+        for (int i = 0; i < xram0400.Length; i++)
+            backend.TryReadIteEcXramByte((ushort)(0x0400 + i), out xram0400[i], out _);
+        string ascii0400 = System.Text.Encoding.ASCII.GetString(xram0400);
+        Console.WriteLine($"XRAM[0x0400..0x0419] = '{ascii0400}'");
+
+        Assert.IsTrue(ok2e, detail2e);
+        Assert.AreEqual("Predator Helios Neo 16S AI", ascii0400);
+    }
+
+    [TestMethod]
+    public void TryReadIteEcXramByte_ReadsSelectorBitFromMockedIoPorts_AndRejectsNonIteChip()
+    {
+        var ioOps = new FakeSuperIoDeviceOps(chipIdHigh: 0x55, chipIdLow: 0x70, xram054E: 0x21);
+        using var backend = new PreySenseDriverBackend("PreySenseDriver", ioOps);
+        Assert.IsTrue(backend.Initialize(out _, attemptStartService: false));
+
+        Assert.IsTrue(backend.TryReadIteEcXramByte(0x054E, out byte val, out string detail));
+        Assert.AreEqual(0x21, val);
+        Assert.AreEqual(1, val & 0x01);
+        Assert.Contains("0x5570", detail);
+
+        var badOps = new FakeSuperIoDeviceOps(chipIdHigh: 0xFF, chipIdLow: 0xFF, xram054E: 0x00);
+        using var badBackend = new PreySenseDriverBackend("PreySenseDriver", badOps);
+        Assert.IsTrue(badBackend.Initialize(out _, attemptStartService: false));
+        Assert.IsFalse(badBackend.TryReadIteEcXramByte(0x054E, out _, out _));
+    }
+
+    private sealed class FakeSuperIoDeviceOps : IPreySenseDriverDeviceOperations
+    {
+        private readonly byte _chipIdHigh;
+        private readonly byte _chipIdLow;
+        private readonly byte _xram054E;
+        private byte _index2e;
+        private byte _d2Adr;
+        private byte _addrHi;
+        private byte _addrLo;
+
+        public FakeSuperIoDeviceOps(byte chipIdHigh, byte chipIdLow, byte xram054E)
+        {
+            _chipIdHigh = chipIdHigh;
+            _chipIdLow = chipIdLow;
+            _xram054E = xram054E;
+        }
+
+        public bool IsOpen { get; private set; }
+        public void OpenDevice(string devicePath) => IsOpen = true;
+        public void CloseDevice() => IsOpen = false;
+        public bool ServiceExists(string serviceName) => true;
+        public bool IsServiceRunning(string serviceName, out string? statusDetail) { statusDetail = "Running"; return true; }
+        public bool TryCreateService(string serviceName, string displayName, string binaryPath, out string? errorMessage) { errorMessage = null; return true; }
+        public bool TryStartService(string serviceName, out string? errorMessage) { errorMessage = null; return true; }
+        public bool TryStopService(string serviceName, out string? errorMessage) { errorMessage = null; return true; }
+        public bool TryDeleteService(string serviceName, out string? errorMessage) { errorMessage = null; return true; }
+        public string? QueryServiceBinaryPath(string serviceName) => null;
+        public bool DeviceIoControl(uint ioControlCode, ReadOnlySpan<byte> inBuffer, Span<byte> outBuffer, out uint bytesReturned)
+        {
+            bytesReturned = 0;
+            if (ioControlCode == PreySenseDriverBackend.IOCTL_PORT_WRITE && inBuffer.Length == 5)
+            {
+                ushort port = BitConverter.ToUInt16(inBuffer[..2]);
+                byte data = inBuffer[4];
+                if (port == 0x2E) _index2e = data;
+                else if (port == 0x2F)
+                {
+                    if (_index2e == 0x2E) _d2Adr = data;
+                    else if (_index2e == 0x2F)
+                    {
+                        if (_d2Adr == 0x11) _addrHi = data;
+                        else if (_d2Adr == 0x10) _addrLo = data;
+                    }
+                }
+                return true;
+            }
+            if (ioControlCode == PreySenseDriverBackend.IOCTL_PORT_READ && inBuffer.Length == 2 && outBuffer.Length == 1)
+            {
+                ushort port = BitConverter.ToUInt16(inBuffer);
+                if (port == 0x2F)
+                {
+                    outBuffer[0] = _index2e switch
+                    {
+                        0x20 => _chipIdHigh,
+                        0x21 => _chipIdLow,
+                        0x2F when _d2Adr == 0x12 => (ushort)((_addrHi << 8) | _addrLo) == 0x054E ? _xram054E : (byte)0,
+                        _ => 0xFF
+                    };
+                }
+                else
+                {
+                    outBuffer[0] = 0xFF;
+                }
+                bytesReturned = 1;
+                return true;
+            }
+            return false;
+        }
+        public void Dispose() => CloseDevice();
+    }
+
     #endregion
 }

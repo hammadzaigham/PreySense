@@ -191,6 +191,22 @@ namespace PreySense.Frontend.Services
         public bool? GetCoolBoostEnabled() => _wmi.GetCoolBoostEnabled();
         public bool SetCoolBoostEnabled(bool enabled) => _wmi.SetCoolBoostEnabled(enabled);
         public bool IsNativeFanTableSupported => _wmi.ProbeNativeFanTableSupport();
+        public bool TryReadEcFanTableVariant(out int variantBit, out string? sourceDetail)
+        {
+            variantBit = 0;
+            sourceDetail = null;
+            var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
+            if (backend is null || !backend.IsInitialized)
+                return false;
+            if (!backend.TryReadIteEcXramByte(0x054E, out byte raw, out string detail))
+            {
+                sourceDetail = detail;
+                return false;
+            }
+            variantBit = raw & 0x01;
+            sourceDetail = detail;
+            return true;
+        }
 
         public int GetBatteryChargeLimit()
         {

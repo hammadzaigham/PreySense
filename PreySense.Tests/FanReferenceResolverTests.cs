@@ -94,6 +94,20 @@ public class FanReferenceResolverTests
         Assert.AreEqual(0, conflicting.VariantBit);
         Assert.AreEqual(FanVariantSource.AssumedDefaultVariant0, conflicting.VariantSource);
 
+        // Direct EC XRAM selector takes priority over assumed default and calibration inference
+        var direct = FanReferenceResolver.Resolve(
+            new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08"),
+            measuredCpuMaxRpm: null,
+            measuredGpuMaxRpm: null,
+            directEcVariantBit: 1,
+            directEcDetail: "ITE EC2I 0x2E/0x2F (ChipID=0x5570) XRAM[0x054E]=0x01");
+        Assert.IsTrue(direct.HasVerifiedReference);
+        Assert.AreEqual(1, direct.VariantBit);
+        Assert.AreEqual(FanVariantSource.DirectEcXramSelector, direct.VariantSource);
+        Assert.IsFalse(direct.IsVariantAssumed);
+        Assert.AreEqual(4850, direct.FirmwareMaxCpuRpm);
+        Assert.AreEqual(4900, direct.FirmwareMaxGpuRpm);
+
         var nitro = FanReferenceResolver.Resolve(new FanReferenceIdentity("Nitro AN515-57", "V1.19", "1.02"));
         Assert.IsFalse(nitro.HasVerifiedReference);
         Assert.IsNull(nitro.TryGetTable(1));
