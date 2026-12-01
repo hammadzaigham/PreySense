@@ -522,7 +522,7 @@ namespace PreySense.Frontend.ViewModels
                     DiagnosticMessage = "Close apps blocking the GPU switch, then try again.";
                     return;
                 }
-                if (_hw is ProductionHardwareService || GpuChangeConfirmer is not null || GpuChangeRequestConfirmer is not null)
+                if (_hw is ProductionHardwareService || GpuChangeRequestConfirmer is not null)
                 {
                     var processSnapshot = await Task.Run(DetectActiveNvidiaGpuProcesses);
                     var request = BuildGpuChangeConfirmationRequest(

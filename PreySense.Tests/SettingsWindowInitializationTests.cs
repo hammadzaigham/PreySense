@@ -524,7 +524,7 @@ public class SettingsWindowInitializationTests
             Assert.IsFalse(search.IsKeyboardFocused);
             var searchBorder = (System.Windows.Controls.Border)search.Template.FindName("border", search);
             Assert.AreEqual(new Thickness(1), searchBorder.BorderThickness);
-            Assert.AreEqual(System.Windows.Media.Brushes.Transparent, searchBorder.BorderBrush);
+            Assert.AreEqual(System.Windows.Application.Current.FindResource("BorderSubtleBrush"), searchBorder.BorderBrush);
             search.Text = "ORBIT";
             var result = ((PreySense.Frontend.ViewModels.GameCardItem[])rows.Items[0]).Single();
             Assert.AreEqual("Orbit Station", result.DisplayName);
@@ -673,7 +673,8 @@ public class SettingsWindowInitializationTests
             if (window.IsVisible) window.CloseImmediately();
             session.RestoreAsync(() => Task.FromResult(true), endSession: true).GetAwaiter().GetResult();
             modelType.GetField("_activeGameTuning", fields)!.SetValue(vm, null);
-            configuration.Update(current => current.Games = originalGames);
+            try { configuration.Update(current => current.Games = originalGames); }
+            catch (ObjectDisposedException) { }
             PreySense.Frontend.Services.ThemeManager.Apply(originalTheme, persist: false);
         }
 

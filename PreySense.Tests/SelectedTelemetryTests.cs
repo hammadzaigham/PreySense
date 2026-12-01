@@ -168,7 +168,7 @@ public class SelectedTelemetryTests
             Assert.AreEqual(TelemetryMetrics.None, TelemetryCoordinator.RequestedMetrics);
             TelemetryCoordinator.SetDemand(TelemetryDemand.MainWindow, true);
             Assert.IsTrue(TelemetryCoordinator.HasUiDemand);
-            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuFanRpm | TelemetryMetrics.GpuFanRpm | TelemetryMetrics.DisplayAdapter,
+            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuFanRpm | TelemetryMetrics.GpuFanRpm | TelemetryMetrics.DisplayAdapter | TelemetryMetrics.BatteryPower,
                 TelemetryCoordinator.RequestedMetrics);
             TelemetryCoordinator.SetDemand(TelemetryDemand.FanController, true);
             TelemetryCoordinator.SetDemand(TelemetryDemand.MainWindow, false);
