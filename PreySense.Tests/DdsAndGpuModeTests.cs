@@ -80,7 +80,7 @@ namespace PreySense.Tests
         public async System.Threading.Tasks.Task Test_MainViewModel_GpuMuxMode_Switching_And_Notifications()
         {
             var hw = new MockHardwareService();
-            var vm = new PreySense.Frontend.ViewModels.MainViewModel(hw);
+            using var vm = new PreySense.Frontend.ViewModels.MainViewModel(hw);
 
             // Initial state: set to Automatic (1) to ensure deterministic test baseline regardless of host user registry
             await vm.SetGpuMuxModeAsync(1);
@@ -198,7 +198,7 @@ namespace PreySense.Tests
             hw.LastMuxModeSet = 2;
             hw.IsBiosDiscreteGpuActive = false;
 
-            var vm = new PreySense.Frontend.ViewModels.MainViewModel(hw);
+            using var vm = new PreySense.Frontend.ViewModels.MainViewModel(hw);
 
             Assert.IsFalse(vm.IsBiosDiscreteGpuActive, "IsBiosDiscreteGpuActive must not be true when iGPU is present.");
             Assert.IsTrue(vm.IsGpuAutoActive, "Automatic mode should be active on startup when DDS reports Automatic.");
@@ -210,7 +210,7 @@ namespace PreySense.Tests
             var hw = new MockHardwareService();
             hw.IsBiosDiscreteGpuActive = true;
 
-            var vm = new PreySense.Frontend.ViewModels.MainViewModel(hw);
+            using var vm = new PreySense.Frontend.ViewModels.MainViewModel(hw);
 
             Assert.IsTrue(vm.IsBiosDiscreteGpuActive, "IsBiosDiscreteGpuActive must be true when hardware reports no iGPU.");
             Assert.IsFalse(vm.IsGpuAutoActive);
@@ -224,7 +224,7 @@ namespace PreySense.Tests
         public async System.Threading.Tasks.Task Test_BiosDiscrete_OtherModes_DoNotUseDds()
         {
             var hw = new MockHardwareService { IsBiosDiscreteGpuActive = true };
-            var vm = new PreySense.Frontend.ViewModels.MainViewModel(hw);
+            using var vm = new PreySense.Frontend.ViewModels.MainViewModel(hw);
 
             await vm.SetGpuMuxModeAsync(1);
             await vm.SetGpuMuxModeAsync(0);

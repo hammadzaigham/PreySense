@@ -623,4 +623,48 @@ public class UpdateCheckServiceTests
         ConfigurationService.Instance.Shutdown();
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
+
+    [TestMethod]
+    public async Task CheckNowAsync_SilentStartupSuppressesSkippedVersion_ExplicitCheckSurfacesIt()
+    {
+        string json = """
+        {
+          "tag_name": "v3.2.0",
+          "html_url": "https://github.com/hammadzaigham/PreySense/releases/tag/v3.2.0",
+          "published_at": "2026-11-30T12:00:00Z",
+          "body": "## Highlights\n- Polish",
+          "draft": false,
+          "prerelease": false,
+          "assets": [
+            { "name": "PreySense.exe", "browser_download_url": "https://github.com/hammadzaigham/PreySense/releases/download/v3.2.0/PreySense.exe", "size": 8192 }
+          ]
+        }
+        """;
+        var store = ConfigurationService.Instance;
+        string? originalSkipped = store.GetCurrent().General.SkippedUpdateVersion;
+        UpdateCheckService.TestCurrentVersionProvider = () => "3.1.6";
+        UpdateCheckService.TestHandlerFactory = () => new StubHttpHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            }));
+
+        try
+        {
+            store.Update(cfg => cfg.General.SkippedUpdateVersion = "3.2.0");
+
+            var silentState = await UpdateCheckService.CheckNowAsync(userInitiated: false);
+            Assert.AreEqual(UpdateState.UpToDate, silentState);
+            Assert.IsNull(UpdateCheckService.AvailableRelease);
+
+            var explicitState = await UpdateCheckService.CheckNowAsync(userInitiated: true);
+            Assert.AreEqual(UpdateState.UpdateAvailable, explicitState);
+            Assert.IsNotNull(UpdateCheckService.AvailableRelease);
+            Assert.AreEqual(new Version(3, 2, 0), UpdateCheckService.AvailableRelease.Version);
+        }
+        finally
+        {
+            store.Update(cfg => cfg.General.SkippedUpdateVersion = originalSkipped);
+        }
+    }
 }

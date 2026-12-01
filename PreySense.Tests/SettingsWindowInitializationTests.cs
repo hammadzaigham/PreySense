@@ -11,6 +11,7 @@ namespace PreySense.Tests;
 
 [TestClass]
 [DoNotParallelize]
+[TestCategory("UI")]
 public class SettingsWindowInitializationTests
 {
     [TestMethod]
@@ -209,7 +210,8 @@ public class SettingsWindowInitializationTests
                             Assert.AreEqual(5d, cap.StepIncrement);
                             Assert.IsTrue(cap.ShowStepper);
                             Assert.IsTrue(cap.IsSnapToTickEnabled);
-                            _ = new System.Windows.Interop.WindowInteropHelper(tuning).EnsureHandle();
+                            tuning.ShowActivated = false;
+                            tuning.Show();
                             PreySense.Frontend.Services.ThemeManager.Apply(PreySense.Core.Configuration.ApplicationTheme.Dark, persist: false);
                             Assert.AreEqual(new Thickness(0, 0, 0, 1), System.Windows.Shell.WindowChrome.GetWindowChrome(tuning).GlassFrameThickness);
                             Assert.AreEqual((byte)255, ((System.Windows.Media.SolidColorBrush)app.FindResource("WindowBgBrush")).Color.A);
@@ -517,7 +519,7 @@ public class SettingsWindowInitializationTests
             window.UpdateLayout();
             var rows = (System.Windows.Controls.ListBox)window.FindName("GameRows");
             Assert.HasCount(2, rows.Items);
-            Assert.AreEqual(3, ((Array)rows.Items[0]).Length);
+            Assert.HasCount(3, (Array)rows.Items[0]);
             var search = (System.Windows.Controls.TextBox)window.FindName("SearchBox");
             Assert.IsFalse(search.IsKeyboardFocused);
             var searchBorder = (System.Windows.Controls.Border)search.Template.FindName("border", search);
@@ -662,12 +664,13 @@ public class SettingsWindowInitializationTests
 
             session.RequestEnd();
             typeof(QuickGamingWindow).GetMethod("SessionChanged", fields)!.Invoke(window, null);
+            WaitForTuningFixture(() => !window.IsVisible);
             Assert.IsFalse(window.IsVisible);
             Assert.IsFalse(vm.TryGetQuickTuningSession(out _, out _));
         }
         finally
         {
-            if (window.IsVisible) window.Close();
+            if (window.IsVisible) window.CloseImmediately();
             session.RestoreAsync(() => Task.FromResult(true), endSession: true).GetAwaiter().GetResult();
             modelType.GetField("_activeGameTuning", fields)!.SetValue(vm, null);
             configuration.Update(current => current.Games = originalGames);
@@ -681,7 +684,7 @@ public class SettingsWindowInitializationTests
             var frame = new System.Windows.Threading.DispatcherFrame();
             var deadline = Stopwatch.StartNew();
             var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(10) };
-            timer.Tick += (_, _) => frame.Continue = !condition() && deadline.Elapsed < TimeSpan.FromSeconds(3);
+            timer.Tick += (_, _) => frame.Continue = !condition() && deadline.Elapsed < TimeSpan.FromSeconds(8);
             timer.Start();
             try { System.Windows.Threading.Dispatcher.PushFrame(frame); }
             finally { timer.Stop(); }

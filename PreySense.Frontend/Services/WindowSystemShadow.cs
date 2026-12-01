@@ -70,6 +70,7 @@ public static class WindowSystemShadow
     {
         if (sender is not Window window)
             return;
+        ApplyWorkAreaBounds(window);
         EnsureSurface(window);
     }
 
@@ -211,6 +212,7 @@ public static class WindowSystemShadow
             return;
 
         bool glass = ThemeManager.IsGlassTheme;
+        // Attach WindowChrome after Loaded so SizeToContent=Height windows do not collapse width during initial layout.
         if (window.IsLoaded)
         {
             var chrome = WindowChrome.GetWindowChrome(window);

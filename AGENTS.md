@@ -13,9 +13,15 @@
 - Core owns hardware, telemetry and configuration.
 - Frontend owns WPF views, view models and shared controls.
 - Overlay owns native performance rendering.
-- Keep hardware operations outside rendering and property getters.
-- Use demand-driven telemetry, deterministic cleanup and existing hardware services.
 - Preserve game-session restoration and hardware capability checks.
+
+## Performance and Responsiveness
+
+- **Threading & Async**: Keep the UI thread for UI and lightweight state only; move blocking hardware, file, image, discovery and network work off it. Use native async I/O (`Task.Run` only for blocking sync or CPU-bound work) and never block the UI thread (`Thread.Sleep`, `.Wait()`, `.Result`). Batch and marshal only necessary `Dispatcher` updates, respect WPF thread affinity and freeze transferable `Freezable`s. Support cancellation for superseded/abandoned operations, prevent overlapping background work or stale results overwriting newer state, and serialize hardware operations via existing coordination.
+- **Resource Efficiency**: Prefer event-driven updates over polling, keep telemetry demand-driven, stop unnecessary background work when hidden and avoid waking the dGPU unnecessarily. Reuse existing hardware readings/cached results, debounce frequent input/config changes (e.g., `UiDebouncer`), bound caches/queues/tasks, and dispose resources and unsubscribe handlers on owner disposal. Avoid hot-path allocations, unnecessary LINQ materialization and repeated computation; do not add dependencies for functionality covered by existing infrastructure.
+- **WPF Rendering & UI**: Use UI virtualization for large collections, display-sized image decoding, and incremental updates with targeted property-change notifications rather than rebuilding visual trees or collections. Avoid redundant `Measure`, `UpdateLayout` or forced rendering; animate `RenderTransform`/`Opacity` instead of layout properties, respect reduced motion, defer nonessential window initialization and reuse shared controls, styles and resources.
+- **Hardware Operations**: Never write hardware during UI initialization, rendering or property getters; skip redundant writes when the effective value is already applied. Preserve operation ordering, capability checks and failure recovery; do not increase polling frequency without demonstrated need, and never trade hardware correctness for marginal speed.
+- **Optimization**: Prevent regressions during normal development, prefer simple maintainable solutions, and optimize demonstrated bottlenecks with before/after measurement for substantial changes.
 
 ## Configuration
 
@@ -50,7 +56,9 @@
   - Hardware logic: targeted hardware and regression tests
   - Major architecture changes: appropriate performance and regression tests
   - Final release: full test suite, portable publish and smoke test
-- Batch edits. Run targeted tests as needed and the full Release suite after integration.
+- Batch edits. Run `--filter` targeted tests during development and `dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --blame-hang-timeout 15s` after integration; do not repeat full audits or benchmarks for unrelated edits.
+- **Test Categories & Isolation**: Use `[TestCategory("UI")]` for WPF window/control tests, `[TestCategory("Hardware")]` for opt-in physical hardware tests, and `[DoNotParallelize]` for tests mutating process-wide singletons (`ConfigurationService.Instance`, `UpdateCheckService`).
+- **WPF Test Lifecycle**: Use `WpfTestApplication.Invoke` for lightweight WPF element tests and isolate full `PreySense.Frontend.App` resource tests in child `dotnet vstest` processes. Guard production UI/modal/dispatcher calls with `Application.Current is App` and `ReferenceEquals(_dispatcher, app.Dispatcher)`, and always dispose `MainViewModel` and close windows in `finally`.
 - Use test_tools/UiAutomation.ps1 for elevated runtime verification.
 - Distinguish fixture, automated and live hardware results.
 - Never claim unperformed tests passed.

@@ -22,6 +22,7 @@ namespace PreySense.Tests.Games;
 
 [TestClass]
 [DoNotParallelize]
+[TestCategory("UI")]
 public class QuickGamingCardSyncTests
 {
     private const string ChildEnvVar = "PREYSENSE_QUICKGAMING_SYNC_CHILD";

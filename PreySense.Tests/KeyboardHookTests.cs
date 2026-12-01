@@ -127,4 +127,31 @@ public class KeyboardHookTests
         Assert.AreEqual(0, predatorCount);
         Assert.AreEqual(1, predatorGCount);
     }
+
+    [TestMethod]
+    public void PredatorG_ResetsStateAfterTimeout_AndOnFreshPredatorKeyDown()
+    {
+        int predatorCount = 0;
+        int predatorGCount = 0;
+        using var hook = new KeyboardHook(
+            onPredatorSensePressed: () => predatorCount++,
+            onPredatorNumberPressed: null,
+            onPredatorRPressed: null,
+            onModeKeyPressed: null,
+            onBrightnessDelta: null,
+            onPredatorGPressed: () => predatorGCount++,
+            startHook: false);
+
+        // Press Predator + G, release G, then drop Predator key-up event.
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 1000));
+        Assert.IsTrue(hook.ProcessKeyEvent(VkG, ScG, isKeyDown: true, isKeyUp: false, now: 1010));
+        Assert.IsTrue(hook.ProcessKeyEvent(VkG, ScG, isKeyDown: false, isKeyUp: true, now: 1050));
+        Assert.AreEqual(1, predatorGCount);
+
+        // After the 5s stuck-key timeout expires, pressing & releasing Predator alone must trigger dashboard.
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 7000));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: false, isKeyUp: true, now: 7050));
+        Assert.AreEqual(1, predatorCount);
+        Assert.AreEqual(1, predatorGCount);
+    }
 }

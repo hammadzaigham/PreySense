@@ -128,4 +128,112 @@ public class BugFixAndOptimizationRegressionTests
         FanStage.EnforceStrictlyIncreasing(temps);
         CollectionAssert.AreEqual(new[] { 123, 124, 125, 126 }, temps);
     }
+
+    [TestMethod]
+    public void ExecuteDriverTuning_ReturnsFailureResultWithoutThrowing_WhenUnavailableOrInvalid()
+    {
+        using var vm = new MainViewModel(new MockHardwareService());
+        var execute = typeof(MainViewModel).GetMethod("ExecuteDriverTuning", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+        // Invalid power mode -> returns failure result without throwing
+        var invalidMode = (MainViewModel.DriverTuningResult)execute.Invoke(vm, [new MainViewModel.DriverTuningRequest(99, 65, 95, 28, ApplyCpuLimits: true)])!;
+        Assert.IsFalse(invalidMode.Success);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(invalidMode.Status));
+
+        // No CPU limits enabled -> returns failure result without throwing
+        var noLimits = (MainViewModel.DriverTuningResult)execute.Invoke(vm, [new MainViewModel.DriverTuningRequest(1, 65, 95, 28, ApplyCpuLimits: false)])!;
+        Assert.IsFalse(noLimits.Success);
+
+        // Out-of-range limits -> returns failure result without throwing
+        var outOfRange = (MainViewModel.DriverTuningResult)execute.Invoke(vm, [new MainViewModel.DriverTuningRequest(1, 2, 95, 28, ApplyCpuLimits: true)])!;
+        Assert.IsFalse(outOfRange.Success);
+
+        // Executor failure -> returns DriverTuningResult(false, ...) gracefully without throwing
+        vm.DriverTuningExecutor = _ => new MainViewModel.DriverTuningResult(false, "Driver unavailable");
+        var executorFailure = (MainViewModel.DriverTuningResult)execute.Invoke(vm, [new MainViewModel.DriverTuningRequest(1, 65, 95, 28, ApplyCpuLimits: true)])!;
+        Assert.IsFalse(executorFailure.Success);
+        Assert.AreEqual("Driver unavailable", executorFailure.Status);
+    }
+
+    [TestMethod]
+    public void GameExecutableDedup_NormalizesCaseAndRelativePathsAgainstPrimaryExe()
+    {
+        string primary = GameProfileStore.NormalizeExecutablePath(@"C:\Games\Sample\..\Sample\game.exe");
+        string candidate = GameProfileStore.NormalizeExecutablePath(@"c:\games\sample\GAME.EXE");
+        Assert.IsTrue(string.Equals(primary, candidate, StringComparison.OrdinalIgnoreCase));
+    }
+}
+
+[TestClass]
+[DoNotParallelize]
+public class MainViewModelPersistenceRegressionTests
+{
+    [TestMethod]
+    public async Task ToggleBatteryLimitAsync_PersistsImmediatelyToConfiguration()
+    {
+        var store = ConfigurationService.Instance;
+        var originalBattery = store.GetCurrent().Battery.Clone();
+        try
+        {
+            store.Update(cfg => cfg.Battery.ChargeLimitEnabled = false);
+            var hw = new MockHardwareService();
+            hw.SetBatteryChargeLimit(0);
+            using var vm = new MainViewModel(hw);
+            Assert.IsFalse(vm.IsBatteryLimitEnabled);
+
+            await vm.ToggleBatteryLimitAsync();
+
+            Assert.IsTrue(vm.IsBatteryLimitEnabled);
+            Assert.AreEqual(80, vm.BatteryLimitPercent);
+            Assert.AreEqual(1, hw.GetBatteryChargeLimit());
+            vm.DrainSessionPersistence();
+            Assert.IsTrue(store.Reload().Battery.ChargeLimitEnabled);
+        }
+        finally
+        {
+            store.Update(cfg => cfg.Battery = originalBattery);
+        }
+    }
+
+    [TestMethod]
+    public void SaveEditedGameProfile_PreservesDateAddedAndLastPlayedTimestamps()
+    {
+        var store = ConfigurationService.Instance;
+        var originalGames = store.GetCurrent().Games.Clone();
+        try
+        {
+            var added = new DateTimeOffset(2026, 1, 15, 10, 0, 0, TimeSpan.Zero);
+            var played = new DateTimeOffset(2026, 11, 30, 22, 30, 0, TimeSpan.Zero);
+            var original = new GameProfile
+            {
+                Id = "g-ts-test",
+                DisplayName = "Timestamp Game",
+                ExecutablePath = @"C:\Games\tsgame.exe",
+                DateAddedUtc = added,
+                LastPlayedUtc = played
+            };
+            var staleDraft = new GameProfile
+            {
+                Id = "g-ts-test",
+                DisplayName = "Timestamp Game Edited",
+                ExecutablePath = @"C:\Games\tsgame.exe",
+                DateAddedUtc = null,
+                LastPlayedUtc = null
+            };
+
+            using var vm = new MainViewModel(new MockHardwareService());
+            vm.GameProfiles.Clear();
+            vm.GameProfiles.Add(original);
+
+            Assert.IsTrue(vm.SaveEditedGameProfile(original, staleDraft, out string error), error);
+            var saved = vm.GameProfiles.Single(p => p.Id == "g-ts-test");
+            Assert.AreEqual("Timestamp Game Edited", saved.DisplayName);
+            Assert.AreEqual(added, saved.DateAddedUtc);
+            Assert.AreEqual(played, saved.LastPlayedUtc);
+        }
+        finally
+        {
+            store.Update(cfg => cfg.Games = originalGames);
+        }
+    }
 }

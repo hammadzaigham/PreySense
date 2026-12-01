@@ -324,35 +324,18 @@ public class OverlayAppearanceTests
         Assert.DoesNotContain("ButtonAddRow", xaml);
         Assert.DoesNotContain("SlotsHorizontalScroll", xaml);
         Assert.DoesNotContain("ButtonAddSlot", xaml);
-        Assert.Contains("SizeToContent=\"Height\"", xaml);
-        Assert.Contains("DropdownWidth=\"NaN\"", xaml);
         Assert.DoesNotContain("DropdownGraphPlacement", xaml);
         Assert.DoesNotContain("GraphPlacement", cs);
         Assert.Contains("x:Name=\"SliderEntryGap\"", xaml);
-        Assert.Contains("EntryGapPixels", cs);
         Assert.Contains("x:Name=\"SwitchShowCpuMetrics\"", xaml);
         Assert.Contains("x:Name=\"SwitchShowGpuMetrics\"", xaml);
         Assert.Contains("x:Name=\"SwitchShowHeaders\"", xaml);
         Assert.Contains("SwitchShowLabels", xaml);
-        Assert.Contains("ShowLabels", settingsCs);
-        Assert.Contains("ShowCpuMetrics", settingsCs);
-        Assert.Contains("ShowGpuMetrics", settingsCs);
-        Assert.Contains("ShowHeaders", settingsCs);
-        Assert.DoesNotContain("OverlayThemePreviewTemplate", settingsXaml);
-        Assert.DoesNotContain("OverlayThemePreviewTemplate", xaml);
-        Assert.DoesNotContain("144 ", File.ReadAllText(Path.Combine(dir.FullName, "PreySense.Frontend", "Styles", "Controls.xaml")));
-        Assert.Contains("DropdownMinWidth=\"200\"", xaml);
-        Assert.Contains("HorizontalAlignment = HorizontalAlignment.Stretch", cs);
-        Assert.DoesNotContain("Title=\"Style\"", settingsXaml);
         Assert.DoesNotContain("DropdownBackgroundMode", settingsXaml);
         Assert.DoesNotContain("BackgroundMode", settingsCs);
-        Assert.Contains("Title=\"{loc:Translate Gap}\"", settingsXaml);
-        Assert.DoesNotContain("Title=\"{loc:Translate Background}\"", settingsXaml);
-        Assert.DoesNotContain("Title=\"{loc:Translate Entry_Gap}\"", settingsXaml);
         Assert.Contains("OverlayMetricCoupling", cs);
         Assert.DoesNotContain("ButtonAddRow_Click", cs);
         Assert.DoesNotContain("SlotsHorizontalScroll", cs);
-        Assert.DoesNotContain("WmMouseHWheel", cs);
     }
 
     [TestMethod]

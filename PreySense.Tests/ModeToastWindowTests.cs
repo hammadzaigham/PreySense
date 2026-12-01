@@ -5,6 +5,7 @@ using PreySense.Frontend.Views;
 namespace PreySense.Tests;
 
 [TestClass]
+[TestCategory("UI")]
 public class ModeToastWindowTests
 {
     [TestMethod]

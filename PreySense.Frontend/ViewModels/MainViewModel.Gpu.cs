@@ -256,8 +256,12 @@ namespace PreySense.Frontend.ViewModels
                 try
                 {
                     System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
-                    if (System.Windows.Application.Current != null)
+                    if (System.Windows.Application.Current is App app &&
+                        ReferenceEquals(_dispatcher, app.Dispatcher) &&
+                        !_dispatcher.HasShutdownStarted)
+                    {
                         await _dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                    }
                     if (_hw is ProductionHardwareService) await Task.Run(NvmlHelper.Shutdown);
                     var (ok, msg) = await Task.Run(() => _hw.SetDdsMode(targetDdsMode));
                     if (!ok)
@@ -342,8 +346,12 @@ namespace PreySense.Frontend.ViewModels
                     return;
 
                 System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
-                if (System.Windows.Application.Current != null)
+                if (System.Windows.Application.Current is App app &&
+                    ReferenceEquals(_dispatcher, app.Dispatcher) &&
+                    !_dispatcher.HasShutdownStarted)
+                {
                     await _dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                }
                 if (_hw is ProductionHardwareService) await Task.Run(NvmlHelper.Shutdown);
                 if (current.dds?.Matches(DdsDisplayMode.Optimus) != true)
                 {
@@ -437,17 +445,18 @@ namespace PreySense.Frontend.ViewModels
             if (GpuChangeConfirmer is not null)
                 return GpuChangeConfirmer();
 
-            if (System.Windows.Application.Current?.Dispatcher == null)
+            if (System.Windows.Application.Current is not App app || app.Dispatcher == null)
                 return false;
 
             bool? dialogResult = false;
             void Show()
             {
+                var owner = app.Windows.OfType<Window>()
+                    .FirstOrDefault(w => w.IsActive)
+                    ?? app.MainWindow;
                 var dialog = new Views.CustomModalDialog
                 {
-                    Owner = System.Windows.Application.Current?.Windows.OfType<Window>()
-                        .FirstOrDefault(w => w.IsActive)
-                        ?? System.Windows.Application.Current?.MainWindow,
+                    Owner = owner,
                     Title = title,
                     HeaderSubtitle = subtitle,
                     Message = message,
@@ -456,10 +465,10 @@ namespace PreySense.Frontend.ViewModels
                 dialogResult = dialog.ShowDialog();
             }
 
-            if (System.Windows.Application.Current.Dispatcher.CheckAccess())
+            if (app.Dispatcher.CheckAccess())
                 Show();
             else
-                System.Windows.Application.Current.Dispatcher.Invoke(Show);
+                app.Dispatcher.Invoke(Show);
 
             return dialogResult == true;
         }

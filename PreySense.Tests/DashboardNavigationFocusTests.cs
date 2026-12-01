@@ -8,6 +8,7 @@ using PreySense.Frontend.Services;
 namespace PreySense.Tests;
 
 [TestClass]
+[TestCategory("UI")]
 public class DashboardNavigationFocusTests
 {
     [TestMethod]

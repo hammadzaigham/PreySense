@@ -17,7 +17,7 @@ public class AcerEcHidBacklightTests
     {
         // Captured on PHN16-73: brightness 100, 15 s.
         var payload = AcerEcHidBacklight.BuildSetPayload(100, 15);
-        Assert.AreEqual(AcerEcHidBacklight.PayloadLength, payload.Length);
+        Assert.HasCount(AcerEcHidBacklight.PayloadLength, payload);
         CollectionAssert.AreEqual(Hex("00 A0 0A 00 01 02 01 00 64 00 0F 00"), payload);
     }
 
