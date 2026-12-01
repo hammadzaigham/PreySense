@@ -184,6 +184,7 @@ Use `Motion` for shared feedback and `WindowTransition` for window content. Appl
 ## 7. Maintenance and review
 
 - **Hardware Diagnostics**: Organize `DiagnosticsWindow` into collapsible `Expander` sections (`System Information` expanded by default; `CPU & Power Limits`, `GPU & Display`, `Fans & Thermal`, `Battery & AC Adapter`, `Lighting & Embedded Controller`, and `Initialization Failures` collapsed by default, with `Initialization Failures` auto-expanded when failures exist). Preserve section expansion state across automatic refreshes, display structured label/value rows (never serialized diagnostic strings), keep `Logging` and `Copy Report` accessible, and clamp window height to monitor work-area bounds with vertical scrolling.
+- **Lighting Brightness Sliders**: Standardize all lighting brightness sliders (four-zone keyboard, shared Mode lighting, cover logo, and extended devices such as Turbo Key and Dynamic Bar) on **5% increments** (`SmallChange=5`, `LargeChange=5`, `TickFrequency=5`, `IsSnapToTickEnabled=True`). Preserve native 25% Fn key increments and full 0–100% precision internally so saved values and hardware readbacks are not rounded until the user adjusts a slider.
 
 Use `AGENTS.md` for engineering rules, the Frontend README for ownership conventions, the Localization README for resources, `docs/configuration_json.md` for persistence, and `docs/engineering-references.md` for upstream research. Do not duplicate those documents here. Preserve hardware safety, session restoration, debounced writes and deterministic cleanup.
 

@@ -16,7 +16,7 @@
                             <TextBlock Text="{loc:Translate Brightness}" Style="{DynamicResource SettingLabelStyle}"/>
                             <TextBlock Text="{Binding Value, ElementName=SliderModeBrightness, StringFormat='{}{0:0}%'}" Style="{DynamicResource SettingValueStyle}"/>
                         </Grid>
-                        <Slider x:Name="SliderModeBrightness" Minimum="0" Maximum="100" SmallChange="1" LargeChange="5" TickFrequency="1"
+                        <Slider x:Name="SliderModeBrightness" Minimum="0" Maximum="100" SmallChange="5" LargeChange="5" TickFrequency="5"
                                 IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" Margin="0,0,0,8"
                                 Value="{Binding ModeLightingBrightness, Mode=TwoWay, Delay=150}"/>
                         <StackPanel Margin="{StaticResource StandardSectionMargin}">

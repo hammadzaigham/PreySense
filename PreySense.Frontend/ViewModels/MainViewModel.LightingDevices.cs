@@ -218,18 +218,10 @@ public partial class MainViewModel
         || (IsDeviceLightingEditorVisible
             && SelectedLightingDevice?.Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase) == true);
     /// <summary>
-    /// HID/EC targets accept a 0–100 brightness byte (1% steps). USB OEM maps UI 0–100% into
-    /// hardware 0–50 (2% UI steps). Acer Lighting Service scales UI 0–100 into each mode range.
+    /// All lighting brightness sliders standardize on 5% increments (21 levels), while preserving
+    /// full 0–100% precision internally for hardware readbacks and saved values.
     /// </summary>
-    public int DeviceLightingBrightnessStep
-    {
-        get
-        {
-            var id = SelectedLightingDevice?.Id ?? "";
-            if (id.StartsWith("usb:", StringComparison.OrdinalIgnoreCase)) return 2;
-            return 1;
-        }
-    }
+    public int DeviceLightingBrightnessStep => 5;
     // Static and Breathing take a base color. Neon is a hardware color cycle — no color UI.
     // Mode uses the five performance-mode color slots instead.
     public bool IsModeKeyLightingDevice =>
@@ -304,9 +296,10 @@ public partial class MainViewModel
         get => _deviceLightingBrightness;
         set
         {
-            int step = Math.Max(1, DeviceLightingBrightnessStep);
-            int snapped = Math.Clamp((int)Math.Round(value / (double)step) * step, 0, 100);
-            if (SetProperty(ref _deviceLightingBrightness, snapped)) ScheduleDeviceLighting();
+            int next = _loadingDeviceEditor
+                ? Math.Clamp(value, 0, 100)
+                : Math.Clamp((int)Math.Round(value / (double)DeviceLightingBrightnessStep) * DeviceLightingBrightnessStep, 0, 100);
+            if (SetProperty(ref _deviceLightingBrightness, next)) ScheduleDeviceLighting();
         }
     }
     private int? _deviceLightingNativeSpeed;

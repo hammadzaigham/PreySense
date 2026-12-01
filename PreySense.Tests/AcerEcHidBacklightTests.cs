@@ -73,6 +73,7 @@ public class AcerEcHidBacklightTests
         using var ec = new AcerEcHidBacklight();
         using var enek = new PreySense.EnekRgbClient();
         using var oem = new PreySense.Rgb.OemLightingController();
+        var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
         var devices = oem.Discover();
         string? kbdId = devices.FirstOrDefault(d => string.Equals(d.Kind, "Keyboard", StringComparison.OrdinalIgnoreCase))?.Id;
 
@@ -107,7 +108,8 @@ public class AcerEcHidBacklightTests
                 Thread.Sleep(50);
                 bool g1 = ec.TryGet(out var s3);
                 int? w3 = kbdId is not null ? oem.TryGetDeviceBrightness(kbdId) : null;
-                Console.WriteLine($"AFTER EC TrySet({b}, {origStatus.TimeoutSeconds}, ok={ecSet}): EC_Get={g1} (En={s3.Enabled}, Bri={s3.Brightness}, To={s3.TimeoutSeconds}) | OEM_Bri={w3?.ToString() ?? "null"}");
+                var regs = EcDiagnosticsReader.TryReadBacklightRegisters(backend, "Predator PHN16S-71");
+                Console.WriteLine($"AFTER EC TrySet({b}, {origStatus.TimeoutSeconds}, ok={ecSet}): EC_Get={g1} (En={s3.Enabled}, Bri={s3.Brightness}, To={s3.TimeoutSeconds}) | OEM_Bri={w3?.ToString() ?? "null"} | XRAM(step={regs?.BrightnessStep.ToString() ?? "null"}, pwm={regs?.PwmBrightnessPercent.ToString() ?? "null"}, en={regs?.EnabledFlag}, act={regs?.ActiveFlag})");
             }
         }
         finally

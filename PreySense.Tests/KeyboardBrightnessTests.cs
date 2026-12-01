@@ -120,6 +120,7 @@ public class KeyboardBrightnessTests
             var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
             typeof(MainViewModel).GetField("_hw", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, hw);
             typeof(MainViewModel).GetField("_zoneHexColors", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, new[] { "#000000", "#000000", "#000000", "#000000" });
+            typeof(MainViewModel).GetField("<KeyboardModeColorEditors>k__BackingField", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, new System.Collections.ObjectModel.ObservableCollection<ModePowerModeColorEditor>());
 
             vm.LoadRgbSettings(cfg);
             Assert.AreEqual((byte)30, hw.NotedKeyboardBrightness);
@@ -127,10 +128,32 @@ public class KeyboardBrightnessTests
             cfg.Lighting.Keyboard.EffectTag = "MODE";
             vm.LoadRgbSettings(cfg);
             Assert.AreEqual((byte)55, hw.NotedKeyboardBrightness);
+
+            // Non-5% saved values are preserved on load without rounding.
+            cfg.Lighting.Keyboard.EffectTag = "Static";
+            cfg.Lighting.Keyboard.Brightness = 37;
+            vm.LoadRgbSettings(cfg);
+            Assert.AreEqual(37, vm.RgbBrightness);
+            Assert.AreEqual((byte)37, hw.NotedKeyboardBrightness);
         }
         finally
         {
             store.Save(original);
         }
+    }
+
+    [TestMethod]
+    public void DeviceLightingBrightness_Uses5PercentSliderStep_AndPreservesLoadedPrecision()
+    {
+        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+        Assert.AreEqual(5, vm.DeviceLightingBrightnessStep);
+
+        typeof(MainViewModel).GetField("_loadingDeviceEditor", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, true);
+        vm.DeviceLightingBrightness = 37;
+        Assert.AreEqual(37, vm.DeviceLightingBrightness);
+
+        typeof(MainViewModel).GetField("_loadingDeviceEditor", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, false);
+        vm.DeviceLightingBrightness = 37;
+        Assert.AreEqual(35, vm.DeviceLightingBrightness);
     }
 }

@@ -135,7 +135,7 @@
                             <TextBlock Text="{Binding Value, ElementName=SliderRgbBrightness, StringFormat='{}{0:0}%'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                         </Grid>
                         <Slider x:Name="SliderRgbBrightness" Minimum="0" Maximum="100" Value="{Binding RgbBrightness, Mode=TwoWay, Delay=150}"
-                                SmallChange="1" LargeChange="5" TickFrequency="1" IsSnapToTickEnabled="True"
+                                SmallChange="5" LargeChange="5" TickFrequency="5" IsSnapToTickEnabled="True"
                                 IsMoveToPointEnabled="True" AutomationProperties.AutomationId="Lighting.SliderRgbBrightness"/>
                     </StackPanel>
                 </Border>
@@ -383,7 +383,7 @@
                                 <TextBlock Text="{Binding Value, ElementName=SliderCoverBrightness, StringFormat='{}{0:0}%'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                             </Grid>
                             <Slider x:Name="SliderCoverBrightness" Minimum="0" Maximum="100" Value="{Binding CoverBrightness, Mode=TwoWay, Delay=150}"
-                                    SmallChange="1" LargeChange="5" TickFrequency="1" IsSnapToTickEnabled="True"
+                                    SmallChange="5" LargeChange="5" TickFrequency="5" IsSnapToTickEnabled="True"
                                     IsMoveToPointEnabled="True" AutomationProperties.AutomationId="Lighting.SliderCoverBrightness"/>
                         </StackPanel>
                     </Border>
@@ -716,7 +716,7 @@
                             <TextBlock Text="{loc:Translate Brightness}" Style="{DynamicResource SettingLabelStyle}"/>
                             <TextBlock Text="{Binding Value, ElementName=SliderModeBrightness, StringFormat='{}{0:0}%'}" Style="{DynamicResource SettingValueStyle}"/>
                         </Grid>
-                        <Slider x:Name="SliderModeBrightness" Minimum="0" Maximum="100" SmallChange="1" LargeChange="5" TickFrequency="1"
+                        <Slider x:Name="SliderModeBrightness" Minimum="0" Maximum="100" SmallChange="5" LargeChange="5" TickFrequency="5"
                                 IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
                                 Value="{Binding ModeLightingBrightness, Mode=TwoWay, Delay=150}" AutomationProperties.AutomationId="Lighting.SliderModeBrightness"/>
                     </StackPanel>
