@@ -9,16 +9,20 @@ using Microsoft.Win32.SafeHandles;
 namespace PreySense
 {
     /// <summary>
-    /// The chassis Mode / Turbo button on PHN16 reports as a raw HID input on
-    /// ACPI\1025174B (often collection COL05, report 04 85 FF). It is not a
-    /// normal WM_KEYDOWN and often never reaches APGeEvent. Opening that HID
-    /// path is how PreySense takes control of the key.
+    /// Watches Acer EC and Chicony/NitroSense special-key raw HID collections
+    /// (event-driven overlapped I/O + WM_DEVICECHANGE arrival notifications).
+    /// <para>
+    /// NitroSense HID report pattern (UsagePage 0x0088, Usage 0x0001, bytes 1-2 = 81 FF)
+    /// incorporates MIT-licensed research from jeremyaliparo/nitrous
+    /// (Copyright (c) 2026 Jeremy Aliparo).
+    /// </para>
     /// </summary>
     public sealed class HidModeKeyWatcher : IDisposable
     {
         public const string AcerEcHardwareId = "1025174B";
         public const ushort ChiconyVendorId = 0x04F2;
         public const ushort ChiconySpecialKeyUsagePage = 0x0088;
+        public const ushort NitroSpecialKeyUsage = 0x0001;
         private static readonly ushort[] ChiconyProductIds = { 0x0117, 0x011A, 0x0119 };
         private const int HidpStatusSuccess = 0x00110000;
         private const uint GenericRead = 0x80000000;
@@ -33,39 +37,161 @@ namespace PreySense
             None = 0,
             Mode = 1,
             BrightnessDown = 2,
-            BrightnessUp = 3
+            BrightnessUp = 3,
+            Dashboard = 4
         }
+
+        public enum HidReportSource
+        {
+            ChiconyModeKey = 0,
+            AcerEc = 1,
+            NitroSpecialKey = 2
+        }
+
+        public enum DashboardActivationSource
+        {
+            KeyboardHook = 0,
+            Hid = 1
+        }
+
+        /// <summary>
+        /// Coalesces duplicate Dashboard activations when hardware emits both
+        /// a WH_KEYBOARD_LL 0x75 scan code and an HID 0x88 (81 FF) report.
+        /// </summary>
+        public sealed class DashboardActivationDeduplicator
+        {
+            public const int DefaultWindowMs = 400;
+            private readonly object _gate = new();
+            private readonly long _windowMs;
+            private long _lastActivationMs;
+            private bool _hasActivated;
+            private DashboardActivationSource _lastSource;
+
+            public static DashboardActivationDeduplicator Shared { get; } = new(DefaultWindowMs);
+
+            public DashboardActivationDeduplicator(int windowMs = DefaultWindowMs)
+            {
+                _windowMs = Math.Max(0, windowMs);
+            }
+
+            public bool TryAcquire(DashboardActivationSource source, long nowMs)
+            {
+                lock (_gate)
+                {
+                    if (_hasActivated &&
+                        _lastSource != source &&
+                        nowMs >= _lastActivationMs &&
+                        nowMs - _lastActivationMs < _windowMs)
+                    {
+                        return false;
+                    }
+
+                    _hasActivated = true;
+                    _lastActivationMs = nowMs;
+                    _lastSource = source;
+                    return true;
+                }
+            }
+        }
+
+        public static event Action? DashboardKeyPressed;
 
         private readonly Action _onModeKeyPressed;
         private readonly Action<int>? _onBrightnessDelta;
+        private readonly Action? _onDashboardKeyPressed;
+        private readonly DashboardActivationDeduplicator _dashboardDeduplicator;
         private readonly CancellationTokenSource _cts = new();
         private readonly HashSet<string> _seenReports = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _activePaths = new(StringComparer.OrdinalIgnoreCase);
+        private readonly object _pathsLock = new();
         private readonly object _debounceLock = new();
         private long _lastModeTimestamp;
         private long _lastBrightnessTimestamp;
+        private long _lastDashboardTimestamp;
         private volatile bool _disposed;
 
-        public HidModeKeyWatcher(Action onModeKeyPressed, Action<int>? onBrightnessDelta = null)
+        public HidModeKeyWatcher(
+            Action onModeKeyPressed,
+            Action<int>? onBrightnessDelta = null,
+            Action? onDashboardKeyPressed = null)
+            : this(onModeKeyPressed, onBrightnessDelta, onDashboardKeyPressed, DashboardActivationDeduplicator.Shared, startWatchers: true)
+        {
+        }
+
+        internal HidModeKeyWatcher(
+            Action onModeKeyPressed,
+            Action<int>? onBrightnessDelta,
+            Action? onDashboardKeyPressed,
+            DashboardActivationDeduplicator? dashboardDeduplicator,
+            bool startWatchers)
         {
             _onModeKeyPressed = onModeKeyPressed ?? throw new ArgumentNullException(nameof(onModeKeyPressed));
             _onBrightnessDelta = onBrightnessDelta;
-            var token = _cts.Token;
-            int readers = 0;
-            foreach (string path in EnumerateWatchedHidPaths())
-            {
-                readers++;
-                _ = Task.Run(() => ReadLoopAsync(path, token));
-            }
+            _onDashboardKeyPressed = onDashboardKeyPressed;
+            _dashboardDeduplicator = dashboardDeduplicator ?? DashboardActivationDeduplicator.Shared;
+
+            if (!startWatchers)
+                return;
+
+            Core.Hardware.HidArrivalHub.Arrived += OnHidArrived;
+            int readers = StartNewReaders();
             if (readers == 0)
-                AppLogger.Log("TurboKey: no 1025174B or Chicony 0x0088 HID collections found for the chassis Mode key.");
+                AppLogger.Log("TurboKey: no 1025174B, Chicony 0x0088, or Nitro 0x0088 HID collections found for special keys.");
         }
 
-        private static IEnumerable<string> EnumerateWatchedHidPaths()
+        private void OnHidArrived()
         {
+            if (_disposed)
+                return;
+            _ = Task.Run(() =>
+            {
+                if (!_disposed)
+                    StartNewReaders();
+            });
+        }
+
+        private int StartNewReaders()
+        {
+            if (_disposed)
+                return 0;
+            var token = _cts.Token;
+            int started = 0;
+            foreach (var (path, source) in EnumerateWatchedHidDevices())
+            {
+                lock (_pathsLock)
+                {
+                    if (_disposed || !_activePaths.Add(path))
+                        continue;
+                }
+                started++;
+                _ = Task.Run(() => ReadLoopAsync(path, source, token));
+            }
+            return started;
+        }
+
+        private static IEnumerable<(string Path, HidReportSource Source)> EnumerateWatchedHidDevices()
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (string path in EnumerateAcerEcHidPaths())
-                yield return path;
+            {
+                if (!seen.Add(path))
+                    continue;
+                var source = TryGetHidCaps(path, out var caps) &&
+                             IsNitroSpecialKeyCaps(caps.UsagePage, caps.Usage, caps.InputReportByteLength)
+                    ? HidReportSource.NitroSpecialKey
+                    : HidReportSource.AcerEc;
+                yield return (path, source);
+            }
             foreach (string path in EnumerateChiconySpecialKeyHidPaths())
-                yield return path;
+            {
+                if (seen.Add(path))
+                    yield return (path, HidReportSource.ChiconyModeKey);
+            }
+            foreach (string path in EnumerateNitroSpecialKeyHidPaths())
+            {
+                if (seen.Add(path))
+                    yield return (path, HidReportSource.NitroSpecialKey);
+            }
         }
 
         internal static IEnumerable<string> EnumerateAcerEcHidPaths()
@@ -124,6 +250,30 @@ namespace PreySense
         public static bool IsChiconySpecialKeyCaps(ushort usagePage, ushort inputReportByteLength) =>
             usagePage == ChiconySpecialKeyUsagePage && inputReportByteLength >= 3;
 
+        internal static IEnumerable<string> EnumerateNitroSpecialKeyHidPaths()
+        {
+            foreach (string path in EnekRgbClient.EnumerateAllHidPaths())
+            {
+                if (!IsNitroSpecialKeyPath(path))
+                    continue;
+                if (TryGetHidCaps(path, out var caps) && IsNitroSpecialKeyCaps(caps.UsagePage, caps.Usage, caps.InputReportByteLength))
+                    yield return path;
+            }
+        }
+
+        public static bool IsNitroSpecialKeyPath(string path)
+        {
+            if (string.IsNullOrEmpty(path) || IsWindowsExclusiveHidPath(path) || IsChiconySpecialKeyPath(path))
+                return false;
+            if (path.IndexOf(AcerEcHardwareId, StringComparison.OrdinalIgnoreCase) >= 0 &&
+                path.IndexOf("COL08", StringComparison.OrdinalIgnoreCase) >= 0)
+                return false;
+            return true;
+        }
+
+        public static bool IsNitroSpecialKeyCaps(ushort usagePage, ushort usage, ushort inputReportByteLength) =>
+            usagePage == ChiconySpecialKeyUsagePage && usage == NitroSpecialKeyUsage && inputReportByteLength >= 3;
+
         private static bool TryGetHidCaps(string path, out HidCaps caps)
         {
             caps = default;
@@ -148,7 +298,10 @@ namespace PreySense
             }
         }
 
-        public static HotkeyKind ClassifyReport(byte[] buffer, int length)
+        public static HotkeyKind ClassifyReport(byte[] buffer, int length) =>
+            ClassifyReport(buffer, length, HidReportSource.ChiconyModeKey);
+
+        public static HotkeyKind ClassifyReport(byte[] buffer, int length, HidReportSource source)
         {
             if (buffer == null || length < 2)
                 return HotkeyKind.None;
@@ -184,7 +337,12 @@ namespace PreySense
                     return HotkeyKind.BrightnessUp;
             }
 
-            // PHN16-71 Chicony 0x0088 special-key collection: PREDATOR key sends 04 81 FF
+            // NitroSense HID collection (UsagePage 0x0088, Usage 0x0001, non-Chicony-Mode):
+            // Press-only discrete report with bytes 1-2 = 81 FF opens/toggles Dashboard.
+            if (source == HidReportSource.NitroSpecialKey && length >= 3 && payload == 0x81 && buffer[2] == 0xFF)
+                return HotkeyKind.Dashboard;
+
+            // PHN16-71 Chicony 0x0088 special-key collection: PREDATOR Mode key sends 04 81 FF
             if (vendorKey && payload == 0x81)
                 return HotkeyKind.Mode;
             // PHN16-73 / PHN16S: report ID 0x04, payload 0x85 0xFF
@@ -211,41 +369,51 @@ namespace PreySense
             return false;
         }
 
-        private async Task ReadLoopAsync(string path, CancellationToken token)
+        private async Task ReadLoopAsync(string path, HidReportSource source, CancellationToken token)
         {
-            if (token.IsCancellationRequested || _disposed) return;
-            AppLogger.Log($"TurboKey: opening HID Mode key path '{path}'.");
-            using SafeFileHandle handle = CreateFile(
-                path,
-                GenericRead | GenericWrite,
-                FileShareReadWrite,
-                IntPtr.Zero,
-                OpenExisting,
-                FileFlagOverlapped,
-                IntPtr.Zero);
-
-            if (handle.IsInvalid)
+            try
             {
-                handle.Dispose();
-                using SafeFileHandle readOnly = CreateFile(
-                    path, GenericRead, FileShareReadWrite, IntPtr.Zero,
-                    OpenExisting, FileFlagOverlapped, IntPtr.Zero);
-                if (readOnly.IsInvalid)
+                if (token.IsCancellationRequested || _disposed) return;
+                AppLogger.Log($"TurboKey: opening HID {source} path '{ShortCollection(path)}'.");
+                using SafeFileHandle handle = CreateFile(
+                    path,
+                    GenericRead | GenericWrite,
+                    FileShareReadWrite,
+                    IntPtr.Zero,
+                    OpenExisting,
+                    FileFlagOverlapped,
+                    IntPtr.Zero);
+
+                if (handle.IsInvalid)
                 {
-                    int err = Marshal.GetLastWin32Error();
-                    if (err != 5)
-                        AppLogger.Log($"TurboKey: HID '{ShortCollection(path)}' unavailable (Win32 {err}).");
+                    handle.Dispose();
+                    using SafeFileHandle readOnly = CreateFile(
+                        path, GenericRead, FileShareReadWrite, IntPtr.Zero,
+                        OpenExisting, FileFlagOverlapped, IntPtr.Zero);
+                    if (readOnly.IsInvalid)
+                    {
+                        int err = Marshal.GetLastWin32Error();
+                        if (err != 5)
+                            AppLogger.Log($"TurboKey: HID '{ShortCollection(path)}' unavailable (Win32 {err}).");
+                        return;
+                    }
+
+                    await PumpReportsAsync(path, source, readOnly, token).ConfigureAwait(false);
                     return;
                 }
 
-                await PumpReportsAsync(path, readOnly, token).ConfigureAwait(false);
-                return;
+                await PumpReportsAsync(path, source, handle, token).ConfigureAwait(false);
             }
-
-            await PumpReportsAsync(path, handle, token).ConfigureAwait(false);
+            finally
+            {
+                lock (_pathsLock)
+                {
+                    _activePaths.Remove(path);
+                }
+            }
         }
 
-        private async Task PumpReportsAsync(string path, SafeFileHandle handle, CancellationToken token)
+        private async Task PumpReportsAsync(string path, HidReportSource source, SafeFileHandle handle, CancellationToken token)
         {
             byte[] buffer = new byte[256];
             try
@@ -279,58 +447,103 @@ namespace PreySense
                         lock (_seenReports)
                         {
                             if (_seenReports.Count < UniqueReportCap && _seenReports.Add(hex))
-                                AppLogger.Log($"TurboKey: HID {ShortCollection(path)} report {hex}");
+                                AppLogger.Log($"TurboKey: HID {ShortCollection(path)} ({source}) report {hex}");
                         }
                     }
 
-                    HotkeyKind kind = ClassifyReport(buffer, read);
-                    if (kind == HotkeyKind.None)
-                        continue;
-
-                    long nowTicks = System.Diagnostics.Stopwatch.GetTimestamp();
-                    if (kind == HotkeyKind.Mode)
-                    {
-                        lock (_debounceLock)
-                        {
-                            if (_lastModeTimestamp != 0 && System.Diagnostics.Stopwatch.GetElapsedTime(_lastModeTimestamp, nowTicks).TotalMilliseconds < 80)
-                                continue;
-                            _lastModeTimestamp = nowTicks;
-                        }
-                        AppLogger.Log($"TurboKey: chassis Mode / Turbo HID report {ToHex(buffer, read)}.");
-                        try { _onModeKeyPressed(); }
-                        catch (Exception ex) { AppLogger.Error($"TurboKey: Mode callback failed: {ex.Message}"); }
-                    }
-                    else if (_onBrightnessDelta != null)
-                    {
-                        lock (_debounceLock)
-                        {
-                            if (_lastBrightnessTimestamp != 0 && System.Diagnostics.Stopwatch.GetElapsedTime(_lastBrightnessTimestamp, nowTicks).TotalMilliseconds < 30)
-                                continue;
-                            _lastBrightnessTimestamp = nowTicks;
-                        }
-                        int delta = kind == HotkeyKind.BrightnessUp ? 1 : -1;
-                        AppLogger.Log($"TurboKey: Fn brightness HID report {ToHex(buffer, read)} delta={delta}.");
-                        try { _onBrightnessDelta(delta); }
-                        catch (Exception ex) { AppLogger.Error($"TurboKey: Brightness callback failed: {ex.Message}"); }
-                    }
+                    ProcessReport(buffer, read, source, Environment.TickCount64, path);
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested || _disposed) { }
             catch (ObjectDisposedException) when (_disposed) { }
             catch (Exception ex)
             {
-                if (!token.IsCancellationRequested && !_disposed) AppLogger.Log($"TurboKey: HID reader failed on '{path}': {ex.Message}");
+                if (!token.IsCancellationRequested && !_disposed) AppLogger.Log($"TurboKey: HID reader failed on '{ShortCollection(path)}': {ex.Message}");
+            }
+        }
+
+        internal bool ProcessReport(byte[] buffer, int length, HidReportSource source, long nowMs, string path = "")
+        {
+            HotkeyKind kind = ClassifyReport(buffer, length, source);
+            if (kind == HotkeyKind.None)
+                return false;
+
+            if (kind == HotkeyKind.Mode)
+            {
+                lock (_debounceLock)
+                {
+                    if (_lastModeTimestamp != 0 && nowMs >= _lastModeTimestamp && nowMs - _lastModeTimestamp < 80)
+                        return false;
+                    _lastModeTimestamp = nowMs;
+                }
+                AppLogger.Log($"TurboKey: chassis Mode / Turbo HID ({source}) report {ToHex(buffer, length)}.");
+                try { _onModeKeyPressed(); }
+                catch (Exception ex) { AppLogger.Error($"TurboKey: Mode callback failed: {ex.Message}"); }
+                return true;
+            }
+
+            if (kind == HotkeyKind.Dashboard)
+            {
+                lock (_debounceLock)
+                {
+                    if (_lastDashboardTimestamp != 0 && nowMs >= _lastDashboardTimestamp && nowMs - _lastDashboardTimestamp < 80)
+                        return false;
+                    _lastDashboardTimestamp = nowMs;
+                }
+                if (!_dashboardDeduplicator.TryAcquire(DashboardActivationSource.Hid, nowMs))
+                {
+                    AppLogger.Log($"TurboKey: NitroSense HID Dashboard report {ToHex(buffer, length)} deduplicated against KeyboardHook.");
+                    return false;
+                }
+                AppLogger.Log($"TurboKey: NitroSense HID Dashboard report {ToHex(buffer, length)} ({ShortCollection(path)}).");
+                try { _onDashboardKeyPressed?.Invoke(); }
+                catch (Exception ex) { AppLogger.Error($"TurboKey: Dashboard callback failed: {ex.Message}"); }
+                InvokeDashboardHandlers();
+                return true;
+            }
+
+            if (_onBrightnessDelta != null)
+            {
+                lock (_debounceLock)
+                {
+                    if (_lastBrightnessTimestamp != 0 && nowMs >= _lastBrightnessTimestamp && nowMs - _lastBrightnessTimestamp < 30)
+                        return false;
+                    _lastBrightnessTimestamp = nowMs;
+                }
+                int delta = kind == HotkeyKind.BrightnessUp ? 1 : -1;
+                AppLogger.Log($"TurboKey: Fn brightness HID report {ToHex(buffer, length)} delta={delta}.");
+                try { _onBrightnessDelta(delta); }
+                catch (Exception ex) { AppLogger.Error($"TurboKey: Brightness callback failed: {ex.Message}"); }
+                return true;
+            }
+
+            return false;
+        }
+
+        private static void InvokeDashboardHandlers()
+        {
+            Action? handlers = DashboardKeyPressed;
+            if (handlers == null)
+                return;
+            foreach (Action subscriber in handlers.GetInvocationList())
+            {
+                try { subscriber(); }
+                catch (Exception ex) { AppLogger.Error($"TurboKey: Dashboard event subscriber failed: {ex.Message}"); }
             }
         }
 
         private static string ShortCollection(string path)
         {
+            if (string.IsNullOrEmpty(path))
+                return "HID";
             int col = path.IndexOf("COL", StringComparison.OrdinalIgnoreCase);
             if (col >= 0 && col + 5 <= path.Length)
                 return path.Substring(col, 5);
-            return path.IndexOf($"VID_{ChiconyVendorId:X4}", StringComparison.OrdinalIgnoreCase) >= 0
-                ? $"{ChiconyVendorId:X4}"
-                : AcerEcHardwareId;
+            if (path.IndexOf($"VID_{ChiconyVendorId:X4}", StringComparison.OrdinalIgnoreCase) >= 0)
+                return $"{ChiconyVendorId:X4}";
+            if (path.IndexOf(AcerEcHardwareId, StringComparison.OrdinalIgnoreCase) >= 0)
+                return AcerEcHardwareId;
+            return "0x0088";
         }
 
         private static string ToHex(byte[] buffer, int length)
@@ -380,6 +593,7 @@ namespace PreySense
             if (_disposed)
                 return;
             _disposed = true;
+            Core.Hardware.HidArrivalHub.Arrived -= OnHidArrived;
             _cts.Cancel();
             _cts.Dispose();
         }

@@ -103,7 +103,9 @@ namespace PreySense.Frontend
                         });
                     },
                     onBrightnessDelta: delta => vm.HandleFnBrightness(delta, "Keyboard"),
-                    onPredatorGPressed: () => RunOnUi(ToggleQuickGaming));
+                    onPredatorGPressed: () => RunOnUi(ToggleQuickGaming),
+                    dashboardDeduplicator: HidModeKeyWatcher.DashboardActivationDeduplicator.Shared);
+                HidModeKeyWatcher.DashboardKeyPressed += OnHidDashboardKeyPressed;
             }
             catch { }
 
@@ -117,10 +119,13 @@ namespace PreySense.Frontend
             Closed += (_, _) => DisposeSessionResources();
         }
 
+        private void OnHidDashboardKeyPressed() => RunOnUi(ToggleAppVisibility);
+
         internal void DisposeSessionResources()
         {
             if (_sessionResourcesDisposed) return;
             _sessionResourcesDisposed = true;
+            HidModeKeyWatcher.DashboardKeyPressed -= OnHidDashboardKeyPressed;
             DismissQuickGaming(instant: true, restoreFocus: false);
             _windowActivityEvents?.Dispose();
             _windowActivityEvents = null;
