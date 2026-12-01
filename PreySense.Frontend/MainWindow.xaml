@@ -213,7 +213,7 @@
             </UniformGrid>
           </StackPanel>
         </Border>
-        <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
+        <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="{DynamicResource MainSectionMargin}">
           <StackPanel>
             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}">
               <Grid.ColumnDefinitions>
@@ -255,6 +255,67 @@
                         SelectedItem="{Binding SelectedRefreshRateOption, Mode=TwoWay}"/>
             </Grid>
           </StackPanel>
+        </Border>
+        <Border x:Name="BatteryTelemetryCard" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
+          <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}" Margin="0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <controls:ThemedIcon Data="{StaticResource Lucide.BatteryCharging}" Width="15" Height="15" Margin="0,0,7,0" VerticalAlignment="Center"/>
+              <TextBlock Text="{loc:Translate Battery}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0" VerticalAlignment="Center"/>
+              <TextBlock Text="{Binding BatteryStatusSummaryText, Mode=OneWay}"
+                         Foreground="{DynamicResource TextSecondaryBrush}"
+                         FontSize="{StaticResource FontSizeControl}"
+                         Margin="8,0,0,0"
+                         VerticalAlignment="Center"/>
+            </StackPanel>
+            <Border Grid.Column="1" Style="{StaticResource DashboardTelemetryPillStyle}">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock AutomationProperties.AutomationId="Dashboard.BatteryPowerValue"
+                           Text="{Binding BatteryPowerText, Mode=OneWay}"
+                           Margin="0,0,6,0">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock" BasedOn="{StaticResource TelemetryValueTextStyle}">
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding BatteryPowerState}" Value="Charging">
+                          <Setter Property="Foreground" Value="{DynamicResource SuccessTextBrush}"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding BatteryPowerState}" Value="DischargingOnAc">
+                          <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding BatteryPowerState}" Value="Unavailable">
+                          <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+                <TextBlock AutomationProperties.AutomationId="Dashboard.BatteryPowerState"
+                           Text="{Binding BatteryStateText, Mode=OneWay}"
+                           FontSize="{StaticResource FontSizeControl}"
+                           VerticalAlignment="Center">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                      <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding BatteryPowerState}" Value="Charging">
+                          <Setter Property="Foreground" Value="{DynamicResource SuccessTextBrush}"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding BatteryPowerState}" Value="DischargingOnAc">
+                          <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding BatteryPowerState}" Value="Unavailable">
+                          <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+              </StackPanel>
+            </Border>
+          </Grid>
         </Border>
       </StackPanel>
       </ScrollViewer>

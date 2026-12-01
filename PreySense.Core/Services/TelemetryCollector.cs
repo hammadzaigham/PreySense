@@ -1,5 +1,6 @@
 namespace PreySense.Core.Services;
 
+using PreySense.Battery;
 using PreySense.Gpu;
 
 public readonly record struct CpuClockSnapshot(int? PerformanceMhz, int? EfficiencyMhz, int? ActiveMhz, int? EffectiveMhz);
@@ -25,6 +26,7 @@ public interface ITelemetrySources
     string? ReadDisplayGpuName() => null;
     (int? Cpu, int? Gpu) ReadFanRpms(bool cpu, bool gpu);
     NvidiaGpuControl.Metrics ReadGpu(TelemetryMetrics metrics);
+    BatteryPowerReading? ReadBatteryPower() => null;
 }
 
 /// <summary>Reads only the physical sources required by the current selection.</summary>
@@ -47,6 +49,7 @@ public static class TelemetryCollector
             ? sources.ReadFanRpms(Wants(TelemetryMetrics.CpuFanRpm), Wants(TelemetryMetrics.GpuFanRpm)) : default;
         var gpu = Wants(TelemetryMetrics.Gpu) ? sources.ReadGpu(metrics & TelemetryMetrics.Gpu) : default;
         string? displayGpu = Wants(TelemetryMetrics.DisplayAdapter) ? sources.ReadDisplayGpuName() : null;
+        var batteryPower = Wants(TelemetryMetrics.BatteryPower) ? sources.ReadBatteryPower() : null;
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         return TelemetrySnapshot.Empty with
         {
@@ -68,7 +71,11 @@ public static class TelemetryCollector
             GpuVoltage = gpu.Voltage, GpuPowerWatts = gpu.PowerWatts, GpuPowerLimitWatts = gpu.PowerLimitWatts,
             VramUsedMb = (int?)gpu.VramUsedMb, VramTotalMb = (int?)gpu.VramTotalMb,
             VramSpeedMhz = gpu.MemoryClockMhz, GpuThrottleReasons = gpu.ThrottleReasons, GpuInUse = gpu.InUse,
-            CpuThrottleReasons = cpuThrottle
+            CpuThrottleReasons = cpuThrottle,
+            BatteryPower = batteryPower,
+            BatteryPercent = batteryPower?.BatteryPercent ?? float.NaN,
+            IsAcConnected = batteryPower?.IsAcConnected ?? false,
+            PowerSource = batteryPower is { } bp ? (bp.IsAcConnected ? PowerSourceKind.Ac : PowerSourceKind.Battery) : PowerSourceKind.Ac
         };
     }
 }

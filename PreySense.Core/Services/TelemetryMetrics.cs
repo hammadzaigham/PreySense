@@ -32,7 +32,8 @@ public enum TelemetryMetrics
     FrameRate = 1 << 23,
     DisplayAdapter = 1 << 24,
     CpuThrottleReasons = 1 << 25,
-    Hardware = 0x7FFFFF | DisplayAdapter | CpuThrottleReasons,
+    BatteryPower = 1 << 26,
+    Hardware = 0x7FFFFF | DisplayAdapter | CpuThrottleReasons | BatteryPower,
     All = Hardware | FrameRate
 }
 
