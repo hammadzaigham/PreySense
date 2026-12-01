@@ -1318,4 +1318,16 @@
   <data name="SteamGridDB" xml:space="preserve">
     <value>SteamGridDB</value>
   </data>
+  <data name="Update_Frequency_On_Startup" xml:space="preserve">
+    <value>On Startup</value>
+  </data>
+  <data name="Update_Frequency_Daily" xml:space="preserve">
+    <value>Daily</value>
+  </data>
+  <data name="Update_Frequency_Weekly" xml:space="preserve">
+    <value>Weekly</value>
+  </data>
+  <data name="Update_Frequency_Never" xml:space="preserve">
+    <value>Never</value>
+  </data>
 </root>

@@ -51,6 +51,18 @@
 
                             <controls:SettingDropdownRow x:Name="ThemeSelector" Title="{loc:Translate Theme}" DropdownWidth="NaN" DropdownMinWidth="145"
                                                          SelectedIndex="{Binding SelectedThemeIndex, Mode=TwoWay}"  InputAutomationId="Settings.Theme"/>
+
+                            <controls:SettingDropdownRow x:Name="UpdateCheckFrequencySelector"
+                                                         Title="{loc:Translate Check_for_Updates}"
+                                                         DropdownWidth="NaN"
+                                                         DropdownMinWidth="145"
+                                                         SelectionChanged="UpdateCheckFrequencySelector_SelectionChanged"
+                                                         InputAutomationId="Settings.UpdateCheckFrequency">
+                                <ComboBoxItem Content="{loc:Translate Update_Frequency_On_Startup}" Tag="OnStartup"/>
+                                <ComboBoxItem Content="{loc:Translate Update_Frequency_Daily}" Tag="Daily"/>
+                                <ComboBoxItem Content="{loc:Translate Update_Frequency_Weekly}" Tag="Weekly"/>
+                                <ComboBoxItem Content="{loc:Translate Update_Frequency_Never}" Tag="Never"/>
+                            </controls:SettingDropdownRow>
                         </StackPanel>
                     </Border>
 

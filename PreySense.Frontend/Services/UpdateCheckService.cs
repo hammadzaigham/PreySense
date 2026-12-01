@@ -49,7 +49,6 @@ public static class UpdateCheckService
 
     internal const string LatestReleaseApi = "https://api.github.com/repos/hammadzaigham/PreySense/releases/latest";
     internal const string ReleasesUrl = "https://github.com/hammadzaigham/PreySense/releases";
-    private static readonly TimeSpan AutoCheckInterval = TimeSpan.FromHours(24);
     private static readonly string[] TrustedHosts =
     [
         "github.com",
@@ -62,14 +61,20 @@ public static class UpdateCheckService
     private static readonly HttpClient SharedClient = CreateClient(null);
     private static readonly SemaphoreSlim OperationLock = new(1, 1);
     private static readonly object OperationStartGate = new();
+    private static readonly object ScheduleGate = new();
     private static Task<UpdateState>? _inFlightOperation;
     private static Views.UpdateWindow? _window;
     private static CancellationTokenSource? _activeCts;
+    private static CancellationTokenSource? _scheduleCts;
+    private static CancellationToken _appLifetimeToken;
+    private static bool _schedulerActive;
+    private static bool _hasCheckedOnStartup;
 
     internal static Func<HttpMessageHandler>? TestHandlerFactory { get; set; }
     internal static Func<string>? TestCurrentVersionProvider { get; set; }
     internal static Func<bool>? TestIsGameSessionActiveProvider { get; set; }
     internal static Func<string, string, bool>? TestLauncher { get; set; }
+    internal static Func<DateTimeOffset>? TestUtcNowProvider { get; set; }
 
     public static UpdateState State { get; private set; } = UpdateState.Idle;
     public static UpdateReleaseInfo? AvailableRelease { get; private set; }
@@ -98,16 +103,141 @@ public static class UpdateCheckService
 
     private static string EffectiveCurrentVersion => TestCurrentVersionProvider?.Invoke() ?? CurrentVersion;
 
+    private static DateTimeOffset UtcNow() => TestUtcNowProvider?.Invoke() ?? DateTimeOffset.UtcNow;
+
+    internal static TimeSpan? GetAutoCheckInterval(UpdateCheckFrequency frequency) => frequency switch
+    {
+        UpdateCheckFrequency.Daily => TimeSpan.FromHours(24),
+        UpdateCheckFrequency.Weekly => TimeSpan.FromDays(7),
+        _ => null
+    };
+
+    internal static TimeSpan? GetDelayUntilNextAutoCheck(GeneralConfig general, DateTimeOffset utcNow, bool hasCheckedOnStartup)
+    {
+        switch (general.UpdateCheckFrequency)
+        {
+            case UpdateCheckFrequency.Never:
+                return null;
+            case UpdateCheckFrequency.OnStartup:
+                return hasCheckedOnStartup ? null : TimeSpan.Zero;
+            case UpdateCheckFrequency.Daily:
+            case UpdateCheckFrequency.Weekly:
+                var interval = GetAutoCheckInterval(general.UpdateCheckFrequency)!.Value;
+                if (general.LastUpdateCheckUtc is not { } lastCheck)
+                    return TimeSpan.Zero;
+                var elapsed = utcNow - lastCheck;
+                return elapsed >= interval ? TimeSpan.Zero : interval - elapsed;
+            default:
+                return null;
+        }
+    }
+
+    public static UpdateCheckFrequency GetUpdateCheckFrequency() =>
+        ConfigurationService.Instance.GetCurrent().General.UpdateCheckFrequency;
+
+    public static void SetUpdateCheckFrequency(UpdateCheckFrequency frequency)
+    {
+        ConfigurationService.Instance.ScheduleUpdate(cfg => cfg.General.UpdateCheckFrequency = frequency);
+        RescheduleAutoCheck(initialDelay: null);
+    }
+
+    public static void StartAutoCheckScheduler(CancellationToken appLifetimeToken, TimeSpan? initialDelay = null)
+    {
+        lock (ScheduleGate)
+        {
+            _appLifetimeToken = appLifetimeToken;
+            _schedulerActive = true;
+        }
+        RescheduleAutoCheck(initialDelay);
+    }
+
+    private static void RescheduleAutoCheck(TimeSpan? initialDelay)
+    {
+        CancellationTokenSource? ctsToStart = null;
+        TimeSpan wait = TimeSpan.Zero;
+
+        lock (ScheduleGate)
+        {
+            CancelScheduledCheckLocked();
+
+            var general = ConfigurationService.Instance.GetCurrent().General;
+            var delay = GetDelayUntilNextAutoCheck(general, UtcNow(), _hasCheckedOnStartup);
+            if (delay is null)
+                return;
+
+            wait = initialDelay is { } init && init > delay.Value ? init : delay.Value;
+            if (wait < TimeSpan.Zero)
+                wait = TimeSpan.Zero;
+
+            ctsToStart = _appLifetimeToken.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(_appLifetimeToken)
+                : new CancellationTokenSource();
+            _scheduleCts = ctsToStart;
+        }
+
+        _ = Task.Run(() => RunScheduledAutoCheckAsync(wait, ctsToStart), CancellationToken.None);
+    }
+
+    private static void CancelScheduledCheckLocked()
+    {
+        if (_scheduleCts is null)
+            return;
+        try { _scheduleCts.Cancel(); } catch { }
+        try { _scheduleCts.Dispose(); } catch { }
+        _scheduleCts = null;
+    }
+
+    private static async Task RunScheduledAutoCheckAsync(TimeSpan delay, CancellationTokenSource cts)
+    {
+        var token = cts.Token;
+        try
+        {
+            if (delay > TimeSpan.Zero)
+                await Task.Delay(delay, token).ConfigureAwait(false);
+
+            if (token.IsCancellationRequested)
+                return;
+
+            await CheckForUpdatesOnStartupAsync().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Log($"Scheduled update check skipped: {ex.Message}");
+            return;
+        }
+
+        bool shouldReschedule;
+        lock (ScheduleGate)
+        {
+            shouldReschedule = ReferenceEquals(_scheduleCts, cts) && !token.IsCancellationRequested && _schedulerActive;
+        }
+
+        if (shouldReschedule)
+        {
+            var nextDelay = GetDelayUntilNextAutoCheck(ConfigurationService.Instance.GetCurrent().General, UtcNow(), _hasCheckedOnStartup);
+            if (nextDelay is { } nd && nd > TimeSpan.Zero)
+                RescheduleAutoCheck(initialDelay: null);
+        }
+    }
+
     public static async Task CheckForUpdatesAsync() =>
         await CheckForUpdatesOnStartupAsync();
 
     public static async Task CheckForUpdatesOnStartupAsync()
     {
         var general = ConfigurationService.Instance.GetCurrent().General;
-        if (general.LastUpdateCheckUtc is { } lastCheck && DateTimeOffset.UtcNow - lastCheck < AutoCheckInterval)
+        var delay = GetDelayUntilNextAutoCheck(general, UtcNow(), _hasCheckedOnStartup);
+        if (delay is null || delay.Value > TimeSpan.Zero)
             return;
 
-        var state = await CheckNowAsync(userInitiated: false);
+        if (general.UpdateCheckFrequency == UpdateCheckFrequency.OnStartup)
+            _hasCheckedOnStartup = true;
+
+        var state = await CheckNowAsync(userInitiated: false).ConfigureAwait(false);
         if (state != UpdateState.UpdateAvailable || AvailableRelease is null)
             return;
 
@@ -181,7 +311,11 @@ public static class UpdateCheckService
 
             try
             {
-                ConfigurationService.Instance.ScheduleUpdate(cfg => cfg.General.LastUpdateCheckUtc = DateTimeOffset.UtcNow);
+                ConfigurationService.Instance.ScheduleUpdate(cfg => cfg.General.LastUpdateCheckUtc = UtcNow());
+                bool reschedule;
+                lock (ScheduleGate) { reschedule = _schedulerActive; }
+                if (reschedule)
+                    RescheduleAutoCheck(initialDelay: null);
             }
             catch (Exception ex)
             {
@@ -700,6 +834,14 @@ public static class UpdateCheckService
 
     internal static void ResetForTests()
     {
+        lock (ScheduleGate)
+        {
+            CancelScheduledCheckLocked();
+            _schedulerActive = false;
+            _appLifetimeToken = CancellationToken.None;
+            _hasCheckedOnStartup = false;
+        }
+        TestUtcNowProvider = null;
         AvailableRelease = null;
         DownloadedFilePath = null;
         BytesReceived = 0;

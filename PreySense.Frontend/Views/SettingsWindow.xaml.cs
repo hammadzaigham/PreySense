@@ -7,6 +7,7 @@ namespace PreySense.Frontend.Views
     public partial class SettingsWindow : Window
     {
         private bool _openingTuningSettings;
+        private bool _syncingPreferences;
 
         public SettingsWindow()
         {
@@ -32,9 +33,33 @@ namespace PreySense.Frontend.Views
 
         private void SyncPreferences()
         {
-            UpdateUsbChargingLabel();
-            LanguageSelector.SelectedIndex = Services.LocalizationService.LanguageIndex;
-            ApplyLocalizedUpdateLabels();
+            _syncingPreferences = true;
+            try
+            {
+                UpdateUsbChargingLabel();
+                LanguageSelector.SelectedIndex = Services.LocalizationService.LanguageIndex;
+                SyncUpdateCheckFrequencySelection();
+                ApplyLocalizedUpdateLabels();
+            }
+            finally
+            {
+                _syncingPreferences = false;
+            }
+        }
+
+        private void SyncUpdateCheckFrequencySelection()
+        {
+            string targetTag = Services.UpdateCheckService.GetUpdateCheckFrequency().ToString();
+            for (int i = 0; i < UpdateCheckFrequencySelector.Items.Count; i++)
+            {
+                if (UpdateCheckFrequencySelector.Items[i] is ComboBoxItem item &&
+                    string.Equals(item.Tag as string, targetTag, StringComparison.Ordinal))
+                {
+                    UpdateCheckFrequencySelector.SelectedIndex = i;
+                    return;
+                }
+            }
+            UpdateCheckFrequencySelector.SelectedIndex = 1; // Daily default
         }
 
         private void OnUpdateStateChanged(object? sender, EventArgs e)
@@ -140,12 +165,24 @@ namespace PreySense.Frontend.Views
 
         private void LanguageSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            if (_syncingPreferences) return;
             if (LanguageSelector.SelectedItem is ComboBoxItem item && item.Tag is string language)
             {
                 Services.LocalizationService.SetLanguage(language);
                 Controls.ThemeChoices.ConfigureApplication(ThemeSelector);
                 ApplyLocalizedUpdateLabels();
                 UpdateUsbChargingLabel();
+            }
+        }
+
+        private void UpdateCheckFrequencySelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_syncingPreferences) return;
+            if (UpdateCheckFrequencySelector.SelectedItem is ComboBoxItem item &&
+                item.Tag is string raw &&
+                Enum.TryParse<Core.Configuration.UpdateCheckFrequency>(raw, out var frequency))
+            {
+                Services.UpdateCheckService.SetUpdateCheckFrequency(frequency);
             }
         }
     }

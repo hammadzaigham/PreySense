@@ -431,6 +431,10 @@ public static class Strings
     public static string Update_Error_UntrustedUrl => Get(nameof(Update_Error_UntrustedUrl));
     public static string Update_Error_VerifyFailed => Get(nameof(Update_Error_VerifyFailed));
     public static string Update_Failed => Get(nameof(Update_Failed));
+    public static string Update_Frequency_Daily => Get(nameof(Update_Frequency_Daily));
+    public static string Update_Frequency_Never => Get(nameof(Update_Frequency_Never));
+    public static string Update_Frequency_On_Startup => Get(nameof(Update_Frequency_On_Startup));
+    public static string Update_Frequency_Weekly => Get(nameof(Update_Frequency_Weekly));
     public static string Update_Now => Get(nameof(Update_Now));
     public static string Update_Ready => Get(nameof(Update_Ready));
     public static string Update_Ready_Subtitle => Get(nameof(Update_Ready_Subtitle));

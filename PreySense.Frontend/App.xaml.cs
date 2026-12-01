@@ -204,21 +204,9 @@ namespace PreySense.Frontend
 
         private static void ScheduleStartupUpdateCheck(CancellationToken cancellationToken)
         {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
-                    if (cancellationToken.IsCancellationRequested || _exiting)
-                        return;
-                    await Services.UpdateCheckService.CheckForUpdatesAsync().ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) { }
-                catch (Exception ex)
-                {
-                    AppLogger.Log($"Deferred startup update check skipped: {ex.Message}");
-                }
-            }, CancellationToken.None);
+            if (cancellationToken.IsCancellationRequested || _exiting)
+                return;
+            Services.UpdateCheckService.StartAutoCheckScheduler(cancellationToken, TimeSpan.FromSeconds(5));
         }
     }
 }

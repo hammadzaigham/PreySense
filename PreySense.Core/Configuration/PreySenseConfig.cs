@@ -125,6 +125,28 @@ namespace PreySense.Core.Configuration
             writer.WriteStringValue(value.ToString());
     }
 
+    [JsonConverter(typeof(UpdateCheckFrequencyJsonConverter))]
+    public enum UpdateCheckFrequency { OnStartup, Daily, Weekly, Never }
+
+    public sealed class UpdateCheckFrequencyJsonConverter : JsonConverter<UpdateCheckFrequency>
+    {
+        public override UpdateCheckFrequency Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int numeric))
+                return Enum.IsDefined((UpdateCheckFrequency)numeric) ? (UpdateCheckFrequency)numeric : UpdateCheckFrequency.Daily;
+
+            string? raw = reader.GetString();
+            if (string.IsNullOrWhiteSpace(raw))
+                return UpdateCheckFrequency.Daily;
+            return Enum.TryParse<UpdateCheckFrequency>(raw, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed)
+                ? parsed
+                : UpdateCheckFrequency.Daily;
+        }
+
+        public override void Write(Utf8JsonWriter writer, UpdateCheckFrequency value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value.ToString());
+    }
+
     public sealed class GeneralConfig
     {
         /// <summary>UI Language code (e.g., 'en-US', 'zh-CN', 'hi-IN', 'es-ES', 'fr-FR', 'tr-TR').</summary>
@@ -132,6 +154,9 @@ namespace PreySense.Core.Configuration
 
         /// <summary>Selected built-in appearance. Defaults to true-black Dark.</summary>
         public ApplicationTheme? Theme { get; set; } = ApplicationTheme.Dark;
+
+        /// <summary>Automatic update check frequency. Defaults to Daily.</summary>
+        public UpdateCheckFrequency UpdateCheckFrequency { get; set; } = UpdateCheckFrequency.Daily;
 
         /// <summary>Whether hardware tuning controls are enabled.</summary>
         public bool HardwareTuningEnabled { get; set; } = false;
