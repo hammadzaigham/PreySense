@@ -20,7 +20,7 @@ public partial class GamesWindow : Window
     private readonly ObservableCollection<GameCardRow> _cardRows = new();
     private readonly List<GameCardItem> _allCardItems = new();
     private MainViewModel? _viewModel;
-    private CancellationTokenSource? _artworkCts;
+    private readonly GameCardArtworkLoader _artworkLoader;
     private const int FixedColumns = 5;
     private bool _isClosed;
     private bool _isLoadingSteamGridDbKey;
@@ -28,6 +28,7 @@ public partial class GamesWindow : Window
 
     public GamesWindow()
     {
+        _artworkLoader = new GameCardArtworkLoader(_artworkService);
         InitializeComponent();
 
         MaxHeight = Math.Max(440, SystemParameters.WorkArea.Height - 48);
@@ -37,7 +38,6 @@ public partial class GamesWindow : Window
         {
             LoadSteamGridDbApiKey();
             RebuildLibraryItems();
-            StartArtworkLoadingIfVisible();
         };
 
         IsVisibleChanged += (_, _) =>
@@ -45,12 +45,11 @@ public partial class GamesWindow : Window
             if (IsVisible)
             {
                 LoadSteamGridDbApiKey();
-                StartArtworkLoadingIfVisible();
-            }
+                }
             else
             {
                 FlushSteamGridDbApiKey();
-                ReleaseArtworkAndCancelLoading();
+                _artworkLoader.Pause();
             }
         };
 
@@ -62,7 +61,7 @@ public partial class GamesWindow : Window
             _isClosed = true;
             _steamGridDbKeyDebouncer.Dispose();
             DetachViewModel();
-            ReleaseArtworkAndCancelLoading();
+            _artworkLoader.Dispose();
             _artworkService.Dispose();
         };
     }
@@ -77,7 +76,6 @@ public partial class GamesWindow : Window
         _viewModel.GameProfiles.CollectionChanged += GameProfiles_CollectionChanged;
         _viewModel.GameFavoriteChanged += OnGameFavoriteChanged;
         RebuildLibraryItems();
-        StartArtworkLoadingIfVisible();
     }
 
     private void DetachViewModel()
@@ -103,7 +101,6 @@ public partial class GamesWindow : Window
             return;
         }
         RebuildLibraryItems();
-        StartArtworkLoadingIfVisible();
     }
 
     private void OnGameFavoriteChanged(GameProfile profile)
@@ -180,98 +177,10 @@ public partial class GamesWindow : Window
         }
     }
 
-    private void StartArtworkLoadingIfVisible()
-    {
-        if (_isClosed || !IsVisible || _viewModel is null)
-            return;
-
-        CancelArtworkLoading();
-
-        var itemsToLoad = _allCardItems.Where(i => !i.HasArtwork && !i.HasAppIcon).ToList();
-        if (itemsToLoad.Count == 0)
-            return;
-
-        var cts = new CancellationTokenSource();
-        _artworkCts = cts;
-        CancellationToken token = cts.Token;
-
-        var config = ConfigurationService.Instance.GetCurrent().Games ?? new GamesConfig();
-        config = config.Clone();
-        config.ArtworkCacheEnabled = true;
-        int targetDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(this, 200, minWidth: 400);
-        int iconDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(this, 48, minWidth: 48);
-
-        _ = Task.Run(async () =>
-        {
-            using var gate = new SemaphoreSlim(4, 4);
-            var tasks = itemsToLoad.Select(async item =>
-            {
-                await gate.WaitAsync(token).ConfigureAwait(false);
-                try
-                {
-                    if (token.IsCancellationRequested) return;
-                    string? path = await _artworkService.ResolveArtworkAsync(item.Profile, config, token).ConfigureAwait(false);
-                    if (token.IsCancellationRequested || string.IsNullOrWhiteSpace(path)) return;
-
-                    bool isIcon = path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase);
-                    if (!isIcon && !GameArtworkService.IsPortraitImageFile(path))
-                        return;
-
-                    var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(path, decodeWidth: isIcon ? iconDecodeWidth : targetDecodeWidth, requirePortrait: !isIcon);
-                    if (bitmap is null || token.IsCancellationRequested) return;
-
-                    await Dispatcher.InvokeAsync(() =>
-                    {
-                        if (!token.IsCancellationRequested && !_isClosed && IsVisible)
-                        {
-                            if (!string.Equals(path, item.Profile.CustomArtworkPath, StringComparison.OrdinalIgnoreCase))
-                                item.Profile.CachedArtworkPath = path;
-                            if (isIcon)
-                                item.SetAppIcon(bitmap);
-                            else
-                                item.SetArtwork(bitmap);
-                        }
-                    });
-                }
-                catch (OperationCanceledException) { }
-                catch (Exception ex)
-                {
-                    AppLogger.Error($"Game artwork load failed for {item.DisplayName}: {ex.Message}");
-                }
-                finally
-                {
-                    gate.Release();
-                }
-            });
-
-            try
-            {
-                await Task.WhenAll(tasks).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) { }
-        }, token);
-    }
-
-    private void CancelArtworkLoading()
-    {
-        try
-        {
-            _artworkCts?.Cancel();
-            _artworkCts?.Dispose();
-        }
-        catch { }
-        finally
-        {
-            _artworkCts = null;
-        }
-    }
-
-    private void ReleaseArtworkAndCancelLoading()
-    {
-        CancelArtworkLoading();
-        foreach (var item in _allCardItems)
-            item.ClearArtwork();
-    }
+    private void ArtworkLoaded(object sender, RoutedEventArgs e) => _artworkLoader.Track(sender, e);
+    private void ArtworkUnloaded(object sender, RoutedEventArgs e) => _artworkLoader.Untrack(sender, e);
+    private void ArtworkDataChanged(object sender, DependencyPropertyChangedEventArgs e) => _artworkLoader.Recycle(sender, e);
+    private void ArtworkVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) => _artworkLoader.VisibilityChanged(sender, e);
 
     private void UpdateStatusBanner(string? message)
     {
@@ -383,7 +292,6 @@ public partial class GamesWindow : Window
                 if (!item.HasArtwork)
                     item.ClearArtwork();
             }
-            StartArtworkLoadingIfVisible();
         }
     }
 
@@ -437,12 +345,15 @@ public partial class GamesWindow : Window
         }
     }
 
-    private void ClearCache_Click(object sender, RoutedEventArgs e)
+    private async void ClearCache_Click(object sender, RoutedEventArgs e)
     {
-        ReleaseArtworkAndCancelLoading();
-        _artworkService.ClearCache();
+        _artworkLoader.Pause();
+        await Task.Run(_artworkService.ClearCache);
+        GameArtworkBitmapCache.InvalidateDirectory(_artworkService.CacheDirectory);
+        if (_isClosed)
+            return;
         _viewModel?.ClearCachedArtworkPaths();
-        StartArtworkLoadingIfVisible();
+        _artworkLoader.ReloadVisible();
         UpdateStatusBanner(LocalizationService.Get("Artwork_cache_cleared"));
     }
 
@@ -529,8 +440,7 @@ public partial class GamesWindow : Window
             if (!_isClosed && (closed.WasRemoved || closed.WasModified))
             {
                 RebuildLibraryItems();
-                StartArtworkLoadingIfVisible();
-            }
+                }
         }
     }
 

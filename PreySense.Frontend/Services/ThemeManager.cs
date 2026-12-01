@@ -9,7 +9,7 @@ namespace PreySense.Frontend.Services;
 
 public static class ThemeManager
 {
-    public static ApplicationTheme CurrentTheme { get; private set; }
+    public static ApplicationTheme CurrentTheme { get; private set; } = GeneralConfig.DefaultTheme;
     public static bool IsLightTheme { get; private set; }
     public static bool IsGlassTheme => CurrentTheme == ApplicationTheme.Glass && IsGlassSupported;
     public static bool IsGlassSupported => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621);
@@ -76,7 +76,7 @@ public static class ThemeManager
 
     public static ApplicationTheme LoadAndApply()
     {
-        var theme = ApplicationTheme.Dark;
+        var theme = GeneralConfig.DefaultTheme;
         try { theme = ResolveTheme(ConfigurationService.Instance.GetCurrent().General); }
         catch { }
         Apply(theme, persist: false);
@@ -84,7 +84,7 @@ public static class ThemeManager
     }
 
     public static ApplicationTheme ResolveTheme(GeneralConfig general) =>
-        general.Theme ?? ApplicationTheme.Dark;
+        general.Theme ?? GeneralConfig.DefaultTheme;
 
     public static void Apply(bool isLight, bool persist = true) =>
         Apply(isLight ? ApplicationTheme.Light : ApplicationTheme.Dark, persist);

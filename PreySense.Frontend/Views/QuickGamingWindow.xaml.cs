@@ -20,6 +20,9 @@ public partial class QuickGamingWindow : Window
 {
     private readonly MainViewModel _viewModel;
     private readonly GameLauncher _launcher = new();
+    private readonly GameArtworkService _artworkService = new(imageDecodeValidator: ArtworkDecodeHelper.CanDecode);
+    private readonly CancellationTokenSource _artworkLifetime = new();
+    private readonly GameCardArtworkLoader _artworkLoader;
     private readonly UiDebouncer _gpuDebouncer = new(TimeSpan.FromMilliseconds(180));
     private readonly long _generation;
     private readonly bool _isTuning;
@@ -33,8 +36,7 @@ public partial class QuickGamingWindow : Window
     private object[] _statusArguments = [];
     private GameCardItem? _lastFailedCard;
     private GameCardItem[] _allCards = [];
-    private readonly Dictionary<string, (DateTime LastWriteUtc, long Length, ImageSource? Bitmap)> _artworkCache = new(StringComparer.OrdinalIgnoreCase);
-    private const int MaxCachedBitmaps = 90;
+
 
     internal bool ShouldRestoreFocus { get; set; }
     internal bool SuppressFocusRestore { get; set; }
@@ -44,6 +46,7 @@ public partial class QuickGamingWindow : Window
     {
         _viewModel = viewModel;
         _ = openGames;
+        _artworkLoader = new GameCardArtworkLoader(_artworkService);
         InitializeComponent();
         _isTuning = viewModel.TryGetQuickTuningSession(out _generation, out var profile) && profile is not null;
 
@@ -69,17 +72,30 @@ public partial class QuickGamingWindow : Window
                     if (!_closed)
                         RefreshTuning();
                 }
-                string? artworkPath = GameArtworkService.GetStoredPortraitPath(profile!);
-                if (!string.IsNullOrWhiteSpace(artworkPath) &&
-                    !artworkPath.EndsWith(".ico", StringComparison.OrdinalIgnoreCase))
+                if (_closed)
+                    return;
+                int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(ActiveArtworkCard, 48);
+                int iconWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(ActiveArtworkCard, 32);
+                var tuningCard = new GameCardItem(profile!);
+                ActiveArtworkCard.DataContext = tuningCard;
+                var gamesConfig = Core.Configuration.ConfigurationService.Instance.GetCurrent().Games;
+                var snapshot = profile!.Copy();
+                var token = _artworkLifetime.Token;
+                GameArtworkBitmapCache.TryGet(snapshot, gamesConfig, decodeWidth, iconWidth)?.Apply(tuningCard);
+                try
                 {
-                    int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(ActiveArtwork, 72, minWidth: 160);
-                    _ = Task.Run(() => ArtworkDecodeHelper.LoadFrozenBitmap(artworkPath, decodeWidth, requirePortrait: true))
-                        .ContinueWith(t =>
-                        {
-                            if (!_closed && t.IsCompletedSuccessfully && t.Result is { } bitmap)
-                                ActiveArtwork.Source = bitmap;
-                        }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
+                    var result = await Task.Run(() => GameArtworkBitmapCache.LoadAsync(_artworkService, snapshot,
+                        gamesConfig, decodeWidth, iconWidth, token), token);
+                    await Dispatcher.InvokeAsync(() =>
+                    {
+                        if (!token.IsCancellationRequested)
+                            result?.Apply(tuningCard);
+                    });
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+                catch (Exception ex)
+                {
+                    AppLogger.Error($"Game Tuning artwork load failed: {ex.GetType().Name}");
                 }
             };
         }
@@ -147,6 +163,10 @@ public partial class QuickGamingWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _closed = true;
+        _artworkLifetime.Cancel();
+        _artworkLifetime.Dispose();
+        _artworkLoader.Dispose();
+        _artworkService.Dispose();
         WindowTransition.Cancel(this);
         _gpuDebouncer.Dispose();
         if (_controllerTimer is { } controllerTimer)
@@ -159,7 +179,7 @@ public partial class QuickGamingWindow : Window
         {
             _viewModel.PropertyChanged -= OnTuningVmPropertyChanged;
             _viewModel.QuickTuningSessionChanged -= SessionChanged;
-            ActiveArtwork.Source = null;
+            ActiveArtworkCard.DataContext = null;
         }
         else
         {
@@ -167,7 +187,6 @@ public partial class QuickGamingWindow : Window
             _viewModel.GameFavoriteChanged -= OnGameFavoriteChanged;
         }
         GameRows.ItemsSource = null;
-        _artworkCache.Clear();
         _allCards = [];
         base.OnClosed(e);
     }
@@ -324,117 +343,10 @@ public partial class QuickGamingWindow : Window
         EmptyText.Visibility = hasGames && cards.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void LoadCardArtwork(object sender, RoutedEventArgs e) => SetCardArtwork((FrameworkElement)sender);
-
-    private void CardArtworkChanged(object sender, DependencyPropertyChangedEventArgs e)
-    {
-        var image = (FrameworkElement)sender;
-        if (image.IsLoaded)
-            SetCardArtwork(image);
-    }
-
-    private void SetCardArtwork(FrameworkElement image)
-    {
-        if (image.DataContext is not GameCardItem card)
-            return;
-
-        string? path = GameArtworkService.GetStoredPortraitPath(card.Profile);
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            card.ClearArtwork();
-            ResolvePortraitArtworkForCard(card, image);
-            return;
-        }
-
-        if (TryGetFileStamp(path, out var lastWriteUtc, out long length) &&
-            _artworkCache.TryGetValue(path, out var cached) &&
-            cached.LastWriteUtc == lastWriteUtc &&
-            cached.Length == length)
-        {
-            card.SetArtwork(cached.Bitmap);
-            return;
-        }
-
-        card.ClearArtwork();
-        int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(image, 206, minWidth: 300);
-        _ = Task.Run(() =>
-            {
-                TryGetFileStamp(path, out var stampUtc, out long stampLength);
-                var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(path, decodeWidth, requirePortrait: true);
-                return (stampUtc, stampLength, bitmap);
-            })
-            .ContinueWith(t =>
-            {
-                if (_closed)
-                    return;
-                var (stampUtc, stampLength, bitmap) = t.IsCompletedSuccessfully ? t.Result : (DateTime.MinValue, 0L, null);
-                if (_artworkCache.Count >= MaxCachedBitmaps)
-                    _artworkCache.Clear();
-                _artworkCache[path] = (stampUtc, stampLength, bitmap);
-                if (ReferenceEquals(image.DataContext, card) && image.IsLoaded)
-                    card.SetArtwork(bitmap);
-            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
-    }
-
-    private void ResolvePortraitArtworkForCard(GameCardItem card, FrameworkElement image)
-    {
-        if (_closed)
-            return;
-
-        int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(image, 206, minWidth: 300);
-        int iconDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(image, 44, minWidth: 96);
-        var profileSnapshot = card.Profile.Copy();
-        var gamesConfig = Core.Configuration.ConfigurationService.Instance.GetCurrent().Games;
-        _ = Task.Run(async () =>
-            {
-                using var artwork = new GameArtworkService(imageDecodeValidator: ArtworkDecodeHelper.CanDecode);
-                string? resolvedPath = await artwork.ResolveArtworkAsync(profileSnapshot, gamesConfig).ConfigureAwait(false);
-                if (string.IsNullOrWhiteSpace(resolvedPath))
-                    return (Path: (string?)null, IsIcon: false, Stamp: DateTime.MinValue, Length: 0L, Bitmap: (System.Windows.Media.Imaging.BitmapSource?)null);
-                bool isIcon = resolvedPath.EndsWith(".ico", StringComparison.OrdinalIgnoreCase);
-                if (!isIcon && !GameArtworkService.IsPortraitImageFile(resolvedPath))
-                    return (Path: (string?)null, IsIcon: false, Stamp: DateTime.MinValue, Length: 0L, Bitmap: (System.Windows.Media.Imaging.BitmapSource?)null);
-                TryGetFileStamp(resolvedPath, out var stampUtc, out long stampLength);
-                var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(resolvedPath, isIcon ? iconDecodeWidth : decodeWidth, requirePortrait: !isIcon);
-                return (Path: (string?)resolvedPath, IsIcon: isIcon, Stamp: stampUtc, Length: stampLength, Bitmap: bitmap);
-            })
-            .ContinueWith(t =>
-            {
-                if (_closed || !t.IsCompletedSuccessfully || t.Result.Path is not { } resolvedPath)
-                    return;
-                if (!string.Equals(resolvedPath, profileSnapshot.CustomArtworkPath, StringComparison.OrdinalIgnoreCase))
-                    card.Profile.CachedArtworkPath = resolvedPath;
-                if (t.Result.IsIcon)
-                {
-                    if (ReferenceEquals(image.DataContext, card) && t.Result.Bitmap is { } iconBitmap)
-                        card.SetAppIcon(iconBitmap);
-                    return;
-                }
-                if (_artworkCache.Count >= MaxCachedBitmaps)
-                    _artworkCache.Clear();
-                _artworkCache[resolvedPath] = (t.Result.Stamp, t.Result.Length, t.Result.Bitmap);
-                if (ReferenceEquals(image.DataContext, card) && image.IsLoaded)
-                    card.SetArtwork(t.Result.Bitmap);
-            }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
-    }
-
-    private static bool TryGetFileStamp(string path, out DateTime lastWriteUtc, out long length)
-    {
-        try
-        {
-            var info = new FileInfo(path);
-            if (info.Exists)
-            {
-                lastWriteUtc = info.LastWriteTimeUtc;
-                length = info.Length;
-                return true;
-            }
-        }
-        catch { }
-        lastWriteUtc = DateTime.MinValue;
-        length = 0;
-        return false;
-    }
+    private void ArtworkLoaded(object sender, RoutedEventArgs e) => _artworkLoader.Track(sender, e);
+    private void ArtworkUnloaded(object sender, RoutedEventArgs e) => _artworkLoader.Untrack(sender, e);
+    private void ArtworkDataChanged(object sender, DependencyPropertyChangedEventArgs e) => _artworkLoader.Recycle(sender, e);
+    private void ArtworkVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e) => _artworkLoader.VisibilityChanged(sender, e);
 
     private void AddGame_Click(object sender, RoutedEventArgs e)
     {

@@ -78,9 +78,23 @@
                             </ListBox.ItemContainerStyle>
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
-                                    <ItemsControl ItemsSource="{Binding}" Margin="0,0,0,12">
+                                    <ItemsControl ItemsSource="{Binding}" Margin="0,0,0,12" MaxWidth="531">
                                         <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate><UniformGrid Columns="3" Rows="1"/></ItemsPanelTemplate>
+                                            <ItemsPanelTemplate>
+                                                <UniformGrid Rows="1">
+                                                    <UniformGrid.Style>
+                                                        <Style TargetType="UniformGrid">
+                                                            <Setter Property="Columns" Value="3"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Items.Count, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="1">
+                                                                    <Setter Property="Columns" Value="0"/>
+                                                                    <Setter Property="HorizontalAlignment" Value="Center"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </UniformGrid.Style>
+                                                </UniformGrid>
+                                            </ItemsPanelTemplate>
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate>
@@ -88,8 +102,8 @@
                                                                            LaunchRequested="LaunchGame"
                                                                            ConfigureRequested="ConfigureGame"
                                                                            FavoriteRequested="ToggleFavorite_Click"
-                                                                           Loaded="LoadCardArtwork"
-                                                                           DataContextChanged="CardArtworkChanged"/>
+                                                                           Loaded="ArtworkLoaded" Unloaded="ArtworkUnloaded"
+                                                                           DataContextChanged="ArtworkDataChanged" IsVisibleChanged="ArtworkVisibilityChanged"/>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
@@ -134,15 +148,8 @@
                 <DockPanel x:Name="Tuning" Visibility="Collapsed">
                     <Grid DockPanel.Dock="Top" Margin="0,0,0,10">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                        <controls:GameArtworkFrame IsPortrait="True" Width="48" CornerRadius="6" VerticalAlignment="Center">
-                            <Grid>
-                                <controls:ThemedIcon Data="{StaticResource Lucide.Gamepad2}" Width="20" Height="20"
-                                                     Opacity="0.4" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                <Image x:Name="ActiveArtwork" Stretch="UniformToFill" StretchDirection="Both"
-                                       SnapsToDevicePixels="True" UseLayoutRounding="True"
-                                       RenderOptions.BitmapScalingMode="HighQuality"/>
-                            </Grid>
-                        </controls:GameArtworkFrame>
+                        <controls:PortraitGameCard x:Name="ActiveArtworkCard" IsPreview="True"
+                                                   Width="48" VerticalAlignment="Center"/>
                         <TextBlock x:Name="ActiveTitle" Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center"
                                    FontSize="{DynamicResource FontSizeTitle}" FontWeight="SemiBold" TextWrapping="Wrap"
                                    ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>

@@ -265,27 +265,10 @@ public class GameTuningTests
         Assert.AreEqual("True", grid.Attribute("VirtualizingPanel.IsVirtualizing")!.Value);
         Assert.AreEqual("Recycling", grid.Attribute("VirtualizingPanel.VirtualizationMode")!.Value);
         Assert.IsTrue(grid.Descendants().Any(e => e.Name.LocalName == "UniformGrid"));
-        var card = grid.Descendants().Single(e => e.Attributes().Any(a => a.Name.LocalName == "Name" && a.Value == "CardRoot"));
-        Assert.IsFalse(card.DescendantsAndSelf().Attributes().Any(a =>
-            a.Value.Contains("{Binding ModeTitle}") || a.Value.Contains("{Binding SubtitleText}") ||
-            a.Value.Contains("ControlSelectedBrush")));
-        CollectionAssert.AreEquivalent(
-            new[] { "ToggleFavorite_Click", "LaunchCard_Click", "ConfigureCard_Click" },
-            card.Descendants().Where(element => element.Name.LocalName == "Button")
-                .Select(button => button.Attribute("Click")?.Value).ToArray());
-        var frame = card.Descendants().Single(e => e.Name.LocalName == "GameArtworkFrame");
-        Assert.AreEqual("True", frame.Attribute("IsPortrait")?.Value);
-        Assert.IsTrue(card.Descendants().Any(e =>
-            e.Attributes().Any(a => a.Name.LocalName == "Name" && a.Value == "CardActionStrip")));
-        Assert.IsTrue(card.Descendants().Any(e =>
-            e.Attributes().Any(a => a.Name.LocalName == "Property" && a.Value == "services:Motion.SlideUpVisible" &&
-                                    e.Attribute("Value")?.Value == "True") ||
-            e.Attributes().Any(a => a.Name.LocalName == "Name" && a.Value == "CardActionStrip")) &&
-            document.Descendants().Any(e =>
-                e.Name.LocalName == "Setter" &&
-                e.Attribute("TargetName")?.Value == "CardActionStrip" &&
-                e.Attribute("Property")?.Value == "services:Motion.SlideUpVisible" &&
-                e.Attribute("Value")?.Value == "True"));
+        var card = grid.Descendants().Single(e => e.Name.LocalName == "PortraitGameCard");
+        Assert.AreEqual("LaunchCard_Click", (string?)card.Attribute("LaunchRequested"));
+        Assert.AreEqual("ConfigureCard_Click", (string?)card.Attribute("ConfigureRequested"));
+        Assert.AreEqual("ToggleFavorite_Click", (string?)card.Attribute("FavoriteRequested"));
     }
     [TestMethod]
     [DataRow(0)] [DataRow(6)]

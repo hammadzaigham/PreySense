@@ -83,6 +83,26 @@ public class ThemeConfigurationTests
     }
 
     [TestMethod]
+    public void ResetToDefaults_UsesGraphiteAndPreservesStoredDarkUntilReset()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"PreySenseTheme-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, JsonSerializer.Serialize(new
+            {
+                SchemaVersion = PreySenseConfig.CurrentSchemaVersion,
+                General = new { Theme = "Dark" }
+            }));
+            using var service = new ConfigurationService(path);
+            Assert.AreEqual(ApplicationTheme.Dark, service.GetCurrent().General.Theme);
+            Assert.AreEqual(ApplicationTheme.Graphite, service.ResetToDefaults().General.Theme);
+            using var readBack = new ConfigurationService(path);
+            Assert.AreEqual(ApplicationTheme.Graphite, readBack.GetCurrent().General.Theme);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [TestMethod]
     public void Glass_RoundTripsByName()
     {
         var json = JsonSerializer.Serialize(new GeneralConfig { Theme = ApplicationTheme.Glass });
@@ -91,9 +111,10 @@ public class ThemeConfigurationTests
     }
 
     [TestMethod]
-    public void ResolveTheme_DefaultsToDarkWhenThemeIsNull()
+    public void ResolveTheme_DefaultsToGraphiteWhenThemeIsNull()
     {
-        Assert.AreEqual(ApplicationTheme.Dark, ThemeManager.ResolveTheme(new()));
+        Assert.AreEqual(ApplicationTheme.Graphite, ThemeManager.ResolveTheme(new() { Theme = null }));
+        Assert.AreEqual(ApplicationTheme.Dark, ThemeManager.ResolveTheme(new() { Theme = ApplicationTheme.Dark }));
         Assert.AreEqual(ApplicationTheme.Light, ThemeManager.ResolveTheme(new() { Theme = ApplicationTheme.Light }));
         Assert.AreEqual(ApplicationTheme.Glass, ThemeManager.ResolveTheme(new() { Theme = ApplicationTheme.Glass }));
     }

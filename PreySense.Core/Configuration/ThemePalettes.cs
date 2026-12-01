@@ -49,7 +49,7 @@ public static class ThemePalettes
 
     private static OverlayPalette MatchApplication(GeneralConfig general)
     {
-        var theme = general.Theme ?? ApplicationTheme.Dark;
+        var theme = general.Theme ?? GeneralConfig.DefaultTheme;
         var app = Application(theme);
         var (cpu, gpu) = theme switch
         {

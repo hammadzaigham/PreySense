@@ -149,11 +149,13 @@ namespace PreySense.Core.Configuration
 
     public sealed class GeneralConfig
     {
+        public const ApplicationTheme DefaultTheme = ApplicationTheme.Graphite;
+
         /// <summary>UI Language code (e.g., 'en-US', 'zh-CN', 'hi-IN', 'es-ES', 'fr-FR', 'tr-TR').</summary>
         public string Language { get; set; } = "en-US";
 
-        /// <summary>Selected built-in appearance. Defaults to true-black Dark.</summary>
-        public ApplicationTheme? Theme { get; set; } = ApplicationTheme.Dark;
+        /// <summary>Selected built-in appearance. Defaults to Graphite.</summary>
+        public ApplicationTheme? Theme { get; set; } = DefaultTheme;
 
         /// <summary>Automatic update check frequency. Defaults to Daily.</summary>
         public UpdateCheckFrequency UpdateCheckFrequency { get; set; } = UpdateCheckFrequency.Daily;

@@ -601,8 +601,8 @@ public class SettingsWindowInitializationTests
             window.Show();
             if (System.IO.File.Exists(game.CachedArtworkPath))
             {
-                var artwork = (System.Windows.Controls.Image)window.FindName("ActiveArtwork");
-                WaitForTuningFixture(() => artwork.Source is not null);
+                var artworkCard = (PortraitGameCard)window.FindName("ActiveArtworkCard");
+                WaitForTuningFixture(() => artworkCard.DataContext is PreySense.Frontend.ViewModels.GameCardItem { HasArtwork: true });
             }
             Assert.IsTrue(((FrameworkElement)window.FindName("Tuning")).IsVisible);
             Assert.AreEqual(SizeToContent.Height, window.SizeToContent);

@@ -13,6 +13,7 @@ using System.Xml.Linq;
 using PreySense.Core.Games;
 using PreySense.Core.Services;
 using PreySense.Frontend.Controls;
+using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
 using PreySense.Frontend.Views;
 using PreySense.Gpu;
@@ -27,11 +28,11 @@ public class QuickGamingCardSyncTests
 {
     private const string ChildEnvVar = "PREYSENSE_QUICKGAMING_SYNC_CHILD";
 
-    private static readonly byte[] OneByOnePngA = Convert.FromBase64String(
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=");
+    private static readonly byte[] PortraitPngA = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAACCAIAAAAW4yFwAAAADklEQVR4nGMwSJjAAMQACEgCQStAOpQAAAAASUVORK5CYII=");
 
-    private static readonly byte[] TwoByTwoPngB = Convert.FromBase64String(
-        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR42mP8z8AARAwQCgAf/gP/7Z6GSwAAAABJRU5ErkJggg==");
+    private static readonly byte[] PortraitPngB = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEElEQVR4nGMwSJgARAwoFABEtQbBljSA5QAAAABJRU5ErkJggg==");
 
     private static void RunIsolatedSta(string testMethodName, Action action)
     {
@@ -70,7 +71,7 @@ public class QuickGamingCardSyncTests
             {
                 if (Application.Current is null)
                 {
-                    var app = new PreySense.Frontend.App();
+                    var app = new PreySense.Frontend.App { SuppressStartupForTests = true };
                     app.InitializeComponent();
                     app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                 }
@@ -128,90 +129,184 @@ public class QuickGamingCardSyncTests
     }
 
     [TestMethod]
-    public void QuickGamingWindow_ArtworkCacheInvalidatesWhenSamePathChanges()
+    public void GameArtworkBitmapCache_ReusesFrozenImagesAndInvalidatesOnlyChangedPath()
     {
-        RunIsolatedSta(nameof(QuickGamingWindow_ArtworkCacheInvalidatesWhenSamePathChanges), () =>
+        RunIsolatedSta(nameof(GameArtworkBitmapCache_ReusesFrozenImagesAndInvalidatesOnlyChangedPath), () =>
         {
-            string tempDir = Directory.CreateTempSubdirectory("preysense-qg-art-cache-").FullName;
+            string file = Path.GetTempFileName();
+            string otherFile = Path.GetTempFileName();
             try
             {
-                string artPath = Path.Combine(tempDir, "cover.png");
-                File.WriteAllBytes(artPath, OneByOnePngA);
-                File.SetLastWriteTimeUtc(artPath, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+                File.WriteAllBytes(file, PortraitPngA);
+                File.WriteAllBytes(otherFile, PortraitPngA);
+                File.SetLastWriteTimeUtc(file, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+                var profile = new GameProfile { Id = "fixture", CustomArtworkPath = file };
+                using var resolver = new GameArtworkService();
+                var warmed = GameArtworkBitmapCache.LoadLocal(resolver, profile, null, 165, 44);
+                Assert.IsNotNull(warmed);
+                Assert.IsTrue(warmed.Value.Bitmap.IsFrozen);
+                Assert.AreSame(warmed.Value.Bitmap, GameArtworkBitmapCache.TryGet(profile, null, 88, 44)?.Bitmap);
+                var other = GameArtworkBitmapCache.Load(otherFile, 165);
 
-                using var vm = new MainViewModel(new MockHardwareService());
-                var profile = new GameProfile
-                {
-                    Id = "g-art",
-                    DisplayName = "Art Game",
-                    ExecutablePath = @"C:\Games\art.exe",
-                    CustomArtworkPath = artPath
-                };
-                vm.GameProfiles.Add(profile);
-
-                var window = new QuickGamingWindow(vm, () => { }) { ShowActivated = false };
-                try
-                {
-                    var card = new GameCardItem(profile);
-                    var image = new Image { DataContext = card };
-                    var cacheField = typeof(QuickGamingWindow).GetField("_artworkCache",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!;
-                    var cache = (System.Collections.IDictionary)cacheField.GetValue(window)!;
-
-                    // Seed cache with stamp of OneByOnePngA (1x1).
-                    var tryGetStamp = typeof(QuickGamingWindow).GetMethod("TryGetFileStamp",
-                        BindingFlags.Static | BindingFlags.NonPublic)!;
-                    var args = new object[] { artPath, default(DateTime), 0L };
-                    Assert.IsTrue((bool)tryGetStamp.Invoke(null, args)!);
-                    var bmpA = (BitmapSource)ArtworkDecodeHelper.LoadFrozenBitmap(artPath)!;
-                    Assert.AreEqual(1, bmpA.PixelWidth);
-
-                    var entryType = cacheField.FieldType.GetGenericArguments()[1];
-                    object entryA = Activator.CreateInstance(entryType, (DateTime)args[1], (long)args[2], (ImageSource?)bmpA)!;
-                    cache[artPath] = entryA;
-
-                    // Verify cache hit returns bmpA when stamp matches.
-                    var setCardArtwork = typeof(QuickGamingWindow).GetMethod("SetCardArtwork",
-                        BindingFlags.Instance | BindingFlags.NonPublic)!;
-                    setCardArtwork.Invoke(window, [image]);
-                    Assert.AreSame(bmpA, image.Source);
-
-                    // Overwrite the exact same file path with TwoByTwoPngB (2x2) and newer timestamp.
-                    File.WriteAllBytes(artPath, TwoByTwoPngB);
-                    File.SetLastWriteTimeUtc(artPath, new DateTime(2026, 1, 1, 0, 1, 0, DateTimeKind.Utc));
-
-                    // Cache must treat this as stale (clears image.Source rather than serving stale bmpA).
-                    setCardArtwork.Invoke(window, [image]);
-                    Assert.IsNull(image.Source);
-                }
-                finally
-                {
-                    window.Close();
-                }
+                File.WriteAllBytes(file, PortraitPngB);
+                File.SetLastWriteTimeUtc(file, new DateTime(2026, 1, 1, 0, 1, 0, DateTimeKind.Utc));
+                Assert.AreSame(warmed.Value.Bitmap, GameArtworkBitmapCache.TryGet(profile, null, 165, 44)?.Bitmap);
+                var refreshed = GameArtworkBitmapCache.LoadLocal(resolver, profile, null, 165, 44);
+                Assert.IsNotNull(refreshed);
+                Assert.AreNotSame(warmed.Value.Bitmap, refreshed.Value.Bitmap);
+                Assert.AreEqual(2, refreshed.Value.Bitmap.PixelWidth);
+                Assert.AreSame(other, GameArtworkBitmapCache.Load(otherFile, 165));
             }
             finally
             {
-                Directory.Delete(tempDir, recursive: true);
+                File.Delete(file);
+                File.Delete(otherFile);
             }
         });
     }
 
     [TestMethod]
-    public void QuickGamingWindow_LauncherCardHasPlayIconInsideSingleClickButton()
+    public void GameSurfaces_RenderConsistentCardSizesWithShortAndFullRows()
+    {
+        RunIsolatedSta(nameof(GameSurfaces_RenderConsistentCardSizesWithShortAndFullRows), () =>
+        {
+            using var vm = new MainViewModel(new MockHardwareService());
+            using var fixture = new MemoryStream(PortraitPngB);
+            string artPath = Path.GetTempFileName();
+            try
+            {
+                using (var target = File.OpenWrite(artPath))
+                    fixture.CopyTo(target);
+                vm.GameProfiles.Clear();
+                vm.GameProfiles.Add(new GameProfile { Id = "one", DisplayName = "First game with a long name", CustomArtworkPath = artPath });
+
+                using var resolver = new GameArtworkService();
+                var warmed = GameArtworkBitmapCache.LoadLocal(resolver, vm.GameProfiles[0], null, 330, 88);
+                Assert.IsNotNull(warmed);
+                var games = new GamesWindow { DataContext = vm, ShowActivated = false, ShowInTaskbar = false };
+                var launcher = new QuickGamingWindow(vm) { ShowActivated = false };
+                try
+                {
+                    games.Show();
+                    launcher.Show();
+                    games.UpdateLayout();
+                    launcher.UpdateLayout();
+                    var firstGamesCard = VisibleCards(games).Single();
+                    var firstLauncherCard = VisibleCards(launcher).Single();
+                    Assert.AreSame(warmed.Value.Bitmap, (firstGamesCard.DataContext as GameCardItem)?.Artwork);
+                    Assert.AreSame(warmed.Value.Bitmap, (firstLauncherCard.DataContext as GameCardItem)?.Artwork);
+                    double singleWidth = firstLauncherCard.ActualWidth;
+                    Assert.AreEqual(165d, singleWidth, 4);
+                    Assert.AreEqual(singleWidth, firstGamesCard.ActualWidth, 4);
+                    double cardCenter = firstLauncherCard.TranslatePoint(new Point(singleWidth / 2, 0), launcher).X;
+                    Assert.AreEqual(launcher.ActualWidth / 2, cardCenter, 8);
+                    Assert.AreEqual(singleWidth * 1.5, firstLauncherCard.ActualHeight, 2);
+                    Assert.AreEqual("First game with a long name",
+                        System.Windows.Automation.AutomationProperties.GetName(firstLauncherCard));
+                    WaitForArtwork(firstLauncherCard);
+                    Capture(launcher, "LauncherOne");
+
+                    for (int i = 2; i <= 5; i++)
+                        vm.GameProfiles.Add(new GameProfile { Id = $"game-{i}", DisplayName = $"Game {i}", CustomArtworkPath = artPath });
+                    games.UpdateLayout();
+                    launcher.UpdateLayout();
+                    var gamesCards = VisibleCards(games).ToArray();
+                    Assert.HasCount(5, gamesCards);
+                    Assert.HasCount(1, gamesCards.Select(card => card.TranslatePoint(new Point(), games).Y).Distinct());
+                    Assert.AreEqual(singleWidth, VisibleCards(launcher).First().ActualWidth, 2);
+                    WaitForArtwork(gamesCards[0]);
+                    WaitForArtwork(VisibleCards(launcher).First());
+                    Capture(games, "Games");
+                    Capture(launcher, "Launcher");
+                    var configuration = new GameConfigWindow(vm, vm.GameProfiles[0])
+                    {
+                        ShowActivated = false,
+                        ShowInTaskbar = false
+                    };
+                    try
+                    {
+                        configuration.Show();
+                        configuration.UpdateLayout();
+                        var preview = VisibleCards(configuration).Single();
+                        Assert.IsTrue(preview.IsPreview);
+                        Assert.AreEqual(88d, preview.ActualWidth, 1);
+                        Assert.AreEqual(132d, preview.ActualHeight, 1);
+                        WaitForArtwork(preview);
+                        Capture(configuration, "Configuration");
+                    }
+                    finally { configuration.Close(); }
+                }
+                finally
+                {
+                    launcher.Close();
+                    games.Close();
+                }
+            }
+            finally { File.Delete(artPath); }
+        });
+    }
+
+    private static IEnumerable<PortraitGameCard> VisibleCards(DependencyObject element)
+    {
+        if (element is PortraitGameCard { IsVisible: true } card)
+            yield return card;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(element); i++)
+        {
+            foreach (var child in VisibleCards(VisualTreeHelper.GetChild(element, i)))
+                yield return child;
+        }
+    }
+
+    private static void WaitForArtwork(PortraitGameCard card)
+    {
+        if (card.DataContext is GameCardItem { HasArtwork: true })
+            return;
+
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        var deadline = Stopwatch.StartNew();
+        timer.Tick += (_, _) =>
+            frame.Continue = card.DataContext is not GameCardItem { HasArtwork: true } &&
+                deadline.Elapsed < TimeSpan.FromSeconds(3);
+        timer.Start();
+        try { System.Windows.Threading.Dispatcher.PushFrame(frame); }
+        finally { timer.Stop(); }
+        Assert.IsTrue(card.DataContext is GameCardItem { HasArtwork: true }, "The portrait fixture should render.");
+    }
+
+    private static void Capture(Window window, string name)
+    {
+        string? directory = Environment.GetEnvironmentVariable("PREYSENSE_GAME_CARD_CAPTURE_DIRECTORY");
+        if (string.IsNullOrWhiteSpace(directory))
+            return;
+        var content = (FrameworkElement)window.Content;
+        var bitmap = new RenderTargetBitmap((int)content.ActualWidth, (int)content.ActualHeight, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(content);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        using var output = File.Create(Path.Combine(directory, name + ".png"));
+        encoder.Save(output);
+    }
+
+    [TestMethod]
+    public void GameSurfacesUseTheSameArtworkOnlyPortraitCard()
     {
         string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
-        var document = XDocument.Load(Path.Combine(root, "PreySense.Frontend", "Views", "QuickGamingWindow.xaml"));
-        var gameRows = document.Descendants().Single(e =>
-            e.Name.LocalName == "ListBox" &&
-            e.Attributes().Any(a => a.Name.LocalName == "Name" && a.Value == "GameRows"));
+        string frontend = Path.Combine(root, "PreySense.Frontend");
+        foreach (string view in new[] { "GamesWindow", "QuickGamingWindow", "GameConfigWindow" })
+        {
+            var document = XDocument.Load(Path.Combine(frontend, "Views", view + ".xaml"));
+            Assert.IsTrue(document.Descendants().Any(e => e.Name.LocalName == "PortraitGameCard"), view);
+        }
 
-        var cardButtons = gameRows.Descendants().Where(e => e.Name.LocalName == "Button").ToArray();
-        Assert.HasCount(3, cardButtons, "Each launcher card must keep only LaunchGame, ConfigureGame, and Favorite buttons.");
-        var launchButton = cardButtons.Single(b => (string?)b.Attribute("Click") == "LaunchGame");
-        Assert.IsTrue(launchButton.Descendants().Any(e =>
-            e.Name.LocalName == "ThemedIcon" &&
-            ((string?)e.Attribute("Data"))?.Contains("Lucide.Play", StringComparison.Ordinal) == true),
-            "Launcher card must display Lucide.Play beside DisplayName inside the LaunchGame button.");
+        var shared = XDocument.Load(Path.Combine(frontend, "Controls", "PortraitGameCard.xaml"));
+        var frame = shared.Descendants().Single(e => e.Name.LocalName == "GameArtworkFrame");
+        Assert.AreEqual("True", (string?)frame.Attribute("IsPortrait"));
+        Assert.AreEqual("165", (string?)shared.Root!.Attribute("MaxWidth"));
+        Assert.IsFalse(frame.Descendants().Any(e => e.Name.LocalName == "TextBlock"));
+        var launch = frame.Descendants().Single(e => (string?)e.Attribute("Click") == "LaunchClicked");
+        Assert.IsTrue(launch.Ancestors().Any(e => (string?)e.Attribute("VerticalAlignment") == "Bottom"));
+        Assert.IsTrue(frame.Descendants().Any(e => (string?)e.Attribute("Property") == "services:Motion.SlideUpVisible"));
     }
 
     [TestMethod]

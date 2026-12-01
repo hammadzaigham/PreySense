@@ -177,6 +177,7 @@ namespace PreySense.Frontend
                 mainWindow.ShowDashboard();
             }
             _startupCompleted = true;
+            Services.GameArtworkBitmapCache.ScheduleWarmup(mainWindow, viewModel, _startupBackgroundCts.Token);
             AppLogger.Info($"PreySense {typeof(App).Assembly.GetName().Version} started (minimized={startMinimized}).");
         }
 

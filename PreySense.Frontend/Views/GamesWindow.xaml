@@ -174,7 +174,9 @@
                                         <controls:PortraitGameCard Margin="6,0" AutomationPrefix="Games"
                                                                    LaunchRequested="LaunchCard_Click"
                                                                    ConfigureRequested="ConfigureCard_Click"
-                                                                   FavoriteRequested="ToggleFavorite_Click">
+                                                                   FavoriteRequested="ToggleFavorite_Click"
+                                                                   Loaded="ArtworkLoaded" Unloaded="ArtworkUnloaded"
+                                                                   DataContextChanged="ArtworkDataChanged" IsVisibleChanged="ArtworkVisibilityChanged">
                                             <controls:PortraitGameCard.ContextMenu>
                                                 <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
                                                     <MenuItem Header="{loc:Translate Launch}" Click="LaunchCard_Click">

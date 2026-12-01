@@ -10,15 +10,17 @@ The interface is a compact, native Windows hardware and gaming utility. Prioriti
 
 | Application theme | Window | Card | Accent |
 |---|---|---|---|
-| Dark (default) | `#000000` | `#080808` | `#00AEC7` |
+| Dark | `#000000` | `#080808` | `#00AEC7` |
 | Light | `#F3F4F6` | `#FFFFFF` | `#007A8C` |
 | Glass | DWM-backed translucency | Theme-aware | Theme-aware |
 | Charcoal | `#0C0D10` | `#14161B` | `#00AEC7` |
-| Graphite | `#181818` | `#232323` | `#C8DFC3` |
+| Graphite (default) | `#181818` | `#232323` | `#C8DFC3` |
 | Midnight | `#0B1120` | `#111B2E` | `#88B6FF` |
 | Predator | `#100F1B` | `#19172A` | `#68E4E5` |
 | Nord | `#252B36` | `#2E3440` | `#88C0D0` |
 | Mocha | `#181825` | `#1E1E2E` | `#F5C2B8` |
+
+Fresh configurations and Reset to Defaults use Graphite. Existing configurations keep their saved theme, including Dark.
 
 | Surface/state | Dark | Light |
 |---|---|---|
@@ -107,7 +109,7 @@ Application windows are non-resizable unless explicitly designed otherwise. Use 
 | Games | 920 × 760, fixed 6 columns × 3 visible rows with vertical scrolling and work-area height clamp |
 | Game Discovery | 620 × 560, fixed viewport with scrolling |
 | Game Configuration | 600 wide, content height and work-area cap |
-| Game Launcher | 652 wide, three-column artwork grid, content/work-area constraints |
+| Game Launcher | 560 DIP wide, three-column portrait grid, content/work-area constraints |
 | Game Tuning | 500 wide, content height |
 | Tuning, Fans, Lighting, Overlay, Settings | Independent tools, existing widths and content sizing |
 
@@ -133,9 +135,15 @@ All stores are first-class sources: Steam, Epic Games, GOG and Xbox; Standalone 
 
 ### Library and artwork
 
-Games uses a single-row toolbar (`Search Games | Sort | Import | Add Game | Settings`) without a game count. The empty library state uses a soft accent-tinted gamepad icon, primary title `Your library is empty`, secondary store-aware guidance, and primary Add Game with secondary Import actions. Its inline library settings panel expands/collapses via `Motion.IsExpanded` (rapid-toggle-safe, honoring reduced motion) and houses a masked SteamGridDB API key `PasswordBox` (`RoundedPasswordBoxStyle`, 6 DIP radius) that auto-persists on edit/blur without Save/Clear buttons, alongside Clear Cache. Games cards display 2:3 portrait covers exclusively (600×900 preferred, `UniformToFill` without landscape fallback, stretching, or letterboxing) in a fixed 6-column × 3-visible-row virtualized grid at 920 DIP with 12 DIP spacing and 8 DIP rounded corners, keeping artwork unobstructed at rest (no title text at rest; full title via tooltip and `AutomationProperties.Name`). When portrait artwork is unavailable, a dark placeholder displays the game's application icon (or `Lucide.Gamepad2` fallback). Hover or keyboard/controller focus on a Games card slides up a compact bottom action strip (`Motion.SlideUpVisible`) with title and small Launch (`Lucide.Play`) and Configure (`Lucide.Settings`) icon buttons, while preserving the top-right Favorite star (selected stars remain visible). Game Launcher uses the same 2:3 portrait cards (`GameArtworkFrame IsPortrait="True"`, 8 DIP rounded corners, dark icon placeholder, no permanent title text at rest) in a 3-column virtualized grid sized to content and available work area, revealing the centered 34 DIP accent `Lucide.Play` overlay (`Motion.HoverVisible`, 18% dark overlay) and bottom sliding title/Configure bar (`Motion.SlideUpVisible`) on hover/focus, and reuses the Games empty state (`Add Game` / `Import`, no `Open Games` button) with `SearchBox` disabled when the library is empty. Game Configuration and Game Tuning use compact 2:3 portrait previews from the same canonical portrait artwork pipeline. Related interfaces must share reusable components, semantic resources, artwork resolvers, and interaction conventions; changes to one representation must be evaluated across every related interface to prevent design drift. Use shared `Motion.HoverVisible` opacity animation (150 ms ease-out enter, 120 ms ease-in exit, reversing smoothly from current opacity), honor reduced motion, and preserve card dimensions and upper-right favorite buttons. Favorite toggling never launches a game. Share the persisted favorite state and synchronize both views. Show full-name tooltips only when hovering a truncated title, after a short delay.
+Games uses a single-row toolbar (`Search Games | Sort | Import | Add Game | Settings`) without a game count. The empty library state uses a soft accent-tinted gamepad icon, primary title `Your library is empty`, secondary store-aware guidance, and primary Add Game with secondary Import actions. Its inline library settings panel expands/collapses via `Motion.IsExpanded` (rapid-toggle-safe, honoring reduced motion) and houses a masked SteamGridDB API key `PasswordBox` (`RoundedPasswordBoxStyle`, 6 DIP radius) that auto-persists on edit/blur without Save/Clear buttons, alongside Clear Cache.
 
-Games, Game Launcher, Game Configuration, and Game Tuning share one canonical 2:3 portrait artwork pipeline (`GameArtworkFrame` portrait mode, `CachedArtworkPath` / `CustomArtworkPath`). There is no separate landscape artwork resolver or cache; refresh retains existing valid portrait artwork if replacement discovery fails. Round/clamp edges precisely, use layout rounding and device-pixel snapping, and avoid opacity masks, blur or expensive render targets. Use bounded, DPI-aware artwork caching, decode off the UI thread where appropriate and invalidate on refresh/replacement.
+### Shared Game UI Rule
+
+Games, Game Launcher, Game Configuration, and Game Tuning use the same `PortraitGameCard` and artwork resolver. Games opens at 920 × 760 DIP with five columns and vertical scrolling. Game Launcher opens at approximately 560 DIP with three columns, sizes vertically to its content and stays within the monitor work area. Both virtualize by row and use the same approximately 165 × 248 DIP cover slots with a 2:3 aspect ratio, 12 DIP spacing, and 8 DIP corners. Short rows keep their column widths. Launcher centers a short result set when it fits on a single row. Configuration and Tuning use the same component in compact preview mode.
+
+Cards show artwork without a visible game title and expose the full name through `AutomationProperties.Name` and a delayed tooltip. Hover and keyboard/controller focus reveal the compact bottom Launch and Configure strip using shared `Motion.SlideUpVisible`. The small top-right Favorite star stays visible for favorites and never launches the game. Preview mode uses the same cover and placeholder without interactive overlays.
+
+Portrait-card contexts show only portrait covers. Prefer 2:3 artwork at 600 × 900 or higher resolution, cropped uniformly where needed. Resolve a valid user-selected cover first, then trusted SteamGridDB, official Steam and verified storefront portraits. Use a SteamGridDB icon, a Steam client icon, an executable icon, or the generic gamepad in that order when no cover is available. Center fallback icons at a small size inside the same placeholder and never upscale them to fill the card. Preserve manually selected files and keep existing covers when refresh finds only smaller artwork, an icon, or no match. After Dashboard startup, warm locally cached covers for the first Games screen and favorites without provider requests. All four views share a bounded cache of frozen, DPI-sized bitmaps. Realized cards load first, refresh keeps artwork visible while it runs, and replacement invalidates only the affected paths.
 
 Games sorts by Name (A–Z) by default; other options are Name (Z–A), Store, Favorites, Recently Added and Last Played. Favorites sorts favorite games first, then by name. Store sorts by store then name. Last Played records successful activation, not launch attempts. Game Launcher defaults to Favorites.
 
