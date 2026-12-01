@@ -13,10 +13,10 @@ public partial class MainViewModel
         "Disabled",
         "Enabled",
         "Aggressive",
-        "Efficient Enabled",
-        "Efficient Aggressive",
-        "Aggressive At Guaranteed",
-        "Efficient Aggressive At Guaranteed"
+        "Efficient_Enabled",
+        "Efficient_Aggressive",
+        "Aggressive_At_Guaranteed",
+        "Efficient_Aggressive_At_Guaranteed"
     ];
 
     public int CpuBoostForMode(byte mode) => mode switch
@@ -61,7 +61,7 @@ public partial class MainViewModel
     private bool IsModeCpuBoostTuningEnabled(byte mode)
     {
         var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
-        return tuning.EnableCpuBoostTuningControl && ProfileForMode(tuning, mode).ApplyCpuBoost;
+        return ProfileForMode(tuning, mode).ApplyCpuBoost;
     }
 
     public bool ApplyCpuBoostForMode(byte mode)
@@ -72,7 +72,6 @@ public partial class MainViewModel
         else _ = _dispatcher.BeginInvoke(() => CpuBoostMode = boost);
         _lastCpuBoostApplySucceeded = (CpuBoostWriter ?? PowerLimitController.SetCpuBoost)(boost);
         if (!_lastCpuBoostApplySucceeded) DiagnosticMessage = "Could not apply CPU boost.";
-        else NotifyGameBarStateChanged("CpuBoostChanged");
         return _lastCpuBoostApplySucceeded;
     }
 

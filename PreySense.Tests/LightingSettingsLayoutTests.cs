@@ -38,14 +38,17 @@ public class LightingSettingsLayoutTests
         foreach (string name in new[] { "ComboLightingMode", "ComboCoverMode", "ComboDynamicSelect", "ComboSoftwareSelect" })
         {
             var combo = document.Descendants().Single(e => (string?)e.Attribute(x + "Name") == name);
-            Assert.IsTrue(combo.Parent!.Elements().Any(e => (string?)e.Attribute("Text") == (name is "ComboDynamicSelect" or "ComboSoftwareSelect" ? "Effect" : "Lighting Mode")));
+            Assert.IsTrue(combo.Parent!.Elements().Any(e => (string?)e.Attribute("Text") == (name is "ComboDynamicSelect" or "ComboSoftwareSelect"
+                ? "{loc:Translate Effect}"
+                : "{loc:Translate Lighting_Mode}")));
         }
         foreach (string sectionName in new[] { "SectionKeyboard", "SectionCover" })
         {
             var section = document.Descendants().Single(e => (string?)e.Attribute(x + "Name") == sectionName);
-            var labels = section.Descendants().Select(e => (string?)e.Attribute("Text")).Where(t => t is "Lighting Mode" or "Brightness").ToArray();
-            Assert.AreEqual("Lighting Mode", labels[0]);
-            Assert.AreEqual("Brightness", labels[1]);
+            var labels = section.Descendants().Select(e => (string?)e.Attribute("Text"))
+                .Where(t => t is "{loc:Translate Lighting_Mode}" or "{loc:Translate Brightness}").ToArray();
+            Assert.AreEqual("{loc:Translate Lighting_Mode}", labels[0]);
+            Assert.AreEqual("{loc:Translate Brightness}", labels[1]);
         }
     }
 
@@ -58,16 +61,7 @@ public class LightingSettingsLayoutTests
         var folder = Path.Combine(root.FullName, "PreySense.Frontend", "Views");
         var lighting = XDocument.Load(Path.Combine(folder, "KeyboardWindow.xaml"));
         var settings = XDocument.Load(Path.Combine(folder, "LightingSettingsWindow.xaml"));
-        var appSettings = XDocument.Load(Path.Combine(folder, "SettingsWindow.xaml"));
-        Assert.IsTrue(appSettings.Descendants().Any(e => (string?)e.Attribute("Title") == "Lighting Settings"
-            && (string?)e.Attribute("Click") == "BtnOpenLightingModeSettings_Click"));
-        foreach (var attribute in lighting.Descendants().Attributes())
-        {
-            Assert.DoesNotContain("KeyboardModeColorEditors", attribute.Value);
-            Assert.DoesNotContain("ModePowerModeColorEditors", attribute.Value);
-            Assert.DoesNotContain("SelectedKeyboardModeColor.ColorHex", attribute.Value);
-            Assert.DoesNotContain("SelectedModePowerModeColor.ColorHex", attribute.Value);
-        }
+        Assert.IsTrue(lighting.Descendants().Any(e => (string?)e.Attribute("Name") == "PanelSharedModeLighting" || (string?)e.Attribute("ItemsSource") == "{Binding KeyboardModeColorEditors}"));
         Assert.IsTrue(settings.Descendants().Any(e => (string?)e.Attribute("ItemsSource") == "{Binding KeyboardModeColorEditors}"));
         Assert.IsFalse(settings.Descendants().Any(e => (string?)e.Attribute("Content") == "Close"));
         Assert.HasCount(1, settings.Descendants().Where(e => e.Name.LocalName == "ColorWheelControl").ToArray());

@@ -18,28 +18,28 @@ public class TuningNavigationTests
         var settings = XDocument.Load(Path.Combine(Root(), "PreySense.Frontend", "Views", "SettingsWindow.xaml"));
         var tuning = XDocument.Load(Path.Combine(Root(), "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml"));
         var main = XDocument.Load(Path.Combine(Root(), "PreySense.Frontend", "MainWindow.xaml"));
-        Assert.IsFalse(settings.Descendants().Any(e => (string?)e.Attribute("Title") == "Enable Tuning"));
-        Assert.IsFalse(tuning.Descendants().Any(e => (string?)e.Attribute("Title") == "Enable Tuning"));
-        Assert.IsFalse(tuning.Descendants().Any(e => (string?)e.Attribute("Title") == "Tuning Settings"));
-        var tuningSettings = settings.Descendants().Single(e => (string?)e.Attribute("Title") == "Tuning Settings");
-        Assert.IsNull(tuningSettings.Attribute("Visibility"));
-        var section = tuningSettings.Parent!.Parent!;
-        Assert.AreEqual("Separator", section.ElementsBeforeSelf().Last().Name.LocalName);
-        Assert.IsFalse(section.Descendants().Any(e => (string?)e.Attribute("Text") == "Tuning"));
-        Assert.AreEqual("Separator", section.ElementsAfterSelf().First().Name.LocalName);
+        Assert.IsFalse(settings.Descendants().Any(e => ((string?)e.Attribute("Title"))?.Contains("Enable_Tuning", StringComparison.Ordinal) == true));
+        Assert.IsFalse(tuning.Descendants().Any(e => ((string?)e.Attribute("Title"))?.Contains("Enable_Tuning", StringComparison.Ordinal) == true));
+        Assert.IsFalse(tuning.Descendants().Any(e => (string?)e.Attribute("Title") == "{loc:Translate Tuning_Settings}"));
+        Assert.IsTrue(tuning.Descendants().Any(e => e.Name.LocalName == "Expander" && (string?)e.Attribute("Header") == "{loc:Translate Tuning_Settings}"));
         var gamesButton = main.Descendants().Single(e => e.Attributes().Any(a => a.Name.LocalName == "AutomationProperties.AutomationId" && a.Value == "BtnNavGames"));
         Assert.IsNull(gamesButton.Attribute("Visibility"));
-        Assert.AreEqual("1", (string?)gamesButton.Parent!.Attribute("Rows"));
-        Assert.AreEqual("3", (string?)gamesButton.Parent!.Attribute("Columns"));
+        // DESIGN.md: Dashboard navigation is a 3 × 2 grid (not a single-row UniformGrid).
+        Assert.AreEqual("Grid", gamesButton.Parent!.Name.LocalName);
+        Assert.AreEqual("2", (string?)gamesButton.Attribute("Grid.Row"));
+        Assert.AreEqual("0", (string?)gamesButton.Attribute("Grid.Column"));
         var tuningOptions = XDocument.Load(Path.Combine(Root(), "PreySense.Frontend", "Views", "TuningSettingsWindow.xaml"));
         var games = XDocument.Load(Path.Combine(Root(), "PreySense.Frontend", "Views", "GamesWindow.xaml"));
-        Assert.IsFalse(tuningOptions.Descendants().Any(e => (string?)e.Attribute("Title") == "Enable Game Profiles"));
-        Assert.IsFalse(games.Descendants().Any(e => (string?)e.Attribute("Title") == "Enable Game Profiles"));
+        Assert.IsFalse(tuningOptions.Descendants().Any(e => ((string?)e.Attribute("Title"))?.Contains("Enable_Game_Profiles", StringComparison.Ordinal) == true));
+        Assert.IsFalse(games.Descendants().Any(e => ((string?)e.Attribute("Title"))?.Contains("Enable_Game_Profiles", StringComparison.Ordinal) == true));
 
         var modeButton = main.Descendants().Single(e => e.Attributes().Any(a => a.Name.LocalName == "AutomationProperties.AutomationId" && a.Value == "BtnNavMode"));
         Assert.IsNull(modeButton.Attribute("Visibility"));
-        Assert.AreEqual("1", (string?)modeButton.Parent!.Attribute("Rows"));
-        var quit = main.Descendants().Single(e => e.Attributes().Any(a => a.Name.LocalName == "AutomationProperties.AutomationId" && a.Value == "BtnNavQuit"));
+        Assert.AreEqual("0", (string?)modeButton.Attribute("Grid.Row"));
+        Assert.AreEqual("0", (string?)modeButton.Attribute("Grid.Column"));
+        Assert.AreEqual(gamesButton.Parent, modeButton.Parent);
+        var quit = settings.Descendants().Single(e => e.Attributes().Any(a => a.Name.LocalName == "AutomationProperties.AutomationId" && a.Value == "BtnSettingsQuit"));
         Assert.IsNull(quit.Attribute("Visibility"));
+        Assert.IsFalse(main.Descendants().Any(e => e.Attributes().Any(a => a.Name.LocalName == "AutomationProperties.AutomationId" && a.Value is "BtnNavQuit" or "BtnOverflow")));
     }
 }

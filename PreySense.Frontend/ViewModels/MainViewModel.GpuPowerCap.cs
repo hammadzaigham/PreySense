@@ -19,7 +19,7 @@ public partial class MainViewModel
                 return string.Empty;
             int watts = (int)Math.Round(GpuPowerCapState.HigherPriorityOverrideMilliwatts.Value / 1000.0);
             return LocalizationService.Format(
-                "Another power limit ({0} W) is currently overriding PreySense's GPU power limit.",
+                "Another_power_limit_0_W_is_currently_overriding_PreySense_s_GPU_power_limit",
                 watts);
         }
     }
@@ -80,7 +80,6 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(GpuPolicyBaselineWatts));
         OnPropertyChanged(nameof(HasHigherPriorityGpuOverride));
         OnPropertyChanged(nameof(GpuOverrideWarningText));
-        NotifyGameBarStateChanged("GpuPowerLimitChanged");
     }
 
     internal bool HasActiveGpuPowerCap => _ownedGpuPowerCap is not null || GpuPowerCapState?.CapMilliwatts is > 0;

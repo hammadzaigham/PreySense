@@ -16,7 +16,8 @@ public sealed record GameLaunchRequest(
 public sealed record GameLaunchResult(
     bool Success,
     bool WasCancelled = false,
-    string? ErrorMessage = null);
+    string? ErrorMessage = null,
+    uint? ProcessId = null);
 
 /// <summary>
 /// Launches game executables, shortcuts, and URIs safely.
@@ -160,8 +161,8 @@ public sealed class GameLauncher
                 Verb = "runas"
             };
 
-            Process.Start(psi);
-            return new GameLaunchResult(true);
+            var process = Process.Start(psi);
+            return new GameLaunchResult(true, ProcessId: process is { HasExited: false } ? (uint)process.Id : null);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)
         {
@@ -187,9 +188,9 @@ public sealed class GameLauncher
         // 2) For direct EXEs, duplicate Explorer's medium-integrity token via CreateProcessWithTokenW.
         if (!request.IsUriOrShortcut &&
             request.Target.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) &&
-            TryLaunchViaShellToken(request))
+            TryLaunchViaShellToken(request, out uint shellTokenPid))
         {
-            return new GameLaunchResult(true);
+            return new GameLaunchResult(true, ProcessId: shellTokenPid == 0 ? null : shellTokenPid);
         }
 
         return new GameLaunchResult(false, ErrorMessage: "Failed to launch game without elevation (Explorer shell unavailable).");
@@ -206,8 +207,8 @@ public sealed class GameLauncher
                 WorkingDirectory = request.WorkingDirectory ?? string.Empty,
                 UseShellExecute = true
             };
-            Process.Start(psi);
-            return new GameLaunchResult(true);
+            var process = Process.Start(psi);
+            return new GameLaunchResult(true, ProcessId: process is { HasExited: false } ? (uint)process.Id : null);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)
         {
@@ -233,8 +234,9 @@ public sealed class GameLauncher
         }
     }
 
-    private static bool TryLaunchViaShellToken(GameLaunchRequest request)
+    private static bool TryLaunchViaShellToken(GameLaunchRequest request, out uint processId)
     {
+        processId = 0;
         IntPtr shellWindow = GetShellWindow();
         if (shellWindow == IntPtr.Zero)
             return false;
@@ -290,6 +292,7 @@ public sealed class GameLauncher
             if (!created)
                 return false;
 
+            processId = (uint)procInfo.dwProcessId;
             if (procInfo.hThread != IntPtr.Zero) CloseHandle(procInfo.hThread);
             if (procInfo.hProcess != IntPtr.Zero) CloseHandle(procInfo.hProcess);
             return true;

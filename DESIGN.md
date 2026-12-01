@@ -1,0 +1,186 @@
+# PreySense Design System
+
+The interface is a compact, native Windows hardware and gaming utility. Prioritize current hardware state, active performance mode, readable controls and predictable actions. Use quiet neutral surfaces; accent color conveys selection, focus or a meaningful action. Prefer shared WPF resources to per-window styling. Keep this document about enduring UI contracts, not development history or test reports.
+
+## 1. Foundations
+
+### Theme system
+
+`Colors.xaml` defines semantic resources; `ThemeManager` supplies the nine application themes. Bind theme-dependent properties with `DynamicResource`. Do not hardcode palette colors in individual views.
+
+| Application theme | Window | Card | Accent |
+|---|---|---|---|
+| Dark (default) | `#000000` | `#080808` | `#00AEC7` |
+| Light | `#F3F4F6` | `#FFFFFF` | `#007A8C` |
+| Glass | DWM-backed translucency | Theme-aware | Theme-aware |
+| Charcoal | `#0C0D10` | `#14161B` | `#00AEC7` |
+| Graphite | `#181818` | `#232323` | `#C8DFC3` |
+| Midnight | `#0B1120` | `#111B2E` | `#88B6FF` |
+| Predator | `#100F1B` | `#19172A` | `#68E4E5` |
+| Nord | `#252B36` | `#2E3440` | `#88C0D0` |
+| Mocha | `#181825` | `#1E1E2E` | `#F5C2B8` |
+
+| Surface/state | Dark | Light |
+|---|---|---|
+| Elevated/telemetry surface | `#101010` | `#E8EBEF` |
+| Control | `#181818` | `#E3E6EB` |
+| Hover | `#222222` | `#D7DBE1` |
+| Pressed | `#2A2A2A` | `#C9CED6` |
+
+Glass uses native backdrop support with a readable solid fallback where necessary. Preserve existing performance-mode colors. Pair color-coded states with labels or values. Aim for WCAG AA text contrast (4.5:1 for normal text) and distinguishable interactive states, including the Light-theme slider thumb.
+
+### Semantic resources
+
+| Role | Shared resources |
+|---|---|
+| Surfaces | `WindowShellBgBrush`, `CardBgBrush`, `ElevatedCardBgBrush` |
+| Text and icons | `TextPrimaryBrush`, `TextSecondaryBrush`, `TextMutedBrush`, `IconForegroundBrush` |
+| Interaction | `AccentBrush`, `ControlFocusedBorderBrush`, `ButtonHoverBrush` |
+| Boundaries | `SeparatorBrush`, `BorderMainBrush`, `BorderSubtleBrush` |
+| Popups | `PopupBgBrush`, `PopupBorderBrush`, `PopupItemHoverBrush` |
+| Feedback | `SuccessTextBrush`, `WarningTextBrush`, `DangerBrush`, `DangerPressedBrush` |
+
+Use tonal surface elevation instead of decorative outlines. Reserve visible borders for actual focus, validation and floating popup boundaries. Use native DWM shadows and rounded outer window corners; do not use transparent WPF windows just to obtain rounded corners.
+
+### Typography and spacing
+
+Use `Typography.xaml`, `Spacing.xaml`, Segoe UI and native WPF layout. All dimensions below are DIPs unless otherwise specified.
+
+| Role | Size / treatment |
+|---|---|
+| Window title | 14 (`FontSizeTitle`) |
+| Section heading | 13, semibold (`FontSizeSection`) |
+| Body and row label | 13, medium (`FontSizeBody`) |
+| Compact control/tile | 12 (`FontSizeControl`, `FontSizeTile`) |
+| Caption and tooltip | 11.5 (`FontSizeCaption`) |
+| Telemetry values | Tabular numerals (`TelemetryValueTextStyle`, `SettingValueStyle`) |
+| Section card radius | 8 |
+| Control radius | 6 |
+| Switch radius | 13 |
+
+Use shared spacing tokens (`WindowContentMargin`, `WindowFooterMargin`, `MainSectionMargin`, `StandardActionHeight`, `CompactSelectionHeight`). Align rows, labels and values. Prefer flexible columns and wrapping over arbitrary fixed text widths. Design for all six locales (English, Simplified Chinese, Hindi, Spanish, French and Turkish), not English alone. Localize user-facing strings through RESX and `LocalizationService` / `{loc:Translate Key}`. Use concise, consistent labels: Game Launcher, Game Tuning, Game Profile, Additional Executables, Launch & Detection. Preserve standard technical abbreviations and units.
+
+Reuse `LucideIcons.xaml` vector geometry and `ThemedIcon`. Icon-only controls need accessible names and, when helpful, localized tooltips.
+
+## 2. Shared components
+
+Compose settings from `OriginalSectionPanelStyle` cards and the shared `SettingSwitchRow`, `SettingDropdownRow`, `SettingSliderRow`, `SettingActionRow` and `SettingValueRow` controls. Put reusable control styles and states in `Controls.xaml`. Do not fork styles per window to solve the same problem.
+
+| Component | Contract |
+|---|---|
+| Standard actions and paired inputs | 34 high (`StandardActionHeight`); align controls sharing a row |
+| Dashboard navigation | 36 high |
+| Segmented tabs/compact selectors | 38 high (`CompactSelectionHeight`); equal-width where applicable |
+| Performance/GPU mode tiles | 66 high |
+| Boolean switch | 44 × 24 track, 18 thumb, 3 edge clearance, 20 travel |
+| Labeled binary choice | Equal segments, 34 minimum height, 20 × 2 underline; both labels visible |
+| Checkbox | 18 × 18, radius 4; contrasting check on accent fill |
+| Dropdown | 30 high; popup radius 8 |
+| Slider | Continuous 5 rail, 18 thumb, 30 hit target; rail endpoints align to thumb centers |
+| Title-bar close | 36 × 32 hit area, 18 Lucide X, flush to native upper-right corner |
+
+Use neutral selected surfaces and a centered 22 × 3 accent underline (radius 1.5) for tabs, mode tiles, selectors and swatches. Preserve indicator space and text weight across states. Center mode icon, label and underline as a group with a 5 gap below the label; compact text-only Dashboard selectors center their text independently. Keep two-option tabs on a continuous track and lighting device tabs separated by 6.
+
+Use `KeyboardFocusVisualStyle` or the existing equivalent with global input-modality tracking (`DashboardNavigationFocus.IsKeyboardNavigationActive`): visible keyboard/controller focus, no default dotted rectangles, no persistent pointer-triggered or programmatic focus rings (mouse/touch/stylus and programmatic focus clear `IsKeyboardNavigationActive`), and no forced focus decoration on initial display. Preserve tab order, access keys and controller navigation. Disabled controls retain readable state and geometry. Destructive actions use shared `SubtleDangerButtonStyle` / danger colors with white text and icons on hover/press; reset on leave.
+
+Shared search inputs use `SearchTextBoxStyle`: a left muted `Lucide.Search` icon, vertically centered text/placeholder/caret, no pointer-triggered focus outline (while preserving editing background/caret feedback on pointer click), a keyboard-only focus border, an inline clear button when non-empty, no auto-focus on open, and `Ctrl+F` focus support. Masked secret inputs (such as the SteamGridDB API key) use shared `RoundedPasswordBoxStyle` (6 DIP corner radius).
+
+### Menus, dropdowns and tooltips
+
+Use shared semantic popup brushes, quiet boundaries, aligned item padding and consistent hover/selection fills. Context menus and dropdowns use an 8 radius, theme-aware separators without bright default lines or excess left indentation, and automatic, visually quiet scrollbars. Dropdown popup width must accommodate the longest label and icon (at least the control width; constrained to available work area). Tooltips use a 6 radius, caption typography and theme-aware elevated surfaces and text, with live theme updates. Do not add tooltips that simply repeat visible labels; truncated titles and icon-only controls are useful exceptions.
+
+### Action footers
+
+Group persistent action buttons outside scrollable content in a distinct inset footer surface (`WindowFooterSurfaceStyle`: `CardBgBrush`, corner radius 8, padding 8, `WindowFooterMargin` `14,4,14,14`) containing a `WindowFooterPanelStyle` (`UniformGrid`, `Margin="0"`). Align the footer with the content cards; use 34-high actions (`WindowFooterButtonStyle`, `PrimaryButtonStyle`, `SubtleDangerButtonStyle`). Keep equal widths for paired actions, and full-width primary actions when alone. No decorative border, extra shadow or empty spacer rows. Footer remains visible when content scrolls. Apply the convention consistently to action-oriented dialogs and tools (`CustomModalDialog`, `ModeSettingsWindow`, `GameDiscoveryDialog`, `GameConfigWindow`, `SettingsWindow`); do not add a footer where none is needed. Dashboard's 3 × 2 navigation grid (`DashboardNavigationButtonStyle`, 36 DIP button height) also uses `WindowFooterSurfaceStyle` with an 8 DIP gap below the Display card, 8 × 12 DIP padding, and 6 DIP explicit horizontal/vertical gaps between buttons. Display the application version only once per relevant window, not as redundant footer text.
+
+### Collapsible controls
+
+A disabled optional tuning section collapses its content (`Visibility.Collapsed`), preserving saved values, leaving only its header and switch. No blank trailing space or redundant nested expander. Enable reveals the content using `Motion.Reveal` and automatic content height. Apply consistently in Tuning and Game Configuration. Hardware capability controls visibility; do not add global Show CPU/GPU Tuning preferences. Numeric inputs retain existing ranges, validation and commit semantics.
+
+## 3. Windows and interaction
+
+Application windows are non-resizable unless explicitly designed otherwise. Use native DWM corners and shadows (`WindowSystemShadow`, `NativeWindowBackdrop`, `ResizeMode="NoResize"`, `WindowShellBorderThickness = 0`). Size content-driven windows with native `SizeToContent="Height"`, and size `CustomModalDialog` with content-driven `SizeToContent="WidthAndHeight"` (`MinWidth="380"`, `MaxWidth="560"`) and internal scrolling. `WindowSystemShadow` clamps window bounds to monitor work area and DPI while keeping title bar and footer outside scrolling. Never switch to manual height just to handle overflow.
+
+| Surface | Dimensions and role |
+|---|---|
+| Dashboard | Compact tray flyout, content height, 3 × 2 navigation |
+| Games | 920 × 660, fixed library viewport with scrolling |
+| Game Discovery | 620 × 560, fixed viewport with scrolling |
+| Game Configuration | 600 wide, content height and work-area cap |
+| Game Launcher | 652 wide, three-column artwork grid, content/work-area constraints |
+| Game Tuning | 500 wide, content height |
+| Tuning, Fans, Lighting, Overlay, Settings | Independent tools, existing widths and content sizing |
+
+### Window lifecycle and placement
+
+- Dashboard is tray-resident (`ShowInTaskbar=false`); external foreground loss (including desktop/non-app clicks), Escape, close and tray toggle hide it, clearing any temporary `Topmost`. Internal tools, popups and dialogs do not count as external focus loss. Use the existing `WindowVisibilitySession` and nestable `AutoHideScope` for native dialogs.
+- Independent feature windows use normal Z-order, taskbar and Alt-Tab; no Dashboard owner, group-hide, group-restore or forced Dashboard reopening on close. Opening a tool keeps Dashboard visible and clears its Topmost. Reuse existing instances.
+- Group A (Dashboard and feature windows) and Group B (Game Launcher / Game Tuning flyouts) are mutually exclusive via `FlyoutGroupCoordinator`: showing one group dismisses or hides the other.
+- Tray left-click toggles Dashboard; double-click and Open show it; right-click opens native menu. Second-instance activation shows Dashboard only. Automatic update checks change indicator state without activating windows.
+- Custom placement applies only to Dashboard (tray opens near notification area; hotkey/manual activation centers on the active monitor) and QuickGaming (Game Launcher / Game Tuning center on the foreground monitor). All other windows use native WPF `WindowStartupLocation`: `CenterScreen` for independent tools (retaining position on reactivation) and `CenterOwner` for owned dialogs.
+- `WindowSystemShadow` enforces monitor work-area and DPI clamping without `WindowPlacement` coordinate tracking. Do not persist window coordinates or add positioning preferences. Overlay HUD positioning is independent.
+- Mode toast and native overlay do not activate foreground. Explicit user actions alone request activation. Avoid opacity-down entrance fades that expose a bright native clear color; animate content rather than changing window geometry during hover.
+
+### Dashboard and tools
+
+Dashboard navigation: Tuning, Fans, Lighting, Games, Overlay and Settings. Keep active mode and hardware values prominent. Tuning and Fans use the shared active performance mode: selecting a mode switches it through the existing centralized service, and external mode changes update every selector. On failure, restore actual state. Use the appropriate AC/battery profile; avoid duplicate writes or reapplying unrelated subsystems. Keep secondary preferences inline. Tuning Settings shows AC Adapter Power Limit where supported, without ACTP/register terminology or Default suffix. Lighting contains shared Mode Lighting; Overlay uses its existing two tabs; Games has inline library settings. Settings' first card contains Run on Startup, Language and Theme (silent background update checks remain without an Automatically Check for Updates toggle), and provides equal Check for Updates and Quit PreySense actions without a duplicate version footer. UpdateWindow owns the explicit update lifecycle and renders release notes as native WPF content.
+
+## 4. Games
+
+All stores are first-class sources: Steam, Epic Games, GOG and Xbox; Standalone is separate. Import from All Stores discovers independently. Store identity is independent of artwork provider. Use the shared launch and game-session services, not a separate launcher backend.
+
+### Library and artwork
+
+Games uses a single-row toolbar (`Search Games | Sort | Import | Add Game | Settings`) without a game count. The empty library state uses a soft accent-tinted gamepad icon, primary title `Your library is empty`, secondary store-aware guidance, and primary Add Game with secondary Import actions. Its inline library settings panel expands/collapses via `Motion.IsExpanded` (rapid-toggle-safe, honoring reduced motion) and houses a masked SteamGridDB API key `PasswordBox` (`RoundedPasswordBoxStyle`, 6 DIP radius) that auto-persists on edit/blur without Save/Clear buttons, alongside Clear Cache. Games cards show artwork, title, Launch and configuration action; Game Launcher cards reserve the title row for the game name and activate across the full card on click or confirm. Hover or keyboard/controller focus on the launch surface reveals a centered 40 DIP accent circle with a contrasting `Lucide.Play` icon over subtly dimmed artwork; hovering the favorite control alone does not reveal Play. Use shared Motion opacity animation, honor reduced motion, and preserve the card dimensions and upper-right favorite button. Favorite stars appear on hover/focus, and selected stars remain visible. Favorite toggling never launches a game. Share the persisted favorite state and synchronize both views. Show full-name tooltips only when hovering a truncated title, after a short delay.
+
+All artwork surfaces use the 460:215 landscape frame (`GameArtworkFrame`). Prefer closely matching source proportions and sufficient resolution; use proportional `Uniform` scaling and a theme-aware `CardBgBrush` letterbox without distortion or cropping. Round/clamp edges precisely, use layout rounding and device-pixel snapping, and avoid opacity masks, blur or expensive render targets. Use bounded, DPI-aware artwork caching, decode off the UI thread where appropriate and invalidate on refresh/replacement.
+
+Games sorts by Name (A–Z) by default; other options are Name (Z–A), Store, Favorites, Recently Added and Last Played. Favorites sorts favorite games first, then by name. Store sorts by store then name. Last Played records successful activation, not launch attempts. Game Launcher defaults to Favorites.
+
+### Game Launcher and Game Tuning
+
+Predator Key + G toggles the same on-demand surface: Game Launcher when idle, Game Tuning during a managed game. Preserve Predator tap and ordinary G input. Escape dismisses; restore valid game focus when appropriate. Exclusive fullscreen may require Alt+Tab. Controller input operates only while the supported surface is active.
+
+Launcher uses 16 outer content margin and 12 grid spacing, three columns, the Games search style, and aligned search/grid edges even with scrolling. Keep balanced bottom spacing. Ctrl+F focuses search. No unnecessary launch buttons, slogans or persistent card borders.
+
+Game Tuning uses a rounded artwork thumbnail and vertically centered game name, one settings card and a full-width Save to Game Profile button with Lucide Save icon. Include Performance Mode, collapsible override switches (`CPU Boost Tuning`, `CPU Power Limits`, `GPU Power Limit`) that inherit the selected mode profile when disabled, and Fan Mode where supported. No telemetry demand, temperatures or overlay toggles. Auto/Max/Custom fan choices match Game Configuration; Custom reuses the selected performance mode's Fans profile. Temporary tuning belongs to the active session, explicit Save persists profile values, and exit restores the pre-game state. Use the existing serialized session coordinator.
+
+### Game Configuration
+
+Modeless, owned by Games, with General / Launch & Detection / Performance tabs. Footer: equal Remove Game and Save actions, no Launch.
+
+| Tab | Content |
+|---|---|
+| General | Display Name; Artwork (larger landscape preview, Automatic/Custom status, source or filename, Browse/Refresh/Reset actions; no empty path field); Install Directory |
+| Launch & Detection | Primary Executable; optional manually added Additional Executables; Launch Target, Arguments, Working Directory and Run as Administrator |
+| Performance | Enable Game Profile; performance mode; collapsible CPU Boost, CPU Power Limits (PL1/PL2 numeric and Tau slider) and GPU Power Limit overrides; Auto/Max/Custom fan selector |
+
+Automatically detect only one primary executable; additional paths are manual and deduplicated. Launch Target displays/follows Primary Executable unless an explicit override or store-specific target exists. Do not persist redundant path values. Keep working-directory folder shortcut inline. Artwork Browse selects a custom image, Refresh retrieves automatic artwork and Reset clears the custom override. Disable Game Profile collapses tuning settings but preserves values and never hides the game or prevents launching.
+
+## 5. Performance overlay
+
+Overlay appearances default to Match Application (following the active application theme) and are independent of application themes: Match Application, Dark, Light, Grey, Predator, Cyberpunk, Terminal, Nord, Mocha, Amber, Ice and Minimal. Dark is true-black. Minimal makes the panel transparent and preserves saved opacity for other appearances. Overlay Settings omits the redundant sample preview and uses a widened theme dropdown (`DropdownMinWidth >= 220` DIP) so Match Application and all six translations render without clipping. The live overlay uses actual measurements.
+
+Use separate CPU cyan and GPU violet for graph traces and matching metric values; shared plots distinguish GPU with a dashed line in both orientations. Keep FPS/frametime immediate. Do not use decorative polling or force GPU wakeups to render UI. Preserve native overlay rendering and demand-driven monitoring.
+
+## 6. Motion
+
+Use `Motion` for shared feedback and `WindowTransition` for window content. Apply state immediately; animate only its presentation. Honor `SystemParameters.ClientAreaAnimation`. One-shot, interruptible animations only; no perpetual effects. Use ease-out for entry/hover/selection fade, ease-in-out for segmented movement and ease-in for hide. Optional 0.97 press scale must not compete with color feedback or change hit targets.
+
+| Interaction | Duration |
+|---|---:|
+| Press | 85 ms |
+| Hover/color | 120 ms |
+| Toggle/underline fade | 150 ms |
+| Dropdown entrance | 150 ms |
+| Content reveal | 165 ms |
+| Window entrance | 185 ms |
+| Window hide | 120 ms |
+
+`Motion.Background` owns a single color transition (brush opacity baked into alpha); commit the authoritative theme brush before clearing the animation clock. Guard against stale completions and restart from the currently displayed color. Do not stack XAML opacity effects on the same animated surface. Keep geometry stable and live telemetry, hardware actions and theme changes responsive.
+
+## 7. Maintenance and review
+
+Use `AGENTS.md` for engineering rules, the Frontend README for ownership conventions, the Localization README for resources, `docs/configuration_json.md` for persistence, and `docs/engineering-references.md` for upstream research. Do not duplicate those documents here. Preserve hardware safety, session restoration, debounced writes and deterministic cleanup.
+
+Scale review to the change. A label or styling edit needs a focused build/visual check; shared controls and behavior changes warrant relevant regression tests. Inspect representative Dark, Light and Glass surfaces, localization, DPI, input states and layout as affected. Do not repeat comprehensive captures or performance benchmarks for unrelated edits. Record observed defects and actual verification limits. Update this document when a deliberate design decision changes; remove superseded rules instead of appending development history.

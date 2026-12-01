@@ -13,6 +13,8 @@ public sealed class ThemedIcon : Control
     {
         ForegroundProperty.OverrideMetadata(typeof(ThemedIcon),
             new FrameworkPropertyMetadata(Brushes.White, FrameworkPropertyMetadataOptions.Inherits | FrameworkPropertyMetadataOptions.AffectsRender));
+        UseLayoutRoundingProperty.OverrideMetadata(typeof(ThemedIcon), new FrameworkPropertyMetadata(true));
+        SnapsToDevicePixelsProperty.OverrideMetadata(typeof(ThemedIcon), new FrameworkPropertyMetadata(true));
     }
 
     public static readonly DependencyProperty DataProperty = DependencyProperty.Register(
@@ -28,6 +30,13 @@ public sealed class ThemedIcon : Control
         new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender, OnSourceChanged));
 
     private ImageBrush? _cachedMask;
+    private Pen? _cachedPen;
+    private Brush? _lastForeground;
+    private Color? _lastForegroundColor;
+    private double _lastStrokeThickness = double.NaN;
+    private MatrixTransform? _cachedTransform;
+    private double _lastWidth = double.NaN;
+    private double _lastHeight = double.NaN;
 
     private static void OnSourceChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
@@ -76,18 +85,36 @@ public sealed class ThemedIcon : Control
             double offsetX = (ActualWidth - LucideViewBoxSize * scale) / 2.0;
             double offsetY = (ActualHeight - LucideViewBoxSize * scale) / 2.0;
 
-            var pen = new Pen(Foreground, StrokeThickness)
+            var foreground = Foreground;
+            var foregroundColor = (foreground as SolidColorBrush)?.Color;
+            var strokeThickness = StrokeThickness;
+            if (_cachedPen == null || !ReferenceEquals(_lastForeground, foreground) ||
+                _lastForegroundColor != foregroundColor || _lastStrokeThickness != strokeThickness)
             {
-                StartLineCap = PenLineCap.Round,
-                EndLineCap = PenLineCap.Round,
-                LineJoin = PenLineJoin.Round
-            };
-            if (pen.CanFreeze) pen.Freeze();
+                _lastForeground = foreground;
+                _lastForegroundColor = foregroundColor;
+                _lastStrokeThickness = strokeThickness;
+                var pen = new Pen(foreground, strokeThickness)
+                {
+                    StartLineCap = PenLineCap.Round,
+                    EndLineCap = PenLineCap.Round,
+                    LineJoin = PenLineJoin.Round
+                };
+                if (pen.CanFreeze) pen.Freeze();
+                _cachedPen = pen;
+            }
 
-            drawingContext.PushTransform(new TranslateTransform(offsetX, offsetY));
-            drawingContext.PushTransform(new ScaleTransform(scale, scale));
-            drawingContext.DrawGeometry(null, pen, geometry);
-            drawingContext.Pop();
+            if (_cachedTransform == null || _lastWidth != ActualWidth || _lastHeight != ActualHeight)
+            {
+                _lastWidth = ActualWidth;
+                _lastHeight = ActualHeight;
+                var transform = new MatrixTransform(scale, 0, 0, scale, offsetX, offsetY);
+                transform.Freeze();
+                _cachedTransform = transform;
+            }
+
+            drawingContext.PushTransform(_cachedTransform);
+            drawingContext.DrawGeometry(null, _cachedPen, geometry);
             drawingContext.Pop();
             return;
         }

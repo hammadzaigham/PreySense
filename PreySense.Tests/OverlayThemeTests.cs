@@ -7,6 +7,46 @@ namespace PreySense.Tests;
 public class OverlayThemeTests
 {
     [TestMethod]
+    public void DefaultTheme_IsMatchApplicationAndResolvesToActiveApplicationTheme()
+    {
+        var overlay = new OverlayConfig();
+        Assert.AreEqual(OverlayTheme.MatchApplication, overlay.Theme);
+
+        var deserialized = JsonSerializer.Deserialize<OverlayConfig>("{}")!;
+        Assert.AreEqual(OverlayTheme.MatchApplication, deserialized.Theme);
+
+        var general = new GeneralConfig { Theme = ApplicationTheme.Nord };
+        var palette = ThemePalettes.Overlay(deserialized.Theme, general);
+        Assert.IsNotNull(palette);
+        Assert.AreEqual(ThemePalettes.Application(ApplicationTheme.Nord).Background, palette.Background);
+        Assert.AreEqual(ThemePalettes.Application(ApplicationTheme.Nord).Accent, palette.Accent);
+    }
+
+    [TestMethod]
+    public void Minimal_IsTransparentWithoutChangingSavedOpacity()
+    {
+        var overlay = new OverlayConfig { BackgroundAlphaPercent = 63, TextAlphaPercent = 78 };
+        overlay.ApplyTheme(OverlayTheme.Minimal);
+        Assert.AreEqual(0, overlay.EffectiveBackgroundAlphaPercent);
+        Assert.AreEqual(78, overlay.TextAlphaPercent);
+        overlay.ApplyTheme(OverlayTheme.Dark);
+        Assert.AreEqual(63, overlay.EffectiveBackgroundAlphaPercent);
+    }
+
+    [TestMethod]
+    public void MatchApplication_UsesTheSelectedApplicationPaletteWithoutChangingEitherPreference()
+    {
+        var general = new GeneralConfig { Theme = ApplicationTheme.Predator };
+        var overlay = new OverlayConfig { Theme = OverlayTheme.MatchApplication };
+        Assert.AreEqual(ThemePalettes.Application(ApplicationTheme.Predator).Accent,
+            ThemePalettes.Overlay(overlay.Theme, general)!.Accent);
+        general.Theme = ApplicationTheme.Light;
+        Assert.AreEqual(ThemePalettes.Application(ApplicationTheme.Light).Background,
+            ThemePalettes.Overlay(overlay.Theme, general)!.Background);
+        Assert.AreEqual(OverlayTheme.MatchApplication, overlay.Theme);
+    }
+
+    [TestMethod]
     [DataRow(OverlayTheme.Dark, 100, "#F5F5F7", "#000000")]
     [DataRow(OverlayTheme.Light, 100, "#17191C", "#F5F5F7")]
     [DataRow(OverlayTheme.Grey, 100, "#F5F5F7", "#161616")]

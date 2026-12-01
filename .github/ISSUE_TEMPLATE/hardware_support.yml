@@ -58,7 +58,7 @@ body:
     attributes:
       label: Logs & Configuration
       description: |
-        Paste relevant excerpts from `%AppData%\PreySense\preysense.json` or `debug.log` (e.g. detected lighting devices, factory calibration, or WMI/EC errors).
+        Paste relevant excerpts from `preysense.json` next to `PreySense.exe` or `debug.log` (e.g. detected lighting devices, factory calibration, or WMI/EC errors). Never paste API keys.
       render: text
     validations:
       required: false

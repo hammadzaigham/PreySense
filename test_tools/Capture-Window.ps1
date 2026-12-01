@@ -60,8 +60,34 @@ foreach ($w in $wins) {
     if ($hBmp -ne [IntPtr]::Zero) {
         try {
             $bmp = [System.Drawing.Image]::FromHbitmap($hBmp)
-            $bmp.Save($targetFile, [System.Drawing.Imaging.ImageFormat]::Png)
-            $bmp.Dispose()
+            try {
+                function HasVisiblePixels([System.Drawing.Bitmap]$image) {
+                    $first = $image.GetPixel(0, 0).ToArgb()
+                    for ($y = 0; $y -lt $image.Height; $y += 3) {
+                        for ($x = 0; $x -lt $image.Width; $x += 3) {
+                            if ($image.GetPixel($x, $y).ToArgb() -ne $first) { return $true }
+                        }
+                    }
+                    return $false
+                }
+                $captureMethod = 'PrintWindow'
+                if (!(HasVisiblePixels $bmp)) {
+                    # Never capture an unrelated foreground window that might contain secrets.
+                    if (!$w.IsVisible -or $w.IsMinimized -or $w.IsOffScreen -or
+                        [PreySense.TestTools.WindowHelper]::GetForegroundWindow() -ne $w.HWnd) {
+                        throw 'PrintWindow returned a uniform image. Screen capture requires the target window to be visible and foreground.'
+                    }
+                    $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+                    try {
+                        $graphics.CopyFromScreen($w.Left + $shadow.Left, $w.Top + $shadow.Top, 0, 0, $bmp.Size)
+                    } finally { $graphics.Dispose() }
+                    if ([PreySense.TestTools.WindowHelper]::GetForegroundWindow() -ne $w.HWnd -or !(HasVisiblePixels $bmp)) {
+                        throw 'Foreground capture did not produce usable window pixels.'
+                    }
+                    $captureMethod = 'ForegroundScreen'
+                }
+                $bmp.Save($targetFile, [System.Drawing.Imaging.ImageFormat]::Png)
+            } finally { $bmp.Dispose() }
             Copy-Item -Path $targetFile -Destination $latestFile -Force
         } finally {
             [PreySense.TestTools.WindowHelper]::DeleteObject($hBmp) | Out-Null
@@ -83,6 +109,7 @@ foreach ($w in $wins) {
             FileUri      = "file:///$fileUri"
             Width        = $capWidth
             Height       = $capHeight
+            Method       = $captureMethod
             ShadowLeft   = $shadow.Left
             ShadowTop    = $shadow.Top
             ShadowRight  = $shadow.Right

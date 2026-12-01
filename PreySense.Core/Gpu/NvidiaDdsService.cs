@@ -251,6 +251,10 @@ namespace PreySense.Gpu
                         );
                     }
 
+                    // NVIDIA can return a generic failure during a read-only status probe.
+                    // Callers already handle unavailable status and report unconfirmed switches.
+                    if (ret == 1) return null;
+
                     if (ret != _lastGetInfoRet || (DateTime.UtcNow - _lastGetInfoLogTime).TotalSeconds >= 30)
                     {
                         _lastGetInfoRet = ret;

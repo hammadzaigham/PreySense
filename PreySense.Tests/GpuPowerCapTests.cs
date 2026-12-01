@@ -304,10 +304,10 @@ public class GpuPowerCapTests
     {
         string root = SolutionRoot();
         string xaml = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml"));
-        Assert.Contains("GPU Power Limit", xaml);
+        Assert.Contains("GPU_Power_Limit", xaml);
         Assert.Contains("SwitchApplyGpuLimits", xaml);
         Assert.Contains("BorderGpuPowerLimit", xaml);
-        Assert.Contains("<controls:SettingSliderRow x:Name=\"RowGpuPowerCap\" Title=\"GPU Power Limit\"", xaml);
+        Assert.Contains("<controls:SettingSliderRow x:Name=\"RowGpuPowerCap\" Title=\"{loc:Translate Power_Limit}\"", xaml);
         Assert.Contains("TickFrequency=\"5\"", xaml);
         Assert.Contains("StepIncrement=\"5\"", xaml);
         Assert.Contains("ShowStepper=\"True\"", xaml);

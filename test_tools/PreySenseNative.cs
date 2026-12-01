@@ -17,6 +17,10 @@ namespace PreySense.TestTools
         public int Width { get; set; }
         public int Height { get; set; }
         public bool IsVisible { get; set; }
+        public bool IsMinimized { get; set; }
+        public bool IsOffScreen { get; set; }
+        public bool IsHung { get; set; }
+        public IntPtr Owner { get; set; }
 
         public WindowInfo()
         {
@@ -27,6 +31,70 @@ namespace PreySense.TestTools
 
     public static class WindowHelper
     {
+        [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr window);
+        [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr window);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint command);
+        [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+        [DllImport("user32.dll")] private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+        [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+        [DllImport("advapi32.dll")] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+        [DllImport("advapi32.dll")] private static extern bool GetTokenInformation(IntPtr token, int type, IntPtr buffer, int length, out int required);
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")]
+        private static extern int GetWindowLong(IntPtr window, int index);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+
+        public static bool IsTopmost(IntPtr window)
+        {
+            const int GwlExStyle = -20;
+            const int WsExTopmost = 0x00000008;
+            return (GetWindowLong(window, GwlExStyle) & WsExTopmost) != 0;
+        }
+
+        public static bool SetTestTopmost(IntPtr window, bool topmost)
+        {
+            const uint NoSize = 0x0001, NoMove = 0x0002, NoActivate = 0x0010, NoOwnerZOrder = 0x0200;
+            return SetWindowPos(window, new IntPtr(topmost ? -1 : -2), 0, 0, 0, 0,
+                NoSize | NoMove | NoActivate | NoOwnerZOrder);
+        }
+
+        public static bool CanReadInputDesktop()
+        {
+            IntPtr desktop = OpenInputDesktop(0, false, 1);
+            if (desktop == IntPtr.Zero) return false;
+            CloseDesktop(desktop);
+            return true;
+        }
+
+        public static string IntegrityLevel(uint pid)
+        {
+            IntPtr process = OpenProcess(0x1000, false, pid);
+            if (process == IntPtr.Zero) return "Unavailable";
+            try
+            {
+                IntPtr token;
+                if (!OpenProcessToken(process, 8, out token)) return "Unavailable";
+                try
+                {
+                    int bytes;
+                    GetTokenInformation(token, 25, IntPtr.Zero, 0, out bytes);
+                    if (bytes <= 0) return "Unavailable";
+                    IntPtr memory = Marshal.AllocHGlobal(bytes);
+                    try
+                    {
+                        if (!GetTokenInformation(token, 25, memory, bytes, out bytes)) return "Unavailable";
+                        string sid = new System.Security.Principal.SecurityIdentifier(Marshal.ReadIntPtr(memory)).Value;
+                        return sid;
+                    }
+                    finally { Marshal.FreeHGlobal(memory); }
+                }
+                finally { CloseHandle(token); }
+            }
+            finally { CloseHandle(process); }
+        }
         [DllImport("user32.dll", SetLastError = true)]
         public static extern IntPtr OpenDesktop(string lpszDesktop, uint dwFlags, bool fInherit, uint dwDesiredAccess);
 
@@ -308,7 +376,7 @@ namespace PreySense.TestTools
                     int w = Math.Max(0, r.Right - r.Left);
                     int h = Math.Max(0, r.Bottom - r.Top);
 
-                    if (w > 50 && h > 50)
+                    if ((w > 50 && h > 50) || !string.IsNullOrEmpty(title))
                     {
                         if (string.IsNullOrEmpty(titleFilter) ||
                             titleFilter == "*" ||
@@ -324,7 +392,11 @@ namespace PreySense.TestTools
                                 Top = r.Top,
                                 Width = w,
                                 Height = h,
-                                IsVisible = IsWindowVisible(hWnd)
+                                IsVisible = IsWindowVisible(hWnd),
+                                IsMinimized = IsIconic(hWnd),
+                                IsOffScreen = MonitorFromWindow(hWnd, 0) == IntPtr.Zero,
+                                IsHung = IsHungAppWindow(hWnd),
+                                Owner = GetWindow(hWnd, 4)
                             });
                         }
                     }
@@ -333,7 +405,7 @@ namespace PreySense.TestTools
             };
 
             // 1. Try enumerating interactive desktop "Default"
-            IntPtr hDesk = OpenDesktop("Default", 0, false, DESKTOP_ALL_ACCESS);
+            IntPtr hDesk = OpenDesktop("Default", 0, false, 0x41); // READOBJECTS | ENUMERATE
             if (hDesk != IntPtr.Zero)
             {
                 try
@@ -369,7 +441,9 @@ namespace PreySense.TestTools
         public static WindowInfo GetWindowInfo(IntPtr hWnd)
         {
             if (hWnd == IntPtr.Zero) return null;
-            var all = FindPreySenseWindows("*");
+            uint pid;
+            if (GetWindowThreadProcessId(hWnd, out pid) == 0) return null;
+            var all = FindWindows(pid, "*");
             for (int i = 0; i < all.Count; i++)
             {
                 if (all[i].HWnd == hWnd) return all[i];

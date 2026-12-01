@@ -318,34 +318,37 @@ public class OverlayAppearanceTests
         string cs = File.ReadAllText(Path.Combine(dir.FullName, "PreySense.Frontend", "Views", "MetricsWindow.xaml.cs"));
         string settingsCs = File.ReadAllText(Path.Combine(dir.FullName, "PreySense.Frontend", "Views", "OverlaySettingsWindow.xaml.cs"));
 
-        Assert.Contains("x:Name=\"RowOverlaySettings\"", xaml);
+        Assert.Contains("x:Name=\"OverlayTabs\"", xaml);
+        Assert.Contains("x:Name=\"PanelAppearanceLayout\"", xaml);
         Assert.Contains("x:Name=\"ButtonAddColumn\"", xaml);
         Assert.DoesNotContain("ButtonAddRow", xaml);
         Assert.DoesNotContain("SlotsHorizontalScroll", xaml);
         Assert.DoesNotContain("ButtonAddSlot", xaml);
-        Assert.Contains("SizeToContent=\"WidthAndHeight\"", xaml);
-        Assert.Contains("DropdownWidth=\"NaN\"", settingsXaml);
-        Assert.DoesNotContain("DropdownGraphPlacement", settingsXaml);
-        Assert.DoesNotContain("GraphPlacement", settingsCs);
-        Assert.Contains("x:Name=\"SliderEntryGap\"", settingsXaml);
-        Assert.Contains("EntryGapPixels", settingsCs);
-        Assert.Contains("x:Name=\"SwitchShowCpuMetrics\"", settingsXaml);
-        Assert.Contains("x:Name=\"SwitchShowGpuMetrics\"", settingsXaml);
-        Assert.Contains("x:Name=\"SwitchShowHeaders\"", settingsXaml);
-        Assert.Contains("SwitchShowLabels", settingsXaml);
+        Assert.Contains("SizeToContent=\"Height\"", xaml);
+        Assert.Contains("DropdownWidth=\"NaN\"", xaml);
+        Assert.DoesNotContain("DropdownGraphPlacement", xaml);
+        Assert.DoesNotContain("GraphPlacement", cs);
+        Assert.Contains("x:Name=\"SliderEntryGap\"", xaml);
+        Assert.Contains("EntryGapPixels", cs);
+        Assert.Contains("x:Name=\"SwitchShowCpuMetrics\"", xaml);
+        Assert.Contains("x:Name=\"SwitchShowGpuMetrics\"", xaml);
+        Assert.Contains("x:Name=\"SwitchShowHeaders\"", xaml);
+        Assert.Contains("SwitchShowLabels", xaml);
         Assert.Contains("ShowLabels", settingsCs);
         Assert.Contains("ShowCpuMetrics", settingsCs);
         Assert.Contains("ShowGpuMetrics", settingsCs);
         Assert.Contains("ShowHeaders", settingsCs);
-        Assert.Contains("Content=\"Light\"", settingsXaml);
-        Assert.DoesNotContain("Content=\"White\"", settingsXaml);
+        Assert.DoesNotContain("OverlayThemePreviewTemplate", settingsXaml);
+        Assert.DoesNotContain("OverlayThemePreviewTemplate", xaml);
+        Assert.DoesNotContain("144 ", File.ReadAllText(Path.Combine(dir.FullName, "PreySense.Frontend", "Styles", "Controls.xaml")));
+        Assert.Contains("DropdownMinWidth=\"200\"", xaml);
         Assert.Contains("HorizontalAlignment = HorizontalAlignment.Stretch", cs);
         Assert.DoesNotContain("Title=\"Style\"", settingsXaml);
         Assert.DoesNotContain("DropdownBackgroundMode", settingsXaml);
         Assert.DoesNotContain("BackgroundMode", settingsCs);
-        Assert.Contains("Title=\"Gap\"", settingsXaml);
-        Assert.DoesNotContain("Title=\"Background\"", settingsXaml);
-        Assert.DoesNotContain("Title=\"Entry Gap\"", settingsXaml);
+        Assert.Contains("Title=\"{loc:Translate Gap}\"", settingsXaml);
+        Assert.DoesNotContain("Title=\"{loc:Translate Background}\"", settingsXaml);
+        Assert.DoesNotContain("Title=\"{loc:Translate Entry_Gap}\"", settingsXaml);
         Assert.Contains("OverlayMetricCoupling", cs);
         Assert.DoesNotContain("ButtonAddRow_Click", cs);
         Assert.DoesNotContain("SlotsHorizontalScroll", cs);
@@ -554,6 +557,8 @@ public class OverlayAppearanceTests
         type.GetField("_showFps", flags)!.SetValue(overlay, false);
         type.GetField("_columnCpu", flags)!.SetValue(overlay, new[] { "Usage", "None" });
         type.GetField("_columnGpu", flags)!.SetValue(overlay, new[] { "None", "Usage" });
+        type.GetField("_slotRows", flags)!.SetValue(overlay, new int?[] { 0, 0 });
+        type.GetField("_slotCols", flags)!.SetValue(overlay, new int?[] { 0, 1 });
         type.GetMethod("ApplyColors", flags)!.Invoke(overlay,
             [new OverlayConfig { BackgroundAlphaPercent = 0, TextAlphaPercent = 100 }]);
         type.GetMethod("ConfigureGraphHistories", flags)!.Invoke(overlay,
@@ -572,13 +577,113 @@ public class OverlayAppearanceTests
         using var graphics = Graphics.FromImage(bitmap);
         overlay.Paint(graphics);
 
-        foreach (int x in new[] { valuesStart / 2, overlay.Width - 2 })
+        foreach (int startX in new[] { valuesStart / 2, overlay.Width - 13 })
         {
-            var pixels = Enumerable.Range(0, bitmap.Height).Select(y => bitmap.GetPixel(x, y)).ToArray();
-            Assert.IsTrue(pixels.Any(pixel => pixel.A >= 128 && pixel.B > pixel.R + 30), "CPU line");
-            Assert.IsTrue(pixels.Any(pixel => pixel.A >= 128 && pixel.R > pixel.B + 30), "GPU line");
-            Assert.IsTrue(pixels.Any(pixel => pixel.A is > 0 and < 100 && pixel.R > pixel.B + 30), "Dim GPU fill");
+            var pixels = from x in Enumerable.Range(startX, 12)
+                         from y in Enumerable.Range(bitmap.Height - 36, 36)
+                         select bitmap.GetPixel(x, y);
+            Assert.IsTrue(pixels.Any(pixel => pixel.A >= 100 && pixel.G > pixel.R + 70), "CPU line");
+            Assert.IsTrue(pixels.Any(pixel => pixel.A >= 100 && pixel.R > pixel.G + 18 && pixel.B > pixel.R + 45), "GPU line");
+            Assert.IsTrue(pixels.Any(pixel => pixel.A is > 0 and < 110 && pixel.B > pixel.G + 45), "Dim GPU fill");
         }
+    }
+
+    [TestMethod]
+    [DataRow(OverlayOrientation.Horizontal)]
+    [DataRow(OverlayOrientation.Vertical)]
+    public void NativeGraphsUseBothPaletteColorsForEveryPreset(OverlayOrientation orientation)
+    {
+        const int scale = 150;
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var type = typeof(HardwareOverlay);
+        using var overlay = new PaintableOverlay();
+        var slots = OverlayConfig.CreateDefaultSlots();
+        foreach (var slot in slots) slot.ShowGraph = true;
+        var metrics = OverlayMetricCoupling.ExpandForLayout(slots, orientation);
+        type.GetField("_orientation", flags)!.SetValue(overlay, orientation);
+        type.GetField("_scalePercent", flags)!.SetValue(overlay, scale);
+        type.GetField("_columns", flags)!.SetValue(overlay, orientation == OverlayOrientation.Horizontal ? slots.Count : 2);
+        type.GetField("_showFps", flags)!.SetValue(overlay, false);
+        type.GetField("_columnCpu", flags)!.SetValue(overlay, metrics.Select(s => s.CpuMetric).ToArray());
+        type.GetField("_columnGpu", flags)!.SetValue(overlay, metrics.Select(s => s.GpuMetric).ToArray());
+        type.GetField("_slotRows", flags)!.SetValue(overlay, metrics.Select(s => s.Row).ToArray());
+        type.GetField("_slotCols", flags)!.SetValue(overlay, metrics.Select(s => s.Column).ToArray());
+        type.GetMethod("ConfigureGraphHistories", flags)!.Invoke(overlay, [metrics]);
+        var histories = (Dictionary<(string Metric, bool Gpu), Queue<float>>)type.GetField("_graphHistories", flags)!.GetValue(overlay)!;
+        foreach (var (key, history) in histories)
+        {
+            float baseline = key.Metric switch
+            {
+                "Voltage" => 1.1f, "Effective Clock" or "Clock" => 3200f, "Fan Speed" => 2400f, _ => 65f
+            };
+            for (int i = 0; i < 60; i++)
+            {
+                // Usage starts with exactly coincident traces. Later samples split the series.
+                float factor = key.Metric == "Usage" && i < 30 ? 1f
+                    : (key.Gpu ? 0.72f : 1.1f) + 0.09f * MathF.Sin(i * 0.24f);
+                history.Enqueue(baseline * factor);
+            }
+        }
+
+        string? captureDirectory = Environment.GetEnvironmentVariable("PREYSENSE_OVERLAY_GRAPH_CAPTURES");
+        GeneralConfig general = ConfigurationService.Instance.GetCurrent().General;
+        foreach (OverlayTheme theme in Enum.GetValues<OverlayTheme>())
+        {
+            var config = new OverlayConfig { BackgroundAlphaPercent = 78 };
+            config.ApplyTheme(theme);
+            type.GetMethod("ApplyColors", flags)!.Invoke(overlay, [config]);
+            overlay.Size = overlay.CalculateOverlaySize(scale);
+            var (cpu, gpu) = ThemePalettes.OverlayGraphs(theme, ThemePalettes.Overlay(theme, general));
+            Assert.AreNotEqual(cpu, gpu, theme.ToString());
+            using var rendered = new Bitmap(overlay.Width, overlay.Height, PixelFormat.Format32bppPArgb);
+            using (var graphics = Graphics.FromImage(rendered))
+                overlay.Paint(graphics);
+
+            Assert.IsTrue(ContainsTraceColor(rendered, ColorTranslator.FromHtml(cpu)), $"{theme} {orientation} CPU");
+            Assert.IsTrue(ContainsTraceColor(rendered, ColorTranslator.FromHtml(gpu)), $"{theme} {orientation} GPU");
+            if (orientation == OverlayOrientation.Vertical)
+            {
+                object layout = type.GetMethod("ComputeOverlayLayout", flags)!.Invoke(overlay, [3f])!;
+                var layoutType = layout.GetType();
+                var panel = (Rectangle)layoutType.GetProperty("TextPanelRect")!.GetValue(layout)!;
+                var panelRows = (int[])layoutType.GetProperty("RowOffsets")!.GetValue(layout)!;
+                // The right portion of this row diverges; the left portion must retain both colors.
+                var gap = (int)layoutType.GetProperty("EntryGap")!.GetValue(layout)!;
+                const int graphHeight = 18 * 3;
+                var overlap = new Rectangle(panel.Left + 4, panel.Top + panelRows[1] - gap - graphHeight,
+                    panel.Width / 2 - 8, graphHeight);
+                Assert.IsTrue(ContainsTraceColor(rendered, ColorTranslator.FromHtml(cpu), overlap), $"{theme} coincident CPU");
+                Assert.IsTrue(ContainsTraceColor(rendered, ColorTranslator.FromHtml(gpu), overlap), $"{theme} coincident GPU");
+            }
+
+            if (string.IsNullOrWhiteSpace(captureDirectory)) continue;
+            Directory.CreateDirectory(captureDirectory);
+            foreach (var (name, color) in new[] { ("bright", Color.FromArgb(230, 234, 240)), ("dark", Color.FromArgb(22, 27, 35)) })
+            {
+                using var composite = new Bitmap(rendered.Width + 24, rendered.Height + 24);
+                using (var graphics = Graphics.FromImage(composite))
+                {
+                    graphics.Clear(color);
+                    graphics.DrawImageUnscaled(rendered, 12, 12);
+                }
+                composite.Save(Path.Combine(captureDirectory, $"{theme}-{orientation}-{name}.png"), ImageFormat.Png);
+            }
+        }
+    }
+
+    private static bool ContainsTraceColor(Bitmap bitmap, Color expected, Rectangle? area = null)
+    {
+        var bounds = Rectangle.Intersect(new Rectangle(0, 0, bitmap.Width, bitmap.Height),
+            area ?? new Rectangle(0, 0, bitmap.Width, bitmap.Height));
+        for (int y = bounds.Top; y < bounds.Bottom; y++)
+            for (int x = bounds.Left; x < bounds.Right; x++)
+            {
+                Color pixel = bitmap.GetPixel(x, y);
+                if (pixel.A >= 125 && Math.Abs(pixel.R - expected.R) <= 22 &&
+                    Math.Abs(pixel.G - expected.G) <= 22 && Math.Abs(pixel.B - expected.B) <= 22)
+                    return true;
+            }
+        return false;
     }
 
     [TestMethod]

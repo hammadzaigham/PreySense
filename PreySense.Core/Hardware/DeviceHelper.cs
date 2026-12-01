@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Diagnostics;
 using System.Management;
 using System.Runtime.InteropServices;
@@ -44,6 +45,59 @@ namespace PreySense.Helpers
         private static extern bool ReadDeviceProperty(IntPtr deviceInfoSet, ref SP_DEVINFO_DATA deviceInfoData,
             int property, out int dataType, byte[] buffer, int bufferSize, out int requiredSize);
 
+        [DllImport("setupapi.dll", EntryPoint = "SetupDiGetDeviceRegistryPropertyW", SetLastError = true)]
+        private static extern bool ReadDevicePropertyRef(IntPtr deviceInfoSet, ref SP_DEVINFO_DATA deviceInfoData,
+            int property, out int dataType, ref byte buffer, int bufferSize, out int requiredSize);
+
+        [DllImport("cfgmgr32.dll")]
+        private static extern int CM_Get_DevNode_Status(out uint status, out uint problem, int device, uint flags);
+
+        [DllImport("cfgmgr32.dll")]
+        private static extern int CM_Disable_DevNode(int device, uint flags);
+
+        [DllImport("cfgmgr32.dll")]
+        private static extern int CM_Enable_DevNode(int device, uint flags);
+
+        public static bool? ReadNvidiaDisplayDisabled() =>
+            WithSingleNvidiaDisplay<bool>(device => CM_Get_DevNode_Status(out _, out uint problem, device, 0) == 0
+                ? problem switch { 0 => false, 22 => true, _ => null }
+                : null);
+
+        public static bool SetNvidiaDisplayEnabled(bool enabled)
+        {
+            int? result = WithSingleNvidiaDisplay<int>(device =>
+                enabled ? CM_Enable_DevNode(device, 0) : CM_Disable_DevNode(device, 0));
+            if (result != 0)
+                throw new InvalidOperationException(result.HasValue
+                    ? $"Windows Configuration Manager returned 0x{result:X}."
+                    : "Windows did not report exactly one NVIDIA display adapter.");
+            lock (PowerStateCacheGate) _cachedPowerStateHwId = null;
+            return true;
+        }
+
+        private static T? WithSingleNvidiaDisplay<T>(Func<int, T?> operation) where T : struct
+        {
+            Guid displayGuid = DisplayClassGuid;
+            IntPtr devices = SetupDiGetClassDevs(ref displayGuid, null, IntPtr.Zero, DIGCF_PRESENT);
+            if (devices == IntPtr.Zero || devices == new IntPtr(-1)) return null;
+            try
+            {
+                var info = new SP_DEVINFO_DATA { cbSize = Marshal.SizeOf<SP_DEVINFO_DATA>() };
+                var ids = new byte[4096];
+                int? device = null;
+                for (int index = 0; SetupDiEnumDeviceInfo(devices, index, ref info); index++)
+                {
+                    if (!ReadDeviceProperty(devices, ref info, 1, out _, ids, ids.Length, out int size) ||
+                        !Encoding.Unicode.GetString(ids, 0, size).Contains("VEN_10DE", StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    if (device.HasValue) return null;
+                    device = info.devInst;
+                }
+                return device.HasValue ? operation(device.Value) : null;
+            }
+            finally { SetupDiDestroyDeviceInfoList(devices); }
+        }
+
         /// <summary>Reads Windows-maintained CM_POWER_DATA; does not query the GPU driver.</summary>
         public static int? GetDisplayDevicePowerState(string hardwareIdSubstring)
         {
@@ -65,6 +119,24 @@ namespace PreySense.Helpers
             return state;
         }
 
+        private static bool ContainsHardwareId(IntPtr devices, ref SP_DEVINFO_DATA info, string hardwareIdSubstring)
+        {
+            Span<byte> stackBuffer = stackalloc byte[1024];
+            if (ReadDevicePropertyRef(devices, ref info, 1, out _, ref MemoryMarshal.GetReference(stackBuffer), stackBuffer.Length, out int size))
+                return MemoryMarshal.Cast<byte, char>(stackBuffer.Slice(0, size & ~1)).Contains(hardwareIdSubstring.AsSpan(), StringComparison.OrdinalIgnoreCase);
+
+            if (Marshal.GetLastWin32Error() != 122 || size is <= 1024 or > 16384)
+                return false;
+
+            byte[] rented = ArrayPool<byte>.Shared.Rent(size);
+            try
+            {
+                return ReadDevicePropertyRef(devices, ref info, 1, out _, ref MemoryMarshal.GetReference(rented.AsSpan()), rented.Length, out size)
+                    && MemoryMarshal.Cast<byte, char>(rented.AsSpan(0, size & ~1)).Contains(hardwareIdSubstring.AsSpan(), StringComparison.OrdinalIgnoreCase);
+            }
+            finally { ArrayPool<byte>.Shared.Return(rented); }
+        }
+
         private static int? QueryDisplayDevicePowerState(string hardwareIdSubstring)
         {
             Guid displayGuid = DisplayClassGuid;
@@ -73,14 +145,12 @@ namespace PreySense.Helpers
             try
             {
                 var info = new SP_DEVINFO_DATA { cbSize = Marshal.SizeOf<SP_DEVINFO_DATA>() };
-                var ids = new byte[4096];
+                Span<byte> power = stackalloc byte[256];
                 for (int index = 0; SetupDiEnumDeviceInfo(devices, index, ref info); index++)
                 {
-                    if (!ReadDeviceProperty(devices, ref info, 1, out _, ids, ids.Length, out int size)) continue;
-                    if (!Encoding.Unicode.GetString(ids, 0, size).Contains(hardwareIdSubstring, StringComparison.OrdinalIgnoreCase)) continue;
-                    var power = new byte[256];
-                    return ReadDeviceProperty(devices, ref info, 0x1E, out _, power, power.Length, out size)
-                        ? DecodeDisplayDevicePowerState(power.AsSpan(0, size)) : null;
+                    if (!ContainsHardwareId(devices, ref info, hardwareIdSubstring)) continue;
+                    return ReadDevicePropertyRef(devices, ref info, 0x1E, out _, ref MemoryMarshal.GetReference(power), power.Length, out int size)
+                        ? DecodeDisplayDevicePowerState(power.Slice(0, size)) : null;
                 }
                 return null;
             }

@@ -65,7 +65,7 @@ namespace PreySense.Tests
             Assert.IsNotNull(config);
             Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, config.SchemaVersion);
             Assert.AreEqual("en-US", config.General.Language);
-            Assert.IsNull(config.General.Theme);
+            Assert.AreEqual(ApplicationTheme.Dark, config.General.Theme);
             Assert.IsNull(config.Tuning.Quiet.CpuPl1Watts);
             Assert.IsNull(config.Tuning.Quiet.CpuPl2Watts);
             Assert.IsNull(config.Tuning.Turbo.CpuPl1Watts);

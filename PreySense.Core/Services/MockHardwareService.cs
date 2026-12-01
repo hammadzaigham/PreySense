@@ -16,7 +16,7 @@ namespace PreySense.Core.Services
 
         public event EventHandler<byte>? PowerModeChanged;
 
-        public PowerSourceKind GetPowerSource() => PowerSourceKind.Ac;
+        public virtual PowerSourceKind GetPowerSource() => PowerSourceKind.Ac;
 
         public HardwareTelemetry GetCurrentTelemetry()
         {
@@ -34,7 +34,7 @@ namespace PreySense.Core.Services
             return telemetry;
         }
 
-        public bool SetPowerMode(byte mode)
+        public virtual bool SetPowerMode(byte mode)
         {
             _powerMode = mode;
             PowerModeChanged?.Invoke(this, mode);

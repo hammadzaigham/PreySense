@@ -117,11 +117,8 @@ public partial class MainViewModel
             if (_fanCpuMaxRpm == clamped) return;
             _fanCpuMaxRpm = clamped;
             OnPropertyChanged();
-            _ = Task.Run(() =>
-            {
-                try { PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.Fans.CpuMaxRpm = clamped); }
-                catch (Exception ex) { AppLogger.Log($"CPU max RPM preference save failed: {ex.Message}"); }
-            });
+            try { PreySense.Core.Configuration.ConfigurationService.Instance.ScheduleUpdate(cfg => cfg.Fans.CpuMaxRpm = clamped); }
+            catch (Exception ex) { AppLogger.Log($"CPU max RPM preference save failed: {ex.Message}"); }
         }
     }
 
@@ -139,11 +136,8 @@ public partial class MainViewModel
             if (_fanGpuMaxRpm == clamped) return;
             _fanGpuMaxRpm = clamped;
             OnPropertyChanged();
-            _ = Task.Run(() =>
-            {
-                try { PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.Fans.GpuMaxRpm = clamped); }
-                catch (Exception ex) { AppLogger.Log($"GPU max RPM preference save failed: {ex.Message}"); }
-            });
+            try { PreySense.Core.Configuration.ConfigurationService.Instance.ScheduleUpdate(cfg => cfg.Fans.GpuMaxRpm = clamped); }
+            catch (Exception ex) { AppLogger.Log($"GPU max RPM preference save failed: {ex.Message}"); }
         }
     }
 
@@ -317,23 +311,24 @@ public partial class MainViewModel
                 UpdateFanDemand();
                 return;
             }
-            _runningFanProfile = FanCurveStorage.Load(mode);
-            _runningFanProfile.UseSlider = FanCustomUseSlider;
-            _runningFanProfileMode = mode;
-            _hw.InvalidateFanTargets();
-            _fanModeSettlesAt = Environment.TickCount64 + 3000;
-            _fanControllerState = _runningFanProfile.ControlMode == FanControlMode.Custom
-                ? (_runningFanProfile.UseSlider ? FanControllerState.ManualDuty : FanControllerState.Settling)
-                : FanControllerState.Inactive;
-            if (!RequiresFanTemperatures)
-            {
-                UpdateFanDemand();
-                ProcessFanCurves(default);
-                return;
-            }
-            UpdateFanDemand();
-            // Custom fan control waits for the next shared sample.
+            var profile = FanCurveStorage.Load(mode);
+            profile.UseSlider = FanCustomUseSlider;
+            ApplyRunningFanProfile(mode, profile);
         }
+    }
+
+    private void ApplyRunningFanProfile(byte mode, FanCurveProfile profile)
+    {
+        ResetFanFollower();
+        _runningFanProfile = profile;
+        _runningFanProfileMode = mode;
+        _hw.InvalidateFanTargets();
+        _fanModeSettlesAt = Environment.TickCount64 + 3000;
+        if (RequiresFanTemperatures)
+            _fanControllerState = FanControllerState.Settling;
+        UpdateFanDemand();
+        if (!RequiresFanTemperatures)
+            ProcessFanCurves(default);
     }
 
     private void ReleaseCustomFans()
@@ -363,7 +358,6 @@ public partial class MainViewModel
                 throw new InvalidOperationException("Fan settings could not be applied.");
         }
         DiagnosticMessage = "Fan settings saved; following the selected mode.";
-        NotifyGameBarStateChanged("FanModeChanged");
     }
 
     public async Task ApplyManualFanDutyAsync(byte mode, FanCurveProfile snapshot)
@@ -403,7 +397,6 @@ public partial class MainViewModel
             });
             string name = ProfileManager.ModeToProfileName(mode);
             DiagnosticMessage = applied ? $"{name} fan speed set ({cpu}% / {gpu}%)." : $"{name} fan speeds saved.";
-            if (applied) NotifyGameBarStateChanged("FanModeChanged");
         }
         finally { ExitModeSwitchGate(); }
     }

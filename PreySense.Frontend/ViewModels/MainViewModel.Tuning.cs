@@ -47,26 +47,6 @@ namespace PreySense.Frontend.ViewModels
         // Driver tuning enable policy
         [ObservableProperty] private bool _isHardwareTuningEnabled = false;
 
-        // Master tuning control toggles persisted in PreySenseConfig
-        [ObservableProperty] private bool _enableCpuPowerLimitControl = true;
-        [ObservableProperty] private bool _enableGpuPowerLimitControl = true;
-        [ObservableProperty] private bool _enableCpuBoostTuningControl = true;
-
-        private void PersistTuningFlag(Action<PreySense.Core.Configuration.TuningConfig> update)
-        {
-            try { TuningStore.Update(cfg => update(cfg.Tuning)); }
-            catch (Exception ex) { AppLogger.Log($"[Tuning] Could not persist setting: {ex.Message}"); }
-        }
-
-        partial void OnEnableCpuBoostTuningControlChanged(bool value) =>
-            PersistTuningFlag(tuning => tuning.EnableCpuBoostTuningControl = value);
-
-        partial void OnEnableCpuPowerLimitControlChanged(bool value) =>
-            PersistTuningFlag(tuning => tuning.EnableCpuPowerLimitControl = value);
-
-        partial void OnEnableGpuPowerLimitControlChanged(bool value) =>
-            PersistTuningFlag(tuning => tuning.EnableGpuPowerLimitControl = value);
-
         // Per-mode power limits
         [ObservableProperty] private int _customQuietPl1 = CpuPowerLimitConfiguration.FactoryQuietPl1;
         [ObservableProperty] private int _customQuietPl2 = CpuPowerLimitConfiguration.FactoryQuietPl2;
@@ -82,9 +62,23 @@ namespace PreySense.Frontend.ViewModels
         public void RefreshLocalizedText()
         {
             OnPropertyChanged(nameof(UsbChargingStatus));
+            OnPropertyChanged(nameof(AdapterPowerLimitStatus));
+            OnPropertyChanged(nameof(AdapterPowerLimitTitle));
             OnPropertyChanged(nameof(EcoOrQuietModeName));
             OnPropertyChanged(nameof(GameCpuBoostNames));
+            OnPropertyChanged(nameof(GpuOverrideWarningText));
             UpdateModeName(ActivePowerMode);
+        }
+
+        private void OnLanguageChanged(object? sender, EventArgs e)
+        {
+            if (_disposed) return;
+            if (!_dispatcher.CheckAccess())
+            {
+                _dispatcher.BeginInvoke(() => OnLanguageChanged(sender, e));
+                return;
+            }
+            RefreshLocalizedText();
         }
 
     }

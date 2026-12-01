@@ -1,6 +1,8 @@
 # Third-Party Notices
 
-PreySense incorporates or bundles the following third-party open-source components:
+PreySense incorporates or bundles the following third-party open-source components.
+
+Research-only acknowledgments that did **not** contribute source code are listed in the README Acknowledgments and are omitted here.
 
 ## Lucide Icons
 

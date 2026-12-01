@@ -10,7 +10,9 @@ public enum GameStorePlatform
 {
     Epic,
     Gog,
-    Xbox
+    Xbox,
+    Steam,
+    Standalone
 }
 
 /// <summary>
@@ -34,9 +36,11 @@ public sealed class StoreGameEntry
 
     public GameProfile ToGameProfile() => new()
     {
+        Store = Platform,
+        StoreId = StoreId,
         DisplayName = Name,
         ExecutablePath = PrimaryExecutablePath ?? string.Empty,
-        RuntimeExecutables = CandidateExecutables.ToList(),
+        RuntimeExecutables = new List<string>(),
         LaunchTarget = !string.IsNullOrWhiteSpace(LaunchTarget) ? LaunchTarget : PrimaryExecutablePath,
         LaunchArguments = LaunchArguments,
         WorkingDirectory = !string.IsNullOrWhiteSpace(WorkingDirectory)
@@ -617,6 +621,49 @@ public sealed class GogLibraryImporter
             AlreadyExists = existingId != null,
             ExistingProfileId = existingId
         };
+    }
+
+    internal static void RecoverLegacyStoreIdentity(GameProfile profile)
+    {
+        // The legacy GOG importer stored the install root and executable but omitted the store ID.
+        if (profile.Store.HasValue || profile.EffectiveStore != GameStorePlatform.Standalone ||
+            profile.InstallDirectory is not { } installDirectory || !Path.IsPathFullyQualified(installDirectory) ||
+            string.IsNullOrEmpty(profile.ExecutablePath) || !Path.IsPathFullyQualified(profile.ExecutablePath) ||
+            string.IsNullOrWhiteSpace(profile.LaunchTarget))
+            return;
+
+        string executable = GameProfileStore.NormalizeExecutablePath(profile.ExecutablePath);
+        if (executable.Length == 0 || !string.Equals(executable,
+                GameProfileStore.NormalizeExecutablePath(profile.LaunchTarget), StringComparison.OrdinalIgnoreCase))
+            return;
+
+        string? matchedId = null;
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(installDirectory, "goggame-*.info", SearchOption.TopDirectoryOnly))
+            {
+                var info = ParseGogInfoJson(File.ReadAllText(file));
+                if (info is null ||
+                    !string.Equals(Path.GetFileName(file), $"goggame-{info.GameId}.info", StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(executable, ResolveGogExecutablePath(installDirectory, null, info.RelativeExecutablePath),
+                        StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (matchedId is not null && !string.Equals(matchedId, info.GameId, StringComparison.OrdinalIgnoreCase))
+                    return;
+                matchedId = info.GameId;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return;
+        }
+
+        if (matchedId is not null)
+        {
+            profile.Store = GameStorePlatform.Gog;
+            profile.StoreId = matchedId;
+        }
     }
 
     private static string? ResolveGogExecutablePath(string installDir, string? regExe, string? infoRelExe)

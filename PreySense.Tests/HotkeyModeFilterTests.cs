@@ -7,6 +7,36 @@ namespace PreySense.Tests;
 public class HotkeyModeFilterTests
 {
     [TestMethod]
+    public void PredatorGConsumesBothEdgesAndRepeatsUntilGIsReleased()
+    {
+        int dashboard = 0, gaming = 0;
+        using var hook = new KeyboardHook(() => dashboard++, null, null, null, null, () => gaming++, startHook: false);
+        long tick = 0;
+        bool Predator(bool down) => hook.ProcessKeyEvent(0xFF, 0x75, down, !down, ++tick);
+        bool G(bool down) => hook.ProcessKeyEvent(0x47, 0x22, down, !down, ++tick);
+
+        Assert.IsFalse(G(true));
+        Predator(true);
+        Assert.IsFalse(G(true));
+        Assert.IsFalse(G(false));
+        Predator(false);
+        Assert.AreEqual(1, dashboard);
+        Assert.AreEqual(0, gaming);
+
+        Predator(true);
+        Assert.IsTrue(G(true));
+        tick += 6000;
+        Assert.IsTrue(G(true));
+        Predator(false);
+        Assert.IsTrue(G(true));
+        Assert.IsTrue(G(false));
+        Assert.IsFalse(G(true));
+        Assert.IsFalse(G(false));
+        Assert.AreEqual(1, dashboard);
+        Assert.AreEqual(1, gaming);
+    }
+
+    [TestMethod]
     public void OrdinaryNumberOneAndLettersAreNotBrightnessEvents()
     {
         Assert.IsFalse(KeyboardHook.IsBrightnessKey(0x31, 0x02));

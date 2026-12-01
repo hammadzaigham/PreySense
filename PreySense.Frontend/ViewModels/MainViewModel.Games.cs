@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PreySense.Core.Configuration;
@@ -14,11 +14,11 @@ public partial class MainViewModel
     public ObservableCollection<string> ScanDirectories { get; } = new();
     public double GameListHeight => 5 * 32 + 2;
     public IReadOnlyList<string> GameModeNames => ProfileManager.SourceProfileNames;
-    public IReadOnlyList<string> GameCpuBoostNames => CpuBoostModeNames.Select(LocalizationService.Translate).ToArray();
+    public IReadOnlyList<string> GameCpuBoostNames => CpuBoostModeNames.Select(LocalizationService.Get).ToArray();
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FooterBottomRowColumns))]
-    private bool _isGameModeEnabled;
-    public int FooterBottomRowColumns => IsGameModeEnabled ? 3 : 2;
+    private bool _isGameModeEnabled = true;
+    public int FooterBottomRowColumns => 3;
     [ObservableProperty] private bool _artworkCacheEnabled = true;
     [ObservableProperty] private bool _showGamePerformanceModeControl = true;
     [ObservableProperty] private bool _showGameCpuBoostControl = true;
@@ -31,8 +31,10 @@ public partial class MainViewModel
     public bool HasSelectedGameProfile => SelectedGameProfile != null;
     private GameLaunchWatcher? _gameLaunchWatcher;
     private int _gameWatcherRevision;
-    private readonly GameModeSession _gameModeSession = new();
-    private readonly ExclusiveGameSession _exclusiveGameSession = new();
+    internal GameModeSession GameModeSession => _exclusiveGameSession.Mode;
+    internal bool IsExclusiveGameSessionActive => _exclusiveGameSession.IsActive;
+    internal GameSessionCoordinator ExclusiveGameSession => _exclusiveGameSession;
+    private readonly GameSessionCoordinator _exclusiveGameSession = new();
     private bool _loadingGameProfile;
     private bool _gameModeReady;
     private bool _gameModeStopping;
@@ -42,8 +44,8 @@ public partial class MainViewModel
     {
         if (_disposed || _gameModeReady) return;
         var saved = ConfigurationService.Instance.GetCurrent().Games ?? new();
-        IsGameModeEnabled = saved.Enabled;
-        ArtworkCacheEnabled = saved.ArtworkCacheEnabled;
+        IsGameModeEnabled = true;
+        ArtworkCacheEnabled = true;
         ShowGamePerformanceModeControl = saved.ShowPerformanceModeControl;
         ShowGameCpuBoostControl = saved.ShowCpuBoostControl;
         ShowGameCpuPowerLimitControl = saved.ShowCpuPowerLimitControl;
@@ -52,7 +54,11 @@ public partial class MainViewModel
         foreach (string dir in saved.ScanDirectories ?? [])
             if (!string.IsNullOrWhiteSpace(dir)) ScanDirectories.Add(dir);
         foreach (var profile in saved.Profiles ?? [])
-            if (profile != null && ProfileManager.IsSupportedMode(profile.PowerMode)) GameProfiles.Add(profile.Copy());
+        {
+            if (profile is null) continue;
+            // Preserve unsupported PowerMode profiles in the collection so later saves do not delete them.
+            GameProfiles.Add(profile.Copy());
+        }
         SelectedGameProfile = GameProfiles.FirstOrDefault();
         OnPropertyChanged(nameof(GameListHeight));
         _gameModeReady = true;
@@ -102,34 +108,34 @@ public partial class MainViewModel
 
             if (_gameLaunchWatcher != null)
             {
-                await _gameLaunchWatcher.UpdateProfilesAsync(profiles, IsGameModeEnabled);
-                if (!IsGameModeEnabled)
-                {
-                    _gameLaunchWatcher.Dispose();
-                    _gameLaunchWatcher = null;
-                }
+                await _gameLaunchWatcher.UpdateProfilesAsync(profiles, enabled: true);
                 return;
             }
 
-            if (!IsGameModeEnabled || !profiles.Any(profile => profile.Enabled))
+            if (!profiles.Any(profile => profile.Enabled))
                 return;
 
             _gameLaunchWatcher = new GameLaunchWatcher(
                 () => profiles,
                 (profile, context) => RunOnDispatcherAsync(async () =>
                 {
-                    if (_disposed || _gameModeStopping || !IsGameModeEnabled || revision != _gameWatcherRevision) return;
+                    if (_disposed || _gameModeStopping || !_gameModeReady) return;
                     await StartExclusiveGameSessionAsync(profile, context);
                 }),
                 () => RunOnDispatcherAsync(async () =>
                 {
-                    if (revision == _gameWatcherRevision && !_disposed && !_gameModeStopping)
+                    if (_gameModeReady && !_disposed && !_gameModeStopping)
                         await EndExclusiveGameSessionAsync();
                 }),
                 invokeOnHookThread: action =>
                 {
                     if (_dispatcher == null || _dispatcher.CheckAccess()) action();
                     else _dispatcher.Invoke(action);
+                },
+                onHandoff: async (previousPid, context) =>
+                {
+                    await _exclusiveGameSession.ExecuteAsync(() => Task.FromResult(
+                        _exclusiveGameSession.TryHandoff(previousPid, context.ProcessId, context.StartTimeUtc, context.ExecutablePath)));
                 });
         }
         catch (Exception ex) { AppLogger.Error($"Game mode watcher update failed: {ex}"); }
@@ -177,107 +183,181 @@ public partial class MainViewModel
 
     internal async Task<bool> StartExclusiveGameSessionAsync(GameProfile profile, GameLaunchContext context)
     {
-        var globalSnapshot = CaptureGlobalTuningSnapshot();
+        return await _exclusiveGameSession.ExecuteAsync(() => ActivateGameSessionAsync(profile, context));
+    }
+
+    /// <summary>
+    /// After Quick Launch / Games Launch starts a process, activate the exclusive session by PID
+    /// when available; otherwise fall back to a foreground re-check so Predator+G can open Game Tuning.
+    /// </summary>
+    internal async Task NotifyGameLaunchedAsync(GameProfile profile, uint? processId)
+    {
+        if (_disposed || _gameModeStopping || !_gameModeReady || _gameLaunchWatcher is null)
+            return;
+
+        if (processId is > 0 and not 4)
+        {
+            string? hint = string.IsNullOrWhiteSpace(profile.ExecutablePath) ? profile.LaunchTarget : profile.ExecutablePath;
+            if (await _gameLaunchWatcher.TryActivateKnownProcessAsync(processId.Value, hint).ConfigureAwait(true))
+                return;
+        }
+
+        await _gameLaunchWatcher.EvaluateForegroundNowAsync().ConfigureAwait(true);
+    }
+
+    private async Task<bool> ActivateGameSessionAsync(GameProfile profile, GameLaunchContext context)
+    {
+        if (!profile.Enabled || _disposed || _gameModeStopping)
+            return false;
+        if (_exclusiveGameSession.Phase == GameSessionPhase.RecoveryRequired &&
+            !await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None))
+            return false;
+
+        var globalSnapshot = CaptureGlobalTuningSnapshot() with
+        {
+            CpuBoostPolicy = await Task.Run(GameBoostPolicyReader ?? WindowsCpuBoostPolicy.Read)
+        };
+        if (_disposed || _gameModeStopping)
+            return false;
         if (!_exclusiveGameSession.TryBegin(profile, context.ProcessId, context.StartTimeUtc, context.ExecutablePath, globalSnapshot))
             return false;
 
         bool applied = await ApplyGameProfileWithOverridesAsync(profile);
         if (!applied)
         {
-            _exclusiveGameSession.End();
+            if (_activeGameTuning.HasValue)
+                await RestoreFailedActivationAsync();
+            else
+                _exclusiveGameSession.End();
             return false;
         }
 
-        if (profile.ApplyFanSettings)
+        try
         {
-            var fanMode = Enum.IsDefined((FanControlMode)profile.FanMode)
-                ? (FanControlMode)profile.FanMode
-                : FanControlMode.Auto;
-            try
-            {
-                await ApplyTemporaryFanModeAsync(
-                    profile.PowerMode,
-                    fanMode,
-                    profile.ManualCpuFanPercent,
-                    profile.ManualGpuFanPercent,
-                    CancellationToken.None);
-            }
-            catch (Exception ex)
-            {
-                AppLogger.Error($"Game profile fan settings failed: {ex.Message}");
-            }
+            await ApplyTemporaryFanModeAsync(profile.PowerMode, profile.FanMode, CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Game profile fan mode failed: {ex.Message}");
+            GameModeStatus = LocalizationService.Get("Could_not_apply");
+            await RestoreFailedActivationAsync();
+            return false;
         }
 
-        _temporaryGpuPowerLimitWatts = profile.ApplyGpuLimits ? profile.GpuPowerCapWatts : null;
         GameModeStatus = profile.DisplayName;
-        NotifyGameBarStateChanged("GameSessionStarted");
+        _exclusiveGameSession.CompleteActivation();
+        MarkGamePlayed(profile);
+        QuickTuningSessionChanged?.Invoke();
         return true;
+    }
+
+    private void MarkGamePlayed(GameProfile profile)
+    {
+        var stamp = DateTimeOffset.UtcNow;
+        profile.LastPlayedUtc = stamp;
+        if (GameProfiles is null)
+            return;
+        var match = GameProfiles.FirstOrDefault(candidate => candidate.Id == profile.Id);
+        if (match is not null)
+            match.LastPlayedUtc = stamp;
+        SaveGameProfiles();
+    }
+
+    private async Task RestoreFailedActivationAsync()
+    {
+        string activationError = GameModeStatus;
+        if (await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None))
+            GameModeStatus = activationError;
     }
 
     internal async Task<bool> EndExclusiveGameSessionAsync()
     {
-        bool restored = await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None);
-        NotifyGameBarStateChanged("GameSessionEnded");
+        _exclusiveGameSession.RequestEnd();
+        QuickTuningSessionChanged?.Invoke();
+        return await _exclusiveGameSession.ExecuteAsync(() =>
+            RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None));
+    }
+
+    private async Task<bool> RestoreGlobalTuningSnapshotAsync(bool endSession, CancellationToken cancellationToken)
+    {
+        bool restored = await _exclusiveGameSession.RestoreAsync(
+            () => ApplyGlobalTuningSnapshotAsync(cancellationToken), endSession);
+        if (restored && !_exclusiveGameSession.IsActive)
+        {
+            _quickTuningEdits = new();
+            _quickTuningBoostPolicyMayHaveChanged = false;
+            await RunOnDispatcherAsync(() => GameModeStatus = "");
+        }
         return restored;
     }
 
-    internal async Task<bool> RestoreGlobalTuningSnapshotAsync(bool endSession, CancellationToken cancellationToken)
+    private async Task<bool> ApplyGlobalTuningSnapshotAsync(CancellationToken cancellationToken)
     {
-        var snapshot = endSession ? _exclusiveGameSession.End() : _exclusiveGameSession.CapturedGlobalConfig;
-        _temporaryGpuPowerLimitWatts = null;
+        var snapshot = _exclusiveGameSession.CapturedGlobalConfig;
+        if (!_exclusiveGameSession.IsActive)
+            return true;
+        if (_disposed || _gameModeStopping)
+            return false;
 
-        bool cleaned = true;
-        if (_activeGameTuning.HasValue)
+        try
         {
-            cleaned = await RestoreModeAfterGameAsync(ignoreManualModeChange: true);
-        }
-        else if (snapshot != null && !_disposed && !_gameModeStopping)
-        {
-            if (await TryEnterModeSwitchGateAsync())
+            if (_activeGameTuning.HasValue)
             {
+                if (!await RestoreModeAfterGameAsync(ignoreManualModeChange: true))
+                    return false;
+            }
+            else if (snapshot != null)
+            {
+                if (!await TryEnterModeSwitchGateAsync())
+                    return false;
                 try
                 {
-                    if (PeekPendingOrActiveMode() != snapshot.PowerMode)
-                        cleaned &= await SwitchGameModeAsync(snapshot.PowerMode);
+                    if (PeekPendingOrActiveMode() != snapshot.PowerMode && !await SwitchGameModeAsync(snapshot.PowerMode))
+                        throw new InvalidOperationException("Could not restore the previous power mode.");
                 }
                 finally { ExitModeSwitchGate(); }
             }
-        }
 
-        if (snapshot != null && !_disposed && !_gameModeStopping)
-        {
-            if (IsHardwareTuningEnabled)
+            if (snapshot != null)
             {
-                var restoreReq = new DriverTuningRequest(
-                    snapshot.PowerMode,
-                    snapshot.CpuPl1Watts,
-                    snapshot.CpuPl2Watts,
-                    snapshot.CpuTauSeconds,
-                    ApplyCpuLimits: true,
-                    GpuPowerCapWatts: snapshot.GpuPowerLimitWatts,
-                    ManageGpuPowerCap: EnableGpuPowerLimitControl);
-                await Task.Run(() => ExecuteRequestedTuning(restoreReq), cancellationToken);
+                if (IsHardwareTuningEnabled)
+                {
+                    var request = new DriverTuningRequest(
+                        snapshot.PowerMode,
+                        snapshot.CpuPl1Watts,
+                        snapshot.CpuPl2Watts,
+                        snapshot.CpuTauSeconds,
+                        ApplyCpuLimits: true,
+                        GpuPowerCapWatts: snapshot.GpuPowerLimitWatts,
+                        ManageGpuPowerCap: true);
+                    var result = await Task.Run(() => ExecuteRequestedTuning(request), cancellationToken);
+                    if (!result.Success)
+                        throw new InvalidOperationException(result.Status);
+                }
+
+                if (!await Task.Run(() => snapshot.CpuBoostPolicy is { } policy && _quickTuningBoostPolicyMayHaveChanged
+                        ? (GameBoostPolicyRestorer ?? WindowsCpuBoostPolicy.Restore)(policy)
+                        : (CpuBoostWriter ?? PowerLimitController.SetCpuBoost)(snapshot.CpuBoostMode), cancellationToken))
+                    throw new InvalidOperationException("Could not restore the previous CPU boost mode.");
+
+                await ApplyTemporaryFanModeAsync(snapshot.PowerMode, snapshot.FanMode, cancellationToken, snapshot);
+                await RunOnDispatcherAsync(() =>
+                {
+                    Pl1Watts = snapshot.CpuPl1Watts;
+                    Pl2Watts = snapshot.CpuPl2Watts;
+                    TauSeconds = snapshot.CpuTauSeconds;
+                    CpuBoostMode = snapshot.CpuBoostMode;
+                });
             }
 
-            await Task.Run(() => (CpuBoostWriter ?? PowerLimitController.SetCpuBoost)(snapshot.CpuBoostMode), cancellationToken);
-            await RunOnDispatcherAsync(() =>
-            {
-                Pl1Watts = snapshot.CpuPl1Watts;
-                Pl2Watts = snapshot.CpuPl2Watts;
-                TauSeconds = snapshot.CpuTauSeconds;
-                CpuBoostMode = snapshot.CpuBoostMode;
-            });
-
-            await Task.Run(RestoreFanMode, cancellationToken);
+            return true;
         }
-
-        if (endSession)
+        catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            _exclusiveGameSession.ClearTemporaryOverrides();
-            await RunOnDispatcherAsync(() => GameModeStatus = "");
+            AppLogger.Error($"Game tuning restoration failed: {ex}");
+            await RunOnDispatcherAsync(() => GameModeStatus = ex.Message);
+            return false;
         }
-
-        return cleaned;
     }
 
     internal Task<bool> RestoreModeAfterGameAsync() => RestoreModeAfterGameAsync(ignoreManualModeChange: false);
@@ -290,14 +370,14 @@ public partial class MainViewModel
             byte current = PeekPendingOrActiveMode();
             byte? restore = ignoreManualModeChange
                 ? (_exclusiveGameSession.CapturedGlobalConfig?.PowerMode ?? GameRestoreMode(current))
-                : _gameModeSession.RestoreMode(current);
+                : GameModeSession.RestoreMode(current);
             bool hadTuning = _activeGameTuning.HasValue;
             // A manual/AC mode takes precedence, but an inactive game GPU table still
             // needs its original bytes restored before leaving that mode behind.
             bool cleaned = await RestoreActiveGameTuningAsync(
                 ignoreManualModeChange ? (restore ?? current) : GameRestoreMode(current));
             if (!hadTuning && restore is byte mode) cleaned &= await SwitchGameModeAsync(mode);
-            if (cleaned) { _gameModeSession.End(current); GameModeStatus = ""; }
+            if (cleaned) { GameModeSession.End(current); GameModeStatus = ""; }
             return cleaned;
         }
         finally { ExitModeSwitchGate(); }
@@ -310,7 +390,6 @@ public partial class MainViewModel
         ++_gameWatcherRevision;
         _gameLaunchWatcher?.Dispose();
         _gameLaunchWatcher = null;
-        _exclusiveGameSession?.End();
     }
 
     public async Task PrepareGameModeShutdownAsync()
@@ -319,15 +398,24 @@ public partial class MainViewModel
         _gameModeReady = false;
         _gameLaunchWatcher?.Dispose();
         _gameLaunchWatcher = null;
+        _exclusiveGameSession.RequestEnd();
+        QuickTuningSessionChanged?.Invoke();
         try
         {
-            bool restored = _exclusiveGameSession?.IsActive == true
-                ? await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None)
-                : await RestoreModeAfterGameAsync();
+            bool restored = await _exclusiveGameSession.ExecuteAsync(async () =>
+            {
+                try
+                {
+                    return _exclusiveGameSession.IsActive
+                        ? await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None)
+                        : await RestoreModeAfterGameAsync();
+                }
+                finally { StopGameMode(); }
+            });
             if (!restored)
                 AppLogger.Error($"Game tuning shutdown restoration incomplete: {GameModeStatus}");
         }
-        finally { StopGameMode(); }
+        catch (Exception ex) { AppLogger.Error($"Game tuning shutdown restoration failed: {ex}"); }
     }
 
     partial void OnSelectedGameProfileChanged(GameProfile? value)
@@ -354,40 +442,37 @@ public partial class MainViewModel
         if (!_loadingGameProfile && SelectedGameProfile != null) SelectedGameProfile.Enabled = value;
     }
 
-    private void SaveGameProfiles() => ConfigurationService.Instance.Update(config =>
+    private void SaveGameProfiles(IEnumerable<GameProfile>? profiles = null) => ConfigurationService.Instance.Update(config =>
     {
         var prev = config.Games;
         config.Games = new()
         {
-            Enabled = IsGameModeEnabled,
-            ArtworkCacheEnabled = ArtworkCacheEnabled,
-            EnableGameBarIpc = prev?.EnableGameBarIpc ?? true,
+            Enabled = true,
+            ArtworkCacheEnabled = true,
             SteamGridDbApiKey = prev?.SteamGridDbApiKey,
+            SteamGridDbApiKeyProtected = prev?.SteamGridDbApiKeyProtected,
             ShowPerformanceModeControl = ShowGamePerformanceModeControl,
             ShowCpuBoostControl = ShowGameCpuBoostControl,
             ShowCpuPowerLimitControl = ShowGameCpuPowerLimitControl,
             ShowGpuPowerLimitControl = ShowGameGpuPowerLimitControl,
             ScanDirectories = ScanDirectories.Where(d => !string.IsNullOrWhiteSpace(d)).Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-            Profiles = GameProfiles.Select(profile => profile.Copy()).ToList()
+            Profiles = (profiles ?? GameProfiles).Select(profile => profile.Copy()).ToList()
         };
     });
 
     [RelayCommand]
     public void AddGameProfile()
     {
-        bool previousSuppression = App.SuppressAutoHide;
-        App.SuppressAutoHide = true;
-        try
+        using (Services.AutoHideScope.Enter())
         {
             var picker = new Microsoft.Win32.OpenFileDialog
             {
-                Title = LocalizationService.Translate("Select a game executable"),
+                Title = LocalizationService.Get("Select_a_game_executable"),
                 Filter = "Executable (*.exe)|*.exe", CheckFileExists = true
             };
             if (picker.ShowDialog() != true) return;
             AddGameProfilePath(picker.FileName);
         }
-        finally { App.SuppressAutoHide = previousSuppression; }
     }
 
     internal GameProfile? AddGameProfilePath(string executablePath)
@@ -407,11 +492,12 @@ public partial class MainViewModel
             InstallDirectory = metadata.WorkingDirectory
         };
         PopulateDefaultTuning(profile);
+        profile.DateAddedUtc = DateTimeOffset.UtcNow;
         GameProfiles.Add(profile);
         OnPropertyChanged(nameof(GameListHeight));
         SelectedGameProfile = profile;
         SaveGameProfiles();
-        if (IsGameModeEnabled && _gameModeReady) _ = UpdateGameWatcherAsync();
+        if (_gameModeReady) _ = UpdateGameWatcherAsync();
         return profile;
     }
 
@@ -437,14 +523,22 @@ public partial class MainViewModel
 
         int index = GameProfiles.IndexOf(original);
         var committed = edited.Copy();
+        // A favorite can be toggled while the profile editor has an older draft open.
+        committed.IsFavorite = original.IsFavorite;
+        var updatedProfiles = GameProfiles.ToList();
+        if (index >= 0)
+            updatedProfiles[index] = committed;
+        else
+            updatedProfiles.Add(committed);
+        SaveGameProfiles(updatedProfiles);
+
         if (index >= 0)
             GameProfiles[index] = committed;
         else
             GameProfiles.Add(committed);
 
         SelectedGameProfile = committed;
-        SaveGameProfiles();
-        if (IsGameModeEnabled && _gameModeReady) _ = UpdateGameWatcherAsync();
+        if (_gameModeReady) _ = UpdateGameWatcherAsync();
         return true;
     }
 
@@ -462,23 +556,21 @@ public partial class MainViewModel
 
     internal int AddDiscoveredGameProfiles(IEnumerable<GameProfile> candidates)
     {
+        var existing = new GameImportIdentity(GameProfiles);
+
         int added = 0;
         GameProfile? lastAdded = null;
         foreach (var candidate in candidates)
         {
-            if (candidate == null) continue;
-            string normExe = GameProfileStore.NormalizeExecutablePath(candidate.ExecutablePath);
-            bool duplicate = GameProfiles.Any(existing =>
-                (!string.IsNullOrEmpty(existing.Id) && string.Equals(existing.Id, candidate.Id, StringComparison.OrdinalIgnoreCase)) ||
-                (candidate.SteamAppId is int appId && appId > 0 && existing.SteamAppId == appId) ||
-                (!string.IsNullOrEmpty(normExe) && string.Equals(GameProfileStore.NormalizeExecutablePath(existing.ExecutablePath), normExe, StringComparison.OrdinalIgnoreCase)));
-            if (duplicate) continue;
+            if (candidate is null || existing.Contains(candidate)) continue;
 
             var profile = candidate.Copy();
             if (!ProfileManager.IsSupportedMode(profile.PowerMode))
                 profile.PowerMode = 5;
             PopulateDefaultTuning(profile);
+            profile.DateAddedUtc ??= DateTimeOffset.UtcNow;
             GameProfiles.Add(profile);
+            existing.Add(profile);
             lastAdded = profile;
             added++;
         }
@@ -488,7 +580,7 @@ public partial class MainViewModel
             OnPropertyChanged(nameof(GameListHeight));
             SelectedGameProfile = lastAdded ?? SelectedGameProfile;
             SaveGameProfiles();
-            if (IsGameModeEnabled && _gameModeReady) _ = UpdateGameWatcherAsync();
+            if (_gameModeReady) _ = UpdateGameWatcherAsync();
         }
         return added;
     }

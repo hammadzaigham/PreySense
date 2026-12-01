@@ -5,6 +5,15 @@ namespace PreySense.Frontend.Controls
 {
     public partial class SettingSliderRow : UserControl
     {
+        public static readonly DependencyProperty InputAutomationIdProperty = DependencyProperty.Register(
+            nameof(InputAutomationId), typeof(string), typeof(SettingSliderRow), new PropertyMetadata(string.Empty));
+
+        public string InputAutomationId
+        {
+            get => (string)GetValue(InputAutomationIdProperty);
+            set => SetValue(InputAutomationIdProperty, value);
+        }
+
         public SettingSliderRow()
         {
             InitializeComponent();

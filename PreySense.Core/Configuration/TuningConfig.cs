@@ -25,17 +25,6 @@ namespace PreySense.Core.Configuration
             }
         }
 
-        /// <summary>Master toggle: Enable CPU Power Limit Control across all performance modes.</summary>
-        [JsonPropertyOrder(2)]
-        public bool EnableCpuPowerLimitControl { get; set; } = true;
-
-        /// <summary>Master toggle: Enable GPU Power Limit Control across all performance modes.</summary>
-        [JsonPropertyOrder(3)]
-        public bool EnableGpuPowerLimitControl { get; set; } = true;
-
-        /// <summary>Apply each selected mode's CPU boost policy on every mode change.</summary>
-        public bool EnableCpuBoostTuningControl { get; set; } = true;
-
         /// <summary>Hardware default power limit in Watts detected via NVML or factory calibration.</summary>
         [JsonPropertyOrder(8)]
         public int? GpuBasePowerWatts { get; set; }
@@ -99,9 +88,6 @@ namespace PreySense.Core.Configuration
         public TuningConfig Clone() => new()
         {
             AdditionalSettings = AdditionalSettings is not null ? new Dictionary<string, System.Text.Json.JsonElement>(AdditionalSettings) : null,
-            EnableCpuPowerLimitControl = EnableCpuPowerLimitControl,
-            EnableGpuPowerLimitControl = EnableGpuPowerLimitControl,
-            EnableCpuBoostTuningControl = EnableCpuBoostTuningControl,
             GpuBasePowerWatts = GpuBasePowerWatts,
             Erm4GpuProfilesSupported = Erm4GpuProfilesSupported,
             FactoryStaticCpuPl1Watts = FactoryStaticCpuPl1Watts,

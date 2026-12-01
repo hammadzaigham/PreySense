@@ -269,6 +269,12 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     public bool IsPaintMode { get => (bool)GetValue(IsPaintModeProperty); set => SetValue(IsPaintModeProperty, value); }
     public string? PaintColorHex { get => (string?)GetValue(PaintColorHexProperty); set => SetValue(PaintColorHexProperty, value); }
     private readonly List<LightingLedEditor> _keys = new();
+    private readonly Dictionary<int, LightingLedEditor> _keysByIndex = new();
+    private readonly Dictionary<int, FormattedText> _cachedKeyTexts = new();
+    private Brush? _lastTextForeground;
+    private Color? _lastTextForegroundColor;
+    private Color? _lastAccentColor;
+    private double _lastTextDpi = double.NaN;
     private IReadOnlyList<KeyboardKeyPlacement> _placements = Array.Empty<KeyboardKeyPlacement>();
     private bool _listening;
     public RgbKeyboardLayout()
@@ -341,17 +347,58 @@ public sealed class RgbKeyboardLayout : FrameworkElement
     {
         foreach (var key in _keys) key.PropertyChanged -= OnKeyChanged;
         _keys.Clear();
+        _keysByIndex.Clear();
+        _cachedKeyTexts.Clear();
         if (KeysSource != null) _keys.AddRange(KeysSource);
         foreach (var key in _keys)
         {
             key.PropertyChanged -= OnKeyChanged;
             key.PropertyChanged += OnKeyChanged;
+            _keysByIndex[key.Index] = key;
         }
         _placements = KeyboardLayoutGeometry.Build(_keys.Select(k => new LightingLedInfo(k.Index, k.Name)));
         InvalidateMeasure(); InvalidateVisual();
     }
     protected override Size MeasureOverride(Size availableSize) => new(_placements.Count == 0 ? 740 : _placements.Max(p => p.Bounds.Right) + 4,
         _placements.Count == 0 ? 256 : _placements.Max(p => p.Bounds.Bottom) + 4);
+
+    private static bool TryParseHexColor(string? hex, out Color color)
+    {
+        color = default;
+        if (string.IsNullOrEmpty(hex))
+            return false;
+
+        ReadOnlySpan<char> span = hex.AsSpan().Trim();
+        if (span.Length > 0 && span[0] == '#')
+            span = span[1..];
+
+        if (span.Length == 6)
+        {
+            if (byte.TryParse(span[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte r) &&
+                byte.TryParse(span.Slice(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte g) &&
+                byte.TryParse(span.Slice(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte b))
+            {
+                color = Color.FromRgb(r, g, b);
+                return true;
+            }
+            return false;
+        }
+
+        if (span.Length == 8)
+        {
+            if (byte.TryParse(span[..2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte a) &&
+                byte.TryParse(span.Slice(2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte r) &&
+                byte.TryParse(span.Slice(4, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte g) &&
+                byte.TryParse(span.Slice(6, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out byte b))
+            {
+                color = Color.FromArgb(a, r, g, b);
+                return true;
+            }
+            return false;
+        }
+
+        return false;
+    }
 
     protected override void OnRender(DrawingContext dc)
     {
@@ -360,28 +407,53 @@ public sealed class RgbKeyboardLayout : FrameworkElement
         Color background = (GetValue(KeyBackgroundProperty) as SolidColorBrush)?.Color ?? Color.FromRgb(35, 35, 35);
         Brush foreground = GetValue(KeyForegroundProperty) as Brush ?? Brushes.White;
         Brush accent = GetValue(KeyAccentProperty) as Brush ?? Brushes.DeepSkyBlue;
-        if (!ReferenceEquals(accent, _lastAccentBrush) || _cachedAccentPen2 == null || _cachedAccentPen1 == null)
+        var accentColor = (accent as SolidColorBrush)?.Color;
+        if (!ReferenceEquals(accent, _lastAccentBrush) || _lastAccentColor != accentColor || _cachedAccentPen2 == null || _cachedAccentPen1 == null)
         {
             _lastAccentBrush = accent;
+            _lastAccentColor = accentColor;
             _cachedAccentPen2 = new Pen(accent, 2);
             _cachedAccentPen1 = new Pen(accent, 1);
             if (accent.IsFrozen) { _cachedAccentPen2.Freeze(); _cachedAccentPen1.Freeze(); }
         }
         double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var textColor = (foreground as SolidColorBrush)?.Color;
+        if (!ReferenceEquals(foreground, _lastTextForeground) || _lastTextForegroundColor != textColor || _lastTextDpi != dpi)
+        {
+            _lastTextForeground = foreground;
+            _lastTextForegroundColor = textColor;
+            _lastTextDpi = dpi;
+            _cachedKeyTexts.Clear();
+        }
+        var selection = Selection;
+        int selectionCount = selection.Count;
+        var selectedKey = SelectedKey;
+        bool useIndividual = UseIndividualColors;
+        Color commonColor = background;
+        if (!useIndividual && !TryParseHexColor(CommonColorHex, out commonColor))
+            commonColor = background;
+
         foreach (var placement in _placements)
         {
-            var key = _keys.First(k => k.Index == placement.Index);
-            Color rgb;
-            try { rgb = (Color)ColorConverter.ConvertFromString(UseIndividualColors ? key.ColorHex : CommonColorHex); } catch { rgb = background; }
+            if (!_keysByIndex.TryGetValue(placement.Index, out var key))
+                continue;
+
+            Color rgb = useIndividual
+                ? (TryParseHexColor(key.ColorHex, out var parsed) ? parsed : background)
+                : commonColor;
             Color tint = Color.FromRgb((byte)((background.R * 3 + rgb.R) / 4), (byte)((background.G * 3 + rgb.G) / 4), (byte)((background.B * 3 + rgb.B) / 4));
-            bool selected = Selection.Contains(key) || (Selection.Count == 0 && ReferenceEquals(key, SelectedKey));
+            bool selected = selectionCount > 0 ? selection.Contains(key) : ReferenceEquals(key, selectedKey);
             dc.DrawRoundedRectangle(GetBrush(tint), selected ? _cachedAccentPen2 : null, placement.Bounds, 4, 4);
             var strip = new Rect(placement.Bounds.X + 4, placement.Bounds.Bottom - 5, Math.Max(1, placement.Bounds.Width - 8), 2);
             dc.DrawRoundedRectangle(GetBrush(rgb), null, strip, 1, 1);
-            double fontSize = placement.Bounds.Height < 26 || placement.Label.Contains('\n') || placement.Label.Length > 5 ? 9 : 11;
-            var text = new FormattedText(placement.Label, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, CachedTypeface,
-                fontSize, foreground, dpi)
-                { MaxTextWidth = Math.Max(1, placement.Bounds.Width - 6), Trimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center };
+            if (!_cachedKeyTexts.TryGetValue(placement.Index, out var text))
+            {
+                double fontSize = placement.Bounds.Height < 26 || placement.Label.Contains('\n') || placement.Label.Length > 5 ? 9 : 11;
+                text = new FormattedText(placement.Label, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, CachedTypeface,
+                    fontSize, foreground, dpi)
+                    { MaxTextWidth = Math.Max(1, placement.Bounds.Width - 6), Trimming = TextTrimming.CharacterEllipsis, TextAlignment = TextAlignment.Center };
+                _cachedKeyTexts[placement.Index] = text;
+            }
             dc.DrawText(text, new Point(placement.Bounds.X + 3, placement.Bounds.Y + (placement.Bounds.Height - text.Height) / 2 - 1));
         }
         if (_selectionRectangle is Rect rectangle)

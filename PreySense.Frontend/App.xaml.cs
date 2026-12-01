@@ -1,19 +1,21 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
+using DashboardShowReason = PreySense.Frontend.MainWindow.DashboardShowReason;
 
 namespace PreySense.Frontend
 {
     public partial class App : Application
     {
-        public static bool SuppressAutoHide { get; set; }
         private static Mutex? _singleInstanceMutex;
         private static EventWaitHandle? _showAppEvent;
         private static Thread? _showAppThread;
+        private static CancellationTokenSource? _startupBackgroundCts;
         private static volatile bool _exiting;
         private static bool _ownsSingleInstanceMutex;
         private bool _startupCompleted;
@@ -99,6 +101,7 @@ namespace PreySense.Frontend
 
             Services.LocalizationService.Initialize();
             Services.ThemeManager.LoadAndApply();
+            Services.DashboardNavigationFocus.Initialize();
 
             // Start cross-process show event listener
             try
@@ -116,7 +119,7 @@ namespace PreySense.Frontend
                             {
                                 if (MainWindow is MainWindow mw)
                                 {
-                                    mw.ShowAndRestore();
+                                    mw.ShowDashboard(DashboardShowReason.SecondInstance);
                                 }
                             });
                         }
@@ -151,10 +154,10 @@ namespace PreySense.Frontend
             // Hidden launches must initialize without waiting for WPF Loaded.
             var viewModel = (ViewModels.MainViewModel)mainWindow.DataContext;
             viewModel.NotifyApplicationReady();
-            viewModel.StartGameBarIpcIfEnabled();
             Services.OverlayBridge.StartIfNeeded();
 
-            _ = Services.UpdateCheckService.CheckForUpdatesAsync();
+            _startupBackgroundCts = new CancellationTokenSource();
+            ScheduleStartupUpdateCheck(_startupBackgroundCts.Token);
 
             if (startMinimized)
             {
@@ -165,7 +168,7 @@ namespace PreySense.Frontend
             }
             else
             {
-                mainWindow.ShowAndRestore();
+                mainWindow.ShowDashboard();
             }
             _startupCompleted = true;
         }
@@ -173,6 +176,7 @@ namespace PreySense.Frontend
         protected override void OnExit(ExitEventArgs e)
         {
             _exiting = true;
+            try { _startupBackgroundCts?.Cancel(); } catch { }
             try { _showAppEvent?.Set(); } catch (ObjectDisposedException) { }
             try
             {
@@ -181,16 +185,40 @@ namespace PreySense.Frontend
                 else if (MainWindow?.DataContext is ViewModels.MainViewModel vm)
                     vm.PersistSessionSettings(includeLighting: false);
                 Views.ModeToastWindow.Shutdown();
+                Core.Configuration.ConfigurationService.Instance.Shutdown();
             }
             catch (Exception ex) { AppLogger.Error($"Application exit cleanup failed: {ex}"); }
             finally
             {
+                AppLogger.Shutdown();
+                try { _showAppThread?.Join(250); } catch { }
+                _startupBackgroundCts?.Dispose();
+                _startupBackgroundCts = null;
                 _showAppEvent?.Dispose();
                 if (_ownsSingleInstanceMutex) _singleInstanceMutex?.ReleaseMutex();
                 _singleInstanceMutex?.Dispose();
             }
 
             base.OnExit(e);
+        }
+
+        private static void ScheduleStartupUpdateCheck(CancellationToken cancellationToken)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+                    if (cancellationToken.IsCancellationRequested || _exiting)
+                        return;
+                    await Services.UpdateCheckService.CheckForUpdatesAsync().ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception ex)
+                {
+                    AppLogger.Log($"Deferred startup update check skipped: {ex.Message}");
+                }
+            }, CancellationToken.None);
         }
     }
 }

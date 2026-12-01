@@ -112,7 +112,6 @@ public partial class MainViewModel
                 LoadTuningProfilesFromJson(saved);
                 OnPropertyChanged(nameof(IsGpuProfileTuningAvailable));
                 OnPropertyChanged(nameof(IsModeGpuPowerTuningAvailable));
-                OnPropertyChanged(nameof(CanEnableCpuPowerLimitControl));
                 if (HasCompleteFactoryDefaults(saved.Tuning))
                     SetTuningEnabledState(true);
             }
@@ -256,10 +255,4 @@ public partial class MainViewModel
         _factoryTuningFlagsCached && TuningConfigurationReader is null && TuningConfigurationStore is null
             ? _hasFactoryGpuProfiles
             : (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning.HasFactoryGpuProfiles;
-
-    public bool CanEnableCpuPowerLimitControl =>
-        _factoryTuningFlagsCached && TuningConfigurationReader is null && TuningConfigurationStore is null
-            ? (_hasFactoryDefaults && _hasFactoryStaticCpuLimits)
-            : HasCompleteFactoryDefaults((TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning);
-
 }

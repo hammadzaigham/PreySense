@@ -131,6 +131,7 @@ namespace PreySense.Frontend.ViewModels
             AttachSessionLifecycleHooks();
 
             _dispatcher = Dispatcher.CurrentDispatcher;
+            LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
             _hw.PowerModeChanged += OnPowerModeChanged;
             SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
             _turboKeyWatcher = new TurboKeyWatcher();
@@ -217,14 +218,10 @@ namespace PreySense.Frontend.ViewModels
         {
             try
             {
-                if (_hw.IsDdsAvailable && _hw.GetDdsStatus() is { IsSupported: true } status)
-                {
-                    ApplyDdsStatus(status);
-                    GpuMuxModeName = GetGpuModeName(ActiveGpuMuxMode);
-                }
+                var state = ReadGpuDisplayState();
+                ApplyGpuDisplayState(state.biosDiscrete, state.dds, state.nvidiaDisabled);
             }
             catch { }
-            try { IsBiosDiscreteGpuActive = _hw.IsBiosDiscreteGpuActive; } catch { }
             InitializeRefreshRates();
         }
 
@@ -234,7 +231,7 @@ namespace PreySense.Frontend.ViewModels
             var gpuTask = Task.Run(() =>
             {
                 using var gpuLease = HardwareOperationGate.TryEnterTelemetry();
-                return gpuLease == null ? ((bool biosDiscrete, DdsStatus? dds)?)null : ReadGpuDisplayState();
+                return gpuLease == null ? ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)?)null : ReadGpuDisplayState();
             });
             var refreshTask = Task.Run(() =>
             {
@@ -258,8 +255,7 @@ namespace PreySense.Frontend.ViewModels
                 if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision)) return;
                 if (gpu is { } state)
                 {
-                    IsBiosDiscreteGpuActive = state.biosDiscrete;
-                    ApplyDdsStatus(state.dds);
+                    ApplyGpuDisplayState(state.biosDiscrete, state.dds, state.nvidiaDisabled);
                 }
                 ApplyRefreshRateOptions(refresh.rates, refresh.refreshRate);
             });
@@ -317,7 +313,6 @@ namespace PreySense.Frontend.ViewModels
         {
             if (_disposed) return;
             // Save before the disposed guard suppresses persistence; lighting is drained below.
-            StopGameBarIpc();
             StopGameMode();
             PersistSessionSettings(includeLighting: false);
             DrainSessionPersistence();
@@ -328,6 +323,8 @@ namespace PreySense.Frontend.ViewModels
             _ = QueueLighting(LightingWork.Save);
             _lightingWorker.StopAsync(drainPending: true).GetAwaiter().GetResult();
             StopExtendedLightingAsync().GetAwaiter().GetResult();
+            try { PreySense.Core.Configuration.ConfigurationService.Instance.Flush(); }
+            catch (Exception ex) { AppLogger.Error($"Configuration flush on shutdown failed: {ex}"); }
             _disposed = true;
             // Stop mode-switch work before tearing down hardware / the gate itself.
             DrainAndDisposeModeSwitchGate();
@@ -342,6 +339,7 @@ namespace PreySense.Frontend.ViewModels
             _turboKeyWatcher.TurboKeyPressed -= OnTurboKeyPressed;
             _turboKeyWatcher.PowerSourceReceived -= OnAcerPowerSourceReceived;
             _turboKeyWatcher.Dispose();
+            LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
             _hidModeKeyWatcher.Dispose();
             _lightingDebouncer.Dispose();
             if (_coverSyncFrameHooked && _hw is ProductionHardwareService hooked)
@@ -354,14 +352,14 @@ namespace PreySense.Frontend.ViewModels
             GC.SuppressFinalize(this);
         }
 
-        private string GetModeTitle(byte mode) => LocalizationService.Translate(mode switch
+        private string GetModeTitle(byte mode) => mode switch
         {
-            0x00 => "Quiet",
-            0x01 => "Balanced",
-            0x04 => "Performance",
-            0x05 => "Turbo",
-            0x06 => "Eco",
+            0x00 => LocalizationService.Get("Quiet"),
+            0x01 => LocalizationService.Get("Balanced"),
+            0x04 => LocalizationService.Get("Performance"),
+            0x05 => LocalizationService.Get("Turbo"),
+            0x06 => LocalizationService.Get("Eco"),
             _ => "—"
-        });
+        };
     }
 }

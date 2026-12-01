@@ -1,5 +1,6 @@
 using System;
 using System.Runtime.InteropServices;
+using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 
@@ -12,8 +13,21 @@ internal static class NativeWindowBackdrop
     private const int NoBackdrop = 1, DesktopAcrylic = 3, RoundedCorners = 2;
     private const uint NoBorder = 0xFFFFFFFE;
 
-    internal static Color SolidBackground => ThemeManager.IsLightTheme
-        ? Color.FromRgb(245, 246, 248) : Color.FromRgb(10, 10, 10);
+    /// <summary>
+    /// Opaque clear color for the HWND composition target. Must track the active theme
+    /// so entrance fades never blend against WPF's default white surface.
+    /// </summary>
+    internal static Color SolidBackground
+    {
+        get
+        {
+            if (Application.Current?.TryFindResource("WindowBgColor") is Color color)
+                return Color.FromRgb(color.R, color.G, color.B);
+            return ThemeManager.IsLightTheme
+                ? Color.FromRgb(243, 244, 246)
+                : Color.FromRgb(0, 0, 0);
+        }
+    }
 
     internal static bool Apply(HwndSource source, bool acrylic)
     {

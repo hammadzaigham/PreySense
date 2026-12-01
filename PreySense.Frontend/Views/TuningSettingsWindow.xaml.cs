@@ -8,6 +8,7 @@ public partial class TuningSettingsWindow : Window
     public TuningSettingsWindow()
     {
         InitializeComponent();
+        PreySense.Frontend.Services.WindowTransition.PrepareModal(this);
         Loaded += async (_, _) =>
         {
             if (DataContext is ViewModels.MainViewModel vm)

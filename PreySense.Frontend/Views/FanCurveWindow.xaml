@@ -1,90 +1,131 @@
-<Window Style="{DynamicResource AppWindowRenderingStyle}" x:Class="PreySense.Frontend.Views.FanCurveWindow"
+<Window AutomationProperties.AutomationId="Fans.Window" Style="{DynamicResource AppWindowRenderingStyle}" x:Class="PreySense.Frontend.Views.FanCurveWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
         xmlns:services="clr-namespace:PreySense.Frontend.Services"
-        Title="PreySense • Fans" Width="560" SizeToContent="Height"
-        WindowStartupLocation="CenterOwner"
-        ResizeMode="NoResize" ShowInTaskbar="False"
-        Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}">
+        Title="{loc:Translate AppTitle_Fans}" Width="560" SizeToContent="Height"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize" ShowInTaskbar="True"
+        Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}" xmlns:loc="clr-namespace:PreySense.Frontend.Services">
     <Border Style="{DynamicResource AppWindowShellStyle}">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel>
-            <controls:WindowTitleBar Title="Fans"/>
+            <controls:WindowTitleBar Title="{loc:Translate Fans}"/>
             <StackPanel Margin="{StaticResource WindowContentMargin}">
-                <controls:SettingDropdownRow x:Name="ProfileRow" Title="Profile Mode"
-                    ItemsSource="{Binding FanCurveModeNames}" DropdownWidth="140" Margin="0,0,0,12"/>
-                <UniformGrid Columns="3" Margin="{StaticResource StandardSectionMargin}">
-                    <RadioButton x:Name="AutoOption" Content="Auto" GroupName="FanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanMode_Changed"/>
-                    <RadioButton x:Name="MaxOption" Content="Max" GroupName="FanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanMode_Changed"/>
-                    <RadioButton x:Name="CustomOption" Content="Custom" GroupName="FanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanMode_Changed"/>
-                </UniformGrid>
-                <StackPanel x:Name="CustomContent">
-                <controls:LabeledTabSwitcher x:Name="FanTabs" Margin="{StaticResource StandardSectionMargin}"
-                    LeftText="CPU Fan" RightText="GPU Fan"
-                    LeftIcon="{StaticResource Lucide.Cpu}"
-                    RightIcon="{StaticResource Lucide.CircuitBoard}"
-                    SelectionChanged="FanTab_Changed"/>
-                <StackPanel>
-                    <UniformGrid Columns="2" Margin="{StaticResource StandardSectionMargin}">
-                        <StackPanel HorizontalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                                <TextBlock x:Name="CpuTemperatureReading" Text="—" FontWeight="SemiBold"/>
-                                <TextBlock Text="  •  " Foreground="{DynamicResource TextMutedBrush}"/>
-                                <TextBlock x:Name="CpuFanReading" Text="—" FontWeight="SemiBold"/>
-                            </StackPanel>
-                        </StackPanel>
-                        <StackPanel HorizontalAlignment="Center">
-                            <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-                                <TextBlock x:Name="GpuTemperatureReading" Text="—" FontWeight="SemiBold"/>
-                                <TextBlock Text="  •  " Foreground="{DynamicResource TextMutedBrush}"/>
-                                <TextBlock x:Name="GpuFanReading" Text="—" FontWeight="SemiBold"/>
-                            </StackPanel>
-                        </StackPanel>
-                    </UniformGrid>
-                    <StackPanel x:Name="SliderEditor" Visibility="Collapsed" Margin="0,4,0,8">
-                        <Grid Margin="{StaticResource StandardRowMargin}">
-                            <TextBlock Text="Fan Speed" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
-                            <TextBlock x:Name="ManualSliderPercentText" Text="0%" Style="{DynamicResource SettingValueStyle}"/>
-                        </Grid>
-                        <Slider x:Name="ManualDutySlider" Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
-                                TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                                services:SliderDebounce.DraftValueChanged="ManualSlider_DraftValueChanged"
-                                ValueChanged="ManualSlider_ValueChanged"/>
-                        <Grid Margin="{DynamicResource StandardRowMargin}">
-                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                            <TextBlock Text="Estimated RPM" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
-                            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBox x:Name="ManualEstimatedRpmReading" Text="—" IsReadOnly="True" IsReadOnlyCaretVisible="False"
-                                         Focusable="False" IsTabStop="False" MinWidth="72"
-                                         Style="{DynamicResource CompactValueTextBoxStyle}"/>
-                                <TextBlock Text="RPM" Margin="6,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
-                            </StackPanel>
-                        </Grid>
+                <!-- Profile & Mode Card -->
+                <Border Style="{StaticResource OriginalSectionPanelStyle}">
+                    <StackPanel>
+                        <controls:SettingDropdownRow x:Name="ProfileRow" Title="{loc:Translate Profile_Mode}"
+                            ItemsSource="{Binding FanCurveModeNames}" DropdownWidth="140" Margin="0,0,0,8" InputAutomationId="Fans.ProfileRow"/>
+
+                        <!-- Live CPU & GPU telemetry always visible regardless of Auto/Max/Custom -->
+                        <UniformGrid Columns="2" Margin="0,0,0,10">
+                            <Border Background="{DynamicResource ElevatedCardBgBrush}" CornerRadius="6" Padding="8,5" Margin="0,0,4,0">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <TextBlock Style="{StaticResource OriginalStatusTextStyle}"><Run Text="CPU"/><Run Text=": "/></TextBlock>
+                                    <TextBlock x:Name="CpuTemperatureReading" Text="—" Style="{StaticResource TelemetryValueTextStyle}"/>
+                                    <TextBlock Text="  •  " Foreground="{DynamicResource TextMutedBrush}" FontSize="{StaticResource FontSizeControl}" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="CpuFanReading" Text="—" Style="{StaticResource TelemetryValueTextStyle}"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Background="{DynamicResource ElevatedCardBgBrush}" CornerRadius="6" Padding="8,5" Margin="4,0,0,0">
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <TextBlock Style="{StaticResource OriginalStatusTextStyle}"><Run Text="GPU"/><Run Text=": "/></TextBlock>
+                                    <TextBlock x:Name="GpuTemperatureReading" Text="—" Style="{StaticResource TelemetryValueTextStyle}"/>
+                                    <TextBlock Text="  •  " Foreground="{DynamicResource TextMutedBrush}" FontSize="{StaticResource FontSizeControl}" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="GpuFanReading" Text="—" Style="{StaticResource TelemetryValueTextStyle}"/>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+
+                        <UniformGrid Columns="3">
+                            <RadioButton x:Name="AutoOption" Content="{loc:Translate Auto}" GroupName="FanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanMode_Changed" AutomationProperties.AutomationId="Fans.AutoOption"/>
+                            <RadioButton x:Name="MaxOption" Content="{loc:Translate Max}" GroupName="FanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanMode_Changed" AutomationProperties.AutomationId="Fans.MaxOption"/>
+                            <RadioButton x:Name="CustomOption" Content="{loc:Translate Custom}" GroupName="FanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanMode_Changed" AutomationProperties.AutomationId="Fans.CustomOption"/>
+                        </UniformGrid>
                     </StackPanel>
-                    <StackPanel x:Name="CurveEditor">
-                    <controls:WpfFanCurveControl x:Name="Curve" Height="230"/>
-                    <controls:SettingValueRow x:Name="RowTemp" Title="Temp" Minimum="40" Maximum="100" Unit="&#xB0;C" ValueCommitted="StageField_Committed" Margin="0,8,0,0"/>
-                    <controls:SettingValueRow x:Name="RowDuty" Title="CPU Fan Boost" Minimum="0" Maximum="100" Unit="%" ValueCommitted="StageField_Committed"/>
-                    <Grid x:Name="EstimatedRpmRow" Margin="{DynamicResource StandardRowMargin}"
-                          IsEnabled="{Binding IsEnabled, ElementName=RowDuty}">
-                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                        <TextBlock Text="Estimated RPM" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBox x:Name="EstimatedRpmReading" Text="—" IsReadOnly="True" IsReadOnlyCaretVisible="False"
-                                     Focusable="False" IsTabStop="False" MinWidth="72"
-                                     Style="{DynamicResource CompactValueTextBoxStyle}"/>
-                            <TextBlock Text="RPM" Margin="6,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                </Border>
+
+                <!-- Custom Fan Editor Card -->
+                <Border x:Name="CustomContent" Style="{StaticResource OriginalSectionPanelStyle}">
+                    <StackPanel>
+                        <controls:LabeledTabSwitcher x:Name="FanTabs" Margin="{StaticResource StandardSectionMargin}"
+                            LeftText="{loc:Translate CPU_Fan}" RightText="{loc:Translate GPU_Fan}"
+                            LeftIcon="{StaticResource Lucide.Cpu}"
+                            RightIcon="{StaticResource Lucide.CircuitBoard}"
+                            SelectionChanged="FanTab_Changed" AutomationProperties.AutomationId="Fans.FanTabs"/>
+
+                        <StackPanel x:Name="SliderEditor" Visibility="Collapsed" Margin="0,4,0,4">
+                            <Grid Margin="{StaticResource StandardRowMargin}">
+                                <TextBlock Text="{loc:Translate Fan_Speed}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
+                                <TextBlock x:Name="ManualSliderPercentText" Text="0%" Style="{DynamicResource SettingValueStyle}"/>
+                            </Grid>
+                            <Slider x:Name="ManualDutySlider" Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
+                                    TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                    services:SliderDebounce.DraftValueChanged="ManualSlider_DraftValueChanged"
+                                    ValueChanged="ManualSlider_ValueChanged" AutomationProperties.AutomationId="Fans.ManualDutySlider"/>
+                            <Grid Margin="{StaticResource StandardRowMargin}">
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="{loc:Translate Estimated_RPM}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBox x:Name="ManualEstimatedRpmReading" Text="—" IsReadOnly="True" IsReadOnlyCaretVisible="False"
+                                             Focusable="False" IsTabStop="False" MinWidth="72"
+                                             Style="{DynamicResource CompactValueTextBoxStyle}" AutomationProperties.AutomationId="Fans.ManualEstimatedRpmReading"/>
+                                    <TextBlock Text="RPM" Margin="6,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Grid>
                         </StackPanel>
-                    </Grid>
-                </StackPanel>
-                </StackPanel>
-                </StackPanel>
+
+                        <StackPanel x:Name="CurveEditor">
+                            <controls:WpfFanCurveControl x:Name="Curve" Height="230"/>
+                            <controls:SettingValueRow x:Name="RowTemp" Title="{loc:Translate Temp}" Minimum="40" Maximum="100" Unit="&#xB0;C" ValueCommitted="StageField_Committed" Margin="0,8,0,0" AutomationProperties.AutomationId="Fans.RowTemp"/>
+                            <controls:SettingValueRow x:Name="RowDuty" Title="{loc:Translate CPU_Fan_Boost}" Minimum="0" Maximum="100" Unit="%" ValueCommitted="StageField_Committed" AutomationProperties.AutomationId="Fans.RowDuty"/>
+                            <Grid x:Name="EstimatedRpmRow" Margin="{DynamicResource StandardRowMargin}"
+                                  IsEnabled="{Binding IsEnabled, ElementName=RowDuty}">
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="{loc:Translate Estimated_RPM}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBox x:Name="EstimatedRpmReading" Text="—" IsReadOnly="True" IsReadOnlyCaretVisible="False"
+                                             Focusable="False" IsTabStop="False" MinWidth="72"
+                                             Style="{DynamicResource CompactValueTextBoxStyle}" AutomationProperties.AutomationId="Fans.EstimatedRpmReading"/>
+                                    <TextBlock Text="RPM" Margin="6,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Fan Calibration & Control Method (Merged from FanSettingsWindow, collapsed by default) -->
+                <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
+                    <Expander Header="{loc:Translate Fan_Settings}" IsExpanded="False"
+                              AutomationProperties.AutomationId="Fans.ExpanderSettings">
+                        <StackPanel>
+                            <controls:SettingSwitchRow Title="{loc:Translate Custom_Fan_Control}"
+                                                       IsChecked="{Binding FanCustomUseCurve, Mode=TwoWay}"
+                                                       OnText="{loc:Translate Curve}"
+                                                       OffText="{loc:Translate Slider}"
+                                                       SwitchWidth="110"/>
+                            <controls:SettingValueRow x:Name="RowCpuMaxRpm"
+                                                      Title="{loc:Translate Max_CPU_Fan_RPM}"
+                                                      Minimum="1000"
+                                                      Maximum="10000"
+                                                      Unit="RPM"
+                                                      Value="{Binding FanCpuMaxRpm, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" AutomationProperties.AutomationId="Fans.RowCpuMaxRpm"/>
+                            <controls:SettingValueRow x:Name="RowGpuMaxRpm"
+                                                      Title="{loc:Translate Max_GPU_Fan_RPM}"
+                                                      Minimum="1000"
+                                                      Maximum="10000"
+                                                      Unit="RPM"
+                                                      Value="{Binding FanGpuMaxRpm, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" AutomationProperties.AutomationId="Fans.RowGpuMaxRpm"/>
+                        </StackPanel>
+                    </Expander>
+                </Border>
+
                 <TextBlock x:Name="OperationError" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,8,0,0"/>
             </StackPanel>
-            <UniformGrid x:Name="FooterPanel" Columns="2" Style="{StaticResource WindowFooterPanelStyle}">
-                <Button Content="Reset" Click="Reset_Click" Style="{StaticResource WindowFooterButtonStyle}"/>
-                <Button Content="Save" Click="Save_Click" Style="{StaticResource WindowFooterButtonStyle}"/>
+            <UniformGrid x:Name="FooterPanel" Columns="2" Style="{StaticResource WindowFooterPanelStyle}" Margin="{StaticResource WindowFooterMargin}">
+                <Button Content="{loc:Translate Reset}" Click="Reset_Click" Style="{StaticResource WindowFooterButtonStyle}"/>
+                <Button Content="{loc:Translate Save}" Click="Save_Click" Style="{DynamicResource PrimaryButtonStyle}"/>
             </UniformGrid>
         </StackPanel>
         </ScrollViewer>

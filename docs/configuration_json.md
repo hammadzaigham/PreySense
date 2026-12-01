@@ -1,57 +1,70 @@
 # PreySense settings (`preysense.json`)
 
-`ConfigurationService` reads and writes `preysense.json` in the current working directory. In a normal deployment this is alongside the executable. The file stores typed settings, custom tuning values and captured factory defaults. Current application preferences use this JSON store rather than PreySense registry keys. Windows-owned state remains separate: Run on Startup is a scheduled task, and display/driver/service integrations still access operating-system settings. This file is not an export of that Windows state.
+`ConfigurationService` reads and writes `preysense.json` next to the application binaries (`AppContext.BaseDirectory`), not under AppData. The file stores typed settings, custom tuning values and captured factory defaults. The SteamGridDB API key is stored in the same file as a Windows DPAPI-protected Base64 string (`Games.SteamGridDbApiKeyProtected`). Current application preferences use this JSON store rather than PreySense registry keys. Windows-owned state remains separate: Run on Startup is a scheduled task, and display/driver/service integrations still access operating-system settings.
 
 ## Format and compatibility
 
-Files must explicitly contain `"SchemaVersion": 2`. Version 1 is not migrated. Older files, unsupported future versions and files without a version are rejected without rewriting or deleting them. A missing file starts with fresh version 2 defaults in memory; loading alone does not create the file. An older build may not understand version 2 names, so do not use the new file with an older executable.
+Files use `"SchemaVersion": 3`. Supported upgrade baseline is the last public release (**v3.1.6**, SchemaVersion **2**) and earlier SchemaVersion **1** files. Older documents are normalized directly into schema 3 in one pass (no intermediate schema models). Unsupported future versions and files without a version are rejected **without modifying** the original file. A missing file starts with fresh version 3 defaults in memory; loading alone does not create the file.
+
+SchemaVersion **3** changes relative to public v3.1.6:
+
+- SteamGridDB API keys are sealed with Windows DPAPI into `Games.SteamGridDbApiKeyProtected` (never written as plaintext).
+- Unreleased `CustomTheme` objects are discarded. Overlay themes `"Custom"` and `"AMOLED"` become `"Dark"` (true-black).
+- Built-in theme selections are preserved as written. Dark is not remapped to Charcoal. Charcoal remains an ordinary selectable theme.
+- Expanded application and overlay theme catalogs, game favorites/store metadata, and related fields are part of the current format rather than historical migration steps.
+
+Do not use a newer `preysense.json` with an older PreySense executable that does not understand the current schema.
 
 Saved files use two-space indentation, stable section/property ordering and consistent line breaks. CPU settings appear together, followed by GPU settings; captured factory profiles are ordered Quiet, Eco, Balanced, Performance, Turbo. Null tuning values stay null and explicit zero values stay zero. Unknown properties at the root, Tuning and individual tuning-profile levels are preserved during supported-version saves.
 
-Current serialized names are `CpuTurboTimeLimitSeconds`, `GpuNominalPowerWatts`, `BackgroundOpacityPercent` and `TextOpacityPercent`. These names describe time, nominal power and opacity directly. Old spellings are not imported or renamed.
+Current serialized names are `CpuTurboTimeLimitSeconds`, `GpuNominalPowerWatts`, `BackgroundOpacityPercent` and `TextOpacityPercent`.
 
-Writes go through a temporary file in the same directory and replace/move into place only after validation. Malformed JSON and invalid or unsupported settings report errors; the service does not search AppData for another settings file. There are no automatic `.bak` files. Back up a file yourself before manual edits. Editing the file does not directly invoke hardware writes; the app loads settings at startup or explicit reload.
-Identical saves leave the file untouched. Before skipping a write, the service checks its existing contents, so deleting or externally editing the file does not cause an explicit save to be silently ignored. Validation and caller-object isolation still apply.
+## Persistence behavior
 
+- Writes use a same-directory temporary file, `FileStream.Flush(true)`, then `File.Replace` / `File.Move`.
+- Identical content skips rewriting the file.
+- Malformed JSON and invalid settings report errors; the service does **not** silently reset to defaults or invent last-known-good backups.
+- Rapid UI edits may use coalesced (`ScheduleUpdate`) disk writes; explicit `Update` / `Commit` / `Save` / `Flush` persist durably. Shutdown flushes pending writes.
+- Orphaned `preysense.json.*.tmp` files are cleaned at startup.
+- PreySense does **not** ship profile import/export, custom themes, theme-file sharing, automatic backups, or a dedicated configuration-management UI. To transfer settings between PCs, copy `preysense.json` manually. Re-enter the SteamGridDB API key on the new Windows user or computer (DPAPI protection is user-specific). Validate hardware-specific values (fan max RPM, factory calibration, lighting device IDs, absolute game paths) after copying.
 
 ## Main sections
 
 | Section | Purpose |
 | --- | --- |
-| `General` | Language (`en-US`, `zh-CN`, `hi-IN`, `es-ES`, `fr-FR`, `tr-TR`), theme, Acer-service preference, tuning enable flag, and `SkippedUpdateVersion`. |
+| `General` | Language (`en-US`, `zh-CN`, `hi-IN`, `es-ES`, `fr-FR`, `tr-TR`), built-in theme, tuning enable flag, and `SkippedUpdateVersion`. |
 | `Display` | Automatic refresh-rate preference, cached LCD overdrive support, and last verified overdrive state. Set `LcdOverdriveSupported` to `null` to detect support again on startup. |
 | `Battery` | Charge-limit and USB power-off charging preferences. |
 | `Session` | Desired power modes for the session, AC and battery, plus GPU-mode preference. Mode codes: 0 Quiet, 1 Balanced, 4 Performance, 5 Turbo, 6 Eco. |
 | `Tuning` | Optional global controls, per-mode user profiles and separately captured factory defaults. |
 | `Fans` | Per-mode Auto/Max/Custom fan control and stage values, and fan maximum RPM. |
-| `Lighting` | Keyboard and cover effects, colors, brightness, speed and timeout preferences. |
+| `Lighting` | Keyboard and Cover lighting configuration. |
 | `Overlay` | Visibility, FPS, scale, opacity, position and selected metric slots. |
-| `Games` | Opt-in game detection (`Enabled`) and per-executable mode/tuning `Profiles`. |
+| `Games` | Game detection and per-executable mode/tuning `Profiles` (API key is not stored in plaintext here). |
 
 A preference is a desired setting, not confirmation of a live hardware reading. The application verifies hardware operations separately.
 
+The accompanying `preysense.schema.json` lists supported fields for the canonical version 3 format.
+
+## Game library identity and favorites
+
+A game profile can store its source in `Store` and the platform identifier in `StoreId`. Older profiles infer their source from existing launch metadata when possible. A legacy GOG entry can recover its store and ID when its saved installation directory has a matching GOG manifest for the exact executable. Ambiguous entries continue to appear as Standalone. Artwork-provider matches do not update the source. `IsFavorite` defaults to false and is shared by Games and Game Launcher. Optional `DateAddedUtc` and `LastPlayedUtc` timestamps support library sorting; Last Played updates when an exclusive game session activates successfully.
+
+## Game fan behavior
+
+Game profiles store `FanMode` as Auto (0), Max (1), or Custom (2). A missing value defaults to Auto. Custom uses the existing Fans profile for the selected performance mode. Retired override switches and per-game fan percentages are ignored on load and omitted on save. Game sessions restore the pre-game fan settings.
+
 ## Fan maximum RPM
 
-`Fans.CpuMaxRpm` and `Fans.GpuMaxRpm` specify the speed corresponding to 100% duty for each fan. Both default to `6400` when omitted and accept integers from `1` to `65535`. Set them to the measured maximum RPM of the respective fans on your laptop for accurate conversion between curve RPM targets and duty percentages. These values do not change the fans' physical maximum speed or add RPM feedback control.
-
-Close PreySense before editing these values in `preysense.json`, then restart it. Existing per-stage duty percentages remain percentages; changing a maximum changes the corresponding displayed RPM rather than scaling the saved duty.
-
-```json
-"Fans": {
-  "CpuMaxRpm": 6400,
-  "GpuMaxRpm": 6400
-}
-```
+`Fans.CpuMaxRpm` and `Fans.GpuMaxRpm` specify the speed corresponding to 100% duty for each fan. Both default to `6400` when omitted and accept integers from `1` to `65535` (the UI clamps edits to 1000–10000). Set them to the measured maximum RPM of the respective fans on your laptop for accurate conversion between curve RPM targets and duty percentages.
 
 ## USB power-off charging
 
-`Battery.UsbPowerOffChargingCutoffPercent` defaults to `0` (disabled). Choose `10`, `20` or `30` to keep the supported charging USB port powered while the laptop is shut down, until the laptop battery reaches that percentage. This can charge a phone or accessory without running the laptop, but uses laptop battery power. It does not change how the laptop battery itself charges. Firmware and a compatible USB charging port are required.
-
-The Settings slider uses 0 for Disabled and 10/20/30% for the cutoff. It applies the setting through Acer APGE WMI and verifies firmware readback before saving it. The saved preference is reapplied on startup/resume; unsupported or unconfirmed operations report unavailable (`—`) rather than claiming success. The slider displays the saved preference, not a live hardware reading. Apply or readback failures show an inline `USB charging: —.` message. A successful verified write clears that message. The disabled flag is accepted only within recognized firmware response payloads; unknown packets remain unavailable.
+`Battery.UsbPowerOffChargingCutoffPercent` defaults to `0` (disabled). Choose `10`, `20` or `30` to keep the supported charging USB port powered while the laptop is shut down, until the laptop battery reaches that percentage.
 
 ## Tuning values
 
-The five user profiles are `Quiet`, `Eco`, `Balanced`, `Performance` and `Turbo`. Unset numeric values remain null. The editor may display captured factory values for an unset draft; only Save persists a custom value. Apply writes the selected controls to hardware, while Save also stores them. Incomplete enabled controls cannot be applied.
+The five user profiles are `Quiet`, `Eco`, `Balanced`, `Performance` and `Turbo`. Unset numeric values remain null. Apply writes the selected controls to hardware, while Save also stores them.
 
 | Profile field | Meaning |
 | --- | --- |
@@ -60,62 +73,24 @@ The five user profiles are `Quiet`, `Eco`, `Balanced`, `Performance` and `Turbo`
 | `CpuPl2Watts` | Burst CPU power selection (5–300 W, at least PL1). |
 | `CpuTurboTimeLimitSeconds` | Turbo time-window selection; **449 means Infinite**, not literal seconds. |
 | `CpuBoostMode` | Windows PERFBOOSTMODE, 0–6. |
-| `CpuBoost` | Retained legacy on/off field within supported-version profiles; `CpuBoostMode` takes priority. |
+| `CpuBoost` | Retained legacy on/off field; `CpuBoostMode` takes priority. |
 | `ApplyGpuLimits` | Whether this profile's GPU power limit should be applied. |
-| `GpuPowerCapWatts` | Absolute GPU runtime power cap in whole watts. Null leaves the mode without a saved GPU cap. |
-| `GpuNominalPowerWatts` | Captured ERM4 per-mode GPU baseline wattage (or null when unavailable). **Not measured draw or an enforced power-limit reading.** |
+| `GpuPowerCapWatts` | Absolute GPU runtime power cap in whole watts. |
+| `GpuNominalPowerWatts` | Captured ERM4 per-mode GPU baseline wattage (or null). **Not measured draw.** |
 
-`FactoryDefaults` is a separate map of driver-read mode records. Missing records are captured by the app's calibration path; they do not populate saved user profiles. CPU-only capture can be complete without GPU ERM4 fields. `Erm4GpuProfilesSupported` records GPU profile support. Null means unknown. A native GPU cap can be applied independently. `FactoryStaticCpuPl1Watts` and `FactoryStaticCpuPl2Watts` store global MSR limits used by the existing tuning policy. `GpuBasePowerWatts` stores verified baseline metadata only when ERM4 factory GPU profiles are available.
-
-CPU boost is per-mode only (`CpuBoostMode` on each profile).
-
-Example of an unset user profile (an excerpt, not a complete configuration):
-
-```json
-{
-  "ApplyCpuLimits": false,
-  "CpuPl1Watts": null,
-  "CpuPl2Watts": null,
-  "CpuTurboTimeLimitSeconds": null,
-  "CpuBoostMode": null,
-  "CpuBoost": null,
-  "ApplyGpuLimits": false,
-  "GpuPowerCapWatts": null,
-  "GpuNominalPowerWatts": null
-}
-```
+`FactoryDefaults` is a separate map of driver-read mode records.
 
 ## Overlay layout
 
-`ScalePercent` is 50–200. `BackgroundOpacityPercent` and `TextOpacityPercent` are 0–100, where 0 is transparent. `Orientation` selects `Horizontal` (default) or `Vertical`. Set a slot’s `ShowGraph` to `true` to plot its latest 60 numeric samples. In horizontal orientation, graphs appear beside each reading. In vertical orientation, the CPU and GPU traces share a graph below the metric row. `BackgroundMode` selects `Continuous` (default; matching CPU/GPU graphs merge into one dual-series chart) or `Split` (per-row panels with separate graphs). `Columns` is the number of coupled metric slots (1–8); `Rows` stays 2 for the CPU/GPU bands. `ShowLabels` (`true` by default) toggles device headers and short metric labels (`Use`/`Tmp`/`Eff`/`Vlt`, …), and `ShowFrameTimeGraph` (`false` by default) adds a frame-time graph (ms) when FPS is active. Position presets use Left/Center/Right and Top/Center/Bottom. Each `Slots` entry is a coupled metric (`CpuMetric` and `GpuMetric` for the same family, e.g. both `"Temperature"`), plus `ShowGraph` and `Column`. Legacy two-row independent grids are normalized into coupled slots on load. Turning a graph off does not disable its numeric metric's collection. Missing sensor readings display N/A.
+`ScalePercent` is 50–200. `BackgroundOpacityPercent` and `TextOpacityPercent` are 0–100. Position presets use Left/Center/Right and Top/Center/Bottom. Each `Slots` entry is a coupled metric (`CpuMetric` and `GpuMetric`).
 
+`Theme` defaults to `MatchApplication` (follows the active application theme). Advanced appearance settings live in `Overlay` in JSON. Colors use `#RRGGBB`.
 
-Advanced appearance settings live only in `Overlay` in JSON; there are no corresponding UI controls. Close PreySense before editing the file, then restart it. Colors use `#RRGGBB` and opacity stays controlled by the existing opacity fields.
+## Credentials
 
-| Field | Default | Meaning |
-|---|---|---|
-| `BackgroundColorHex` | `#000000` | Background color. |
-| `CpuTextColorHex` / `GpuTextColorHex` | `#FFFFFF` / `#FFFFFF` | CPU and GPU row colors. |
-| `CpuGraphColorHex` / `GpuGraphColorHex` | `#2C7CB4` / `#3AAA54` | CPU and GPU graph colors, including their translucent fill. |
-| `CornerRadiusPixels` | `6` | Rounded corners, 0–16 base overlay pixels; scales with the overlay. Set 0 for square corners. |
-| `GraphLineWidthPixels` | `1.5` | Graph stroke width, 0.5–4 screen pixels. |
-| `ShowBackgroundShading` | `false` | Adds a subtle top highlight and bottom shading. |
+SteamGridDB API keys entered in the Games UI are protected with Windows DPAPI (`CurrentUser`) and stored in `preysense.json` as `Games.SteamGridDbApiKeyProtected` (Base64). The decrypted key is never written to JSON or logs. Copying `preysense.json` to another Windows user or computer requires re-entering the API key.
 
-The overlay uses per-pixel transparency; pixels outside the rounded boundary remain transparent, including when dragging. Invalid colors or ranges are rejected rather than silently replaced.
+## Application window geometry
 
-The accompanying `preysense.schema.json` lists supported fields, descriptive titles, units, nullability and validation ranges. It describes the canonical version 2 file format.
+PreySense does **not** persist application-window Left/Top/Width/Height coordinates or expose positioning selectors in Settings. Ordinary secondary windows use native CenterScreen; modal dialogs use CenterOwner; Dashboard tray/hotkey placement and Game Launcher/Game Tuning monitor placement remain runtime-only. Overlay HUD position (Overlay.PositionHorizontal / PositionVertical / offsets) remains first-class settings. Any stray retired geometry keys in hand-edited JSON are ignored on load and omitted on the next save.
 
-### CPU boost tuning
-
-`Tuning.EnableCpuBoostTuningControl` defaults to `true` and is controlled by **Enable CPU Boost Tuning** in Tuning Settings. When enabled, every performance-mode change writes that mode's `CpuBoostMode` Windows policy (0–6), even if the policy value matches the previous mode. The per-mode dropdown remains in Tuning. Legacy per-mode `ApplyCpuBoost` flags do not gate automatic mode changes. Explicit per-game CPU boost overrides remain independent and restore the previous policy when the game session ends.
-
-`ApplyGpuLimits` enables `GpuPowerCapWatts` for the selected mode. On ERM4 systems, `FactoryDefaults` stores per-mode `GpuNominalPowerWatts` baselines; on non-ERM4 systems (`Erm4GpuProfilesSupported == false`), the UI defaults to the adapter's max VBIOS limit.
-
-
-Shared Mode lighting colors are stored in `Lighting.PowerModeColors`, keyed by the Acer performance-mode hex byte (`06` Eco, `00` Quiet, `01` Balanced, `04` Performance, `05` Turbo). The Lighting Settings window edits this single palette for every device set to Mode. Missing entries use the firmware colors. Returning an entry to its firmware color removes the custom override. Explicit device effects and static colors are unchanged. Older keyboard/device-local `PowerModeColors` fields are retained for file compatibility but do not override the shared palette; no migration is performed.
-
-Game tuning uses CPU PL1/PL2, the discrete Tau ladder, CPU boost, and an absolute GPU Power Limit in watts. The limit is stored in `GpuPowerCapWatts`.
-
-`Lighting.ModeBrightness` (0–100, default 100) is shared by all devices using Mode lighting. Their ordinary per-device brightness values remain saved for other effects. Fn keyboard brightness steps adjust this shared value when the keyboard uses Mode.
-
-The Tuning Settings master section toggles also govern game overrides. Disabled CPU limits, GPU limits, or CPU boost sections are hidden in Games and skipped during validation, snapshots, writes, and restoration. The game retains its saved selections for re-enabling later.

@@ -28,9 +28,6 @@ public partial class MainViewModel
             ? initialConfig
             : TuningStore.GetCurrent()).Tuning;
         RefreshFactoryTuningFlags(t);
-        EnableCpuPowerLimitControl = t.EnableCpuPowerLimitControl;
-        EnableGpuPowerLimitControl = t.EnableGpuPowerLimitControl;
-        EnableCpuBoostTuningControl = t.EnableCpuBoostTuningControl;
         LoadAdapterPowerLimitFromConfig(t.AdapterPowerLimitWatts);
 
         void ApplyEditor(int index, Action<ModeTuningConfig> assign)
@@ -120,13 +117,9 @@ public partial class MainViewModel
     internal DriverTuningResult ApplySavedDriverTuning(byte mode)
     {
         var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
-        var profile = mode switch
-        {
-            0 => tuning.Quiet, 1 => tuning.Balanced, 4 => tuning.Performance,
-            5 => tuning.Turbo, 6 => tuning.Eco, _ => throw new ArgumentOutOfRangeException(nameof(mode))
-        };
-        bool applyCpuLimits = tuning.EnableCpuPowerLimitControl && profile.ApplyCpuLimits;
-        int? gpuPowerCap = tuning.EnableGpuPowerLimitControl ? profile.GpuPowerCapWatts : null;
+        var profile = ProfileForMode(tuning, mode);
+        bool applyCpuLimits = profile.ApplyCpuLimits;
+        int? gpuPowerCap = profile.GpuPowerCapWatts;
         if (!_hw.SetPowerMode(mode))
             return new(false, "Could not switch Acer mode.");
         return ExecuteRequestedTuning(new(mode,
@@ -219,16 +212,13 @@ public partial class MainViewModel
                 var store = TuningStore;
                 await Task.Run(() => store.Update(cfg =>
                 {
-                    var profile = mode switch { 0 => cfg.Tuning.Quiet, 1 => cfg.Tuning.Balanced,
-                        4 => cfg.Tuning.Performance, 5 => cfg.Tuning.Turbo, 6 => cfg.Tuning.Eco,
-                        _ => throw new ArgumentOutOfRangeException(nameof(mode)) };
+                    var profile = ProfileForMode(cfg.Tuning, mode);
                     profile.ApplyCpuLimits = profile.ApplyCpuBoost = false;
                     if (manageGpuPowerCap)
                     {
                         profile.GpuPowerCapWatts = null;
-                    }
-                    if (manageGpuPowerCap)
                         profile.ApplyGpuLimits = false;
+                    }
                 }));
                 DiagnosticMessage = "Saved. Disabled tuning sections were skipped.";
                 return true;
@@ -264,9 +254,7 @@ public partial class MainViewModel
                 var store = TuningStore;
                 await Task.Run(() => store.Update(cfg =>
                 {
-                    var profile = mode switch { 0 => cfg.Tuning.Quiet, 1 => cfg.Tuning.Balanced,
-                        4 => cfg.Tuning.Performance, 5 => cfg.Tuning.Turbo, 6 => cfg.Tuning.Eco,
-                        _ => throw new ArgumentOutOfRangeException(nameof(mode)) };
+                    var profile = ProfileForMode(cfg.Tuning, mode);
                     profile.ApplyCpuLimits = saveCpu;
                     profile.CpuPl1Watts = pl1; profile.CpuPl2Watts = pl2; profile.TauSeconds = tau;
                     if (manageGpuPowerCap)

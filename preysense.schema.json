@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PreySense Settings",
-  "description": "Readable PreySense schema version 2 settings. Older files are not migrated; unsupported or missing schema versions are rejected without modifying the file.",
+  "description": "Readable PreySense schema version 3 settings. Public v3.1.6 (SchemaVersion 2) and SchemaVersion 1 files are normalized on load. Unsupported future versions and files without a version are rejected without modifying the file. SteamGridDB credentials are DPAPI-protected Base64 values in Games.SteamGridDbApiKeyProtected. Custom themes are not supported.",
   "type": "object",
   "required": [
     "SchemaVersion",
@@ -17,9 +17,9 @@
   "properties": {
     "SchemaVersion": {
       "type": "integer",
-      "const": 2,
+      "const": 3,
       "title": "Settings Format Version",
-      "description": "Must be 2. Version 1, future versions, and files without an explicit version are not supported or automatically converted."
+      "description": "Must be 3. Public v3.1.6 (SchemaVersion 2) and SchemaVersion 1 files are normalized on load. Future versions and files without a version are rejected without modifying the file. Decrypted API keys are never written to this document."
     },
     "Games": {
       "type": "object",
@@ -35,8 +35,14 @@
           "items": { "type": "string" }
         },
         "ArtworkCacheEnabled": { "type": "boolean", "default": true },
-        "EnableGameBarIpc": { "type": "boolean", "default": true },
-        "SteamGridDbApiKey": { "type": ["string", "null"] },
+        "SteamGridDbApiKey": {
+          "type": ["string", "null"],
+          "description": "Legacy plaintext load only. ConfigurationService never writes this property; use SteamGridDbApiKeyProtected."
+        },
+        "SteamGridDbApiKeyProtected": {
+          "type": ["string", "null"],
+          "description": "Windows DPAPI (CurrentUser) protected SteamGridDB API key, Base64-encoded. Not portable across Windows users or machines."
+        },
         "Profiles": {
           "type": "array",
           "items": {
@@ -55,6 +61,10 @@
               "GpuPowerCapWatts": { "type": ["integer", "null"], "minimum": 5, "maximum": 999 },
               "ApplyCpuBoost": { "type": "boolean", "default": false },
               "CpuBoostMode": { "type": ["integer", "null"], "minimum": 0, "maximum": 6 },
+              "FanMode": { "type": "integer", "enum": [0, 1, 2], "default": 0, "description": "Auto (0), Max (1), or the existing custom fan profile for the selected power mode (2)." },
+              "IsFavorite": { "type": "boolean", "default": false },
+              "DateAddedUtc": { "type": ["string", "null"], "format": "date-time" },
+              "LastPlayedUtc": { "type": ["string", "null"], "format": "date-time" },
               "RuntimeExecutables": {
                 "type": "array",
                 "items": { "type": "string" }
@@ -64,13 +74,11 @@
               "WorkingDirectory": { "type": ["string", "null"] },
               "RunAsAdministrator": { "type": "boolean", "default": false },
               "SteamAppId": { "type": ["integer", "null"] },
+              "Store": { "type": ["integer", "null"], "enum": [0, 1, 2, 3, 4, null], "description": "Epic Games (0), GOG (1), Xbox (2), Steam (3), or Standalone (4). Legacy profiles infer a store from recognized launch metadata." },
+              "StoreId": { "type": ["string", "null"], "description": "Identifier assigned by the source store, when available." },
               "InstallDirectory": { "type": ["string", "null"] },
               "CustomArtworkPath": { "type": ["string", "null"] },
-              "CachedArtworkPath": { "type": ["string", "null"] },
-              "ApplyFanSettings": { "type": "boolean", "default": false },
-              "FanMode": { "type": "integer", "minimum": 0, "maximum": 255, "default": 0 },
-              "ManualCpuFanPercent": { "type": "integer", "minimum": 0, "maximum": 100, "default": 0 },
-              "ManualGpuFanPercent": { "type": "integer", "minimum": 0, "maximum": 100, "default": 0 }
+              "CachedArtworkPath": { "type": ["string", "null"] }
             }
           }
         }
@@ -87,9 +95,9 @@
         },
         "Theme": {
           "type": ["string", "null"],
-          "enum": ["Dark", "Light", "Glass", null],
+          "enum": ["Dark", "Light", "Glass", "Charcoal", "Graphite", "Midnight", "Predator", "Nord", "Mocha", null],
           "title": "Theme",
-          "description": "Glass uses Windows 11 Desktop Acrylic with translucent controls. Defaults to Dark when null."
+          "description": "Built-in application appearance. Dark is true black (default). Charcoal is an optional darker-gray palette. Glass uses Windows 11 Desktop Acrylic."
         },
         "HardwareTuningEnabled": {
           "type": "boolean",
@@ -190,21 +198,6 @@
     "Tuning": {
       "type": "object",
       "properties": {
-        "EnableCpuPowerLimitControl": {
-          "type": "boolean",
-          "default": true,
-          "title": "Enable CPU Power Limit Control"
-        },
-        "EnableGpuPowerLimitControl": {
-          "type": "boolean",
-          "default": true,
-          "title": "Enable GPU Power Limit Control"
-        },
-        "EnableCpuBoostTuningControl": {
-          "type": "boolean", "default": true,
-          "title": "Enable CPU Boost Tuning",
-          "description": "Apply the selected mode CPU boost policy on every mode change, regardless of legacy per-mode apply flags."
-        },
         "Quiet": {
           "$ref": "#/definitions/ModeTuning",
           "title": "Quiet"
@@ -436,9 +429,9 @@
       "properties": {
         "Theme": {
           "type": "string",
-          "enum": ["Dark", "Light", "Grey"],
+          "enum": ["Dark", "Light", "Grey", "Predator", "Cyberpunk", "Terminal", "Nord", "Mocha", "Amber", "Ice", "Minimal", "MatchApplication"],
           "title": "Overlay Theme",
-          "description": "Appearance preset selected in the overlay UI. Colors and opacity remain editable independently afterward."
+          "description": "Built-in overlay appearance preset. MatchApplication (default) follows the active application theme. Legacy Custom migrates to Dark. Colors and opacity remain editable independently afterward."
         },
         "Enabled": {
           "type": "boolean",

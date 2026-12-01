@@ -1,14 +1,21 @@
 using System.Text.Json.Serialization;
+using PreySense.Core.Games;
 
 namespace PreySense.Mode;
 
-/// <summary>A game selects an existing operating-mode profile, including its saved tuning and fans.</summary>
+/// <summary>A game selects an existing operating-mode profile, with optional performance tuning.</summary>
 public sealed class GameProfile
 {
     public string ExecutablePath { get; set; } = "";
     public string DisplayName { get; set; } = "";
     public byte PowerMode { get; set; } = 5;
     public bool Enabled { get; set; } = true;
+    public bool IsFavorite { get; set; }
+    /// <summary>UTC time the profile was first added to the library.</summary>
+    public DateTimeOffset? DateAddedUtc { get; set; }
+    /// <summary>UTC time of the last successful exclusive game-session activation.</summary>
+    public DateTimeOffset? LastPlayedUtc { get; set; }
+    public FanControlMode FanMode { get; set; } = FanControlMode.Auto;
     public bool ApplyCpuLimits { get; set; }
     public int? CpuPl1Watts { get; set; }
     public int? CpuPl2Watts { get; set; }
@@ -24,13 +31,25 @@ public sealed class GameProfile
     public string? WorkingDirectory { get; set; }
     public bool RunAsAdministrator { get; set; }
     public int? SteamAppId { get; set; }
+    public GameStorePlatform? Store { get; set; }
+    public string? StoreId { get; set; }
+    [JsonIgnore]
+    public GameStorePlatform EffectiveStore => Store ?? InferLegacyStore();
+
+    private GameStorePlatform InferLegacyStore()
+    {
+        var target = LaunchTarget?.Trim();
+        if (target?.StartsWith("com.epicgames.launcher:", StringComparison.OrdinalIgnoreCase) == true)
+            return GameStorePlatform.Epic;
+        if (GameLauncher.IsAppsFolderTarget(target))
+            return GameStorePlatform.Xbox;
+        if (SteamAppId is > 0 || target?.StartsWith("steam:", StringComparison.OrdinalIgnoreCase) == true)
+            return GameStorePlatform.Steam;
+        return GameStorePlatform.Standalone;
+    }
     public string? InstallDirectory { get; set; }
     public string? CustomArtworkPath { get; set; }
     public string? CachedArtworkPath { get; set; }
-    public bool ApplyFanSettings { get; set; }
-    public byte FanMode { get; set; }
-    public int ManualCpuFanPercent { get; set; }
-    public int ManualGpuFanPercent { get; set; }
 
     public GameProfile Copy()
     {

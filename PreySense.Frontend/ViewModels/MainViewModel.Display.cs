@@ -101,7 +101,7 @@ namespace PreySense.Frontend.ViewModels
 
             var result = await Task.Run(() =>
             {
-                var (biosDiscrete, dds) = ReadGpuDisplayState();
+                var (biosDiscrete, dds, nvidiaDisabled) = ReadGpuDisplayState();
 
                 System.Collections.Generic.List<int>? supportedRates = null;
                 int currentRate = 0;
@@ -115,7 +115,7 @@ namespace PreySense.Frontend.ViewModels
                     AppLogger.Error($"Display refresh rate read failed: {ex.Message}");
                 }
 
-                return (biosDiscrete, dds, supportedRates, currentRate);
+                return (biosDiscrete, dds, nvidiaDisabled, supportedRates, currentRate);
             });
 
             if (_disposed || Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
@@ -133,21 +133,17 @@ namespace PreySense.Frontend.ViewModels
         }
 
         private void ApplyDisplayAndDdsState(
-            (bool biosDiscrete, DdsStatus? dds, System.Collections.Generic.List<int>? supportedRates, int currentRate) result,
+            (bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled, System.Collections.Generic.List<int>? supportedRates, int currentRate) result,
             int revision)
         {
             if (_disposed || Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
                 revision != Volatile.Read(ref _gpuDisplayRevision))
                 return;
 
-            bool wasBiosDiscrete = IsBiosDiscreteGpuActive;
-            IsBiosDiscreteGpuActive = result.biosDiscrete;
-            if (IsBiosDiscreteGpuActive)
-                GpuMuxModeName = "dGPU Only";
-
-            if (result.dds != null || wasBiosDiscrete)
+            if (result.dds != null || result.biosDiscrete || IsBiosDiscreteGpuActive ||
+                result.nvidiaDisabled.HasValue)
             {
-                ApplyDdsStatus(result.dds);
+                ApplyGpuDisplayState(result.biosDiscrete, result.dds, result.nvidiaDisabled);
             }
 
             if (result.supportedRates != null && result.supportedRates.Count > 0)

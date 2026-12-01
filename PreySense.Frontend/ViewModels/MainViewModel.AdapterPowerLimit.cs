@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using PreySense.Core.Hardware;
 using PreySense.Frontend.Services;
@@ -7,7 +8,10 @@ namespace PreySense.Frontend.ViewModels;
 
 public partial class MainViewModel
 {
-    private int _adapterPowerLimitPresetIndex = 1; // 0 = 180W, 1 = 230W (default), 2 = 330W
+    private AdapterPowerLimitProfile? _adapterPowerLimitProfile;
+    private IReadOnlyList<AdapterPowerPreset> _adapterPowerLimitPresets = AdapterPowerLimitService.SupportedPresets;
+    private int _adapterPowerLimitFactoryDefaultWatts = AdapterPowerLimitService.FactoryDefaultWatts;
+    private int _adapterPowerLimitPresetIndex = 1;
     private int? _adapterPowerLimitRequestedWatts;
     private int? _adapterPowerLimitReadbackWatts;
     private byte? _adapterPowerLimitReadbackCode;
@@ -21,26 +25,29 @@ public partial class MainViewModel
         AdapterPowerLimitServiceFactory?.Invoke() ?? new AdapterPowerLimitService();
 
     public int AdapterPowerLimitPresetIndex => _adapterPowerLimitPresetIndex;
+    public int AdapterPowerLimitMaxIndex => Math.Max(0, _adapterPowerLimitPresets.Count - 1);
     public int? AdapterPowerLimitRequestedWatts => _adapterPowerLimitRequestedWatts;
     public int? AdapterPowerLimitReadbackWatts => _adapterPowerLimitReadbackWatts;
     public byte? AdapterPowerLimitReadbackCode => _adapterPowerLimitReadbackCode;
     public bool IsAdapterPowerLimitAvailable => _isAdapterPowerLimitAvailable;
     public bool CanChangeAdapterPowerLimit => _isAdapterPowerLimitAvailable && !_adapterPowerLimitBusy;
-    public bool IsAdapterPowerLimit330WSelected => _adapterPowerLimitPresetIndex == 2;
-    public string AdapterPowerLimitStatus => LocalizationService.Translate(_adapterPowerLimitStatus);
+    public bool IsAdapterPowerLimit330WSelected => SelectedAdapterPreset.IsExperimental;
+    public string AdapterPowerLimitStatus => string.IsNullOrEmpty(_adapterPowerLimitStatus)
+        ? string.Empty
+        : LocalizationService.Get(_adapterPowerLimitStatus);
 
-    public string AdapterPowerLimitValueText
+    public string AdapterPowerLimitTitle => LocalizationService.Get("AC_Adapter_Power_Limit");
+
+    private AdapterPowerPreset SelectedAdapterPreset
     {
         get
         {
-            int watts = AdapterPowerLimitService.PresetIndexToWatts(Math.Clamp(_adapterPowerLimitPresetIndex, 0, 2));
-            return watts == AdapterPowerLimitService.FactoryDefaultWatts
-                ? $"{watts} W (Default)"
-                : watts == AdapterPowerLimitService.Preset330WWatts
-                    ? $"{watts} W (Experimental)"
-                    : $"{watts} W";
+            int idx = Math.Clamp(_adapterPowerLimitPresetIndex, 0, AdapterPowerLimitMaxIndex);
+            return _adapterPowerLimitPresets[idx];
         }
     }
+
+    public string AdapterPowerLimitValueText => $"{SelectedAdapterPreset.Watts} W";
 
     public string AdapterPowerLimitReadbackText
     {
@@ -54,27 +61,64 @@ public partial class MainViewModel
 
             string requested = _adapterPowerLimitRequestedWatts.HasValue
                 ? $"{_adapterPowerLimitRequestedWatts.Value} W"
-                : "Default (230 W)";
+                : $"Default ({_adapterPowerLimitFactoryDefaultWatts} W)";
 
             return $"Applied / Readback: {readback} • Requested: {requested}";
         }
     }
 
-    public string AdapterPowerLimitWarningText =>
-        "Experimental: PHN16S-71 SKU spec is 230 W (19.5 V, 11.8 A). Selecting 330 W (~16.9 A) exceeds the factory power supply rating and has not been validated under sustained load.";
+    public string AdapterPowerLimitWarningText
+    {
+        get
+        {
+            var preset = SelectedAdapterPreset;
+            if (_adapterPowerLimitProfile is { } profile)
+            {
+                if (string.Equals(profile.ModelId, "PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
+                    preset.Watts == AdapterPowerLimitService.Preset330WWatts)
+                {
+                    return "Experimental: PHN16S-71 SKU spec is 230 W (19.5 V, 11.8 A). Selecting 330 W (~16.9 A) exceeds the factory power supply rating and has not been validated under sustained load.";
+                }
+
+                return $"Experimental: {profile.ModelId} factory limit is {profile.SkuSpecSummary}. Selecting {preset.Watts} W exceeds the stock adapter spec — use an appropriately rated OEM power adapter.";
+            }
+
+            return $"Experimental: Selected {preset.Watts} W preset exceeds the factory power supply rating and has not been validated under sustained load.";
+        }
+    }
+
+    private void SyncProfileFromService(AdapterPowerLimitService service)
+    {
+        _adapterPowerLimitProfile = service.CurrentProfile;
+        _adapterPowerLimitPresets = service.GetSupportedPresets();
+        _adapterPowerLimitFactoryDefaultWatts = service.GetFactoryDefaultWatts();
+    }
+
+    private int ResolvePresetIndexOrDefault(int? watts)
+    {
+        if (watts is int w && AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, w))
+            return AdapterPowerLimitService.WattsToPresetIndex(_adapterPowerLimitPresets, w);
+
+        if (AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, _adapterPowerLimitFactoryDefaultWatts))
+            return AdapterPowerLimitService.WattsToPresetIndex(_adapterPowerLimitPresets, _adapterPowerLimitFactoryDefaultWatts);
+
+        return 0;
+    }
 
     internal void LoadAdapterPowerLimitFromConfig(int? watts)
     {
-        _adapterPowerLimitRequestedWatts = watts is int w && AdapterPowerLimitService.IsSupportedWatts(w) ? w : null;
-        int effectiveWatts = _adapterPowerLimitRequestedWatts ?? AdapterPowerLimitService.FactoryDefaultWatts;
-        SetAdapterPowerLimitPresetIndexCore(AdapterPowerLimitService.WattsToPresetIndex(effectiveWatts));
-        OnPropertyChanged(nameof(AdapterPowerLimitRequestedWatts));
-        OnPropertyChanged(nameof(AdapterPowerLimitReadbackText));
+        SyncProfileFromService(CreateAdapterPowerLimitService());
+        _adapterPowerLimitRequestedWatts = watts is int w && AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, w)
+            ? w
+            : null;
+        int effectiveWatts = _adapterPowerLimitRequestedWatts ?? _adapterPowerLimitFactoryDefaultWatts;
+        SetAdapterPowerLimitPresetIndexCore(ResolvePresetIndexOrDefault(effectiveWatts));
+        RaiseAdapterPowerLimitProperties();
     }
 
     public void PreviewAdapterPowerLimitPresetIndex(int index)
     {
-        int clamped = Math.Clamp(index, 0, 2);
+        int clamped = Math.Clamp(index, 0, AdapterPowerLimitMaxIndex);
         if (clamped == _adapterPowerLimitPresetIndex) return;
         SetAdapterPowerLimitPresetIndexCore(clamped);
     }
@@ -90,31 +134,48 @@ public partial class MainViewModel
             var result = await Task.Run(() =>
             {
                 var service = CreateAdapterPowerLimitService();
+                var profile = service.CurrentProfile;
+                var presets = service.GetSupportedPresets();
+                int defaultWatts = service.GetFactoryDefaultWatts();
                 bool available = service.CheckCapability(out string capStatus);
                 var read = available
                     ? service.ReadPreset()
                     : new AdapterPowerLimitReadResult(false, null, null, capStatus);
-                return (available, capStatus, read);
+                return (profile, presets, defaultWatts, available, capStatus, read);
             });
 
             if (_disposed) return;
 
+            _adapterPowerLimitProfile = result.profile;
+            _adapterPowerLimitPresets = result.presets;
+            _adapterPowerLimitFactoryDefaultWatts = result.defaultWatts;
             _isAdapterPowerLimitAvailable = result.available;
             _adapterPowerLimitReadbackCode = result.read.RawCode;
             _adapterPowerLimitReadbackWatts = result.read.Watts;
-            _adapterPowerLimitStatus = result.read.Success ? string.Empty : result.read.Status;
+            _adapterPowerLimitStatus = result.read.Success
+                ? (result.profile is { IsLiveTested: false }
+                    ? $"{result.profile.ModelId} ({result.profile.PlatformName}): statically matched, awaiting live hardware confirmation."
+                    : string.Empty)
+                : result.read.Status;
 
-            if (result.read.Watts is int readWatts && AdapterPowerLimitService.IsSupportedWatts(readWatts))
+            if (_adapterPowerLimitRequestedWatts is int req &&
+                !AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, req))
             {
-                SetAdapterPowerLimitPresetIndexCore(AdapterPowerLimitService.WattsToPresetIndex(readWatts));
+                _adapterPowerLimitRequestedWatts = null;
             }
-            else if (_adapterPowerLimitRequestedWatts is int reqWatts && AdapterPowerLimitService.IsSupportedWatts(reqWatts))
+
+            if (result.read.Watts is int readWatts &&
+                AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, readWatts))
             {
-                SetAdapterPowerLimitPresetIndexCore(AdapterPowerLimitService.WattsToPresetIndex(reqWatts));
+                SetAdapterPowerLimitPresetIndexCore(AdapterPowerLimitService.WattsToPresetIndex(_adapterPowerLimitPresets, readWatts));
+            }
+            else if (_adapterPowerLimitRequestedWatts is int reqWatts)
+            {
+                SetAdapterPowerLimitPresetIndexCore(ResolvePresetIndexOrDefault(reqWatts));
             }
             else
             {
-                SetAdapterPowerLimitPresetIndexCore(1);
+                SetAdapterPowerLimitPresetIndexCore(ResolvePresetIndexOrDefault(_adapterPowerLimitFactoryDefaultWatts));
             }
         }
         catch (Exception ex)
@@ -132,19 +193,19 @@ public partial class MainViewModel
 
     public Task SetAdapterPowerLimitPresetIndexAsync(int index)
     {
-        int clamped = Math.Clamp(index, 0, 2);
-        int watts = AdapterPowerLimitService.PresetIndexToWatts(clamped);
+        int clamped = Math.Clamp(index, 0, AdapterPowerLimitMaxIndex);
+        int watts = AdapterPowerLimitService.PresetIndexToWatts(_adapterPowerLimitPresets, clamped);
         return SetAdapterPowerLimitWattsAsync(watts);
     }
 
     public async Task SetAdapterPowerLimitWattsAsync(int watts)
     {
-        if (_disposed || _adapterPowerLimitBusy || !AdapterPowerLimitService.IsSupportedWatts(watts))
+        if (_disposed || _adapterPowerLimitBusy || !AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, watts))
             return;
 
         _adapterPowerLimitBusy = true;
         _adapterPowerLimitRequestedWatts = watts;
-        SetAdapterPowerLimitPresetIndexCore(AdapterPowerLimitService.WattsToPresetIndex(watts));
+        SetAdapterPowerLimitPresetIndexCore(AdapterPowerLimitService.WattsToPresetIndex(_adapterPowerLimitPresets, watts));
         OnPropertyChanged(nameof(CanChangeAdapterPowerLimit));
         OnPropertyChanged(nameof(AdapterPowerLimitRequestedWatts));
         OnPropertyChanged(nameof(AdapterPowerLimitReadbackText));
@@ -168,17 +229,19 @@ public partial class MainViewModel
             _adapterPowerLimitReadbackWatts = result.ReadbackWatts;
             _adapterPowerLimitStatus = result.Success ? string.Empty : result.Status;
 
-            if (result.Success && result.ReadbackWatts is int readWatts && AdapterPowerLimitService.IsSupportedWatts(readWatts))
+            if (result.Success && result.ReadbackWatts is int readWatts &&
+                AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, readWatts))
             {
-                SetAdapterPowerLimitPresetIndexCore(AdapterPowerLimitService.WattsToPresetIndex(readWatts));
+                SetAdapterPowerLimitPresetIndexCore(AdapterPowerLimitService.WattsToPresetIndex(_adapterPowerLimitPresets, readWatts));
                 DiagnosticMessage = result.Status;
             }
             else
             {
-                int fallbackWatts = _adapterPowerLimitReadbackWatts is int rb && AdapterPowerLimitService.IsSupportedWatts(rb)
+                int fallbackWatts = _adapterPowerLimitReadbackWatts is int rb &&
+                                    AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, rb)
                     ? rb
-                    : AdapterPowerLimitService.FactoryDefaultWatts;
-                SetAdapterPowerLimitPresetIndexCore(AdapterPowerLimitService.WattsToPresetIndex(fallbackWatts));
+                    : _adapterPowerLimitFactoryDefaultWatts;
+                SetAdapterPowerLimitPresetIndexCore(ResolvePresetIndexOrDefault(fallbackWatts));
                 DiagnosticMessage = result.Status;
             }
         }
@@ -197,9 +260,10 @@ public partial class MainViewModel
 
     private void SetAdapterPowerLimitPresetIndexCore(int index)
     {
-        _adapterPowerLimitPresetIndex = Math.Clamp(index, 0, 2);
+        _adapterPowerLimitPresetIndex = Math.Clamp(index, 0, AdapterPowerLimitMaxIndex);
         OnPropertyChanged(nameof(AdapterPowerLimitPresetIndex));
         OnPropertyChanged(nameof(AdapterPowerLimitValueText));
+        OnPropertyChanged(nameof(AdapterPowerLimitWarningText));
         OnPropertyChanged(nameof(IsAdapterPowerLimit330WSelected));
     }
 
@@ -207,12 +271,15 @@ public partial class MainViewModel
     {
         OnPropertyChanged(nameof(IsAdapterPowerLimitAvailable));
         OnPropertyChanged(nameof(CanChangeAdapterPowerLimit));
+        OnPropertyChanged(nameof(AdapterPowerLimitTitle));
+        OnPropertyChanged(nameof(AdapterPowerLimitMaxIndex));
         OnPropertyChanged(nameof(AdapterPowerLimitPresetIndex));
         OnPropertyChanged(nameof(AdapterPowerLimitValueText));
         OnPropertyChanged(nameof(AdapterPowerLimitRequestedWatts));
         OnPropertyChanged(nameof(AdapterPowerLimitReadbackWatts));
         OnPropertyChanged(nameof(AdapterPowerLimitReadbackCode));
         OnPropertyChanged(nameof(AdapterPowerLimitReadbackText));
+        OnPropertyChanged(nameof(AdapterPowerLimitWarningText));
         OnPropertyChanged(nameof(IsAdapterPowerLimit330WSelected));
         OnPropertyChanged(nameof(AdapterPowerLimitStatus));
     }

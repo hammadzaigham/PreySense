@@ -30,7 +30,6 @@ public partial class FanCurveWindow : Window
     public FanCurveWindow()
     {
         InitializeComponent();
-        MaxHeight = SystemParameters.WorkArea.Height - 40;
         _fanTelemetry.SnapshotAvailable += OnFanWindowSnapshot;
         DataContextChanged += (_, _) =>
         {
@@ -73,7 +72,6 @@ public partial class FanCurveWindow : Window
             if (Vm == null) return;
             _loading = true;
             // Unknown hardware mode still opens an explicitly labelled Balanced editor.
-            // Selecting an editor profile never changes the hardware operating mode.
             _mode = Modes.Contains(Vm.ActivePowerMode) ? Vm.ActivePowerMode : (byte)1;
             ProfileRow.SelectedItem = ProfileManager.ModeToProfileName(_mode);
             _loading = false;
@@ -233,8 +231,8 @@ public partial class FanCurveWindow : Window
         {
             RowTemp.IsEnabled = false;
             RowDuty.IsEnabled = false;
-            RowTemp.Title = "Temp";
-            RowDuty.Title = LocalizationService.Format("{0} Fan Boost", _gpu ? "GPU" : "CPU");
+            RowTemp.Title = Services.LocalizationService.Get("Temp");
+            RowDuty.Title = LocalizationService.Format("N_0_Fan_Boost", _gpu ? "GPU" : "CPU");
             UpdateRpmEstimate();
             return;
         }
@@ -249,7 +247,7 @@ public partial class FanCurveWindow : Window
             ? _temperatureLabels[visible]
             : WpfFanCurveControl.MinCelsius;
         RowTemp.Title = $"{fan} Temp";
-        RowDuty.Title = LocalizationService.Format("{0} Fan Boost", _gpu ? "GPU" : "CPU");
+        RowDuty.Title = LocalizationService.Format("N_0_Fan_Boost", _gpu ? "GPU" : "CPU");
         RowDuty.Minimum = 0;
         RowDuty.Maximum = 100;
         var (minTemp, maxTemp) = WpfFanCurveControl.TemperatureBounds(_temperatureLabels, visible);
@@ -274,6 +272,19 @@ public partial class FanCurveWindow : Window
         else if (e.PropertyName == nameof(MainViewModel.FanCustomUseSlider))
         {
             UpdateEditor();
+        }
+        else if (e.PropertyName == nameof(MainViewModel.ActivePowerMode) && IsLoaded && Vm is { } vm)
+        {
+            byte targetMode = Modes.Contains(vm.ActivePowerMode) ? vm.ActivePowerMode : (byte)1;
+            if (targetMode != _mode)
+            {
+                _loading = true;
+                _mode = targetMode;
+                ProfileRow.SelectedItem = ProfileManager.ModeToProfileName(_mode);
+                _loading = false;
+                LoadProfile();
+                if (!Dispatcher.HasShutdownStarted) { UpdateRpmEstimate(); }
+            }
         }
     }
 
@@ -413,7 +424,7 @@ public partial class FanCurveWindow : Window
         catch (Exception ex) { ReportFailure(ex); }
     }
 
-    private void Profile_Changed(object sender, SelectionChangedEventArgs e)
+    private async void Profile_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || _applying || !IsLoaded || Vm == null) return;
         int index = Array.IndexOf(Vm.FanCurveModeNames, ProfileRow.SelectedItem as string);
@@ -421,6 +432,11 @@ public partial class FanCurveWindow : Window
         SaveDraft();
         _mode = Modes[index];
         LoadProfile();
+        if (_mode != Vm.PeekPendingOrActiveMode())
+        {
+            try { await Vm.SetModeCommand.ExecuteAsync(_mode); }
+            catch (Exception ex) { AppLogger.Error($"Profile_Changed: {ex}"); }
+        }
     }
 
     private void FanTab_Changed(object sender, RoutedEventArgs e)
@@ -432,6 +448,7 @@ public partial class FanCurveWindow : Window
         SyncManualSlider();
         _loading = false;
         SyncCurve();
+        Motion.PlayReveal(Curve);
     }
 
     private async void Reset_Click(object sender, RoutedEventArgs e)

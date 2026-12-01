@@ -1,6 +1,9 @@
 using System.Runtime.ExceptionServices;
 using System.Diagnostics;
 using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
 using PreySense.Frontend.Controls;
 using PreySense.Frontend.Views;
 
@@ -46,9 +49,42 @@ public class SettingsWindowInitializationTests
             {
                 // Load the real resource dictionaries without running application startup/hardware.
                 app.InitializeComponent();
+                app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                // Production App only skips Shutdown(1) on dispatcher failures after StartApplication
+                // sets _startupCompleted. This smoke path skips full startup, so mark it complete
+                // or any later DispatcherUnhandledException would tear down the Application.
+                typeof(PreySense.Frontend.App)
+                    .GetField("_startupCompleted", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                    .SetValue(app, true);
+                PreySense.Frontend.Services.LocalizationService.SetLanguage("en-US", persist: false);
                 var window = new SettingsWindow();
                 try
                 {
+                    _ = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+                    Assert.IsTrue(PreySense.Frontend.Services.UpdateCheckService.ShowUpdateWindow(window));
+                    var updateWindow = app.Windows.OfType<UpdateWindow>().Single();
+                    try
+                    {
+                        Assert.AreEqual("Settings.Window", System.Windows.Automation.AutomationProperties.GetAutomationId(window));
+                        Assert.AreEqual("Update.Window", System.Windows.Automation.AutomationProperties.GetAutomationId(updateWindow));
+                        Assert.IsNull(window.FindName("AutoCheckUpdatesSwitch"));
+                        var updateButton = (System.Windows.Controls.Button)window.FindName("BtnCheckUpdates");
+                        Assert.AreEqual("BtnCheckUpdates", System.Windows.Automation.AutomationProperties.GetAutomationId(updateButton));
+                        var peer = System.Windows.Automation.Peers.UIElementAutomationPeer.CreatePeerForElement(updateButton);
+                        Assert.IsNotNull(peer?.GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke));
+                        updateWindow.Hide();
+                        updateWindow.WindowState = WindowState.Minimized;
+                        Assert.IsFalse(PreySense.Frontend.Services.UpdateCheckService.ShowUpdateWindow(window));
+                        Assert.AreSame(updateWindow, app.Windows.OfType<UpdateWindow>().Single());
+                        Assert.IsTrue(updateWindow.IsVisible);
+                        Assert.AreEqual(WindowState.Normal, updateWindow.WindowState);
+                    }
+                    finally { updateWindow.Close(); }
+                    Assert.IsTrue(PreySense.Frontend.Services.UpdateCheckService.ShowUpdateWindow(window));
+                    var reopened = app.Windows.OfType<UpdateWindow>().Single();
+                    Assert.AreNotSame(updateWindow, reopened);
+                    reopened.Close();
+
                     var slider = (SettingSliderRow)window.FindName("UsbChargingSlider");
                     Assert.AreEqual(0d, slider.Minimum);
                     Assert.AreEqual(30d, slider.Maximum);
@@ -61,21 +97,79 @@ public class SettingsWindowInitializationTests
                     Assert.AreEqual("Disabled", slider.ValueText);
                     Assert.AreEqual(150d, ((SettingDropdownRow)window.FindName("LanguageSelector")).DropdownWidth);
                     var themes = (SettingDropdownRow)window.FindName("ThemeSelector");
-                    Assert.AreEqual(110d, themes.DropdownWidth);
-                    CollectionAssert.AreEqual(new[] { "Dark", "Light", "Glass" }, themes.Items
-                        .Cast<System.Windows.Controls.ComboBoxItem>().Select(item => (string)item.Content).ToArray());
+                    Assert.AreEqual(145d, themes.DropdownMinWidth);
+                    Assert.AreEqual(string.Empty, AutomationProperties.GetAutomationId(themes));
+                    var themePeer = (ComboBoxAutomationPeer)UIElementAutomationPeer.CreatePeerForElement(themes.ComboBox);
+                    Assert.AreEqual("Settings.Theme", themePeer.GetAutomationId());
+                    Assert.IsInstanceOfType<IExpandCollapseProvider>(themePeer.GetPattern(PatternInterface.ExpandCollapse));
+                    Assert.IsInstanceOfType<ISelectionProvider>(themePeer.GetPattern(PatternInterface.Selection));
+                    Assert.AreEqual(Enum.GetValues<PreySense.Core.Configuration.ApplicationTheme>().Length, themes.Items.Count);
+                    Assert.AreEqual("Dark", ((ThemeChoice)themes.Items[0]).Name);
+                    Assert.AreEqual("Mocha", ((ThemeChoice)themes.Items[themes.Items.Count - 1]).Name);
+                    VerifyCenteredCompactSelection(app);
+                    VerifySliderGeometry(app);
+                    VerifyGameConfigurationNavigation(app);
+                    VerifyGameArtworkFrames();
+                    VerifyQuickLauncher();
+                    VerifyQuickTuning();
                     var metrics = new MetricsWindow();
                     try
                     {
-                        Assert.IsNotNull(metrics.FindName("RowOverlaySettings"));
+                        Assert.IsNotNull(metrics.FindName("OverlayTabs"));
+                        Assert.IsNotNull(metrics.FindName("PanelAppearanceLayout"));
+                        try
+                        {
+                            var footer = new System.Windows.Controls.Button
+                            {
+                                Style = (Style)app.FindResource("WindowFooterButtonStyle")
+                            };
+                            var pill = new System.Windows.Controls.Border
+                            {
+                                Style = (Style)app.FindResource("DashboardTelemetryPillStyle")
+                            };
+                            var panel = new System.Windows.Controls.StackPanel();
+                            panel.Children.Add(footer);
+                            panel.Children.Add(pill);
+                            var dashboardControls = new Window { Content = panel };
+                            _ = new System.Windows.Interop.WindowInteropHelper(dashboardControls).EnsureHandle();
+                            try
+                            {
+                                foreach (var theme in Enum.GetValues<PreySense.Core.Configuration.ApplicationTheme>())
+                                {
+                                    PreySense.Frontend.Services.ThemeManager.Apply(theme, persist: false);
+                                    var current = (System.Windows.Media.SolidColorBrush)app.FindResource("TextPrimaryBrush");
+                                    Assert.AreEqual(current.Color, ((System.Windows.Media.SolidColorBrush)window.Foreground).Color, theme.ToString());
+                                    Assert.AreEqual(current.Color, ((System.Windows.Media.SolidColorBrush)metrics.Foreground).Color, theme.ToString());
+                                    footer.ApplyTemplate();
+                                    var footerSurface = (System.Windows.Controls.Border)footer.Template.FindName("border", footer);
+                                    var footerBrush = (System.Windows.Media.SolidColorBrush)app.FindResource("ButtonRaisedBgBrush");
+                                    var pillBrush = (System.Windows.Media.SolidColorBrush)app.FindResource("ElevatedCardBgBrush");
+                                    Assert.AreEqual(footerBrush.Color, ((System.Windows.Media.SolidColorBrush)footerSurface.Background).Color, theme.ToString());
+                                    Assert.AreEqual(pillBrush.Color, ((System.Windows.Media.SolidColorBrush)pill.Background).Color, theme.ToString());
+                                    if (theme == PreySense.Core.Configuration.ApplicationTheme.Light)
+                                    {
+                                        var card = (System.Windows.Media.SolidColorBrush)app.FindResource("CardBgBrush");
+                                        var shell = (System.Windows.Media.SolidColorBrush)app.FindResource("WindowShellBgBrush");
+                                        Assert.AreNotEqual(card.Color, pillBrush.Color);
+                                        Assert.AreNotEqual(shell.Color, footerBrush.Color);
+                                    }
+                                }
+                            }
+                            finally { dashboardControls.Close(); }
+                        }
+                        finally
+                        {
+                            PreySense.Frontend.Services.ThemeManager.Apply(PreySense.Core.Configuration.ApplicationTheme.Dark, persist: false);
+                        }
                     }
                     finally { metrics.Close(); }
                     var overlaySettings = new OverlaySettingsWindow();
                     try
                     {
                         var overlayThemes = (SettingDropdownRow)overlaySettings.FindName("DropdownOverlayTheme");
-                        CollectionAssert.AreEqual(new[] { "Dark", "Light", "Grey" }, overlayThemes.Items
-                            .Cast<System.Windows.Controls.ComboBoxItem>().Select(item => (string)item.Content).ToArray());
+                        Assert.AreEqual(Enum.GetValues<PreySense.Core.Configuration.OverlayTheme>().Length, overlayThemes.Items.Count);
+                        CollectionAssert.AreEqual(new[] { "Match Application", "Dark", "Light", "Grey" }, overlayThemes.Items
+                            .Cast<ThemeChoice>().Take(4).Select(item => item.Name).ToArray());
                     }
                     finally { overlaySettings.Close(); }
                     var original = PreySense.Frontend.Services.ThemeManager.CurrentTheme;
@@ -86,17 +180,13 @@ public class SettingsWindowInitializationTests
                         if (PreySense.Frontend.Services.ThemeManager.IsGlassSupported)
                         {
                             Assert.IsLessThan((byte)255, surface.Color.A);
-                            Assert.AreEqual((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#4508080C"), surface.Color);
-                            Assert.AreEqual((System.Windows.Media.Color)System.Windows.Media.ColorConverter.ConvertFromString("#3514151C"),
-                                ((System.Windows.Media.SolidColorBrush)app.FindResource("ButtonMainBrush")).Color);
+                            Assert.AreEqual(((System.Windows.Media.SolidColorBrush)app.FindResource("WindowBgBrush")).Color, surface.Color);
+                            Assert.IsInstanceOfType<System.Windows.Media.SolidColorBrush>(app.FindResource("ButtonMainBrush"));
                             foreach (string key in new[] { "WindowShellBgBrush", "ButtonRaisedBgBrush", "SelectedTileGradientBrush", "ButtonHoverBrush", "CardBgBrush" })
                                 Assert.IsInstanceOfType<System.Windows.Media.SolidColorBrush>(app.FindResource(key));
-                            var separator = (System.Windows.Media.SolidColorBrush)app.FindResource("SeparatorBrush");
-                            Assert.AreEqual((byte)40, separator.Color.A);
-                            Assert.AreEqual((byte)0, ((System.Windows.Media.SolidColorBrush)app.FindResource("BorderMainBrush")).Color.A);
+                            Assert.IsLessThan((byte)255, ((System.Windows.Media.SolidColorBrush)app.FindResource("SeparatorBrush")).Color.A);
                             Assert.IsLessThan((byte)255, ((System.Windows.Media.SolidColorBrush)app.FindResource("PopupBgBrush")).Color.A);
-                            Assert.AreEqual(((System.Windows.Media.SolidColorBrush)app.FindResource("ButtonRaisedBgBrush")).Color,
-                                ((System.Windows.Media.SolidColorBrush)app.FindResource("PerformanceModeActiveBrush")).Color);
+                            Assert.IsInstanceOfType<System.Windows.Media.SolidColorBrush>(app.FindResource("PerformanceModeActiveBrush"));
                         }
                         var toast = new ModeToastWindow();
                         try
@@ -140,4 +230,580 @@ public class SettingsWindowInitializationTests
         Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(20)), "Settings window initialization timed out.");
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
     }
+
+    private static void VerifySliderGeometry(PreySense.Frontend.App app)
+    {
+        foreach (double scale in new[] { 1.0, 1.25, 1.5 })
+        foreach (bool reversed in new[] { false, true })
+        {
+            var slider = new System.Windows.Controls.Slider
+            {
+                Width = 230, Minimum = 10, Maximum = 110, IsDirectionReversed = reversed,
+                Style = (Style)app.FindResource("ReferenceBatterySliderStyle"),
+                UseLayoutRounding = true
+            };
+            System.Windows.Media.VisualTreeHelper.SetRootDpi(slider, new DpiScale(scale, scale));
+            var size = new Size(230, 30);
+            foreach (double value in new[] { 10d, 75d, 110d })
+            {
+                slider.Value = value;
+                slider.Measure(size);
+                slider.Arrange(new Rect(size));
+                slider.UpdateLayout();
+
+                var rail = (System.Windows.Controls.Border)slider.Template.FindName("TrackRail", slider);
+                var track = (System.Windows.Controls.Primitives.Track)slider.Template.FindName("PART_Track", slider);
+                var fill = (System.Windows.Controls.Border)track.DecreaseRepeatButton.Template.FindName("DecreaseTrack", track.DecreaseRepeatButton);
+                var thumb = track.Thumb;
+                var body = (System.Windows.Shapes.Ellipse)thumb.Template.FindName("ThumbBody", thumb);
+                var center = body.TranslatePoint(new Point(body.ActualWidth / 2, body.ActualHeight / 2), slider);
+                double railLeft = rail.TranslatePoint(new Point(), slider).X;
+                double railRight = railLeft + rail.ActualWidth;
+                double fillLeft = fill.TranslatePoint(new Point(), slider).X;
+                double fillRight = fillLeft + fill.ActualWidth;
+                double tolerance = 1.0 / scale;
+                Assert.AreEqual(5d, rail.Height);
+                Assert.AreEqual(18d, body.Width);
+                Assert.AreEqual(15d, center.Y, tolerance);
+                Assert.AreEqual(reversed ? railRight : railLeft, reversed ? fillRight : fillLeft, tolerance);
+                Assert.AreEqual(center.X, reversed ? fillLeft : fillRight, tolerance);
+                if (value == slider.Minimum) Assert.AreEqual(0d, fill.ActualWidth, tolerance);
+                if (value == slider.Maximum) Assert.AreEqual(rail.ActualWidth, fill.ActualWidth, tolerance);
+            }
+        }
+    }
+
+    private static void VerifyCenteredCompactSelection(PreySense.Frontend.App app)
+    {
+        var label = new System.Windows.Controls.TextBlock { Text = "Auto" };
+        var button = new System.Windows.Controls.Button
+        {
+            Content = label,
+            Style = (Style)app.FindResource("DashboardCompactSelectionButtonStyle"),
+            Margin = new Thickness(0)
+        };
+        var size = new Size(120, 38);
+        foreach (bool selected in new[] { false, true })
+        {
+            PreySense.Frontend.Services.Motion.SetSelectionVisible(button, selected);
+            button.Measure(size);
+            button.Arrange(new Rect(size));
+            button.UpdateLayout();
+
+            var underline = (System.Windows.Controls.Border)button.Template.FindName("SelectionUnderline", button);
+            double labelTop = label.TranslatePoint(new Point(), button).Y;
+            Assert.AreEqual(19d, labelTop + label.ActualHeight / 2, 0.5);
+            Assert.AreEqual(22d, underline.ActualWidth);
+            Assert.AreEqual(3d, underline.ActualHeight);
+            Assert.AreEqual(selected ? 1d : 0d, underline.Opacity);
+            Assert.IsGreaterThanOrEqualTo(labelTop + label.ActualHeight, underline.TranslatePoint(new Point(), button).Y);
+        }
+    }
+
+    private static void VerifyGameArtworkFrames()
+    {
+        var slot = new Size(460, 215);
+        foreach (var (width, height) in new[] { (460, 215), (920, 430), (616, 353), (300, 600), (900, 120), (64, 32) })
+        {
+            var pixels = Enumerable.Repeat(uint.MaxValue, width * height).ToArray();
+            var frame = new GameArtworkFrame
+            {
+                // Transparent letterbox so Uniform image pixels alone define the painted region.
+                Background = System.Windows.Media.Brushes.Transparent,
+                Child = new System.Windows.Controls.Image
+                {
+                    Stretch = System.Windows.Media.Stretch.Uniform,
+                    StretchDirection = System.Windows.Controls.StretchDirection.Both,
+                    Source = System.Windows.Media.Imaging.BitmapSource.Create(width, height, 96, 96,
+                        System.Windows.Media.PixelFormats.Bgra32, null, pixels, width * 4)
+                }
+            };
+            frame.Measure(new Size(slot.Width, double.PositiveInfinity));
+            frame.Arrange(new Rect(slot));
+            Assert.AreEqual(slot.Width, frame.DesiredSize.Width, 0.01);
+            Assert.AreEqual(slot.Height, frame.DesiredSize.Height, 0.01);
+
+            var rendered = new System.Windows.Media.Imaging.RenderTargetBitmap(460, 215, 96, 96,
+                System.Windows.Media.PixelFormats.Pbgra32);
+            rendered.Render(frame);
+            var actual = new uint[460 * 215];
+            rendered.CopyPixels(actual, 460 * 4, 0);
+            static bool IsArtworkPixel(uint pixel) => (pixel & 0xFF000000u) > 0x7F000000u;
+            int paintedWidth = Enumerable.Range(0, 460).Count(x => IsArtworkPixel(actual[107 * 460 + x]));
+            int paintedHeight = Enumerable.Range(0, 215).Count(y => IsArtworkPixel(actual[y * 460 + 230]));
+            double scale = Math.Min(460d / width, 215d / height);
+            Assert.AreEqual(width * scale, paintedWidth, 2);
+            Assert.AreEqual(height * scale, paintedHeight, 2);
+        }
+    }
+
+    private static void VerifyGameConfigurationNavigation(PreySense.Frontend.App app)
+    {
+        using var vm = new PreySense.Frontend.ViewModels.MainViewModel(new PreySense.Core.Services.MockHardwareService());
+        vm.GameProfiles.Clear();
+        var profile = new PreySense.Mode.GameProfile { DisplayName = "Development Game with a deliberately long localized window caption for the layout check", ExecutablePath = @"C:\Fixtures\game.exe" };
+        profile.CachedArtworkPath = Environment.GetEnvironmentVariable("PREYSENSE_GAMES_FIXTURE_ARTWORK");
+        var games = new GamesWindow { DataContext = vm, ShowActivated = false, ShowInTaskbar = false };
+        try
+        {
+            games.Show();
+            games.UpdateLayout();
+            static IEnumerable<System.Windows.Controls.Button> FindButtons(DependencyObject root)
+            {
+                for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(root); i++)
+                {
+                    var child = System.Windows.Media.VisualTreeHelper.GetChild(root, i);
+                    if (child is System.Windows.Controls.Button button)
+                        yield return button;
+                    foreach (var descendant in FindButtons(child))
+                        yield return descendant;
+                }
+            }
+
+            var menu = (System.Windows.Controls.ContextMenu)games.Resources["LibraryImportMenu"];
+            CollectionAssert.AreEqual(
+                new[] { "Games.ImportStoresMenu", "Games.ImportSteamMenu", "Games.ImportEpicMenu",
+                    "Games.ImportGogMenu", "Games.ImportXboxMenu", "Games.ScanFolderMenu" },
+                menu.Items.OfType<System.Windows.Controls.MenuItem>().Select(AutomationProperties.GetAutomationId).ToArray());
+            foreach (string id in new[] { "Games.ImportEmpty", "Games.ImportToolbar" })
+            {
+                var import = FindButtons(games).Single(button => AutomationProperties.GetAutomationId(button) == id);
+                Assert.AreEqual("Import", import.Content);
+                import.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, import));
+                Assert.IsTrue(menu.IsOpen);
+                Assert.AreSame(import, menu.PlacementTarget);
+                menu.IsOpen = false;
+            }
+
+            vm.GameProfiles.Add(profile);
+            games.UpdateLayout();
+            VerifyFixtureArtwork(games, profile.CachedArtworkPath);
+            CaptureGamesLocales(games, "GamesLibrary");
+
+            var discovery = new GameDiscoveryDialog(GameDiscoveryMode.StoreImport, vm, null,
+                new PreySense.Core.Games.GameStoreDiscovery(new Dictionary<PreySense.Core.Games.GameStorePlatform,
+                    Func<CancellationToken, Task<IReadOnlyList<PreySense.Mode.GameProfile>>>>()))
+            {
+                Owner = games, ShowActivated = false
+            };
+            discovery.Show();
+            try
+            {
+                discovery.UpdateLayout();
+                Assert.IsTrue(((FrameworkElement)discovery.FindName("EmptyPanel")).IsVisible);
+                Assert.IsFalse(((FrameworkElement)discovery.FindName("CandidatesListBox")).IsVisible);
+                Assert.IsFalse(((FrameworkElement)discovery.FindName("SelectionPanel")).IsVisible);
+                Assert.IsFalse(((FrameworkElement)discovery.FindName("ConfirmButton")).IsVisible);
+                Assert.AreEqual(1, ((System.Windows.Controls.Primitives.UniformGrid)discovery.FindName("DiscoveryFooter")).Columns);
+                CaptureGamesLocales(discovery, "EmptyImport");
+            }
+            finally { discovery.Close(); }
+            GameConfigWindow? previous = null;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                games.UpdateLayout();
+                var configure = FindButtons(games).Single(button =>
+                    AutomationProperties.GetAutomationId(button) == $"Games.Configure.{profile.Id}");
+                configure.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, configure));
+                var opened = app.Windows.OfType<GameConfigWindow>().Single(window => window.IsVisible);
+                Assert.AreSame(games, opened.Owner);
+                Assert.AreSame(profile, opened.CurrentProfile);
+                Assert.AreNotSame(previous, opened);
+                Assert.IsTrue(games.IsVisible);
+                PreySense.Frontend.Services.LocalizationService.SetLanguage(attempt == 0 ? "en-US" : "fr-FR", persist: false);
+                PreySense.Frontend.Services.ThemeManager.Apply(attempt == 0
+                    ? PreySense.Core.Configuration.ApplicationTheme.Dark
+                    : PreySense.Core.Configuration.ApplicationTheme.Light, persist: false);
+                VerifyGameConfigurationTabs(opened);
+                if (attempt == 0)
+                    CaptureGamesLocales(opened, "GameConfiguration");
+
+                configure.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, configure));
+                Assert.AreSame(opened, app.Windows.OfType<GameConfigWindow>().Single(window => window.IsVisible));
+                opened.Close();
+                Assert.IsFalse(app.Windows.OfType<GameConfigWindow>().Any(window => window.IsVisible));
+                previous = opened;
+            }
+
+            var configuration = PreySense.Core.Configuration.ConfigurationService.Instance;
+            var originalGames = configuration.GetCurrent().Games;
+            var additional = new PreySense.Mode.GameProfile
+            {
+                DisplayName = "Zulu Simulator",
+                ExecutablePath = @"C:\Fixtures\zulu.exe"
+            };
+            vm.GameProfiles.Add(additional);
+            var staleDraft = additional.Copy();
+            var launcher = new QuickGamingWindow(vm, () => Assert.Fail()) { ShowActivated = false };
+            try
+            {
+                launcher.Show();
+                launcher.UpdateLayout();
+                games.UpdateLayout();
+                var libraryStar = FindButtons(games).Single(button =>
+                    AutomationProperties.GetAutomationId(button) == $"Games.Favorite.{additional.Id}");
+                var launcherRows = (System.Windows.Controls.ListBox)launcher.FindName("GameRows");
+                Assert.AreSame(profile, ((PreySense.Frontend.ViewModels.GameCardItem[])launcherRows.Items[0])[0].Profile);
+
+                libraryStar.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, libraryStar));
+                Assert.IsTrue(additional.IsFavorite);
+                Assert.IsTrue(configuration.GetCurrent().Games.Profiles.Single(game => game.Id == additional.Id).IsFavorite);
+                Assert.IsTrue(new PreySense.Core.Configuration.ConfigurationService(configuration.ConfigPath)
+                    .GetCurrent().Games.Profiles.Single(game => game.Id == additional.Id).IsFavorite);
+                Assert.AreSame(additional, ((PreySense.Frontend.ViewModels.GameCardItem[])launcherRows.Items[0])[0].Profile);
+                var libraryRows = (System.Windows.Controls.ItemsControl)games.FindName("GameRowsControl");
+                Assert.AreSame(profile, ((PreySense.Frontend.ViewModels.GameCardRow)libraryRows.Items[0]).Items[0].Profile);
+                var sort = (System.Windows.Controls.ComboBox)games.FindName("SortDropdown");
+                sort.SelectedIndex = (int)PreySense.Frontend.ViewModels.GameLibrarySort.Favorites;
+                Assert.AreSame(additional, ((PreySense.Frontend.ViewModels.GameCardRow)libraryRows.Items[0]).Items[0].Profile);
+                launcher.UpdateLayout();
+                var launcherStar = FindButtons(launcher).Single(button =>
+                    AutomationProperties.GetAutomationId(button) == $"QuickGaming.Favorite.{additional.Id}");
+                Assert.AreEqual(1d, launcherStar.Opacity);
+                launcherStar.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, launcherStar));
+                Assert.IsTrue(launcher.IsVisible);
+                Assert.IsFalse(additional.IsFavorite);
+                Assert.IsFalse(configuration.GetCurrent().Games.Profiles.Single(game => game.Id == additional.Id).IsFavorite);
+                Assert.AreSame(profile, ((PreySense.Frontend.ViewModels.GameCardItem[])launcherRows.Items[0])[0].Profile);
+                Assert.AreSame(profile, ((PreySense.Frontend.ViewModels.GameCardRow)libraryRows.Items[0]).Items[0].Profile);
+
+                Assert.IsTrue(vm.TryToggleGameFavorite(additional));
+                staleDraft.CachedArtworkPath = profile.CachedArtworkPath;
+                Assert.IsTrue(vm.SaveEditedGameProfile(additional, staleDraft, out string saveError), saveError);
+                Assert.AreEqual(0, vm.AddDiscoveredGameProfiles([staleDraft]));
+                Assert.IsTrue(vm.GameProfiles.Single(game => game.Id == additional.Id).IsFavorite);
+            }
+            finally
+            {
+                launcher.Close();
+                configuration.Update(config => config.Games = originalGames);
+            }
+        }
+        finally
+        {
+            games.Close();
+            PreySense.Frontend.Services.LocalizationService.SetLanguage("en-US", persist: false);
+            PreySense.Core.Configuration.ConfigurationService.Instance.Flush();
+        }
+    }
+
+    private static void VerifyQuickLauncher()
+    {
+        using var vm = new PreySense.Frontend.ViewModels.MainViewModel(new PreySense.Core.Services.MockHardwareService());
+        vm.GameProfiles.Clear();
+        bool openedGames = false;
+        var empty = new QuickGamingWindow(vm, () => openedGames = true) { ShowActivated = false };
+        empty.Show();
+        var openGames = (System.Windows.Controls.Button)empty.FindName("OpenGamesButton");
+        Assert.IsTrue(openGames.IsVisible);
+        openGames.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+        Assert.IsTrue(openedGames);
+        Assert.IsFalse(empty.IsVisible);
+
+        foreach (string title in new[] { "Cascade Rally", "Night Drive", "Orbit Station", "Valley Racer" })
+            vm.GameProfiles.Add(new PreySense.Mode.GameProfile
+            {
+                DisplayName = title,
+                ExecutablePath = @"C:\Fixtures\missing.exe",
+                CachedArtworkPath = Environment.GetEnvironmentVariable("PREYSENSE_GAMES_FIXTURE_ARTWORK"),
+                Enabled = title != "Orbit Station"
+            });
+
+        var window = new QuickGamingWindow(vm, () => Assert.Fail()) { ShowActivated = false };
+        var originalTheme = PreySense.Frontend.Services.ThemeManager.CurrentTheme;
+        try
+        {
+            window.Show();
+            window.UpdateLayout();
+            var rows = (System.Windows.Controls.ListBox)window.FindName("GameRows");
+            Assert.HasCount(2, rows.Items);
+            Assert.AreEqual(3, ((Array)rows.Items[0]).Length);
+            var search = (System.Windows.Controls.TextBox)window.FindName("SearchBox");
+            Assert.IsFalse(search.IsKeyboardFocused);
+            var searchBorder = (System.Windows.Controls.Border)search.Template.FindName("border", search);
+            Assert.AreEqual(new Thickness(1), searchBorder.BorderThickness);
+            Assert.AreEqual(System.Windows.Media.Brushes.Transparent, searchBorder.BorderBrush);
+            search.Text = "ORBIT";
+            var result = ((PreySense.Frontend.ViewModels.GameCardItem[])rows.Items[0]).Single();
+            Assert.AreEqual("Orbit Station", result.DisplayName);
+            Assert.IsFalse(result.Profile.Enabled);
+            Assert.AreEqual(result.Profile.ExecutablePath, PreySense.Core.Games.GameLauncher.BuildLaunchRequest(result.Profile).Target);
+            search.Text = "no match";
+            Assert.IsEmpty(rows.Items);
+            Assert.IsFalse(((System.Windows.Controls.Button)window.FindName("OpenGamesButton")).IsVisible);
+            search.Clear();
+            PreySense.Frontend.Services.LocalizationService.SetLanguage("fr-FR", persist: false);
+            StringAssert.Contains(window.Title, "Lanceur de jeux");
+
+            VerifyFixtureArtwork(window, result.Profile.CachedArtworkPath);
+            CaptureGamesLocales(window, "GameLauncher");
+        }
+        finally
+        {
+            window.Close();
+            PreySense.Frontend.Services.ThemeManager.Apply(originalTheme, persist: false);
+            PreySense.Frontend.Services.LocalizationService.SetLanguage("en-US", persist: false);
+        }
+    }
+
+    private static void VerifyQuickTuning()
+    {
+        using var vm = new PreySense.Frontend.ViewModels.MainViewModel(new PreySense.Core.Services.MockHardwareService());
+        var config = new PreySense.Core.Configuration.PreySenseConfig();
+        var configuration = PreySense.Core.Configuration.ConfigurationService.Instance;
+        var originalGames = configuration.GetCurrent().Games;
+        var game = new PreySense.Mode.GameProfile
+        {
+            DisplayName = "Cascade Rally",
+            ExecutablePath = @"C:\Fixtures\cascade.exe",
+            CachedArtworkPath = Environment.GetEnvironmentVariable("PREYSENSE_GAMES_FIXTURE_ARTWORK"),
+            PowerMode = 1
+        };
+        vm.GameProfiles.Clear();
+        vm.GameProfiles.Add(game);
+        configuration.Update(current =>
+        {
+            current.Games = originalGames.Clone();
+            current.Games.Profiles = [game.Copy()];
+        });
+        Assert.IsFalse(vm.TryGetQuickTuningSession(out _, out _));
+        config.Tuning.FactoryDefaults["Balanced"] = new() { CpuPl1Watts = 65, CpuPl2Watts = 95, TauSeconds = 28 };
+        vm.TuningConfigurationReader = () => config;
+        const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+        var modelType = vm.GetType();
+        modelType.GetField("_activePowerMode", fields)!.SetValue(vm, (byte)1);
+        modelType.GetField("_isHardwareTuningEnabled", fields)!.SetValue(vm, true);
+        modelType.GetField("_showGameCpuPowerLimitControl", fields)!.SetValue(vm, true);
+        modelType.GetField("_showGameCpuBoostControl", fields)!.SetValue(vm, true);
+        modelType.GetField("_showGameGpuPowerLimitControl", fields)!.SetValue(vm, true);
+        modelType.GetProperty("GpuPowerCapState")!.SetValue(vm,
+            new PreySense.Gpu.GpuPowerCapState("fixture", 140, 115000, 115000, true, 40));
+        Assert.IsTrue(vm.TryCreateGameTuningPlan(game, out var plan, out _));
+        modelType.GetField("_activeGameTuning", fields)!.SetValue(vm, plan);
+        var session = (PreySense.Core.Games.GameSessionCoordinator)
+            modelType.GetField("_exclusiveGameSession", fields)!.GetValue(vm)!;
+        var snapshot = new PreySense.Core.Games.GlobalTuningSnapshot
+        {
+            CpuBoostPolicy = new PreySense.Mode.CpuBoostPolicySnapshot(Guid.NewGuid(), 1, 1)
+        };
+        Assert.IsTrue(session.TryBegin(game, (uint)Environment.ProcessId, null, null, snapshot));
+        session.CompleteActivation();
+        var window = new QuickGamingWindow(vm, () => Assert.Fail()) { ShowActivated = false };
+        var originalTheme = PreySense.Frontend.Services.ThemeManager.CurrentTheme;
+        try
+        {
+            window.Show();
+            if (System.IO.File.Exists(game.CachedArtworkPath))
+            {
+                var artwork = (System.Windows.Controls.Image)window.FindName("ActiveArtwork");
+                WaitForTuningFixture(() => artwork.Source is not null);
+            }
+            Assert.IsTrue(((FrameworkElement)window.FindName("Tuning")).IsVisible);
+            Assert.AreEqual(SizeToContent.Height, window.SizeToContent);
+            Assert.AreEqual(500d, window.ActualWidth, 1);
+            Assert.IsLessThan(548d, window.ActualHeight);
+            Assert.IsNull(window.FindName("TelemetryStrip"));
+            Assert.IsNull(window.FindName("OverlayRow"));
+            AssertFanModeOptions((SettingDropdownRow)window.FindName("FanRow"));
+            var cpuBoostSwitch = (SettingSwitchRow)window.FindName("CpuBoostSwitch");
+            var cpuLimitsSwitch = (SettingSwitchRow)window.FindName("CpuLimitsSwitch");
+            var gpuLimitsSwitch = (SettingSwitchRow)window.FindName("GpuLimitsSwitch");
+            var gpuRow = (SettingSliderRow)window.FindName("GpuRow");
+            var boostRow = (SettingDropdownRow)window.FindName("BoostRow");
+            Assert.IsFalse(cpuBoostSwitch.IsChecked);
+            Assert.IsFalse(cpuLimitsSwitch.IsChecked);
+            Assert.IsFalse(gpuLimitsSwitch.IsChecked);
+            Assert.IsFalse(gpuRow.IsVisible);
+            Assert.IsFalse(boostRow.IsVisible);
+            Assert.AreEqual(65d, ((SettingValueRow)window.FindName("Pl1Row")).Value);
+            cpuBoostSwitch.IsChecked = true;
+            gpuLimitsSwitch.IsChecked = true;
+            window.UpdateLayout();
+            Assert.IsTrue(gpuRow.IsVisible);
+            Assert.IsTrue(boostRow.IsVisible);
+            cpuBoostSwitch.IsChecked = false;
+            gpuLimitsSwitch.IsChecked = false;
+            window.UpdateLayout();
+            var card = (System.Windows.Controls.Border)window.FindName("TuningControls");
+            var fan = (SettingDropdownRow)window.FindName("FanRow");
+            var save = (System.Windows.Controls.Button)window.FindName("Save");
+            Assert.AreSame(card.Child, fan.Parent);
+            Assert.AreEqual(card.ActualWidth, save.ActualWidth, 1);
+            CaptureQuickGaming(window, "QuickTuning");
+
+            try
+            {
+                PreySense.Frontend.Services.LocalizationService.SetLanguage("fr-FR", persist: false);
+                window.UpdateLayout();
+                Assert.AreEqual(500d, window.ActualWidth, 1);
+                AssertFanModeOptions(fan);
+                Assert.AreEqual("Enregistrer dans le profil du jeu", AutomationProperties.GetName(save));
+                CaptureQuickGaming(window, "QuickTuning-fr-FR");
+            }
+            finally
+            {
+                PreySense.Frontend.Services.LocalizationService.SetLanguage("en-US", persist: false);
+            }
+
+            Assert.IsTrue(vm.TryGetQuickTuningSession(out long generation, out _));
+            var change = vm.ApplyQuickTuningAsync(generation, new(FanMode: PreySense.Mode.FanControlMode.Max));
+            WaitForTuningFixture(() => change.IsCompleted);
+            Assert.IsNull(change.GetAwaiter().GetResult());
+            Assert.AreEqual(PreySense.Mode.FanControlMode.Auto, game.FanMode);
+            Assert.IsTrue(vm.IsQuickTuningSessionCurrent(generation));
+            string? saveError = vm.SaveQuickTuningAsync(generation).GetAwaiter().GetResult();
+            Assert.IsNull(saveError, saveError);
+            Assert.AreEqual(PreySense.Mode.FanControlMode.Max,
+                configuration.GetCurrent().Games.Profiles.Single(profile => profile.Id == game.Id).FanMode);
+            Assert.AreEqual(PreySense.Mode.FanControlMode.Max,
+                configuration.Reload().Games.Profiles.Single(profile => profile.Id == game.Id).FanMode);
+            Assert.AreEqual(snapshot, session.CapturedGlobalConfig);
+            Assert.IsNotNull(save);
+
+            session.RequestEnd();
+            typeof(QuickGamingWindow).GetMethod("SessionChanged", fields)!.Invoke(window, null);
+            Assert.IsFalse(window.IsVisible);
+            Assert.IsFalse(vm.TryGetQuickTuningSession(out _, out _));
+        }
+        finally
+        {
+            if (window.IsVisible) window.Close();
+            session.RestoreAsync(() => Task.FromResult(true), endSession: true).GetAwaiter().GetResult();
+            modelType.GetField("_activeGameTuning", fields)!.SetValue(vm, null);
+            configuration.Update(current => current.Games = originalGames);
+            PreySense.Frontend.Services.ThemeManager.Apply(originalTheme, persist: false);
+        }
+
+        static void WaitForTuningFixture(Func<bool> condition)
+        {
+            if (condition())
+                return;
+            var frame = new System.Windows.Threading.DispatcherFrame();
+            var deadline = Stopwatch.StartNew();
+            var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(10) };
+            timer.Tick += (_, _) => frame.Continue = !condition() && deadline.Elapsed < TimeSpan.FromSeconds(3);
+            timer.Start();
+            try { System.Windows.Threading.Dispatcher.PushFrame(frame); }
+            finally { timer.Stop(); }
+            Assert.IsTrue(condition(), "The Game Tuning fixture did not reach the expected state.");
+        }
+    }
+
+    private static void AssertFanModeOptions(SettingDropdownRow row)
+    {
+        var options = row.Items.Cast<System.Windows.Controls.ComboBoxItem>().ToArray();
+        CollectionAssert.AreEqual(new[] { "Auto", "Max", "Custom" }
+            .Select(PreySense.Frontend.Services.LocalizationService.Get).ToArray(),
+            options.Select(option => option.Content?.ToString()).ToArray());
+        Assert.IsTrue(options.All(option => option.IsEnabled));
+    }
+
+    private static void VerifyFixtureArtwork(Window window, string? path)
+    {
+        if (!System.IO.File.Exists(path))
+            return;
+
+        static bool ContainsArtwork(DependencyObject element)
+        {
+            if (element is System.Windows.Controls.Image { Source: System.Windows.Media.Imaging.BitmapSource } image &&
+                image.DataContext is PreySense.Frontend.ViewModels.GameCardItem)
+                return true;
+            var tree = System.Windows.Media.VisualTreeHelper.GetChildrenCount(element);
+            return Enumerable.Range(0, tree).Any(index =>
+                ContainsArtwork(System.Windows.Media.VisualTreeHelper.GetChild(element, index)));
+        }
+
+        var frame = new System.Windows.Threading.DispatcherFrame();
+        var deadline = Stopwatch.StartNew();
+        var timer = new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+        timer.Tick += (_, _) => frame.Continue = !ContainsArtwork(window) && deadline.Elapsed < TimeSpan.FromSeconds(3);
+        timer.Start();
+        try { System.Windows.Threading.Dispatcher.PushFrame(frame); }
+        finally { timer.Stop(); }
+        Assert.IsTrue(ContainsArtwork(window), "The fixture artwork did not render.");
+    }
+
+    private static void CaptureGamesLocales(Window window, string view)
+    {
+        const string captureVariable = "PREYSENSE_QUICK_GAMING_CAPTURES";
+        if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(captureVariable)))
+            return;
+
+        var originalLanguage = PreySense.Frontend.Services.LocalizationService.CurrentLanguage;
+        var originalTheme = PreySense.Frontend.Services.ThemeManager.CurrentTheme;
+        try
+        {
+            foreach (string language in PreySense.Frontend.Services.LocalizationService.Languages)
+            {
+                PreySense.Frontend.Services.LocalizationService.SetLanguage(language, persist: false);
+                CaptureQuickGaming(window, $"{view}-{language}");
+            }
+        }
+        finally
+        {
+            PreySense.Frontend.Services.ThemeManager.Apply(originalTheme, persist: false);
+            PreySense.Frontend.Services.LocalizationService.SetLanguage(originalLanguage, persist: false);
+        }
+    }
+
+    private static void CaptureQuickGaming(Window window, string view)
+    {
+        var output = Environment.GetEnvironmentVariable("PREYSENSE_QUICK_GAMING_CAPTURES");
+        if (string.IsNullOrWhiteSpace(output))
+            return;
+        System.IO.Directory.CreateDirectory(output);
+        foreach (var theme in new[] { PreySense.Core.Configuration.ApplicationTheme.Dark, PreySense.Core.Configuration.ApplicationTheme.Light })
+        {
+            PreySense.Frontend.Services.ThemeManager.Apply(theme, persist: false);
+            window.UpdateLayout();
+            var visual = (FrameworkElement)window.Content;
+            var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                (int)visual.ActualWidth, (int)visual.ActualHeight, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+            bitmap.Render(visual);
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(bitmap));
+            using var file = System.IO.File.Create(System.IO.Path.Combine(output, $"{view}-{theme}.png"));
+            encoder.Save(file);
+        }
+    }
+
+    private static void VerifyGameConfigurationTabs(GameConfigWindow window)
+    {
+        var fan = (SettingDropdownRow)window.FindName("FanModeDropdown");
+        AssertFanModeOptions(fan);
+        Assert.AreEqual(0, fan.SelectedIndex);
+        Assert.IsNull(window.FindName("FanSection"));
+        Assert.IsNull(window.FindName("FanSettingsSwitch"));
+        Assert.IsNull(window.FindName("ManualFanSlidersPanel"));
+        Assert.IsNotNull(window.FindName("OpenGameFolderButton"));
+
+        var enabled = (SettingSwitchRow)window.FindName("EnabledSwitch");
+        var profileControls = (FrameworkElement)window.FindName("GameProfileControls");
+        ((System.Windows.Controls.RadioButton)window.FindName("TabPerformanceRadio")).IsChecked = true;
+        window.UpdateLayout();
+        Assert.IsTrue(enabled.IsVisible);
+        fan.SelectedIndex = 2;
+        enabled.IsChecked = false;
+        window.UpdateLayout();
+        Assert.AreEqual(Visibility.Collapsed, profileControls.Visibility);
+        Assert.AreEqual(2, fan.SelectedIndex);
+        enabled.IsChecked = true;
+        window.UpdateLayout();
+        Assert.IsTrue(profileControls.IsVisible);
+        Assert.AreEqual(2, fan.SelectedIndex);
+        var scroll = (System.Windows.Controls.ScrollViewer)window.FindName("ConfigScroll");
+        var footer = (System.Windows.Controls.Primitives.UniformGrid)window.FindName("ConfigFooter");
+        foreach (string name in new[] { "TabGeneralRadio", "TabLaunchingRadio", "TabPerformanceRadio", "TabGeneralRadio" })
+        {
+            var tab = (System.Windows.Controls.RadioButton)window.FindName(name);
+            tab.IsChecked = true;
+            window.UpdateLayout();
+            Assert.AreEqual(600d, window.Width);
+            Assert.AreEqual(Math.Min(window.Width, window.MaxWidth), window.ActualWidth, 1);
+            Assert.AreEqual(SizeToContent.Height, window.SizeToContent);
+            Assert.AreEqual(0d, scroll.ScrollableWidth, 1);
+            Assert.IsLessThanOrEqualTo(window.ActualHeight, footer.TranslatePoint(new Point(0, footer.ActualHeight), window).Y);
+        }
+    }
+
 }

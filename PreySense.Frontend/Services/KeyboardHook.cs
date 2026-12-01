@@ -14,12 +14,15 @@ namespace PreySense.Frontend.Services
         private const int WM_SYSKEYUP = 0x0105;
         private const uint SC_PREDATOR = 0x75;
         private const uint SC_MODE_KEY = 0x85;
+        private const uint VK_G = 0x47;
 
         private readonly Action _onPredatorSensePressed;
         private readonly Action<int>? _onPredatorNumberPressed;
         private readonly Action? _onPredatorRPressed;
         private readonly Action? _onModeKeyPressed;
         private readonly Action<int>? _onBrightnessDelta;
+        private readonly Action? _onPredatorGPressed;
+        private bool _gDown;
         private readonly LowLevelKeyboardProc _proc;
         private IntPtr _hookId = IntPtr.Zero;
         private Thread? _hookThread;
@@ -33,6 +36,8 @@ namespace PreySense.Frontend.Services
         private long _predatorDownTick, _modeDownTick, _brightnessDownTick;
         private bool _predatorUsedInCombo;
         private bool _predatorRComboDown;
+        private bool _predatorGComboDown;
+        private bool _predatorGUsed;
         private bool _suppressPredatorReleaseAction;
         private int? _activePredatorNumber;
 
@@ -41,21 +46,42 @@ namespace PreySense.Frontend.Services
             Action<int>? onPredatorNumberPressed = null,
             Action? onPredatorRPressed = null,
             Action? onModeKeyPressed = null,
-            Action<int>? onBrightnessDelta = null)
+            Action<int>? onBrightnessDelta = null,
+            Action? onPredatorGPressed = null)
+            : this(onPredatorSensePressed, onPredatorNumberPressed, onPredatorRPressed, onModeKeyPressed, onBrightnessDelta, onPredatorGPressed, startHook: true)
+        {
+        }
+
+        internal KeyboardHook(
+            Action onPredatorSensePressed,
+            Action<int>? onPredatorNumberPressed,
+            Action? onPredatorRPressed,
+            Action? onModeKeyPressed,
+            Action<int>? onBrightnessDelta,
+            Action? onPredatorGPressed,
+            bool startHook)
         {
             _onPredatorSensePressed = onPredatorSensePressed ?? throw new ArgumentNullException(nameof(onPredatorSensePressed));
             _onPredatorNumberPressed = onPredatorNumberPressed;
             _onPredatorRPressed = onPredatorRPressed;
             _onModeKeyPressed = onModeKeyPressed;
             _onBrightnessDelta = onBrightnessDelta;
+            _onPredatorGPressed = onPredatorGPressed;
             _proc = HookCallback;
-            _hookThread = new Thread(HookThreadMain)
+            if (startHook)
             {
-                IsBackground = true,
-                Name = "PreySenseKeyboardHook"
-            };
-            _hookThread.Start();
-            _hookReady.Wait(TimeSpan.FromSeconds(2));
+                _hookThread = new Thread(HookThreadMain)
+                {
+                    IsBackground = true,
+                    Name = "PreySenseKeyboardHook"
+                };
+                _hookThread.Start();
+                _hookReady.Wait(TimeSpan.FromSeconds(2));
+            }
+            else
+            {
+                _hookReady.Set();
+            }
         }
 
         private void HookThreadMain()
@@ -171,129 +197,153 @@ namespace PreySense.Frontend.Services
 
                 if (isKeyDown || isKeyUp)
                 {
-                    long now = Environment.TickCount64;
-                    if (_isPredatorKeyPressed && now - _predatorDownTick > 5000)
-                    {
-                        _isPredatorKeyPressed = false;
-                        _predatorUsedInCombo = false;
-                        _predatorRComboDown = false;
-                        _suppressPredatorReleaseAction = false;
-                        _activePredatorNumber = null;
-                    }
-                    if (_modeKeyDown && now - _modeDownTick > 5000)
-                        _modeKeyDown = false;
-                    if (_brightnessKeyDown && now - _brightnessDownTick > 5000)
-                        _brightnessKeyDown = false;
-
                     var hookStruct = Marshal.PtrToStructure<KBDLLHOOKSTRUCT>(lParam);
-
-                    if (IsBrightnessKey(hookStruct.vkCode, hookStruct.scanCode))
-                    {
-                        if (TryGetBrightnessDelta(hookStruct.vkCode, hookStruct.scanCode, out int brightnessDelta) &&
-                            _onBrightnessDelta != null)
-                        {
-                            if (isKeyDown && !_brightnessKeyDown)
-                            {
-                                _brightnessKeyDown = true;
-                                _brightnessDownTick = now;
-                                SafeInvoke(() => _onBrightnessDelta(brightnessDelta));
-                            }
-                            else if (isKeyUp)
-                            {
-                                _brightnessKeyDown = false;
-                            }
-                            return (IntPtr)1;
-                        }
-                        return CallNextHookEx(_hookId, nCode, wParam, lParam);
-                    }
-
-                    if (IsChassisModeKey(hookStruct) && _onModeKeyPressed != null)
-                    {
-                        if (isKeyDown && !_modeKeyDown)
-                        {
-                            _modeKeyDown = true;
-                            _modeDownTick = now;
-                            SafeInvoke(_onModeKeyPressed);
-                        }
-                        else if (isKeyUp)
-                        {
-                            _modeKeyDown = false;
-                        }
+                    if (ProcessKeyEvent(hookStruct.vkCode, hookStruct.scanCode, isKeyDown, isKeyUp, Environment.TickCount64))
                         return (IntPtr)1;
-                    }
-
-                    bool isPredatorKey = hookStruct.scanCode == SC_PREDATOR;
-                    if (isPredatorKey)
-                    {
-                        if (isKeyDown)
-                        {
-                            if (!_isPredatorKeyPressed)
-                            {
-                                _isPredatorKeyPressed = true;
-                                _predatorDownTick = now;
-                                _predatorUsedInCombo = false;
-                            }
-                        }
-                        else if (isKeyUp)
-                        {
-                            if (!_predatorUsedInCombo && !_suppressPredatorReleaseAction)
-                                SafeInvoke(_onPredatorSensePressed);
-                            _isPredatorKeyPressed = false;
-                            _predatorUsedInCombo = false;
-                            _predatorRComboDown = false;
-                            _suppressPredatorReleaseAction = false;
-                            _activePredatorNumber = null;
-                        }
-                        return (IntPtr)1;
-                    }
-
-                    // Predator key + number row (1-5) selects a performance mode directly
-                    if (_isPredatorKeyPressed && _onPredatorNumberPressed != null &&
-                        ((hookStruct.vkCode >= 0x31 && hookStruct.vkCode <= 0x35) ||   // top-row 1-5
-                         (hookStruct.vkCode >= 0x61 && hookStruct.vkCode <= 0x65)))    // numpad 1-5
-                    {
-                        int number = hookStruct.vkCode >= 0x61
-                            ? (int)(hookStruct.vkCode - 0x60)
-                            : (int)(hookStruct.vkCode - 0x30);
-
-                        if (isKeyDown)
-                        {
-                            if (_activePredatorNumber != number)
-                            {
-                                _predatorUsedInCombo = true;
-                                _suppressPredatorReleaseAction = true;
-                                _activePredatorNumber = number;
-                                SafeInvoke(() => _onPredatorNumberPressed(number));
-                            }
-                        }
-                        else if (isKeyUp && _activePredatorNumber == number)
-                        {
-                            _activePredatorNumber = null;
-                        }
-                        return (IntPtr)1;
-                    }
-
-                    // Predator key + R: triggers refresh rate cycle or overlay
-                    if (_isPredatorKeyPressed && hookStruct.vkCode == 0x52)
-                    {
-                        if (isKeyDown && _onPredatorRPressed != null && !_predatorRComboDown)
-                        {
-                            _predatorRComboDown = true;
-                            _predatorUsedInCombo = true;
-                            _suppressPredatorReleaseAction = true;
-                            SafeInvoke(_onPredatorRPressed);
-                        }
-                        else if (isKeyUp)
-                        {
-                            _predatorRComboDown = false;
-                        }
-                        return (IntPtr)1;
-                    }
-
-                    return CallNextHookEx(_hookId, nCode, wParam, lParam);
                 }
             }
             return CallNextHookEx(_hookId, nCode, wParam, lParam);
+        }
+
+        internal bool ProcessKeyEvent(uint vkCode, uint scanCode, bool isKeyDown, bool isKeyUp, long now)
+        {
+            if (_isPredatorKeyPressed && !_predatorGComboDown && now - _predatorDownTick > 5000)
+            {
+                _isPredatorKeyPressed = false;
+                _predatorUsedInCombo = false;
+                _predatorRComboDown = false;
+                _suppressPredatorReleaseAction = false;
+                _activePredatorNumber = null;
+            }
+            if (_modeKeyDown && now - _modeDownTick > 5000)
+                _modeKeyDown = false;
+            if (_brightnessKeyDown && now - _brightnessDownTick > 5000)
+                _brightnessKeyDown = false;
+
+            if (IsBrightnessKey(vkCode, scanCode))
+            {
+                if (TryGetBrightnessDelta(vkCode, scanCode, out int brightnessDelta) &&
+                    _onBrightnessDelta != null)
+                {
+                    if (isKeyDown && !_brightnessKeyDown)
+                    {
+                        _brightnessKeyDown = true;
+                        _brightnessDownTick = now;
+                        SafeInvoke(() => _onBrightnessDelta(brightnessDelta));
+                    }
+                    else if (isKeyUp)
+                    {
+                        _brightnessKeyDown = false;
+                    }
+                    return true;
+                }
+                return false;
+            }
+
+            if (IsChassisModeKey(vkCode, scanCode) && _onModeKeyPressed != null)
+            {
+                if (isKeyDown && !_modeKeyDown)
+                {
+                    _modeKeyDown = true;
+                    _modeDownTick = now;
+                    SafeInvoke(_onModeKeyPressed);
+                }
+                else if (isKeyUp)
+                {
+                    _modeKeyDown = false;
+                }
+                return true;
+            }
+
+            bool isPredatorKey = scanCode == SC_PREDATOR;
+            if (isPredatorKey)
+            {
+                if (isKeyDown)
+                {
+                    if (!_isPredatorKeyPressed)
+                    {
+                        _isPredatorKeyPressed = true;
+                        _predatorDownTick = now;
+                        _predatorUsedInCombo = false;
+                    }
+                }
+                else if (isKeyUp)
+                {
+                    if (!_predatorUsedInCombo && !_suppressPredatorReleaseAction && !_predatorGUsed)
+                        SafeInvoke(_onPredatorSensePressed);
+                    _isPredatorKeyPressed = false;
+                    _predatorUsedInCombo = false;
+                    _predatorRComboDown = false;
+                    _predatorGUsed = false;
+                    _suppressPredatorReleaseAction = false;
+                    _activePredatorNumber = null;
+                }
+                return true;
+            }
+
+            // Predator key + number row (1-5) selects a performance mode directly
+            if (_isPredatorKeyPressed && _onPredatorNumberPressed != null &&
+                ((vkCode >= 0x31 && vkCode <= 0x35) ||   // top-row 1-5
+                 (vkCode >= 0x61 && vkCode <= 0x65)))    // numpad 1-5
+            {
+                int number = vkCode >= 0x61
+                    ? (int)(vkCode - 0x60)
+                    : (int)(vkCode - 0x30);
+
+                if (isKeyDown)
+                {
+                    if (_activePredatorNumber != number)
+                    {
+                        _predatorUsedInCombo = true;
+                        _suppressPredatorReleaseAction = true;
+                        _activePredatorNumber = number;
+                        SafeInvoke(() => _onPredatorNumberPressed(number));
+                    }
+                }
+                else if (isKeyUp && _activePredatorNumber == number)
+                {
+                    _activePredatorNumber = null;
+                }
+                return true;
+            }
+
+            // Predator key + R: triggers refresh rate cycle or overlay
+            if (_isPredatorKeyPressed && vkCode == 0x52)
+            {
+                if (isKeyDown && _onPredatorRPressed != null && !_predatorRComboDown)
+                {
+                    _predatorRComboDown = true;
+                    _predatorUsedInCombo = true;
+                    _suppressPredatorReleaseAction = true;
+                    SafeInvoke(_onPredatorRPressed);
+                }
+                else if (isKeyUp)
+                {
+                    _predatorRComboDown = false;
+                }
+                return true;
+            }
+
+            // Predator key + G: toggles Quick Gaming (Quick Launch / Quick Tuning)
+            if (vkCode == VK_G)
+            {
+                bool wasDown = _gDown;
+                _gDown = isKeyDown;
+                if (isKeyDown && !wasDown && _isPredatorKeyPressed && _onPredatorGPressed != null)
+                {
+                    _predatorGComboDown = true;
+                    _predatorGUsed = true;
+                    _predatorUsedInCombo = true;
+                    _suppressPredatorReleaseAction = true;
+                    SafeInvoke(_onPredatorGPressed);
+                }
+                bool consumed = _predatorGComboDown;
+                if (isKeyUp)
+                    _predatorGComboDown = false;
+                return consumed;
+            }
+
+            return false;
         }
 
         private static void SafeInvoke(Action? action)

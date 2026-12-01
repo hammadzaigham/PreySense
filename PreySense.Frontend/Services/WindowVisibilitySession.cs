@@ -1,46 +1,52 @@
 namespace PreySense.Frontend.Services;
 
-/// <summary>Tracks one hide/restore cycle; UI-thread-owned, without native window calls.</summary>
-internal sealed class WindowVisibilitySession<TWindow> where TWindow : class
+/// <summary>
+/// Flyout hide/show revision tracking. UI-thread-owned; no native window calls.
+/// </summary>
+internal sealed class WindowVisibilitySession
 {
-    public IReadOnlyList<TWindow> HiddenWindows { get; private set; } = Array.Empty<TWindow>();
-    public TWindow? PreferredWindow { get; private set; }
     public long Revision { get; private set; }
-    public bool IsHidden { get; private set; }
-    public bool IsRestoring { get; private set; }
+    public bool IsHidden { get; private set; } = true;
+    public bool IsOpening { get; private set; }
+    public bool IsClosing { get; private set; }
     private bool _hasHadForeground;
 
-    public bool BeginHide(IEnumerable<TWindow> visibleWindows, TWindow? activeWindow)
+    public bool BeginHide()
     {
-        if (IsHidden) return false;
-        HiddenWindows = visibleWindows.ToArray();
-        PreferredWindow = activeWindow;
+        if (IsHidden && !IsOpening) return false;
         IsHidden = true;
+        IsOpening = false;
+        IsClosing = true;
         _hasHadForeground = false;
-        IsRestoring = false;
         Revision++;
         return true;
     }
 
-    public long BeginRestore()
+    public void CompleteHide(long revision)
+    {
+        if (revision != Revision) return;
+        IsClosing = false;
+    }
+
+    public long BeginShow()
     {
         IsHidden = false;
-        IsRestoring = true;
+        IsClosing = false;
+        IsOpening = true;
         _hasHadForeground = false;
         return ++Revision;
     }
 
-    public void CompleteRestore(long revision)
+    public void CompleteShow(long revision)
     {
         if (revision != Revision) return;
-        HiddenWindows = Array.Empty<TWindow>();
-        PreferredWindow = null;
-        IsRestoring = false;
+        IsOpening = false;
     }
 
     public void RecordForeground(bool? applicationForeground)
     {
-        if (!IsHidden && applicationForeground == true) _hasHadForeground = true;
+        if (!IsHidden && !IsOpening && applicationForeground == true)
+            _hasHadForeground = true;
     }
 
     public bool ShouldAutoHide(long revision, bool? applicationForeground)
@@ -51,5 +57,23 @@ internal sealed class WindowVisibilitySession<TWindow> where TWindow : class
     }
 
     public bool CanAutoHide(long revision) =>
-        revision == Revision && !IsHidden && !IsRestoring;
+        revision == Revision && !IsHidden && !IsOpening && !IsClosing;
+}
+
+/// <summary>
+/// Coordinates mutually exclusive Group A (Dashboard and ordinary feature windows)
+/// and Group B (Game Launcher / Game Tuning flyouts).
+/// </summary>
+internal sealed class FlyoutGroupCoordinator
+{
+    public WindowVisibilitySession Dashboard { get; } = new();
+    public WindowVisibilitySession QuickGaming { get; } = new();
+
+    public void PrepareShowGroupA(Action dismissQuickGaming)
+    {
+        if (!QuickGaming.IsHidden || QuickGaming.IsClosing)
+            dismissQuickGaming();
+    }
+
+    public void PrepareShowGroupB(Action hideGroupA) => hideGroupA();
 }

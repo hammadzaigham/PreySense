@@ -24,7 +24,7 @@ public class ConfigurationJsonUsabilityTests
     public void CanonicalNames_PreserveNullAndZeroWithoutInventingValues()
     {
         File.WriteAllText(_path, """
-            {"SchemaVersion":2,"Tuning":{"Balanced":{
+            {"SchemaVersion":3,"Tuning":{"Balanced":{
               "CpuTurboTimeLimitSeconds":null,"GpuPowerCapWatts":140,
               "GpuRuntimeLimitWatts":120,"GpuDeltaWatts":20,
               "GpuNominalPowerWatts":null}},
@@ -52,7 +52,7 @@ public class ConfigurationJsonUsabilityTests
     public void Save_UsesStableGroupedLayoutAndPreservesExtraTuningFields()
     {
         File.WriteAllText(_path, """
-            {"SchemaVersion":2,"ExtraRoot":{"Keep":true},"Tuning":{"ExtraTuning":[1,2],
+            {"SchemaVersion":3,"ExtraRoot":{"Keep":true},"Tuning":{"ExtraTuning":[1,2],
               "Balanced":{"ExtraProfile":"keep","GpuPowerCapWatts":120},
               "FactoryDefaults":{
                 "Turbo":{"CpuPl1Watts":85,"CpuPl2Watts":140,"CpuTurboTimeLimitSeconds":56},
@@ -64,7 +64,7 @@ public class ConfigurationJsonUsabilityTests
         var service = new ConfigurationService(_path);
         service.Update(config => config.General.Theme = ApplicationTheme.Light);
         string text = File.ReadAllText(_path);
-        Assert.Contains("\n  \"SchemaVersion\": 2", text);
+        Assert.Contains("\n  \"SchemaVersion\": 3", text);
         using var saved = JsonDocument.Parse(text);
         Assert.IsTrue(saved.RootElement.GetProperty("ExtraRoot").GetProperty("Keep").GetBoolean());
         var tuning = saved.RootElement.GetProperty("Tuning");
@@ -90,8 +90,7 @@ public class ConfigurationJsonUsabilityTests
     }
 
     [TestMethod]
-    [DataRow("{\"SchemaVersion\":1,\"Tuning\":{\"Important\":true}}")]
-    [DataRow("{\"SchemaVersion\":3,\"FutureSection\":{\"Important\":true}}")]
+    [DataRow("{\"SchemaVersion\":999,\"FutureSection\":{\"Important\":true}}")]
     [DataRow("{\"Tuning\":{\"TauSeconds\":56}}")]
     public void UnsupportedOrMissingVersion_IsRejectedWithoutChangingTheFile(string json)
     {
@@ -101,15 +100,56 @@ public class ConfigurationJsonUsabilityTests
     }
 
     [TestMethod]
-    public void Save_RejectsOldVersionWithoutOverwritingExistingFile()
+    public void SchemaVersion2_MigratesToCurrentWithoutLosingKnownFields()
+    {
+        File.WriteAllText(_path, """
+            {"SchemaVersion":2,"General":{"Language":"fr-FR","Theme":"Graphite"},
+             "Games":{"SteamGridDbApiKey":"legacy-key","Profiles":[]}}
+            """);
+        var service = new ConfigurationService(_path);
+        var config = service.GetCurrent();
+        Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, config.SchemaVersion);
+        Assert.AreEqual("fr-FR", config.General.Language);
+        Assert.AreEqual(ApplicationTheme.Graphite, config.General.Theme);
+        Assert.AreEqual("legacy-key", config.Games.SteamGridDbApiKey);
+        using var saved = JsonDocument.Parse(File.ReadAllText(_path));
+        Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, saved.RootElement.GetProperty("SchemaVersion").GetInt32());
+        Assert.AreEqual(JsonValueKind.Null, saved.RootElement.GetProperty("Games").GetProperty("SteamGridDbApiKey").ValueKind);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(
+            saved.RootElement.GetProperty("Games").GetProperty("SteamGridDbApiKeyProtected").GetString()));
+        Assert.AreEqual("Graphite", saved.RootElement.GetProperty("General").GetProperty("Theme").GetString());
+    }
+
+    [TestMethod]
+    public void SchemaVersion2_To3_KeepsDarkThemeAndDropsCustomThemePayload()
+    {
+        File.WriteAllText(_path, """
+            {"SchemaVersion":2,"General":{"Theme":"Dark","CustomTheme":{"Background":"#111111"}},
+             "Overlay":{"Theme":"Custom","CustomTheme":{"Background":"#222222"},"ScalePercent":120}}
+            """);
+        var config = new ConfigurationService(_path).GetCurrent();
+        Assert.AreEqual(ApplicationTheme.Dark, config.General.Theme);
+        Assert.AreEqual(OverlayTheme.Dark, config.Overlay.Theme);
+        Assert.AreEqual(120, config.Overlay.ScalePercent);
+        using var saved = JsonDocument.Parse(File.ReadAllText(_path));
+        Assert.AreEqual(3, saved.RootElement.GetProperty("SchemaVersion").GetInt32());
+        Assert.AreEqual("Dark", saved.RootElement.GetProperty("General").GetProperty("Theme").GetString());
+        Assert.IsFalse(saved.RootElement.GetProperty("General").TryGetProperty("CustomTheme", out _));
+        Assert.IsFalse(saved.RootElement.GetProperty("Overlay").TryGetProperty("CustomTheme", out _));
+    }
+
+    [TestMethod]
+    public void Save_StampsCurrentSchemaVersion()
     {
         var service = new ConfigurationService(_path);
-        service.Save(service.GetCurrent());
-        string original = File.ReadAllText(_path);
-        var old = service.GetCurrent();
-        old.SchemaVersion = 1;
-        Assert.Throws<ArgumentOutOfRangeException>(() => service.Save(old));
-        Assert.AreEqual(original, File.ReadAllText(_path));
+        var config = service.GetCurrent();
+        config.SchemaVersion = 1;
+        config.General.Language = "es-ES";
+        service.Save(config);
+        using var saved = JsonDocument.Parse(File.ReadAllText(_path));
+        Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, saved.RootElement.GetProperty("SchemaVersion").GetInt32());
+        Assert.AreEqual("es-ES", saved.RootElement.GetProperty("General").GetProperty("Language").GetString());
+        Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, service.GetCurrent().SchemaVersion);
     }
 
     [TestMethod]
@@ -121,6 +161,21 @@ public class ConfigurationJsonUsabilityTests
         Assert.IsTrue(mode.TryGetProperty("CpuTurboTimeLimitSeconds", out _));
         Assert.IsTrue(mode.TryGetProperty("GpuPowerCapWatts", out _));
         Assert.Contains("not an enforced", mode.GetProperty("GpuNominalPowerWatts").GetProperty("description").GetString()!);
-        Assert.AreEqual(2, schema.RootElement.GetProperty("properties").GetProperty("SchemaVersion").GetProperty("const").GetInt32());
+        Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion,
+            schema.RootElement.GetProperty("properties").GetProperty("SchemaVersion").GetProperty("const").GetInt32());
+    }
+
+    [TestMethod]
+    public void RetiredAutoCheckUpdates_IsIgnoredOnLoadAndOmittedOnSave()
+    {
+        File.WriteAllText(_path, """
+            {"SchemaVersion":3,"General":{"Language":"en-US","AutoCheckUpdates":false}}
+            """);
+        var service = new ConfigurationService(_path);
+        var config = service.GetCurrent();
+        Assert.AreEqual("en-US", config.General.Language);
+        service.Save(config);
+        using var saved = JsonDocument.Parse(File.ReadAllText(_path));
+        Assert.IsFalse(saved.RootElement.GetProperty("General").TryGetProperty("AutoCheckUpdates", out _));
     }
 }

@@ -12,8 +12,6 @@ public partial class MainViewModel
         bool hasDriverWrites = request.ApplyCpuLimits;
         if (!hasDriverWrites)
             return new(true, "Applied and read back successfully.");
-        var result = ExecuteDriverTuning(request);
-        if (result.Success) NotifyGameBarStateChanged("CpuPowerLimitsChanged");
-        return result;
+        return ExecuteDriverTuning(request);
     }
 }

@@ -774,20 +774,20 @@ namespace PreySense.Frontend.ViewModels
             {
                 return effect switch
                 {
-                    CustomEffectMode.RainbowCycle => "Rainbow Cycle",
-                    CustomEffectMode.PoliceStrobe => "Police Strobe",
-                    CustomEffectMode.FireEmber => "Fire Ember",
-                    CustomEffectMode.MatrixCascade => "Matrix Cascade",
-                    CustomEffectMode.CylonScanner => "Cylon Scanner",
-                    CustomEffectMode.AuroraDrift => "Aurora Drift",
+                    CustomEffectMode.RainbowCycle => "Rainbow_Cycle",
+                    CustomEffectMode.PoliceStrobe => "Police_Strobe",
+                    CustomEffectMode.FireEmber => "Fire_Ember",
+                    CustomEffectMode.MatrixCascade => "Matrix_Cascade",
+                    CustomEffectMode.CylonScanner => "Cylon_Scanner",
+                    CustomEffectMode.AuroraDrift => "Aurora_Drift",
                     CustomEffectMode.Heartbeat => "Heartbeat",
-                    CustomEffectMode.LightningStorm => "Lightning Storm",
+                    CustomEffectMode.LightningStorm => "Lightning_Storm",
                     CustomEffectMode.Starlight => "Starlight",
-                    CustomEffectMode.NeonPulse => "Neon Pulse",
-                    CustomEffectMode.PlasmaOrb => "Plasma Orb",
-                    CustomEffectMode.GlitchStorm => "Glitch Storm",
-                    CustomEffectMode.BioHazard => "Bio Hazard",
-                    CustomEffectMode.SolarFlare => "Solar Flare",
+                    CustomEffectMode.NeonPulse => "Neon_Pulse",
+                    CustomEffectMode.PlasmaOrb => "Plasma_Orb",
+                    CustomEffectMode.GlitchStorm => "Glitch_Storm",
+                    CustomEffectMode.BioHazard => "Bio_Hazard",
+                    CustomEffectMode.SolarFlare => "Solar_Flare",
                     _ => effect.ToString()
                 };
             }

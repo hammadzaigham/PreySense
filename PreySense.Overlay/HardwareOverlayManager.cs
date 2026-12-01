@@ -9,7 +9,6 @@ namespace PreySense.Overlay
 
         public static bool IsActive => _overlay?.IsActive ?? false;
         public static bool IsShowing => _overlay?.IsShowing ?? false;
-
         public static HardwareOverlay GetOverlay()
         {
             lock (_lock)
@@ -55,6 +54,12 @@ namespace PreySense.Overlay
         }
 
         public static void RefreshDisplayFlags() => SyncRunningState();
+
+        public static void RefreshAppearance()
+        {
+            if (_overlay is { IsActive: true } overlay)
+                overlay.RefreshAppearance();
+        }
 
         public static void Reposition(string horizontal, string vertical, bool persist = true)
         {

@@ -2,6 +2,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Windows.Threading;
 
 namespace PreySense.Frontend.Services
 {
@@ -9,6 +10,8 @@ namespace PreySense.Frontend.Services
     {
         private const int WM_USER = 0x0400;
         public const int WM_TRAY_CALLBACK = WM_USER + 2048;
+        public const int TrayIconId = 1001;
+        private static readonly TimeSpan SingleClickDelay = TimeSpan.FromMilliseconds(260);
 
         private const int NIM_ADD = 0x00000000;
         private const int NIM_DELETE = 0x00000002;
@@ -188,25 +191,38 @@ namespace PreySense.Frontend.Services
         }
 
         private readonly IntPtr _hWnd;
-        private readonly Action _onOpen;
+        private readonly Action _onToggle;
+        private readonly Action _onShow;
         private readonly Action _onQuit;
         private readonly uint _taskbarCreatedMsg;
+        private readonly DispatcherTimer _singleClickTimer;
         private NOTIFYICONDATA _nid;
         private IntPtr _hIcon = IntPtr.Zero;
         private bool _ownsIcon = false;
         private bool _isCreated = false;
         private bool _disposed = false;
 
-        public TrayIconManager(IntPtr hWnd, Action onOpen, Action onQuit)
+        /// <param name="onToggle">Left single-click: toggle Dashboard.</param>
+        /// <param name="onShow">Menu Open / double-click: always show Dashboard.</param>
+        public TrayIconManager(IntPtr hWnd, Action onToggle, Action onShow, Action onQuit)
         {
             _hWnd = hWnd;
-            _onOpen = onOpen;
+            _onToggle = onToggle;
+            _onShow = onShow;
             _onQuit = onQuit;
             _taskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
+            _singleClickTimer = new DispatcherTimer { Interval = SingleClickDelay };
+            _singleClickTimer.Tick += OnSingleClickTimerTick;
 
             ApplyMenuTheme(ThemeManager.IsLightTheme);
 
             InitTrayIcon();
+        }
+
+        private void OnSingleClickTimerTick(object? sender, EventArgs e)
+        {
+            _singleClickTimer.Stop();
+            if (!_disposed) _onToggle?.Invoke();
         }
 
         private void InitTrayIcon()
@@ -217,7 +233,7 @@ namespace PreySense.Frontend.Services
             {
                 cbSize = Marshal.SizeOf<NOTIFYICONDATA>(),
                 hWnd = _hWnd,
-                uID = 1001,
+                uID = TrayIconId,
                 uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP,
                 uCallbackMessage = WM_TRAY_CALLBACK,
                 hIcon = _hIcon,
@@ -287,13 +303,22 @@ namespace PreySense.Frontend.Services
             if (msg == WM_TRAY_CALLBACK)
             {
                 uint evt = (uint)(lParam.ToInt64() & 0xFFFF);
-                if (evt == WM_LBUTTONUP || evt == WM_LBUTTONDBLCLK)
+                if (evt == WM_LBUTTONDBLCLK)
                 {
-                    _onOpen?.Invoke();
+                    _singleClickTimer.Stop();
+                    _onShow?.Invoke();
+                    handled = true;
+                }
+                else if (evt == WM_LBUTTONUP)
+                {
+                    // Defer toggle so a physical double-click does not toggle twice.
+                    _singleClickTimer.Stop();
+                    _singleClickTimer.Start();
                     handled = true;
                 }
                 else if (evt == WM_RBUTTONUP || evt == WM_CONTEXTMENU)
                 {
+                    _singleClickTimer.Stop();
                     ShowContextMenu(hwnd);
                     handled = true;
                 }
@@ -353,7 +378,7 @@ namespace PreySense.Frontend.Services
 
             AppendMenu(hMenu, MF_STRING, CMD_OPEN, "PreySense");
             AppendMenu(hMenu, MF_SEPARATOR, 0, string.Empty);
-            AppendMenu(hMenu, MF_STRING, CMD_QUIT, LocalizationService.Translate("Quit"));
+            AppendMenu(hMenu, MF_STRING, CMD_QUIT, LocalizationService.Get("Quit"));
 
             IntPtr menuBitmap = _hIcon != IntPtr.Zero ? CreateAlphaMenuBitmap(_hIcon) : IntPtr.Zero;
             if (menuBitmap != IntPtr.Zero)
@@ -374,7 +399,7 @@ namespace PreySense.Frontend.Services
 
             if (cmd == CMD_OPEN)
             {
-                _onOpen?.Invoke();
+                _onShow?.Invoke();
             }
             else if (cmd == CMD_QUIT)
             {
@@ -386,6 +411,8 @@ namespace PreySense.Frontend.Services
         {
             if (_disposed) return;
             _disposed = true;
+            _singleClickTimer.Stop();
+            _singleClickTimer.Tick -= OnSingleClickTimerTick;
 
             if (_isCreated)
             {

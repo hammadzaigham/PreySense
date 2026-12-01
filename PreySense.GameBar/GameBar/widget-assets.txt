@@ -1,1 +1,0 @@
-PublicFolder placeholder for microsoft.gameBarUIExtension.

@@ -7,14 +7,14 @@ namespace PreySense.Tests;
 public class StartupDiagnosticsTests
 {
     [TestMethod]
-    public void OldConfigurationFailure_IsReportableWithoutChangingTheFile()
+    public void FutureConfigurationFailure_IsReportableWithoutChangingTheFile()
     {
         string directory = Path.Combine(Path.GetTempPath(), "PreySenseStartup-" + Guid.NewGuid());
         Directory.CreateDirectory(directory);
         try
         {
             string path = Path.Combine(directory, "preysense.json");
-            const string original = "{\"SchemaVersion\":1,\"Important\":true}";
+            const string original = "{\"SchemaVersion\":999,\"Important\":true}";
             File.WriteAllText(path, original);
             var exception = Assert.Throws<InvalidOperationException>(() => new ConfigurationService(path));
             string report = StartupDiagnostics.CreateReport(exception);

@@ -1,16 +1,45 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace PreySense.Core.Configuration
 {
-    [JsonConverter(typeof(JsonStringEnumConverter<OverlayTheme>))]
+    [JsonConverter(typeof(OverlayThemeJsonConverter))]
     public enum OverlayTheme
     {
-        Dark = 0,
-        Light = 1,
-        Grey = 2
+        MatchApplication,
+        Dark,
+        Light,
+        Grey,
+        Predator,
+        Cyberpunk,
+        Terminal,
+        Nord,
+        Mocha,
+        Amber,
+        Ice,
+        Minimal
+    }
+
+    public sealed class OverlayThemeJsonConverter : JsonConverter<OverlayTheme>
+    {
+        public override OverlayTheme Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int numeric))
+                return Enum.IsDefined((OverlayTheme)numeric) ? (OverlayTheme)numeric : OverlayTheme.Dark;
+
+            string? raw = reader.GetString();
+            if (string.IsNullOrWhiteSpace(raw) ||
+                raw.Equals("Custom", StringComparison.OrdinalIgnoreCase) ||
+                raw.Equals("AMOLED", StringComparison.OrdinalIgnoreCase))
+                return OverlayTheme.Dark;
+            return Enum.TryParse<OverlayTheme>(raw, ignoreCase: true, out var parsed) ? parsed : OverlayTheme.Dark;
+        }
+
+        public override void Write(Utf8JsonWriter writer, OverlayTheme value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value.ToString());
     }
 
     [JsonConverter(typeof(JsonStringEnumConverter<OverlayOrientation>))]
@@ -24,13 +53,19 @@ namespace PreySense.Core.Configuration
     {
         public const int MaxMetricSlots = OverlayMetricCoupling.MaxSlots;
 
-        public OverlayTheme Theme { get; set; } = OverlayTheme.Dark;
+        public OverlayTheme Theme { get; set; } = OverlayTheme.MatchApplication;
+
+        [JsonIgnore]
+        public int EffectiveBackgroundAlphaPercent =>
+            Theme == OverlayTheme.Minimal ? 0 : BackgroundAlphaPercent;
 
         /// <summary>Apply an appearance preset without changing metrics, layout, or polling.</summary>
         public void ApplyTheme(OverlayTheme theme)
         {
             if (!Enum.IsDefined(theme)) throw new ArgumentOutOfRangeException(nameof(theme));
             Theme = theme;
+            if (theme is not (OverlayTheme.Dark or OverlayTheme.Light or OverlayTheme.Grey))
+                return;
             BackgroundColorHex = theme switch
             {
                 OverlayTheme.Light => "#F5F5F7",
@@ -38,9 +73,6 @@ namespace PreySense.Core.Configuration
                 _ => "#000000"
             };
             CpuTextColorHex = GpuTextColorHex = theme == OverlayTheme.Light ? "#17191C" : "#F5F5F7";
-            BackgroundAlphaPercent = 100;
-            TextAlphaPercent = 100;
-            ShowBackgroundShading = false;
         }
 
         /// <summary>Master toggle for hardware overlay.</summary>

@@ -7,6 +7,15 @@ namespace PreySense.Frontend.Controls
 {
     public partial class SettingSwitchRow : UserControl
     {
+        public static readonly DependencyProperty InputAutomationIdProperty = DependencyProperty.Register(
+            nameof(InputAutomationId), typeof(string), typeof(SettingSwitchRow), new PropertyMetadata(string.Empty));
+
+        public string InputAutomationId
+        {
+            get => (string)GetValue(InputAutomationIdProperty);
+            set => SetValue(InputAutomationIdProperty, value);
+        }
+
         public SettingSwitchRow()
         {
             InitializeComponent();
@@ -115,7 +124,7 @@ namespace PreySense.Frontend.Controls
                 nameof(SwitchWidth),
                 typeof(double),
                 typeof(SettingSwitchRow),
-                new PropertyMetadata(56.0));
+                new PropertyMetadata(44.0));
 
         public double SwitchWidth
         {

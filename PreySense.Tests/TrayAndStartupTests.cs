@@ -71,35 +71,39 @@ namespace PreySense.Tests
         [TestMethod]
         public void Test_TrayIconManager_MessageHandling_And_Dispose()
         {
-            bool openCalled = false;
+            bool toggleCalled = false;
+            bool showCalled = false;
             using var tray = new TrayIconManager(
                 IntPtr.Zero,
-                onOpen: () => openCalled = true,
+                onToggle: () => toggleCalled = true,
+                onShow: () => showCalled = true,
                 onQuit: static () => { }
             );
 
-            // Simulate double click message
+            // Simulate double click message — always show, never toggle twice.
             bool handled = false;
             const int WM_TRAY_CALLBACK = 0x0400 + 2048;
             const int WM_LBUTTONDBLCLK = 0x0203;
 
             tray.WndProc(IntPtr.Zero, WM_TRAY_CALLBACK, IntPtr.Zero, (IntPtr)WM_LBUTTONDBLCLK, ref handled);
             Assert.IsTrue(handled, "Double-click message must be handled");
-            Assert.IsTrue(openCalled, "onOpen callback must be invoked on double-click");
+            Assert.IsTrue(showCalled, "onShow callback must be invoked on double-click");
+            Assert.IsFalse(toggleCalled, "Double-click must not also fire the single-click toggle");
         }
 
         [TestMethod]
-        public void MainWindow_QuitButton_CallsQuitApplication()
+        public void SettingsWindow_QuitButton_CallsQuitApplication()
         {
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
-            string xaml = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "MainWindow.xaml"));
-            string cs = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "MainWindow.xaml.cs"))
+            string settingsXaml = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Views", "SettingsWindow.xaml"));
+            string settingsCs = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Views", "SettingsWindow.xaml.cs"));
+            string mainCs = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "MainWindow.xaml.cs"))
                 + System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "MainWindow.Visibility.cs"));
-            Assert.Contains("BtnNavQuit", xaml);
-            Assert.Contains("Click=\"QuitButton_Click\"", xaml);
-            Assert.Contains("QuitButton_Click", cs);
-            Assert.Contains("QuitApplication()", cs);
-            Assert.Contains("_isExplicitExit = true", cs);
+            Assert.Contains("BtnSettingsQuit", settingsXaml);
+            Assert.Contains("Click=\"QuitButton_Click\"", settingsXaml);
+            Assert.Contains("QuitButton_Click", settingsCs);
+            Assert.Contains("QuitApplication()", settingsCs);
+            Assert.Contains("_isExplicitExit = true", mainCs);
         }
 
         [TestMethod]
@@ -126,22 +130,42 @@ namespace PreySense.Tests
         public void MainWindow_PredatorKeyActivation_UsesCleanForegroundAndFocusArchitecture()
         {
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
-            string cs = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "MainWindow.xaml.cs"))
-                + System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "MainWindow.Visibility.cs"));
+            string main = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "MainWindow.xaml.cs"));
+            string visibility = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "MainWindow.Visibility.cs"));
+            string quickGaming = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "MainWindow.QuickGaming.cs"));
+            string hook = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Services", "KeyboardHook.cs"));
+            string cs = main + visibility + quickGaming;
+
             Assert.Contains("SetForegroundWindow(hwnd)", cs);
             Assert.Contains("window.Activate()", cs);
-            Assert.Contains("AttachThreadInput(targetThread, foregroundThread, true)", cs);
-            Assert.Contains("AttachThreadInput(targetThread, foregroundThread, false)", cs);
-            Assert.Contains("IsApplicationForeground(GetForegroundWindow())", cs);
+            Assert.Contains("RequestForeground", cs);
+            Assert.Contains("RequestForegroundFromHotkey", cs);
+            Assert.Contains("IsApplicationForeground(foreground)", cs);
             Assert.Contains("processId == (uint)Environment.ProcessId", cs);
+            Assert.Contains("preySenseForeground == true", cs);
+            Assert.Contains("ToggleDashboard", cs);
+            Assert.Contains("HideDashboard", cs);
+            Assert.Contains("ShowDashboard", cs);
+            Assert.Contains("ToggleQuickGaming", cs);
+            Assert.Contains("onPredatorGPressed", main);
+            Assert.Contains("_onPredatorGPressed", hook);
 
-            // Verify no forced Keyboard.Focus or window.Focus overriding control focus scopes
-            Assert.DoesNotContain("Keyboard.Focus", cs);
+            // Soft dashboard activation stays attach-free; hotkey→QuickGaming may attach briefly.
+            int softRequest = visibility.IndexOf("private static void RequestForeground(Window window)", StringComparison.Ordinal);
+            int hotkeyRequest = visibility.IndexOf("private static void RequestForegroundFromHotkey(Window window)", StringComparison.Ordinal);
+            Assert.IsGreaterThanOrEqualTo(0, softRequest);
+            Assert.IsGreaterThanOrEqualTo(0, hotkeyRequest);
+            string softBody = visibility[softRequest..hotkeyRequest];
+            Assert.DoesNotContain("AttachThreadInput", softBody);
+            Assert.Contains("AttachThreadInput", visibility[hotkeyRequest..]);
+
+            // Do not force Keyboard.Focus(...) / window.Focus() over control focus scopes.
+            // Keyboard.FocusedElement reads remain allowed.
+            Assert.IsFalse(System.Text.RegularExpressions.Regex.IsMatch(cs, @"Keyboard\.Focus\s*\("));
             Assert.DoesNotContain("window.Focus()", cs);
 
-            // Verify no topmost toggling or Z-order manipulation
+            // Verify no topmost toggling or Z-order manipulation helpers outside placement.
             Assert.DoesNotContain("HwndTopmost", cs);
-            Assert.DoesNotContain("SetWindowPos", cs);
 
             // Verify no fragile synthetic keystrokes or foreground lock hacks
             Assert.DoesNotContain("keybd_event", cs);
@@ -151,7 +175,28 @@ namespace PreySense.Tests
         }
 
         [TestMethod]
-        public void MainWindow_EcoModeTile_UsesModeEcoBrushOutline()
+        public void MainWindow_DashboardFlyout_DoesNotGroupHideSecondaryWindows()
+        {
+            string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+            string visibility = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "MainWindow.Visibility.cs"));
+            string main = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "MainWindow.xaml.cs"));
+            string session = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Services", "WindowVisibilitySession.cs"));
+            string updates = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Services", "UpdateCheckService.cs"));
+
+            Assert.DoesNotContain("HiddenWindows", session);
+            Assert.DoesNotContain("PreferredWindow", session);
+            Assert.Contains("HideDashboard", visibility);
+            Assert.Contains("HideApplicationWindowsForAutoHide() => HideDashboard()", visibility);
+            Assert.Contains("ShowInTaskbar = true", main);
+            Assert.DoesNotContain("HideDashboard(instant: true)", main);
+            Assert.Contains("Topmost = false", main);
+            Assert.DoesNotContain("Owner = this", main);
+            Assert.Contains("waiting for explicit user action", updates);
+            Assert.DoesNotContain("ShowUpdateWindow(MainWindow)", updates);
+        }
+
+        [TestMethod]
+        public void MainWindow_EcoModeTile_UsesSharedSelectionUnderline()
         {
             string root = System.IO.Path.GetFullPath(System.IO.Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
             string xaml = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "MainWindow.xaml"));
@@ -159,8 +204,8 @@ namespace PreySense.Tests
             Assert.IsGreaterThanOrEqualTo(0, ecoIndex, "BtnModeEco must exist");
             int quietIndex = xaml.IndexOf("AutomationProperties.AutomationId=\"BtnModeQuiet\"", StringComparison.Ordinal);
             string ecoBlock = xaml.Substring(ecoIndex, quietIndex - ecoIndex);
-            Assert.Contains("Property=\"BorderBrush\"", ecoBlock);
-            Assert.Contains("Value=\"{DynamicResource ModeEcoBrush}\"", ecoBlock);
+            Assert.DoesNotContain("Property=\"BorderBrush\"", ecoBlock);
+            Assert.Contains("Property=\"loc:Motion.SelectionVisible\" Value=\"True\"", ecoBlock);
         }
 
         [TestMethod]
@@ -170,9 +215,9 @@ namespace PreySense.Tests
             string xaml = System.IO.File.ReadAllText(System.IO.Path.Combine(root, "PreySense.Frontend", "Views", "KeyboardWindow.xaml"));
 
             // Mode dropdown contains Static, Dynamic, Software
-            Assert.Contains("Content=\"Static\"", xaml);
-            Assert.Contains("Content=\"Dynamic\"", xaml);
-            Assert.Contains("Content=\"Software\"", xaml);
+            Assert.Contains("Content=\"{loc:Translate Static}\"", xaml);
+            Assert.Contains("Content=\"{loc:Translate Dynamic}\"", xaml);
+            Assert.Contains("Content=\"{loc:Translate Software}\"", xaml);
 
             // Separate dynamic and animation panels exist
             Assert.Contains("x:Name=\"PanelDynamicControls\"", xaml);
@@ -208,7 +253,7 @@ namespace PreySense.Tests
             // Separate text opacity slider exists
             Assert.Contains("x:Name=\"SliderTextOpacity\"", xaml);
             Assert.Contains("x:Name=\"LabelTextOpacity\"", xaml);
-            Assert.Contains("Text=\"Text Opacity\"", xaml);
+            Assert.Contains("Text=\"{loc:Translate Text_Opacity}\"", xaml);
             Assert.Contains("SliderTextOpacity_ValueChanged", cs);
             Assert.Contains("overlay_text_alpha", cs);
 

@@ -16,6 +16,10 @@ namespace PreySense.Frontend.Controls
         private const double ThumbOuterStroke = 2.5;
         private const double WheelInset = ThumbRadius + ThumbOuterStroke / 2 + 1;
         private WriteableBitmap? _bitmap;
+        private int _renderedWidth;
+        private int _renderedHeight;
+        private double _renderedDpiX;
+        private double _renderedDpiY;
         private Point _center;
         private double _radius;
         private bool _isDragging;
@@ -116,6 +120,11 @@ namespace PreySense.Frontend.Controls
             double scaleY = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
             int width = Math.Max(1, (int)Math.Round(dipWidth * scaleX));
             int height = Math.Max(1, (int)Math.Round(dipHeight * scaleY));
+            if (_bitmap != null && _renderedWidth == width && _renderedHeight == height &&
+                Math.Abs(_renderedDpiX - dpi.PixelsPerInchX) < 0.01 && Math.Abs(_renderedDpiY - dpi.PixelsPerInchY) < 0.01)
+            {
+                return;
+            }
 
             var bitmap = new WriteableBitmap(width, height, dpi.PixelsPerInchX, dpi.PixelsPerInchY, PixelFormats.Bgra32, null);
             int stride = width * 4;
@@ -124,54 +133,53 @@ namespace PreySense.Frontend.Controls
             double cx = _center.X * scaleX;
             double cy = _center.Y * scaleY;
             double rad = _radius * Math.Min(scaleX, scaleY);
+            double radSq = rad * rad;
 
             for (int y = 0; y < height; y++)
             {
+                double dy = y - cy;
+                double dySq = dy * dy;
+                int rowOffset = y * stride;
                 for (int x = 0; x < width; x++)
                 {
                     double dx = x - cx;
-                    double dy = y - cy;
-                    double dist = Math.Sqrt(dx * dx + dy * dy);
+                    double distSq = dx * dx + dySq;
+                    if (distSq > radSq)
+                        continue;
 
-                    int index = y * stride + x * 4;
+                    double dist = Math.Sqrt(distSq);
+                    int index = rowOffset + x * 4;
 
-                    if (dist <= rad)
+                    // Angle from -PI to PI
+                    double angle = Math.Atan2(dy, dx);
+                    if (angle < 0) angle += 2 * Math.PI;
+
+                    double hue = (angle * 180.0 / Math.PI); // 0 to 360
+                    double sat = Math.Clamp(dist / rad, 0.0, 1.0); // 0 at center (white) to 1 at edge
+
+                    Color c = ColorFromHsv(hue, sat, 1.0);
+
+                    // Anti-alias edge
+                    byte alpha = 255;
+                    if (dist > rad - 1.5)
                     {
-                        // Angle from -PI to PI
-                        double angle = Math.Atan2(dy, dx);
-                        if (angle < 0) angle += 2 * Math.PI;
-
-                        double hue = (angle * 180.0 / Math.PI); // 0 to 360
-                        double sat = Math.Clamp(dist / rad, 0.0, 1.0); // 0 at center (white) to 1 at edge
-                        double val = 1.0;
-
-                        Color c = ColorFromHsv(hue, sat, val);
-
-                        // Anti-alias edge
-                        byte alpha = 255;
-                        if (dist > rad - 1.5)
-                        {
-                            alpha = (byte)Math.Clamp((rad - dist) / 1.5 * 255, 0, 255);
-                        }
-
-                        pixels[index] = c.B;
-                        pixels[index + 1] = c.G;
-                        pixels[index + 2] = c.R;
-                        pixels[index + 3] = alpha;
+                        alpha = (byte)Math.Clamp((rad - dist) / 1.5 * 255, 0, 255);
                     }
-                    else
-                    {
-                        pixels[index] = 0;
-                        pixels[index + 1] = 0;
-                        pixels[index + 2] = 0;
-                        pixels[index + 3] = 0;
-                    }
+
+                    pixels[index] = c.B;
+                    pixels[index + 1] = c.G;
+                    pixels[index + 2] = c.R;
+                    pixels[index + 3] = alpha;
                 }
             }
 
             bitmap.WritePixels(new Int32Rect(0, 0, width, height), pixels, stride, 0);
             if (bitmap.CanFreeze) bitmap.Freeze();
             _bitmap = bitmap;
+            _renderedWidth = width;
+            _renderedHeight = height;
+            _renderedDpiX = dpi.PixelsPerInchX;
+            _renderedDpiY = dpi.PixelsPerInchY;
         }
 
         protected override void OnRender(DrawingContext dc)

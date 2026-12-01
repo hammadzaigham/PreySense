@@ -1,0 +1,398 @@
+using PreySense.Core.Games;
+using PreySense.Frontend.Services;
+using PreySense.Mode;
+
+namespace PreySense.Frontend.ViewModels;
+
+public partial class MainViewModel
+{
+    internal sealed record QuickTuningState(
+        byte PowerMode,
+        bool ApplyCpuBoost,
+        int CpuBoostMode,
+        bool ApplyCpuLimits,
+        int CpuPl1Watts,
+        int CpuPl2Watts,
+        int CpuTauSeconds,
+        bool ApplyGpuLimits,
+        int? GpuPowerLimitWatts,
+        FanControlMode FanMode);
+
+    internal sealed record QuickTuningChange(
+        byte? PowerMode = null,
+        bool? ApplyCpuBoost = null,
+        int? CpuBoostMode = null,
+        bool? ApplyCpuLimits = null,
+        int? CpuPl1Watts = null,
+        int? CpuPl2Watts = null,
+        bool? ApplyGpuLimits = null,
+        int? GpuPowerLimitWatts = null,
+        FanControlMode? FanMode = null);
+
+    private QuickTuningChange _quickTuningEdits = new();
+    private bool _quickTuningBoostPolicyMayHaveChanged;
+
+    internal event Action? QuickTuningSessionChanged;
+
+    internal bool TryGetQuickTuningSession(out long generation, out GameProfile? profile)
+    {
+        generation = _exclusiveGameSession.Generation;
+        profile = IsQuickTuningSessionCurrent(generation) ? _exclusiveGameSession.ActiveProfile : null;
+        return profile is not null;
+    }
+
+    internal bool IsQuickTuningSessionCurrent(long generation) =>
+        !_disposed && !_gameModeStopping && _exclusiveGameSession.AcceptsCommands(generation);
+
+    internal bool IsQuickTuningSessionProcess(long generation, int pid) =>
+        pid > 0 && IsQuickTuningSessionCurrent(generation) && _exclusiveGameSession.ProcessId == (uint)pid;
+
+    internal bool CanQuickTuneCpuLimits => IsHardwareTuningEnabled;
+    internal bool CanQuickTuneCpuBoost =>
+        _exclusiveGameSession.CapturedGlobalConfig?.CpuBoostPolicy is not null;
+    internal bool CanQuickTuneGpuPower(long generation) =>
+        IsQuickTuningSessionCurrent(generation) && IsHardwareTuningEnabled &&
+        GetQuickTuningGpuRange() is not null;
+
+    internal (int Minimum, int Maximum)? GetQuickTuningGpuRange() =>
+        GpuPowerCapState is { } state && state.MinimumWatts <= state.MaximumWatts
+            ? (state.MinimumWatts, state.MaximumWatts)
+            : null;
+
+    private int? ResolveQuickTuningInheritedGpuWatts(byte mode, Core.Configuration.ModeTuningConfig saved)
+    {
+        int? target = ResolveDefaultGpuPowerCapTarget(GpuModeIndex(mode), saved.GpuPowerCapWatts);
+        if (GetQuickTuningGpuRange() is { } range)
+        {
+            int fallback = target is > 0 ? target.Value : range.Maximum;
+            return SnapToFiveWatts(fallback, range.Minimum, range.Maximum);
+        }
+
+        return target is > 0 ? target : null;
+    }
+
+    internal QuickTuningState? GetQuickTuningState(long generation)
+    {
+        if (!IsQuickTuningSessionCurrent(generation) || _activeGameTuning is not { } plan)
+            return null;
+
+        byte mode = ActivePowerMode;
+        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+        var saved = ProfileForMode(tuning, mode);
+        tuning.FactoryDefaults.TryGetValue(ProfileManager.ModeToProfileName(mode), out var factory);
+
+        bool originalMode = !_quickTuningEdits.PowerMode.HasValue && mode == plan.Apply.Mode;
+        var activeProfile = _exclusiveGameSession.ActiveProfile;
+
+        bool profileCpuBoost = activeProfile?.ApplyCpuBoost ?? plan.CpuBoost.HasValue;
+        bool profileCpuLimits = activeProfile?.ApplyCpuLimits ?? plan.Apply.ApplyCpuLimits;
+        bool profileGpuLimits = activeProfile?.ApplyGpuLimits ?? plan.Apply.GpuPowerCapWatts.HasValue;
+
+        bool applyCpuBoost = _quickTuningEdits.ApplyCpuBoost ?? profileCpuBoost;
+        bool applyCpuLimits = _quickTuningEdits.ApplyCpuLimits ?? profileCpuLimits;
+        bool applyGpuLimits = _quickTuningEdits.ApplyGpuLimits ?? profileGpuLimits;
+
+        int inheritedBoost = saved.EffectiveCpuBoostMode ?? CpuBoostModeForMode(mode);
+        int inheritedPl1 = (saved.ApplyCpuLimits ? saved.CpuPl1Watts : null) ?? factory?.CpuPl1Watts ?? Pl1Watts;
+        int inheritedPl2 = (saved.ApplyCpuLimits ? saved.CpuPl2Watts : null) ?? factory?.CpuPl2Watts ?? Pl2Watts;
+        int inheritedTau = (saved.ApplyCpuLimits ? saved.TauSeconds : null) ?? factory?.TauSeconds ?? TauSeconds;
+        int? inheritedGpu = ResolveQuickTuningInheritedGpuWatts(mode, saved);
+
+        int cpuBoost = applyCpuBoost
+            ? (_quickTuningEdits.CpuBoostMode
+                ?? (originalMode ? plan.CpuBoost : null)
+                ?? activeProfile?.CpuBoostMode
+                ?? inheritedBoost)
+            : inheritedBoost;
+
+        int cpuPl1 = applyCpuLimits
+            ? (_quickTuningEdits.CpuPl1Watts
+                ?? (originalMode && plan.Apply.ApplyCpuLimits ? (int?)plan.Apply.Pl1 : null)
+                ?? activeProfile?.CpuPl1Watts
+                ?? inheritedPl1)
+            : inheritedPl1;
+
+        int cpuPl2 = applyCpuLimits
+            ? (_quickTuningEdits.CpuPl2Watts
+                ?? (originalMode && plan.Apply.ApplyCpuLimits ? (int?)plan.Apply.Pl2 : null)
+                ?? activeProfile?.CpuPl2Watts
+                ?? inheritedPl2)
+            : inheritedPl2;
+
+        int cpuTau = applyCpuLimits
+            ? ((originalMode && plan.Apply.ApplyCpuLimits ? (int?)plan.Apply.Tau : null)
+                ?? activeProfile?.TauSeconds
+                ?? inheritedTau)
+            : inheritedTau;
+
+        int? gpuWatts = applyGpuLimits
+            ? (_quickTuningEdits.GpuPowerLimitWatts
+                ?? (originalMode && profileGpuLimits ? plan.Apply.GpuPowerCapWatts : null)
+                ?? activeProfile?.GpuPowerCapWatts
+                ?? inheritedGpu)
+            : inheritedGpu;
+
+        if (gpuWatts is int rawGpu && GetQuickTuningGpuRange() is { } gpuRange)
+            gpuWatts = SnapToFiveWatts(rawGpu, gpuRange.Minimum, gpuRange.Maximum);
+
+        FanControlMode fanMode;
+        lock (_fanControlGate)
+            fanMode = _runningFanProfile?.ControlMode ?? FanControlMode.Auto;
+
+        return new QuickTuningState(
+            PowerMode: mode,
+            ApplyCpuBoost: applyCpuBoost,
+            CpuBoostMode: cpuBoost,
+            ApplyCpuLimits: applyCpuLimits,
+            CpuPl1Watts: cpuPl1,
+            CpuPl2Watts: cpuPl2,
+            CpuTauSeconds: cpuTau,
+            ApplyGpuLimits: applyGpuLimits,
+            GpuPowerLimitWatts: gpuWatts,
+            FanMode: fanMode);
+    }
+
+    internal Task<string?> ApplyQuickTuningAsync(long generation, QuickTuningChange change) =>
+        _exclusiveGameSession.ExecuteAsync<string?>(async () =>
+        {
+            if (!IsQuickTuningSessionCurrent(generation) || !await TryEnterModeSwitchGateAsync())
+                return LocalizationService.Get("Could_not_apply");
+
+            try
+            {
+                if (GetQuickTuningState(generation) is not { } current)
+                    return LocalizationService.Get("Could_not_apply");
+
+                var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+
+                if (change.PowerMode is byte mode && mode != current.PowerMode)
+                {
+                    if (!ProfileManager.IsSupportedMode(mode))
+                        return LocalizationService.Get("Invalid_power_mode");
+
+                    bool hadApplyCpuBoost = current.ApplyCpuBoost;
+                    int? overrideBoost = hadApplyCpuBoost ? current.CpuBoostMode : null;
+                    bool hadApplyCpuLimits = current.ApplyCpuLimits;
+                    int? overridePl1 = hadApplyCpuLimits ? current.CpuPl1Watts : null;
+                    int? overridePl2 = hadApplyCpuLimits ? current.CpuPl2Watts : null;
+                    bool hadApplyGpuLimits = current.ApplyGpuLimits;
+                    int? overrideGpu = hadApplyGpuLimits ? current.GpuPowerLimitWatts : null;
+                    var selectedFanMode = _quickTuningEdits.FanMode;
+
+                    _quickTuningBoostPolicyMayHaveChanged |= IsModeCpuBoostTuningEnabled(mode) || hadApplyCpuBoost;
+                    if (!await SwitchGameModeAsync(mode))
+                        return LocalizationService.Get("Could_not_switch_Acer_mode");
+
+                    // An EC mode switch reloads the mode's saved limits, boost, and fans.
+                    // Non-overridden settings inherit the new mode's saved profile; active overrides stay active.
+                    _quickTuningEdits = new(
+                        PowerMode: mode,
+                        ApplyCpuBoost: hadApplyCpuBoost,
+                        CpuBoostMode: overrideBoost,
+                        ApplyCpuLimits: hadApplyCpuLimits,
+                        CpuPl1Watts: overridePl1,
+                        CpuPl2Watts: overridePl2,
+                        ApplyGpuLimits: hadApplyGpuLimits,
+                        GpuPowerLimitWatts: overrideGpu,
+                        FanMode: selectedFanMode);
+
+                    if (!IsQuickTuningSessionCurrent(generation))
+                        return LocalizationService.Get("Could_not_apply");
+
+                    await ApplyTemporaryFanModeAsync(mode,
+                        selectedFanMode ?? _exclusiveGameSession.ActiveProfile?.FanMode ?? FanControlMode.Auto,
+                        CancellationToken.None);
+
+                    current = GetQuickTuningState(generation) ?? current;
+
+                    if (hadApplyCpuLimits || hadApplyGpuLimits)
+                    {
+                        change = change with
+                        {
+                            ApplyCpuLimits = change.ApplyCpuLimits ?? (hadApplyCpuLimits ? true : null),
+                            CpuPl1Watts = change.CpuPl1Watts ?? overridePl1,
+                            CpuPl2Watts = change.CpuPl2Watts ?? overridePl2,
+                            ApplyGpuLimits = change.ApplyGpuLimits ?? (hadApplyGpuLimits ? true : null),
+                            GpuPowerLimitWatts = change.GpuPowerLimitWatts ?? overrideGpu
+                        };
+                    }
+                    if (hadApplyCpuBoost && !change.CpuBoostMode.HasValue && change.ApplyCpuBoost != false)
+                    {
+                        change = change with
+                        {
+                            ApplyCpuBoost = true,
+                            CpuBoostMode = overrideBoost
+                        };
+                    }
+                }
+
+                var saved = ProfileForMode(tuning, current.PowerMode);
+                tuning.FactoryDefaults.TryGetValue(ProfileManager.ModeToProfileName(current.PowerMode), out var factory);
+
+                bool disablingCpu = change.ApplyCpuLimits == false;
+                bool applyingCpu = !disablingCpu && (change.ApplyCpuLimits == true || change.CpuPl1Watts.HasValue || change.CpuPl2Watts.HasValue);
+                int pl1 = disablingCpu
+                    ? ((saved.ApplyCpuLimits ? saved.CpuPl1Watts : null) ?? factory?.CpuPl1Watts ?? current.CpuPl1Watts)
+                    : (change.CpuPl1Watts ?? current.CpuPl1Watts);
+                int pl2 = disablingCpu
+                    ? ((saved.ApplyCpuLimits ? saved.CpuPl2Watts : null) ?? factory?.CpuPl2Watts ?? current.CpuPl2Watts)
+                    : (change.CpuPl2Watts ?? current.CpuPl2Watts);
+                int tau = disablingCpu
+                    ? ((saved.ApplyCpuLimits ? saved.TauSeconds : null) ?? factory?.TauSeconds ?? current.CpuTauSeconds)
+                    : current.CpuTauSeconds;
+
+                if ((disablingCpu || applyingCpu) &&
+                    (!CanQuickTuneCpuLimits || pl1 is < 5 or > 300 || pl2 < pl1 || pl2 > 300))
+                    return LocalizationService.Get("CPU_limits_are_out_of_range");
+
+                bool disablingGpu = change.ApplyGpuLimits == false;
+                bool applyingGpu = !disablingGpu && (change.ApplyGpuLimits == true || change.GpuPowerLimitWatts.HasValue);
+                int? targetGpu = disablingGpu
+                    ? saved.GpuPowerCapWatts
+                    : (change.GpuPowerLimitWatts ?? current.GpuPowerLimitWatts);
+
+                if (applyingGpu)
+                {
+                    if (targetGpu is not int gpu || !CanQuickTuneGpuPower(generation) ||
+                        GetQuickTuningGpuRange() is not { } range ||
+                        gpu < range.Minimum || gpu > range.Maximum)
+                        return LocalizationService.Get("GPU_power_limit_is_out_of_range");
+                }
+                else if (disablingGpu)
+                {
+                    if (!IsHardwareTuningEnabled)
+                        return LocalizationService.Get("Could_not_apply");
+                    if (targetGpu is int restoredGpu &&
+                        (GetQuickTuningGpuRange() is not { } range || restoredGpu < range.Minimum || restoredGpu > range.Maximum))
+                        return LocalizationService.Get("GPU_power_limit_is_out_of_range");
+                }
+
+                bool disablingBoost = change.ApplyCpuBoost == false;
+                bool applyingBoost = !disablingBoost && (change.ApplyCpuBoost == true || change.CpuBoostMode.HasValue);
+                int? targetBoost = null;
+                if (applyingBoost)
+                {
+                    int boost = change.CpuBoostMode ?? current.CpuBoostMode;
+                    if (!CanQuickTuneCpuBoost || boost is < 0 or > 6)
+                        return LocalizationService.Get("Choose_a_CPU_boost_option");
+                    targetBoost = boost;
+                }
+                else if (disablingBoost && CanQuickTuneCpuBoost)
+                {
+                    int boost = saved.EffectiveCpuBoostMode ?? CpuBoostModeForMode(current.PowerMode);
+                    if (boost is < 0 or > 6)
+                        return LocalizationService.Get("Choose_a_CPU_boost_option");
+                    targetBoost = boost;
+                }
+
+                if (change.FanMode is { } fan && !Enum.IsDefined(fan))
+                    return LocalizationService.Get("Could_not_apply");
+
+                bool writeCpu = disablingCpu || applyingCpu;
+                bool writeGpu = disablingGpu || applyingGpu;
+                if (writeCpu || writeGpu)
+                {
+                    if (!IsQuickTuningSessionCurrent(generation))
+                        return LocalizationService.Get("Could_not_apply");
+                    var request = new DriverTuningRequest(
+                        current.PowerMode,
+                        pl1,
+                        pl2,
+                        tau,
+                        ApplyCpuLimits: writeCpu,
+                        GpuPowerCapWatts: targetGpu,
+                        ManageGpuPowerCap: writeGpu);
+                    var result = await Task.Run(() => (DriverTuningExecutor ?? ExecuteRequestedTuning)(request));
+                    if (!result.Success)
+                    {
+                        AppLogger.Error($"Could not apply Quick Tuning power limits: {result.Status}");
+                        return LocalizationService.Get("Could_not_apply");
+                    }
+
+                    if (disablingCpu)
+                        _quickTuningEdits = _quickTuningEdits with { ApplyCpuLimits = false, CpuPl1Watts = null, CpuPl2Watts = null };
+                    else if (applyingCpu)
+                        _quickTuningEdits = _quickTuningEdits with { ApplyCpuLimits = true, CpuPl1Watts = pl1, CpuPl2Watts = pl2 };
+
+                    if (disablingGpu)
+                        _quickTuningEdits = _quickTuningEdits with { ApplyGpuLimits = false, GpuPowerLimitWatts = null };
+                    else if (applyingGpu)
+                        _quickTuningEdits = _quickTuningEdits with { ApplyGpuLimits = true, GpuPowerLimitWatts = targetGpu };
+                }
+
+                if (!IsQuickTuningSessionCurrent(generation))
+                    return LocalizationService.Get("Could_not_apply");
+
+                if (targetBoost is int boostValue)
+                {
+                    _quickTuningBoostPolicyMayHaveChanged = true;
+                    if (!await Task.Run(() => (CpuBoostWriter ?? PowerLimitController.SetCpuBoost)(boostValue)))
+                        return LocalizationService.Get("Could_not_apply_CPU_boost");
+                    CpuBoostMode = boostValue;
+                    _quickTuningEdits = disablingBoost
+                        ? _quickTuningEdits with { ApplyCpuBoost = false, CpuBoostMode = null }
+                        : _quickTuningEdits with { ApplyCpuBoost = true, CpuBoostMode = boostValue };
+                }
+                else if (disablingBoost)
+                {
+                    _quickTuningEdits = _quickTuningEdits with { ApplyCpuBoost = false, CpuBoostMode = null };
+                }
+
+                if (change.FanMode is { } targetFan)
+                {
+                    await ApplyTemporaryFanModeAsync(current.PowerMode, targetFan, CancellationToken.None);
+                    _quickTuningEdits = _quickTuningEdits with { FanMode = targetFan };
+                }
+
+                _exclusiveGameSession.MarkTemporaryOverride();
+                return null;
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"Could not apply Quick Tuning change: {ex}");
+                return LocalizationService.Get("Could_not_apply");
+            }
+            finally { ExitModeSwitchGate(); }
+        });
+
+    internal Task<string?> SaveQuickTuningAsync(long generation) =>
+        _exclusiveGameSession.ExecuteAsync<string?>(() =>
+        {
+            if (!IsQuickTuningSessionCurrent(generation) || _exclusiveGameSession.ActiveProfile is not { } active ||
+                GameProfiles.FirstOrDefault(profile => profile.Id == active.Id) is not { } original ||
+                GetQuickTuningState(generation) is not { } current)
+                return Task.FromResult<string?>(LocalizationService.Get("Could_not_apply"));
+
+            var edited = original.Copy();
+            edited.PowerMode = current.PowerMode;
+
+            edited.ApplyCpuLimits = current.ApplyCpuLimits;
+            if (current.ApplyCpuLimits)
+            {
+                edited.CpuPl1Watts = current.CpuPl1Watts;
+                edited.CpuPl2Watts = current.CpuPl2Watts;
+                edited.TauSeconds = current.CpuTauSeconds;
+            }
+
+            edited.ApplyCpuBoost = current.ApplyCpuBoost;
+            if (current.ApplyCpuBoost)
+                edited.CpuBoostMode = current.CpuBoostMode;
+
+            edited.ApplyGpuLimits = current.ApplyGpuLimits;
+            if (current.ApplyGpuLimits)
+                edited.GpuPowerCapWatts = current.GpuPowerLimitWatts;
+
+            if (_quickTuningEdits.FanMode is { } fanMode)
+                edited.FanMode = fanMode;
+
+            try
+            {
+                return Task.FromResult<string?>(SaveEditedGameProfile(original, edited, out string status) ? null : status);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"Could not save Quick Tuning changes: {ex}");
+                return Task.FromResult<string?>(LocalizationService.Get("Could_not_apply"));
+            }
+        });
+}

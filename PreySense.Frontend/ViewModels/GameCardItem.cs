@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
+using PreySense.Frontend.Services;
 using PreySense.Mode;
 
 namespace PreySense.Frontend.ViewModels;
@@ -13,16 +14,10 @@ public sealed partial class GameCardItem : ObservableObject
     public string DisplayName => string.IsNullOrWhiteSpace(Profile.DisplayName) ? Profile.ExeName : Profile.DisplayName;
     public string ModeTitle => Profile.ModeTitle;
     public bool IsEnabled => Profile.Enabled;
-    public bool IsSteamGame => Profile.SteamAppId is int id && id > 0;
-    public string SourceBadge => IsSteamGame ? "Steam" : "Custom";
+    public bool IsFavorite => Profile.IsFavorite;
     public string SubtitleText => string.IsNullOrWhiteSpace(Profile.LaunchTarget)
         ? Profile.ExeName
-        : (Profile.LaunchTarget.StartsWith("steam://", StringComparison.OrdinalIgnoreCase)
-            ? $"Steam App {Profile.SteamAppId}"
-            : Path.GetFileName(Profile.LaunchTarget));
-
-    [ObservableProperty]
-    private bool _isActiveSession;
+        : Path.GetFileName(Profile.LaunchTarget);
 
     [ObservableProperty]
     private ImageSource? _artwork;
@@ -42,10 +37,29 @@ public sealed partial class GameCardItem : ObservableObject
         OnPropertyChanged(nameof(DisplayName));
         OnPropertyChanged(nameof(ModeTitle));
         OnPropertyChanged(nameof(IsEnabled));
-        OnPropertyChanged(nameof(IsSteamGame));
-        OnPropertyChanged(nameof(SourceBadge));
+        RefreshFavorite();
         OnPropertyChanged(nameof(SubtitleText));
     }
+
+    internal void RefreshFavorite() => OnPropertyChanged(nameof(IsFavorite));
+
+    internal static IOrderedEnumerable<GameCardItem> OrderFavoritesFirst(IEnumerable<GameCardItem> cards) =>
+        cards.OrderByDescending(card => card.IsFavorite)
+            .ThenBy(card => card.DisplayName, StringComparer.CurrentCultureIgnoreCase);
+
+    internal static IEnumerable<GameCardItem> OrderBy(IEnumerable<GameCardItem> cards, GameLibrarySort sort) => sort switch
+    {
+        GameLibrarySort.NameDescending => cards.OrderByDescending(card => card.DisplayName, StringComparer.CurrentCultureIgnoreCase),
+        GameLibrarySort.Store => GameStoreLabels.OrderByStore(cards),
+        GameLibrarySort.Favorites => OrderFavoritesFirst(cards),
+        GameLibrarySort.RecentlyAdded => cards
+            .OrderByDescending(card => card.Profile.DateAddedUtc ?? DateTimeOffset.MinValue)
+            .ThenBy(card => card.DisplayName, StringComparer.CurrentCultureIgnoreCase),
+        GameLibrarySort.LastPlayed => cards
+            .OrderByDescending(card => card.Profile.LastPlayedUtc ?? DateTimeOffset.MinValue)
+            .ThenBy(card => card.DisplayName, StringComparer.CurrentCultureIgnoreCase),
+        _ => cards.OrderBy(card => card.DisplayName, StringComparer.CurrentCultureIgnoreCase)
+    };
 
     public void SetArtwork(ImageSource? image)
     {
@@ -58,6 +72,16 @@ public sealed partial class GameCardItem : ObservableObject
         Artwork = null;
         HasArtwork = false;
     }
+}
+
+public enum GameLibrarySort
+{
+    NameAscending = 0,
+    NameDescending = 1,
+    Store = 2,
+    Favorites = 3,
+    RecentlyAdded = 4,
+    LastPlayed = 5
 }
 
 public sealed class GameCardRow
@@ -74,23 +98,75 @@ public sealed class GameCardRow
 
 internal static class ArtworkDecodeHelper
 {
-    public static ImageSource? LoadFrozenBitmap(string? path, int decodeWidth = 320)
+    public static bool CanDecode(byte[] bytes)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
-            return null;
+        if (bytes is null || bytes.Length == 0)
+            return false;
 
         try
         {
-            byte[] bytes = File.ReadAllBytes(path);
-            if (bytes.Length == 0)
-                return null;
-
             using var stream = new MemoryStream(bytes);
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            bitmap.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+            bitmap.DecodePixelWidth = 32;
+            bitmap.StreamSource = stream;
+            bitmap.EndInit();
+            bitmap.Freeze();
+            return bitmap.PixelWidth > 0 && bitmap.PixelHeight > 0;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static int GetDpiAwareDecodeWidth(Visual? visual, double renderedDipWidth, int minWidth = 0)
+    {
+        double dpiScale = 1.0;
+        if (visual is not null)
+        {
+            try
+            {
+                var dpi = VisualTreeHelper.GetDpi(visual);
+                if (dpi.DpiScaleX > 0)
+                    dpiScale = dpi.DpiScaleX;
+            }
+            catch { }
+        }
+
+        int scaled = (int)Math.Ceiling(Math.Max(1.0, renderedDipWidth) * dpiScale);
+        return Math.Max(minWidth, scaled);
+    }
+
+    public static ImageSource? LoadFrozenBitmap(string? path, int decodeWidth = 0)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 4096);
+            if (stream.Length == 0)
+                return null;
+
+            int naturalWidth = 0;
             if (decodeWidth > 0)
+            {
+                var decoder = BitmapDecoder.Create(
+                    stream,
+                    BitmapCreateOptions.DelayCreation,
+                    BitmapCacheOption.None);
+                if (decoder.Frames.Count > 0)
+                    naturalWidth = decoder.Frames[0].PixelWidth;
+                stream.Position = 0;
+            }
+
+            var bitmap = new BitmapImage();
+            bitmap.BeginInit();
+            bitmap.CacheOption = BitmapCacheOption.OnLoad;
+            // Only downscale images larger than the target decode width; never upscale smaller artwork.
+            if (decodeWidth > 0 && naturalWidth > decodeWidth)
                 bitmap.DecodePixelWidth = decodeWidth;
             bitmap.StreamSource = stream;
             bitmap.EndInit();

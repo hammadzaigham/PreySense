@@ -1,0 +1,123 @@
+<Window AutomationProperties.AutomationId="Update.Window" Style="{DynamicResource AppWindowRenderingStyle}"
+        x:Class="PreySense.Frontend.Views.UpdateWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
+        xmlns:loc="clr-namespace:PreySense.Frontend.Services"
+        Width="480"
+        MinWidth="480"
+        SizeToContent="Height"
+        WindowStartupLocation="CenterScreen"
+        ShowInTaskbar="True"
+        Foreground="{DynamicResource TextPrimaryBrush}"
+        FontFamily="{StaticResource AppFontFamily}"
+        ResizeMode="NoResize">
+
+    <Border Style="{DynamicResource AppWindowShellStyle}">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+
+            <controls:WindowTitleBar x:Name="TitleBar" Grid.Row="0" CloseClick="CloseButton_Click"/>
+
+            <ScrollViewer x:Name="UpdateScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="{StaticResource WindowContentMargin}">
+
+                    <!-- Status & Version Header Card -->
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <controls:ThemedIcon x:Name="StatusIcon"
+                                                     Data="{StaticResource Lucide.RefreshCw}"
+                                                     Width="20" Height="20"
+                                                     Foreground="{DynamicResource AccentBrush}"
+                                                     VerticalAlignment="Center"
+                                                     Margin="0,0,10,0"/>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock x:Name="TextStatusTitle"
+                                               FontSize="{DynamicResource FontSizeTitle}"
+                                               FontWeight="SemiBold"
+                                               TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                    <TextBlock x:Name="TextStatusSubtitle"
+                                               FontSize="{DynamicResource FontSizeBody}"
+                                               Foreground="{DynamicResource TextSecondaryBrush}"
+                                               TextWrapping="Wrap"
+                                               Margin="0,2,0,0"/>
+                                </StackPanel>
+                            </Grid>
+
+                            <StackPanel x:Name="PanelVersionMeta" Orientation="Horizontal" Margin="30,8,0,0" Visibility="Collapsed">
+                                <Border Background="{DynamicResource ElevatedCardBgBrush}" CornerRadius="5" Padding="8,3">
+                                    <TextBlock x:Name="TextCurrentVersionBadge" FontSize="{DynamicResource FontSizeControl}" Foreground="{DynamicResource TextSecondaryBrush}" Typography.NumeralAlignment="Tabular"/>
+                                </Border>
+                                <TextBlock Text="→" Foreground="{DynamicResource TextSecondaryBrush}" Margin="8,0" VerticalAlignment="Center"/>
+                                <Border Background="{DynamicResource ControlSelectedColor}" CornerRadius="5" Padding="8,3">
+                                    <TextBlock x:Name="TextNewVersionBadge" FontSize="{DynamicResource FontSizeControl}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Typography.NumeralAlignment="Tabular"/>
+                                </Border>
+                                <TextBlock x:Name="TextSizeAndDate" FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Release Notes Card -->
+                    <Border x:Name="PanelReleaseNotes" Style="{StaticResource OriginalSectionPanelStyle}" Visibility="Collapsed">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,6">
+                                <TextBlock x:Name="TextWhatsNewHeader" Style="{StaticResource OriginalSectionTitleStyle}" VerticalAlignment="Center"/>
+                                <Button x:Name="BtnViewFullNotes"
+                                        HorizontalAlignment="Right"
+                                        Background="Transparent" BorderThickness="0" Padding="4,2"
+                                        Cursor="Hand"
+                                        Foreground="{DynamicResource AccentBrush}"
+                                        FontSize="{DynamicResource FontSizeCaption}"
+                                        Click="ViewFullNotes_Click" AutomationProperties.AutomationId="Update.BtnViewFullNotes"/>
+                            </Grid>
+                            <FlowDocumentScrollViewer x:Name="NotesViewer"
+                                                      MaxHeight="210"
+                                                      VerticalScrollBarVisibility="Auto"
+                                                      HorizontalScrollBarVisibility="Disabled"
+                                                      IsToolBarVisible="False"
+                                                      Background="Transparent"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Progress Card -->
+                    <Border x:Name="PanelProgress" Style="{StaticResource OriginalSectionPanelStyle}" Visibility="Collapsed">
+                        <StackPanel>
+                            <ProgressBar x:Name="DownloadProgressBar"
+                                         Height="6"
+                                         Minimum="0" Maximum="100"
+                                         Foreground="{DynamicResource AccentBrush}"
+                                         Background="{DynamicResource ControlTrackBrush}"
+                                         BorderThickness="0"/>
+                            <Grid Margin="0,6,0,0">
+                                <TextBlock x:Name="TextProgressLeft" FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" Typography.NumeralAlignment="Tabular"/>
+                                <TextBlock x:Name="TextProgressRight" FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" HorizontalAlignment="Right" Typography.NumeralAlignment="Tabular"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Action Buttons -->
+                    <UniformGrid Columns="2" Rows="1" Margin="0,4,0,0" HorizontalAlignment="Stretch">
+                        <Button x:Name="BtnSecondary"
+                                Style="{StaticResource WindowFooterButtonStyle}"
+                                Click="SecondaryButton_Click"
+                                Margin="0,0,4,0" AutomationProperties.AutomationId="Update.SecondaryAction"/>
+                        <Button x:Name="BtnPrimary"
+                                Style="{DynamicResource PrimaryButtonStyle}"
+                                Click="PrimaryButton_Click"
+                                Margin="4,0,0,0" AutomationProperties.AutomationId="Update.PrimaryAction"/>
+                    </UniformGrid>
+
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Border>
+</Window>

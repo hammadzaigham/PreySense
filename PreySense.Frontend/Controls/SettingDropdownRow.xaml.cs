@@ -8,6 +8,15 @@ namespace PreySense.Frontend.Controls
     [ContentProperty(nameof(Items))]
     public partial class SettingDropdownRow : UserControl
     {
+        public static readonly DependencyProperty InputAutomationIdProperty = DependencyProperty.Register(
+            nameof(InputAutomationId), typeof(string), typeof(SettingDropdownRow), new PropertyMetadata(string.Empty));
+
+        public string InputAutomationId
+        {
+            get => (string)GetValue(InputAutomationIdProperty);
+            set => SetValue(InputAutomationIdProperty, value);
+        }
+
         public SettingDropdownRow()
         {
             InitializeComponent();

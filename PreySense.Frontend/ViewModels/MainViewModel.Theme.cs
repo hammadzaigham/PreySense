@@ -10,9 +10,9 @@ public partial class MainViewModel
 
     partial void OnSelectedThemeIndexChanged(int value)
     {
-        if (value is < 0 or > 2) return;
+        if (!Enum.IsDefined((PreySense.Core.Configuration.ApplicationTheme)value)) return;
         var theme = (PreySense.Core.Configuration.ApplicationTheme)value;
         ThemeManager.Apply(theme);
-        DiagnosticMessage = "Theme: " + LocalizationService.Translate(theme.ToString());
+        DiagnosticMessage = LocalizationService.Format("Theme_Format", LocalizationService.Get(theme.ToString()));
     }
 }

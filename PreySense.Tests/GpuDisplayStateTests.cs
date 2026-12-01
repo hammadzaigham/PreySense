@@ -60,6 +60,7 @@ public class GpuDisplayStateTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
     public async Task DisplaySwitchWaitsForSensorReadsAndPreventsNewOnes()
     {
         var reader = HardwareOperationGate.TryEnterTelemetry();
@@ -77,12 +78,11 @@ public class GpuDisplayStateTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
     public async Task RejectedGpuSwitchKeepsTheConfirmedSelection()
     {
         var hardware = new RejectingDds();
-        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
-        typeof(MainViewModel).GetField("_hw", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(vm, hardware);
-        typeof(MainViewModel).GetField("_activeGpuMuxMode", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(vm, 1);
+        var vm = CreateDdsViewModel(hardware);
         await vm.SetGpuMuxModeAsync(2);
         Assert.AreEqual(1, hardware.Requests);
         Assert.AreEqual(1, vm.ActiveGpuMuxMode);
@@ -172,6 +172,7 @@ public class GpuDisplayStateTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
     public async Task AutoDetectsFirmwareDiscreteEvenBeforeTheDisplayRefresh()
     {
         var hardware = new FirmwareDiscreteDds(null);
@@ -218,19 +219,59 @@ public class GpuDisplayStateTests
         typeof(MainViewModel).GetField("<AvailableRefreshRates>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance)!
             .SetValue(vm, new System.Collections.ObjectModel.ObservableCollection<string>());
         typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
-            .SetValue(vm, Dispatcher.CurrentDispatcher);
+            .SetValue(vm, WpfTestApplication.Ensure().Dispatcher);
+        vm.GpuChangeConfirmer = () => false;
         return vm;
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task IgpuOnlyRoutesThroughOptimusBeforeDisablingAndAutoRestoresNvidia()
+    {
+        var hardware = new RecordingDds(new(true, true, DdsActiveMux.dGPU, 0, 0));
+        hardware.NvidiaDisabled = false;
+        var store = PreySense.Core.Configuration.ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        try
+        {
+            var vm = CreateDdsViewModel(hardware);
+            vm.NvidiaDisplayDisabled = false;
+            Assert.IsTrue(vm.ShowIgpuOnlyTile);
+            Assert.AreEqual(5, vm.GpuModeTileColumns);
+
+            await vm.SetGpuMuxModeAsync("igpu");
+            Assert.IsTrue(vm.IsGpuIgpuOnlyActive);
+            Assert.IsFalse(vm.ShowDdsGpuTiles);
+            Assert.AreEqual(2, vm.GpuModeTileColumns);
+            Assert.AreEqual("iGPU Only", vm.GpuMuxModeName);
+
+            await vm.SetGpuMuxModeAsync(1);
+            Assert.IsTrue(vm.IsGpuAutoActive);
+            Assert.IsFalse(hardware.NvidiaDisabled ?? true);
+            CollectionAssert.AreEqual(new[] { "Optimus", "Disable", "Enable", "Automatic" }, hardware.Changes);
+        }
+        finally { store.Save(original); }
     }
 
     private sealed class RecordingDds(DdsStatus status) : MockHardwareService, IHardwareService
     {
         public int Requests, StatusReads, SupportReads, AdapterRefreshes;
+        public bool? NvidiaDisabled;
+        public List<string> Changes { get; } = new();
+        public bool? ReadNvidiaDisplayDisabled() => NvidiaDisabled;
+        public bool SetNvidiaDisplayEnabled(bool enabled)
+        {
+            Changes.Add(enabled ? "Enable" : "Disable");
+            NvidiaDisabled = !enabled;
+            return true;
+        }
         public new DdsStatus? GetDdsStatus() { StatusReads++; return status; }
         public new bool IsDdsSupported() { SupportReads++; return status.IsSupported; }
         public void RefreshGpuAdapter() => AdapterRefreshes++;
         public new (bool Success, string Message) SetDdsMode(DdsDisplayMode mode)
         {
             Requests++;
+            Changes.Add(mode.ToString());
             status = new(true, mode == DdsDisplayMode.Automatic,
                 mode == DdsDisplayMode.NvidiaGpuOnly ? DdsActiveMux.dGPU : DdsActiveMux.Optimus, 0, 0);
             return (true, "applied");

@@ -30,17 +30,6 @@ public class AutomaticDriverTuningTests
     }
 
     [TestMethod]
-    public void GlobalCpuControlOffSkipsSavedModeCpuLimitsDuringModeSelection()
-    {
-        var cfg = new PreySenseConfig();
-        cfg.Tuning.EnableCpuPowerLimitControl = false;
-        cfg.Tuning.EnableGpuPowerLimitControl = false;
-        var vm = Create(cfg);
-        vm.DriverTuningExecutor = _ => throw new AssertFailedException("Disabled mode CPU limits must not write during a game mode switch either.");
-        Assert.IsTrue(vm.ApplySavedDriverTuning(1).Success);
-    }
-
-    [TestMethod]
     [DataRow(0)] [DataRow(1)] [DataRow(4)] [DataRow(5)] [DataRow(6)]
     public void AutomaticApplication_UsesSavedCpuModeValues(int mode)
     {

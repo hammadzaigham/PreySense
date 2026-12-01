@@ -1,6 +1,9 @@
 using System.ComponentModel;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media;
 using PreySense.Frontend.ViewModels;
 
 namespace PreySense.Frontend.Views
@@ -11,13 +14,13 @@ namespace PreySense.Frontend.Views
         private bool _isUpdatingColorWheel = false;
         private bool _isUpdatingCoverColorWheel = false;
         private bool _isLoaded = false;
+        private bool _hasCenteredInitialLayout = false;
         private string _pendingLightingEffectTag = "HW:0";
         private MainViewModel? _boundVm;
 
         public KeyboardWindow()
         {
             InitializeComponent();
-            MaxHeight = Math.Max(400, SystemParameters.WorkArea.Height - 32);
             Loaded += KeyboardWindow_Loaded;
             IsVisibleChanged += KeyboardWindow_IsVisibleChanged;
             Closed += KeyboardWindow_Closed;
@@ -111,16 +114,30 @@ namespace PreySense.Frontend.Views
                 {
                     BindLightingViewModel(vm);
                     SyncFromViewModel(vm);
+                    UpdateLightingWindowWidth(vm);
+                    CenterOnInitialShow(markComplete: false);
                     _isLoaded = true;
                     PreySense.Core.Hardware.HidArrivalHub.Arrived += OnLightingDevicesChanged;
                     await vm.DetectLightingDevicesAsync();
                     UpdateLightingWindowWidth(vm);
+                    CenterOnInitialShow(markComplete: true);
                 }
                 catch (Exception ex)
                 {
                     AppLogger.Error($"KeyboardWindow_Loaded: {ex}");
                 }
             }
+        }
+
+        private void CenterOnInitialShow(bool markComplete)
+        {
+            if (_hasCenteredInitialLayout)
+                return;
+
+            UpdateLayout();
+            CenterOnCurrentMonitor();
+            if (markComplete)
+                _hasCenteredInitialLayout = true;
         }
 
         private void OnLightingDevicesChanged()
@@ -146,8 +163,8 @@ namespace PreySense.Frontend.Views
 
         private void UpdateLightingWindowWidth(MainViewModel vm)
         {
-            Width = vm.ShowKeyboardLayout ? Math.Min(1040, Math.Max(500, SystemParameters.WorkArea.Width - 48)) : 500;
-            MaxHeight = Math.Max(400, SystemParameters.WorkArea.Height - 48);
+            double workWidth = GetMonitorWorkAreaWidthDip();
+            Width = vm.ShowKeyboardLayout ? Math.Min(1040, Math.Max(500, workWidth - 48)) : 500;
         }
 
         private void RestoreLightingModeUi(MainViewModel vm)
@@ -577,6 +594,11 @@ namespace PreySense.Frontend.Views
             TextIndividualHexColorInput.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
         }
 
+        private void ModeColorWheel_DraftColorChanged(object? sender, System.Windows.Media.Color color)
+        {
+            TextModeHexColor.Text = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+        }
+
         private void ColorWheel_ColorChanged(object? sender, System.Windows.Media.Color color)
         {
             if (!_isLoaded || _isUpdatingColorWheel || DataContext is not MainViewModel vm)
@@ -654,5 +676,71 @@ namespace PreySense.Frontend.Views
                 }
             }
         }
+
+        private double GetMonitorWorkAreaWidthDip()
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd != IntPtr.Zero)
+            {
+                var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
+                IntPtr monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+                if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info))
+                {
+                    double dpiScaleX = VisualTreeHelper.GetDpi(this).DpiScaleX;
+                    if (dpiScaleX > 0)
+                        return (info.rcWork.Right - info.rcWork.Left) / dpiScaleX;
+                }
+            }
+            return SystemParameters.WorkArea.Width;
+        }
+
+        private void CenterOnCurrentMonitor()
+        {
+            if (WindowState != WindowState.Normal)
+                return;
+
+            IntPtr hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero)
+                return;
+
+            var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
+            IntPtr monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+            if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info) || !GetWindowRect(hwnd, out RectNative bounds))
+                return;
+
+            int widthPx = bounds.Right - bounds.Left;
+            int heightPx = bounds.Bottom - bounds.Top;
+            if (widthPx <= 0 || heightPx <= 0)
+                return;
+
+            int workWidth = info.rcWork.Right - info.rcWork.Left;
+            int workHeight = info.rcWork.Bottom - info.rcWork.Top;
+            int clampedW = Math.Min(widthPx, workWidth);
+            int clampedH = Math.Min(heightPx, workHeight);
+            int left = Math.Clamp(info.rcWork.Left + (workWidth - widthPx) / 2, info.rcWork.Left, info.rcWork.Right - clampedW);
+            int top = Math.Clamp(info.rcWork.Top + (workHeight - heightPx) / 2, info.rcWork.Top, info.rcWork.Bottom - clampedH);
+
+            if (left != bounds.Left || top != bounds.Top)
+                SetWindowPos(hwnd, IntPtr.Zero, left, top, 0, 0, 0x0015); // NOSIZE | NOZORDER | NOACTIVATE
+        }
+
+        private const uint MonitorDefaultToNearest = 2;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RectNative { public int Left, Top, Right, Bottom; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MonitorInfo
+        {
+            public int cbSize;
+            public RectNative rcMonitor;
+            public RectNative rcWork;
+            public uint dwFlags;
+        }
+
+        [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+        [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo lpmi);
+        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out RectNative rect);
+        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     }
 }

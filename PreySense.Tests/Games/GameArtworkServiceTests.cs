@@ -12,6 +12,27 @@ public class GameArtworkServiceTests
     private static readonly byte[] ValidPng = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00];
 
     [TestMethod]
+    public async Task FailedRefreshKeepsCachedArtwork()
+    {
+        string directory = Directory.CreateTempSubdirectory("preysense-art-refresh-").FullName;
+        try
+        {
+            string cached = Path.Combine(directory, "steam_730.jpg");
+            await File.WriteAllBytesAsync(cached, ValidJpeg);
+            var handler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+            using var http = new HttpClient(handler);
+            using var service = new GameArtworkService(directory, http, () => null);
+            var profile = new GameProfile { SteamAppId = 730, CachedArtworkPath = cached };
+
+            Assert.IsNull(await service.ResolveArtworkAsync(profile, new GamesConfig(), refresh: true));
+            Assert.IsGreaterThan(0, handler.RequestCount);
+            CollectionAssert.AreEqual(ValidJpeg, await File.ReadAllBytesAsync(cached));
+            Assert.AreEqual(cached, await service.ResolveArtworkAsync(profile, new GamesConfig()));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [TestMethod]
     public async Task ResolvesCustomArtworkBeforeSteamAndDownloadsCdnWhenCached()
     {
         string root = Path.Combine(Path.GetTempPath(), "preysense-art-" + Guid.NewGuid().ToString("N"));
@@ -94,6 +115,512 @@ public class GameArtworkServiceTests
         {
             Directory.Delete(root, recursive: true);
         }
+    }
+
+    [TestMethod]
+    public async Task SteamStoreSearch_ConfidentMatchDownloadsCachesAndHitsCacheOnSecondCall()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "preysense-art-search-" + Guid.NewGuid().ToString("N"));
+        string cacheDir = Path.Combine(root, "cache");
+        Directory.CreateDirectory(root);
+
+        try
+        {
+            var handler = new StubHttpHandler(req =>
+            {
+                string url = req.RequestUri?.ToString() ?? string.Empty;
+                if (url.Contains("store.steampowered.com/api/storesearch/", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""
+                        {
+                          "total": 2,
+                          "items": [
+                            { "type": "app", "name": "The Witcher 3: Wild Hunt - Soundtrack", "id": 999999 },
+                            { "type": "app", "name": "The Witcher® 3: Wild Hunt", "id": 292030 }
+                          ]
+                        }
+                        """)
+                    };
+                }
+
+                if (url.Contains("/292030/header.jpg", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(ValidJpeg)
+                    };
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+
+            using var http = new HttpClient(handler);
+            using var service = new GameArtworkService(cacheDir, http, () => null);
+
+            var profile = new GameProfile
+            {
+                DisplayName = "The Witcher 3: Wild Hunt",
+                ExecutablePath = @"C:\Games\Witcher3\witcher3.exe"
+            };
+
+            string? resolved = await service.ResolveArtworkAsync(profile, new GamesConfig());
+            Assert.IsNotNull(resolved);
+            Assert.IsTrue(File.Exists(resolved));
+            Assert.AreEqual(2, handler.RequestCount); // 1 storesearch + 1 header.jpg (460×215 preferred)
+
+            // Second call should hit local cache with zero HTTP requests
+            string? cached = await service.ResolveArtworkAsync(profile, new GamesConfig());
+            Assert.AreEqual(resolved, cached);
+            Assert.AreEqual(2, handler.RequestCount);
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task SteamStoreSearch_RejectsMismatchAndReturnsNullWhenNoExeIcon()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "preysense-art-mismatch-" + Guid.NewGuid().ToString("N"));
+        string cacheDir = Path.Combine(root, "cache");
+        Directory.CreateDirectory(root);
+
+        try
+        {
+            var handler = new StubHttpHandler(req =>
+            {
+                string url = req.RequestUri?.ToString() ?? string.Empty;
+                if (url.Contains("store.steampowered.com/api/storesearch/", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""
+                        {
+                          "total": 2,
+                          "items": [
+                            { "type": "app", "name": "Hades II", "id": 1145350 },
+                            { "type": "app", "name": "Hades Soundtrack", "id": 1145360 }
+                          ]
+                        }
+                        """)
+                    };
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(ValidJpeg)
+                };
+            });
+
+            using var http = new HttpClient(handler);
+            using var service = new GameArtworkService(cacheDir, http, () => null);
+
+            var profile = new GameProfile
+            {
+                DisplayName = "Hades",
+                ExecutablePath = @"C:\NonExistent\Hades.exe"
+            };
+
+            string? resolved = await service.ResolveArtworkAsync(profile, new GamesConfig());
+            Assert.IsNull(resolved);
+            Assert.AreEqual(1, handler.RequestCount); // Only storesearch; no image fetched
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void SteamGridDb_ScorePrefersExact460x215OverHigherVote2x()
+    {
+        long exact = GameArtworkService.ScoreSteamGridDbCandidate(communityScore: 3, width: 460, height: 215);
+        long twoX = GameArtworkService.ScoreSteamGridDbCandidate(communityScore: 50, width: 920, height: 430);
+        long mismatched = GameArtworkService.ScoreSteamGridDbCandidate(communityScore: 100, width: 600, height: 900);
+        Assert.IsGreaterThan(twoX, exact);
+        Assert.IsGreaterThan(mismatched, twoX);
+    }
+
+    [TestMethod]
+    public async Task SteamCdn_PrefersHeaderMatchingArtworkFrameAspect()
+    {
+        string root = Directory.CreateTempSubdirectory("preysense-art-landscape-").FullName;
+        try
+        {
+            var requestedUrls = new List<string>();
+            var handler = new StubHttpHandler(req =>
+            {
+                string url = req.RequestUri?.ToString() ?? string.Empty;
+                requestedUrls.Add(url);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(ValidJpeg)
+                };
+            });
+
+            using var http = new HttpClient(handler);
+            using var service = new GameArtworkService(root, http, () => null);
+            var profile = new GameProfile { SteamAppId = 1091500 };
+
+            string? resolved = await service.ResolveArtworkAsync(profile, new GamesConfig());
+            Assert.IsNotNull(resolved);
+            Assert.HasCount(1, requestedUrls);
+            StringAssert.Contains(requestedUrls[0], "/1091500/header.jpg");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public async Task SteamGridDb_SelectsHighestScoredTrustedLandscapeGridAndFallsBackOnInvalidKey()
+    {
+        string root = Directory.CreateTempSubdirectory("preysense-art-sgdb-").FullName;
+        try
+        {
+            string? downloadedUrl = null;
+            var handler = new StubHttpHandler(req =>
+            {
+                string url = req.RequestUri?.ToString() ?? string.Empty;
+                if (url.Contains("steamgriddb.com/api/v2/search/autocomplete/", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (req.Headers.Authorization?.Parameter == "bad-key")
+                        return new HttpResponseMessage(HttpStatusCode.Unauthorized);
+
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""
+                        {
+                          "success": true,
+                          "data": [
+                            { "id": 100, "name": "Elden Ring: Shadow of the Erdtree" },
+                            { "id": 200, "name": "ELDEN RING" }
+                          ]
+                        }
+                        """)
+                    };
+                }
+
+                if (url.Contains("steamgriddb.com/api/v2/grids/game/200", StringComparison.OrdinalIgnoreCase))
+                {
+                    StringAssert.Contains(url, "dimensions=920x430,460x215");
+                    StringAssert.Contains(url, "mimes=image/png,image/jpeg");
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""
+                        {
+                          "success": true,
+                          "data": [
+                            { "score": 10, "url": "https://evil.example/grid.png" },
+                            { "score": 3, "url": "https://cdn2.steamgriddb.com/grid/low.jpg" },
+                            { "score": 8, "url": "https://cdn2.steamgriddb.com/grid/best.png?v=1" }
+                          ]
+                        }
+                        """)
+                    };
+                }
+
+                if (url.StartsWith("https://cdn2.steamgriddb.com/grid/best.png", StringComparison.OrdinalIgnoreCase))
+                {
+                    Assert.IsNull(req.Headers.Authorization);
+                    downloadedUrl = url;
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(ValidPng) };
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+
+            using var http = new HttpClient(handler);
+            using var service = new GameArtworkService(root, http, () => null);
+
+            var profile = new GameProfile { DisplayName = "Elden Ring", ExecutablePath = @"C:\Games\ER\eldenring.exe" };
+            string? resolved = await service.ResolveArtworkAsync(profile, new GamesConfig { SteamGridDbApiKey = "valid-key" });
+            Assert.IsNotNull(resolved);
+            Assert.IsTrue(resolved.EndsWith(".png", StringComparison.OrdinalIgnoreCase));
+            Assert.AreEqual("https://cdn2.steamgriddb.com/grid/best.png?v=1", downloadedUrl);
+
+            // Invalid API key returns null gracefully when fallback also has no match
+            var profile2 = new GameProfile { DisplayName = "Unknown Indie", ExecutablePath = @"C:\Games\Indie\indie.exe" };
+            string? failed = await service.ResolveArtworkAsync(profile2, new GamesConfig { SteamGridDbApiKey = "bad-key" });
+            Assert.IsNull(failed);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public async Task Refresh_RemovesStaleSiblingExtensionOnSuccess()
+    {
+        string root = Directory.CreateTempSubdirectory("preysense-art-sibling-").FullName;
+        try
+        {
+            var profile = new GameProfile { DisplayName = "Elden Ring", ExecutablePath = @"C:\Games\ER\eldenring.exe" };
+            string stableId = GameArtworkService.GetStableProfileId(profile);
+            string staleJpg = Path.Combine(root, $"{stableId}.jpg");
+            await File.WriteAllBytesAsync(staleJpg, ValidJpeg);
+
+            var handler = new StubHttpHandler(req =>
+            {
+                string url = req.RequestUri?.ToString() ?? string.Empty;
+                if (url.Contains("search/autocomplete/", StringComparison.OrdinalIgnoreCase))
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""{"success":true,"data":[{"id":200,"name":"Elden Ring"}]}""")
+                    };
+                if (url.Contains("grids/game/200", StringComparison.OrdinalIgnoreCase))
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""{"success":true,"data":[{"score":5,"url":"https://cdn2.steamgriddb.com/grid/new.png"}]}""")
+                    };
+                if (url.Contains("cdn2.steamgriddb.com/grid/new.png", StringComparison.OrdinalIgnoreCase))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(ValidPng) };
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+
+            using var http = new HttpClient(handler);
+            using var service = new GameArtworkService(root, http, () => null);
+
+            string? refreshed = await service.ResolveArtworkAsync(profile, new GamesConfig { SteamGridDbApiKey = "k" }, refresh: true);
+            Assert.IsNotNull(refreshed);
+            Assert.IsTrue(refreshed.EndsWith(".png", StringComparison.OrdinalIgnoreCase));
+            Assert.IsFalse(File.Exists(staleJpg), "Stale .jpg should be removed once .png replacement succeeds.");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public void ArtworkDecodeHelper_DecodesValidPngFromDisk()
+    {
+        // Minimal valid 1x1 PNG
+        byte[] oneByOnePng = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=");
+        string root = Directory.CreateTempSubdirectory("preysense-art-decode-").FullName;
+        try
+        {
+            string file = Path.Combine(root, "sample.png");
+            File.WriteAllBytes(file, oneByOnePng);
+
+            var bitmap = PreySense.Frontend.ViewModels.ArtworkDecodeHelper.LoadFrozenBitmap(file, decodeWidth: 320);
+            Assert.IsNotNull(bitmap, "ArtworkDecodeHelper.LoadFrozenBitmap must decode a valid image without throwing.");
+            Assert.IsTrue(bitmap.IsFrozen);
+            var source = Assert.IsInstanceOfType<System.Windows.Media.Imaging.BitmapSource>(bitmap);
+            Assert.AreEqual(1, source.PixelWidth, "LoadFrozenBitmap must not upscale artwork smaller than decodeWidth.");
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public async Task SteamStoreSearch_PrefersAppDetailsHeaderOverTinyThumbnail()
+    {
+        string root = Directory.CreateTempSubdirectory("preysense-art-appdetails-").FullName;
+        try
+        {
+            string? downloadedUrl = null;
+            var handler = new StubHttpHandler(req =>
+            {
+                string url = req.RequestUri?.ToString() ?? string.Empty;
+                if (url.Contains("store.steampowered.com/api/storesearch/", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""
+                        {
+                          "total": 1,
+                          "items": [
+                            {
+                              "type": "app",
+                              "name": "Call of Duty®: Modern Warfare® 4",
+                              "id": 4435490,
+                              "tiny_image": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4435490/hash1/capsule_231x87.jpg"
+                            }
+                          ]
+                        }
+                        """)
+                    };
+                }
+
+                if (url.Contains("store.steampowered.com/api/appdetails?appids=4435490", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""
+                        {
+                          "4435490": {
+                            "success": true,
+                            "data": {
+                              "header_image": "https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4435490/hash2/header.jpg"
+                            }
+                          }
+                        }
+                        """)
+                    };
+                }
+
+                if (url.Contains("/hash2/header.jpg", StringComparison.OrdinalIgnoreCase))
+                {
+                    downloadedUrl = url;
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(ValidJpeg) };
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+
+            using var http = new HttpClient(handler);
+            using var service = new GameArtworkService(root, http, () => null);
+            var profile = new GameProfile
+            {
+                DisplayName = "Call of Duty Modern Warfare 4",
+                ExecutablePath = @"D:\Games\Call of Duty Modern Warfare 4\cod.exe"
+            };
+
+            string? resolved = await service.ResolveArtworkAsync(profile, new GamesConfig());
+            Assert.IsNotNull(resolved);
+            Assert.IsTrue(File.Exists(resolved));
+            Assert.AreEqual("https://shared.akamai.steamstatic.com/store_item_assets/steam/apps/4435490/hash2/header.jpg", downloadedUrl);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public void TitleMatching_ConservativeSequelAware_PreventsMismatchesAndAllowsEditions()
+    {
+        // Reject sequels
+        Assert.IsFalse(GameArtworkService.IsConfidentTitleMatch("Hades", "Hades II"));
+        Assert.IsFalse(GameArtworkService.IsConfidentTitleMatch("Hades II", "Hades"));
+        Assert.IsFalse(GameArtworkService.IsConfidentTitleMatch("Portal", "Portal 2"));
+        Assert.IsFalse(GameArtworkService.IsConfidentTitleMatch("Call of Duty", "Call of Duty: Modern Warfare 4"));
+
+        // Reject soundtracks / DLC / extras
+        Assert.IsFalse(GameArtworkService.IsConfidentTitleMatch("Hades", "Hades Soundtrack"));
+        Assert.IsFalse(GameArtworkService.IsConfidentTitleMatch("The Witcher 3: Wild Hunt", "The Witcher 3: Wild Hunt - Soundtrack"));
+        Assert.IsFalse(GameArtworkService.IsConfidentTitleMatch("Cyberpunk 2077", "Cyberpunk 2077 REDmod"));
+
+        // Allow conservative edition qualifiers
+        Assert.IsTrue(GameArtworkService.IsConfidentTitleMatch("Hades", "Hades: Deluxe Edition"));
+        Assert.IsTrue(GameArtworkService.IsConfidentTitleMatch("The Witcher 3: Wild Hunt GOTY", "The Witcher 3: Wild Hunt"));
+
+        // Exact match always beats prefix/edition match regardless of order
+        int idx = GameArtworkService.SelectBestTitleMatchIndex(
+            "Call of Duty®",
+            ["Call of Duty®: Modern Warfare® 4", "Call of Duty®: Deluxe Edition", "Call of Duty®"]);
+        Assert.AreEqual(2, idx);
+    }
+
+    [TestMethod]
+    public async Task SteamGridDb_NeverForwardsAuthorizationToCdnOrAcrossRedirects()
+    {
+        string root = Directory.CreateTempSubdirectory("preysense-art-auth-").FullName;
+        try
+        {
+            var handler = new StubHttpHandler(req =>
+            {
+                string url = req.RequestUri?.ToString() ?? string.Empty;
+                if (url.StartsWith("https://www.steamgriddb.com/api/v2/grids/steam/730", StringComparison.OrdinalIgnoreCase))
+                {
+                    Assert.AreEqual("Bearer", req.Headers.Authorization?.Scheme);
+                    Assert.AreEqual("secret-token", req.Headers.Authorization?.Parameter);
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("""{"success":true,"data":[{"score":9,"url":"https://cdn2.steamgriddb.com/grid/redirect-start.png"}]}""")
+                    };
+                }
+
+                if (url == "https://cdn2.steamgriddb.com/grid/redirect-start.png")
+                {
+                    Assert.IsNull(req.Headers.Authorization, "Authorization must never be sent to image CDN.");
+                    var redirect = new HttpResponseMessage(HttpStatusCode.Redirect);
+                    redirect.Headers.Location = new Uri("https://cdn2.steamgriddb.com/grid/final.png");
+                    return redirect;
+                }
+
+                if (url == "https://cdn2.steamgriddb.com/grid/final.png")
+                {
+                    Assert.IsNull(req.Headers.Authorization, "Authorization must never be forwarded across CDN redirects.");
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(ValidPng) };
+                }
+
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+
+            using var http = new HttpClient(handler);
+            using var service = new GameArtworkService(root, http, () => null);
+            var profile = new GameProfile { SteamAppId = 730, DisplayName = "Counter-Strike 2" };
+
+            string? resolved = await service.ResolveArtworkAsync(profile, new GamesConfig { SteamGridDbApiKey = "secret-token" });
+            Assert.IsNotNull(resolved);
+            Assert.IsTrue(resolved.EndsWith(".png", StringComparison.OrdinalIgnoreCase));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public async Task UndecodableDownload_DoesNotOverwriteValidCachedArtwork()
+    {
+        string root = Directory.CreateTempSubdirectory("preysense-art-decode-guard-").FullName;
+        try
+        {
+            byte[] validOneByOnePng = Convert.FromBase64String(
+                "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=");
+            string existing = Path.Combine(root, "steam_730.png");
+            await File.WriteAllBytesAsync(existing, validOneByOnePng);
+
+            // Server returns bytes with a valid JPEG header (FF D8 FF) that cannot be decoded by WPF.
+            var handler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(ValidJpeg)
+            });
+
+            using var http = new HttpClient(handler);
+            using var service = new GameArtworkService(
+                root,
+                http,
+                () => null,
+                imageDecodeValidator: PreySense.Frontend.ViewModels.ArtworkDecodeHelper.CanDecode);
+            var profile = new GameProfile { SteamAppId = 730, CachedArtworkPath = existing };
+
+            string? refreshed = await service.ResolveArtworkAsync(profile, new GamesConfig(), refresh: true);
+            Assert.IsNull(refreshed, "Undecodable download must be rejected.");
+            Assert.IsTrue(File.Exists(existing), "Valid existing cached artwork must remain intact.");
+            CollectionAssert.AreEqual(validOneByOnePng, await File.ReadAllBytesAsync(existing));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public void ResolveSteamPath_ForceRefreshAndClearCache_ReevaluatesCachedPath()
+    {
+        string tempSteam = Directory.CreateTempSubdirectory("preysense-steam-path-").FullName;
+        try
+        {
+            using var service = new GameArtworkService();
+            var resolvedField = typeof(GameArtworkService).GetField("_steamPathResolved",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            var cachedField = typeof(GameArtworkService).GetField("_cachedSteamPath",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+
+            // Simulate a cached path that no longer exists on disk -> must re-evaluate even without forceRefresh.
+            string deletedPath = Path.Combine(tempSteam, "deleted-steam-dir");
+            cachedField.SetValue(service, deletedPath);
+            resolvedField.SetValue(service, true);
+            string? afterMissing = service.ResolveSteamPath(forceRefresh: false);
+            Assert.AreNotEqual(deletedPath, afterMissing);
+            Assert.IsTrue((bool)resolvedField.GetValue(service)!);
+
+            // Simulate ClearCache -> resets _steamPathResolved so next lookup re-discovers.
+            cachedField.SetValue(service, tempSteam);
+            resolvedField.SetValue(service, true);
+            Assert.AreEqual(tempSteam, service.ResolveSteamPath(forceRefresh: false));
+
+            service.ClearCache();
+            Assert.IsFalse((bool)resolvedField.GetValue(service)!);
+
+            // forceRefresh: true always re-discovers even when cached directory exists.
+            cachedField.SetValue(service, tempSteam);
+            resolvedField.SetValue(service, true);
+            string? refreshed = service.ResolveSteamPath(forceRefresh: true);
+            Assert.AreNotEqual(tempSteam, refreshed);
+        }
+        finally { Directory.Delete(tempSteam, recursive: true); }
     }
 
     private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler

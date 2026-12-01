@@ -5,6 +5,11 @@ namespace PreySense.Overlay;
 
 public partial class HardwareOverlay
 {
+    private OverlayLayoutMetrics? _pendingPaintLayout;
+    private (string Value, string Unit)[] _cachedCellTexts = [];
+    private float[] _cachedCellValueWidths = [];
+    private float[] _cachedCellUnitOffsets = [];
+
     private float GetScale() => BaseScale * (_scalePercent / 100f);
 
     private List<int> GetActiveSlotIndices()
@@ -70,8 +75,19 @@ public partial class HardwareOverlay
 
         bool useExplicitGrid = active.Count > 0
             && _slotRows.Length == _columnCpu.Length
-            && _slotCols.Length == _columnCpu.Length
-            && active.All(s => _slotRows[s].HasValue && _slotCols[s].HasValue);
+            && _slotCols.Length == _columnCpu.Length;
+        if (useExplicitGrid)
+        {
+            for (int i = 0; i < active.Count; i++)
+            {
+                int s = active[i];
+                if (!_slotRows[s].HasValue || !_slotCols[s].HasValue)
+                {
+                    useExplicitGrid = false;
+                    break;
+                }
+            }
+        }
 
         int slotsPerRow = GetSlotsPerRow(active.Count);
         var cells = new List<GridCell>(active.Count);
@@ -94,8 +110,8 @@ public partial class HardwareOverlay
         int fpsContentH = 0;
         if (showFps)
         {
-            using var glyphs = CreateFpsGlyphs(_fpsBold!);
-            RectangleF glyphBounds = glyphs.GetBounds();
+            EnsureFpsGlyphs(_fpsBold!, sc);
+            RectangleF glyphBounds = _cachedFpsBounds;
             fpsColW = (int)Math.Ceiling(glyphBounds.Width) + S(sc, 8);
             fpsContentH = (int)Math.Ceiling(glyphBounds.Height) + 2 * (padY + innerPadY);
         }
@@ -105,11 +121,15 @@ public partial class HardwareOverlay
         bool showMetricLabels = verticalLayout && _showLabels;
         int crossGap = S(sc, 6); // fixed spacing on the non-Gap axis
         int deviceHeaderH = verticalLayout && _showHeaders && cells.Count > 0 ? rowPanelH + bandGap : 0;
-        var graphCells = cells.Where(HasGraph).ToList();
         int graphRowHeight = S(sc, GraphHeight) + entryGap;
         var rowHasGraph = new bool[rowCount];
         if (verticalLayout)
-            foreach (var cell in graphCells) rowHasGraph[cell.Row] = true;
+        {
+            for (int i = 0; i < cells.Count; i++)
+            {
+                if (HasGraph(cells[i])) rowHasGraph[cells[i].Row] = true;
+            }
+        }
         var rowOffsets = new int[rowCount];
         int textPanelH = deviceHeaderH;
         for (int r = 0; r < rowCount; r++)
@@ -124,6 +144,13 @@ public partial class HardwareOverlay
         // Horizontal: Gap spaces columns. Vertical: Gap spaces rows; columns use a fixed cross gap.
         int cellGap = verticalLayout ? crossGap : entryGap;
 
+        if (_cachedCellTexts.Length < cells.Count)
+        {
+            _cachedCellTexts = new (string Value, string Unit)[cells.Count];
+            _cachedCellValueWidths = new float[cells.Count];
+            _cachedCellUnitOffsets = new float[cells.Count];
+        }
+
         int padsX = padX + innerPadX;
         lock (MeasureLock)
         {
@@ -134,8 +161,9 @@ public partial class HardwareOverlay
             if (_showHeaders && !verticalLayout && cells.Count > 0)
                 labelColW = deviceWidth;
 
-            foreach (var cell in cells)
+            for (int i = 0; i < cells.Count; i++)
             {
+                var cell = cells[i];
                 var (metric, isGpu) = ResolveSlotMetric(cell.Slot);
                 if (showMetricLabels)
                 {
@@ -144,7 +172,12 @@ public partial class HardwareOverlay
                     labelColW = Math.Max(labelColW, labelWidth);
                 }
 
-                int valueWidth = (int)Math.Ceiling(MeasureOrDrawMetric(graphics, GetMetricText(metric, isGpu)));
+                var metricText = GetMetricText(metric, isGpu);
+                float totalWidth = MeasureMetricWidth(graphics, metricText, out float unitOffset);
+                _cachedCellTexts[i] = metricText;
+                _cachedCellValueWidths[i] = totalWidth;
+                _cachedCellUnitOffsets[i] = unitOffset;
+                int valueWidth = (int)Math.Ceiling(totalWidth);
                 int contentWidth = Math.Max(valueWidth, verticalLayout && _showHeaders ? deviceWidth : 0);
                 valueWidths[cell.Col] = Math.Max(valueWidths[cell.Col], contentWidth);
             }
@@ -152,7 +185,12 @@ public partial class HardwareOverlay
 
         var inlineGraphColumns = new bool[gridCols];
         if (!verticalLayout)
-            foreach (var cell in graphCells) inlineGraphColumns[cell.Col] = true;
+        {
+            for (int i = 0; i < cells.Count; i++)
+            {
+                if (HasGraph(cells[i])) inlineGraphColumns[cells[i].Col] = true;
+            }
+        }
 
         int panelGap = Math.Max(bandGap, S(sc, 4));
         // Vertical: FPS is its own top row. Horizontal: FPS is a left column.
