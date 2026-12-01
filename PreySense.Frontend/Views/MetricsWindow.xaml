@@ -76,7 +76,7 @@
                         <Border Style="{StaticResource OriginalSectionPanelStyle}">
                             <StackPanel>
                                 <controls:SettingDropdownRow x:Name="DropdownOverlayTheme" Title="{loc:Translate Theme}"
-                                                             DropdownWidth="NaN" DropdownMinWidth="200"
+                                                             DropdownWidth="NaN" DropdownMinWidth="220"
                                                              SelectionChanged="OverlayTheme_SelectionChanged"  InputAutomationId="Overlay.DropdownOverlayTheme"/>
 
                                 <Grid Margin="{StaticResource StandardRowMargin}">

@@ -8,6 +8,7 @@ public partial class LightingSettingsWindow : Window
     {
         InitializeComponent();
         PreySense.Frontend.Services.WindowTransition.PrepareModal(this);
+        Closing += (_, _) => TextModeHexColor.GetBindingExpression(System.Windows.Controls.TextBox.TextProperty)?.UpdateSource();
     }
 
     private void ModeColorWheel_DraftColorChanged(object? sender, System.Windows.Media.Color c)

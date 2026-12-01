@@ -34,7 +34,8 @@
   <Style x:Key="HexTextBoxStyle" TargetType="{x:Type TextBox}">
     <Setter Property="Background" Value="{DynamicResource InputBgBrush}" />
     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CaretBrush" Value="{DynamicResource AccentBrush}" />
     <Setter Property="Padding" Value="8,4" />
     <Setter Property="FocusVisualStyle" Value="{x:Null}" />
@@ -54,7 +55,6 @@
             </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
               <Setter TargetName="border" Property="BorderBrush" Value="{DynamicResource ControlFocusedBorderBrush}" />
-              <Setter TargetName="border" Property="BorderThickness" Value="1" />
               <Setter TargetName="border" Property="Background" Value="{DynamicResource InputFocusBgBrush}" />
             </Trigger>
             <Trigger Property="IsEnabled" Value="False">
@@ -444,9 +444,18 @@
             <Border.RenderTransform>
               <ScaleTransform x:Name="PressScale" ScaleX="1" ScaleY="1" />
             </Border.RenderTransform>
-            <ContentPresenter HorizontalAlignment="{TemplateBinding Control.HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding Control.VerticalContentAlignment}" Margin="{TemplateBinding Control.Padding}" RecognizesAccessKey="True" />
+            <Grid>
+              <Border x:Name="StateOverlay" Background="Transparent" CornerRadius="6" IsHitTestVisible="False" />
+              <ContentPresenter HorizontalAlignment="{TemplateBinding Control.HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding Control.VerticalContentAlignment}" Margin="{TemplateBinding Control.Padding}" RecognizesAccessKey="True" />
+            </Grid>
           </Border>
           <ControlTemplate.Triggers>
+            <Trigger Property="UIElement.IsMouseOver" Value="True">
+              <Setter TargetName="StateOverlay" Property="Background" Value="#18FFFFFF" />
+            </Trigger>
+            <Trigger Property="IsPressed" Value="True">
+              <Setter TargetName="StateOverlay" Property="Background" Value="#24000000" />
+            </Trigger>
             <!-- Press scale only — no Opacity multipliers (they dim label text mid-interaction). -->
             <MultiDataTrigger>
               <MultiDataTrigger.Conditions>
@@ -647,6 +656,11 @@
                 </BeginStoryboard>
               </MultiDataTrigger.ExitActions>
             </MultiDataTrigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="border" Property="services:Motion.Background" Value="{DynamicResource DisabledControlBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+              <Setter Property="Cursor" Value="Arrow" />
+            </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>
@@ -1102,6 +1116,11 @@
                 </BeginStoryboard>
               </MultiDataTrigger.ExitActions>
             </MultiDataTrigger>
+            <Trigger Property="IsEnabled" Value="False">
+              <Setter TargetName="border" Property="services:Motion.Background" Value="{DynamicResource DisabledControlBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+              <Setter Property="Cursor" Value="Arrow" />
+            </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
       </Setter.Value>
@@ -1400,7 +1419,8 @@
           <Border x:Name="Bd"
                   Background="{TemplateBinding Background}"
                   BorderBrush="{TemplateBinding BorderBrush}"
-                  BorderThickness="{TemplateBinding BorderThickness}">
+                  BorderThickness="{TemplateBinding BorderThickness}"
+                  CornerRadius="3">
             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
           </Border>
           <ControlTemplate.Triggers>

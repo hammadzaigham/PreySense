@@ -52,7 +52,7 @@ namespace PreySense.Frontend.Views
             TextCheckUpdates.Text = available
                 ? Loc("Update_Available", "Update Available")
                 : Loc("Check_for_Updates", "Check for Updates");
-            BtnCheckUpdates.SetResourceReference(BackgroundProperty, available ? "ControlSelectedColor" : "ButtonRaisedBgBrush");
+            BtnCheckUpdates.SetResourceReference(BackgroundProperty, available ? "ControlSelectedBrush" : "ButtonRaisedBgBrush");
             BtnCheckUpdates.SetResourceReference(ForegroundProperty, available ? "AccentBrush" : "TextPrimaryBrush");
             TextSettingsQuit.Text = Loc("Quit_PreySense", "Quit PreySense");
         }

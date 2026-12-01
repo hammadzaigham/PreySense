@@ -180,6 +180,11 @@ public partial class UpdateWindow : Window
                 BtnPrimary.Visibility = Visibility.Visible;
                 break;
         }
+
+        bool showSecondary = BtnSecondary.Visibility == Visibility.Visible;
+        bool showPrimary = BtnPrimary.Visibility == Visibility.Visible;
+        ButtonsPanel.Columns = showSecondary && showPrimary ? 2 : 1;
+        ButtonsPanel.Visibility = showSecondary || showPrimary ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SetIcon(string iconKey, string brushKey)

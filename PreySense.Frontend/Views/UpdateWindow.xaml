@@ -58,7 +58,7 @@
                                     <TextBlock x:Name="TextCurrentVersionBadge" FontSize="{DynamicResource FontSizeControl}" Foreground="{DynamicResource TextSecondaryBrush}" Typography.NumeralAlignment="Tabular"/>
                                 </Border>
                                 <TextBlock Text="→" Foreground="{DynamicResource TextSecondaryBrush}" Margin="8,0" VerticalAlignment="Center"/>
-                                <Border Background="{DynamicResource ControlSelectedColor}" CornerRadius="5" Padding="8,3">
+                                <Border Background="{DynamicResource ControlSelectedBrush}" CornerRadius="5" Padding="8,3">
                                     <TextBlock x:Name="TextNewVersionBadge" FontSize="{DynamicResource FontSizeControl}" FontWeight="SemiBold" Foreground="{DynamicResource AccentBrush}" Typography.NumeralAlignment="Tabular"/>
                                 </Border>
                                 <TextBlock x:Name="TextSizeAndDate" FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" Margin="10,0,0,0" VerticalAlignment="Center"/>
@@ -105,15 +105,15 @@
                     </Border>
 
                     <!-- Action Buttons -->
-                    <UniformGrid Columns="2" Rows="1" Margin="0,4,0,0" HorizontalAlignment="Stretch">
+                    <UniformGrid x:Name="ButtonsPanel" Columns="2" Rows="1" Margin="0,4,0,0" Style="{StaticResource WindowFooterPanelStyle}">
                         <Button x:Name="BtnSecondary"
                                 Style="{StaticResource WindowFooterButtonStyle}"
                                 Click="SecondaryButton_Click"
-                                Margin="0,0,4,0" AutomationProperties.AutomationId="Update.SecondaryAction"/>
+                                Margin="2,0" AutomationProperties.AutomationId="Update.SecondaryAction"/>
                         <Button x:Name="BtnPrimary"
                                 Style="{DynamicResource PrimaryButtonStyle}"
                                 Click="PrimaryButton_Click"
-                                Margin="4,0,0,0" AutomationProperties.AutomationId="Update.PrimaryAction"/>
+                                Margin="2,0" AutomationProperties.AutomationId="Update.PrimaryAction"/>
                     </UniformGrid>
 
                 </StackPanel>

@@ -105,9 +105,9 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
 
-                            <TextBlock Text="{loc:Translate Lighting_Mode}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="{loc:Translate Lighting_Mode}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
 
-                            <ComboBox Grid.Column="1" x:Name="ComboLightingMode" SelectedIndex="0" Width="210" Height="28" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
+                            <ComboBox Grid.Column="1" x:Name="ComboLightingMode" SelectedIndex="0" MinWidth="210" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
                                       SelectionChanged="ComboLightingMode_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboLightingMode">
                                 <ComboBoxItem Content="{loc:Translate Mode}"/>
                                 <ComboBoxItem Content="{loc:Translate Static}"/>
@@ -167,9 +167,9 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
 
-                                <TextBlock Text="{loc:Translate Preset_Themes}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Preset_Themes}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
 
-                                <ComboBox Grid.Column="1" x:Name="ComboPresetStatic" SelectedIndex="0" Width="210" Height="28" MaxDropDownHeight="360"
+                                <ComboBox Grid.Column="1" x:Name="ComboPresetStatic" SelectedIndex="0" MinWidth="210" MaxDropDownHeight="360"
                                           HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
                                           SelectionChanged="ComboPresetStatic_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboPresetStatic">
                                     <ComboBoxItem Content="{loc:Translate Custom}" Tag="Custom"/>
@@ -229,9 +229,9 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
 
-                                <TextBlock Text="{loc:Translate Effect}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Effect}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
 
-                                <ComboBox Grid.Column="1" x:Name="ComboDynamicSelect" Width="210" Height="28" MaxDropDownHeight="360"
+                                <ComboBox Grid.Column="1" x:Name="ComboDynamicSelect" MinWidth="210" MaxDropDownHeight="360"
                                           HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
                                           SelectionChanged="ComboDynamicSelect_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboDynamicSelect">
                                     <ComboBoxItem Content="{loc:Translate Breathing}" Tag="HW:1"/>
@@ -247,8 +247,8 @@
                             <Grid Margin="{StaticResource StandardRowMargin}"
                                   Visibility="{Binding HasKeyboardLightingDirection, Converter={StaticResource BoolToVis}}">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="{loc:Translate Direction}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                <ComboBox Grid.Column="1" Width="210" Height="28" ItemsSource="{Binding KeyboardLightingDirections}"
+                                <TextBlock Text="{loc:Translate Direction}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
+                                <ComboBox Grid.Column="1" MinWidth="210" ItemsSource="{Binding KeyboardLightingDirections}"
                                           SelectedValuePath="Value" SelectedValue="{Binding KeyboardLightingDirection}">
                                     <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name, Converter={StaticResource TranslateConverter}}"/></DataTemplate></ComboBox.ItemTemplate>
                                 </ComboBox>
@@ -282,9 +282,9 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
 
-                                <TextBlock Text="{loc:Translate Effect}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Effect}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
 
-                                <ComboBox Grid.Column="1" x:Name="ComboSoftwareSelect" Width="210" Height="28" MaxDropDownHeight="360"
+                                <ComboBox Grid.Column="1" x:Name="ComboSoftwareSelect" MinWidth="210" MaxDropDownHeight="360"
                                           HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
                                           SelectionChanged="ComboSoftwareSelect_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboSoftwareSelect">
                                     <ComboBoxItem Content="{loc:Translate Rainbow_Cycle}" Tag="DYN:RainbowCycle"/>
@@ -350,9 +350,9 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
 
-                            <TextBlock Text="{loc:Translate Lighting_Mode}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="{loc:Translate Lighting_Mode}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
 
-                            <ComboBox Grid.Column="1" x:Name="ComboCoverMode" Width="210" Height="28" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
+                            <ComboBox Grid.Column="1" x:Name="ComboCoverMode" MinWidth="210" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
                                       SelectionChanged="ComboCoverMode_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboCoverMode">
                                 <ComboBoxItem Content="{loc:Translate Mode}" Tag="4"/>
                                 <ComboBoxItem Content="{loc:Translate Static}" Tag="1"/>
@@ -424,9 +424,9 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
 
-                                <TextBlock Text="{loc:Translate Preset_Themes}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Preset_Themes}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
 
-                                <ComboBox Grid.Column="1" x:Name="ComboCoverPresets" Width="210" Height="28" MaxDropDownHeight="360"
+                                <ComboBox Grid.Column="1" x:Name="ComboCoverPresets" MinWidth="210" MaxDropDownHeight="360"
                                           HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
                                           SelectionChanged="ComboCoverPresets_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboCoverPresets">
                                     <ComboBoxItem Content="{loc:Translate Custom}" Tag="Custom"/>
@@ -510,9 +510,9 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{loc:Translate Effect}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="{loc:Translate Effect}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
                             <ComboBox Grid.Column="1" ItemsSource="{Binding LightingDeviceModes}" SelectedItem="{Binding SelectedLightingDeviceMode}"
-                                      DisplayMemberPath="Name" MinWidth="210" Height="28" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                      DisplayMemberPath="Name" MinWidth="210" HorizontalAlignment="Right" VerticalAlignment="Center"
                                       FontSize="{DynamicResource FontSizeControl}"/>
                         </Grid>
                     </Border>
@@ -595,8 +595,8 @@
                         <StackPanel>
                             <Grid Margin="0,0,0,8" Visibility="{Binding HasDeviceLightingDirection, Converter={StaticResource BoolToVis}}">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="{loc:Translate Direction}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                <ComboBox Grid.Column="1" Width="210" Height="28" ItemsSource="{Binding DeviceLightingDirections}"
+                                <TextBlock Text="{loc:Translate Direction}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
+                                <ComboBox Grid.Column="1" MinWidth="210" ItemsSource="{Binding DeviceLightingDirections}"
                                           SelectedValuePath="Value" SelectedValue="{Binding DeviceLightingDirection}">
                                     <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name, Converter={StaticResource TranslateConverter}}"/></DataTemplate></ComboBox.ItemTemplate>
                                 </ComboBox>

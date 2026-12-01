@@ -31,15 +31,15 @@
                     <Border Style="{StaticResource OriginalSectionPanelStyle}">
                         <StackPanel>
                             <controls:SettingDropdownRow x:Name="DropdownOverlayTheme" Title="{loc:Translate Theme}"
-                                                         DropdownWidth="NaN" DropdownMinWidth="200"
+                                                         DropdownWidth="NaN" DropdownMinWidth="220"
                                                          SelectionChanged="OverlayTheme_SelectionChanged"  InputAutomationId="OverlaySettings.DropdownOverlayTheme"/>
 
                             <!-- HUD Scale -->
                             <Grid Margin="{StaticResource StandardRowMargin}">
                                 <StackPanel>
                                     <Grid>
-                                        <TextBlock Text="{loc:Translate HUD_Scale}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"/>
-                                        <TextBlock x:Name="LabelHudScale" Text="100%" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="{loc:Translate HUD_Scale}" Style="{DynamicResource SettingLabelStyle}"/>
+                                        <TextBlock x:Name="LabelHudScale" Text="100%" Style="{DynamicResource SettingValueStyle}"/>
                                     </Grid>
                                     <Slider x:Name="SliderHudScale" Minimum="50" Maximum="200" Value="100" SmallChange="5" LargeChange="5" TickFrequency="5" IsSnapToTickEnabled="True" Margin="{StaticResource SliderTrackMargin}" services:SliderDebounce.DraftValueChanged="SliderHudScale_DraftValueChanged" ValueChanged="SliderHudScale_ValueChanged" AutomationProperties.AutomationId="OverlaySettings.SliderHudScale"/>
                                 </StackPanel>
@@ -49,8 +49,8 @@
                             <Grid Margin="{StaticResource StandardRowMargin}">
                                 <StackPanel>
                                     <Grid>
-                                        <TextBlock Text="{loc:Translate Background_Opacity}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"/>
-                                        <TextBlock x:Name="LabelOpacity" Text="50%" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="{loc:Translate Background_Opacity}" Style="{DynamicResource SettingLabelStyle}"/>
+                                        <TextBlock x:Name="LabelOpacity" Text="50%" Style="{DynamicResource SettingValueStyle}"/>
                                     </Grid>
                                     <Slider x:Name="SliderOpacity" Minimum="0" Maximum="100" Value="50" SmallChange="10" LargeChange="10" TickFrequency="10" IsSnapToTickEnabled="True" Margin="{StaticResource SliderTrackMargin}" services:SliderDebounce.DraftValueChanged="SliderOpacity_DraftValueChanged" ValueChanged="SliderOpacity_ValueChanged" AutomationProperties.AutomationId="OverlaySettings.SliderOpacity"/>
                                 </StackPanel>
@@ -60,8 +60,8 @@
                             <Grid Margin="{StaticResource StandardRowMargin}">
                                 <StackPanel>
                                     <Grid>
-                                        <TextBlock Text="{loc:Translate Text_Opacity}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"/>
-                                        <TextBlock x:Name="LabelTextOpacity" Text="100%" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        <TextBlock Text="{loc:Translate Text_Opacity}" Style="{DynamicResource SettingLabelStyle}"/>
+                                        <TextBlock x:Name="LabelTextOpacity" Text="100%" Style="{DynamicResource SettingValueStyle}"/>
                                     </Grid>
                                     <Slider x:Name="SliderTextOpacity" Minimum="0" Maximum="100" Value="100" SmallChange="10" LargeChange="10" TickFrequency="10" IsSnapToTickEnabled="True" Margin="{StaticResource SliderTrackMargin}" services:SliderDebounce.DraftValueChanged="SliderTextOpacity_DraftValueChanged" ValueChanged="SliderTextOpacity_ValueChanged" AutomationProperties.AutomationId="OverlaySettings.SliderTextOpacity"/>
                                 </StackPanel>
@@ -101,16 +101,11 @@
                             </controls:SettingDropdownRow>
 
                             <!-- Show FPS Counter -->
-                            <Grid Margin="{StaticResource StandardRowMargin}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
-                                    <TextBlock Text="{loc:Translate Show_FPS}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"/>
-                                </StackPanel>
-                                <controls:RectangularSwitch Grid.Column="1" x:Name="CheckShowFps" Width="56" Height="28" VerticalAlignment="Center" Checked="OverlayContent_Changed" Unchecked="OverlayContent_Changed" AutomationProperties.AutomationId="OverlaySettings.CheckShowFps"/>
-                            </Grid>
+                            <controls:SettingSwitchRow x:Name="CheckShowFps"
+                                                       Title="{loc:Translate Show_FPS}"
+                                                       ToggleButton.Checked="OverlayContent_Changed"
+                                                       ToggleButton.Unchecked="OverlayContent_Changed"
+                                                       InputAutomationId="OverlaySettings.CheckShowFps"/>
 
                             <!-- Show CPU Metrics -->
                             <controls:SettingSwitchRow x:Name="SwitchShowCpuMetrics"

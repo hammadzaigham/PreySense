@@ -100,12 +100,14 @@
                             <controls:SettingDropdownRow Title="{loc:Translate On_Battery}"
                                                          ItemsSource="{Binding SourceProfileNames}"
                                                          SelectedIndex="{Binding BatteryPowerModeIndex, Mode=TwoWay}"
-                                                         DropdownWidth="160"/>
+                                                         DropdownWidth="NaN"
+                                                         DropdownMinWidth="200"/>
 
                             <controls:SettingDropdownRow Title="{loc:Translate On_AC}"
                                                          ItemsSource="{Binding SourceProfileNames}"
                                                          SelectedIndex="{Binding AcPowerModeIndex, Mode=TwoWay}"
-                                                         DropdownWidth="160"/>
+                                                         DropdownWidth="NaN"
+                                                         DropdownMinWidth="200"/>
                         </StackPanel>
                     </Border>
 

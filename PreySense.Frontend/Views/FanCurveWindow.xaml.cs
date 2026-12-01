@@ -53,6 +53,11 @@ public partial class FanCurveWindow : Window
                 if (!Dispatcher.HasShutdownStarted) { UpdateRpmEstimate(); }
             }
         };
+        Closing += (_, _) =>
+        {
+            RowCpuMaxRpm.CommitText();
+            RowGpuMaxRpm.CommitText();
+        };
         Closed += (_, _) =>
         {
             _fanTelemetryRevision++;
@@ -523,6 +528,8 @@ public partial class FanCurveWindow : Window
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
         if (_applying) return;
+        RowCpuMaxRpm.CommitText();
+        RowGpuMaxRpm.CommitText();
         SetApplying(true);
         try { await SaveAllAsync(); }
         catch (Exception ex) { ReportFailure(ex); }

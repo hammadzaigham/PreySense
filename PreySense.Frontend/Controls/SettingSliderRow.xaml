@@ -1,6 +1,7 @@
 <UserControl x:Class="PreySense.Frontend.Controls.SettingSliderRow"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
              x:Name="RootSliderRow">
     <StackPanel Margin="{DynamicResource StandardRowMargin}" HorizontalAlignment="Stretch">
         <Grid>
@@ -34,18 +35,20 @@
                         VerticalAlignment="Center"
                         Visibility="Collapsed">
                 <RepeatButton x:Name="BtnStepUp"
-                              Height="11"
+                              Height="12"
                               Margin="0,0,0,1"
-                              Content="&#x25B2;" FontSize="6"
                               Click="StepUp_Click"
                               Style="{DynamicResource StepperArrowButtonStyle}"
-                              BorderThickness="0" />
+                              BorderThickness="0">
+                    <controls:ThemedIcon Data="{DynamicResource Lucide.ChevronUp}" Width="8" Height="8"/>
+                </RepeatButton>
                 <RepeatButton x:Name="BtnStepDown"
-                              Height="11"
-                              Content="&#x25BC;" FontSize="6"
+                              Height="12"
                               Click="StepDown_Click"
                               Style="{DynamicResource StepperArrowButtonStyle}"
-                              BorderThickness="0" />
+                              BorderThickness="0">
+                    <controls:ThemedIcon Data="{DynamicResource Lucide.ChevronDown}" Width="8" Height="8"/>
+                </RepeatButton>
             </StackPanel>
         </Grid>
         <Slider x:Name="InnerSlider"
@@ -58,7 +61,7 @@
                 LargeChange="{Binding LargeChange, ElementName=RootSliderRow}"
                 TickFrequency="{Binding TickFrequency, ElementName=RootSliderRow}"
                 IsSnapToTickEnabled="{Binding IsSnapToTickEnabled, ElementName=RootSliderRow}"
-                MinHeight="20"
+                MinHeight="30"
                 Margin="{DynamicResource SliderTrackMargin}"
                 ValueChanged="InnerSlider_ValueChanged" />
     </StackPanel>
