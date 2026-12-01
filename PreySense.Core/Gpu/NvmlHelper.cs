@@ -17,6 +17,7 @@ namespace PreySense.Gpu
         [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetClockInfo(IntPtr device, int clockType, out uint clockMHz);
         [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetCurrentClocksThrottleReasons(IntPtr device, out ulong clocksThrottleReasons);
         [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetEnforcedPowerLimit(IntPtr device, out uint limitMilliWatts);
+        [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetVbiosVersion(IntPtr device, byte[] version, uint length);
 
         [StructLayout(LayoutKind.Sequential)]
         struct nvmlMemory_t { public ulong total; public ulong free; public ulong used; }
@@ -155,6 +156,23 @@ namespace PreySense.Gpu
         }
 
 
+
+        public static string? GetVbiosVersion(uint gpuIndex = 0)
+        {
+            lock (_lock)
+            {
+                try
+                {
+                    if (!TryGetDeviceLocked(gpuIndex, out IntPtr device)) return null;
+                    byte[] buffer = new byte[32];
+                    if (nvmlDeviceGetVbiosVersion(device, buffer, (uint)buffer.Length) != NVML_SUCCESS) return null;
+                    int nul = Array.IndexOf(buffer, (byte)0);
+                    string version = System.Text.Encoding.ASCII.GetString(buffer, 0, nul >= 0 ? nul : buffer.Length).Trim();
+                    return string.IsNullOrWhiteSpace(version) ? null : version;
+                }
+                catch { return null; }
+            }
+        }
 
         public static void Shutdown()
         {

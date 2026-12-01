@@ -22,6 +22,13 @@ public static class ConfigurationMigrations
                 $"No migration from SchemaVersion {fromVersion} to {targetVersion}.");
 
         NormalizeLegacyFields(root);
+        if (fromVersion < 4 && root["Tuning"] is JsonObject tuning &&
+            tuning["AdapterPowerLimitWatts"] is JsonValue adapterVal &&
+            adapterVal.TryGetValue<int>(out int watts) && watts == 330)
+        {
+            // Previous ACTP table mapped 330 W to 0x0A (140 W); reset so upgrading never silently increases power limits.
+            tuning["AdapterPowerLimitWatts"] = null;
+        }
         root["SchemaVersion"] = PreySenseConfig.CurrentSchemaVersion;
         return root;
     }

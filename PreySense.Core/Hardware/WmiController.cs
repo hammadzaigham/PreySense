@@ -504,10 +504,19 @@ namespace PreySense.Helpers
             {
                 double elapsed = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 if (elapsed >= 500)
-                    AppLogger.Error($"Slow EC sensor 0x{sensorId:X}: {elapsed:F0} ms. Other firmware operations may have waited.");
+                    AppLogger.Warn($"Slow EC {SensorName(sensorId)} query: {elapsed:F0} ms. Other firmware operations may have waited.");
             }
             return -1;
         }
+
+        private static string SensorName(ulong sensorId) => sensorId switch
+        {
+            AcerWmi.Sensors.CpuTemperature => "CPU temperature",
+            AcerWmi.Sensors.CpuFanRpm => "CPU fan RPM",
+            AcerWmi.Sensors.GpuFanRpm => "GPU fan RPM",
+            AcerWmi.Sensors.GpuTemperature => "GPU temperature",
+            _ => $"sensor 0x{sensorId:X2}"
+        };
 
 
         /// <summary>

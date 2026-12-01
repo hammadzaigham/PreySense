@@ -21,14 +21,26 @@ public sealed record CpuPowerDiagnosticsSection(
     int? ConfiguredTauSeconds = null,
     double? EcRequestedPl1Watts = null,
     double? EcRequestedPl2Watts = null,
-    int? EnforcedPl1Watts = null,
-    int? EnforcedPl2Watts = null,
+    int? MsrPl1Watts = null,
+    int? MsrPl2Watts = null,
+    bool? MsrLocked = null,
+    int? MmioPl1Watts = null,
+    int? MmioPl2Watts = null,
+    bool? MmioLocked = null,
     string? CpuBoostPolicy = null,
-    string? SupportedPl1Range = null,
-    string? SupportedPl2Range = null,
-    string? SupportedTauRange = null,
+    string? SoftwarePl1Range = null,
+    string? SoftwarePl2Range = null,
+    string? SoftwareTauRange = null,
     string? FactoryModeLimitsSummary = null,
-    string? AvailableInterfaces = null);
+    string? AvailableInterfaces = null)
+{
+    // Backward-compatible aliases for existing consumers/tests.
+    public int? EnforcedPl1Watts => MsrPl1Watts;
+    public int? EnforcedPl2Watts => MsrPl2Watts;
+    public string? SupportedPl1Range => SoftwarePl1Range;
+    public string? SupportedPl2Range => SoftwarePl2Range;
+    public string? SupportedTauRange => SoftwareTauRange;
+}
 
 public sealed record GpuDisplayDiagnosticsSection(
     string? CurrentGpuMode = null,
@@ -42,28 +54,39 @@ public sealed record GpuDisplayDiagnosticsSection(
     string? BiosMuxCapability = null,
     bool? EcVgafDgpuActive = null,
     string? DisplayPanel = null,
-    string? SupportedRefreshRates = null);
+    string? CurrentResolutionAndRefresh = null,
+    string? InternalRefreshRates = null,
+    string? ExternalRefreshRates = null)
+{
+    public string? SupportedRefreshRates => InternalRefreshRates;
+}
 
 public sealed record FansThermalDiagnosticsSection(
     string? FanControlBackend = null,
     string? FactoryReferenceSource = null,
     string? CoolingVariant = null,
-    string? VariantDetectionSource = null,
+    string? CoolingVariantRawDetails = null,
     int? FactoryMaxCpuRpm = null,
     int? FactoryMaxGpuRpm = null,
     int? MeasuredMaxCpuRpm = null,
     int? MeasuredMaxGpuRpm = null,
     int? ActiveFanStage = null,
+    int? CurrentCpuRpm = null,
+    int? CurrentGpuRpm = null,
     int? StageTargetCpuRpm = null,
     int? StageTargetGpuRpm = null,
     string? SupportedFanModes = null,
     string? CoolBoostStatus = null,
-    string? LiveFanTableValidationStatus = null,
+    string? LiveTableSourceStatus = null,
+    string? NativeFanControlStatus = null,
     string? VerifiedTemperaturesSummary = null);
 
 public sealed record BatteryAcDiagnosticsSection(
-    int? DetectedAdapterWatts = null,
+    int? FactoryAdapterWatts = null,
     int? ConfiguredAdapterLimitWatts = null,
+    byte? RawActpCode = null,
+    int? EcActpPowerClassWatts = null,
+    int? FirmwareCalculatedAdapterWatts = null,
     bool? HybridPowerThrottled = null,
     int? BatteryChargeLimitPercent = null,
     int? DesignCapacityMwh = null,
@@ -73,6 +96,7 @@ public sealed record BatteryAcDiagnosticsSection(
     int? BatteryVoltageMv = null,
     int? BatteryCurrentMa = null,
     IReadOnlyList<int>? CellVoltagesMv = null,
+    int? CellVoltageDifferenceMv = null,
     int? CycleCount = null);
 
 public sealed record LightingEcDiagnosticsSection(
@@ -84,6 +108,7 @@ public sealed record LightingEcDiagnosticsSection(
     string? SupportedTransports = null,
     int? EcReportedBrightness = null,
     int? ConfiguredRgbBrightness = null,
+    string? BrightnessSourceLabel = null,
     int? BacklightTimeoutSeconds = null,
     string? BrightnessSyncStatus = null,
     int? EcBrightnessStep = null,
@@ -109,8 +134,12 @@ public sealed record HardwareDiagnosticsReport(
     IReadOnlyList<string> Failures,
     DateTimeOffset GeneratedAtUtc,
     string Motherboard = "Unknown",
-    string Sku = "Unknown",
+    string Sku = "Not specified",
+    string RawSku = "Unknown",
     string EcFirmwareVersion = "Unknown",
+    string ActivePerformanceMode = "Unknown",
+    string PowerSource = "Unknown",
+    IReadOnlyList<string>? RuntimeWarnings = null,
     CpuPowerDiagnosticsSection? CpuPower = null,
     GpuDisplayDiagnosticsSection? GpuDisplay = null,
     FansThermalDiagnosticsSection? FansThermal = null,
@@ -120,6 +149,8 @@ public sealed record HardwareDiagnosticsReport(
 public sealed class DiagnosticHardwareContext
 {
     public bool? IsHardwareTuningEnabled { get; init; }
+    public string? ActivePerformanceMode { get; init; }
+    public string? PowerSource { get; init; }
     public int? ConfiguredPl1Watts { get; init; }
     public int? ConfiguredPl2Watts { get; init; }
     public int? ConfiguredTauSeconds { get; init; }
@@ -152,9 +183,8 @@ public sealed class DiagnosticHardwareContext
     public IReadOnlyList<string>? LightingDeviceSummaries { get; init; }
     public string? LightingTransportsSummary { get; init; }
     public int? ConfiguredRgbBrightness { get; init; }
+    public string? BrightnessSourceLabel { get; init; }
     public int? BacklightTimeoutSeconds { get; init; }
-    public int? EcReportedKeyboardBrightness { get; init; }
-    public bool? EcKeyboardBacklightEnabled { get; init; }
 
     public string? FanControlStateSummary { get; init; }
     public string? FanControlDetailsSummary { get; init; }
@@ -171,7 +201,8 @@ public sealed class DiagnosticHardwareContext
     public string? SupportedFanModes { get; init; }
     public bool? CoolBoostSupported { get; init; }
     public bool? CoolBoostEnabled { get; init; }
-    public string? LiveFanTableValidationStatus { get; init; }
+    public bool? LiveFanTableVerified { get; init; }
+    public bool? NativeFanTableSupported { get; init; }
     public int? CpuTemperatureC { get; init; }
     public int? GpuTemperatureC { get; init; }
 

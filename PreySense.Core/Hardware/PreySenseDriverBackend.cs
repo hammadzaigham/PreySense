@@ -311,6 +311,94 @@ public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryB
         }
     }
 
+    public bool TryReadIteEcChipId(out ushort chipId, out ushort indexPort, out ushort dataPort)
+    {
+        lock (_lock)
+        {
+            chipId = 0;
+            indexPort = 0;
+            dataPort = 0;
+            if (_disposed || !IsInitialized)
+                return false;
+
+            return TryDetectIteEcChipUnsafe(out chipId, out indexPort, out dataPort);
+        }
+    }
+
+    internal bool TryWriteIteEcXramBytes(ushort startAddress, ReadOnlySpan<byte> data, out string detail)
+    {
+        if (data.IsEmpty)
+            throw new ArgumentException("Data must be non-empty.", nameof(data));
+
+        lock (_lock)
+        {
+            detail = "Driver not initialized.";
+            if (_disposed || !IsInitialized)
+                return false;
+
+            if (!TryDetectIteEcChipUnsafe(out ushort foundChipId, out ushort foundIndex, out ushort foundData))
+            {
+                detail = "No supported ITE EC2I Super I/O chip detected at 0x2E/0x2F or 0x4E/0x4F.";
+                return false;
+            }
+
+            int lastHi = -1;
+            for (int i = 0; i < data.Length; i++)
+            {
+                ushort addr = (ushort)(startAddress + i);
+                byte hi = (byte)(addr >> 8);
+                byte lo = (byte)(addr & 0xFF);
+
+                if (hi != lastHi)
+                {
+                    if (!WriteSuperIoByte(foundIndex, foundData, 0x2E, 0x11) ||
+                        !WriteSuperIoByte(foundIndex, foundData, 0x2F, hi))
+                    {
+                        detail = $"ITE EC2I XRAM high-byte write failed at 0x{addr:X4} (ChipID=0x{foundChipId:X4}).";
+                        return false;
+                    }
+                    lastHi = hi;
+                }
+
+                if (!WriteSuperIoByte(foundIndex, foundData, 0x2E, 0x10) ||
+                    !WriteSuperIoByte(foundIndex, foundData, 0x2F, lo) ||
+                    !WriteSuperIoByte(foundIndex, foundData, 0x2E, 0x12) ||
+                    !WriteSuperIoByte(foundIndex, foundData, 0x2F, data[i]))
+                {
+                    detail = $"ITE EC2I XRAM write failed at 0x{addr:X4} (ChipID=0x{foundChipId:X4}).";
+                    return false;
+                }
+            }
+
+            detail = $"ITE EC2I 0x{foundIndex:X2}/0x{foundData:X2} ChipID=0x{foundChipId:X4}";
+            return true;
+        }
+    }
+
+    private bool TryDetectIteEcChipUnsafe(out ushort chipId, out ushort indexPort, out ushort dataPort)
+    {
+        foreach (var (idxPort, datPort) in new (ushort, ushort)[] { (0x2E, 0x2F), (0x4E, 0x4F) })
+        {
+            if (!TryReadSuperIoByte(idxPort, datPort, 0x20, out byte idHigh) ||
+                !TryReadSuperIoByte(idxPort, datPort, 0x21, out byte idLow))
+                continue;
+
+            ushort id = (ushort)((idHigh << 8) | idLow);
+            if (id is not (0xFFFF or 0x0000) && (idHigh is 0x55 or 0x85 or 0x89 or 0x82))
+            {
+                chipId = id;
+                indexPort = idxPort;
+                dataPort = datPort;
+                return true;
+            }
+        }
+
+        chipId = 0;
+        indexPort = 0;
+        dataPort = 0;
+        return false;
+    }
+
     /// <summary>
     /// Reads a byte from ITE EC internal XRAM via Super I/O EC2I (0x2E/0x2F or 0x4E/0x4F, registers 0x10/0x11/0x12).
     /// Returns false if no supported ITE Super I/O chip ID is present or the EC2I interface is disabled.
@@ -346,23 +434,7 @@ public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryB
             ushort foundData = 0;
             ushort foundChipId = 0;
 
-            foreach (var (idxPort, datPort) in new (ushort, ushort)[] { (0x2E, 0x2F), (0x4E, 0x4F) })
-            {
-                if (!TryReadSuperIoByte(idxPort, datPort, 0x20, out byte idHigh) ||
-                    !TryReadSuperIoByte(idxPort, datPort, 0x21, out byte idLow))
-                    continue;
-
-                ushort chipId = (ushort)((idHigh << 8) | idLow);
-                if (chipId is not (0xFFFF or 0x0000) && (idHigh is 0x55 or 0x85 or 0x89 or 0x82))
-                {
-                    foundIndex = idxPort;
-                    foundData = datPort;
-                    foundChipId = chipId;
-                    break;
-                }
-            }
-
-            if (foundIndex == 0)
+            if (!TryDetectIteEcChipUnsafe(out foundChipId, out foundIndex, out foundData))
             {
                 detail = "No supported ITE EC2I Super I/O chip detected at 0x2E/0x2F or 0x4E/0x4F.";
                 return false;

@@ -158,7 +158,7 @@ internal static class ArtworkDecodeHelper
         return Math.Max(minWidth, scaled);
     }
 
-    public static ImageSource? LoadFrozenBitmap(string? path, int decodeWidth = 0)
+    public static ImageSource? LoadFrozenBitmap(string? path, int decodeWidth = 0, bool requirePortrait = false)
     {
         if (string.IsNullOrWhiteSpace(path))
             return null;
@@ -189,6 +189,8 @@ internal static class ArtworkDecodeHelper
                 bitmap.DecodePixelWidth = decodeWidth;
             bitmap.StreamSource = stream;
             bitmap.EndInit();
+            if (requirePortrait && bitmap.PixelHeight <= bitmap.PixelWidth)
+                return null;
             bitmap.Freeze();
             return bitmap;
         }

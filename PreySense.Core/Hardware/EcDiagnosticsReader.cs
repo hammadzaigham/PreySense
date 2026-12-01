@@ -16,11 +16,15 @@ public sealed record EcBacklightRegisters(
 public sealed record EcDiagnosticsSnapshot(
     bool? VgafDgpuActive,
     bool? UmasFlag,
+    byte? RawActpCode,
     int? AdapterWattageWatts,
+    int? FirmwareCalculatedAdapterWatts,
     double? EcRequestedPl1Watts,
     double? EcRequestedPl2Watts,
     bool? HybridPowerThrottled,
     int? ActiveFanStage,
+    int? CpuFanRpm,
+    int? GpuFanRpm,
     double? BatteryTemperatureC,
     int? BatteryVoltageMv,
     int? BatteryCurrentMa,
@@ -36,6 +40,7 @@ public sealed record EcDiagnosticsSnapshot(
 public static class EcDiagnosticsReader
 {
     public const ulong Phn16s71EramBase = 0xFE800500UL;
+    private const ushort XramAdapterWattage = 0x012E;
     private const ushort XramHybridThrottle = 0x013C;
     private const byte HybridThrottleBit = 0x20;
     private const byte EramPl1Offset = 0x14;
@@ -44,7 +49,9 @@ public static class EcDiagnosticsReader
     private const byte EramBacklightFlagsOffset = 0x48;
     private const byte EramFlagsOffset = 0x4E;
     private const byte EramFanStageOffset = 0x55;
+    private const byte EramCpuFanRpmOffset = 0x5C;
     private const byte EramWakeFlagsOffset = 0x61;
+    private const byte EramGpuFanRpmOffset = 0x6A;
     private const byte EramActpOffset = 0x6D;
     private const byte EramBatteryTempOffset = 0x7A;
     private const byte EramBatteryCurrentOffset = 0x7E;
@@ -54,21 +61,8 @@ public static class EcDiagnosticsReader
     private const ushort XramBacklightCountdown = 0x0A0A;
     private const ushort XramBacklightPwm = 0x0F44;
 
-    public static int? DecodeAdapterWattageFromActp(byte actp) => actp switch
-    {
-        0 => 45,
-        1 => 65,
-        4 => 90,
-        5 => 100,
-        6 => 135,
-        7 => 140,
-        8 => 180,
-        9 => 230,
-        0x0A => 280,
-        0x0B => 330,
-        0x0C => 400,
-        _ => null
-    };
+    public static int? DecodeAdapterWattageFromActp(byte actp) =>
+        AdapterPowerLimitService.DecodePhn16s71ActpWatts(actp);
 
     public static bool IsPhn16s71EramSupported(IPhysicalMemoryByteAccess? memory, string? model)
     {
@@ -84,16 +78,20 @@ public static class EcDiagnosticsReader
     public static EcDiagnosticsSnapshot ReadSnapshot(PreySenseDriverBackend? backend, string? model)
     {
         if (backend is null || !backend.IsInitialized)
-            return new(null, null, null, null, null, null, null, null, null, null, Array.Empty<int>(), null, null);
+            return new(null, null, null, null, null, null, null, null, null, null, null, null, null, null, Array.Empty<int>(), null, null);
 
         bool eramSupported = IsPhn16s71EramSupported(backend, model);
 
         bool? vgaf = null;
         bool? umas = null;
+        byte? rawActp = null;
         int? adapterWatts = null;
+        int? fwCalcAdapterWatts = null;
         double? ecPl1 = null;
         double? ecPl2 = null;
         int? fanStage = null;
+        int? cpuFanRpm = null;
+        int? gpuFanRpm = null;
         double? batTempC = null;
         int? batMv = null;
         int? batMa = null;
@@ -101,6 +99,9 @@ public static class EcDiagnosticsReader
         bool? hybridThrottle = null;
         string? chipId = null;
         var mechanisms = new List<string>(2);
+
+        if (backend.TryReadIteEcChipId(out ushort id, out _, out _))
+            chipId = $"ITE IT{id:X4} (0x{id:X4})";
 
         if (eramSupported)
         {
@@ -113,7 +114,10 @@ public static class EcDiagnosticsReader
             }
 
             if (backend.ReadPhysicalByte(Phn16s71EramBase + EramActpOffset, out byte actp))
+            {
+                rawActp = actp;
                 adapterWatts = DecodeAdapterWattageFromActp(actp);
+            }
 
             if (TryReadEramUInt16Be(backend, Phn16s71EramBase + EramPl1Offset, out ushort rawPl1))
                 ecPl1 = Math.Round(rawPl1 * 0.125, 1);
@@ -121,8 +125,14 @@ public static class EcDiagnosticsReader
             if (TryReadEramUInt16Be(backend, Phn16s71EramBase + EramPl2Offset, out ushort rawPl2))
                 ecPl2 = Math.Round(rawPl2 * 0.125, 1);
 
-            if (backend.ReadPhysicalByte(Phn16s71EramBase + EramFanStageOffset, out byte rawStage))
-                fanStage = Math.Clamp((int)rawStage, 0, 11);
+            if (backend.ReadPhysicalByte(Phn16s71EramBase + EramFanStageOffset, out byte rawStage) && rawStage <= 11)
+                fanStage = rawStage;
+
+            if (TryReadEramUInt16Be(backend, Phn16s71EramBase + EramCpuFanRpmOffset, out ushort rawCpuRpm) && rawCpuRpm <= 15000)
+                cpuFanRpm = rawCpuRpm;
+
+            if (TryReadEramUInt16Be(backend, Phn16s71EramBase + EramGpuFanRpmOffset, out ushort rawGpuRpm) && rawGpuRpm <= 15000)
+                gpuFanRpm = rawGpuRpm;
 
             if (TryReadEramUInt16Le(backend, Phn16s71EramBase + EramBatteryTempOffset, out ushort rawTemp))
             {
@@ -142,33 +152,37 @@ public static class EcDiagnosticsReader
                 if (TryReadEramUInt16Le(backend, Phn16s71EramBase + (ulong)(EramCell1Offset + i * 2), out ushort cellMv) && cellMv > 0)
                     cellMvs.Add(cellMv);
             }
-        }
 
-        // XRAM 0x013C is outside ERAM MMIO; read via ITE EC2I if supported.
-        if (backend.TryReadIteEcXramByte(XramHybridThrottle, out byte xram13c, out string detail))
-        {
-            hybridThrottle = (xram13c & HybridThrottleBit) != 0;
-            mechanisms.Add("ITE EC2I");
-            chipId = ExtractChipId(detail);
-
-            // Fallback for 0x054E / 0x0555 if ERAM MMIO wasn't matched by model profile.
-            if (!vgaf.HasValue && backend.TryReadIteEcXramByte(0x054E, out byte ec4e, out _))
+            // Model-gated EC2I reads for registers outside ERAM MMIO.
+            if (chipId is not null)
             {
-                vgaf = (ec4e & 0x10) != 0;
-                umas = (ec4e & 0x40) != 0;
+                mechanisms.Add("ITE EC2I");
+
+                if (backend.TryReadIteEcXramByte(XramHybridThrottle, out byte xram13c, out _))
+                    hybridThrottle = (xram13c & HybridThrottleBit) != 0;
+
+                byte[] wBytes = new byte[2];
+                if (backend.TryReadIteEcXramBytes(XramAdapterWattage, wBytes, out _))
+                {
+                    int w = (wBytes[0] << 8) | wBytes[1];
+                    if (w is > 0 and <= 1000)
+                        fwCalcAdapterWatts = w;
+                }
             }
-            if (!fanStage.HasValue && backend.TryReadIteEcXramByte(0x0555, out byte ec55, out _))
-                fanStage = Math.Clamp((int)ec55, 0, 11);
         }
 
         return new EcDiagnosticsSnapshot(
             VgafDgpuActive: vgaf,
             UmasFlag: umas,
+            RawActpCode: rawActp,
             AdapterWattageWatts: adapterWatts,
+            FirmwareCalculatedAdapterWatts: fwCalcAdapterWatts,
             EcRequestedPl1Watts: ecPl1,
             EcRequestedPl2Watts: ecPl2,
             HybridPowerThrottled: hybridThrottle,
             ActiveFanStage: fanStage,
+            CpuFanRpm: cpuFanRpm,
+            GpuFanRpm: gpuFanRpm,
             BatteryTemperatureC: batTempC,
             BatteryVoltageMv: batMv,
             BatteryCurrentMa: batMa,
@@ -176,6 +190,23 @@ public static class EcDiagnosticsReader
             EcChipId: chipId,
             AccessMechanism: mechanisms.Count > 0 ? string.Join(" + ", mechanisms) : null,
             BacklightRegisters: TryReadBacklightRegisters(backend, model, eramSupported));
+    }
+
+    public static bool TryReadFanRpmsEram(IPhysicalMemoryByteAccess? memory, string? model, out int cpuRpm, out int gpuRpm)
+    {
+        cpuRpm = -1;
+        gpuRpm = -1;
+        if (!IsPhn16s71EramSupported(memory, model))
+            return false;
+
+        if (!TryReadEramUInt16Be(memory!, Phn16s71EramBase + EramCpuFanRpmOffset, out ushort c) ||
+            !TryReadEramUInt16Be(memory!, Phn16s71EramBase + EramGpuFanRpmOffset, out ushort g) ||
+            c > 15000 || g > 15000)
+            return false;
+
+        cpuRpm = c;
+        gpuRpm = g;
+        return true;
     }
 
     public static EcBacklightRegisters? TryReadBacklightRegisters(
@@ -222,9 +253,9 @@ public static class EcDiagnosticsReader
         return tempC is >= -20.0 and <= 100.0 ? Math.Round(tempC, 1) : null;
     }
 
-    public static bool? TryReadHybridPowerThrottled(PreySenseDriverBackend? backend)
+    public static bool? TryReadHybridPowerThrottled(PreySenseDriverBackend? backend, string? model = null)
     {
-        if (backend is null || !backend.IsInitialized)
+        if (backend is null || !backend.IsInitialized || !IsPhn16s71EramSupported(backend, model))
             return null;
 
         return backend.TryReadIteEcXramByte(XramHybridThrottle, out byte val, out _)

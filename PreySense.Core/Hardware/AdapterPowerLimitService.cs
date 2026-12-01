@@ -49,12 +49,33 @@ public sealed class AdapterPowerLimitService
     public const byte Preset180WCode = 0x07;
     public const byte Preset230WCode = 0x08;
     public const byte Preset230WCompalCode = 0x0A;
-    public const byte Preset330WCode = 0x0A;
+    public const byte Preset330WCode = 0x09;
 
     public const int Preset135WWatts = 135;
     public const int Preset180WWatts = 180;
     public const int FactoryDefaultWatts = 230;
     public const int Preset330WWatts = 330;
+
+    /// <summary>
+    /// Canonical PHN16S-71 (ZBJ-KQ EC 1.08 B1:F8C7..F958) ACTP code-to-wattage decoder.
+    /// </summary>
+    public static int? DecodePhn16s71ActpWatts(byte actp) => actp switch
+    {
+        0x00 => 65,
+        0x01 => 90,
+        0x02 => 135,
+        0x03 => 65,
+        0x04 => 45,
+        0x05 => 280,
+        0x06 => 100,
+        0x07 => 180,
+        0x08 => 230,
+        0x09 => 330,
+        0x0A => 140,
+        0x0B => 400,
+        0x0C => 65,
+        _ => null
+    };
 
     public static IReadOnlyList<AdapterPowerPreset> SupportedPresets { get; } =
     [

@@ -76,12 +76,11 @@ public sealed class GameArtworkService : IDisposable
 
         bool cacheEnabled = config?.ArtworkCacheEnabled ?? true;
 
-        // 1) CustomArtworkPath (always preserved regardless of aspect ratio)
-        if (IsValidImageFile(profile.CustomArtworkPath))
+        // Custom covers must meet the same portrait requirement as automatic covers.
+        if (IsPortraitImageFile(profile.CustomArtworkPath))
             return Path.GetFullPath(profile.CustomArtworkPath!);
 
         // Existing valid portrait CachedArtworkPath
-        string? existingValidPortrait = null;
         if (cacheEnabled && IsValidImageFile(profile.CachedArtworkPath))
         {
             string fullCached = Path.GetFullPath(profile.CachedArtworkPath!);
@@ -89,7 +88,6 @@ public sealed class GameArtworkService : IDisposable
             {
                 if (!refresh)
                     return fullCached;
-                existingValidPortrait = fullCached;
             }
         }
 
@@ -103,28 +101,14 @@ public sealed class GameArtworkService : IDisposable
         }
 
         if (!cacheEnabled)
-            return existingValidPortrait;
+            return null;
 
         EnsureCacheDirectory();
         string stableId = GetStableProfileId(profile);
 
-        // Check if we already have a cached portrait/icon file for this stableId
-        string? existingCached = FindExistingCachedFile(stableId);
-        if (existingCached != null)
-        {
-            bool isIco = existingCached.EndsWith(".ico", StringComparison.OrdinalIgnoreCase);
-            if (!isIco && IsPortraitImageFile(existingCached))
-            {
-                if (!refresh)
-                    return existingCached;
-                existingValidPortrait ??= existingCached;
-            }
-            else if (!isIco && IsLandscapeImageFile(existingCached))
-            {
-                // Stale landscape cache in portrait slot: remove it so portrait or icon can replace it.
-                TryDeleteFile(existingCached);
-            }
-        }
+        string? existingCached = FindExistingCachedPortrait(stableId);
+        if (existingCached != null && !refresh)
+            return existingCached;
 
         // 3) SteamGridDB portrait pool (600x900)
         string? apiKey = config?.SteamGridDbApiKey?.Trim();
@@ -667,7 +651,7 @@ public sealed class GameArtworkService : IDisposable
                 if (requirePortrait)
                 {
                     using var ms = new MemoryStream(bytes, writable: false);
-                    if (TryGetImageDimensions(ms, out int width, out int height) && (width <= 0 || height <= width))
+                    if (!TryGetImageDimensions(ms, out int width, out int height) || height <= width)
                         return false;
                 }
 
@@ -706,19 +690,19 @@ public sealed class GameArtworkService : IDisposable
         }
     }
 
-    private string? FindExistingCachedFile(string stableId)
+    private string? FindExistingCachedPortrait(string stableId)
     {
-        string[] extensions = [".jpg", ".png", ".ico", ".bmp"];
+        string[] extensions = [".jpg", ".png", ".bmp"];
         foreach (string ext in extensions)
         {
             string candidate = Path.Combine(_cacheDirectory, $"{stableId}{ext}");
             if (!File.Exists(candidate))
                 continue;
 
-            if (IsValidImageFile(candidate))
+            if (IsPortraitImageFile(candidate))
                 return candidate;
 
-            // Remove corrupt cache entry so it can be re-fetched.
+            // Remove rejected artwork from the service-owned portrait cache.
             TryDeleteFile(candidate);
         }
 
@@ -774,7 +758,7 @@ public sealed class GameArtworkService : IDisposable
 
         foreach (string candidate in candidates)
         {
-            if (IsValidImageFile(candidate))
+            if (IsPortraitImageFile(candidate))
                 return candidate;
         }
 
@@ -817,6 +801,13 @@ public sealed class GameArtworkService : IDisposable
         return results;
     }
 
+    public static string? GetStoredPortraitPath(GameProfile profile)
+    {
+        if (IsPortraitImageFile(profile.CustomArtworkPath))
+            return profile.CustomArtworkPath;
+        return IsPortraitImageFile(profile.CachedArtworkPath) ? profile.CachedArtworkPath : null;
+    }
+
     public static bool IsPortraitImageFile(string? path)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
@@ -825,9 +816,7 @@ public sealed class GameArtworkService : IDisposable
         try
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 64);
-            if (TryGetImageDimensions(fs, out int width, out int height))
-                return width > 0 && height > width;
-            return IsValidImageFile(path);
+            return TryGetImageDimensions(fs, out int width, out int height) && height > width;
         }
         catch
         {

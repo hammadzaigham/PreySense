@@ -54,17 +54,8 @@
                                             <ColumnDefinition Width="Auto"/>
                                             <ColumnDefinition Width="*"/>
                                         </Grid.ColumnDefinitions>
-                                        <controls:GameArtworkFrame Grid.Column="0" IsPortrait="True" Width="88" CornerRadius="8"
-                                                                   VerticalAlignment="Center"
-                                                                   AutomationProperties.AutomationId="GameConfiguration.ArtworkPreview">
-                                            <Grid>
-                                                <controls:ThemedIcon x:Name="ArtworkPlaceholderIcon" Data="{StaticResource Lucide.Gamepad2}"
-                                                                     Width="28" Height="28" Opacity="0.35" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                <Image x:Name="ArtworkPreviewImage" Stretch="UniformToFill" StretchDirection="Both"
-                                                       SnapsToDevicePixels="True" UseLayoutRounding="True"
-                                                       RenderOptions.BitmapScalingMode="HighQuality"/>
-                                            </Grid>
-                                        </controls:GameArtworkFrame>
+                                        <controls:PortraitGameCard x:Name="ArtworkPreviewCard" Grid.Column="0" Width="88"
+                                                                   VerticalAlignment="Top" IsPreview="True"/>
                                         <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
                                             <TextBlock x:Name="ArtworkModeText" Style="{DynamicResource SettingLabelStyle}"
                                                        Text="{loc:Translate Automatic_Artwork}" TextWrapping="Wrap"

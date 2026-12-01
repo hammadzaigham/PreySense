@@ -20,6 +20,7 @@ public partial class GameConfigWindow : Window
     private GameProfile _draft;
     private readonly ObservableCollection<string> _runtimeExecutables = new();
     private bool _updatingControls;
+    private int _previewRevision;
     private bool _launchTargetFollowsPrimary;
     private readonly CancellationTokenSource _artworkLifetime = new();
     internal event Action<ImageSource>? ArtworkRefreshed;
@@ -240,24 +241,36 @@ public partial class GameConfigWindow : Window
         RuntimeExecutablesList.Visibility = _runtimeExecutables.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void UpdateArtworkPreview()
+    private async void UpdateArtworkPreview()
     {
-        bool hasCustom = !string.IsNullOrWhiteSpace(_draft.CustomArtworkPath);
-        string? path = hasCustom
-            ? _draft.CustomArtworkPath!.Trim()
-            : _draft.CachedArtworkPath;
+        int revision = ++_previewRevision;
+        var token = _artworkLifetime.Token;
+        var profile = _draft.Copy();
+        ResetArtworkButton.IsEnabled = !string.IsNullOrWhiteSpace(profile.CustomArtworkPath);
+        int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(this, 88, minWidth: 165);
+        var result = await Task.Run(() =>
+        {
+            string? path = GameArtworkService.GetStoredPortraitPath(profile);
+            string? iconPath = path is null &&
+                string.Equals(Path.GetExtension(profile.CachedArtworkPath), ".ico", StringComparison.OrdinalIgnoreCase)
+                ? profile.CachedArtworkPath : null;
+            return (Path: path, IconPath: iconPath,
+                Cover: ArtworkDecodeHelper.LoadFrozenBitmap(path, decodeWidth, requirePortrait: true),
+                Icon: ArtworkDecodeHelper.LoadFrozenBitmap(iconPath, decodeWidth));
+        });
+        if (token.IsCancellationRequested || revision != _previewRevision)
+            return;
 
-        int previewDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(this, 132, minWidth: 220);
-        var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(path, decodeWidth: previewDecodeWidth);
-        ArtworkPreviewImage.Source = bitmap;
-        ArtworkPlaceholderIcon.Visibility = bitmap is null ? Visibility.Visible : Visibility.Collapsed;
+        var preview = new GameCardItem(profile);
+        preview.SetArtwork(result.Cover);
+        preview.SetAppIcon(result.Icon);
+        ArtworkPreviewCard.DataContext = preview;
 
+        bool hasCustom = result.Cover is not null &&
+            string.Equals(result.Path, profile.CustomArtworkPath, StringComparison.OrdinalIgnoreCase);
         ArtworkModeText.Text = LocalizationService.Get(hasCustom ? "Custom_Artwork" : "Automatic_Artwork");
-        ResetArtworkButton.IsEnabled = hasCustom;
-
-        string? sourceText = hasCustom
-            ? Path.GetFileName(path)
-            : DescribeAutomaticArtworkSource(path);
+        string? path = result.Path ?? result.IconPath;
+        string? sourceText = hasCustom ? Path.GetFileName(path) : DescribeAutomaticArtworkSource(path);
 
         if (string.IsNullOrWhiteSpace(sourceText))
         {
@@ -335,7 +348,7 @@ public partial class GameConfigWindow : Window
         ConfigStatusText.Visibility = Visibility.Collapsed;
     }
 
-    private void BrowseArtwork_Click(object sender, RoutedEventArgs e)
+    private async void BrowseArtwork_Click(object sender, RoutedEventArgs e)
     {
         using (Services.AutoHideScope.Enter())
         {
@@ -346,7 +359,16 @@ public partial class GameConfigWindow : Window
                 CheckFileExists = true
             };
             if (picker.ShowDialog(this) != true) return;
-            _draft.CustomArtworkPath = picker.FileName;
+            string path = picker.FileName;
+            var token = _artworkLifetime.Token;
+            var bitmap = await Task.Run(() => ArtworkDecodeHelper.LoadFrozenBitmap(path, 165, requirePortrait: true));
+            if (token.IsCancellationRequested) return;
+            if (bitmap is null)
+            {
+                ShowStatus(LocalizationService.Get("Artwork_Unavailable"));
+                return;
+            }
+            _draft.CustomArtworkPath = path;
             UpdateArtworkPreview();
         }
     }
@@ -432,12 +454,22 @@ public partial class GameConfigWindow : Window
             var result = await Task.Run(async () =>
             {
                 string? portraitPath = await artwork.ResolveArtworkAsync(profile, config, cancellation, refresh: true);
-                bool isPortrait = GameArtworkService.IsPortraitImageFile(portraitPath);
-                return (PortraitPath: portraitPath, IsPortrait: isPortrait, Bitmap: isPortrait ? ArtworkDecodeHelper.LoadFrozenBitmap(portraitPath, decodeWidth: cardDecodeWidth) : null);
+                var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(portraitPath, cardDecodeWidth, requirePortrait: true);
+                bool clearStaleCache = !string.IsNullOrWhiteSpace(profile.CachedArtworkPath)
+                    && !string.Equals(Path.GetExtension(profile.CachedArtworkPath), ".ico", StringComparison.OrdinalIgnoreCase)
+                    && !GameArtworkService.IsPortraitImageFile(profile.CachedArtworkPath);
+                return (PortraitPath: portraitPath, Bitmap: bitmap, ClearStaleCache: clearStaleCache);
             }, cancellation);
             if (cancellation.IsCancellationRequested) return;
-            if (result.Bitmap is null || !result.IsPortrait)
+            if (result.Bitmap is null)
             {
+                if (result.ClearStaleCache && _draft.CachedArtworkPath == profile.CachedArtworkPath)
+                {
+                    _draft.CachedArtworkPath = null;
+                    if (_originalProfile.CachedArtworkPath == profile.CachedArtworkPath)
+                        _originalProfile.CachedArtworkPath = null;
+                    UpdateArtworkPreview();
+                }
                 ShowStatus(LocalizationService.Get("Artwork_Unavailable"));
                 return;
             }
@@ -446,7 +478,7 @@ public partial class GameConfigWindow : Window
             _draft.CachedLandscapeArtworkPath = null;
             _originalProfile.CachedLandscapeArtworkPath = null;
             UpdateArtworkPreview();
-            if (string.IsNullOrWhiteSpace(_draft.CustomArtworkPath))
+            if (!GameArtworkService.IsPortraitImageFile(_draft.CustomArtworkPath))
                 ArtworkRefreshed?.Invoke(result.Bitmap);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }

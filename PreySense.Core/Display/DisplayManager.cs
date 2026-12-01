@@ -175,5 +175,126 @@ namespace PreySense.Helpers
             }
             return false;
         }
+
+        public static string? GetInternalDisplayEdidSummary()
+        {
+            try
+            {
+                using var searcher = new System.Management.ManagementObjectSearcher(@"root\WMI",
+                    "SELECT InstanceName, ManufacturerName, UserFriendlyName, ProductCodeID FROM WmiMonitorID");
+                string? fallback = null;
+                foreach (System.Management.ManagementBaseObject item in searcher.Get())
+                {
+                    using (item)
+                    {
+                        string instance = item["InstanceName"]?.ToString() ?? string.Empty;
+                        string mfg = DecodeUInt16String(item["ManufacturerName"] as ushort[]);
+                        string name = DecodeUInt16String(item["UserFriendlyName"] as ushort[]);
+                        string prod = DecodeUInt16String(item["ProductCodeID"] as ushort[]);
+                        string summary = !string.IsNullOrWhiteSpace(name)
+                            ? $"{mfg} {name} ({prod})".Trim()
+                            : $"{mfg} {prod}".Trim();
+                        if (string.IsNullOrWhiteSpace(summary)) continue;
+                        fallback ??= summary;
+                        if (IsInternalMonitorInstance(instance))
+                            return summary;
+                    }
+                }
+                return fallback;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        public static (System.Collections.Generic.List<int> InternalRates, System.Collections.Generic.List<int> ExternalRates) GetInternalAndExternalRefreshRates()
+        {
+            var internalRates = new System.Collections.Generic.List<int>();
+            var externalRates = new System.Collections.Generic.List<int>();
+            try
+            {
+                var attachedDevices = new System.Collections.Generic.List<(string DeviceName, bool IsPrimary)>();
+                for (uint i = 0; ; i++)
+                {
+                    var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+                    if (!EnumDisplayDevices(null, i, ref dd, 0)) break;
+                    if ((dd.StateFlags & 1) != 0) // DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
+                        attachedDevices.Add((dd.DeviceName, (dd.StateFlags & 4) != 0));
+                }
+
+                if (attachedDevices.Count == 1)
+                {
+                    internalRates.AddRange(GetSupportedRefreshRatesForDevice(attachedDevices[0].DeviceName));
+                    return (internalRates, externalRates);
+                }
+
+                foreach (var (devName, isPrimary) in attachedDevices)
+                {
+                    var rates = GetSupportedRefreshRatesForDevice(devName);
+                    if (isPrimary && internalRates.Count == 0)
+                        internalRates.AddRange(rates);
+                    else
+                        foreach (int r in rates)
+                            if (!externalRates.Contains(r)) externalRates.Add(r);
+                }
+                internalRates.Sort();
+                externalRates.Sort();
+            }
+            catch { }
+            return (internalRates, externalRates);
+        }
+
+        private static System.Collections.Generic.List<int> GetSupportedRefreshRatesForDevice(string devName)
+        {
+            var rates = new System.Collections.Generic.List<int>();
+            DEVMODE dm = new() { dmSize = (short)Marshal.SizeOf(typeof(DEVMODE)) };
+            int modeNum = 0;
+            while (EnumDisplaySettings(devName, modeNum, ref dm))
+            {
+                if (dm.dmDisplayFrequency > 1 && !rates.Contains(dm.dmDisplayFrequency))
+                    rates.Add(dm.dmDisplayFrequency);
+                modeNum++;
+            }
+            rates.Sort();
+            return rates;
+        }
+
+        private static bool IsInternalMonitorInstance(string instanceName)
+        {
+            if (string.IsNullOrWhiteSpace(instanceName)) return false;
+            try
+            {
+                using var searcher = new System.Management.ManagementObjectSearcher(@"root\WMI",
+                    "SELECT InstanceName, VideoOutputTechnology FROM WmiMonitorConnectionParams");
+                foreach (System.Management.ManagementBaseObject item in searcher.Get())
+                {
+                    using (item)
+                    {
+                        if (string.Equals(item["InstanceName"]?.ToString(), instanceName, StringComparison.OrdinalIgnoreCase)
+                            && item["VideoOutputTechnology"] is uint tech)
+                        {
+                            // D3DKMDT_VOT_INTERNAL = 0x80000000, LVDS = 6, DISPLAYPORT_EMBEDDED = 11
+                            return tech is 0x80000000u or 6u or 11u;
+                        }
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        private static string DecodeUInt16String(ushort[]? values)
+        {
+            if (values is null || values.Length == 0) return string.Empty;
+            var chars = new char[values.Length];
+            int count = 0;
+            foreach (ushort v in values)
+            {
+                if (v == 0) break;
+                chars[count++] = (char)v;
+            }
+            return new string(chars, 0, count).Trim();
+        }
     }
 }

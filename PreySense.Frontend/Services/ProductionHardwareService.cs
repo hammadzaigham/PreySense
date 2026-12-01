@@ -77,7 +77,7 @@ namespace PreySense.Frontend.Services
         double? ITelemetrySources.ReadBatteryTemperatureC() =>
             PreySense.Core.Hardware.EcDiagnosticsReader.TryReadBatteryTemperatureC(PreySense.Core.Hardware.CpuDriverRuntime.Backend, GetSystemModelCached());
         bool? ITelemetrySources.ReadHybridPowerThrottled() =>
-            PreySense.Core.Hardware.EcDiagnosticsReader.TryReadHybridPowerThrottled(PreySense.Core.Hardware.CpuDriverRuntime.Backend);
+            PreySense.Core.Hardware.EcDiagnosticsReader.TryReadHybridPowerThrottled(PreySense.Core.Hardware.CpuDriverRuntime.Backend, GetSystemModelCached());
 
         private string? _cachedSystemModel;
         private string GetSystemModelCached()
@@ -156,6 +156,9 @@ namespace PreySense.Frontend.Services
 
         (int? Cpu, int? Gpu) ITelemetrySources.ReadFanRpms(bool cpu, bool gpu)
         {
+            if (PreySense.Core.Hardware.EcDiagnosticsReader.TryReadFanRpmsEram(
+                    PreySense.Core.Hardware.CpuDriverRuntime.Backend, GetSystemModelCached(), out int mmioCpu, out int mmioGpu))
+                return (cpu ? mmioCpu : null, gpu ? mmioGpu : null);
             var fans = _wmi.ReadThermalSensors(includeTemperatures: false, readCpuRpm: cpu, readGpuRpm: gpu);
             return (fans.CpuRpm >= 0 ? fans.CpuRpm : null, fans.GpuRpm >= 0 ? fans.GpuRpm : null);
         }

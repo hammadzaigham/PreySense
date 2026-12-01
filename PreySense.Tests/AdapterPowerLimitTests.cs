@@ -49,7 +49,7 @@ public class AdapterPowerLimitTests
     [TestMethod]
     [DataRow(180, (byte)0x07)]
     [DataRow(230, (byte)0x08)]
-    [DataRow(330, (byte)0x0A)]
+    [DataRow(330, (byte)0x09)]
     public void PresetEncodingAndDecoding_RoundTripsSupportedValues(int expectedWatts, byte expectedCode)
     {
         Assert.IsTrue(AdapterPowerLimitService.TryEncodeWatts(expectedWatts, out byte encoded));
@@ -74,7 +74,7 @@ public class AdapterPowerLimitTests
     [TestMethod]
     [DataRow((byte)0x00)]
     [DataRow((byte)0x06)]
-    [DataRow((byte)0x09)]
+    [DataRow((byte)0x0A)]
     [DataRow((byte)0xFF)]
     public void PresetDecoding_RejectsUnknownCodes(byte code)
     {

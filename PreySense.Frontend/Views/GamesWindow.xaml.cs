@@ -21,7 +21,7 @@ public partial class GamesWindow : Window
     private readonly List<GameCardItem> _allCardItems = new();
     private MainViewModel? _viewModel;
     private CancellationTokenSource? _artworkCts;
-    private const int FixedColumns = 6;
+    private const int FixedColumns = 5;
     private bool _isClosed;
     private bool _isLoadingSteamGridDbKey;
     private GameConfigWindow? _configurationWindow;
@@ -111,19 +111,6 @@ public partial class GamesWindow : Window
         _allCardItems.FirstOrDefault(card => card.Profile.Id == profile.Id)?.RefreshFavorite();
         if (SortDropdown.SelectedIndex is (int)GameLibrarySort.Favorites)
             RebuildRowsOnly();
-    }
-
-    private void CardTitle_ToolTipOpening(object sender, ToolTipEventArgs e)
-    {
-        if (sender is not TextBlock title)
-        {
-            e.Handled = true;
-            return;
-        }
-
-        title.Measure(new Size(double.PositiveInfinity, title.ActualHeight));
-        if (title.DesiredSize.Width <= title.ActualWidth + 0.5)
-            e.Handled = true;
     }
 
     private void ToggleFavorite_Click(object sender, RoutedEventArgs e)
@@ -227,17 +214,18 @@ public partial class GamesWindow : Window
                     if (token.IsCancellationRequested || string.IsNullOrWhiteSpace(path)) return;
 
                     bool isIcon = path.EndsWith(".ico", StringComparison.OrdinalIgnoreCase);
-                    if (!isIcon && GameArtworkService.IsLandscapeImageFile(path))
+                    if (!isIcon && !GameArtworkService.IsPortraitImageFile(path))
                         return;
 
-                    var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(path, decodeWidth: isIcon ? iconDecodeWidth : targetDecodeWidth);
+                    var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(path, decodeWidth: isIcon ? iconDecodeWidth : targetDecodeWidth, requirePortrait: !isIcon);
                     if (bitmap is null || token.IsCancellationRequested) return;
 
                     await Dispatcher.InvokeAsync(() =>
                     {
                         if (!token.IsCancellationRequested && !_isClosed && IsVisible)
                         {
-                            item.Profile.CachedArtworkPath = path;
+                            if (!string.Equals(path, item.Profile.CustomArtworkPath, StringComparison.OrdinalIgnoreCase))
+                                item.Profile.CachedArtworkPath = path;
                             if (isIcon)
                                 item.SetAppIcon(bitmap);
                             else
@@ -543,17 +531,6 @@ public partial class GamesWindow : Window
                 RebuildLibraryItems();
                 StartArtworkLoadingIfVisible();
             }
-        }
-    }
-
-    private void CardArtwork_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
-    {
-        if (e.Handled)
-            return;
-        if (sender is FrameworkElement { DataContext: GameCardItem item })
-        {
-            e.Handled = true;
-            LaunchProfile(item.Profile, runAsAdminOverride: null);
         }
     }
 

@@ -31,10 +31,14 @@ public class EcDiagnosticsReaderTests
     [TestMethod]
     public void DecodeAdapterWattageFromActp_MatchesVerifiedTable()
     {
-        Assert.AreEqual(45, EcDiagnosticsReader.DecodeAdapterWattageFromActp(0x00));
-        Assert.AreEqual(280, EcDiagnosticsReader.DecodeAdapterWattageFromActp(0x0A));
-        Assert.AreEqual(330, EcDiagnosticsReader.DecodeAdapterWattageFromActp(0x0B));
-        Assert.AreEqual(400, EcDiagnosticsReader.DecodeAdapterWattageFromActp(0x0C));
+        Assert.AreEqual(65, EcDiagnosticsReader.DecodeAdapterWattageFromActp(0x00));
+        Assert.AreEqual(135, EcDiagnosticsReader.DecodeAdapterWattageFromActp(0x02));
+        Assert.AreEqual(280, EcDiagnosticsReader.DecodeAdapterWattageFromActp(0x05));
+        Assert.AreEqual(180, EcDiagnosticsReader.DecodeAdapterWattageFromActp(0x07));
+        Assert.AreEqual(230, EcDiagnosticsReader.DecodeAdapterWattageFromActp(0x08));
+        Assert.AreEqual(330, EcDiagnosticsReader.DecodeAdapterWattageFromActp(0x09));
+        Assert.AreEqual(140, EcDiagnosticsReader.DecodeAdapterWattageFromActp(0x0A));
+        Assert.AreEqual(400, EcDiagnosticsReader.DecodeAdapterWattageFromActp(0x0B));
         Assert.IsNull(EcDiagnosticsReader.DecodeAdapterWattageFromActp(0xFF));
     }
 

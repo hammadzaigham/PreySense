@@ -137,7 +137,7 @@
                 </Border>
             </StackPanel>
 
-            <!-- Main Game Library Grid (Virtualized 6-Column Portrait Rows) -->
+            <!-- Main Game Library Grid (Virtualized 5-Column Portrait Rows) -->
             <Grid Grid.Row="2" Margin="16,0,16,10">
                 <ItemsControl x:Name="GameRowsControl"
                               VirtualizingPanel.IsVirtualizing="True"
@@ -166,16 +166,16 @@
                             <ItemsControl ItemsSource="{Binding Items}" Margin="0,0,0,12">
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
-                                        <UniformGrid Columns="{Binding Columns}"/>
+                                        <UniformGrid Columns="{Binding Columns}" Rows="1"/>
                                     </ItemsPanelTemplate>
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Grid x:Name="CardRoot" Margin="6,0" Cursor="Hand"
-                                              ToolTip="{Binding DisplayName}" ToolTipService.InitialShowDelay="400"
-                                              AutomationProperties.Name="{Binding DisplayName}"
-                                              MouseLeftButtonUp="CardArtwork_MouseLeftButtonUp">
-                                            <Grid.ContextMenu>
+                                        <controls:PortraitGameCard Margin="6,0" AutomationPrefix="Games"
+                                                                   LaunchRequested="LaunchCard_Click"
+                                                                   ConfigureRequested="ConfigureCard_Click"
+                                                                   FavoriteRequested="ToggleFavorite_Click">
+                                            <controls:PortraitGameCard.ContextMenu>
                                                 <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
                                                     <MenuItem Header="{loc:Translate Launch}" Click="LaunchCard_Click">
                                                         <MenuItem.Icon>
@@ -188,121 +188,8 @@
                                                         </MenuItem.Icon>
                                                     </MenuItem>
                                                 </ContextMenu>
-                                            </Grid.ContextMenu>
-                                            <controls:GameArtworkFrame IsPortrait="True" CornerRadius="8">
-                                                <Grid>
-                                                    <!-- Polished dark placeholder with game's application icon when portrait cover is unavailable -->
-                                                    <Border IsHitTestVisible="False">
-                                                        <Border.Style>
-                                                            <Style TargetType="Border">
-                                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                                                <Style.Triggers>
-                                                                    <DataTrigger Binding="{Binding HasArtwork}" Value="False">
-                                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                                    </DataTrigger>
-                                                                </Style.Triggers>
-                                                            </Style>
-                                                        </Border.Style>
-                                                        <Border.Background>
-                                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                                <GradientStop Color="#14FFFFFF" Offset="0"/>
-                                                                <GradientStop Color="#00000000" Offset="0.55"/>
-                                                                <GradientStop Color="#26000000" Offset="1"/>
-                                                            </LinearGradientBrush>
-                                                        </Border.Background>
-                                                        <Grid VerticalAlignment="Center" HorizontalAlignment="Center">
-                                                            <Image Source="{Binding AppIcon}" Width="48" Height="48"
-                                                                   Stretch="Uniform" SnapsToDevicePixels="True" UseLayoutRounding="True"
-                                                                   RenderOptions.BitmapScalingMode="HighQuality">
-                                                                <Image.Style>
-                                                                    <Style TargetType="Image">
-                                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                                        <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding HasAppIcon}" Value="True">
-                                                                                <Setter Property="Visibility" Value="Visible"/>
-                                                                            </DataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </Image.Style>
-                                                            </Image>
-                                                            <controls:ThemedIcon Data="{StaticResource Lucide.Gamepad2}"
-                                                                                 Width="32" Height="32" Opacity="0.38">
-                                                                <controls:ThemedIcon.Style>
-                                                                    <Style TargetType="controls:ThemedIcon">
-                                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                                        <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding HasAppIcon}" Value="True">
-                                                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                                                            </DataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </controls:ThemedIcon.Style>
-                                                            </controls:ThemedIcon>
-                                                        </Grid>
-                                                    </Border>
-
-                                                    <!-- 2:3 Portrait Cover Artwork -->
-                                                    <Image Source="{Binding Artwork}" Stretch="UniformToFill" StretchDirection="Both"
-                                                           SnapsToDevicePixels="True" UseLayoutRounding="True"
-                                                           RenderOptions.BitmapScalingMode="HighQuality"/>
-
-                                                    <!-- Favorite Star (top-right; stays visible for favorited games) -->
-                                                    <Button Style="{StaticResource GameFavoriteButtonStyle}"
-                                                            AutomationProperties.AutomationId="{Binding Profile.Id, StringFormat=Games.Favorite.{0}}"
-                                                            Click="ToggleFavorite_Click"/>
-
-                                                    <!-- Compact Bottom Action Strip (slides upward on hover or keyboard focus) -->
-                                                    <Border x:Name="CardActionStrip" Opacity="0" VerticalAlignment="Bottom"
-                                                            CornerRadius="0,0,8,8" Padding="8,16,8,8">
-                                                        <Border.Background>
-                                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                                                                <GradientStop Color="#00000000" Offset="0"/>
-                                                                <GradientStop Color="#CC000000" Offset="1"/>
-                                                            </LinearGradientBrush>
-                                                        </Border.Background>
-                                                        <Grid>
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="*"/>
-                                                                <ColumnDefinition Width="Auto"/>
-                                                                <ColumnDefinition Width="Auto"/>
-                                                            </Grid.ColumnDefinitions>
-                                                            <TextBlock Grid.Column="0" Text="{Binding DisplayName}"
-                                                                       Foreground="#FFFFFF" FontWeight="SemiBold" FontSize="11.5"
-                                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                                                       Margin="0,0,6,0" IsHitTestVisible="False"/>
-                                                            <Button x:Name="LaunchButton" Grid.Column="1"
-                                                                    Style="{StaticResource OriginalRButtonActionStyle}"
-                                                                    Width="26" Height="26" Padding="0" Margin="0,0,4,0"
-                                                                    Click="LaunchCard_Click"
-                                                                    AutomationProperties.Name="{Binding DisplayName}"
-                                                                    AutomationProperties.AutomationId="{Binding Profile.Id, StringFormat=Games.Launch.{0}}"
-                                                                    ToolTip="{loc:Translate Launch}">
-                                                                <controls:ThemedIcon Data="{StaticResource Lucide.Play}" Width="13" Height="13"
-                                                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                                            </Button>
-                                                            <Button x:Name="ConfigureButton" Grid.Column="2"
-                                                                    Style="{StaticResource OriginalRButtonActionStyle}"
-                                                                    Width="26" Height="26" Padding="0"
-                                                                    Click="ConfigureCard_Click" CommandParameter="{Binding}"
-                                                                    AutomationProperties.Name="{loc:Translate Configure}"
-                                                                    AutomationProperties.AutomationId="{Binding Profile.Id, StringFormat=Games.Configure.{0}}"
-                                                                    ToolTip="{loc:Translate Configure}">
-                                                                <controls:ThemedIcon Data="{StaticResource Lucide.Settings}" Width="13" Height="13"
-                                                                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
-                                                            </Button>
-                                                        </Grid>
-                                                    </Border>
-                                                </Grid>
-                                            </controls:GameArtworkFrame>
-                                        </Grid>
-                                        <DataTemplate.Triggers>
-                                            <Trigger SourceName="CardRoot" Property="IsMouseOver" Value="True">
-                                                <Setter TargetName="CardActionStrip" Property="services:Motion.SlideUpVisible" Value="True"/>
-                                            </Trigger>
-                                            <Trigger SourceName="CardRoot" Property="IsKeyboardFocusWithin" Value="True">
-                                                <Setter TargetName="CardActionStrip" Property="services:Motion.SlideUpVisible" Value="True"/>
-                                            </Trigger>
-                                        </DataTemplate.Triggers>
+                                            </controls:PortraitGameCard.ContextMenu>
+                                        </controls:PortraitGameCard>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
