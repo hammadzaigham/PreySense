@@ -1,12 +1,27 @@
+using PreySense.Core.Services;
 using PreySense.Frontend.Services;
 using PreySense.Gpu;
 
 namespace PreySense.Frontend.ViewModels;
 
+public enum GpuPowerLimitAvailability
+{
+    Unsupported = 0,
+    Pending = 1,
+    Unavailable = 2,
+    Supported = 3
+}
+
 public partial class MainViewModel
 {
     public GpuPowerCapState? GpuPowerCapState { get; private set; }
     public bool IsModeGpuPowerTuningAvailable => GpuPowerCapState is not null || IsGpuProfileTuningAvailable;
+    public bool IsGpuPowerLimitDetecting => _gpuPowerCapRefreshTask is { IsCompleted: false } && GpuPowerCapState is null;
+    public GpuPowerLimitAvailability ActiveGpuPowerLimitAvailability => GetGpuPowerLimitAvailability(ActivePowerMode);
+    public bool IsGpuPowerLimitSupported => ActiveGpuPowerLimitAvailability != GpuPowerLimitAvailability.Unsupported;
+    public bool IsGpuPowerLimitAvailable => ActiveGpuPowerLimitAvailability == GpuPowerLimitAvailability.Supported;
+    public string? GpuPowerLimitUnavailableTooltip => GetGpuPowerLimitUnavailableTooltip(ActivePowerMode);
+
     public int? GpuPolicyBaselineWatts => GpuPowerCapState?.UnoverriddenBaselineMilliwatts is int mw
         ? (int)Math.Round(mw / 1000.0)
         : null;
@@ -25,6 +40,35 @@ public partial class MainViewModel
     }
     private GpuPowerCapState? _ownedGpuPowerCap;
     private Task? _gpuPowerCapRefreshTask;
+    private bool _hasKnownGpuPowerCapSupport;
+
+    public GpuPowerLimitAvailability GetGpuPowerLimitAvailability(byte mode, bool hasSavedOverride = false)
+    {
+        if (IsGpuPowerLimitDetecting)
+            return GpuPowerLimitAvailability.Pending;
+
+        bool batteryRestricted = _currentPowerSource == PowerSourceKind.Battery || mode == 0x06;
+        if (GpuPowerCapState is not null)
+            return batteryRestricted ? GpuPowerLimitAvailability.Unavailable : GpuPowerLimitAvailability.Supported;
+
+        bool knownSupported = _hasKnownGpuPowerCapSupport
+            || IsGpuProfileTuningAvailable
+            || hasSavedOverride
+            || (_hw is not null && (_hw.IsDdsAvailable || _hw.IsBiosDiscreteGpuActive));
+
+        return knownSupported ? GpuPowerLimitAvailability.Unavailable : GpuPowerLimitAvailability.Unsupported;
+    }
+
+    public string? GetGpuPowerLimitUnavailableTooltip(byte mode, bool hasSavedOverride = false) =>
+        GetGpuPowerLimitAvailability(mode, hasSavedOverride) switch
+        {
+            GpuPowerLimitAvailability.Pending or GpuPowerLimitAvailability.Unavailable =>
+                LocalizationService.Get("GPU_power_limit_control_is_unavailable"),
+            _ => null
+        };
+
+    internal bool CanApplyGpuPowerLimitForPowerSource(PowerSourceKind source, byte mode) =>
+        source != PowerSourceKind.Battery && mode != 0x06;
 
     internal Task RefreshGpuPowerCapAsync()
     {
@@ -34,6 +78,7 @@ public partial class MainViewModel
 
         var task = RefreshGpuPowerCapCoreAsync();
         _gpuPowerCapRefreshTask = task;
+        NotifyGpuPowerCapAvailabilityChanged();
         return task;
     }
 
@@ -52,6 +97,8 @@ public partial class MainViewModel
         finally
         {
             _gpuPowerCapRefreshTask = null;
+            if (!_disposed)
+                NotifyGpuPowerCapAvailabilityChanged();
         }
     }
 
@@ -74,19 +121,68 @@ public partial class MainViewModel
 
     private void UpdateGpuPowerCapState(GpuPowerCapState? state)
     {
+        if (state is not null)
+            _hasKnownGpuPowerCapSupport = true;
         GpuPowerCapState = state;
         OnPropertyChanged(nameof(GpuPowerCapState));
         OnPropertyChanged(nameof(IsModeGpuPowerTuningAvailable));
         OnPropertyChanged(nameof(GpuPolicyBaselineWatts));
         OnPropertyChanged(nameof(HasHigherPriorityGpuOverride));
         OnPropertyChanged(nameof(GpuOverrideWarningText));
+        NotifyGpuPowerCapAvailabilityChanged();
+    }
+
+    internal void NotifyGpuPowerCapAvailabilityChanged()
+    {
+        if (_disposed) return;
+        void Notify()
+        {
+            OnPropertyChanged(nameof(IsGpuPowerLimitDetecting));
+            OnPropertyChanged(nameof(ActiveGpuPowerLimitAvailability));
+            OnPropertyChanged(nameof(IsGpuPowerLimitSupported));
+            OnPropertyChanged(nameof(IsGpuPowerLimitAvailable));
+            OnPropertyChanged(nameof(GpuPowerLimitUnavailableTooltip));
+        }
+        if (_dispatcher == null || _dispatcher.CheckAccess())
+            Notify();
+        else
+            _ = _dispatcher.BeginInvoke(Notify);
     }
 
     internal bool HasActiveGpuPowerCap => _ownedGpuPowerCap is not null || GpuPowerCapState?.CapMilliwatts is > 0;
 
-    private void ApplyModeGpuPowerCap(int? watts)
+    private void ApplyModeGpuPowerCap(int? watts) => ApplyModeGpuPowerCap(watts, ActivePowerMode);
+
+    private void ApplyModeGpuPowerCap(int? watts, byte mode)
     {
         if (watts is null && !HasActiveGpuPowerCap) return;
+        if (!CanApplyGpuPowerLimitForPowerSource(_currentPowerSource, mode))
+        {
+            if (watts is int)
+            {
+                AppLogger.Log($"[GPU Power Cap] Skipping GPU power limit write on {_currentPowerSource} (mode 0x{mode:X2}); saved override preserved.");
+                return;
+            }
+
+            // Releasing an AC-acquired cap on battery: only attempt if dGPU is already awake, never wake dGPU.
+            if (GpuPowerCapState is null)
+            {
+                _ownedGpuPowerCap = null;
+                return;
+            }
+
+            try
+            {
+                GpuPowerCap.Find().Release(_ownedGpuPowerCap);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Log($"[GPU Power Cap] Release on battery skipped: {ex.Message}");
+            }
+            _ownedGpuPowerCap = null;
+            return;
+        }
+
         var controller = GpuPowerCap.Find();
         if (watts is int target)
         {

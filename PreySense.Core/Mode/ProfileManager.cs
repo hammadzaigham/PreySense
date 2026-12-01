@@ -36,15 +36,36 @@ namespace PreySense.Mode
 
         /// <summary>
         /// Distinguishes permanently unsupported modes from modes temporarily unavailable due to AC/battery power.
-        /// Performance (0x04) and Turbo (0x05) require AC power.
+        /// Eco (0x06) is battery-only; Performance (0x04) and Turbo (0x05) require AC power.
+        /// Quiet (0x00) is AC-only when the hardware supports Eco (0x06), and remains available on battery otherwise.
         /// </summary>
         public static bool IsModeAvailableForPowerSource(byte mode, PowerSourceKind powerSource)
+            => IsModeAvailableForPowerSource(mode, powerSource, AllModes);
+
+        /// <summary>
+        /// Distinguishes permanently unsupported modes from modes temporarily unavailable due to AC/battery power
+        /// using the hardware's supported modes.
+        /// </summary>
+        public static bool IsModeAvailableForPowerSource(byte mode, PowerSourceKind powerSource, IReadOnlyList<byte>? supportedModes)
         {
             if (!IsSupportedMode(mode))
                 return false;
 
-            if (powerSource == PowerSourceKind.Battery && mode is 0x04 or 0x05)
+            if (supportedModes is not null && !supportedModes.Contains(mode))
                 return false;
+
+            if (powerSource == PowerSourceKind.Ac && mode == 0x06)
+                return false;
+
+            if (powerSource == PowerSourceKind.Battery)
+            {
+                if (mode is 0x04 or 0x05)
+                    return false;
+
+                bool hasEco = supportedModes is null || supportedModes.Contains((byte)0x06);
+                if (mode == 0x00 && hasEco)
+                    return false;
+            }
 
             return true;
         }
@@ -60,11 +81,14 @@ namespace PreySense.Mode
             var available = new List<byte>(supportedModes.Count);
             foreach (byte mode in SourceProfileModes)
             {
-                if (supportedModes.Contains(mode) && IsModeAvailableForPowerSource(mode, powerSource))
+                if (IsModeAvailableForPowerSource(mode, powerSource, supportedModes))
                     available.Add(mode);
             }
             return Array.AsReadOnly(available.ToArray());
         }
+
+        public static string[] BuildAvailableProfileNames(IReadOnlyList<byte> supportedModes, PowerSourceKind powerSource)
+            => BuildProfileNames(GetAvailableModes(supportedModes, powerSource));
 
         /// <summary>
         /// Cycles to the next available mode in canonical order (Eco -> Quiet -> Balanced -> Performance -> Turbo -> Eco),

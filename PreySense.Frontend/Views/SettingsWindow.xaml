@@ -110,14 +110,14 @@
                                 <TextBlock Text="{loc:Translate Performance_Mode}" Style="{StaticResource OriginalSectionTitleStyle}"/>
                             </Grid>
                             <controls:SettingDropdownRow Title="{loc:Translate On_Battery}"
-                                                         ItemsSource="{Binding SourceProfileNames}"
-                                                         SelectedIndex="{Binding BatteryPowerModeIndex, Mode=TwoWay}"
+                                                         ItemsSource="{Binding BatteryAvailableProfileNames}"
+                                                         SelectedIndex="{Binding BatteryAvailableModeIndex, Mode=TwoWay}"
                                                          DropdownWidth="NaN"
                                                          DropdownMinWidth="200"/>
 
                             <controls:SettingDropdownRow Title="{loc:Translate On_AC}"
-                                                         ItemsSource="{Binding SourceProfileNames}"
-                                                         SelectedIndex="{Binding AcPowerModeIndex, Mode=TwoWay}"
+                                                         ItemsSource="{Binding AcAvailableProfileNames}"
+                                                         SelectedIndex="{Binding AcAvailableModeIndex, Mode=TwoWay}"
                                                          DropdownWidth="NaN"
                                                          DropdownMinWidth="200"/>
                         </StackPanel>

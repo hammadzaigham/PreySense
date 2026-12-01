@@ -102,11 +102,11 @@ public class HardwareCapabilityDetectionTests
             Assert.IsTrue(vm.IsTurboSupported);
             CollectionAssert.AreEqual(new[] { "Eco", "Quiet", "Balanced", "Performance", "Turbo" }, vm.SourceProfileNames.ToArray());
 
-            Assert.AreEqual((byte)0x00, vm.CyclePerformanceMode(0x06));
+            // On AC, cycling skips Eco and cycles Quiet -> Balanced -> Performance -> Turbo -> Quiet
             Assert.AreEqual((byte)0x01, vm.CyclePerformanceMode(0x00));
             Assert.AreEqual((byte)0x04, vm.CyclePerformanceMode(0x01));
             Assert.AreEqual((byte)0x05, vm.CyclePerformanceMode(0x04));
-            Assert.AreEqual((byte)0x06, vm.CyclePerformanceMode(0x05));
+            Assert.AreEqual((byte)0x00, vm.CyclePerformanceMode(0x05));
         });
     }
 
@@ -123,23 +123,25 @@ public class HardwareCapabilityDetectionTests
         {
             using var vm = new MainViewModel(hw);
 
-            // Still permanently supported (visible), but temporarily unavailable on battery
+            // Still permanently supported (visible), but Quiet/Performance/Turbo are temporarily unavailable on battery when Eco is supported
+            Assert.IsTrue(vm.IsQuietSupported);
             Assert.IsTrue(vm.IsPerformanceSupported);
             Assert.IsTrue(vm.IsTurboSupported);
+            Assert.IsFalse(vm.IsQuietAvailable);
             Assert.IsFalse(vm.IsPerformanceAvailable);
             Assert.IsFalse(vm.IsTurboAvailable);
             Assert.IsTrue(vm.IsEcoAvailable);
-            Assert.IsTrue(vm.IsQuietAvailable);
             Assert.IsTrue(vm.IsBalancedAvailable);
 
+            vm.SetModeAsync((byte)0x00).GetAwaiter().GetResult();
             vm.SetModeAsync((byte)0x04).GetAwaiter().GetResult();
             vm.SetModeAsync((byte)0x05).GetAwaiter().GetResult();
+            Assert.DoesNotContain((byte)0x00, hw.SetCalls);
             Assert.DoesNotContain((byte)0x04, hw.SetCalls);
             Assert.DoesNotContain((byte)0x05, hw.SetCalls);
 
-            // Cycling on battery skips Performance and Turbo
-            Assert.AreEqual((byte)0x00, vm.CyclePerformanceMode(0x06));
-            Assert.AreEqual((byte)0x01, vm.CyclePerformanceMode(0x00));
+            // Cycling on battery skips Quiet, Performance, and Turbo (Eco <-> Balanced)
+            Assert.AreEqual((byte)0x01, vm.CyclePerformanceMode(0x06));
             Assert.AreEqual((byte)0x06, vm.CyclePerformanceMode(0x01));
 
             // Saved unavailable mode resolves a runtime fallback without mutating config

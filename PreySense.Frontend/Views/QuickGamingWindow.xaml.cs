@@ -59,6 +59,7 @@ public partial class QuickGamingWindow : Window
             Pl1Row.ValueCommitted += CpuLimitsChanged;
             Pl2Row.ValueCommitted += CpuLimitsChanged;
             _viewModel.QuickTuningSessionChanged += SessionChanged;
+            _viewModel.PropertyChanged += OnTuningVmPropertyChanged;
             RefreshTuning();
             Loaded += async (_, _) =>
             {
@@ -131,6 +132,7 @@ public partial class QuickGamingWindow : Window
         LocalizationService.Instance.LanguageChanged -= LanguageChanged;
         if (_isTuning)
         {
+            _viewModel.PropertyChanged -= OnTuningVmPropertyChanged;
             _viewModel.QuickTuningSessionChanged -= SessionChanged;
             ActiveArtwork.Source = null;
         }
@@ -433,6 +435,25 @@ public partial class QuickGamingWindow : Window
             Close();
     }
 
+    private void OnTuningVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_closed || !_isTuning) return;
+        if (e.PropertyName is nameof(MainViewModel.AvailablePowerModes)
+            or nameof(MainViewModel.SupportedPowerModes)
+            or nameof(MainViewModel.IsAcConnected)
+            or nameof(MainViewModel.GpuPowerCapState)
+            or nameof(MainViewModel.IsGpuPowerLimitDetecting)
+            or nameof(MainViewModel.IsGpuPowerLimitAvailable)
+            or nameof(MainViewModel.IsGpuPowerLimitSupported)
+            or nameof(MainViewModel.GpuPowerLimitUnavailableTooltip))
+        {
+            if (Dispatcher.CheckAccess())
+                RefreshTuning();
+            else
+                _ = Dispatcher.BeginInvoke(RefreshTuning);
+        }
+    }
+
     private void RefreshTuning()
     {
         var state = _viewModel.GetQuickTuningState(_generation);
@@ -442,8 +463,8 @@ public partial class QuickGamingWindow : Window
         _refreshing = true;
         try
         {
-            ModeRow.ItemsSource = _viewModel.SourceProfileNames.Select(LocalizationService.Get).ToArray();
-            ModeRow.SelectedIndex = _viewModel.SupportedProfileIndex(state.PowerMode);
+            ModeRow.ItemsSource = _viewModel.AvailableProfileNames.Select(LocalizationService.Get).ToArray();
+            ModeRow.SelectedIndex = _viewModel.AvailableProfileIndex(state.PowerMode);
 
             CpuBoostSection.Visibility = VisibilityFor(_viewModel.CanQuickTuneCpuBoost);
             CpuBoostSwitch.IsChecked = state.ApplyCpuBoost;
@@ -457,12 +478,16 @@ public partial class QuickGamingWindow : Window
             Pl1Row.Value = state.CpuPl1Watts;
             Pl2Row.Value = state.CpuPl2Watts;
 
+            var availability = _viewModel.GetGpuPowerLimitAvailability(state.PowerMode, state.GpuPowerLimitWatts.HasValue);
             var range = _viewModel.GetQuickTuningGpuRange();
-            bool canGpu = range.HasValue && state.GpuPowerLimitWatts.HasValue &&
-                _viewModel.CanQuickTuneGpuPower(_generation);
-            GpuLimitsSection.Visibility = VisibilityFor(canGpu);
-            GpuLimitsSwitch.IsChecked = canGpu && state.ApplyGpuLimits;
-            if (canGpu && range is { } limits && state.GpuPowerLimitWatts is int rawWatts)
+            bool showGpu = availability != GpuPowerLimitAvailability.Unsupported && _viewModel.IsHardwareTuningEnabled;
+            bool canGpu = availability == GpuPowerLimitAvailability.Supported && range.HasValue &&
+                state.GpuPowerLimitWatts.HasValue && _viewModel.CanQuickTuneGpuPower(_generation);
+            GpuLimitsSection.Visibility = VisibilityFor(showGpu);
+            GpuLimitsSection.IsEnabled = canGpu;
+            GpuLimitsSection.ToolTip = canGpu ? null : _viewModel.GetGpuPowerLimitUnavailableTooltip(state.PowerMode, state.GpuPowerLimitWatts.HasValue);
+            GpuLimitsSwitch.IsChecked = state.ApplyGpuLimits;
+            if (range is { } limits && state.GpuPowerLimitWatts is int rawWatts)
             {
                 int watts = MainViewModel.SnapToFiveWatts(rawWatts, limits.Minimum, limits.Maximum);
                 if (limits.Maximum > GpuRow.Maximum)
@@ -494,7 +519,7 @@ public partial class QuickGamingWindow : Window
         if (_refreshing || _busy || _closed || !_isTuning)
             return;
         if (ModeRow.SelectedIndex >= 0)
-            await Apply(new(PowerMode: _viewModel.SupportedProfileMode(ModeRow.SelectedIndex)));
+            await Apply(new(PowerMode: _viewModel.AvailableProfileMode(ModeRow.SelectedIndex)));
     }
 
     private async void CpuBoostSwitch_Changed(object sender, RoutedEventArgs e)

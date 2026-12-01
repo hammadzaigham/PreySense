@@ -99,17 +99,32 @@ namespace PreySense.Frontend.Views
                     SyncFromViewModel();
             }
             else if (e.PropertyName is nameof(MainViewModel.SupportedPowerModes)
+                or nameof(MainViewModel.AvailablePowerModes)
+                or nameof(MainViewModel.IsAcConnected)
+                or nameof(MainViewModel.IsEcoAvailable)
+                or nameof(MainViewModel.IsQuietAvailable)
+                or nameof(MainViewModel.IsBalancedAvailable)
                 or nameof(MainViewModel.IsPerformanceAvailable)
                 or nameof(MainViewModel.IsTurboAvailable) && IsLoaded)
             {
                 PopulateModeCombo();
                 LoadModeData();
+                if (sender is MainViewModel modeVm)
+                {
+                    LoadGpuPowerRows(modeVm);
+                    UpdateApplyLimitPanels();
+                    UpdateActionButtonsEnabled();
+                }
             }
             else if (e.PropertyName == nameof(MainViewModel.IsHardwareTuningEnabled) && IsLoaded)
                 LoadModeData();
             else if ((e.PropertyName is nameof(MainViewModel.GpuBasePowerWatts)
                 or nameof(MainViewModel.GpuPowerCapState)
-                or nameof(MainViewModel.IsModeGpuPowerTuningAvailable)) && IsLoaded && sender is MainViewModel vm)
+                or nameof(MainViewModel.IsModeGpuPowerTuningAvailable)
+                or nameof(MainViewModel.IsGpuPowerLimitDetecting)
+                or nameof(MainViewModel.IsGpuPowerLimitAvailable)
+                or nameof(MainViewModel.IsGpuPowerLimitSupported)
+                or nameof(MainViewModel.GpuPowerLimitUnavailableTooltip)) && IsLoaded && sender is MainViewModel vm)
             {
                 LoadGpuPowerRows(vm);
                 UpdateApplyLimitPanels();
@@ -322,11 +337,19 @@ namespace PreySense.Frontend.Views
             try
             {
                 var state = vm.GpuPowerCapState;
+                byte mode = ModeIndexToByte(_selectedModeIndex);
+                var availability = vm.GetGpuPowerLimitAvailability(mode, Draft.GpuPowerCapWatts.HasValue);
+
+                BorderGpuPowerLimit.Visibility = availability == GpuPowerLimitAvailability.Unsupported
+                    ? Visibility.Collapsed
+                    : Visibility.Visible;
+
                 SwitchApplyGpuLimits.IsChecked = Draft.ApplyGpuLimits;
-                SwitchApplyGpuLimits.IsEnabled = state is not null;
-                string? unavailableTip = state is null
-                    ? Services.LocalizationService.Get("GPU_power_limit_control_is_unavailable")
-                    : null;
+                bool canEdit = availability == GpuPowerLimitAvailability.Supported;
+                SwitchApplyGpuLimits.IsEnabled = canEdit;
+                RowGpuPowerCap.IsEnabled = canEdit;
+
+                string? unavailableTip = vm.GetGpuPowerLimitUnavailableTooltip(mode, Draft.GpuPowerCapWatts.HasValue);
                 BorderGpuPowerLimit.ToolTip = unavailableTip;
                 GpuCapPanel.ToolTip = unavailableTip;
 
@@ -533,7 +556,8 @@ namespace PreySense.Frontend.Views
             Draft.CpuPl2Watts = double.IsFinite(RowPl2.Value) ? (int)RowPl2.Value : null;
             Draft.TauSeconds = ReadTauSeconds();
 
-            bool manageGpuCap = vm.GpuPowerCapState is not null;
+            byte selectedMode = ModeIndexToByte(_selectedModeIndex);
+            bool manageGpuCap = vm.GetGpuPowerLimitAvailability(selectedMode, Draft.GpuPowerCapWatts.HasValue) == GpuPowerLimitAvailability.Supported;
             Draft.ApplyGpuLimits = SwitchApplyGpuLimits.IsChecked == true;
             bool applyGpuPower = Draft.ApplyGpuLimits;
             int? gpuPowerCapWatts = manageGpuCap && applyGpuPower ? (int)RowGpuPowerCap.Value : null;

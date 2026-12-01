@@ -37,6 +37,7 @@ public partial class GameConfigWindow : Window
         InitializeComponent();
         Closed += (_, _) =>
         {
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _artworkLifetime.Cancel();
             _artworkLifetime.Dispose();
         };
@@ -44,8 +45,9 @@ public partial class GameConfigWindow : Window
 
         RuntimeExecutablesList.ItemsSource = _runtimeExecutables;
         _runtimeExecutables.CollectionChanged += (_, _) => UpdateRuntimeExecutablesVisibility();
-        PerfModeDropdown.ItemsSource = _viewModel.SourceProfileNames;
+        PerfModeDropdown.ItemsSource = _viewModel.AvailableProfileNames;
         CpuBoostDropdown.ItemsSource = _viewModel.GameCpuBoostNames;
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
 
         Loaded += async (_, _) =>
         {
@@ -109,7 +111,7 @@ public partial class GameConfigWindow : Window
             CpuCard.Visibility = Visibility.Visible;
             GpuLimitsSection.Visibility = Visibility.Visible;
 
-            PerfModeDropdown.SelectedItem = _viewModel.IsModeSupported(_draft.PowerMode) ? _draft.ModeTitle : null;
+            PerfModeDropdown.SelectedItem = _viewModel.IsModeAvailable(_draft.PowerMode) ? _draft.ModeTitle : null;
 
             CpuBoostSwitch.IsChecked = _draft.ApplyCpuBoost;
             CpuBoostDropdown.SelectedIndex = Math.Clamp(_draft.CpuBoostMode ?? 1, 0, Math.Max(0, _viewModel.GameCpuBoostNames.Count - 1));
@@ -134,10 +136,43 @@ public partial class GameConfigWindow : Window
         }
     }
 
+    private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (!IsLoaded) return;
+        if (e.PropertyName is nameof(MainViewModel.AvailablePowerModes)
+            or nameof(MainViewModel.SupportedPowerModes)
+            or nameof(MainViewModel.IsAcConnected))
+        {
+            _updatingControls = true;
+            try
+            {
+                PerfModeDropdown.ItemsSource = _viewModel.AvailableProfileNames;
+                PerfModeDropdown.SelectedItem = _viewModel.IsModeAvailable(_draft.PowerMode) ? _draft.ModeTitle : null;
+                UpdateGpuPowerCapControls();
+            }
+            finally { _updatingControls = false; }
+        }
+        else if (e.PropertyName is nameof(MainViewModel.GpuPowerCapState)
+            or nameof(MainViewModel.IsGpuPowerLimitDetecting)
+            or nameof(MainViewModel.IsGpuPowerLimitAvailable)
+            or nameof(MainViewModel.IsGpuPowerLimitSupported)
+            or nameof(MainViewModel.GpuPowerLimitUnavailableTooltip))
+        {
+            _updatingControls = true;
+            try { UpdateGpuPowerCapControls(); }
+            finally { _updatingControls = false; }
+        }
+    }
+
     private void UpdateGpuPowerCapControls()
     {
         var gpuState = _viewModel.GpuPowerCapState;
-        GpuLimitsSection.IsEnabled = gpuState is not null || _draft.GpuPowerCapWatts.HasValue;
+        var availability = _viewModel.GetGpuPowerLimitAvailability(_draft.PowerMode, _draft.GpuPowerCapWatts.HasValue);
+        GpuLimitsSection.Visibility = availability == GpuPowerLimitAvailability.Unsupported
+            ? Visibility.Collapsed
+            : Visibility.Visible;
+        GpuLimitsSection.IsEnabled = availability == GpuPowerLimitAvailability.Supported;
+        GpuLimitsSection.ToolTip = _viewModel.GetGpuPowerLimitUnavailableTooltip(_draft.PowerMode, _draft.GpuPowerCapWatts.HasValue);
         GpuPowerSlider.Minimum = gpuState?.MinimumWatts ?? 5;
         int? target = _viewModel.GetGameGpuCapTarget(_draft);
         GpuPowerSlider.Maximum = gpuState?.MaximumWatts ?? Math.Max(5, _draft.GpuPowerCapWatts ?? 5);

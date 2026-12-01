@@ -76,7 +76,7 @@ namespace PreySense.Frontend.ViewModels
         }
 
         public bool IsModeSupported(byte mode) => SupportedPowerModes.Contains(mode);
-        public bool IsModeAvailable(byte mode) => IsModeSupported(mode) && ProfileManager.IsModeAvailableForPowerSource(mode, _currentPowerSource);
+        public bool IsModeAvailable(byte mode) => IsModeSupported(mode) && ProfileManager.IsModeAvailableForPowerSource(mode, _currentPowerSource, SupportedPowerModes);
 
         public bool IsEcoSupported => IsModeSupported(0x06);
         public bool IsQuietSupported => IsModeSupported(0x00);
@@ -93,8 +93,92 @@ namespace PreySense.Frontend.ViewModels
         public IReadOnlyList<byte> GetAvailablePowerModes() =>
             ProfileManager.GetAvailableModes(SupportedPowerModes, _currentPowerSource);
 
+        public IReadOnlyList<byte> AvailablePowerModes => GetAvailablePowerModes();
+
         public IReadOnlyList<string> SourceProfileNames =>
             _supportedProfileNames ??= ProfileManager.BuildProfileNames(SupportedPowerModes);
+
+        public IReadOnlyList<string> AvailableProfileNames =>
+            ProfileManager.BuildAvailableProfileNames(SupportedPowerModes, _currentPowerSource);
+
+        public IReadOnlyList<byte> AcAvailablePowerModes =>
+            ProfileManager.GetAvailableModes(SupportedPowerModes, PowerSourceKind.Ac);
+
+        public IReadOnlyList<string> AcAvailableProfileNames =>
+            ProfileManager.BuildAvailableProfileNames(SupportedPowerModes, PowerSourceKind.Ac);
+
+        public IReadOnlyList<byte> BatteryAvailablePowerModes =>
+            ProfileManager.GetAvailableModes(SupportedPowerModes, PowerSourceKind.Battery);
+
+        public IReadOnlyList<string> BatteryAvailableProfileNames =>
+            ProfileManager.BuildAvailableProfileNames(SupportedPowerModes, PowerSourceKind.Battery);
+
+        internal int AvailableProfileIndex(byte mode)
+        {
+            var modes = AvailablePowerModes;
+            for (int i = 0; i < modes.Count; i++)
+            {
+                if (modes[i] == mode)
+                    return i;
+            }
+            return -1;
+        }
+
+        internal byte AvailableProfileMode(int index)
+        {
+            var modes = AvailablePowerModes;
+            if (index >= 0 && index < modes.Count)
+                return modes[index];
+            return ProfileManager.ResolveFallbackMode(0x01, SupportedPowerModes, _currentPowerSource);
+        }
+
+        public int AcAvailableModeIndex
+        {
+            get
+            {
+                var available = AcAvailablePowerModes;
+                if (available.Count == 0) return -1;
+                byte requested = AcPowerModeIndex >= 0 && AcPowerModeIndex < ProfileManager.SourceProfileNames.Length
+                    ? ProfileManager.SourceProfileMode(AcPowerModeIndex)
+                    : (byte)0x01;
+                byte resolved = ProfileManager.ResolveFallbackMode(requested, SupportedPowerModes, PowerSourceKind.Ac);
+                for (int i = 0; i < available.Count; i++)
+                {
+                    if (available[i] == resolved)
+                        return i;
+                }
+                return 0;
+            }
+            set
+            {
+                var available = AcAvailablePowerModes;
+                if (value >= 0 && value < available.Count)
+                    AcPowerModeIndex = ProfileManager.SourceProfileIndex(available[value]);
+            }
+        }
+
+        public int BatteryAvailableModeIndex
+        {
+            get
+            {
+                var available = BatteryAvailablePowerModes;
+                if (available.Count == 0) return -1;
+                byte requested = ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex);
+                byte resolved = ProfileManager.ResolveFallbackMode(requested, SupportedPowerModes, PowerSourceKind.Battery);
+                for (int i = 0; i < available.Count; i++)
+                {
+                    if (available[i] == resolved)
+                        return i;
+                }
+                return 0;
+            }
+            set
+            {
+                var available = BatteryAvailablePowerModes;
+                if (value >= 0 && value < available.Count)
+                    BatteryPowerModeIndex = ProfileManager.SourceProfileIndex(available[value]);
+            }
+        }
 
         internal int SupportedProfileIndex(byte mode)
         {
@@ -460,7 +544,11 @@ namespace PreySense.Frontend.ViewModels
             if (source == PowerSourceKind.Unknown || _suppressPowerProfile || _isRestoringSession || _disposed)
                 return;
 
-            byte requested = SupportedProfileMode(ProfileIndexFor(source));
+            byte requested = source == PowerSourceKind.Battery
+                ? ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex)
+                : (AcPowerModeIndex >= 0 && AcPowerModeIndex < ProfileManager.SourceProfileNames.Length
+                    ? ProfileManager.SourceProfileMode(AcPowerModeIndex)
+                    : (byte)0x01);
             byte mode = ProfileManager.ResolveFallbackMode(requested, SupportedPowerModes, source);
             if (PeekPendingOrActiveMode() == mode)
                 return;
@@ -469,24 +557,12 @@ namespace PreySense.Frontend.ViewModels
             _ = ApplyModeSwitchAsync(mode);
         }
 
-        private int ProfileIndexFor(PowerSourceKind source) => source switch
-        {
-            PowerSourceKind.Battery => BatteryPowerModeIndex >= 0 && BatteryPowerModeIndex < SupportedPowerModes.Count
-                ? BatteryPowerModeIndex
-                : SupportedProfileIndex(ProfileManager.ResolveFallbackMode(ProfileManager.DefaultBatterySourceMode, SupportedPowerModes, PowerSourceKind.Battery)),
-            _ => AcPowerModeIndex >= 0 && AcPowerModeIndex < SupportedPowerModes.Count
-                ? AcPowerModeIndex
-                : SupportedProfileIndex(ProfileManager.ResolveFallbackMode(0x01, SupportedPowerModes, PowerSourceKind.Ac))
-        };
-
         private void RememberSourceProfile(byte mode)
         {
-            if (_suppressPowerProfile)
+            if (_suppressPowerProfile || !IsModeSupported(mode))
                 return;
 
-            int index = SupportedProfileIndex(mode);
-            if (index < 0)
-                return;
+            int index = ProfileManager.SourceProfileIndex(mode);
             _suppressPowerProfile = true;
             switch (_currentPowerSource)
             {
@@ -504,7 +580,8 @@ namespace PreySense.Frontend.ViewModels
 
         partial void OnAcPowerModeIndexChanged(int value)
         {
-            if (_suppressPowerProfile || value < 0 || value >= SupportedPowerModes.Count)
+            OnPropertyChanged(nameof(AcAvailableModeIndex));
+            if (_suppressPowerProfile || value < 0 || value >= ProfileManager.SourceProfileNames.Length)
                 return;
 
             QueuePersistSessionSettings();
@@ -515,15 +592,17 @@ namespace PreySense.Frontend.ViewModels
 
         partial void OnBatteryPowerModeIndexChanged(int value)
         {
+            OnPropertyChanged(nameof(BatteryAvailableModeIndex));
             if (_suppressPowerProfile)
                 return;
 
-            if (value < 0 || value >= SupportedPowerModes.Count)
+            if (value < 0 || value >= ProfileManager.SourceProfileNames.Length)
             {
                 _suppressPowerProfile = true;
                 byte fallback = ProfileManager.ResolveFallbackMode(ProfileManager.DefaultBatterySourceMode, SupportedPowerModes, PowerSourceKind.Battery);
-                BatteryPowerModeIndex = Math.Max(0, SupportedProfileIndex(fallback));
+                BatteryPowerModeIndex = ProfileManager.SourceProfileIndex(fallback);
                 _suppressPowerProfile = false;
+                OnPropertyChanged(nameof(BatteryAvailableModeIndex));
                 QueuePersistSessionSettings();
                 if (_currentPowerSource == PowerSourceKind.Battery)
                     ApplyPowerProfileForSource(PowerSourceKind.Battery);
@@ -555,6 +634,15 @@ namespace PreySense.Frontend.ViewModels
             OnPropertyChanged(nameof(IsBalancedAvailable));
             OnPropertyChanged(nameof(IsPerformanceAvailable));
             OnPropertyChanged(nameof(IsTurboAvailable));
+            OnPropertyChanged(nameof(AvailablePowerModes));
+            OnPropertyChanged(nameof(AvailableProfileNames));
+            OnPropertyChanged(nameof(AcAvailablePowerModes));
+            OnPropertyChanged(nameof(AcAvailableProfileNames));
+            OnPropertyChanged(nameof(BatteryAvailablePowerModes));
+            OnPropertyChanged(nameof(BatteryAvailableProfileNames));
+            OnPropertyChanged(nameof(AcAvailableModeIndex));
+            OnPropertyChanged(nameof(BatteryAvailableModeIndex));
+            NotifyGpuPowerCapAvailabilityChanged();
         }
 
         private void UpdateModeName(byte mode)
