@@ -11,6 +11,10 @@ namespace PreySense.Frontend.Views
         public SettingsWindow()
         {
             InitializeComponent();
+            Controls.ThemeChoices.ConfigureApplication(ThemeSelector);
+            Services.UpdateCheckService.StateChanged += OnUpdateStateChanged;
+            Closed += (_, _) => Services.UpdateCheckService.StateChanged -= OnUpdateStateChanged;
+            ApplyLocalizedUpdateLabels();
             Loaded += async (_, _) =>
             {
                 if (DataContext is ViewModels.MainViewModel vm)
@@ -19,15 +23,56 @@ namespace PreySense.Frontend.Views
             IsVisibleChanged += async (_, _) =>
             {
                 if (!IsVisible) return;
-                UpdateUsbChargingLabel();
-                LanguageSelector.SelectedIndex = Services.LocalizationService.LanguageIndex;
+                SyncPreferences();
                 if (DataContext is ViewModels.MainViewModel vm)
                     await vm.RefreshStartupPreferenceAsync();
             };
+            SyncPreferences();
+        }
+
+        private void SyncPreferences()
+        {
             UpdateUsbChargingLabel();
             LanguageSelector.SelectedIndex = Services.LocalizationService.LanguageIndex;
-            MaxHeight = SystemParameters.WorkArea.Height - 40;
-            SettingsScroll.MaxHeight = Math.Max(240, MaxHeight - 56);
+            ApplyLocalizedUpdateLabels();
+        }
+
+        private void OnUpdateStateChanged(object? sender, EventArgs e)
+        {
+            if (Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.CheckAccess())
+                ApplyLocalizedUpdateLabels();
+            else
+                _ = Dispatcher.InvokeAsync(ApplyLocalizedUpdateLabels);
+        }
+
+        private void ApplyLocalizedUpdateLabels()
+        {
+            bool available = Services.UpdateCheckService.IsUpdateAvailable;
+            TextCheckUpdates.Text = available
+                ? Loc("Update_Available", "Update Available")
+                : Loc("Check_for_Updates", "Check for Updates");
+            BtnCheckUpdates.SetResourceReference(BackgroundProperty, available ? "ControlSelectedColor" : "ButtonRaisedBgBrush");
+            BtnCheckUpdates.SetResourceReference(ForegroundProperty, available ? "AccentBrush" : "TextPrimaryBrush");
+            TextSettingsQuit.Text = Loc("Quit_PreySense", "Quit PreySense");
+        }
+
+        private static string Loc(string key, string fallback)
+        {
+            string value = Services.LocalizationService.Get(key);
+            return string.Equals(value, key, StringComparison.Ordinal) ? fallback : value;
+        }
+
+        private void CheckUpdatesButton_Click(object sender, RoutedEventArgs e)
+        {
+            bool opened = Services.UpdateCheckService.ShowUpdateWindow(this);
+            if (opened && Services.UpdateCheckService.State is (Services.UpdateState.Idle or Services.UpdateState.UpToDate or Services.UpdateState.Failed or Services.UpdateState.Cancelled))
+                _ = Services.UpdateCheckService.CheckNowAsync(userInitiated: true);
+        }
+
+        private void QuitButton_Click(object sender, RoutedEventArgs e)
+        {
+            (Owner as MainWindow ?? Application.Current.MainWindow as MainWindow)?.QuitApplication();
         }
 
         private void BtnOpenTuningSettings_Click(object sender, RoutedEventArgs e)
@@ -37,13 +82,7 @@ namespace PreySense.Frontend.Views
             try
             {
                 if (!IsLoaded || !IsVisible || !vm.IsHardwareTuningEnabled) return;
-                bool previousSuppression = App.SuppressAutoHide;
-                App.SuppressAutoHide = true;
-                try
-                {
-                    new TuningSettingsWindow { Owner = this, DataContext = vm }.ShowDialog();
-                }
-                finally { App.SuppressAutoHide = previousSuppression; }
+                new TuningSettingsWindow { Owner = this, DataContext = vm }.ShowDialog();
             }
             catch (System.Exception ex) { PreySense.AppLogger.Error($"Could not open tuning settings: {ex}"); }
             finally { _openingTuningSettings = false; }
@@ -52,25 +91,13 @@ namespace PreySense.Frontend.Views
         private void BtnOpenLightingModeSettings_Click(object sender, RoutedEventArgs e)
         {
             if (DataContext is not ViewModels.MainViewModel vm) return;
-            bool previousSuppression = App.SuppressAutoHide;
-            App.SuppressAutoHide = true;
-            try
-            {
-                new LightingSettingsWindow { Owner = this, DataContext = vm }.ShowDialog();
-            }
-            finally { App.SuppressAutoHide = previousSuppression; }
+            new LightingSettingsWindow { Owner = this, DataContext = vm }.ShowDialog();
         }
 
         private void BtnOpenFanSettings_Click(object sender, RoutedEventArgs e)
         {
             if (DataContext is not ViewModels.MainViewModel vm) return;
-            bool previousSuppression = App.SuppressAutoHide;
-            App.SuppressAutoHide = true;
-            try
-            {
-                new FanSettingsWindow { Owner = this, DataContext = vm }.ShowDialog();
-            }
-            finally { App.SuppressAutoHide = previousSuppression; }
+            new FanSettingsWindow { Owner = this, DataContext = vm }.ShowDialog();
         }
 
         private void UsbCharging_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -90,7 +117,7 @@ namespace PreySense.Frontend.Views
         private void UpdateUsbChargingLabel(double value)
         {
             UsbChargingSlider.ValueText = value == 0
-                ? Services.LocalizationService.Translate("Disabled") : $"{value:0}%";
+                ? Services.LocalizationService.Get("Disabled") : $"{value:0}%";
         }
 
         private async System.Threading.Tasks.Task CommitUsbChargingSafelyAsync()
@@ -116,9 +143,10 @@ namespace PreySense.Frontend.Views
             if (LanguageSelector.SelectedItem is ComboBoxItem item && item.Tag is string language)
             {
                 Services.LocalizationService.SetLanguage(language);
+                Controls.ThemeChoices.ConfigureApplication(ThemeSelector);
+                ApplyLocalizedUpdateLabels();
                 UpdateUsbChargingLabel();
             }
         }
-
     }
 }

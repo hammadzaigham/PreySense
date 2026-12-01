@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using System.Windows.Media;
 using PreySense.Core.Services;
 using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
@@ -14,9 +15,9 @@ namespace PreySense.Frontend
         private Services.TrayIconManager? _trayIconManager;
         private Services.HidDeviceArrivalWatcher? _hidArrivalWatcher;
         private bool _isExplicitExit = false;
-        private readonly WindowVisibilitySession<Window> _visibilitySession = new();
+        private readonly FlyoutGroupCoordinator _flyoutCoordinator = new();
+        private WindowVisibilitySession _visibilitySession => _flyoutCoordinator.Dashboard;
         private readonly Dictionary<Type, Window> _toolWindows = new();
-        private Window? _lastActiveWindow;
         private ForegroundWindowEvents? _windowActivityEvents;
         private System.Windows.Interop.HwndSource? _hwndSource;
         private bool _sessionResourcesDisposed;
@@ -24,28 +25,22 @@ namespace PreySense.Frontend
         public MainWindow()
         {
             InitializeComponent();
-            Activated += (_, _) =>
-            {
-                _lastActiveWindow = this;
-                _visibilitySession.RecordForeground(true);
-            };
+            PreviewKeyDown += OnDashboardPreviewKeyDown;
+            Activated += (_, _) => _visibilitySession.RecordForeground(true);
             IsVisibleChanged += (_, _) =>
             {
                 if (DataContext is MainViewModel viewModel) viewModel.SetMainWindowTelemetryVisible(IsVisible);
-                _windowActivityEvents?.Dispose();
-                _windowActivityEvents = IsVisible
-                    ? new ForegroundWindowEvents(window =>
-                    {
-                        _visibilitySession.RecordForeground(IsApplicationForeground(window));
-                        QueueAutoHide();
-                    })
-                    : null;
+                UpdateForegroundActivityTracking();
             };
 
             var helper = new System.Windows.Interop.WindowInteropHelper(this);
             IntPtr hWnd = helper.EnsureHandle();
 
-            _trayIconManager = new Services.TrayIconManager(hWnd, onOpen: ShowAndRestore, onQuit: QuitApplication);
+            _trayIconManager = new Services.TrayIconManager(
+                hWnd,
+                onToggle: ToggleDashboard,
+                onShow: () => ShowDashboard(DashboardShowReason.TrayMenuOpen),
+                onQuit: QuitApplication);
             _hwndSource = System.Windows.Interop.HwndSource.FromHwnd(hWnd);
             _hwndSource?.AddHook(_trayIconManager.WndProc);
             try { _hidArrivalWatcher = new Services.HidDeviceArrivalWatcher(hWnd); } catch { }
@@ -63,7 +58,10 @@ namespace PreySense.Frontend
 
             var vm = new MainViewModel(hw);
             DataContext = vm;
-            ApplyResponsivePercentageSize();
+            Width = 500;
+            Services.UpdateCheckService.StateChanged += OnUpdateStateChanged;
+            Closed += (_, _) => Services.UpdateCheckService.StateChanged -= OnUpdateStateChanged;
+            OnUpdateStateChanged(null, EventArgs.Empty);
 
             // Setup Predator Sense Key & Combos
             try
@@ -104,7 +102,8 @@ namespace PreySense.Frontend
                                 mvm.HandleModeKeyPressed();
                         });
                     },
-                    onBrightnessDelta: delta => vm.HandleFnBrightness(delta, "Keyboard"));
+                    onBrightnessDelta: delta => vm.HandleFnBrightness(delta, "Keyboard"),
+                    onPredatorGPressed: () => RunOnUi(ToggleQuickGaming));
             }
             catch { }
 
@@ -122,6 +121,7 @@ namespace PreySense.Frontend
         {
             if (_sessionResourcesDisposed) return;
             _sessionResourcesDisposed = true;
+            DismissQuickGaming(instant: true, restoreFocus: false);
             _windowActivityEvents?.Dispose();
             _windowActivityEvents = null;
             _hidArrivalWatcher?.Dispose();
@@ -189,24 +189,22 @@ namespace PreySense.Frontend
             if (!_isExplicitExit)
             {
                 e.Cancel = true;
-                HideApplicationWindowsForAutoHide();
+                HideDashboard();
                 return;
             }
             base.OnClosing(e);
         }
 
-        private void ApplyResponsivePercentageSize()
-        {
-            var workArea = SystemParameters.WorkArea;
-            Width = 500;
-            double h = double.IsNaN(Height) || Height <= 0 ? 580 : Height;
-            Left = workArea.Left + (workArea.Width - Width) / 2;
-            Top = Math.Max(workArea.Top + 40, workArea.Top + (workArea.Height - h) / 2);
-        }
-
         private void MinimizeButton_Click(object sender, RoutedEventArgs e)
         {
-            HideApplicationWindowsForAutoHide();
+            HideDashboard();
+        }
+
+        private void OnUpdateStateChanged(object? sender, EventArgs e)
+        {
+            RunOnUi(() => UpdateIndicatorDot.Visibility = Services.UpdateCheckService.IsUpdateAvailable
+                ? Visibility.Visible
+                : Visibility.Collapsed);
         }
 
         private void SettingsButton_Click(object sender, RoutedEventArgs e)
@@ -240,27 +238,105 @@ namespace PreySense.Frontend
         private void ShowToolWindow<TWindow>() where TWindow : Window, new()
         {
             if (_isExplicitExit) return;
-            if (!_toolWindows.TryGetValue(typeof(TWindow), out Window? window))
+            _flyoutCoordinator.PrepareShowGroupA(() => DismissQuickGaming(instant: true, restoreFocus: false));
+            string windowName = typeof(TWindow).Name;
+            try
             {
-                window = new TWindow { Owner = this, DataContext = DataContext, ShowInTaskbar = false };
-                _toolWindows.Add(typeof(TWindow), window);
-                window.Activated += (_, _) => _lastActiveWindow = window;
-                window.Closing += (_, _) => GuardToolWindowClose();
-                window.Closed += (_, _) => _toolWindows.Remove(typeof(TWindow));
+                // Dashboard stays visible; secondary windows are independent (no Owner→Dashboard).
+                // Drop flyout Topmost so the feature window is not stuck under the Dashboard.
+                Topmost = false;
+
+                if (!TryGetReusableToolWindow(typeof(TWindow), out Window? existing))
+                {
+                    existing = new TWindow
+                    {
+                        DataContext = DataContext,
+                        ShowInTaskbar = true,
+                        Topmost = false,
+                        // Native placement for independent desktop windows; Dashboard keeps custom tray/hotkey logic.
+                        WindowStartupLocation = WindowStartupLocation.CenterScreen
+                    };
+                    existing.PreviewKeyDown += OnSecondaryWindowPreviewKeyDown;
+                    _toolWindows[typeof(TWindow)] = existing;
+                    existing.Closed += (_, _) =>
+                    {
+                        existing.PreviewKeyDown -= OnSecondaryWindowPreviewKeyDown;
+                        _toolWindows.Remove(typeof(TWindow));
+                    };
+                    PreySense.AppLogger.Log($"Created tool window {windowName}.");
+                }
+
+                Window window = existing!;
+                window.Owner = null;
+                window.Topmost = false;
+                window.ShowInTaskbar = true;
+
+                if (!window.IsVisible)
+                {
+                    // First show: CenterScreen. Reactivation keeps the existing HWND position.
+                    window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                    _ = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+                    Services.WindowSystemShadow.RefreshAfterRestore(window);
+                    Services.WindowSurfaceDiagnostics.Record(window, "pre-show");
+                    WindowTransition.PrepareEnter(window);
+                    window.Show();
+                    Services.WindowSystemShadow.RefreshAfterRestore(window);
+                    WindowTransition.PlayEnter(window);
+                    Services.WindowSurfaceDiagnostics.Record(window, "post-show");
+                }
+                else if (window.WindowState == WindowState.Minimized)
+                {
+                    window.WindowState = WindowState.Normal;
+                }
+
+                RequestForeground(window);
+
+                bool visible = window.IsVisible && window.WindowState != WindowState.Minimized;
+                PreySense.AppLogger.Log(
+                    $"Activated tool window {windowName}: visible={visible}, width={window.ActualWidth:0}/{window.Width:0}, height={window.ActualHeight:0}/{window.Height:0}, left={window.Left:0}, top={window.Top:0}.");
+                if (!visible)
+                    throw new InvalidOperationException($"{windowName} remained hidden after Show/Activate.");
             }
-            window.Topmost = true;
-            if (!window.IsVisible)
+            catch (Exception ex)
             {
-                WindowTransition.PrepareEnter(window);
-                window.Show();
+                PreySense.AppLogger.Error($"Failed to open tool window {windowName}: {ex}");
+                _toolWindows.Remove(typeof(TWindow));
+                throw;
             }
-            WindowTransition.PlayEnter(window);
-            ForceToForeground(window);
         }
 
-        private void QuitButton_Click(object sender, RoutedEventArgs e)
+        private bool TryGetReusableToolWindow(Type type, out Window? window)
         {
-            QuitApplication();
+            window = null;
+            if (!_toolWindows.TryGetValue(type, out Window? cached))
+                return false;
+
+            try
+            {
+                // Closed WPF windows must not be reused — Show() would fail or stay blank.
+                if (cached.IsLoaded || cached.IsVisible || PresentationSource.FromVisual(cached) is not null)
+                {
+                    window = cached;
+                    return true;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                PreySense.AppLogger.Log($"Discarding closed cached tool window {type.Name}.");
+            }
+
+            _toolWindows.Remove(type);
+            return false;
+        }
+
+        private static void OnSecondaryWindowPreviewKeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key != System.Windows.Input.Key.Escape || e.Handled) return;
+            if (sender is not Window window) return;
+            if (AutoHideScope.IsSuppressed) return;
+            if (HasOpenPopup()) return;
+            e.Handled = true;
+            window.Close();
         }
     }
 }

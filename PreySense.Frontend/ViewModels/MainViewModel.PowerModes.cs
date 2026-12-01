@@ -37,7 +37,6 @@ namespace PreySense.Frontend.ViewModels
             else
                 _dispatcher.Invoke(UpdateUi);
             ScheduleHotkeyLightingRestoreAfterModeSwitch();
-            NotifyGameBarStateChanged("PerformanceModeChanged");
             if (ModeToastPresenter is { } presenter) presenter(mode, GetModeTitle(mode));
             else ModeToastWindow.ShowConfirmedMode(mode, GetModeTitle(mode));
         }
@@ -53,7 +52,7 @@ namespace PreySense.Frontend.ViewModels
         public bool IsPerformActive => ActivePowerMode == 4;
         public bool IsTurboActive => ActivePowerMode == 5;
         public bool IsEcoOrQuietActive => IsAcConnected ? IsQuietActive : (IsEcoActive || IsQuietActive);
-        public string EcoOrQuietModeName => Services.LocalizationService.Translate(IsAcConnected ? "Quiet" : "Eco");
+        public string EcoOrQuietModeName => Services.LocalizationService.Get(IsAcConnected ? "Quiet" : "Eco");
         public string EcoOrQuietModeParam => IsAcConnected ? "0" : "6";
 
         public IReadOnlyList<string> SourceProfileNames => ProfileManager.SourceProfileNames;

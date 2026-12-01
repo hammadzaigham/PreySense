@@ -21,6 +21,8 @@ namespace PreySense
 
         public static void Error(string message) => Write(message);
 
+        public static void Diagnostic(string message) => Write(message);
+
         private static bool IsError(string message)
         {
             if (string.IsNullOrWhiteSpace(message))
@@ -67,6 +69,23 @@ namespace PreySense
                 catch
                 {
                     try { _writer?.Dispose(); } catch { }
+                    _writer = null;
+                }
+            }
+        }
+
+        public static void Shutdown()
+        {
+            lock (LockObj)
+            {
+                try
+                {
+                    _writer?.Flush();
+                    _writer?.Dispose();
+                }
+                catch { }
+                finally
+                {
                     _writer = null;
                 }
             }

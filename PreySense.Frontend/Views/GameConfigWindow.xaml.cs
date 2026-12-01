@@ -1,5 +1,8 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.IO;
+using System.Diagnostics;
+using System.Windows.Media;
+using PreySense.Core.Configuration;
 using System.Windows;
 using System.Windows.Controls;
 using PreySense.Core.Driver;
@@ -17,6 +20,9 @@ public partial class GameConfigWindow : Window
     private GameProfile _draft;
     private readonly ObservableCollection<string> _runtimeExecutables = new();
     private bool _updatingControls;
+    private bool _launchTargetFollowsPrimary;
+    private readonly CancellationTokenSource _artworkLifetime = new();
+    internal event Action<ImageSource>? ArtworkRefreshed;
 
     public bool WasModified { get; private set; }
     public bool WasRemoved { get; private set; }
@@ -29,9 +35,15 @@ public partial class GameConfigWindow : Window
         _draft = _originalProfile.Copy();
 
         InitializeComponent();
+        Closed += (_, _) =>
+        {
+            _artworkLifetime.Cancel();
+            _artworkLifetime.Dispose();
+        };
+        PreySense.Frontend.Services.WindowTransition.PrepareModal(this);
 
-        MaxHeight = Math.Max(480, SystemParameters.WorkArea.Height - 48);
         RuntimeExecutablesList.ItemsSource = _runtimeExecutables;
+        _runtimeExecutables.CollectionChanged += (_, _) => UpdateRuntimeExecutablesVisibility();
         PerfModeDropdown.ItemsSource = _viewModel.GameModeNames;
         CpuBoostDropdown.ItemsSource = _viewModel.GameCpuBoostNames;
 
@@ -61,29 +73,39 @@ public partial class GameConfigWindow : Window
             // General
             EnabledSwitch.IsChecked = _draft.Enabled;
             DisplayNameBox.Text = _draft.DisplayName ?? string.Empty;
-            CustomArtworkBox.Text = _draft.CustomArtworkPath ?? string.Empty;
             InstallDirBox.Text = _draft.InstallDirectory ?? string.Empty;
             UpdateArtworkPreview();
 
             // Detection
             ExecutablePathBox.Text = _draft.ExecutablePath ?? string.Empty;
+            string primaryExe = GameProfileStore.NormalizeExecutablePath(_draft.ExecutablePath ?? string.Empty);
             _runtimeExecutables.Clear();
             foreach (string exe in _draft.RuntimeExecutables ?? [])
             {
-                if (!string.IsNullOrWhiteSpace(exe))
-                    _runtimeExecutables.Add(exe);
+                string normalized = GameProfileStore.NormalizeExecutablePath(exe);
+                if (!string.IsNullOrWhiteSpace(normalized) &&
+                    !string.Equals(normalized, primaryExe, StringComparison.OrdinalIgnoreCase) &&
+                    !_runtimeExecutables.Any(x => string.Equals(x, normalized, StringComparison.OrdinalIgnoreCase)))
+                {
+                    _runtimeExecutables.Add(normalized);
+                }
             }
+            UpdateRuntimeExecutablesVisibility();
 
             // Launching
-            LaunchTargetBox.Text = _draft.LaunchTarget ?? string.Empty;
+            string primaryPathText = _draft.ExecutablePath ?? string.Empty;
+            string? explicitLaunchTarget = NormalizeLaunchTargetOverride(_draft.LaunchTarget, primaryPathText);
+            _launchTargetFollowsPrimary = explicitLaunchTarget is null;
+            LaunchTargetBox.Text = explicitLaunchTarget ?? primaryPathText;
             LaunchArgsBox.Text = _draft.LaunchArguments ?? string.Empty;
             WorkingDirBox.Text = _draft.WorkingDirectory ?? string.Empty;
             RunAsAdminSwitch.IsChecked = _draft.RunAsAdministrator;
 
-            // Performance visibility based on global feature flags
-            CpuBoostSection.Visibility = _viewModel.EnableCpuBoostTuningControl ? Visibility.Visible : Visibility.Collapsed;
-            CpuLimitsSection.Visibility = _viewModel.EnableCpuPowerLimitControl ? Visibility.Visible : Visibility.Collapsed;
-            GpuLimitsSection.Visibility = _viewModel.EnableGpuPowerLimitControl ? Visibility.Visible : Visibility.Collapsed;
+            CpuBoostSection.Visibility = Visibility.Visible;
+            CpuLimitsSection.Visibility = Visibility.Visible;
+            CpuSectionsSeparator.Visibility = Visibility.Visible;
+            CpuCard.Visibility = Visibility.Visible;
+            GpuLimitsSection.Visibility = Visibility.Visible;
 
             PerfModeDropdown.SelectedItem = _draft.ModeTitle;
 
@@ -111,15 +133,7 @@ public partial class GameConfigWindow : Window
 
             GpuOverrideWarningBanner.Visibility = _viewModel.HasHigherPriorityGpuOverride ? Visibility.Visible : Visibility.Collapsed;
             GpuOverrideWarningText.Text = _viewModel.GpuOverrideWarningText;
-
-            // Fan settings
-            FanSettingsSwitch.IsChecked = _draft.ApplyFanSettings;
-            FanModeDropdown.SelectedIndex = Math.Clamp((int)_draft.FanMode, 0, 2);
-            ManualCpuFanSlider.Value = Math.Clamp(_draft.ManualCpuFanPercent, 0, 100);
-            ManualCpuFanSlider.ValueText = $"{ManualCpuFanSlider.Value:0}%";
-            ManualGpuFanSlider.Value = Math.Clamp(_draft.ManualGpuFanPercent, 0, 100);
-            ManualGpuFanSlider.ValueText = $"{ManualGpuFanSlider.Value:0}%";
-            UpdateManualFanVisibility();
+            FanModeDropdown.SelectedIndex = (int)_draft.FanMode;
 
             HideStatus();
         }
@@ -136,16 +150,18 @@ public partial class GameConfigWindow : Window
 
         _draft.Enabled = EnabledSwitch.IsChecked == true;
         _draft.DisplayName = DisplayNameBox.Text?.Trim() ?? string.Empty;
-        _draft.CustomArtworkPath = string.IsNullOrWhiteSpace(CustomArtworkBox.Text) ? null : CustomArtworkBox.Text.Trim();
+        _draft.CustomArtworkPath = string.IsNullOrWhiteSpace(_draft.CustomArtworkPath) ? null : _draft.CustomArtworkPath.Trim();
         _draft.InstallDirectory = string.IsNullOrWhiteSpace(InstallDirBox.Text) ? null : InstallDirBox.Text.Trim();
 
         _draft.ExecutablePath = GameProfileStore.NormalizeExecutablePath(ExecutablePathBox.Text ?? string.Empty);
         _draft.RuntimeExecutables = _runtimeExecutables
-            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Select(GameProfileStore.NormalizeExecutablePath)
+            .Where(s => !string.IsNullOrWhiteSpace(s) &&
+                        !string.Equals(s, _draft.ExecutablePath, StringComparison.OrdinalIgnoreCase))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        _draft.LaunchTarget = string.IsNullOrWhiteSpace(LaunchTargetBox.Text) ? null : LaunchTargetBox.Text.Trim();
+        _draft.LaunchTarget = NormalizeLaunchTargetOverride(LaunchTargetBox.Text, ExecutablePathBox.Text);
         _draft.LaunchArguments = string.IsNullOrWhiteSpace(LaunchArgsBox.Text) ? null : LaunchArgsBox.Text.Trim();
         _draft.WorkingDirectory = string.IsNullOrWhiteSpace(WorkingDirBox.Text) ? null : WorkingDirBox.Text.Trim();
         _draft.RunAsAdministrator = RunAsAdminSwitch.IsChecked == true;
@@ -167,22 +183,87 @@ public partial class GameConfigWindow : Window
         _draft.ApplyGpuLimits = GpuLimitsSwitch.IsChecked == true;
         if (_draft.ApplyGpuLimits && (_viewModel.GpuPowerCapState is not null || _draft.GpuPowerCapWatts.HasValue))
             _draft.GpuPowerCapWatts = MainViewModel.SnapToFiveWatts(GpuPowerSlider.Value, (int)GpuPowerSlider.Minimum, (int)GpuPowerSlider.Maximum);
+        _draft.FanMode = FanModeDropdown.SelectedIndex is >= 0 and <= 2
+            ? (FanControlMode)FanModeDropdown.SelectedIndex : FanControlMode.Auto;
+    }
 
-        _draft.ApplyFanSettings = FanSettingsSwitch.IsChecked == true;
-        _draft.FanMode = (byte)Math.Clamp(FanModeDropdown.SelectedIndex, 0, 2);
-        _draft.ManualCpuFanPercent = (int)Math.Round(ManualCpuFanSlider.Value);
-        _draft.ManualGpuFanPercent = (int)Math.Round(ManualGpuFanSlider.Value);
+    private void UpdateRuntimeExecutablesVisibility()
+    {
+        if (RuntimeExecutablesList is null) return;
+        RuntimeExecutablesList.Visibility = _runtimeExecutables.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void UpdateArtworkPreview()
     {
-        string? path = CustomArtworkBox.Text?.Trim();
-        if (string.IsNullOrWhiteSpace(path))
-            path = _draft.CachedArtworkPath;
+        bool hasCustom = !string.IsNullOrWhiteSpace(_draft.CustomArtworkPath);
+        string? path = hasCustom ? _draft.CustomArtworkPath!.Trim() : _draft.CachedArtworkPath;
 
-        var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(path, decodeWidth: 160);
+        int previewDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(this, 200, minWidth: 320);
+        var bitmap = ArtworkDecodeHelper.LoadFrozenBitmap(path, decodeWidth: previewDecodeWidth);
         ArtworkPreviewImage.Source = bitmap;
         ArtworkPlaceholderIcon.Visibility = bitmap is null ? Visibility.Visible : Visibility.Collapsed;
+
+        ArtworkModeText.Text = LocalizationService.Get(hasCustom ? "Custom_Artwork" : "Automatic_Artwork");
+        ResetArtworkButton.IsEnabled = hasCustom;
+
+        string? sourceText = hasCustom
+            ? Path.GetFileName(path)
+            : DescribeAutomaticArtworkSource(path);
+
+        if (string.IsNullOrWhiteSpace(sourceText))
+        {
+            ArtworkSourceText.Text = string.Empty;
+            ArtworkSourceText.ToolTip = null;
+            ArtworkSourceText.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            ArtworkSourceText.Text = sourceText;
+            ArtworkSourceText.ToolTip = hasCustom ? path : null;
+            ArtworkSourceText.Visibility = Visibility.Visible;
+        }
+    }
+
+    private static string? DescribeAutomaticArtworkSource(string? cachedPath)
+    {
+        if (string.IsNullOrWhiteSpace(cachedPath) || !File.Exists(cachedPath))
+            return null;
+
+        if (string.Equals(Path.GetExtension(cachedPath), ".ico", StringComparison.OrdinalIgnoreCase))
+            return LocalizationService.Get("Executable_Icon");
+
+        if (cachedPath.Contains("librarycache", StringComparison.OrdinalIgnoreCase))
+            return LocalizationService.Get("Steam");
+
+        string? sgdbKey = ConfigurationService.Instance.GetCurrent().Games?.SteamGridDbApiKey;
+        if (!string.IsNullOrWhiteSpace(sgdbKey))
+            return LocalizationService.Get("SteamGridDB");
+
+        return LocalizationService.Get("Steam");
+    }
+
+    internal static string? NormalizeLaunchTargetOverride(string? launchTargetText, string? executablePathText)
+    {
+        string? trimmedTarget = string.IsNullOrWhiteSpace(launchTargetText) ? null : launchTargetText.Trim();
+        if (trimmedTarget is null)
+            return null;
+
+        string trimmedExe = executablePathText?.Trim() ?? string.Empty;
+        if (trimmedExe.Length == 0)
+            return trimmedTarget;
+
+        if (string.Equals(trimmedTarget, trimmedExe, StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        string normalizedTarget = GameProfileStore.NormalizeExecutablePath(trimmedTarget);
+        string normalizedExe = GameProfileStore.NormalizeExecutablePath(trimmedExe);
+        if (normalizedTarget.Length > 0 && normalizedExe.Length > 0 &&
+            string.Equals(normalizedTarget, normalizedExe, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return trimmedTarget;
     }
 
     private void UpdateTauLabel()
@@ -190,14 +271,7 @@ public partial class GameConfigWindow : Window
         if (TauLabel is null) return;
         int seconds = CpuPowerLimitConfiguration.TauSecondsForIndex((int)Math.Round(TauSlider.Value));
         string tau = CpuPowerLimitConfiguration.FormatTauSelection(seconds);
-        TauLabel.Text = tau == "Off" ? LocalizationService.Translate(tau) : tau;
-    }
-
-    private void UpdateManualFanVisibility()
-    {
-        bool isManual = FanModeDropdown.SelectedIndex == 2;
-        ManualFanSlidersPanel.IsEnabled = isManual;
-        ManualFanSlidersPanel.Opacity = isManual ? 1.0 : 0.45;
+        TauLabel.Text = tau == "Off" ? LocalizationService.Get("Off") : tau;
     }
 
     private void ShowStatus(string message)
@@ -214,48 +288,44 @@ public partial class GameConfigWindow : Window
 
     private void BrowseArtwork_Click(object sender, RoutedEventArgs e)
     {
-        bool prev = App.SuppressAutoHide;
-        App.SuppressAutoHide = true;
-        try
+        using (Services.AutoHideScope.Enter())
         {
             var picker = new Microsoft.Win32.OpenFileDialog
             {
-                Title = "Select custom artwork",
-                Filter = "Image Files (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.ico)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.ico",
+                Title = LocalizationService.Get("Select_custom_artwork"),
+                Filter = LocalizationService.Get("Image_files_filter"),
                 CheckFileExists = true
             };
             if (picker.ShowDialog(this) != true) return;
-            CustomArtworkBox.Text = picker.FileName;
             _draft.CustomArtworkPath = picker.FileName;
             UpdateArtworkPreview();
         }
-        finally { App.SuppressAutoHide = prev; }
     }
 
     private void ResetArtwork_Click(object sender, RoutedEventArgs e)
     {
-        CustomArtworkBox.Text = string.Empty;
         _draft.CustomArtworkPath = null;
         UpdateArtworkPreview();
     }
 
     private void BrowseInstallDir_Click(object sender, RoutedEventArgs e)
     {
-        var picker = new Microsoft.Win32.OpenFolderDialog { Title = "Select install directory" };
-        if (picker.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(picker.FolderName))
-            InstallDirBox.Text = picker.FolderName;
+        using (Services.AutoHideScope.Enter())
+        {
+            var picker = new Microsoft.Win32.OpenFolderDialog { Title = LocalizationService.Get("Select_install_directory") };
+            if (picker.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(picker.FolderName))
+                InstallDirBox.Text = picker.FolderName;
+        }
     }
 
     private void BrowseExe_Click(object sender, RoutedEventArgs e)
     {
-        bool prev = App.SuppressAutoHide;
-        App.SuppressAutoHide = true;
-        try
+        using (Services.AutoHideScope.Enter())
         {
             var picker = new Microsoft.Win32.OpenFileDialog
             {
-                Title = "Select primary game executable",
-                Filter = "Executable (*.exe)|*.exe",
+                Title = LocalizationService.Get("Select_primary_game_executable"),
+                Filter = LocalizationService.Get("Executable_filter"),
                 CheckFileExists = true
             };
             if (picker.ShowDialog(this) != true) return;
@@ -265,66 +335,154 @@ public partial class GameConfigWindow : Window
             if (string.IsNullOrWhiteSpace(WorkingDirBox.Text))
                 WorkingDirBox.Text = GameMetadataHelper.GetWorkingDirectory(picker.FileName) ?? string.Empty;
         }
-        finally { App.SuppressAutoHide = prev; }
     }
 
     private void AddRuntimeExe_Click(object sender, RoutedEventArgs e)
     {
-        bool prev = App.SuppressAutoHide;
-        App.SuppressAutoHide = true;
-        try
+        using (Services.AutoHideScope.Enter())
         {
             var picker = new Microsoft.Win32.OpenFileDialog
             {
-                Title = "Select runtime executable",
-                Filter = "Executable (*.exe)|*.exe",
+                Title = LocalizationService.Get("Select_runtime_executable"),
+                Filter = LocalizationService.Get("Executable_filter"),
                 CheckFileExists = true
             };
             if (picker.ShowDialog(this) != true) return;
             string path = GameProfileStore.NormalizeExecutablePath(picker.FileName);
+            string primaryExe = GameProfileStore.NormalizeExecutablePath(_draft.ExecutablePath ?? string.Empty);
             if (!string.IsNullOrWhiteSpace(path) &&
+                !string.Equals(path, primaryExe, StringComparison.OrdinalIgnoreCase) &&
                 !_runtimeExecutables.Any(x => string.Equals(x, path, StringComparison.OrdinalIgnoreCase)))
             {
                 _runtimeExecutables.Add(path);
             }
         }
-        finally { App.SuppressAutoHide = prev; }
+    }
+
+    private void ConfigTab_Changed(object sender, RoutedEventArgs e)
+    {
+        if (TabGeneralPanel is null || TabLaunchingPanel is null || TabPerformancePanel is null) return;
+        TabGeneralPanel.Visibility = TabGeneralRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        TabLaunchingPanel.Visibility = TabLaunchingRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+        TabPerformancePanel.Visibility = TabPerformanceRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void RefreshArtwork_Click(object sender, RoutedEventArgs e)
+    {
+        if (!RefreshArtworkButton.IsEnabled) return;
+        RefreshArtworkButton.IsEnabled = false;
+        var cancellation = _artworkLifetime.Token;
+        int cardDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(this, 300, minWidth: 640);
+        try
+        {
+            var profile = _draft.Copy();
+            profile.DisplayName = DisplayNameBox.Text.Trim();
+            profile.CustomArtworkPath = null;
+            var config = ConfigurationService.Instance.GetCurrent().Games;
+            using var artwork = new GameArtworkService(imageDecodeValidator: ArtworkDecodeHelper.CanDecode);
+            var result = await Task.Run(async () =>
+            {
+                string? path = await artwork.ResolveArtworkAsync(profile, config, cancellation, refresh: true);
+                return (Path: path, Bitmap: ArtworkDecodeHelper.LoadFrozenBitmap(path, decodeWidth: cardDecodeWidth));
+            }, cancellation);
+            if (cancellation.IsCancellationRequested) return;
+            if (result.Bitmap is null)
+            {
+                ShowStatus(LocalizationService.Get("Artwork_Unavailable"));
+                return;
+            }
+            _draft.CachedArtworkPath = result.Path;
+            _originalProfile.CachedArtworkPath = result.Path;
+            UpdateArtworkPreview();
+            if (string.IsNullOrWhiteSpace(_draft.CustomArtworkPath))
+                ArtworkRefreshed?.Invoke(result.Bitmap);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Game artwork refresh failed: {ex.GetType().Name}");
+            ShowStatus(LocalizationService.Get("Artwork_Unavailable"));
+        }
+        finally
+        {
+            if (!cancellation.IsCancellationRequested)
+                RefreshArtworkButton.IsEnabled = true;
+        }
+    }
+
+    private void OpenGameFolder_Click(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            string? folder = new[] { WorkingDirBox.Text, InstallDirBox.Text, Path.GetDirectoryName(ExecutablePathBox.Text) }
+                .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p) && Directory.Exists(p));
+            if (folder is null)
+            {
+                ShowStatus(LocalizationService.Get("Game_Folder_Unavailable"));
+                return;
+            }
+            Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Could not open game folder: {ex.GetType().Name}");
+            ShowStatus(LocalizationService.Get("Game_Folder_Unavailable"));
+        }
     }
 
     private void RemoveRuntimeExe_Click(object sender, RoutedEventArgs e)
     {
-        if (RuntimeExecutablesList.SelectedItem is string selected)
-            _runtimeExecutables.Remove(selected);
+        if (sender is FrameworkElement { Tag: string path })
+            _runtimeExecutables.Remove(path);
     }
 
-    private void RuntimeExecutablesList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void ExecutablePathBox_TextChanged(object sender, TextChangedEventArgs e)
     {
-        RemoveRuntimeExeButton.IsEnabled = RuntimeExecutablesList.SelectedItem is string;
+        if (_updatingControls || !_launchTargetFollowsPrimary)
+            return;
+
+        _updatingControls = true;
+        try
+        {
+            LaunchTargetBox.Text = ExecutablePathBox.Text;
+        }
+        finally
+        {
+            _updatingControls = false;
+        }
+    }
+
+    private void LaunchTargetBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_updatingControls)
+            return;
+
+        _launchTargetFollowsPrimary = NormalizeLaunchTargetOverride(LaunchTargetBox.Text, ExecutablePathBox.Text) is null;
     }
 
     private void BrowseLaunchTarget_Click(object sender, RoutedEventArgs e)
     {
-        bool prev = App.SuppressAutoHide;
-        App.SuppressAutoHide = true;
-        try
+        using (Services.AutoHideScope.Enter())
         {
             var picker = new Microsoft.Win32.OpenFileDialog
             {
-                Title = "Select launch target",
-                Filter = "Launch Targets (*.exe;*.lnk;*.url;*.bat;*.cmd)|*.exe;*.lnk;*.url;*.bat;*.cmd|All Files (*.*)|*.*",
+                Title = LocalizationService.Get("Select_launch_target"),
+                Filter = LocalizationService.Get("Launch_targets_filter"),
                 CheckFileExists = true
             };
             if (picker.ShowDialog(this) != true) return;
             LaunchTargetBox.Text = picker.FileName;
         }
-        finally { App.SuppressAutoHide = prev; }
     }
 
     private void BrowseWorkingDir_Click(object sender, RoutedEventArgs e)
     {
-        var picker = new Microsoft.Win32.OpenFolderDialog { Title = "Select working directory" };
-        if (picker.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(picker.FolderName))
-            WorkingDirBox.Text = picker.FolderName;
+        using (Services.AutoHideScope.Enter())
+        {
+            var picker = new Microsoft.Win32.OpenFolderDialog { Title = LocalizationService.Get("Select_working_directory") };
+            if (picker.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(picker.FolderName))
+                WorkingDirBox.Text = picker.FolderName;
+        }
     }
 
     private void PerfModeDropdown_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -354,56 +512,16 @@ public partial class GameConfigWindow : Window
         GpuPowerSlider_DraftChanged(sender, e);
     }
 
-    private void FanModeDropdown_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        UpdateManualFanVisibility();
-    }
-
-    private void ManualCpuFanSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (!_updatingControls)
-            ManualCpuFanSlider.ValueText = $"{Math.Round(e.NewValue):0}%";
-    }
-
-    private void ManualGpuFanSlider_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (!_updatingControls)
-            ManualGpuFanSlider.ValueText = $"{Math.Round(e.NewValue):0}%";
-    }
-
-    private void RestoreSaved_Click(object sender, RoutedEventArgs e)
-    {
-        _draft = _originalProfile.Copy();
-        LoadDraftIntoControls();
-    }
-
-    private void ClearPerformance_Click(object sender, RoutedEventArgs e)
-    {
-        _draft.ApplyCpuBoost = false;
-        _draft.CpuBoostMode = null;
-        _draft.ApplyCpuLimits = false;
-        _draft.CpuPl1Watts = null;
-        _draft.CpuPl2Watts = null;
-        _draft.TauSeconds = null;
-        _draft.ApplyGpuLimits = false;
-        _draft.GpuPowerCapWatts = null;
-        _draft.ApplyFanSettings = false;
-        _draft.FanMode = 0;
-        _draft.ManualCpuFanPercent = 0;
-        _draft.ManualGpuFanPercent = 0;
-        LoadDraftIntoControls();
-    }
-
     private void RemoveGame_Click(object sender, RoutedEventArgs e)
     {
         string name = string.IsNullOrWhiteSpace(_originalProfile.DisplayName) ? _originalProfile.ExeName : _originalProfile.DisplayName;
         var confirm = new CustomModalDialog
         {
             Owner = this,
-            HeaderSubtitle = "Remove Game",
-            Message = $"Remove '{name}' from your PreySense game library?",
-            ConfirmText = "Remove",
-            CancelText = "Cancel",
+            HeaderSubtitle = LocalizationService.Get("Remove_Game"),
+            Message = LocalizationService.Format("Remove_0_from_library", name),
+            ConfirmText = LocalizationService.Get("Remove"),
+            CancelText = LocalizationService.Get("Cancel"),
             ShowCancelButton = true
         };
         if (confirm.ShowDialog() != true)
@@ -419,7 +537,7 @@ public partial class GameConfigWindow : Window
         CommitControlsToDraft();
         if (string.IsNullOrWhiteSpace(_draft.DisplayName))
         {
-            ShowStatus("Display Name cannot be empty.");
+            ShowStatus(LocalizationService.Get("Display_Name_cannot_be_empty"));
             return;
         }
 
@@ -435,16 +553,6 @@ public partial class GameConfigWindow : Window
         WasModified = true;
         HideStatus();
         Close();
-    }
-
-    private void Launch_Click(object sender, RoutedEventArgs e)
-    {
-        CommitControlsToDraft();
-        var result = new GameLauncher().Launch(_draft);
-        if (!result.Success && !result.WasCancelled)
-            ShowStatus(result.ErrorMessage ?? "Failed to launch game.");
-        else
-            HideStatus();
     }
 
     private void CloseWindow_Click(object sender, RoutedEventArgs e)

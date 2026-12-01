@@ -1,5 +1,7 @@
 using System;
+using System.Linq;
 using System.Threading.Tasks;
+using System.Windows;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PreySense.Core.Driver;
@@ -42,10 +44,23 @@ namespace PreySense.Frontend.ViewModels
         [NotifyPropertyChangedFor(nameof(IsGpuNvidiaOnlyActive))]
         [NotifyPropertyChangedFor(nameof(IsGpuAdvancedOptimusActive))]
         [NotifyPropertyChangedFor(nameof(ShowDdsGpuTiles))]
+        [NotifyPropertyChangedFor(nameof(ShowIgpuOnlyTile))]
         private bool _isBiosDiscreteGpuActive;
 
-        public bool ShowDdsGpuTiles => !IsBiosDiscreteGpuActive;
-        public int GpuModeTileColumns => IsBiosDiscreteGpuActive ? 2 : 4;
+        [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(ShowIgpuOnlyTile))]
+        [NotifyPropertyChangedFor(nameof(ShowDdsGpuTiles))]
+        [NotifyPropertyChangedFor(nameof(ShowBiosDiscreteGpuTile))]
+        [NotifyPropertyChangedFor(nameof(IsGpuIgpuOnlyActive))]
+        [NotifyPropertyChangedFor(nameof(GpuModeTileColumns))]
+        private bool? _nvidiaDisplayDisabled;
+
+        public bool IsGpuIgpuOnlyActive => NvidiaDisplayDisabled == true;
+        public bool ShowIgpuOnlyTile => !IsBiosDiscreteGpuActive && NvidiaDisplayDisabled.HasValue;
+        public bool ShowDdsGpuTiles => !IsBiosDiscreteGpuActive && !IsGpuIgpuOnlyActive;
+        public bool ShowBiosDiscreteGpuTile => !IsGpuIgpuOnlyActive;
+        public int GpuModeTileColumns => 1 + (ShowIgpuOnlyTile ? 1 : 0) + (ShowDdsGpuTiles ? 2 : 0)
+            + (ShowBiosDiscreteGpuTile ? 1 : 0);
 
         // GPU selection flags (0=Optimus, 1=Automatic, 2=NVIDIA Only)
         public bool IsGpuEnduranceActive => !IsBiosDiscreteGpuActive && ActiveGpuMuxMode == 0;
@@ -61,16 +76,25 @@ namespace PreySense.Frontend.ViewModels
                 GpuMuxModeName = "dGPU Only";
         }
 
-        private (bool biosDiscrete, DdsStatus? dds) ReadGpuDisplayState()
+        private (bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled) ReadGpuDisplayState()
         {
             try
             {
-                if (_hw.IsBiosDiscreteGpuActive) return (true, null);
+                if (_hw.IsBiosDiscreteGpuActive) return (true, null, null);
             }
             catch (Exception ex) { AppLogger.Error($"GPU topology read failed: {ex.Message}"); }
 
+            bool? disabled = _hw.ReadNvidiaDisplayDisabled();
+            if (disabled == true) return (false, null, true);
             DdsStatus? dds = ReadLiveDdsStatus();
-            return (!HasKnownDdsSelection(dds) && ReadFirmwareDiscrete(), dds);
+            return (!HasKnownDdsSelection(dds) && ReadFirmwareDiscrete(), dds, HasKnownDdsSelection(dds) ? disabled : null);
+        }
+
+        private void ApplyGpuDisplayState(bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)
+        {
+            IsBiosDiscreteGpuActive = biosDiscrete;
+            NvidiaDisplayDisabled = nvidiaDisabled;
+            ApplyDdsStatus(dds);
         }
 
         private DdsStatus? ReadLiveDdsStatus()
@@ -122,7 +146,7 @@ namespace PreySense.Frontend.ViewModels
                 { IsSupported: true, KmdResponse: 0, ActiveMux: DdsActiveMux.Optimus } => 0,
                 _ => -1
             };
-            GpuMuxModeName = GetGpuModeName(ActiveGpuMuxMode);
+            GpuMuxModeName = IsGpuIgpuOnlyActive ? "iGPU Only" : GetGpuModeName(ActiveGpuMuxMode);
         }
 
         private static string GetGpuModeName(int mode) => mode switch
@@ -148,6 +172,11 @@ namespace PreySense.Frontend.ViewModels
         [RelayCommand]
         public async Task SetGpuMuxModeAsync(object? muxParam)
         {
+            if (muxParam is string mode && mode == "igpu")
+            {
+                await ApplyIgpuOnlyAsync();
+                return;
+            }
             int muxVal = muxParam switch
             {
                 int i => i,
@@ -180,7 +209,24 @@ namespace PreySense.Frontend.ViewModels
             try
             {
                 using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
+                bool restoringNvidia = IsGpuIgpuOnlyActive || await Task.Run(_hw.ReadNvidiaDisplayDisabled) == true;
+                if (restoringNvidia)
+                {
+                    if (!await Task.Run(() => _hw.SetNvidiaDisplayEnabled(true)) ||
+                        !await WaitForNvidiaDisplayStateAsync(disabled: false))
+                    {
+                        DiagnosticMessage = "Windows did not confirm re-enabling the NVIDIA GPU.";
+                        return;
+                    }
+                    NvidiaDisplayDisabled = false;
+                    ApplyDdsStatus(null);
+                }
                 var current = await Task.Run(ReadLiveDdsStatus);
+                for (int attempt = 0; restoringNvidia && !HasKnownDdsSelection(current) && attempt < 12; attempt++)
+                {
+                    await Task.Delay(250);
+                    current = await Task.Run(ReadLiveDdsStatus);
+                }
                 if (!HasKnownDdsSelection(current) && await Task.Run(ReadFirmwareDiscrete))
                 {
                     IsBiosDiscreteGpuActive = true;
@@ -201,6 +247,7 @@ namespace PreySense.Frontend.ViewModels
                     // Auto may currently route through either GPU. Do not reset its MUX
                     // to the Optimus base or COMMIT an unchanged live driver preference.
                     ApplyDdsStatus(current);
+                    if (restoringNvidia) await Task.Run(_hw.RefreshGpuAdapter);
                     if (persistPreference) SaveGpuModePreference(muxVal);
                     DiagnosticMessage = $"GPU mode already set to {GetGpuModeName(muxVal)}.";
                     return;
@@ -256,7 +303,7 @@ namespace PreySense.Frontend.ViewModels
         [RelayCommand]
         public async Task SetBiosDiscreteGpuAsync()
         {
-            if (IsBiosDiscreteGpuActive)
+            if (IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive)
                 return;
 
             await SetBiosGpuModeAsync(
@@ -266,13 +313,95 @@ namespace PreySense.Frontend.ViewModels
                 " • Hardware Display MUX");
         }
 
+        private async Task ApplyIgpuOnlyAsync()
+        {
+            if (!ShowIgpuOnlyTile || IsGpuIgpuOnlyActive ||
+                System.Threading.Interlocked.CompareExchange(ref _gpuSwitchInProgress, 1, 0) != 0)
+                return;
+
+            System.Threading.Interlocked.Increment(ref _gpuDisplayRevision);
+            IsBusy = true;
+            var previousRenderMode = System.Windows.Media.RenderOptions.ProcessRenderMode;
+            try
+            {
+                using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
+                var current = await Task.Run(ReadGpuDisplayState);
+                if (current.biosDiscrete || current.nvidiaDisabled != false || !HasKnownDdsSelection(current.dds))
+                {
+                    DiagnosticMessage = "iGPU Only requires a working NVIDIA Advanced Optimus connection.";
+                    return;
+                }
+                if (await Task.Run(_hw.HasDdsBlockers))
+                {
+                    DiagnosticMessage = "Close apps blocking the GPU switch, then try again.";
+                    return;
+                }
+                if (_hw is ProductionHardwareService && !ConfirmGpuChange(
+                    "Switching to iGPU Only disables the NVIDIA GPU in Windows. Displays connected to it may disconnect. Select Auto to re-enable it.",
+                    "PreySense • iGPU Only", " • iGPU Only", "Switch"))
+                    return;
+
+                System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+                if (System.Windows.Application.Current != null)
+                    await _dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                if (_hw is ProductionHardwareService) await Task.Run(NvmlHelper.Shutdown);
+                if (current.dds?.Matches(DdsDisplayMode.Optimus) != true)
+                {
+                    var (success, message) = await Task.Run(() => _hw.SetDdsMode(DdsDisplayMode.Optimus));
+                    if (!success)
+                    {
+                        DiagnosticMessage = $"Could not route the display through Optimus: {message}";
+                        return;
+                    }
+                    DdsStatus? confirmed = null;
+                    for (int attempt = 0; attempt < 20; attempt++)
+                    {
+                        confirmed = await Task.Run(ReadLiveDdsStatus);
+                        if (confirmed?.Matches(DdsDisplayMode.Optimus) == true) break;
+                        await Task.Delay(250);
+                    }
+                    ApplyDdsStatus(confirmed);
+                    if (confirmed?.Matches(DdsDisplayMode.Optimus) != true)
+                    {
+                        DiagnosticMessage = "Optimus routing was not confirmed. The NVIDIA GPU remains enabled.";
+                        return;
+                    }
+                }
+                if (!await Task.Run(() => _hw.SetNvidiaDisplayEnabled(false)) ||
+                    !await WaitForNvidiaDisplayStateAsync(disabled: true))
+                {
+                    DiagnosticMessage = "Windows did not confirm disabling the NVIDIA GPU.";
+                    return;
+                }
+                ApplyGpuDisplayState(false, null, true);
+                DiagnosticMessage = "GPU mode set to iGPU Only.";
+            }
+            catch (Exception ex) { DiagnosticMessage = $"GPU mode error: {ex.Message}"; }
+            finally
+            {
+                System.Windows.Media.RenderOptions.ProcessRenderMode = previousRenderMode;
+                IsBusy = false;
+                System.Threading.Volatile.Write(ref _gpuSwitchInProgress, 0);
+            }
+        }
+
+        private async Task<bool> WaitForNvidiaDisplayStateAsync(bool disabled)
+        {
+            for (int attempt = 0; attempt < 12; attempt++)
+            {
+                if (await Task.Run(_hw.ReadNvidiaDisplayDisabled) == disabled) return true;
+                await Task.Delay(250);
+            }
+            return false;
+        }
+
         private Task RestoreBiosAutomaticAsync() => SetBiosGpuModeAsync(
             AcerWmi.GpuMux.Automatic, "Would you like to switch to Auto and restart now?",
             "PreySense • Auto", " • Auto");
 
         private async Task SetBiosGpuModeAsync(int muxMode, string message, string title, string subtitle)
         {
-            if (!ConfirmGpuRestart(message, title, subtitle))
+            if (!ConfirmGpuChange(message, title, subtitle))
                 return;
 
             IsBusy = true;
@@ -301,32 +430,30 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
-        private static bool ConfirmGpuRestart(string message, string title, string subtitle)
+        internal Func<bool>? GpuChangeConfirmer { get; set; }
+
+        private bool ConfirmGpuChange(string message, string title, string subtitle, string confirmText = "Apply & Restart Now")
         {
+            if (GpuChangeConfirmer is not null)
+                return GpuChangeConfirmer();
+
             if (System.Windows.Application.Current?.Dispatcher == null)
                 return false;
 
             bool? dialogResult = false;
             void Show()
             {
-                bool previousAutoHideSuppression = App.SuppressAutoHide;
-                App.SuppressAutoHide = true;
-                try
+                var dialog = new Views.CustomModalDialog
                 {
-                    var dialog = new Views.CustomModalDialog
-                    {
-                        Owner = System.Windows.Application.Current?.MainWindow,
-                        Title = title,
-                        HeaderSubtitle = subtitle,
-                        Message = message,
-                        ConfirmText = "Apply & Restart Now"
-                    };
-                    dialogResult = dialog.ShowDialog();
-                }
-                finally
-                {
-                    App.SuppressAutoHide = previousAutoHideSuppression;
-                }
+                    Owner = System.Windows.Application.Current?.Windows.OfType<Window>()
+                        .FirstOrDefault(w => w.IsActive)
+                        ?? System.Windows.Application.Current?.MainWindow,
+                    Title = title,
+                    HeaderSubtitle = subtitle,
+                    Message = message,
+                    ConfirmText = confirmText
+                };
+                dialogResult = dialog.ShowDialog();
             }
 
             if (System.Windows.Application.Current.Dispatcher.CheckAccess())

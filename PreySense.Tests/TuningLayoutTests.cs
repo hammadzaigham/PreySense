@@ -6,14 +6,15 @@ namespace PreySense.Tests;
 public class TuningLayoutTests
 {
     [TestMethod]
-    public void GpuPowerVisibilityToggleDoesNotRequireAProbe()
+    public void TuningSettingsWindowOmitsRemovedVisibilityTogglesAndKeepsAdapterSlider()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "PreySense.slnx"))) root = root.Parent;
         Assert.IsNotNull(root);
         var document = XDocument.Load(Path.Combine(root.FullName, "PreySense.Frontend", "Views", "TuningSettingsWindow.xaml"));
-        var toggle = document.Descendants().Single(e => (string?)e.Attribute("Title") == "Show GPU Power Limit Control");
-        Assert.IsNull(toggle.Attribute("IsEnabled"));
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        Assert.IsFalse(document.Descendants().Any(e => (string?)e.Attribute("Title") is "{loc:Translate Show_CPU_Boost_Tuning}" or "{loc:Translate Show_CPU_Power_Limit_Control}" or "{loc:Translate Show_GPU_Power_Limit_Control}"));
+        Assert.IsTrue(document.Descendants().Any(e => (string?)e.Attribute(x + "Name") == "AdapterPowerLimitSlider"));
     }
 
     [TestMethod]
@@ -31,5 +32,41 @@ public class TuningLayoutTests
         var tau = document.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "LabelTau");
         Assert.AreEqual("{DynamicResource SettingValueStyle}", (string?)tau.Attribute("Style"));
         Assert.IsNull(tau.Attribute("Foreground"), "A local foreground would override the shared disabled color.");
+    }
+
+    [TestMethod]
+    public void TuningSectionsCollapseToHeaderRowWhenOverrideSwitchesAreOff()
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !File.Exists(Path.Combine(root.FullName, "PreySense.slnx"))) root = root.Parent;
+        Assert.IsNotNull(root);
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+
+        var tuningDoc = XDocument.Load(Path.Combine(root.FullName, "PreySense.Frontend", "Views", "ModeSettingsWindow.xaml"));
+        foreach (var (panelName, switchName) in new[]
+        {
+            ("CpuBoostPanel", "SwitchApplyCpuBoost"),
+            ("CpuLimitsPanel", "SwitchApplyCpuLimits"),
+            ("GpuCapPanel", "SwitchApplyGpuLimits")
+        })
+        {
+            var panel = tuningDoc.Descendants().Single(e => (string?)e.Attribute(x + "Name") == panelName);
+            string? vis = (string?)panel.Attribute("Visibility");
+            Assert.IsNotNull(vis, $"{panelName} must bind Visibility to {switchName}.");
+            Assert.Contains($"ElementName={switchName}", vis);
+            Assert.Contains("BoolToVis", vis);
+        }
+
+        var gameConfigDoc = XDocument.Load(Path.Combine(root.FullName, "PreySense.Frontend", "Views", "GameConfigWindow.xaml"));
+        foreach (var switchName in new[] { "CpuBoostSwitch", "CpuLimitsSwitch", "GpuLimitsSwitch" })
+        {
+            Assert.IsTrue(
+                gameConfigDoc.Descendants().Any(e =>
+                {
+                    string? vis = (string?)e.Attribute("Visibility");
+                    return vis is not null && vis.Contains($"ElementName={switchName}") && vis.Contains("BoolToVis");
+                }),
+                $"GameConfigWindow must collapse controls for {switchName} when off.");
+        }
     }
 }

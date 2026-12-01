@@ -10,7 +10,9 @@ public partial class MainViewModel
     private int _usbChargingCutoffPercent;
     private bool _usbChargingBusy;
     private string _usbChargingStatus = string.Empty;
-    public string UsbChargingStatus => LocalizationService.Translate(_usbChargingStatus);
+    public string UsbChargingStatus => string.IsNullOrEmpty(_usbChargingStatus)
+        ? string.Empty
+        : LocalizationService.Get(_usbChargingStatus);
     public bool CanChangeUsbCharging => !_usbChargingBusy;
     public int UsbChargingCutoffPercent => _usbChargingCutoffPercent;
 
@@ -31,8 +33,8 @@ public partial class MainViewModel
         }
         catch (Exception ex)
         {
-            SetUsbChargingStatus("USB charging: —.");
-            DiagnosticMessage = "USB power-off charging: —. " + ex.Message;
+            SetUsbChargingStatus("USB_charging");
+            DiagnosticMessage = LocalizationService.Get("USB_charging") + " " + ex.Message;
         }
         finally
         {
@@ -53,7 +55,7 @@ public partial class MainViewModel
         }
         catch
         {
-            SetUsbChargingStatus("USB charging: —.");
+            SetUsbChargingStatus("USB_charging");
             throw;
         }
     }

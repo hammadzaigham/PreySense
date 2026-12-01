@@ -107,4 +107,23 @@ public class GameLauncherAndMatcherTests
         // Disabled profile ignored
         Assert.IsNull(matcher.Match(@"D:\Games\Disabled\disabled.exe"));
     }
+
+    [TestMethod]
+    public void NormalizeLaunchTargetOverrideCollapsesDuplicateExeAndPreservesOverrides()
+    {
+        const string exe = @"D:\Games\Alpha\game.exe";
+
+        Assert.IsNull(PreySense.Frontend.Views.GameConfigWindow.NormalizeLaunchTargetOverride(null, exe));
+        Assert.IsNull(PreySense.Frontend.Views.GameConfigWindow.NormalizeLaunchTargetOverride("   ", exe));
+        Assert.IsNull(PreySense.Frontend.Views.GameConfigWindow.NormalizeLaunchTargetOverride(exe, exe));
+        Assert.IsNull(PreySense.Frontend.Views.GameConfigWindow.NormalizeLaunchTargetOverride(@"d:\games\alpha\GAME.EXE", exe));
+        Assert.IsNull(PreySense.Frontend.Views.GameConfigWindow.NormalizeLaunchTargetOverride(@"D:\Games\Alpha\bin\..\game.exe", exe));
+
+        Assert.AreEqual("steam://rungameid/12345",
+            PreySense.Frontend.Views.GameConfigWindow.NormalizeLaunchTargetOverride("steam://rungameid/12345", exe));
+        Assert.AreEqual("com.epicgames.launcher://apps/app-1?action=launch",
+            PreySense.Frontend.Views.GameConfigWindow.NormalizeLaunchTargetOverride("com.epicgames.launcher://apps/app-1?action=launch", exe));
+        Assert.AreEqual(@"D:\Games\Alpha\launcher.exe",
+            PreySense.Frontend.Views.GameConfigWindow.NormalizeLaunchTargetOverride(@"D:\Games\Alpha\launcher.exe", exe));
+    }
 }

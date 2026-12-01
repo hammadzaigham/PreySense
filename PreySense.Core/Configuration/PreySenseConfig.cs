@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Linq;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using PreySense.Mode;
 
@@ -19,7 +20,8 @@ namespace PreySense.Core.Configuration
         [JsonExtensionData]
         public Dictionary<string, System.Text.Json.JsonElement>? AdditionalSettings { get; set; }
 
-        public const int CurrentSchemaVersion = 2;
+        /// <summary>v3 stores the DPAPI-protected SteamGridDB API key in preysense.json. Upgrade baseline: public v3.1.6 SchemaVersion 2.</summary>
+        public const int CurrentSchemaVersion = 3;
 
         /// <summary>Schema version of the configuration file.</summary>
         public int SchemaVersion { get; set; } = CurrentSchemaVersion;
@@ -69,43 +71,72 @@ namespace PreySense.Core.Configuration
 
     public sealed class GamesConfig
     {
+        public bool Enabled { get; set; } = true;
         public bool ShowPerformanceModeControl { get; set; } = true;
         public bool ShowCpuBoostControl { get; set; } = true;
         public bool ShowCpuPowerLimitControl { get; set; } = true;
         public bool ShowGpuPowerLimitControl { get; set; } = true;
         public List<string> ScanDirectories { get; set; } = new();
         public bool ArtworkCacheEnabled { get; set; } = true;
-        public bool EnableGameBarIpc { get; set; } = true;
+
+        /// <summary>
+        /// Decrypted SteamGridDB API key for in-memory use and legacy JSON loads.
+        /// Never written to disk by <see cref="ConfigurationService"/>; prefer <see cref="SteamGridDbApiKeyProtected"/>.
+        /// </summary>
         public string? SteamGridDbApiKey { get; set; }
+
+        /// <summary>Windows DPAPI (CurrentUser) protected SteamGridDB API key, Base64-encoded for JSON storage.</summary>
+        public string? SteamGridDbApiKeyProtected { get; set; }
+
         public List<GameProfile> Profiles { get; set; } = new();
 
         public GamesConfig Clone() => new()
         {
+            Enabled = Enabled,
             ShowPerformanceModeControl = ShowPerformanceModeControl,
             ShowCpuBoostControl = ShowCpuBoostControl,
             ShowCpuPowerLimitControl = ShowCpuPowerLimitControl,
             ShowGpuPowerLimitControl = ShowGpuPowerLimitControl,
             ScanDirectories = ScanDirectories?.ToList() ?? new(),
             ArtworkCacheEnabled = ArtworkCacheEnabled,
-            EnableGameBarIpc = EnableGameBarIpc,
             SteamGridDbApiKey = SteamGridDbApiKey,
+            SteamGridDbApiKeyProtected = SteamGridDbApiKeyProtected,
             Profiles = Profiles?.Select(p => p?.Copy()!).ToList() ?? new()
         };
     }
 
-    [JsonConverter(typeof(JsonStringEnumConverter<ApplicationTheme>))]
-    public enum ApplicationTheme { Dark, Light, Glass }
+    [JsonConverter(typeof(ApplicationThemeJsonConverter))]
+    public enum ApplicationTheme { Dark, Light, Glass, Charcoal, Graphite, Midnight, Predator, Nord, Mocha }
+
+    public sealed class ApplicationThemeJsonConverter : JsonConverter<ApplicationTheme>
+    {
+        public override ApplicationTheme Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int numeric))
+                return Enum.IsDefined((ApplicationTheme)numeric) ? (ApplicationTheme)numeric : ApplicationTheme.Dark;
+
+            string? raw = reader.GetString();
+            if (string.IsNullOrWhiteSpace(raw))
+                return ApplicationTheme.Dark;
+            return Enum.TryParse<ApplicationTheme>(raw, ignoreCase: true, out var parsed) ? parsed : ApplicationTheme.Dark;
+        }
+
+        public override void Write(Utf8JsonWriter writer, ApplicationTheme value, JsonSerializerOptions options) =>
+            writer.WriteStringValue(value.ToString());
+    }
 
     public sealed class GeneralConfig
     {
         /// <summary>UI Language code (e.g., 'en-US', 'zh-CN', 'hi-IN', 'es-ES', 'fr-FR', 'tr-TR').</summary>
         public string Language { get; set; } = "en-US";
 
-        /// <summary>Selected appearance. Defaults to Dark when null.</summary>
-        public ApplicationTheme? Theme { get; set; }
+        /// <summary>Selected built-in appearance. Defaults to true-black Dark.</summary>
+        public ApplicationTheme? Theme { get; set; } = ApplicationTheme.Dark;
 
         /// <summary>Whether hardware tuning controls are enabled.</summary>
         public bool HardwareTuningEnabled { get; set; } = false;
+
+        public DateTimeOffset? LastUpdateCheckUtc { get; set; }
 
         public string? SkippedUpdateVersion { get; set; }
 

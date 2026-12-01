@@ -8,6 +8,81 @@ namespace PreySense.Tests;
 public class ThemeConfigurationTests
 {
     [TestMethod]
+    public void LegacyThemeNames_FallBackSafelyOnDeserialization()
+    {
+        var amoled = JsonSerializer.Deserialize<GeneralConfig>("""{"Theme":"AMOLED"}""")!;
+        var customApp = JsonSerializer.Deserialize<GeneralConfig>("""{"Theme":"Custom","CustomTheme":{"Background":"#111111"}}""")!;
+        var customOverlay = JsonSerializer.Deserialize<OverlayConfig>("""{"Theme":"Custom","CustomTheme":{"Background":"#111111"}}""")!;
+        var amoledOverlay = JsonSerializer.Deserialize<OverlayConfig>("""{"Theme":"AMOLED"}""")!;
+        Assert.AreEqual(ApplicationTheme.Dark, amoled.Theme);
+        Assert.AreEqual(ApplicationTheme.Dark, customApp.Theme);
+        Assert.AreEqual(OverlayTheme.Dark, customOverlay.Theme);
+        Assert.AreEqual(OverlayTheme.Dark, amoledOverlay.Theme);
+        Assert.AreEqual("#000000", ThemePalettes.Overlay(OverlayTheme.Dark)!.Background);
+        Assert.IsNull(typeof(GeneralConfig).GetProperty("CustomTheme"));
+        Assert.IsNull(typeof(OverlayConfig).GetProperty("CustomTheme"));
+    }
+
+    [TestMethod]
+    public void UnknownSystemThemePreferenceLoadsAndIsSavedAsDark()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"PreySenseTheme-{Guid.NewGuid():N}.json");
+        try
+        {
+            File.WriteAllText(path, """{"SchemaVersion":3,"General":{"Theme":"System"},"Overlay":{"Theme":"MatchApplication"}}""");
+            var loaded = new ConfigurationService(path).GetCurrent();
+            Assert.AreEqual(3, loaded.SchemaVersion);
+            Assert.AreEqual(ApplicationTheme.Dark, loaded.General.Theme);
+            Assert.AreEqual(OverlayTheme.MatchApplication, loaded.Overlay.Theme);
+            using var document = JsonDocument.Parse(File.ReadAllText(path));
+            Assert.AreEqual("Dark", document.RootElement.GetProperty("General").GetProperty("Theme").GetString());
+            Assert.AreEqual("#000000", ThemePalettes.Overlay(OverlayTheme.MatchApplication, loaded.General)!.Background);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [TestMethod]
+    public void ApplicationPresets_HaveReadableTextOnSemanticSurfaces()
+    {
+        foreach (var theme in Enum.GetValues<ApplicationTheme>())
+        {
+            var palette = ThemePalettes.Application(theme);
+            Assert.IsTrue(palette.IsValid(), theme.ToString());
+            foreach (string background in new[] { palette.Background, palette.Surface, palette.Control })
+            foreach (string foreground in new[] { palette.Text, palette.Secondary })
+                Assert.IsGreaterThanOrEqualTo(4.5, Contrast(background, foreground), $"{theme}: {foreground} over {background}");
+        }
+    }
+
+    [TestMethod]
+    public void OverlayPresets_HaveReadableTextOnTheirOpaqueBackground()
+    {
+        foreach (var theme in Enum.GetValues<OverlayTheme>())
+        {
+            var palette = ThemePalettes.Overlay(theme, new GeneralConfig());
+            if (palette is null) continue;
+            Assert.IsTrue(palette.IsValid(), theme.ToString());
+            foreach (string foreground in new[] { palette.Text, palette.Label, palette.Accent })
+                Assert.IsGreaterThanOrEqualTo(4.5, Contrast(palette.Background, foreground), $"{theme}: {foreground}");
+        }
+    }
+
+    private static double Contrast(string first, string second)
+    {
+        static double Luminance(string hex)
+        {
+            double Linear(int index)
+            {
+                double value = Convert.ToByte(hex.Substring(index, 2), 16) / 255d;
+                return value <= 0.04045 ? value / 12.92 : Math.Pow((value + 0.055) / 1.055, 2.4);
+            }
+            return 0.2126 * Linear(1) + 0.7152 * Linear(3) + 0.0722 * Linear(5);
+        }
+        double a = Luminance(first), b = Luminance(second);
+        return (Math.Max(a, b) + 0.05) / (Math.Min(a, b) + 0.05);
+    }
+
+    [TestMethod]
     public void Glass_RoundTripsByName()
     {
         var json = JsonSerializer.Serialize(new GeneralConfig { Theme = ApplicationTheme.Glass });

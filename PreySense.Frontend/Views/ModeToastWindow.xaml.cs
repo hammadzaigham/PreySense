@@ -96,15 +96,22 @@ namespace PreySense.Frontend.Views
             {
                 Opacity = 0;
                 ToastSlide.Y = ToastSlideOffsetY;
-                UpdateLayout();
-                PositionOnMainWindowMonitor();
+                // The first Show creates and measures the window while it is still transparent.
                 Show();
             }
 
             UpdateLayout();
             PositionOnMainWindowMonitor();
 
-            var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+            if (!SystemParameters.ClientAreaAnimation)
+            {
+                Opacity = 1.0;
+                ToastSlide.Y = 0.0;
+                _hideTimer.Start();
+                return;
+            }
+
+            var ease = Services.Motion.EaseOut;
             var fadeIn = new DoubleAnimation(startOpacity, 1.0, FadeInDuration) { EasingFunction = ease };
             var slideIn = new DoubleAnimation(startY, 0.0, FadeInDuration) { EasingFunction = ease };
             fadeIn.Completed += (_, _) =>
@@ -119,8 +126,16 @@ namespace PreySense.Frontend.Views
         private void OnHideTimerTick(object? sender, EventArgs e)
         {
             _hideTimer.Stop();
+            if (!SystemParameters.ClientAreaAnimation)
+            {
+                ClearAnimations();
+                Opacity = 0;
+                ToastSlide.Y = 0;
+                Hide();
+                return;
+            }
             long generation = _displayGeneration;
-            var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
+            var ease = Services.Motion.EaseIn;
             var fadeOut = new DoubleAnimation(Opacity, 0, FadeOutDuration) { EasingFunction = ease };
             var slideOut = new DoubleAnimation(ToastSlide.Y, 4.0, FadeOutDuration) { EasingFunction = ease };
             fadeOut.Completed += (_, _) =>

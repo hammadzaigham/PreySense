@@ -1,4 +1,6 @@
+using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using PreySense.Frontend.Localization;
 using PreySense.Frontend.Services;
 
 namespace PreySense.Tests;
@@ -7,86 +9,106 @@ namespace PreySense.Tests;
 [DoNotParallelize]
 public class LocalizationTests
 {
-    [TestMethod]
-    public void CurrentXamlAndTelemetryLabels_HaveTranslationsInEveryLanguage()
+    private static readonly string[] Cultures = ["zh-CN", "hi-IN", "es-ES", "fr-FR", "tr-TR"];
+
+    private static string LocalizationDir
     {
-        string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "PreySense.Frontend"));
-        var labels = new HashSet<string>();
-        foreach (string file in Directory.EnumerateFiles(root, "*.xaml", SearchOption.AllDirectories))
+        get
         {
-            if (file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar) ||
-                file.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar)) continue;
-            var document = System.Xml.Linq.XDocument.Load(file);
-            foreach (var attribute in document.Descendants().Attributes())
-            {
-                if (attribute.Name.LocalName is not ("Title" or "Text" or "Content" or "Header" or "ActionText" or "LeftText" or "RightText" or "Subtitle")) continue;
-                string value = attribute.Value;
-                if (value.StartsWith('{') || value.StartsWith("PreySense") || !System.Text.RegularExpressions.Regex.IsMatch(value, "[a-zA-Z]{2}")) continue;
-                if (value is "CPU" or "GPU" or "—" or "MHz" or "RPM" or "W" or "V" or "GB" or "MT/s") continue;
-                labels.Add(value);
-            }
+            string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "PreySense.Frontend", "Localization"));
+            Assert.IsTrue(Directory.Exists(root), $"Missing localization folder: {root}");
+            return root;
         }
-        labels.UnionWith(new[] { "Run on Startup", "Slot {0}", "Show graph", "Applied and read back successfully.", "Could not apply." });
-        foreach (string language in new[] { "zh-CN", "hi-IN", "es-ES", "fr-FR", "tr-TR" })
+    }
+
+    private static Dictionary<string, string> ReadResx(string path)
+    {
+        var doc = XDocument.Load(path);
+        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var data in doc.Root!.Elements("data"))
         {
-            var table = UiText.For(language)!;
-            foreach (string label in labels)
-                Assert.IsTrue(table.ContainsKey(label), $"{language}: missing {label}");
-            foreach (var entry in table)
+            string? name = data.Attribute("name")?.Value;
+            if (string.IsNullOrEmpty(name)) continue;
+            string value = data.Element("value")?.Value ?? string.Empty;
+            Assert.IsFalse(map.ContainsKey(name), $"Duplicate resource key: {name} in {Path.GetFileName(path)}");
+            map[name] = value;
+        }
+        return map;
+    }
+
+    [TestMethod]
+    public void Resx_Files_HaveMatchingKeysAndPlaceholders()
+    {
+        var english = ReadResx(Path.Combine(LocalizationDir, "Strings.resx"));
+        Assert.IsGreaterThan(100, english.Count, "Expected a substantial English resource set.");
+
+        foreach (string culture in Cultures)
+        {
+            var localized = ReadResx(Path.Combine(LocalizationDir, $"Strings.{culture}.resx"));
+            foreach (string key in english.Keys)
+                Assert.IsTrue(localized.ContainsKey(key), $"{culture}: missing key {key}");
+            foreach (string key in localized.Keys)
+                Assert.IsTrue(english.ContainsKey(key), $"{culture}: unexpected key {key}");
+
+            foreach (var (key, enValue) in english)
             {
-                Assert.IsFalse(string.IsNullOrWhiteSpace(entry.Value), $"{language}: empty {entry.Key}");
-                var placeholders = System.Text.RegularExpressions.Regex.Matches(entry.Key, @"\{\d+[^}]*\}").Select(m => m.Value).Order().ToArray();
-                var translated = System.Text.RegularExpressions.Regex.Matches(entry.Value, @"\{\d+[^}]*\}").Select(m => m.Value).Order().ToArray();
-                CollectionAssert.AreEqual(placeholders, translated, $"{language}: placeholders {entry.Key}");
+                string tr = localized[key];
+                Assert.IsFalse(string.IsNullOrWhiteSpace(tr), $"{culture}: empty {key}");
+                var enPlaceholders = Regex.Matches(enValue, @"\{\d+[^}]*\}").Select(m => m.Value).Order().ToArray();
+                var trPlaceholders = Regex.Matches(tr, @"\{\d+[^}]*\}").Select(m => m.Value).Order().ToArray();
+                CollectionAssert.AreEqual(enPlaceholders, trPlaceholders, $"{culture}: placeholders {key}");
             }
         }
     }
 
     [TestMethod]
-    public void Test_Five_Languages_Translate_Labels_And_Dialogs()
+    public void ResourceManager_FallsBackAndSwitchesAtRuntime()
     {
         string previous = LocalizationService.CurrentLanguage;
         try
         {
             LocalizationService.SetLanguage("en-US", persist: false);
-            Assert.AreEqual("Quit", LocalizationService.Translate("Quit"));
-            Assert.AreEqual("PreySense • Lighting", LocalizationService.Translate("PreySense • Lighting"));
+            Assert.AreEqual("Quit", LocalizationService.Get("Quit"));
+            Assert.AreEqual("PreySense • Lighting", LocalizationService.WindowTitle("Lighting"));
             Assert.AreEqual(0, LocalizationService.LanguageIndex);
 
             LocalizationService.SetLanguage("zh-CN", persist: false);
-            Assert.AreEqual("退出", LocalizationService.Translate("Quit"));
-            Assert.AreEqual("电池充电限制", LocalizationService.Translate("Battery Charge Limit"));
-            Assert.AreEqual("Optimus", LocalizationService.Translate("Optimus"));
-            Assert.AreEqual("关闭", LocalizationService.Translate("Off"));
-            Assert.AreEqual("无", LocalizationService.Translate("None"));
-            Assert.AreEqual("PreySense • 灯光", LocalizationService.Translate("PreySense • Lighting"));
-            Assert.AreEqual(" • 硬件显示切换", LocalizationService.Translate(" • Hardware Display MUX"));
-            Assert.AreEqual("正在读取节能…", LocalizationService.Format("Reading {0}...", LocalizationService.Translate("Eco")));
+            Assert.AreEqual("退出", LocalizationService.Get("Quit"));
+            Assert.AreEqual("电池充电限制", LocalizationService.Get("Battery_Charge_Limit"));
+            Assert.AreEqual("Optimus", LocalizationService.Get("Optimus"));
+            Assert.AreEqual("关闭", LocalizationService.Get("Off"));
+            Assert.AreEqual("无", LocalizationService.Get("None"));
+            Assert.AreEqual("PreySense • 灯光", LocalizationService.WindowTitle("Lighting"));
+            Assert.AreEqual(" • 硬件显示切换", LocalizationService.WindowSubtitle("Hardware_Display_MUX"));
+            Assert.AreEqual("正在读取节能…", LocalizationService.Format("Reading_0", LocalizationService.Get("Eco")));
             Assert.AreEqual(1, LocalizationService.LanguageIndex);
 
             LocalizationService.SetLanguage("hi-IN", persist: false);
-            Assert.AreEqual("बाहर निकलें", LocalizationService.Translate("Quit"));
-            Assert.AreNotEqual("Quit", LocalizationService.Translate("Battery Charge Limit"));
+            Assert.AreEqual("बाहर निकलें", LocalizationService.Get("Quit"));
+            Assert.AreNotEqual("Battery Charge Limit", LocalizationService.Get("Battery_Charge_Limit"));
             Assert.AreEqual(2, LocalizationService.LanguageIndex);
 
             LocalizationService.SetLanguage("es-ES", persist: false);
-            Assert.AreEqual("Salir", LocalizationService.Translate("Quit"));
-            Assert.AreEqual("Límite de carga de batería", LocalizationService.Translate("Battery Charge Limit"));
+            Assert.AreEqual("Salir", LocalizationService.Get("Quit"));
+            Assert.AreEqual("Límite de carga de batería", LocalizationService.Get("Battery_Charge_Limit"));
             Assert.AreEqual("¿Restablecer Equilibrado a los ajustes de fábrica y aplicarlos ahora?",
-                LocalizationService.Format("Reset {0} to factory power settings and apply them now?", LocalizationService.Translate("Balanced")));
+                LocalizationService.Format("Reset_0_to_factory_power_settings_and_apply_them_now", LocalizationService.Get("Balanced")));
             Assert.AreEqual(3, LocalizationService.LanguageIndex);
 
             LocalizationService.SetLanguage("fr-FR", persist: false);
-            Assert.AreEqual("Quitter", LocalizationService.Translate("Quit"));
-            Assert.AreEqual("Limite de charge de batterie", LocalizationService.Translate("Battery Charge Limit"));
-            Assert.AreEqual("PreySense • Éclairage", LocalizationService.Translate("PreySense • Lighting"));
+            Assert.AreEqual("Quitter", LocalizationService.Get("Quit"));
+            Assert.AreEqual("Limite de charge de batterie", LocalizationService.Get("Battery_Charge_Limit"));
+            Assert.AreEqual("PreySense • Éclairage", LocalizationService.WindowTitle("Lighting"));
             Assert.AreEqual(4, LocalizationService.LanguageIndex);
 
             LocalizationService.SetLanguage("tr-TR", persist: false);
-            Assert.AreEqual("Çıkış", LocalizationService.Translate("Quit"));
-            Assert.AreEqual("Pil Şarj Sınırı", LocalizationService.Translate("Battery Charge Limit"));
-            Assert.AreEqual("PreySense • Aydınlatma", LocalizationService.Translate("PreySense • Lighting"));
+            Assert.AreEqual("Çıkış", LocalizationService.Get("Quit"));
+            Assert.AreEqual("Pil Şarj Sınırı", LocalizationService.Get("Battery_Charge_Limit"));
+            Assert.AreEqual("PreySense • Aydınlatma", LocalizationService.WindowTitle("Lighting"));
             Assert.AreEqual(5, LocalizationService.LanguageIndex);
+
+            // Missing key falls back to the key name (and English file value when culture lacks a satellite entry).
+            Assert.AreEqual("Missing_Key_That_Does_Not_Exist", LocalizationService.Get("Missing_Key_That_Does_Not_Exist"));
 
             Assert.AreEqual("en-US", LocalizationService.Normalize("en-GB"));
             Assert.AreEqual("zh-CN", LocalizationService.Normalize("zh-CN"));
@@ -98,6 +120,117 @@ public class LocalizationTests
         }
         finally
         {
+            LocalizationService.SetLanguage(previous, persist: false);
+        }
+    }
+
+    [TestMethod]
+    public void StronglyTyped_Strings_Match_ResourceManager()
+    {
+        string previous = LocalizationService.CurrentLanguage;
+        try
+        {
+            LocalizationService.SetLanguage("en-US", persist: false);
+            Assert.AreEqual(Strings.Get("Fans"), Strings.Fans);
+            LocalizationService.SetLanguage("zh-CN", persist: false);
+            Assert.AreEqual(Strings.Get("Fans"), Strings.Fans);
+            Assert.AreNotEqual("Fans", Strings.Fans);
+        }
+        finally
+        {
+            LocalizationService.SetLanguage(previous, persist: false);
+        }
+    }
+
+    [TestMethod]
+    public void Xaml_Loc_Bindings_Reference_Known_Keys()
+    {
+        var english = ReadResx(Path.Combine(LocalizationDir, "Strings.resx"));
+        string frontend = Path.GetFullPath(Path.Combine(LocalizationDir, ".."));
+        var unknown = new SortedSet<string>(StringComparer.Ordinal);
+        foreach (string file in Directory.EnumerateFiles(frontend, "*.xaml", SearchOption.AllDirectories))
+        {
+            if (file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") ||
+                file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+                continue;
+            foreach (Match m in Regex.Matches(File.ReadAllText(file), @"\{loc:Translate\s+([A-Za-z_][A-Za-z0-9_]*)\}"))
+            {
+                string key = m.Groups[1].Value;
+                if (!english.ContainsKey(key))
+                    unknown.Add($"{Path.GetFileName(file)}: {key}");
+            }
+        }
+        Assert.IsEmpty(unknown, "Unknown loc keys:\n" + string.Join("\n", unknown));
+    }
+
+    [TestMethod]
+    public void Hardcoded_UserFacing_Xaml_Strings_Are_Explicitly_Allowed_Or_Localized()
+    {
+        // Detect leftover English literals in common UI attributes. Technical tokens and brand stay allowed.
+        var allowExact = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "PreySense", "CPU", "GPU", "FPS", "RPM", "MHz", "GB", "W", "V", "MT/s", "PL1", "PL2",
+            "Dark", "Light", "Glass", "Grey", "White", "Auto", "Max", "Manual", "Off", "On",
+            "Horizontal", "Vertical", "Custom", "None", "Optimus", "▲", "▼", "—", "•", "%",
+            "0%", "50%", "80%", "100%", "True", "False", "NaN",
+        };
+        var allowContains = new[]
+        {
+            "{", "x:", "Binding", "StaticResource", "DynamicResource", "loc:Translate",
+            "Lucide.", "PreySense", "http", "pack:", "clr-namespace",
+        };
+
+        string frontend = Path.GetFullPath(Path.Combine(LocalizationDir, ".."));
+        var offenders = new SortedSet<string>(StringComparer.Ordinal);
+        string[] attrs = ["Title", "Text", "Content", "Header", "ToolTip", "ActionText", "Subtitle", "HeaderSubtitle", "LeftText", "RightText"];
+
+        foreach (string file in Directory.EnumerateFiles(frontend, "*.xaml", SearchOption.AllDirectories))
+        {
+            if (file.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}") ||
+                file.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"))
+                continue;
+
+            var doc = XDocument.Load(file);
+            foreach (var attr in doc.Descendants().Attributes())
+            {
+                if (!attrs.Contains(attr.Name.LocalName)) continue;
+                string value = attr.Value.Trim();
+                if (string.IsNullOrEmpty(value)) continue;
+                if (allowExact.Contains(value)) continue;
+                if (allowContains.Any(p => value.Contains(p, StringComparison.Ordinal))) continue;
+                if (!Regex.IsMatch(value, "[A-Za-z]{3}")) continue; // skip pure symbols/numbers
+                if (value.Length <= 2) continue;
+                offenders.Add($"{Path.GetRelativePath(frontend, file)}: {attr.Name.LocalName}=\"{value}\"");
+            }
+        }
+
+        Assert.IsEmpty(offenders, "Hardcoded user-facing XAML strings (add loc:Translate or allowlist):\n" +
+            string.Join("\n", offenders));
+    }
+
+    [TestMethod]
+    public void Language_Preference_Persists_And_Live_Switch_Raises_Event()
+    {
+        string previous = LocalizationService.CurrentLanguage;
+        bool raised = false;
+        void Handler(object? _, EventArgs __) => raised = true;
+        LocalizationService.Instance.LanguageChanged += Handler;
+        try
+        {
+            LocalizationService.SetLanguage("fr-FR", persist: false);
+            Assert.AreEqual("fr-FR", LocalizationService.CurrentLanguage);
+            Assert.IsTrue(raised);
+            Assert.AreEqual("Quitter", LocalizationService.Get("Quit"));
+
+            raised = false;
+            LocalizationService.SetLanguage("tr-TR", persist: false);
+            Assert.IsTrue(raised);
+            Assert.AreEqual("Çıkış", LocalizationService.Get("Quit"));
+            Assert.AreEqual("PreySense • Ayarlar", LocalizationService.Get("AppTitle_Settings"));
+        }
+        finally
+        {
+            LocalizationService.Instance.LanguageChanged -= Handler;
             LocalizationService.SetLanguage(previous, persist: false);
         }
     }

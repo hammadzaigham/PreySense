@@ -28,7 +28,7 @@
                        VerticalAlignment="Center" />
         </StackPanel>
 
-        <controls:RectangularSwitch x:Name="InnerSwitch" Grid.Column="1" VerticalAlignment="Center"
+        <controls:RectangularSwitch x:Name="InnerSwitch" AutomationProperties.AutomationId="{Binding InputAutomationId, ElementName=RootSwitchRow}" AutomationProperties.Name="{Binding Title, ElementName=RootSwitchRow}" Grid.Column="1" VerticalAlignment="Center"
                                     MinWidth="{Binding SwitchWidth, ElementName=RootSwitchRow}"
                                     IsChecked="{Binding IsChecked, ElementName=RootSwitchRow, Mode=OneWay}"
                                     OnText="{Binding OnText, ElementName=RootSwitchRow}"

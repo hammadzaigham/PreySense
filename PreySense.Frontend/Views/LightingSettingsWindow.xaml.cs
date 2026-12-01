@@ -7,7 +7,7 @@ public partial class LightingSettingsWindow : Window
     public LightingSettingsWindow()
     {
         InitializeComponent();
-        MaxHeight = SystemParameters.WorkArea.Height - 32;
+        PreySense.Frontend.Services.WindowTransition.PrepareModal(this);
     }
 
     private void ModeColorWheel_DraftColorChanged(object? sender, System.Windows.Media.Color c)

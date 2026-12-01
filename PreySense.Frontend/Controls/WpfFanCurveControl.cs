@@ -95,39 +95,67 @@ public sealed class WpfFanCurveControl : FrameworkElement
 
     private Pen? _cachedGridPen;
     private Brush? _lastGridBrush;
+    private Color? _lastGridColor;
     private Pen? _cachedAccentPen;
     private Brush? _lastAccentBrush;
+    private Color? _lastAccentColor;
     private Typeface? _cachedTypeface;
+    private Brush? _lastLabelBrush;
+    private Color? _lastLabelColor;
+    private double _lastLabelDpi = double.NaN;
+    private readonly FormattedText?[] _cachedPercentLabels = new FormattedText?[6];
+    private readonly Dictionary<int, FormattedText> _cachedTempLabels = new();
 
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
         dc.DrawRectangle(Surface, null, new Rect(RenderSize));
         var plot = Plot;
-        if (!ReferenceEquals(GridBrush, _lastGridBrush) || _cachedGridPen == null)
+        var gridColor = (GridBrush as SolidColorBrush)?.Color;
+        if (!ReferenceEquals(GridBrush, _lastGridBrush) || _lastGridColor != gridColor || _cachedGridPen == null)
         {
             _lastGridBrush = GridBrush;
+            _lastGridColor = gridColor;
             _cachedGridPen = new Pen(GridBrush, 1);
             if (GridBrush.IsFrozen) _cachedGridPen.Freeze();
         }
+        double dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+        var labelColor = (TextBrush as SolidColorBrush)?.Color;
+        if (!ReferenceEquals(TextBrush, _lastLabelBrush) || _lastLabelColor != labelColor || _lastLabelDpi != dpi)
+        {
+            _lastLabelBrush = TextBrush;
+            _lastLabelColor = labelColor;
+            _lastLabelDpi = dpi;
+            Array.Clear(_cachedPercentLabels);
+            _cachedTempLabels.Clear();
+        }
         var thin = _cachedGridPen;
-        for (int percent = 0; percent <= 100; percent += 20)
+        for (int idx = 0, percent = 0; percent <= 100; percent += 20, idx++)
         {
             double y = plot.Bottom - plot.Height * percent / 100;
             dc.DrawLine(thin, new(plot.Left, y), new(plot.Right, y));
-            Label(dc, percent + "%", 0, y - 7);
+            var label = _cachedPercentLabels[idx] ??= CreateLabel(percent + "%", dpi);
+            dc.DrawText(label, new(0, y - 7));
         }
         // X legend uses each visible stage's °C, not a fixed 5/10°C grid.
         for (int i = 0; i < Temperatures.Length; i++)
         {
-            double x = CelsiusToX(Temperatures[i]);
+            int temp = Temperatures[i];
+            double x = CelsiusToX(temp);
             dc.DrawLine(thin, new(x, plot.Top), new(x, plot.Bottom));
-            Label(dc, Temperatures[i] + "°", x - 10, plot.Bottom + 7);
+            if (!_cachedTempLabels.TryGetValue(temp, out var label))
+            {
+                label = CreateLabel(temp + "°", dpi);
+                _cachedTempLabels[temp] = label;
+            }
+            dc.DrawText(label, new(x - 10, plot.Bottom + 7));
         }
         if (PointCount == 0) return;
-        if (!ReferenceEquals(Accent, _lastAccentBrush) || _cachedAccentPen == null)
+        var accentColor = (Accent as SolidColorBrush)?.Color;
+        if (!ReferenceEquals(Accent, _lastAccentBrush) || _lastAccentColor != accentColor || _cachedAccentPen == null)
         {
             _lastAccentBrush = Accent;
+            _lastAccentColor = accentColor;
             _cachedAccentPen = new Pen(Accent, 2);
             if (Accent.IsFrozen) _cachedAccentPen.Freeze();
         }
@@ -154,12 +182,12 @@ public sealed class WpfFanCurveControl : FrameworkElement
             dc.DrawEllipse(i == SelectedIndex ? Accent : Surface, line, At(i, Values[i]), i == SelectedIndex ? 5 : 3, i == SelectedIndex ? 5 : 3);
     }
 
-    private void Label(DrawingContext dc, string text, double x, double y)
+    private FormattedText CreateLabel(string text, double dpi)
     {
         _cachedTypeface ??= new Typeface((FontFamily?)TryFindResource("AppFontFamily") ?? new FontFamily("Segoe UI"),
             FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-        dc.DrawText(new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-            _cachedTypeface, 10, TextBrush, VisualTreeHelper.GetDpi(this).PixelsPerDip), new(x, y));
+        return new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+            _cachedTypeface, 10, TextBrush, dpi);
     }
 
     private int HitPoint(Point p)

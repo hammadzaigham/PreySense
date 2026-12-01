@@ -18,10 +18,10 @@
                    VerticalAlignment="Center"
                    Margin="0,0,12,0" />
 
-        <ComboBox x:Name="InnerComboBox" Grid.Column="1" VerticalAlignment="Center"
+        <ComboBox x:Name="InnerComboBox" AutomationProperties.AutomationId="{Binding InputAutomationId, ElementName=RootDropdownRow}" AutomationProperties.Name="{Binding Title, ElementName=RootDropdownRow}" Grid.Column="1" VerticalAlignment="Center"
                   Width="{Binding DropdownWidth, ElementName=RootDropdownRow}"
                   MinWidth="{Binding DropdownMinWidth, ElementName=RootDropdownRow}"
-                  Height="28" FontSize="{DynamicResource FontSizeControl}"
+                  Height="30" FontSize="{DynamicResource FontSizeControl}"
                   VerticalContentAlignment="Center"
                   ItemsSource="{Binding ItemsSource, ElementName=RootDropdownRow}"
                   SelectedItem="{Binding SelectedItem, ElementName=RootDropdownRow, Mode=TwoWay}"

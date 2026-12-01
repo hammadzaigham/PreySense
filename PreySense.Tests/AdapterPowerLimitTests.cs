@@ -99,12 +99,49 @@ public class AdapterPowerLimitTests
     }
 
     [TestMethod]
-    public void HardwareCapabilityCheck_RequiresSupportedModelAndDriver()
+    [DataRow("Predator PHN16S-71", true, true, 0xFE80056DUL, 230, 3)]
+    [DataRow("Predator PHN16S-71-98RF", true, true, 0xFE80056DUL, 230, 3)]
+    [DataRow("Nitro ANV15-41", true, true, 0xFE70856DUL, 135, 3)]
+    [DataRow("Nitro ANV15-51", true, true, 0xFE70856DUL, 135, 3)]
+    [DataRow("Nitro ANV15-52", true, true, 0xFE70856DUL, 135, 3)]
+    [DataRow("Nitro ANV15-42", true, false, 0xFE70856DUL, 135, 3)]
+    [DataRow("Nitro ANV15-A31", true, false, 0xFE70856DUL, 135, 3)]
+    [DataRow("Nitro ANV16S-41", true, false, 0xFE70856DUL, 135, 3)]
+    [DataRow("Nitro ANV16S-61", true, false, 0xFE70856DUL, 135, 3)]
+    [DataRow("Nitro ANV16-72", true, false, 0xFE70856DUL, 135, 3)]
+    [DataRow("Nitro ANV16-41", true, true, 0xFC7E0804UL, 135, 2)]
+    [DataRow("Nitro ANV16-61", true, false, 0xFC7E0804UL, 135, 2)]
+    public void ProfileResolution_MapsVerifiedPredatorAndNitroModels(
+        string productName,
+        bool expectedSupported,
+        bool expectedLiveTested,
+        ulong expectedAddress,
+        int expectedDefaultWatts,
+        int expectedPresetCount)
+    {
+        Assert.AreEqual(expectedSupported, AdapterPowerLimitService.TryGetProfile(productName, out var profile));
+        Assert.AreEqual(expectedLiveTested, profile.IsLiveTested);
+        Assert.AreEqual(expectedAddress, profile.PhysicalAddress);
+        Assert.AreEqual(expectedDefaultWatts, profile.FactoryDefaultWatts);
+        Assert.HasCount(expectedPresetCount, profile.Presets);
+    }
+
+    [TestMethod]
+    [DataRow("Nitro ANV16-42")]
+    [DataRow("Nitro ANV16-71")]
+    [DataRow("Nitro ANV16S-71")]
+    [DataRow("Nitro ANV16-A31")]
+    [DataRow("Generic Laptop")]
+    [DataRow("")]
+    public void HardwareCapabilityCheck_RejectsUnsupportedOrExcludedModelsAndMissingDriver(string unsupportedName)
     {
         using var memory = new FakePhysicalMemory();
 
-        var unsupportedModel = new AdapterPowerLimitService(memory, "Nitro ANV16-41");
+        var unsupportedModel = new AdapterPowerLimitService(memory, unsupportedName);
         Assert.IsFalse(unsupportedModel.CheckCapability(out _));
+        Assert.IsFalse(unsupportedModel.ReadPreset().Success);
+        Assert.IsFalse(unsupportedModel.ApplyPreset(230).Success);
+        Assert.AreEqual(0, memory.WriteCount, "Unsupported models must never write to EC.");
 
         var missingDriver = new AdapterPowerLimitService(null, "Predator PHN16S-71");
         Assert.IsFalse(missingDriver.CheckCapability(out _));
@@ -142,6 +179,77 @@ public class AdapterPowerLimitTests
     }
 
     [TestMethod]
+    [DataRow("Nitro ANV15-41")]
+    [DataRow("Nitro ANV15-51")]
+    [DataRow("Nitro ANV15-52")]
+    public void QuantaNitroActp_Supports135W180W230WAt0xFE70856D(string productName)
+    {
+        using var memory = new FakePhysicalMemory();
+        memory.Bytes[AdapterPowerLimitService.QuantaNitroActpPhysicalAddress] = AdapterPowerLimitService.Preset135WQuantaCode;
+        var service = new AdapterPowerLimitService(memory, productName);
+
+        var initial = service.ReadPreset();
+        Assert.IsTrue(initial.Success);
+        Assert.AreEqual((byte)0x02, initial.RawCode);
+        Assert.AreEqual(135, initial.Watts);
+
+        var applied180 = service.ApplyPreset(180);
+        Assert.IsTrue(applied180.Success);
+        Assert.AreEqual((byte)0x07, memory.Bytes[AdapterPowerLimitService.QuantaNitroActpPhysicalAddress]);
+        Assert.AreEqual(180, applied180.ReadbackWatts);
+
+        var applied230 = service.ApplyPreset(230);
+        Assert.IsTrue(applied230.Success);
+        Assert.AreEqual((byte)0x08, memory.Bytes[AdapterPowerLimitService.QuantaNitroActpPhysicalAddress]);
+        Assert.AreEqual(230, applied230.ReadbackWatts);
+
+        var rejected330 = service.ApplyPreset(330);
+        Assert.IsFalse(rejected330.Success);
+        Assert.AreEqual(2, memory.WriteCount, "330 W is not documented for Quanta Nitro ACTP and must not write.");
+    }
+
+    [TestMethod]
+    [DataRow("Nitro ANV16-41")]
+    [DataRow("Nitro ANV16-61")]
+    public void CompalProjectHook_Supports135WAnd230WAt0xFC7E0804(string productName)
+    {
+        using var memory = new FakePhysicalMemory();
+        memory.Bytes[AdapterPowerLimitService.CompalProjectHookPhysicalAddress] = AdapterPowerLimitService.Preset135WCompalCode;
+        var service = new AdapterPowerLimitService(memory, productName);
+
+        var initial = service.ReadPreset();
+        Assert.IsTrue(initial.Success);
+        Assert.AreEqual((byte)0x06, initial.RawCode);
+        Assert.AreEqual(135, initial.Watts);
+
+        var applied230 = service.ApplyPreset(230);
+        Assert.IsTrue(applied230.Success);
+        Assert.AreEqual((byte)0x0A, memory.Bytes[AdapterPowerLimitService.CompalProjectHookPhysicalAddress]);
+        Assert.AreEqual(230, applied230.ReadbackWatts);
+
+        var rejected180 = service.ApplyPreset(180);
+        Assert.IsFalse(rejected180.Success);
+        Assert.AreEqual(1, memory.WriteCount, "180 W is not documented for Compal ProjectHook and must not write.");
+    }
+
+    [TestMethod]
+    public void ApplyPreset_AbortsWithoutWritingWhenPreReadIsUnexpectedOrFails()
+    {
+        using var memory = new FakePhysicalMemory();
+        memory.Bytes[AdapterPowerLimitService.QuantaNitroActpPhysicalAddress] = 0xFF;
+        var service = new AdapterPowerLimitService(memory, "Nitro ANV15-41");
+
+        var unexpected = service.ApplyPreset(180);
+        Assert.IsFalse(unexpected.Success);
+        Assert.AreEqual(0, memory.WriteCount, "Unexpected EC value must abort before writing.");
+
+        memory.FailReads = true;
+        var unreadable = service.ApplyPreset(180);
+        Assert.IsFalse(unreadable.Success);
+        Assert.AreEqual(0, memory.WriteCount, "Failed pre-read must abort before writing.");
+    }
+
+    [TestMethod]
     public void TuningConfig_PersistsAndClonesAdapterPowerLimitWatts()
     {
         var config = new TuningConfig { AdapterPowerLimitWatts = 330 };
@@ -166,12 +274,35 @@ public class AdapterPowerLimitTests
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
 
         var slider = document.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "AdapterPowerLimitSlider");
+        Assert.AreEqual("{Binding AdapterPowerLimitTitle}", (string?)slider.Attribute("Title"));
         Assert.AreEqual("0", (string?)slider.Attribute("Minimum"));
-        Assert.AreEqual("2", (string?)slider.Attribute("Maximum"));
+        Assert.AreEqual("{Binding AdapterPowerLimitMaxIndex}", (string?)slider.Attribute("Maximum"));
         Assert.AreEqual("1", (string?)slider.Attribute("TickFrequency"));
         Assert.AreEqual("True", (string?)slider.Attribute("IsSnapToTickEnabled"));
+        Assert.IsFalse(document.Descendants().Any(e => (string?)e.Attribute(x + "Name") is "Adapter330WWarningBanner" or "AdapterPowerLimitReadbackText"));
+    }
 
-        var banner = document.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "Adapter330WWarningBanner");
-        Assert.IsNotNull(banner);
+    [TestMethod]
+    public void AdapterPowerLimitTitleAndValueText_OmitActpAndDefaultSuffix()
+    {
+        string previous = PreySense.Frontend.Services.LocalizationService.CurrentLanguage;
+        try
+        {
+            PreySense.Frontend.Services.LocalizationService.SetLanguage("en-US", persist: false);
+            var vm = (PreySense.Frontend.ViewModels.MainViewModel)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(PreySense.Frontend.ViewModels.MainViewModel));
+            typeof(PreySense.Frontend.ViewModels.MainViewModel).GetField("_adapterPowerLimitPresets", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .SetValue(vm, AdapterPowerLimitService.SupportedPresets);
+            typeof(PreySense.Frontend.ViewModels.MainViewModel).GetField("_adapterPowerLimitFactoryDefaultWatts", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .SetValue(vm, AdapterPowerLimitService.FactoryDefaultWatts);
+            typeof(PreySense.Frontend.ViewModels.MainViewModel).GetField("_adapterPowerLimitPresetIndex", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+                .SetValue(vm, 1);
+
+            Assert.AreEqual("AC Adapter Power Limit", vm.AdapterPowerLimitTitle);
+            Assert.AreEqual("230 W", vm.AdapterPowerLimitValueText);
+        }
+        finally
+        {
+            PreySense.Frontend.Services.LocalizationService.SetLanguage(previous, persist: false);
+        }
     }
 }

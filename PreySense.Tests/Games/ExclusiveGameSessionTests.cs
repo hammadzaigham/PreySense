@@ -35,6 +35,8 @@ public class ExclusiveGameSessionTests
             _exitTcs.TrySetResult();
         }
 
+        public void ExitWithoutNotification() => HasExited = true;
+
         public void Dispose() => Disposed = true;
     }
 
@@ -96,7 +98,7 @@ public class ExclusiveGameSessionTests
     [TestMethod]
     public void ExclusiveGameSession_EnforcesSingleActiveSessionAndPidReuseGuard()
     {
-        var session = new ExclusiveGameSession();
+        var session = new GameSessionCoordinator();
         var game1 = new GameProfile { Id = "g1", DisplayName = "Game One", ExecutablePath = @"D:\Games\One\game1.exe" };
         var game2 = new GameProfile { Id = "g2", DisplayName = "Game Two", ExecutablePath = @"D:\Games\Two\game2.exe" };
         var startTime = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
@@ -119,6 +121,39 @@ public class ExclusiveGameSessionTests
         var restored = session.End();
         Assert.AreEqual(global, restored);
         Assert.IsFalse(session.IsActive);
+    }
+
+    [TestMethod]
+    public async Task QuickTuningCommand_QueuedBeforeExit_CannotWriteToEndingOrReplacementSession()
+    {
+        var session = new GameSessionCoordinator();
+        var game = new GameProfile { Id = "game" };
+        var original = new GlobalTuningSnapshot { PowerMode = 1 };
+        Assert.IsTrue(session.TryBegin(game, 100, null, null, original));
+        long generation = session.Generation;
+        Assert.IsFalse(session.AcceptsCommands(generation));
+        session.CompleteActivation();
+        Assert.IsTrue(session.AcceptsCommands(generation));
+        Assert.IsTrue(session.TryHandoff(100, 101, null, null));
+        Assert.IsTrue(session.AcceptsCommands(generation));
+
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var activeCommand = session.ExecuteAsync(async () =>
+        {
+            await release.Task;
+            return true;
+        });
+        var queued = session.ExecuteAsync(() => Task.FromResult(session.AcceptsCommands(generation)));
+        session.RequestEnd();
+        release.SetResult();
+
+        Assert.IsTrue(await activeCommand);
+        Assert.IsFalse(await queued);
+        Assert.AreEqual(original, session.End());
+        Assert.IsTrue(session.TryBegin(game, 102, null, null, original));
+        session.CompleteActivation();
+        Assert.IsFalse(session.AcceptsCommands(generation));
+        Assert.IsTrue(session.AcceptsCommands(session.Generation));
     }
 
     [TestMethod]
@@ -281,7 +316,9 @@ public class ExclusiveGameSessionTests
     }
 
     [TestMethod]
-    public async Task GameLaunchWatcher_HandoffsToForegroundReplacementProcessWithoutBouncing()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task GameLaunchWatcher_HandoffsToForegroundReplacementProcessWithoutBouncing(bool resume)
     {
         var platform = new FakeWatcherPlatform();
         var launcherProc = new FakeTrackedProcess(500, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
@@ -326,7 +363,15 @@ public class ExclusiveGameSessionTests
 
         // Launcher exits while the real game process is now foreground.
         platform.ForegroundPid = 501;
-        launcherProc.TriggerExit();
+        if (resume)
+        {
+            launcherProc.ExitWithoutNotification();
+            await watcher.RecheckForegroundAfterResumeAsync();
+        }
+        else
+        {
+            launcherProc.TriggerExit();
+        }
 
         // Wait briefly for the async exit handler to transfer the session.
         for (int i = 0; i < 30 && !launcherProc.Disposed; i++)
@@ -368,13 +413,14 @@ public class ExclusiveGameSessionTests
         {
             Id = "g7",
             DisplayName = "Game 7",
-            ExecutablePath = @"D:\Games\G7\g7.exe",
+            ExecutablePath = @"D:\Games\G7\g6.exe",
             PowerMode = 4
         };
 
         platform.RegisterProcess(600, @"D:\Games\G6\splash.exe", launcherProc);
         platform.RegisterProcess(601, @"D:\Games\G6\g6.exe", game1Proc);
-        platform.RegisterProcess(700, @"D:\Games\G7\g7.exe", otherGameProc);
+        // Another game's exact path must beat this profile's filename match.
+        platform.RegisterProcess(700, @"D:\Games\G7\g6.exe", otherGameProc);
         platform.ForegroundPid = 600;
 
         int launchCount = 0;

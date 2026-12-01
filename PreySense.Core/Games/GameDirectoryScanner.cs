@@ -69,7 +69,16 @@ public sealed class GameDirectoryScanner
         "webhelper",
         "cefprocess",
         "telemetry",
-        "diagnostics"
+        "diagnostics",
+        "installer",
+        "downloader",
+        "bootstrapper",
+        "crashreporter",
+        "crash_reporter",
+        "subprocess",
+        "webview",
+        "cefsharp",
+        "eula"
     ];
 
     private static readonly string[] DeprioritizedExecutableSubstrings =

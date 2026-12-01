@@ -1,103 +1,803 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
 using System.Net.Http;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Interop;
 using PreySense.Core.Configuration;
 using PreySense.Helpers;
 
-namespace PreySense.Frontend.Services
+namespace PreySense.Frontend.Services;
+
+public enum UpdateState
 {
-    public static class UpdateCheckService
+    Idle,
+    Checking,
+    UpToDate,
+    UpdateAvailable,
+    Downloading,
+    Verifying,
+    ReadyToInstall,
+    Installing,
+    Failed,
+    Cancelled
+}
+
+public sealed record UpdateReleaseInfo(
+    Version Version,
+    string TagName,
+    DateTimeOffset? PublishedAt,
+    string HtmlUrl,
+    string ReleaseNotes,
+    string AssetName,
+    string DownloadUrl,
+    long? AssetSizeBytes,
+    string? ExpectedSha256);
+
+public static class UpdateCheckService
+{
+    public static string CurrentVersion => typeof(UpdateCheckService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+    public static string DisplayVersion => "v" + CurrentVersion;
+
+    internal const string LatestReleaseApi = "https://api.github.com/repos/hammadzaigham/PreySense/releases/latest";
+    internal const string ReleasesUrl = "https://github.com/hammadzaigham/PreySense/releases";
+    private static readonly TimeSpan AutoCheckInterval = TimeSpan.FromHours(24);
+    private static readonly string[] TrustedHosts =
+    [
+        "github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "github-releases.githubusercontent.com"
+    ];
+
+    private static readonly HttpClient SharedClient = CreateClient(null);
+    private static readonly SemaphoreSlim OperationLock = new(1, 1);
+    private static readonly object OperationStartGate = new();
+    private static Task<UpdateState>? _inFlightOperation;
+    private static Views.UpdateWindow? _window;
+    private static CancellationTokenSource? _activeCts;
+
+    internal static Func<HttpMessageHandler>? TestHandlerFactory { get; set; }
+    internal static Func<string>? TestCurrentVersionProvider { get; set; }
+    internal static Func<bool>? TestIsGameSessionActiveProvider { get; set; }
+    internal static Func<string, string, bool>? TestLauncher { get; set; }
+
+    public static UpdateState State { get; private set; } = UpdateState.Idle;
+    public static UpdateReleaseInfo? AvailableRelease { get; private set; }
+    public static string? DownloadedFilePath { get; private set; }
+    public static long BytesReceived { get; private set; }
+    public static long? TotalBytes { get; private set; }
+    public static double BytesPerSecond { get; private set; }
+    public static TimeSpan? EstimatedRemaining { get; private set; }
+    public static string? ErrorMessage { get; private set; }
+    public static bool IsUpdateAvailable => AvailableRelease is not null &&
+        State is UpdateState.UpdateAvailable or UpdateState.Downloading or UpdateState.Verifying or UpdateState.ReadyToInstall;
+
+    public static event EventHandler? StateChanged;
+
+    private static HttpClient CreateClient(HttpMessageHandler? handler)
     {
-        public static string CurrentVersion => typeof(UpdateCheckService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-        public static string DisplayVersion => "v" + CurrentVersion;
-        private const string LatestReleaseApi = "https://api.github.com/repos/hammadzaigham/PreySense/releases/latest";
-        private const string ReleasesUrl = "https://github.com/hammadzaigham/PreySense/releases";
-        private static readonly HttpClient SharedClient = CreateClient();
+        var client = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: true);
+        client.Timeout = TimeSpan.FromSeconds(15);
+        client.DefaultRequestHeaders.UserAgent.ParseAdd("PreySense");
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
+        return client;
+    }
 
-        private static HttpClient CreateClient()
+    private static HttpClient GetClient() =>
+        TestHandlerFactory is { } factory ? CreateClient(factory()) : SharedClient;
+
+    private static string EffectiveCurrentVersion => TestCurrentVersionProvider?.Invoke() ?? CurrentVersion;
+
+    public static async Task CheckForUpdatesAsync() =>
+        await CheckForUpdatesOnStartupAsync();
+
+    public static async Task CheckForUpdatesOnStartupAsync()
+    {
+        var general = ConfigurationService.Instance.GetCurrent().General;
+        if (general.LastUpdateCheckUtc is { } lastCheck && DateTimeOffset.UtcNow - lastCheck < AutoCheckInterval)
+            return;
+
+        var state = await CheckNowAsync(userInitiated: false);
+        if (state != UpdateState.UpdateAvailable || AvailableRelease is null)
+            return;
+
+        if (Version.TryParse(general.SkippedUpdateVersion, out var skipped) && AvailableRelease.Version <= skipped)
+            return;
+
+        // Automatic checks never open or activate windows — only the Settings indicator
+        // (and an explicit Check for Updates action) surfaces the update UI.
+        if (IsGameSessionActive())
+            AppLogger.Log($"Update {AvailableRelease.TagName} detected during active game session; indicator only.");
+        else
+            AppLogger.Log($"Update {AvailableRelease.TagName} available; waiting for explicit user action.");
+    }
+
+    public static Task<UpdateState> CheckNowAsync(bool userInitiated = true, CancellationToken cancellationToken = default) =>
+        JoinOrStart(() => RunCheckCoreAsync(userInitiated, cancellationToken));
+
+    private static Task<UpdateState> JoinOrStart(Func<Task<UpdateState>> operation)
+    {
+        TaskCompletionSource<UpdateState> result;
+        lock (OperationStartGate)
         {
-            var client = new HttpClient
-            {
-                Timeout = TimeSpan.FromSeconds(8)
-            };
-            client.DefaultRequestHeaders.UserAgent.ParseAdd("PreySense");
-            return client;
+            if (_inFlightOperation is { IsCompleted: false } existing)
+                return existing;
+
+            result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            _inFlightOperation = result.Task;
         }
+        _ = CompleteOperationAsync();
+        return result.Task;
 
-        public static async Task CheckForUpdatesAsync()
+        async Task CompleteOperationAsync()
         {
+            try { result.TrySetResult(await operation()); }
+            catch (OperationCanceledException ex) { result.TrySetCanceled(ex.CancellationToken); }
+            catch (Exception ex) { result.TrySetException(ex); }
+        }
+    }
+
+    private static async Task<UpdateState> RunCheckCoreAsync(bool userInitiated, CancellationToken externalToken)
+    {
+        await OperationLock.WaitAsync(externalToken);
+        CancellationTokenSource? linkedCts = null;
+        try
+        {
+            if (State == UpdateState.Installing)
+                return State;
+
+            _activeCts?.Dispose();
+            _activeCts = new CancellationTokenSource();
+            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_activeCts.Token, externalToken);
+            var ct = linkedCts.Token;
+
+            ErrorMessage = null;
+            SetState(UpdateState.Checking);
+
+            using var client = TestHandlerFactory is not null ? GetClient() : null;
+            var http = client ?? SharedClient;
+            using var response = await http.GetAsync(LatestReleaseApi, HttpCompletionOption.ResponseHeadersRead, ct);
+
+            if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                return Fail(Loc("Update_Error_RateLimit", "GitHub rate limit reached. Please try again later."));
+
+            if (!response.IsSuccessStatusCode)
+                return Fail(LocalizationService.Format("Update_Error_Server_0", (int)response.StatusCode));
+
+            string json = await response.Content.ReadAsStringAsync(ct);
+            var parsed = ParseRelease(json, EffectiveCurrentVersion, out bool isUpToDate, out string? parseError);
+            if (parseError is not null)
+                return Fail(parseError);
+
             try
             {
-                string json = await SharedClient.GetStringAsync(LatestReleaseApi);
-                using var doc = JsonDocument.Parse(json);
-                if (!doc.RootElement.TryGetProperty("tag_name", out var tagProperty))
-                    return;
-
-                string? latestTag = tagProperty.GetString();
-                if (string.IsNullOrWhiteSpace(latestTag))
-                    return;
-
-                if (!Version.TryParse(latestTag.TrimStart('v', 'V'), out Version? latest) ||
-                    !Version.TryParse(CurrentVersion, out Version? current) ||
-                    latest <= current)
-                {
-                    return;
-                }
-                var settings = ConfigurationService.Instance;
-                if (Version.TryParse(settings.GetCurrent().General.SkippedUpdateVersion, out var skipped) && latest <= skipped)
-                    return;
-
-                string releaseUrl = ReleasesUrl;
-                if (doc.RootElement.TryGetProperty("html_url", out var htmlUrl) &&
-                    htmlUrl.GetString() is { Length: > 0 } pageUrl &&
-                    Uri.TryCreate(pageUrl, UriKind.Absolute, out var uri) &&
-                    uri.Scheme == Uri.UriSchemeHttps &&
-                    (uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
-                     uri.Host.EndsWith(".github.com", StringComparison.OrdinalIgnoreCase)))
-                {
-                    releaseUrl = uri.AbsoluteUri;
-                }
-
-                var app = Application.Current;
-                if (app?.Dispatcher == null || app.Dispatcher.HasShutdownStarted)
-                    return;
-
-                bool? openDownload = await app.Dispatcher.InvokeAsync(() =>
-                {
-                    if (app.MainWindow is not { IsVisible: true } owner)
-                        return (bool?)null;
-
-                    var dialog = new Views.CustomModalDialog
-                    {
-                        Owner = owner,
-                        Title = "PreySense — Update Available",
-                        HeaderSubtitle = " — Update Available",
-                        Message = LocalizationService.Format("Version {0} of PreySense is available.", latestTag),
-                        ConfirmText = "Download",
-                        CancelText = LocalizationService.Translate("Skip this version"),
-                        ShowCancelButton = true
-                    };
-
-                    return dialog.ShowDialog();
-                });
-
-                if (openDownload == false)
-                    settings.Update(cfg => cfg.General.SkippedUpdateVersion = latest.ToString());
-                if (openDownload != true)
-                    return;
-
-                Process.Start(new ProcessStartInfo { FileName = releaseUrl, UseShellExecute = true });
+                ConfigurationService.Instance.ScheduleUpdate(cfg => cfg.General.LastUpdateCheckUtc = DateTimeOffset.UtcNow);
             }
             catch (Exception ex)
             {
-                string msg = (ex is HttpRequestException || ex is System.Net.Sockets.SocketException)
-                    ? $"Update check skipped (network unreachable: {ex.Message})"
-                    : $"Update check failed: {ex.Message}";
-                AppLogger.Log(msg);
+                AppLogger.Error($"Failed to record update check timestamp: {ex.Message}");
+            }
+
+            if (isUpToDate || parsed is null)
+            {
+                AvailableRelease = null;
+                return SetState(UpdateState.UpToDate);
+            }
+
+            AvailableRelease = parsed;
+            return SetState(UpdateState.UpdateAvailable);
+        }
+        catch (OperationCanceledException)
+        {
+            return SetState(UpdateState.Cancelled);
+        }
+        catch (HttpRequestException ex)
+        {
+            AppLogger.Log($"Update check network error: {ex.Message}");
+            return Fail(Loc("Update_Error_Offline", "Could not connect to GitHub. Check your internet connection and try again."));
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Log($"Update check failed: {ex.Message}");
+            return Fail(Loc("Update_Error_Generic", "Unable to check for updates right now."));
+        }
+        finally
+        {
+            linkedCts?.Dispose();
+            OperationLock.Release();
+        }
+    }
+
+    public static Task<UpdateState> DownloadUpdateAsync(CancellationToken cancellationToken = default) =>
+        JoinOrStart(() => DownloadUpdateCoreAsync(cancellationToken));
+
+    private static async Task<UpdateState> DownloadUpdateCoreAsync(CancellationToken cancellationToken)
+    {
+        var release = AvailableRelease;
+        if (release is null)
+            return Fail(Loc("Update_Error_NoAsset", "No compatible release package was found."));
+
+        if (!IsTrustedGitHubUrl(release.DownloadUrl))
+            return Fail(Loc("Update_Error_UntrustedUrl", "Release download URL is not from a trusted GitHub HTTPS host."));
+
+        await OperationLock.WaitAsync(cancellationToken);
+        CancellationTokenSource? linkedCts = null;
+        string? partPath = null;
+        try
+        {
+            if (State == UpdateState.Installing)
+                return State;
+
+            _activeCts?.Dispose();
+            _activeCts = new CancellationTokenSource();
+            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_activeCts.Token, cancellationToken);
+            var ct = linkedCts.Token;
+
+            string updateDir = Path.Combine(Path.GetTempPath(), "PreySense-Update");
+            Directory.CreateDirectory(updateDir);
+
+            long requiredBytes = Math.Max(release.AssetSizeBytes ?? 64L * 1024 * 1024, 16L * 1024 * 1024) + 32L * 1024 * 1024;
+            var drive = new DriveInfo(Path.GetPathRoot(updateDir)!);
+            if (drive.AvailableFreeSpace < requiredBytes)
+                return Fail(Loc("Update_Error_DiskSpace", "Insufficient free disk space to download the update."));
+
+            string safeFile = $"PreySense-{release.Version}.exe";
+            string finalPath = Path.Combine(updateDir, safeFile);
+            partPath = finalPath + ".part";
+            TryDeleteFile(partPath);
+            TryDeleteFile(finalPath);
+
+            BytesReceived = 0;
+            TotalBytes = release.AssetSizeBytes;
+            BytesPerSecond = 0;
+            EstimatedRemaining = null;
+            ErrorMessage = null;
+            SetState(UpdateState.Downloading);
+
+            using var client = TestHandlerFactory is not null ? GetClient() : null;
+            var http = client ?? SharedClient;
+            using var response = await http.GetAsync(release.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
+            if (!response.IsSuccessStatusCode)
+                return Fail(LocalizationService.Format("Update_Error_DownloadFailed_0", (int)response.StatusCode));
+
+            if (response.Content.Headers.ContentLength is { } contentLength && contentLength > 0)
+                TotalBytes = contentLength;
+
+            await using (var remoteStream = await response.Content.ReadAsStreamAsync(ct))
+            await using (var localStream = new FileStream(partPath, FileMode.Create, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+            {
+                byte[] buffer = new byte[65536];
+                var sw = Stopwatch.StartNew();
+                long lastReportMs = 0;
+                int read;
+                while ((read = await remoteStream.ReadAsync(buffer, ct)) > 0)
+                {
+                    await localStream.WriteAsync(buffer.AsMemory(0, read), ct);
+                    BytesReceived += read;
+
+                    long elapsedMs = sw.ElapsedMilliseconds;
+                    if (elapsedMs - lastReportMs >= 100)
+                    {
+                        lastReportMs = elapsedMs;
+                        double seconds = Math.Max(0.1, elapsedMs / 1000.0);
+                        BytesPerSecond = BytesReceived / seconds;
+                        if (TotalBytes is > 0 && BytesPerSecond > 1024)
+                        {
+                            long remaining = Math.Max(0, TotalBytes.Value - BytesReceived);
+                            EstimatedRemaining = TimeSpan.FromSeconds(remaining / BytesPerSecond);
+                        }
+                        NotifyStateChanged();
+                    }
+                }
+                await localStream.FlushAsync(ct);
+            }
+
+            SetState(UpdateState.Verifying);
+            string? verifyError = VerifyDownloadedPackage(partPath, release);
+            if (verifyError is not null)
+            {
+                TryDeleteFile(partPath);
+                return Fail(verifyError);
+            }
+
+            File.Move(partPath, finalPath, overwrite: true);
+            DownloadedFilePath = finalPath;
+            BytesReceived = new FileInfo(finalPath).Length;
+            TotalBytes = BytesReceived;
+            EstimatedRemaining = TimeSpan.Zero;
+            return SetState(UpdateState.ReadyToInstall);
+        }
+        catch (OperationCanceledException)
+        {
+            TryDeleteFile(partPath);
+            return SetState(UpdateState.Cancelled);
+        }
+        catch (HttpRequestException ex)
+        {
+            TryDeleteFile(partPath);
+            AppLogger.Log($"Update download error: {ex.Message}");
+            return Fail(Loc("Update_Error_Interrupted", "The update download was interrupted. Please try again."));
+        }
+        catch (Exception ex)
+        {
+            TryDeleteFile(partPath);
+            AppLogger.Log($"Update download failed: {ex.Message}");
+            return Fail(Loc("Update_Error_DownloadGeneric", "Failed to download the update package."));
+        }
+        finally
+        {
+            linkedCts?.Dispose();
+            OperationLock.Release();
+        }
+    }
+
+    public static void CancelCurrentOperation()
+    {
+        if (State == UpdateState.Installing)
+            return;
+
+        try { _activeCts?.Cancel(); }
+        catch { }
+    }
+
+    public static void DismissAvailableUpdate()
+    {
+        if (AvailableRelease is { } release)
+        {
+            try
+            {
+                ConfigurationService.Instance.Update(cfg => cfg.General.SkippedUpdateVersion = release.Version.ToString());
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"Failed to persist skipped update version: {ex.Message}");
             }
         }
+    }
+
+    public static bool TryInstallAndRestart(
+        Func<bool> prepareShutdownAndExit,
+        out string? error,
+        Func<bool>? validateShutdownReady = null)
+    {
+        error = null;
+        if (State != UpdateState.ReadyToInstall || string.IsNullOrWhiteSpace(DownloadedFilePath) || !File.Exists(DownloadedFilePath))
+        {
+            error = Loc("Update_Error_NotReady", "The downloaded update package is missing or not verified.");
+            return false;
+        }
+
+        if (IsGameSessionActive())
+        {
+            error = Loc("Update_Error_GameActive", "A game session is currently active. Close the game before installing the update.");
+            return false;
+        }
+
+        string? currentExe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(currentExe) || !File.Exists(currentExe))
+        {
+            error = Loc("Update_Error_TargetExe", "Could not determine the current PreySense executable path.");
+            return false;
+        }
+
+        string verifyError = VerifyDownloadedPackage(DownloadedFilePath, AvailableRelease) ?? "";
+        if (!string.IsNullOrEmpty(verifyError))
+        {
+            error = verifyError;
+            return false;
+        }
+
+        try
+        {
+            if (!ConfigurationService.Instance.Flush().Succeeded)
+            {
+                error = Loc("Update_Error_ConfigFlush", "Could not save configuration before updating. Installation was cancelled.");
+                return false;
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Configuration flush before update failed: {ex.Message}");
+            error = Loc("Update_Error_ConfigFlush", "Could not save configuration before updating. Installation was cancelled.");
+            return false;
+        }
+
+        if (validateShutdownReady is not null && !validateShutdownReady())
+        {
+            error = Loc("Update_Error_Shutdown", "Unable to prepare PreySense for shutdown.");
+            return false;
+        }
+
+        string? scriptPath = null;
+        string? authorizationPath = null;
+        Process? installer = null;
+        try
+        {
+            if (TestLauncher is { } testLaunch)
+            {
+                if (!testLaunch(DownloadedFilePath, currentExe))
+                    throw new InvalidOperationException("Installer did not start.");
+            }
+            else
+            {
+                string updateDir = Path.GetDirectoryName(DownloadedFilePath)!;
+                scriptPath = Path.Combine(updateDir, $"apply-update-{Guid.NewGuid():N}.ps1");
+                authorizationPath = scriptPath + ".authorized";
+                string script = BuildPortableReplaceScript(Environment.ProcessId, DownloadedFilePath, currentExe, scriptPath);
+                File.WriteAllText(scriptPath, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+
+                bool needsElevation = !IsDirectoryWritable(Path.GetDirectoryName(currentExe)!);
+                var psi = new ProcessStartInfo
+                {
+                    FileName = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
+                    UseShellExecute = needsElevation,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                psi.ArgumentList.Add("-NoProfile");
+                psi.ArgumentList.Add("-ExecutionPolicy");
+                psi.ArgumentList.Add("Bypass");
+                psi.ArgumentList.Add("-File");
+                psi.ArgumentList.Add(scriptPath);
+                if (needsElevation)
+                    psi.Verb = "runas";
+
+                installer = Process.Start(psi) ?? throw new InvalidOperationException("Installer did not start.");
+            }
+
+            if (!prepareShutdownAndExit())
+            {
+                SetState(UpdateState.ReadyToInstall);
+                error = Loc("Update_Error_Shutdown", "Unable to prepare PreySense for shutdown.");
+                return false;
+            }
+            if (authorizationPath is not null)
+            {
+                // The helper may stage the executable only after accepted shutdown and parent exit.
+                using var authorization = File.Create(authorizationPath);
+            }
+            SetState(UpdateState.Installing);
+            return true;
+        }
+        catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+        {
+            TryDeleteFile(scriptPath);
+            SetState(UpdateState.ReadyToInstall);
+            error = Loc("Update_Error_ElevationCancelled", "Administrator permission was cancelled. Your current installation was not changed.");
+            return false;
+        }
+        catch (Exception ex)
+        {
+            TryDeleteFile(scriptPath);
+            AppLogger.Error($"Update installation launch failed: {ex.Message}");
+            SetState(UpdateState.Failed);
+            error = Loc("Update_Error_InstallLaunch", "Failed to launch the update installer.");
+            return false;
+        }
+        finally
+        {
+            installer?.Dispose();
+        }
+    }
+
+    public static bool ShowUpdateWindow(Window? owner)
+    {
+        var dispatcher = owner?.Dispatcher ?? Application.Current?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+            return dispatcher.Invoke(() => ShowUpdateWindow(owner));
+
+        if (_window is { } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+            if (!existing.IsVisible) existing.Show();
+            existing.Activate();
+            return false;
+        }
+        // Never own the Dashboard flyout — a Hidden owner would hide the updater with it.
+        if (owner is PreySense.Frontend.MainWindow) owner = null;
+        var win = new Views.UpdateWindow
+        {
+            Owner = owner,
+            ShowInTaskbar = true,
+            WindowStartupLocation = owner is not null
+                ? WindowStartupLocation.CenterOwner
+                : WindowStartupLocation.CenterScreen
+        };
+        _window = win;
+        win.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_window, win)) _window = null;
+        };
+        try
+        {
+            _ = new WindowInteropHelper(win).EnsureHandle();
+            WindowSystemShadow.RefreshAfterRestore(win);
+            win.Show();
+            WindowSystemShadow.RefreshAfterRestore(win);
+            win.Activate();
+            WindowSurfaceDiagnostics.Record(win, "update-shown");
+            AppLogger.Log($"Opened UpdateWindow visible={win.IsVisible} width={win.Width} owner={(owner?.GetType().Name ?? "none")}.");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Failed to open UpdateWindow: {ex}");
+            if (ReferenceEquals(_window, win)) _window = null;
+            try { win.Close(); } catch { /* already failing */ }
+            throw;
+        }
+    }
+
+    internal static UpdateReleaseInfo? ParseRelease(string json, string currentVersionText, out bool isUpToDate, out string? error)
+    {
+        isUpToDate = false;
+        error = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+
+            if (root.TryGetProperty("draft", out var draftProp) && draftProp.ValueKind == JsonValueKind.True)
+            {
+                isUpToDate = true;
+                return null;
+            }
+            if (root.TryGetProperty("prerelease", out var preProp) && preProp.ValueKind == JsonValueKind.True)
+            {
+                isUpToDate = true;
+                return null;
+            }
+
+            if (!root.TryGetProperty("tag_name", out var tagProp) || tagProp.GetString() is not { Length: > 0 } tagName)
+            {
+                error = Loc("Update_Error_Malformed", "Release metadata is missing a version tag.");
+                return null;
+            }
+
+            if (!TryParseSemanticVersion(tagName, out var latest) || !TryParseSemanticVersion(currentVersionText, out var current))
+            {
+                error = Loc("Update_Error_Malformed", "Could not parse the release version.");
+                return null;
+            }
+
+            if (latest <= current)
+            {
+                isUpToDate = true;
+                return null;
+            }
+
+            string htmlUrl = ReleasesUrl;
+            if (root.TryGetProperty("html_url", out var htmlProp) && IsTrustedGitHubUrl(htmlProp.GetString()))
+                htmlUrl = htmlProp.GetString()!;
+
+            DateTimeOffset? publishedAt = null;
+            if (root.TryGetProperty("published_at", out var pubProp) && DateTimeOffset.TryParse(pubProp.GetString(), out var parsedDate))
+                publishedAt = parsedDate;
+
+            string notes = root.TryGetProperty("body", out var bodyProp) ? bodyProp.GetString() ?? "" : "";
+
+            if (!root.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Array ||
+                !TrySelectCompatibleAsset(assets, out string assetName, out string downloadUrl, out long? sizeBytes, out string? sha256))
+            {
+                error = Loc("Update_Error_NoAsset", "No compatible PreySense.exe release package was found.");
+                return null;
+            }
+
+            return new UpdateReleaseInfo(latest, tagName, publishedAt, htmlUrl, notes, assetName, downloadUrl, sizeBytes, sha256);
+        }
+        catch (JsonException)
+        {
+            error = Loc("Update_Error_Malformed", "Received invalid release metadata from GitHub.");
+            return null;
+        }
+    }
+
+    internal static bool TryParseSemanticVersion(string? raw, out Version version)
+    {
+        version = new Version(0, 0, 0);
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        string cleaned = raw.Trim().TrimStart('v', 'V');
+        int suffixIndex = cleaned.IndexOfAny(['-', '+']);
+        if (suffixIndex >= 0) cleaned = cleaned[..suffixIndex];
+        return Version.TryParse(cleaned, out var parsed) && (version = parsed) is not null;
+    }
+
+    internal static bool TrySelectCompatibleAsset(
+        JsonElement assets,
+        out string assetName,
+        out string downloadUrl,
+        out long? sizeBytes,
+        out string? expectedSha256)
+    {
+        assetName = "";
+        downloadUrl = "";
+        sizeBytes = null;
+        expectedSha256 = null;
+
+        foreach (var asset in assets.EnumerateArray())
+        {
+            string? name = asset.TryGetProperty("name", out var n) ? n.GetString() : null;
+            string? url = asset.TryGetProperty("browser_download_url", out var u) ? u.GetString() : null;
+            if (!string.Equals(name, "PreySense.exe", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (!IsTrustedGitHubUrl(url))
+                continue;
+
+            assetName = name!;
+            downloadUrl = url!;
+            if (asset.TryGetProperty("size", out var s) && s.TryGetInt64(out long bytes) && bytes > 0)
+                sizeBytes = bytes;
+            if (asset.TryGetProperty("digest", out var d) && d.GetString() is { } digest &&
+                digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase))
+            {
+                expectedSha256 = digest[7..].Trim().ToLowerInvariant();
+            }
+            return true;
+        }
+
+        return false;
+    }
+
+    internal static bool IsTrustedGitHubUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return false;
+        if (uri.Scheme != Uri.UriSchemeHttps)
+            return false;
+        return TrustedHosts.Any(host =>
+            uri.Host.Equals(host, StringComparison.OrdinalIgnoreCase) ||
+            uri.Host.EndsWith("." + host, StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal static string? VerifyDownloadedPackage(string filePath, UpdateReleaseInfo? release)
+    {
+        if (!File.Exists(filePath))
+            return Loc("Update_Error_VerifyFailed", "Downloaded package could not be found.");
+
+        var info = new FileInfo(filePath);
+        if (info.Length < 4096)
+            return Loc("Update_Error_VerifyFailed", "Downloaded package is incomplete or corrupted.");
+
+        if (release?.AssetSizeBytes is { } expectedSize && info.Length != expectedSize)
+            return Loc("Update_Error_VerifyFailed", "Downloaded package size does not match the release.");
+
+        using var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Span<byte> header = stackalloc byte[2];
+        if (fs.Read(header) != 2 || header[0] != (byte)'M' || header[1] != (byte)'Z')
+            return Loc("Update_Error_VerifyFailed", "Downloaded file is not a valid Windows executable.");
+
+        if (!string.IsNullOrWhiteSpace(release?.ExpectedSha256))
+        {
+            fs.Position = 0;
+            byte[] hash = SHA256.HashData(fs);
+            string actual = Convert.ToHexString(hash).ToLowerInvariant();
+            if (!string.Equals(actual, release.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+                return Loc("Update_Error_VerifyFailed", "Package checksum verification failed.");
+        }
+
+        return null;
+    }
+
+    internal static void ResetForTests()
+    {
+        AvailableRelease = null;
+        DownloadedFilePath = null;
+        BytesReceived = 0;
+        TotalBytes = null;
+        BytesPerSecond = 0;
+        EstimatedRemaining = null;
+        ErrorMessage = null;
+        State = UpdateState.Idle;
+        _inFlightOperation = null;
+    }
+
+    private static bool IsGameSessionActive()
+    {
+        if (TestIsGameSessionActiveProvider is { } provider)
+            return provider();
+        return App.Current?.MainWindow is MainWindow main &&
+               main.DataContext is ViewModels.MainViewModel vm &&
+               vm.IsExclusiveGameSessionActive;
+    }
+
+    internal static string BuildPortableReplaceScript(int pid, string sourceExe, string targetExe, string scriptPath)
+    {
+        string Esc(string s) => s.Replace("'", "''", StringComparison.Ordinal);
+        return $@"
+$ErrorActionPreference = 'Stop'
+$source = '{Esc(sourceExe)}'
+$target = '{Esc(targetExe)}'
+$authorization = '{Esc(scriptPath + ".authorized")}'
+$staged = $target + '.' + [Guid]::NewGuid().ToString('N') + '.update'
+$rollback = $staged + '.rollback'
+try {{
+  $parent = Get-Process -Id {pid} -ErrorAction SilentlyContinue
+  if ($null -ne $parent -and -not $parent.WaitForExit(15000)) {{ exit 1 }}
+  if (-not [IO.File]::Exists($authorization)) {{ exit 2 }}
+  try {{
+    [IO.File]::Copy($source, $staged)
+    $replaced = $false
+    for ($attempt = 0; $attempt -lt 5; $attempt++) {{
+      try {{
+        [IO.File]::Replace($staged, $target, $rollback)
+        $replaced = $true
+        break
+      }} catch {{
+        if ($attempt -ge 4) {{ throw }}
+        Start-Sleep -Milliseconds 200
+      }}
+    }}
+    if (-not $replaced) {{ throw 'Failed to replace executable.' }}
+    Start-Process -FilePath $target -WorkingDirectory ([IO.Path]::GetDirectoryName($target))
+  }} catch {{
+    if ([IO.File]::Exists($rollback)) {{ [IO.File]::Replace($rollback, $target, $staged) }}
+    Start-Process -FilePath $target -WorkingDirectory ([IO.Path]::GetDirectoryName($target))
+    throw
+  }}
+  Remove-Item -LiteralPath $rollback -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $source -Force -ErrorAction SilentlyContinue
+}} finally {{
+  Remove-Item -LiteralPath $authorization -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath '{Esc(scriptPath)}' -Force -ErrorAction SilentlyContinue
+}}
+";
+    }
+
+    private static bool IsDirectoryWritable(string dir)
+    {
+        try
+        {
+            string probe = Path.Combine(dir, $".write-probe-{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(probe, "");
+            File.Delete(probe);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    private static void TryDeleteFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try { if (File.Exists(path)) File.Delete(path); }
+        catch { }
+    }
+
+    private static string Loc(string key, string fallback)
+    {
+        string value = LocalizationService.Get(key);
+        return string.Equals(value, key, StringComparison.Ordinal) ? fallback : value;
+    }
+
+    private static UpdateState Fail(string message)
+    {
+        ErrorMessage = message;
+        return SetState(UpdateState.Failed);
+    }
+
+    private static UpdateState SetState(UpdateState state)
+    {
+        State = state;
+        NotifyStateChanged();
+        return state;
+    }
+
+    private static void NotifyStateChanged()
+    {
+        var app = Application.Current;
+        if (app?.Dispatcher is { HasShutdownStarted: false } dispatcher && !dispatcher.CheckAccess())
+            _ = dispatcher.InvokeAsync(() => StateChanged?.Invoke(null, EventArgs.Empty));
+        else
+            StateChanged?.Invoke(null, EventArgs.Empty);
     }
 }

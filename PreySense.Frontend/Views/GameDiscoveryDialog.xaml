@@ -1,14 +1,15 @@
-<Window Style="{DynamicResource AppWindowRenderingStyle}" x:Class="PreySense.Frontend.Views.GameDiscoveryDialog"
+<Window AutomationProperties.AutomationId="GameDiscovery.Window" Style="{DynamicResource AppWindowRenderingStyle}" x:Class="PreySense.Frontend.Views.GameDiscoveryDialog"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
-        Title="PreySense • Discover Games"
-        Width="620" Height="560" MinWidth="480" MinHeight="420"
+        xmlns:services="clr-namespace:PreySense.Frontend.Services"
+        Title="{loc:Translate AppTitle_Discover_Games}"
+        Width="620" MinWidth="480" MaxWidth="620" MaxHeight="560" SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
         Foreground="{DynamicResource TextPrimaryBrush}"
         FontFamily="{StaticResource AppFontFamily}"
-        ResizeMode="CanResizeWithGrip">
+        ResizeMode="NoResize" xmlns:loc="clr-namespace:PreySense.Frontend.Services">
     <Border Style="{DynamicResource AppWindowShellStyle}"
             TextElement.Foreground="{DynamicResource TextPrimaryBrush}"
             TextElement.FontFamily="{StaticResource AppFontFamily}">
@@ -17,17 +18,17 @@
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
-            <controls:WindowTitleBar x:Name="TitleBar" Grid.Row="0" Title="Discover Games" CloseClick="CloseButton_Click"/>
+            <controls:WindowTitleBar x:Name="TitleBar" Grid.Row="0" Title="{loc:Translate Discover_Games}" CloseClick="CloseButton_Click"/>
 
             <!-- Folder Management Section (Folder Scan mode only) -->
-            <Border x:Name="FoldersPanel" Grid.Row="1" Margin="16,10,16,0" Padding="12"
+            <Border x:Name="FoldersPanel" Grid.Row="1" Margin="16,10,16,0" Padding="12" Visibility="Collapsed"
                     Background="{DynamicResource ElevatedCardBgBrush}"
-                    BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" CornerRadius="6">
+                    CornerRadius="8">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -40,24 +41,24 @@
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="Scan Directories" VerticalAlignment="Center" FontWeight="SemiBold"
-                                   FontSize="{DynamicResource FontSizeBody}"/>
-                        <Button Grid.Column="1" Content="Add Folder" Height="28" Padding="10,0" Margin="0,0,6,0"
+                        <TextBlock Text="{loc:Translate Scan_Directories}" VerticalAlignment="Center" FontWeight="SemiBold"
+                                   FontSize="{DynamicResource FontSizeBody}" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+                        <Button Grid.Column="1" Content="{loc:Translate Add_Folder}" Height="28" Padding="10,0" Margin="0,0,6,0"
                                 Click="AddFolder_Click"/>
-                        <Button x:Name="RemoveFolderButton" Grid.Column="2" Content="Remove" Height="28" Padding="10,0" Margin="0,0,6,0"
-                                Click="RemoveFolder_Click" IsEnabled="False"/>
-                        <Button x:Name="ScanNowButton" Grid.Column="3" Height="28" Padding="10,0" Click="ScanNow_Click">
+                        <Button x:Name="RemoveFolderButton" Grid.Column="2" Content="{loc:Translate Remove}" Height="28" Padding="10,0" Margin="0,0,6,0"
+                                Click="RemoveFolder_Click" IsEnabled="False" AutomationProperties.AutomationId="GameDiscovery.RemoveFolderButton"/>
+                        <Button x:Name="ScanNowButton" Grid.Column="3" Height="28" Padding="10,0" Click="ScanNow_Click" AutomationProperties.AutomationId="GameDiscovery.ScanNowButton">
                             <StackPanel Orientation="Horizontal">
                                 <controls:ThemedIcon Data="{StaticResource Lucide.RefreshCw}" Width="13" Height="13" Margin="0,0,6,0"/>
-                                <TextBlock Text="Scan Now" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Scan_Now}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </Button>
                     </Grid>
                     <ListBox x:Name="FoldersListBox" Grid.Row="1" MaxHeight="88"
                              Background="{DynamicResource ButtonMainBrush}"
-                             BorderBrush="{DynamicResource BorderSecondBrush}" BorderThickness="1"
+                             BorderThickness="0"
                              SelectionChanged="FoldersListBox_SelectionChanged"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto">
+                             ScrollViewer.VerticalScrollBarVisibility="Auto" AutomationProperties.AutomationId="GameDiscovery.FoldersListBox">
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"
@@ -69,31 +70,37 @@
             </Border>
 
             <!-- Progress / Status Row -->
-            <Grid Grid.Row="2" Margin="16,10,16,6">
+            <Grid x:Name="StatusPanel" Grid.Row="2" Margin="16,10,16,6">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center">
-                    <TextBlock x:Name="StatusText" Text="Ready." Foreground="{DynamicResource TextSecondaryBrush}"
-                               FontSize="{DynamicResource FontSizeBody}" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock x:Name="StatusText" Text="{loc:Translate Ready}" Foreground="{DynamicResource TextSecondaryBrush}"
+                               FontSize="{DynamicResource FontSizeBody}" TextWrapping="Wrap"/>
                     <ProgressBar x:Name="ScanProgressBar" Height="4" Margin="0,6,0,0" IsIndeterminate="True" Visibility="Collapsed"
                                  Foreground="{DynamicResource AccentBrush}" Background="{DynamicResource ControlTrackFillBrush}" BorderThickness="0"/>
                 </StackPanel>
-                <Button x:Name="CancelScanButton" Grid.Column="1" Content="Cancel" Height="28" Padding="12,0" Margin="10,0,0,0"
-                        Visibility="Collapsed" Click="CancelScan_Click"/>
+                <Button x:Name="CancelScanButton" Grid.Column="1" Content="{loc:Translate Cancel}" Height="28" Padding="12,0" Margin="10,0,0,0"
+                        Visibility="Collapsed" Click="CancelScan_Click" AutomationProperties.AutomationId="GameDiscovery.CancelScanButton"/>
             </Grid>
 
+            <!-- Selection helpers (above results list) -->
+            <WrapPanel x:Name="SelectionPanel" Grid.Row="3" Orientation="Horizontal" Margin="16,0,16,6" Visibility="Collapsed">
+                <Button Content="{loc:Translate Select_New}" Height="28" Padding="10,0" Margin="0,0,8,0" Click="SelectNew_Click"/>
+                <Button Content="{loc:Translate Deselect_All}" Height="28" Padding="10,0" Click="DeselectAll_Click"/>
+            </WrapPanel>
+
             <!-- Results List -->
-            <Border Grid.Row="3" Margin="16,4,16,8"
-                    Background="{DynamicResource ButtonSecondBrush}"
-                    BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" CornerRadius="6">
+            <Border x:Name="ResultsPanel" Grid.Row="4" Margin="16,0,16,10" Visibility="Collapsed"
+                    Background="{DynamicResource CardBgBrush}"
+                    CornerRadius="8">
                 <Grid>
                     <ListBox x:Name="CandidatesListBox" Background="Transparent" BorderThickness="0"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                              ScrollViewer.VerticalScrollBarVisibility="Auto"
                              VirtualizingPanel.IsVirtualizing="True"
-                             VirtualizingPanel.VirtualizationMode="Recycling">
+                             VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.AutomationId="GameDiscovery.CandidatesListBox">
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
@@ -121,33 +128,36 @@
                                                    Foreground="{DynamicResource TextMutedBrush}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
                                     </StackPanel>
                                     <Border Grid.Column="2" VerticalAlignment="Center" Margin="8,0,0,0" Padding="8,3" CornerRadius="4"
-                                            Background="{DynamicResource ButtonMainBrush}" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1"
+                                            Background="{DynamicResource ButtonMainBrush}"
                                             Visibility="{Binding AlreadyExists, Converter={StaticResource BoolToVis}}">
-                                        <TextBlock Text="Already Added" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                        <TextBlock Text="{loc:Translate Already_Added}" FontSize="11" Foreground="{DynamicResource TextSecondaryBrush}"/>
                                     </Border>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
 
-                    <TextBlock x:Name="EmptyResultsText" Text="No games found." Visibility="Collapsed"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                               Foreground="{DynamicResource TextMutedBrush}" FontSize="{DynamicResource FontSizeBody}"/>
+
                 </Grid>
             </Border>
 
-            <!-- Selection helpers -->
-            <StackPanel Grid.Row="4" Orientation="Horizontal" Margin="16,0,16,6">
-                <Button Content="Select New" Height="28" Padding="10,0" Margin="0,0,8,0" Click="SelectNew_Click"/>
-                <Button Content="Deselect All" Height="28" Padding="10,0" Click="DeselectAll_Click"/>
-            </StackPanel>
+            <Border x:Name="EmptyPanel" Grid.Row="4" Margin="16,10,16,10" Padding="12" CornerRadius="8"
+                    Background="{DynamicResource CardBgBrush}" Visibility="Collapsed">
+                <StackPanel>
+                    <TextBlock Text="{loc:Translate No_games_found}" Style="{DynamicResource OriginalSectionTitleStyle}"/>
+                    <TextBlock x:Name="EmptyResultsText" Text="{loc:Translate Discovery_No_Installed_Games}"
+                               Margin="0,4,0,0" TextWrapping="Wrap" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                </StackPanel>
+            </Border>
 
             <!-- Footer -->
-            <UniformGrid Grid.Row="5" Columns="2" Rows="1" Style="{DynamicResource WindowFooterPanelStyle}">
-                <Button Content="Close" Style="{DynamicResource WindowFooterButtonStyle}" Click="CloseButton_Click"/>
-                <Button x:Name="ConfirmButton" Content="Add Selected" Style="{DynamicResource WindowFooterButtonStyle}"
-                        Click="ConfirmButton_Click" IsEnabled="False"/>
-            </UniformGrid>
+            <Border Grid.Row="5" Style="{DynamicResource WindowFooterSurfaceStyle}">
+                <UniformGrid x:Name="DiscoveryFooter" Columns="0" Rows="1" Style="{DynamicResource WindowFooterPanelStyle}">
+                    <Button Content="{loc:Translate Close}" Style="{DynamicResource WindowFooterButtonStyle}" Click="CloseButton_Click"/>
+                    <Button x:Name="ConfirmButton" Visibility="Collapsed" Content="{loc:Translate Add_Selected}" Style="{DynamicResource PrimaryButtonStyle}"
+                            Click="ConfirmButton_Click" IsEnabled="False" AutomationProperties.AutomationId="GameDiscovery.ConfirmButton"/>
+                </UniformGrid>
+            </Border>
         </Grid>
     </Border>
 </Window>

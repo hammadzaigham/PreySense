@@ -49,29 +49,20 @@ public partial class MainViewModel
         return $"#{r / count:X2}{g / count:X2}{b / count:X2}";
     }
 
+    private static string AverageZoneColors(Color c0, Color c1, Color c2, Color c3) =>
+        $"#{(c0.R + c1.R + c2.R + c3.R) / 4:X2}{(c0.G + c1.G + c2.G + c3.G) / 4:X2}{(c0.B + c1.B + c2.B + c3.B) / 4:X2}";
+
     private string AverageZoneHexColor()
     {
         if (_hw is ProductionHardwareService prod)
         {
             var frame = new Color[4];
             if (prod.LightingEngine.IsRunning && prod.LightingEngine.TryCopyLastFrame(frame))
-            {
-                return AverageZoneHexColor(
-                    $"#{frame[0].R:X2}{frame[0].G:X2}{frame[0].B:X2}",
-                    $"#{frame[1].R:X2}{frame[1].G:X2}{frame[1].B:X2}",
-                    $"#{frame[2].R:X2}{frame[2].G:X2}{frame[2].B:X2}",
-                    $"#{frame[3].R:X2}{frame[3].G:X2}{frame[3].B:X2}");
-            }
+                return AverageZoneColors(frame[0], frame[1], frame[2], frame[3]);
         }
 
         if (_pendingZonePreset is { Length: >= 4 })
-        {
-            return AverageZoneHexColor(
-                ToRgbHex(_pendingZonePreset[0]),
-                ToRgbHex(_pendingZonePreset[1]),
-                ToRgbHex(_pendingZonePreset[2]),
-                ToRgbHex(_pendingZonePreset[3]));
-        }
+            return AverageZoneColors(_pendingZonePreset[0], _pendingZonePreset[1], _pendingZonePreset[2], _pendingZonePreset[3]);
 
         return AverageZoneHexColor(_zoneHexColors[0], _zoneHexColors[1], _zoneHexColors[2], _zoneHexColors[3]);
     }
@@ -114,11 +105,7 @@ public partial class MainViewModel
         // Neon runs on the device. The engine sends initial/idle transitions only,
         // so normal animation frames perform no accessory discovery or configuration cloning.
 
-        string hex = AverageZoneHexColor(
-            $"#{frame[0].R:X2}{frame[0].G:X2}{frame[0].B:X2}",
-            $"#{frame[1].R:X2}{frame[1].G:X2}{frame[1].B:X2}",
-            $"#{frame[2].R:X2}{frame[2].G:X2}{frame[2].B:X2}",
-            $"#{frame[3].R:X2}{frame[3].G:X2}{frame[3].B:X2}");
+        string hex = AverageZoneColors(frame[0], frame[1], frame[2], frame[3]);
         string effectTag = _lightingEffectTag;
         _dispatcher.BeginInvoke(() =>
         {

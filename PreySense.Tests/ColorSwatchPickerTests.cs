@@ -41,7 +41,6 @@ public class ColorSwatchPickerTests
     private static ColorSwatchPicker CreateLaidOutPicker(System.Collections.IEnumerable? itemsSource = null, double width = 500)
     {
         var picker = new ColorSwatchPicker { ItemsSource = itemsSource, SelectedIndex = 0 };
-        picker.Resources["AccentBrush"] = Brushes.Magenta;
         picker.Resources["WindowBgBrush"] = Brushes.Black;
         picker.Resources["BorderMainBrush"] = Brushes.Gray;
         MeasureAndArrange(picker, width);
@@ -94,7 +93,6 @@ public class ColorSwatchPickerTests
     {
         var editors = CreateEditors(9);
         var picker = CreateLaidOutPicker(editors);
-        var accent = (Brush)picker.Resources["AccentBrush"];
         var grid = Descendants<UniformGrid>(picker).Single();
         Assert.AreEqual(5, picker.Columns);
         Assert.AreEqual(5, grid.Columns);
@@ -104,18 +102,26 @@ public class ColorSwatchPickerTests
         var sixth = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(5);
         Assert.IsGreaterThan(first.TranslatePoint(new Point(), picker).Y, sixth.TranslatePoint(new Point(), picker).Y);
         var ring = (Border)first.Template.FindName("SelectionBorder", first);
-        Assert.AreEqual(new Thickness(2), ring.Padding);
-        Assert.AreEqual(new Thickness(2), ring.BorderThickness);
-        Assert.AreSame(accent, ring.BorderBrush);
-        var fill = Descendants<Border>(first).Single(border => border.Height == 32);
+        Assert.AreEqual(new Thickness(4, 4, 4, 8), ring.Padding);
+        Assert.AreEqual(new Thickness(0), ring.BorderThickness);
+        var otherSurface = (Border)sixth.Template.FindName("SelectionBorder", sixth);
+        var firstIndicator = (Border)first.Template.FindName("SelectionUnderline", first);
+        var sixthIndicator = (Border)sixth.Template.FindName("SelectionUnderline", sixth);
+        Assert.AreEqual(((SolidColorBrush)ring.Background).Color, ((SolidColorBrush)otherSurface.Background).Color);
+        Assert.AreEqual(1d, firstIndicator.Opacity);
+        Assert.IsFalse(PreySense.Frontend.Services.Motion.GetSelectionVisible(sixthIndicator));
+        sixth.IsSelected = true;
+        Assert.AreEqual(0d, firstIndicator.Opacity);
+        Assert.AreEqual(1d, sixthIndicator.Opacity);
+        var fill = Descendants<Border>(first).Single(border => border.Height == 22);
         Assert.AreEqual(4d, fill.TranslatePoint(new Point(), ring).X, 0.01);
         Assert.AreEqual(4d, fill.TranslatePoint(new Point(), ring).Y, 0.01);
         Assert.AreEqual(ring.ActualWidth - 8, fill.ActualWidth, 0.01);
-        Assert.AreEqual(ring.ActualHeight - 8, fill.ActualHeight, 0.01);
         Assert.IsFalse(Descendants<Button>(picker).Any());
-        var label = Descendants<TextBlock>(fill).Single();
+        var label = Descendants<TextBlock>(first).Single();
         Assert.AreEqual("LED 1", label.Text);
-        Assert.AreEqual((Color)ColorConverter.ConvertFromString(editors[0].ForegroundHex), ((SolidColorBrush)label.Foreground).Color);
+        var expectedBrush = (SolidColorBrush)(picker.TryFindResource("TextPrimaryBrush") ?? Brushes.Black);
+        Assert.AreEqual(expectedBrush.Color, ((SolidColorBrush)label.Foreground).Color);
     });
 
     [TestMethod]

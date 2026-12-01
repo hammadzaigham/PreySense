@@ -5,6 +5,16 @@ namespace PreySense.Core.Hardware;
 
 public readonly record struct AdapterPowerPreset(byte Code, int Watts, bool IsExperimental = false);
 
+public sealed record AdapterPowerLimitProfile(
+    string ModelId,
+    string PlatformName,
+    string RegisterName,
+    ulong PhysicalAddress,
+    int FactoryDefaultWatts,
+    string SkuSpecSummary,
+    bool IsLiveTested,
+    IReadOnlyList<AdapterPowerPreset> Presets);
+
 public readonly record struct AdapterPowerLimitReadResult(
     bool Success,
     byte? RawCode,
@@ -20,18 +30,28 @@ public readonly record struct AdapterPowerLimitApplyResult(
     string Status);
 
 /// <summary>
-/// Reads and writes the EC ERAM ACTP adapter power-limit preset byte (0xFE80056D)
-/// via <see cref="IPhysicalMemoryByteAccess"/> on supported Predator hardware.
+/// Reads and writes the EC adapter power-limit preset byte (Quanta ACTP or Compal ProjectHook)
+/// via <see cref="IPhysicalMemoryByteAccess"/> on verified Predator and Nitro hardware.
 /// </summary>
 public sealed class AdapterPowerLimitService
 {
-    /// <summary>ACPI DSDT ERAM SystemMemory address for ACTP (base 0xFE800500 + offset 0x6D).</summary>
+    /// <summary>ACPI DSDT ERAM SystemMemory address for Predator PHN16S-71 ACTP (base 0xFE800500 + offset 0x6D).</summary>
     public const ulong ActpPhysicalAddress = 0xFE80056DUL;
 
+    /// <summary>Quanta 8051 EC MMIO address for Nitro ACTP (EC XDATA 0x056D / ACPI EC offset 0x6D).</summary>
+    public const ulong QuantaNitroActpPhysicalAddress = 0xFE70856DUL;
+
+    /// <summary>Compal EC MMIO address for Nitro ProjectHook (EC XRAM 0xF404 / ACPI EC offset 0x04).</summary>
+    public const ulong CompalProjectHookPhysicalAddress = 0xFC7E0804UL;
+
+    public const byte Preset135WQuantaCode = 0x02;
+    public const byte Preset135WCompalCode = 0x06;
     public const byte Preset180WCode = 0x07;
     public const byte Preset230WCode = 0x08;
+    public const byte Preset230WCompalCode = 0x0A;
     public const byte Preset330WCode = 0x0A;
 
+    public const int Preset135WWatts = 135;
     public const int Preset180WWatts = 180;
     public const int FactoryDefaultWatts = 230;
     public const int Preset330WWatts = 330;
@@ -41,6 +61,41 @@ public sealed class AdapterPowerLimitService
         new(Preset180WCode, Preset180WWatts, IsExperimental: false),
         new(Preset230WCode, FactoryDefaultWatts, IsExperimental: false),
         new(Preset330WCode, Preset330WWatts, IsExperimental: true)
+    ];
+
+    public static IReadOnlyList<AdapterPowerPreset> QuantaNitroPresets { get; } =
+    [
+        new(Preset135WQuantaCode, Preset135WWatts, IsExperimental: false),
+        new(Preset180WCode, Preset180WWatts, IsExperimental: true),
+        new(Preset230WCode, FactoryDefaultWatts, IsExperimental: true)
+    ];
+
+    public static IReadOnlyList<AdapterPowerPreset> CompalProjectHookPresets { get; } =
+    [
+        new(Preset135WCompalCode, Preset135WWatts, IsExperimental: false),
+        new(Preset230WCompalCode, FactoryDefaultWatts, IsExperimental: true)
+    ];
+
+    public static IReadOnlyList<AdapterPowerLimitProfile> SupportedProfiles { get; } =
+    [
+        // Verified on Predator PHN16S-71 (FTYPE_ARX, BIOS V1.28, ERAM ACTP at 0xFE80056D).
+        new("PHN16S-71", "Predator Quanta ACTP", "ACTP (0x6D)", ActpPhysicalAddress, FactoryDefaultWatts, "230 W (19.5 V, 11.8 A)", true, SupportedPresets),
+
+        // Live-tested Quanta Nitro ACTP models (EC XDATA 0x056D / MMIO 0xFE70856D).
+        new("ANV15-41", "Nitro Quanta ACTP", "ACTP (0x6D)", QuantaNitroActpPhysicalAddress, Preset135WWatts, "135 W", true, QuantaNitroPresets),
+        new("ANV15-51", "Nitro Quanta ACTP", "ACTP (0x6D)", QuantaNitroActpPhysicalAddress, Preset135WWatts, "135 W", true, QuantaNitroPresets),
+        new("ANV15-52", "Nitro Quanta ACTP", "ACTP (0x6D)", QuantaNitroActpPhysicalAddress, Preset135WWatts, "135 W", true, QuantaNitroPresets),
+
+        // Statically confirmed Quanta Nitro ACTP models (awaiting live confirmation).
+        new("ANV15-42", "Nitro Quanta ACTP", "ACTP (0x6D)", QuantaNitroActpPhysicalAddress, Preset135WWatts, "135 W", false, QuantaNitroPresets),
+        new("ANV15-A31", "Nitro Quanta ACTP", "ACTP (0x6D)", QuantaNitroActpPhysicalAddress, Preset135WWatts, "135 W", false, QuantaNitroPresets),
+        new("ANV16S-41", "Nitro Quanta ACTP", "ACTP (0x6D)", QuantaNitroActpPhysicalAddress, Preset135WWatts, "135 W", false, QuantaNitroPresets),
+        new("ANV16S-61", "Nitro Quanta ACTP", "ACTP (0x6D)", QuantaNitroActpPhysicalAddress, Preset135WWatts, "135 W", false, QuantaNitroPresets),
+        new("ANV16-72", "Nitro Quanta ACTP", "ACTP (0x6D)", QuantaNitroActpPhysicalAddress, Preset135WWatts, "135 W", false, QuantaNitroPresets),
+
+        // Compal ProjectHook Nitro models (EC XRAM 0xF404 / MMIO 0xFC7E0804).
+        new("ANV16-41", "Nitro Compal ProjectHook", "ProjectHook (0x04)", CompalProjectHookPhysicalAddress, Preset135WWatts, "135 W", true, CompalProjectHookPresets),
+        new("ANV16-61", "Nitro Compal ProjectHook", "ProjectHook (0x04)", CompalProjectHookPhysicalAddress, Preset135WWatts, "135 W", false, CompalProjectHookPresets)
     ];
 
     private readonly Func<IPhysicalMemoryByteAccess?> _memoryProvider;
@@ -66,82 +121,130 @@ public sealed class AdapterPowerLimitService
         _productNameProvider = productNameProvider ?? throw new ArgumentNullException(nameof(productNameProvider));
     }
 
-    public static bool IsSupportedHardware(string? productName = null)
+    public AdapterPowerLimitProfile? CurrentProfile =>
+        TryGetProfile(_productNameProvider(), out var profile) ? profile : null;
+
+    public IReadOnlyList<AdapterPowerPreset> GetSupportedPresets() =>
+        CurrentProfile?.Presets ?? SupportedPresets;
+
+    public int GetFactoryDefaultWatts() =>
+        CurrentProfile?.FactoryDefaultWatts ?? FactoryDefaultWatts;
+
+    public static bool TryGetProfile(string? productName, out AdapterPowerLimitProfile profile)
     {
         string name = productName ?? AcerModel.ProductName;
-        if (string.IsNullOrWhiteSpace(name))
-            return false;
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            foreach (var candidate in SupportedProfiles)
+            {
+                if (MatchesModelToken(name, candidate.ModelId))
+                {
+                    profile = candidate;
+                    return true;
+                }
+            }
+        }
 
-        // Verified on Predator PHN16S-71 (FTYPE_ARX, BIOS V1.28, ERAM ACTP at 0xFE80056D).
-        return name.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase);
+        profile = null!;
+        return false;
     }
 
-    public static bool TryEncodeWatts(int watts, out byte code)
+    private static bool MatchesModelToken(string productName, string modelId)
     {
-        switch (watts)
+        int idx = productName.IndexOf(modelId, StringComparison.OrdinalIgnoreCase);
+        while (idx >= 0)
         {
-            case Preset180WWatts:
-                code = Preset180WCode;
+            bool leftOk = idx == 0 || !char.IsLetterOrDigit(productName[idx - 1]);
+            int afterIdx = idx + modelId.Length;
+            bool rightOk = afterIdx == productName.Length || !char.IsLetterOrDigit(productName[afterIdx]);
+            if (leftOk && rightOk)
                 return true;
-            case FactoryDefaultWatts:
-                code = Preset230WCode;
-                return true;
-            case Preset330WWatts:
-                code = Preset330WCode;
-                return true;
-            default:
-                code = 0;
-                return false;
+
+            idx = productName.IndexOf(modelId, idx + 1, StringComparison.OrdinalIgnoreCase);
         }
+
+        return false;
     }
 
-    public static bool TryDecodeCode(byte code, out int watts)
+    public static bool IsSupportedHardware(string? productName = null) =>
+        TryGetProfile(productName, out _);
+
+    public static bool TryEncodeWatts(int watts, out byte code) =>
+        TryEncodeWatts(SupportedPresets, watts, out code);
+
+    public static bool TryEncodeWatts(IReadOnlyList<AdapterPowerPreset> presets, int watts, out byte code)
     {
-        switch (code)
+        foreach (var preset in presets)
         {
-            case Preset180WCode:
-                watts = Preset180WWatts;
+            if (preset.Watts == watts)
+            {
+                code = preset.Code;
                 return true;
-            case Preset230WCode:
-                watts = FactoryDefaultWatts;
-                return true;
-            case Preset330WCode:
-                watts = Preset330WWatts;
-                return true;
-            default:
-                watts = 0;
-                return false;
+            }
         }
+
+        code = 0;
+        return false;
+    }
+
+    public static bool TryDecodeCode(byte code, out int watts) =>
+        TryDecodeCode(SupportedPresets, code, out watts);
+
+    public static bool TryDecodeCode(IReadOnlyList<AdapterPowerPreset> presets, byte code, out int watts)
+    {
+        foreach (var preset in presets)
+        {
+            if (preset.Code == code)
+            {
+                watts = preset.Watts;
+                return true;
+            }
+        }
+
+        watts = 0;
+        return false;
     }
 
     public static bool IsSupportedWatts(int watts) => TryEncodeWatts(watts, out _);
 
+    public static bool IsSupportedWatts(IReadOnlyList<AdapterPowerPreset> presets, int watts) =>
+        TryEncodeWatts(presets, watts, out _);
+
     public static bool IsSupportedCode(byte code) => TryDecodeCode(code, out _);
 
-    public static int PresetIndexToWatts(int index) => index switch
-    {
-        0 => Preset180WWatts,
-        1 => FactoryDefaultWatts,
-        2 => Preset330WWatts,
-        _ => throw new ArgumentOutOfRangeException(nameof(index), index, "Preset index must be 0, 1, or 2.")
-    };
+    public static int PresetIndexToWatts(int index) =>
+        PresetIndexToWatts(SupportedPresets, index);
 
-    public static int WattsToPresetIndex(int watts) => watts switch
+    public static int PresetIndexToWatts(IReadOnlyList<AdapterPowerPreset> presets, int index)
     {
-        Preset180WWatts => 0,
-        FactoryDefaultWatts => 1,
-        Preset330WWatts => 2,
-        _ => throw new ArgumentOutOfRangeException(nameof(watts), watts, "Supported presets are 180, 230, or 330 W.")
-    };
+        if ((uint)index >= (uint)presets.Count)
+            throw new ArgumentOutOfRangeException(nameof(index), index, $"Preset index must be between 0 and {presets.Count - 1}.");
+
+        return presets[index].Watts;
+    }
+
+    public static int WattsToPresetIndex(int watts) =>
+        WattsToPresetIndex(SupportedPresets, watts);
+
+    public static int WattsToPresetIndex(IReadOnlyList<AdapterPowerPreset> presets, int watts)
+    {
+        for (int i = 0; i < presets.Count; i++)
+        {
+            if (presets[i].Watts == watts)
+                return i;
+        }
+
+        throw new ArgumentOutOfRangeException(nameof(watts), watts, "Unsupported adapter power preset wattage.");
+    }
 
     public bool CheckCapability(out string status)
     {
         string productName = _productNameProvider();
-        if (!IsSupportedHardware(productName))
+        if (!TryGetProfile(productName, out var profile))
         {
             status = string.IsNullOrWhiteSpace(productName)
-                ? "Unsupported hardware model (ACTP requires Predator PHN16S-71)."
-                : $"Unsupported hardware model '{productName}' (ACTP requires Predator PHN16S-71).";
+                ? "Unsupported hardware model (no verified ACTP or ProjectHook EC profile)."
+                : $"Unsupported hardware model '{productName}' (no verified ACTP or ProjectHook EC profile).";
             return false;
         }
 
@@ -151,7 +254,9 @@ public sealed class AdapterPowerLimitService
             return false;
         }
 
-        status = "Ready.";
+        status = profile.IsLiveTested
+            ? "Ready."
+            : $"Ready ({profile.ModelId} {profile.PlatformName} — statically matched; live hardware validation pending).";
         return true;
     }
 
@@ -160,42 +265,73 @@ public sealed class AdapterPowerLimitService
         if (!CheckCapability(out string capabilityStatus))
             return new(false, null, null, capabilityStatus);
 
+        var profile = CurrentProfile!;
         var memory = _memoryProvider()!;
-        if (!memory.ReadPhysicalByte(ActpPhysicalAddress, out byte code))
-            return new(false, null, null, $"Could not read ACTP register at 0x{ActpPhysicalAddress:X8}.");
+        if (!memory.ReadPhysicalByte(profile.PhysicalAddress, out byte code))
+            return new(false, null, null, $"Could not read {profile.RegisterName} register at 0x{profile.PhysicalAddress:X8}.");
 
-        if (TryDecodeCode(code, out int watts))
+        if (TryDecodeCode(profile.Presets, code, out int watts))
             return new(true, code, watts, $"Read {watts} W (0x{code:X2}).");
 
-        return new(false, code, null, $"Unrecognized ACTP preset code 0x{code:X2}.");
+        return new(false, code, null, $"Unrecognized {profile.RegisterName} preset code 0x{code:X2} at 0x{profile.PhysicalAddress:X8}.");
     }
 
     public AdapterPowerLimitApplyResult ApplyPreset(int watts)
     {
-        if (!TryEncodeWatts(watts, out byte requestedCode))
-            return new(false, watts, null, null, null, "Unsupported adapter preset. Supported values: 180 W, 230 W, 330 W.");
-
         if (!CheckCapability(out string capabilityStatus))
-            return new(false, watts, requestedCode, null, null, capabilityStatus);
+        {
+            TryEncodeWatts(GetSupportedPresets(), watts, out byte maybeCode);
+            return new(false, watts, maybeCode == 0 ? null : maybeCode, null, null, capabilityStatus);
+        }
+
+        var profile = CurrentProfile!;
+        if (!TryEncodeWatts(profile.Presets, watts, out byte requestedCode))
+        {
+            string supported = string.Join(", ", FormatSupportedWatts(profile.Presets));
+            return new(false, watts, null, null, null,
+                $"Unsupported adapter preset for {profile.ModelId}. Supported values: {supported}.");
+        }
 
         var memory = _memoryProvider()!;
-        if (!memory.WritePhysicalByte(ActpPhysicalAddress, requestedCode))
-            return new(false, watts, requestedCode, null, null, $"Could not write ACTP register 0x{ActpPhysicalAddress:X8}.");
+        if (!memory.ReadPhysicalByte(profile.PhysicalAddress, out byte beforeCode))
+        {
+            return new(false, watts, requestedCode, null, null,
+                $"Could not verify {profile.RegisterName} register at 0x{profile.PhysicalAddress:X8} before writing.");
+        }
 
-        if (!memory.ReadPhysicalByte(ActpPhysicalAddress, out byte readbackCode))
-            return new(false, watts, requestedCode, null, null, $"Wrote {watts} W (0x{requestedCode:X2}), but readback failed.");
+        if (!TryDecodeCode(profile.Presets, beforeCode, out int beforeWatts))
+        {
+            return new(false, watts, requestedCode, null, beforeCode,
+                $"Safety abort: {profile.RegisterName} at 0x{profile.PhysicalAddress:X8} returned unexpected value 0x{beforeCode:X2}.");
+        }
 
-        int? readbackWatts = TryDecodeCode(readbackCode, out int decodedWatts) ? decodedWatts : null;
+        if (!memory.WritePhysicalByte(profile.PhysicalAddress, requestedCode))
+            return new(false, watts, requestedCode, beforeWatts, beforeCode,
+                $"Could not write {profile.RegisterName} register 0x{profile.PhysicalAddress:X8}.");
+
+        if (!memory.ReadPhysicalByte(profile.PhysicalAddress, out byte readbackCode))
+            return new(false, watts, requestedCode, null, null,
+                $"Wrote {watts} W (0x{requestedCode:X2}), but readback failed.");
+
+        int? readbackWatts = TryDecodeCode(profile.Presets, readbackCode, out int decodedWatts) ? decodedWatts : null;
         if (readbackCode != requestedCode)
         {
             string actual = readbackWatts.HasValue
                 ? $"{readbackWatts.Value} W (0x{readbackCode:X2})"
                 : $"0x{readbackCode:X2}";
             return new(false, watts, requestedCode, readbackWatts, readbackCode,
-                $"ACTP readback mismatch: requested {watts} W (0x{requestedCode:X2}), got {actual}.");
+                $"{profile.RegisterName} readback mismatch: requested {watts} W (0x{requestedCode:X2}), got {actual}.");
         }
 
         return new(true, watts, requestedCode, readbackWatts, readbackCode,
-            $"Applied {watts} W (0x{requestedCode:X2}) and read back {readbackWatts} W.");
+            $"Applied {watts} W (0x{requestedCode:X2}) to {profile.RegisterName} and read back {readbackWatts} W.");
+    }
+
+    private static string[] FormatSupportedWatts(IReadOnlyList<AdapterPowerPreset> presets)
+    {
+        var items = new string[presets.Count];
+        for (int i = 0; i < presets.Count; i++)
+            items[i] = $"{presets[i].Watts} W";
+        return items;
     }
 }

@@ -2,7 +2,9 @@ using System;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Media;
 using System.Windows.Threading;
 using PreySense.Frontend.Services;
 
@@ -10,188 +12,326 @@ namespace PreySense.Frontend;
 
 public partial class MainWindow
 {
-    public void ShowAndRestore()
+    private DateTime _lastAutoDismissUtc = DateTime.MinValue;
+    private bool _absorbNextTrayToggle;
+    private bool _visibilityHooksAttached;
+    private const int TrayToggleAbsorbMs = 280;
+
+    public enum DashboardShowReason
+    {
+        TrayToggle,
+        TrayMenuOpen,
+        TrayDoubleClick,
+        Hotkey,
+        ManualLaunch,
+        SecondInstance
+    }
+
+    /// <summary>Explicitly show or activate the Dashboard flyout (never toggles).</summary>
+    public void ShowDashboard(DashboardShowReason reason = DashboardShowReason.ManualLaunch)
+    {
+        RunOnUi(() => ShowDashboardCore(reason));
+    }
+
+    public void ToggleDashboard()
     {
         RunOnUi(() =>
         {
             if (_isExplicitExit) return;
-            if (!_visibilitySession.IsHidden && IsVisible && !_visibilitySession.IsRestoring
-                && IsApplicationForeground(GetForegroundWindow()) == true)
+            if (_absorbNextTrayToggle &&
+                (DateTime.UtcNow - _lastAutoDismissUtc).TotalMilliseconds < TrayToggleAbsorbMs)
             {
-                WindowTransition.PlayEnter(this);
+                _absorbNextTrayToggle = false;
                 return;
             }
-            long revision = _visibilitySession.BeginRestore();
-            try
+            _absorbNextTrayToggle = false;
+
+            if (!_visibilitySession.IsHidden && IsVisible && !AutoHideScope.IsSuppressed
+                && IsDashboardForeground())
             {
-                ShowInTaskbar = true;
-                Topmost = true;
-                if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
-                if (!IsVisible)
-                {
-                    WindowTransition.PrepareEnter(this);
-                    Show();
-                }
-                WindowTransition.PlayEnter(this);
-                foreach (Window window in _visibilitySession.HiddenWindows)
-                {
-                    try
-                    {
-                        if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
-                        window.Topmost = true;
-                        if (!window.IsVisible)
-                        {
-                            WindowTransition.PrepareEnter(window);
-                            window.Show();
-                        }
-                        WindowTransition.PlayEnter(window);
-                    }
-                    catch (InvalidOperationException) { /* Window closed while hidden. */ }
-                }
-                var preferred = _visibilitySession.PreferredWindow;
-                var visibleWindows = Application.Current.Windows.Cast<Window>()
-                    .Where(window => window is not Views.ModeToastWindow && window.IsVisible && window.IsEnabled).ToArray();
-                Window target = preferred is { IsVisible: true, IsEnabled: true }
-                    ? preferred
-                    : visibleWindows.LastOrDefault(window => window.IsActive)
-                        ?? visibleWindows.OrderBy(OwnerDepth).LastOrDefault() ?? this;
-                ForceToForeground(target);
-                _visibilitySession.RecordForeground(IsApplicationForeground(GetForegroundWindow()));
+                HideDashboard();
+                return;
             }
-            finally
+
+            ShowDashboardCore(DashboardShowReason.TrayToggle);
+        });
+    }
+
+    public void ToggleAppVisibility() =>
+        RunOnUi(() =>
+        {
+            if (_isExplicitExit) return;
+            if (!_visibilitySession.IsHidden && IsVisible && !AutoHideScope.IsSuppressed
+                && IsDashboardForeground())
+                HideDashboard();
+            else
+                ShowDashboardCore(DashboardShowReason.Hotkey);
+        });
+
+    private void ShowDashboardCore(DashboardShowReason reason)
+    {
+        if (_isExplicitExit) return;
+        _flyoutCoordinator.PrepareShowGroupA(() => DismissQuickGaming(instant: true, restoreFocus: false));
+
+        // Already visible and idle — activate only; do not replay entrance animation.
+        if (!_visibilitySession.IsHidden && IsVisible && !_visibilitySession.IsOpening
+            && !_visibilitySession.IsClosing)
+        {
+            Topmost = true;
+            RequestForeground(this);
+            _visibilitySession.RecordForeground(IsDashboardForeground());
+            return;
+        }
+
+        long revision = _visibilitySession.BeginShow();
+        try
+        {
+            // Keep ShowInTaskbar=false (XAML) to avoid HWND composition recreation.
+            Topmost = true;
+            bool nearTray = reason is DashboardShowReason.TrayToggle or DashboardShowReason.TrayMenuOpen
+                or DashboardShowReason.TrayDoubleClick;
+            IntPtr trayHwnd = new WindowInteropHelper(this).Handle;
+            PlaceDashboard(nearTray, trayHwnd, Services.TrayIconManager.TrayIconId);
+            WindowSystemShadow.RefreshAfterRestore(this);
+
+            bool wasMinimized = WindowState == WindowState.Minimized;
+            if (wasMinimized) WindowState = WindowState.Normal;
+
+            bool needsEnter = !IsVisible || wasMinimized || _visibilitySession.IsOpening;
+            if (!IsVisible)
             {
-                // Ignore transient activation changes while restoring the window group.
-                Dispatcher.BeginInvoke(DispatcherPriority.Input,
-                    () =>
-                    {
-                        _visibilitySession.CompleteRestore(revision);
-                        // ShowInTaskbar, native restore and owner activation can replace the
-                        // compositor surface after Show; refresh the final visible window group.
-                        foreach (Window restored in Application.Current.Windows.Cast<Window>())
-                            if (restored.IsVisible) Services.WindowSystemShadow.RefreshAfterRestore(restored);
-                        QueueAutoHide();
-                    });
+                _ = new WindowInteropHelper(this).EnsureHandle();
+                WindowSystemShadow.RefreshAfterRestore(this);
+                WindowSurfaceDiagnostics.Record(this, "dashboard-pre-show");
+                WindowTransition.PrepareEnter(this);
+                Show();
+                PlaceDashboard(nearTray, trayHwnd, Services.TrayIconManager.TrayIconId);
+                WindowSystemShadow.RefreshAfterRestore(this);
+                WindowSurfaceDiagnostics.Record(this, "dashboard-post-show");
             }
-        });
-    }
 
-    private void GuardToolWindowClose()
-    {
-        if (_isExplicitExit || !IsVisible || _visibilitySession.IsHidden
-            || IsApplicationForeground(GetForegroundWindow()) != true) return;
-        // Closing an owned window briefly releases foreground before Windows activates
-        // its owner. Invalidate queued hide checks and wait for that activation handoff.
-        // Completion also runs when Closing is cancelled; no guard can remain stuck.
-        long revision = _visibilitySession.BeginRestore();
-        Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, () =>
+            if (needsEnter)
+                WindowTransition.PlayEnter(this, wasMinimized);
+
+            RequestForeground(this);
+            _visibilitySession.RecordForeground(IsDashboardForeground());
+        }
+        finally
         {
-            _visibilitySession.CompleteRestore(revision);
-            _visibilitySession.RecordForeground(IsApplicationForeground(GetForegroundWindow()));
-            QueueAutoHide();
-        });
+            // Shell activation and first-frame work can still be queued during a launch.
+            var settlePriority = reason is DashboardShowReason.ManualLaunch or DashboardShowReason.SecondInstance
+                ? DispatcherPriority.ContextIdle : DispatcherPriority.Input;
+            Dispatcher.BeginInvoke(settlePriority, () =>
+            {
+                if (_visibilitySession.Revision != revision || _isExplicitExit) return;
+                if (IsVisible) WindowSystemShadow.RefreshAfterRestore(this);
+                _visibilitySession.CompleteShow(revision);
+                QueueAutoHide();
+            });
+        }
     }
 
-    internal void QueueAutoHide()
-    {
-        if (_isExplicitExit || App.SuppressAutoHide || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
-        long revision = _visibilitySession.Revision;
-        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
-        {
-            if (_isExplicitExit || App.SuppressAutoHide || !IsVisible || !_visibilitySession.CanAutoHide(revision)) return;
-            if (_visibilitySession.ShouldAutoHide(revision, IsApplicationForeground(GetForegroundWindow())))
-                HideApplicationWindowsForAutoHide();
-        });
-    }
-
-    private static void SetApplicationTopmost(bool topmost)
-    {
-        foreach (Window window in Application.Current.Windows.Cast<Window>().ToArray())
-            if (window is not Views.ModeToastWindow && (!topmost || window.IsVisible))
-                window.Topmost = topmost;
-    }
-
-    public void HideApplicationWindowsForAutoHide()
+    public void HideDashboard(bool instant = false)
     {
         RunOnUi(() =>
         {
-            if (App.SuppressAutoHide) return;
-            var visibleWindows = Application.Current.Windows.Cast<Window>()
-                .Where(window => window is not Views.ModeToastWindow && window.IsVisible).ToArray();
-            Window? activeWindow = visibleWindows.LastOrDefault(window => window.IsActive)
-                ?? (visibleWindows.Contains(_lastActiveWindow) ? _lastActiveWindow : null)
-                ?? visibleWindows.OrderBy(OwnerDepth).LastOrDefault();
-            SetApplicationTopmost(false);
-            if (!_visibilitySession.BeginHide(visibleWindows.Where(window => window != this), activeWindow)) return;
+            if (AutoHideScope.IsSuppressed && !instant) return;
+            if (!_visibilitySession.BeginHide()) return;
             long hideRevision = _visibilitySession.Revision;
-            bool instantHide = WindowState == WindowState.Minimized;
-            // Snapshot first: hiding owned windows changes WPF's window/activation state.
-            foreach (Window window in visibleWindows.Where(window => window != this).OrderByDescending(OwnerDepth))
-            {
-                HideWindowWithTransition(window, hideRevision, instantHide);
-            }
-            HideWindowWithTransition(this, hideRevision, instantHide);
+            Topmost = false;
+            HideDashboardWithTransition(hideRevision, instant || WindowState == WindowState.Minimized);
         });
     }
 
-    private void HideWindowWithTransition(Window window, long hideRevision, bool instant)
+    /// <summary>Click-away / focus-loss hide of the Dashboard only.</summary>
+    public void HideApplicationWindowsForAutoHide() => HideDashboard();
+
+    private void HideDashboardWithTransition(long hideRevision, bool instant)
     {
         void CommitHide()
         {
             try
             {
-                window.ShowInTaskbar = false;
-                if (window == this && window.WindowState == WindowState.Minimized)
-                    window.WindowState = WindowState.Normal;
-                window.Hide();
+                if (WindowState == WindowState.Minimized)
+                    WindowState = WindowState.Normal;
+                Topmost = false;
+                Hide();
+                _visibilitySession.CompleteHide(hideRevision);
             }
-            catch (InvalidOperationException) { /* Window closed during this hide cycle. */ }
+            catch (InvalidOperationException) { /* closed during hide */ }
         }
 
         if (instant)
         {
-            WindowTransition.Cancel(window);
+            WindowTransition.Cancel(this);
             CommitHide();
             return;
         }
 
         WindowTransition.PlayExit(
-            window,
-            shouldCommit: () => !_isExplicitExit && _visibilitySession.IsHidden && _visibilitySession.Revision == hideRevision,
+            this,
+            shouldCommit: () => !_isExplicitExit && _visibilitySession.IsHidden
+                && _visibilitySession.Revision == hideRevision,
             commitHide: CommitHide);
     }
 
-    public void ToggleAppVisibility()
+    internal void UpdateForegroundActivityTracking()
     {
-        RunOnUi(() =>
+        bool shouldTrack = !_isExplicitExit && !_sessionResourcesDisposed && (IsVisible || _quickGamingWindow is not null);
+        if (shouldTrack)
         {
-            if (_isExplicitExit) return;
-            if (!_visibilitySession.IsHidden && IsVisible && !App.SuppressAutoHide
-                && IsApplicationForeground(GetForegroundWindow()) == true)
-                HideApplicationWindowsForAutoHide();
-            else ShowAndRestore();
+            AttachVisibilityHooks();
+            _windowActivityEvents ??= new PreySense.Core.Services.ForegroundWindowEvents(window =>
+            {
+                bool? appForeground = IsApplicationForeground(window);
+                _quickGamingVisibilitySession.RecordForeground(appForeground);
+                // A queued notification can describe an HWND that already lost foreground.
+                // QueueAutoHide samples the current foreground before arming the dashboard.
+                QueueAutoHide();
+            });
+        }
+        else
+        {
+            DetachVisibilityHooks();
+            _windowActivityEvents?.Dispose();
+            _windowActivityEvents = null;
+        }
+    }
+
+    private void AttachVisibilityHooks()
+    {
+        if (_visibilityHooksAttached) return;
+        _visibilityHooksAttached = true;
+        Deactivated += OnDashboardDeactivated;
+        AutoHideScope.ScopeExited += OnAutoHideScopeExited;
+    }
+
+    private void DetachVisibilityHooks()
+    {
+        if (!_visibilityHooksAttached) return;
+        _visibilityHooksAttached = false;
+        Deactivated -= OnDashboardDeactivated;
+        AutoHideScope.ScopeExited -= OnAutoHideScopeExited;
+    }
+
+    private void OnDashboardDeactivated(object? sender, EventArgs e)
+    {
+        if (_visibilitySession.IsOpening) return;
+        Topmost = false;
+        QueueAutoHide();
+    }
+
+    private void OnAutoHideScopeExited()
+    {
+        if (_isExplicitExit || _sessionResourcesDisposed || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+            return;
+        if (Dispatcher.CheckAccess())
+            QueueAutoHide();
+        else
+            _ = Dispatcher.BeginInvoke(DispatcherPriority.Input, QueueAutoHide);
+    }
+
+    internal void QueueAutoHide()
+    {
+        if (_isExplicitExit || AutoHideScope.IsSuppressed || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+            return;
+        long dashboardRevision = _visibilitySession.Revision;
+        long quickGamingRevision = _quickGamingVisibilitySession.Revision;
+        Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (_isExplicitExit || AutoHideScope.IsSuppressed)
+                return;
+
+            IntPtr foreground = GetForegroundWindow();
+            // Internal focus (Settings, Tuning, dialogs, popups) must not dismiss flyouts.
+            // Only an unrelated external foreground window triggers auto-hide.
+            bool? preySenseForeground = IsApplicationForeground(foreground);
+
+            if (_quickGamingWindow is { } quickWindow && quickWindow.IsVisible
+                && _quickGamingVisibilitySession.CanAutoHide(quickGamingRevision))
+            {
+                if (preySenseForeground == true)
+                    _quickGamingVisibilitySession.RecordForeground(true);
+                else if (_quickGamingVisibilitySession.ShouldAutoHide(quickGamingRevision, preySenseForeground))
+                    DismissQuickGaming();
+            }
+
+            if (!IsVisible || !_visibilitySession.CanAutoHide(dashboardRevision))
+                return;
+            if (preySenseForeground == true)
+            {
+                _visibilitySession.RecordForeground(true);
+                return;
+            }
+            if (!_visibilitySession.ShouldAutoHide(dashboardRevision, preySenseForeground))
+                return;
+            _lastAutoDismissUtc = DateTime.UtcNow;
+            _absorbNextTrayToggle = true;
+            HideDashboard();
         });
     }
 
-    private static int OwnerDepth(Window window)
+    private void OnDashboardPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        int depth = 0;
-        while (window.Owner is Window owner) { depth++; window = owner; }
-        return depth;
+        if (e.Key != Key.Escape || e.Handled) return;
+        if (AutoHideScope.IsSuppressed) return;
+        if (HasOpenPopup()) return;
+        e.Handled = true;
+        HideDashboard();
+    }
+
+    internal static bool HasOpenPopup()
+    {
+        if (Keyboard.FocusedElement is System.Windows.Controls.ContextMenu { IsOpen: true }
+            or System.Windows.Controls.MenuItem { IsSubmenuOpen: true })
+            return true;
+        if (Application.Current is null) return false;
+        foreach (Window window in Application.Current.Windows)
+        {
+            if (window is Views.ModeToastWindow) continue;
+            if (FindOpenPopup(window)) return true;
+        }
+        return false;
+    }
+
+    private static bool FindOpenPopup(DependencyObject root)
+    {
+        if (root is System.Windows.Controls.Primitives.Popup { IsOpen: true })
+            return true;
+        int count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+        {
+            if (FindOpenPopup(System.Windows.Media.VisualTreeHelper.GetChild(root, i)))
+                return true;
+        }
+        return false;
+    }
+
+    private bool IsDashboardForeground()
+    {
+        IntPtr foreground = GetForegroundWindow();
+        if (foreground == IntPtr.Zero) return false;
+        IntPtr hwnd = new WindowInteropHelper(this).Handle;
+        if (foreground == hwnd) return true;
+        // In-process popups (ComboBox, etc.) still count as Dashboard interaction.
+        return IsApplicationForeground(foreground) == true
+            && (_quickGamingWindow is null || new WindowInteropHelper(_quickGamingWindow).Handle != foreground)
+            && !_toolWindows.Values.Any(w => w.IsVisible
+                && new WindowInteropHelper(w).Handle == foreground);
     }
 
     private static bool? IsApplicationForeground(IntPtr foreground)
     {
         if (foreground == IntPtr.Zero) return null;
         if (GetWindowThreadProcessId(foreground, out uint processId) == 0 || processId == 0) return null;
-        // Includes WPF dropdown HWNDs and native dialogs, not just top-level WPF windows.
         return processId == (uint)Environment.ProcessId;
     }
 
-    private static void ForceToForeground(Window window)
+    private static void RequestForeground(Window window)
     {
         if (!window.Dispatcher.CheckAccess())
         {
-            _ = window.Dispatcher.BeginInvoke(() => ForceToForeground(window));
+            _ = window.Dispatcher.BeginInvoke(() => RequestForeground(window));
             return;
         }
         if (!window.IsVisible) window.Show();
@@ -200,23 +340,211 @@ public partial class MainWindow
         ShowWindow(hwnd, SwRestore);
         window.Activate();
         if (GetForegroundWindow() == hwnd) return;
-        IntPtr foreground = GetForegroundWindow();
-        uint targetThread = GetWindowThreadProcessId(hwnd, out _);
-        uint foregroundThread = foreground != IntPtr.Zero ? GetWindowThreadProcessId(foreground, out _) : 0;
-        if (foregroundThread == 0 || foregroundThread == targetThread ||
-            !AttachThreadInput(targetThread, foregroundThread, true))
+        // Soft request only — do not merge input queues as a routine hammer.
+        SetForegroundWindow(hwnd);
+        window.Activate();
+    }
+
+    private static void RequestForegroundFromHotkey(Window window)
+    {
+        RequestForeground(window);
+        IntPtr hwnd = new WindowInteropHelper(window).Handle;
+        if (hwnd == IntPtr.Zero) return;
+        IntPtr fg = GetForegroundWindow();
+        if (fg == hwnd) return;
+
+        // Global hotkeys invoked while hidden in the tray must bypass Windows' background
+        // foreground-lock so QuickGamingWindow receives keyboard/controller focus immediately.
+        uint fgThread = fg != IntPtr.Zero ? GetWindowThreadProcessId(fg, out _) : 0;
+        uint currentThread = GetCurrentThreadId();
+        bool attached = fgThread != 0 && fgThread != currentThread && AttachThreadInput(fgThread, currentThread, true);
+        try
         {
+            BringWindowToTop(hwnd);
             SetForegroundWindow(hwnd);
+        }
+        finally
+        {
+            if (attached)
+                AttachThreadInput(fgThread, currentThread, false);
+        }
+        window.Activate();
+    }
+
+    private void PlaceDashboard(bool nearTray, IntPtr trayHwnd, int trayIconId)
+    {
+        if (nearTray &&
+            TryGetNotifyIconRect(trayHwnd, trayIconId, out Rect iconRect) &&
+            iconRect.Width > 0 && iconRect.Height > 0)
+        {
+            PlaceNearTray(iconRect);
             return;
         }
-        try { SetForegroundWindow(hwnd); window.Activate(); }
-        finally { AttachThreadInput(targetThread, foregroundThread, false); }
+
+        PlaceCenteredOnMonitor(GetCursorMonitorWorkArea());
+    }
+
+    private void PlaceNearTray(Rect iconRectPx)
+    {
+        Rect workPx = GetWorkAreaForPoint(iconRectPx.TopLeft);
+        DpiScale dpi = EnsureMonitorDpi(workPx);
+        Rect workDip = ToDipRect(workPx, dpi);
+        Rect iconDip = ToDipRect(iconRectPx, dpi);
+
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        (double width, double height) = MeasureDashboardDip(workPx, dpi);
+        double left = iconDip.Left + iconDip.Width / 2 - width / 2;
+        double top = iconDip.Top - height - 8;
+        if (top < workDip.Top)
+            top = iconDip.Bottom + 8;
+        ClampToWorkArea(ref left, ref top, width, height, workDip);
+        Left = left;
+        Top = top;
+    }
+
+    private void PlaceCenteredOnMonitor(Rect workPx)
+    {
+        DpiScale dpi = EnsureMonitorDpi(workPx);
+        Rect workDip = ToDipRect(workPx, dpi);
+
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        (double width, double height) = MeasureDashboardDip(workPx, dpi);
+        double left = workDip.Left + (workDip.Width - width) / 2.0;
+        double top = workDip.Top + (workDip.Height - height) / 2.0;
+        ClampToWorkArea(ref left, ref top, width, height, workDip);
+        Left = left;
+        Top = top;
+    }
+
+    private DpiScale EnsureMonitorDpi(Rect workPx)
+    {
+        if (!IsVisible)
+        {
+            IntPtr hwnd = new WindowInteropHelper(this).EnsureHandle();
+            if (hwnd != IntPtr.Zero)
+                SetWindowPos(hwnd, IntPtr.Zero, (int)workPx.Left, (int)workPx.Top, 0, 0, 0x0015); // NOSIZE | NOZORDER | NOACTIVATE
+        }
+        return VisualTreeHelper.GetDpi(this);
+    }
+
+    private static Rect ToDipRect(Rect rectPx, DpiScale dpi) =>
+        new(rectPx.Left / dpi.DpiScaleX, rectPx.Top / dpi.DpiScaleY,
+            rectPx.Width / dpi.DpiScaleX, rectPx.Height / dpi.DpiScaleY);
+
+    private (double Width, double Height) MeasureDashboardDip(Rect workPx, DpiScale dpi)
+    {
+        double width = ActualWidth > 0 ? ActualWidth
+            : (Width > 0 && !double.IsNaN(Width) ? Width : 500);
+        double maxHeight = Math.Max(1, workPx.Height / dpi.DpiScaleY - 16);
+
+        double height;
+        if (ActualHeight > 0)
+        {
+            height = ActualHeight;
+        }
+        else if (Height > 0 && !double.IsNaN(Height))
+        {
+            height = Height;
+        }
+        else if (Content is FrameworkElement content)
+        {
+            content.Measure(new Size(width, maxHeight));
+            height = content.DesiredSize.Height > 0 ? content.DesiredSize.Height : 509;
+        }
+        else
+        {
+            height = 509;
+        }
+
+        return (width, Math.Min(height, maxHeight));
+    }
+
+    private static void ClampToWorkArea(ref double left, ref double top, double width, double height, Rect work)
+    {
+        if (width > work.Width) width = work.Width;
+        if (height > work.Height) height = work.Height;
+        if (left + width > work.Right) left = work.Right - width;
+        if (top + height > work.Bottom) top = work.Bottom - height;
+        if (left < work.Left) left = work.Left;
+        if (top < work.Top) top = work.Top;
+    }
+
+    private static Rect GetCursorMonitorWorkArea()
+    {
+        GetCursorPos(out PlacementPoint pt);
+        return GetWorkAreaForPoint(new Point(pt.X, pt.Y));
+    }
+
+    private static Rect GetWorkAreaForPoint(Point point)
+    {
+        IntPtr monitor = MonitorFromPoint(new PlacementPoint { X = (int)point.X, Y = (int)point.Y }, MonitorDefaultToNearest);
+        var info = new PlacementMonitorInfo { cbSize = Marshal.SizeOf<PlacementMonitorInfo>() };
+        if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info))
+        {
+            return new Rect(
+                info.rcWork.Left,
+                info.rcWork.Top,
+                info.rcWork.Right - info.rcWork.Left,
+                info.rcWork.Bottom - info.rcWork.Top);
+        }
+        return SystemParameters.WorkArea;
+    }
+
+    private static bool TryGetNotifyIconRect(IntPtr hwnd, int id, out Rect rect)
+    {
+        rect = default;
+        var idStruct = new NotifyIconIdentifier
+        {
+            cbSize = (uint)Marshal.SizeOf<NotifyIconIdentifier>(),
+            hWnd = hwnd,
+            uID = (uint)id,
+            guidItem = Guid.Empty
+        };
+        int hr = Shell_NotifyIconGetRect(ref idStruct, out PlacementRect rc);
+        if (hr != 0) return false;
+        rect = new Rect(rc.Left, rc.Top, Math.Max(0, rc.Right - rc.Left), Math.Max(0, rc.Bottom - rc.Top));
+        return true;
     }
 
     private const int SwRestore = 9;
+    private const uint MonitorDefaultToNearest = 2;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PlacementPoint { public int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PlacementRect { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PlacementMonitorInfo
+    {
+        public int cbSize;
+        public PlacementRect rcMonitor;
+        public PlacementRect rcWork;
+        public uint dwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NotifyIconIdentifier
+    {
+        public uint cbSize;
+        public IntPtr hWnd;
+        public uint uID;
+        public Guid guidItem;
+    }
+
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
     [DllImport("user32.dll")] private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out PlacementPoint lpPoint);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(PlacementPoint pt, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern bool GetMonitorInfo(IntPtr hMonitor, ref PlacementMonitorInfo lpmi);
+    [DllImport("shell32.dll", SetLastError = true)] private static extern int Shell_NotifyIconGetRect(ref NotifyIconIdentifier identifier, out PlacementRect iconLocation);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
 }

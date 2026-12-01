@@ -277,6 +277,13 @@ namespace PreySense.Overlay
             if (!_active)
                 return;
 
+            lock (_foregroundGate)
+            {
+                if (_foregroundEvents?.IsAvailable != true)
+                    UpdateForegroundState(NativeMethods.GetForegroundWindow());
+                if (_screenshotHidden || _hidden) return;
+            }
+
             bool mouseOver = new Rectangle(Location, Size).Contains(Cursor.Position);
             bool keysDown = mouseOver && AreDragKeysDown();
             if (keysDown != _dragModeActive && !_dragging)
@@ -289,13 +296,6 @@ namespace PreySense.Overlay
 
             if (Handle != nint.Zero && NativeMethods.GetWindow(Handle, NativeMethods.GW_HWNDPREV) != IntPtr.Zero)
                 NativeMethods.SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-
-            lock (_foregroundGate)
-            {
-                if (_foregroundEvents?.IsAvailable != true)
-                    UpdateForegroundState(NativeMethods.GetForegroundWindow());
-                if (_screenshotHidden || _hidden) return;
-            }
         }
 
         private PreySense.Core.Services.FrameTelemetry SampleFrameTelemetry()
@@ -348,7 +348,16 @@ namespace PreySense.Overlay
         {
             // Keep telemetry stable while sizing and drawing the same bitmap.
             lock (_telemetryLock)
-                base.UpdateLayeredWindow();
+            {
+                try
+                {
+                    base.UpdateLayeredWindow();
+                }
+                finally
+                {
+                    _pendingPaintLayout = null;
+                }
+            }
         }
 
         protected override void BeforeUpdateLayeredWindow()
@@ -358,7 +367,9 @@ namespace PreySense.Overlay
 
         private void SyncDynamicWidthBeforePaint()
         {
-            Size targetSize = CalculateOverlaySize(_scalePercent);
+            var layout = ComputeOverlayLayout(GetScale());
+            _pendingPaintLayout = layout;
+            Size targetSize = new Size(layout.Width, layout.Height);
             if (Size == targetSize) return;
             if (Handle != IntPtr.Zero)
             {
@@ -384,7 +395,10 @@ namespace PreySense.Overlay
             {
                 StopOverlay();
                 _bgBrush.Dispose(); _cpuBrush.Dispose(); _gpuBrush.Dispose(); _dragBgBrush.Dispose();
+                _cpuGraphBrush.Dispose(); _gpuGraphBrush.Dispose();
+                _labelBrush.Dispose(); _accentBrush.Dispose(); _outlineBrush.Dispose(); _outlinePen.Dispose();
                 _clipPath.Dispose();
+                DisposeGraphResources();
             }
             base.Dispose(disposing);
         }

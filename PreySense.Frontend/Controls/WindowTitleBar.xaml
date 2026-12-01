@@ -11,12 +11,19 @@
             <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
 
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
-            <Image Source="pack://application:,,,/appicon.ico" Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center"/>
-            <TextBlock Text="PreySense" Style="{DynamicResource WindowTitleTextStyle}"/>
-            <TextBlock x:Name="TitleText" Style="{DynamicResource WindowSubtitleTextStyle}"/>
-            <TextBlock x:Name="SubtitleText" Style="{DynamicResource WindowSubtitleTextStyle}"/>
-        </StackPanel>
+        <Grid VerticalAlignment="Center" Margin="12,0,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <Image Source="pack://application:,,,/PreySense;component/appicon.ico" Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center"/>
+            <TextBlock Grid.Column="1" Text="PreySense" Style="{DynamicResource WindowTitleTextStyle}"/>
+            <TextBlock Grid.Column="2" x:Name="TitleText" Style="{DynamicResource WindowSubtitleTextStyle}"/>
+            <TextBlock Grid.Column="3" x:Name="SubtitleText" Style="{DynamicResource WindowSubtitleTextStyle}"
+                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        </Grid>
 
         <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Stretch">
             <ContentPresenter Content="{Binding Actions, ElementName=Root}"/>
@@ -24,7 +31,7 @@
                     Style="{DynamicResource TitleBarCloseButtonStyle}"
                     Click="CloseButton_Click">
                 <controls:ThemedIcon Data="{DynamicResource Lucide.X}"
-                                     Width="12" Height="12"
+                                     Width="18" Height="18"
                                      Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
             </Button>
         </StackPanel>

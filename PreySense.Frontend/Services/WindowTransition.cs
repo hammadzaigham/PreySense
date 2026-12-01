@@ -11,11 +11,8 @@ namespace PreySense.Frontend.Services;
 /// </summary>
 public static class WindowTransition
 {
-    private static readonly Duration EnterOpacityDuration = new(TimeSpan.FromMilliseconds(135));
-    private static readonly Duration EnterMotionDuration = new(TimeSpan.FromMilliseconds(155));
-    private static readonly Duration ExitDuration = new(TimeSpan.FromMilliseconds(90));
-    private const double HiddenScale = 0.985;
-    private const double EnterOffsetY = 6.0;
+    private const double HiddenScale = 0.995;
+    private const double EnterOffsetY = 4.0;
     private const double ExitOffsetY = 4.0;
 
     private static readonly DependencyProperty GenerationProperty = DependencyProperty.RegisterAttached(
@@ -26,6 +23,9 @@ public static class WindowTransition
 
     private static readonly DependencyProperty TransformStateProperty = DependencyProperty.RegisterAttached(
         "TransformState", typeof(TransitionTransforms), typeof(WindowTransition));
+
+    private static readonly DependencyProperty PreparedEnterProperty = DependencyProperty.RegisterAttached(
+        "PreparedEnter", typeof(bool), typeof(WindowTransition), new PropertyMetadata(false));
 
     private sealed class TransitionTransforms
     {
@@ -43,49 +43,82 @@ public static class WindowTransition
 
     public static void PrepareEnter(Window window)
     {
-        if (window.IsVisible || window.Content is not FrameworkElement root)
+        if (!SystemParameters.ClientAreaAnimation || window.WindowState == WindowState.Minimized ||
+            window.IsVisible || window.Content is not FrameworkElement root)
             return;
 
-        long generation = NextGeneration(window);
+        NextGeneration(window);
         window.SetValue(IsExitingProperty, false);
-        _ = generation;
 
         var transforms = EnsureTransforms(root);
         ClearAnimations(root, transforms);
-        root.Opacity = 0.0;
+        // Keep content fully opaque. Fading from ~0.78 against a late CompositionTarget
+        // clear color is the intermittent white first-frame flash.
+        root.Opacity = 1.0;
         transforms.Scale.ScaleX = HiddenScale;
         transforms.Scale.ScaleY = HiddenScale;
         transforms.Translate.Y = EnterOffsetY;
+        window.SetValue(PreparedEnterProperty, true);
     }
 
-    public static void PlayEnter(Window window)
+    public static void PrepareModal(Window window)
+    {
+        PrepareEnter(window);
+        window.Loaded += PlayModalEntrance;
+        window.Closed += OnModalClosed;
+    }
+
+    private static void PlayModalEntrance(object sender, RoutedEventArgs args)
+    {
+        var window = (Window)sender;
+        window.Loaded -= PlayModalEntrance;
+        PlayEnter(window);
+    }
+
+    private static void OnModalClosed(object? sender, EventArgs args)
+    {
+        var window = (Window)sender!;
+        window.Loaded -= PlayModalEntrance;
+        window.Closed -= OnModalClosed;
+        Cancel(window);
+    }
+
+    public static void PlayEnter(Window window, bool restoredFromMinimized = false)
     {
         if (window.Content is not FrameworkElement root)
             return;
 
+        if (!SystemParameters.ClientAreaAnimation || window.WindowState == WindowState.Minimized)
+        {
+            Cancel(window);
+            return;
+        }
+
         bool wasExiting = (bool)window.GetValue(IsExitingProperty);
-        if (window.IsVisible && !wasExiting && root.Opacity >= 0.99)
+        bool prepared = (bool)window.GetValue(PreparedEnterProperty);
+        window.SetValue(PreparedEnterProperty, false);
+        var transforms = EnsureTransforms(root);
+        bool needsMotion = wasExiting || restoredFromMinimized || prepared
+            || Math.Abs(transforms.Scale.ScaleX - 1.0) > 0.0005
+            || Math.Abs(transforms.Translate.Y) > 0.0005;
+        if (window.IsVisible && !needsMotion && root.Opacity >= 0.99)
             return;
 
         long generation = NextGeneration(window);
         window.SetValue(IsExitingProperty, false);
 
-        var transforms = EnsureTransforms(root);
-        double startOpacity = double.IsNaN(root.Opacity) ? 0.0 : Math.Clamp(root.Opacity, 0.0, 1.0);
-        if (startOpacity >= 0.99 && !wasExiting)
+        // Opacity stays at 1 — motion is scale/translate only to avoid white clear-color bleed.
+        root.Opacity = 1.0;
+        if (!prepared && !wasExiting)
         {
-            startOpacity = 0.0;
-            root.Opacity = 0.0;
             transforms.Scale.ScaleX = HiddenScale;
             transforms.Scale.ScaleY = HiddenScale;
             transforms.Translate.Y = EnterOffsetY;
         }
 
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var opacityAnim = new DoubleAnimation(startOpacity, 1.0, EnterOpacityDuration) { EasingFunction = ease };
-        var scaleXAnim = new DoubleAnimation(transforms.Scale.ScaleX, 1.0, EnterMotionDuration) { EasingFunction = ease };
-        var scaleYAnim = new DoubleAnimation(transforms.Scale.ScaleY, 1.0, EnterMotionDuration) { EasingFunction = ease };
-        var translateAnim = new DoubleAnimation(transforms.Translate.Y, 0.0, EnterMotionDuration) { EasingFunction = ease };
+        var scaleXAnim = new DoubleAnimation(transforms.Scale.ScaleX, 1.0, Motion.WindowEnter) { EasingFunction = Motion.EaseOut };
+        var scaleYAnim = new DoubleAnimation(transforms.Scale.ScaleY, 1.0, Motion.WindowEnter) { EasingFunction = Motion.EaseOut };
+        var translateAnim = new DoubleAnimation(transforms.Translate.Y, 0.0, Motion.WindowEnter) { EasingFunction = Motion.EaseOut };
 
         translateAnim.Completed += (_, _) =>
         {
@@ -96,7 +129,7 @@ public static class WindowTransition
             ResetToIdentity(root, transforms);
         };
 
-        root.BeginAnimation(UIElement.OpacityProperty, opacityAnim, HandoffBehavior.SnapshotAndReplace);
+        root.BeginAnimation(UIElement.OpacityProperty, null);
         transforms.Scale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleXAnim, HandoffBehavior.SnapshotAndReplace);
         transforms.Scale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleYAnim, HandoffBehavior.SnapshotAndReplace);
         transforms.Translate.BeginAnimation(TranslateTransform.YProperty, translateAnim, HandoffBehavior.SnapshotAndReplace);
@@ -104,8 +137,9 @@ public static class WindowTransition
 
     public static void PlayExit(Window window, Func<bool> shouldCommit, Action commitHide)
     {
-        if (!window.IsVisible)
+        if (!SystemParameters.ClientAreaAnimation || !window.IsVisible || window.WindowState == WindowState.Minimized)
         {
+            Cancel(window);
             if (shouldCommit())
                 commitHide();
             return;
@@ -122,11 +156,11 @@ public static class WindowTransition
         window.SetValue(IsExitingProperty, true);
 
         var transforms = EnsureTransforms(root);
-        var ease = new CubicEase { EasingMode = EasingMode.EaseIn };
-        var opacityAnim = new DoubleAnimation(root.Opacity, 0.0, ExitDuration) { EasingFunction = ease };
-        var scaleXAnim = new DoubleAnimation(transforms.Scale.ScaleX, HiddenScale, ExitDuration) { EasingFunction = ease };
-        var scaleYAnim = new DoubleAnimation(transforms.Scale.ScaleY, HiddenScale, ExitDuration) { EasingFunction = ease };
-        var translateAnim = new DoubleAnimation(transforms.Translate.Y, ExitOffsetY, ExitDuration) { EasingFunction = ease };
+        var ease = Motion.EaseIn;
+        var opacityAnim = new DoubleAnimation(root.Opacity, 0.0, Motion.WindowExit) { EasingFunction = ease };
+        var scaleXAnim = new DoubleAnimation(transforms.Scale.ScaleX, HiddenScale, Motion.WindowExit) { EasingFunction = ease };
+        var scaleYAnim = new DoubleAnimation(transforms.Scale.ScaleY, HiddenScale, Motion.WindowExit) { EasingFunction = ease };
+        var translateAnim = new DoubleAnimation(transforms.Translate.Y, ExitOffsetY, Motion.WindowExit) { EasingFunction = ease };
 
         opacityAnim.Completed += (_, _) =>
         {
@@ -151,6 +185,7 @@ public static class WindowTransition
     {
         NextGeneration(window);
         window.SetValue(IsExitingProperty, false);
+        window.SetValue(PreparedEnterProperty, false);
         if (window.Content is not FrameworkElement root)
             return;
 

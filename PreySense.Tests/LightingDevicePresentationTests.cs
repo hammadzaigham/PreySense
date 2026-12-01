@@ -16,7 +16,7 @@ public class LightingDevicePresentationTests
         {
             var selected = LightingDeviceInfo.UniqueTargets(devices).Single();
             Assert.AreEqual(animated.Id, selected.Id);
-            Assert.AreEqual("Dynamic Bar (Front)", selected.DisplayName);
+            Assert.AreEqual("Dynamic_Bar_Front", selected.DisplayName);
             Assert.IsTrue(selected.GetEditorModes().Any(mode => mode.Value == 30 && mode.Name == "Wave"));
         }
     }
@@ -27,7 +27,7 @@ public class LightingDevicePresentationTests
         var keys = Enumerable.Range('A', 26).Select((letter, i) => new LightingLedInfo(i, ((char)letter).ToString())).ToArray();
         var device = new LightingDeviceInfo("usb:sample", "Vendor keyboard", "Keyboard", keys,
             [new(-1, "Custom colors"), new(0, "Static"), new(3, "Wave", true)], "Sample");
-        Assert.AreEqual("Per-Key Keyboard", device.DisplayName);
+        Assert.AreEqual("Per_Key_Keyboard", device.DisplayName);
         var modes = device.GetEditorModes();
         Assert.HasCount(3, modes);
         Assert.IsTrue(ModeKeyLighting.IsFollowMode(modes[2].Value));
@@ -43,13 +43,13 @@ public class LightingDevicePresentationTests
         LightingLedInfo[] leds = [new(0, "LED 1"), new(1, "LED 2")];
         var bar = new LightingDeviceInfo("bar", "Dynamic bar", "Light bar", leds,
             [new(-1, "Custom colors"), new(2, "Static"), new(4, "Breathing", true)], "Sample");
-        Assert.AreEqual("Dynamic Bar", bar.DisplayName);
-        Assert.AreEqual("Dynamic Bar (Front)", (bar with { Name = "Front lightbar" }).DisplayName);
+        Assert.AreEqual("Dynamic_Bar", bar.DisplayName);
+        Assert.AreEqual("Dynamic_Bar_Front", (bar with { Name = "Front lightbar" }).DisplayName);
         Assert.AreEqual("Static", bar.GetEditorModes()[0].Name);
         Assert.HasCount(3, bar.GetEditorModes());
         Assert.IsTrue(ModeKeyLighting.IsFollowMode(bar.GetEditorModes()[2].Value));
         var zones = bar with { Kind = "Keyboard", Name = "Acer keyboard" };
-        Assert.AreEqual("Zone Keyboard", zones.DisplayName);
+        Assert.AreEqual("Zone_Keyboard", zones.DisplayName);
         CollectionAssert.AreEqual(zones.Modes.ToArray(), zones.GetEditorModes().Where(m => !ModeKeyLighting.IsFollowMode(m.Value)).ToArray());
     }
 }

@@ -1,5 +1,4 @@
 using System;
-using PreySense.Core.Configuration;
 using PreySense.Overlay;
 
 namespace PreySense.Frontend.Services;
@@ -7,7 +6,7 @@ namespace PreySense.Frontend.Services;
 internal static class OverlayBridge
 {
     public static event Action<bool>? EnabledChanged;
-    public static bool IsEnabled => ConfigurationService.Instance.GetCurrent().Overlay.Enabled;
+    public static bool IsEnabled => AppConfig.IsOverlay();
     public static bool ShouldRun => AppConfig.ShouldRunOverlay();
 
     public static void StartIfNeeded() => HardwareOverlayManager.SyncRunningState();

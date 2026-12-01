@@ -169,15 +169,44 @@ namespace PreySense.Overlay
             });
         }
 
+        private readonly SolidBrush _labelBrush = new(Color.White);
+        private readonly SolidBrush _accentBrush = new(Color.White);
+        private readonly SolidBrush _outlineBrush = new(Color.Black);
+        private readonly Pen _outlinePen = new(Color.Black, 2);
+        private readonly SolidBrush _cpuGraphBrush = new(Color.FromArgb(0x00, 0xAE, 0xC7));
+        private readonly SolidBrush _gpuGraphBrush = new(Color.FromArgb(0xA7, 0x8B, 0xFA));
+        private bool _themedColors;
+        private bool _outlineText;
+
+        internal void RefreshAppearance()
+        {
+            ApplyColors(ConfigurationService.Instance.GetCurrent().Overlay);
+            Invalidate();
+        }
+
         private void ApplyColors(OverlayConfig config)
         {
-            _bgAlpha = (int)Math.Round(config.BackgroundAlphaPercent * 2.55);
+            _bgAlpha = (int)Math.Round(config.EffectiveBackgroundAlphaPercent * 2.55);
             int textAlpha = (int)Math.Round(config.TextAlphaPercent * 2.55);
             _cornerRadius = config.CornerRadiusPixels;
-            _showBackgroundShading = config.ShowBackgroundShading;
-            Color background = ColorTranslator.FromHtml(config.BackgroundColorHex);
-            _cpuBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(config.CpuTextColorHex));
-            _gpuBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(config.GpuTextColorHex));
+            _showBackgroundShading = config.Theme != OverlayTheme.Minimal && config.ShowBackgroundShading;
+            var palette = ThemePalettes.Overlay(config.Theme,
+                config.Theme == OverlayTheme.MatchApplication ? ConfigurationService.Instance.GetCurrent().General : null);
+            _themedColors = palette is not null;
+            _outlineText = _themedColors && _bgAlpha < 210;
+            Color background = ColorTranslator.FromHtml(palette?.Background ?? config.BackgroundColorHex);
+            _cpuBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(palette?.Text ?? config.CpuTextColorHex));
+            _gpuBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(palette?.Text ?? config.GpuTextColorHex));
+            if (palette is not null)
+            {
+                _labelBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(palette.Label));
+                _accentBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(palette.Accent));
+                _outlineBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(palette.Outline));
+                _outlinePen.Color = _outlineBrush.Color;
+            }
+            var (cpuGraph, gpuGraph) = ThemePalettes.OverlayGraphs(config.Theme, palette);
+            _cpuGraphBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(cpuGraph));
+            _gpuGraphBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(gpuGraph));
             _bgBrush.Color = Color.FromArgb(_bgAlpha, background);
             _dragBgBrush.Color = Color.FromArgb(DragMinAlpha, background);
         }

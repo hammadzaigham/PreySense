@@ -38,9 +38,7 @@ public partial class MainViewModel
         finally
         {
             _lcdOverdriveBusy = false;
-            OnPropertyChanged(nameof(IsLcdOverdriveAvailable));
-            OnPropertyChanged(nameof(IsLcdOverdriveEnabled));
-            OnPropertyChanged(nameof(CanChangeLcdOverdrive));
+            NotifyLcdOverdriveChanged();
         }
     }
 
@@ -110,10 +108,15 @@ public partial class MainViewModel
         finally
         {
             _lcdOverdriveBusy = false;
-            OnPropertyChanged(nameof(IsLcdOverdriveAvailable));
-            OnPropertyChanged(nameof(IsLcdOverdriveEnabled));
-            OnPropertyChanged(nameof(CanChangeLcdOverdrive));
+            NotifyLcdOverdriveChanged();
         }
+    }
+
+    private void NotifyLcdOverdriveChanged()
+    {
+        OnPropertyChanged(nameof(IsLcdOverdriveAvailable));
+        OnPropertyChanged(nameof(IsLcdOverdriveEnabled));
+        OnPropertyChanged(nameof(CanChangeLcdOverdrive));
     }
 
     private void UpdateLcdOverdriveState(bool available, bool enabled)
@@ -122,9 +125,7 @@ public partial class MainViewModel
         {
             _lcdOverdriveAvailable = available;
             _lcdOverdriveEnabled = available && enabled;
-            OnPropertyChanged(nameof(IsLcdOverdriveAvailable));
-            OnPropertyChanged(nameof(IsLcdOverdriveEnabled));
-            OnPropertyChanged(nameof(CanChangeLcdOverdrive));
+            NotifyLcdOverdriveChanged();
         }
 
         if (_dispatcher == null || _dispatcher.CheckAccess())

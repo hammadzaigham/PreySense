@@ -1,61 +1,23 @@
-<Window Style="{DynamicResource AppWindowRenderingStyle}" x:Class="PreySense.Frontend.Views.KeyboardWindow"
+<Window AutomationProperties.AutomationId="Lighting.Window" Style="{DynamicResource AppWindowRenderingStyle}" x:Class="PreySense.Frontend.Views.KeyboardWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:services="clr-namespace:PreySense.Frontend.Services"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
         mc:Ignorable="d"
-        Title="PreySense • Lighting"
-        Width="500"
+        Title="{loc:Translate AppTitle_Lighting}"
+        Width="540"
         SizeToContent="Height"
-        MaxHeight="900"
-        WindowStartupLocation="CenterOwner"
+        WindowStartupLocation="CenterScreen"
         Foreground="{DynamicResource TextPrimaryBrush}"
         FontFamily="{StaticResource AppFontFamily}"
-        ResizeMode="NoResize">
+        ResizeMode="NoResize" xmlns:loc="clr-namespace:PreySense.Frontend.Services">
 
     <Window.Resources>
-        <Style x:Key="LightingDeviceTabStyle" TargetType="{x:Type RadioButton}">
-          <Setter Property="Background" Value="{DynamicResource ButtonRaisedBgBrush}" />
-          <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
-          <Setter Property="BorderBrush" Value="{DynamicResource ButtonRaisedBorderBrush}" />
-          <Setter Property="BorderThickness" Value="1" />
-          <Setter Property="FontFamily" Value="{StaticResource AppFontFamily}" />
-          <Setter Property="FontSize" Value="{StaticResource FontSizeBody}" />
-          <Setter Property="FrameworkElement.Cursor" Value="Hand" />
-          <Setter Property="HorizontalContentAlignment" Value="Center" />
-          <Setter Property="VerticalContentAlignment" Value="Center" />
-          <Setter Property="Height" Value="36" />
-          <Setter Property="Padding" Value="4,0" />
-          <Setter Property="Template">
-            <Setter.Value>
-              <ControlTemplate TargetType="{x:Type RadioButton}">
-                <Border Name="border" Background="{TemplateBinding Control.Background}" BorderBrush="{TemplateBinding Control.BorderBrush}" BorderThickness="{TemplateBinding Control.BorderThickness}" CornerRadius="5">
-                  <ContentPresenter HorizontalAlignment="{TemplateBinding Control.HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding Control.VerticalContentAlignment}" Margin="{TemplateBinding Control.Padding}" RecognizesAccessKey="True" />
-                </Border>
-                <ControlTemplate.Triggers>
-                  <Trigger Property="UIElement.IsMouseOver" Value="True">
-                    <Setter TargetName="border" Property="Border.Background" Value="{DynamicResource ButtonHoverBrush}" />
-                  </Trigger>
-                  <Trigger Property="IsPressed" Value="True">
-                    <Setter TargetName="border" Property="Border.Background" Value="{DynamicResource ButtonSecondBrush}" />
-                  </Trigger>
-                  <Trigger Property="IsEnabled" Value="False">
-                    <Setter TargetName="border" Property="Background" Value="{DynamicResource DisabledControlBrush}" />
-                    <Setter TargetName="border" Property="BorderBrush" Value="{DynamicResource BorderSecondBrush}" />
-                    <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
-                    <Setter Property="Cursor" Value="Arrow" />
-                  </Trigger>
-                </ControlTemplate.Triggers>
-              </ControlTemplate>
-            </Setter.Value>
-          </Setter>
-          <Style.Triggers>
-            <Trigger Property="IsChecked" Value="True">
-              <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
-              <Setter Property="BorderThickness" Value="{DynamicResource SelectedControlBorderThickness}"/>
-            </Trigger>
-          </Style.Triggers>
+        <Style x:Key="LightingDeviceTabStyle" TargetType="{x:Type RadioButton}" BasedOn="{StaticResource SegmentedTabRadioStyle}">
+          <Setter Property="Margin" Value="3,0" />
+          <Setter Property="Padding" Value="6,0" />
         </Style>
     </Window.Resources>
 
@@ -63,11 +25,11 @@
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/> <!-- Title Bar -->
-                <RowDefinition Height="Auto"/> <!-- Main Content -->
+                <RowDefinition Height="*"/> <!-- Main Content -->
             </Grid.RowDefinitions>
 
             <!-- Custom Title Bar -->
-            <controls:WindowTitleBar Grid.Row="0" Title="Lighting"/>
+            <controls:WindowTitleBar Grid.Row="0" Title="{loc:Translate Lighting}"/>
 
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="{StaticResource WindowContentMargin}">
@@ -77,7 +39,14 @@
                         Visibility="{Binding ShowLightingDeviceTabs, Converter={StaticResource BoolToVis}}">
                     <ListBox ItemsSource="{Binding LightingDevices}" SelectedItem="{Binding SelectedLightingDevice, Mode=TwoWay}"
                              SelectionMode="Single" Background="Transparent" BorderThickness="0" Padding="0"
-                             HorizontalContentAlignment="Stretch" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                             HorizontalContentAlignment="Stretch"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                        <ListBox.Template>
+                            <ControlTemplate TargetType="ListBox">
+                                <ItemsPresenter/>
+                            </ControlTemplate>
+                        </ListBox.Template>
                         <ListBox.ItemsPanel>
                             <ItemsPanelTemplate>
                                 <UniformGrid Rows="1" Columns="{Binding DataContext.LightingDeviceTabColumns, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
@@ -103,8 +72,9 @@
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <RadioButton Style="{StaticResource LightingDeviceTabStyle}" GroupName="LightingDeviceTabs"
+                                             AutomationProperties.AutomationId="{Binding Id, StringFormat=Lighting.Device.{0}}"
                                              IsChecked="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}, Mode=TwoWay}"
-                                             HorizontalAlignment="Stretch" Margin="0">
+                                             HorizontalAlignment="Stretch">
                                     <TextBlock Text="{Binding DisplayName, Converter={StaticResource TranslateConverter}}" Margin="4,0"
                                                TextAlignment="Center" TextWrapping="Wrap" HorizontalAlignment="Stretch"/>
                                 </RadioButton>
@@ -117,39 +87,11 @@
                 <controls:LabeledTabSwitcher x:Name="TabLightingTarget"
                                              Visibility="{Binding ShowLegacyTargetTabs, Converter={StaticResource BoolToVis}}"
                                              Margin="{StaticResource StandardSectionMargin}"
-                                             LeftText="Keyboard"
-                                             RightText="Logo"
+                                             LeftText="{loc:Translate Keyboard}"
+                                             RightText="{loc:Translate Logo}"
                                              LeftIcon="{StaticResource Lucide.Keyboard}"
                                              RightIcon="{StaticResource Lucide.Laptop}"
-                                             SelectedIndex="{Binding SelectedLightingTab, Mode=TwoWay}"/>
-
-                <!-- Single EC keyboard idle timeout (no separate Cover Logo timeout). -->
-                <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource StandardSectionMargin}"
-                        Visibility="{Binding ShowBacklightTimeout, Converter={StaticResource BoolToVis}}">
-                    <StackPanel>
-                        <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <controls:ThemedIcon Data="{StaticResource Lucide.SlidersHorizontal}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                <TextBlock Text="Backlight Timeout" Style="{StaticResource OriginalSectionTitleStyle}"/>
-                            </StackPanel>
-                            <TextBlock HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Text" Value="{Binding Value, ElementName=SliderKbdTimeout, StringFormat='{}{0:0}s'}"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding Value, ElementName=SliderKbdTimeout}" Value="0">
-                                                <Setter Property="Text" Value="OFF"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                        </Grid>
-                        <Slider x:Name="SliderKbdTimeout" Minimum="0" Maximum="120" SmallChange="10" LargeChange="30" IsSnapToTickEnabled="True" TickFrequency="10"
-                                Value="{Binding KbdTimeoutSeconds, Mode=TwoWay, Delay=150}"
-                                Style="{StaticResource ReferenceBatterySliderStyle}"/>
-                    </StackPanel>
-                </Border>
+                                             SelectedIndex="{Binding SelectedLightingTab, Mode=TwoWay}" AutomationProperties.AutomationId="Lighting.TabLightingTarget"/>
 
                 <!-- SECTION 1: KEYBOARD LIGHTING CONTROLS (4-zone / software effects) -->
                 <StackPanel x:Name="SectionKeyboard" Visibility="{Binding IsLegacyKeyboardEditorVisible, Converter={StaticResource BoolToVis}}">
@@ -163,14 +105,14 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
 
-                            <TextBlock Text="Lighting Mode" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="{loc:Translate Lighting_Mode}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
 
                             <ComboBox Grid.Column="1" x:Name="ComboLightingMode" SelectedIndex="0" Width="210" Height="28" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
-                                      SelectionChanged="ComboLightingMode_SelectionChanged">
-                                <ComboBoxItem Content="Mode"/>
-                                <ComboBoxItem Content="Static"/>
-                                <ComboBoxItem Content="Dynamic"/>
-                                <ComboBoxItem Content="Software"/>
+                                      SelectionChanged="ComboLightingMode_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboLightingMode">
+                                <ComboBoxItem Content="{loc:Translate Mode}"/>
+                                <ComboBoxItem Content="{loc:Translate Static}"/>
+                                <ComboBoxItem Content="{loc:Translate Dynamic}"/>
+                                <ComboBoxItem Content="{loc:Translate Software}"/>
                             </ComboBox>
                         </Grid>
                     </Border>
@@ -188,23 +130,23 @@
                         <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}" Margin="0,0,0,2">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                 <controls:ThemedIcon Data="{StaticResource Lucide.Sun}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                <TextBlock Text="Brightness" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                                <TextBlock Text="{loc:Translate Brightness}" Style="{StaticResource OriginalSectionTitleStyle}"/>
                             </StackPanel>
                             <TextBlock Text="{Binding Value, ElementName=SliderRgbBrightness, StringFormat='{}{0:0}%'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                         </Grid>
                         <Slider x:Name="SliderRgbBrightness" Minimum="0" Maximum="100" Value="{Binding RgbBrightness, Mode=TwoWay, Delay=150}"
                                 SmallChange="1" LargeChange="5" TickFrequency="1" IsSnapToTickEnabled="True"
-                                IsMoveToPointEnabled="True"/>
+                                IsMoveToPointEnabled="True" AutomationProperties.AutomationId="Lighting.SliderRgbBrightness"/>
                     </StackPanel>
                 </Border>
 
 
 
                     <!-- Zone Selection & Palette (Static Mode Only) -->
-                    <Border x:Name="PanelStaticControls" Style="{StaticResource OriginalSectionPanelStyle}">
+                    <Border x:Name="PanelStaticControls" services:Motion.Reveal="True" Style="{StaticResource OriginalSectionPanelStyle}">
                         <StackPanel>
                             <!-- Synchronize All Zones Switch -->
-                            <controls:SettingSwitchRow Title="Sync All Zones"
+                            <controls:SettingSwitchRow Title="{loc:Translate Sync_All_Zones}"
                                                       IsChecked="{Binding IsRgbSyncZonesEnabled, Mode=TwoWay}"
                                                       Margin="0,0,0,6"/>
 
@@ -225,20 +167,20 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
 
-                                <TextBlock Text="Preset Themes" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Preset_Themes}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
 
                                 <ComboBox Grid.Column="1" x:Name="ComboPresetStatic" SelectedIndex="0" Width="210" Height="28" MaxDropDownHeight="360"
                                           HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
-                                          SelectionChanged="ComboPresetStatic_SelectionChanged">
-                                    <ComboBoxItem Content="Custom" Tag="Custom"/>
-                                    <ComboBoxItem Content="Predator" Tag="Predator"/>
-                                    <ComboBoxItem Content="Stealth" Tag="Stealth"/>
-                                    <ComboBoxItem Content="Nord" Tag="Nord"/>
-                                    <ComboBoxItem Content="Gruvbox" Tag="Gruvbox"/>
-                                    <ComboBoxItem Content="Fire &amp; Ice" Tag="FireIce"/>
-                                    <ComboBoxItem Content="Synthwave" Tag="Synthwave"/>
-                                    <ComboBoxItem Content="Sakura" Tag="Sakura"/>
-                                    <ComboBoxItem Content="Aurora" Tag="Aurora"/>
+                                          SelectionChanged="ComboPresetStatic_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboPresetStatic">
+                                    <ComboBoxItem Content="{loc:Translate Custom}" Tag="Custom"/>
+                                    <ComboBoxItem Content="{loc:Translate Predator}" Tag="Predator"/>
+                                    <ComboBoxItem Content="{loc:Translate Stealth}" Tag="Stealth"/>
+                                    <ComboBoxItem Content="{loc:Translate Nord}" Tag="Nord"/>
+                                    <ComboBoxItem Content="{loc:Translate Gruvbox}" Tag="Gruvbox"/>
+                                    <ComboBoxItem Content="{loc:Translate Fire_Ice}" Tag="FireIce"/>
+                                    <ComboBoxItem Content="{loc:Translate Synthwave}" Tag="Synthwave"/>
+                                    <ComboBoxItem Content="{loc:Translate Sakura}" Tag="Sakura"/>
+                                    <ComboBoxItem Content="{loc:Translate Aurora}" Tag="Aurora"/>
                                 </ComboBox>
                             </Grid>
 
@@ -265,21 +207,21 @@
                                                             ColorChanged="ColorWheel_ColorChanged"/>
 
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,10,0,0">
-                                    <TextBlock Text="Color:" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Text="{loc:Translate Color}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                     <Border Width="22" Height="22" CornerRadius="3" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1"
                                             Background="{Binding DraftHex, ElementName=ColorWheel, FallbackValue='#00AEC7'}" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                     <TextBox x:Name="TextHexColorInput" Text="{Binding SelectedHexColor, UpdateSourceTrigger=LostFocus}" Width="80" Height="26"
                                              Style="{StaticResource HexTextBoxStyle}"
                                              FontFamily="Consolas, Segoe UI" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"
                                              HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                             TextChanged="TextHexColorInput_TextChanged"/>
+                                             TextChanged="TextHexColorInput_TextChanged" AutomationProperties.AutomationId="Lighting.TextHexColorInput"/>
                                 </StackPanel>
                             </StackPanel>
                         </StackPanel>
                     </Border>
 
                     <!-- Dynamic Hardware Effects (Dynamic Mode Only) -->
-                    <Border x:Name="PanelDynamicControls" Visibility="Collapsed" Style="{StaticResource OriginalSectionPanelStyle}">
+                    <Border x:Name="PanelDynamicControls" services:Motion.Reveal="True" Visibility="Collapsed" Style="{StaticResource OriginalSectionPanelStyle}">
                         <StackPanel>
                             <Grid Margin="{StaticResource StandardRowMargin}">
                                 <Grid.ColumnDefinitions>
@@ -287,25 +229,25 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
 
-                                <TextBlock Text="Effect" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Effect}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
 
                                 <ComboBox Grid.Column="1" x:Name="ComboDynamicSelect" Width="210" Height="28" MaxDropDownHeight="360"
                                           HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
-                                          SelectionChanged="ComboDynamicSelect_SelectionChanged">
-                                    <ComboBoxItem Content="Breathing" Tag="HW:1"/>
-                                    <ComboBoxItem Content="Neon Wave" Tag="HW:2"/>
-                                    <ComboBoxItem Content="Color Wave" Tag="HW:3"/>
-                                    <ComboBoxItem Content="Ripple" Tag="HW:4"/>
-                                    <ComboBoxItem Content="Zoom" Tag="HW:5"/>
-                                    <ComboBoxItem Content="Snake" Tag="HW:6"/>
-                                    <ComboBoxItem Content="Disco" Tag="HW:7"/>
+                                          SelectionChanged="ComboDynamicSelect_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboDynamicSelect">
+                                    <ComboBoxItem Content="{loc:Translate Breathing}" Tag="HW:1"/>
+                                    <ComboBoxItem Content="{loc:Translate Neon_Wave}" Tag="HW:2"/>
+                                    <ComboBoxItem Content="{loc:Translate Color_Wave}" Tag="HW:3"/>
+                                    <ComboBoxItem Content="{loc:Translate Ripple}" Tag="HW:4"/>
+                                    <ComboBoxItem Content="{loc:Translate Zoom}" Tag="HW:5"/>
+                                    <ComboBoxItem Content="{loc:Translate Snake}" Tag="HW:6"/>
+                                    <ComboBoxItem Content="{loc:Translate Disco}" Tag="HW:7"/>
                                 </ComboBox>
                             </Grid>
 
                             <Grid Margin="{StaticResource StandardRowMargin}"
                                   Visibility="{Binding HasKeyboardLightingDirection, Converter={StaticResource BoolToVis}}">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="Direction" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Direction}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 <ComboBox Grid.Column="1" Width="210" Height="28" ItemsSource="{Binding KeyboardLightingDirections}"
                                           SelectedValuePath="Value" SelectedValue="{Binding KeyboardLightingDirection}">
                                     <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name, Converter={StaticResource TranslateConverter}}"/></DataTemplate></ComboBox.ItemTemplate>
@@ -321,18 +263,18 @@
                                 <Grid Grid.Row="0" Margin="0,8,0,0">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <controls:ThemedIcon Data="{StaticResource Lucide.Sparkles}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                        <TextBlock Text="Animation Speed" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{loc:Translate Animation_Speed}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <TextBlock Text="{Binding Value, ElementName=SliderKbdAnimSpeed, StringFormat='{}{0:0}'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                 </Grid>
                                 <Slider x:Name="SliderKbdAnimSpeed" Grid.Row="1" Minimum="1" Maximum="10" Value="{Binding KeyboardAnimationSpeedLevel, Mode=TwoWay, Delay=150}"
-                                        SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True" Margin="{StaticResource SliderTrackMargin}"/>
+                                        SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True" Margin="{StaticResource SliderTrackMargin}" AutomationProperties.AutomationId="Lighting.SliderKbdAnimSpeed"/>
                             </Grid>
                         </StackPanel>
                     </Border>
 
                     <!-- Software Effects (Software Mode Only) -->
-                    <Border x:Name="PanelSoftwareControls" Visibility="Collapsed" Style="{StaticResource OriginalSectionPanelStyle}">
+                    <Border x:Name="PanelSoftwareControls" services:Motion.Reveal="True" Visibility="Collapsed" Style="{StaticResource OriginalSectionPanelStyle}">
                         <StackPanel>
                             <Grid Margin="{StaticResource StandardRowMargin}">
                                 <Grid.ColumnDefinitions>
@@ -340,25 +282,25 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
 
-                                <TextBlock Text="Effect" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Effect}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
 
                                 <ComboBox Grid.Column="1" x:Name="ComboSoftwareSelect" Width="210" Height="28" MaxDropDownHeight="360"
                                           HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
-                                          SelectionChanged="ComboSoftwareSelect_SelectionChanged">
-                                    <ComboBoxItem Content="Rainbow Cycle" Tag="DYN:RainbowCycle"/>
-                                    <ComboBoxItem Content="Police Strobe" Tag="DYN:PoliceStrobe"/>
-                                    <ComboBoxItem Content="Fire Ember" Tag="DYN:FireEmber"/>
-                                    <ComboBoxItem Content="Matrix Cascade" Tag="DYN:MatrixCascade"/>
-                                    <ComboBoxItem Content="Cylon Scanner" Tag="DYN:CylonScanner"/>
-                                    <ComboBoxItem Content="Aurora Drift" Tag="DYN:AuroraDrift"/>
-                                    <ComboBoxItem Content="Heartbeat" Tag="DYN:Heartbeat"/>
-                                    <ComboBoxItem Content="Lightning Storm" Tag="DYN:LightningStorm"/>
-                                    <ComboBoxItem Content="Starlight" Tag="DYN:Starlight"/>
-                                    <ComboBoxItem Content="Neon Pulse" Tag="DYN:NeonPulse"/>
-                                    <ComboBoxItem Content="Plasma Orb" Tag="DYN:PlasmaOrb"/>
-                                    <ComboBoxItem Content="Glitch Storm" Tag="DYN:GlitchStorm"/>
-                                    <ComboBoxItem Content="Bio Hazard" Tag="DYN:BioHazard"/>
-                                    <ComboBoxItem Content="Solar Flare" Tag="DYN:SolarFlare"/>
+                                          SelectionChanged="ComboSoftwareSelect_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboSoftwareSelect">
+                                    <ComboBoxItem Content="{loc:Translate Rainbow_Cycle}" Tag="DYN:RainbowCycle"/>
+                                    <ComboBoxItem Content="{loc:Translate Police_Strobe}" Tag="DYN:PoliceStrobe"/>
+                                    <ComboBoxItem Content="{loc:Translate Fire_Ember}" Tag="DYN:FireEmber"/>
+                                    <ComboBoxItem Content="{loc:Translate Matrix_Cascade}" Tag="DYN:MatrixCascade"/>
+                                    <ComboBoxItem Content="{loc:Translate Cylon_Scanner}" Tag="DYN:CylonScanner"/>
+                                    <ComboBoxItem Content="{loc:Translate Aurora_Drift}" Tag="DYN:AuroraDrift"/>
+                                    <ComboBoxItem Content="{loc:Translate Heartbeat}" Tag="DYN:Heartbeat"/>
+                                    <ComboBoxItem Content="{loc:Translate Lightning_Storm}" Tag="DYN:LightningStorm"/>
+                                    <ComboBoxItem Content="{loc:Translate Starlight}" Tag="DYN:Starlight"/>
+                                    <ComboBoxItem Content="{loc:Translate Neon_Pulse}" Tag="DYN:NeonPulse"/>
+                                    <ComboBoxItem Content="{loc:Translate Plasma_Orb}" Tag="DYN:PlasmaOrb"/>
+                                    <ComboBoxItem Content="{loc:Translate Glitch_Storm}" Tag="DYN:GlitchStorm"/>
+                                    <ComboBoxItem Content="{loc:Translate Bio_Hazard}" Tag="DYN:BioHazard"/>
+                                    <ComboBoxItem Content="{loc:Translate Solar_Flare}" Tag="DYN:SolarFlare"/>
                                 </ComboBox>
                             </Grid>
 
@@ -371,12 +313,12 @@
                                 <Grid Grid.Row="0" Margin="0,8,0,0">
                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                         <controls:ThemedIcon Data="{StaticResource Lucide.Sparkles}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                        <TextBlock Text="Animation Speed" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{loc:Translate Animation_Speed}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                     </StackPanel>
                                     <TextBlock Text="{Binding Value, ElementName=SliderRgbSpeed, StringFormat='{}{0:0}'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                                 </Grid>
                                 <Slider x:Name="SliderRgbSpeed" Grid.Row="1" Minimum="0" Maximum="100" Value="{Binding RgbSpeed, Mode=TwoWay, Delay=150}"
-                                        SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True" Margin="{StaticResource SliderTrackMargin}"/>
+                                        SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True" Margin="{StaticResource SliderTrackMargin}" AutomationProperties.AutomationId="Lighting.SliderRgbSpeed"/>
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -387,7 +329,7 @@
                 <StackPanel x:Name="SectionCover" Visibility="{Binding IsLegacyCoverEditorVisible, Converter={StaticResource BoolToVis}}">
 
                     <Border Style="{StaticResource OriginalSectionPanelStyle}">
-                        <controls:SettingSwitchRow Title="Sync With Keyboard"
+                        <controls:SettingSwitchRow Title="{loc:Translate Sync_With_Keyboard}"
                                                   IsChecked="{Binding IsCoverSyncWithKeyboard, Mode=TwoWay}"/>
                     </Border>
 
@@ -408,14 +350,14 @@
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
 
-                            <TextBlock Text="Lighting Mode" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="{loc:Translate Lighting_Mode}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
 
                             <ComboBox Grid.Column="1" x:Name="ComboCoverMode" Width="210" Height="28" HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
-                                      SelectionChanged="ComboCoverMode_SelectionChanged">
-                                <ComboBoxItem Content="Mode" Tag="4"/>
-                                <ComboBoxItem Content="Static" Tag="1"/>
-                                <ComboBoxItem Content="Breathing" Tag="2"/>
-                                <ComboBoxItem Content="Neon" Tag="3"/>
+                                      SelectionChanged="ComboCoverMode_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboCoverMode">
+                                <ComboBoxItem Content="{loc:Translate Mode}" Tag="4"/>
+                                <ComboBoxItem Content="{loc:Translate Static}" Tag="1"/>
+                                <ComboBoxItem Content="{loc:Translate Breathing}" Tag="2"/>
+                                <ComboBoxItem Content="{loc:Translate Neon}" Tag="3"/>
                             </ComboBox>
                         </Grid>
                     </Border>
@@ -436,13 +378,13 @@
                             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}" Margin="0,0,0,2">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <controls:ThemedIcon Data="{StaticResource Lucide.Sun}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="Brightness" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                                    <TextBlock Text="{loc:Translate Brightness}" Style="{StaticResource OriginalSectionTitleStyle}"/>
                                 </StackPanel>
                                 <TextBlock Text="{Binding Value, ElementName=SliderCoverBrightness, StringFormat='{}{0:0}%'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                             </Grid>
                             <Slider x:Name="SliderCoverBrightness" Minimum="0" Maximum="100" Value="{Binding CoverBrightness, Mode=TwoWay, Delay=150}"
                                     SmallChange="1" LargeChange="5" TickFrequency="1" IsSnapToTickEnabled="True"
-                                    IsMoveToPointEnabled="True"/>
+                                    IsMoveToPointEnabled="True" AutomationProperties.AutomationId="Lighting.SliderCoverBrightness"/>
                         </StackPanel>
                     </Border>
 
@@ -482,27 +424,27 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
 
-                                <TextBlock Text="Preset Themes" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Preset_Themes}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
 
                                 <ComboBox Grid.Column="1" x:Name="ComboCoverPresets" Width="210" Height="28" MaxDropDownHeight="360"
                                           HorizontalAlignment="Right" VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
-                                          SelectionChanged="ComboCoverPresets_SelectionChanged">
-                                    <ComboBoxItem Content="Custom" Tag="Custom"/>
-                                    <ComboBoxItem Content="Predator" Tag="Predator"/>
-                                    <ComboBoxItem Content="Hellfire Red" Tag="Fire"/>
-                                    <ComboBoxItem Content="Tactical Amber" Tag="Amber"/>
-                                    <ComboBoxItem Content="Cyber Neon" Tag="Neon"/>
-                                    <ComboBoxItem Content="Matrix Green" Tag="Matrix"/>
-                                    <ComboBoxItem Content="Arctic White" Tag="White"/>
-                                    <ComboBoxItem Content="Deep Violet" Tag="Purple"/>
-                                    <ComboBoxItem Content="Sunset Orange" Tag="Sunset"/>
-                                    <ComboBoxItem Content="Ocean Blue" Tag="Ocean"/>
-                                    <ComboBoxItem Content="Sakura Pink" Tag="Sakura"/>
-                                    <ComboBoxItem Content="Toxic Lime" Tag="Toxic"/>
-                                    <ComboBoxItem Content="Lava Orange" Tag="Lava"/>
-                                    <ComboBoxItem Content="Midnight Indigo" Tag="Midnight"/>
-                                    <ComboBoxItem Content="Ice Blue" Tag="Ice"/>
-                                    <ComboBoxItem Content="Vaporwave Pink" Tag="Vapor"/>
+                                          SelectionChanged="ComboCoverPresets_SelectionChanged" AutomationProperties.AutomationId="Lighting.ComboCoverPresets">
+                                    <ComboBoxItem Content="{loc:Translate Custom}" Tag="Custom"/>
+                                    <ComboBoxItem Content="{loc:Translate Predator}" Tag="Predator"/>
+                                    <ComboBoxItem Content="{loc:Translate Hellfire_Red}" Tag="Fire"/>
+                                    <ComboBoxItem Content="{loc:Translate Tactical_Amber}" Tag="Amber"/>
+                                    <ComboBoxItem Content="{loc:Translate Cyber_Neon}" Tag="Neon"/>
+                                    <ComboBoxItem Content="{loc:Translate Matrix_Green}" Tag="Matrix"/>
+                                    <ComboBoxItem Content="{loc:Translate Arctic_White}" Tag="White"/>
+                                    <ComboBoxItem Content="{loc:Translate Deep_Violet}" Tag="Purple"/>
+                                    <ComboBoxItem Content="{loc:Translate Sunset_Orange}" Tag="Sunset"/>
+                                    <ComboBoxItem Content="{loc:Translate Ocean_Blue}" Tag="Ocean"/>
+                                    <ComboBoxItem Content="{loc:Translate Sakura_Pink}" Tag="Sakura"/>
+                                    <ComboBoxItem Content="{loc:Translate Toxic_Lime}" Tag="Toxic"/>
+                                    <ComboBoxItem Content="{loc:Translate Lava_Orange}" Tag="Lava"/>
+                                    <ComboBoxItem Content="{loc:Translate Midnight_Indigo}" Tag="Midnight"/>
+                                    <ComboBoxItem Content="{loc:Translate Ice_Blue}" Tag="Ice"/>
+                                    <ComboBoxItem Content="{loc:Translate Vaporwave_Pink}" Tag="Vapor"/>
                                 </ComboBox>
                             </Grid>
 
@@ -513,32 +455,32 @@
                                                             ColorChanged="CoverColorWheel_ColorChanged"/>
 
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,10,0,0">
-                                    <TextBlock Text="Color:" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Text="{loc:Translate Color}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                     <Border Width="22" Height="22" CornerRadius="3" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1"
                                             Background="{Binding DraftHex, ElementName=CoverColorWheel, FallbackValue='#00AEC7'}" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                     <TextBox x:Name="TextCoverHexColorInput" Text="{Binding CoverHexColor, UpdateSourceTrigger=LostFocus}" Width="80" Height="26"
                                              Style="{StaticResource HexTextBoxStyle}"
                                              FontFamily="Consolas, Segoe UI" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"
                                              HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                             TextChanged="TextCoverHexColorInput_TextChanged"/>
+                                             TextChanged="TextCoverHexColorInput_TextChanged" AutomationProperties.AutomationId="Lighting.TextCoverHexColorInput"/>
                                 </StackPanel>
                             </StackPanel>
                         </StackPanel>
                     </Border>
 
                     <!-- Logo Animation Speed (Visible for Breathing and Neon) -->
-                    <Border x:Name="PanelCoverSpeed" Visibility="Collapsed" Style="{StaticResource OriginalSectionPanelStyle}">
+                    <Border x:Name="PanelCoverSpeed" services:Motion.Reveal="True" Visibility="Collapsed" Style="{StaticResource OriginalSectionPanelStyle}">
                         <StackPanel>
                             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}" Margin="0,0,0,2">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <controls:ThemedIcon Data="{StaticResource Lucide.Sparkles}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="Animation Speed" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                                    <TextBlock Text="{loc:Translate Animation_Speed}" Style="{StaticResource OriginalSectionTitleStyle}"/>
                                 </StackPanel>
                                 <TextBlock Text="{Binding Value, ElementName=SliderLogoAnimSpeed, StringFormat='{}{0:0}'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                             </Grid>
                             <Grid Margin="0,0,0,2">
                                 <Slider x:Name="SliderLogoAnimSpeed" Minimum="1" Maximum="5" Value="{Binding LogoAnimationSpeedLevel, Mode=TwoWay, Delay=150}"
-                                        SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True" Margin="0"/>
+                                        SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True" Margin="0" AutomationProperties.AutomationId="Lighting.SliderLogoAnimSpeed"/>
                             </Grid>
                         </StackPanel>
                     </Border>
@@ -548,7 +490,7 @@
                 <StackPanel Visibility="{Binding IsDeviceLightingEditorVisible, Converter={StaticResource BoolToVis}}">
                     <Border Style="{StaticResource OriginalSectionPanelStyle}"
                             Visibility="{Binding IsModeKeyLightingDevice, Converter={StaticResource BoolToVis}}">
-                        <controls:SettingSwitchRow Title="Sync With Keyboard"
+                        <controls:SettingSwitchRow Title="{loc:Translate Sync_With_Keyboard}"
                                                    IsChecked="{Binding IsModeKeySyncWithKeyboard, Mode=TwoWay}"/>
                     </Border>
 
@@ -568,7 +510,7 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="Effect" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="{loc:Translate Effect}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             <ComboBox Grid.Column="1" ItemsSource="{Binding LightingDeviceModes}" SelectedItem="{Binding SelectedLightingDeviceMode}"
                                       DisplayMemberPath="Name" MinWidth="210" Height="28" HorizontalAlignment="Right" VerticalAlignment="Center"
                                       FontSize="{DynamicResource FontSizeControl}"/>
@@ -591,7 +533,7 @@
                             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}" Margin="0,0,0,2">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <controls:ThemedIcon Data="{StaticResource Lucide.Sun}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="Brightness" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                                    <TextBlock Text="{loc:Translate Brightness}" Style="{StaticResource OriginalSectionTitleStyle}"/>
                                 </StackPanel>
                                 <TextBlock Text="{Binding Value, ElementName=SliderDeviceBrightness, StringFormat='{}{0:0}%'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                             </Grid>
@@ -601,7 +543,7 @@
                                     TickFrequency="{Binding DeviceLightingBrightnessStep}"
                                     IsSnapToTickEnabled="True"
                                     Value="{Binding DeviceLightingBrightness, Delay=150}"
-                                    IsMoveToPointEnabled="True"/>
+                                    IsMoveToPointEnabled="True" AutomationProperties.AutomationId="Lighting.SliderDeviceBrightness"/>
                         </StackPanel>
                     </Border>
 
@@ -611,29 +553,57 @@
                             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}" Margin="0,0,0,2">
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                     <controls:ThemedIcon Data="{StaticResource Lucide.Sparkles}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="Animation Speed" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                                    <TextBlock Text="{loc:Translate Animation_Speed}" Style="{StaticResource OriginalSectionTitleStyle}"/>
                                 </StackPanel>
                                 <TextBlock Text="{Binding Value, ElementName=SliderDeviceSpeed, StringFormat='{}{0:0}'}" HorizontalAlignment="Right" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
                             </Grid>
                             <Slider x:Name="SliderDeviceSpeed" Minimum="{Binding DeviceLightingSpeedMinimum}" Maximum="{Binding DeviceLightingSpeedMaximum}"
                                     SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True"
-                                    Value="{Binding DeviceLightingSpeedLevel, Delay=150}"/>
+                                    Value="{Binding DeviceLightingSpeedLevel, Delay=150}" AutomationProperties.AutomationId="Lighting.SliderDeviceSpeed"/>
                         </StackPanel>
                     </Border>
 
-                    <Border Style="{StaticResource OriginalSectionPanelStyle}">
+                    <Border>
+                        <Border.Style>
+                            <Style TargetType="Border" BasedOn="{StaticResource OriginalSectionPanelStyle}">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasDeviceLightingDirection}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding HasDeviceLightingRandomColors}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ShowSyncAllBarLeds}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ShowDeviceColorWheel}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ShowKeyboardLayout}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ShowIndividualLedGrid}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding ShowIndividualLightingEditors}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
                         <StackPanel>
                             <Grid Margin="0,0,0,8" Visibility="{Binding HasDeviceLightingDirection, Converter={StaticResource BoolToVis}}">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="Direction" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Direction}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                 <ComboBox Grid.Column="1" Width="210" Height="28" ItemsSource="{Binding DeviceLightingDirections}"
                                           SelectedValuePath="Value" SelectedValue="{Binding DeviceLightingDirection}">
                                     <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Name, Converter={StaticResource TranslateConverter}}"/></DataTemplate></ComboBox.ItemTemplate>
                                 </ComboBox>
                             </Grid>
-                            <controls:SettingSwitchRow Title="Random colors" IsChecked="{Binding DeviceLightingRandomColors}"
+                            <controls:SettingSwitchRow Title="{loc:Translate Random_colors}" IsChecked="{Binding DeviceLightingRandomColors}"
                                 Visibility="{Binding HasDeviceLightingRandomColors, Converter={StaticResource BoolToVis}}" Margin="0,0,0,6"/>
-                            <controls:SettingSwitchRow Title="Sync All LEDs" IsChecked="{Binding SyncAllBarLeds, Mode=TwoWay}"
+                            <controls:SettingSwitchRow Title="{loc:Translate Sync_All_LEDs}" IsChecked="{Binding SyncAllBarLeds, Mode=TwoWay}"
                                 Visibility="{Binding ShowSyncAllBarLeds, Converter={StaticResource BoolToVis}}" Margin="0,0,0,6"/>
 
 
@@ -646,18 +616,18 @@
                                     SelectedColor="{Binding DeviceLightingColorHex, Converter={StaticResource DeviceHexColorConverter}, Mode=TwoWay}"/>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center"
                                             Visibility="{Binding ShowDeviceColorWheel, Converter={StaticResource BoolToVis}}">
-                                    <TextBlock Text="Color:" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Text="{loc:Translate Color}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                     <Border Width="22" Height="22" CornerRadius="3" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1"
                                             Background="{Binding DraftHex, ElementName=DeviceColorWheel, FallbackValue='#00AEC7'}" Margin="0,0,8,0" VerticalAlignment="Center"/>
                                     <TextBox x:Name="TextDeviceHexColorInput" Text="{Binding DeviceLightingColorHex, UpdateSourceTrigger=LostFocus}" Width="80" Height="26"
                                              Style="{StaticResource HexTextBoxStyle}" MaxLength="7"
                                              FontFamily="Consolas, Segoe UI" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
-                                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.AutomationId="Lighting.TextDeviceHexColorInput"/>
                                 </StackPanel>
                             </StackPanel>
 
                             <StackPanel Visibility="{Binding ShowKeyboardLayout, Converter={StaticResource BoolToVis}}">
-                                <controls:SettingSwitchRow x:Name="SwitchPaintOnDrag" Title="Paint on Drag" Margin="0,0,0,6"/>
+                                <controls:SettingSwitchRow x:Name="SwitchPaintOnDrag" Title="{loc:Translate Paint_on_Drag}" Margin="0,0,0,6" InputAutomationId="Lighting.SwitchPaintOnDrag"/>
                                 <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center">
                                     <controls:RgbKeyboardLayout KeysSource="{Binding LightingLedEditors}"
                                         CommonColorHex="{Binding DeviceLightingColorHex}" UseIndividualColors="{Binding DeviceLightingIndividualColors}"
@@ -671,7 +641,7 @@
 
                             <controls:ColorSwatchPicker x:Name="IndividualLedGrid" ItemsSource="{Binding LightingLedEditors}"
                                 SelectedItem="{Binding SelectedLightingKey, Mode=TwoWay}"
-                                Visibility="{Binding ShowIndividualLedGrid, Converter={StaticResource BoolToVis}}" Margin="0,4,0,0"/>
+                                Visibility="{Binding ShowIndividualLedGrid, Converter={StaticResource BoolToVis}}" Margin="0,4,0,0" AutomationProperties.AutomationId="Lighting.IndividualLedGrid"/>
                             <StackPanel Visibility="{Binding ShowIndividualLightingEditors, Converter={StaticResource BoolToVis}}">
                                 <controls:ColorWheelControl x:Name="IndividualLightingColorWheel" Width="160" Height="160" HorizontalAlignment="Center" Margin="0,16,0,10"
                                     ColorPicked="DeviceKeyColor_Picked"
@@ -680,15 +650,105 @@
                                     SelectedColor="{Binding SelectedLightingKey.ColorHex, Converter={StaticResource DeviceHexColorConverter}, Mode=TwoWay}"/>
                                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Center"
                                             IsEnabled="{Binding HasSelectedLightingKey}" Margin="0,0,0,8">
-                                    <TextBlock Text="Color:" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <TextBlock Text="{loc:Translate Color}" VerticalAlignment="Center" Margin="0,0,8,0"/>
                                     <TextBox x:Name="TextIndividualHexColorInput" Width="90" Height="26" Style="{StaticResource HexTextBoxStyle}" MaxLength="7"
                                              Text="{Binding SelectedLightingKey.ColorHex, UpdateSourceTrigger=LostFocus}"
-                                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center"/>
+                                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center" AutomationProperties.AutomationId="Lighting.TextIndividualHexColorInput"/>
                                 </StackPanel>
                             </StackPanel>
                         </StackPanel>
                     </Border>
                 </StackPanel>
+
+                <!-- SHARED MODE LIGHTING CARD (Mode Colors & Mode Brightness; integrated from LightingSettingsWindow) -->
+                <Border x:Name="PanelSharedModeLighting" services:Motion.Reveal="True" Margin="{StaticResource StandardSectionMargin}">
+                    <Border.Style>
+                        <Style TargetType="Border" BasedOn="{StaticResource OriginalSectionPanelStyle}">
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsLegacyKeyboardEditorVisible}" Value="True"/>
+                                        <Condition Binding="{Binding SelectedIndex, ElementName=ComboLightingMode}" Value="0"/>
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </MultiDataTrigger>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsLegacyCoverEditorVisible}" Value="True"/>
+                                        <Condition Binding="{Binding IsCoverSyncWithKeyboard}" Value="False"/>
+                                        <Condition Binding="{Binding SelectedIndex, ElementName=ComboCoverMode}" Value="0"/>
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </MultiDataTrigger>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsDeviceLightingEditorVisible}" Value="True"/>
+                                        <Condition Binding="{Binding IsModeKeySyncWithKeyboard}" Value="False"/>
+                                        <Condition Binding="{Binding IsModeKeyFollowMode}" Value="True"/>
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible"/>
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <StackPanel>
+                        <controls:ColorSwatchPicker ItemsSource="{Binding KeyboardModeColorEditors}"
+                            SelectedItem="{Binding SelectedKeyboardModeColor, Mode=TwoWay}" Margin="0,0,0,12"/>
+                        <StackPanel HorizontalAlignment="Center">
+                            <controls:ColorWheelControl x:Name="ModeColorWheel" Width="140" Height="140" HorizontalAlignment="Center" Margin="0,4,0,10"
+                                IsEnabled="{Binding HasSelectedKeyboardModeColor}"
+                                DraftColorChanged="ModeColorWheel_DraftColorChanged"
+                                SelectedColor="{Binding SelectedKeyboardModeColor.ColorHex, Converter={StaticResource DeviceHexColorConverter}, Mode=TwoWay}"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                <TextBlock Text="{loc:Translate Color}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <Border Width="22" Height="22" CornerRadius="4" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1"
+                                        Background="{Binding DraftHex, ElementName=ModeColorWheel, FallbackValue='#00AEC7'}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                <TextBox x:Name="TextModeHexColor" Text="{Binding SelectedKeyboardModeColor.ColorHex, UpdateSourceTrigger=LostFocus}" Width="88" Height="30"
+                                         Style="{StaticResource HexTextBoxStyle}" MaxLength="7" Padding="6,2"
+                                         FontFamily="Consolas, Segoe UI" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
+                                         HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                         IsEnabled="{Binding HasSelectedKeyboardModeColor}" AutomationProperties.AutomationId="Lighting.TextModeHexColor"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <Separator Margin="0,10"/>
+                        <Grid Margin="0,0,0,4">
+                            <TextBlock Text="{loc:Translate Brightness}" Style="{DynamicResource SettingLabelStyle}"/>
+                            <TextBlock Text="{Binding Value, ElementName=SliderModeBrightness, StringFormat='{}{0:0}%'}" Style="{DynamicResource SettingValueStyle}"/>
+                        </Grid>
+                        <Slider x:Name="SliderModeBrightness" Minimum="0" Maximum="100" SmallChange="1" LargeChange="5" TickFrequency="1"
+                                IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                Value="{Binding ModeLightingBrightness, Mode=TwoWay, Delay=150}" AutomationProperties.AutomationId="Lighting.SliderModeBrightness"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Backlight Timeout at bottom of keyboard editor -->
+                <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0"
+                        Visibility="{Binding ShowBacklightTimeout, Converter={StaticResource BoolToVis}}">
+                    <StackPanel>
+                        <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <controls:ThemedIcon Data="{StaticResource Lucide.Timer}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Backlight_Timeout}" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                            </StackPanel>
+                            <TextBlock HorizontalAlignment="Right">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource SettingValueStyle}">
+                                        <Setter Property="Text" Value="{Binding Value, ElementName=SliderKbdTimeout, StringFormat='{}{0:0}s'}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Value, ElementName=SliderKbdTimeout}" Value="0">
+                                                <Setter Property="Text" Value="{loc:Translate Off}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                        <Slider x:Name="SliderKbdTimeout" Minimum="0" Maximum="120" SmallChange="10" LargeChange="30" IsSnapToTickEnabled="True" TickFrequency="10"
+                                Value="{Binding KbdTimeoutSeconds, Mode=TwoWay, Delay=150}"
+                                Style="{StaticResource ReferenceBatterySliderStyle}" AutomationProperties.AutomationId="Lighting.SliderKbdTimeout"/>
+                    </StackPanel>
+                </Border>
                     </StackPanel>
                 </ScrollViewer>
         </Grid>

@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls.Primitives;
-using System.Windows.Input;
 
 namespace PreySense.Frontend.Controls
 {
@@ -18,7 +17,7 @@ namespace PreySense.Frontend.Controls
                 nameof(OnText),
                 typeof(string),
                 typeof(RectangularSwitch),
-                new PropertyMetadata("│"));
+                new PropertyMetadata("│", OnLabelChanged));
 
         public string OnText
         {
@@ -31,7 +30,7 @@ namespace PreySense.Frontend.Controls
                 nameof(OffText),
                 typeof(string),
                 typeof(RectangularSwitch),
-                new PropertyMetadata("○"));
+                new PropertyMetadata("○", OnLabelChanged));
 
         public string OffText
         {
@@ -39,23 +38,18 @@ namespace PreySense.Frontend.Controls
             set => SetValue(OffTextProperty, value);
         }
 
-        protected override void OnToggle()
-        {
-            if (!IsEnabled) return;
+        private static readonly DependencyPropertyKey HasOptionLabelsPropertyKey = DependencyProperty.RegisterReadOnly(
+            nameof(HasOptionLabels), typeof(bool), typeof(RectangularSwitch), new PropertyMetadata(false));
 
-            // Determine if mouse was clicked on left half (Off) or right half (On)
-            var pos = Mouse.GetPosition(this);
-            if (ActualWidth > 0 && pos.X >= 0 && pos.X <= ActualWidth && pos.Y >= 0 && pos.Y <= ActualHeight)
-            {
-                bool targetState = pos.X > (ActualWidth / 2.0);
-                // If user clicks currently active side, toggle it; otherwise set target state
-                IsChecked = (IsChecked == targetState) ? !targetState : targetState;
-            }
-            else
-            {
-                // Keyboard (Space/Enter) or programmatic toggle
-                IsChecked = !IsChecked;
-            }
+        public static readonly DependencyProperty HasOptionLabelsProperty = HasOptionLabelsPropertyKey.DependencyProperty;
+        public bool HasOptionLabels => (bool)GetValue(HasOptionLabelsProperty);
+
+        private static void OnLabelChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
+        {
+            var toggle = (RectangularSwitch)sender;
+            toggle.SetValue(HasOptionLabelsPropertyKey,
+                (!string.IsNullOrWhiteSpace(toggle.OnText) && toggle.OnText is not ("│" or "|" or "I")) ||
+                (!string.IsNullOrWhiteSpace(toggle.OffText) && toggle.OffText is not ("○" or "O")));
         }
     }
 }

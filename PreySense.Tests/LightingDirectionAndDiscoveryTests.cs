@@ -45,9 +45,9 @@ public class LightingDirectionAndDiscoveryTests
         Assert.AreEqual("acer-hid-first-65", unique.Single(d => d.Name == "Mode Key").Id);
         Assert.AreEqual("acer-hid-first-22", unique.Single(d => d.Name == "Front Lightbar").Id);
         Assert.HasCount(1, unique.Where(d => d.Kind == "Hotkey").ToArray());
-        Assert.AreEqual("Turbo Key", unique.Single(d => d.Kind == "Hotkey").DisplayName);
+        Assert.AreEqual("Turbo_Key", unique.Single(d => d.Kind == "Hotkey").DisplayName);
         Assert.IsTrue(unique.Any(d => d.Name == "Rear lightbar"));
-        Assert.AreEqual("Dynamic Bar", unique.Single(d => d.Name == "Rear lightbar").DisplayName);
+        Assert.AreEqual("Dynamic_Bar", unique.Single(d => d.Name == "Rear lightbar").DisplayName);
         Assert.AreEqual("acer-hid-first-83", unique.Single(d => d.Kind == "Logo").Id);
         CollectionAssert.AreEqual(unique.Select(d => d.Id).Order().ToArray(),
             LightingDeviceInfo.UniqueTargets(discovered.Reverse()).Select(d => d.Id).Order().ToArray());

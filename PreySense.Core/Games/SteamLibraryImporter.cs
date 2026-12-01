@@ -20,9 +20,11 @@ public sealed class SteamGameEntry
 
     public GameProfile ToGameProfile() => new()
     {
+        Store = GameStorePlatform.Steam,
+        StoreId = SteamAppId.ToString(System.Globalization.CultureInfo.InvariantCulture),
         DisplayName = Name,
         ExecutablePath = PrimaryExecutablePath ?? string.Empty,
-        RuntimeExecutables = CandidateExecutables.ToList(),
+        RuntimeExecutables = new List<string>(),
         LaunchTarget = LaunchUri,
         WorkingDirectory = !string.IsNullOrWhiteSpace(PrimaryExecutablePath)
             ? GameMetadataHelper.GetWorkingDirectory(PrimaryExecutablePath)
@@ -292,18 +294,46 @@ public sealed class SteamLibraryImporter
         if (!Directory.Exists(cacheDir))
             return null;
 
-        // Newer Steam client layout: appcache/librarycache/<appid>/<file>
+        // Prefer higher-resolution landscape headers for PreySense's 16:9 game cards; fall back to portrait covers.
         string appSubDir = Path.Combine(cacheDir, steamAppId.ToString());
-        string[] candidates =
+        var candidates = new List<string>
+        {
+            Path.Combine(appSubDir, "library_header_2x.jpg"),
+            Path.Combine(appSubDir, "header_2x.jpg"),
+            Path.Combine(appSubDir, "capsule_616x353.jpg"),
+            Path.Combine(appSubDir, "library_header.jpg"),
+            Path.Combine(appSubDir, "header.jpg"),
+            Path.Combine(cacheDir, $"{steamAppId}_header.jpg")
+        };
+
+        // Modern Steam clients store store assets under appcache/librarycache/<appid>/<content-hash>/.
+        if (Directory.Exists(appSubDir))
+        {
+            try
+            {
+                foreach (string hashDir in Directory.GetDirectories(appSubDir).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+                {
+                    candidates.Add(Path.Combine(hashDir, "library_header_2x.jpg"));
+                    candidates.Add(Path.Combine(hashDir, "header_2x.jpg"));
+                    candidates.Add(Path.Combine(hashDir, "capsule_616x353.jpg"));
+                    candidates.Add(Path.Combine(hashDir, "library_header.jpg"));
+                    candidates.Add(Path.Combine(hashDir, "header.jpg"));
+                    candidates.Add(Path.Combine(hashDir, "library_600x900_2x.jpg"));
+                    candidates.Add(Path.Combine(hashDir, "library_600x900.jpg"));
+                    candidates.Add(Path.Combine(hashDir, "library_capsule.jpg"));
+                }
+            }
+            catch { }
+        }
+
+        candidates.AddRange(
         [
             Path.Combine(appSubDir, "library_600x900_2x.jpg"),
             Path.Combine(appSubDir, "library_600x900.jpg"),
             Path.Combine(appSubDir, "library_capsule.jpg"),
-            Path.Combine(appSubDir, "header.jpg"),
             Path.Combine(cacheDir, $"{steamAppId}_library_600x900.jpg"),
-            Path.Combine(cacheDir, $"{steamAppId}_header.jpg"),
             Path.Combine(cacheDir, $"{steamAppId}_icon.jpg")
-        ];
+        ]);
 
         foreach (string candidate in candidates)
         {

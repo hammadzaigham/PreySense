@@ -1,0 +1,1321 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <!-- hi-IN -->
+  <data name="AC_Adapter_Power_Limit" xml:space="preserve">
+    <value>AC एडाप्टर पावर सीमा</value>
+  </data>
+  <data name="Active" xml:space="preserve">
+    <value>सक्रिय</value>
+  </data>
+  <data name="Add" xml:space="preserve">
+    <value>जोड़ें</value>
+  </data>
+  <data name="Add_Folder" xml:space="preserve">
+    <value>फ़ोल्डर जोड़ें</value>
+  </data>
+  <data name="Add_Game" xml:space="preserve">
+    <value>गेम जोड़ें</value>
+  </data>
+  <data name="Add_Selected" xml:space="preserve">
+    <value>चयनित जोड़ें</value>
+  </data>
+  <data name="Add_Slot" xml:space="preserve">
+    <value>स्लॉट जोड़ें</value>
+  </data>
+  <data name="Advanced_Optimus" xml:space="preserve">
+    <value>उन्नत Optimus</value>
+  </data>
+  <data name="Aggressive" xml:space="preserve">
+    <value>आक्रामक</value>
+  </data>
+  <data name="Aggressive_At_Guaranteed" xml:space="preserve">
+    <value>गारंटीड पर आक्रामक</value>
+  </data>
+  <data name="Already_Added" xml:space="preserve">
+    <value>पहले से जुड़ा है</value>
+  </data>
+  <data name="Animation_Speed" xml:space="preserve">
+    <value>एनिमेशन गति</value>
+  </data>
+  <data name="Another_power_limit_0_W_is_currently_overriding_PreySense_s_GPU_power_limit" xml:space="preserve">
+    <value>एक अन्य पावर सीमा ({0} W) वर्तमान में PreySense की GPU पावर कैप को ओवरराइड कर रही है।</value>
+  </data>
+  <data name="Applied" xml:space="preserve">
+    <value>लागू।</value>
+  </data>
+  <data name="Applied_and_read_back_successfully" xml:space="preserve">
+    <value>सफलतापूर्वक लागू किया और रीडबैक सत्यापित किया।</value>
+  </data>
+  <data name="Apply" xml:space="preserve">
+    <value>लागू करें</value>
+  </data>
+  <data name="Arctic_White" xml:space="preserve">
+    <value>आर्कटिक सफ़ेद</value>
+  </data>
+  <data name="Artwork_Unavailable" xml:space="preserve">
+    <value>आर्टवर्क उपलब्ध नहीं।</value>
+  </data>
+  <data name="Aurora" xml:space="preserve">
+    <value>ऑरोरा</value>
+  </data>
+  <data name="Aurora_Drift" xml:space="preserve">
+    <value>ऑरोरा</value>
+  </data>
+  <data name="Auto" xml:space="preserve">
+    <value>स्वतः</value>
+  </data>
+  <data name="Background" xml:space="preserve">
+    <value>पृष्ठभूमि</value>
+  </data>
+  <data name="Background_Opacity" xml:space="preserve">
+    <value>पृष्ठभूमि अपारदर्शिता</value>
+  </data>
+  <data name="Backlight_Timeout" xml:space="preserve">
+    <value>बैकलाइट समय-सीमा</value>
+  </data>
+  <data name="Balanced" xml:space="preserve">
+    <value>संतुलित</value>
+  </data>
+  <data name="Battery_Charge_Limit" xml:space="preserve">
+    <value>बैटरी चार्ज सीमा</value>
+  </data>
+  <data name="Bio_Hazard" xml:space="preserve">
+    <value>बायो हैज़र्ड</value>
+  </data>
+  <data name="Bottom" xml:space="preserve">
+    <value>नीचे</value>
+  </data>
+  <data name="Breathing" xml:space="preserve">
+    <value>ब्रीदिंग</value>
+  </data>
+  <data name="Brightness" xml:space="preserve">
+    <value>चमक</value>
+  </data>
+  <data name="Browse" xml:space="preserve">
+    <value>ब्राउज़ करें</value>
+  </data>
+  <data name="Burst_Peak_Power_PL2" xml:space="preserve">
+    <value>अधिकतम पावर (PL2)</value>
+  </data>
+  <data name="CPU_Boost" xml:space="preserve">
+    <value>CPU बूस्ट</value>
+  </data>
+  <data name="CPU_Boost_Tuning" xml:space="preserve">
+    <value>CPU बूस्ट ट्यूनिंग</value>
+  </data>
+  <data name="CPU_Fan" xml:space="preserve">
+    <value>CPU पंखा</value>
+  </data>
+  <data name="CPU_Fan_Boost" xml:space="preserve">
+    <value>CPU फ़ैन बूस्ट</value>
+  </data>
+  <data name="CPU_Power_Limits" xml:space="preserve">
+    <value>CPU पावर सीमा</value>
+  </data>
+  <data name="Calibrate" xml:space="preserve">
+    <value>कैलिब्रेट करें</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>रद्द करें</value>
+  </data>
+  <data name="Center" xml:space="preserve">
+    <value>मध्य</value>
+  </data>
+  <data name="Clear_Cache" xml:space="preserve">
+    <value>कैश साफ़ करें</value>
+  </data>
+  <data name="Close" xml:space="preserve">
+    <value>बंद करें</value>
+  </data>
+  <data name="Color" xml:space="preserve">
+    <value>रंग:</value>
+  </data>
+  <data name="Color_Wave" xml:space="preserve">
+    <value>रंग वेव</value>
+  </data>
+  <data name="Columns" xml:space="preserve">
+    <value>कॉलम</value>
+  </data>
+  <data name="Configure" xml:space="preserve">
+    <value>कॉन्फ़िगर करें...</value>
+  </data>
+  <data name="Could_not_apply" xml:space="preserve">
+    <value>लागू नहीं हो सका।</value>
+  </data>
+  <data name="Curve" xml:space="preserve">
+    <value>वक्र</value>
+  </data>
+  <data name="Custom" xml:space="preserve">
+    <value>कस्टम</value>
+  </data>
+  <data name="Custom_Artwork" xml:space="preserve">
+    <value>कस्टम आर्टवर्क</value>
+  </data>
+  <data name="Custom_Fan_Control" xml:space="preserve">
+    <value>कस्टम फ़ैन नियंत्रण</value>
+  </data>
+  <data name="Cyber_Neon" xml:space="preserve">
+    <value>साइबर नियॉन</value>
+  </data>
+  <data name="Cylon_Scanner" xml:space="preserve">
+    <value>स्कैनर</value>
+  </data>
+  <data name="Dark" xml:space="preserve">
+    <value>गहरी</value>
+  </data>
+  <data name="Deep_Violet" xml:space="preserve">
+    <value>गहरा बैंगनी</value>
+  </data>
+  <data name="Delta" xml:space="preserve">
+    <value>डेल्टा</value>
+  </data>
+  <data name="Deselect_All" xml:space="preserve">
+    <value>सभी अचयनित करें</value>
+  </data>
+  <data name="Detection" xml:space="preserve">
+    <value>पहचान</value>
+  </data>
+  <data name="Direction" xml:space="preserve">
+    <value>दिशा</value>
+  </data>
+  <data name="Disabled" xml:space="preserve">
+    <value>बंद</value>
+  </data>
+  <data name="Disco" xml:space="preserve">
+    <value>डिस्को</value>
+  </data>
+  <data name="Discover_Games" xml:space="preserve">
+    <value>गेम खोजें</value>
+  </data>
+  <data name="Display" xml:space="preserve">
+    <value>डिस्प्ले</value>
+  </data>
+  <data name="Display_Name" xml:space="preserve">
+    <value>प्रदर्शन नाम</value>
+  </data>
+  <data name="Down" xml:space="preserve">
+    <value>नीचे</value>
+  </data>
+  <data name="Download" xml:space="preserve">
+    <value>डाउनलोड</value>
+  </data>
+  <data name="Duty" xml:space="preserve">
+    <value>ड्यूटी</value>
+  </data>
+  <data name="Dynamic" xml:space="preserve">
+    <value>गतिशील</value>
+  </data>
+  <data name="Dynamic_Bar" xml:space="preserve">
+    <value>डायनामिक बार</value>
+  </data>
+  <data name="Dynamic_Bar_Front" xml:space="preserve">
+    <value>डायनामिक बार (सामने)</value>
+  </data>
+  <data name="Dynamic_Bar_Left" xml:space="preserve">
+    <value>डायनामिक बार (बायाँ)</value>
+  </data>
+  <data name="Dynamic_Bar_Right" xml:space="preserve">
+    <value>डायनामिक बार (दायाँ)</value>
+  </data>
+  <data name="Eco" xml:space="preserve">
+    <value>इको</value>
+  </data>
+  <data name="Effect" xml:space="preserve">
+    <value>प्रभाव</value>
+  </data>
+  <data name="Efficient_Aggressive" xml:space="preserve">
+    <value>कुशल आक्रामक</value>
+  </data>
+  <data name="Efficient_Aggressive_At_Guaranteed" xml:space="preserve">
+    <value>गारंटीड पर कुशल आक्रामक</value>
+  </data>
+  <data name="Efficient_Enabled" xml:space="preserve">
+    <value>कुशल सक्षम</value>
+  </data>
+  <data name="Enable_Game_Profile" xml:space="preserve">
+    <value>गेम प्रोफ़ाइल सक्षम करें</value>
+  </data>
+  <data name="Enable_Game_Profiles" xml:space="preserve">
+    <value>गेम प्रोफ़ाइल सक्षम करें</value>
+  </data>
+  <data name="Enable_Metrics_Overlay" xml:space="preserve">
+    <value>मेट्रिक्स ओवरले चालू करें</value>
+  </data>
+  <data name="Enable_Tuning" xml:space="preserve">
+    <value>ट्यूनिंग चालू करें</value>
+  </data>
+  <data name="Enabled" xml:space="preserve">
+    <value>चालू</value>
+  </data>
+  <data name="English" xml:space="preserve">
+    <value>अंग्रेज़ी</value>
+  </data>
+  <data name="Entry_Gap" xml:space="preserve">
+    <value>एंट्री गैप</value>
+  </data>
+  <data name="Estimated_RPM" xml:space="preserve">
+    <value>अनुमानित RPM</value>
+  </data>
+  <data name="Fall" xml:space="preserve">
+    <value>गिरावट</value>
+  </data>
+  <data name="Fan_Mode" xml:space="preserve">
+    <value>फ़ैन मोड</value>
+  </data>
+  <data name="Fan_Settings" xml:space="preserve">
+    <value>पंखे की सेटिंग्स</value>
+  </data>
+  <data name="Fan_Speed" xml:space="preserve">
+    <value>फ़ैन गति</value>
+  </data>
+  <data name="Fans" xml:space="preserve">
+    <value>पंखे</value>
+  </data>
+  <data name="Fire_Ember" xml:space="preserve">
+    <value>अंगारे</value>
+  </data>
+  <data name="Fire_Ice" xml:space="preserve">
+    <value>आग और बर्फ़</value>
+  </data>
+  <data name="French" xml:space="preserve">
+    <value>फ़्रेंच</value>
+  </data>
+  <data name="GPU_Fan" xml:space="preserve">
+    <value>GPU पंखा</value>
+  </data>
+  <data name="GPU_Mode" xml:space="preserve">
+    <value>GPU मोड</value>
+  </data>
+  <data name="GPU_Power_Limit" xml:space="preserve">
+    <value>GPU पावर कैप</value>
+  </data>
+  <data name="GPU_power_limit_control_is_unavailable" xml:space="preserve">
+    <value>GPU पावर कैप नियंत्रण अभी उपलब्ध नहीं है।</value>
+  </data>
+  <data name="Game_Configuration" xml:space="preserve">
+    <value>गेम कॉन्फ़िगरेशन</value>
+  </data>
+  <data name="Game_Folder_Unavailable" xml:space="preserve">
+    <value>गेम फ़ोल्डर उपलब्ध नहीं।</value>
+  </data>
+  <data name="Game_Library" xml:space="preserve">
+    <value>गेम लाइब्रेरी</value>
+  </data>
+  <data name="Games" xml:space="preserve">
+    <value>गेम</value>
+  </data>
+  <data name="Gap" xml:space="preserve">
+    <value>गैप</value>
+  </data>
+  <data name="General" xml:space="preserve">
+    <value>सामान्य</value>
+  </data>
+  <data name="Glass" xml:space="preserve">
+    <value>ग्लास</value>
+  </data>
+  <data name="Glitch_Storm" xml:space="preserve">
+    <value>ग्लिच तूफ़ान</value>
+  </data>
+  <data name="Grey" xml:space="preserve">
+    <value>स्लेटी</value>
+  </data>
+  <data name="Gruvbox" xml:space="preserve">
+    <value>ग्रुवबॉक्स</value>
+  </data>
+  <data name="HUD_Scale" xml:space="preserve">
+    <value>HUD आकार</value>
+  </data>
+  <data name="Hardware_Display_MUX" xml:space="preserve">
+    <value>हार्डवेयर डिस्प्ले MUX</value>
+  </data>
+  <data name="Heartbeat" xml:space="preserve">
+    <value>धड़कन</value>
+  </data>
+  <data name="Hellfire_Red" xml:space="preserve">
+    <value>नरक लाल</value>
+  </data>
+  <data name="Hindi" xml:space="preserve">
+    <value>हिन्दी</value>
+  </data>
+  <data name="Horizontal" xml:space="preserve">
+    <value>क्षैतिज</value>
+  </data>
+  <data name="Horizontal_Position" xml:space="preserve">
+    <value>क्षैतिज स्थान</value>
+  </data>
+  <data name="Ice_Blue" xml:space="preserve">
+    <value>बर्फ़ नीला</value>
+  </data>
+  <data name="Install_Directory" xml:space="preserve">
+    <value>इंस्टॉल निर्देशिका</value>
+  </data>
+  <data name="Keyboard" xml:space="preserve">
+    <value>कीबोर्ड</value>
+  </data>
+  <data name="LCD_Overdrive" xml:space="preserve">
+    <value>LCD ओवरड्राइव</value>
+  </data>
+  <data name="Language" xml:space="preserve">
+    <value>भाषा</value>
+  </data>
+  <data name="Language_English" xml:space="preserve">
+    <value>अंग्रेज़ी</value>
+  </data>
+  <data name="Language_French" xml:space="preserve">
+    <value>फ़्रेंच</value>
+  </data>
+  <data name="Language_Hindi" xml:space="preserve">
+    <value>हिन्दी</value>
+  </data>
+  <data name="Language_Simplified_Chinese" xml:space="preserve">
+    <value>सरलीकृत चीनी</value>
+  </data>
+  <data name="Language_Spanish" xml:space="preserve">
+    <value>स्पेनिश</value>
+  </data>
+  <data name="Language_Turkish" xml:space="preserve">
+    <value>तुर्की</value>
+  </data>
+  <data name="Later" xml:space="preserve">
+    <value>बाद में</value>
+  </data>
+  <data name="Launch" xml:space="preserve">
+    <value>लॉन्च करें</value>
+  </data>
+  <data name="Launch_Arguments" xml:space="preserve">
+    <value>लॉन्च तर्क</value>
+  </data>
+  <data name="Launch_Target" xml:space="preserve">
+    <value>लॉन्च लक्ष्य</value>
+  </data>
+  <data name="Launching" xml:space="preserve">
+    <value>लॉन्च और पहचान</value>
+  </data>
+  <data name="Lava_Orange" xml:space="preserve">
+    <value>लावा नारंगी</value>
+  </data>
+  <data name="Left" xml:space="preserve">
+    <value>बाएँ</value>
+  </data>
+  <data name="Light" xml:space="preserve">
+    <value>हल्की</value>
+  </data>
+  <data name="Lighting" xml:space="preserve">
+    <value>लाइटिंग</value>
+  </data>
+  <data name="Lighting_Mode" xml:space="preserve">
+    <value>लाइटिंग मोड</value>
+  </data>
+  <data name="Lighting_Settings" xml:space="preserve">
+    <value>लाइटिंग मोड सेटिंग्स</value>
+  </data>
+  <data name="Lightning_Storm" xml:space="preserve">
+    <value>आँधी</value>
+  </data>
+  <data name="Logo" xml:space="preserve">
+    <value>लोगो</value>
+  </data>
+  <data name="Manual" xml:space="preserve">
+    <value>मैन्युअल</value>
+  </data>
+  <data name="Matrix_Cascade" xml:space="preserve">
+    <value>मैट्रिक्स झरना</value>
+  </data>
+  <data name="Matrix_Green" xml:space="preserve">
+    <value>मैट्रिक्स हरा</value>
+  </data>
+  <data name="Max" xml:space="preserve">
+    <value>अधिकतम</value>
+  </data>
+  <data name="Max_CPU_Fan_RPM" xml:space="preserve">
+    <value>अधिकतम CPU फ़ैन RPM</value>
+  </data>
+  <data name="Max_GPU_Fan_RPM" xml:space="preserve">
+    <value>अधिकतम GPU फ़ैन RPM</value>
+  </data>
+  <data name="Measure" xml:space="preserve">
+    <value>मापें</value>
+  </data>
+  <data name="Metrics" xml:space="preserve">
+    <value>मेट्रिक्स</value>
+  </data>
+  <data name="Midnight_Indigo" xml:space="preserve">
+    <value>मध्यरात्रि नील</value>
+  </data>
+  <data name="Mode" xml:space="preserve">
+    <value>मोड</value>
+  </data>
+  <data name="N_0_Fan_Boost" xml:space="preserve">
+    <value>{0} फ़ैन बूस्ट</value>
+  </data>
+  <data name="Name" xml:space="preserve">
+    <value>नाम</value>
+  </data>
+  <data name="Neon" xml:space="preserve">
+    <value>नियॉन</value>
+  </data>
+  <data name="Neon_Pulse" xml:space="preserve">
+    <value>नियॉन पल्स</value>
+  </data>
+  <data name="Neon_Wave" xml:space="preserve">
+    <value>नियॉन वेव</value>
+  </data>
+  <data name="No_games_found" xml:space="preserve">
+    <value>कोई गेम नहीं मिला</value>
+  </data>
+  <data name="No_games_in_your_library" xml:space="preserve">
+    <value>आपकी लाइब्रेरी खाली है</value>
+  </data>
+  <data name="None" xml:space="preserve">
+    <value>कोई नहीं</value>
+  </data>
+  <data name="Nord" xml:space="preserve">
+    <value>नॉर्ड</value>
+  </data>
+  <data name="OK" xml:space="preserve">
+    <value>ठीक</value>
+  </data>
+  <data name="Ocean_Blue" xml:space="preserve">
+    <value>समुद्री नीला</value>
+  </data>
+  <data name="Off" xml:space="preserve">
+    <value>बंद</value>
+  </data>
+  <data name="On_AC" xml:space="preserve">
+    <value>बिजली पर</value>
+  </data>
+  <data name="On_Battery" xml:space="preserve">
+    <value>बैटरी पर</value>
+  </data>
+  <data name="Open" xml:space="preserve">
+    <value>खोलें</value>
+  </data>
+  <data name="Open_Game_Folder" xml:space="preserve">
+    <value>गेम फ़ोल्डर खोलें</value>
+  </data>
+  <data name="Optimus" xml:space="preserve">
+    <value>Optimus</value>
+  </data>
+  <data name="Orientation" xml:space="preserve">
+    <value>दिशा</value>
+  </data>
+  <data name="Overlay" xml:space="preserve">
+    <value>ओवरले</value>
+  </data>
+  <data name="Overlay_Metric_Slots" xml:space="preserve">
+    <value>ओवरले मेट्रिक स्लॉट</value>
+  </data>
+  <data name="Overlay_Settings" xml:space="preserve">
+    <value>ओवरले सेटिंग्स</value>
+  </data>
+  <data name="Paint_on_Drag" xml:space="preserve">
+    <value>खींचकर रंग भरें</value>
+  </data>
+  <data name="Per_Key_Keyboard" xml:space="preserve">
+    <value>प्रति-कुंजी कीबोर्ड</value>
+  </data>
+  <data name="Performance" xml:space="preserve">
+    <value>प्रदर्शन</value>
+  </data>
+  <data name="Performance_Mode" xml:space="preserve">
+    <value>प्रदर्शन मोड</value>
+  </data>
+  <data name="Plasma_Orb" xml:space="preserve">
+    <value>प्लाज़्मा ऑर्ब</value>
+  </data>
+  <data name="Police_Strobe" xml:space="preserve">
+    <value>पुलिस स्ट्रोब</value>
+  </data>
+  <data name="Power_Limit" xml:space="preserve">
+    <value>पावर सीमा</value>
+  </data>
+  <data name="Predator" xml:space="preserve">
+    <value>Predator</value>
+  </data>
+  <data name="Preset_Themes" xml:space="preserve">
+    <value>पूर्वनिर्धारित थीम</value>
+  </data>
+  <data name="Primary_Executable" xml:space="preserve">
+    <value>प्राथमिक निष्पादन फ़ाइल</value>
+  </data>
+  <data name="Profile" xml:space="preserve">
+    <value>प्रोफ़ाइल</value>
+  </data>
+  <data name="Profile_Mode" xml:space="preserve">
+    <value>प्रोफ़ाइल मोड</value>
+  </data>
+  <data name="Quiet" xml:space="preserve">
+    <value>शांत</value>
+  </data>
+  <data name="Quit" xml:space="preserve">
+    <value>बाहर निकलें</value>
+  </data>
+  <data name="RPM" xml:space="preserve">
+    <value>RPM</value>
+  </data>
+  <data name="Rainbow_Cycle" xml:space="preserve">
+    <value>इंद्रधनुष चक्र</value>
+  </data>
+  <data name="Random_colors" xml:space="preserve">
+    <value>यादृच्छिक रंग</value>
+  </data>
+  <data name="Reading_0" xml:space="preserve">
+    <value>{0} पढ़ा जा रहा है...</value>
+  </data>
+  <data name="Ready" xml:space="preserve">
+    <value>तैयार।</value>
+  </data>
+  <data name="Refresh" xml:space="preserve">
+    <value>रीफ़्रेश</value>
+  </data>
+  <data name="Remove" xml:space="preserve">
+    <value>हटाएँ</value>
+  </data>
+  <data name="Remove_Game" xml:space="preserve">
+    <value>गेम हटाएँ</value>
+  </data>
+  <data name="Request" xml:space="preserve">
+    <value>अनुरोध</value>
+  </data>
+  <data name="Reset" xml:space="preserve">
+    <value>रीसेट</value>
+  </data>
+  <data name="Reset_0_to_factory_power_settings_and_apply_them_now" xml:space="preserve">
+    <value>{0} को फ़ैक्टरी पावर सेटिंग पर रीसेट करके अभी लागू करें?</value>
+  </data>
+  <data name="Reset_Apply" xml:space="preserve">
+    <value>रीसेट और लागू करें</value>
+  </data>
+  <data name="Reset_Mode" xml:space="preserve">
+    <value>मोड रीसेट करें</value>
+  </data>
+  <data name="Right" xml:space="preserve">
+    <value>दाएँ</value>
+  </data>
+  <data name="Ripple" xml:space="preserve">
+    <value>रिप्पल</value>
+  </data>
+  <data name="Rise" xml:space="preserve">
+    <value>वृद्धि</value>
+  </data>
+  <data name="Run_as_Administrator" xml:space="preserve">
+    <value>व्यवस्थापक के रूप में चलाएँ</value>
+  </data>
+  <data name="Run_on_Startup" xml:space="preserve">
+    <value>स्टार्टअप पर चलाएँ</value>
+  </data>
+  <data name="Sakura" xml:space="preserve">
+    <value>सकुरा</value>
+  </data>
+  <data name="Sakura_Pink" xml:space="preserve">
+    <value>सकुरा गुलाबी</value>
+  </data>
+  <data name="Save" xml:space="preserve">
+    <value>सहेजें</value>
+  </data>
+  <data name="Saved_Disabled_tuning_sections_were_skipped" xml:space="preserve">
+    <value>सहेजा गया। बंद ट्यूनिंग अनुभाग छोड़ दिए गए।</value>
+  </data>
+  <data name="Scan_Directories" xml:space="preserve">
+    <value>निर्देशिकाएँ स्कैन करें</value>
+  </data>
+  <data name="Scan_Folder" xml:space="preserve">
+    <value>फ़ोल्डर स्कैन करें</value>
+  </data>
+  <data name="Scan_Now" xml:space="preserve">
+    <value>अभी स्कैन करें</value>
+  </data>
+  <data name="Search_games" xml:space="preserve">
+    <value>गेम खोजें...</value>
+  </data>
+  <data name="Select_New" xml:space="preserve">
+    <value>नए गेम चुनें</value>
+  </data>
+  <data name="Select_a_game_executable" xml:space="preserve">
+    <value>गेम की निष्पादन योग्य फ़ाइल चुनें</value>
+  </data>
+  <data name="Set_CPU_limits_and_time_limit_before_applying" xml:space="preserve">
+    <value>लागू करने से पहले CPU सीमाएँ और समय सीमा सेट करें।</value>
+  </data>
+  <data name="Settings" xml:space="preserve">
+    <value>सेटिंग्स</value>
+  </data>
+  <data name="Show_CPU_Metrics" xml:space="preserve">
+    <value>CPU मेट्रिक्स दिखाएँ</value>
+  </data>
+  <data name="Show_FPS" xml:space="preserve">
+    <value>FPS दिखाएँ</value>
+  </data>
+  <data name="Show_GPU_Metrics" xml:space="preserve">
+    <value>GPU मेट्रिक्स दिखाएँ</value>
+  </data>
+  <data name="Show_Headers" xml:space="preserve">
+    <value>हेडर दिखाएँ</value>
+  </data>
+  <data name="Show_Labels" xml:space="preserve">
+    <value>लेबल दिखाएँ</value>
+  </data>
+  <data name="Show_graph" xml:space="preserve">
+    <value>ग्राफ़ दिखाएँ</value>
+  </data>
+  <data name="Slider" xml:space="preserve">
+    <value>स्लाइडर</value>
+  </data>
+  <data name="Slot_0_2" xml:space="preserve">
+    <value>स्लॉट {0}</value>
+  </data>
+  <data name="Snake" xml:space="preserve">
+    <value>स्नेक</value>
+  </data>
+  <data name="Software" xml:space="preserve">
+    <value>सॉफ़्टवेयर</value>
+  </data>
+  <data name="Solar_Flare" xml:space="preserve">
+    <value>सौर ज्वाला</value>
+  </data>
+  <data name="Sort" xml:space="preserve">
+    <value>क्रमबद्ध करें:</value>
+  </data>
+  <data name="Spanish" xml:space="preserve">
+    <value>स्पेनिश</value>
+  </data>
+  <data name="Speed" xml:space="preserve">
+    <value>गति</value>
+  </data>
+  <data name="Split" xml:space="preserve">
+    <value>विभाजित</value>
+  </data>
+  <data name="Starlight" xml:space="preserve">
+    <value>तारों की रोशनी</value>
+  </data>
+  <data name="Static" xml:space="preserve">
+    <value>स्थिर</value>
+  </data>
+  <data name="Stealth" xml:space="preserve">
+    <value>गुप्त</value>
+  </data>
+  <data name="Steam" xml:space="preserve">
+    <value>Steam</value>
+  </data>
+  <data name="SteamGridDB_API_Key" xml:space="preserve">
+    <value>SteamGridDB API कुंजी</value>
+  </data>
+  <data name="Style" xml:space="preserve">
+    <value>शैली</value>
+  </data>
+  <data name="Sunset_Orange" xml:space="preserve">
+    <value>सूर्यास्त नारंगी</value>
+  </data>
+  <data name="Sustained_Long_Power_PL1" xml:space="preserve">
+    <value>निरंतर पावर (PL1)</value>
+  </data>
+  <data name="Sync_All_LEDs" xml:space="preserve">
+    <value>सभी LED सिंक करें</value>
+  </data>
+  <data name="Sync_All_Zones" xml:space="preserve">
+    <value>सभी क्षेत्र सिंक करें</value>
+  </data>
+  <data name="Sync_With_Keyboard" xml:space="preserve">
+    <value>कीबोर्ड के साथ सिंक</value>
+  </data>
+  <data name="Synthwave" xml:space="preserve">
+    <value>सिंथवेव</value>
+  </data>
+  <data name="Tactical_Amber" xml:space="preserve">
+    <value>टैक्टिकल एंबर</value>
+  </data>
+  <data name="Temp" xml:space="preserve">
+    <value>ताप</value>
+  </data>
+  <data name="Text_Opacity" xml:space="preserve">
+    <value>पाठ अपारदर्शिता</value>
+  </data>
+  <data name="Theme" xml:space="preserve">
+    <value>थीम</value>
+  </data>
+  <data name="Theme_Format" xml:space="preserve">
+    <value>थीम: {0}</value>
+  </data>
+  <data name="Top" xml:space="preserve">
+    <value>ऊपर</value>
+  </data>
+  <data name="Toxic_Lime" xml:space="preserve">
+    <value>टॉक्सिक नींबू</value>
+  </data>
+  <data name="Tuning" xml:space="preserve">
+    <value>ट्यूनिंग</value>
+  </data>
+  <data name="Tuning_Settings" xml:space="preserve">
+    <value>ट्यूनिंग सेटिंग्स</value>
+  </data>
+  <data name="Tuning_is_busy_Try_again_in_a_moment" xml:space="preserve">
+    <value>ट्यूनिंग व्यस्त है। कुछ देर बाद पुनः प्रयास करें।</value>
+  </data>
+  <data name="Turbo" xml:space="preserve">
+    <value>टर्बो</value>
+  </data>
+  <data name="Turbo_Time_Limit_Tau" xml:space="preserve">
+    <value>टर्बो अवधि (Tau)</value>
+  </data>
+  <data name="Turkish" xml:space="preserve">
+    <value>तुर्की</value>
+  </data>
+  <data name="USB_Power_Off_Charging" xml:space="preserve">
+    <value>बंद होने पर USB चार्जिंग</value>
+  </data>
+  <data name="USB_charging" xml:space="preserve">
+    <value>USB चार्जिंग: —।</value>
+  </data>
+  <data name="Up" xml:space="preserve">
+    <value>ऊपर</value>
+  </data>
+  <data name="Update_Available" xml:space="preserve">
+    <value>अपडेट उपलब्ध</value>
+  </data>
+  <data name="Vaporwave_Pink" xml:space="preserve">
+    <value>वेपरवेव गुलाबी</value>
+  </data>
+  <data name="Vertical" xml:space="preserve">
+    <value>लंबवत</value>
+  </data>
+  <data name="Vertical_Position" xml:space="preserve">
+    <value>ऊर्ध्व स्थान</value>
+  </data>
+  <data name="White" xml:space="preserve">
+    <value>सफ़ेद</value>
+  </data>
+  <data name="WindowSubtitle_Format" xml:space="preserve">
+    <value> • {0}</value>
+  </data>
+  <data name="WindowTitle_Format" xml:space="preserve">
+    <value>PreySense • {0}</value>
+  </data>
+  <data name="Working_Directory" xml:space="preserve">
+    <value>कार्यशील निर्देशिका</value>
+  </data>
+  <data name="Zone_Keyboard" xml:space="preserve">
+    <value>ज़ोन कीबोर्ड</value>
+  </data>
+  <data name="Zoom" xml:space="preserve">
+    <value>ज़ूम</value>
+  </data>
+  <data name="dGPU_Only" xml:space="preserve">
+    <value>केवल dGPU</value>
+  </data>
+  <data name="iGPU_Only" xml:space="preserve">
+    <value>केवल iGPU</value>
+  </data>
+  <data name="Remove_Slot" xml:space="preserve">
+    <value>स्लॉट हटाएँ</value>
+  </data>
+  <data name="Turn_on_CPU_limits_GPU_limits_or_CPU_boost_first" xml:space="preserve">
+    <value>पहले CPU सीमाएँ, GPU सीमाएँ, या CPU बूस्ट चालू करें।</value>
+  </data>
+  <data name="Tuning_is_unavailable_until_factory_defaults_are_ready" xml:space="preserve">
+    <value>फ़ैक्टरी डिफ़ॉल्ट तैयार होने तक ट्यूनिंग अनुपलब्ध है।</value>
+  </data>
+  <data name="Turbo_Key" xml:space="preserve">
+    <value>टर्बो कुंजी</value>
+  </data>
+  <data name="AppTitle_Settings" xml:space="preserve">
+    <value>PreySense • सेटिंग्स</value>
+  </data>
+  <data name="AppTitle_Lighting" xml:space="preserve">
+    <value>PreySense • लाइटिंग</value>
+  </data>
+  <data name="AppTitle_Overlay" xml:space="preserve">
+    <value>PreySense • ओवरले</value>
+  </data>
+  <data name="AppTitle_Overlay_Settings" xml:space="preserve">
+    <value>PreySense • ओवरले सेटिंग्स</value>
+  </data>
+  <data name="AppTitle_Games" xml:space="preserve">
+    <value>PreySense • गेम</value>
+  </data>
+  <data name="AppTitle_Discover_Games" xml:space="preserve">
+    <value>PreySense • गेम खोजें</value>
+  </data>
+  <data name="AppTitle_Fans" xml:space="preserve">
+    <value>PreySense • पंखे</value>
+  </data>
+  <data name="AppTitle_Fan_Settings" xml:space="preserve">
+    <value>PreySense • पंखे की सेटिंग्स</value>
+  </data>
+  <data name="AppTitle_Tuning" xml:space="preserve">
+    <value>PreySense • ट्यूनिंग</value>
+  </data>
+  <data name="AppTitle_Tuning_Settings" xml:space="preserve">
+    <value>PreySense • ट्यूनिंग सेटिंग्स</value>
+  </data>
+  <data name="AppTitle_Lighting_Settings" xml:space="preserve">
+    <value>PreySense • लाइटिंग सेटिंग्स</value>
+  </data>
+  <data name="AppTitle_Game_Configuration" xml:space="preserve">
+    <value>PreySense • गेम कॉन्फ़िगरेशन</value>
+  </data>
+  <data name="Tooltip_SteamGridDb_Api_Key" xml:space="preserve">
+    <value>SteamGridDB आर्टवर्क लुकअप के लिए वैकल्पिक API कुंजी</value>
+  </data>
+  <data name="Tooltip_Clear_Artwork_Cache" xml:space="preserve">
+    <value>कैश्ड गेम आर्टवर्क साफ़ करें</value>
+  </data>
+  <data name="Tooltip_Clear_Search" xml:space="preserve">
+    <value>खोज साफ़ करें</value>
+  </data>
+  <data name="Tooltip_Launch_Game" xml:space="preserve">
+    <value>गेम लॉन्च करें</value>
+  </data>
+  <data name="Added_0" xml:space="preserve">
+    <value>{0} जोड़ा गया।</value>
+  </data>
+  <data name="Artwork_cache_cleared" xml:space="preserve">
+    <value>आर्टवर्क कैश साफ़ हो गया।</value>
+  </data>
+  <data name="Launched_0" xml:space="preserve">
+    <value>{0} लॉन्च किया गया।</value>
+  </data>
+  <data name="Could_not_launch_0" xml:space="preserve">
+    <value>{0} लॉन्च नहीं हो सका।</value>
+  </data>
+  <data name="Remove_0_from_library" xml:space="preserve">
+    <value>PreySense गेम लाइब्रेरी से '{0}' हटाएँ?</value>
+  </data>
+  <data name="Executable_filter" xml:space="preserve">
+    <value>एक्ज़ीक्यूटेबल (*.exe)|*.exe</value>
+  </data>
+  <data name="Could_not_read_the_current_CPU_boost_policy" xml:space="preserve">
+    <value>वर्तमान CPU बूस्ट नीति पढ़ी नहीं जा सकी।</value>
+  </data>
+  <data name="Could_not_restore_the_previous_power_mode" xml:space="preserve">
+    <value>पिछला पावर मोड पुनर्स्थापित नहीं हो सका।</value>
+  </data>
+  <data name="Previous_game_settings_could_not_be_fully_restored" xml:space="preserve">
+    <value>पिछली गेम सेटिंग्स पूरी तरह पुनर्स्थापित नहीं हो सकीं।</value>
+  </data>
+  <data name="Could_not_apply_CPU_boost" xml:space="preserve">
+    <value>CPU बूस्ट लागू नहीं हो सका।</value>
+  </data>
+  <data name="Could_not_switch_Acer_mode" xml:space="preserve">
+    <value>Acer मोड स्विच नहीं हो सका।</value>
+  </data>
+  <data name="Usage" xml:space="preserve">
+    <value>उपयोग</value>
+  </data>
+  <data name="Temperature" xml:space="preserve">
+    <value>तापमान</value>
+  </data>
+  <data name="Clock" xml:space="preserve">
+    <value>क्लॉक</value>
+  </data>
+  <data name="Voltage" xml:space="preserve">
+    <value>वोल्टेज</value>
+  </data>
+  <data name="Power" xml:space="preserve">
+    <value>पावर</value>
+  </data>
+  <data name="Memory" xml:space="preserve">
+    <value>मेमोरी</value>
+  </data>
+  <data name="Memory_Speed" xml:space="preserve">
+    <value>मेमोरी स्पीड</value>
+  </data>
+  <data name="PerfCap" xml:space="preserve">
+    <value>PerfCap</value>
+  </data>
+  <data name="Charcoal" xml:space="preserve">
+    <value>Charcoal</value>
+  </data>
+  <data name="Graphite" xml:space="preserve">
+    <value>Graphite</value>
+  </data>
+  <data name="Midnight" xml:space="preserve">
+    <value>Midnight</value>
+  </data>
+  <data name="Mocha" xml:space="preserve">
+    <value>Mocha</value>
+  </data>
+  <data name="Cyberpunk" xml:space="preserve">
+    <value>Cyberpunk</value>
+  </data>
+  <data name="Terminal" xml:space="preserve">
+    <value>Terminal</value>
+  </data>
+  <data name="Amber" xml:space="preserve">
+    <value>Amber</value>
+  </data>
+  <data name="Ice" xml:space="preserve">
+    <value>Ice</value>
+  </data>
+  <data name="Minimal" xml:space="preserve">
+    <value>Minimal</value>
+  </data>
+  <data name="Match_Application" xml:space="preserve">
+    <value>ऐप से मिलान करें</value>
+  </data>
+  <data name="Import" xml:space="preserve">
+    <value>आयात करें</value>
+  </data>
+  <data name="Import_All_Stores" xml:space="preserve">
+    <value>सभी स्टोर से इंपोर्ट करें</value>
+  </data>
+  <data name="Games_Empty_Library_Description" xml:space="preserve">
+    <value>एक गेम जोड़ें, फ़ोल्डर स्कैन करें, या Steam, Epic Games, GOG या Xbox से आयात करें।</value>
+  </data>
+  <data name="Game_Configuration_Open_Failed" xml:space="preserve">
+    <value>गेम कॉन्फ़िगरेशन नहीं खुल सका।</value>
+  </data>
+  <data name="Check_for_Updates" xml:space="preserve">
+    <value>अपडेट जांचें</value>
+  </data>
+  <data name="Quit_PreySense" xml:space="preserve">
+    <value>PreySense से बाहर निकलें</value>
+  </data>
+  <data name="Update" xml:space="preserve">
+    <value>अपडेट</value>
+  </data>
+  <data name="Update_Whats_New" xml:space="preserve">
+    <value>नया क्या है</value>
+  </data>
+  <data name="Update_View_Full_Notes" xml:space="preserve">
+    <value>पूर्ण रिलीज़ नोट्स देखें</value>
+  </data>
+  <data name="Update_Checking" xml:space="preserve">
+    <value>अपडेट की जांच की जा रही है…</value>
+  </data>
+  <data name="Update_Checking_Short" xml:space="preserve">
+    <value>जांच हो रही है…</value>
+  </data>
+  <data name="Update_Checking_Subtitle" xml:space="preserve">
+    <value>नवीनतम स्थिर संस्करण के लिए GitHub Releases से संपर्क किया जा रहा है।</value>
+  </data>
+  <data name="Update_Up_To_Date" xml:space="preserve">
+    <value>PreySense अप टू डेट है</value>
+  </data>
+  <data name="Update_Version_Is_Latest_0" xml:space="preserve">
+    <value>{0} नवीनतम स्थिर रिलीज़ है।</value>
+  </data>
+  <data name="Update_Check_Again" xml:space="preserve">
+    <value>फिर से जांचें</value>
+  </data>
+  <data name="Update_Available_Subtitle" xml:space="preserve">
+    <value>PreySense का एक नया स्थिर संस्करण डाउनलोड के लिए तैयार है।</value>
+  </data>
+  <data name="Update_Now" xml:space="preserve">
+    <value>अभी अपडेट करें</value>
+  </data>
+  <data name="Update_Downloading" xml:space="preserve">
+    <value>अपडेट डाउनलोड हो रहा है…</value>
+  </data>
+  <data name="Update_Verifying" xml:space="preserve">
+    <value>पैकेज सत्यापित किया जा रहा है…</value>
+  </data>
+  <data name="Update_Verifying_Short" xml:space="preserve">
+    <value>सत्यापित हो रहा है…</value>
+  </data>
+  <data name="Update_Verifying_Subtitle" xml:space="preserve">
+    <value>इंस्टॉलेशन से पहले निष्पादन योग्य फ़ाइल की अखंडता की जांच की जा रही है।</value>
+  </data>
+  <data name="Update_Ready" xml:space="preserve">
+    <value>इंस्टॉल करने के लिए तैयार</value>
+  </data>
+  <data name="Update_Ready_Subtitle" xml:space="preserve">
+    <value>PreySense सुरक्षित रूप से बंद होगा, आपकी सेटिंग्स सुरक्षित रखेगा, और अपडेट के बाद पुनः शुरू होगा।</value>
+  </data>
+  <data name="Update_Restart_Install" xml:space="preserve">
+    <value>पुनः आरंभ करें और इंस्टॉल करें</value>
+  </data>
+  <data name="Update_Cancelled" xml:space="preserve">
+    <value>अपडेट रद्द किया गया</value>
+  </data>
+  <data name="Update_Cancelled_Subtitle" xml:space="preserve">
+    <value>आपका वर्तमान PreySense इंस्टॉलेशन नहीं बदला गया।</value>
+  </data>
+  <data name="Update_Failed" xml:space="preserve">
+    <value>अपडेट विफल रहा</value>
+  </data>
+  <data name="Retry" xml:space="preserve">
+    <value>पुनः प्रयास करें</value>
+  </data>
+  <data name="Update_Error_RateLimit" xml:space="preserve">
+    <value>GitHub दर सीमा समाप्त हो गई। कृपया बाद में पुनः प्रयास करें।</value>
+  </data>
+  <data name="Update_Error_Server_0" xml:space="preserve">
+    <value>GitHub तक पहुंचने में असमर्थ ({0})।</value>
+  </data>
+  <data name="Update_Error_Offline" xml:space="preserve">
+    <value>GitHub से कनेक्ट नहीं हो सका। अपना इंटरनेट कनेक्शन जांचें और पुनः प्रयास करें।</value>
+  </data>
+  <data name="Update_Error_Generic" xml:space="preserve">
+    <value>अभी अपडेट की जांच करने में असमर्थ।</value>
+  </data>
+  <data name="Update_Error_NoAsset" xml:space="preserve">
+    <value>कोई संगत रिलीज़ पैकेज नहीं मिला।</value>
+  </data>
+  <data name="Update_Error_UntrustedUrl" xml:space="preserve">
+    <value>रिलीज़ डाउनलोड URL किसी विश्वसनीय GitHub HTTPS होस्ट से नहीं है।</value>
+  </data>
+  <data name="Update_Error_DiskSpace" xml:space="preserve">
+    <value>अपडेट डाउनलोड करने के लिए पर्याप्त डिस्क स्थान नहीं है।</value>
+  </data>
+  <data name="Update_Error_DownloadFailed_0" xml:space="preserve">
+    <value>डाउनलोड विफल ({0})।</value>
+  </data>
+  <data name="Update_Error_Interrupted" xml:space="preserve">
+    <value>अपडेट डाउनलोड बाधित हो गया। कृपया पुनः प्रयास करें।</value>
+  </data>
+  <data name="Update_Error_DownloadGeneric" xml:space="preserve">
+    <value>अपडेट पैकेज डाउनलोड करने में विफल।</value>
+  </data>
+  <data name="Update_Error_NotReady" xml:space="preserve">
+    <value>डाउनलोड किया गया अपडेट पैकेज अनुपलब्ध या असत्यापित है।</value>
+  </data>
+  <data name="Update_Error_GameActive" xml:space="preserve">
+    <value>अभी एक गेम सत्र सक्रिय है। अपडेट इंस्टॉल करने से पहले गेम बंद करें।</value>
+  </data>
+  <data name="Update_Error_TargetExe" xml:space="preserve">
+    <value>वर्तमान PreySense निष्पादन योग्य पथ निर्धारित नहीं किया जा सका।</value>
+  </data>
+  <data name="Update_Error_ConfigFlush" xml:space="preserve">
+    <value>अपडेट से पहले कॉन्फ़िगरेशन सहेजा नहीं जा सका। इंस्टॉलेशन रद्द कर दिया गया।</value>
+  </data>
+  <data name="Update_Error_InstallLaunch" xml:space="preserve">
+    <value>अपडेट इंस्टॉलर शुरू करने में विफल।</value>
+  </data>
+  <data name="Update_Error_Shutdown" xml:space="preserve">
+    <value>PreySense को बंद करने के लिए तैयार करने में असमर्थ।</value>
+  </data>
+  <data name="Update_Error_ElevationCancelled" xml:space="preserve">
+    <value>व्यवस्थापक अनुमति रद्द कर दी गई। आपका वर्तमान इंस्टॉलेशन नहीं बदला गया।</value>
+  </data>
+  <data name="Update_Error_Malformed" xml:space="preserve">
+    <value>GitHub से अमान्य रिलीज़ मेटाडेटा प्राप्त हुआ।</value>
+  </data>
+  <data name="Update_Error_VerifyFailed" xml:space="preserve">
+    <value>डाउनलोड किए गए पैकेज का सत्यापन विफल रहा।</value>
+  </data>
+  <data name="Games_Count_Singular_0" xml:space="preserve">
+    <value>{0} गेम</value>
+  </data>
+  <data name="Games_Count_Plural_0" xml:space="preserve">
+    <value>{0} गेम</value>
+  </data>
+  <data name="Games_Count_Filtered_0_of_1" xml:space="preserve">
+    <value>{1} में से {0}</value>
+  </data>
+  <data name="No_matching_games" xml:space="preserve">
+    <value>कोई मेल खाने वाला गेम नहीं</value>
+  </data>
+  <data name="Try_a_different_search_term_or_clear_your_search_filter" xml:space="preserve">
+    <value>कोई दूसरा खोज शब्द आज़माएं या अपना खोज फ़िल्टर साफ़ करें।</value>
+  </data>
+  <data name="Import_Selected" xml:space="preserve">
+    <value>चुने गए गेम इंपोर्ट करें</value>
+  </data>
+  <data name="Import_Selected_0" xml:space="preserve">
+    <value>चुने गए गेम इंपोर्ट करें ({0})</value>
+  </data>
+  <data name="Add_Selected_0" xml:space="preserve">
+    <value>चयनित जोड़ें ({0})</value>
+  </data>
+  <data name="Add_one_or_more_folders_to_scan_for_games" xml:space="preserve">
+    <value>गेम स्कैन करने के लिए एक या अधिक फ़ोल्डर जोड़ें।</value>
+  </data>
+  <data name="Click_Scan_Now_to_search_your_configured_folders" xml:space="preserve">
+    <value>कॉन्फ़िगर किए गए फ़ोल्डर खोजने के लिए अभी स्कैन करें पर क्लिक करें।</value>
+  </data>
+  <data name="Select_a_game_library_folder" xml:space="preserve">
+    <value>गेम लाइब्रेरी फ़ोल्डर चुनें</value>
+  </data>
+  <data name="Add_at_least_one_folder_before_scanning" xml:space="preserve">
+    <value>स्कैन करने से पहले कम से कम एक फ़ोल्डर जोड़ें।</value>
+  </data>
+  <data name="Scanning_0_folders" xml:space="preserve">
+    <value>{0} फ़ोल्डर स्कैन किए जा रहे हैं…</value>
+  </data>
+  <data name="Scan_cancelled" xml:space="preserve">
+    <value>स्कैन रद्द किया गया।</value>
+  </data>
+  <data name="Scan_failed_0" xml:space="preserve">
+    <value>स्कैन विफल: {0}</value>
+  </data>
+  <data name="Discovering_store_libraries" xml:space="preserve">
+    <value>Steam, Epic, GOG और Xbox लाइब्रेरी खोजी जा रही हैं…</value>
+  </data>
+  <data name="Store_import_cancelled" xml:space="preserve">
+    <value>स्टोर आयात रद्द किया गया।</value>
+  </data>
+  <data name="Store_import_failed_0" xml:space="preserve">
+    <value>स्टोर आयात विफल: {0}</value>
+  </data>
+  <data name="Select_custom_artwork" xml:space="preserve">
+    <value>कस्टम आर्टवर्क चुनें</value>
+  </data>
+  <data name="Image_files_filter" xml:space="preserve">
+    <value>इमेज फ़ाइलें (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.ico)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.ico</value>
+  </data>
+  <data name="Select_install_directory" xml:space="preserve">
+    <value>इंस्टॉल निर्देशिका चुनें</value>
+  </data>
+  <data name="Select_primary_game_executable" xml:space="preserve">
+    <value>मुख्य गेम निष्पादन योग्य फ़ाइल चुनें</value>
+  </data>
+  <data name="Select_runtime_executable" xml:space="preserve">
+    <value>रनटाइम निष्पादन योग्य फ़ाइल चुनें</value>
+  </data>
+  <data name="Select_launch_target" xml:space="preserve">
+    <value>लॉन्च लक्ष्य चुनें</value>
+  </data>
+  <data name="Launch_targets_filter" xml:space="preserve">
+    <value>लॉन्च लक्ष्य (*.exe;*.lnk;*.url;*.bat;*.cmd)|*.exe;*.lnk;*.url;*.bat;*.cmd|सभी फ़ाइलें (*.*)|*.*</value>
+  </data>
+  <data name="Select_working_directory" xml:space="preserve">
+    <value>कार्य निर्देशिका चुनें</value>
+  </data>
+  <data name="Display_Name_cannot_be_empty" xml:space="preserve">
+    <value>प्रदर्शन नाम खाली नहीं हो सकता।</value>
+  </data>
+  <data name="Failed_to_launch_game" xml:space="preserve">
+    <value>गेम लॉन्च करने में विफल।</value>
+  </data>
+  <data name="Invalid_power_mode" xml:space="preserve">
+    <value>अमान्य पावर मोड।</value>
+  </data>
+  <data name="CPU_limits_are_out_of_range" xml:space="preserve">
+    <value>CPU सीमाएं सीमा से बाहर हैं।</value>
+  </data>
+  <data name="Choose_a_CPU_boost_option" xml:space="preserve">
+    <value>कोई CPU बूस्ट विकल्प चुनें।</value>
+  </data>
+  <data name="GPU_power_limit_is_out_of_range" xml:space="preserve">
+    <value>GPU पावर सीमा सीमा से बाहर है।</value>
+  </data>
+  <data name="The_saved_CPU_profile_cannot_be_restored" xml:space="preserve">
+    <value>सहेजी गई CPU प्रोफ़ाइल को पुनर्स्थापित नहीं किया जा सका।</value>
+  </data>
+  <data name="Could_not_restore_the_previous_CPU_boost_policy" xml:space="preserve">
+    <value>पिछली CPU बूस्ट नीति पुनर्स्थापित नहीं की जा सकी।</value>
+  </data>
+  <data name="Game_Launcher" xml:space="preserve">
+    <value>गेम लॉन्चर</value>
+  </data>
+  <data name="Game_Tuning" xml:space="preserve">
+    <value>गेम ट्यूनिंग</value>
+  </data>
+  <data name="Open_Games" xml:space="preserve">
+    <value>गेम खोलें</value>
+  </data>
+  <data name="Save_To_Game_Profile" xml:space="preserve">
+    <value>गेम प्रोफ़ाइल में सहेजें</value>
+  </data>
+  <data name="Game_Profile_Saved" xml:space="preserve">
+    <value>गेम प्रोफ़ाइल सहेजी गई।</value>
+  </data>
+  <data name="Game_Launch_Cancelled" xml:space="preserve">
+    <value>{0} का लॉन्च रद्द किया गया।</value>
+  </data>
+  <data name="Game_Detection" xml:space="preserve">
+    <value>गेम पहचान</value>
+  </data>
+  <data name="Launch_Options" xml:space="preserve">
+    <value>लॉन्च विकल्प</value>
+  </data>
+  <data name="Additional_Executables" xml:space="preserve">
+    <value>अतिरिक्त निष्पादन योग्य फ़ाइलें</value>
+  </data>
+  <data name="Add_Executable" xml:space="preserve">
+    <value>निष्पादन योग्य जोड़ें</value>
+  </data>
+  <data name="Use_Primary_Executable" xml:space="preserve">
+    <value>प्राथमिक निष्पादन योग्य का उपयोग करें</value>
+  </data>
+  <data name="Optional" xml:space="preserve">
+    <value>वैकल्पिक</value>
+  </data>
+  <data name="Temporary_session_tuning" xml:space="preserve">
+    <value>सहेजे बिना बदलाव केवल इस सत्र पर लागू होंगे</value>
+  </data>
+  <data name="Store" xml:space="preserve">
+    <value>स्टोर</value>
+  </data>
+  <data name="Store_Standalone" xml:space="preserve">
+    <value>स्टैंडअलोन</value>
+  </data>
+  <data name="Add_to_Favorites" xml:space="preserve">
+    <value>पसंदीदा में जोड़ें</value>
+  </data>
+  <data name="Remove_from_Favorites" xml:space="preserve">
+    <value>पसंदीदा से हटाएँ</value>
+  </data>
+  <data name="Discovery_No_Installed_Games" xml:space="preserve">
+    <value>कोई इंस्टॉल किया गया गेम नहीं मिला।</value>
+  </data>
+  <data name="Discovery_Found_One" xml:space="preserve">
+    <value>{0} गेम मिला ({1} नया)।</value>
+  </data>
+  <data name="Discovery_Found_Many" xml:space="preserve">
+    <value>{0} गेम मिले ({1} नए)।</value>
+  </data>
+  <data name="Store_Import_Partial_Failure" xml:space="preserve">
+    <value>इन स्टोर की जाँच नहीं हो सकी: {0}।</value>
+  </data>
+  <data name="Store_Steam" xml:space="preserve">
+    <value>Steam</value>
+  </data>
+  <data name="Store_Epic" xml:space="preserve">
+    <value>Epic Games</value>
+  </data>
+  <data name="Store_Gog" xml:space="preserve">
+    <value>GOG</value>
+  </data>
+  <data name="Store_Xbox" xml:space="preserve">
+    <value>Xbox</value>
+  </data>
+  <data name="Could_not_save_game_favorite" xml:space="preserve">
+    <value>पसंदीदा स्थिति सहेजी नहीं जा सकी।</value>
+  </data>
+  <data name="Imported_Game_One" xml:space="preserve">
+    <value>{0} गेम इंपोर्ट किया गया।</value>
+  </data>
+  <data name="Imported_Games_Many" xml:space="preserve">
+    <value>{0} गेम इंपोर्ट किए गए।</value>
+  </data>
+  <data name="Name_A_Z" xml:space="preserve">
+    <value>नाम (A–Z)</value>
+  </data>
+  <data name="Recently_Added" xml:space="preserve">
+    <value>हाल ही में जोड़े गए</value>
+  </data>
+  <data name="Name_Z_A" xml:space="preserve">
+    <value>नाम (Z–A)</value>
+  </data>
+  <data name="Last_Played" xml:space="preserve">
+    <value>अंतिम बार खेला</value>
+  </data>
+  <data name="Favorites" xml:space="preserve">
+    <value>पसंदीदा</value>
+  </data>
+  <data name="Artwork" xml:space="preserve">
+    <value>आर्टवर्क</value>
+  </data>
+  <data name="Automatic_Artwork" xml:space="preserve">
+    <value>स्वचालित आर्टवर्क</value>
+  </data>
+  <data name="Executable_Icon" xml:space="preserve">
+    <value>निष्पादन योग्य आइकन</value>
+  </data>
+  <data name="SteamGridDB" xml:space="preserve">
+    <value>SteamGridDB</value>
+  </data>
+</root>

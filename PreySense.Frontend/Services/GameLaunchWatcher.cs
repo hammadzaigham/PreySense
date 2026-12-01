@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -27,6 +28,11 @@ internal interface IGameWatcherPlatform
     IntPtr SetForegroundHook(Action callback);
     void Unhook(IntPtr hook);
     uint GetForegroundProcessId();
+    (uint ProcessId, string? ExecutablePath) GetForegroundProcess()
+    {
+        uint pid = GetForegroundProcessId();
+        return (pid, pid == 0 || pid == 4 ? null : GetProcessExecutablePath(pid));
+    }
     string? GetProcessExecutablePath(uint pid);
     IReadOnlyList<uint> GetRunningProcessIds();
     ITrackedGameProcess? TryOpenProcess(uint pid);
@@ -42,6 +48,7 @@ public sealed class GameLaunchWatcher : IDisposable
     private readonly Func<IReadOnlyList<GameProfile>> _getProfiles;
     private readonly Func<GameProfile, GameLaunchContext, Task> _onLaunch;
     private readonly Func<Task> _onExit;
+    private readonly Func<uint, GameLaunchContext, Task>? _onHandoff;
     private readonly IGameWatcherPlatform _platform;
     private readonly SemaphoreSlim _transitionGate = new(1, 1);
 
@@ -81,13 +88,15 @@ public sealed class GameLaunchWatcher : IDisposable
         Func<GameProfile, GameLaunchContext, Task> onLaunch,
         Func<Task> onExit,
         Action<Action>? invokeOnHookThread = null,
-        bool startEnabled = true)
+        bool startEnabled = true,
+        Func<uint, GameLaunchContext, Task>? onHandoff = null)
         : this(
             getProfiles,
             onLaunch,
             onExit,
             new Win32GameWatcherPlatform(invokeOnHookThread),
-            startEnabled)
+            startEnabled,
+            onHandoff)
     {
     }
 
@@ -96,11 +105,13 @@ public sealed class GameLaunchWatcher : IDisposable
         Func<GameProfile, GameLaunchContext, Task> onLaunch,
         Func<Task> onExit,
         IGameWatcherPlatform platform,
-        bool startEnabled = true)
+        bool startEnabled = true,
+        Func<uint, GameLaunchContext, Task>? onHandoff = null)
     {
         _getProfiles = getProfiles ?? throw new ArgumentNullException(nameof(getProfiles));
         _onLaunch = onLaunch ?? throw new ArgumentNullException(nameof(onLaunch));
         _onExit = onExit ?? throw new ArgumentNullException(nameof(onExit));
+        _onHandoff = onHandoff;
         _platform = platform ?? throw new ArgumentNullException(nameof(platform));
 
         _profilesSnapshot = _getProfiles() ?? Array.Empty<GameProfile>();
@@ -179,6 +190,77 @@ public sealed class GameLaunchWatcher : IDisposable
     internal Task EvaluateForegroundNowAsync()
         => EvaluateForegroundAsync(fromResume: false);
 
+    /// <summary>
+    /// Activates a known launched process without requiring it to already own the foreground.
+    /// Used by Quick Launch so Game Tuning can open immediately after PreySense starts the game.
+    /// </summary>
+    internal async Task<bool> TryActivateKnownProcessAsync(uint processId, string? executablePathHint = null)
+    {
+        if (processId == 0 || processId == 4 || Volatile.Read(ref _disposed) != 0 || !_enabled)
+            return false;
+
+        await _transitionGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref _disposed) != 0 || !_enabled || _activeProcess != null)
+                return IsSessionActive;
+
+            string? executablePath = _platform.GetProcessExecutablePath(processId) ?? executablePathHint;
+            GameProfile? profile = _matcher.Match(executablePath);
+            if (profile == null && !string.IsNullOrWhiteSpace(executablePathHint))
+                profile = _matcher.Match(executablePathHint);
+            if (profile == null)
+                return false;
+
+            ITrackedGameProcess? process = _platform.TryOpenProcess(processId);
+            if (process == null || process.HasExited || process.ProcessId != processId)
+            {
+                process?.Dispose();
+                return false;
+            }
+
+            UnhookForeground();
+
+            var profileCopy = profile.Copy();
+            var sessionCts = new CancellationTokenSource();
+            _activeProcess = process;
+            _activeProfile = profileCopy;
+            Volatile.Write(ref _activeProcessId, processId);
+            _activeStartTimeUtc = process.StartTimeUtc;
+            _sessionCts = sessionCts;
+
+            _ = MonitorProcessExitAsync(process, sessionCts.Token);
+            if (process.HasExited)
+            {
+                ClearActiveSessionState();
+                RehookIfEnabledAndQueueCheck();
+                return false;
+            }
+
+            var context = new GameLaunchContext(processId, _activeStartTimeUtc, executablePath ?? executablePathHint);
+            await RunCallbackAsync(() => _onLaunch(profileCopy, context), $"known launch ({profileCopy.ExeName})").ConfigureAwait(false);
+
+            if (ReferenceEquals(_activeProcess, process) && process.HasExited)
+                await TryHandoffOrEndSessionAsync(process.ProcessId).ConfigureAwait(false);
+
+            return IsSessionActive;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Game launch watcher known-process activation failed: {ex}");
+            return false;
+        }
+        finally
+        {
+            if (Volatile.Read(ref _disposed) != 0)
+            {
+                UnhookForeground();
+                ClearActiveSessionState();
+            }
+            _transitionGate.Release();
+        }
+    }
+
     private bool IsActiveProfileStillEnabled(IReadOnlyList<GameProfile> profiles)
     {
         if (_activeProfile == null)
@@ -189,23 +271,23 @@ public sealed class GameLaunchWatcher : IDisposable
             if (profile == null || !profile.Enabled || !ProfileManager.IsSupportedMode(profile.PowerMode))
                 continue;
 
-            if (!string.IsNullOrWhiteSpace(_activeProfile.Id) &&
-                string.Equals(profile.Id, _activeProfile.Id, StringComparison.OrdinalIgnoreCase))
-            {
+            if (IsSameProfile(_activeProfile, profile))
                 return true;
-            }
-
-            if (!string.IsNullOrWhiteSpace(_activeProfile.ExecutablePath) &&
-                string.Equals(
-                    GameProfileStore.NormalizeExecutablePath(profile.ExecutablePath),
-                    GameProfileStore.NormalizeExecutablePath(_activeProfile.ExecutablePath),
-                    StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
         }
 
         return false;
+    }
+
+    private static bool IsSameProfile(GameProfile active, GameProfile candidate)
+    {
+        if (!string.IsNullOrWhiteSpace(active.Id) && !string.IsNullOrWhiteSpace(candidate.Id))
+            return string.Equals(active.Id, candidate.Id, StringComparison.OrdinalIgnoreCase);
+
+        return !string.IsNullOrWhiteSpace(active.ExecutablePath) &&
+            string.Equals(
+                GameProfileStore.NormalizeExecutablePath(active.ExecutablePath),
+                GameProfileStore.NormalizeExecutablePath(candidate.ExecutablePath),
+                StringComparison.OrdinalIgnoreCase);
     }
 
     private void OnForegroundWindowChanged()
@@ -261,12 +343,12 @@ public sealed class GameLaunchWatcher : IDisposable
             if (Volatile.Read(ref _disposed) != 0 || !_enabled)
                 return;
 
-            // If an exclusive session is already active, ignore Alt+Tab, minimize, Game Bar, and other games.
+            // If an exclusive session is already active, ignore Alt+Tab, minimize, and other games.
             if (_activeProcess != null)
             {
                 if (fromResume && _activeProcess.HasExited)
                 {
-                    await EndActiveSessionCoreAsync(rehookIfEnabled: true).ConfigureAwait(false);
+                    await TryHandoffOrEndSessionAsync(_activeProcess.ProcessId).ConfigureAwait(false);
                 }
                 return;
             }
@@ -279,11 +361,10 @@ public sealed class GameLaunchWatcher : IDisposable
 
             EnsureHookRegistered();
 
-            uint pid = _platform.GetForegroundProcessId();
+            (uint pid, string? executablePath) = _platform.GetForegroundProcess();
             if (pid == 0 || pid == 4)
                 return;
 
-            string? executablePath = _platform.GetProcessExecutablePath(pid);
             GameProfile? profile = _matcher.Match(executablePath);
             if (profile == null)
                 return;
@@ -400,6 +481,12 @@ public sealed class GameLaunchWatcher : IDisposable
         if (_activeProfile != null && _enabled && IsActiveProfileStillEnabled(_profilesSnapshot) &&
             TryHandoffActiveProcess(exitedPid, _activeProfile))
         {
+            if (_onHandoff is not null && _activeProcess is { } replacement)
+            {
+                var context = new GameLaunchContext(replacement.ProcessId, replacement.StartTimeUtc,
+                    _platform.GetProcessExecutablePath(replacement.ProcessId));
+                await RunCallbackAsync(() => _onHandoff(exitedPid, context), "game process handoff").ConfigureAwait(false);
+            }
             return;
         }
 
@@ -408,9 +495,8 @@ public sealed class GameLaunchWatcher : IDisposable
 
     private bool TryHandoffActiveProcess(uint exitedPid, GameProfile activeProfile)
     {
-        var activeMatcher = new GameProfileMatcher(new[] { activeProfile });
         uint fgPid = _platform.GetForegroundProcessId();
-        ITrackedGameProcess? replacement = TryClaimReplacementProcess(fgPid, exitedPid, activeMatcher);
+        ITrackedGameProcess? replacement = TryClaimReplacementProcess(fgPid, exitedPid, activeProfile);
 
         if (replacement == null)
         {
@@ -419,7 +505,7 @@ public sealed class GameLaunchWatcher : IDisposable
                 if (candidatePid == fgPid)
                     continue;
 
-                replacement = TryClaimReplacementProcess(candidatePid, exitedPid, activeMatcher);
+                replacement = TryClaimReplacementProcess(candidatePid, exitedPid, activeProfile);
                 if (replacement != null)
                     break;
             }
@@ -453,13 +539,13 @@ public sealed class GameLaunchWatcher : IDisposable
         return true;
     }
 
-    private ITrackedGameProcess? TryClaimReplacementProcess(uint candidatePid, uint exitedPid, GameProfileMatcher activeMatcher)
+    private ITrackedGameProcess? TryClaimReplacementProcess(uint candidatePid, uint exitedPid, GameProfile activeProfile)
     {
         if (candidatePid == 0 || candidatePid == 4 || candidatePid == exitedPid)
             return null;
 
         string? exePath = _platform.GetProcessExecutablePath(candidatePid);
-        if (activeMatcher.Match(exePath) == null)
+        if (_matcher.Match(exePath) is not { } matched || !IsSameProfile(activeProfile, matched))
             return null;
 
         ITrackedGameProcess? candidate = _platform.TryOpenProcess(candidatePid);
@@ -588,7 +674,10 @@ public sealed class GameLaunchWatcher : IDisposable
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         private static extern bool QueryFullProcessImageName(IntPtr process, uint flags,
-            StringBuilder imageName, ref uint size);
+            [Out] char[] imageName, ref uint size);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool K32EnumProcesses([Out] uint[] lpidProcess, uint cb, out uint lpcbNeeded);
 
         [DllImport("kernel32.dll", SetLastError = true)]
         private static extern bool CloseHandle(IntPtr handle);
@@ -628,14 +717,17 @@ public sealed class GameLaunchWatcher : IDisposable
         }
 
         public uint GetForegroundProcessId()
+            => GetForegroundProcess().ProcessId;
+
+        public (uint ProcessId, string? ExecutablePath) GetForegroundProcess()
         {
             IntPtr window = GetForegroundWindow();
             if (window == IntPtr.Zero)
-                return 0;
+                return (0, null);
 
             GetWindowThreadProcessId(window, out uint pid);
-            if (pid == 0)
-                return 0;
+            if (pid == 0 || pid == 4)
+                return (pid, null);
 
             string? exePath = GetProcessExecutablePath(pid);
             if (!string.IsNullOrWhiteSpace(exePath) &&
@@ -643,10 +735,10 @@ public sealed class GameLaunchWatcher : IDisposable
             {
                 uint uwpPid = FindUwpCoreWindowProcessId(window, pid);
                 if (uwpPid != 0)
-                    return uwpPid;
+                    return (uwpPid, GetProcessExecutablePath(uwpPid));
             }
 
-            return pid;
+            return (pid, exePath);
         }
 
         private static uint FindUwpCoreWindowProcessId(IntPtr frameWindow, uint hostPid)
@@ -676,12 +768,37 @@ public sealed class GameLaunchWatcher : IDisposable
 
         public IReadOnlyList<uint> GetRunningProcessIds()
         {
-            var pids = new List<uint>();
+            int capacity = 1024;
+            while (capacity <= 65536)
+            {
+                uint[] buffer = ArrayPool<uint>.Shared.Rent(capacity);
+                try
+                {
+                    uint bytesAllocated = (uint)(buffer.Length * sizeof(uint));
+                    if (!K32EnumProcesses(buffer, bytesAllocated, out uint bytesReturned))
+                        break;
+
+                    int count = (int)(bytesReturned / sizeof(uint));
+                    if (count < buffer.Length)
+                    {
+                        var pids = new uint[count];
+                        Array.Copy(buffer, pids, count);
+                        return pids;
+                    }
+                    capacity *= 2;
+                }
+                finally
+                {
+                    ArrayPool<uint>.Shared.Return(buffer);
+                }
+            }
+
+            var fallbackPids = new List<uint>();
             foreach (Process process in Process.GetProcesses())
             {
                 try
                 {
-                    pids.Add((uint)process.Id);
+                    fallbackPids.Add((uint)process.Id);
                 }
                 catch
                 {
@@ -691,7 +808,7 @@ public sealed class GameLaunchWatcher : IDisposable
                     process.Dispose();
                 }
             }
-            return pids;
+            return fallbackPids;
         }
 
         public string? GetProcessExecutablePath(uint pid)
@@ -700,16 +817,17 @@ public sealed class GameLaunchWatcher : IDisposable
             if (handle == IntPtr.Zero)
                 return null;
 
+            char[] buffer = ArrayPool<char>.Shared.Rent(1024);
             try
             {
-                var buffer = new StringBuilder(1024);
-                uint size = (uint)buffer.Capacity;
+                uint size = (uint)buffer.Length;
                 return QueryFullProcessImageName(handle, 0, buffer, ref size)
-                    ? GameProfileStore.NormalizeExecutablePath(buffer.ToString())
+                    ? GameProfileStore.NormalizeExecutablePath(new string(buffer, 0, (int)size))
                     : null;
             }
             finally
             {
+                ArrayPool<char>.Shared.Return(buffer);
                 CloseHandle(handle);
             }
         }

@@ -32,7 +32,6 @@ namespace PreySense.Frontend.Views
                 _verificationTimer.Stop();
                 SetVerificationText(string.Empty);
             };
-            MaxHeight = SystemParameters.WorkArea.Height - 40;
             Loaded += ModeSettingsWindow_Loaded;
             foreach (string name in MainViewModel.CpuBoostModeNames)
                 DropdownCpuBoost.Items.Add(name);
@@ -66,6 +65,7 @@ namespace PreySense.Frontend.Views
                     vm.PropertyChanged -= OnTuningVmPropertyChanged;
                     vm.PropertyChanged += OnTuningVmPropertyChanged;
                     await vm.RefreshGpuPowerCapAsync();
+                    await vm.RefreshAdapterPowerLimitAsync();
                     if (IsLoaded)
                     {
                         UpdateApplyLimitPanels();
@@ -79,9 +79,26 @@ namespace PreySense.Frontend.Views
             }
         }
 
+        private void AdapterPowerLimit_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (DataContext is MainViewModel vm)
+                vm.PreviewAdapterPowerLimitPresetIndex((int)Math.Round(e.NewValue));
+        }
+
+        private async void AdapterPowerLimit_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (!IsLoaded || DataContext is not MainViewModel vm) return;
+            await vm.SetAdapterPowerLimitPresetIndexAsync((int)Math.Round(e.NewValue));
+        }
+
         private void OnTuningVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {
-            if (e.PropertyName == nameof(MainViewModel.IsHardwareTuningEnabled) && IsLoaded)
+            if (e.PropertyName == nameof(MainViewModel.ActivePowerMode) && IsLoaded && sender is MainViewModel activeVm)
+            {
+                if (ModeByteToIndex(activeVm.ActivePowerMode) != _selectedModeIndex)
+                    SyncFromViewModel();
+            }
+            else if (e.PropertyName == nameof(MainViewModel.IsHardwareTuningEnabled) && IsLoaded)
                 LoadModeData();
             else if ((e.PropertyName is nameof(MainViewModel.GpuBasePowerWatts)
                 or nameof(MainViewModel.GpuPowerCapState)
@@ -91,44 +108,45 @@ namespace PreySense.Frontend.Views
                 UpdateApplyLimitPanels();
                 UpdateActionButtonsEnabled();
             }
-            else if (e.PropertyName is nameof(MainViewModel.EnableCpuPowerLimitControl)
-                or nameof(MainViewModel.EnableGpuPowerLimitControl)
-                or nameof(MainViewModel.EnableCpuBoostTuningControl))
-            {
-                UpdateTuningSectionsVisibility();
-                UpdateActionButtonsEnabled();
-            }
-
         }
+
+        private static int ModeByteToIndex(byte mode) => mode switch
+        {
+            0x06 => 0,
+            0x00 => 1,
+            0x04 => 3,
+            0x05 => 4,
+            _ => 2
+        };
 
         internal void SyncFromViewModel()
         {
             if (DataContext is MainViewModel vm)
-            {
-                _selectedModeIndex = vm.ActivePowerMode switch
-                {
-                    0x06 => 0,
-                    0x00 => 1,
-                    0x04 => 3,
-                    0x05 => 4,
-                    _ => 2
-                };
-            }
+                _selectedModeIndex = ModeByteToIndex(vm.ActivePowerMode);
 
             LoadModeData();
         }
 
-        private void ComboModeSelect_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        private async void ComboModeSelect_SelectionChanged(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         {
             if (ComboModeSelect == null || _isUpdatingUi || !IsLoaded || ComboModeSelect.SelectedIndex < 0) return;
             _selectedModeIndex = ComboModeSelect.SelectedIndex;
             LoadModeData();
+            if (DataContext is MainViewModel vm)
+            {
+                byte targetMode = ModeIndexToByte(_selectedModeIndex);
+                if (targetMode != vm.PeekPendingOrActiveMode())
+                {
+                    try { await vm.SetModeCommand.ExecuteAsync(targetMode); }
+                    catch (Exception ex) { AppLogger.Error($"ComboModeSelect_SelectionChanged: {ex}"); }
+                }
+            }
         }
 
         private static string FormatTau(int seconds)
         {
             string text = CpuPowerLimitConfiguration.FormatTauSelection(seconds);
-            return text is "Off" ? Services.LocalizationService.Translate(text) : text;
+            return text is "Off" ? Services.LocalizationService.Get("Off") : text;
         }
 
         private int ReadTauSeconds() =>
@@ -201,17 +219,16 @@ namespace PreySense.Frontend.Views
 
         private void UpdateTuningSectionsVisibility()
         {
-            if (DataContext is not MainViewModel vm) return;
+            if (DataContext is not MainViewModel) return;
+
+            if (BorderCpuCard != null)
+                BorderCpuCard.Visibility = Visibility.Visible;
 
             if (BorderCpuLimits != null)
-                BorderCpuLimits.Visibility = vm.EnableCpuPowerLimitControl ? Visibility.Visible : Visibility.Collapsed;
-
+                BorderCpuLimits.Visibility = Visibility.Visible;
 
             if (BorderGpuPowerLimit != null)
-            {
-                bool showGpuLimit = vm.EnableGpuPowerLimitControl;
-                BorderGpuPowerLimit.Visibility = showGpuLimit ? Visibility.Visible : Visibility.Collapsed;
-            }
+                BorderGpuPowerLimit.Visibility = Visibility.Visible;
 
             UpdateApplyLimitPanels();
         }
@@ -231,9 +248,9 @@ namespace PreySense.Frontend.Views
         {
             if (DataContext is not MainViewModel vm) return;
             bool hasDraft = _drafts.TryGetValue(_selectedModeIndex, out var draft);
-            bool cpuActive = vm.EnableCpuPowerLimitControl && SwitchApplyCpuLimits?.IsChecked == true;
-            bool gpuPowerActive = vm.EnableGpuPowerLimitControl && vm.GpuPowerCapState is not null && hasDraft && draft!.ApplyGpuLimits;
-            bool cpuBoostActive = vm.EnableCpuBoostTuningControl && SwitchApplyCpuBoost?.IsChecked == true;
+            bool cpuActive = SwitchApplyCpuLimits?.IsChecked == true;
+            bool gpuPowerActive = vm.GpuPowerCapState is not null && hasDraft && draft!.ApplyGpuLimits;
+            bool cpuBoostActive = SwitchApplyCpuBoost?.IsChecked == true;
             bool canAct = cpuActive || gpuPowerActive || cpuBoostActive;
             if (BtnApply != null) BtnApply.IsEnabled = canAct;
             if (BtnSave != null) BtnSave.IsEnabled = true;
@@ -259,9 +276,11 @@ namespace PreySense.Frontend.Views
                 var state = vm.GpuPowerCapState;
                 SwitchApplyGpuLimits.IsChecked = Draft.ApplyGpuLimits;
                 SwitchApplyGpuLimits.IsEnabled = state is not null;
-                GpuCapPanel.ToolTip = state is null
-                    ? Services.LocalizationService.Translate("GPU power limit control is unavailable.")
+                string? unavailableTip = state is null
+                    ? Services.LocalizationService.Get("GPU_power_limit_control_is_unavailable")
                     : null;
+                BorderGpuPowerLimit.ToolTip = unavailableTip;
+                GpuCapPanel.ToolTip = unavailableTip;
 
                 RowGpuPowerCap.Minimum = state?.MinimumWatts ?? 5;
                 int? target = vm.ResolveDefaultGpuPowerCapTarget(_selectedModeIndex, Draft.GpuPowerCapWatts);
@@ -374,21 +393,21 @@ namespace PreySense.Frontend.Views
             {
                 SetVerificationText(
                     vm.IsBusy
-                        ? Services.LocalizationService.Translate("Tuning is busy. Try again in a moment.")
-                        : Services.LocalizationService.Translate("Tuning is unavailable until factory defaults are ready."),
+                        ? Services.LocalizationService.Get("Tuning_is_busy_Try_again_in_a_moment")
+                        : Services.LocalizationService.Get("Tuning_is_unavailable_until_factory_defaults_are_ready"),
                     TryFindResource("WarningTextBrush") as Brush);
                 return;
             }
 
-            string modeName = Services.LocalizationService.Translate(GetSelectedModeName());
+            string modeName = Services.LocalizationService.Get(GetSelectedModeName());
             var confirmation = new CustomModalDialog
             {
                 Owner = this,
-                Title = "PreySense \u2022 Reset Mode",
-                HeaderSubtitle = " \u2022 Reset Mode",
-                Message = Services.LocalizationService.Format("Reset {0} to factory power settings and apply them now?", modeName),
-                ConfirmText = "Reset & Apply",
-                CancelText = "Cancel",
+                Title = Services.LocalizationService.WindowTitle("Reset_Mode"),
+                HeaderSubtitle = Services.LocalizationService.WindowSubtitle("Reset_Mode"),
+                Message = Services.LocalizationService.Format("Reset_0_to_factory_power_settings_and_apply_them_now", modeName),
+                ConfirmText = Services.LocalizationService.Get("Reset_Apply"),
+                CancelText = Services.LocalizationService.Get("Cancel"),
                 ShowCancelButton = true
             };
             if (confirmation.ShowDialog() != true)
@@ -419,9 +438,9 @@ namespace PreySense.Frontend.Views
                 Draft.ApplyCpuLimits = false;
                 LoadModeData();
                 string message = verified
-                    ? Services.LocalizationService.Translate("Applied and read back successfully.")
+                    ? Services.LocalizationService.Get("Applied_and_read_back_successfully")
                     : (string.IsNullOrWhiteSpace(vm.DiagnosticMessage)
-                        ? Services.LocalizationService.Translate("Could not apply.")
+                        ? Services.LocalizationService.Get("Could_not_apply")
                         : vm.DiagnosticMessage);
                 SetVerificationText(message, TryFindResource(verified ? "SuccessTextBrush" : "WarningTextBrush") as Brush);
                 _verificationTimer.Stop();
@@ -451,34 +470,34 @@ namespace PreySense.Frontend.Views
             {
                 SetVerificationText(
                     vm.IsBusy
-                        ? Services.LocalizationService.Translate("Tuning is busy. Try again in a moment.")
-                        : Services.LocalizationService.Translate("Tuning is unavailable until factory defaults are ready."),
+                        ? Services.LocalizationService.Get("Tuning_is_busy_Try_again_in_a_moment")
+                        : Services.LocalizationService.Get("Tuning_is_unavailable_until_factory_defaults_are_ready"),
                     TryFindResource("WarningTextBrush") as Brush);
                 return;
             }
             SetVerificationText(string.Empty);
             RowPl1.CommitText(notify: false); RowPl2.CommitText(notify: false);
-            bool applyCpuLimits = vm.EnableCpuPowerLimitControl && SwitchApplyCpuLimits?.IsChecked == true;
-            bool applyCpuBoost = vm.EnableCpuBoostTuningControl && SwitchApplyCpuBoost?.IsChecked == true;
+            bool applyCpuLimits = SwitchApplyCpuLimits?.IsChecked == true;
+            bool applyCpuBoost = SwitchApplyCpuBoost?.IsChecked == true;
             Draft.ApplyCpuBoost = SwitchApplyCpuBoost?.IsChecked == true;
             Draft.ApplyCpuLimits = SwitchApplyCpuLimits?.IsChecked == true;
             Draft.CpuPl1Watts = double.IsFinite(RowPl1.Value) ? (int)RowPl1.Value : null;
             Draft.CpuPl2Watts = double.IsFinite(RowPl2.Value) ? (int)RowPl2.Value : null;
             Draft.TauSeconds = ReadTauSeconds();
 
-            bool manageGpuCap = vm.EnableGpuPowerLimitControl && vm.GpuPowerCapState is not null;
+            bool manageGpuCap = vm.GpuPowerCapState is not null;
             Draft.ApplyGpuLimits = SwitchApplyGpuLimits.IsChecked == true;
-            bool applyGpuPower = vm.EnableGpuPowerLimitControl && Draft.ApplyGpuLimits;
+            bool applyGpuPower = Draft.ApplyGpuLimits;
             int? gpuPowerCapWatts = manageGpuCap && applyGpuPower ? (int)RowGpuPowerCap.Value : null;
             if (!persist && !applyCpuLimits && gpuPowerCapWatts is null && !applyCpuBoost)
             {
-                SetVerificationText(Services.LocalizationService.Translate("Turn on CPU limits, GPU limits, or CPU boost first."),
+                SetVerificationText(Services.LocalizationService.Get("Turn_on_CPU_limits_GPU_limits_or_CPU_boost_first"),
                     TryFindResource("WarningTextBrush") as Brush);
                 return;
             }
             if (applyCpuLimits && !Draft.HasCpuLimitValues)
             {
-                SetVerificationText(Services.LocalizationService.Translate("Set CPU limits and time limit before applying."),
+                SetVerificationText(Services.LocalizationService.Get("Set_CPU_limits_and_time_limit_before_applying"),
                     TryFindResource("WarningTextBrush") as Brush);
                 return;
             }
@@ -494,10 +513,10 @@ namespace PreySense.Frontend.Views
                     applyCpuBoost: applyCpuBoost,
                     gpuPowerCapWatts: gpuPowerCapWatts, manageGpuPowerCap: manageGpuCap);
                 string message = verified
-                    ? Services.LocalizationService.Translate(!applyCpuLimits && gpuPowerCapWatts is null && !applyCpuBoost
-                        ? "Saved. Disabled tuning sections were skipped." : "Applied and read back successfully.")
+                    ? Services.LocalizationService.Get(!applyCpuLimits && gpuPowerCapWatts is null && !applyCpuBoost
+                        ? "Saved_Disabled_tuning_sections_were_skipped" : "Applied_and_read_back_successfully")
                     : (string.IsNullOrWhiteSpace(vm.DiagnosticMessage)
-                        ? Services.LocalizationService.Translate("Could not apply.")
+                        ? Services.LocalizationService.Get("Could_not_apply")
                         : vm.DiagnosticMessage);
                 SetVerificationText(message, TryFindResource(verified ? "SuccessTextBrush" : "WarningTextBrush") as Brush);
 

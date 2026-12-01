@@ -1,0 +1,1321 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <!-- es-ES -->
+  <data name="AC_Adapter_Power_Limit" xml:space="preserve">
+    <value>Límite de potencia del adaptador de CA</value>
+  </data>
+  <data name="Active" xml:space="preserve">
+    <value>Activo</value>
+  </data>
+  <data name="Add" xml:space="preserve">
+    <value>Añadir</value>
+  </data>
+  <data name="Add_Folder" xml:space="preserve">
+    <value>Añadir carpeta</value>
+  </data>
+  <data name="Add_Game" xml:space="preserve">
+    <value>Añadir juego</value>
+  </data>
+  <data name="Add_Selected" xml:space="preserve">
+    <value>Añadir seleccionados</value>
+  </data>
+  <data name="Add_Slot" xml:space="preserve">
+    <value>Añadir ranura</value>
+  </data>
+  <data name="Advanced_Optimus" xml:space="preserve">
+    <value>Optimus avanzado</value>
+  </data>
+  <data name="Aggressive" xml:space="preserve">
+    <value>Agresivo</value>
+  </data>
+  <data name="Aggressive_At_Guaranteed" xml:space="preserve">
+    <value>Agresivo en garantizado</value>
+  </data>
+  <data name="Already_Added" xml:space="preserve">
+    <value>Ya añadido</value>
+  </data>
+  <data name="Animation_Speed" xml:space="preserve">
+    <value>Velocidad de animación</value>
+  </data>
+  <data name="Another_power_limit_0_W_is_currently_overriding_PreySense_s_GPU_power_limit" xml:space="preserve">
+    <value>Otro límite de potencia ({0} W) está anulando actualmente el límite de GPU de PreySense.</value>
+  </data>
+  <data name="Applied" xml:space="preserve">
+    <value>Aplicado.</value>
+  </data>
+  <data name="Applied_and_read_back_successfully" xml:space="preserve">
+    <value>Aplicado y verificado mediante lectura correctamente.</value>
+  </data>
+  <data name="Apply" xml:space="preserve">
+    <value>Aplicar</value>
+  </data>
+  <data name="Arctic_White" xml:space="preserve">
+    <value>Blanco ártico</value>
+  </data>
+  <data name="Artwork_Unavailable" xml:space="preserve">
+    <value>Ilustración no disponible.</value>
+  </data>
+  <data name="Aurora" xml:space="preserve">
+    <value>Aurora</value>
+  </data>
+  <data name="Aurora_Drift" xml:space="preserve">
+    <value>Aurora</value>
+  </data>
+  <data name="Auto" xml:space="preserve">
+    <value>Auto</value>
+  </data>
+  <data name="Background" xml:space="preserve">
+    <value>Fondo</value>
+  </data>
+  <data name="Background_Opacity" xml:space="preserve">
+    <value>Opacidad del fondo</value>
+  </data>
+  <data name="Backlight_Timeout" xml:space="preserve">
+    <value>Tiempo de apagado de la luz</value>
+  </data>
+  <data name="Balanced" xml:space="preserve">
+    <value>Equilibrado</value>
+  </data>
+  <data name="Battery_Charge_Limit" xml:space="preserve">
+    <value>Límite de carga de batería</value>
+  </data>
+  <data name="Bio_Hazard" xml:space="preserve">
+    <value>Biohazard</value>
+  </data>
+  <data name="Bottom" xml:space="preserve">
+    <value>Abajo</value>
+  </data>
+  <data name="Breathing" xml:space="preserve">
+    <value>Respiración</value>
+  </data>
+  <data name="Brightness" xml:space="preserve">
+    <value>Brillo</value>
+  </data>
+  <data name="Browse" xml:space="preserve">
+    <value>Examinar</value>
+  </data>
+  <data name="Burst_Peak_Power_PL2" xml:space="preserve">
+    <value>Potencia máxima (PL2)</value>
+  </data>
+  <data name="CPU_Boost" xml:space="preserve">
+    <value>Impulso de CPU</value>
+  </data>
+  <data name="CPU_Boost_Tuning" xml:space="preserve">
+    <value>Ajuste de CPU Boost</value>
+  </data>
+  <data name="CPU_Fan" xml:space="preserve">
+    <value>Ventilador de CPU</value>
+  </data>
+  <data name="CPU_Fan_Boost" xml:space="preserve">
+    <value>Refuerzo del ventilador de CPU</value>
+  </data>
+  <data name="CPU_Power_Limits" xml:space="preserve">
+    <value>Límites de potencia de CPU</value>
+  </data>
+  <data name="Calibrate" xml:space="preserve">
+    <value>Calibrar</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>Cancelar</value>
+  </data>
+  <data name="Center" xml:space="preserve">
+    <value>Centro</value>
+  </data>
+  <data name="Clear_Cache" xml:space="preserve">
+    <value>Limpiar caché</value>
+  </data>
+  <data name="Close" xml:space="preserve">
+    <value>Cerrar</value>
+  </data>
+  <data name="Color" xml:space="preserve">
+    <value>Color:</value>
+  </data>
+  <data name="Color_Wave" xml:space="preserve">
+    <value>Onda de color</value>
+  </data>
+  <data name="Columns" xml:space="preserve">
+    <value>Columnas</value>
+  </data>
+  <data name="Configure" xml:space="preserve">
+    <value>Configurar...</value>
+  </data>
+  <data name="Could_not_apply" xml:space="preserve">
+    <value>No se pudo aplicar.</value>
+  </data>
+  <data name="Curve" xml:space="preserve">
+    <value>Curva</value>
+  </data>
+  <data name="Custom" xml:space="preserve">
+    <value>Personalizado</value>
+  </data>
+  <data name="Custom_Artwork" xml:space="preserve">
+    <value>Portada personalizada</value>
+  </data>
+  <data name="Custom_Fan_Control" xml:space="preserve">
+    <value>Control personalizado de ventiladores</value>
+  </data>
+  <data name="Cyber_Neon" xml:space="preserve">
+    <value>Neón cibernético</value>
+  </data>
+  <data name="Cylon_Scanner" xml:space="preserve">
+    <value>Escáner</value>
+  </data>
+  <data name="Dark" xml:space="preserve">
+    <value>Oscuro</value>
+  </data>
+  <data name="Deep_Violet" xml:space="preserve">
+    <value>Violeta intenso</value>
+  </data>
+  <data name="Delta" xml:space="preserve">
+    <value>Delta</value>
+  </data>
+  <data name="Deselect_All" xml:space="preserve">
+    <value>Deseleccionar todo</value>
+  </data>
+  <data name="Detection" xml:space="preserve">
+    <value>Detección</value>
+  </data>
+  <data name="Direction" xml:space="preserve">
+    <value>Dirección</value>
+  </data>
+  <data name="Disabled" xml:space="preserve">
+    <value>Desactivado</value>
+  </data>
+  <data name="Disco" xml:space="preserve">
+    <value>Disco</value>
+  </data>
+  <data name="Discover_Games" xml:space="preserve">
+    <value>Descubrir juegos</value>
+  </data>
+  <data name="Display" xml:space="preserve">
+    <value>Pantalla</value>
+  </data>
+  <data name="Display_Name" xml:space="preserve">
+    <value>Nombre visible</value>
+  </data>
+  <data name="Down" xml:space="preserve">
+    <value>Abajo</value>
+  </data>
+  <data name="Download" xml:space="preserve">
+    <value>Descargar</value>
+  </data>
+  <data name="Duty" xml:space="preserve">
+    <value>Ciclo</value>
+  </data>
+  <data name="Dynamic" xml:space="preserve">
+    <value>Dinámico</value>
+  </data>
+  <data name="Dynamic_Bar" xml:space="preserve">
+    <value>Barra dinámica</value>
+  </data>
+  <data name="Dynamic_Bar_Front" xml:space="preserve">
+    <value>Barra dinámica (Frontal)</value>
+  </data>
+  <data name="Dynamic_Bar_Left" xml:space="preserve">
+    <value>Barra dinámica (Izquierda)</value>
+  </data>
+  <data name="Dynamic_Bar_Right" xml:space="preserve">
+    <value>Barra dinámica (Derecha)</value>
+  </data>
+  <data name="Eco" xml:space="preserve">
+    <value>Eco</value>
+  </data>
+  <data name="Effect" xml:space="preserve">
+    <value>Efecto</value>
+  </data>
+  <data name="Efficient_Aggressive" xml:space="preserve">
+    <value>Eficiente agresivo</value>
+  </data>
+  <data name="Efficient_Aggressive_At_Guaranteed" xml:space="preserve">
+    <value>Eficiente agresivo en garantizado</value>
+  </data>
+  <data name="Efficient_Enabled" xml:space="preserve">
+    <value>Eficiente activado</value>
+  </data>
+  <data name="Enable_Game_Profile" xml:space="preserve">
+    <value>Activar perfil del juego</value>
+  </data>
+  <data name="Enable_Game_Profiles" xml:space="preserve">
+    <value>Activar perfiles de juego</value>
+  </data>
+  <data name="Enable_Metrics_Overlay" xml:space="preserve">
+    <value>Activar superposición de métricas</value>
+  </data>
+  <data name="Enable_Tuning" xml:space="preserve">
+    <value>Activar ajuste</value>
+  </data>
+  <data name="Enabled" xml:space="preserve">
+    <value>Activado</value>
+  </data>
+  <data name="English" xml:space="preserve">
+    <value>Inglés</value>
+  </data>
+  <data name="Entry_Gap" xml:space="preserve">
+    <value>Espacio entre entradas</value>
+  </data>
+  <data name="Estimated_RPM" xml:space="preserve">
+    <value>RPM estimados</value>
+  </data>
+  <data name="Fall" xml:space="preserve">
+    <value>Caída</value>
+  </data>
+  <data name="Fan_Mode" xml:space="preserve">
+    <value>Modo de ventilador</value>
+  </data>
+  <data name="Fan_Settings" xml:space="preserve">
+    <value>Ajustes de ventiladores</value>
+  </data>
+  <data name="Fan_Speed" xml:space="preserve">
+    <value>Velocidad del ventilador</value>
+  </data>
+  <data name="Fans" xml:space="preserve">
+    <value>Ventiladores</value>
+  </data>
+  <data name="Fire_Ember" xml:space="preserve">
+    <value>Ascuas</value>
+  </data>
+  <data name="Fire_Ice" xml:space="preserve">
+    <value>Fuego y hielo</value>
+  </data>
+  <data name="French" xml:space="preserve">
+    <value>Francés</value>
+  </data>
+  <data name="GPU_Fan" xml:space="preserve">
+    <value>Ventilador de GPU</value>
+  </data>
+  <data name="GPU_Mode" xml:space="preserve">
+    <value>Modo de GPU</value>
+  </data>
+  <data name="GPU_Power_Limit" xml:space="preserve">
+    <value>Tope de potencia de GPU</value>
+  </data>
+  <data name="GPU_power_limit_control_is_unavailable" xml:space="preserve">
+    <value>El control del tope de potencia de GPU no está disponible.</value>
+  </data>
+  <data name="Game_Configuration" xml:space="preserve">
+    <value>Configuración del juego</value>
+  </data>
+  <data name="Game_Folder_Unavailable" xml:space="preserve">
+    <value>Carpeta del juego no disponible.</value>
+  </data>
+  <data name="Game_Library" xml:space="preserve">
+    <value>Biblioteca de juegos</value>
+  </data>
+  <data name="Games" xml:space="preserve">
+    <value>Juegos</value>
+  </data>
+  <data name="Gap" xml:space="preserve">
+    <value>Espacio</value>
+  </data>
+  <data name="General" xml:space="preserve">
+    <value>General</value>
+  </data>
+  <data name="Glass" xml:space="preserve">
+    <value>Cristal</value>
+  </data>
+  <data name="Glitch_Storm" xml:space="preserve">
+    <value>Tormenta glitch</value>
+  </data>
+  <data name="Grey" xml:space="preserve">
+    <value>Gris</value>
+  </data>
+  <data name="Gruvbox" xml:space="preserve">
+    <value>Gruvbox</value>
+  </data>
+  <data name="HUD_Scale" xml:space="preserve">
+    <value>Escala del HUD</value>
+  </data>
+  <data name="Hardware_Display_MUX" xml:space="preserve">
+    <value>MUX de pantalla por hardware</value>
+  </data>
+  <data name="Heartbeat" xml:space="preserve">
+    <value>Latido</value>
+  </data>
+  <data name="Hellfire_Red" xml:space="preserve">
+    <value>Rojo infernal</value>
+  </data>
+  <data name="Hindi" xml:space="preserve">
+    <value>Hindi</value>
+  </data>
+  <data name="Horizontal" xml:space="preserve">
+    <value>Horizontal</value>
+  </data>
+  <data name="Horizontal_Position" xml:space="preserve">
+    <value>Posición horizontal</value>
+  </data>
+  <data name="Ice_Blue" xml:space="preserve">
+    <value>Azul hielo</value>
+  </data>
+  <data name="Install_Directory" xml:space="preserve">
+    <value>Directorio de instalación</value>
+  </data>
+  <data name="Keyboard" xml:space="preserve">
+    <value>Teclado</value>
+  </data>
+  <data name="LCD_Overdrive" xml:space="preserve">
+    <value>Sobremarcha LCD</value>
+  </data>
+  <data name="Language" xml:space="preserve">
+    <value>Idioma</value>
+  </data>
+  <data name="Language_English" xml:space="preserve">
+    <value>Inglés</value>
+  </data>
+  <data name="Language_French" xml:space="preserve">
+    <value>Francés</value>
+  </data>
+  <data name="Language_Hindi" xml:space="preserve">
+    <value>Hindi</value>
+  </data>
+  <data name="Language_Simplified_Chinese" xml:space="preserve">
+    <value>Chino simplificado</value>
+  </data>
+  <data name="Language_Spanish" xml:space="preserve">
+    <value>Español</value>
+  </data>
+  <data name="Language_Turkish" xml:space="preserve">
+    <value>Turco</value>
+  </data>
+  <data name="Later" xml:space="preserve">
+    <value>Más tarde</value>
+  </data>
+  <data name="Launch" xml:space="preserve">
+    <value>Iniciar</value>
+  </data>
+  <data name="Launch_Arguments" xml:space="preserve">
+    <value>Argumentos de inicio</value>
+  </data>
+  <data name="Launch_Target" xml:space="preserve">
+    <value>Objetivo de inicio</value>
+  </data>
+  <data name="Launching" xml:space="preserve">
+    <value>Inicio y detección</value>
+  </data>
+  <data name="Lava_Orange" xml:space="preserve">
+    <value>Naranja lava</value>
+  </data>
+  <data name="Left" xml:space="preserve">
+    <value>Izquierda</value>
+  </data>
+  <data name="Light" xml:space="preserve">
+    <value>Claro</value>
+  </data>
+  <data name="Lighting" xml:space="preserve">
+    <value>Iluminación</value>
+  </data>
+  <data name="Lighting_Mode" xml:space="preserve">
+    <value>Modo de iluminación</value>
+  </data>
+  <data name="Lighting_Settings" xml:space="preserve">
+    <value>Ajustes del modo de iluminación</value>
+  </data>
+  <data name="Lightning_Storm" xml:space="preserve">
+    <value>Tormenta</value>
+  </data>
+  <data name="Logo" xml:space="preserve">
+    <value>Logotipo</value>
+  </data>
+  <data name="Manual" xml:space="preserve">
+    <value>Manual</value>
+  </data>
+  <data name="Matrix_Cascade" xml:space="preserve">
+    <value>Cascada Matrix</value>
+  </data>
+  <data name="Matrix_Green" xml:space="preserve">
+    <value>Verde Matrix</value>
+  </data>
+  <data name="Max" xml:space="preserve">
+    <value>Máximo</value>
+  </data>
+  <data name="Max_CPU_Fan_RPM" xml:space="preserve">
+    <value>RPM máximas del ventilador de CPU</value>
+  </data>
+  <data name="Max_GPU_Fan_RPM" xml:space="preserve">
+    <value>RPM máximas del ventilador de GPU</value>
+  </data>
+  <data name="Measure" xml:space="preserve">
+    <value>Medir</value>
+  </data>
+  <data name="Metrics" xml:space="preserve">
+    <value>Métricas</value>
+  </data>
+  <data name="Midnight_Indigo" xml:space="preserve">
+    <value>Índigo medianoche</value>
+  </data>
+  <data name="Mode" xml:space="preserve">
+    <value>Modo</value>
+  </data>
+  <data name="N_0_Fan_Boost" xml:space="preserve">
+    <value>Refuerzo del ventilador de {0}</value>
+  </data>
+  <data name="Name" xml:space="preserve">
+    <value>Nombre</value>
+  </data>
+  <data name="Neon" xml:space="preserve">
+    <value>Neón</value>
+  </data>
+  <data name="Neon_Pulse" xml:space="preserve">
+    <value>Pulso neón</value>
+  </data>
+  <data name="Neon_Wave" xml:space="preserve">
+    <value>Onda de neón</value>
+  </data>
+  <data name="No_games_found" xml:space="preserve">
+    <value>No se encontraron juegos</value>
+  </data>
+  <data name="No_games_in_your_library" xml:space="preserve">
+    <value>Tu biblioteca está vacía</value>
+  </data>
+  <data name="None" xml:space="preserve">
+    <value>Ninguno</value>
+  </data>
+  <data name="Nord" xml:space="preserve">
+    <value>Nord</value>
+  </data>
+  <data name="OK" xml:space="preserve">
+    <value>Aceptar</value>
+  </data>
+  <data name="Ocean_Blue" xml:space="preserve">
+    <value>Azul océano</value>
+  </data>
+  <data name="Off" xml:space="preserve">
+    <value>Desactivado</value>
+  </data>
+  <data name="On_AC" xml:space="preserve">
+    <value>Con corriente</value>
+  </data>
+  <data name="On_Battery" xml:space="preserve">
+    <value>Con batería</value>
+  </data>
+  <data name="Open" xml:space="preserve">
+    <value>Abrir</value>
+  </data>
+  <data name="Open_Game_Folder" xml:space="preserve">
+    <value>Abrir carpeta del juego</value>
+  </data>
+  <data name="Optimus" xml:space="preserve">
+    <value>Optimus</value>
+  </data>
+  <data name="Orientation" xml:space="preserve">
+    <value>Orientación</value>
+  </data>
+  <data name="Overlay" xml:space="preserve">
+    <value>Superposición</value>
+  </data>
+  <data name="Overlay_Metric_Slots" xml:space="preserve">
+    <value>Ranuras de métricas</value>
+  </data>
+  <data name="Overlay_Settings" xml:space="preserve">
+    <value>Ajustes de superposición</value>
+  </data>
+  <data name="Paint_on_Drag" xml:space="preserve">
+    <value>Pintar al arrastrar</value>
+  </data>
+  <data name="Per_Key_Keyboard" xml:space="preserve">
+    <value>Teclado por tecla</value>
+  </data>
+  <data name="Performance" xml:space="preserve">
+    <value>Rendimiento</value>
+  </data>
+  <data name="Performance_Mode" xml:space="preserve">
+    <value>Modo de rendimiento</value>
+  </data>
+  <data name="Plasma_Orb" xml:space="preserve">
+    <value>Orbe de plasma</value>
+  </data>
+  <data name="Police_Strobe" xml:space="preserve">
+    <value>Estrobo policial</value>
+  </data>
+  <data name="Power_Limit" xml:space="preserve">
+    <value>Límite de potencia</value>
+  </data>
+  <data name="Predator" xml:space="preserve">
+    <value>Predator</value>
+  </data>
+  <data name="Preset_Themes" xml:space="preserve">
+    <value>Temas predefinidos</value>
+  </data>
+  <data name="Primary_Executable" xml:space="preserve">
+    <value>Ejecutable principal</value>
+  </data>
+  <data name="Profile" xml:space="preserve">
+    <value>Perfil</value>
+  </data>
+  <data name="Profile_Mode" xml:space="preserve">
+    <value>Modo del perfil</value>
+  </data>
+  <data name="Quiet" xml:space="preserve">
+    <value>Silencioso</value>
+  </data>
+  <data name="Quit" xml:space="preserve">
+    <value>Salir</value>
+  </data>
+  <data name="RPM" xml:space="preserve">
+    <value>RPM</value>
+  </data>
+  <data name="Rainbow_Cycle" xml:space="preserve">
+    <value>Ciclo de arcoíris</value>
+  </data>
+  <data name="Random_colors" xml:space="preserve">
+    <value>Colores aleatorios</value>
+  </data>
+  <data name="Reading_0" xml:space="preserve">
+    <value>Leyendo {0}...</value>
+  </data>
+  <data name="Ready" xml:space="preserve">
+    <value>Listo.</value>
+  </data>
+  <data name="Refresh" xml:space="preserve">
+    <value>Actualizar</value>
+  </data>
+  <data name="Remove" xml:space="preserve">
+    <value>Eliminar</value>
+  </data>
+  <data name="Remove_Game" xml:space="preserve">
+    <value>Eliminar juego</value>
+  </data>
+  <data name="Request" xml:space="preserve">
+    <value>Solicitud</value>
+  </data>
+  <data name="Reset" xml:space="preserve">
+    <value>Restablecer</value>
+  </data>
+  <data name="Reset_0_to_factory_power_settings_and_apply_them_now" xml:space="preserve">
+    <value>¿Restablecer {0} a los ajustes de fábrica y aplicarlos ahora?</value>
+  </data>
+  <data name="Reset_Apply" xml:space="preserve">
+    <value>Restablecer y aplicar</value>
+  </data>
+  <data name="Reset_Mode" xml:space="preserve">
+    <value>Restablecer modo</value>
+  </data>
+  <data name="Right" xml:space="preserve">
+    <value>Derecha</value>
+  </data>
+  <data name="Ripple" xml:space="preserve">
+    <value>Ondulación</value>
+  </data>
+  <data name="Rise" xml:space="preserve">
+    <value>Subida</value>
+  </data>
+  <data name="Run_as_Administrator" xml:space="preserve">
+    <value>Ejecutar como administrador</value>
+  </data>
+  <data name="Run_on_Startup" xml:space="preserve">
+    <value>Ejecutar al inicio</value>
+  </data>
+  <data name="Sakura" xml:space="preserve">
+    <value>Sakura</value>
+  </data>
+  <data name="Sakura_Pink" xml:space="preserve">
+    <value>Rosa sakura</value>
+  </data>
+  <data name="Save" xml:space="preserve">
+    <value>Guardar</value>
+  </data>
+  <data name="Saved_Disabled_tuning_sections_were_skipped" xml:space="preserve">
+    <value>Guardado. Se omitieron las secciones de ajuste desactivadas.</value>
+  </data>
+  <data name="Scan_Directories" xml:space="preserve">
+    <value>Escanear directorios</value>
+  </data>
+  <data name="Scan_Folder" xml:space="preserve">
+    <value>Escanear carpeta</value>
+  </data>
+  <data name="Scan_Now" xml:space="preserve">
+    <value>Escanear ahora</value>
+  </data>
+  <data name="Search_games" xml:space="preserve">
+    <value>Buscar juegos...</value>
+  </data>
+  <data name="Select_New" xml:space="preserve">
+    <value>Seleccionar juegos nuevos</value>
+  </data>
+  <data name="Select_a_game_executable" xml:space="preserve">
+    <value>Seleccionar el ejecutable del juego</value>
+  </data>
+  <data name="Set_CPU_limits_and_time_limit_before_applying" xml:space="preserve">
+    <value>Configura los límites de CPU y el límite de tiempo antes de aplicar.</value>
+  </data>
+  <data name="Settings" xml:space="preserve">
+    <value>Ajustes</value>
+  </data>
+  <data name="Show_CPU_Metrics" xml:space="preserve">
+    <value>Mostrar métricas de CPU</value>
+  </data>
+  <data name="Show_FPS" xml:space="preserve">
+    <value>Mostrar FPS</value>
+  </data>
+  <data name="Show_GPU_Metrics" xml:space="preserve">
+    <value>Mostrar métricas de GPU</value>
+  </data>
+  <data name="Show_Headers" xml:space="preserve">
+    <value>Mostrar encabezados</value>
+  </data>
+  <data name="Show_Labels" xml:space="preserve">
+    <value>Mostrar etiquetas</value>
+  </data>
+  <data name="Show_graph" xml:space="preserve">
+    <value>Mostrar gráfica</value>
+  </data>
+  <data name="Slider" xml:space="preserve">
+    <value>Deslizador</value>
+  </data>
+  <data name="Slot_0_2" xml:space="preserve">
+    <value>Ranura {0}</value>
+  </data>
+  <data name="Snake" xml:space="preserve">
+    <value>Serpiente</value>
+  </data>
+  <data name="Software" xml:space="preserve">
+    <value>Software</value>
+  </data>
+  <data name="Solar_Flare" xml:space="preserve">
+    <value>Llamarada solar</value>
+  </data>
+  <data name="Sort" xml:space="preserve">
+    <value>Ordenar:</value>
+  </data>
+  <data name="Spanish" xml:space="preserve">
+    <value>Español</value>
+  </data>
+  <data name="Speed" xml:space="preserve">
+    <value>Velocidad</value>
+  </data>
+  <data name="Split" xml:space="preserve">
+    <value>Dividido</value>
+  </data>
+  <data name="Starlight" xml:space="preserve">
+    <value>Luz de estrellas</value>
+  </data>
+  <data name="Static" xml:space="preserve">
+    <value>Estático</value>
+  </data>
+  <data name="Stealth" xml:space="preserve">
+    <value>Sigilo</value>
+  </data>
+  <data name="Steam" xml:space="preserve">
+    <value>Steam</value>
+  </data>
+  <data name="SteamGridDB_API_Key" xml:space="preserve">
+    <value>Clave API de SteamGridDB</value>
+  </data>
+  <data name="Style" xml:space="preserve">
+    <value>Estilo</value>
+  </data>
+  <data name="Sunset_Orange" xml:space="preserve">
+    <value>Naranja atardecer</value>
+  </data>
+  <data name="Sustained_Long_Power_PL1" xml:space="preserve">
+    <value>Potencia sostenida (PL1)</value>
+  </data>
+  <data name="Sync_All_LEDs" xml:space="preserve">
+    <value>Sincronizar todos los LED</value>
+  </data>
+  <data name="Sync_All_Zones" xml:space="preserve">
+    <value>Sincronizar todas las zonas</value>
+  </data>
+  <data name="Sync_With_Keyboard" xml:space="preserve">
+    <value>Sincronizar con el teclado</value>
+  </data>
+  <data name="Synthwave" xml:space="preserve">
+    <value>Synthwave</value>
+  </data>
+  <data name="Tactical_Amber" xml:space="preserve">
+    <value>Ámbar táctico</value>
+  </data>
+  <data name="Temp" xml:space="preserve">
+    <value>Temp</value>
+  </data>
+  <data name="Text_Opacity" xml:space="preserve">
+    <value>Opacidad del texto</value>
+  </data>
+  <data name="Theme" xml:space="preserve">
+    <value>Tema</value>
+  </data>
+  <data name="Theme_Format" xml:space="preserve">
+    <value>Tema: {0}</value>
+  </data>
+  <data name="Top" xml:space="preserve">
+    <value>Arriba</value>
+  </data>
+  <data name="Toxic_Lime" xml:space="preserve">
+    <value>Lima tóxica</value>
+  </data>
+  <data name="Tuning" xml:space="preserve">
+    <value>Ajuste</value>
+  </data>
+  <data name="Tuning_Settings" xml:space="preserve">
+    <value>Ajustes de ajuste</value>
+  </data>
+  <data name="Tuning_is_busy_Try_again_in_a_moment" xml:space="preserve">
+    <value>El ajuste está ocupado. Inténtalo de nuevo en un momento.</value>
+  </data>
+  <data name="Turbo" xml:space="preserve">
+    <value>Turbo</value>
+  </data>
+  <data name="Turbo_Time_Limit_Tau" xml:space="preserve">
+    <value>Duración del turbo (Tau)</value>
+  </data>
+  <data name="Turkish" xml:space="preserve">
+    <value>Turco</value>
+  </data>
+  <data name="USB_Power_Off_Charging" xml:space="preserve">
+    <value>Carga USB con el equipo apagado</value>
+  </data>
+  <data name="USB_charging" xml:space="preserve">
+    <value>Carga USB: —.</value>
+  </data>
+  <data name="Up" xml:space="preserve">
+    <value>Arriba</value>
+  </data>
+  <data name="Update_Available" xml:space="preserve">
+    <value>Actualización disponible</value>
+  </data>
+  <data name="Vaporwave_Pink" xml:space="preserve">
+    <value>Rosa vaporwave</value>
+  </data>
+  <data name="Vertical" xml:space="preserve">
+    <value>Vertical</value>
+  </data>
+  <data name="Vertical_Position" xml:space="preserve">
+    <value>Posición vertical</value>
+  </data>
+  <data name="White" xml:space="preserve">
+    <value>Blanco</value>
+  </data>
+  <data name="WindowSubtitle_Format" xml:space="preserve">
+    <value> • {0}</value>
+  </data>
+  <data name="WindowTitle_Format" xml:space="preserve">
+    <value>PreySense • {0}</value>
+  </data>
+  <data name="Working_Directory" xml:space="preserve">
+    <value>Directorio de trabajo</value>
+  </data>
+  <data name="Zone_Keyboard" xml:space="preserve">
+    <value>Teclado por zonas</value>
+  </data>
+  <data name="Zoom" xml:space="preserve">
+    <value>Zoom</value>
+  </data>
+  <data name="dGPU_Only" xml:space="preserve">
+    <value>Solo dGPU</value>
+  </data>
+  <data name="iGPU_Only" xml:space="preserve">
+    <value>Solo iGPU</value>
+  </data>
+  <data name="Remove_Slot" xml:space="preserve">
+    <value>Eliminar ranura</value>
+  </data>
+  <data name="Turn_on_CPU_limits_GPU_limits_or_CPU_boost_first" xml:space="preserve">
+    <value>Activa primero los límites de CPU, GPU o el boost de CPU.</value>
+  </data>
+  <data name="Tuning_is_unavailable_until_factory_defaults_are_ready" xml:space="preserve">
+    <value>El ajuste no está disponible hasta que los valores de fábrica estén listos.</value>
+  </data>
+  <data name="Turbo_Key" xml:space="preserve">
+    <value>Tecla Turbo</value>
+  </data>
+  <data name="AppTitle_Settings" xml:space="preserve">
+    <value>PreySense • Ajustes</value>
+  </data>
+  <data name="AppTitle_Lighting" xml:space="preserve">
+    <value>PreySense • Iluminación</value>
+  </data>
+  <data name="AppTitle_Overlay" xml:space="preserve">
+    <value>PreySense • Superposición</value>
+  </data>
+  <data name="AppTitle_Overlay_Settings" xml:space="preserve">
+    <value>PreySense • Ajustes de superposición</value>
+  </data>
+  <data name="AppTitle_Games" xml:space="preserve">
+    <value>PreySense • Juegos</value>
+  </data>
+  <data name="AppTitle_Discover_Games" xml:space="preserve">
+    <value>PreySense • Descubrir juegos</value>
+  </data>
+  <data name="AppTitle_Fans" xml:space="preserve">
+    <value>PreySense • Ventiladores</value>
+  </data>
+  <data name="AppTitle_Fan_Settings" xml:space="preserve">
+    <value>PreySense • Ajustes de ventiladores</value>
+  </data>
+  <data name="AppTitle_Tuning" xml:space="preserve">
+    <value>PreySense • Ajuste</value>
+  </data>
+  <data name="AppTitle_Tuning_Settings" xml:space="preserve">
+    <value>PreySense • Ajustes de hardware</value>
+  </data>
+  <data name="AppTitle_Lighting_Settings" xml:space="preserve">
+    <value>PreySense • Ajustes de iluminación</value>
+  </data>
+  <data name="AppTitle_Game_Configuration" xml:space="preserve">
+    <value>PreySense • Configuración del juego</value>
+  </data>
+  <data name="Tooltip_SteamGridDb_Api_Key" xml:space="preserve">
+    <value>Clave API opcional para buscar portadas en SteamGridDB</value>
+  </data>
+  <data name="Tooltip_Clear_Artwork_Cache" xml:space="preserve">
+    <value>Borrar portadas de juego en caché</value>
+  </data>
+  <data name="Tooltip_Clear_Search" xml:space="preserve">
+    <value>Borrar búsqueda</value>
+  </data>
+  <data name="Tooltip_Launch_Game" xml:space="preserve">
+    <value>Iniciar juego</value>
+  </data>
+  <data name="Added_0" xml:space="preserve">
+    <value>Se añadió {0}.</value>
+  </data>
+  <data name="Artwork_cache_cleared" xml:space="preserve">
+    <value>Caché de portadas borrada.</value>
+  </data>
+  <data name="Launched_0" xml:space="preserve">
+    <value>Se inició {0}.</value>
+  </data>
+  <data name="Could_not_launch_0" xml:space="preserve">
+    <value>No se pudo iniciar {0}.</value>
+  </data>
+  <data name="Remove_0_from_library" xml:space="preserve">
+    <value>¿Eliminar '{0}' de tu biblioteca de PreySense?</value>
+  </data>
+  <data name="Executable_filter" xml:space="preserve">
+    <value>Ejecutable (*.exe)|*.exe</value>
+  </data>
+  <data name="Could_not_read_the_current_CPU_boost_policy" xml:space="preserve">
+    <value>No se pudo leer la política actual de CPU Boost.</value>
+  </data>
+  <data name="Could_not_restore_the_previous_power_mode" xml:space="preserve">
+    <value>No se pudo restaurar el modo de energía anterior.</value>
+  </data>
+  <data name="Previous_game_settings_could_not_be_fully_restored" xml:space="preserve">
+    <value>No se pudieron restaurar por completo los ajustes del juego anteriores.</value>
+  </data>
+  <data name="Could_not_apply_CPU_boost" xml:space="preserve">
+    <value>No se pudo aplicar el boost de CPU.</value>
+  </data>
+  <data name="Could_not_switch_Acer_mode" xml:space="preserve">
+    <value>No se pudo cambiar el modo Acer.</value>
+  </data>
+  <data name="Usage" xml:space="preserve">
+    <value>Uso</value>
+  </data>
+  <data name="Temperature" xml:space="preserve">
+    <value>Temperatura</value>
+  </data>
+  <data name="Clock" xml:space="preserve">
+    <value>Reloj</value>
+  </data>
+  <data name="Voltage" xml:space="preserve">
+    <value>Voltaje</value>
+  </data>
+  <data name="Power" xml:space="preserve">
+    <value>Potencia</value>
+  </data>
+  <data name="Memory" xml:space="preserve">
+    <value>Memoria</value>
+  </data>
+  <data name="Memory_Speed" xml:space="preserve">
+    <value>Velocidad de memoria</value>
+  </data>
+  <data name="PerfCap" xml:space="preserve">
+    <value>PerfCap</value>
+  </data>
+  <data name="Charcoal" xml:space="preserve">
+    <value>Charcoal</value>
+  </data>
+  <data name="Graphite" xml:space="preserve">
+    <value>Graphite</value>
+  </data>
+  <data name="Midnight" xml:space="preserve">
+    <value>Midnight</value>
+  </data>
+  <data name="Mocha" xml:space="preserve">
+    <value>Mocha</value>
+  </data>
+  <data name="Cyberpunk" xml:space="preserve">
+    <value>Cyberpunk</value>
+  </data>
+  <data name="Terminal" xml:space="preserve">
+    <value>Terminal</value>
+  </data>
+  <data name="Amber" xml:space="preserve">
+    <value>Amber</value>
+  </data>
+  <data name="Ice" xml:space="preserve">
+    <value>Ice</value>
+  </data>
+  <data name="Minimal" xml:space="preserve">
+    <value>Minimal</value>
+  </data>
+  <data name="Match_Application" xml:space="preserve">
+    <value>Igualar aplicación</value>
+  </data>
+  <data name="Import" xml:space="preserve">
+    <value>Importar</value>
+  </data>
+  <data name="Import_All_Stores" xml:space="preserve">
+    <value>Importar de todas las tiendas</value>
+  </data>
+  <data name="Games_Empty_Library_Description" xml:space="preserve">
+    <value>Añade un juego, escanea una carpeta o importa desde Steam, Epic Games, GOG o Xbox.</value>
+  </data>
+  <data name="Game_Configuration_Open_Failed" xml:space="preserve">
+    <value>No se pudo abrir la configuración del juego.</value>
+  </data>
+  <data name="Check_for_Updates" xml:space="preserve">
+    <value>Buscar actualizaciones</value>
+  </data>
+  <data name="Quit_PreySense" xml:space="preserve">
+    <value>Salir de PreySense</value>
+  </data>
+  <data name="Update" xml:space="preserve">
+    <value>Actualización</value>
+  </data>
+  <data name="Update_Whats_New" xml:space="preserve">
+    <value>Novedades</value>
+  </data>
+  <data name="Update_View_Full_Notes" xml:space="preserve">
+    <value>Ver notas de la versión completas</value>
+  </data>
+  <data name="Update_Checking" xml:space="preserve">
+    <value>Buscando actualizaciones...</value>
+  </data>
+  <data name="Update_Checking_Short" xml:space="preserve">
+    <value>Comprobando...</value>
+  </data>
+  <data name="Update_Checking_Subtitle" xml:space="preserve">
+    <value>Contactando con GitHub Releases para obtener la última versión estable.</value>
+  </data>
+  <data name="Update_Up_To_Date" xml:space="preserve">
+    <value>PreySense está actualizado</value>
+  </data>
+  <data name="Update_Version_Is_Latest_0" xml:space="preserve">
+    <value>{0} es la última versión estable.</value>
+  </data>
+  <data name="Update_Check_Again" xml:space="preserve">
+    <value>Buscar de nuevo</value>
+  </data>
+  <data name="Update_Available_Subtitle" xml:space="preserve">
+    <value>Hay una nueva versión estable de PreySense lista para descargar.</value>
+  </data>
+  <data name="Update_Now" xml:space="preserve">
+    <value>Actualizar ahora</value>
+  </data>
+  <data name="Update_Downloading" xml:space="preserve">
+    <value>Descargando actualización...</value>
+  </data>
+  <data name="Update_Verifying" xml:space="preserve">
+    <value>Verificando paquete...</value>
+  </data>
+  <data name="Update_Verifying_Short" xml:space="preserve">
+    <value>Verificando...</value>
+  </data>
+  <data name="Update_Verifying_Subtitle" xml:space="preserve">
+    <value>Comprobando la integridad del ejecutable antes de instalar.</value>
+  </data>
+  <data name="Update_Ready" xml:space="preserve">
+    <value>Listo para instalar</value>
+  </data>
+  <data name="Update_Ready_Subtitle" xml:space="preserve">
+    <value>PreySense se cerrará correctamente, conservará tus ajustes y se reiniciará tras actualizar.</value>
+  </data>
+  <data name="Update_Restart_Install" xml:space="preserve">
+    <value>Reiniciar e instalar</value>
+  </data>
+  <data name="Update_Cancelled" xml:space="preserve">
+    <value>Actualización cancelada</value>
+  </data>
+  <data name="Update_Cancelled_Subtitle" xml:space="preserve">
+    <value>Tu instalación actual de PreySense no ha sido modificada.</value>
+  </data>
+  <data name="Update_Failed" xml:space="preserve">
+    <value>Error de actualización</value>
+  </data>
+  <data name="Retry" xml:space="preserve">
+    <value>Reintentar</value>
+  </data>
+  <data name="Update_Error_RateLimit" xml:space="preserve">
+    <value>Se alcanzó el límite de solicitudes de GitHub. Inténtalo más tarde.</value>
+  </data>
+  <data name="Update_Error_Server_0" xml:space="preserve">
+    <value>No se pudo conectar con GitHub ({0}).</value>
+  </data>
+  <data name="Update_Error_Offline" xml:space="preserve">
+    <value>No se pudo conectar con GitHub. Comprueba tu conexión a internet e inténtalo de nuevo.</value>
+  </data>
+  <data name="Update_Error_Generic" xml:space="preserve">
+    <value>No se pueden buscar actualizaciones en este momento.</value>
+  </data>
+  <data name="Update_Error_NoAsset" xml:space="preserve">
+    <value>No se encontró ningún paquete de lanzamiento compatible.</value>
+  </data>
+  <data name="Update_Error_UntrustedUrl" xml:space="preserve">
+    <value>La URL de descarga no pertenece a un host HTTPS de GitHub de confianza.</value>
+  </data>
+  <data name="Update_Error_DiskSpace" xml:space="preserve">
+    <value>Espacio libre en disco insuficiente para descargar la actualización.</value>
+  </data>
+  <data name="Update_Error_DownloadFailed_0" xml:space="preserve">
+    <value>Error de descarga ({0}).</value>
+  </data>
+  <data name="Update_Error_Interrupted" xml:space="preserve">
+    <value>La descarga de la actualización se interrumpió. Inténtalo de nuevo.</value>
+  </data>
+  <data name="Update_Error_DownloadGeneric" xml:space="preserve">
+    <value>No se pudo descargar el paquete de actualización.</value>
+  </data>
+  <data name="Update_Error_NotReady" xml:space="preserve">
+    <value>El paquete de actualización descargado falta o no está verificado.</value>
+  </data>
+  <data name="Update_Error_GameActive" xml:space="preserve">
+    <value>Hay una sesión de juego activa. Cierra el juego antes de instalar la actualización.</value>
+  </data>
+  <data name="Update_Error_TargetExe" xml:space="preserve">
+    <value>No se pudo determinar la ruta del ejecutable actual de PreySense.</value>
+  </data>
+  <data name="Update_Error_ConfigFlush" xml:space="preserve">
+    <value>No se pudo guardar la configuración antes de actualizar. Se canceló la instalación.</value>
+  </data>
+  <data name="Update_Error_InstallLaunch" xml:space="preserve">
+    <value>No se pudo iniciar el instalador de la actualización.</value>
+  </data>
+  <data name="Update_Error_Shutdown" xml:space="preserve">
+    <value>No se pudo preparar PreySense para cerrarse.</value>
+  </data>
+  <data name="Update_Error_ElevationCancelled" xml:space="preserve">
+    <value>Se canceló el permiso de administrador. Tu instalación actual no ha sido modificada.</value>
+  </data>
+  <data name="Update_Error_Malformed" xml:space="preserve">
+    <value>Se recibieron metadatos de versión no válidos de GitHub.</value>
+  </data>
+  <data name="Update_Error_VerifyFailed" xml:space="preserve">
+    <value>La verificación del paquete descargado falló.</value>
+  </data>
+  <data name="Games_Count_Singular_0" xml:space="preserve">
+    <value>{0} juego</value>
+  </data>
+  <data name="Games_Count_Plural_0" xml:space="preserve">
+    <value>{0} juegos</value>
+  </data>
+  <data name="Games_Count_Filtered_0_of_1" xml:space="preserve">
+    <value>{0} de {1}</value>
+  </data>
+  <data name="No_matching_games" xml:space="preserve">
+    <value>No hay juegos coincidentes</value>
+  </data>
+  <data name="Try_a_different_search_term_or_clear_your_search_filter" xml:space="preserve">
+    <value>Prueba con otro término de búsqueda o borra el filtro.</value>
+  </data>
+  <data name="Import_Selected" xml:space="preserve">
+    <value>Importar juegos seleccionados</value>
+  </data>
+  <data name="Import_Selected_0" xml:space="preserve">
+    <value>Importar juegos seleccionados ({0})</value>
+  </data>
+  <data name="Add_Selected_0" xml:space="preserve">
+    <value>Añadir seleccionados ({0})</value>
+  </data>
+  <data name="Add_one_or_more_folders_to_scan_for_games" xml:space="preserve">
+    <value>Añade una o más carpetas para buscar juegos.</value>
+  </data>
+  <data name="Click_Scan_Now_to_search_your_configured_folders" xml:space="preserve">
+    <value>Haz clic en Escanear ahora para buscar en tus carpetas configuradas.</value>
+  </data>
+  <data name="Select_a_game_library_folder" xml:space="preserve">
+    <value>Selecciona una carpeta de biblioteca de juegos</value>
+  </data>
+  <data name="Add_at_least_one_folder_before_scanning" xml:space="preserve">
+    <value>Añade al menos una carpeta antes de escanear.</value>
+  </data>
+  <data name="Scanning_0_folders" xml:space="preserve">
+    <value>Escaneando {0} carpeta(s)...</value>
+  </data>
+  <data name="Scan_cancelled" xml:space="preserve">
+    <value>Escaneo cancelado.</value>
+  </data>
+  <data name="Scan_failed_0" xml:space="preserve">
+    <value>Error de escaneo: {0}</value>
+  </data>
+  <data name="Discovering_store_libraries" xml:space="preserve">
+    <value>Detectando bibliotecas de Steam, Epic, GOG y Xbox...</value>
+  </data>
+  <data name="Store_import_cancelled" xml:space="preserve">
+    <value>Importación de tiendas cancelada.</value>
+  </data>
+  <data name="Store_import_failed_0" xml:space="preserve">
+    <value>Error al importar de tiendas: {0}</value>
+  </data>
+  <data name="Select_custom_artwork" xml:space="preserve">
+    <value>Seleccionar carátula personalizada</value>
+  </data>
+  <data name="Image_files_filter" xml:space="preserve">
+    <value>Archivos de imagen (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.ico)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.ico</value>
+  </data>
+  <data name="Select_install_directory" xml:space="preserve">
+    <value>Seleccionar directorio de instalación</value>
+  </data>
+  <data name="Select_primary_game_executable" xml:space="preserve">
+    <value>Seleccionar ejecutable principal del juego</value>
+  </data>
+  <data name="Select_runtime_executable" xml:space="preserve">
+    <value>Seleccionar ejecutable en tiempo de ejecución</value>
+  </data>
+  <data name="Select_launch_target" xml:space="preserve">
+    <value>Seleccionar destino de lanzamiento</value>
+  </data>
+  <data name="Launch_targets_filter" xml:space="preserve">
+    <value>Destinos de lanzamiento (*.exe;*.lnk;*.url;*.bat;*.cmd)|*.exe;*.lnk;*.url;*.bat;*.cmd|Todos los archivos (*.*)|*.*</value>
+  </data>
+  <data name="Select_working_directory" xml:space="preserve">
+    <value>Seleccionar directorio de trabajo</value>
+  </data>
+  <data name="Display_Name_cannot_be_empty" xml:space="preserve">
+    <value>El nombre para mostrar no puede estar vacío.</value>
+  </data>
+  <data name="Failed_to_launch_game" xml:space="preserve">
+    <value>No se pudo iniciar el juego.</value>
+  </data>
+  <data name="Invalid_power_mode" xml:space="preserve">
+    <value>Modo de energía no válido.</value>
+  </data>
+  <data name="CPU_limits_are_out_of_range" xml:space="preserve">
+    <value>Los límites de CPU están fuera de rango.</value>
+  </data>
+  <data name="Choose_a_CPU_boost_option" xml:space="preserve">
+    <value>Elige una opción de impulso de CPU.</value>
+  </data>
+  <data name="GPU_power_limit_is_out_of_range" xml:space="preserve">
+    <value>El límite de potencia de GPU está fuera de rango.</value>
+  </data>
+  <data name="The_saved_CPU_profile_cannot_be_restored" xml:space="preserve">
+    <value>No se puede restaurar el perfil de CPU guardado.</value>
+  </data>
+  <data name="Could_not_restore_the_previous_CPU_boost_policy" xml:space="preserve">
+    <value>No se pudo restaurar la política anterior de impulso de CPU.</value>
+  </data>
+  <data name="Game_Launcher" xml:space="preserve">
+    <value>Lanzador de juegos</value>
+  </data>
+  <data name="Game_Tuning" xml:space="preserve">
+    <value>Ajustes del juego</value>
+  </data>
+  <data name="Open_Games" xml:space="preserve">
+    <value>Abrir Juegos</value>
+  </data>
+  <data name="Save_To_Game_Profile" xml:space="preserve">
+    <value>Guardar en el perfil del juego</value>
+  </data>
+  <data name="Game_Profile_Saved" xml:space="preserve">
+    <value>Perfil del juego guardado.</value>
+  </data>
+  <data name="Game_Launch_Cancelled" xml:space="preserve">
+    <value>Se canceló el inicio de {0}.</value>
+  </data>
+  <data name="Game_Detection" xml:space="preserve">
+    <value>Detección de juego</value>
+  </data>
+  <data name="Launch_Options" xml:space="preserve">
+    <value>Opciones de inicio</value>
+  </data>
+  <data name="Additional_Executables" xml:space="preserve">
+    <value>Ejecutables adicionales</value>
+  </data>
+  <data name="Add_Executable" xml:space="preserve">
+    <value>Añadir ejecutable</value>
+  </data>
+  <data name="Use_Primary_Executable" xml:space="preserve">
+    <value>Usar ejecutable principal</value>
+  </data>
+  <data name="Optional" xml:space="preserve">
+    <value>Opcional</value>
+  </data>
+  <data name="Temporary_session_tuning" xml:space="preserve">
+    <value>Los cambios se aplican solo a esta sesión a menos que se guarden</value>
+  </data>
+  <data name="Store" xml:space="preserve">
+    <value>Tienda</value>
+  </data>
+  <data name="Store_Standalone" xml:space="preserve">
+    <value>Independiente</value>
+  </data>
+  <data name="Add_to_Favorites" xml:space="preserve">
+    <value>Añadir a favoritos</value>
+  </data>
+  <data name="Remove_from_Favorites" xml:space="preserve">
+    <value>Quitar de favoritos</value>
+  </data>
+  <data name="Discovery_No_Installed_Games" xml:space="preserve">
+    <value>No se encontraron juegos instalados.</value>
+  </data>
+  <data name="Discovery_Found_One" xml:space="preserve">
+    <value>Se encontró {0} juego ({1} nuevo).</value>
+  </data>
+  <data name="Discovery_Found_Many" xml:space="preserve">
+    <value>Se encontraron {0} juegos, de los cuales {1} son nuevos.</value>
+  </data>
+  <data name="Store_Import_Partial_Failure" xml:space="preserve">
+    <value>No se pudieron revisar estas tiendas: {0}.</value>
+  </data>
+  <data name="Store_Steam" xml:space="preserve">
+    <value>Steam</value>
+  </data>
+  <data name="Store_Epic" xml:space="preserve">
+    <value>Epic Games</value>
+  </data>
+  <data name="Store_Gog" xml:space="preserve">
+    <value>GOG</value>
+  </data>
+  <data name="Store_Xbox" xml:space="preserve">
+    <value>Xbox</value>
+  </data>
+  <data name="Could_not_save_game_favorite" xml:space="preserve">
+    <value>No se pudo guardar el favorito.</value>
+  </data>
+  <data name="Imported_Game_One" xml:space="preserve">
+    <value>Se importó {0} juego.</value>
+  </data>
+  <data name="Imported_Games_Many" xml:space="preserve">
+    <value>Se importaron {0} juegos.</value>
+  </data>
+  <data name="Name_A_Z" xml:space="preserve">
+    <value>Nombre (A–Z)</value>
+  </data>
+  <data name="Recently_Added" xml:space="preserve">
+    <value>Añadidos recientemente</value>
+  </data>
+  <data name="Name_Z_A" xml:space="preserve">
+    <value>Nombre (Z–A)</value>
+  </data>
+  <data name="Last_Played" xml:space="preserve">
+    <value>Última partida</value>
+  </data>
+  <data name="Favorites" xml:space="preserve">
+    <value>Favoritos</value>
+  </data>
+  <data name="Artwork" xml:space="preserve">
+    <value>Ilustración</value>
+  </data>
+  <data name="Automatic_Artwork" xml:space="preserve">
+    <value>Ilustración automática</value>
+  </data>
+  <data name="Executable_Icon" xml:space="preserve">
+    <value>Icono del ejecutable</value>
+  </data>
+  <data name="SteamGridDB" xml:space="preserve">
+    <value>SteamGridDB</value>
+  </data>
+</root>

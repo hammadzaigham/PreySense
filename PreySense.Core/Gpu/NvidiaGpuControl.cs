@@ -101,8 +101,15 @@ namespace PreySense.Gpu
                 var thermalSettings = GPUApi.GetThermalSettings(gpu.Handle);
                 if (thermalSettings.Sensors is null) return null;
 
-                IThermalSensor? gpuSensor = thermalSettings.Sensors
-                    .FirstOrDefault(s => s.Target == ThermalSettingsTarget.GPU);
+                IThermalSensor? gpuSensor = null;
+                foreach (var sensor in thermalSettings.Sensors)
+                {
+                    if (sensor.Target == ThermalSettingsTarget.GPU)
+                    {
+                        gpuSensor = sensor;
+                        break;
+                    }
+                }
 
                 if (log || verboseLog) AppLogger.Log($"GPU Temp: {gpuSensor?.CurrentTemperature}C");
                 return gpuSensor?.CurrentTemperature;

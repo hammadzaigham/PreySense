@@ -26,6 +26,7 @@ namespace PreySense.Frontend.Views
                     });
             }
             InitializeComponent();
+            PreySense.Frontend.Services.WindowTransition.PrepareModal(this);
         }
 
         /// <summary>
@@ -35,15 +36,12 @@ namespace PreySense.Frontend.Views
         /// </summary>
         public new bool? ShowDialog()
         {
-            bool previousSuppression = App.SuppressAutoHide;
-            App.SuppressAutoHide = true;
-            try
-            {
-                _result = null;
-                base.ShowDialog();
-                return _result;
-            }
-            finally { App.SuppressAutoHide = previousSuppression; }
+            using var _ = Services.AutoHideScope.Enter();
+            if (Owner is null)
+                WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            _result = null;
+            base.ShowDialog();
+            return _result;
         }
 
         public string HeaderSubtitle

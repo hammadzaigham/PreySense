@@ -35,19 +35,22 @@
                         Visibility="Collapsed">
                 <RepeatButton x:Name="BtnStepUp"
                               Height="11"
+                              Margin="0,0,0,1"
                               Content="&#x25B2;" FontSize="6"
                               Click="StepUp_Click"
                               Style="{DynamicResource StepperArrowButtonStyle}"
-                              BorderThickness="1,1,1,0" />
+                              BorderThickness="0" />
                 <RepeatButton x:Name="BtnStepDown"
                               Height="11"
                               Content="&#x25BC;" FontSize="6"
                               Click="StepDown_Click"
                               Style="{DynamicResource StepperArrowButtonStyle}"
-                              BorderThickness="1" />
+                              BorderThickness="0" />
             </StackPanel>
         </Grid>
         <Slider x:Name="InnerSlider"
+                AutomationProperties.AutomationId="{Binding InputAutomationId, ElementName=RootSliderRow}"
+                AutomationProperties.Name="{Binding Title, ElementName=RootSliderRow}"
                 Minimum="{Binding Minimum, ElementName=RootSliderRow}"
                 Maximum="{Binding Maximum, ElementName=RootSliderRow}"
                 Value="{Binding Value, ElementName=RootSliderRow, Mode=OneWay}"

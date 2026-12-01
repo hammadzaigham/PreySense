@@ -8,16 +8,19 @@ using PreySense.Mode;
 namespace PreySense.Core.Games;
 
 /// <summary>
-/// Resolves and caches game cover/icon artwork on demand according to priority:
-/// 1) CustomArtworkPath, 2) Local Steam librarycache, 3) Steam CDN,
-/// 4) Optional SteamGridDB (if API key configured), 5) Exe icon extraction, 6) null.
+/// Resolves and caches game artwork independently of the game's source store.
+/// User art and valid existing cache entries take precedence over network lookups.
 /// </summary>
 public sealed class GameArtworkService : IDisposable
 {
     private readonly string _cacheDirectory;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
-    private readonly Func<string?> _steamPathProvider;
+    private readonly Func<string?>? _customSteamPathProvider;
+    private readonly object _steamPathGate = new();
+    private string? _cachedSteamPath;
+    private bool _steamPathResolved;
+    private readonly Func<byte[], bool>? _imageDecodeValidator;
 
     public static string DefaultCacheDirectory => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -26,17 +29,32 @@ public sealed class GameArtworkService : IDisposable
 
     public string CacheDirectory => _cacheDirectory;
 
+    private const string SteamGridDbLandscapeFilter =
+        "dimensions=920x430,460x215&mimes=image/png,image/jpeg&types=static&nsfw=false&humor=false&epilepsy=false";
+
     public GameArtworkService(
         string? cacheDirectory = null,
         HttpClient? httpClient = null,
-        Func<string?>? steamPathProvider = null)
+        Func<string?>? steamPathProvider = null,
+        Func<byte[], bool>? imageDecodeValidator = null)
     {
         _cacheDirectory = string.IsNullOrWhiteSpace(cacheDirectory)
             ? DefaultCacheDirectory
             : cacheDirectory;
         _ownsHttpClient = httpClient == null;
-        _httpClient = httpClient ?? new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-        _steamPathProvider = steamPathProvider ?? SteamLibraryImporter.DiscoverSteamPath;
+        if (httpClient != null)
+        {
+            _httpClient = httpClient;
+        }
+        else
+        {
+            // Disable automatic redirects so Authorization headers can never be forwarded to another host.
+            var handler = new HttpClientHandler { AllowAutoRedirect = false };
+            _httpClient = new HttpClient(handler, disposeHandler: true) { Timeout = TimeSpan.FromSeconds(10) };
+            _httpClient.DefaultRequestHeaders.UserAgent.ParseAdd("PreySense/1.0");
+        }
+        _customSteamPathProvider = steamPathProvider;
+        _imageDecodeValidator = imageDecodeValidator;
     }
 
     /// <summary>
@@ -46,7 +64,8 @@ public sealed class GameArtworkService : IDisposable
     public async Task<string?> ResolveArtworkAsync(
         GameProfile profile,
         GamesConfig? config = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool refresh = false)
     {
         if (profile == null)
             return null;
@@ -58,13 +77,13 @@ public sealed class GameArtworkService : IDisposable
             return Path.GetFullPath(profile.CustomArtworkPath!);
 
         // Existing valid CachedArtworkPath (if still on disk and not corrupt)
-        if (cacheEnabled && IsValidImageFile(profile.CachedArtworkPath))
+        if (!refresh && cacheEnabled && IsValidImageFile(profile.CachedArtworkPath))
             return Path.GetFullPath(profile.CachedArtworkPath!);
 
         // 2) Local Steam librarycache
         if (profile.SteamAppId is int steamAppId && steamAppId > 0)
         {
-            string? steamPath = _steamPathProvider();
+            string? steamPath = ResolveSteamPath(refresh);
             string? localSteamArt = SteamLibraryImporter.FindLocalLibraryCacheArtwork(steamPath, steamAppId);
             if (IsValidImageFile(localSteamArt))
                 return localSteamArt;
@@ -78,19 +97,10 @@ public sealed class GameArtworkService : IDisposable
 
         // Check if we already have a cached image for this stableId
         string? existingCached = FindExistingCachedFile(stableId);
-        if (existingCached != null)
+        if (!refresh && existingCached != null)
             return existingCached;
 
-        // 3) Steam CDN (when SteamAppId is present and cache is enabled)
-        if (profile.SteamAppId is int cdnAppId && cdnAppId > 0)
-        {
-            string? downloaded = await TryDownloadSteamCdnArtworkAsync(cdnAppId, stableId, cancellationToken)
-                .ConfigureAwait(false);
-            if (downloaded != null)
-                return downloaded;
-        }
-
-        // 4) Optional SteamGridDB (only if SteamGridDbApiKey is configured)
+        // The curated landscape pool provides 920 × 430 or 460 × 215 images.
         string? apiKey = config?.SteamGridDbApiKey?.Trim();
         if (!string.IsNullOrWhiteSpace(apiKey))
         {
@@ -100,8 +110,27 @@ public sealed class GameArtworkService : IDisposable
                 return sgdbPath;
         }
 
-        // 5) Exe icon extraction
-        if (!string.IsNullOrWhiteSpace(profile.ExecutablePath) && File.Exists(profile.ExecutablePath))
+        // A known Steam artwork ID avoids a title search, regardless of game source.
+        if (profile.SteamAppId is int cdnAppId && cdnAppId > 0)
+        {
+            string? downloaded = await TryDownloadSteamCdnArtworkAsync(cdnAppId, stableId, cancellationToken)
+                .ConfigureAwait(false);
+            if (downloaded != null)
+                return downloaded;
+        }
+
+        // 5) Steam Store Search fallback (when no SteamAppId and DisplayName is non-empty)
+        if ((profile.SteamAppId is not int existingAppId || existingAppId <= 0) &&
+            !string.IsNullOrWhiteSpace(profile.DisplayName))
+        {
+            string? storeSearchPath = await TryDownloadSteamStoreSearchArtworkAsync(profile.DisplayName, stableId, cancellationToken)
+                .ConfigureAwait(false);
+            if (storeSearchPath != null)
+                return storeSearchPath;
+        }
+
+        // 6) Exe icon extraction
+        if (existingCached is null && !string.IsNullOrWhiteSpace(profile.ExecutablePath) && File.Exists(profile.ExecutablePath))
         {
             string icoPath = Path.Combine(_cacheDirectory, $"{stableId}.ico");
             if (GameMetadataHelper.ExtractIconToFile(profile.ExecutablePath, icoPath) && IsValidImageFile(icoPath))
@@ -110,7 +139,7 @@ public sealed class GameArtworkService : IDisposable
             TryDeleteFile(icoPath);
         }
 
-        // 6) null / placeholder
+        // 7) null / placeholder
         return null;
     }
 
@@ -119,6 +148,12 @@ public sealed class GameArtworkService : IDisposable
     /// </summary>
     public void ClearCache()
     {
+        lock (_steamPathGate)
+        {
+            _cachedSteamPath = null;
+            _steamPathResolved = false;
+        }
+
         if (!Directory.Exists(_cacheDirectory))
             return;
 
@@ -137,21 +172,309 @@ public sealed class GameArtworkService : IDisposable
         string stableId,
         CancellationToken cancellationToken)
     {
-        string[] urls =
+        // Prefer Steam header (460×215) to match GameArtworkFrame; fall back to 616×353 capsule.
+        string[] landscapeUrls =
         [
-            $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{steamAppId}/library_600x900_2x.jpg",
-            $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{steamAppId}/header.jpg"
+            $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{steamAppId}/header.jpg",
+            $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{steamAppId}/capsule_616x353.jpg"
         ];
 
-        foreach (string url in urls)
+        foreach (string url in landscapeUrls)
         {
             cancellationToken.ThrowIfCancellationRequested();
             string targetPath = Path.Combine(_cacheDirectory, $"{stableId}.jpg");
-            if (await TryDownloadAndValidateImageAsync(url, targetPath, bearerToken: null, cancellationToken).ConfigureAwait(false))
+            if (await TryDownloadAndValidateImageAsync(url, targetPath, stableId, cancellationToken).ConfigureAwait(false))
                 return targetPath;
         }
 
+        // Modern Steam apps often store header.jpg under a content-hash subdirectory discoverable via appdetails.
+        string? appDetailsHeader = await TryQuerySteamAppDetailsHeaderUrlAsync(steamAppId, cancellationToken)
+            .ConfigureAwait(false);
+        if (!string.IsNullOrWhiteSpace(appDetailsHeader))
+        {
+            string ext = appDetailsHeader.Split('?', 2)[0].EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
+            string targetPath = Path.Combine(_cacheDirectory, $"{stableId}{ext}");
+            if (await TryDownloadAndValidateImageAsync(appDetailsHeader, targetPath, stableId, cancellationToken).ConfigureAwait(false))
+                return targetPath;
+        }
+
+        // Fall back to portrait cover only if no landscape artwork is available.
+        cancellationToken.ThrowIfCancellationRequested();
+        string portraitUrl = $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{steamAppId}/library_600x900_2x.jpg";
+        string portraitTarget = Path.Combine(_cacheDirectory, $"{stableId}.jpg");
+        if (await TryDownloadAndValidateImageAsync(portraitUrl, portraitTarget, stableId, cancellationToken).ConfigureAwait(false))
+            return portraitTarget;
+
         return null;
+    }
+
+    private async Task<string?> TryQuerySteamAppDetailsHeaderUrlAsync(int steamAppId, CancellationToken cancellationToken)
+    {
+        try
+        {
+            string detailsUrl = $"https://store.steampowered.com/api/appdetails?appids={steamAppId}&filters=basic";
+            using var request = new HttpRequestMessage(HttpMethod.Get, detailsUrl);
+            using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return null;
+
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (!doc.RootElement.TryGetProperty(steamAppId.ToString(), out var appEntry) ||
+                !appEntry.TryGetProperty("success", out var successProp) ||
+                !successProp.GetBoolean() ||
+                !appEntry.TryGetProperty("data", out var dataProp) ||
+                dataProp.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            if (dataProp.TryGetProperty("header_image", out var headerProp) &&
+                headerProp.ValueKind == JsonValueKind.String)
+            {
+                string? headerUrl = headerProp.GetString();
+                if (!string.IsNullOrWhiteSpace(headerUrl) &&
+                    Uri.TryCreate(headerUrl, UriKind.Absolute, out var uri) &&
+                    string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                {
+                    return headerUrl;
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch { }
+
+        return null;
+    }
+
+    private async Task<string?> TryDownloadSteamStoreSearchArtworkAsync(
+        string displayName,
+        string stableId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            string searchUrl = $"https://store.steampowered.com/api/storesearch/?term={Uri.EscapeDataString(displayName.Trim())}&cc=us&l=en";
+            using var request = new HttpRequestMessage(HttpMethod.Get, searchUrl);
+            using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return null;
+
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            if (!doc.RootElement.TryGetProperty("items", out var itemsProp) ||
+                itemsProp.ValueKind != JsonValueKind.Array)
+            {
+                return null;
+            }
+
+            var candidates = new List<(int AppId, string Name, string? HeaderUrl, string? TinyUrl)>();
+            foreach (var item in itemsProp.EnumerateArray())
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+
+                if (item.TryGetProperty("type", out var typeProp) &&
+                    typeProp.ValueKind == JsonValueKind.String &&
+                    !string.Equals(typeProp.GetString(), "app", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string? itemName = item.TryGetProperty("name", out var nameProp) && nameProp.ValueKind == JsonValueKind.String
+                    ? nameProp.GetString()
+                    : null;
+                if (string.IsNullOrWhiteSpace(itemName))
+                    continue;
+
+                if (!item.TryGetProperty("id", out var idProp) || !idProp.TryGetInt32(out int appId) || appId <= 0)
+                    continue;
+
+                string? headerUrl = item.TryGetProperty("header_image", out var headerProp) && headerProp.ValueKind == JsonValueKind.String
+                    ? headerProp.GetString()
+                    : null;
+                string? tinyUrl = item.TryGetProperty("tiny_image", out var tinyProp) && tinyProp.ValueKind == JsonValueKind.String
+                    ? tinyProp.GetString()
+                    : null;
+
+                candidates.Add((appId, itemName, headerUrl, tinyUrl));
+            }
+
+            int matchedIndex = SelectBestTitleMatchIndex(displayName, candidates.Select(c => c.Name).ToList());
+            if (matchedIndex < 0)
+                return null;
+
+            var matched = candidates[matchedIndex];
+            // Prefer exact 460×215 header; use store-provided header URL when distinct; then 616×353 capsule.
+            var highResUrls = new List<string>(3)
+            {
+                $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/header.jpg"
+            };
+            if (!string.IsNullOrWhiteSpace(matched.HeaderUrl) &&
+                !highResUrls.Exists(u => string.Equals(u, matched.HeaderUrl, StringComparison.OrdinalIgnoreCase)))
+                highResUrls.Add(matched.HeaderUrl!);
+            highResUrls.Add($"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/capsule_616x353.jpg");
+
+            foreach (string url in highResUrls.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string pathNoQuery = url.Split('?', 2)[0];
+                string ext = pathNoQuery.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
+                string targetPath = Path.Combine(_cacheDirectory, $"{stableId}{ext}");
+                if (await TryDownloadAndValidateImageAsync(url, targetPath, stableId, cancellationToken).ConfigureAwait(false))
+                    return targetPath;
+            }
+
+            // Modern Steam apps store header.jpg under a content-hash directory; query appdetails before falling back to tiny_image (231x87).
+            string? appDetailsHeader = await TryQuerySteamAppDetailsHeaderUrlAsync(matched.AppId, cancellationToken)
+                .ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(appDetailsHeader))
+            {
+                string pathNoQuery = appDetailsHeader.Split('?', 2)[0];
+                string ext = pathNoQuery.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
+                string targetPath = Path.Combine(_cacheDirectory, $"{stableId}{ext}");
+                if (await TryDownloadAndValidateImageAsync(appDetailsHeader, targetPath, stableId, cancellationToken).ConfigureAwait(false))
+                    return targetPath;
+            }
+
+            if (!string.IsNullOrWhiteSpace(matched.TinyUrl))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string pathNoQuery = matched.TinyUrl.Split('?', 2)[0];
+                string ext = pathNoQuery.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
+                string targetPath = Path.Combine(_cacheDirectory, $"{stableId}{ext}");
+                if (await TryDownloadAndValidateImageAsync(matched.TinyUrl, targetPath, stableId, cancellationToken).ConfigureAwait(false))
+                    return targetPath;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch { }
+
+        return null;
+    }
+
+    private static readonly HashSet<string> SequelTokens = new(StringComparer.Ordinal)
+    {
+        "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii"
+    };
+
+    private static readonly HashSet<string> NonGameExtraTokens = new(StringComparer.Ordinal)
+    {
+        "soundtrack", "ost", "artbook", "demo", "beta", "dlc", "pack", "bundle",
+        "bonus", "redmod", "season", "pass", "upgrade", "trial", "server",
+        "prologue", "tool", "sdk", "dedicated", "wallpaper", "companion"
+    };
+
+    private static readonly HashSet<string> EditionQualifierTokens = new(StringComparer.Ordinal)
+    {
+        "edition", "definitive", "goty", "deluxe", "complete", "ultimate",
+        "enhanced", "remastered", "remake", "standard", "gold", "collectors",
+        "anniversary", "special", "hd", "directors", "cut", "game", "of", "the", "year"
+    };
+
+    internal static int SelectBestTitleMatchIndex(string? displayName, IReadOnlyList<string> candidateNames)
+    {
+        string wanted = NormalizeTitleForMatch(displayName);
+        if (wanted.Length == 0 || candidateNames.Count == 0)
+            return -1;
+
+        // Pass 1: exact normalized match always wins.
+        for (int i = 0; i < candidateNames.Count; i++)
+        {
+            if (string.Equals(wanted, NormalizeTitleForMatch(candidateNames[i]), StringComparison.Ordinal))
+                return i;
+        }
+
+        // Pass 2: conservative sequel-aware edition/subtitle prefix match.
+        for (int i = 0; i < candidateNames.Count; i++)
+        {
+            if (IsConservativePrefixMatch(wanted, NormalizeTitleForMatch(candidateNames[i])))
+                return i;
+        }
+
+        return -1;
+    }
+
+    internal static bool IsConfidentTitleMatch(string? displayName, string? candidateName)
+    {
+        string left = NormalizeTitleForMatch(displayName);
+        string right = NormalizeTitleForMatch(candidateName);
+        if (left.Length == 0 || right.Length == 0)
+            return false;
+        return string.Equals(left, right, StringComparison.Ordinal) || IsConservativePrefixMatch(left, right);
+    }
+
+    private static bool IsConservativePrefixMatch(string wanted, string candidate)
+    {
+        if (candidate.StartsWith(wanted + " ", StringComparison.Ordinal))
+        {
+            string suffix = candidate[(wanted.Length + 1)..];
+            string[] tokens = suffix.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length == 0 || IsSequelToken(tokens[0]))
+                return false;
+            if (tokens.Any(t => NonGameExtraTokens.Contains(t)))
+                return false;
+            // Only accept candidate-longer matches when every trailing token is a known edition qualifier
+            // (e.g. "Hades" -> "Hades: Deluxe Edition", never "Hades" -> "Hades II" or "Call of Duty" -> "Call of Duty: Modern Warfare 4").
+            return tokens.All(t => EditionQualifierTokens.Contains(t));
+        }
+
+        if (wanted.StartsWith(candidate + " ", StringComparison.Ordinal))
+        {
+            string suffix = wanted[(candidate.Length + 1)..];
+            string[] tokens = suffix.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length == 0 || IsSequelToken(tokens[0]))
+                return false;
+            if (tokens.Any(t => NonGameExtraTokens.Contains(t)))
+                return false;
+            // Accept wanted-longer matches when the user's display name adds edition qualifiers
+            // (e.g. "The Witcher 3: Wild Hunt GOTY" -> "The Witcher 3: Wild Hunt").
+            return tokens.All(t => EditionQualifierTokens.Contains(t));
+        }
+
+        return false;
+    }
+
+    private static bool IsSequelToken(string token) =>
+        SequelTokens.Contains(token) || (token.Length > 0 && token.All(char.IsAsciiDigit));
+
+    internal static string NormalizeTitleForMatch(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+            return string.Empty;
+
+        var sb = new StringBuilder(title.Length);
+        bool lastWasSpace = true;
+
+        foreach (char ch in title.Normalize(NormalizationForm.FormKD))
+        {
+            var category = char.GetUnicodeCategory(ch);
+            if (category == System.Globalization.UnicodeCategory.NonSpacingMark)
+                continue;
+
+            if (ch is '™' or '®' or '©' or '\'' or '’' or '`')
+                continue;
+
+            if (char.IsLetterOrDigit(ch))
+            {
+                sb.Append(char.ToLowerInvariant(ch));
+                lastWasSpace = false;
+            }
+            else if (!lastWasSpace)
+            {
+                sb.Append(' ');
+                lastWasSpace = true;
+            }
+        }
+
+        return sb.ToString().Trim();
     }
 
     private async Task<string?> TryDownloadSteamGridDbArtworkAsync(
@@ -162,38 +485,38 @@ public sealed class GameArtworkService : IDisposable
     {
         try
         {
-            int? sgdbGameId = null;
+            string? imageUrl = null;
 
+            // Direct Steam AppId grid lookup (single API call, landscape JPEG/PNG preferred).
             if (profile.SteamAppId is int steamAppId && steamAppId > 0)
             {
-                sgdbGameId = await QuerySteamGridDbGameIdAsync(
-                    $"https://www.steamgriddb.com/api/v2/games/steam/{steamAppId}",
-                    apiKey,
-                    isArrayData: false,
-                    cancellationToken).ConfigureAwait(false);
+                string directGridsUrl = $"https://www.steamgriddb.com/api/v2/grids/steam/{steamAppId}?{SteamGridDbLandscapeFilter}";
+                imageUrl = await QueryBestGridImageUrlAsync(directGridsUrl, apiKey, cancellationToken).ConfigureAwait(false);
             }
 
-            if (sgdbGameId == null && !string.IsNullOrWhiteSpace(profile.DisplayName))
+            if (string.IsNullOrWhiteSpace(imageUrl) && !string.IsNullOrWhiteSpace(profile.DisplayName))
             {
                 string encoded = Uri.EscapeDataString(profile.DisplayName.Trim());
-                sgdbGameId = await QuerySteamGridDbGameIdAsync(
+                int? sgdbGameId = await QuerySteamGridDbGameIdByTitleAsync(
                     $"https://www.steamgriddb.com/api/v2/search/autocomplete/{encoded}",
+                    profile.DisplayName,
                     apiKey,
-                    isArrayData: true,
                     cancellationToken).ConfigureAwait(false);
+
+                if (sgdbGameId != null)
+                {
+                    string gridsUrl = $"https://www.steamgriddb.com/api/v2/grids/game/{sgdbGameId.Value}?{SteamGridDbLandscapeFilter}";
+                    imageUrl = await QueryBestGridImageUrlAsync(gridsUrl, apiKey, cancellationToken).ConfigureAwait(false);
+                }
             }
 
-            if (sgdbGameId == null)
-                return null;
-
-            string gridsUrl = $"https://www.steamgriddb.com/api/v2/grids/game/{sgdbGameId.Value}";
-            string? imageUrl = await QueryFirstGridImageUrlAsync(gridsUrl, apiKey, cancellationToken).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(imageUrl))
                 return null;
 
-            string ext = imageUrl.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
+            string pathNoQuery = imageUrl.Split('?', 2)[0];
+            string ext = pathNoQuery.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? ".png" : ".jpg";
             string targetPath = Path.Combine(_cacheDirectory, $"{stableId}{ext}");
-            if (await TryDownloadAndValidateImageAsync(imageUrl, targetPath, bearerToken: null, cancellationToken).ConfigureAwait(false))
+            if (await TryDownloadAndValidateImageAsync(imageUrl, targetPath, stableId, cancellationToken).ConfigureAwait(false))
                 return targetPath;
         }
         catch (OperationCanceledException)
@@ -205,48 +528,15 @@ public sealed class GameArtworkService : IDisposable
         return null;
     }
 
-    private async Task<int?> QuerySteamGridDbGameIdAsync(
+    private async Task<int?> QuerySteamGridDbGameIdByTitleAsync(
         string url,
-        string apiKey,
-        bool isArrayData,
-        CancellationToken cancellationToken)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Get, url);
-        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
-
-        using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        if (!response.IsSuccessStatusCode)
-            return null;
-
-        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        if (!doc.RootElement.TryGetProperty("success", out var successProp) || !successProp.GetBoolean())
-            return null;
-
-        if (!doc.RootElement.TryGetProperty("data", out var dataProp))
-            return null;
-
-        if (isArrayData)
-        {
-            if (dataProp.ValueKind != JsonValueKind.Array || dataProp.GetArrayLength() == 0)
-                return null;
-            var first = dataProp[0];
-            return first.TryGetProperty("id", out var idProp) && idProp.TryGetInt32(out int id) ? id : null;
-        }
-
-        return dataProp.ValueKind == JsonValueKind.Object &&
-               dataProp.TryGetProperty("id", out var objIdProp) &&
-               objIdProp.TryGetInt32(out int objId)
-            ? objId
-            : null;
-    }
-
-    private async Task<string?> QueryFirstGridImageUrlAsync(
-        string url,
+        string displayName,
         string apiKey,
         CancellationToken cancellationToken)
     {
+        if (!IsSteamGridDbApiUrl(url))
+            return null;
+
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
@@ -267,33 +557,179 @@ public sealed class GameArtworkService : IDisposable
             return null;
         }
 
-        var first = dataProp[0];
-        return first.TryGetProperty("url", out var urlProp) ? urlProp.GetString() : null;
+        var candidates = new List<(int Id, string Name)>();
+        foreach (var candidate in dataProp.EnumerateArray())
+        {
+            string? candidateName = candidate.TryGetProperty("name", out var nameProp) && nameProp.ValueKind == JsonValueKind.String
+                ? nameProp.GetString()
+                : null;
+            if (!string.IsNullOrWhiteSpace(candidateName) &&
+                candidate.TryGetProperty("id", out var idProp) &&
+                idProp.TryGetInt32(out int id) &&
+                id > 0)
+            {
+                candidates.Add((id, candidateName));
+            }
+        }
+
+        int matchedIndex = SelectBestTitleMatchIndex(displayName, candidates.Select(c => c.Name).ToList());
+        return matchedIndex >= 0 ? candidates[matchedIndex].Id : null;
+    }
+
+    private async Task<string?> QueryBestGridImageUrlAsync(
+        string url,
+        string apiKey,
+        CancellationToken cancellationToken)
+    {
+        if (!IsSteamGridDbApiUrl(url))
+            return null;
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+
+        using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccessStatusCode)
+            return null;
+
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        if (!doc.RootElement.TryGetProperty("success", out var successProp) || !successProp.GetBoolean())
+            return null;
+
+        if (!doc.RootElement.TryGetProperty("data", out var dataProp) ||
+            dataProp.ValueKind != JsonValueKind.Array ||
+            dataProp.GetArrayLength() == 0)
+        {
+            return null;
+        }
+
+        string? bestUrl = null;
+        long bestScore = long.MinValue;
+        foreach (var item in dataProp.EnumerateArray())
+        {
+            string? candidateUrl = item.TryGetProperty("url", out var urlProp) && urlProp.ValueKind == JsonValueKind.String
+                ? urlProp.GetString()
+                : null;
+            if (!IsTrustedSteamGridDbImageUrl(candidateUrl))
+                continue;
+
+            long community = item.TryGetProperty("score", out var scoreProp) && scoreProp.TryGetInt64(out long s) ? s : 0;
+            int width = item.TryGetProperty("width", out var widthProp) && widthProp.TryGetInt32(out int w) ? w : 0;
+            int height = item.TryGetProperty("height", out var heightProp) && heightProp.TryGetInt32(out int h) ? h : 0;
+            long score = ScoreSteamGridDbCandidate(community, width, height);
+            if (bestUrl is null || score > bestScore)
+            {
+                bestScore = score;
+                bestUrl = candidateUrl;
+            }
+        }
+
+        return bestUrl;
+    }
+
+    /// <summary>Ranks SGDB grids for the 460:215 frame: exact dims, then 2× landscape, then aspect proximity, then votes.</summary>
+    internal static long ScoreSteamGridDbCandidate(long communityScore, int width, int height)
+    {
+        const double targetAspect = 460d / 215d;
+        long dimensionBonus = 0;
+        if (width == 460 && height == 215)
+            dimensionBonus = 1_000_000;
+        else if (width == 920 && height == 430)
+            dimensionBonus = 750_000;
+        else if (width > 0 && height > 0)
+        {
+            double delta = Math.Abs((double)width / height - targetAspect);
+            dimensionBonus = (long)(500_000 * Math.Max(0, 1.0 - Math.Min(1.0, delta)));
+        }
+
+        return dimensionBonus + communityScore;
+    }
+
+    internal static bool IsSteamGridDbApiUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return false;
+        return string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+               string.Equals(uri.Host, "www.steamgriddb.com", StringComparison.OrdinalIgnoreCase) &&
+               uri.AbsolutePath.StartsWith("/api/v2/", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static bool IsTrustedSteamGridDbImageUrl(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri))
+            return false;
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            return false;
+        string host = uri.Host;
+        return string.Equals(host, "steamgriddb.com", StringComparison.OrdinalIgnoreCase) ||
+               host.EndsWith(".steamgriddb.com", StringComparison.OrdinalIgnoreCase);
     }
 
     private async Task<bool> TryDownloadAndValidateImageAsync(
         string url,
         string targetPath,
-        string? bearerToken,
+        string stableId,
         CancellationToken cancellationToken)
     {
+        string temporaryPath = targetPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            if (!string.IsNullOrWhiteSpace(bearerToken))
-                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
+            string currentUrl = url;
+            HttpResponseMessage? response = null;
+            try
+            {
+                // Follow at most 2 HTTPS redirects on image CDNs, never attaching Authorization headers.
+                for (int hop = 0; hop <= 2; hop++)
+                {
+                    using var request = new HttpRequestMessage(HttpMethod.Get, currentUrl);
+                    response?.Dispose();
+                    response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
 
-            using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            if (!response.IsSuccessStatusCode)
-                return false;
+                    int code = (int)response.StatusCode;
+                    if (code is 301 or 302 or 303 or 307 or 308 &&
+                        response.Headers.Location is { } location &&
+                        hop < 2)
+                    {
+                        var nextUri = location.IsAbsoluteUri ? location : new Uri(new Uri(currentUrl), location);
+                        if (!string.Equals(nextUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                            return false;
+                        currentUrl = nextUri.ToString();
+                        continue;
+                    }
 
-            byte[] bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
-            if (!IsValidImageBytes(bytes))
-                return false;
+                    break;
+                }
 
-            EnsureCacheDirectory();
-            await File.WriteAllBytesAsync(targetPath, bytes, cancellationToken).ConfigureAwait(false);
-            return true;
+                if (response is null || !response.IsSuccessStatusCode)
+                    return false;
+
+                string? mediaType = response.Content.Headers.ContentType?.MediaType;
+                if (!string.IsNullOrWhiteSpace(mediaType) &&
+                    !mediaType.StartsWith("image/", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(mediaType, "application/octet-stream", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                byte[] bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+                if (!IsValidImageBytes(bytes))
+                    return false;
+
+                if (_imageDecodeValidator is not null && !_imageDecodeValidator(bytes))
+                    return false;
+
+                EnsureCacheDirectory();
+                await File.WriteAllBytesAsync(temporaryPath, bytes, cancellationToken).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                File.Move(temporaryPath, targetPath, overwrite: true);
+                CleanupSiblingCacheFiles(stableId, targetPath);
+                return true;
+            }
+            finally
+            {
+                response?.Dispose();
+            }
         }
         catch (OperationCanceledException)
         {
@@ -301,14 +737,26 @@ public sealed class GameArtworkService : IDisposable
         }
         catch
         {
-            TryDeleteFile(targetPath);
             return false;
+        }
+        finally { TryDeleteFile(temporaryPath); }
+    }
+
+    private void CleanupSiblingCacheFiles(string stableId, string keepPath)
+    {
+        string[] extensions = [".jpg", ".png", ".ico", ".bmp", ".webp"];
+        string fullKeep = Path.GetFullPath(keepPath);
+        foreach (string ext in extensions)
+        {
+            string candidate = Path.GetFullPath(Path.Combine(_cacheDirectory, $"{stableId}{ext}"));
+            if (!string.Equals(candidate, fullKeep, StringComparison.OrdinalIgnoreCase))
+                TryDeleteFile(candidate);
         }
     }
 
     private string? FindExistingCachedFile(string stableId)
     {
-        string[] extensions = [".jpg", ".png", ".webp", ".ico", ".bmp"];
+        string[] extensions = [".jpg", ".png", ".ico", ".bmp"];
         foreach (string ext in extensions)
         {
             string candidate = Path.Combine(_cacheDirectory, $"{stableId}{ext}");
@@ -327,7 +775,7 @@ public sealed class GameArtworkService : IDisposable
 
     internal static string GetStableProfileId(GameProfile profile)
     {
-        if (profile.SteamAppId is int appId && appId > 0)
+        if (profile.EffectiveStore == GameStorePlatform.Steam && profile.SteamAppId is int appId && appId > 0)
             return $"steam_{appId}";
 
         string key = !string.IsNullOrWhiteSpace(profile.ExecutablePath)
@@ -340,19 +788,22 @@ public sealed class GameArtworkService : IDisposable
 
     internal static bool IsValidImageFile(string? path)
     {
-        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        if (string.IsNullOrWhiteSpace(path))
             return false;
 
         try
         {
-            var fi = new FileInfo(path);
-            if (fi.Length < 8)
-                return false;
-
-            byte[] header = new byte[Math.Min(16, (int)fi.Length)];
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            int read = fs.Read(header, 0, header.Length);
-            return IsValidImageBytes(header.AsSpan(0, read));
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 64);
+            Span<byte> header = stackalloc byte[16];
+            int totalRead = 0;
+            while (totalRead < header.Length)
+            {
+                int read = fs.Read(header[totalRead..]);
+                if (read == 0)
+                    break;
+                totalRead += read;
+            }
+            return IsValidImageBytes(header[..totalRead]);
         }
         catch
         {
@@ -382,12 +833,6 @@ public sealed class GameArtworkService : IDisposable
         if (bytes[0] == 0x42 && bytes[1] == 0x4D)
             return true;
 
-        // WEBP: RIFF....WEBP
-        if (bytes.Length >= 12 &&
-            bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46 &&
-            bytes[8] == 0x57 && bytes[9] == 0x45 && bytes[10] == 0x42 && bytes[11] == 0x50)
-            return true;
-
         return false;
     }
 
@@ -405,6 +850,25 @@ public sealed class GameArtworkService : IDisposable
                 File.Delete(path);
         }
         catch { }
+    }
+
+    internal string? ResolveSteamPath(bool forceRefresh = false)
+    {
+        if (_customSteamPathProvider != null)
+            return _customSteamPathProvider();
+
+        lock (_steamPathGate)
+        {
+            if (!forceRefresh && _steamPathResolved &&
+                (_cachedSteamPath == null || Directory.Exists(_cachedSteamPath)))
+            {
+                return _cachedSteamPath;
+            }
+
+            _cachedSteamPath = SteamLibraryImporter.DiscoverSteamPath();
+            _steamPathResolved = true;
+            return _cachedSteamPath;
+        }
     }
 
     public void Dispose()

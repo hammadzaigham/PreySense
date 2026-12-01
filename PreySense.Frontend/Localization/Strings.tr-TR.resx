@@ -1,0 +1,1321 @@
+<?xml version="1.0" encoding="utf-8"?>
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <!-- tr-TR -->
+  <data name="AC_Adapter_Power_Limit" xml:space="preserve">
+    <value>AC Adaptör Güç Sınırı</value>
+  </data>
+  <data name="Active" xml:space="preserve">
+    <value>Etkin</value>
+  </data>
+  <data name="Add" xml:space="preserve">
+    <value>Ekle</value>
+  </data>
+  <data name="Add_Folder" xml:space="preserve">
+    <value>Klasör Ekle</value>
+  </data>
+  <data name="Add_Game" xml:space="preserve">
+    <value>Oyun Ekle</value>
+  </data>
+  <data name="Add_Selected" xml:space="preserve">
+    <value>Seçilenleri Ekle</value>
+  </data>
+  <data name="Add_Slot" xml:space="preserve">
+    <value>Yuva Ekle</value>
+  </data>
+  <data name="Advanced_Optimus" xml:space="preserve">
+    <value>Gelişmiş Optimus</value>
+  </data>
+  <data name="Aggressive" xml:space="preserve">
+    <value>Agresif</value>
+  </data>
+  <data name="Aggressive_At_Guaranteed" xml:space="preserve">
+    <value>Garantili Frekansta Agresif</value>
+  </data>
+  <data name="Already_Added" xml:space="preserve">
+    <value>Zaten Eklendi</value>
+  </data>
+  <data name="Animation_Speed" xml:space="preserve">
+    <value>Animasyon Hızı</value>
+  </data>
+  <data name="Another_power_limit_0_W_is_currently_overriding_PreySense_s_GPU_power_limit" xml:space="preserve">
+    <value>Başka bir güç sınırı ({0} W) şu anda PreySense GPU güç sınırını geçersiz kılıyor.</value>
+  </data>
+  <data name="Applied" xml:space="preserve">
+    <value>Uygulandı.</value>
+  </data>
+  <data name="Applied_and_read_back_successfully" xml:space="preserve">
+    <value>Başarıyla uygulandı ve okunarak doğrulandı.</value>
+  </data>
+  <data name="Apply" xml:space="preserve">
+    <value>Uygula</value>
+  </data>
+  <data name="Arctic_White" xml:space="preserve">
+    <value>Kutup Beyazı</value>
+  </data>
+  <data name="Artwork_Unavailable" xml:space="preserve">
+    <value>Kapak resmi kullanılamıyor.</value>
+  </data>
+  <data name="Aurora" xml:space="preserve">
+    <value>Aurora</value>
+  </data>
+  <data name="Aurora_Drift" xml:space="preserve">
+    <value>Aurora Esintisi</value>
+  </data>
+  <data name="Auto" xml:space="preserve">
+    <value>Otomatik</value>
+  </data>
+  <data name="Background" xml:space="preserve">
+    <value>Arka Plan</value>
+  </data>
+  <data name="Background_Opacity" xml:space="preserve">
+    <value>Arka Plan Opaklığı</value>
+  </data>
+  <data name="Backlight_Timeout" xml:space="preserve">
+    <value>Arka Işık Zaman Aşımı</value>
+  </data>
+  <data name="Balanced" xml:space="preserve">
+    <value>Dengeli</value>
+  </data>
+  <data name="Battery_Charge_Limit" xml:space="preserve">
+    <value>Pil Şarj Sınırı</value>
+  </data>
+  <data name="Bio_Hazard" xml:space="preserve">
+    <value>Biyolojik Tehlike</value>
+  </data>
+  <data name="Bottom" xml:space="preserve">
+    <value>Alt</value>
+  </data>
+  <data name="Breathing" xml:space="preserve">
+    <value>Nefes Alma</value>
+  </data>
+  <data name="Brightness" xml:space="preserve">
+    <value>Parlaklık</value>
+  </data>
+  <data name="Browse" xml:space="preserve">
+    <value>Gözat</value>
+  </data>
+  <data name="Burst_Peak_Power_PL2" xml:space="preserve">
+    <value>Tepe güç (PL2)</value>
+  </data>
+  <data name="CPU_Boost" xml:space="preserve">
+    <value>CPU Boost</value>
+  </data>
+  <data name="CPU_Boost_Tuning" xml:space="preserve">
+    <value>CPU Boost Ayarı</value>
+  </data>
+  <data name="CPU_Fan" xml:space="preserve">
+    <value>CPU Fanı</value>
+  </data>
+  <data name="CPU_Fan_Boost" xml:space="preserve">
+    <value>CPU fan artışı</value>
+  </data>
+  <data name="CPU_Power_Limits" xml:space="preserve">
+    <value>CPU Güç Sınırları</value>
+  </data>
+  <data name="Calibrate" xml:space="preserve">
+    <value>Kalibre Et</value>
+  </data>
+  <data name="Cancel" xml:space="preserve">
+    <value>İptal</value>
+  </data>
+  <data name="Center" xml:space="preserve">
+    <value>Orta</value>
+  </data>
+  <data name="Clear_Cache" xml:space="preserve">
+    <value>Önbelleği Temizle</value>
+  </data>
+  <data name="Close" xml:space="preserve">
+    <value>Kapat</value>
+  </data>
+  <data name="Color" xml:space="preserve">
+    <value>Renk:</value>
+  </data>
+  <data name="Color_Wave" xml:space="preserve">
+    <value>Renk Dalgası</value>
+  </data>
+  <data name="Columns" xml:space="preserve">
+    <value>Sütunlar</value>
+  </data>
+  <data name="Configure" xml:space="preserve">
+    <value>Yapılandır...</value>
+  </data>
+  <data name="Could_not_apply" xml:space="preserve">
+    <value>Uygulanamadı.</value>
+  </data>
+  <data name="Curve" xml:space="preserve">
+    <value>Eğri</value>
+  </data>
+  <data name="Custom" xml:space="preserve">
+    <value>Özel</value>
+  </data>
+  <data name="Custom_Artwork" xml:space="preserve">
+    <value>Özel Kapak</value>
+  </data>
+  <data name="Custom_Fan_Control" xml:space="preserve">
+    <value>Özel Fan Kontrolü</value>
+  </data>
+  <data name="Cyber_Neon" xml:space="preserve">
+    <value>Siber Neon</value>
+  </data>
+  <data name="Cylon_Scanner" xml:space="preserve">
+    <value>Cylon Tarayıcı</value>
+  </data>
+  <data name="Dark" xml:space="preserve">
+    <value>Koyu</value>
+  </data>
+  <data name="Deep_Violet" xml:space="preserve">
+    <value>Koyu Menekşe</value>
+  </data>
+  <data name="Delta" xml:space="preserve">
+    <value>Delta</value>
+  </data>
+  <data name="Deselect_All" xml:space="preserve">
+    <value>Tüm Seçimi Kaldır</value>
+  </data>
+  <data name="Detection" xml:space="preserve">
+    <value>Algılama</value>
+  </data>
+  <data name="Direction" xml:space="preserve">
+    <value>Yön</value>
+  </data>
+  <data name="Disabled" xml:space="preserve">
+    <value>Devre Dışı</value>
+  </data>
+  <data name="Disco" xml:space="preserve">
+    <value>Disko</value>
+  </data>
+  <data name="Discover_Games" xml:space="preserve">
+    <value>Oyunları Keşfet</value>
+  </data>
+  <data name="Display" xml:space="preserve">
+    <value>Ekran</value>
+  </data>
+  <data name="Display_Name" xml:space="preserve">
+    <value>Görünen Ad</value>
+  </data>
+  <data name="Down" xml:space="preserve">
+    <value>Aşağı</value>
+  </data>
+  <data name="Download" xml:space="preserve">
+    <value>İndir</value>
+  </data>
+  <data name="Duty" xml:space="preserve">
+    <value>Görev Oranı</value>
+  </data>
+  <data name="Dynamic" xml:space="preserve">
+    <value>Dinamik</value>
+  </data>
+  <data name="Dynamic_Bar" xml:space="preserve">
+    <value>Dinamik Çubuk</value>
+  </data>
+  <data name="Dynamic_Bar_Front" xml:space="preserve">
+    <value>Dinamik Çubuk (Ön)</value>
+  </data>
+  <data name="Dynamic_Bar_Left" xml:space="preserve">
+    <value>Dinamik Çubuk (Sol)</value>
+  </data>
+  <data name="Dynamic_Bar_Right" xml:space="preserve">
+    <value>Dinamik Çubuk (Sağ)</value>
+  </data>
+  <data name="Eco" xml:space="preserve">
+    <value>Eko</value>
+  </data>
+  <data name="Effect" xml:space="preserve">
+    <value>Efekt</value>
+  </data>
+  <data name="Efficient_Aggressive" xml:space="preserve">
+    <value>Verimli Agresif</value>
+  </data>
+  <data name="Efficient_Aggressive_At_Guaranteed" xml:space="preserve">
+    <value>Garantili Frekansta Verimli Agresif</value>
+  </data>
+  <data name="Efficient_Enabled" xml:space="preserve">
+    <value>Verimli Etkin</value>
+  </data>
+  <data name="Enable_Game_Profile" xml:space="preserve">
+    <value>Oyun profilini etkinleştir</value>
+  </data>
+  <data name="Enable_Game_Profiles" xml:space="preserve">
+    <value>Oyun Profillerini Etkinleştir</value>
+  </data>
+  <data name="Enable_Metrics_Overlay" xml:space="preserve">
+    <value>Metrik Katmanını Etkinleştir</value>
+  </data>
+  <data name="Enable_Tuning" xml:space="preserve">
+    <value>Ayarlamayı Etkinleştir</value>
+  </data>
+  <data name="Enabled" xml:space="preserve">
+    <value>Etkin</value>
+  </data>
+  <data name="English" xml:space="preserve">
+    <value>İngilizce</value>
+  </data>
+  <data name="Entry_Gap" xml:space="preserve">
+    <value>Girdi Boşluğu</value>
+  </data>
+  <data name="Estimated_RPM" xml:space="preserve">
+    <value>Tahmini RPM</value>
+  </data>
+  <data name="Fall" xml:space="preserve">
+    <value>Düşüş</value>
+  </data>
+  <data name="Fan_Mode" xml:space="preserve">
+    <value>Fan Modu</value>
+  </data>
+  <data name="Fan_Settings" xml:space="preserve">
+    <value>Fan Ayarları</value>
+  </data>
+  <data name="Fan_Speed" xml:space="preserve">
+    <value>Fan Hızı</value>
+  </data>
+  <data name="Fans" xml:space="preserve">
+    <value>Fanlar</value>
+  </data>
+  <data name="Fire_Ember" xml:space="preserve">
+    <value>Ateş Közü</value>
+  </data>
+  <data name="Fire_Ice" xml:space="preserve">
+    <value>Ateş ve Buz</value>
+  </data>
+  <data name="French" xml:space="preserve">
+    <value>Fransızca</value>
+  </data>
+  <data name="GPU_Fan" xml:space="preserve">
+    <value>GPU Fanı</value>
+  </data>
+  <data name="GPU_Mode" xml:space="preserve">
+    <value>GPU Modu</value>
+  </data>
+  <data name="GPU_Power_Limit" xml:space="preserve">
+    <value>GPU Güç Üst Sınırı</value>
+  </data>
+  <data name="GPU_power_limit_control_is_unavailable" xml:space="preserve">
+    <value>GPU güç üst sınırı denetimi şu anda kullanılamıyor.</value>
+  </data>
+  <data name="Game_Configuration" xml:space="preserve">
+    <value>Oyun Yapılandırması</value>
+  </data>
+  <data name="Game_Folder_Unavailable" xml:space="preserve">
+    <value>Oyun klasörü kullanılamıyor.</value>
+  </data>
+  <data name="Game_Library" xml:space="preserve">
+    <value>Oyun Kütüphanesi</value>
+  </data>
+  <data name="Games" xml:space="preserve">
+    <value>Oyunlar</value>
+  </data>
+  <data name="Gap" xml:space="preserve">
+    <value>Boşluk</value>
+  </data>
+  <data name="General" xml:space="preserve">
+    <value>Genel</value>
+  </data>
+  <data name="Glass" xml:space="preserve">
+    <value>Cam</value>
+  </data>
+  <data name="Glitch_Storm" xml:space="preserve">
+    <value>Glitch Fırtınası</value>
+  </data>
+  <data name="Grey" xml:space="preserve">
+    <value>Gri</value>
+  </data>
+  <data name="Gruvbox" xml:space="preserve">
+    <value>Gruvbox</value>
+  </data>
+  <data name="HUD_Scale" xml:space="preserve">
+    <value>HUD Ölçeği</value>
+  </data>
+  <data name="Hardware_Display_MUX" xml:space="preserve">
+    <value>Donanım Ekran MUX</value>
+  </data>
+  <data name="Heartbeat" xml:space="preserve">
+    <value>Kalp Atışı</value>
+  </data>
+  <data name="Hellfire_Red" xml:space="preserve">
+    <value>Cehennem Kırmızısı</value>
+  </data>
+  <data name="Hindi" xml:space="preserve">
+    <value>Hintçe</value>
+  </data>
+  <data name="Horizontal" xml:space="preserve">
+    <value>Yatay</value>
+  </data>
+  <data name="Horizontal_Position" xml:space="preserve">
+    <value>Yatay Konum</value>
+  </data>
+  <data name="Ice_Blue" xml:space="preserve">
+    <value>Buz Mavisi</value>
+  </data>
+  <data name="Install_Directory" xml:space="preserve">
+    <value>Kurulum Dizini</value>
+  </data>
+  <data name="Keyboard" xml:space="preserve">
+    <value>Klavye</value>
+  </data>
+  <data name="LCD_Overdrive" xml:space="preserve">
+    <value>LCD Overdrive</value>
+  </data>
+  <data name="Language" xml:space="preserve">
+    <value>Dil</value>
+  </data>
+  <data name="Language_English" xml:space="preserve">
+    <value>İngilizce</value>
+  </data>
+  <data name="Language_French" xml:space="preserve">
+    <value>Fransızca</value>
+  </data>
+  <data name="Language_Hindi" xml:space="preserve">
+    <value>Hintçe</value>
+  </data>
+  <data name="Language_Simplified_Chinese" xml:space="preserve">
+    <value>Basitleştirilmiş Çince</value>
+  </data>
+  <data name="Language_Spanish" xml:space="preserve">
+    <value>İspanyolca</value>
+  </data>
+  <data name="Language_Turkish" xml:space="preserve">
+    <value>Türkçe</value>
+  </data>
+  <data name="Later" xml:space="preserve">
+    <value>Daha Sonra</value>
+  </data>
+  <data name="Launch" xml:space="preserve">
+    <value>Başlat</value>
+  </data>
+  <data name="Launch_Arguments" xml:space="preserve">
+    <value>Başlatma Argümanları</value>
+  </data>
+  <data name="Launch_Target" xml:space="preserve">
+    <value>Başlatma Hedefi</value>
+  </data>
+  <data name="Launching" xml:space="preserve">
+    <value>Başlatma ve algılama</value>
+  </data>
+  <data name="Lava_Orange" xml:space="preserve">
+    <value>Lav Turuncusu</value>
+  </data>
+  <data name="Left" xml:space="preserve">
+    <value>Sol</value>
+  </data>
+  <data name="Light" xml:space="preserve">
+    <value>Açık</value>
+  </data>
+  <data name="Lighting" xml:space="preserve">
+    <value>Aydınlatma</value>
+  </data>
+  <data name="Lighting_Mode" xml:space="preserve">
+    <value>Aydınlatma Modu</value>
+  </data>
+  <data name="Lighting_Settings" xml:space="preserve">
+    <value>Aydınlatma Modu Ayarları</value>
+  </data>
+  <data name="Lightning_Storm" xml:space="preserve">
+    <value>Yıldırım Fırtınası</value>
+  </data>
+  <data name="Logo" xml:space="preserve">
+    <value>Logo</value>
+  </data>
+  <data name="Manual" xml:space="preserve">
+    <value>Manuel</value>
+  </data>
+  <data name="Matrix_Cascade" xml:space="preserve">
+    <value>Matrix Şelalesi</value>
+  </data>
+  <data name="Matrix_Green" xml:space="preserve">
+    <value>Matrix Yeşili</value>
+  </data>
+  <data name="Max" xml:space="preserve">
+    <value>Maks</value>
+  </data>
+  <data name="Max_CPU_Fan_RPM" xml:space="preserve">
+    <value>Maks. CPU Fan RPM</value>
+  </data>
+  <data name="Max_GPU_Fan_RPM" xml:space="preserve">
+    <value>Maks. GPU Fan RPM</value>
+  </data>
+  <data name="Measure" xml:space="preserve">
+    <value>Ölç</value>
+  </data>
+  <data name="Metrics" xml:space="preserve">
+    <value>Metrikler</value>
+  </data>
+  <data name="Midnight_Indigo" xml:space="preserve">
+    <value>Gece İndigosu</value>
+  </data>
+  <data name="Mode" xml:space="preserve">
+    <value>Mod</value>
+  </data>
+  <data name="N_0_Fan_Boost" xml:space="preserve">
+    <value>{0} fan artışı</value>
+  </data>
+  <data name="Name" xml:space="preserve">
+    <value>Ad</value>
+  </data>
+  <data name="Neon" xml:space="preserve">
+    <value>Neon</value>
+  </data>
+  <data name="Neon_Pulse" xml:space="preserve">
+    <value>Neon Nabız</value>
+  </data>
+  <data name="Neon_Wave" xml:space="preserve">
+    <value>Neon Dalgası</value>
+  </data>
+  <data name="No_games_found" xml:space="preserve">
+    <value>Oyun bulunamadı</value>
+  </data>
+  <data name="No_games_in_your_library" xml:space="preserve">
+    <value>Kütüphaneniz boş</value>
+  </data>
+  <data name="None" xml:space="preserve">
+    <value>Yok</value>
+  </data>
+  <data name="Nord" xml:space="preserve">
+    <value>Nord</value>
+  </data>
+  <data name="OK" xml:space="preserve">
+    <value>Tamam</value>
+  </data>
+  <data name="Ocean_Blue" xml:space="preserve">
+    <value>Okyanus Mavisi</value>
+  </data>
+  <data name="Off" xml:space="preserve">
+    <value>Kapalı</value>
+  </data>
+  <data name="On_AC" xml:space="preserve">
+    <value>Prize Takılı</value>
+  </data>
+  <data name="On_Battery" xml:space="preserve">
+    <value>Pilde</value>
+  </data>
+  <data name="Open" xml:space="preserve">
+    <value>Aç</value>
+  </data>
+  <data name="Open_Game_Folder" xml:space="preserve">
+    <value>Oyun klasörünü aç</value>
+  </data>
+  <data name="Optimus" xml:space="preserve">
+    <value>Optimus</value>
+  </data>
+  <data name="Orientation" xml:space="preserve">
+    <value>Yönelim</value>
+  </data>
+  <data name="Overlay" xml:space="preserve">
+    <value>Katman</value>
+  </data>
+  <data name="Overlay_Metric_Slots" xml:space="preserve">
+    <value>Katman Metrik Yuvaları</value>
+  </data>
+  <data name="Overlay_Settings" xml:space="preserve">
+    <value>Kaplama Ayarları</value>
+  </data>
+  <data name="Paint_on_Drag" xml:space="preserve">
+    <value>Sürükleyerek Boya</value>
+  </data>
+  <data name="Per_Key_Keyboard" xml:space="preserve">
+    <value>Tuş Başına Klavye</value>
+  </data>
+  <data name="Performance" xml:space="preserve">
+    <value>Performans</value>
+  </data>
+  <data name="Performance_Mode" xml:space="preserve">
+    <value>Performans Modu</value>
+  </data>
+  <data name="Plasma_Orb" xml:space="preserve">
+    <value>Plazma Küresi</value>
+  </data>
+  <data name="Police_Strobe" xml:space="preserve">
+    <value>Polis Çakarı</value>
+  </data>
+  <data name="Power_Limit" xml:space="preserve">
+    <value>Güç Sınırı</value>
+  </data>
+  <data name="Predator" xml:space="preserve">
+    <value>Predator</value>
+  </data>
+  <data name="Preset_Themes" xml:space="preserve">
+    <value>Hazır Temalar</value>
+  </data>
+  <data name="Primary_Executable" xml:space="preserve">
+    <value>Birincil Yürütülebilir Dosya</value>
+  </data>
+  <data name="Profile" xml:space="preserve">
+    <value>Profil</value>
+  </data>
+  <data name="Profile_Mode" xml:space="preserve">
+    <value>Profil Modu</value>
+  </data>
+  <data name="Quiet" xml:space="preserve">
+    <value>Sessiz</value>
+  </data>
+  <data name="Quit" xml:space="preserve">
+    <value>Çıkış</value>
+  </data>
+  <data name="RPM" xml:space="preserve">
+    <value>RPM</value>
+  </data>
+  <data name="Rainbow_Cycle" xml:space="preserve">
+    <value>Gökkuşağı Döngüsü</value>
+  </data>
+  <data name="Random_colors" xml:space="preserve">
+    <value>Rastgele renkler</value>
+  </data>
+  <data name="Reading_0" xml:space="preserve">
+    <value>{0} okunuyor...</value>
+  </data>
+  <data name="Ready" xml:space="preserve">
+    <value>Hazır.</value>
+  </data>
+  <data name="Refresh" xml:space="preserve">
+    <value>Yenile</value>
+  </data>
+  <data name="Remove" xml:space="preserve">
+    <value>Kaldır</value>
+  </data>
+  <data name="Remove_Game" xml:space="preserve">
+    <value>Oyunu Kaldır</value>
+  </data>
+  <data name="Request" xml:space="preserve">
+    <value>İstek</value>
+  </data>
+  <data name="Reset" xml:space="preserve">
+    <value>Sıfırla</value>
+  </data>
+  <data name="Reset_0_to_factory_power_settings_and_apply_them_now" xml:space="preserve">
+    <value>{0} modunu fabrika güç ayarlarına sıfırlayıp şimdi uygulamak ister misiniz?</value>
+  </data>
+  <data name="Reset_Apply" xml:space="preserve">
+    <value>Sıfırla ve Uygula</value>
+  </data>
+  <data name="Reset_Mode" xml:space="preserve">
+    <value>Modu Sıfırla</value>
+  </data>
+  <data name="Right" xml:space="preserve">
+    <value>Sağ</value>
+  </data>
+  <data name="Ripple" xml:space="preserve">
+    <value>Dalgalanma</value>
+  </data>
+  <data name="Rise" xml:space="preserve">
+    <value>Yükseliş</value>
+  </data>
+  <data name="Run_as_Administrator" xml:space="preserve">
+    <value>Yönetici Olarak Çalıştır</value>
+  </data>
+  <data name="Run_on_Startup" xml:space="preserve">
+    <value>Başlangıçta Çalıştır</value>
+  </data>
+  <data name="Sakura" xml:space="preserve">
+    <value>Sakura</value>
+  </data>
+  <data name="Sakura_Pink" xml:space="preserve">
+    <value>Sakura Pembesi</value>
+  </data>
+  <data name="Save" xml:space="preserve">
+    <value>Kaydet</value>
+  </data>
+  <data name="Saved_Disabled_tuning_sections_were_skipped" xml:space="preserve">
+    <value>Kaydedildi. Devre dışı ayar bölümleri atlandı.</value>
+  </data>
+  <data name="Scan_Directories" xml:space="preserve">
+    <value>Dizinleri Tara</value>
+  </data>
+  <data name="Scan_Folder" xml:space="preserve">
+    <value>Klasör Tara</value>
+  </data>
+  <data name="Scan_Now" xml:space="preserve">
+    <value>Şimdi Tara</value>
+  </data>
+  <data name="Search_games" xml:space="preserve">
+    <value>Oyun ara...</value>
+  </data>
+  <data name="Select_New" xml:space="preserve">
+    <value>Yeni oyunları seç</value>
+  </data>
+  <data name="Select_a_game_executable" xml:space="preserve">
+    <value>Oyun yürütülebilir dosyasını seçin</value>
+  </data>
+  <data name="Set_CPU_limits_and_time_limit_before_applying" xml:space="preserve">
+    <value>Uygulamadan önce CPU sınırlarını ve süre sınırını ayarlayın.</value>
+  </data>
+  <data name="Settings" xml:space="preserve">
+    <value>Ayarlar</value>
+  </data>
+  <data name="Show_CPU_Metrics" xml:space="preserve">
+    <value>CPU Ölçümlerini Göster</value>
+  </data>
+  <data name="Show_FPS" xml:space="preserve">
+    <value>FPS Göster</value>
+  </data>
+  <data name="Show_GPU_Metrics" xml:space="preserve">
+    <value>GPU Ölçümlerini Göster</value>
+  </data>
+  <data name="Show_Headers" xml:space="preserve">
+    <value>Başlıkları Göster</value>
+  </data>
+  <data name="Show_Labels" xml:space="preserve">
+    <value>Etiketleri Göster</value>
+  </data>
+  <data name="Show_graph" xml:space="preserve">
+    <value>Grafiği göster</value>
+  </data>
+  <data name="Slider" xml:space="preserve">
+    <value>Kaydırıcı</value>
+  </data>
+  <data name="Slot_0_2" xml:space="preserve">
+    <value>Yuva {0}</value>
+  </data>
+  <data name="Snake" xml:space="preserve">
+    <value>Yılan</value>
+  </data>
+  <data name="Software" xml:space="preserve">
+    <value>Yazılım</value>
+  </data>
+  <data name="Solar_Flare" xml:space="preserve">
+    <value>Güneş Patlaması</value>
+  </data>
+  <data name="Sort" xml:space="preserve">
+    <value>Sırala:</value>
+  </data>
+  <data name="Spanish" xml:space="preserve">
+    <value>İspanyolca</value>
+  </data>
+  <data name="Speed" xml:space="preserve">
+    <value>Hız</value>
+  </data>
+  <data name="Split" xml:space="preserve">
+    <value>Bölünmüş</value>
+  </data>
+  <data name="Starlight" xml:space="preserve">
+    <value>Yıldız Işığı</value>
+  </data>
+  <data name="Static" xml:space="preserve">
+    <value>Statik</value>
+  </data>
+  <data name="Stealth" xml:space="preserve">
+    <value>Gizli</value>
+  </data>
+  <data name="Steam" xml:space="preserve">
+    <value>Steam</value>
+  </data>
+  <data name="SteamGridDB_API_Key" xml:space="preserve">
+    <value>SteamGridDB API Anahtarı</value>
+  </data>
+  <data name="Style" xml:space="preserve">
+    <value>Stil</value>
+  </data>
+  <data name="Sunset_Orange" xml:space="preserve">
+    <value>Gün Batımı Turuncusu</value>
+  </data>
+  <data name="Sustained_Long_Power_PL1" xml:space="preserve">
+    <value>Sürekli güç (PL1)</value>
+  </data>
+  <data name="Sync_All_LEDs" xml:space="preserve">
+    <value>Tüm LED'leri eşitle</value>
+  </data>
+  <data name="Sync_All_Zones" xml:space="preserve">
+    <value>Tüm Bölgeleri Eşitle</value>
+  </data>
+  <data name="Sync_With_Keyboard" xml:space="preserve">
+    <value>Klavyeyle Eşitle</value>
+  </data>
+  <data name="Synthwave" xml:space="preserve">
+    <value>Synthwave</value>
+  </data>
+  <data name="Tactical_Amber" xml:space="preserve">
+    <value>Taktik Kehribar</value>
+  </data>
+  <data name="Temp" xml:space="preserve">
+    <value>Sıcaklık</value>
+  </data>
+  <data name="Text_Opacity" xml:space="preserve">
+    <value>Metin Opaklığı</value>
+  </data>
+  <data name="Theme" xml:space="preserve">
+    <value>Tema</value>
+  </data>
+  <data name="Theme_Format" xml:space="preserve">
+    <value>Tema: {0}</value>
+  </data>
+  <data name="Top" xml:space="preserve">
+    <value>Üst</value>
+  </data>
+  <data name="Toxic_Lime" xml:space="preserve">
+    <value>Toksik Limon</value>
+  </data>
+  <data name="Tuning" xml:space="preserve">
+    <value>Ayarlama</value>
+  </data>
+  <data name="Tuning_Settings" xml:space="preserve">
+    <value>İnce Ayar Ayarları</value>
+  </data>
+  <data name="Tuning_is_busy_Try_again_in_a_moment" xml:space="preserve">
+    <value>Ayarlar meşgul. Biraz sonra yeniden deneyin.</value>
+  </data>
+  <data name="Turbo" xml:space="preserve">
+    <value>Turbo</value>
+  </data>
+  <data name="Turbo_Time_Limit_Tau" xml:space="preserve">
+    <value>Turbo süresi (Tau)</value>
+  </data>
+  <data name="Turkish" xml:space="preserve">
+    <value>Türkçe</value>
+  </data>
+  <data name="USB_Power_Off_Charging" xml:space="preserve">
+    <value>Kapalıyken USB Şarjı</value>
+  </data>
+  <data name="USB_charging" xml:space="preserve">
+    <value>USB şarjı: —.</value>
+  </data>
+  <data name="Up" xml:space="preserve">
+    <value>Yukarı</value>
+  </data>
+  <data name="Update_Available" xml:space="preserve">
+    <value>Güncelleme Mevcut</value>
+  </data>
+  <data name="Vaporwave_Pink" xml:space="preserve">
+    <value>Vaporwave Pembesi</value>
+  </data>
+  <data name="Vertical" xml:space="preserve">
+    <value>Dikey</value>
+  </data>
+  <data name="Vertical_Position" xml:space="preserve">
+    <value>Dikey Konum</value>
+  </data>
+  <data name="White" xml:space="preserve">
+    <value>Beyaz</value>
+  </data>
+  <data name="WindowSubtitle_Format" xml:space="preserve">
+    <value> • {0}</value>
+  </data>
+  <data name="WindowTitle_Format" xml:space="preserve">
+    <value>PreySense • {0}</value>
+  </data>
+  <data name="Working_Directory" xml:space="preserve">
+    <value>Çalışma Dizini</value>
+  </data>
+  <data name="Zone_Keyboard" xml:space="preserve">
+    <value>Bölgeli Klavye</value>
+  </data>
+  <data name="Zoom" xml:space="preserve">
+    <value>Yakınlaştırma</value>
+  </data>
+  <data name="dGPU_Only" xml:space="preserve">
+    <value>Yalnızca dGPU</value>
+  </data>
+  <data name="iGPU_Only" xml:space="preserve">
+    <value>Yalnızca iGPU</value>
+  </data>
+  <data name="Remove_Slot" xml:space="preserve">
+    <value>Yuvayı Kaldır</value>
+  </data>
+  <data name="Turn_on_CPU_limits_GPU_limits_or_CPU_boost_first" xml:space="preserve">
+    <value>Önce CPU sınırlarını, GPU sınırlarını veya CPU boost'u açın.</value>
+  </data>
+  <data name="Tuning_is_unavailable_until_factory_defaults_are_ready" xml:space="preserve">
+    <value>Fabrika varsayılanları hazır olana kadar ayar kullanılamaz.</value>
+  </data>
+  <data name="Turbo_Key" xml:space="preserve">
+    <value>Turbo Tuşu</value>
+  </data>
+  <data name="AppTitle_Settings" xml:space="preserve">
+    <value>PreySense • Ayarlar</value>
+  </data>
+  <data name="AppTitle_Lighting" xml:space="preserve">
+    <value>PreySense • Aydınlatma</value>
+  </data>
+  <data name="AppTitle_Overlay" xml:space="preserve">
+    <value>PreySense • Kaplama</value>
+  </data>
+  <data name="AppTitle_Overlay_Settings" xml:space="preserve">
+    <value>PreySense • Kaplama Ayarları</value>
+  </data>
+  <data name="AppTitle_Games" xml:space="preserve">
+    <value>PreySense • Oyunlar</value>
+  </data>
+  <data name="AppTitle_Discover_Games" xml:space="preserve">
+    <value>PreySense • Oyunları Keşfet</value>
+  </data>
+  <data name="AppTitle_Fans" xml:space="preserve">
+    <value>PreySense • Fanlar</value>
+  </data>
+  <data name="AppTitle_Fan_Settings" xml:space="preserve">
+    <value>PreySense • Fan Ayarları</value>
+  </data>
+  <data name="AppTitle_Tuning" xml:space="preserve">
+    <value>PreySense • Ayar</value>
+  </data>
+  <data name="AppTitle_Tuning_Settings" xml:space="preserve">
+    <value>PreySense • Ayar Seçenekleri</value>
+  </data>
+  <data name="AppTitle_Lighting_Settings" xml:space="preserve">
+    <value>PreySense • Aydınlatma Ayarları</value>
+  </data>
+  <data name="AppTitle_Game_Configuration" xml:space="preserve">
+    <value>PreySense • Oyun Yapılandırması</value>
+  </data>
+  <data name="Tooltip_SteamGridDb_Api_Key" xml:space="preserve">
+    <value>SteamGridDB kapak araması için isteğe bağlı API anahtarı</value>
+  </data>
+  <data name="Tooltip_Clear_Artwork_Cache" xml:space="preserve">
+    <value>Önbellekteki oyun kapaklarını temizle</value>
+  </data>
+  <data name="Tooltip_Clear_Search" xml:space="preserve">
+    <value>Aramayı temizle</value>
+  </data>
+  <data name="Tooltip_Launch_Game" xml:space="preserve">
+    <value>Oyunu başlat</value>
+  </data>
+  <data name="Added_0" xml:space="preserve">
+    <value>{0} eklendi.</value>
+  </data>
+  <data name="Artwork_cache_cleared" xml:space="preserve">
+    <value>Kapak önbelleği temizlendi.</value>
+  </data>
+  <data name="Launched_0" xml:space="preserve">
+    <value>{0} başlatıldı.</value>
+  </data>
+  <data name="Could_not_launch_0" xml:space="preserve">
+    <value>{0} başlatılamadı.</value>
+  </data>
+  <data name="Remove_0_from_library" xml:space="preserve">
+    <value>'{0}' PreySense oyun kitaplığından kaldırılsın mı?</value>
+  </data>
+  <data name="Executable_filter" xml:space="preserve">
+    <value>Yürütülebilir (*.exe)|*.exe</value>
+  </data>
+  <data name="Could_not_read_the_current_CPU_boost_policy" xml:space="preserve">
+    <value>Geçerli CPU boost ilkesi okunamadı.</value>
+  </data>
+  <data name="Could_not_restore_the_previous_power_mode" xml:space="preserve">
+    <value>Önceki güç modu geri yüklenemedi.</value>
+  </data>
+  <data name="Previous_game_settings_could_not_be_fully_restored" xml:space="preserve">
+    <value>Önceki oyun ayarları tam olarak geri yüklenemedi.</value>
+  </data>
+  <data name="Could_not_apply_CPU_boost" xml:space="preserve">
+    <value>CPU boost uygulanamadı.</value>
+  </data>
+  <data name="Could_not_switch_Acer_mode" xml:space="preserve">
+    <value>Acer modu değiştirilemedi.</value>
+  </data>
+  <data name="Usage" xml:space="preserve">
+    <value>Kullanım</value>
+  </data>
+  <data name="Temperature" xml:space="preserve">
+    <value>Sıcaklık</value>
+  </data>
+  <data name="Clock" xml:space="preserve">
+    <value>Saat</value>
+  </data>
+  <data name="Voltage" xml:space="preserve">
+    <value>Voltaj</value>
+  </data>
+  <data name="Power" xml:space="preserve">
+    <value>Güç</value>
+  </data>
+  <data name="Memory" xml:space="preserve">
+    <value>Bellek</value>
+  </data>
+  <data name="Memory_Speed" xml:space="preserve">
+    <value>Bellek Hızı</value>
+  </data>
+  <data name="PerfCap" xml:space="preserve">
+    <value>PerfCap</value>
+  </data>
+  <data name="Charcoal" xml:space="preserve">
+    <value>Charcoal</value>
+  </data>
+  <data name="Graphite" xml:space="preserve">
+    <value>Graphite</value>
+  </data>
+  <data name="Midnight" xml:space="preserve">
+    <value>Midnight</value>
+  </data>
+  <data name="Mocha" xml:space="preserve">
+    <value>Mocha</value>
+  </data>
+  <data name="Cyberpunk" xml:space="preserve">
+    <value>Cyberpunk</value>
+  </data>
+  <data name="Terminal" xml:space="preserve">
+    <value>Terminal</value>
+  </data>
+  <data name="Amber" xml:space="preserve">
+    <value>Amber</value>
+  </data>
+  <data name="Ice" xml:space="preserve">
+    <value>Ice</value>
+  </data>
+  <data name="Minimal" xml:space="preserve">
+    <value>Minimal</value>
+  </data>
+  <data name="Match_Application" xml:space="preserve">
+    <value>Uygulamayla Eşleştir</value>
+  </data>
+  <data name="Import" xml:space="preserve">
+    <value>İçe aktar</value>
+  </data>
+  <data name="Import_All_Stores" xml:space="preserve">
+    <value>Tüm mağazalardan içe aktar</value>
+  </data>
+  <data name="Games_Empty_Library_Description" xml:space="preserve">
+    <value>Bir oyun ekleyin, klasör tarayın veya Steam, Epic Games, GOG ya da Xbox'tan içe aktarın.</value>
+  </data>
+  <data name="Game_Configuration_Open_Failed" xml:space="preserve">
+    <value>Oyun yapılandırması açılamadı.</value>
+  </data>
+  <data name="Check_for_Updates" xml:space="preserve">
+    <value>Güncellemeleri Denetle</value>
+  </data>
+  <data name="Quit_PreySense" xml:space="preserve">
+    <value>PreySense'ten Çık</value>
+  </data>
+  <data name="Update" xml:space="preserve">
+    <value>Güncelleme</value>
+  </data>
+  <data name="Update_Whats_New" xml:space="preserve">
+    <value>Yenilikler</value>
+  </data>
+  <data name="Update_View_Full_Notes" xml:space="preserve">
+    <value>Tüm sürüm notlarını görüntüle</value>
+  </data>
+  <data name="Update_Checking" xml:space="preserve">
+    <value>Güncellemeler denetleniyor...</value>
+  </data>
+  <data name="Update_Checking_Short" xml:space="preserve">
+    <value>Denetleniyor...</value>
+  </data>
+  <data name="Update_Checking_Subtitle" xml:space="preserve">
+    <value>En son kararlı sürüm için GitHub Releases ile bağlantı kuruluyor.</value>
+  </data>
+  <data name="Update_Up_To_Date" xml:space="preserve">
+    <value>PreySense güncel</value>
+  </data>
+  <data name="Update_Version_Is_Latest_0" xml:space="preserve">
+    <value>{0} en son kararlı sürümdür.</value>
+  </data>
+  <data name="Update_Check_Again" xml:space="preserve">
+    <value>Tekrar Denetle</value>
+  </data>
+  <data name="Update_Available_Subtitle" xml:space="preserve">
+    <value>PreySense'in daha yeni bir kararlı sürümü indirilmeye hazır.</value>
+  </data>
+  <data name="Update_Now" xml:space="preserve">
+    <value>Şimdi Güncelle</value>
+  </data>
+  <data name="Update_Downloading" xml:space="preserve">
+    <value>Güncelleme indiriliyor...</value>
+  </data>
+  <data name="Update_Verifying" xml:space="preserve">
+    <value>Paket doğrulanıyor...</value>
+  </data>
+  <data name="Update_Verifying_Short" xml:space="preserve">
+    <value>Doğrulanıyor...</value>
+  </data>
+  <data name="Update_Verifying_Subtitle" xml:space="preserve">
+    <value>Kurulumdan önce yürütülebilir dosya bütünlüğü denetleniyor.</value>
+  </data>
+  <data name="Update_Ready" xml:space="preserve">
+    <value>Kuruluma hazır</value>
+  </data>
+  <data name="Update_Ready_Subtitle" xml:space="preserve">
+    <value>PreySense düzgünce kapanacak, ayarlarınızı koruyacak ve güncellemeden sonra yeniden başlatılacaktır.</value>
+  </data>
+  <data name="Update_Restart_Install" xml:space="preserve">
+    <value>Yeniden Başlat ve Kur</value>
+  </data>
+  <data name="Update_Cancelled" xml:space="preserve">
+    <value>Güncelleme iptal edildi</value>
+  </data>
+  <data name="Update_Cancelled_Subtitle" xml:space="preserve">
+    <value>Mevcut PreySense kurulumunuz değiştirilmedi.</value>
+  </data>
+  <data name="Update_Failed" xml:space="preserve">
+    <value>Güncelleme başarısız</value>
+  </data>
+  <data name="Retry" xml:space="preserve">
+    <value>Yeniden Dene</value>
+  </data>
+  <data name="Update_Error_RateLimit" xml:space="preserve">
+    <value>GitHub istek sınırına ulaşıldı. Lütfen daha sonra tekrar deneyin.</value>
+  </data>
+  <data name="Update_Error_Server_0" xml:space="preserve">
+    <value>GitHub'a ulaşılamıyor ({0}).</value>
+  </data>
+  <data name="Update_Error_Offline" xml:space="preserve">
+    <value>GitHub'a bağlanılamadı. İnternet bağlantınızı kontrol edip tekrar deneyin.</value>
+  </data>
+  <data name="Update_Error_Generic" xml:space="preserve">
+    <value>Şu anda güncellemeler denetlenemiyor.</value>
+  </data>
+  <data name="Update_Error_NoAsset" xml:space="preserve">
+    <value>Uyumlu bir sürüm paketi bulunamadı.</value>
+  </data>
+  <data name="Update_Error_UntrustedUrl" xml:space="preserve">
+    <value>İndirme bağlantısı güvenilir bir GitHub HTTPS ana bilgisayarından değil.</value>
+  </data>
+  <data name="Update_Error_DiskSpace" xml:space="preserve">
+    <value>Güncellemeyi indirmek için yeterli boş disk alanı yok.</value>
+  </data>
+  <data name="Update_Error_DownloadFailed_0" xml:space="preserve">
+    <value>İndirme başarısız ({0}).</value>
+  </data>
+  <data name="Update_Error_Interrupted" xml:space="preserve">
+    <value>Güncelleme indirmesi kesintiye uğradı. Lütfen tekrar deneyin.</value>
+  </data>
+  <data name="Update_Error_DownloadGeneric" xml:space="preserve">
+    <value>Güncelleme paketi indirilemedi.</value>
+  </data>
+  <data name="Update_Error_NotReady" xml:space="preserve">
+    <value>İndirilen güncelleme paketi eksik veya doğrulanmamış.</value>
+  </data>
+  <data name="Update_Error_GameActive" xml:space="preserve">
+    <value>Şu anda bir oyun oturumu etkin. Güncellemeyi kurmadan önce oyunu kapatın.</value>
+  </data>
+  <data name="Update_Error_TargetExe" xml:space="preserve">
+    <value>Geçerli PreySense yürütülebilir dosya yolu belirlenemedi.</value>
+  </data>
+  <data name="Update_Error_ConfigFlush" xml:space="preserve">
+    <value>Güncellemeden önce yapılandırma kaydedilemedi. Kurulum iptal edildi.</value>
+  </data>
+  <data name="Update_Error_InstallLaunch" xml:space="preserve">
+    <value>Güncelleme yükleyicisi başlatılamadı.</value>
+  </data>
+  <data name="Update_Error_Shutdown" xml:space="preserve">
+    <value>PreySense kapatmaya hazırlanamadı.</value>
+  </data>
+  <data name="Update_Error_ElevationCancelled" xml:space="preserve">
+    <value>Yönetici izni iptal edildi. Mevcut kurulumunuz değiştirilmedi.</value>
+  </data>
+  <data name="Update_Error_Malformed" xml:space="preserve">
+    <value>GitHub'dan geçersiz sürüm meta verisi alındı.</value>
+  </data>
+  <data name="Update_Error_VerifyFailed" xml:space="preserve">
+    <value>İndirilen paket doğrulaması başarısız oldu.</value>
+  </data>
+  <data name="Games_Count_Singular_0" xml:space="preserve">
+    <value>{0} oyun</value>
+  </data>
+  <data name="Games_Count_Plural_0" xml:space="preserve">
+    <value>{0} oyun</value>
+  </data>
+  <data name="Games_Count_Filtered_0_of_1" xml:space="preserve">
+    <value>{0} / {1}</value>
+  </data>
+  <data name="No_matching_games" xml:space="preserve">
+    <value>Eşleşen oyun yok</value>
+  </data>
+  <data name="Try_a_different_search_term_or_clear_your_search_filter" xml:space="preserve">
+    <value>Farklı bir arama terimi deneyin veya arama filtresini temizleyin.</value>
+  </data>
+  <data name="Import_Selected" xml:space="preserve">
+    <value>Seçilen oyunları içe aktar</value>
+  </data>
+  <data name="Import_Selected_0" xml:space="preserve">
+    <value>Seçilen oyunları içe aktar ({0})</value>
+  </data>
+  <data name="Add_Selected_0" xml:space="preserve">
+    <value>Seçilenleri Ekle ({0})</value>
+  </data>
+  <data name="Add_one_or_more_folders_to_scan_for_games" xml:space="preserve">
+    <value>Oyun taramak için bir veya daha fazla klasör ekleyin.</value>
+  </data>
+  <data name="Click_Scan_Now_to_search_your_configured_folders" xml:space="preserve">
+    <value>Yapılandırılmış klasörlerinizi aramak için Şimdi Tara'ya tıklayın.</value>
+  </data>
+  <data name="Select_a_game_library_folder" xml:space="preserve">
+    <value>Bir oyun kütüphanesi klasörü seçin</value>
+  </data>
+  <data name="Add_at_least_one_folder_before_scanning" xml:space="preserve">
+    <value>Taramadan önce en az bir klasör ekleyin.</value>
+  </data>
+  <data name="Scanning_0_folders" xml:space="preserve">
+    <value>{0} klasör taranıyor...</value>
+  </data>
+  <data name="Scan_cancelled" xml:space="preserve">
+    <value>Tarama iptal edildi.</value>
+  </data>
+  <data name="Scan_failed_0" xml:space="preserve">
+    <value>Tarama başarısız: {0}</value>
+  </data>
+  <data name="Discovering_store_libraries" xml:space="preserve">
+    <value>Steam, Epic, GOG ve Xbox kütüphaneleri taranıyor...</value>
+  </data>
+  <data name="Store_import_cancelled" xml:space="preserve">
+    <value>Mağaza içe aktarımı iptal edildi.</value>
+  </data>
+  <data name="Store_import_failed_0" xml:space="preserve">
+    <value>Mağaza içe aktarımı başarısız: {0}</value>
+  </data>
+  <data name="Select_custom_artwork" xml:space="preserve">
+    <value>Özel görsel seç</value>
+  </data>
+  <data name="Image_files_filter" xml:space="preserve">
+    <value>Görüntü Dosyaları (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.ico)|*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.ico</value>
+  </data>
+  <data name="Select_install_directory" xml:space="preserve">
+    <value>Kurulum dizinini seç</value>
+  </data>
+  <data name="Select_primary_game_executable" xml:space="preserve">
+    <value>Birincil oyun yürütülebilir dosyasını seç</value>
+  </data>
+  <data name="Select_runtime_executable" xml:space="preserve">
+    <value>Çalışma zamanı yürütülebilir dosyasını seç</value>
+  </data>
+  <data name="Select_launch_target" xml:space="preserve">
+    <value>Başlatma hedefini seç</value>
+  </data>
+  <data name="Launch_targets_filter" xml:space="preserve">
+    <value>Başlatma Hedefleri (*.exe;*.lnk;*.url;*.bat;*.cmd)|*.exe;*.lnk;*.url;*.bat;*.cmd|Tüm Dosyalar (*.*)|*.*</value>
+  </data>
+  <data name="Select_working_directory" xml:space="preserve">
+    <value>Çalışma dizinini seç</value>
+  </data>
+  <data name="Display_Name_cannot_be_empty" xml:space="preserve">
+    <value>Görünen Ad boş olamaz.</value>
+  </data>
+  <data name="Failed_to_launch_game" xml:space="preserve">
+    <value>Oyun başlatılamadı.</value>
+  </data>
+  <data name="Invalid_power_mode" xml:space="preserve">
+    <value>Geçersiz güç modu.</value>
+  </data>
+  <data name="CPU_limits_are_out_of_range" xml:space="preserve">
+    <value>CPU sınırları aralık dışında.</value>
+  </data>
+  <data name="Choose_a_CPU_boost_option" xml:space="preserve">
+    <value>Bir CPU artırma seçeneği belirleyin.</value>
+  </data>
+  <data name="GPU_power_limit_is_out_of_range" xml:space="preserve">
+    <value>GPU güç sınırı aralık dışında.</value>
+  </data>
+  <data name="The_saved_CPU_profile_cannot_be_restored" xml:space="preserve">
+    <value>Kaydedilen CPU profili geri yüklenemiyor.</value>
+  </data>
+  <data name="Could_not_restore_the_previous_CPU_boost_policy" xml:space="preserve">
+    <value>Önceki CPU artırma ilkesi geri yüklenemedi.</value>
+  </data>
+  <data name="Game_Launcher" xml:space="preserve">
+    <value>Oyun Başlatıcı</value>
+  </data>
+  <data name="Game_Tuning" xml:space="preserve">
+    <value>Oyun Ayarları</value>
+  </data>
+  <data name="Open_Games" xml:space="preserve">
+    <value>Oyunları Aç</value>
+  </data>
+  <data name="Save_To_Game_Profile" xml:space="preserve">
+    <value>Oyun Profiline Kaydet</value>
+  </data>
+  <data name="Game_Profile_Saved" xml:space="preserve">
+    <value>Oyun profili kaydedildi.</value>
+  </data>
+  <data name="Game_Launch_Cancelled" xml:space="preserve">
+    <value>{0} başlatma işlemi iptal edildi.</value>
+  </data>
+  <data name="Game_Detection" xml:space="preserve">
+    <value>Oyun Algılama</value>
+  </data>
+  <data name="Launch_Options" xml:space="preserve">
+    <value>Başlatma Seçenekleri</value>
+  </data>
+  <data name="Additional_Executables" xml:space="preserve">
+    <value>Ek çalıştırılabilir dosyalar</value>
+  </data>
+  <data name="Add_Executable" xml:space="preserve">
+    <value>Çalıştırılabilir ekle</value>
+  </data>
+  <data name="Use_Primary_Executable" xml:space="preserve">
+    <value>Birincil çalıştırılabilir dosyayı kullan</value>
+  </data>
+  <data name="Optional" xml:space="preserve">
+    <value>İsteğe bağlı</value>
+  </data>
+  <data name="Temporary_session_tuning" xml:space="preserve">
+    <value>Kaydedilmedikçe değişiklikler yalnızca bu oturum için geçerlidir</value>
+  </data>
+  <data name="Store" xml:space="preserve">
+    <value>Mağaza</value>
+  </data>
+  <data name="Store_Standalone" xml:space="preserve">
+    <value>Bağımsız</value>
+  </data>
+  <data name="Add_to_Favorites" xml:space="preserve">
+    <value>Favorilere ekle</value>
+  </data>
+  <data name="Remove_from_Favorites" xml:space="preserve">
+    <value>Favorilerden kaldır</value>
+  </data>
+  <data name="Discovery_No_Installed_Games" xml:space="preserve">
+    <value>Yüklü oyun bulunamadı.</value>
+  </data>
+  <data name="Discovery_Found_One" xml:space="preserve">
+    <value>{0} oyun bulundu ({1} yeni).</value>
+  </data>
+  <data name="Discovery_Found_Many" xml:space="preserve">
+    <value>{0} oyun bulundu ({1} yeni).</value>
+  </data>
+  <data name="Store_Import_Partial_Failure" xml:space="preserve">
+    <value>Şu mağazalar denetlenemedi: {0}.</value>
+  </data>
+  <data name="Store_Steam" xml:space="preserve">
+    <value>Steam</value>
+  </data>
+  <data name="Store_Epic" xml:space="preserve">
+    <value>Epic Games</value>
+  </data>
+  <data name="Store_Gog" xml:space="preserve">
+    <value>GOG</value>
+  </data>
+  <data name="Store_Xbox" xml:space="preserve">
+    <value>Xbox</value>
+  </data>
+  <data name="Could_not_save_game_favorite" xml:space="preserve">
+    <value>Favori kaydedilemedi.</value>
+  </data>
+  <data name="Imported_Game_One" xml:space="preserve">
+    <value>{0} oyun içe aktarıldı.</value>
+  </data>
+  <data name="Imported_Games_Many" xml:space="preserve">
+    <value>{0} oyun içe aktarıldı.</value>
+  </data>
+  <data name="Name_A_Z" xml:space="preserve">
+    <value>Ad (A–Z)</value>
+  </data>
+  <data name="Recently_Added" xml:space="preserve">
+    <value>Son eklenenler</value>
+  </data>
+  <data name="Name_Z_A" xml:space="preserve">
+    <value>Ad (Z–A)</value>
+  </data>
+  <data name="Last_Played" xml:space="preserve">
+    <value>Son oynanan</value>
+  </data>
+  <data name="Favorites" xml:space="preserve">
+    <value>Favoriler</value>
+  </data>
+  <data name="Artwork" xml:space="preserve">
+    <value>Görsel</value>
+  </data>
+  <data name="Automatic_Artwork" xml:space="preserve">
+    <value>Otomatik Görsel</value>
+  </data>
+  <data name="Executable_Icon" xml:space="preserve">
+    <value>Yürütülebilir Simge</value>
+  </data>
+  <data name="SteamGridDB" xml:space="preserve">
+    <value>SteamGridDB</value>
+  </data>
+</root>

@@ -1,22 +1,33 @@
-using PreySense.Core.Configuration;
-using PreySense.Frontend.Controls;
+using System.ComponentModel;
 using System.Globalization;
-using System.Runtime.CompilerServices;
-using System.Windows;
-using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Documents;
-using System.Windows.Media;
+using PreySense.Core.Configuration;
+using PreySense.Frontend.Localization;
 
 namespace PreySense.Frontend.Services;
 
-public static class LocalizationService
+/// <summary>
+/// Central localization façade: RESX lookup, culture selection, and live binding refresh.
+/// </summary>
+public sealed class LocalizationService : INotifyPropertyChanged
 {
-    private static readonly string[] TitlePrefixes = ["PreySense • ", "PreySense — ", " • ", " — "];
-    private static readonly ConditionalWeakTable<DependencyObject, Dictionary<DependencyProperty, string>> Originals = new();
+    public static LocalizationService Instance { get; } = new();
 
-    public static string CurrentLanguage { get; private set; } = "en-US";
-    public static int LanguageIndex => Math.Max(0, Array.IndexOf(UiText.Languages, CurrentLanguage));
+    public static readonly string[] Languages =
+    [
+        "en-US", "zh-CN", "hi-IN", "es-ES", "fr-FR", "tr-TR"
+    ];
+
+    private string _currentLanguage = "en-US";
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public event EventHandler? LanguageChanged;
+
+    public static string CurrentLanguage => Instance._currentLanguage;
+
+    public static int LanguageIndex => Math.Max(0, Array.IndexOf(Languages, CurrentLanguage));
+
+    /// <summary>Indexer for live XAML bindings.</summary>
+    public string this[string key] => Get(key);
 
     public static string Normalize(string? language)
     {
@@ -27,6 +38,7 @@ public static class LocalizationService
         if (language.StartsWith("es", StringComparison.OrdinalIgnoreCase)) return "es-ES";
         if (language.StartsWith("fr", StringComparison.OrdinalIgnoreCase)) return "fr-FR";
         if (language.StartsWith("tr", StringComparison.OrdinalIgnoreCase)) return "tr-TR";
+        if (language.StartsWith("en", StringComparison.OrdinalIgnoreCase)) return "en-US";
         return "en-US";
     }
 
@@ -35,166 +47,70 @@ public static class LocalizationService
         string saved = ConfigurationService.Instance.GetCurrent().General.Language;
         if (string.IsNullOrWhiteSpace(saved))
             saved = CultureInfo.CurrentUICulture.Name;
-        CurrentLanguage = Normalize(saved);
-        ApplyCulture();
-        EventManager.RegisterClassHandler(typeof(Window), FrameworkElement.LoadedEvent,
-            new RoutedEventHandler((sender, _) => LocalizeWindow((Window)sender)));
+        SetLanguage(saved, persist: false);
     }
+
+    public static string Get(string? key)
+    {
+        if (string.IsNullOrEmpty(key))
+            return string.Empty;
+        return Strings.Get(key);
+    }
+
+    public static string Format(string key, params object?[] args)
+        => string.Format(CultureInfo.CurrentUICulture, Get(key), args);
+
+    /// <summary>Builds a window title as "PreySense • {page}".</summary>
+    public static string WindowTitle(string pageKey)
+        => Format(nameof(Strings.WindowTitle_Format), Get(pageKey));
+
+    /// <summary>Builds a subtitle suffix as " • {page}".</summary>
+    public static string WindowSubtitle(string pageKey)
+        => Format(nameof(Strings.WindowSubtitle_Format), Get(pageKey));
 
     public static void SetLanguage(string language, bool persist = true)
+        => Instance.SetLanguageCore(language, persist);
+
+    private void SetLanguageCore(string language, bool persist)
     {
         string normalized = Normalize(language);
-        if (normalized == CurrentLanguage)
+        bool changed = normalized != _currentLanguage
+            || !string.Equals(CultureInfo.CurrentUICulture.Name, normalized, StringComparison.OrdinalIgnoreCase);
+
+        _currentLanguage = normalized;
+        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(normalized);
+        // Intentionally do not change CurrentCulture — telemetry/number formatting stays invariant/user-regional.
+
+        if (persist)
+            ConfigurationService.Instance.ScheduleUpdate(cfg => cfg.General.Language = _currentLanguage);
+
+        if (!changed)
             return;
-        CurrentLanguage = normalized;
-        ApplyCulture();
-        if (!persist)
+
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(string.Empty));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs("Item[]"));
+        LanguageChanged?.Invoke(this, EventArgs.Empty);
+
+        var app = System.Windows.Application.Current;
+        // Window language refresh must stay on the WPF dispatcher; skip when called off-thread
+        // (tests / background) — PropertyChanged still updates bound loc strings.
+        if (app is null || !app.Dispatcher.CheckAccess())
             return;
-        ConfigurationService.Instance.Update(cfg => cfg.General.Language = CurrentLanguage);
-        if (Application.Current == null)
-            return;
-        var viewModels = new HashSet<ViewModels.MainViewModel>();
-        foreach (Window window in Application.Current.Windows)
+
+        foreach (System.Windows.Window window in app.Windows)
         {
-            LocalizeWindow(window);
-            if (window.DataContext is ViewModels.MainViewModel vm)
-                viewModels.Add(vm);
-        }
-        foreach (var vm in viewModels) vm.RefreshLocalizedText();
-    }
-
-    public static string Translate(string? text)
-    {
-        if (string.IsNullOrEmpty(text) || CurrentLanguage == "en-US")
-            return text ?? string.Empty;
-
-        IReadOnlyDictionary<string, string>? table = UiText.For(CurrentLanguage);
-        if (table == null)
-            return text;
-        if (table.TryGetValue(text, out string? translated))
-            return translated;
-
-        foreach (string prefix in TitlePrefixes)
-        {
-            if (!text.StartsWith(prefix, StringComparison.Ordinal))
-                continue;
-            string rest = text[prefix.Length..];
-            if (table.TryGetValue(rest, out string? page))
-                return prefix + page;
-        }
-
-        return text;
-    }
-
-    public static string Format(string template, params object?[] args)
-        => string.Format(CultureInfo.CurrentUICulture, Translate(template), args);
-
-    public static void LocalizeWindow(Window window)
-    {
-        window.Language = System.Windows.Markup.XmlLanguage.GetLanguage(CurrentLanguage);
-        Apply(window, Window.TitleProperty);
-        if (window.Content is DependencyObject content)
-            LocalizeTree(content);
-
-        var combos = new List<ComboBox>();
-        if (window.Content is DependencyObject root)
-            CollectCombos(root, combos);
-        foreach (ComboBox combo in combos)
-        {
-            if (combo.ItemsSource != null && combo.Items.Count > 0)
-                combo.Items.Refresh();
+            window.Language = System.Windows.Markup.XmlLanguage.GetLanguage(_currentLanguage);
+            RefreshComboItemTemplates(window);
         }
     }
 
-    private static void ApplyCulture()
+    private static void RefreshComboItemTemplates(System.Windows.DependencyObject root)
     {
-        CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo(CurrentLanguage);
-    }
+        if (root is System.Windows.Controls.ComboBox combo && combo.ItemsSource != null && combo.Items.Count > 0)
+            combo.Items.Refresh();
 
-    private static void CollectCombos(DependencyObject element, List<ComboBox> combos)
-    {
-        if (element is ComboBox combo)
-            combos.Add(combo);
-        int children = VisualTreeHelper.GetChildrenCount(element);
-        for (int i = 0; i < children; i++)
-            CollectCombos(VisualTreeHelper.GetChild(element, i), combos);
-    }
-
-    private static void LocalizeTree(DependencyObject? element)
-    {
-        if (element == null) return;
-        Apply(element, System.Windows.Automation.AutomationProperties.NameProperty);
-
-        switch (element)
-        {
-            case SettingSwitchRow row:
-                Apply(row, SettingSwitchRow.TitleProperty);
-                Apply(row, SettingSwitchRow.OnTextProperty); Apply(row, SettingSwitchRow.OffTextProperty); return;
-            case SettingSliderRow slider:
-                Apply(slider, SettingSliderRow.TitleProperty); break;
-            case SettingDropdownRow row:
-                Apply(row, SettingDropdownRow.TitleProperty); break;
-            case SettingActionRow row:
-                Apply(row, SettingActionRow.TitleProperty); Apply(row, SettingActionRow.ActionTextProperty); return;
-            case SettingValueRow row:
-                Apply(row, SettingValueRow.TitleProperty); return;
-            case WindowTitleBar bar:
-                Apply(bar, WindowTitleBar.TitleProperty);
-                Apply(bar, WindowTitleBar.SubtitleProperty);
-                if (bar.Actions is DependencyObject actions)
-                    LocalizeTree(actions);
-                return;
-            case LabeledTabSwitcher tabs:
-                Apply(tabs, LabeledTabSwitcher.LeftTextProperty); Apply(tabs, LabeledTabSwitcher.RightTextProperty); return;
-            case ComboBox combo:
-                if (combo.ItemsSource == null)
-                {
-                    foreach (object? item in combo.Items)
-                        if (item is DependencyObject d)
-                            LocalizeTree(d);
-                }
-                break;
-            case TextBlock text:
-                if (text.Inlines.Count > 1)
-                    LocalizeInlines(text.Inlines);
-                else if (!BindingOperations.IsDataBound(text, TextBlock.TextProperty))
-                    Apply(text, TextBlock.TextProperty);
-                break;
-            case HeaderedContentControl header when !BindingOperations.IsDataBound(header, HeaderedContentControl.HeaderProperty):
-                Apply(header, HeaderedContentControl.HeaderProperty); break;
-            case ContentControl content when !BindingOperations.IsDataBound(content, ContentControl.ContentProperty):
-                Apply(content, ContentControl.ContentProperty); break;
-        }
-
-        int children = VisualTreeHelper.GetChildrenCount(element);
-        for (int i = 0; i < children; i++)
-            LocalizeTree(VisualTreeHelper.GetChild(element, i));
-    }
-
-    private static void LocalizeInlines(InlineCollection inlines)
-    {
-        // Setting Run.Text bumps the inline generation. Snapshot first so the enumerator stays valid.
-        var snapshot = new Inline[inlines.Count];
-        inlines.CopyTo(snapshot, 0);
-        foreach (Inline inline in snapshot)
-        {
-            if (inline is Run run && !BindingOperations.IsDataBound(run, Run.TextProperty))
-                Apply(run, Run.TextProperty);
-            else if (inline is Span span)
-                LocalizeInlines(span.Inlines);
-        }
-    }
-
-    private static void Apply(DependencyObject target, DependencyProperty property)
-    {
-        if (BindingOperations.IsDataBound(target, property) || target.GetValue(property) is not string current || string.IsNullOrWhiteSpace(current))
-            return;
-        var properties = Originals.GetOrCreateValue(target);
-        if (!properties.TryGetValue(property, out string? original))
-        {
-            original = current;
-            properties[property] = original;
-        }
-        target.SetCurrentValue(property, Translate(original));
+        int count = System.Windows.Media.VisualTreeHelper.GetChildrenCount(root);
+        for (int i = 0; i < count; i++)
+            RefreshComboItemTemplates(System.Windows.Media.VisualTreeHelper.GetChild(root, i));
     }
 }

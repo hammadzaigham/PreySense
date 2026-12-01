@@ -89,7 +89,7 @@ namespace PreySense.Frontend.ViewModels
                 return;
 
             PersistSessionSettingsSnapshot(
-                (byte)ActivePowerMode,
+                _exclusiveGameSession.CapturedGlobalConfig?.PowerMode ?? ActivePowerMode,
                 IsAutoRefreshRateEnabled,
                 IsBatteryLimitEnabled,
                 ProfileManager.SourceProfileMode(AcPowerModeIndex),
@@ -104,7 +104,7 @@ namespace PreySense.Frontend.ViewModels
             if (_disposed || _isRestoringSession)
                 return;
 
-            byte activeMode = (byte)ActivePowerMode;
+            byte activeMode = _exclusiveGameSession.CapturedGlobalConfig?.PowerMode ?? ActivePowerMode;
             bool autoRefresh = IsAutoRefreshRateEnabled;
             bool batteryLimit = IsBatteryLimitEnabled;
             byte acMode = ProfileManager.SourceProfileMode(AcPowerModeIndex);

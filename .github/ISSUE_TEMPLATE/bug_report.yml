@@ -83,7 +83,7 @@ body:
     attributes:
       label: Logs & Configuration
       description: |
-        Attach or paste relevant lines from `%AppData%\PreySense\preysense.json` and logs (`debug.log` or files under `%AppData%\PreySense\`). Please redact any personal paths if needed.
+        Attach or paste relevant lines from `preysense.json` next to `PreySense.exe` (or your published output folder) and `debug.log` beside the executable (or `%LOCALAPPDATA%\PreySense\debug.log` if the install directory is not writable). Please redact personal paths and never paste SteamGridDB API keys.
         For antivirus reports, include the exact detection name, affected filename, release URL, and whether Windows Security blocked or quarantined it.
         For startup failures, include whether PreySense still opens manually and the Last Run Result for the PreySense task in Task Scheduler.
       render: text

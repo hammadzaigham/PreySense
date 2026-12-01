@@ -14,7 +14,7 @@
         MaxWidth="220"
         Height="40"
         SizeToContent="Width"
-        ResizeMode="NoResize">
+        ResizeMode="NoResize" xmlns:loc="clr-namespace:PreySense.Frontend.Services">
 
     <Border x:Name="ToastBorder"
             Background="{DynamicResource ToastSurfaceBrush}"
@@ -36,7 +36,7 @@
                   StrokeLineJoin="Round"
                   Fill="Transparent"
                   VerticalAlignment="Center"/>
-            <TextBlock x:Name="ModeLabel" Text="Balanced" Margin="9,0,0,0"
+            <TextBlock x:Name="ModeLabel" Text="{loc:Translate Balanced}" Margin="9,0,0,0"
                        Foreground="{DynamicResource TextPrimaryBrush}" TextAlignment="Center"
                        VerticalAlignment="Center" FontFamily="Segoe UI"
                        FontSize="{DynamicResource FontSizeBody}" FontWeight="Medium"/>

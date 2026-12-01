@@ -31,12 +31,9 @@ public partial class OverlaySettingsWindow : Window
         }, (pending, latest) => { foreach (var entry in latest) pending[entry.Key] = entry.Value; return pending; });
 
         InitializeComponent();
-        MaxHeight = Math.Max(400, SystemParameters.WorkArea.Height - 40);
         MaxWidth = Math.Max(460, SystemParameters.WorkArea.Width - 40);
-        UpdateScrollLimit();
         LoadSettings();
         _isInitializing = false;
-        Loaded += (_, _) => UpdateScrollLimit();
         IsVisibleChanged += (_, _) =>
         {
             if (!IsVisible) return;
@@ -44,17 +41,12 @@ public partial class OverlaySettingsWindow : Window
             try { LoadSettings(); }
             finally { _isInitializing = false; }
         };
-        Closed += async (_, _) => await _settingsWorker.StopAsync(drainPending: true);
-    }
-
-    private void UpdateScrollLimit()
-    {
-        if (OverlaySettingsTitleBar is null || OverlaySettingsScroll is null) return;
-        var available = new Size(double.IsNaN(Width) ? MaxWidth : Width, double.PositiveInfinity);
-        OverlaySettingsTitleBar.Measure(available);
-        double titleBarHeight = Math.Max(32, OverlaySettingsTitleBar.DesiredSize.Height);
-        OverlaySettingsScroll.MaxHeight = Math.Max(200, MaxHeight - titleBarHeight - 12);
-        InvalidateMeasure();
+        Closed += (_, _) =>
+        {
+            _settingsWorker.StopAsync(drainPending: true).GetAwaiter().GetResult();
+            try { ConfigurationService.Instance.Flush(); }
+            catch (Exception ex) { AppLogger.Error($"Overlay settings flush failed: {ex}"); }
+        };
     }
 
     private void LoadSettings()
@@ -64,6 +56,7 @@ public partial class OverlaySettingsWindow : Window
         int backgroundOpacityPercent = NormalizeSavedOpacity(overlay.BackgroundAlphaPercent);
         int textOpacityPercent = NormalizeSavedOpacity(overlay.TextAlphaPercent);
 
+        Controls.ThemeChoices.ConfigureOverlay(DropdownOverlayTheme);
         DropdownOverlayTheme.SelectedIndex = (int)overlay.Theme;
         DropdownOrientation.SelectedIndex = (int)overlay.Orientation;
         CheckShowFps.IsChecked = overlay.ShowFps;
@@ -101,7 +94,7 @@ public partial class OverlaySettingsWindow : Window
             await _settingsWorker.WhenIdleAsync();
             await Task.Run(() => ConfigurationService.Instance.Update(config => config.Overlay.ApplyTheme(theme)));
             LoadSettings();
-            HardwareOverlayManager.RefreshDisplayFlags();
+            HardwareOverlayManager.RefreshAppearance();
         }
         catch (Exception ex)
         {
@@ -111,9 +104,9 @@ public partial class OverlaySettingsWindow : Window
                 new CustomModalDialog
                 {
                     Owner = this,
-                    HeaderSubtitle = LocalizationService.Translate("Overlay Settings"),
+                    HeaderSubtitle = LocalizationService.Get("Overlay_Settings"),
                     Message = ex.Message,
-                    ConfirmText = LocalizationService.Translate("OK"),
+                    ConfirmText = LocalizationService.Get("OK"),
                     ShowCancelButton = false
                 }.ShowDialog();
         }

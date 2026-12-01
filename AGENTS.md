@@ -1,43 +1,63 @@
-# AGENTS.md
+# PreySense — Agent Instructions
 
-Repository guidance for AI coding agents working in `PreySense`.
+## Engineering
 
-## Hard Rules
+- Follow reference-driven-development for substantial changes. Consult docs/engineering-references.md before researching again.
+- Prefer simple native implementations, existing services and proven upstream techniques.
+- Use relevant skills and subagents selectively.
+- Preserve other agents' work and coordinate shared-file ownership.
+- Remove obsolete code and development-only compatibility. Base migration requirements on publicly released versions.
 
-### Build & Test Cadence
-- **Do NOT run `dotnet build` or `dotnet test` after every single edit.**
-- Batch edits first, use targeted `--filter` test runs only when needed, and reserve a full solution build/test for the end of a multi-file task or when explicitly requested.
+## Architecture
 
-## Project Layout
+- Core owns hardware, telemetry and configuration.
+- Frontend owns WPF views, view models and shared controls.
+- Overlay owns native performance rendering.
+- Keep hardware operations outside rendering and property getters.
+- Use demand-driven telemetry, deterministic cleanup and existing hardware services.
+- Preserve game-session restoration and hardware capability checks.
 
-- `PreySense.Core/` — Hardware abstraction, ACPI/WMI, telemetry, power modes, fans, lighting, and GPU control (`PreySense.Core/Gpu/`).
-- `PreySense.Frontend/` — WPF application shell (assembly `PreySense`): views, view models, reusable controls, styles, and UI services.
-- `PreySense.Overlay/` — Metrics overlay window and rendering.
-- `PreySense.Tests/` — Automated test suite.
-- `test_tools/` — Smoke test and verification scripts.
+## Configuration
 
-## Build, Test & Publish
+- Use ConfigurationService and one preysense.json beside the executable.
+- Preserve atomic persistence, coalesced writes and DPAPI-protected credentials.
+- No separate databases, secrets files, custom themes or redundant configuration systems.
+- See docs/configuration_json.md for the current schema and supported upgrade baseline.
 
-```powershell
-# Run full solution tests
-dotnet test PreySense.slnx -c Release
+## UI
 
-# Run test project directly
-dotnet test PreySense.Tests\PreySense.Tests.csproj -c Release
+- Read DESIGN.md before UI changes.
+- Reuse shared controls, semantic theme resources, Lucide icons and Motion.
+- Preserve native window lifecycle, dynamic sizing and keyboard/controller accessibility.
+- Use existing UiDebouncer for hardware writes.
+- Keep the approved Games, Game Launcher and Game Tuning behavior.
+- Do not reintroduce Xbox Game Bar widgets or IPC.
 
-# Run smoke test
-.\test_tools\Run.ps1 -SmokeTest
+## Localization
 
-# Publish running binary from repo root
-.github\publish.ps1
-```
+- Use RESX and LocalizationService exclusively.
+- Maintain all six supported languages.
+- Use stable semantic keys and preserve technical abbreviations.
+- Keep diagnostics in English.
+- See PreySense.Frontend/Localization/README.md.
 
-## UI Conventions
+## Validation
 
-Follow `PreySense.Frontend/README.md` for all frontend changes:
-- Keep hardware logic in `PreySense.Core`; keep hardware calls out of rendering and property getters.
-- Reuse `SettingSwitchRow`, `SettingDropdownRow`, `SettingSliderRow`, `SettingActionRow`, `SettingValueRow`, and `SettingCard`.
-- Use `DynamicResource` with `Styles/Colors.xaml` semantic tokens instead of hardcoding theme colors.
-- Use `UiDebouncer` for slider or text-input hardware writes (no one-off `DispatcherTimer` debouncers).
-- Ensure timers, hooks, event subscriptions, and native-backed services have explicit shutdown paths.
-- Do not re-apply unrelated subsystems during mode or lighting commits.
+- Validation should be proportional to the change:
+  - Labels, icons, colors: build and visual inspection
+  - Shared UI controls: focused tests
+  - Configuration changes: relevant persistence tests
+  - Hardware logic: targeted hardware and regression tests
+  - Major architecture changes: appropriate performance and regression tests
+  - Final release: full test suite, portable publish and smoke test
+- Batch edits. Run targeted tests as needed and the full Release suite after integration.
+- Use test_tools/UiAutomation.ps1 for elevated runtime verification.
+- Distinguish fixture, automated and live hardware results.
+- Never claim unperformed tests passed.
+- Preserve production configuration when publishing validation builds.
+
+## Release
+
+- Use the preysense-release-writing skill.
+- Describe changes relative to the last public release, not intermediate development work.
+- Do not publish without explicit authorization.

@@ -252,7 +252,7 @@ namespace PreySense
         {
             try
             {
-                var eventObj = e.NewEvent;
+                using var eventObj = e.NewEvent;
                 if (eventObj == null) return;
 
                 object? rawDetail = null;

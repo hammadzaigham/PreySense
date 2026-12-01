@@ -32,13 +32,34 @@ tmp/
 __pycache__/
 **/__pycache__/
 
-# Local reports, settings, firmware research, and development tools
-outputs/
+# Local settings and nested checkouts
 preysense.json
 preysense-linux/
 Throttlestop/
-tools/rea/
-tools/rw/
 .cursor/
 CURSOR.md
+
+# Generated agent / validation artifact trees
+.artifacts/
+.artifacts-final-store/
+outputs/
+window-lifecycle-audit/
+
+# Local reverse-engineering tool drop folders (relocated outside the repo when present)
+tools/rea/
+tools/rw/
+
+# Runtime validation captures and benchmark JSON
 test_tools/captures/
+test_tools/perf_results.json
+test_tools/memory_stability_results.json
+
+# Root one-shot validation / session reports (archive outside the repo)
+ELEVATED_VALIDATION_REPORT.md
+LOCALIZATION_VALIDATION.md
+PERFORMANCE_REPORT.md
+RELEASE_READINESS.md
+UPDATER_VALIDATION.md
+WHITE_FLASH_VALIDATION.md
+NAVIGATION_REPORT.json
+WINDOW_LIFECYCLE_MATRIX.csv

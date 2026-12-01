@@ -18,12 +18,21 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <AssemblyName>PreySense</AssemblyName>
+    <RootNamespace>PreySense.Frontend</RootNamespace>
     <TargetFramework>net10.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <ApplicationIcon>appicon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <NeutralLanguage>en-US</NeutralLanguage>
   </PropertyGroup>
+
+  <!-- Regenerate strongly typed Strings.Designer.cs from Strings.resx (no NuGet). -->
+  <Target Name="GenerateLocalizationDesigner" BeforeTargets="BeforeCompile" Inputs="Localization\Strings.resx" Outputs="Localization\Strings.Designer.cs">
+    <Exec Command="dotnet run --project &quot;$(MSBuildThisFileDirectory)..\tools\localization\GenerateDesigner\GenerateDesigner.csproj&quot; -c Release --no-launch-profile -- &quot;$(MSBuildThisFileDirectory)Localization&quot;"
+          WorkingDirectory="$(MSBuildThisFileDirectory).."
+          StandardOutputImportance="low" />
+  </Target>
 
 </Project>

@@ -8,12 +8,25 @@ namespace PreySense.Overlay
 {
     public partial class HardwareOverlay
     {
+        private void DrawOverlayText(Graphics graphics, string text, Font font, Brush brush, PointF origin, StringFormat format)
+        {
+            if (_outlineText)
+            {
+                graphics.DrawString(text, font, _outlineBrush, new PointF(origin.X - 1, origin.Y), format);
+                graphics.DrawString(text, font, _outlineBrush, new PointF(origin.X + 1, origin.Y), format);
+                graphics.DrawString(text, font, _outlineBrush, new PointF(origin.X, origin.Y - 1), format);
+                graphics.DrawString(text, font, _outlineBrush, new PointF(origin.X, origin.Y + 1), format);
+            }
+            graphics.DrawString(text, font, brush, origin, format);
+        }
+
         protected override void PerformPaint(PaintEventArgs e)
         {
             lock (_telemetryLock)
             {
                 float sc = GetScale();
-                var layout = ComputeOverlayLayout(sc);
+                var layout = _pendingPaintLayout ?? ComputeOverlayLayout(sc);
+                _pendingPaintLayout = null;
                 int padY = layout.PadY;
                 int innerPadY = layout.InnerPadY;
                 bool showFps = layout.ShowFps;
@@ -50,14 +63,15 @@ namespace PreySense.Overlay
 
                 if (showFps)
                 {
-                    using var glyphs = CreateFpsGlyphs(fpsBold);
-                    RectangleF bounds = glyphs.GetBounds();
+                    EnsureFpsGlyphs(fpsBold, sc);
+                    RectangleF bounds = _cachedFpsBounds;
                     Rectangle panel = layout.FpsPanelRect;
-                    using var translation = new Matrix();
-                    translation.Translate(panel.Left + (panel.Width - bounds.Width) / 2f - bounds.Left,
-                        panel.Top + (panel.Height - bounds.Height) / 2f - bounds.Top);
-                    glyphs.Transform(translation);
-                    g.FillPath(_gpuBrush, glyphs);
+                    float dx = panel.Left + (panel.Width - bounds.Width) / 2f - bounds.Left;
+                    float dy = panel.Top + (panel.Height - bounds.Height) / 2f - bounds.Top;
+                    g.TranslateTransform(dx, dy);
+                    if (_outlineText) g.DrawPath(_outlinePen, _cachedFpsGlyphs!);
+                    g.FillPath(_themedColors ? _cpuBrush : _gpuBrush, _cachedFpsGlyphs!);
+                    g.TranslateTransform(-dx, -dy);
                 }
 
                 // Precompute column X offsets from auto-sized column widths
@@ -88,7 +102,7 @@ namespace PreySense.Overlay
                         if (header is null) continue;
                         float headerW = g.MeasureString(header, font, 1000, sf).Width;
                         float headerX = colXOffsets[c] + (layout.ValueWidths[c] - headerW) / 2f;
-                        g.DrawString(header, font, hasCpu ? _cpuBrush : _gpuBrush, new PointF(headerX, textY), sf);
+                        DrawOverlayText(g, header, font, _themedColors ? _labelBrush : hasCpu ? _cpuBrush : _gpuBrush, new PointF(headerX, textY), sf);
                     }
                 }
 
@@ -114,7 +128,7 @@ namespace PreySense.Overlay
                         int padsX = S(sc, BasePadX) + S(sc, BaseInnerPadX);
                         float labelContentW = Math.Max(labelW, columnsStartX - leftX - 2 * padsX - S(sc, 6));
                         float labelX = leftX + (labelContentW - labelW) / 2f;
-                        g.DrawString(metricLabel, font, metricIsGpu ? _gpuBrush : _cpuBrush, new PointF(labelX, bandTextY), sf);
+                        DrawOverlayText(g, metricLabel, font, _themedColors ? _labelBrush : metricIsGpu ? _gpuBrush : _cpuBrush, new PointF(labelX, bandTextY), sf);
                     }
                 }
                 else if (layout.ShowHeaders && !layout.VerticalLayout)
@@ -132,28 +146,31 @@ namespace PreySense.Overlay
                         }
                         int bandTextY = textY + layout.RowOffsets[r];
                         if (hasCpu && !hasGpu)
-                            g.DrawString("CPU", font, _cpuBrush, new PointF(leftX, bandTextY), sf);
+                            DrawOverlayText(g, "CPU", font, _themedColors ? _labelBrush : _cpuBrush, new PointF(leftX, bandTextY), sf);
                         else if (hasGpu && !hasCpu)
-                            g.DrawString("GPU", font, _gpuBrush, new PointF(leftX, bandTextY), sf);
+                            DrawOverlayText(g, "GPU", font, _themedColors ? _labelBrush : _gpuBrush, new PointF(leftX, bandTextY), sf);
                     }
                 }
 
                 // Metric values: centered in vertical chips, left-aligned in horizontal columns.
-                foreach (var cell in layout.Cells)
+                for (int i = 0; i < layout.Cells.Count; i++)
                 {
+                    var cell = layout.Cells[i];
                     int bandOffsetY = layout.RowOffsets[cell.Row];
                     int bandTextY = textY + bandOffsetY;
                     int cellX = colXOffsets[cell.Col];
-                    var (metric, isGpu) = ResolveSlotMetric(cell.Slot);
-                    var brush = isGpu ? _gpuBrush : _cpuBrush;
-                    var metricText = GetMetricText(metric, isGpu);
+                    var (_, isGpu) = ResolveSlotMetric(cell.Slot);
+                    var brush = layout.VerticalLayout && HasGraph(cell)
+                        ? (isGpu ? _gpuGraphBrush : _cpuGraphBrush)
+                        : (isGpu ? _gpuBrush : _cpuBrush);
+                    var metricText = _cachedCellTexts[i];
                     float drawX = cellX;
                     if (layout.VerticalLayout)
                     {
-                        float valueW = MeasureOrDrawMetric(g, metricText);
+                        float valueW = _cachedCellValueWidths[i];
                         drawX = cellX + (layout.ValueWidths[cell.Col] - valueW) / 2f;
                     }
-                    MeasureOrDrawMetric(g, metricText, brush, new PointF(drawX, bandTextY));
+                    DrawMetric(g, metricText, brush, new PointF(drawX, bandTextY), _cachedCellUnitOffsets[i]);
                     if (!layout.VerticalLayout && HasGraph(cell))
                     {
                         int graphX = cellX + layout.ValueWidths[cell.Col] + layout.EntryGap;
@@ -161,19 +178,20 @@ namespace PreySense.Overlay
                         int graphY = metricsOriginY + bandOffsetY + padY + (S(sc, BaseLineHeight) - graphHeight) / 2;
                         var graphBounds = new Rectangle(graphX, graphY,
                             S(sc, GraphWidth), graphHeight);
-                        DrawGraph(g, graphBounds, [cell], fillBrush, sc);
+                        DrawGraph(g, graphBounds, cell, fillBrush, sc);
                     }
                 }
 
                 if (layout.VerticalLayout)
                 {
-                    foreach (var row in layout.Cells.Where(HasGraph).GroupBy(cell => cell.Row))
+                    for (int r = 0; r < rowCount; r++)
                     {
-                        int graphY = metricsOriginY + layout.RowOffsets[row.Key]
+                        if (!HasGraphInRow(layout.Cells, r)) continue;
+                        int graphY = metricsOriginY + layout.RowOffsets[r]
                             + S(sc, BaseLineHeight) + 2 * padY + layout.EntryGap;
                         var graphBounds = new Rectangle(layout.TextPanelRect.Left, graphY,
                             layout.TextPanelRect.Width, S(sc, GraphHeight));
-                        DrawGraph(g, graphBounds, row, fillBrush, sc);
+                        DrawGraphRow(g, graphBounds, layout.Cells, r, fillBrush, sc);
                     }
                 }
             }
@@ -202,7 +220,6 @@ namespace PreySense.Overlay
             int radius = Math.Min(S(sc, _cornerRadius), Math.Min(rect.Width, rect.Height) / 2);
             if (radius > 0)
             {
-                g.FillRoundedRectangle(fillBrush, rect, radius);
                 _clipPath.Reset();
                 int diameter = Math.Max(1, radius * 2);
                 _clipPath.AddArc(rect.X, rect.Y, diameter, diameter, 180, 90);
@@ -210,6 +227,7 @@ namespace PreySense.Overlay
                 _clipPath.AddArc(rect.Right - diameter, rect.Bottom - diameter, diameter, diameter, 0, 90);
                 _clipPath.AddArc(rect.X, rect.Bottom - diameter, diameter, diameter, 90, 90);
                 _clipPath.CloseAllFigures();
+                g.FillPath(fillBrush, _clipPath);
                 g.SetClip(_clipPath);
             }
             else
@@ -237,6 +255,23 @@ namespace PreySense.Overlay
             _unitFont = new Font("Bahnschrift SemiBold", (BaseFontSize - 1f) * sc, FontStyle.Regular, GraphicsUnit.Pixel);
             _fpsBold = new Font("Bahnschrift", (BaseLineHeight * 2 + BaseLineSpacing) * sc / 1.15f, FontStyle.Bold, GraphicsUnit.Pixel);
             _lastScale = sc;
+        }
+
+        private GraphicsPath? _cachedFpsGlyphs;
+        private RectangleF _cachedFpsBounds;
+        private int _cachedFpsValue = int.MinValue;
+        private float _cachedFpsScale;
+
+        private void EnsureFpsGlyphs(Font font, float sc)
+        {
+            if (_cachedFpsGlyphs != null && _currentFps == _cachedFpsValue && sc == _cachedFpsScale)
+                return;
+
+            _cachedFpsGlyphs?.Dispose();
+            _cachedFpsGlyphs = CreateFpsGlyphs(font);
+            _cachedFpsBounds = _cachedFpsGlyphs.GetBounds();
+            _cachedFpsValue = _currentFps;
+            _cachedFpsScale = sc;
         }
 
         private GraphicsPath CreateFpsGlyphs(Font font)
@@ -289,23 +324,30 @@ namespace PreySense.Overlay
                 : (text, "");
         }
 
-        private float MeasureOrDrawMetric(Graphics g, (string Value, string Unit) text, Brush? brush = null,
-            PointF origin = default)
+        private float MeasureMetricWidth(Graphics g, (string Value, string Unit) text, out float unitOffset)
         {
             var format = StringFormat.GenericTypographic;
             float valueWidth = g.MeasureString(text.Value, _font!, 1000, format).Width;
-            if (brush != null)
-                g.DrawString(text.Value, _font!, brush, origin, format);
-
-            if (text.Unit.Length == 0) return valueWidth;
+            if (text.Unit.Length == 0)
+            {
+                unitOffset = 0f;
+                return valueWidth;
+            }
 
             bool rpm = text.Unit == "RPM";
             var unitFont = rpm ? _rpmFont! : _unitFont!;
-            float unitOffset = valueWidth + (rpm ? 2f * _lastScale : 0.5f * _font!.Size / 11f);
-            if (brush != null)
-                g.DrawString(text.Unit, unitFont, brush, new PointF(origin.X + unitOffset, origin.Y), format);
-
+            unitOffset = valueWidth + (rpm ? 2f * _lastScale : 0.5f * _font!.Size / 11f);
             return unitOffset + g.MeasureString(text.Unit, unitFont, 1000, format).Width;
+        }
+
+        private void DrawMetric(Graphics g, (string Value, string Unit) text, Brush brush, PointF origin, float unitOffset)
+        {
+            var format = StringFormat.GenericTypographic;
+            DrawOverlayText(g, text.Value, _font!, brush, origin, format);
+            if (text.Unit.Length == 0) return;
+
+            var unitFont = text.Unit == "RPM" ? _rpmFont! : _unitFont!;
+            DrawOverlayText(g, text.Unit, unitFont, brush, new PointF(origin.X + unitOffset, origin.Y), format);
         }
 
         private static readonly object MeasureLock = new();

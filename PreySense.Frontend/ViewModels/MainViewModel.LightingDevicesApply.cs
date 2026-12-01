@@ -89,8 +89,7 @@ public partial class MainViewModel
                         if (_disposed) return false;
                         // The four-zone editor owns this keyboard through Lighting.Keyboard. An old
                         // device profile must not overwrite the settings just restored by that path.
-                        if (useLegacyEditors && device is { Kind: "Keyboard", Leds.Count: 4 } && _hw.IsRgbAvailable) continue;
-                        if (useLegacyEditors && IsLogoLightingKind(device) && _hw.IsCoverLightingAvailable) continue;
+                        if (ShouldSkipDeviceForLegacyEditor(device, useLegacyEditors)) continue;
                         var settings = profiles.TryGetValue(device.Id, out var saved) ? saved : new DeviceLightingConfig();
                         try
                         {
@@ -149,6 +148,11 @@ public partial class MainViewModel
     private bool HasFourZoneKeyboard(IReadOnlyList<LightingDeviceInfo> devices) =>
         devices.Any(device => device is { Kind: "Keyboard", Leds.Count: 4 }) && _hw.IsRgbAvailable;
 
+    private bool ShouldSkipDeviceForLegacyEditor(LightingDeviceInfo device, bool useLegacyEditors) =>
+        useLegacyEditors
+        && ((device is { Kind: "Keyboard", Leds.Count: 4 } && _hw.IsRgbAvailable)
+            || (IsLogoLightingKind(device) && _hw.IsCoverLightingAvailable));
+
     // Returns true if an Acer HID write can affect the four-zone keyboard's timeout.
     internal bool ReapplyExtendedModeLighting(bool includeOtherHotkeyProfiles = true)
     {
@@ -164,8 +168,7 @@ public partial class MainViewModel
                 if (_disposed) return false;
                 // Keep the same single authoritative profile as startup. A stale extended
                 // profile must not replace the four-zone or cover editor's current choice.
-                if (useLegacyEditors && device is { Kind: "Keyboard", Leds.Count: 4 } && _hw.IsRgbAvailable) continue;
-                if (useLegacyEditors && IsLogoLightingKind(device) && _hw.IsCoverLightingAvailable) continue;
+                if (ShouldSkipDeviceForLegacyEditor(device, useLegacyEditors)) continue;
                 var settings = lighting.Devices.TryGetValue(device.Id, out var saved) ? saved : new DeviceLightingConfig();
                 bool shouldRestore = ModeKeyLighting.IsFollowMode(settings.Mode)
                     || (settings.SyncWithKeyboard && (lighting.Keyboard.EffectTag.Equals("MODE", StringComparison.OrdinalIgnoreCase)

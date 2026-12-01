@@ -14,8 +14,7 @@ public class PopupGlassBackdropTests
     public void ExistingClosedPopup_UsesTheNewThemeBeforeItsFirstOpening()
     {
         if (!ThemeManager.IsGlassSupported) Assert.Inconclusive("Desktop Acrylic requires Windows 11 22621 or newer.");
-        Exception? failure = null;
-        var thread = new Thread(() =>
+        WpfTestApplication.Invoke(() =>
         {
             var previous = ThemeManager.CurrentTheme;
             var shadow = new DropShadowEffect();
@@ -40,16 +39,11 @@ public class PopupGlassBackdropTests
                 PopupGlassBackdrop.RefreshTheme();
                 Assert.IsTrue(popup.AllowsTransparency, "Disabled attached behavior must stop changing the popup.");
             }
-            catch (Exception ex) { failure = ex; }
             finally
             {
                 PopupGlassBackdrop.SetEnable(popup, false);
                 ThemeManager.Apply(previous, persist: false);
             }
         });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(10)));
-        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
     }
 }

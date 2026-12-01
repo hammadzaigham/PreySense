@@ -68,19 +68,20 @@ public sealed record LightingDeviceInfo(string Id, string Name, string Kind,
     public bool IsLightBar => Kind.Replace(" ", "").Equals("Lightbar", StringComparison.OrdinalIgnoreCase)
         || Name.Replace(" ", "").Replace("-", "").Contains("lightbar", StringComparison.OrdinalIgnoreCase)
         || Name.Replace(" ", "").Replace("-", "").Contains("dynamicbar", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Stable localization resource key for UI (not a hardware identifier).</summary>
     public string DisplayName => Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase)
-        ? HasNamedKeys ? "Per-Key Keyboard" : "Zone Keyboard"
+        ? HasNamedKeys ? "Per_Key_Keyboard" : "Zone_Keyboard"
         : IsLightBar ? DynamicBarName()
         : Kind.Equals("Hotkey", StringComparison.OrdinalIgnoreCase)
             && (Name.Contains("Mode Key", StringComparison.OrdinalIgnoreCase) || Name.Contains("Turbo Key", StringComparison.OrdinalIgnoreCase))
-                ? "Turbo Key" : Name;
+                ? "Turbo_Key" : Name;
 
     private string DynamicBarName()
     {
         // Preserve side labels when a controller exposes several bars.
         foreach (string side in new[] { "Front", "Left", "Right" })
-            if (Name.StartsWith(side, StringComparison.OrdinalIgnoreCase)) return $"Dynamic Bar ({side})";
-        return "Dynamic Bar";
+            if (Name.StartsWith(side, StringComparison.OrdinalIgnoreCase)) return $"Dynamic_Bar_{side}";
+        return "Dynamic_Bar";
     }
 
     public IReadOnlyList<LightingModeInfo> GetEditorModes()

@@ -6,42 +6,33 @@
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
         xmlns:services="clr-namespace:PreySense.Frontend.Services"
         mc:Ignorable="d"
-        Title="PreySense &#x2022; Tuning Settings"
+        Title="{loc:Translate AppTitle_Tuning_Settings}"
         Width="460"
         SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
         ShowInTaskbar="False"
         Foreground="{DynamicResource TextPrimaryBrush}"
         FontFamily="{StaticResource AppFontFamily}"
-        ResizeMode="NoResize">
+        ResizeMode="NoResize" xmlns:loc="clr-namespace:PreySense.Frontend.Services">
 
     <Border Style="{DynamicResource AppWindowShellStyle}">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/> <!-- Row 0: Custom Title Bar -->
-                <RowDefinition Height="Auto"/> <!-- Row 1: Content -->
+                <RowDefinition Height="*"/> <!-- Row 1: Content -->
             </Grid.RowDefinitions>
 
             <!-- Custom Title Bar -->
-            <controls:WindowTitleBar Grid.Row="0" Title="Tuning Settings"/>
+            <controls:WindowTitleBar Grid.Row="0" Title="{loc:Translate Tuning_Settings}"/>
 
             <!-- Main Content -->
-            <StackPanel Grid.Row="1" Margin="{StaticResource WindowContentMargin}">
+            <ScrollViewer Grid.Row="1" Margin="{StaticResource WindowContentMargin}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
                     <StackPanel>
-                        <controls:SettingSwitchRow Title="Show CPU Boost Tuning"
-                            IsChecked="{Binding EnableCpuBoostTuningControl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
-                        <controls:SettingSwitchRow Title="Show CPU Power Limit Control"
-                            IsChecked="{Binding EnableCpuPowerLimitControl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
-                        <controls:SettingSwitchRow Title="Show GPU Power Limit Control"
-                            IsChecked="{Binding EnableGpuPowerLimitControl, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"/>
-
-                        <Separator/>
-
                         <controls:SettingSliderRow x:Name="AdapterPowerLimitSlider"
-                                                   Title="Adapter Power Limit (ACTP)"
+                                                   Title="{Binding AdapterPowerLimitTitle}"
                                                    Minimum="0"
-                                                   Maximum="2"
+                                                   Maximum="{Binding AdapterPowerLimitMaxIndex}"
                                                    SmallChange="1"
                                                    LargeChange="1"
                                                    TickFrequency="1"
@@ -51,13 +42,6 @@
                                                    IsEnabled="{Binding CanChangeAdapterPowerLimit}"
                                                    services:SliderDebounce.DraftValueChanged="AdapterPowerLimit_DraftValueChanged"
                                                    ValueChanged="AdapterPowerLimit_ValueChanged"/>
-
-                        <TextBlock x:Name="AdapterPowerLimitReadbackText"
-                                   Text="{Binding AdapterPowerLimitReadbackText}"
-                                   FontSize="{DynamicResource FontSizeBody}"
-                                   Foreground="{DynamicResource TextSecondaryBrush}"
-                                   TextWrapping="Wrap"
-                                   Margin="0,2,0,2"/>
 
                         <TextBlock x:Name="AdapterPowerLimitStatusText"
                                    Text="{Binding AdapterPowerLimitStatus}"
@@ -76,21 +60,9 @@
                             </TextBlock.Style>
                         </TextBlock>
 
-                        <Border x:Name="Adapter330WWarningBanner"
-                                Visibility="{Binding IsAdapterPowerLimit330WSelected, Converter={StaticResource BoolToVis}}"
-                                Background="{DynamicResource WarningSurfaceBrush}"
-                                CornerRadius="6"
-                                Padding="10,7"
-                                Margin="0,8,0,0">
-                            <TextBlock Text="{Binding AdapterPowerLimitWarningText}"
-                                       FontSize="{DynamicResource FontSizeBody}"
-                                       Foreground="{DynamicResource WarningTextBrush}"
-                                       TextWrapping="Wrap"/>
-                        </Border>
-
                     </StackPanel>
                 </Border>
-            </StackPanel>
+            </ScrollViewer>
 
         </Grid>
     </Border>
