@@ -1,3 +1,5 @@
+using PreySense.Core.Services;
+
 namespace PreySense.Core.Diagnostics;
 
 public enum DiagnosticCapabilityStatus
@@ -39,7 +41,12 @@ public sealed class DiagnosticHardwareContext
     public string? GpuMuxModeName { get; init; }
     public bool? NvidiaDisplayDisabled { get; init; }
     public bool? IsDdsAvailable { get; init; }
+    public bool IsGpuDetectionPending { get; init; }
+    public bool? IsDdsHardwareSupported { get; init; }
+    public bool? IsBiosMuxHardwareSupported { get; init; }
+    public string? GpuDiagnosticsSummary { get; init; }
     public bool? IsRgbAvailable { get; init; }
+    public CapabilitySupportState? KeyboardLightingCapabilityState { get; init; }
     public IReadOnlyList<string>? LightingDeviceSummaries { get; init; }
     public string? FanControlStateSummary { get; init; }
     public IReadOnlyList<string>? SupportedPerformanceModes { get; init; }

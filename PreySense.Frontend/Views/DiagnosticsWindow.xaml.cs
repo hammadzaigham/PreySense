@@ -1,22 +1,62 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Media;
+using PreySense.Core.Configuration;
 using PreySense.Core.Diagnostics;
+using PreySense.Core.Services;
 using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
+using PreySense.Mode;
 
 namespace PreySense.Frontend.Views;
 
 public partial class DiagnosticsWindow : Window
 {
+    public static readonly DependencyProperty IsDebugLoggingEnabledProperty = DependencyProperty.Register(
+        nameof(IsDebugLoggingEnabled),
+        typeof(bool),
+        typeof(DiagnosticsWindow),
+        new PropertyMetadata(false, OnIsDebugLoggingEnabledChanged));
+
     private readonly HardwareDiagnosticsService _diagnosticsService = new();
     private CancellationTokenSource? _loadCts;
     private HardwareDiagnosticsReport? _currentReport;
+    private MainViewModel? _subscribedVm;
     private bool _isCollecting;
+    private bool _refreshPending;
+    private bool _isSyncingConfig;
+
+    public bool IsDebugLoggingEnabled
+    {
+        get => (bool)GetValue(IsDebugLoggingEnabledProperty);
+        set => SetValue(IsDebugLoggingEnabledProperty, value);
+    }
+
+    private static void OnIsDebugLoggingEnabledChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        var window = (DiagnosticsWindow)d;
+        if (window._isSyncingConfig)
+            return;
+
+        bool enabled = (bool)e.NewValue;
+        AppLogger.SetDebugLogging(enabled);
+        AppLogger.Info($"Debug logging {(enabled ? "enabled" : "disabled")}.");
+        try
+        {
+            ConfigurationService.Instance.Update(cfg => cfg.General.DebugLogging = enabled);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("Failed to persist debug logging preference", ex);
+        }
+    }
 
     private sealed record CapabilityRowItem(
         string Label,
@@ -30,23 +70,92 @@ public partial class DiagnosticsWindow : Window
     public DiagnosticsWindow()
     {
         InitializeComponent();
-        Loaded += async (_, _) => await RefreshDiagnosticsAsync();
+        SyncDebugLoggingFromConfig();
+        DataContextChanged += (_, _) => UpdateVmSubscription();
+        Loaded += async (_, _) =>
+        {
+            UpdateVmSubscription();
+            SyncDebugLoggingFromConfig();
+            await RefreshDiagnosticsAsync();
+        };
         Closed += (_, _) =>
         {
+            UnsubscribeVm();
             _loadCts?.Cancel();
             _loadCts?.Dispose();
             _loadCts = null;
         };
     }
 
+    private void UpdateVmSubscription()
+    {
+        if (ReferenceEquals(_subscribedVm, DataContext))
+            return;
+
+        UnsubscribeVm();
+        if (DataContext is MainViewModel vm)
+        {
+            _subscribedVm = vm;
+            _subscribedVm.PropertyChanged += OnVmPropertyChanged;
+        }
+    }
+
+    private void UnsubscribeVm()
+    {
+        if (_subscribedVm is not null)
+        {
+            _subscribedVm.PropertyChanged -= OnVmPropertyChanged;
+            _subscribedVm = null;
+        }
+    }
+
+    private void OnVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!IsLoaded)
+            return;
+
+        if (e.PropertyName is nameof(MainViewModel.KeyboardLightingCapabilityState)
+            or nameof(MainViewModel.IsGpuDetectionPending)
+            or nameof(MainViewModel.GpuCapabilities)
+            or nameof(MainViewModel.SupportedPowerModes)
+            or nameof(MainViewModel.SourceProfileNames))
+        {
+            _ = Dispatcher.InvokeAsync(async () =>
+            {
+                if (IsLoaded)
+                    await RefreshDiagnosticsAsync();
+            });
+        }
+    }
+
+    private void SyncDebugLoggingFromConfig()
+    {
+        _isSyncingConfig = true;
+        try
+        {
+            IsDebugLoggingEnabled = ConfigurationService.Instance.GetCurrent().General.DebugLogging;
+        }
+        catch
+        {
+            IsDebugLoggingEnabled = AppLogger.IsDebugEnabled;
+        }
+        finally
+        {
+            _isSyncingConfig = false;
+        }
+    }
+
     private async Task RefreshDiagnosticsAsync()
     {
         if (_isCollecting)
+        {
+            _refreshPending = true;
             return;
+        }
 
         _isCollecting = true;
-        BtnRefresh.IsEnabled = false;
-        BtnCopyReport.IsEnabled = false;
+        _refreshPending = false;
+        BtnCopyReport.IsEnabled = _currentReport is not null;
         TextLoading.Visibility = Visibility.Visible;
 
         _loadCts?.Cancel();
@@ -77,8 +186,12 @@ public partial class DiagnosticsWindow : Window
             if (IsLoaded)
             {
                 TextLoading.Visibility = Visibility.Collapsed;
-                BtnRefresh.IsEnabled = true;
                 BtnCopyReport.IsEnabled = _currentReport is not null;
+                if (_refreshPending)
+                {
+                    _refreshPending = false;
+                    _ = RefreshDiagnosticsAsync();
+                }
             }
         }
     }
@@ -109,11 +222,23 @@ public partial class DiagnosticsWindow : Window
             ActiveGpuMuxMode = vm.ActiveGpuMuxMode,
             GpuMuxModeName = vm.GpuMuxModeName,
             NvidiaDisplayDisabled = vm.NvidiaDisplayDisabled,
-            IsDdsAvailable = vm.ActiveGpuMuxMode is >= 0 and <= 2 || vm.ShowDdsGpuTiles,
-            IsRgbAvailable = vm.HasLightingDevices,
+            IsDdsAvailable = vm.IsDdsHardwareSupported ?? (vm.ActiveGpuMuxMode is >= 0 and <= 2 || vm.ShowDdsGpuTiles),
+            IsGpuDetectionPending = vm.IsGpuDetectionPending,
+            IsDdsHardwareSupported = vm.IsDdsHardwareSupported,
+            IsBiosMuxHardwareSupported = vm.IsBiosMuxHardwareSupported,
+            GpuDiagnosticsSummary = vm.GpuCapabilities.DiagnosticsSummary,
+            KeyboardLightingCapabilityState = vm.KeyboardLightingCapabilityState,
+            IsRgbAvailable = vm.KeyboardLightingCapabilityState switch
+            {
+                CapabilitySupportState.Supported => true,
+                CapabilitySupportState.Unsupported => false,
+                _ => null
+            },
             LightingDeviceSummaries = lightingSummaries,
             FanControlStateSummary = fanDiag.State.ToString(),
-            SupportedPerformanceModes = vm.SourceProfileNames,
+            SupportedPerformanceModes = vm.SourceProfileNames.Count > 0
+                ? vm.SourceProfileNames
+                : ProfileManager.BuildProfileNames(vm.SupportedPowerModes),
             RecentDiagnosticMessage = vm.DiagnosticMessage
         };
     }
@@ -183,8 +308,39 @@ public partial class DiagnosticsWindow : Window
         _ => LocalizationService.Get("Status_Unknown")
     };
 
-    private async void RefreshButton_Click(object sender, RoutedEventArgs e)
+    private void OpenLogsButton_Click(object sender, RoutedEventArgs e)
     {
+        try
+        {
+            string logDir = AppLogger.LogDirectory;
+            Directory.CreateDirectory(logDir);
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = logDir,
+                UseShellExecute = true
+            });
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error("Failed to open logs directory", ex);
+        }
+    }
+
+    private async void ClearLogsButton_Click(object sender, RoutedEventArgs e)
+    {
+        var confirm = new CustomModalDialog
+        {
+            Owner = this,
+            HeaderSubtitle = LocalizationService.Get("Clear_Logs"),
+            Message = LocalizationService.Get("Clear_all_log_files_question"),
+            ConfirmText = LocalizationService.Get("Clear"),
+            CancelText = LocalizationService.Get("Cancel"),
+            ShowCancelButton = true
+        };
+        if (confirm.ShowDialog() != true)
+            return;
+
+        AppLogger.Clear();
         await RefreshDiagnosticsAsync();
     }
 
@@ -198,12 +354,14 @@ public partial class DiagnosticsWindow : Window
             string markdown = HardwareDiagnosticsService.FormatMarkdownReport(_currentReport);
             Clipboard.SetText(markdown);
 
+            IconCopy.Visibility = Visibility.Collapsed;
             IconCopyCheck.Visibility = Visibility.Visible;
             TextCopyReport.Text = LocalizationService.Get("Copied_to_Clipboard");
             await Task.Delay(1600);
             if (IsLoaded)
             {
                 IconCopyCheck.Visibility = Visibility.Collapsed;
+                IconCopy.Visibility = Visibility.Visible;
                 TextCopyReport.Text = LocalizationService.Get("Copy_Report");
             }
         }

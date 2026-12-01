@@ -10,6 +10,12 @@ public static partial class DiagnosticReportSanitizer
 {
     private const string Redacted = "<redacted>";
 
+    private static readonly string? CachedUserProfile = TryGetFolder(Environment.SpecialFolder.UserProfile);
+    private static readonly string? CachedLocalAppData = TryGetFolder(Environment.SpecialFolder.LocalApplicationData);
+    private static readonly string? CachedAppData = TryGetFolder(Environment.SpecialFolder.ApplicationData);
+    private static readonly string? CachedUserName = TryGetEnv(() => Environment.UserName);
+    private static readonly string? CachedMachineName = TryGetEnv(() => Environment.MachineName);
+
     public static string Sanitize(
         string? input,
         string? userName = null,
@@ -23,11 +29,11 @@ public static partial class DiagnosticReportSanitizer
 
         string text = input;
 
-        string? resolvedProfile = userProfilePath ?? TryGetFolder(Environment.SpecialFolder.UserProfile);
-        string? resolvedLocalAppData = localAppDataPath ?? TryGetFolder(Environment.SpecialFolder.LocalApplicationData);
-        string? resolvedAppData = appDataPath ?? TryGetFolder(Environment.SpecialFolder.ApplicationData);
-        string? resolvedUser = userName ?? TryGetEnv(() => Environment.UserName);
-        string? resolvedMachine = machineName ?? TryGetEnv(() => Environment.MachineName);
+        string? resolvedProfile = userProfilePath ?? CachedUserProfile;
+        string? resolvedLocalAppData = localAppDataPath ?? CachedLocalAppData;
+        string? resolvedAppData = appDataPath ?? CachedAppData;
+        string? resolvedUser = userName ?? CachedUserName;
+        string? resolvedMachine = machineName ?? CachedMachineName;
 
         text = ReplaceLiteral(text, resolvedLocalAppData, "%LOCALAPPDATA%");
         text = ReplaceLiteral(text, resolvedAppData, "%APPDATA%");
@@ -35,6 +41,7 @@ public static partial class DiagnosticReportSanitizer
 
         text = WindowsUserPathRegex().Replace(text, "$1" + Redacted);
         text = CredentialsKeyValueRegex().Replace(text, "$1" + Redacted);
+        text = CliSecretArgRegex().Replace(text, "$1" + Redacted);
         text = BearerTokenRegex().Replace(text, "$1" + Redacted);
         text = SerialIdentifierRegex().Replace(text, "$1" + Redacted);
         text = GuidRegex().Replace(text, Redacted);
@@ -70,10 +77,13 @@ public static partial class DiagnosticReportSanitizer
     [GeneratedRegex(@"([A-Za-z]:[\\/]+Users[\\/]+)([^\\/\s""']+)", RegexOptions.IgnoreCase)]
     private static partial Regex WindowsUserPathRegex();
 
-    [GeneratedRegex(@"((?:api[_-]?key|steamgriddb(?:_?api)?_?key|token|secret|password|passwd|credential)\s*[:=]\s*[""']?)([^\s""',;]+)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"((?:api[_-]?key|steamgriddb(?:_?api)?_?key|x-api-key|token|secret|password|passwd|credential)\s*[:=]\s*[""']?)([^\s""',;]+)", RegexOptions.IgnoreCase)]
     private static partial Regex CredentialsKeyValueRegex();
 
-    [GeneratedRegex(@"(Authorization\s*:\s*Bearer\s+)([A-Za-z0-9\-._~+/]+=*)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"(--?(?:api[_-]?key|steamgriddb[_-]?key|token|secret|password|passwd)\s+[""']?)([^\s""']+)", RegexOptions.IgnoreCase)]
+    private static partial Regex CliSecretArgRegex();
+
+    [GeneratedRegex(@"((?:Authorization\s*:\s*)?Bearer\s+)([A-Za-z0-9\-._~+/]{6,}=*)", RegexOptions.IgnoreCase)]
     private static partial Regex BearerTokenRegex();
 
     [GeneratedRegex(@"((?:serial(?:\s*number)?|s/n|sn|machine\s*guid|machine\s*id|system\s*uuid|bios\s*uuid)\s*[:=]\s*[""']?)([A-Za-z0-9\-{}]{4,})", RegexOptions.IgnoreCase)]

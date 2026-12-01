@@ -15,7 +15,28 @@ public partial class FanCurveWindow : Window
 {
     private readonly FanWindowTelemetry _fanTelemetry = new();
     private int _fanTelemetryRevision;
-    private static readonly byte[] Modes = [6, 0, 1, 4, 5];
+    private static readonly byte[] AllModes = [6, 0, 1, 4, 5];
+    private IReadOnlyList<byte> SupportedModes
+    {
+        get
+        {
+            if (Vm is { SupportedPowerModes.Count: > 0 } vm)
+            {
+                var filtered = AllModes.Where(vm.SupportedPowerModes.Contains).ToArray();
+                if (filtered.Length > 0)
+                    return filtered;
+            }
+            return AllModes;
+        }
+    }
+
+    private byte ResolveTargetMode(byte requestedMode)
+    {
+        var supported = SupportedModes;
+        if (supported.Contains(requestedMode))
+            return requestedMode;
+        return supported.Contains((byte)1) ? (byte)1 : supported[0];
+    }
     private readonly Dictionary<byte, FanCurveProfile> _drafts = new();
     private readonly List<int> _visibleStageIndices = new();
     private int[] _dutyValues = Array.Empty<int>();
@@ -46,7 +67,7 @@ public partial class FanCurveWindow : Window
             {
                 _drafts.Clear();
                 _loading = true;
-                _mode = Modes.Contains(Vm.ActivePowerMode) ? Vm.ActivePowerMode : (byte)1;
+                _mode = ResolveTargetMode(Vm.ActivePowerMode);
                 ProfileRow.SelectedItem = ProfileManager.ModeToProfileName(_mode);
                 _loading = false;
                 LoadProfile();
@@ -77,7 +98,7 @@ public partial class FanCurveWindow : Window
             if (Vm == null) return;
             _loading = true;
             // Unknown hardware mode still opens an explicitly labelled Balanced editor.
-            _mode = Modes.Contains(Vm.ActivePowerMode) ? Vm.ActivePowerMode : (byte)1;
+            _mode = ResolveTargetMode(Vm.ActivePowerMode);
             ProfileRow.SelectedItem = ProfileManager.ModeToProfileName(_mode);
             _loading = false;
             LoadProfile();
@@ -278,9 +299,9 @@ public partial class FanCurveWindow : Window
         {
             UpdateEditor();
         }
-        else if (e.PropertyName == nameof(MainViewModel.ActivePowerMode) && IsLoaded && Vm is { } vm)
+        else if (e.PropertyName is nameof(MainViewModel.ActivePowerMode) or nameof(MainViewModel.SupportedPowerModes) && IsLoaded && Vm is { } vm)
         {
-            byte targetMode = Modes.Contains(vm.ActivePowerMode) ? vm.ActivePowerMode : (byte)1;
+            byte targetMode = ResolveTargetMode(vm.ActivePowerMode);
             if (targetMode != _mode)
             {
                 _loading = true;
@@ -301,7 +322,7 @@ public partial class FanCurveWindow : Window
 
     private void UpdateRpmEstimate()
     {
-        if (!Modes.Contains(_mode) || SelectedStage is not FanStage stage)
+        if (!SupportedModes.Contains(_mode) || SelectedStage is not FanStage stage)
         {
             EstimatedRpmReading.Text = "—";
             return;
@@ -432,10 +453,12 @@ public partial class FanCurveWindow : Window
     private async void Profile_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_loading || _applying || !IsLoaded || Vm == null) return;
-        int index = Array.IndexOf(Vm.FanCurveModeNames, ProfileRow.SelectedItem as string);
-        if (index < 0 || Modes[index] == _mode) return;
+        if (ProfileRow.SelectedItem is not string selectedName) return;
+        byte selectedMode = SupportedModes.FirstOrDefault(m =>
+            string.Equals(ProfileManager.ModeToProfileName(m), selectedName, StringComparison.Ordinal));
+        if (!SupportedModes.Contains(selectedMode) || selectedMode == _mode) return;
         SaveDraft();
-        _mode = Modes[index];
+        _mode = selectedMode;
         LoadProfile();
         if (_mode != Vm.PeekPendingOrActiveMode())
         {

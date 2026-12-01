@@ -136,7 +136,7 @@ namespace PreySense
             Core.Hardware.HidArrivalHub.Arrived += OnHidArrived;
             int readers = StartNewReaders();
             if (readers == 0)
-                AppLogger.Log("TurboKey: no 1025174B, Chicony 0x0088, or Nitro 0x0088 HID collections found for special keys.");
+                AppLogger.Debug("TurboKey: no 1025174B, Chicony 0x0088, or Nitro 0x0088 HID collections found for special keys.");
         }
 
         private void OnHidArrived()
@@ -374,7 +374,7 @@ namespace PreySense
             try
             {
                 if (token.IsCancellationRequested || _disposed) return;
-                AppLogger.Log($"TurboKey: opening HID {source} path '{ShortCollection(path)}'.");
+                AppLogger.Debug(() => $"TurboKey: opening HID {source} path '{ShortCollection(path)}'.");
                 using SafeFileHandle handle = CreateFile(
                     path,
                     GenericRead | GenericWrite,
@@ -394,7 +394,7 @@ namespace PreySense
                     {
                         int err = Marshal.GetLastWin32Error();
                         if (err != 5)
-                            AppLogger.Log($"TurboKey: HID '{ShortCollection(path)}' unavailable (Win32 {err}).");
+                            AppLogger.Debug(() => $"TurboKey: HID '{ShortCollection(path)}' unavailable (Win32 {err}).");
                         return;
                     }
 
@@ -436,18 +436,21 @@ namespace PreySense
                         continue;
                     }
                     if (read <= 0 || token.IsCancellationRequested || _disposed) break;
-                    bool logSeen;
-                    lock (_seenReports)
+                    if (AppLogger.IsDebugEnabled)
                     {
-                        logSeen = _seenReports.Count < UniqueReportCap;
-                    }
-                    if (logSeen)
-                    {
-                        string hex = ToHex(buffer, read);
+                        bool logSeen;
                         lock (_seenReports)
                         {
-                            if (_seenReports.Count < UniqueReportCap && _seenReports.Add(hex))
-                                AppLogger.Log($"TurboKey: HID {ShortCollection(path)} ({source}) report {hex}");
+                            logSeen = _seenReports.Count < UniqueReportCap;
+                        }
+                        if (logSeen)
+                        {
+                            string hex = ToHex(buffer, read);
+                            lock (_seenReports)
+                            {
+                                if (_seenReports.Count < UniqueReportCap && _seenReports.Add(hex))
+                                    AppLogger.Debug($"TurboKey: HID {ShortCollection(path)} ({source}) report {hex}");
+                            }
                         }
                     }
 
@@ -458,7 +461,7 @@ namespace PreySense
             catch (ObjectDisposedException) when (_disposed) { }
             catch (Exception ex)
             {
-                if (!token.IsCancellationRequested && !_disposed) AppLogger.Log($"TurboKey: HID reader failed on '{ShortCollection(path)}': {ex.Message}");
+                if (!token.IsCancellationRequested && !_disposed) AppLogger.Debug(() => $"TurboKey: HID reader failed on '{ShortCollection(path)}': {ex.Message}");
             }
         }
 
@@ -476,7 +479,7 @@ namespace PreySense
                         return false;
                     _lastModeTimestamp = nowMs;
                 }
-                AppLogger.Log($"TurboKey: chassis Mode / Turbo HID ({source}) report {ToHex(buffer, length)}.");
+                AppLogger.Debug(() => $"TurboKey: chassis Mode / Turbo HID ({source}) report {ToHex(buffer, length)}.");
                 try { _onModeKeyPressed(); }
                 catch (Exception ex) { AppLogger.Error($"TurboKey: Mode callback failed: {ex.Message}"); }
                 return true;
@@ -492,10 +495,10 @@ namespace PreySense
                 }
                 if (!_dashboardDeduplicator.TryAcquire(DashboardActivationSource.Hid, nowMs))
                 {
-                    AppLogger.Log($"TurboKey: NitroSense HID Dashboard report {ToHex(buffer, length)} deduplicated against KeyboardHook.");
+                    AppLogger.Debug(() => $"TurboKey: NitroSense HID Dashboard report {ToHex(buffer, length)} deduplicated against KeyboardHook.");
                     return false;
                 }
-                AppLogger.Log($"TurboKey: NitroSense HID Dashboard report {ToHex(buffer, length)} ({ShortCollection(path)}).");
+                AppLogger.Debug(() => $"TurboKey: NitroSense HID Dashboard report {ToHex(buffer, length)} ({ShortCollection(path)}).");
                 try { _onDashboardKeyPressed?.Invoke(); }
                 catch (Exception ex) { AppLogger.Error($"TurboKey: Dashboard callback failed: {ex.Message}"); }
                 InvokeDashboardHandlers();
@@ -511,7 +514,7 @@ namespace PreySense
                     _lastBrightnessTimestamp = nowMs;
                 }
                 int delta = kind == HotkeyKind.BrightnessUp ? 1 : -1;
-                AppLogger.Log($"TurboKey: Fn brightness HID report {ToHex(buffer, length)} delta={delta}.");
+                AppLogger.Debug(() => $"TurboKey: Fn brightness HID report {ToHex(buffer, length)} delta={delta}.");
                 try { _onBrightnessDelta(delta); }
                 catch (Exception ex) { AppLogger.Error($"TurboKey: Brightness callback failed: {ex.Message}"); }
                 return true;

@@ -234,7 +234,7 @@ namespace PreySense.Frontend.Services
                     {
                         _brightnessKeyDown = true;
                         _brightnessDownTick = now;
-                        PreySense.AppLogger.Log($"KeyboardHook: Fn brightness (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}, delta={brightnessDelta}).");
+                        PreySense.AppLogger.Debug(() => $"KeyboardHook: Fn brightness (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}, delta={brightnessDelta}).");
                         SafeInvoke(() => _onBrightnessDelta(brightnessDelta));
                     }
                     else if (isKeyUp)
@@ -252,7 +252,7 @@ namespace PreySense.Frontend.Services
                 {
                     _modeKeyDown = true;
                     _modeDownTick = now;
-                    PreySense.AppLogger.Log($"KeyboardHook: chassis Mode key (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}).");
+                    PreySense.AppLogger.Debug(() => $"KeyboardHook: chassis Mode key (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}).");
                     SafeInvoke(_onModeKeyPressed);
                 }
                 else if (isKeyUp)
@@ -282,12 +282,12 @@ namespace PreySense.Frontend.Services
                         if (_dashboardDeduplicator == null ||
                             _dashboardDeduplicator.TryAcquire(HidModeKeyWatcher.DashboardActivationSource.KeyboardHook, now))
                         {
-                            PreySense.AppLogger.Log($"KeyboardHook: Predator/Nitro key tap (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}) -> Dashboard.");
+                            PreySense.AppLogger.Debug(() => $"KeyboardHook: Predator/Nitro key tap (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}) -> Dashboard.");
                             SafeInvoke(_onPredatorSensePressed);
                         }
                         else
                         {
-                            PreySense.AppLogger.Log($"KeyboardHook: Predator/Nitro key tap (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}) deduplicated against HID.");
+                            PreySense.AppLogger.Debug(() => $"KeyboardHook: Predator/Nitro key tap (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}) deduplicated against HID.");
                         }
                     }
                     _isPredatorKeyPressed = false;
@@ -316,7 +316,7 @@ namespace PreySense.Frontend.Services
                         _predatorUsedInCombo = true;
                         _suppressPredatorReleaseAction = true;
                         _activePredatorNumber = number;
-                        PreySense.AppLogger.Log($"KeyboardHook: Predator + {number} mode shortcut.");
+                        PreySense.AppLogger.Debug(() => $"KeyboardHook: Predator + {number} mode shortcut.");
                         SafeInvoke(() => _onPredatorNumberPressed(number));
                     }
                 }
@@ -335,7 +335,7 @@ namespace PreySense.Frontend.Services
                     _predatorRComboDown = true;
                     _predatorUsedInCombo = true;
                     _suppressPredatorReleaseAction = true;
-                    PreySense.AppLogger.Log("KeyboardHook: Predator + R overlay shortcut.");
+                    PreySense.AppLogger.Debug("KeyboardHook: Predator + R overlay shortcut.");
                     SafeInvoke(_onPredatorRPressed);
                 }
                 else if (isKeyUp)
@@ -356,7 +356,7 @@ namespace PreySense.Frontend.Services
                     _predatorGUsed = true;
                     _predatorUsedInCombo = true;
                     _suppressPredatorReleaseAction = true;
-                    PreySense.AppLogger.Log("KeyboardHook: Predator + G Quick Gaming shortcut.");
+                    PreySense.AppLogger.Debug("KeyboardHook: Predator + G Quick Gaming shortcut.");
                     SafeInvoke(_onPredatorGPressed);
                 }
                 bool consumed = _predatorGComboDown;

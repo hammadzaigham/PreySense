@@ -8,6 +8,7 @@ using Microsoft.Win32;
 using PreySense.Battery;
 using PreySense.Core.Configuration;
 using PreySense.Core.Hardware;
+using PreySense.Core.Services;
 using PreySense.Helpers;
 using PreySense.Mode;
 
@@ -215,6 +216,26 @@ public sealed class HardwareDiagnosticsService
 
     private static DiagnosticCapabilityItem EvaluateKeyboardLighting(DiagnosticHardwareContext? context)
     {
+        if (context?.KeyboardLightingCapabilityState is CapabilitySupportState state)
+        {
+            switch (state)
+            {
+                case CapabilitySupportState.Supported:
+                {
+                    string detail = context.LightingDeviceSummaries is { Count: > 0 } devices
+                        ? DiagnosticReportSanitizer.Sanitize(string.Join(", ", devices))
+                        : "OEM RGB available";
+                    return new("KeyboardLighting", DiagnosticCapabilityStatus.Supported, detail);
+                }
+                case CapabilitySupportState.Unsupported:
+                    return new("KeyboardLighting", DiagnosticCapabilityStatus.Unsupported, "No OEM keyboard lighting detected");
+                case CapabilitySupportState.Detecting:
+                    return new("KeyboardLighting", DiagnosticCapabilityStatus.Unknown, "Detecting keyboard lighting...");
+                default:
+                    return new("KeyboardLighting", DiagnosticCapabilityStatus.Unknown, "Lighting discovery pending");
+            }
+        }
+
         if (context?.IsRgbAvailable == true)
         {
             string detail = context.LightingDeviceSummaries is { Count: > 0 } devices
@@ -250,8 +271,52 @@ public sealed class HardwareDiagnosticsService
         int? nvidiaPowerState,
         DiagnosticHardwareContext? context)
     {
+        if (context?.IsGpuDetectionPending == true)
+        {
+            string detail = !string.IsNullOrWhiteSpace(context.GpuDiagnosticsSummary)
+                ? DiagnosticReportSanitizer.Sanitize(context.GpuDiagnosticsSummary)
+                : "Detecting GPU capabilities";
+            return new("MuxDds", DiagnosticCapabilityStatus.Unknown, detail);
+        }
+
         if (context?.IsBiosDiscreteGpuActive == true)
-            return new("MuxDds", DiagnosticCapabilityStatus.Supported, "BIOS dGPU Only");
+        {
+            string detail = !string.IsNullOrWhiteSpace(context.GpuDiagnosticsSummary)
+                ? DiagnosticReportSanitizer.Sanitize(context.GpuDiagnosticsSummary)
+                : "BIOS dGPU Only";
+            return new("MuxDds", DiagnosticCapabilityStatus.Supported, detail);
+        }
+
+        if (context?.NvidiaDisplayDisabled == true)
+        {
+            string detail = !string.IsNullOrWhiteSpace(context.GpuDiagnosticsSummary)
+                ? DiagnosticReportSanitizer.Sanitize(context.GpuDiagnosticsSummary)
+                : "NVIDIA display adapter disabled (iGPU only)";
+            return new("MuxDds", DiagnosticCapabilityStatus.Unavailable, detail);
+        }
+
+        if (context?.IsDdsHardwareSupported == true || context?.IsBiosMuxHardwareSupported == true)
+        {
+            if (context.IsDdsHardwareSupported == true &&
+                context.IsBiosMuxHardwareSupported != true &&
+                nvidiaPowerState is int state && state != 1)
+            {
+                return new("MuxDds", DiagnosticCapabilityStatus.Unavailable, $"DDS available; dGPU asleep (D{state})");
+            }
+
+            string detail = !string.IsNullOrWhiteSpace(context.GpuDiagnosticsSummary)
+                ? DiagnosticReportSanitizer.Sanitize(context.GpuDiagnosticsSummary)
+                : "Switchable GPU MUX supported";
+            return new("MuxDds", DiagnosticCapabilityStatus.Supported, detail);
+        }
+
+        if (context?.IsDdsHardwareSupported == false && context?.IsBiosMuxHardwareSupported == false)
+        {
+            string detail = !string.IsNullOrWhiteSpace(context.GpuDiagnosticsSummary)
+                ? DiagnosticReportSanitizer.Sanitize(context.GpuDiagnosticsSummary)
+                : "No switchable display MUX";
+            return new("MuxDds", DiagnosticCapabilityStatus.Unsupported, detail);
+        }
 
         if (context?.ActiveGpuMuxMode is >= 0 and <= 2)
         {
@@ -260,9 +325,6 @@ public sealed class HardwareDiagnosticsService
                 : $"Mode {context.ActiveGpuMuxMode}";
             return new("MuxDds", DiagnosticCapabilityStatus.Supported, name);
         }
-
-        if (context?.NvidiaDisplayDisabled == true)
-            return new("MuxDds", DiagnosticCapabilityStatus.Unavailable, "NVIDIA display adapter disabled (iGPU only)");
 
         if (!hasNvidia)
             return new("MuxDds", DiagnosticCapabilityStatus.Unsupported, "No NVIDIA GPU detected");
@@ -576,12 +638,19 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
         var errors = new List<string>();
         try
         {
+            var inMemory = AppLogger.GetRecentWarningsAndErrors(5);
+            if (inMemory.Count > 0)
+            {
+                errors.AddRange(inMemory);
+                return errors;
+            }
+
             string? path = File.Exists(AppLogger.LogPath) ? AppLogger.LogPath : null;
             if (path is null)
             {
                 string fallback = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "PreySense", "debug.log");
+                    "PreySense", "logs", RollingFileLogger.DefaultLogFileName);
                 if (File.Exists(fallback))
                     path = fallback;
             }
@@ -594,7 +663,10 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
             var recent = new Queue<string>(8);
             while (reader.ReadLine() is string line)
             {
-                if (line.Contains("error", StringComparison.OrdinalIgnoreCase) ||
+                if (line.Contains("[WRN]", StringComparison.Ordinal) ||
+                    line.Contains("[ERR]", StringComparison.Ordinal) ||
+                    line.Contains("[CRT]", StringComparison.Ordinal) ||
+                    line.Contains("error", StringComparison.OrdinalIgnoreCase) ||
                     line.Contains("fail", StringComparison.OrdinalIgnoreCase))
                 {
                     if (recent.Count >= 5)

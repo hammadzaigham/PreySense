@@ -115,7 +115,8 @@
             </UniformGrid>
           </StackPanel>
         </Border>
-        <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="{DynamicResource MainSectionMargin}">
+        <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="{DynamicResource MainSectionMargin}"
+                Visibility="{Binding ShowGpuModeSection, Converter={StaticResource BoolToVis}}">
           <StackPanel>
             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}">
               <Grid.ColumnDefinitions>
@@ -133,7 +134,11 @@
               </Border>
             </Grid>
             <UniformGrid Columns="{Binding GpuModeTileColumns}" Rows="1" Margin="0,2,0,0">
-              <Button CommandParameter="1" Command="{Binding SetGpuMuxModeCommand}">
+              <Button CommandParameter="1" Command="{Binding SetGpuMuxModeCommand}"
+                      Visibility="{Binding ShowAutoTile, Converter={StaticResource BoolToVis}}"
+                      IsEnabled="{Binding IsAutoTileEnabled}"
+                      ToolTip="{Binding AutoTileTooltip}"
+                      ToolTipService.ShowOnDisabled="True">
                 <FrameworkElement.Style>
                   <Style BasedOn="{StaticResource OriginalRButtonTileStyle}" TargetType="{x:Type Button}">
                     <Style.Triggers>
@@ -149,7 +154,10 @@
                 </StackPanel>
               </Button>
               <Button CommandParameter="igpu" Command="{Binding SetGpuMuxModeCommand}"
-                      Visibility="{Binding ShowIgpuOnlyTile, Converter={StaticResource BoolToVis}}">
+                      Visibility="{Binding ShowIgpuOnlyTile, Converter={StaticResource BoolToVis}}"
+                      IsEnabled="{Binding IsIgpuOnlyTileEnabled}"
+                      ToolTip="{Binding IgpuOnlyTileTooltip}"
+                      ToolTipService.ShowOnDisabled="True">
                 <FrameworkElement.Style>
                   <Style BasedOn="{StaticResource OriginalRButtonTileStyle}" TargetType="{x:Type Button}">
                     <Style.Triggers>
@@ -164,7 +172,11 @@
                   <TextBlock Text="{loc:Translate iGPU_Only}" FontSize="{DynamicResource FontSizeTile}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" />
                 </StackPanel>
               </Button>
-              <Button CommandParameter="0" Command="{Binding SetGpuMuxModeCommand}" Visibility="{Binding ShowDdsGpuTiles, Converter={StaticResource BoolToVis}}">
+              <Button CommandParameter="0" Command="{Binding SetGpuMuxModeCommand}"
+                      Visibility="{Binding ShowDdsGpuTiles, Converter={StaticResource BoolToVis}}"
+                      IsEnabled="{Binding IsOptimusTileEnabled}"
+                      ToolTip="{Binding OptimusTileTooltip}"
+                      ToolTipService.ShowOnDisabled="True">
                 <FrameworkElement.Style>
                   <Style BasedOn="{StaticResource OriginalRButtonTileStyle}" TargetType="{x:Type Button}">
                     <Style.Triggers>
@@ -179,7 +191,11 @@
                   <TextBlock Text="{loc:Translate Optimus}" FontSize="{DynamicResource FontSizeTile}" HorizontalAlignment="Center" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
               </Button>
-              <Button CommandParameter="2" Command="{Binding SetGpuMuxModeCommand}" Visibility="{Binding ShowDdsGpuTiles, Converter={StaticResource BoolToVis}}">
+              <Button CommandParameter="2" Command="{Binding SetGpuMuxModeCommand}"
+                      Visibility="{Binding ShowDdsGpuTiles, Converter={StaticResource BoolToVis}}"
+                      IsEnabled="{Binding IsAdvancedOptimusTileEnabled}"
+                      ToolTip="{Binding AdvancedOptimusTileTooltip}"
+                      ToolTipService.ShowOnDisabled="True">
                 <FrameworkElement.Style>
                   <Style BasedOn="{StaticResource OriginalRButtonTileStyle}" TargetType="{x:Type Button}">
                     <Style.Triggers>
@@ -195,7 +211,10 @@
                 </StackPanel>
               </Button>
               <Button Command="{Binding SetBiosDiscreteGpuCommand}"
-                      Visibility="{Binding ShowBiosDiscreteGpuTile, Converter={StaticResource BoolToVis}}">
+                      Visibility="{Binding ShowBiosDiscreteGpuTile, Converter={StaticResource BoolToVis}}"
+                      IsEnabled="{Binding IsBiosDiscreteTileEnabled}"
+                      ToolTip="{Binding BiosDiscreteTileTooltip}"
+                      ToolTipService.ShowOnDisabled="True">
                 <Button.Style>
                   <Style BasedOn="{StaticResource OriginalRButtonTileStyle}" TargetType="{x:Type Button}">
                     <Style.Triggers>

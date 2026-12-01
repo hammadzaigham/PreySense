@@ -215,4 +215,62 @@ public class HardwareDiagnosticsTests
 
         Assert.AreEqual(0, spyHw.WriteCalls);
     }
+
+    [TestMethod]
+    public async Task CollectAsync_Uses_CapabilityStates_And_GpuDiagnosticsSummary()
+    {
+        var probe = new FakeDiagnosticsProbe
+        {
+            HasNvidia = true,
+            NvidiaPowerState = 1
+        };
+        var service = new HardwareDiagnosticsService(probe);
+
+        // Pending GPU + Detecting Keyboard Lighting
+        var pendingReport = await service.CollectAsync(new DiagnosticHardwareContext
+        {
+            IsGpuDetectionPending = true,
+            GpuDiagnosticsSummary = "Detecting GPU capabilities",
+            KeyboardLightingCapabilityState = CapabilitySupportState.Detecting,
+            SupportedPerformanceModes = new[] { "Eco", "Balanced", "Performance" }
+        });
+
+        var pendingCaps = pendingReport.Capabilities.ToDictionary(c => c.Key);
+        Assert.AreEqual(DiagnosticCapabilityStatus.Unknown, pendingCaps["MuxDds"].Status);
+        Assert.AreEqual("Detecting GPU capabilities", pendingCaps["MuxDds"].Details);
+        Assert.AreEqual(DiagnosticCapabilityStatus.Unknown, pendingCaps["KeyboardLighting"].Status);
+        CollectionAssert.AreEqual(new[] { "Eco", "Balanced", "Performance" }, pendingReport.SupportedPerformanceModes.ToArray());
+
+        // Resolved DDS + BIOS MUX and Supported Keyboard Lighting
+        var resolvedReport = await service.CollectAsync(new DiagnosticHardwareContext
+        {
+            IsGpuDetectionPending = false,
+            IsDdsHardwareSupported = true,
+            IsBiosMuxHardwareSupported = true,
+            GpuDiagnosticsSummary = "NVIDIA DDS + BIOS MUX",
+            KeyboardLightingCapabilityState = CapabilitySupportState.Supported,
+            LightingDeviceSummaries = new[] { "Per-Key RGB Keyboard" }
+        });
+
+        var resolvedCaps = resolvedReport.Capabilities.ToDictionary(c => c.Key);
+        Assert.AreEqual(DiagnosticCapabilityStatus.Supported, resolvedCaps["MuxDds"].Status);
+        Assert.AreEqual("NVIDIA DDS + BIOS MUX", resolvedCaps["MuxDds"].Details);
+        Assert.AreEqual(DiagnosticCapabilityStatus.Supported, resolvedCaps["KeyboardLighting"].Status);
+        Assert.AreEqual("Per-Key RGB Keyboard", resolvedCaps["KeyboardLighting"].Details);
+
+        // Unsupported DDS/MUX and Unsupported Keyboard Lighting
+        var unsupportedReport = await service.CollectAsync(new DiagnosticHardwareContext
+        {
+            IsGpuDetectionPending = false,
+            IsDdsHardwareSupported = false,
+            IsBiosMuxHardwareSupported = false,
+            GpuDiagnosticsSummary = "No switchable display MUX",
+            KeyboardLightingCapabilityState = CapabilitySupportState.Unsupported
+        });
+
+        var unsupportedCaps = unsupportedReport.Capabilities.ToDictionary(c => c.Key);
+        Assert.AreEqual(DiagnosticCapabilityStatus.Unsupported, unsupportedCaps["MuxDds"].Status);
+        Assert.AreEqual("No switchable display MUX", unsupportedCaps["MuxDds"].Details);
+        Assert.AreEqual(DiagnosticCapabilityStatus.Unsupported, unsupportedCaps["KeyboardLighting"].Status);
+    }
 }
