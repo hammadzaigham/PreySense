@@ -165,6 +165,8 @@ public partial class DiagnosticsWindow : Window
 
         try
         {
+            if (DataContext is MainViewModel vm)
+                await vm.EnsureFanCapabilitiesProbedAsync();
             var context = BuildHardwareContext();
             var report = await _diagnosticsService.CollectAsync(context, ct);
             if (ct.IsCancellationRequested || !IsLoaded)

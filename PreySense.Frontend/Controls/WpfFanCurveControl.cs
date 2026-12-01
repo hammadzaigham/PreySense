@@ -27,6 +27,8 @@ public sealed class WpfFanCurveControl : FrameworkElement
 
     public static readonly DependencyProperty ValuesProperty = DependencyProperty.Register(
         nameof(Values), typeof(int[]), typeof(WpfFanCurveControl), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty BoostValuesProperty = DependencyProperty.Register(
+        nameof(BoostValues), typeof(int[]), typeof(WpfFanCurveControl), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
     public static readonly DependencyProperty TemperaturesProperty = DependencyProperty.Register(
         nameof(Temperatures), typeof(int[]), typeof(WpfFanCurveControl), new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
     public static readonly DependencyProperty LeadInDutyProperty = DependencyProperty.Register(
@@ -49,6 +51,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         nameof(Surface), typeof(Brush), typeof(WpfFanCurveControl), new FrameworkPropertyMetadata(Brushes.Transparent, FrameworkPropertyMetadataOptions.AffectsRender));
 
     public int[] Values { get => (int[]?)GetValue(ValuesProperty) ?? Array.Empty<int>(); set => SetValue(ValuesProperty, value); }
+    public int[] BoostValues { get => (int[]?)GetValue(BoostValuesProperty) ?? Array.Empty<int>(); set => SetValue(BoostValuesProperty, value); }
     public int[] Temperatures { get => (int[]?)GetValue(TemperaturesProperty) ?? Array.Empty<int>(); set => SetValue(TemperaturesProperty, value); }
     /// <summary>Value held from the left edge until the first stage point (pre-first-rise floor).</summary>
     public int? LeadInDuty { get => (int?)GetValue(LeadInDutyProperty); set => SetValue(LeadInDutyProperty, value); }
@@ -238,19 +241,70 @@ public sealed class WpfFanCurveControl : FrameworkElement
         var line = _cachedAccentPen;
         Point first = At(0, Values[0]);
         Point last = At(PointCount - 1, Values[PointCount - 1]);
+        int leadValue = LeadInDuty ?? Values[0];
+        double leadY = ValueToY(leadValue);
 
         if (IsLinearCurve)
         {
-            dc.DrawLine(line, new(plot.Left, first.Y), first);
+            dc.DrawLine(line, new(plot.Left, leadY), new(first.X, leadY));
+            if (Math.Abs(leadY - first.Y) > 0.5)
+                dc.DrawLine(line, new(first.X, leadY), first);
+
+            bool hasZeroBoostInfo = UseRpmMode && BoostValues.Length == PointCount;
             for (int i = 1; i < PointCount; i++)
-                dc.DrawLine(line, At(i - 1, Values[i - 1]), At(i, Values[i]));
+            {
+                int t0 = i - 1 < Temperatures.Length ? Temperatures[i - 1] : MinCelsius;
+                int t1 = i < Temperatures.Length ? Temperatures[i] : MaxCelsius;
+                int v0 = Values[i - 1];
+                int v1 = Values[i];
+
+                if (hasZeroBoostInfo && BoostValues[i - 1] == 0 && BoostValues[i] == 0)
+                {
+                    DrawSteppedFactorySegment(dc, line, t0, t1, v0, v1);
+                }
+                else if (UseRpmMode && t1 > t0)
+                {
+                    int prevT = t0;
+                    int prevEff = Math.Max(v0, FactoryRpmAtTemperature(t0));
+                    for (int t = t0 + 1; t <= t1; t++)
+                    {
+                        double frac = (t - t0) / (double)(t1 - t0);
+                        int interp = (int)Math.Round(v0 + (v1 - v0) * frac, MidpointRounding.AwayFromZero);
+                        int floor = FactoryRpmAtTemperature(t);
+                        int eff = Math.Max(interp, floor);
+                        dc.DrawLine(line, new(CelsiusToX(prevT), ValueToY(prevEff)), new(CelsiusToX(t), ValueToY(eff)));
+                        prevT = t;
+                        prevEff = eff;
+                    }
+                }
+                else
+                {
+                    dc.DrawLine(line, At(i - 1, v0), At(i, v1));
+                }
+            }
             if (last.X < plot.Right)
-                dc.DrawLine(line, last, new(plot.Right, last.Y));
+            {
+                if (UseRpmMode)
+                {
+                    int tLast = PointCount - 1 < Temperatures.Length ? Temperatures[PointCount - 1] : MaxCelsius;
+                    int prevT = tLast;
+                    int prevEff = Math.Max(Values[PointCount - 1], FactoryRpmAtTemperature(tLast));
+                    for (int t = tLast + 1; t <= MaxCelsius; t++)
+                    {
+                        int eff = Math.Max(Values[PointCount - 1], FactoryRpmAtTemperature(t));
+                        dc.DrawLine(line, new(CelsiusToX(prevT), ValueToY(prevEff)), new(CelsiusToX(t), ValueToY(eff)));
+                        prevT = t;
+                        prevEff = eff;
+                    }
+                }
+                else
+                {
+                    dc.DrawLine(line, last, new(plot.Right, last.Y));
+                }
+            }
         }
         else
         {
-            int leadValue = LeadInDuty ?? Values[0];
-            double leadY = ValueToY(leadValue);
             dc.DrawLine(line, new(plot.Left, leadY), new(first.X, leadY));
             if (Math.Abs(leadY - first.Y) > 0.5)
                 dc.DrawLine(line, new(first.X, leadY), first);
@@ -267,6 +321,23 @@ public sealed class WpfFanCurveControl : FrameworkElement
         }
         for (int i = 0; i < PointCount; i++)
             dc.DrawEllipse(i == SelectedIndex ? Accent : Surface, line, At(i, Values[i]), i == SelectedIndex ? 5 : 3, i == SelectedIndex ? 5 : 3);
+    }
+
+    private void DrawSteppedFactorySegment(DrawingContext dc, Pen pen, int t0, int t1, int v0, int v1)
+    {
+        double prevX = CelsiusToX(t0);
+        double prevY = ValueToY(Math.Max(v0, FactoryRpmAtTemperature(t0)));
+        for (int t = t0 + 1; t <= t1; t++)
+        {
+            int rpm = t == t1 ? Math.Max(v1, FactoryRpmAtTemperature(t)) : FactoryRpmAtTemperature(t);
+            double x = CelsiusToX(t);
+            double y = ValueToY(rpm);
+            dc.DrawLine(pen, new(prevX, prevY), new(x, prevY));
+            if (Math.Abs(prevY - y) > 0.5)
+                dc.DrawLine(pen, new(x, prevY), new(x, y));
+            prevX = x;
+            prevY = y;
+        }
     }
 
     private void DrawFactoryReference(DrawingContext dc, Rect plot, Color? labelColor)

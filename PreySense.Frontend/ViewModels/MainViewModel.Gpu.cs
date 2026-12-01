@@ -25,6 +25,20 @@ namespace PreySense.Frontend.ViewModels
         private DdsStatus? _lastDdsStatus;
         private bool? _wasDdsSupported;
         private int _biosMuxProbeStarted;
+        private int? _nvidiaRestorePollMaxAttempts;
+        private int? _nvidiaRestorePollDelayMs;
+        private int? _gpuAdapterRefreshMaxAttempts;
+        private int? _gpuModeConfirmMaxAttempts;
+        private int? _gpuReconcileMaxAttempts;
+        private int? _gpuReconcileDelayMs;
+
+        internal int NvidiaRestorePollMaxAttempts { get => _nvidiaRestorePollMaxAttempts ?? 40; set => _nvidiaRestorePollMaxAttempts = value; }
+        internal int NvidiaRestorePollDelayMs { get => _nvidiaRestorePollDelayMs ?? 250; set => _nvidiaRestorePollDelayMs = value; }
+        internal int GpuAdapterRefreshMaxAttempts { get => _gpuAdapterRefreshMaxAttempts ?? 12; set => _gpuAdapterRefreshMaxAttempts = value; }
+        internal int GpuModeConfirmMaxAttempts { get => _gpuModeConfirmMaxAttempts ?? 20; set => _gpuModeConfirmMaxAttempts = value; }
+        internal int GpuReconcileMaxAttempts { get => _gpuReconcileMaxAttempts ?? 20; set => _gpuReconcileMaxAttempts = value; }
+        internal int GpuReconcileDelayMs { get => _gpuReconcileDelayMs ?? 500; set => _gpuReconcileDelayMs = value; }
+        internal Task? LastGpuReconcileTask { get; private set; }
 
         // GPU Power Target & Driver Hardware Controls
         [ObservableProperty] private int? _gpuBasePowerWatts;
@@ -153,7 +167,10 @@ namespace PreySense.Frontend.ViewModels
             bool? disabled = _hw.ReadNvidiaDisplayDisabled();
             if (disabled == true) return (false, null, true);
             DdsStatus? dds = ReadLiveDdsStatus();
-            return (!HasKnownDdsSelection(dds) && ReadFirmwareDiscrete(), dds, HasKnownDdsSelection(dds) ? disabled : null);
+            bool? effectiveDisabled = HasKnownDdsSelection(dds) || dds?.IsSupported == true || _wasDdsSupported == true
+                ? disabled
+                : null;
+            return (!HasKnownDdsSelection(dds) && ReadFirmwareDiscrete(), dds, effectiveDisabled);
         }
 
         private void ApplyGpuDisplayState(bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)
@@ -369,107 +386,15 @@ namespace PreySense.Frontend.ViewModels
                 DiagnosticMessage = "GPU mode switch already in progress.";
                 return;
             }
-            System.Threading.Interlocked.Increment(ref _gpuDisplayRevision);
+            int revision = System.Threading.Interlocked.Increment(ref _gpuDisplayRevision);
             DiagnosticMessage = $"Switching GPU mode to {GetGpuModeName(muxVal)}...";
             IsBusy = true;
             NotifyGpuCapabilitiesChanged();
+            bool refreshTelemetryAfterSwitch = false;
+            bool scheduleReconciliation = false;
             try
             {
-                using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
-                bool restoringNvidia = IsGpuIgpuOnlyActive || await Task.Run(_hw.ReadNvidiaDisplayDisabled) == true;
-                if (restoringNvidia)
-                {
-                    if (!await Task.Run(() => _hw.SetNvidiaDisplayEnabled(true)) ||
-                        !await WaitForNvidiaDisplayStateAsync(disabled: false))
-                    {
-                        DiagnosticMessage = "Windows did not confirm re-enabling the NVIDIA GPU.";
-                        return;
-                    }
-                    NvidiaDisplayDisabled = false;
-                    ApplyDdsStatus(null);
-                }
-                var current = await Task.Run(ReadLiveDdsStatus);
-                for (int attempt = 0; restoringNvidia && !HasKnownDdsSelection(current) && attempt < 12; attempt++)
-                {
-                    await Task.Delay(250);
-                    current = await Task.Run(ReadLiveDdsStatus);
-                }
-                if (!HasKnownDdsSelection(current) && await Task.Run(ReadFirmwareDiscrete))
-                {
-                    IsBiosDiscreteGpuActive = true;
-                    if (muxVal == (int)DdsDisplayMode.Automatic)
-                        await RestoreBiosAutomaticAsync();
-                    else
-                        DiagnosticMessage = "Select Auto and restart to leave firmware dGPU Only mode.";
-                    return;
-                }
-                if (current?.IsSupported != true)
-                {
-                    if (_isBiosMuxSupported == true &&
-                        (muxVal == (int)DdsDisplayMode.Automatic || muxVal == (int)DdsDisplayMode.Optimus))
-                    {
-                        ApplyDdsStatus(null);
-                        if (persistPreference) SaveGpuModePreference(muxVal);
-                        DiagnosticMessage = $"GPU mode already set to {GetGpuModeName(muxVal)}.";
-                        return;
-                    }
-                    DiagnosticMessage = "NVIDIA Advanced Optimus is not available.";
-                    return;
-                }
-                var targetDdsMode = (DdsDisplayMode)muxVal;
-                if (current.Matches(targetDdsMode))
-                {
-                    // Auto may currently route through either GPU. Do not reset its MUX
-                    // to the Optimus base or COMMIT an unchanged live driver preference.
-                    ApplyDdsStatus(current);
-                    if (restoringNvidia) await Task.Run(_hw.RefreshGpuAdapter);
-                    if (persistPreference) SaveGpuModePreference(muxVal);
-                    DiagnosticMessage = $"GPU mode already set to {GetGpuModeName(muxVal)}.";
-                    return;
-                }
-                var prevRenderMode = System.Windows.Media.RenderOptions.ProcessRenderMode;
-                try
-                {
-                    System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
-                    if (System.Windows.Application.Current is App app &&
-                        ReferenceEquals(_dispatcher, app.Dispatcher) &&
-                        !_dispatcher.HasShutdownStarted)
-                    {
-                        await _dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
-                    }
-                    if (_hw is ProductionHardwareService) await Task.Run(NvmlHelper.Shutdown);
-                    var (ok, msg) = await Task.Run(() => _hw.SetDdsMode(targetDdsMode));
-                    if (!ok)
-                    {
-                        ApplyDdsStatus(await Task.Run(() => _hw.GetDdsStatus()));
-                        DiagnosticMessage = $"Could not switch GPU mode: {msg}";
-                        return;
-                    }
-                    DdsStatus? confirmed = null;
-                    for (int attempt = 0; attempt < 20; attempt++)
-                    {
-                        confirmed = await Task.Run(() => _hw.GetDdsStatus());
-                        if (confirmed?.Matches(targetDdsMode) == true) break;
-                        if (attempt < 19) await Task.Delay(250);
-                    }
-                    ApplyDdsStatus(confirmed);
-                    if (confirmed?.Matches(targetDdsMode) != true)
-                    {
-                        bool blocked = await Task.Run(() => _hw.HasDdsBlockers());
-                        DiagnosticMessage = blocked
-                            ? "GPU switch blocked by an app. Close it and try again."
-                            : "GPU mode change was not confirmed.";
-                        return;
-                    }
-                    // Adapter handles acquired before re-enable may still be invalid.
-                    await Task.Run(_hw.RefreshGpuAdapter);
-                    if (persistPreference)
-                        SaveGpuModePreference(muxVal);
-                    DiagnosticMessage = $"GPU mode set to {GetGpuModeName(muxVal)}.";
-                    var display = await Task.Run(() => (_hw.GetSupportedRefreshRates(), _hw.GetDisplayRefreshRate()));
-                    ApplyRefreshRateOptions(display.Item1, display.Item2);
-                }
-                finally { System.Windows.Media.RenderOptions.ProcessRenderMode = prevRenderMode; }
+                (refreshTelemetryAfterSwitch, scheduleReconciliation) = await ApplyGpuMuxModeLockedAsync(muxVal, persistPreference);
             }
             catch (Exception ex) { DiagnosticMessage = $"GPU mode error: {ex.Message}"; }
             finally
@@ -478,6 +403,298 @@ namespace PreySense.Frontend.ViewModels
                 System.Threading.Volatile.Write(ref _gpuSwitchInProgress, 0);
                 NotifyGpuCapabilitiesChanged();
             }
+
+            if (refreshTelemetryAfterSwitch)
+                await RefreshTelemetryAfterGpuSwitchAsync();
+            else if (scheduleReconciliation)
+                LastGpuReconcileTask = ReconcileRestoredNvidiaAsync(muxVal, persistPreference, revision);
+        }
+
+        private async Task<(bool RefreshTelemetry, bool ScheduleReconciliation)> ApplyGpuMuxModeLockedAsync(int muxVal, bool persistPreference)
+        {
+            using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
+            bool restoringNvidia = IsGpuIgpuOnlyActive || await Task.Run(_hw.ReadNvidiaDisplayDisabled) == true;
+            if (restoringNvidia)
+            {
+                if (!await Task.Run(() => _hw.SetNvidiaDisplayEnabled(true)) ||
+                    !await WaitForNvidiaDisplayStateAsync(disabled: false))
+                {
+                    DiagnosticMessage = "Windows did not confirm re-enabling the NVIDIA GPU.";
+                    return (false, false);
+                }
+                NvidiaDisplayDisabled = false;
+                ApplyDdsStatus(null);
+            }
+            var current = await Task.Run(ReadLiveDdsStatus);
+            if (restoringNvidia)
+            {
+                for (int attempt = 0; !HasKnownDdsSelection(current) && attempt < NvidiaRestorePollMaxAttempts; attempt++)
+                {
+                    await Task.Delay(NvidiaRestorePollDelayMs);
+                    current = await Task.Run(ReadLiveDdsStatus);
+                }
+            }
+            if (!HasKnownDdsSelection(current) && await Task.Run(ReadFirmwareDiscrete))
+            {
+                IsBiosDiscreteGpuActive = true;
+                if (muxVal == (int)DdsDisplayMode.Automatic)
+                    await RestoreBiosAutomaticAsync();
+                else
+                    DiagnosticMessage = "Select Auto and restart to leave firmware dGPU Only mode.";
+                return (false, false);
+            }
+            if (current?.IsSupported != true || current.KmdResponse != 0)
+            {
+                bool ddsTemporarilyUnavailable = restoringNvidia || _wasDdsSupported == true || current?.IsSupported == true;
+                if (!ddsTemporarilyUnavailable &&
+                    _isBiosMuxSupported == true &&
+                    (muxVal == (int)DdsDisplayMode.Automatic || muxVal == (int)DdsDisplayMode.Optimus))
+                {
+                    ApplyDdsStatus(null);
+                    if (persistPreference) SaveGpuModePreference(muxVal);
+                    DiagnosticMessage = $"GPU mode already set to {GetGpuModeName(muxVal)}.";
+                    return (false, false);
+                }
+                ApplyDdsStatus(current);
+                if (restoringNvidia)
+                {
+                    DiagnosticMessage = current is { IsSupported: true, KmdResponse: not 0 }
+                        ? $"NVIDIA Advanced Optimus is temporarily unavailable (driver status {current.KmdResponse}). Waiting for driver readiness..."
+                        : "NVIDIA GPU was re-enabled, but Advanced Optimus is still initializing. Retrying...";
+                    return (false, true);
+                }
+                if (current is { IsSupported: true, KmdResponse: not 0 })
+                    DiagnosticMessage = $"NVIDIA Advanced Optimus is temporarily unavailable (driver status {current.KmdResponse}).";
+                else
+                    DiagnosticMessage = "NVIDIA Advanced Optimus is not available.";
+                return (false, false);
+            }
+            var targetDdsMode = (DdsDisplayMode)muxVal;
+            if (current.Matches(targetDdsMode))
+            {
+                // Auto may currently route through either GPU. Do not reset its MUX
+                // to the Optimus base or COMMIT an unchanged live driver preference.
+                ApplyDdsStatus(current);
+                bool refresh = false;
+                if (restoringNvidia)
+                {
+                    await RefreshGpuAdapterAfterRestoreAsync();
+                    var display = await Task.Run(() => (_hw.GetSupportedRefreshRates(), _hw.GetDisplayRefreshRate()));
+                    ApplyRefreshRateOptions(display.Item1, display.Item2);
+                    refresh = true;
+                }
+                if (persistPreference) SaveGpuModePreference(muxVal);
+                DiagnosticMessage = $"GPU mode already set to {GetGpuModeName(muxVal)}.";
+                return (refresh, false);
+            }
+            var prevRenderMode = System.Windows.Media.RenderOptions.ProcessRenderMode;
+            try
+            {
+                System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+                if (System.Windows.Application.Current is App app &&
+                    ReferenceEquals(_dispatcher, app.Dispatcher) &&
+                    !_dispatcher.HasShutdownStarted)
+                {
+                    await _dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
+                }
+                if (_hw is ProductionHardwareService) await Task.Run(NvmlHelper.Shutdown);
+                var (ok, msg) = await Task.Run(() => _hw.SetDdsMode(targetDdsMode));
+                if (!ok)
+                {
+                    ApplyDdsStatus(await Task.Run(() => _hw.GetDdsStatus()));
+                    if (restoringNvidia) await RefreshGpuAdapterAfterRestoreAsync();
+                    DiagnosticMessage = $"Could not switch GPU mode: {msg}";
+                    return (restoringNvidia, false);
+                }
+                DdsStatus? confirmed = null;
+                int confirmAttempts = GpuModeConfirmMaxAttempts;
+                for (int attempt = 0; attempt < confirmAttempts; attempt++)
+                {
+                    confirmed = await Task.Run(() => _hw.GetDdsStatus());
+                    if (confirmed?.Matches(targetDdsMode) == true) break;
+                    if (attempt + 1 < confirmAttempts) await Task.Delay(NvidiaRestorePollDelayMs);
+                }
+                ApplyDdsStatus(confirmed);
+                if (confirmed?.Matches(targetDdsMode) != true)
+                {
+                    if (restoringNvidia) await RefreshGpuAdapterAfterRestoreAsync();
+                    bool blocked = await Task.Run(() => _hw.HasDdsBlockers());
+                    DiagnosticMessage = blocked
+                        ? "GPU switch blocked by an app. Close it and try again."
+                        : "GPU mode change was not confirmed.";
+                    return (restoringNvidia, false);
+                }
+                // Adapter handles acquired before re-enable may still be invalid.
+                if (restoringNvidia)
+                    await RefreshGpuAdapterAfterRestoreAsync();
+                else
+                    await Task.Run(() => _hw.TryRefreshGpuAdapter());
+                if (persistPreference)
+                    SaveGpuModePreference(muxVal);
+                DiagnosticMessage = $"GPU mode set to {GetGpuModeName(muxVal)}.";
+                var display = await Task.Run(() => (_hw.GetSupportedRefreshRates(), _hw.GetDisplayRefreshRate()));
+                ApplyRefreshRateOptions(display.Item1, display.Item2);
+                return (true, false);
+            }
+            finally { System.Windows.Media.RenderOptions.ProcessRenderMode = prevRenderMode; }
+        }
+
+        private async Task RefreshGpuAdapterAfterRestoreAsync()
+        {
+            int attempts = Math.Max(1, GpuAdapterRefreshMaxAttempts);
+            for (int attempt = 0; attempt < attempts; attempt++)
+            {
+                if (await Task.Run(() => _hw.TryRefreshGpuAdapter()))
+                    return;
+                if (attempt + 1 < attempts)
+                    await Task.Delay(NvidiaRestorePollDelayMs);
+            }
+        }
+
+        private Task RefreshTelemetryAfterGpuSwitchAsync() => Task.Run(() =>
+        {
+            if (_disposed || !TelemetryCoordinator.HasActiveDemand) return;
+            TelemetryCoordinator.InvalidateCurrentSnapshot(allowImmediatePoll: true);
+            TelemetryCoordinator.Poll();
+        });
+
+        private async Task ReconcileRestoredNvidiaAsync(int muxVal, bool persistPreference, int revision)
+        {
+            try
+            {
+                var targetDdsMode = (DdsDisplayMode)muxVal;
+                DdsStatus? readyStatus = null;
+                int maxAttempts = Math.Max(1, GpuReconcileMaxAttempts);
+                for (int attempt = 0; attempt < maxAttempts; attempt++)
+                {
+                    if (_disposed ||
+                        revision != System.Threading.Volatile.Read(ref _gpuDisplayRevision) ||
+                        System.Threading.Volatile.Read(ref _gpuSwitchInProgress) != 0)
+                        return;
+
+                    await Task.Delay(GpuReconcileDelayMs).ConfigureAwait(false);
+                    if (_disposed ||
+                        revision != System.Threading.Volatile.Read(ref _gpuDisplayRevision) ||
+                        System.Threading.Volatile.Read(ref _gpuSwitchInProgress) != 0)
+                        return;
+
+                    var status = await Task.Run(ReadLiveDdsStatus).ConfigureAwait(false);
+                    if (HasKnownDdsSelection(status))
+                    {
+                        readyStatus = status;
+                        break;
+                    }
+                }
+
+                if (readyStatus == null)
+                {
+                    await RefreshGpuAdapterAfterRestoreAsync().ConfigureAwait(false);
+                    await RefreshTelemetryAfterGpuSwitchAsync().ConfigureAwait(false);
+                    await DispatchGpuUiAsync(() =>
+                    {
+                        if (_disposed || revision != System.Threading.Volatile.Read(ref _gpuDisplayRevision)) return;
+                        DiagnosticMessage = _lastDdsStatus is { IsSupported: true, KmdResponse: not 0 }
+                            ? $"NVIDIA Advanced Optimus did not become ready (driver status {_lastDdsStatus.KmdResponse})."
+                            : "NVIDIA Advanced Optimus did not become ready after re-enabling the GPU.";
+                    }).ConfigureAwait(false);
+                    return;
+                }
+
+                bool applied = false;
+                string? failureMessage = null;
+                DdsStatus? finalStatus = readyStatus;
+                System.Collections.Generic.List<int>? supportedRates = null;
+                int currentRate = 0;
+
+                using (await HardwareOperationGate.EnterDisplaySwitchAsync().ConfigureAwait(false))
+                {
+                    if (_disposed ||
+                        revision != System.Threading.Volatile.Read(ref _gpuDisplayRevision) ||
+                        await Task.Run(_hw.ReadNvidiaDisplayDisabled).ConfigureAwait(false) == true)
+                        return;
+
+                    if (!readyStatus.Matches(targetDdsMode))
+                    {
+                        if (_hw is ProductionHardwareService) await Task.Run(NvmlHelper.Shutdown).ConfigureAwait(false);
+                        var (ok, msg) = await Task.Run(() => _hw.SetDdsMode(targetDdsMode)).ConfigureAwait(false);
+                        if (!ok)
+                        {
+                            finalStatus = await Task.Run(ReadLiveDdsStatus).ConfigureAwait(false);
+                            failureMessage = $"Could not switch GPU mode: {msg}";
+                        }
+                        else
+                        {
+                            DdsStatus? confirmed = null;
+                            int confirmAttempts = Math.Max(1, GpuModeConfirmMaxAttempts);
+                            for (int attempt = 0; attempt < confirmAttempts; attempt++)
+                            {
+                                confirmed = await Task.Run(() => _hw.GetDdsStatus()).ConfigureAwait(false);
+                                if (confirmed?.Matches(targetDdsMode) == true) break;
+                                if (attempt + 1 < confirmAttempts) await Task.Delay(NvidiaRestorePollDelayMs).ConfigureAwait(false);
+                            }
+                            finalStatus = confirmed;
+                            if (confirmed?.Matches(targetDdsMode) == true)
+                            {
+                                applied = true;
+                            }
+                            else
+                            {
+                                bool blocked = await Task.Run(() => _hw.HasDdsBlockers()).ConfigureAwait(false);
+                                failureMessage = blocked
+                                    ? "GPU switch blocked by an app. Close it and try again."
+                                    : "GPU mode change was not confirmed.";
+                            }
+                        }
+                    }
+                    else
+                    {
+                        applied = true;
+                    }
+
+                    await RefreshGpuAdapterAfterRestoreAsync().ConfigureAwait(false);
+                    if (applied)
+                    {
+                        try
+                        {
+                            supportedRates = await Task.Run(_hw.GetSupportedRefreshRates).ConfigureAwait(false);
+                            currentRate = await Task.Run(_hw.GetDisplayRefreshRate).ConfigureAwait(false);
+                        }
+                        catch { }
+                    }
+                }
+
+                await DispatchGpuUiAsync(() =>
+                {
+                    if (_disposed || revision != System.Threading.Volatile.Read(ref _gpuDisplayRevision)) return;
+                    ApplyDdsStatus(finalStatus);
+                    if (applied)
+                    {
+                        if (persistPreference) SaveGpuModePreference(muxVal);
+                        DiagnosticMessage = $"GPU mode set to {GetGpuModeName(muxVal)}.";
+                        if (supportedRates != null)
+                            ApplyRefreshRateOptions(supportedRates, currentRate);
+                    }
+                    else if (failureMessage != null)
+                    {
+                        DiagnosticMessage = failureMessage;
+                    }
+                    NotifyGpuCapabilitiesChanged();
+                }).ConfigureAwait(false);
+
+                await RefreshTelemetryAfterGpuSwitchAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"GPU restoration reconciliation failed: {ex.Message}");
+            }
+        }
+
+        private async Task DispatchGpuUiAsync(Action action)
+        {
+            if (_dispatcher == null || _dispatcher.CheckAccess())
+                action();
+            else if (!_dispatcher.HasShutdownStarted)
+                await _dispatcher.InvokeAsync(action);
         }
 
         [RelayCommand]

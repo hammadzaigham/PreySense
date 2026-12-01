@@ -10,7 +10,7 @@ public enum FanControlBackend
 public enum FanVariantSource
 {
     None = 0,
-    DefaultVariant0 = 1,
+    AssumedDefaultVariant0 = 1,
     InferredFromMeasuredMaxRpm = 2
 }
 
@@ -43,6 +43,7 @@ public sealed class FanReferenceResolution
     public string ReferenceSource { get; }
     public int VariantBit { get; }
     public FanVariantSource VariantSource { get; }
+    public bool IsVariantAssumed => HasVerifiedReference && VariantSource == FanVariantSource.AssumedDefaultVariant0;
     public FanReferenceIdentity? Identity { get; }
 
     public int? FirmwareMaxCpuRpm => HasVerifiedReference ? FactoryFanReference.GetTable(1, VariantBit).MaxCpuRpm : null;
@@ -92,20 +93,22 @@ public sealed class FanReferenceResolution
     }
 }
 
-/// <summary>Resolves model- and firmware-specific factory fan references without fabricating RPMs for unknown laptops.</summary>
+/// <summary>Resolves model- and firmware-specific factory fan references without fabricating RPMs for unknown laptops or unverified EC versions.</summary>
 public static class FanReferenceResolver
 {
+    public const int VariantInferenceToleranceRpm = 600;
+
     public static FanReferenceResolution BundledFallback { get; } =
         new(
             hasVerifiedReference: true,
             referenceSource: $"{FactoryFanReference.Model} (ZBJ-KQ EC {FactoryFanReference.EcVersion})",
             variantBit: 0,
-            variantSource: FanVariantSource.DefaultVariant0);
+            variantSource: FanVariantSource.AssumedDefaultVariant0);
 
-    public static FanReferenceResolution Unsupported(FanReferenceIdentity? identity = null) =>
+    public static FanReferenceResolution Unsupported(FanReferenceIdentity? identity = null, string? reason = null) =>
         new(
             hasVerifiedReference: false,
-            referenceSource: "Unavailable (percentage boost only)",
+            referenceSource: reason ?? "Unavailable (percentage boost only)",
             variantBit: 0,
             variantSource: FanVariantSource.None,
             identity: identity);
@@ -115,8 +118,17 @@ public static class FanReferenceResolver
         int? measuredCpuMaxRpm = null,
         int? measuredGpuMaxRpm = null)
     {
-        if (!IsPhn16s71Compatible(identity))
+        if (identity is null || string.IsNullOrWhiteSpace(identity.Model) ||
+            !identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase))
+        {
             return Unsupported(identity);
+        }
+
+        if (!IsPhn16s71VerifiedEc(identity.EcVersion))
+        {
+            string ecLabel = string.IsNullOrWhiteSpace(identity.EcVersion) ? "unknown" : identity.EcVersion.Trim();
+            return Unsupported(identity, $"Unverified EC version '{ecLabel}' (percentage boost only)");
+        }
 
         var (variantBit, variantSource) = InferPhn16s71Variant(measuredCpuMaxRpm, measuredGpuMaxRpm);
         return new(
@@ -131,39 +143,44 @@ public static class FanReferenceResolver
         int? measuredCpuMaxRpm,
         int? measuredGpuMaxRpm)
     {
-        int validCount = 0;
-        long dist0 = 0;
-        long dist1 = 0;
+        int? cpuMatch = MatchSingleFanVariant(measuredCpuMaxRpm, v0Target: 6800, v1Target: 4850);
+        int? gpuMatch = MatchSingleFanVariant(measuredGpuMaxRpm, v0Target: 6400, v1Target: 4900);
 
-        if (measuredCpuMaxRpm is > 0 and var cpu)
-        {
-            validCount++;
-            dist0 += Math.Abs(cpu - 6800);
-            dist1 += Math.Abs(cpu - 4850);
-        }
+        bool hasCpu = measuredCpuMaxRpm is > 0;
+        bool hasGpu = measuredGpuMaxRpm is > 0;
 
-        if (measuredGpuMaxRpm is > 0 and var gpu)
-        {
-            validCount++;
-            dist0 += Math.Abs(gpu - 6400);
-            dist1 += Math.Abs(gpu - 4900);
-        }
+        if (!hasCpu && !hasGpu)
+            return (0, FanVariantSource.AssumedDefaultVariant0);
 
-        if (validCount == 0)
-            return (0, FanVariantSource.DefaultVariant0);
+        // Reject if a provided measurement falls outside tolerance or if CPU and GPU disagree.
+        if (hasCpu && cpuMatch is null)
+            return (0, FanVariantSource.AssumedDefaultVariant0);
+        if (hasGpu && gpuMatch is null)
+            return (0, FanVariantSource.AssumedDefaultVariant0);
+        if (cpuMatch.HasValue && gpuMatch.HasValue && cpuMatch.Value != gpuMatch.Value)
+            return (0, FanVariantSource.AssumedDefaultVariant0);
 
-        return (dist1 < dist0 ? 1 : 0, FanVariantSource.InferredFromMeasuredMaxRpm);
+        int resolved = cpuMatch ?? gpuMatch ?? 0;
+        return (resolved, FanVariantSource.InferredFromMeasuredMaxRpm);
     }
 
-    private static bool IsPhn16s71Compatible(FanReferenceIdentity? identity)
+    private static int? MatchSingleFanVariant(int? measuredRpm, int v0Target, int v1Target)
     {
-        if (identity is null || string.IsNullOrWhiteSpace(identity.Model))
+        if (measuredRpm is not > 0 and var _)
+            return null;
+        int rpm = measuredRpm.Value;
+        bool nearV0 = Math.Abs(rpm - v0Target) <= VariantInferenceToleranceRpm;
+        bool nearV1 = Math.Abs(rpm - v1Target) <= VariantInferenceToleranceRpm;
+        if (nearV0 && !nearV1) return 0;
+        if (nearV1 && !nearV0) return 1;
+        return null;
+    }
+
+    private static bool IsPhn16s71VerifiedEc(string? ecVersion)
+    {
+        if (string.IsNullOrWhiteSpace(ecVersion))
             return false;
-        if (!identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase))
-            return false;
-        if (string.IsNullOrWhiteSpace(identity.EcVersion))
-            return true;
-        string ec = identity.EcVersion.Trim();
+        string ec = ecVersion.Trim();
         return ec.Equals("1.08", StringComparison.OrdinalIgnoreCase)
             || ec.Equals("1.8", StringComparison.OrdinalIgnoreCase);
     }

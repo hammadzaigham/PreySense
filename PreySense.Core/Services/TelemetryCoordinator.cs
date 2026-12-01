@@ -447,11 +447,12 @@ public static class TelemetryCoordinator
         }
     }
 
-    public static void InvalidateCurrentSnapshot()
+    public static void InvalidateCurrentSnapshot(bool allowImmediatePoll = false)
     {
         lock (SyncLock)
         {
             _currentSnapshot = TelemetrySnapshot.Empty;
+            if (allowImmediatePoll) _lastPollTicks = 0;
         }
     }
 

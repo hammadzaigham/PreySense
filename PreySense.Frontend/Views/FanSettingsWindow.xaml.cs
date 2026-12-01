@@ -13,10 +13,13 @@ public partial class FanSettingsWindow : Window
     {
         InitializeComponent();
         WindowTransition.PrepareModal(this);
-        Loaded += (_, _) =>
+        Loaded += async (_, _) =>
         {
             if (DataContext is MainViewModel vm)
+            {
+                await vm.EnsureFanCapabilitiesProbedAsync();
                 CoolBoostSwitch.Visibility = vm.IsCoolBoostSupported ? Visibility.Visible : Visibility.Collapsed;
+            }
         };
         Closing += (_, _) => _calibrationCts?.Cancel();
     }

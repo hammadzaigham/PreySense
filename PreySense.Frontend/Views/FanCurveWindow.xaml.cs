@@ -40,6 +40,7 @@ public partial class FanCurveWindow : Window
     private readonly Dictionary<byte, FanCurveProfile> _drafts = new();
     private readonly List<int> _visibleStageIndices = new();
     private int[] _graphValues = Array.Empty<int>();
+    private int[] _graphBoosts = Array.Empty<int>();
     private int[] _temperatureLabels = Array.Empty<int>();
     private int _leadInValue;
     private byte _mode = 1;
@@ -93,10 +94,9 @@ public partial class FanCurveWindow : Window
         Curve.Edited += (_, _) => OnCurveEdited();
         Curve.SelectionChanged += (_, _) => SyncSelectedStage();
         UpdateEditor();
-        Loaded += (_, _) =>
+        Loaded += async (_, _) =>
         {
             if (Vm == null) return;
-            CoolBoostSwitch.Visibility = Vm.IsCoolBoostSupported ? Visibility.Visible : Visibility.Collapsed;
             _loading = true;
             // Unknown hardware mode still opens an explicitly labelled Balanced editor.
             _mode = ResolveTargetMode(Vm.ActivePowerMode);
@@ -104,6 +104,14 @@ public partial class FanCurveWindow : Window
             _loading = false;
             LoadProfile();
             if (!Dispatcher.HasShutdownStarted) { UpdateRpmEstimate(); }
+
+            await Vm.EnsureFanCapabilitiesProbedAsync();
+            if (IsLoaded && Vm is { } vm)
+            {
+                CoolBoostSwitch.Visibility = vm.IsCoolBoostSupported ? Visibility.Visible : Visibility.Collapsed;
+                SyncCurve();
+                UpdateManualSliderLabels(Math.Clamp((int)Math.Round(ManualDutySlider?.Value ?? 0), 0, 100));
+            }
         };
         ProfileRow.AddHandler(ComboBox.SelectionChangedEvent, new SelectionChangedEventHandler(Profile_Changed));
     }
@@ -200,6 +208,7 @@ public partial class FanCurveWindow : Window
         _visibleStageIndices.Clear();
         _visibleStageIndices.AddRange(graph.StageIndices);
         _temperatureLabels = graph.Temperatures;
+        _graphBoosts = graph.BoostPercents;
 
         if (ActiveFactoryTable is { } table)
         {
@@ -252,6 +261,7 @@ public partial class FanCurveWindow : Window
 
         Curve.Temperatures = _temperatureLabels;
         Curve.Values = _graphValues;
+        Curve.BoostValues = _graphBoosts;
         Curve.LeadInDuty = _leadInValue;
         int visible = previousStage < 0 ? -1 : _visibleStageIndices.IndexOf(previousStage);
         Curve.SelectedIndex = visible;
@@ -295,10 +305,14 @@ public partial class FanCurveWindow : Window
             int[] boosts = new int[_graphValues.Length];
             for (int i = 0; i < _graphValues.Length && i < _temperatureLabels.Length; i++)
                 boosts[i] = table.EstimateBoostPercentAtTemperature(_temperatureLabels[i], _graphValues[i], _gpu);
+            _graphBoosts = boosts;
+            Curve.BoostValues = _graphBoosts;
             ApplyGraphDuties(_profile.Stages, _visibleStageIndices, boosts, _gpu);
         }
         else
         {
+            _graphBoosts = _graphValues;
+            Curve.BoostValues = _graphBoosts;
             ApplyGraphDuties(_profile.Stages, _visibleStageIndices, _graphValues, _gpu);
         }
     }

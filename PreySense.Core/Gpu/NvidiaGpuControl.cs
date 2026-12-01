@@ -19,13 +19,19 @@ namespace PreySense.Gpu
         public static NvidiaGpuControl Shared => SharedLazy.Value;
 
         private PhysicalGPU? _internalGpu;
+        private long _lastSelfRefreshTicks;
+        private static readonly long SelfRefreshCooldownTicks = Stopwatch.Frequency * 2;
 
         public NvidiaGpuControl()
         {
             Volatile.Write(ref _internalGpu, GetInternalDiscreteGpu());
         }
 
-        public void RefreshDevice() => Volatile.Write(ref _internalGpu, GetInternalDiscreteGpu());
+        public void RefreshDevice()
+        {
+            PreySense.Helpers.DeviceHelper.InvalidateDisplayDevicePowerStateCache();
+            Volatile.Write(ref _internalGpu, GetInternalDiscreteGpu());
+        }
         public bool IsValid => Volatile.Read(ref _internalGpu) != null;
         public string FullName => Volatile.Read(ref _internalGpu)?.FullName ?? "NVIDIA GPU";
 
@@ -57,6 +63,18 @@ namespace PreySense.Gpu
                 if (verboseLog) AppLogger.Log($"GPU: {ex.Message}");
                 return ex.Message == "NVAPI_GPU_NOT_POWERED" ? GpuState.Asleep : GpuState.Off;
             }
+        }
+
+        private bool TryRateLimitedRefresh()
+        {
+            long now = Stopwatch.GetTimestamp();
+            long prev = Volatile.Read(ref _lastSelfRefreshTicks);
+            if (prev != 0 && now - prev < SelfRefreshCooldownTicks)
+                return false;
+            if (Interlocked.CompareExchange(ref _lastSelfRefreshTicks, now, prev) != prev)
+                return false;
+            RefreshDevice();
+            return IsValid;
         }
 
         private static bool IsIdlePerformanceState(PerformanceStateId state)
@@ -241,7 +259,10 @@ namespace PreySense.Gpu
             }
             if (!Wants(TelemetryMetrics.GpuPower | TelemetryMetrics.GpuMemory | TelemetryMetrics.GpuMemoryClock | TelemetryMetrics.GpuThrottleReasons | TelemetryMetrics.GpuPowerLimit))
                 NvmlHelper.Shutdown();
-            if (GetGpuState(out var performanceState) != GpuState.Active)
+            var state = GetGpuState(out var performanceState);
+            if (state == GpuState.Off && TryRateLimitedRefresh())
+                state = GetGpuState(out performanceState);
+            if (state != GpuState.Active)
             {
                 NvmlHelper.Shutdown();
                 return default;

@@ -157,6 +157,11 @@ namespace PreySense.Frontend.Services
 
 
         public void RefreshGpuAdapter() => NvidiaGpuControl.Shared.RefreshDevice();
+        public bool TryRefreshGpuAdapter()
+        {
+            NvidiaGpuControl.Shared.RefreshDevice();
+            return NvidiaGpuControl.Shared.IsValid;
+        }
         public bool? ReadNvidiaDisplayDisabled() => DeviceHelper.ReadNvidiaDisplayDisabled();
         public bool SetNvidiaDisplayEnabled(bool enabled) => DeviceHelper.SetNvidiaDisplayEnabled(enabled);
 

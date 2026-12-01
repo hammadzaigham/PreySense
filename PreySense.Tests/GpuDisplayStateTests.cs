@@ -288,4 +288,177 @@ public class GpuDisplayStateTests
         }
     }
 
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task IgpuOnlyToAuto_WaitsForDelayedDdsAndAdapterReadiness_EvenWithBiosMux()
+    {
+        var hardware = new DelayedRestoreDds(
+            nullStatusReadsBeforeReady: 2,
+            kmdErrorReadsBeforeReady: 2,
+            adapterRefreshesBeforeValid: 2,
+            biosMuxMode: PreySense.Helpers.AcerWmi.GpuMux.Automatic);
+        var store = PreySense.Core.Configuration.ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        try
+        {
+            var vm = CreateDdsViewModel(hardware);
+            vm.NvidiaRestorePollMaxAttempts = 10;
+            vm.NvidiaRestorePollDelayMs = 5;
+            vm.GpuAdapterRefreshMaxAttempts = 5;
+            vm.GpuModeConfirmMaxAttempts = 5;
+            vm.NvidiaDisplayDisabled = true;
+
+            await vm.SetGpuMuxModeAsync((int)DdsDisplayMode.Automatic);
+
+            Assert.IsTrue(vm.IsGpuAutoActive);
+            Assert.IsFalse(vm.IsGpuIgpuOnlyActive);
+            Assert.AreEqual("Automatic", vm.GpuMuxModeName);
+            Assert.AreEqual(GpuModeAvailability.Supported, vm.GpuCapabilities.Optimus.Availability);
+            Assert.AreEqual(GpuModeAvailability.Supported, vm.GpuCapabilities.AdvancedOptimus.Availability);
+            Assert.IsNull(vm.OptimusTileTooltip);
+            Assert.AreEqual(1, hardware.SetDdsAutoCount);
+            Assert.AreEqual(2, hardware.AdapterRefreshAttempts);
+            Assert.AreEqual("GPU mode set to Automatic.", vm.DiagnosticMessage);
+        }
+        finally { store.Save(original); }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task IgpuOnlyToAuto_BackgroundReconciliationRecoversTelemetryAndDdsAfterInitialTimeout()
+    {
+        var hardware = new DelayedRestoreDds(
+            nullStatusReadsBeforeReady: 3,
+            kmdErrorReadsBeforeReady: 1,
+            adapterRefreshesBeforeValid: 1,
+            biosMuxMode: PreySense.Helpers.AcerWmi.GpuMux.Automatic);
+        var store = PreySense.Core.Configuration.ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        TelemetryCoordinator.Reset();
+        try
+        {
+            int gpuTemp = 48;
+            int gpuRpm = 1800;
+            TelemetryCoordinator.ConfigureMetricSampler((_, _) => TelemetrySnapshot.Empty with
+            {
+                IsValid = true,
+                GpuTemp = hardware.AdapterReady ? gpuTemp : null,
+                GpuRpm = hardware.AdapterReady ? gpuRpm : 0,
+                TimestampTicks = System.Diagnostics.Stopwatch.GetTimestamp(),
+                ThermalTimestampTicks = System.Diagnostics.Stopwatch.GetTimestamp()
+            });
+
+            var vm = CreateDdsViewModel(hardware);
+            typeof(MainViewModel).GetField("_mainWindowTelemetryVisible", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .SetValue(vm, true);
+            vm.GpuTemperatureText = "—";
+            vm.GpuFanText = "0 RPM";
+            TelemetryCoordinator.SnapshotAvailable += snapshot => vm.ApplyMainWindowTelemetry(snapshot);
+            TelemetryCoordinator.SetDemand(TelemetryDemand.MainWindow, true);
+
+            // Force initial poll window (1 attempt) to time out so background reconciliation runs.
+            vm.NvidiaRestorePollMaxAttempts = 1;
+            vm.NvidiaRestorePollDelayMs = 5;
+            vm.GpuAdapterRefreshMaxAttempts = 3;
+            vm.GpuModeConfirmMaxAttempts = 5;
+            vm.GpuReconcileMaxAttempts = 10;
+            vm.GpuReconcileDelayMs = 10;
+            vm.NvidiaDisplayDisabled = true;
+
+            await vm.SetGpuMuxModeAsync((int)DdsDisplayMode.Automatic);
+            if (vm.LastGpuReconcileTask is { } reconcileTask)
+                await reconcileTask;
+
+            Assert.IsTrue(vm.IsGpuAutoActive);
+            Assert.AreEqual(GpuModeAvailability.Supported, vm.GpuCapabilities.Optimus.Availability);
+            Assert.AreEqual("48°C", vm.GpuTemperatureText);
+            Assert.AreEqual("1800 RPM", vm.GpuFanText);
+        }
+        finally
+        {
+            TelemetryCoordinator.Reset();
+            store.Save(original);
+        }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task IgpuOnlyToAuto_ReportsActualFailureWhenDdsNeverRecovers()
+    {
+        var hardware = new DelayedRestoreDds(
+            nullStatusReadsBeforeReady: 100,
+            kmdErrorReadsBeforeReady: 0,
+            adapterRefreshesBeforeValid: 1,
+            biosMuxMode: PreySense.Helpers.AcerWmi.GpuMux.Automatic);
+        var store = PreySense.Core.Configuration.ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        try
+        {
+            var vm = CreateDdsViewModel(hardware);
+            // Seed prior DDS support as happens before entering iGPU Only.
+            typeof(MainViewModel).GetField("_wasDdsSupported", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .SetValue(vm, true);
+            vm.NvidiaRestorePollMaxAttempts = 1;
+            vm.NvidiaRestorePollDelayMs = 5;
+            vm.GpuAdapterRefreshMaxAttempts = 1;
+            vm.GpuReconcileMaxAttempts = 2;
+            vm.GpuReconcileDelayMs = 5;
+            vm.NvidiaDisplayDisabled = true;
+
+            await vm.SetGpuMuxModeAsync((int)DdsDisplayMode.Automatic);
+            if (vm.LastGpuReconcileTask is { } reconcileTask)
+                await reconcileTask;
+
+            Assert.Contains("did not become ready", vm.DiagnosticMessage);
+            Assert.AreEqual(0, hardware.SetDdsAutoCount);
+            Assert.AreEqual(GpuModeAvailability.Unavailable, vm.GpuCapabilities.Optimus.Availability);
+            Assert.AreNotEqual(GpuModeAvailability.Unsupported, vm.GpuCapabilities.Optimus.Availability);
+        }
+        finally { store.Save(original); }
+    }
+
+    private sealed class DelayedRestoreDds(
+        int nullStatusReadsBeforeReady,
+        int kmdErrorReadsBeforeReady,
+        int adapterRefreshesBeforeValid,
+        int? biosMuxMode) : MockHardwareService, IHardwareService
+    {
+        private int _statusReads;
+        private DdsStatus _liveStatus = new(true, false, DdsActiveMux.Optimus, 0, 0);
+        public bool? NvidiaDisabled = true;
+        public int SetDdsAutoCount;
+        public int AdapterRefreshAttempts;
+        public bool AdapterReady { get; private set; }
+
+        public new int? GetGpuMuxMode() => biosMuxMode;
+        public bool? ReadNvidiaDisplayDisabled() => NvidiaDisabled;
+        public bool SetNvidiaDisplayEnabled(bool enabled)
+        {
+            NvidiaDisabled = !enabled;
+            return true;
+        }
+        public new DdsStatus? GetDdsStatus()
+        {
+            _statusReads++;
+            if (_statusReads <= nullStatusReadsBeforeReady)
+                return null;
+            if (_statusReads <= nullStatusReadsBeforeReady + kmdErrorReadsBeforeReady)
+                return new DdsStatus(true, false, DdsActiveMux.Unknown, 9, 0);
+            return _liveStatus;
+        }
+        public bool TryRefreshGpuAdapter()
+        {
+            AdapterRefreshAttempts++;
+            AdapterReady = AdapterRefreshAttempts >= adapterRefreshesBeforeValid;
+            return AdapterReady;
+        }
+        public new (bool Success, string Message) SetDdsMode(DdsDisplayMode mode)
+        {
+            if (mode == DdsDisplayMode.Automatic) SetDdsAutoCount++;
+            _liveStatus = new(true, mode == DdsDisplayMode.Automatic,
+                mode == DdsDisplayMode.NvidiaGpuOnly ? DdsActiveMux.dGPU : DdsActiveMux.Optimus, 0, 0);
+            return (true, "applied");
+        }
+    }
+
 }

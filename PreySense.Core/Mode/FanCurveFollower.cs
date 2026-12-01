@@ -26,20 +26,23 @@ public sealed class FanCurveFollower
 
     /// <summary>
     /// Continuous piecewise-linear interpolation between user-defined curve points with 3°C cooling hysteresis.
-    /// When <paramref name="factoryTable"/> is provided, interpolates target RPM, clamps to the stepped factory
-    /// reference floor at the effective temperature, and converts to EC boost percentage.
+    /// Zero-boost segments follow the stepped factory reference with 0% boost, and low-temperature lead-in
+    /// respects stage 0. Hysteresis-adjusted <c>effectiveTemp</c> selects the custom target while
+    /// <c>actualTemp</c> selects the current factory baseline for EC boost conversion.
     /// </summary>
     public (int CpuPercent, int GpuPercent, int Stage) EvaluateContinuous(
         int cpuTemp, int gpuTemp, FanStage[] stages, FactoryFanTable? factoryTable = null)
     {
         if (stages == null || stages.Length == 0) return (0, 0, 0);
 
-        int effectiveCpu = UpdateEffectiveTemp(cpuTemp, ref _cpuEffectiveTemp);
-        int rawGpu = gpuTemp is > 0 and <= 125 ? gpuTemp : cpuTemp;
-        int effectiveGpu = UpdateEffectiveTemp(rawGpu, ref _gpuEffectiveTemp);
+        int actualCpu = Math.Clamp(cpuTemp, 0, 125);
+        int effectiveCpu = UpdateEffectiveTemp(actualCpu, ref _cpuEffectiveTemp);
 
-        int cpuBoost = EvaluateSingleContinuous(effectiveCpu, stages, gpu: false, factoryTable, out int cpuStage);
-        int gpuBoost = EvaluateSingleContinuous(effectiveGpu, stages, gpu: true, factoryTable, out int gpuStage);
+        int actualGpu = Math.Clamp(gpuTemp is > 0 and <= 125 ? gpuTemp : cpuTemp, 0, 125);
+        int effectiveGpu = UpdateEffectiveTemp(actualGpu, ref _gpuEffectiveTemp);
+
+        int cpuBoost = EvaluateSingleContinuous(effectiveCpu, actualCpu, stages, gpu: false, factoryTable, out int cpuStage);
+        int gpuBoost = EvaluateSingleContinuous(effectiveGpu, actualGpu, stages, gpu: true, factoryTable, out int gpuStage);
         _cpuStage = cpuStage;
         _gpuStage = gpuStage;
         return (cpuBoost, gpuBoost, Math.Max(cpuStage, gpuStage));
@@ -47,16 +50,16 @@ public sealed class FanCurveFollower
 
     private static int UpdateEffectiveTemp(int currentTemp, ref int? effectiveTemp)
     {
-        int clamped = Math.Clamp(currentTemp, 0, 125);
-        if (!effectiveTemp.HasValue || clamped > effectiveTemp.Value)
-            effectiveTemp = clamped;
-        else if (clamped <= effectiveTemp.Value - CoolingHysteresisCelsius)
-            effectiveTemp = clamped;
+        if (!effectiveTemp.HasValue || currentTemp > effectiveTemp.Value)
+            effectiveTemp = currentTemp;
+        else if (currentTemp <= effectiveTemp.Value - CoolingHysteresisCelsius)
+            effectiveTemp = currentTemp;
         return effectiveTemp.Value;
     }
 
     private static int EvaluateSingleContinuous(
         int effectiveTemp,
+        int actualTemp,
         FanStage[] stages,
         bool gpu,
         FactoryFanTable? factoryTable,
@@ -74,10 +77,15 @@ public sealed class FanCurveFollower
             points.Add((clampedTemp, Math.Clamp(stages[i + 1].BoostPercent(gpu), 0, 100), i + 1));
         }
 
-        if (points.Count == 0)
+        int leadInBoost = Math.Clamp(stages[0].BoostPercent(gpu), 0, 100);
+        if (points.Count == 0 || effectiveTemp < points[0].TempC)
         {
             nearestStage = 0;
-            return Math.Clamp(stages[0].BoostPercent(gpu), 0, 100);
+            if (factoryTable is null || leadInBoost == 0)
+                return leadInBoost;
+            int leadInRpm = factoryTable.EstimateCustomTargetRpm(0, leadInBoost, gpu);
+            int floor = factoryTable.GetSelectableRpmRange(actualTemp, gpu).FactoryRpm;
+            return factoryTable.EstimateBoostPercentAtTemperature(actualTemp, Math.Max(leadInRpm, floor), gpu);
         }
 
         nearestStage = 0;
@@ -89,45 +97,15 @@ public sealed class FanCurveFollower
                 break;
         }
 
-        if (factoryTable is not null)
-        {
-            int pointRpmAt(int idx) =>
-                factoryTable.EstimateTargetRpmAtTemperature(points[idx].TempC, points[idx].Boost, gpu);
-
-            int requestedRpm;
-            if (effectiveTemp <= points[0].TempC)
-            {
-                requestedRpm = pointRpmAt(0);
-            }
-            else if (effectiveTemp >= points[^1].TempC)
-            {
-                requestedRpm = pointRpmAt(points.Count - 1);
-            }
-            else
-            {
-                requestedRpm = pointRpmAt(points.Count - 1);
-                for (int i = 1; i < points.Count; i++)
-                {
-                    if (effectiveTemp > points[i].TempC) continue;
-                    int t0 = points[i - 1].TempC;
-                    int t1 = points[i].TempC;
-                    int r0 = pointRpmAt(i - 1);
-                    int r1 = pointRpmAt(i);
-                    double fraction = t1 == t0 ? 0.0 : (effectiveTemp - t0) / (double)(t1 - t0);
-                    requestedRpm = (int)Math.Round(r0 + (r1 - r0) * fraction, MidpointRounding.AwayFromZero);
-                    break;
-                }
-            }
-
-            int factoryFloor = factoryTable.GetSelectableRpmRange(effectiveTemp, gpu).FactoryRpm;
-            requestedRpm = Math.Max(requestedRpm, factoryFloor);
-            return factoryTable.EstimateBoostPercentAtTemperature(effectiveTemp, requestedRpm, gpu);
-        }
-
-        if (effectiveTemp <= points[0].TempC)
-            return points[0].Boost;
         if (effectiveTemp >= points[^1].TempC)
-            return points[^1].Boost;
+        {
+            int lastBoost = points[^1].Boost;
+            if (factoryTable is null || lastBoost == 0)
+                return lastBoost;
+            int tailRpm = factoryTable.EstimateTargetRpmAtTemperature(points[^1].TempC, lastBoost, gpu);
+            int floor = factoryTable.GetSelectableRpmRange(actualTemp, gpu).FactoryRpm;
+            return factoryTable.EstimateBoostPercentAtTemperature(actualTemp, Math.Max(tailRpm, floor), gpu);
+        }
 
         for (int i = 1; i < points.Count; i++)
         {
@@ -136,11 +114,22 @@ public sealed class FanCurveFollower
             int t1 = points[i].TempC;
             int b0 = points[i - 1].Boost;
             int b1 = points[i].Boost;
+
+            if (b0 == 0 && b1 == 0)
+                return 0;
+
             double fraction = t1 == t0 ? 0.0 : (effectiveTemp - t0) / (double)(t1 - t0);
-            return Math.Clamp((int)Math.Round(b0 + (b1 - b0) * fraction, MidpointRounding.AwayFromZero), 0, 100);
+            if (factoryTable is null)
+                return Math.Clamp((int)Math.Round(b0 + (b1 - b0) * fraction, MidpointRounding.AwayFromZero), 0, 100);
+
+            int r0 = factoryTable.EstimateTargetRpmAtTemperature(t0, b0, gpu);
+            int r1 = factoryTable.EstimateTargetRpmAtTemperature(t1, b1, gpu);
+            int requestedRpm = (int)Math.Round(r0 + (r1 - r0) * fraction, MidpointRounding.AwayFromZero);
+            int factoryFloor = factoryTable.GetSelectableRpmRange(actualTemp, gpu).FactoryRpm;
+            return factoryTable.EstimateBoostPercentAtTemperature(actualTemp, Math.Max(requestedRpm, factoryFloor), gpu);
         }
 
-        return points[^1].Boost;
+        return 0;
     }
 
     private static bool Reached(int temperature, int rise) => rise < FanStage.DisabledTripCelsius && temperature >= rise;

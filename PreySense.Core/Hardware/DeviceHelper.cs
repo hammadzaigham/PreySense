@@ -63,6 +63,11 @@ namespace PreySense.Helpers
                 ? problem switch { 0 => false, 22 => true, _ => null }
                 : null);
 
+        public static void InvalidateDisplayDevicePowerStateCache()
+        {
+            lock (PowerStateCacheGate) _cachedPowerStateHwId = null;
+        }
+
         public static bool SetNvidiaDisplayEnabled(bool enabled)
         {
             int? result = WithSingleNvidiaDisplay<int>(device =>
@@ -71,7 +76,7 @@ namespace PreySense.Helpers
                 throw new InvalidOperationException(result.HasValue
                     ? $"Windows Configuration Manager returned 0x{result:X}."
                     : "Windows did not report exactly one NVIDIA display adapter.");
-            lock (PowerStateCacheGate) _cachedPowerStateHwId = null;
+            InvalidateDisplayDevicePowerStateCache();
             return true;
         }
 

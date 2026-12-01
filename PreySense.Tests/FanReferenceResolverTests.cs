@@ -53,9 +53,19 @@ public class FanReferenceResolverTests
         Assert.IsTrue(phn.HasVerifiedReference);
         Assert.IsNotNull(phn.TryGetTable(1));
         Assert.AreEqual(0, phn.VariantBit);
-        Assert.AreEqual(FanVariantSource.DefaultVariant0, phn.VariantSource);
+        Assert.AreEqual(FanVariantSource.AssumedDefaultVariant0, phn.VariantSource);
+        Assert.IsTrue(phn.IsVariantAssumed);
         Assert.AreEqual(6800, phn.FirmwareMaxCpuRpm);
         Assert.AreEqual(6400, phn.FirmwareMaxGpuRpm);
+
+        // Unknown or different EC version on PHN16S-71 must NOT be treated as verified EC 1.08
+        var phnUnknownEc = FanReferenceResolver.Resolve(new FanReferenceIdentity("Predator PHN16S-71", "V1.28", null));
+        Assert.IsFalse(phnUnknownEc.HasVerifiedReference);
+        Assert.IsNull(phnUnknownEc.TryGetTable(1));
+
+        var phnOtherEc = FanReferenceResolver.Resolve(new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.09"));
+        Assert.IsFalse(phnOtherEc.HasVerifiedReference);
+        Assert.IsNull(phnOtherEc.TryGetTable(1));
 
         var phnVariant1 = FanReferenceResolver.Resolve(
             new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08"),
@@ -64,8 +74,25 @@ public class FanReferenceResolverTests
         Assert.IsTrue(phnVariant1.HasVerifiedReference);
         Assert.AreEqual(1, phnVariant1.VariantBit);
         Assert.AreEqual(FanVariantSource.InferredFromMeasuredMaxRpm, phnVariant1.VariantSource);
+        Assert.IsFalse(phnVariant1.IsVariantAssumed);
         Assert.AreEqual(4850, phnVariant1.FirmwareMaxCpuRpm);
         Assert.AreEqual(4900, phnVariant1.FirmwareMaxGpuRpm);
+
+        // Ambiguous or conflicting measurements must fall back to AssumedDefaultVariant0, not claim detection
+        var ambiguous = FanReferenceResolver.Resolve(
+            new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08"),
+            measuredCpuMaxRpm: 5800,
+            measuredGpuMaxRpm: 5600);
+        Assert.AreEqual(0, ambiguous.VariantBit);
+        Assert.AreEqual(FanVariantSource.AssumedDefaultVariant0, ambiguous.VariantSource);
+        Assert.IsTrue(ambiguous.IsVariantAssumed);
+
+        var conflicting = FanReferenceResolver.Resolve(
+            new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08"),
+            measuredCpuMaxRpm: 6800,
+            measuredGpuMaxRpm: 4900);
+        Assert.AreEqual(0, conflicting.VariantBit);
+        Assert.AreEqual(FanVariantSource.AssumedDefaultVariant0, conflicting.VariantSource);
 
         var nitro = FanReferenceResolver.Resolve(new FanReferenceIdentity("Nitro AN515-57", "V1.19", "1.02"));
         Assert.IsFalse(nitro.HasVerifiedReference);
@@ -147,7 +174,7 @@ public class FanReferenceResolverTests
     }
 
     [TestMethod]
-    public void CoolBoost_And_ExtendedDiagnostics_ReflectSupportedHardware()
+    public async Task CoolBoost_And_ExtendedDiagnostics_ReflectSupportedHardware()
     {
         var mock = new PreySense.Core.Services.MockHardwareService
         {
@@ -156,6 +183,10 @@ public class FanReferenceResolverTests
             FanReferenceIdentity = new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08")
         };
         using var vm = new PreySense.Frontend.ViewModels.MainViewModel(mock);
+        // Getters must not perform synchronous WMI probes before async discovery runs
+        Assert.IsFalse(vm.IsCoolBoostSupported);
+
+        await vm.EnsureFanCapabilitiesProbedAsync();
         Assert.IsTrue(vm.IsCoolBoostSupported);
         Assert.IsTrue(vm.CoolBoostEnabled);
 
@@ -163,10 +194,54 @@ public class FanReferenceResolverTests
         Assert.AreEqual(FanControlBackend.FactoryReferenceHeadroom, diag.Backend);
         Assert.IsTrue(diag.RpmEditorAvailable);
         Assert.IsTrue(diag.CoolBoostSupported);
-        Assert.IsTrue(diag.CoolBoostEnabled == true);
+        Assert.IsTrue(diag.CoolBoostEnabled.GetValueOrDefault());
         Assert.IsFalse(diag.NativeFanTableSupported);
         Assert.AreEqual(6800, diag.FirmwareMaxCpuRpm);
         Assert.AreEqual(6400, diag.FirmwareMaxGpuRpm);
+    }
+
+    [TestMethod]
+    public void EvaluateContinuous_ResetCurveAlwaysRequestsZeroBoost_AndRespectsLeadIn()
+    {
+        var table = FactoryFanReference.GetTable(1, variantBit: 0);
+        var resetStages = FanCurveProfile.DefaultRequestStages(1);
+        var follower = new FanCurveFollower();
+
+        foreach (int temp in new[] { 35, 50, 56, 60, 65, 70, 75, 80, 89, 95, 110 })
+        {
+            var (cpu, gpu, _) = follower.EvaluateContinuous(temp, temp, resetStages, table);
+            Assert.AreEqual(0, cpu, $"Reset curve must send 0% CPU boost at {temp}°C.");
+            Assert.AreEqual(0, gpu, $"Reset curve must send 0% GPU boost at {temp}°C.");
+        }
+
+        // Custom curve with 40% at first point (56°C) must still respect 0% lead-in below 56°C
+        var custom = FanCurveProfile.DefaultRequestStages(1);
+        custom[1].CpuBoostPercent = 40;
+        var lowFollower = new FanCurveFollower();
+        var (lowCpu, _, lowStage) = lowFollower.EvaluateContinuous(45, 40, custom, table);
+        Assert.AreEqual(0, lowStage);
+        Assert.AreEqual(0, lowCpu);
+    }
+
+    [TestMethod]
+    public void EvaluateContinuous_UsesActualTempForFactoryBaseline_WhileHoldingEffectiveTempForHysteresis()
+    {
+        var table = FactoryFanReference.GetTable(1, variantBit: 0);
+        var stages = FanCurveProfile.DefaultRequestStages(1);
+        // Balanced CPU: stage 1 rise = 65°C (1970 RPM), stage 2 rise = 72°C (2350 RPM)
+        stages[1].CpuBoostPercent = 20;
+        stages[2].CpuBoostPercent = 60;
+        stages[3].CpuBoostPercent = 60;
+
+        var follower = new FanCurveFollower();
+        // Rise to 66°C (effective = 66, actual = 66 -> factory baseline 1970)
+        var (boostAt66, _, _) = follower.EvaluateContinuous(66, 40, stages, table);
+        // Cool by 2°C to 64°C (effective stays 66 due to 3°C hysteresis, actual = 64 -> factory baseline 1800)
+        var (boostAt64, _, _) = follower.EvaluateContinuous(64, 40, stages, table);
+
+        // Because actualTemp=64 has a lower factory baseline (1800 vs 1970) for the same requested RPM,
+        // the required boost % over the 64°C baseline is higher than over the 66°C baseline.
+        Assert.IsGreaterThan(boostAt66, boostAt64);
     }
 
     [TestMethod]

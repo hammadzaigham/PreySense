@@ -21,6 +21,8 @@ public partial class MainViewModel
     private FanControllerState _fanControllerState;
 
     private FanReferenceResolution? _fanReferenceResolution;
+    private FanReferenceIdentity? _cachedFanIdentity;
+    private int _fanCapabilitiesProbeStarted;
     private bool _fanCapabilitiesProbed;
     private bool _coolBoostSupported;
     private bool _coolBoostEnabled;
@@ -28,71 +30,75 @@ public partial class MainViewModel
     private bool _isCalibratingFans;
     private string _fanCalibrationStatusText = string.Empty;
 
-    public FanReferenceResolution GetFanReferenceResolution()
-    {
-        if (_fanReferenceResolution is not null)
-            return _fanReferenceResolution;
-
-        var identity = _hw.GetFanReferenceIdentity();
-        var calibration = GetValidFanCalibration(identity);
-        var resolved = FanReferenceResolver.Resolve(
-            identity,
-            calibration?.CpuMeasuredMaxRpm,
-            calibration?.GpuMeasuredMaxRpm);
-        _fanReferenceResolution = resolved;
-        AppLogger.Info(
-            $"Fan reference resolved: model='{identity.Model ?? "Unknown"}', bios='{identity.BiosVersion ?? "Unknown"}', " +
-            $"ec='{identity.EcVersion ?? "Unknown"}', source='{resolved.ReferenceSource}', variant={resolved.VariantBit} ({resolved.VariantSource}).");
-        return resolved;
-    }
+    public FanReferenceResolution GetFanReferenceResolution() =>
+        _fanReferenceResolution ?? FanReferenceResolver.Unsupported(_cachedFanIdentity);
 
     public PreySense.Core.Configuration.FanCalibrationConfig? GetValidFanCalibration(FanReferenceIdentity? identity = null)
     {
         try
         {
             var cal = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Fans.Calibration;
-            identity ??= _hw.GetFanReferenceIdentity();
-            if (cal is not null && cal.IsCompatibleWith(identity))
+            identity ??= _cachedFanIdentity;
+            if (cal is not null && identity is not null && cal.IsCompatibleWith(identity))
                 return cal;
         }
         catch { }
         return null;
     }
 
-    public void EnsureFanCapabilitiesProbed()
+    public Task EnsureFanCapabilitiesProbedAsync()
     {
-        if (_fanCapabilitiesProbed)
-            return;
-        _fanCapabilitiesProbed = true;
-        _coolBoostSupported = _hw.IsCoolBoostSupported;
-        _nativeFanTableSupported = _hw.IsNativeFanTableSupported;
-        if (_coolBoostSupported)
+        if (_fanCapabilitiesProbed || System.Threading.Interlocked.Exchange(ref _fanCapabilitiesProbeStarted, 1) != 0)
+            return Task.CompletedTask;
+
+        return Task.Run(() =>
         {
-            _coolBoostEnabled = _hw.GetCoolBoostEnabled()
-                ?? (PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Fans.CoolBoostEnabled ?? false);
-        }
-        _ = GetFanReferenceResolution();
+            try
+            {
+                var identity = _hw.GetFanReferenceIdentity();
+                _cachedFanIdentity = identity;
+                var calibration = GetValidFanCalibration(identity);
+                var resolved = FanReferenceResolver.Resolve(
+                    identity,
+                    calibration?.CpuMeasuredMaxRpm,
+                    calibration?.GpuMeasuredMaxRpm);
+                bool coolSupported = _hw.IsCoolBoostSupported;
+                bool coolEnabled = coolSupported
+                    ? (_hw.GetCoolBoostEnabled()
+                        ?? (PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Fans.CoolBoostEnabled ?? false))
+                    : false;
+                bool nativeSupported = _hw.IsNativeFanTableSupported;
+
+                _fanReferenceResolution = resolved;
+                _coolBoostSupported = coolSupported;
+                _coolBoostEnabled = coolEnabled;
+                _nativeFanTableSupported = nativeSupported;
+                _fanCapabilitiesProbed = true;
+
+                AppLogger.Info(
+                    $"Fan reference resolved: model='{identity.Model ?? "Unknown"}', bios='{identity.BiosVersion ?? "Unknown"}', " +
+                    $"ec='{identity.EcVersion ?? "Unknown"}', source='{resolved.ReferenceSource}', variant={resolved.VariantBit} ({resolved.VariantSource}).");
+
+                _dispatcher.InvokeAsync(() =>
+                {
+                    OnPropertyChanged(nameof(IsCoolBoostSupported));
+                    OnPropertyChanged(nameof(CoolBoostEnabled));
+                });
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"Fan capability probe failed: {ex.Message}");
+            }
+        });
     }
 
-    public bool IsCoolBoostSupported
-    {
-        get
-        {
-            EnsureFanCapabilitiesProbed();
-            return _coolBoostSupported;
-        }
-    }
+    public bool IsCoolBoostSupported => _coolBoostSupported;
 
     public bool CoolBoostEnabled
     {
-        get
-        {
-            EnsureFanCapabilitiesProbed();
-            return _coolBoostEnabled;
-        }
+        get => _coolBoostEnabled;
         set
         {
-            EnsureFanCapabilitiesProbed();
             if (!_coolBoostSupported || _coolBoostEnabled == value)
                 return;
             _ = SetCoolBoostEnabledAsync(value);
@@ -101,7 +107,8 @@ public partial class MainViewModel
 
     public async Task<bool> SetCoolBoostEnabledAsync(bool enabled)
     {
-        EnsureFanCapabilitiesProbed();
+        if (!_fanCapabilitiesProbed)
+            await EnsureFanCapabilitiesProbedAsync();
         if (!_coolBoostSupported)
             return false;
 
@@ -156,12 +163,17 @@ public partial class MainViewModel
         FanCalibrationStatusText = "Spinning fans to maximum...";
         var cpuSamples = new System.Collections.Generic.List<int>();
         var gpuSamples = new System.Collections.Generic.List<int>();
+        long lastTimestampTicks = -1;
         bool sampling = false;
         void OnCalibrationSnapshot(TelemetrySnapshot s)
         {
             if (!sampling || !s.IsValid) return;
             lock (cpuSamples)
             {
+                if (s.TimestampTicks > 0 && s.TimestampTicks <= lastTimestampTicks)
+                    return;
+                if (s.TimestampTicks > 0)
+                    lastTimestampTicks = s.TimestampTicks;
                 if (s.CpuRpm is > 0 and int cpu) cpuSamples.Add(cpu);
                 if (s.GpuRpm is > 0 and int gpu) gpuSamples.Add(gpu);
             }
@@ -234,7 +246,11 @@ public partial class MainViewModel
                 PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.Fans.Calibration = calibration);
             }, CancellationToken.None);
 
-            _fanReferenceResolution = null;
+            _cachedFanIdentity = identity;
+            _fanReferenceResolution = FanReferenceResolver.Resolve(
+                identity,
+                calibration.CpuMeasuredMaxRpm,
+                calibration.GpuMeasuredMaxRpm);
             var resolved = GetFanReferenceResolution();
             string summary = $"Measured CPU {calibration.CpuMeasuredMaxRpm?.ToString() ?? "—"} / GPU {calibration.GpuMeasuredMaxRpm?.ToString() ?? "—"} RPM (variant {resolved.VariantBit}).";
             FanCalibrationStatusText = summary;
@@ -265,9 +281,8 @@ public partial class MainViewModel
     /// <summary>Returns cached software diagnostics and resolved fan capabilities without blocking hardware writes.</summary>
     public FanControlDiagnostics GetFanControlDiagnostics()
     {
-        EnsureFanCapabilitiesProbed();
         var resolved = GetFanReferenceResolution();
-        var identity = resolved.Identity ?? _hw.GetFanReferenceIdentity();
+        var identity = resolved.Identity ?? _cachedFanIdentity ?? new FanReferenceIdentity(null, null, null);
         var cal = GetValidFanCalibration(identity);
         var backend = _nativeFanTableSupported
             ? FanControlBackend.NativeFanTable
@@ -285,7 +300,7 @@ public partial class MainViewModel
             ? "N/A"
             : resolved.VariantSource == FanVariantSource.InferredFromMeasuredMaxRpm
                 ? $"Variant {resolved.VariantBit} (inferred from measured Max RPM)"
-                : $"Variant {resolved.VariantBit} (default; unmeasured)";
+                : $"Variant {resolved.VariantBit} (assumed; unmeasured)";
 
         string calStatus = cal is not null
             ? $"Measured ({cal.MeasuredAtUtc?.ToLocalTime().ToString("yyyy-MM-dd HH:mm") ?? "saved"})"

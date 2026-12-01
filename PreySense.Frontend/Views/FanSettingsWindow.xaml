@@ -48,7 +48,10 @@
                                     Grid.Column="1"
                                     Content="{loc:Translate Measure_Fan_RPM}"
                                     Click="MeasureFanRpm_Click"
-                                    Style="{DynamicResource SecondaryButtonStyle}"
+                                    Style="{DynamicResource WindowFooterButtonStyle}"
+                                    Height="30"
+                                    Margin="0"
+                                    Padding="12,0"
                                     VerticalAlignment="Center"/>
                         </Grid>
                     </StackPanel>
