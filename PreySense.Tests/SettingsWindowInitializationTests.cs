@@ -493,14 +493,18 @@ public class SettingsWindowInitializationTests
     {
         using var vm = new PreySense.Frontend.ViewModels.MainViewModel(new PreySense.Core.Services.MockHardwareService());
         vm.GameProfiles.Clear();
-        bool openedGames = false;
-        var empty = new QuickGamingWindow(vm, () => openedGames = true) { ShowActivated = false };
+        var empty = new QuickGamingWindow(vm, () => { }) { ShowActivated = false };
         empty.Show();
-        var openGames = (System.Windows.Controls.Button)empty.FindName("OpenGamesButton");
-        Assert.IsTrue(openGames.IsVisible);
-        openGames.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-        Assert.IsTrue(openedGames);
-        Assert.IsFalse(empty.IsVisible);
+        var emptyPanel = (FrameworkElement)empty.FindName("EmptyLibraryPanel");
+        var addGame = (System.Windows.Controls.Button)empty.FindName("AddGameButton");
+        var importBtn = (System.Windows.Controls.Button)empty.FindName("ImportButton");
+        var emptySearch = (System.Windows.Controls.TextBox)empty.FindName("SearchBox");
+        Assert.IsTrue(emptyPanel.IsVisible);
+        Assert.IsTrue(addGame.IsVisible);
+        Assert.IsTrue(importBtn.IsVisible);
+        Assert.IsFalse(emptySearch.IsEnabled);
+        Assert.IsNull(empty.FindName("OpenGamesButton"));
+        empty.Close();
 
         foreach (string title in new[] { "Cascade Rally", "Night Drive", "Orbit Station", "Valley Racer" })
             vm.GameProfiles.Add(new PreySense.Mode.GameProfile
@@ -532,7 +536,7 @@ public class SettingsWindowInitializationTests
             Assert.AreEqual(result.Profile.ExecutablePath, PreySense.Core.Games.GameLauncher.BuildLaunchRequest(result.Profile).Target);
             search.Text = "no match";
             Assert.IsEmpty(rows.Items);
-            Assert.IsFalse(((System.Windows.Controls.Button)window.FindName("OpenGamesButton")).IsVisible);
+            Assert.IsFalse(((FrameworkElement)window.FindName("EmptyLibraryPanel")).IsVisible);
             search.Clear();
             PreySense.Frontend.Services.LocalizationService.SetLanguage("fr-FR", persist: false);
             StringAssert.Contains(window.Title, "Lanceur de jeux");
