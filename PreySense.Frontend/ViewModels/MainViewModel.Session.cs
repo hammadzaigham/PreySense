@@ -336,7 +336,7 @@ namespace PreySense.Frontend.ViewModels
             PreySense.Core.Services.TelemetryCoordinator.InvalidateCurrentSnapshot();
             TriggerDisplayStateRefresh();
 
-            _ = App.Current?.Dispatcher.InvokeAsync(async () =>
+            _ = (_dispatcher ?? App.Current?.Dispatcher)?.InvokeAsync(async () =>
             {
                 if (_disposed)
                     return;

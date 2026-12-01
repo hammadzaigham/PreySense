@@ -264,7 +264,7 @@ namespace PreySense.Frontend.ViewModels
 
         private void OnPowerModeChanged(object? sender, byte mode)
         {
-            App.Current?.Dispatcher?.InvokeAsync(async () => await ReconcilePowerModeChangeAsync(mode));
+            (_dispatcher ?? App.Current?.Dispatcher)?.InvokeAsync(async () => await ReconcilePowerModeChangeAsync(mode));
         }
 
         private bool ShouldIgnorePowerModeChange(byte mode) =>

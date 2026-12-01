@@ -93,8 +93,10 @@ public partial class MainViewModel
             (request.Pl1 is < 5 or > 300 || request.Pl2 < request.Pl1 || request.Pl2 > 300 || request.Tau is < 0 or > 449))
             return new(false, "CPU limits are out of range.");
         if (DriverTuningExecutor is not null) return DriverTuningExecutor(request);
-        var backend = CpuDriverRuntime.Backend ?? throw new InvalidOperationException(CpuDriverRuntime.Status);
-        var cpu = CpuDriverRuntime.PowerLimits ?? throw new InvalidOperationException(CpuDriverRuntime.Status);
+        var backend = CpuDriverRuntime.Backend;
+        var cpu = CpuDriverRuntime.PowerLimits;
+        if (backend is null || cpu is null)
+            return new(false, CpuDriverRuntime.Status);
         ulong mchbar = 0;
         if (request.ApplyCpuLimits && !backend.TryReadMchbar(out mchbar))
             return new(false, "Could not find CPU power registers.");
