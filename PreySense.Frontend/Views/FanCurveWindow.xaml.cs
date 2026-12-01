@@ -398,8 +398,11 @@ public partial class FanCurveWindow : Window
         }
         CurveEditor.Visibility = isCustom && !useSlider ? Visibility.Visible : Visibility.Collapsed;
         CurveEditor.IsEnabled = isCustom && !useSlider && !_applying;
+        bool showFooter = isCustom && !useSlider;
+        if (FooterSurface != null)
+            FooterSurface.Visibility = showFooter ? Visibility.Visible : Visibility.Collapsed;
         if (FooterPanel != null)
-            FooterPanel.Visibility = isCustom && !useSlider ? Visibility.Visible : Visibility.Collapsed;
+            FooterPanel.Visibility = showFooter ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void SyncManualSlider()
