@@ -1,4 +1,3 @@
-using PreySense.Core.Configuration;
 using PreySense.Mode;
 
 namespace PreySense.Tests;
@@ -14,8 +13,8 @@ public class NativeEcFanTableTests
             ControlMode = FanControlMode.Custom,
             InterpolationMode = FanCurveInterpolationMode.Stepped,
             UseSlider = false,
-            CpuPoints = [new FanPointConfig { TempC = 50, BoostPercent = 20 }, new FanPointConfig { TempC = 75, BoostPercent = 60 }],
-            GpuPoints = [new FanPointConfig { TempC = 50, BoostPercent = 25 }, new FanPointConfig { TempC = 75, BoostPercent = 65 }]
+            CpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 20 }, new FanControlPoint { TempC = 75, BoostPercent = 60 }],
+            GpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 25 }, new FanControlPoint { TempC = 75, BoostPercent = 65 }]
         };
         Assert.IsTrue(NativeEcFanTableController.CanRepresentNatively(steppedMatched));
 
@@ -34,8 +33,8 @@ public class NativeEcFanTableTests
             ControlMode = FanControlMode.Custom,
             InterpolationMode = FanCurveInterpolationMode.Stepped,
             UseSlider = false,
-            CpuPoints = [new FanPointConfig { TempC = 50, BoostPercent = 20 }, new FanPointConfig { TempC = 75, BoostPercent = 60 }],
-            GpuPoints = [new FanPointConfig { TempC = 55, BoostPercent = 25 }, new FanPointConfig { TempC = 80, BoostPercent = 65 }]
+            CpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 20 }, new FanControlPoint { TempC = 75, BoostPercent = 60 }],
+            GpuPoints = [new FanControlPoint { TempC = 55, BoostPercent = 25 }, new FanControlPoint { TempC = 80, BoostPercent = 65 }]
         };
         Assert.IsFalse(NativeEcFanTableController.CanRepresentNatively(independent));
     }
@@ -51,8 +50,8 @@ public class NativeEcFanTableTests
             UseSlider = false,
             HysteresisCelsius = 4,
             DecreaseDelaySeconds = 5,
-            CpuPoints = [new FanPointConfig { TempC = 50, BoostPercent = 20 }, new FanPointConfig { TempC = 75, BoostPercent = 60 }],
-            GpuPoints = [new FanPointConfig { TempC = 50, BoostPercent = 20 }, new FanPointConfig { TempC = 75, BoostPercent = 60 }]
+            CpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 20 }, new FanControlPoint { TempC = 75, BoostPercent = 60 }],
+            GpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 20 }, new FanControlPoint { TempC = 75, BoostPercent = 60 }]
         };
 
         Assert.IsTrue(NativeEcFanTableController.TryCompile(profile, factory, out byte[] compiled));
