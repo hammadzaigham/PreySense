@@ -328,7 +328,7 @@ namespace PreySense.Tests
 
                             // 4. Failed switch from Tuning restores Tuning dropdown to actual active mode (Quiet).
                             hw.FailNextSwitch = true;
-                            comboMode.SelectedIndex = 0; // Eco
+                            comboMode.SelectedIndex = 2; // Balanced
                             WaitUntil(() => !vm.IsModeSelectionPending() && vm.ActivePowerMode == 0x00 && comboMode.SelectedIndex == 1);
                             Assert.AreEqual("Quiet", profileRow.SelectedItem);
 

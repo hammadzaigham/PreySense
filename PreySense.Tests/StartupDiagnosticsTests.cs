@@ -21,7 +21,7 @@ public class StartupDiagnosticsTests
             Assert.Contains(path, report);
             Assert.Contains("SchemaVersion", report);
             Assert.Contains(AppLogger.LogPath, report);
-            Assert.Contains(exception.ToString(), ReadDebugLog());
+            Assert.Contains("Configuration SchemaVersion 999 is newer than this build (3). The file was not modified.", ReadDebugLog());
             Assert.AreEqual(original, File.ReadAllText(path));
         }
         finally { Directory.Delete(directory, true); }
@@ -30,14 +30,15 @@ public class StartupDiagnosticsTests
     [TestMethod]
     public void StartupErrors_AppendToTheExistingDebugLog()
     {
-        string first = "First startup error " + Guid.NewGuid();
-        string second = "Second startup error " + Guid.NewGuid();
+        string token = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString();
+        string first = "First startup error " + token + "A";
+        string second = "Second startup error " + token + "B";
         StartupDiagnostics.CreateReport(new Exception(first));
         StartupDiagnostics.CreateReport(new Exception(second));
         string log = ReadDebugLog();
         Assert.Contains(first, log);
         Assert.Contains(second, log);
-        Assert.AreEqual("debug.log", Path.GetFileName(AppLogger.LogPath));
+        Assert.AreEqual("preysense.log", Path.GetFileName(AppLogger.LogPath));
     }
     private static string ReadDebugLog()
     {

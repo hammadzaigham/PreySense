@@ -62,8 +62,10 @@ namespace PreySense.Frontend.ViewModels
 
         private IReadOnlyList<byte> ResolveSupportedPowerModes()
         {
-            var raw = _hw.GetSupportedPowerModes();
-            if (raw is null || raw.Count == 0)
+            var raw = _hw?.GetSupportedPowerModes();
+            if (raw is null)
+                return ProfileManager.AllModes;
+            if (raw.Count == 0)
                 return Array.Empty<byte>();
 
             var ordered = new System.Collections.Generic.List<byte>(ProfileManager.AllModes.Count);

@@ -19,9 +19,9 @@ namespace PreySense.Core.Services
 
     public enum PowerSourceKind
     {
-        Unknown = -1,
-        Battery = 0,
-        Ac = 1
+        Unknown = 0,
+        Battery = 1,
+        Ac = 2
     }
 
     public readonly record struct HardwareTelemetry(
