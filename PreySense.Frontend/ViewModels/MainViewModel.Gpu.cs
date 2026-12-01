@@ -119,11 +119,11 @@ namespace PreySense.Frontend.ViewModels
         public bool? IsDdsHardwareSupported => GpuCapabilities.IsDdsSupported;
         public bool? IsBiosMuxHardwareSupported => GpuCapabilities.IsBiosMuxSupported;
         public bool IsGpuIgpuOnlyActive => NvidiaDisplayDisabled == true;
-        public bool ShowAutoTile => GpuCapabilities.Auto.IsVisible;
-        public bool ShowIgpuOnlyTile => GpuCapabilities.IgpuOnly.IsVisible;
-        public bool ShowDdsGpuTiles => GpuCapabilities.Optimus.IsVisible || GpuCapabilities.AdvancedOptimus.IsVisible;
-        public bool ShowBiosDiscreteGpuTile => GpuCapabilities.DgpuOnly.IsVisible;
-        public bool ShowGpuModeSection => GpuCapabilities.HasAnySupportedMode;
+        public bool ShowAutoTile => true;
+        public bool ShowIgpuOnlyTile => true;
+        public bool ShowDdsGpuTiles => true;
+        public bool ShowBiosDiscreteGpuTile => true;
+        public bool ShowGpuModeSection => true;
         public bool IsAutoTileEnabled => GpuCapabilities.Auto.IsEnabled;
         public bool IsIgpuOnlyTileEnabled => GpuCapabilities.IgpuOnly.IsEnabled;
         public bool IsOptimusTileEnabled => GpuCapabilities.Optimus.IsEnabled;
@@ -134,9 +134,7 @@ namespace PreySense.Frontend.ViewModels
         public string? OptimusTileTooltip => GpuCapabilities.Optimus.Reason;
         public string? AdvancedOptimusTileTooltip => GpuCapabilities.AdvancedOptimus.Reason;
         public string? BiosDiscreteTileTooltip => GpuCapabilities.DgpuOnly.Reason;
-        public int GpuModeTileColumns => Math.Max(1,
-            (ShowAutoTile ? 1 : 0) + (ShowIgpuOnlyTile ? 1 : 0) + (ShowDdsGpuTiles ? 2 : 0)
-            + (ShowBiosDiscreteGpuTile ? 1 : 0));
+        public int GpuModeTileColumns => 5;
 
         // GPU selection flags (0=Optimus, 1=Automatic, 2=NVIDIA Only)
         public bool IsGpuEnduranceActive => !IsBiosDiscreteGpuActive && ActiveGpuMuxMode == 0;

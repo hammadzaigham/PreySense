@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -1464,5 +1464,23 @@
   </data>
   <data name="CoolBoost" xml:space="preserve">
     <value>CoolBoost</value>
+  </data>
+  <data name="Temperature_Hysteresis" xml:space="preserve">
+    <value>Sıcaklık Histerezisi</value>
+  </data>
+  <data name="Fan_Speed_Decrease_Delay" xml:space="preserve">
+    <value>Fan Hızı Düşüş Gecikmesi</value>
+  </data>
+  <data name="Remove_Point" xml:space="preserve">
+    <value>Noktayı Kaldır</value>
+  </data>
+  <data name="Linear" xml:space="preserve">
+    <value>Doğrusal</value>
+  </data>
+  <data name="Curve_Interpolation" xml:space="preserve">
+    <value>Eğri İnterpolasyonu</value>
+  </data>
+  <data name="Stepped" xml:space="preserve">
+    <value>Kademeli</value>
   </data>
 </root>

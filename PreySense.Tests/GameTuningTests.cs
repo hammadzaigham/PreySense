@@ -100,7 +100,7 @@ public class GameTuningTests
     public async Task GameFanModeUsesSharedCustomCurveAndRestoresPreGameMode()
     {
         var (vm, _, _) = Create();
-        var game = new GameProfile { PowerMode = 5, FanMode = FanControlMode.Max };
+        var game = new GameProfile { PowerMode = 5, ApplyFanOverride = true, FanMode = FanControlMode.Max };
         var context = new PreySense.Frontend.Services.GameLaunchContext(1234, null, null);
         vm.DriverTuningExecutor = _ => new(true, "ok");
         vm.CpuBoostWriter = _ => true;

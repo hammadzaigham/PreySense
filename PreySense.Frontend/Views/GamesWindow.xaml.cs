@@ -21,7 +21,7 @@ public partial class GamesWindow : Window
     private readonly List<GameCardItem> _allCardItems = new();
     private MainViewModel? _viewModel;
     private CancellationTokenSource? _artworkCts;
-    private int _currentColumns = 5;
+    private const int FixedColumns = 6;
     private bool _isClosed;
     private bool _isLoadingSteamGridDbKey;
     private GameConfigWindow? _configurationWindow;
@@ -36,15 +36,8 @@ public partial class GamesWindow : Window
         Loaded += (_, _) =>
         {
             LoadSteamGridDbApiKey();
-            UpdateResponsiveColumns();
             RebuildLibraryItems();
             StartArtworkLoadingIfVisible();
-        };
-
-        SizeChanged += (_, _) =>
-        {
-            if (UpdateResponsiveColumns())
-                RebuildRowsOnly();
         };
 
         IsVisibleChanged += (_, _) =>
@@ -141,14 +134,6 @@ public partial class GamesWindow : Window
             UpdateStatusBanner(LocalizationService.Get("Could_not_save_game_favorite"));
     }
 
-    private bool UpdateResponsiveColumns()
-    {
-        int nextColumns = ActualWidth >= 860 ? 5 : (ActualWidth >= 700 ? 4 : (ActualWidth >= 520 ? 3 : (ActualWidth >= 360 ? 2 : 1)));
-        if (nextColumns == _currentColumns) return false;
-        _currentColumns = nextColumns;
-        return true;
-    }
-
     private void RebuildLibraryItems()
     {
         _allCardItems.Clear();
@@ -186,10 +171,10 @@ public partial class GamesWindow : Window
         var list = sorted.ToList();
         _cardRows.Clear();
 
-        for (int i = 0; i < list.Count; i += _currentColumns)
+        for (int i = 0; i < list.Count; i += FixedColumns)
         {
-            int count = Math.Min(_currentColumns, list.Count - i);
-            _cardRows.Add(new GameCardRow(list.GetRange(i, count), _currentColumns));
+            int count = Math.Min(FixedColumns, list.Count - i);
+            _cardRows.Add(new GameCardRow(list.GetRange(i, count), FixedColumns));
         }
 
         int totalCount = _allCardItems.Count;

@@ -89,7 +89,16 @@
                                 <TextBlock Text="{loc:Translate Custom}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                             </StackPanel>
                             <controls:WpfFanCurveControl x:Name="Curve" Height="230"/>
-                            <controls:SettingValueRow x:Name="RowTemp" Title="{loc:Translate Temp}" Minimum="40" Maximum="100" Unit="&#xB0;C" ValueCommitted="StageField_Committed" Margin="0,8,0,0" AutomationProperties.AutomationId="Fans.RowTemp"/>
+                            <Grid Margin="0,6,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <controls:SettingValueRow x:Name="RowTemp" Grid.Column="0" Title="{loc:Translate Temp}" Minimum="40" Maximum="100" Unit="&#xB0;C" ValueCommitted="StageField_Committed" Margin="0,0,8,0" AutomationProperties.AutomationId="Fans.RowTemp"/>
+                                <Button x:Name="RemovePointButton" Grid.Column="1" Content="{loc:Translate Remove_Point}" Click="RemovePoint_Click"
+                                        Style="{DynamicResource WindowFooterButtonStyle}" Height="28" Padding="10,0" Margin="0" VerticalAlignment="Center"
+                                        IsEnabled="False" AutomationProperties.AutomationId="Fans.RemovePointButton"/>
+                            </Grid>
                             <controls:SettingValueRow x:Name="RowDuty" Title="{loc:Translate Target_RPM}" Minimum="0" Maximum="100" Unit="%" ValueCommitted="StageField_Committed" AutomationProperties.AutomationId="Fans.RowDuty"/>
                             <Grid x:Name="EstimatedRpmRow" Margin="{DynamicResource StandardRowMargin}"
                                   IsEnabled="{Binding IsEnabled, ElementName=RowDuty}">
@@ -116,6 +125,38 @@
                                                        OnText="{loc:Translate Curve}"
                                                        OffText="{loc:Translate Slider}"
                                                        SwitchWidth="110"/>
+                            <StackPanel x:Name="SoftwareCurveSettingsPanel" Visibility="Collapsed">
+                                <Grid Margin="{StaticResource StandardRowMargin}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Text="{loc:Translate Curve_Interpolation}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
+                                    <ComboBox x:Name="InterpolationCombo" Grid.Column="1" MinWidth="130" Height="30" SelectedIndex="0"
+                                              SelectionChanged="InterpolationCombo_SelectionChanged" AutomationProperties.AutomationId="Fans.InterpolationCombo">
+                                        <ComboBoxItem Content="{loc:Translate Linear}"/>
+                                        <ComboBoxItem Content="{loc:Translate Stepped}"/>
+                                    </ComboBox>
+                                </Grid>
+                                <StackPanel Margin="{StaticResource StandardRowMargin}">
+                                    <Grid Margin="0,0,0,4">
+                                        <TextBlock Text="{loc:Translate Temperature_Hysteresis}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
+                                        <TextBlock x:Name="HysteresisValueText" Text="3°C" Style="{DynamicResource SettingValueStyle}"/>
+                                    </Grid>
+                                    <Slider x:Name="HysteresisSlider" Minimum="0" Maximum="10" SmallChange="1" LargeChange="2"
+                                            TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                            ValueChanged="HysteresisSlider_ValueChanged" AutomationProperties.AutomationId="Fans.HysteresisSlider"/>
+                                </StackPanel>
+                                <StackPanel Margin="{StaticResource StandardRowMargin}">
+                                    <Grid Margin="0,0,0,4">
+                                        <TextBlock Text="{loc:Translate Fan_Speed_Decrease_Delay}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
+                                        <TextBlock x:Name="DecreaseDelayValueText" Text="{loc:Translate Off}" Style="{DynamicResource SettingValueStyle}"/>
+                                    </Grid>
+                                    <Slider x:Name="DecreaseDelaySlider" Minimum="0" Maximum="30" SmallChange="1" LargeChange="5"
+                                            TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                            ValueChanged="DecreaseDelaySlider_ValueChanged" AutomationProperties.AutomationId="Fans.DecreaseDelaySlider"/>
+                                </StackPanel>
+                            </StackPanel>
                             <controls:SettingSwitchRow x:Name="CoolBoostSwitch"
                                                        Title="{loc:Translate CoolBoost}"
                                                        IsChecked="{Binding CoolBoostEnabled, Mode=TwoWay}"

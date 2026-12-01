@@ -626,6 +626,7 @@ public partial class QuickGamingWindow : Window
                 GpuRow.ValueText = $"{watts} W";
             }
 
+            FanOverrideSwitch.IsChecked = state.ApplyFanOverride;
             FanAutoOption.IsChecked = state.FanMode == FanControlMode.Auto;
             FanMaxOption.IsChecked = state.FanMode == FanControlMode.Max;
             FanCustomOption.IsChecked = state.FanMode == FanControlMode.Custom;
@@ -700,14 +701,22 @@ public partial class QuickGamingWindow : Window
         _gpuDebouncer.Debounce(async () => await Apply(new()));
     }
 
-    private async void FanOption_Checked(object sender, RoutedEventArgs e)
+    private async void FanOverrideSwitch_Changed(object sender, RoutedEventArgs e)
     {
         if (_refreshing || _busy || _closed || !_isTuning)
+            return;
+        bool enable = FanOverrideSwitch.IsChecked == true;
+        await Apply(new(ApplyFanOverride: enable));
+    }
+
+    private async void FanOption_Checked(object sender, RoutedEventArgs e)
+    {
+        if (_refreshing || _busy || _closed || !_isTuning || FanOverrideSwitch.IsChecked != true)
             return;
         FanControlMode mode = sender == FanMaxOption ? FanControlMode.Max
             : sender == FanCustomOption ? FanControlMode.Custom
             : FanControlMode.Auto;
-        await Apply(new(FanMode: mode));
+        await Apply(new(ApplyFanOverride: true, FanMode: mode));
     }
 
     private async void SaveProfile(object sender, RoutedEventArgs e) => await Apply(new(), save: true);

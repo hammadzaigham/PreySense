@@ -276,12 +276,19 @@
                                     </StackPanel>
                                 </StackPanel>
                                 <StackPanel Margin="{StaticResource StandardRowMargin}">
-                                    <TextBlock Text="{loc:Translate Fan_Mode}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,0,8"/>
-                                    <UniformGrid Columns="3">
-                                        <RadioButton x:Name="FanAutoOption" Content="{loc:Translate Auto}" GroupName="QuickTuningFanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanOption_Checked" AutomationProperties.AutomationId="QuickGaming.FanMode.Auto"/>
-                                        <RadioButton x:Name="FanMaxOption" Content="{loc:Translate Max}" GroupName="QuickTuningFanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanOption_Checked" AutomationProperties.AutomationId="QuickGaming.FanMode.Max"/>
-                                        <RadioButton x:Name="FanCustomOption" Content="{loc:Translate Custom}" GroupName="QuickTuningFanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanOption_Checked" AutomationProperties.AutomationId="QuickGaming.FanMode.Custom"/>
-                                    </UniformGrid>
+                                    <controls:SettingSwitchRow x:Name="FanOverrideSwitch" Title="{loc:Translate Fan_Control}"
+                                                               Icon="{StaticResource Lucide.Fan}"
+                                                               ToggleButton.Checked="FanOverrideSwitch_Changed"
+                                                               ToggleButton.Unchecked="FanOverrideSwitch_Changed"
+                                                               InputAutomationId="QuickGaming.FanOverrideSwitch"/>
+                                    <StackPanel services:Motion.Reveal="True"
+                                                Visibility="{Binding IsChecked, ElementName=FanOverrideSwitch, Converter={StaticResource BoolToVis}}">
+                                        <UniformGrid Columns="3">
+                                            <RadioButton x:Name="FanAutoOption" Content="{loc:Translate Auto}" GroupName="QuickTuningFanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanOption_Checked" AutomationProperties.AutomationId="QuickGaming.FanMode.Auto"/>
+                                            <RadioButton x:Name="FanMaxOption" Content="{loc:Translate Max}" GroupName="QuickTuningFanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanOption_Checked" AutomationProperties.AutomationId="QuickGaming.FanMode.Max"/>
+                                            <RadioButton x:Name="FanCustomOption" Content="{loc:Translate Custom}" GroupName="QuickTuningFanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanOption_Checked" AutomationProperties.AutomationId="QuickGaming.FanMode.Custom"/>
+                                        </UniformGrid>
+                                    </StackPanel>
                                 </StackPanel>
                             </StackPanel>
                         </Border>

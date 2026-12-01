@@ -8,7 +8,7 @@ Files use `"SchemaVersion": 4`. Supported upgrade baseline is public **v3.1.6** 
 
 SchemaVersion **4** changes relative to public v3.2.0:
 
-- `Fans` stages use `CpuBoostPercent` / `GpuBoostPercent`, per-mode `ManualCpuBoostPercent` / `ManualGpuBoostPercent`, and `InterpolationMode` (`0` = Stepped for migrated custom curves, `1` = Linear piecewise interpolation for new/reset curves).
+- `Fans` per-mode profiles store independent `CpuPoints` and `GpuPoints` (up to 12 control points per fan with `TempC` and `BoostPercent`), `InterpolationMode` (`0` = Stepped for migrated custom curves, `1` = Linear piecewise interpolation for new/reset curves), `HysteresisCelsius` (`0–10`, default `3`), `DecreaseDelaySeconds` (`0–30`, default `0`), and `ManualCpuBoostPercent` / `ManualGpuBoostPercent` alongside legacy-compatible `Stages`.
 - `Fans.UseSlider` is stored once on `Fans` rather than duplicated per mode.
 - Unverified default `Fans.CpuMaxRpm` / `Fans.GpuMaxRpm` fields are removed; measured maximums are stored in `Fans.Calibration` with model, BIOS, and EC provenance.
 - `Fans.CoolBoostEnabled` persists CoolBoost state on supported hardware.
@@ -59,7 +59,7 @@ A game profile can store its source in `Store` and the platform identifier in `S
 
 ## Game fan behavior
 
-Game profiles store `FanMode` as Auto (0), Max (1), or Custom (2). A missing value defaults to Auto. Custom uses the existing Fans profile for the selected performance mode. Retired override switches and per-game fan percentages are ignored on load and omitted on save. Game sessions restore the pre-game fan settings.
+Game profiles store `ApplyFanOverride` (default `false`, inheriting the selected performance mode's complete fan configuration) and `FanMode` as Auto (0), Max (1), or Custom (2). When migrating earlier schemas, explicit `Max` (`1`) or `Custom` (`2`) selections set `ApplyFanOverride = true`, while historical `Auto` (`0`) defaults migrate to `ApplyFanOverride = false` so mode fan curves are inherited. Custom uses the existing Fans profile for the selected performance mode. Game sessions restore the pre-game fan settings.
 
 ## Fan maximum RPM & calibration
 

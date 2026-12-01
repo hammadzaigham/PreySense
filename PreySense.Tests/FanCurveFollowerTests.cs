@@ -183,4 +183,85 @@ public class FanCurveFollowerTests
         Assert.AreEqual(FanControlMode.Auto, FanCurveStorage.DecodeControlMode(null, false, true, 1));
         Assert.AreEqual(FanControlMode.Max, FanCurveStorage.DecodeControlMode(null, true, true, 1));
     }
+
+    [TestMethod]
+    public void CreateDefault_WithFactoryTable_PopulatesEditablePointsAtZeroBoost_UpTo12()
+    {
+        var table = FactoryFanReference.GetTable(1, variantBit: 0);
+        var profile = FanCurveProfile.CreateDefault(1, table);
+
+        CollectionAssert.AreEqual(new[] { 56, 65, 72, 78, 84, 89 }, profile.CpuPoints.Select(p => p.TempC).ToArray());
+        CollectionAssert.AreEqual(new[] { 50, 56, 62, 68, 73, 77 }, profile.GpuPoints.Select(p => p.TempC).ToArray());
+        Assert.IsTrue(profile.CpuPoints.All(p => p.BoostPercent == 0));
+        Assert.IsTrue(profile.GpuPoints.All(p => p.BoostPercent == 0));
+        Assert.AreEqual(FanCurveProfile.DefaultHysteresisCelsius, profile.HysteresisCelsius);
+        Assert.AreEqual(FanCurveProfile.DefaultDecreaseDelaySeconds, profile.DecreaseDelaySeconds);
+        Assert.AreEqual(FanCurveInterpolationMode.Linear, profile.InterpolationMode);
+    }
+
+    [TestMethod]
+    public void EvaluateProfile_DecreaseDelay_HoldsDecreasesUntilElapsed_AndCancelsOnTempRise()
+    {
+        var profile = new FanCurveProfile
+        {
+            ControlMode = FanControlMode.Custom,
+            InterpolationMode = FanCurveInterpolationMode.Linear,
+            HysteresisCelsius = 0,
+            DecreaseDelaySeconds = 10,
+            CpuPoints =
+            [
+                new FanControlPoint { TempC = 50, BoostPercent = 20 },
+                new FanControlPoint { TempC = 80, BoostPercent = 80 }
+            ],
+            GpuPoints =
+            [
+                new FanControlPoint { TempC = 50, BoostPercent = 10 },
+                new FanControlPoint { TempC = 80, BoostPercent = 70 }
+            ]
+        };
+
+        var follower = new FanCurveFollower();
+        var r0 = follower.EvaluateProfile(80, 80, profile, nowMs: 1000);
+        Assert.AreEqual((80, 70), (r0.CpuPercent, r0.GpuPercent));
+
+        var r1 = follower.EvaluateProfile(50, 50, profile, nowMs: 2000);
+        Assert.AreEqual((80, 70), (r1.CpuPercent, r1.GpuPercent));
+
+        var r2 = follower.EvaluateProfile(80, 80, profile, nowMs: 7000);
+        Assert.AreEqual((80, 70), (r2.CpuPercent, r2.GpuPercent));
+
+        var r3 = follower.EvaluateProfile(50, 50, profile, nowMs: 8000);
+        Assert.AreEqual((80, 70), (r3.CpuPercent, r3.GpuPercent));
+        var r4 = follower.EvaluateProfile(50, 50, profile, nowMs: 17999);
+        Assert.AreEqual((80, 70), (r4.CpuPercent, r4.GpuPercent));
+        var r5 = follower.EvaluateProfile(50, 50, profile, nowMs: 18000);
+        Assert.AreEqual((20, 10), (r5.CpuPercent, r5.GpuPercent));
+    }
+
+    [TestMethod]
+    public void EvaluateProfile_ConfigurableHysteresis_RespectsCustomThreshold()
+    {
+        var profile = new FanCurveProfile
+        {
+            ControlMode = FanControlMode.Custom,
+            InterpolationMode = FanCurveInterpolationMode.Stepped,
+            HysteresisCelsius = 5,
+            DecreaseDelaySeconds = 0,
+            CpuPoints =
+            [
+                new FanControlPoint { TempC = 50, BoostPercent = 20 },
+                new FanControlPoint { TempC = 70, BoostPercent = 60 }
+            ],
+            GpuPoints =
+            [
+                new FanControlPoint { TempC = 50, BoostPercent = 20 },
+                new FanControlPoint { TempC = 70, BoostPercent = 60 }
+            ]
+        };
+
+        var follower = new FanCurveFollower();
+        Assert.AreEqual(60, follower.EvaluateProfile(72, 72, profile, nowMs: 1000).CpuPercent);
+        Assert.AreEqual(60, follower.EvaluateProfile(66, 66, profile, nowMs: 2000).CpuPercent);
+        Assert.AreEqual(20, follower.EvaluateProfile(65, 65, profile, nowMs: 3000).CpuPercent);
+    }
 }

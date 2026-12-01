@@ -80,6 +80,8 @@ public sealed class WpfFanCurveControl : FrameworkElement
 
     public event EventHandler? Edited;
     public event EventHandler? SelectionChanged;
+    public event EventHandler<(int TempC, int Value)>? PointAddRequested;
+    public event EventHandler<int>? PointRemoveRequested;
 
     private bool _editingPoint, _dragging;
     private Point _dragOrigin;
@@ -542,8 +544,47 @@ public sealed class WpfFanCurveControl : FrameworkElement
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
-        if (!IsEnabled || !BeginPointEdit(e.GetPosition(this))) return;
+        if (!IsEnabled) return;
+        Point pos = e.GetPosition(this);
+        if (e.ClickCount == 2 && HitPoint(pos) < 0 && PointCount < PreySense.Mode.FanCurveProfile.MaxControlPointsPerFan)
+        {
+            int tempC = XToCelsius(pos.X);
+            int value = EvaluateEffectiveValueAt(tempC);
+            PointAddRequested?.Invoke(this, (tempC, value));
+            Focus();
+            e.Handled = true;
+            return;
+        }
+        if (!BeginPointEdit(pos)) return;
         Focus(); CaptureMouse(); e.Handled = true;
+    }
+
+    private int EvaluateEffectiveValueAt(int tempC)
+    {
+        int floor = UseRpmMode ? FactoryRpmAtTemperature(tempC) : 0;
+        int maxCap = MaxYValue;
+        int count = PointCount;
+        if (count == 0 || Temperatures.Length < count)
+            return floor;
+
+        if (tempC <= Temperatures[0])
+            return Math.Clamp(Values[0], floor, maxCap);
+        if (tempC >= Temperatures[count - 1])
+            return Math.Clamp(Values[count - 1], floor, maxCap);
+
+        for (int i = 1; i < count; i++)
+        {
+            if (tempC > Temperatures[i]) continue;
+            if (!IsLinearCurve)
+                return Math.Clamp(Values[i - 1], floor, maxCap);
+            int t0 = Temperatures[i - 1];
+            int t1 = Temperatures[i];
+            double frac = t1 == t0 ? 0.0 : (tempC - t0) / (double)(t1 - t0);
+            int interp = (int)Math.Round(Values[i - 1] + (Values[i] - Values[i - 1]) * frac, MidpointRounding.AwayFromZero);
+            return Math.Clamp(interp, floor, maxCap);
+        }
+
+        return floor;
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -576,6 +617,12 @@ public sealed class WpfFanCurveControl : FrameworkElement
             if (SelectedIndex >= 0) { SelectedIndex = -1; e.Handled = true; return; }
         }
         if (PointCount == 0 || _editingPoint) return;
+        if (e.Key == Key.Delete && SelectedIndex >= 0 && PointCount > 1)
+        {
+            PointRemoveRequested?.Invoke(this, SelectedIndex);
+            e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Left) SelectedIndex = SelectedIndex < 0 ? 0 : Math.Max(0, SelectedIndex - 1);
         else if (e.Key == Key.Right) SelectedIndex = SelectedIndex < 0 ? 0 : Math.Min(PointCount - 1, SelectedIndex + 1);
         else if (e.Key is Key.Up or Key.Down)

@@ -234,7 +234,10 @@ public partial class MainViewModel
 
         try
         {
-            await ApplyTemporaryFanModeAsync(profile.PowerMode, profile.FanMode, CancellationToken.None);
+            if (profile.ApplyFanOverride)
+                await ApplyTemporaryFanModeAsync(profile.PowerMode, profile.FanMode, CancellationToken.None);
+            else
+                await Task.Run(RestoreFanMode);
         }
         catch (Exception ex)
         {

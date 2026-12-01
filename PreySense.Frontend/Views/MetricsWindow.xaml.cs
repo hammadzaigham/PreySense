@@ -25,10 +25,6 @@ public partial class MetricsWindow : Window
     private bool _isInitializing = true;
     private List<OverlaySlotConfig>? _slots;
     private readonly LatestBackgroundWorker<Dictionary<string, Action>> _settingsWorker;
-    private volatile bool _batteryTelemetryVisible;
-    private TelemetrySnapshot _latestBatterySnapshot;
-    private int _batteryUiUpdateQueued;
-    private bool _disposed;
 
     private Task QueueSetting(string key, Action save) =>
         _settingsWorker.Submit(new() { [key] = save });
@@ -63,7 +59,6 @@ public partial class MetricsWindow : Window
         _isInitializing = false;
         IsVisibleChanged += (_, _) =>
         {
-            SetBatteryTelemetryVisible(IsVisible);
             if (!IsVisible) return;
             _isInitializing = true;
             try
@@ -76,70 +71,11 @@ public partial class MetricsWindow : Window
         OverlayBridge.EnabledChanged += OnOverlayEnabledChanged;
         Closed += (_, _) =>
         {
-            _disposed = true;
-            SetBatteryTelemetryVisible(false);
             OverlayBridge.EnabledChanged -= OnOverlayEnabledChanged;
             _settingsWorker.StopAsync(drainPending: true).GetAwaiter().GetResult();
             try { ConfigurationService.Instance.Flush(); }
             catch (Exception ex) { AppLogger.Error($"Metrics overlay settings flush failed: {ex}"); }
         };
-    }
-
-    internal void SetBatteryTelemetryVisible(bool visible)
-    {
-        if (_disposed) visible = false;
-        if (_batteryTelemetryVisible == visible) return;
-        _batteryTelemetryVisible = visible;
-        if (visible)
-            TelemetryCoordinator.SnapshotAvailable += OnBatteryTelemetrySnapshot;
-        else
-            TelemetryCoordinator.SnapshotAvailable -= OnBatteryTelemetrySnapshot;
-        TelemetryCoordinator.SetDemand(TelemetryDemand.MetricsWindow, visible);
-
-        TextBatteryPower.Text = "—";
-        TextBatteryState.Text = "—";
-        TextBatterySummary.Text = "—";
-        TextBatteryPower.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
-        TextBatteryState.SetResourceReference(TextBlock.ForegroundProperty, "TextMutedBrush");
-    }
-
-    private void OnBatteryTelemetrySnapshot(TelemetrySnapshot snapshot)
-    {
-        if (!_batteryTelemetryVisible || _disposed || Dispatcher.HasShutdownStarted) return;
-        _latestBatterySnapshot = snapshot;
-        if (Interlocked.Exchange(ref _batteryUiUpdateQueued, 1) != 0) return;
-        Dispatcher.BeginInvoke(() =>
-        {
-            Interlocked.Exchange(ref _batteryUiUpdateQueued, 0);
-            if (_batteryTelemetryVisible && !_disposed)
-                ApplyBatteryTelemetry(_latestBatterySnapshot);
-        });
-    }
-
-    internal void ApplyBatteryTelemetry(TelemetrySnapshot snapshot)
-    {
-        if (!_batteryTelemetryVisible || _disposed) return;
-        var battery = MainViewModel.FormatBatteryTelemetry(snapshot.IsValid ? snapshot.BatteryPower : null);
-        TextBatteryPower.Text = battery.PowerText;
-        TextBatteryState.Text = battery.StateText;
-        TextBatterySummary.Text = battery.SummaryText;
-
-        string powerBrushKey = battery.State switch
-        {
-            BatteryPowerState.Charging => "SuccessTextBrush",
-            BatteryPowerState.DischargingOnAc => "WarningTextBrush",
-            BatteryPowerState.Unavailable => "TextMutedBrush",
-            _ => "TextPrimaryBrush"
-        };
-        string stateBrushKey = battery.State switch
-        {
-            BatteryPowerState.Charging => "SuccessTextBrush",
-            BatteryPowerState.DischargingOnAc => "WarningTextBrush",
-            BatteryPowerState.Unavailable => "TextMutedBrush",
-            _ => "TextSecondaryBrush"
-        };
-        TextBatteryPower.SetResourceReference(TextBlock.ForegroundProperty, powerBrushKey);
-        TextBatteryState.SetResourceReference(TextBlock.ForegroundProperty, stateBrushKey);
     }
 
     private void OnOverlayEnabledChanged(bool enabled)

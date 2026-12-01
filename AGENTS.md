@@ -43,6 +43,7 @@
 - Read DESIGN.md before UI changes.
 - Reuse shared controls, semantic theme resources, Lucide icons and Motion.
 - Preserve native window lifecycle, dynamic sizing and keyboard/controller accessibility.
+- Synchronize Dashboard and active primary feature subwindow visibility centrally via `MainWindow` (at most one primary feature subwindow open at a time; hiding/minimizing the Dashboard hides the active subwindow without discarding unsaved edits and restoring the Dashboard restores it; closing a subwindow independently never closes the Dashboard; native metrics overlay remains independent).
 - Use existing UiDebouncer for hardware writes.
 - Keep the approved Games, Game Launcher and Game Tuning behavior.
 - Do not reintroduce Xbox Game Bar widgets or IPC.

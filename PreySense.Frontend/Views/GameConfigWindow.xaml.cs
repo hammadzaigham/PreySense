@@ -126,6 +126,7 @@ public partial class GameConfigWindow : Window
 
             GpuLimitsSwitch.IsChecked = _draft.ApplyGpuLimits;
             UpdateGpuPowerCapControls();
+            FanOverrideSwitch.IsChecked = _draft.ApplyFanOverride;
             FanAutoOption.IsChecked = _draft.FanMode == FanControlMode.Auto;
             FanMaxOption.IsChecked = _draft.FanMode == FanControlMode.Max;
             FanCustomOption.IsChecked = _draft.FanMode == FanControlMode.Custom;
@@ -227,6 +228,7 @@ public partial class GameConfigWindow : Window
         _draft.ApplyGpuLimits = GpuLimitsSwitch.IsChecked == true;
         if (_draft.ApplyGpuLimits && (_viewModel.GpuPowerCapState is not null || _draft.GpuPowerCapWatts.HasValue))
             _draft.GpuPowerCapWatts = MainViewModel.SnapToFiveWatts(GpuPowerSlider.Value, (int)GpuPowerSlider.Minimum, (int)GpuPowerSlider.Maximum);
+        _draft.ApplyFanOverride = FanOverrideSwitch.IsChecked == true;
         _draft.FanMode = FanMaxOption.IsChecked == true ? FanControlMode.Max
             : FanCustomOption.IsChecked == true ? FanControlMode.Custom
             : FanControlMode.Auto;

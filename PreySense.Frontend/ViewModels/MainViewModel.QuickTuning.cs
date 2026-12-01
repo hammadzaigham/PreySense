@@ -16,6 +16,7 @@ public partial class MainViewModel
         int CpuTauSeconds,
         bool ApplyGpuLimits,
         int? GpuPowerLimitWatts,
+        bool ApplyFanOverride,
         FanControlMode FanMode);
 
     internal sealed record QuickTuningChange(
@@ -27,12 +28,24 @@ public partial class MainViewModel
         int? CpuPl2Watts = null,
         bool? ApplyGpuLimits = null,
         int? GpuPowerLimitWatts = null,
+        bool? ApplyFanOverride = null,
         FanControlMode? FanMode = null);
 
     private QuickTuningChange _quickTuningEdits = new();
     private bool _quickTuningBoostPolicyMayHaveChanged;
 
     internal event Action? QuickTuningSessionChanged;
+
+    internal (bool Active, bool ApplyOverride, FanControlMode FanMode) GetActiveGameFanOverride()
+    {
+        if (!_exclusiveGameSession.IsActive || _gameModeStopping)
+            return (false, false, FanControlMode.Auto);
+
+        var activeProfile = _exclusiveGameSession.ActiveProfile;
+        bool applyOverride = _quickTuningEdits.ApplyFanOverride ?? activeProfile?.ApplyFanOverride ?? false;
+        FanControlMode fanMode = _quickTuningEdits.FanMode ?? activeProfile?.FanMode ?? FanControlMode.Auto;
+        return (true, applyOverride, fanMode);
+    }
 
     internal bool TryGetQuickTuningSession(out long generation, out GameProfile? profile)
     {
@@ -135,9 +148,17 @@ public partial class MainViewModel
         if (gpuWatts is int rawGpu && GetQuickTuningGpuRange() is { } gpuRange)
             gpuWatts = SnapToFiveWatts(rawGpu, gpuRange.Minimum, gpuRange.Maximum);
 
+        bool applyFanOverride = _quickTuningEdits.ApplyFanOverride ?? activeProfile?.ApplyFanOverride ?? false;
         FanControlMode fanMode;
-        lock (_fanControlGate)
-            fanMode = _runningFanProfile?.ControlMode ?? FanControlMode.Auto;
+        if (applyFanOverride)
+        {
+            fanMode = _quickTuningEdits.FanMode ?? activeProfile?.FanMode ?? FanControlMode.Auto;
+        }
+        else
+        {
+            lock (_fanControlGate)
+                fanMode = _runningFanProfile?.ControlMode ?? FanCurveStorage.Load(mode).ControlMode;
+        }
 
         return new QuickTuningState(
             PowerMode: mode,
@@ -149,6 +170,7 @@ public partial class MainViewModel
             CpuTauSeconds: cpuTau,
             ApplyGpuLimits: applyGpuLimits,
             GpuPowerLimitWatts: gpuWatts,
+            ApplyFanOverride: applyFanOverride,
             FanMode: fanMode);
     }
 
@@ -338,10 +360,19 @@ public partial class MainViewModel
                     _quickTuningEdits = _quickTuningEdits with { ApplyCpuBoost = false, CpuBoostMode = null };
                 }
 
-                if (change.FanMode is { } targetFan)
+                if (change.ApplyFanOverride == false)
                 {
+                    _quickTuningEdits = _quickTuningEdits with { ApplyFanOverride = false, FanMode = null };
+                    await Task.Run(RestoreFanMode);
+                }
+                else if (change.ApplyFanOverride == true || change.FanMode.HasValue)
+                {
+                    FanControlMode targetFan = change.FanMode
+                        ?? _quickTuningEdits.FanMode
+                        ?? _exclusiveGameSession.ActiveProfile?.FanMode
+                        ?? FanControlMode.Auto;
+                    _quickTuningEdits = _quickTuningEdits with { ApplyFanOverride = true, FanMode = targetFan };
                     await ApplyTemporaryFanModeAsync(current.PowerMode, targetFan, CancellationToken.None);
-                    _quickTuningEdits = _quickTuningEdits with { FanMode = targetFan };
                 }
 
                 _exclusiveGameSession.MarkTemporaryOverride();
@@ -382,8 +413,9 @@ public partial class MainViewModel
             if (current.ApplyGpuLimits)
                 edited.GpuPowerCapWatts = current.GpuPowerLimitWatts;
 
-            if (_quickTuningEdits.FanMode is { } fanMode)
-                edited.FanMode = fanMode;
+            edited.ApplyFanOverride = current.ApplyFanOverride;
+            if (current.ApplyFanOverride)
+                edited.FanMode = current.FanMode;
 
             try
             {

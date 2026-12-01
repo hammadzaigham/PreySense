@@ -18,6 +18,7 @@ namespace PreySense.Frontend
         private readonly FlyoutGroupCoordinator _flyoutCoordinator = new();
         private WindowVisibilitySession _visibilitySession => _flyoutCoordinator.Dashboard;
         private readonly Dictionary<Type, Window> _toolWindows = new();
+        private Window? _hiddenToolWindowWithDashboard;
         private ForegroundWindowEvents? _windowActivityEvents;
         private System.Windows.Interop.HwndSource? _hwndSource;
         private bool _sessionResourcesDisposed;
@@ -251,6 +252,11 @@ namespace PreySense.Frontend
                 // Drop flyout Topmost so the feature window is not stuck under the Dashboard.
                 Topmost = false;
 
+                if (!TryCloseOtherToolWindows(typeof(TWindow)))
+                    return;
+
+                _hiddenToolWindowWithDashboard = null;
+
                 if (!TryGetReusableToolWindow(typeof(TWindow), out Window? existing))
                 {
                     existing = new TWindow
@@ -266,6 +272,8 @@ namespace PreySense.Frontend
                     existing.Closed += (_, _) =>
                     {
                         existing.PreviewKeyDown -= OnSecondaryWindowPreviewKeyDown;
+                        if (ReferenceEquals(_hiddenToolWindowWithDashboard, existing))
+                            _hiddenToolWindowWithDashboard = null;
                         _toolWindows.Remove(typeof(TWindow));
                     };
                     PreySense.AppLogger.Log($"Created tool window {windowName}.");
@@ -308,6 +316,29 @@ namespace PreySense.Frontend
                 _toolWindows.Remove(typeof(TWindow));
                 throw;
             }
+        }
+
+        private bool TryCloseOtherToolWindows(Type targetType)
+        {
+            var others = _toolWindows
+                .Where(kv => kv.Key != targetType)
+                .Select(kv => kv.Value)
+                .ToList();
+
+            foreach (Window other in others)
+            {
+                if (!other.IsVisible && !other.IsLoaded)
+                    continue;
+
+                other.Close();
+                if (other.IsVisible)
+                {
+                    RequestForeground(other);
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         private bool TryGetReusableToolWindow(Type type, out Window? window)

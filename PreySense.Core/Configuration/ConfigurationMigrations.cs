@@ -101,6 +101,28 @@ public static class ConfigurationMigrations
 
         if (root["Fans"] is JsonObject fans)
             NormalizeFans(fans);
+
+        if (root["Games"] is JsonObject games)
+            NormalizeGames(games);
+    }
+
+    private static void NormalizeGames(JsonObject games)
+    {
+        if (games["Profiles"] is not JsonArray profiles)
+            return;
+
+        foreach (var node in profiles)
+        {
+            if (node is not JsonObject profile)
+                continue;
+
+            if (profile["ApplyFanOverride"] is null)
+            {
+                int? fanMode = TryGetInt(profile, "FanMode");
+                // Preserve explicit Max (1) or Custom (2) selections; avoid accidental Auto (0) overrides from historical defaults.
+                profile["ApplyFanOverride"] = fanMode is 1 or 2;
+            }
+        }
     }
 
     private static void NormalizeFans(JsonObject fans)

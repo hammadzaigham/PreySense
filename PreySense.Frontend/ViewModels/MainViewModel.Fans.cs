@@ -464,7 +464,8 @@ public partial class MainViewModel
     {
         get { lock (_fanControlGate) return !_fanOverrideActive ? null : _sentMaxFanMode ? 100 : _sentGpuFan; }
     }
-    public FanCurveProfile LoadFanProfile(byte mode) => FanCurveStorage.Load(mode);
+    public FanCurveProfile LoadFanProfile(byte mode) =>
+        FanCurveStorage.Load(mode, GetFanReferenceResolution().TryGetTable(mode));
     public void SaveFanProfile(byte mode, FanCurveProfile profile)
     {
         FanCurveStorage.Save(mode, profile);
@@ -495,7 +496,7 @@ public partial class MainViewModel
             if (_runningFanProfileMode != mode || _runningFanProfile == null)
             {
                 ResetFanFollower();
-                _runningFanProfile = FanCurveStorage.Load(mode);
+                _runningFanProfile = FanCurveStorage.Load(mode, GetFanReferenceResolution().TryGetTable(mode));
                 _runningFanProfile.UseSlider = FanCustomUseSlider;
                 _runningFanProfileMode = mode;
                 _hw.InvalidateFanTargets();
@@ -560,14 +561,13 @@ public partial class MainViewModel
                 return;
             }
             int gpuTemp = telemetry.GpuTemp is > 0 and <= 125 ? telemetry.GpuTemp : 0;
-            var (cpu, gpu, _) = _runningFanProfile.InterpolationMode == FanCurveInterpolationMode.Linear
-                ? _fanFollower.EvaluateContinuous(
-                    telemetry.CpuTemp,
-                    gpuTemp,
-                    _runningFanProfile.Stages,
-                    GetFanReferenceResolution().TryGetTable(_runningFanProfileMode))
-                : _fanFollower.Evaluate(
-                    telemetry.CpuTemp, gpuTemp, _runningFanProfile.Stages);
+            var factoryTable = GetFanReferenceResolution().TryGetTable(_runningFanProfileMode);
+            var (cpu, gpu, _) = _fanFollower.EvaluateProfile(
+                telemetry.CpuTemp,
+                gpuTemp,
+                _runningFanProfile,
+                factoryTable,
+                Environment.TickCount64);
             _fanControllerState = FanControllerState.Following;
             if (_sentCpuFan == cpu && _sentGpuFan == gpu) return;
             _fanOverrideActive = true;
@@ -601,8 +601,11 @@ public partial class MainViewModel
                 UpdateFanDemand();
                 return;
             }
-            var profile = FanCurveStorage.Load(mode);
+            var profile = FanCurveStorage.Load(mode, GetFanReferenceResolution().TryGetTable(mode));
             profile.UseSlider = FanCustomUseSlider;
+            var (gameActive, applyOverride, overrideMode) = GetActiveGameFanOverride();
+            if (gameActive && applyOverride)
+                profile.ControlMode = overrideMode;
             ApplyRunningFanProfile(mode, profile);
         }
     }

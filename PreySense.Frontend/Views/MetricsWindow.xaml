@@ -1,4 +1,4 @@
-<Window AutomationProperties.AutomationId="Overlay.Window" Style="{DynamicResource AppWindowRenderingStyle}" x:Class="PreySense.Frontend.Views.MetricsWindow"
+﻿<Window AutomationProperties.AutomationId="Overlay.Window" Style="{DynamicResource AppWindowRenderingStyle}" x:Class="PreySense.Frontend.Views.MetricsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -37,41 +37,6 @@
                                                    ToggleButton.Checked="OverlayToggle_Changed"
                                                    ToggleButton.Unchecked="OverlayToggle_Changed"
                                                    InputAutomationId="Overlay.CheckEnableOverlay"/>
-                    </Border>
-
-                    <!-- Live Battery Power Readout (visible window demand only; not part of overlay) -->
-                    <Border x:Name="BatteryPowerCard" Style="{StaticResource OriginalSectionPanelStyle}">
-                        <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}" Margin="0">
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="*"/>
-                                <ColumnDefinition Width="Auto"/>
-                            </Grid.ColumnDefinitions>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <controls:ThemedIcon Data="{StaticResource Lucide.BatteryCharging}" Width="15" Height="15" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                                <TextBlock Text="{loc:Translate Battery_Power}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0" VerticalAlignment="Center"/>
-                                <TextBlock x:Name="TextBatterySummary"
-                                           Text="—"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           FontSize="{StaticResource FontSizeControl}"
-                                           Margin="8,0,0,0"
-                                           VerticalAlignment="Center"/>
-                            </StackPanel>
-                            <Border Grid.Column="1" Style="{StaticResource DashboardTelemetryPillStyle}">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBlock x:Name="TextBatteryPower"
-                                               AutomationProperties.AutomationId="Metrics.BatteryPowerValue"
-                                               Text="—"
-                                               Style="{StaticResource TelemetryValueTextStyle}"
-                                               Margin="0,0,6,0"/>
-                                    <TextBlock x:Name="TextBatteryState"
-                                               AutomationProperties.AutomationId="Metrics.BatteryPowerState"
-                                               Text="—"
-                                               Foreground="{DynamicResource TextSecondaryBrush}"
-                                               FontSize="{StaticResource FontSizeControl}"
-                                               VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Border>
-                        </Grid>
                     </Border>
 
                     <!-- Tab Switcher: Metric Slots | Appearance & Layout -->

@@ -117,6 +117,26 @@ public sealed class FactoryFanTable
         return Stages.Count - 1;
     }
 
+    /// <summary>
+    /// Returns unique, strictly increasing editable temperature thresholds for one fan,
+    /// excluding disabled transitions, duplicated terminal stages, and the dedicated max-RPM slot.
+    /// </summary>
+    public IReadOnlyList<int> GetEditableControlTemperatures(bool gpu = false)
+    {
+        int limit = LastNormalStageIndex();
+        var temps = new List<int>(limit);
+        for (int i = 0; i < limit; i++)
+        {
+            int trip = gpu ? Stages[i].GpuRiseC : Stages[i].CpuRiseC;
+            if (trip >= FactoryFanReference.DisabledTransitionCelsius)
+                continue;
+            int clamped = Math.Clamp(trip, 1, FactoryFanReference.DisabledTransitionCelsius - 1);
+            if (temps.Count == 0 || clamped > temps[^1])
+                temps.Add(clamped);
+        }
+        return temps;
+    }
+
     public int FindRisingStage(int temperatureC, bool gpu = false)
     {
         int clampedTemp = Math.Clamp(temperatureC, 0, 125);

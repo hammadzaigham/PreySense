@@ -104,6 +104,29 @@ namespace PreySense.Core.Configuration
         }
     }
 
+    /// <summary>Persisted dynamic control point for one fan.</summary>
+    public sealed class FanPointConfig
+    {
+        public int TempC { get; set; }
+        public int BoostPercent { get; set; }
+
+        public FanPointConfig() { }
+
+        public FanPointConfig(FanControlPoint point)
+        {
+            TempC = point.TempC;
+            BoostPercent = point.BoostPercent;
+        }
+
+        public FanPointConfig Clone() => (FanPointConfig)MemberwiseClone();
+
+        public FanControlPoint ToControlPoint() => new()
+        {
+            TempC = Math.Clamp(TempC, 1, FanStage.DisabledTripCelsius - 1),
+            BoostPercent = Math.Clamp(BoostPercent, 0, 100)
+        };
+    }
+
     public sealed class ModeFanCurveConfig
     {
         /// <summary>Fan control mode: 0 = Auto, 1 = Max, 2 = Custom.</summary>
@@ -112,9 +135,19 @@ namespace PreySense.Core.Configuration
         /// <summary>Custom curve evaluation: 0 = Stepped (legacy), 1 = Linear (continuous).</summary>
         public int InterpolationMode { get; set; } = (int)FanCurveInterpolationMode.Linear;
 
+        /// <summary>Cooling hysteresis in °C applied when reducing custom fan requests (0–10°C).</summary>
+        public int HysteresisCelsius { get; set; } = FanCurveProfile.DefaultHysteresisCelsius;
+
+        /// <summary>Delay in seconds before applying decreased custom fan requests (0–30s; 0 = Off).</summary>
+        public int DecreaseDelaySeconds { get; set; } = FanCurveProfile.DefaultDecreaseDelaySeconds;
+
         public int ManualCpuBoostPercent { get; set; } = 0;
 
         public int ManualGpuBoostPercent { get; set; } = 0;
+
+        public FanPointConfig[]? CpuPoints { get; set; }
+
+        public FanPointConfig[]? GpuPoints { get; set; }
 
         private FanStageConfig[]? _stages;
 
@@ -149,8 +182,12 @@ namespace PreySense.Core.Configuration
         {
             ControlMode = (int)profile.ControlMode,
             InterpolationMode = (int)profile.InterpolationMode,
+            HysteresisCelsius = profile.HysteresisCelsius,
+            DecreaseDelaySeconds = profile.DecreaseDelaySeconds,
             ManualCpuBoostPercent = profile.ManualCpuBoostPercent,
             ManualGpuBoostPercent = profile.ManualGpuBoostPercent,
+            CpuPoints = profile.CpuPoints.Select(p => new FanPointConfig(p)).ToArray(),
+            GpuPoints = profile.GpuPoints.Select(p => new FanPointConfig(p)).ToArray(),
             Stages = profile.Stages.Select(s => new FanStageConfig(s)).ToArray()
         };
 
@@ -158,8 +195,12 @@ namespace PreySense.Core.Configuration
         {
             ControlMode = ControlMode,
             InterpolationMode = InterpolationMode,
+            HysteresisCelsius = HysteresisCelsius,
+            DecreaseDelaySeconds = DecreaseDelaySeconds,
             ManualCpuBoostPercent = ManualCpuBoostPercent,
             ManualGpuBoostPercent = ManualGpuBoostPercent,
+            CpuPoints = CpuPoints?.Select(p => p?.Clone()!).ToArray(),
+            GpuPoints = GpuPoints?.Select(p => p?.Clone()!).ToArray(),
             _stages = _stages?.Select(s => s?.Clone()!).ToArray()
         };
     }

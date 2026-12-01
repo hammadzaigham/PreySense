@@ -1,0 +1,190 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using PreySense.Core.Configuration;
+using PreySense.Core.Games;
+using PreySense.Core.Services;
+using PreySense.Frontend.Services;
+using PreySense.Frontend.ViewModels;
+using PreySense.Mode;
+
+namespace PreySense.Tests;
+
+[TestClass]
+[DoNotParallelize]
+public class GameFanInheritanceTests
+{
+    private static (MainViewModel Vm, MockHardwareService Hardware, PreySenseConfig OriginalConfig) CreateTestHarness(byte initialMode = 1)
+    {
+        var store = ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        var cfg = original.Clone();
+        cfg.Fans.UseSlider = false;
+        cfg.Fans.Balanced.ControlMode = (int)FanControlMode.Auto;
+        cfg.Fans.Turbo.ControlMode = (int)FanControlMode.Custom;
+        cfg.Fans.Turbo.InterpolationMode = (int)FanCurveInterpolationMode.Linear;
+        cfg.Fans.Turbo.HysteresisCelsius = 4;
+        cfg.Fans.Turbo.DecreaseDelaySeconds = 10;
+        cfg.Fans.Turbo.CpuPoints = [new FanPointConfig { TempC = 55, BoostPercent = 35 }, new FanPointConfig { TempC = 80, BoostPercent = 75 }];
+        cfg.Fans.Turbo.GpuPoints = [new FanPointConfig { TempC = 52, BoostPercent = 30 }, new FanPointConfig { TempC = 78, BoostPercent = 70 }];
+        cfg.Tuning.GpuBasePowerWatts = 85;
+        foreach (string mode in new[] { "Eco", "Quiet", "Balanced", "Performance", "Turbo" })
+        {
+            cfg.Tuning.FactoryDefaults[mode] = new()
+            {
+                CpuPl1Watts = 45, CpuPl2Watts = 80, TauSeconds = 56, GpuWatts = 140
+            };
+        }
+        store.Save(cfg);
+
+        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+        var hardware = new MockHardwareService();
+        void Set(string name, object value) => typeof(MainViewModel).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, value);
+        Set("_hw", hardware);
+        Set("_modeSwitchGate", new SemaphoreSlim(1, 1));
+        Set("_modeSwitchLock", new object());
+        Set("_exclusiveGameSession", new GameSessionCoordinator());
+        Set("_fanControlGate", new object());
+        Set("_fanFollower", new FanCurveFollower());
+        Set("_fanPreferencesLoaded", true);
+        Set("_quickTuningEdits", new MainViewModel.QuickTuningChange());
+        Set("_isHardwareTuningEnabled", true);
+        Set("_pendingHardwareMode", (byte)0xFF);
+        void Select(byte mode)
+        {
+            Set("_activePowerMode", mode);
+            hardware.SetPowerMode(mode);
+            typeof(MainViewModel).GetMethod("RestoreFanMode", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(vm, null);
+        }
+        Select(initialMode);
+        vm.TuningConfigurationReader = () => store.GetCurrent();
+        vm.GameModeSwitcher = mode => { Select(mode); return Task.FromResult(true); };
+        vm.GameBoostPolicyReader = () => new CpuBoostPolicySnapshot(Guid.NewGuid(), 2, 2);
+        vm.GameBoostPolicyRestorer = _ => true;
+        vm.CpuBoostWriter = _ => true;
+        return (vm, hardware, original);
+    }
+
+    private static void Cleanup(MainViewModel vm, PreySenseConfig original)
+    {
+        ConfigurationService.Instance.Save(original);
+        var gate = (SemaphoreSlim)typeof(MainViewModel).GetField("_modeSwitchGate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+        gate.Dispose();
+    }
+
+    private static FanCurveProfile? GetRunningFanProfile(MainViewModel vm) =>
+        (FanCurveProfile?)typeof(MainViewModel).GetField("_runningFanProfile", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm);
+
+    [TestMethod]
+    public async Task BalancedToTurboGame_InheritFalse_FollowsTurboCustomCurve_AndRestoresOnExit()
+    {
+        var (vm, _, original) = CreateTestHarness(initialMode: 1);
+        try
+        {
+            var game = new GameProfile
+            {
+                ExecutablePath = @"C:\Games\Test\game.exe",
+                DisplayName = "Test Game",
+                PowerMode = 5,
+                ApplyFanOverride = false,
+                FanMode = FanControlMode.Auto
+            };
+
+            bool ok = await vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, DateTime.UtcNow, game.ExecutablePath));
+            Assert.IsTrue(ok);
+            Assert.AreEqual((byte)5, vm.ActivePowerMode);
+            var running = GetRunningFanProfile(vm);
+            Assert.IsNotNull(running);
+            Assert.AreEqual(FanControlMode.Custom, running.ControlMode);
+            Assert.AreEqual(4, running.HysteresisCelsius);
+            Assert.AreEqual(10, running.DecreaseDelaySeconds);
+
+            await vm.EndExclusiveGameSessionAsync();
+            Assert.AreEqual((byte)1, vm.ActivePowerMode);
+            Assert.AreEqual(FanControlMode.Auto, GetRunningFanProfile(vm)?.ControlMode);
+        }
+        finally { Cleanup(vm, original); }
+    }
+
+    [TestMethod]
+    public async Task AlreadyInTurbo_LaunchTurboGame_InheritFalse_FollowsTurboCustomCurve()
+    {
+        var (vm, _, original) = CreateTestHarness(initialMode: 5);
+        try
+        {
+            var game = new GameProfile
+            {
+                ExecutablePath = @"C:\Games\Test\game.exe",
+                DisplayName = "Test Game",
+                PowerMode = 5,
+                ApplyFanOverride = false,
+                FanMode = FanControlMode.Auto
+            };
+
+            bool ok = await vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, DateTime.UtcNow, game.ExecutablePath));
+            Assert.IsTrue(ok);
+            Assert.AreEqual(FanControlMode.Custom, GetRunningFanProfile(vm)?.ControlMode);
+        }
+        finally { Cleanup(vm, original); }
+    }
+
+    [TestMethod]
+    public async Task ExplicitFanOverrides_ApplyAutoMaxCustom_AndDisableRestoresInherited()
+    {
+        var (vm, hardware, original) = CreateTestHarness(initialMode: 1);
+        try
+        {
+            var game = new GameProfile
+            {
+                ExecutablePath = @"C:\Games\Test\game.exe",
+                DisplayName = "Test Game",
+                PowerMode = 5,
+                ApplyFanOverride = true,
+                FanMode = FanControlMode.Max
+            };
+
+            Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, DateTime.UtcNow, game.ExecutablePath)));
+            Assert.AreEqual(FanControlMode.Max, GetRunningFanProfile(vm)?.ControlMode);
+            Assert.AreEqual(100, vm.AppliedCpuFanPercent);
+
+            long gen = vm.ExclusiveGameSession.Generation;
+            Assert.IsNull(await vm.ApplyQuickTuningAsync(gen, new(ApplyFanOverride: true, FanMode: FanControlMode.Auto)));
+            Assert.AreEqual(FanControlMode.Auto, GetRunningFanProfile(vm)?.ControlMode);
+            Assert.IsNull(vm.AppliedCpuFanPercent);
+
+            // Disabling override immediately restores Turbo's inherited Custom fan profile.
+            Assert.IsNull(await vm.ApplyQuickTuningAsync(gen, new(ApplyFanOverride: false)));
+            Assert.AreEqual(FanControlMode.Custom, GetRunningFanProfile(vm)?.ControlMode);
+
+            // Re-enabling Custom override and simulating calibration/mode-event RestoreFanMode keeps override.
+            Assert.IsNull(await vm.ApplyQuickTuningAsync(gen, new(ApplyFanOverride: true, FanMode: FanControlMode.Max)));
+            typeof(MainViewModel).GetMethod("RestoreFanMode", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(vm, null);
+            Assert.AreEqual(FanControlMode.Max, GetRunningFanProfile(vm)?.ControlMode);
+        }
+        finally { Cleanup(vm, original); }
+    }
+
+    [TestMethod]
+    public void Schema4Migration_GameProfileFanOverride_PreservesMaxCustomAndClearsDefaultAuto()
+    {
+        var root = JsonNode.Parse("""
+        {
+          "SchemaVersion": 3,
+          "Games": {
+            "Profiles": [
+              { "DisplayName": "DefaultAuto", "FanMode": 0 },
+              { "DisplayName": "ExplicitMax", "FanMode": 1 },
+              { "DisplayName": "ExplicitCustom", "FanMode": 2 }
+            ]
+          }
+        }
+        """)!.AsObject();
+
+        ConfigurationMigrations.MigrateToCurrent(root, 3, PreySenseConfig.CurrentSchemaVersion);
+        var profiles = root["Games"]!["Profiles"]!.AsArray();
+        Assert.IsFalse(profiles[0]!["ApplyFanOverride"]!.GetValue<bool>());
+        Assert.IsTrue(profiles[1]!["ApplyFanOverride"]!.GetValue<bool>());
+        Assert.IsTrue(profiles[2]!["ApplyFanOverride"]!.GetValue<bool>());
+    }
+}

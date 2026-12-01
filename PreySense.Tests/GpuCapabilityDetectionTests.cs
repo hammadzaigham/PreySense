@@ -58,7 +58,7 @@ public class GpuCapabilityDetectionTests
     }
 
     [TestMethod]
-    public void Evaluate_DdsOnly_NoBiosMux_HidesDgpuOnly()
+    public void Evaluate_DdsOnly_NoBiosMux_DisablesDgpuOnlyWithoutHiding()
     {
         var caps = GpuModeCapabilityEvaluator.Evaluate(
             isPending: false,
@@ -75,7 +75,9 @@ public class GpuCapabilityDetectionTests
         Assert.IsTrue(caps.Optimus.IsVisible);
         Assert.IsTrue(caps.AdvancedOptimus.IsVisible);
         Assert.AreEqual(GpuModeAvailability.Unsupported, caps.DgpuOnly.Availability);
-        Assert.IsFalse(caps.DgpuOnly.IsVisible);
+        Assert.IsTrue(caps.DgpuOnly.IsVisible);
+        Assert.IsFalse(caps.DgpuOnly.IsEnabled);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(caps.DgpuOnly.Reason));
         Assert.AreEqual("NVIDIA DDS (no BIOS MUX)", caps.DiagnosticsSummary);
     }
 
@@ -101,7 +103,7 @@ public class GpuCapabilityDetectionTests
     }
 
     [TestMethod]
-    public void Evaluate_StandardOptimus_NoBiosMuxNoDds_HidesAllModes()
+    public void Evaluate_StandardOptimus_NoBiosMuxNoDds_DisablesAllModesWithoutHiding()
     {
         var caps = GpuModeCapabilityEvaluator.Evaluate(
             isPending: false,
@@ -114,11 +116,17 @@ public class GpuCapabilityDetectionTests
             nvidiaDisplayDisabled: false);
 
         Assert.IsFalse(caps.HasAnySupportedMode);
-        Assert.IsFalse(caps.Auto.IsVisible);
-        Assert.IsFalse(caps.IgpuOnly.IsVisible);
-        Assert.IsFalse(caps.Optimus.IsVisible);
-        Assert.IsFalse(caps.AdvancedOptimus.IsVisible);
-        Assert.IsFalse(caps.DgpuOnly.IsVisible);
+        Assert.IsTrue(caps.Auto.IsVisible);
+        Assert.IsTrue(caps.IgpuOnly.IsVisible);
+        Assert.IsTrue(caps.Optimus.IsVisible);
+        Assert.IsTrue(caps.AdvancedOptimus.IsVisible);
+        Assert.IsTrue(caps.DgpuOnly.IsVisible);
+        Assert.IsFalse(caps.Auto.IsEnabled);
+        Assert.IsFalse(caps.IgpuOnly.IsEnabled);
+        Assert.IsFalse(caps.Optimus.IsEnabled);
+        Assert.IsFalse(caps.AdvancedOptimus.IsEnabled);
+        Assert.IsFalse(caps.DgpuOnly.IsEnabled);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(caps.Auto.Reason));
         Assert.AreEqual("No switchable display MUX", caps.DiagnosticsSummary);
     }
 
@@ -163,7 +171,7 @@ public class GpuCapabilityDetectionTests
     }
 
     [TestMethod]
-    public void Evaluate_BiosDiscreteActive_ShowsAutoAndDgpuOnly_HidesHybridModes()
+    public void Evaluate_BiosDiscreteActive_EnablesAutoAndDgpuOnly_DisablesHybridModes()
     {
         var caps = GpuModeCapabilityEvaluator.Evaluate(
             isPending: false,
@@ -177,13 +185,20 @@ public class GpuCapabilityDetectionTests
 
         Assert.IsTrue(caps.Auto.IsVisible);
         Assert.IsTrue(caps.DgpuOnly.IsVisible);
-        Assert.IsFalse(caps.IgpuOnly.IsVisible);
-        Assert.IsFalse(caps.Optimus.IsVisible);
-        Assert.IsFalse(caps.AdvancedOptimus.IsVisible);
+        Assert.IsTrue(caps.Auto.IsEnabled);
+        Assert.IsTrue(caps.DgpuOnly.IsEnabled);
+        Assert.IsTrue(caps.IgpuOnly.IsVisible);
+        Assert.IsTrue(caps.Optimus.IsVisible);
+        Assert.IsTrue(caps.AdvancedOptimus.IsVisible);
+        Assert.IsFalse(caps.IgpuOnly.IsEnabled);
+        Assert.IsFalse(caps.Optimus.IsEnabled);
+        Assert.IsFalse(caps.AdvancedOptimus.IsEnabled);
+        Assert.AreEqual(GpuModeAvailability.Unavailable, caps.IgpuOnly.Availability);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(caps.IgpuOnly.Reason));
     }
 
     [TestMethod]
-    public void Evaluate_IgpuOnlyActive_ShowsAutoAndIgpuOnly_HidesDdsAndDgpuOnly()
+    public void Evaluate_IgpuOnlyActive_EnablesAutoAndIgpuOnly_DisablesDdsAndDgpuOnly()
     {
         var caps = GpuModeCapabilityEvaluator.Evaluate(
             isPending: false,
@@ -197,9 +212,16 @@ public class GpuCapabilityDetectionTests
 
         Assert.IsTrue(caps.Auto.IsVisible);
         Assert.IsTrue(caps.IgpuOnly.IsVisible);
-        Assert.IsFalse(caps.Optimus.IsVisible);
-        Assert.IsFalse(caps.AdvancedOptimus.IsVisible);
-        Assert.IsFalse(caps.DgpuOnly.IsVisible);
+        Assert.IsTrue(caps.Auto.IsEnabled);
+        Assert.IsTrue(caps.IgpuOnly.IsEnabled);
+        Assert.IsTrue(caps.Optimus.IsVisible);
+        Assert.IsTrue(caps.AdvancedOptimus.IsVisible);
+        Assert.IsTrue(caps.DgpuOnly.IsVisible);
+        Assert.IsFalse(caps.Optimus.IsEnabled);
+        Assert.IsFalse(caps.AdvancedOptimus.IsEnabled);
+        Assert.IsFalse(caps.DgpuOnly.IsEnabled);
+        Assert.AreEqual(GpuModeAvailability.Unavailable, caps.Optimus.Availability);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(caps.Optimus.Reason));
     }
 
     [TestMethod]
@@ -218,9 +240,16 @@ public class GpuCapabilityDetectionTests
         Assert.IsTrue(vm.ShowGpuModeSection);
         Assert.IsTrue(vm.ShowAutoTile);
         Assert.IsTrue(vm.ShowBiosDiscreteGpuTile);
-        Assert.IsFalse(vm.ShowDdsGpuTiles);
-        Assert.IsFalse(vm.ShowIgpuOnlyTile);
-        Assert.AreEqual(2, vm.GpuModeTileColumns);
+        Assert.IsTrue(vm.ShowDdsGpuTiles);
+        Assert.IsTrue(vm.ShowIgpuOnlyTile);
+        Assert.IsTrue(vm.IsAutoTileEnabled);
+        Assert.IsTrue(vm.IsBiosDiscreteTileEnabled);
+        Assert.IsFalse(vm.IsOptimusTileEnabled);
+        Assert.IsFalse(vm.IsAdvancedOptimusTileEnabled);
+        Assert.IsFalse(vm.IsIgpuOnlyTileEnabled);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(vm.OptimusTileTooltip));
+        Assert.IsFalse(string.IsNullOrWhiteSpace(vm.IgpuOnlyTileTooltip));
+        Assert.AreEqual(5, vm.GpuModeTileColumns);
         Assert.IsTrue(vm.IsGpuAutoActive);
         Assert.AreEqual("Automatic", vm.GpuMuxModeName);
         Assert.AreEqual(0, hw.SetGpuMuxModeCallCount);
@@ -228,7 +257,7 @@ public class GpuCapabilityDetectionTests
     }
 
     [TestMethod]
-    public async Task MainViewModel_RefreshGpuCapabilities_DetectsNoMuxNoDds_HidesGpuModeSection()
+    public async Task MainViewModel_RefreshGpuCapabilities_DetectsNoMuxNoDds_DisablesAllTilesWithoutHiding()
     {
         var hw = new CapabilityProbeHardware(
             biosMuxMode: null,
@@ -240,11 +269,19 @@ public class GpuCapabilityDetectionTests
         await vm.RefreshGpuCapabilitiesAsync();
 
         Assert.IsFalse(vm.IsGpuDetectionPending);
-        Assert.IsFalse(vm.ShowGpuModeSection);
-        Assert.IsFalse(vm.ShowAutoTile);
-        Assert.IsFalse(vm.ShowIgpuOnlyTile);
-        Assert.IsFalse(vm.ShowDdsGpuTiles);
-        Assert.IsFalse(vm.ShowBiosDiscreteGpuTile);
+        Assert.IsTrue(vm.ShowGpuModeSection);
+        Assert.IsTrue(vm.ShowAutoTile);
+        Assert.IsTrue(vm.ShowIgpuOnlyTile);
+        Assert.IsTrue(vm.ShowDdsGpuTiles);
+        Assert.IsTrue(vm.ShowBiosDiscreteGpuTile);
+        Assert.AreEqual(5, vm.GpuModeTileColumns);
+        Assert.IsFalse(vm.IsAutoTileEnabled);
+        Assert.IsFalse(vm.IsIgpuOnlyTileEnabled);
+        Assert.IsFalse(vm.IsOptimusTileEnabled);
+        Assert.IsFalse(vm.IsAdvancedOptimusTileEnabled);
+        Assert.IsFalse(vm.IsBiosDiscreteTileEnabled);
+        Assert.IsFalse(vm.GpuCapabilities.HasAnySupportedMode);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(vm.AutoTileTooltip));
         Assert.AreEqual(0, hw.SetGpuMuxModeCallCount);
         Assert.AreEqual(0, hw.DdsWrites);
     }

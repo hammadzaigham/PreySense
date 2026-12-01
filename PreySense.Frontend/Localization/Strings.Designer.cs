@@ -124,6 +124,7 @@ public static class Strings
     public static string Could_not_save_game_favorite => Get(nameof(Could_not_save_game_favorite));
     public static string Could_not_switch_Acer_mode => Get(nameof(Could_not_switch_Acer_mode));
     public static string Curve => Get(nameof(Curve));
+    public static string Curve_Interpolation => Get(nameof(Curve_Interpolation));
     public static string Custom => Get(nameof(Custom));
     public static string Custom_Artwork => Get(nameof(Custom_Artwork));
     public static string Custom_Fan_Control => Get(nameof(Custom_Fan_Control));
@@ -180,6 +181,7 @@ public static class Strings
     public static string Fan_Mode => Get(nameof(Fan_Mode));
     public static string Fan_Settings => Get(nameof(Fan_Settings));
     public static string Fan_Speed => Get(nameof(Fan_Speed));
+    public static string Fan_Speed_Decrease_Delay => Get(nameof(Fan_Speed_Decrease_Delay));
     public static string Fans => Get(nameof(Fans));
     public static string Favorites => Get(nameof(Favorites));
     public static string Fire_Ember => Get(nameof(Fire_Ember));
@@ -259,6 +261,7 @@ public static class Strings
     public static string Lighting_Mode => Get(nameof(Lighting_Mode));
     public static string Lighting_Settings => Get(nameof(Lighting_Settings));
     public static string Lightning_Storm => Get(nameof(Lightning_Storm));
+    public static string Linear => Get(nameof(Linear));
     public static string Logging => Get(nameof(Logging));
     public static string Logo => Get(nameof(Logo));
     public static string MUX_DDS => Get(nameof(MUX_DDS));
@@ -337,6 +340,7 @@ public static class Strings
     public static string Remove => Get(nameof(Remove));
     public static string Remove_0_from_library => Get(nameof(Remove_0_from_library));
     public static string Remove_Game => Get(nameof(Remove_Game));
+    public static string Remove_Point => Get(nameof(Remove_Point));
     public static string Remove_Slot => Get(nameof(Remove_Slot));
     public static string Remove_from_Favorites => Get(nameof(Remove_from_Favorites));
     public static string Request => Get(nameof(Request));
@@ -398,6 +402,7 @@ public static class Strings
     public static string Steam => Get(nameof(Steam));
     public static string SteamGridDB => Get(nameof(SteamGridDB));
     public static string SteamGridDB_API_Key => Get(nameof(SteamGridDB_API_Key));
+    public static string Stepped => Get(nameof(Stepped));
     public static string Store => Get(nameof(Store));
     public static string Store_Epic => Get(nameof(Store_Epic));
     public static string Store_Gog => Get(nameof(Store_Gog));
@@ -420,6 +425,7 @@ public static class Strings
     public static string Target_RPM => Get(nameof(Target_RPM));
     public static string Temp => Get(nameof(Temp));
     public static string Temperature => Get(nameof(Temperature));
+    public static string Temperature_Hysteresis => Get(nameof(Temperature_Hysteresis));
     public static string Temporary_session_tuning => Get(nameof(Temporary_session_tuning));
     public static string Terminal => Get(nameof(Terminal));
     public static string Text_Opacity => Get(nameof(Text_Opacity));

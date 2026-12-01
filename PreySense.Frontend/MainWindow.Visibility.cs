@@ -83,6 +83,7 @@ public partial class MainWindow
             else
                 RequestForeground(this);
             _visibilitySession.RecordForeground(IsDashboardForeground());
+            RestoreHiddenToolWindowWithDashboard();
             return;
         }
 
@@ -121,6 +122,7 @@ public partial class MainWindow
             else
                 RequestForeground(this);
             _visibilitySession.RecordForeground(IsDashboardForeground());
+            RestoreHiddenToolWindowWithDashboard();
         }
         finally
         {
@@ -161,6 +163,7 @@ public partial class MainWindow
                 if (WindowState == WindowState.Minimized)
                     WindowState = WindowState.Normal;
                 Topmost = false;
+                HideActiveToolWindowWithDashboard();
                 Hide();
                 _visibilitySession.CompleteHide(hideRevision);
             }
@@ -209,6 +212,7 @@ public partial class MainWindow
         if (_visibilityHooksAttached) return;
         _visibilityHooksAttached = true;
         Deactivated += OnDashboardDeactivated;
+        StateChanged += OnDashboardStateChanged;
         AutoHideScope.ScopeExited += OnAutoHideScopeExited;
     }
 
@@ -217,7 +221,61 @@ public partial class MainWindow
         if (!_visibilityHooksAttached) return;
         _visibilityHooksAttached = false;
         Deactivated -= OnDashboardDeactivated;
+        StateChanged -= OnDashboardStateChanged;
         AutoHideScope.ScopeExited -= OnAutoHideScopeExited;
+    }
+
+    private void OnDashboardStateChanged(object? sender, EventArgs e)
+    {
+        if (_isExplicitExit) return;
+        if (WindowState == WindowState.Minimized)
+            HideActiveToolWindowWithDashboard();
+        else if (WindowState == WindowState.Normal && IsVisible)
+            RestoreHiddenToolWindowWithDashboard();
+    }
+
+    private void HideActiveToolWindowWithDashboard()
+    {
+        foreach (Window window in _toolWindows.Values)
+        {
+            if (!window.IsVisible) continue;
+            _hiddenToolWindowWithDashboard = window;
+            foreach (Window child in window.OwnedWindows)
+            {
+                if (child.IsVisible)
+                    child.Hide();
+            }
+            if (window.WindowState == WindowState.Minimized)
+                window.WindowState = WindowState.Normal;
+            window.Hide();
+            break;
+        }
+    }
+
+    private void RestoreHiddenToolWindowWithDashboard()
+    {
+        if (_hiddenToolWindowWithDashboard is not { } window) return;
+        _hiddenToolWindowWithDashboard = null;
+        if (!_toolWindows.ContainsValue(window)) return;
+
+        try
+        {
+            Topmost = false;
+            if (window.WindowState == WindowState.Minimized)
+                window.WindowState = WindowState.Normal;
+            if (!window.IsVisible)
+                window.Show();
+            foreach (Window child in window.OwnedWindows)
+            {
+                if (!child.IsVisible)
+                    child.Show();
+            }
+            RequestForeground(window);
+        }
+        catch (InvalidOperationException)
+        {
+            // Window closed before restoration.
+        }
     }
 
     private void OnDashboardDeactivated(object? sender, EventArgs e)

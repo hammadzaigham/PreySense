@@ -330,12 +330,16 @@
                             </Border>
                             <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,8,0,0">
                                 <StackPanel>
-                                    <TextBlock Text="{loc:Translate Fan_Mode}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,0,8"/>
-                                    <UniformGrid Columns="3">
-                                        <RadioButton x:Name="FanAutoOption" Content="{loc:Translate Auto}" GroupName="GameConfigFanControl" Style="{StaticResource SegmentedTabRadioStyle}" AutomationProperties.AutomationId="GameConfiguration.FanMode.Auto"/>
-                                        <RadioButton x:Name="FanMaxOption" Content="{loc:Translate Max}" GroupName="GameConfigFanControl" Style="{StaticResource SegmentedTabRadioStyle}" AutomationProperties.AutomationId="GameConfiguration.FanMode.Max"/>
-                                        <RadioButton x:Name="FanCustomOption" Content="{loc:Translate Custom}" GroupName="GameConfigFanControl" Style="{StaticResource SegmentedTabRadioStyle}" AutomationProperties.AutomationId="GameConfiguration.FanMode.Custom"/>
-                                    </UniformGrid>
+                                    <controls:SettingSwitchRow x:Name="FanOverrideSwitch" Title="{loc:Translate Fan_Control}"
+                                                               Icon="{StaticResource Lucide.Fan}" InputAutomationId="GameConfiguration.FanOverrideSwitch"/>
+                                    <StackPanel services:Motion.Reveal="True"
+                                                Visibility="{Binding IsChecked, ElementName=FanOverrideSwitch, Converter={StaticResource BoolToVis}}">
+                                        <UniformGrid Columns="3">
+                                            <RadioButton x:Name="FanAutoOption" Content="{loc:Translate Auto}" GroupName="GameConfigFanControl" Style="{StaticResource SegmentedTabRadioStyle}" AutomationProperties.AutomationId="GameConfiguration.FanMode.Auto"/>
+                                            <RadioButton x:Name="FanMaxOption" Content="{loc:Translate Max}" GroupName="GameConfigFanControl" Style="{StaticResource SegmentedTabRadioStyle}" AutomationProperties.AutomationId="GameConfiguration.FanMode.Max"/>
+                                            <RadioButton x:Name="FanCustomOption" Content="{loc:Translate Custom}" GroupName="GameConfigFanControl" Style="{StaticResource SegmentedTabRadioStyle}" AutomationProperties.AutomationId="GameConfiguration.FanMode.Custom"/>
+                                        </UniformGrid>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
                         </StackPanel>

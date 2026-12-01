@@ -216,8 +216,10 @@ namespace PreySense.Tests
             Assert.IsFalse(vm.IsGpuAutoActive);
             Assert.IsFalse(vm.IsGpuOptimusActive);
             Assert.IsFalse(vm.IsGpuNvidiaOnlyActive);
-            Assert.IsFalse(vm.ShowDdsGpuTiles);
-            Assert.AreEqual(2, vm.GpuModeTileColumns);
+            Assert.IsTrue(vm.ShowDdsGpuTiles);
+            Assert.IsFalse(vm.IsOptimusTileEnabled);
+            Assert.IsFalse(vm.IsAdvancedOptimusTileEnabled);
+            Assert.AreEqual(5, vm.GpuModeTileColumns);
         }
 
         [TestMethod]

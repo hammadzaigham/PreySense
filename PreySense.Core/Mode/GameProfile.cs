@@ -15,6 +15,7 @@ public sealed class GameProfile
     public DateTimeOffset? DateAddedUtc { get; set; }
     /// <summary>UTC time of the last successful exclusive game-session activation.</summary>
     public DateTimeOffset? LastPlayedUtc { get; set; }
+    public bool ApplyFanOverride { get; set; }
     public FanControlMode FanMode { get; set; } = FanControlMode.Auto;
     public bool ApplyCpuLimits { get; set; }
     public int? CpuPl1Watts { get; set; }

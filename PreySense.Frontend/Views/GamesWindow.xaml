@@ -4,7 +4,7 @@
         xmlns:services="clr-namespace:PreySense.Frontend.Services"
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
         Title="{loc:Translate AppTitle_Games}"
-        Width="920" Height="660"
+        Width="920" Height="760"
         WindowStartupLocation="CenterScreen"
         Foreground="{DynamicResource TextPrimaryBrush}"
         FontFamily="{StaticResource AppFontFamily}"
@@ -137,7 +137,7 @@
                 </Border>
             </StackPanel>
 
-            <!-- Main Game Library Grid (Virtualized Rows of Responsive Columns) -->
+            <!-- Main Game Library Grid (Virtualized 6-Column Portrait Rows) -->
             <Grid Grid.Row="2" Margin="16,0,16,10">
                 <ItemsControl x:Name="GameRowsControl"
                               VirtualizingPanel.IsVirtualizing="True"

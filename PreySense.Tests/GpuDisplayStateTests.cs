@@ -12,17 +12,19 @@ namespace PreySense.Tests;
 public class GpuDisplayStateTests
 {
     [TestMethod]
-    public void GpuTilesUseFourColumnsInHybridAndTwoInBiosDiscreteMode()
+    public void GpuTilesAlwaysUseFiveColumnsAndDisableUnsupportedModesInBiosDiscreteMode()
     {
         var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
         vm.ActiveGpuMuxMode = 1;
         Assert.IsTrue(vm.ShowDdsGpuTiles);
-        Assert.AreEqual(4, vm.GpuModeTileColumns);
+        Assert.AreEqual(5, vm.GpuModeTileColumns);
         vm.ActiveGpuMuxMode = 2;
-        Assert.AreEqual(4, vm.GpuModeTileColumns);
+        Assert.AreEqual(5, vm.GpuModeTileColumns);
         vm.IsBiosDiscreteGpuActive = true;
-        Assert.IsFalse(vm.ShowDdsGpuTiles);
-        Assert.AreEqual(2, vm.GpuModeTileColumns);
+        Assert.IsTrue(vm.ShowDdsGpuTiles);
+        Assert.IsFalse(vm.IsOptimusTileEnabled);
+        Assert.IsFalse(vm.IsAdvancedOptimusTileEnabled);
+        Assert.AreEqual(5, vm.GpuModeTileColumns);
     }
 
     [TestMethod]
@@ -241,8 +243,10 @@ public class GpuDisplayStateTests
 
             await vm.SetGpuMuxModeAsync("igpu");
             Assert.IsTrue(vm.IsGpuIgpuOnlyActive);
-            Assert.IsFalse(vm.ShowDdsGpuTiles);
-            Assert.AreEqual(2, vm.GpuModeTileColumns);
+            Assert.IsTrue(vm.ShowDdsGpuTiles);
+            Assert.IsFalse(vm.IsOptimusTileEnabled);
+            Assert.IsFalse(vm.IsAdvancedOptimusTileEnabled);
+            Assert.AreEqual(5, vm.GpuModeTileColumns);
             Assert.AreEqual("iGPU Only", vm.GpuMuxModeName);
 
             await vm.SetGpuMuxModeAsync(1);
