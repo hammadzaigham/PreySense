@@ -4,7 +4,9 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Geometry x:Key="Lucide.Activity">M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2</Geometry>
+  <Geometry x:Key="Lucide.Battery">M4,6 H16 A2,2 0 0 1 18,8 V16 A2,2 0 0 1 16,18 H4 A2,2 0 0 1 2,16 V8 A2,2 0 0 1 4,6 Z M22,14 V10</Geometry>
   <Geometry x:Key="Lucide.BatteryCharging">M11 7 l-3 5h4l-3 5 M14.856 6H16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.935 M22 14v-4 M5.14 18H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2.936</Geometry>
+  <Geometry x:Key="Lucide.BatteryWarning">M10,17 L10.01,17 M10,7 L10,13 M14,6 H16 A2,2 0 0 1 18,8 V16 A2,2 0 0 1 16,18 H14 M22,14 V10 M6,6 H4 A2,2 0 0 0 2,8 V16 A2,2 0 0 0 4,18 H6</Geometry>
   <Geometry x:Key="Lucide.ChevronDown">M6 9 l6 6 6-6</Geometry>
   <Geometry x:Key="Lucide.ChevronUp">M18 15 l-6-6-6 6</Geometry>
   <Geometry x:Key="Lucide.CircleCheck">M2,12 A10,10 0 1 0 22,12 A10,10 0 1 0 2,12 Z M16 9 l-5.5 5.5L8 12</Geometry>

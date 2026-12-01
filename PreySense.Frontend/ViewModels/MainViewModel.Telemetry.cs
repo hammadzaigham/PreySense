@@ -16,6 +16,8 @@ public partial class MainViewModel
     [ObservableProperty] private string _batteryPowerText = "—";
     [ObservableProperty] private string _batteryStateText = "—";
     [ObservableProperty] private string _batteryStatusSummaryText = "—";
+    [ObservableProperty] private string _batteryPercentText = "—";
+    [ObservableProperty] private double _batteryPercentValue;
     [ObservableProperty] private BatteryPowerState _batteryPowerState = BatteryPowerState.Unavailable;
     private volatile bool _mainWindowTelemetryVisible;
     private int _mainWindowTelemetryRevision;
@@ -32,7 +34,8 @@ public partial class MainViewModel
         TelemetryCoordinator.SetDemand(TelemetryDemand.MainWindow, visible);
         // Reopening waits for a new shared sample rather than displaying stale readings.
         CpuTemperatureText = GpuTemperatureText = CpuFanText = GpuFanText = ActiveGpuDisplayMode =
-            BatteryPowerText = BatteryStateText = BatteryStatusSummaryText = "—";
+            BatteryPowerText = BatteryStateText = BatteryStatusSummaryText = BatteryPercentText = "—";
+        BatteryPercentValue = 0;
         BatteryPowerState = BatteryPowerState.Unavailable;
     }
 
@@ -66,39 +69,55 @@ public partial class MainViewModel
         BatteryPowerText = battery.PowerText;
         BatteryStateText = battery.StateText;
         BatteryStatusSummaryText = battery.SummaryText;
+        BatteryPercentText = battery.PercentText;
+        BatteryPercentValue = battery.PercentValue;
         BatteryPowerState = battery.State;
     }
 
-    internal static (string PowerText, string StateText, string SummaryText, BatteryPowerState State) FormatBatteryTelemetry(BatteryPowerReading? reading)
+    internal static (string PowerText, string StateText, string SummaryText, string PercentText, double PercentValue, BatteryPowerState State) FormatBatteryTelemetry(BatteryPowerReading? reading)
     {
         if (reading is not { } bp)
-            return ("—", LocalizationService.Get("Battery_Unavailable"), "—", BatteryPowerState.Unavailable);
+            return ("—", LocalizationService.Get("Battery_Unavailable"), "—", "—", 0, BatteryPowerState.Unavailable);
+
+        static string GetLocalizedOrFallback(string key, string fallback)
+        {
+            string value = LocalizationService.Get(key);
+            return string.Equals(value, key, StringComparison.Ordinal) ? fallback : value;
+        }
 
         string powerText = bp.FormattedWatts;
         string stateText = bp.State switch
         {
             BatteryPowerState.Charging => LocalizationService.Get("Battery_Charging"),
-            BatteryPowerState.Discharging => LocalizationService.Get("Battery_Discharging"),
+            BatteryPowerState.Discharging => GetLocalizedOrFallback("Battery_On_Battery", "On battery"),
             BatteryPowerState.DischargingOnAc => LocalizationService.Get("Battery_Discharging_On_AC"),
-            BatteryPowerState.Idle => LocalizationService.Get("Battery_Idle"),
+            BatteryPowerState.Idle => GetLocalizedOrFallback("Battery_Plugged_In", "Plugged in"),
             _ => LocalizationService.Get("Battery_Unavailable")
         };
 
         string summaryText;
+        string percentText;
+        double percentValue;
         if (bp.BatteryPercent is float pct && !float.IsNaN(pct))
         {
-            string pctText = $"{Math.Clamp((int)Math.Round(pct), 0, 100)}%";
-            summaryText = bp.IsAcConnected ? $"{pctText}  •  {LocalizationService.Get("Battery_AC")}" : pctText;
+            int clampedPct = Math.Clamp((int)Math.Round(pct), 0, 100);
+            percentText = $"{clampedPct}%";
+            percentValue = clampedPct;
+            summaryText = bp.IsAcConnected ? $"{percentText}  •  {LocalizationService.Get("Battery_AC")}" : percentText;
         }
         else if (bp.IsAcConnected)
         {
+            percentText = "—";
+            percentValue = 0;
             summaryText = LocalizationService.Get("Battery_AC");
         }
         else
         {
+            percentText = "—";
+            percentValue = 0;
             summaryText = "—";
         }
 
-        return (powerText, stateText, summaryText, bp.State);
+        return (powerText, stateText, summaryText, percentText, percentValue, bp.State);
     }
 }
