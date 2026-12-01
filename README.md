@@ -89,6 +89,8 @@ PreySense combines hardware tuning, automatic game profiles, an integrated game 
 
 On supported per-key keyboards, the lighting editor supports click, Ctrl-click, Shift-click, and drag selection. Fn brightness keys can adjust keyboard backlight while PreySense is handling them.
 
+> **Key compatibility:** Predator Key shortcuts (`scanCode 0x75`) and Chicony `0x04F2` Mode-key reporting are **confirmed** on verified Predator hardware (`PHN16S-71` / `PHN16-71`). On Acer Nitro models, NitroSense keys that emit the standard `0x75` (`E0 75`) keyboard scan code share this path (**source-derived, physically unverified**); older models whose NitroSense key only emits a vendor HID `0x88` (`81 FF`) report without a keyboard scan code are not currently supported for dashboard toggle.
+
 ### Game Launcher controller
 
 When Game Launcher is focused:

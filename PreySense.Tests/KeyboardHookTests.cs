@@ -154,4 +154,82 @@ public class KeyboardHookTests
         Assert.AreEqual(1, predatorCount);
         Assert.AreEqual(1, predatorGCount);
     }
+
+    [TestMethod]
+    public void NitroKey_VkFF_WithScanCode75_SupportsTapAndChords()
+    {
+        int predatorCount = 0;
+        int? lastNumber = null;
+        int rCount = 0;
+        using var hook = new KeyboardHook(
+            onPredatorSensePressed: () => predatorCount++,
+            onPredatorNumberPressed: n => lastNumber = n,
+            onPredatorRPressed: () => rCount++,
+            onModeKeyPressed: null,
+            onBrightnessDelta: null,
+            onPredatorGPressed: null,
+            startHook: false);
+
+        // Windows WH_KEYBOARD_LL delivers E0 75 (AHK 0x175) as scanCode = 0x75 with vkCode = 0xFF.
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 1000));
+        Assert.IsTrue(hook.ProcessKeyEvent(0x35, 0x06, isKeyDown: true, isKeyUp: false, now: 1010)); // '5'
+        Assert.IsTrue(hook.ProcessKeyEvent(0x35, 0x06, isKeyDown: false, isKeyUp: true, now: 1040));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: false, isKeyUp: true, now: 1060));
+        Assert.AreEqual(5, lastNumber);
+        Assert.AreEqual(0, predatorCount);
+
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 2000));
+        Assert.IsTrue(hook.ProcessKeyEvent(0x52, 0x13, isKeyDown: true, isKeyUp: false, now: 2010)); // 'R'
+        Assert.IsTrue(hook.ProcessKeyEvent(0x52, 0x13, isKeyDown: false, isKeyUp: true, now: 2040));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: false, isKeyUp: true, now: 2060));
+        Assert.AreEqual(1, rCount);
+        Assert.AreEqual(0, predatorCount);
+    }
+
+    [TestMethod]
+    public void OtherKeysWithVkFF_PassThroughWithoutMatchingPredatorOrMode()
+    {
+        int predatorCount = 0;
+        int modeCount = 0;
+        using var hook = new KeyboardHook(
+            onPredatorSensePressed: () => predatorCount++,
+            onPredatorNumberPressed: null,
+            onPredatorRPressed: null,
+            onModeKeyPressed: () => modeCount++,
+            onBrightnessDelta: null,
+            onPredatorGPressed: null,
+            startHook: false);
+
+        // Win Lock on (0x59), Win Lock off (0x62), and Copilot (0x6E) share VK 0xFF on Acer keyboards.
+        foreach (uint sc in new uint[] { 0x59, 0x62, 0x6E })
+        {
+            Assert.IsFalse(hook.ProcessKeyEvent(0xFF, sc, isKeyDown: true, isKeyUp: false, now: 1000));
+            Assert.IsFalse(hook.ProcessKeyEvent(0xFF, sc, isKeyDown: false, isKeyUp: true, now: 1050));
+        }
+
+        Assert.AreEqual(0, predatorCount);
+        Assert.AreEqual(0, modeCount);
+    }
+
+    [TestMethod]
+    public void PredatorKey_AutoRepeatKeyDown_TriggersDashboardOnceOnRelease()
+    {
+        int predatorCount = 0;
+        using var hook = new KeyboardHook(
+            onPredatorSensePressed: () => predatorCount++,
+            onPredatorNumberPressed: null,
+            onPredatorRPressed: null,
+            onModeKeyPressed: null,
+            onBrightnessDelta: null,
+            onPredatorGPressed: null,
+            startHook: false);
+
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 1000));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 1250));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: true, isKeyUp: false, now: 1300));
+        Assert.AreEqual(0, predatorCount);
+
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, isKeyDown: false, isKeyUp: true, now: 1350));
+        Assert.AreEqual(1, predatorCount);
+    }
 }

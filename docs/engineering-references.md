@@ -18,6 +18,7 @@ Concise reference library for PreySense development. Consult this file before re
 | **Application updates** | [Velopack](https://github.com/velopack/velopack), [PowerToys](https://github.com/microsoft/PowerToys) | Single-file portable updater in `UpdateCheckService` + `UpdateWindow` validates shutdown readiness, retries transient locks on replace, and preserves `preysense.json`. |
 | **UI Automation** | [FlaUI](https://github.com/FlaUI/FlaUI) | Elevated PowerShell UIA toolkit in `test_tools/UiAutomation.ps1`. |
 | **Icons** | [Lucide](https://github.com/lucide-icons/lucide) | Vector geometry in `PreySense.Frontend/Styles/LucideIcons.xaml`. |
+| **Predator / Nitro key & HID** | [Win11-Key-Remapper-Acer-Nitrosense](https://github.com/Ricardokraus/Win11-Key-Remapper-Acer-Nitrosense) (`MIT`), [Div-Acer-Manager-Max](https://github.com/PXDiv/Div-Acer-Manager-Max) (`GPL-3.0`, pattern inspection only), [nitrous](https://github.com/jeremyaliparo/nitrous) (`MIT`) | `KeyboardHook` matches raw `scanCode == 0x75` (`E0 75` / AHK `0x175`); `HidModeKeyWatcher` handles Chicony `0x04F2` `0x0088` `04 81 FF` Mode key. |
 | **Native Windows APIs** | [.NET WPF](https://github.com/dotnet/wpf), Microsoft Win32 / DWM docs | Used for `WM_ERASEBKGND`, `CompositionTarget.BackgroundColor`, DPAPI `CurrentUser`, `RenderMode.SoftwareOnly`, and `WindowPlacement`. |
 
 ---
@@ -52,6 +53,18 @@ Concise reference library for PreySense development. Consult this file before re
   - [Handheld Companion QuickTools](https://github.com/Valkirie/HandheldCompanion/blob/ed6bc5153f6f316f9545ec176e739e61e359244b/HandheldCompanion/Views/Windows/OverlayQuickTools.xaml.cs) (`CC BY-NC-SA 4.0`, pattern inspection only).
 - **Decision:** Low-level hook recognizes Predator scan code `0x75` and consumes fresh `G` keydown/repeats/keyup only for the chord. `QuickGamingWindow` uses an on-demand virtualized WPF list, existing launcher/artwork caches, XInput polling while focused, and `GameSessionCoordinator` command gating for active session tuning.
 - **Validation:** `HotkeyModeFilterTests`, `GameTuningTests`, `ExclusiveGameSessionTests`, and `QuickGamingCardSyncTests`. Physical `Predator Key + G` chord manually verified on target OEM laptop hardware.
+
+### PredatorSense & NitroSense Key Compatibility
+- **Problem:** Verify NitroSense key compatibility across Windows `WH_KEYBOARD_LL` scan codes and vendor HID `0x88` (`81 FF`) reports without regressing Predator Key chords, ordinary `VK 0xFF` keys, or Chicony `0x04F2` Mode-key handling.
+- **Sources:**
+  - [Win11-Key-Remapper-Acer-Nitrosense](https://github.com/Ricardokraus/Win11-Key-Remapper-Acer-Nitrosense) (`MIT`) — AutoHotkey `WH_KEYBOARD_LL` notes (`0x175` = `scanCode | ((flags & 1) << 8)`, i.e., raw `scanCode 0x75` with `LLKHF_EXTENDED`; `VK 0xFF` is shared with Win Lock `0x59`/`0x62` so `VK 0xFF` alone must never be matched).
+  - [Div-Acer-Manager-Max](https://github.com/PXDiv/Div-Acer-Manager-Max) (`GPL-3.0`, pattern inspection only) — AT keyboard scan code `0x75` (`0xf5` with release bit) / Linux keycode `425`.
+  - [jeremyaliparo/nitrous](https://github.com/jeremyaliparo/nitrous) (`MIT`) — `NitroKeyHook.cs` (`WH_KEYBOARD_LL` `scanCode 117` = `0x75`, plus indiscriminate `RIDEV_INPUTSINK` on `UsagePage = 0x88, Usage = 0x0001` matching `81 FF` without VID/PID filtering or key-release events).
+- **Decision:** Keep `KeyboardHook.cs` unchanged: it already matches raw `KBDLLHOOKSTRUCT.scanCode == 0x75` (`SC_PREDATOR`) with `VK 0xFF` or `0x00`, ignores other `VK 0xFF` keys, suppresses auto-repeats, and supports single-key tap on release plus `1–5`, `R`, and `G` chords. Do **not** add an indiscriminate `UsagePage = 0x88` / `81 FF` raw-input path: `nitrous` lacks VID/PID disambiguation (conflicting with `HidModeKeyWatcher`'s confirmed Chicony `0x04F2` `0x0088` `04 81 FF` `HotkeyKind.Mode` path on `PHN16-71`) and emits no release event.
+- **Compatibility Status:**
+  - **Confirmed (physically verified):** Predator Key (`scanCode 0x75`) tap and chords on `PHN16S-71`, and Chicony `0x04F2` (`PID_0117/011A/0119`) `0x0088` `04 81 FF` Mode key on `PHN16-71`.
+  - **Source-derived (physically unverified on target Nitro hardware):** NitroSense keys emitting `WH_KEYBOARD_LL` `scanCode 0x75` (`E0 75` / AHK `0x175`). Models that emit NitroSense only as vendor HID `0x88` `81 FF` without a keyboard scan code are not supported via raw HID capture.
+- **Validation:** `KeyboardHookTests` and `ChiconySpecialKeyTests`.
 
 ### WPF Rendering, Lifecycle & Native Overlay Efficiency
 - **Problem:** Eliminate per-frame GDI+ and WPF software-rendering allocations, redundant layout/text passes, and lingering window event handlers while preserving `RenderMode.SoftwareOnly` and `DESIGN.md` tokens.
