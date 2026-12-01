@@ -1,0 +1,244 @@
+using System;
+
+namespace PreySense.Gpu;
+
+/// <summary>
+/// Availability state for a user-facing GPU mode control.
+/// </summary>
+public enum GpuModeAvailability
+{
+    /// <summary>Capability discovery has not completed yet; briefly disable the control.</summary>
+    Pending = 0,
+    /// <summary>Supported and currently actionable.</summary>
+    Supported = 1,
+    /// <summary>Supported by hardware/firmware, but temporarily unavailable (keep visible, disable with tooltip).</summary>
+    Unavailable = 2,
+    /// <summary>Not supported on this hardware/firmware or invalid in the current boot state (hide control).</summary>
+    Unsupported = 3
+}
+
+/// <summary>
+/// Availability and optional explanatory reason (tooltip) for a single GPU mode.
+/// </summary>
+public sealed record GpuModeState(GpuModeAvailability Availability, string? Reason = null)
+{
+    public bool IsVisible => Availability != GpuModeAvailability.Unsupported;
+    public bool IsEnabled => Availability == GpuModeAvailability.Supported;
+}
+
+/// <summary>
+/// Aggregated capability and availability snapshot for all GPU modes exposed by PreySense.
+/// Separates firmware-level BIOS MUX, NVIDIA Advanced Optimus (DDS), and Windows device disabling.
+/// </summary>
+public sealed record GpuModeCapabilities(
+    bool IsPending,
+    bool IsBiosDiscreteActive,
+    bool? IsBiosMuxSupported,
+    bool? IsDdsSupported,
+    bool? NvidiaDisplayDisabled,
+    bool IsSwitchInProgress,
+    uint? DdsKmdResponse,
+    GpuModeState Auto,
+    GpuModeState IgpuOnly,
+    GpuModeState Optimus,
+    GpuModeState AdvancedOptimus,
+    GpuModeState DgpuOnly)
+{
+    public bool HasAnySupportedMode =>
+        Auto.IsVisible || IgpuOnly.IsVisible || Optimus.IsVisible || AdvancedOptimus.IsVisible || DgpuOnly.IsVisible;
+
+    public string DiagnosticsSummary
+    {
+        get
+        {
+            if (IsPending) return "Detecting GPU capabilities";
+            if (IsBiosDiscreteActive) return "BIOS MUX (dGPU Only)";
+            if (NvidiaDisplayDisabled == true) return "iGPU Only (NVIDIA display adapter disabled)";
+            if (IsDdsSupported == true && IsBiosMuxSupported == true) return "NVIDIA DDS + BIOS MUX";
+            if (IsDdsSupported == true) return "NVIDIA DDS (no BIOS MUX)";
+            if (IsBiosMuxSupported == true) return "BIOS MUX only (no DDS)";
+            return "No switchable display MUX";
+        }
+    }
+}
+
+/// <summary>
+/// Pure capability evaluator that maps hardware/firmware signals to per-mode availability
+/// without waking the dGPU or switching modes.
+/// </summary>
+public static class GpuModeCapabilityEvaluator
+{
+    public static GpuModeCapabilities Evaluate(
+        bool isPending,
+        bool isSwitchInProgress,
+        bool isBiosDiscreteActive,
+        bool? isBiosMuxSupported,
+        bool? isDdsAvailable,
+        DdsStatus? ddsStatus,
+        bool? wasDdsSupported,
+        bool? nvidiaDisplayDisabled,
+        bool hasDdsBlockers = false)
+    {
+        bool? effectiveDdsSupported = ddsStatus?.IsSupported ?? (isDdsAvailable == false ? false : wasDdsSupported);
+        uint? kmdResponse = ddsStatus?.KmdResponse;
+
+        if (isPending)
+        {
+            var pending = new GpuModeState(GpuModeAvailability.Pending, "Detecting GPU mode capabilities...");
+            return new GpuModeCapabilities(
+                IsPending: true,
+                IsBiosDiscreteActive: isBiosDiscreteActive,
+                IsBiosMuxSupported: isBiosMuxSupported,
+                IsDdsSupported: effectiveDdsSupported,
+                NvidiaDisplayDisabled: nvidiaDisplayDisabled,
+                IsSwitchInProgress: isSwitchInProgress,
+                DdsKmdResponse: kmdResponse,
+                Auto: pending,
+                IgpuOnly: nvidiaDisplayDisabled.HasValue ? pending : new GpuModeState(GpuModeAvailability.Unsupported),
+                Optimus: pending,
+                AdvancedOptimus: pending,
+                DgpuOnly: pending);
+        }
+
+        var hidden = new GpuModeState(GpuModeAvailability.Unsupported);
+
+        if (isBiosDiscreteActive)
+        {
+            var autoState = isSwitchInProgress
+                ? new GpuModeState(GpuModeAvailability.Unavailable, "GPU mode switch in progress.")
+                : new GpuModeState(GpuModeAvailability.Supported);
+
+            return new GpuModeCapabilities(
+                IsPending: false,
+                IsBiosDiscreteActive: true,
+                IsBiosMuxSupported: true,
+                IsDdsSupported: effectiveDdsSupported,
+                NvidiaDisplayDisabled: nvidiaDisplayDisabled,
+                IsSwitchInProgress: isSwitchInProgress,
+                DdsKmdResponse: kmdResponse,
+                Auto: autoState,
+                IgpuOnly: hidden,
+                Optimus: hidden,
+                AdvancedOptimus: hidden,
+                DgpuOnly: new GpuModeState(GpuModeAvailability.Supported));
+        }
+
+        if (nvidiaDisplayDisabled == true)
+        {
+            var autoState = isSwitchInProgress
+                ? new GpuModeState(GpuModeAvailability.Unavailable, "GPU mode switch in progress.")
+                : new GpuModeState(GpuModeAvailability.Supported);
+
+            return new GpuModeCapabilities(
+                IsPending: false,
+                IsBiosDiscreteActive: false,
+                IsBiosMuxSupported: isBiosMuxSupported,
+                IsDdsSupported: effectiveDdsSupported,
+                NvidiaDisplayDisabled: true,
+                IsSwitchInProgress: isSwitchInProgress,
+                DdsKmdResponse: kmdResponse,
+                Auto: autoState,
+                IgpuOnly: new GpuModeState(GpuModeAvailability.Supported),
+                Optimus: hidden,
+                AdvancedOptimus: hidden,
+                DgpuOnly: hidden);
+        }
+
+        string? ddsUnavailableReason = null;
+        if (isSwitchInProgress)
+        {
+            ddsUnavailableReason = "GPU mode switch in progress.";
+        }
+        else if (ddsStatus is { IsSupported: true } && ddsStatus.KmdResponse != 0)
+        {
+            ddsUnavailableReason = $"NVIDIA Advanced Optimus is temporarily unavailable (driver status {ddsStatus.KmdResponse}).";
+        }
+        else if (ddsStatus == null && wasDdsSupported == true)
+        {
+            ddsUnavailableReason = "NVIDIA Advanced Optimus status is temporarily unavailable.";
+        }
+        else if (hasDdsBlockers)
+        {
+            ddsUnavailableReason = "Close apps using the GPU display before switching.";
+        }
+
+        GpuModeState optimusState;
+        GpuModeState advOptimusState;
+        if (effectiveDdsSupported == false)
+        {
+            optimusState = hidden;
+            advOptimusState = hidden;
+        }
+        else if (ddsUnavailableReason != null)
+        {
+            var unavailable = new GpuModeState(GpuModeAvailability.Unavailable, ddsUnavailableReason);
+            optimusState = unavailable;
+            advOptimusState = unavailable;
+        }
+        else
+        {
+            optimusState = new GpuModeState(GpuModeAvailability.Supported);
+            advOptimusState = new GpuModeState(GpuModeAvailability.Supported);
+        }
+
+        GpuModeState igpuOnlyState;
+        if (!nvidiaDisplayDisabled.HasValue || effectiveDdsSupported == false)
+        {
+            igpuOnlyState = hidden;
+        }
+        else if (ddsUnavailableReason != null)
+        {
+            igpuOnlyState = new GpuModeState(GpuModeAvailability.Unavailable, ddsUnavailableReason);
+        }
+        else
+        {
+            igpuOnlyState = new GpuModeState(GpuModeAvailability.Supported);
+        }
+
+        GpuModeState dgpuOnlyState;
+        if (isBiosMuxSupported == false)
+        {
+            dgpuOnlyState = hidden;
+        }
+        else if (isSwitchInProgress)
+        {
+            dgpuOnlyState = new GpuModeState(GpuModeAvailability.Unavailable, "GPU mode switch in progress.");
+        }
+        else
+        {
+            dgpuOnlyState = new GpuModeState(GpuModeAvailability.Supported);
+        }
+
+        GpuModeState autoModeState;
+        if (effectiveDdsSupported == false && isBiosMuxSupported == false)
+        {
+            autoModeState = hidden;
+        }
+        else if (isSwitchInProgress)
+        {
+            autoModeState = new GpuModeState(GpuModeAvailability.Unavailable, "GPU mode switch in progress.");
+        }
+        else if (effectiveDdsSupported == true && isBiosMuxSupported != true && ddsUnavailableReason != null)
+        {
+            autoModeState = new GpuModeState(GpuModeAvailability.Unavailable, ddsUnavailableReason);
+        }
+        else
+        {
+            autoModeState = new GpuModeState(GpuModeAvailability.Supported);
+        }
+
+        return new GpuModeCapabilities(
+            IsPending: false,
+            IsBiosDiscreteActive: false,
+            IsBiosMuxSupported: isBiosMuxSupported,
+            IsDdsSupported: effectiveDdsSupported,
+            NvidiaDisplayDisabled: nvidiaDisplayDisabled,
+            IsSwitchInProgress: isSwitchInProgress,
+            DdsKmdResponse: kmdResponse,
+            Auto: autoModeState,
+            IgpuOnly: igpuOnlyState,
+            Optimus: optimusState,
+            AdvancedOptimus: advOptimusState,
+            DgpuOnly: dgpuOnlyState);
+    }
+}

@@ -16,6 +16,12 @@ namespace PreySense.Frontend.ViewModels
     {
         private int _gpuSwitchInProgress;
         private int _gpuDisplayRevision;
+        private bool _isGpuDetectionPending;
+        private bool? _isBiosMuxSupported;
+        private bool? _isDdsAvailable;
+        private DdsStatus? _lastDdsStatus;
+        private bool? _wasDdsSupported;
+        private int _biosMuxProbeStarted;
 
         // GPU Power Target & Driver Hardware Controls
         [ObservableProperty] private int? _gpuBasePowerWatts;
@@ -43,24 +49,77 @@ namespace PreySense.Frontend.ViewModels
         [NotifyPropertyChangedFor(nameof(IsGpuAutoActive))]
         [NotifyPropertyChangedFor(nameof(IsGpuNvidiaOnlyActive))]
         [NotifyPropertyChangedFor(nameof(IsGpuAdvancedOptimusActive))]
+        [NotifyPropertyChangedFor(nameof(ShowAutoTile))]
         [NotifyPropertyChangedFor(nameof(ShowDdsGpuTiles))]
         [NotifyPropertyChangedFor(nameof(ShowIgpuOnlyTile))]
+        [NotifyPropertyChangedFor(nameof(ShowBiosDiscreteGpuTile))]
+        [NotifyPropertyChangedFor(nameof(ShowGpuModeSection))]
+        [NotifyPropertyChangedFor(nameof(GpuCapabilities))]
+        [NotifyPropertyChangedFor(nameof(IsAutoTileEnabled))]
+        [NotifyPropertyChangedFor(nameof(IsIgpuOnlyTileEnabled))]
+        [NotifyPropertyChangedFor(nameof(IsOptimusTileEnabled))]
+        [NotifyPropertyChangedFor(nameof(IsAdvancedOptimusTileEnabled))]
+        [NotifyPropertyChangedFor(nameof(IsBiosDiscreteTileEnabled))]
+        [NotifyPropertyChangedFor(nameof(AutoTileTooltip))]
+        [NotifyPropertyChangedFor(nameof(IgpuOnlyTileTooltip))]
+        [NotifyPropertyChangedFor(nameof(OptimusTileTooltip))]
+        [NotifyPropertyChangedFor(nameof(AdvancedOptimusTileTooltip))]
+        [NotifyPropertyChangedFor(nameof(BiosDiscreteTileTooltip))]
         private bool _isBiosDiscreteGpuActive;
 
         [ObservableProperty]
+        [NotifyPropertyChangedFor(nameof(ShowAutoTile))]
         [NotifyPropertyChangedFor(nameof(ShowIgpuOnlyTile))]
         [NotifyPropertyChangedFor(nameof(ShowDdsGpuTiles))]
         [NotifyPropertyChangedFor(nameof(ShowBiosDiscreteGpuTile))]
+        [NotifyPropertyChangedFor(nameof(ShowGpuModeSection))]
         [NotifyPropertyChangedFor(nameof(IsGpuIgpuOnlyActive))]
         [NotifyPropertyChangedFor(nameof(GpuModeTileColumns))]
+        [NotifyPropertyChangedFor(nameof(GpuCapabilities))]
+        [NotifyPropertyChangedFor(nameof(IsAutoTileEnabled))]
+        [NotifyPropertyChangedFor(nameof(IsIgpuOnlyTileEnabled))]
+        [NotifyPropertyChangedFor(nameof(IsOptimusTileEnabled))]
+        [NotifyPropertyChangedFor(nameof(IsAdvancedOptimusTileEnabled))]
+        [NotifyPropertyChangedFor(nameof(IsBiosDiscreteTileEnabled))]
+        [NotifyPropertyChangedFor(nameof(AutoTileTooltip))]
+        [NotifyPropertyChangedFor(nameof(IgpuOnlyTileTooltip))]
+        [NotifyPropertyChangedFor(nameof(OptimusTileTooltip))]
+        [NotifyPropertyChangedFor(nameof(AdvancedOptimusTileTooltip))]
+        [NotifyPropertyChangedFor(nameof(BiosDiscreteTileTooltip))]
         private bool? _nvidiaDisplayDisabled;
 
+        public GpuModeCapabilities GpuCapabilities => GpuModeCapabilityEvaluator.Evaluate(
+            isPending: _isGpuDetectionPending,
+            isSwitchInProgress: System.Threading.Volatile.Read(ref _gpuSwitchInProgress) != 0,
+            isBiosDiscreteActive: IsBiosDiscreteGpuActive,
+            isBiosMuxSupported: _isBiosMuxSupported,
+            isDdsAvailable: _isDdsAvailable,
+            ddsStatus: _lastDdsStatus,
+            wasDdsSupported: _wasDdsSupported,
+            nvidiaDisplayDisabled: NvidiaDisplayDisabled);
+
+        public bool IsGpuDetectionPending => _isGpuDetectionPending;
+        public bool? IsDdsHardwareSupported => GpuCapabilities.IsDdsSupported;
+        public bool? IsBiosMuxHardwareSupported => GpuCapabilities.IsBiosMuxSupported;
         public bool IsGpuIgpuOnlyActive => NvidiaDisplayDisabled == true;
-        public bool ShowIgpuOnlyTile => !IsBiosDiscreteGpuActive && NvidiaDisplayDisabled.HasValue;
-        public bool ShowDdsGpuTiles => !IsBiosDiscreteGpuActive && !IsGpuIgpuOnlyActive;
-        public bool ShowBiosDiscreteGpuTile => !IsGpuIgpuOnlyActive;
-        public int GpuModeTileColumns => 1 + (ShowIgpuOnlyTile ? 1 : 0) + (ShowDdsGpuTiles ? 2 : 0)
-            + (ShowBiosDiscreteGpuTile ? 1 : 0);
+        public bool ShowAutoTile => GpuCapabilities.Auto.IsVisible;
+        public bool ShowIgpuOnlyTile => GpuCapabilities.IgpuOnly.IsVisible;
+        public bool ShowDdsGpuTiles => GpuCapabilities.Optimus.IsVisible || GpuCapabilities.AdvancedOptimus.IsVisible;
+        public bool ShowBiosDiscreteGpuTile => GpuCapabilities.DgpuOnly.IsVisible;
+        public bool ShowGpuModeSection => GpuCapabilities.HasAnySupportedMode;
+        public bool IsAutoTileEnabled => GpuCapabilities.Auto.IsEnabled;
+        public bool IsIgpuOnlyTileEnabled => GpuCapabilities.IgpuOnly.IsEnabled;
+        public bool IsOptimusTileEnabled => GpuCapabilities.Optimus.IsEnabled;
+        public bool IsAdvancedOptimusTileEnabled => GpuCapabilities.AdvancedOptimus.IsEnabled;
+        public bool IsBiosDiscreteTileEnabled => GpuCapabilities.DgpuOnly.IsEnabled;
+        public string? AutoTileTooltip => GpuCapabilities.Auto.Reason;
+        public string? IgpuOnlyTileTooltip => GpuCapabilities.IgpuOnly.Reason;
+        public string? OptimusTileTooltip => GpuCapabilities.Optimus.Reason;
+        public string? AdvancedOptimusTileTooltip => GpuCapabilities.AdvancedOptimus.Reason;
+        public string? BiosDiscreteTileTooltip => GpuCapabilities.DgpuOnly.Reason;
+        public int GpuModeTileColumns => Math.Max(1,
+            (ShowAutoTile ? 1 : 0) + (ShowIgpuOnlyTile ? 1 : 0) + (ShowDdsGpuTiles ? 2 : 0)
+            + (ShowBiosDiscreteGpuTile ? 1 : 0));
 
         // GPU selection flags (0=Optimus, 1=Automatic, 2=NVIDIA Only)
         public bool IsGpuEnduranceActive => !IsBiosDiscreteGpuActive && ActiveGpuMuxMode == 0;
@@ -80,7 +139,11 @@ namespace PreySense.Frontend.ViewModels
         {
             try
             {
-                if (_hw.IsBiosDiscreteGpuActive) return (true, null, null);
+                if (_hw.IsBiosDiscreteGpuActive)
+                {
+                    _isBiosMuxSupported = true;
+                    return (true, null, null);
+                }
             }
             catch (Exception ex) { AppLogger.Error($"GPU topology read failed: {ex.Message}"); }
 
@@ -92,14 +155,82 @@ namespace PreySense.Frontend.ViewModels
 
         private void ApplyGpuDisplayState(bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)
         {
+            if (biosDiscrete) _isBiosMuxSupported = true;
             IsBiosDiscreteGpuActive = biosDiscrete;
             NvidiaDisplayDisabled = nvidiaDisabled;
             ApplyDdsStatus(dds);
+            NotifyGpuCapabilitiesChanged();
+            if (_isBiosMuxSupported == null && _hw is ProductionHardwareService &&
+                System.Threading.Interlocked.CompareExchange(ref _biosMuxProbeStarted, 1, 0) == 0)
+            {
+                _ = ProbeBiosMuxSupportOnceAsync();
+            }
+        }
+
+        private async Task ProbeBiosMuxSupportOnceAsync()
+        {
+            try
+            {
+                bool supported = await Task.Run(() => _hw.GetGpuMuxMode().HasValue);
+                if (_disposed) return;
+                void Apply()
+                {
+                    if (_disposed) return;
+                    _isBiosMuxSupported = supported;
+                    NotifyGpuCapabilitiesChanged();
+                }
+                if (_dispatcher == null || _dispatcher.CheckAccess())
+                    Apply();
+                else if (!_dispatcher.HasShutdownStarted)
+                    await _dispatcher.InvokeAsync(Apply);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"BIOS GPU MUX capability probe failed: {ex.Message}");
+            }
+        }
+
+        public async Task RefreshGpuCapabilitiesAsync()
+        {
+            if (_disposed) return;
+            _isGpuDetectionPending = true;
+            NotifyGpuCapabilitiesChanged();
+            try
+            {
+                var (biosDiscrete, dds, nvidiaDisabled, biosMuxSupported) = await Task.Run(() =>
+                {
+                    var state = ReadGpuDisplayState();
+                    bool? muxSupported = _isBiosMuxSupported;
+                    if (muxSupported == null)
+                    {
+                        try { muxSupported = _hw.GetGpuMuxMode().HasValue; }
+                        catch { muxSupported = false; }
+                    }
+                    return (state.biosDiscrete, state.dds, state.nvidiaDisabled, muxSupported);
+                });
+                if (_disposed) return;
+                _isBiosMuxSupported = biosMuxSupported;
+                _isGpuDetectionPending = false;
+                ApplyGpuDisplayState(biosDiscrete, dds, nvidiaDisabled);
+            }
+            finally
+            {
+                if (_isGpuDetectionPending)
+                {
+                    _isGpuDetectionPending = false;
+                    NotifyGpuCapabilitiesChanged();
+                }
+            }
         }
 
         private DdsStatus? ReadLiveDdsStatus()
         {
-            try { return _hw.IsDdsAvailable ? _hw.GetDdsStatus() : null; }
+            try
+            {
+                bool available = _hw.IsDdsAvailable;
+                _isDdsAvailable = available;
+                return available ? _hw.GetDdsStatus() : null;
+            }
             catch (Exception ex)
             {
                 AppLogger.Error($"GPU display status read failed: {ex.Message}");
@@ -115,7 +246,12 @@ namespace PreySense.Frontend.ViewModels
 
         private bool ReadFirmwareDiscrete()
         {
-            try { return _hw.GetGpuMuxMode() == AcerWmi.GpuMux.Discrete; }
+            try
+            {
+                int? mux = _hw.GetGpuMuxMode();
+                _isBiosMuxSupported = mux.HasValue;
+                return mux == AcerWmi.GpuMux.Discrete;
+            }
             catch (Exception ex)
             {
                 AppLogger.Error($"Firmware GPU MUX read failed: {ex.Message}");
@@ -123,10 +259,33 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
+        private void NotifyGpuCapabilitiesChanged()
+        {
+            OnPropertyChanged(nameof(GpuCapabilities));
+            OnPropertyChanged(nameof(IsGpuDetectionPending));
+            OnPropertyChanged(nameof(IsDdsHardwareSupported));
+            OnPropertyChanged(nameof(IsBiosMuxHardwareSupported));
+            OnPropertyChanged(nameof(ShowAutoTile));
+            OnPropertyChanged(nameof(ShowIgpuOnlyTile));
+            OnPropertyChanged(nameof(ShowDdsGpuTiles));
+            OnPropertyChanged(nameof(ShowBiosDiscreteGpuTile));
+            OnPropertyChanged(nameof(ShowGpuModeSection));
+            OnPropertyChanged(nameof(GpuModeTileColumns));
+            OnPropertyChanged(nameof(IsAutoTileEnabled));
+            OnPropertyChanged(nameof(IsIgpuOnlyTileEnabled));
+            OnPropertyChanged(nameof(IsOptimusTileEnabled));
+            OnPropertyChanged(nameof(IsAdvancedOptimusTileEnabled));
+            OnPropertyChanged(nameof(IsBiosDiscreteTileEnabled));
+            OnPropertyChanged(nameof(AutoTileTooltip));
+            OnPropertyChanged(nameof(IgpuOnlyTileTooltip));
+            OnPropertyChanged(nameof(OptimusTileTooltip));
+            OnPropertyChanged(nameof(AdvancedOptimusTileTooltip));
+            OnPropertyChanged(nameof(BiosDiscreteTileTooltip));
+        }
+
         private void NotifyGpuSelectionsChanged()
         {
-            OnPropertyChanged(nameof(ShowDdsGpuTiles));
-            OnPropertyChanged(nameof(GpuModeTileColumns));
+            NotifyGpuCapabilitiesChanged();
             OnPropertyChanged(nameof(IsGpuEnduranceActive));
             OnPropertyChanged(nameof(IsGpuStandardActive));
             OnPropertyChanged(nameof(IsGpuUltimateActive));
@@ -138,12 +297,16 @@ namespace PreySense.Frontend.ViewModels
 
         private void ApplyDdsStatus(DdsStatus? status)
         {
+            _lastDdsStatus = status;
+            if (status?.IsSupported == true)
+                _wasDdsSupported = true;
             if (IsBiosDiscreteGpuActive) return;
             ActiveGpuMuxMode = status switch
             {
                 { IsSupported: true, KmdResponse: 0, IsAutomatic: true } => 1,
                 { IsSupported: true, KmdResponse: 0, ActiveMux: DdsActiveMux.dGPU } => 2,
                 { IsSupported: true, KmdResponse: 0, ActiveMux: DdsActiveMux.Optimus } => 0,
+                _ when _isBiosMuxSupported == true && !IsGpuIgpuOnlyActive => 1,
                 _ => -1
             };
             GpuMuxModeName = IsGpuIgpuOnlyActive ? "iGPU Only" : GetGpuModeName(ActiveGpuMuxMode);
@@ -206,6 +369,7 @@ namespace PreySense.Frontend.ViewModels
             System.Threading.Interlocked.Increment(ref _gpuDisplayRevision);
             DiagnosticMessage = $"Switching GPU mode to {GetGpuModeName(muxVal)}...";
             IsBusy = true;
+            NotifyGpuCapabilitiesChanged();
             try
             {
                 using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
@@ -238,6 +402,14 @@ namespace PreySense.Frontend.ViewModels
                 }
                 if (current?.IsSupported != true)
                 {
+                    if (_isBiosMuxSupported == true &&
+                        (muxVal == (int)DdsDisplayMode.Automatic || muxVal == (int)DdsDisplayMode.Optimus))
+                    {
+                        ApplyDdsStatus(null);
+                        if (persistPreference) SaveGpuModePreference(muxVal);
+                        DiagnosticMessage = $"GPU mode already set to {GetGpuModeName(muxVal)}.";
+                        return;
+                    }
                     DiagnosticMessage = "NVIDIA Advanced Optimus is not available.";
                     return;
                 }
@@ -301,6 +473,7 @@ namespace PreySense.Frontend.ViewModels
             {
                 IsBusy = false;
                 System.Threading.Volatile.Write(ref _gpuSwitchInProgress, 0);
+                NotifyGpuCapabilitiesChanged();
             }
         }
 
@@ -309,6 +482,11 @@ namespace PreySense.Frontend.ViewModels
         {
             if (IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive)
                 return;
+            if (_isBiosMuxSupported == false)
+            {
+                DiagnosticMessage = "Hardware dGPU Only MUX is not supported on this system.";
+                return;
+            }
 
             await SetBiosGpuModeAsync(
                 PreySense.Helpers.AcerWmi.GpuMux.Discrete,
@@ -325,6 +503,7 @@ namespace PreySense.Frontend.ViewModels
 
             System.Threading.Interlocked.Increment(ref _gpuDisplayRevision);
             IsBusy = true;
+            NotifyGpuCapabilitiesChanged();
             var previousRenderMode = System.Windows.Media.RenderOptions.ProcessRenderMode;
             try
             {
@@ -390,6 +569,7 @@ namespace PreySense.Frontend.ViewModels
                 System.Windows.Media.RenderOptions.ProcessRenderMode = previousRenderMode;
                 IsBusy = false;
                 System.Threading.Volatile.Write(ref _gpuSwitchInProgress, 0);
+                NotifyGpuCapabilitiesChanged();
             }
         }
 
