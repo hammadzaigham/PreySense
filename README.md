@@ -172,6 +172,23 @@ Issues and pull requests are welcome. Keep user-facing strings localized across 
 
 Architecture and deeper references live under [`docs/`](docs/README.md).
 
+### Hardware Compatibility Contributions
+
+If you are running PreySense on another Acer Predator or Nitro model, you can help expand hardware support by collecting a redacted diagnostic report and submitting a [Hardware Support Request](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml).
+
+1. Run the standalone PowerShell collector as administrator (it does not modify hardware settings unless you opt into `-MeasureFans`, and it automatically redacts serial numbers, UUIDs, usernames, MAC/IP addresses, and personal paths):
+
+   ```powershell
+   pwsh -NoProfile -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1
+   ```
+
+   *(Optional)* Add `-MeasureFans` to temporarily spin fans to Max, measure stabilized CPU/GPU max RPMs, and restore your previous fan settings.
+
+2. Review the generated `PreySense-HardwareReport-*/SUMMARY.md` and `PreySense-HardwareReport-*.zip` to confirm redaction.
+3. Open a [Hardware Support Request](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml), paste `SUMMARY.md`, and optionally attach the ZIP archive.
+
+For details on every collected field and firmware inspection options, see [`tools/hardware-research/README.md`](tools/hardware-research/README.md) and [`tools/hardware-research/Collect-HardwareReport.ps1`](tools/hardware-research/Collect-HardwareReport.ps1).
+
 ## Acknowledgments
 
 - [Faxcon](https://github.com/Faxcon) — Research into Acer’s firmware-enforced adapter power limits and the ACTP mechanism, which informed PreySense’s AC Adapter Power Limit feature. See the [original Reddit post](https://www.reddit.com/r/AcerNitro/s/f4tRZ2jP4U) and [acer-nitro-power-limit-unlock](https://github.com/Faxcon/acer-nitro-power-limit-unlock).

@@ -1,0 +1,112 @@
+# PreySense Hardware Research Toolkit
+
+Standalone PowerShell hardware research collector for Acer Nitro / Predator laptops. Runs independently of the PreySense desktop application using built-in Windows CIM/WMI, Registry, PnP, and Win32 APIs.
+
+## Quick Start
+
+```powershell
+# Standard read-only collection (safe default; does not change fan or power modes)
+powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1
+
+# Optional: save to a specific parent directory
+powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1 -OutputRoot .\artifacts
+
+# Optional: measure stabilized Max fan RPMs (temporarily sets Max, samples RPMs, restores original settings)
+powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1 -MeasureFans
+```
+
+> **Note:** Running as Administrator is optional, though some `root\wmi` Acer Gaming WMI queries and `PreySenseDriver` inspection may report richer status when elevated.
+
+## Capability Status Taxonomy
+
+Every probe in `capabilities.json` and `SUMMARY.md` uses a five-state taxonomy so individual failures never abort report generation:
+
+| Status | Meaning |
+| --- | --- |
+| `supported` | Hardware/interface is present and responded as expected. |
+| `unsupported` | Hardware/interface is confirmed absent or not applicable on this model. |
+| `unavailable` | Interface exists or may exist, but is currently inaccessible (e.g., driver not running, dGPU asleep, optional script absent). |
+| `unverified` | Interface markers exist, but behavior cannot be confirmed without opt-in testing (e.g., `-MeasureFans`) or driver runtime. |
+| `failed` | Probe threw an unexpected error; error details are recorded in `logs/collector.log` and `capabilities.json`. |
+
+## Output Structure (`PreySense-HardwareReport-<timestamp>/` + `.zip`)
+
+### `SUMMARY.md`
+Human-readable overview of system identity, CPU/GPU summary, capability matrix, and included files.
+
+### `hardware.json`
+| Section / Field | Source | Research Purpose |
+| --- | --- | --- |
+| `system.os` | `Win32_OperatingSystem` | Identify Windows version, build, and architecture for driver/OS compatibility. |
+| `system.computerSystem` | `Win32_ComputerSystem` | Exact Acer model, manufacturer, SKU, family, and RAM capacity. |
+| `system.product` | `Win32_ComputerSystemProduct` | Product name and version (`identifyingNumber` and `uuid` redacted). |
+| `system.baseBoard` | `Win32_BaseBoard` | Motherboard/platform board ID and revision (`serialNumber` redacted). |
+| `system.bios` / `system.ecVersion` | `Win32_BIOS` | SMBIOS BIOS version, release date, and EC major.minor version (`serialNumber` redacted). |
+| `ecDiscovery.acpiEcDevices` | `Win32_PnPEntity` (`PNP0C09`, `ITE`, `ENE`, `1025174B`) | Identify ACPI Embedded Controller node and vendor EC devices. |
+| `ecDiscovery.hidEcInterfaces` | `Win32_PnPEntity` (`VID_048D`, `1025174B`, `VID_04F2`) | Identify EC HID / ENEK5130 / Chicony keyboard & backlight channels. |
+| `ecDiscovery.dsdtEcMarkers` | ASCII scan of extracted `DSDT` | Detect ACPI EC/WMI/NVPCF tokens (`PNP0C09`, `WMID`, `APGE`, `NVPCF`, etc.). |
+| `keyboardLighting` | `Win32_PnPEntity` (`HID\*`) | Identify RGB keyboard/logo HID controllers (`0x048D`, `1025174B`, `0x04F2`, `0x0B05`). |
+| `battery` | `Win32_Battery`, `root\wmi:Battery*`, `root\wmi:BatteryControl` | Design capacity, full-charge capacity, cycle count, chemistry, and Acer 80% charge-limit WMI support (`serialNumber`/`uniqueId` redacted). |
+| `pciDevices` | `Win32_PnPEntity` (`PCI\*`) | Full PCI vendor, device, subsystem, and revision IDs for chipset, bridges, and controllers. |
+
+### `capabilities.json`
+Normalized capability matrix using the 5-state taxonomy (`supported`, `unsupported`, `unavailable`, `unverified`, `failed`) with source attribution and concise details for each subsystem.
+
+### `acer-wmi.json`
+| Field | Source | Research Purpose |
+| --- | --- | --- |
+| `discoveredClasses` | `Get-CimClass -Namespace root\wmi` | Catalog all Acer/APGe/Gaming/BatteryControl WMI classes, methods, parameter types, and properties. |
+| `gamingFunction.supportedModesMask` / `supportedModes` | `AcerGamingFunction.GetGamingMiscSetting(0x000A)` | Decode firmware-supported operating modes (`Balanced`, `Performance`, `Turbo`, `Quiet`, `Eco`). |
+| `gamingFunction.currentMode` | `AcerGamingFunction.GetGamingMiscSetting(0x000B)` | Read active operating mode byte. |
+| `gamingFunction.gpuMuxMode` | `AcerGamingFunction.GetGamingMiscSetting(0x0002)` | Read hardware GPU MUX mode (`Optimus`, `Discrete`, `Automatic/DDS`). |
+| `gamingFunction.sensors` | `AcerGamingFunction.GetGamingSysInfo` (`0x01`, `0x02`, `0x06`, `0x0A`) | Read CPU/GPU temperatures and fan RPMs. |
+| `gamingFunction.fanTableReadProbe` | `AcerGamingFunction.GetGamingFanTable(0x0001)` | Read-only probe of native fan table method if exposed. |
+| `apgeAction` | `APGeAction.GetFunction` (`0x0007`, `0x0207`, `0x0004`) | Probe CoolBoost kind/state and USB off-line charging state. |
+| `batteryControl` | `root\wmi:BatteryControl` | Verify presence of `SetBatteryHealthControl`. |
+
+### `fans.json`
+| Field | Source | Research Purpose |
+| --- | --- | --- |
+| `fanControlStatus` / `supportedFanModes` | `AcerGamingFunction.SetGamingFanBehavior` | Determine whether `Auto`, `Max`, and `Custom` duty control are exposed. |
+| `coolBoost` | `APGeAction` (`0x0007`, `0x0207`) | Detect CoolBoost support and current state. |
+| `nativeFanTable` | `AcerGamingFunction.GetGamingFanTable` / `SetGamingFanTable` | Check if firmware exposes native fan table methods. |
+| `baselineSensors` | `AcerGamingFunction.GetGamingSysInfo` | Baseline idle/current RPMs and temperatures. |
+| `maxFanMeasurement` | Opt-in `-MeasureFans` | When `-MeasureFans` is passed, records RPM ramp samples until stabilized or timeout, then restores `Auto` fan behavior and original operating mode/CoolBoost. |
+
+### `cpu.json`
+| Field | Source | Research Purpose |
+| --- | --- | --- |
+| `processors` | `Win32_Processor` | CPU model, core/thread counts, max clock, architecture (`ProcessorId` redacted). |
+| `hostBridges` | `PCI\VEN_8086*` | Intel Host Bridge VEN/DEV IDs used to verify MCHBAR RAPL MMIO compatibility. |
+| `thermalPlatformServices` | `Win32_Service` | Detect Intel DTT/IPF/ESIF or AMD thermal/tuning services. |
+| `activePowerPlan` | `root\cimv2\power:Win32_PowerPlan` | Active Windows power plan name and GUID. |
+| `mchbarCapability` | Derived from CPU vendor + `PreySenseDriver` | Indicate whether Intel MCHBAR PL1/PL2 tuning is supported or unverified. |
+| `preySenseDriver` | `Win32_SystemDriver` + `%ProgramData%\PreySense\Drivers\PreySenseDriver.sys` | Service state, start mode, exit code, and driver binary SHA-256 if present. |
+
+### `gpu.json`
+| Field | Source | Research Purpose |
+| --- | --- | --- |
+| `adapters` | `Win32_VideoController` | All display adapters, PCI VEN/DEV/SUBSYS/REV, driver version, VRAM, and refresh bounds. |
+| `nvpcf` | `Win32_PnPEntity` (`NVDA0820`) + `Win32_SystemDriver` (`nvpcf`) | NVIDIA Platform Controllers and Framework (Dynamic Boost) availability. |
+| `nvidiaSmi` | `nvidia-smi.exe` (if installed) | GPU name, vBIOS version, driver version, current/default/min/max power limits, and P-state. |
+| `muxDds` | `AcerGamingFunction.GetGamingMiscSetting(2)` | Hardware MUX / NVIDIA DDS capability status. |
+
+### `display.json`
+| Field | Source | Research Purpose |
+| --- | --- | --- |
+| `monitors` | `root\wmi:WmiMonitorID`, `WmiMonitorBasicDisplayParams`, `WmiMonitorConnectionParams` | Panel manufacturer, product code, friendly name, physical size, and connector type (`serialNumberId` redacted). |
+| `displayModes` | `user32.dll!EnumDisplaySettings` | Enumerated resolutions and supported refresh rates (e.g., `2560x1600@240Hz`). |
+
+### `acpi/`
+Raw ACPI binary tables exported from `HKLM\HARDWARE\ACPI` (`DSDT`, `SSDT`, `FADT`, `MCFG`, etc.) plus `acpi-index.json` with SDT header metadata. Sensitive licensing tables (`MSDM`, `SLIC`) are **always excluded**.
+
+### `firmware/`
+If `tools/hardware-research/Extract-FirmwareInfo.ps1` is present, `Collect-HardwareReport.ps1` invokes it automatically (passing `-OutputDir` / `-OutDir` / `-OutputPath` if supported) and records `firmware-status.json`. If absent, it records `unavailable` without failing.
+
+### `logs/collector.log`
+Timestamped execution log with all redactions applied.
+
+## Privacy & Safety Guarantees
+- **Redacted automatically**: Serial numbers, system/machine UUIDs, Windows usernames and `C:\Users\<name>` paths (`C:\Users\<REDACTED>`), UNC hostnames, MAC addresses, IPv4 addresses, monitor serials, and battery unique IDs.
+- **Never collected**: Windows product keys (`MSDM`/`SLIC` ACPI tables, `SoftwareLicensingService`), SPI flash dumps, arbitrary physical memory, TPM secrets, credentials, or NVRAM variables.
+- **No network activity**: Never uploads or transmits any collected data.

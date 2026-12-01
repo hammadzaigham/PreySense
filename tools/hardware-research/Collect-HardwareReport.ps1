@@ -1,0 +1,1413 @@
+﻿<#
+.SYNOPSIS
+    Standalone PreySense hardware research collector.
+
+.DESCRIPTION
+    Collects system identity, CPU/GPU/chipset/PCI IDs, ACPI tables, Acer WMI
+    classes and safe read-only capabilities, EC discovery, fan capabilities
+    (with optional -MeasureFans opt-in), CPU/GPU power & MUX capabilities,
+    display EDID & refresh rates, keyboard lighting, battery controls, and
+    PreySenseDriver status.
+
+    Outputs a timestamped PreySense-HardwareReport-<timestamp>/ directory and
+    companion .zip archive with sensitive identifiers redacted.
+
+.PARAMETER OutputRoot
+    Parent directory where the timestamped report directory and ZIP archive
+    will be created. Defaults to the current working directory.
+
+.PARAMETER MeasureFans
+    Opt-in switch. When specified, saves the current operating mode and
+    CoolBoost state, temporarily sets fans to Max, samples CPU/GPU fan RPMs
+    until stabilized or timeout, and always restores the original settings.
+    Never runs by default.
+
+.PARAMETER FanSampleTimeoutSeconds
+    Maximum seconds to sample fan RPMs when -MeasureFans is specified.
+    Defaults to 20 seconds.
+
+.PARAMETER NoZip
+    Skip creating the companion .zip archive.
+#>
+[CmdletBinding()]
+param(
+    [Parameter()]
+    [string]$OutputRoot = (Get-Location).Path,
+
+    [Parameter()]
+    [switch]$MeasureFans,
+
+    [Parameter()]
+    [ValidateRange(5, 60)]
+    [int]$FanSampleTimeoutSeconds = 20,
+
+    [Parameter()]
+    [switch]$NoZip
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Continue'
+
+$ScriptVersion = '1.0.0'
+$Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$ReportName = "PreySense-HardwareReport-$Timestamp"
+
+if (-not (Test-Path -LiteralPath $OutputRoot)) {
+    New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
+}
+$ResolvedOutputRoot = (Resolve-Path -LiteralPath $OutputRoot).Path
+$ReportDir = Join-Path $ResolvedOutputRoot $ReportName
+$ZipPath = "$ReportDir.zip"
+
+$AcpiDir = Join-Path $ReportDir 'acpi'
+$FirmwareDir = Join-Path $ReportDir 'firmware'
+$LogsDir = Join-Path $ReportDir 'logs'
+
+foreach ($dir in @($ReportDir, $AcpiDir, $FirmwareDir, $LogsDir)) {
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+}
+
+$LogPath = Join-Path $LogsDir 'collector.log'
+$script:LogEntries = [System.Collections.Generic.List[string]]::new()
+
+#region Redaction & Logging Helpers
+
+$script:SensitiveLiterals = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+foreach ($candidate in @($env:USERNAME, $env:COMPUTERNAME, $env:USERDOMAIN)) {
+    if (-not [string]::IsNullOrWhiteSpace($candidate) -and $candidate.Length -ge 2) {
+        [void]$script:SensitiveLiterals.Add($candidate)
+    }
+}
+
+function Add-SensitiveLiteral {
+    param([string]$Value)
+    if (-not [string]::IsNullOrWhiteSpace($Value) -and $Value.Trim().Length -ge 4) {
+        $trimmed = $Value.Trim()
+        if ($trimmed -notin @('Default string', 'To be filled by O.E.M.', 'None', 'N/A', '00000000-0000-0000-0000-000000000000')) {
+            [void]$script:SensitiveLiterals.Add($trimmed)
+        }
+    }
+}
+
+function Protect-RedactedText {
+    param([AllowNull()][string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) {
+        return $Text
+    }
+
+    $result = $Text
+
+    # Redact Windows user profile paths (e.g. C:\Users\alice\... -> C:\Users\<REDACTED>\...)
+    $result = [regex]::Replace($result, '(?i)([A-Z]:\\Users\\)([^\\/:*?"<>|\r\n]+)', '$1<REDACTED>')
+    $result = [regex]::Replace($result, '(?i)([A-Z]:/Users/)([^/:*?"<>|\r\n]+)', '$1<REDACTED>')
+
+    # Redact UNC hostnames
+    $result = [regex]::Replace($result, '\\\\([A-Za-z0-9._-]+)\\', '\\<REDACTED_HOST>\')
+
+    # Redact IPv4 addresses (excluding version-like 0.0.0.0 / 127.0.0.1 is still safe to redact)
+    $result = [regex]::Replace($result, '\b(?:(?:25[0-5]|2[0-4]\d|1?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|1?\d\d?)\b', '<REDACTED_IP>')
+
+    # Redact MAC addresses
+    $result = [regex]::Replace($result, '\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b', '<REDACTED_MAC>')
+
+    # Redact UUIDs
+    $result = [regex]::Replace($result, '\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b', '<REDACTED_UUID>')
+
+    # Redact collected sensitive literals (username, computername, discovered serials)
+    foreach ($lit in $script:SensitiveLiterals) {
+        if ($lit.Length -ge 3) {
+            $escaped = [regex]::Escape($lit)
+            $result = [regex]::Replace($result, "(?i)(?<![A-Za-z0-9_])$escaped(?![A-Za-z0-9_])", '<REDACTED>')
+        }
+    }
+
+    return $result
+}
+
+function Write-CollectorLog {
+    param(
+        [string]$Level,
+        [string]$Message
+    )
+    $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'
+    $safeMsg = Protect-RedactedText -Text $Message
+    $line = "[$ts] [$Level] $safeMsg"
+    $script:LogEntries.Add($line)
+}
+
+function Write-SafeJson {
+    param(
+        [Parameter(Mandatory)][object]$Data,
+        [Parameter(Mandatory)][string]$Path,
+        [int]$Depth = 12
+    )
+    $json = $Data | ConvertTo-Json -Depth $Depth
+    $safeJson = Protect-RedactedText -Text $json
+    [System.IO.File]::WriteAllText($Path, $safeJson, [System.Text.UTF8Encoding]::new($false))
+}
+
+function New-ProbeResult {
+    param(
+        [Parameter(Mandatory)][string]$Name,
+        [Parameter(Mandatory)][ValidateSet('supported', 'unsupported', 'unavailable', 'unverified', 'failed')][string]$Status,
+        [string]$Detail = '',
+        [string]$Source = '',
+        [object]$Data = $null,
+        [string]$Error = $null
+    )
+    $obj = [ordered]@{
+        name   = $Name
+        status = $Status
+        detail = $Detail
+        source = $Source
+    }
+    if ($null -ne $Data) {
+        $obj['data'] = $Data
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Error)) {
+        $obj['error'] = $Error
+    }
+    return [PSCustomObject]$obj
+}
+
+function Test-IsAdministrator {
+    try {
+        $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+        $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+        return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    }
+    catch {
+        return $false
+    }
+}
+
+function Get-SafeCim {
+    param(
+        [Parameter(Mandatory)][string]$ClassName,
+        [string]$Namespace = 'root\cimv2',
+        [string]$Filter = $null
+    )
+    $params = @{
+        ClassName   = $ClassName
+        Namespace   = $Namespace
+        ErrorAction = 'Stop'
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Filter)) {
+        $params['Filter'] = $Filter
+    }
+    return @(Get-CimInstance @params)
+}
+
+function Invoke-AcerWmiMethod {
+    param(
+        [Parameter(Mandatory)][string]$ClassName,
+        [Parameter(Mandatory)][string]$MethodName,
+        [Parameter(Mandatory)][uint64]$InputValue
+    )
+    $result = [ordered]@{
+        ok         = $false
+        class      = $ClassName
+        method     = $MethodName
+        inputHex   = ('0x{0:X}' -f $InputValue)
+        outputHex  = $null
+        outputU64  = $null
+        statusByte = $null
+        error      = $null
+    }
+
+    try {
+        $mc = [System.Management.ManagementClass]::new("root\wmi:$ClassName")
+        $searcher = [System.Management.ManagementObjectSearcher]::new('root\wmi', "SELECT * FROM $ClassName")
+        $instances = $searcher.Get()
+        $instance = $null
+        foreach ($item in $instances) {
+            $instance = $item
+            break
+        }
+        if ($null -eq $instance) {
+            $result.error = "No WMI instances found for $ClassName"
+            return [PSCustomObject]$result
+        }
+
+        $inParams = $mc.GetMethodParameters($MethodName)
+        $inPropName = $null
+        $inPropType = $null
+        foreach ($p in $inParams.Properties) {
+            if (-not $p.Name.StartsWith('__')) {
+                $inPropName = $p.Name
+                $inPropType = $p.Type
+                break
+            }
+        }
+        if (-not $inPropName) {
+            $result.error = "Could not discover input parameter for $ClassName.$MethodName"
+            return [PSCustomObject]$result
+        }
+
+        switch ($inPropType) {
+            'UInt32' { $inParams[$inPropName] = [uint32]($InputValue -band 0xFFFFFFFF) }
+            'UInt16' { $inParams[$inPropName] = [uint16]($InputValue -band 0xFFFF) }
+            'SInt32' { $inParams[$inPropName] = [int32]$InputValue }
+            'SInt64' { $inParams[$inPropName] = [int64]$InputValue }
+            default  { $inParams[$inPropName] = [uint64]$InputValue }
+        }
+
+        $outParams = $instance.InvokeMethod($MethodName, $inParams, $null)
+        $outPropName = $null
+        foreach ($p in $outParams.Properties) {
+            if ($p.Name -ne 'ReturnValue' -and -not $p.Name.StartsWith('__')) {
+                $outPropName = $p.Name
+                break
+            }
+        }
+        if (-not $outPropName) {
+            $outPropName = 'ReturnValue'
+        }
+
+        $rawVal = [uint64]$outParams[$outPropName]
+        $statusByte = [byte]($rawVal -band 0xFF)
+        $result.outputU64 = $rawVal
+        $result.outputHex = ('0x{0:X}' -f $rawVal)
+        $result.statusByte = $statusByte
+        $result.ok = ($statusByte -eq 0)
+
+        $outParams.Dispose()
+        $inParams.Dispose()
+        $instance.Dispose()
+        $searcher.Dispose()
+        $mc.Dispose()
+    }
+    catch {
+        $result.error = $_.Exception.Message
+    }
+
+    return [PSCustomObject]$result
+}
+
+function Parse-PciIds {
+    param([string[]]$HardwareIds)
+    $ven = $null
+    $dev = $null
+    $subsys = $null
+    $rev = $null
+    foreach ($id in @($HardwareIds)) {
+        if ([string]::IsNullOrWhiteSpace($id)) { continue }
+        if ($id -match 'VEN_([0-9A-Fa-f]{4})') { $ven = $Matches[1].ToUpperInvariant() }
+        if ($id -match 'DEV_([0-9A-Fa-f]{4})') { $dev = $Matches[1].ToUpperInvariant() }
+        if ($id -match 'SUBSYS_([0-9A-Fa-f]{8})') { $subsys = $Matches[1].ToUpperInvariant() }
+        if ($id -match 'REV_([0-9A-Fa-f]{2})') { $rev = $Matches[1].ToUpperInvariant() }
+        if ($ven -and $dev) { break }
+    }
+    return [ordered]@{
+        vendorId    = $ven
+        deviceId    = $dev
+        subsystemId = $subsys
+        revision    = $rev
+    }
+}
+
+#endregion
+
+Write-CollectorLog -Level 'INFO' -Message "Starting PreySense hardware research collector v$ScriptVersion (MeasureFans=$($MeasureFans.IsPresent), IsAdmin=$(Test-IsAdministrator))"
+
+$IsAdmin = Test-IsAdministrator
+$Capabilities = [System.Collections.Generic.List[object]]::new()
+
+#region 1. System Identity
+
+Write-CollectorLog -Level 'INFO' -Message 'Collecting system identity...'
+$SystemInfo = [ordered]@{
+    collectorVersion = $ScriptVersion
+    collectedAtUtc   = (Get-Date).ToUniversalTime().ToString('o')
+    isAdministrator  = $IsAdmin
+    os               = $null
+    computerSystem   = $null
+    product          = $null
+    baseBoard        = $null
+    bios             = $null
+    ecVersion        = $null
+}
+
+try {
+    $os = Get-SafeCim -ClassName 'Win32_OperatingSystem' | Select-Object -First 1
+    if ($os) {
+        $SystemInfo.os = [ordered]@{
+            caption      = $os.Caption
+            version      = $os.Version
+            buildNumber  = $os.BuildNumber
+            architecture = $os.OSArchitecture
+        }
+    }
+
+    $cs = Get-SafeCim -ClassName 'Win32_ComputerSystem' | Select-Object -First 1
+    if ($cs) {
+        $SystemInfo.computerSystem = [ordered]@{
+            manufacturer    = $cs.Manufacturer
+            model           = $cs.Model
+            systemFamily    = $cs.SystemFamily
+            systemSkuNumber = $cs.SystemSKUNumber
+            totalPhysicalMemoryBytes = $cs.TotalPhysicalMemory
+        }
+    }
+
+    $csp = Get-SafeCim -ClassName 'Win32_ComputerSystemProduct' | Select-Object -First 1
+    if ($csp) {
+        Add-SensitiveLiteral -Value $csp.IdentifyingNumber
+        Add-SensitiveLiteral -Value $csp.UUID
+        $SystemInfo.product = [ordered]@{
+            vendor            = $csp.Vendor
+            name              = $csp.Name
+            version           = $csp.Version
+            skuNumber         = $csp.SKUNumber
+            identifyingNumber = '<REDACTED>'
+            uuid              = '<REDACTED_UUID>'
+        }
+    }
+
+    $bb = Get-SafeCim -ClassName 'Win32_BaseBoard' | Select-Object -First 1
+    if ($bb) {
+        Add-SensitiveLiteral -Value $bb.SerialNumber
+        $SystemInfo.baseBoard = [ordered]@{
+            manufacturer = $bb.Manufacturer
+            product      = $bb.Product
+            version      = $bb.Version
+            serialNumber = '<REDACTED>'
+        }
+    }
+
+    $bios = Get-SafeCim -ClassName 'Win32_BIOS' | Select-Object -First 1
+    if ($bios) {
+        Add-SensitiveLiteral -Value $bios.SerialNumber
+        $ecVer = $null
+        if ($null -ne $bios.EmbeddedControllerMajorVersion -and
+            $null -ne $bios.EmbeddedControllerMinorVersion -and
+            [int]$bios.EmbeddedControllerMajorVersion -ne 255) {
+            $ecVer = ('{0}.{1:D2}' -f [int]$bios.EmbeddedControllerMajorVersion, [int]$bios.EmbeddedControllerMinorVersion)
+        }
+        $SystemInfo.ecVersion = $ecVer
+        $SystemInfo.bios = [ordered]@{
+            manufacturer                     = $bios.Manufacturer
+            smbiosBiosVersion                = $bios.SMBIOSBIOSVersion
+            biosVersion                      = @($bios.BIOSVersion)
+            releaseDate                      = if ($bios.ReleaseDate) { $bios.ReleaseDate.ToString('yyyy-MM-dd') } else { $null }
+            smbiosMajorVersion               = $bios.SMBIOSMajorVersion
+            smbiosMinorVersion               = $bios.SMBIOSMinorVersion
+            embeddedControllerMajorVersion   = $bios.EmbeddedControllerMajorVersion
+            embeddedControllerMinorVersion   = $bios.EmbeddedControllerMinorVersion
+            serialNumber                     = '<REDACTED>'
+        }
+    }
+
+    $Capabilities.Add((New-ProbeResult -Name 'SystemIdentity' -Status 'supported' -Detail "$($SystemInfo.computerSystem.model) | BIOS $($SystemInfo.bios.smbiosBiosVersion) | EC $($SystemInfo.ecVersion)" -Source 'Win32_ComputerSystem, Win32_ComputerSystemProduct, Win32_BaseBoard, Win32_BIOS'))
+}
+catch {
+    Write-CollectorLog -Level 'ERROR' -Message "System identity collection failed: $($_.Exception.Message)"
+    $Capabilities.Add((New-ProbeResult -Name 'SystemIdentity' -Status 'failed' -Detail 'Failed to query Win32 system classes' -Source 'CIM/WMI' -Error $_.Exception.Message))
+}
+
+#endregion
+
+#region 2. PCI / Chipset / EC Discovery
+
+Write-CollectorLog -Level 'INFO' -Message 'Collecting PCI devices and EC interface discovery...'
+$PciDevices = [System.Collections.Generic.List[object]]::new()
+$EcDiscovery = [ordered]@{
+    status            = 'unverified'
+    ecBiosVersion     = $SystemInfo.ecVersion
+    acpiEcDevices     = @()
+    hidEcInterfaces   = @()
+    dsdtEcMarkers     = @()
+}
+
+try {
+    $pnpPci = @(Get-SafeCim -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE 'PCI\\%'")
+    foreach ($dev in $pnpPci) {
+        $ids = Parse-PciIds -HardwareIds $dev.HardwareID
+        $PciDevices.Add([ordered]@{
+            name         = $dev.Name
+            pnpClass     = $dev.PNPClass
+            manufacturer = $dev.Manufacturer
+            service      = $dev.Service
+            status       = $dev.Status
+            vendorId     = $ids.vendorId
+            deviceId     = $ids.deviceId
+            subsystemId  = $ids.subsystemId
+            revision     = $ids.revision
+            hardwareId   = @($dev.HardwareID | Select-Object -First 3)
+        })
+    }
+    Write-CollectorLog -Level 'INFO' -Message "Enumerated $($PciDevices.Count) PCI PnP devices."
+}
+catch {
+    Write-CollectorLog -Level 'ERROR' -Message "PCI enumeration failed: $($_.Exception.Message)"
+}
+
+try {
+    $ecPnp = @(Get-SafeCim -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE '%PNP0C09%' OR PNPDeviceID LIKE '%ITE%' OR PNPDeviceID LIKE '%ENE%' OR PNPDeviceID LIKE '%1025174B%'")
+    $EcDiscovery.acpiEcDevices = @($ecPnp | ForEach-Object {
+        [ordered]@{
+            name        = $_.Name
+            pnpClass    = $_.PNPClass
+            service     = $_.Service
+            status      = $_.Status
+            hardwareId  = @($_.HardwareID)
+        }
+    })
+
+    $hidEc = @(Get-SafeCim -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE 'HID\\%VID_048D%' OR PNPDeviceID LIKE 'HID\\%1025174B%' OR PNPDeviceID LIKE 'HID\\%VID_04F2%'")
+    $EcDiscovery.hidEcInterfaces = @($hidEc | ForEach-Object {
+        [ordered]@{
+            name       = $_.Name
+            service    = $_.Service
+            status     = $_.Status
+            hardwareId = @($_.HardwareID | Select-Object -First 4)
+        }
+    })
+
+    if ($EcDiscovery.acpiEcDevices.Count -gt 0 -or $EcDiscovery.hidEcInterfaces.Count -gt 0) {
+        $EcDiscovery.status = 'supported'
+        $Capabilities.Add((New-ProbeResult -Name 'EmbeddedControllerDiscovery' -Status 'supported' -Detail "ACPI EC devices: $($EcDiscovery.acpiEcDevices.Count), HID EC/RGB interfaces: $($EcDiscovery.hidEcInterfaces.Count)" -Source 'Win32_PnPEntity (PNP0C09, HID)'))
+    }
+    else {
+        $EcDiscovery.status = 'unavailable'
+        $Capabilities.Add((New-ProbeResult -Name 'EmbeddedControllerDiscovery' -Status 'unavailable' -Detail 'No PNP0C09 or known EC HID interfaces matched' -Source 'Win32_PnPEntity'))
+    }
+}
+catch {
+    $EcDiscovery.status = 'failed'
+    Write-CollectorLog -Level 'ERROR' -Message "EC discovery failed: $($_.Exception.Message)"
+    $Capabilities.Add((New-ProbeResult -Name 'EmbeddedControllerDiscovery' -Status 'failed' -Detail 'EC PnP query failed' -Source 'Win32_PnPEntity' -Error $_.Exception.Message))
+}
+
+#endregion
+
+#region 3. ACPI Tables (HKLM\HARDWARE\ACPI)
+
+Write-CollectorLog -Level 'INFO' -Message 'Collecting ACPI tables from HKLM\HARDWARE\ACPI...'
+$AcpiIndex = [System.Collections.Generic.List[object]]::new()
+$SensitiveAcpiTables = @('MSDM', 'SLIC')
+
+try {
+    $acpiRoot = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('HARDWARE\ACPI')
+    if ($null -eq $acpiRoot) {
+        $Capabilities.Add((New-ProbeResult -Name 'AcpiTables' -Status 'unavailable' -Detail 'HKLM\HARDWARE\ACPI not accessible' -Source 'Registry'))
+    }
+    else {
+        $tableTypes = $acpiRoot.GetSubKeyNames()
+        $exportedCount = 0
+        foreach ($tableType in $tableTypes) {
+            if ($SensitiveAcpiTables -contains $tableType.ToUpperInvariant()) {
+                $AcpiIndex.Add([ordered]@{
+                    tableType = $tableType
+                    status    = 'skipped_sensitive'
+                    reason    = 'Excluded to avoid leaking Windows product keys or OEM activation tables'
+                })
+                continue
+            }
+
+            $typeKey = $acpiRoot.OpenSubKey($tableType)
+            if ($null -eq $typeKey) { continue }
+
+            $stack = [System.Collections.Generic.Stack[object]]::new()
+            $stack.Push(@{ Key = $typeKey; Path = $tableType })
+
+            while ($stack.Count -gt 0) {
+                $item = $stack.Pop()
+                $k = $item.Key
+                $relPath = $item.Path
+
+                foreach ($valName in $k.GetValueNames()) {
+                    $val = $k.GetValue($valName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                    if ($val -is [byte[]] -and $val.Length -ge 36) {
+                        $sig = [System.Text.Encoding]::ASCII.GetString($val, 0, 4)
+                        $oemId = ([System.Text.Encoding]::ASCII.GetString($val, 10, 6)).Trim([char]0, ' ')
+                        $oemTableId = ([System.Text.Encoding]::ASCII.GetString($val, 16, 8)).Trim([char]0, ' ')
+                        $revision = $val[8]
+                        $length = [BitConverter]::ToUInt32($val, 4)
+
+                        $safeFileName = ($relPath -replace '[\\/:*?"<>| ]', '_') + '_' + $exportedCount + '.bin'
+                        $outFile = Join-Path $AcpiDir $safeFileName
+                        [System.IO.File]::WriteAllBytes($outFile, $val)
+                        $exportedCount++
+
+                        $AcpiIndex.Add([ordered]@{
+                            tableType  = $tableType
+                            signature  = $sig
+                            length     = $length
+                            revision   = $revision
+                            oemId      = $oemId
+                            oemTableId = $oemTableId
+                            file       = "acpi/$safeFileName"
+                        })
+
+                        if ($sig -eq 'DSDT') {
+                            $ascii = [System.Text.Encoding]::ASCII.GetString($val)
+                            $markers = [System.Collections.Generic.List[string]]::new()
+                            foreach ($m in @('PNP0C09', 'WMID', 'AMW0', 'APGE', 'EC0_', 'H_EC', 'ITE', 'ENE', 'NVPCF', 'GPS_')) {
+                                if ($ascii.Contains($m)) { $markers.Add($m) }
+                            }
+                            $EcDiscovery.dsdtEcMarkers = @($markers)
+                        }
+                    }
+                }
+
+                foreach ($subName in $k.GetSubKeyNames()) {
+                    $subKey = $k.OpenSubKey($subName)
+                    if ($null -ne $subKey) {
+                        $stack.Push(@{ Key = $subKey; Path = "$relPath\$subName" })
+                    }
+                }
+                if ($k -ne $typeKey) {
+                    $k.Dispose()
+                }
+            }
+            $typeKey.Dispose()
+        }
+        $acpiRoot.Dispose()
+
+        Write-SafeJson -Data $AcpiIndex -Path (Join-Path $AcpiDir 'acpi-index.json')
+        $Capabilities.Add((New-ProbeResult -Name 'AcpiTables' -Status 'supported' -Detail "Exported $exportedCount ACPI table binaries (MSDM/SLIC excluded)" -Source 'HKLM\HARDWARE\ACPI'))
+        Write-CollectorLog -Level 'INFO' -Message "Exported $exportedCount ACPI tables."
+    }
+}
+catch {
+    Write-CollectorLog -Level 'ERROR' -Message "ACPI collection failed: $($_.Exception.Message)"
+    $Capabilities.Add((New-ProbeResult -Name 'AcpiTables' -Status 'failed' -Detail 'ACPI registry export failed' -Source 'HKLM\HARDWARE\ACPI' -Error $_.Exception.Message))
+}
+
+#endregion
+
+#region 4. Acer WMI Discovery & Safe Read-Only Queries
+
+Write-CollectorLog -Level 'INFO' -Message 'Discovering Acer WMI classes and running safe read-only queries...'
+$AcerWmiReport = [ordered]@{
+    namespace       = 'root\wmi'
+    discoveredClasses = @()
+    gamingFunction  = [ordered]@{
+        present             = $false
+        methods             = @()
+        supportedModesMask  = $null
+        supportedModes      = @()
+        currentMode         = $null
+        gpuMuxMode          = $null
+        sensors             = [ordered]@{}
+        fanTableReadProbe   = $null
+    }
+    apgeAction      = [ordered]@{
+        present           = $false
+        methods           = @()
+        coolBoostKind     = $null
+        coolBoostState    = $null
+        usbChargingState  = $null
+    }
+    batteryControl  = [ordered]@{
+        present = $false
+        methods = @()
+    }
+}
+
+try {
+    $matchedMap = [ordered]@{}
+    foreach ($pat in @('*Acer*', '*APGe*', '*Gaming*', '*BatteryControl*', '*Nitro*', '*Predator*')) {
+        foreach ($cls in @(Get-CimClass -Namespace 'root\wmi' -ClassName $pat -ErrorAction SilentlyContinue)) {
+            if ($cls -and -not $matchedMap.Contains($cls.CimClassName)) {
+                $matchedMap[$cls.CimClassName] = $cls
+            }
+        }
+    }
+    $matchedClasses = @($matchedMap.Values)
+
+    foreach ($cls in $matchedClasses) {
+        $mList = @()
+        try {
+            $mList = @($cls.CimClassMethods | ForEach-Object {
+                $pList = @()
+                try { $pList = @($_.Parameters | ForEach-Object { "$($_.Name):$($_.CimType)" }) } catch {}
+                [ordered]@{
+                    name       = $_.Name
+                    returnType = $_.ReturnType.ToString()
+                    parameters = $pList
+                }
+            })
+        } catch {}
+        $pNames = @()
+        try {
+            $pNames = @($cls.CimClassProperties | Where-Object { -not $_.Name.StartsWith('__') } | ForEach-Object {
+                "$($_.Name):$($_.CimType)"
+            })
+        } catch {}
+        $AcerWmiReport.discoveredClasses += [ordered]@{
+            className  = $cls.CimClassName
+            methods    = $mList
+            properties = $pNames
+        }
+    }
+
+    $gamingCls = $matchedClasses | Where-Object { $_.CimClassName -eq 'AcerGamingFunction' } | Select-Object -First 1
+    if ($gamingCls) {
+        $AcerWmiReport.gamingFunction.present = $true
+        $AcerWmiReport.gamingFunction.methods = @($gamingCls.CimClassMethods.Name)
+
+        $modesRes = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingMiscSetting' -InputValue 0x000A
+        if ($modesRes.ok) {
+            $mask = [byte](($modesRes.outputU64 -shr 8) -band 0xFF)
+            $modeMap = @{
+                0x00 = 'Balanced'
+                0x01 = 'Performance'
+                0x04 = 'Turbo'
+                0x05 = 'Quiet'
+                0x06 = 'Eco'
+            }
+            $decoded = [System.Collections.Generic.List[string]]::new()
+            foreach ($bit in 0..7) {
+                if (($mask -band (1 -shl $bit)) -ne 0) {
+                    if ($modeMap.ContainsKey($bit)) {
+                        $decoded.Add("$($modeMap[$bit]) (0x{0:X2})" -f $bit)
+                    }
+                    else {
+                        $decoded.Add(('Unknown (0x{0:X2})' -f $bit))
+                    }
+                }
+            }
+            $AcerWmiReport.gamingFunction.supportedModesMask = ('0x{0:X2}' -f $mask)
+            $AcerWmiReport.gamingFunction.supportedModes = @($decoded)
+        }
+
+        $curModeRes = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingMiscSetting' -InputValue 0x000B
+        if ($curModeRes.ok) {
+            $curByte = [byte](($curModeRes.outputU64 -shr 8) -band 0xFF)
+            $AcerWmiReport.gamingFunction.currentMode = ('0x{0:X2}' -f $curByte)
+        }
+
+        $muxRes = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingMiscSetting' -InputValue 0x0002
+        if ($muxRes.ok) {
+            $muxByte = [byte](($muxRes.outputU64 -shr 8) -band 0xFF)
+            $muxLabel = switch ($muxByte) {
+                1 { 'Optimus' }
+                2 { 'Discrete (NVIDIA GPU Only)' }
+                3 { 'Automatic (DDS)' }
+                default { "Unknown ($muxByte)" }
+            }
+            $AcerWmiReport.gamingFunction.gpuMuxMode = [ordered]@{
+                rawByte = $muxByte
+                label   = $muxLabel
+            }
+        }
+
+        foreach ($sensor in @(
+            @{ key = 'cpuTempC'; id = 0x01 },
+            @{ key = 'cpuFanRpm'; id = 0x02 },
+            @{ key = 'gpuFanRpm'; id = 0x06 },
+            @{ key = 'gpuTempC'; id = 0x0A }
+        )) {
+            $sRes = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingSysInfo' -InputValue $sensor.id
+            $AcerWmiReport.gamingFunction.sensors[$sensor.key] = if ($sRes.ok) {
+                [int](($sRes.outputU64 -shr 8) -band 0xFFFF)
+            } else {
+                $null
+            }
+        }
+
+        if ($AcerWmiReport.gamingFunction.methods -contains 'GetGamingFanTable') {
+            $ftRes = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingFanTable' -InputValue 0x0001
+            $AcerWmiReport.gamingFunction.fanTableReadProbe = $ftRes
+        }
+
+        $Capabilities.Add((New-ProbeResult -Name 'AcerGamingFunctionWmi' -Status 'supported' -Detail "Methods: $($AcerWmiReport.gamingFunction.methods.Count); Modes: $($AcerWmiReport.gamingFunction.supportedModes -join ', ')" -Source 'root\wmi:AcerGamingFunction'))
+    }
+    else {
+        $Capabilities.Add((New-ProbeResult -Name 'AcerGamingFunctionWmi' -Status 'unsupported' -Detail 'AcerGamingFunction class not present in root\wmi' -Source 'root\wmi'))
+    }
+
+    $apgeCls = $matchedClasses | Where-Object { $_.CimClassName -eq 'APGeAction' } | Select-Object -First 1
+    if ($apgeCls) {
+        $AcerWmiReport.apgeAction.present = $true
+        $AcerWmiReport.apgeAction.methods = @($apgeCls.CimClassMethods.Name)
+        $AcerWmiReport.apgeAction.coolBoostKind = Invoke-AcerWmiMethod -ClassName 'APGeAction' -MethodName 'GetFunction' -InputValue 0x0007
+        $AcerWmiReport.apgeAction.coolBoostState = Invoke-AcerWmiMethod -ClassName 'APGeAction' -MethodName 'GetFunction' -InputValue 0x0207
+        $AcerWmiReport.apgeAction.usbChargingState = Invoke-AcerWmiMethod -ClassName 'APGeAction' -MethodName 'GetFunction' -InputValue 0x0004
+        $Capabilities.Add((New-ProbeResult -Name 'AcerApgeActionWmi' -Status 'supported' -Detail "Methods: $($AcerWmiReport.apgeAction.methods -join ', ')" -Source 'root\wmi:APGeAction'))
+    }
+    else {
+        $Capabilities.Add((New-ProbeResult -Name 'AcerApgeActionWmi' -Status 'unsupported' -Detail 'APGeAction class not present in root\wmi' -Source 'root\wmi'))
+    }
+
+    $batCls = $matchedClasses | Where-Object { $_.CimClassName -eq 'BatteryControl' } | Select-Object -First 1
+    if ($batCls) {
+        $AcerWmiReport.batteryControl.present = $true
+        $AcerWmiReport.batteryControl.methods = @($batCls.CimClassMethods.Name)
+    }
+}
+catch {
+    Write-CollectorLog -Level 'ERROR' -Message "Acer WMI discovery failed: $($_.Exception.Message)"
+    $Capabilities.Add((New-ProbeResult -Name 'AcerGamingFunctionWmi' -Status 'failed' -Detail 'root\wmi enumeration failed' -Source 'root\wmi' -Error $_.Exception.Message))
+}
+
+#endregion
+
+#region 5. Fan Capabilities & Optional -MeasureFans
+
+Write-CollectorLog -Level 'INFO' -Message 'Evaluating fan capabilities...'
+$CoolBoostStatus = 'unsupported'
+$CoolBoostEnabled = $null
+if ($AcerWmiReport.apgeAction.present -and $AcerWmiReport.apgeAction.coolBoostKind.ok) {
+    $kindByte = [byte](($AcerWmiReport.apgeAction.coolBoostKind.outputU64 -shr 16) -band 0xFF)
+    if ($kindByte -eq 1 -and $AcerWmiReport.apgeAction.coolBoostState.ok) {
+        $CoolBoostStatus = 'supported'
+        $CoolBoostEnabled = (([byte](($AcerWmiReport.apgeAction.coolBoostState.outputU64 -shr 8) -band 0xFF)) -eq 1)
+    }
+}
+
+$NativeFanTableStatus = if ($AcerWmiReport.gamingFunction.methods -contains 'GetGamingFanTable' -or $AcerWmiReport.gamingFunction.methods -contains 'SetGamingFanTable') {
+    if ($AcerWmiReport.gamingFunction.fanTableReadProbe -and $AcerWmiReport.gamingFunction.fanTableReadProbe.ok) { 'unverified' } else { 'unsupported' }
+} else {
+    'unsupported'
+}
+
+$FanControlStatus = if ($AcerWmiReport.gamingFunction.present -and ($AcerWmiReport.gamingFunction.methods -contains 'SetGamingFanBehavior')) {
+    'supported'
+} else {
+    'unsupported'
+}
+
+$FansReport = [ordered]@{
+    fanControlStatus      = $FanControlStatus
+    supportedFanModes     = if ($FanControlStatus -eq 'supported') { @('Auto', 'Max', 'Custom') } else { @() }
+    supportedOperatingModes = $AcerWmiReport.gamingFunction.supportedModes
+    coolBoost             = [ordered]@{
+        status  = $CoolBoostStatus
+        enabled = $CoolBoostEnabled
+    }
+    nativeFanTable        = [ordered]@{
+        status    = $NativeFanTableStatus
+        getMethod = ($AcerWmiReport.gamingFunction.methods -contains 'GetGamingFanTable')
+        setMethod = ($AcerWmiReport.gamingFunction.methods -contains 'SetGamingFanTable')
+        readProbe = $AcerWmiReport.gamingFunction.fanTableReadProbe
+    }
+    baselineSensors       = [ordered]@{
+        cpuFanRpm = $AcerWmiReport.gamingFunction.sensors['cpuFanRpm']
+        gpuFanRpm = $AcerWmiReport.gamingFunction.sensors['gpuFanRpm']
+        cpuTempC  = $AcerWmiReport.gamingFunction.sensors['cpuTempC']
+        gpuTempC  = $AcerWmiReport.gamingFunction.sensors['gpuTempC']
+    }
+    maxFanMeasurement     = [ordered]@{
+        executed = $false
+        status   = 'unverified'
+        note     = 'Run with -MeasureFans to temporarily set Max fan mode, sample stabilized RPMs, and restore original settings.'
+        samples  = @()
+    }
+}
+
+if ($MeasureFans) {
+    if ($FanControlStatus -ne 'supported') {
+        $FansReport.maxFanMeasurement.status = 'unsupported'
+        $FansReport.maxFanMeasurement.note = 'SetGamingFanBehavior not supported on this machine.'
+    }
+    else {
+        Write-CollectorLog -Level 'INFO' -Message "Starting -MeasureFans test (timeout=${FanSampleTimeoutSeconds}s)..."
+        $origMode = $null
+        if ($AcerWmiReport.gamingFunction.currentMode -match '^0x([0-9A-Fa-f]{2})$') {
+            $origMode = [Convert]::ToByte($Matches[1], 16)
+        }
+        $origCoolBoost = $CoolBoostEnabled
+        $samples = [System.Collections.Generic.List[object]]::new()
+
+        try {
+            $maxRes = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'SetGamingFanBehavior' -InputValue 0xC30009
+            if (-not $maxRes.ok) {
+                $FansReport.maxFanMeasurement.status = 'failed'
+                $FansReport.maxFanMeasurement.note = "Failed to set Max fan behavior: $($maxRes.error)"
+            }
+            else {
+                $FansReport.maxFanMeasurement.executed = $true
+                $sw = [System.Diagnostics.Stopwatch]::StartNew()
+                $stableCount = 0
+                $prevCpu = -1
+                $prevGpu = -1
+
+                while ($sw.Elapsed.TotalSeconds -lt $FanSampleTimeoutSeconds) {
+                    Start-Sleep -Seconds 1
+                    $cRes = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingSysInfo' -InputValue 0x02
+                    $gRes = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingSysInfo' -InputValue 0x06
+                    $cRpm = if ($cRes.ok) { [int](($cRes.outputU64 -shr 8) -band 0xFFFF) } else { -1 }
+                    $gRpm = if ($gRes.ok) { [int](($gRes.outputU64 -shr 8) -band 0xFFFF) } else { -1 }
+
+                    $samples.Add([ordered]@{
+                        elapsedSec = [math]::Round($sw.Elapsed.TotalSeconds, 1)
+                        cpuFanRpm  = $cRpm
+                        gpuFanRpm  = $gRpm
+                    })
+
+                    if ($samples.Count -ge 4 -and
+                        [math]::Abs($cRpm - $prevCpu) -le 100 -and
+                        [math]::Abs($gRpm - $prevGpu) -le 100) {
+                        $stableCount++
+                        if ($stableCount -ge 3) { break }
+                    }
+                    else {
+                        $stableCount = 0
+                    }
+                    $prevCpu = $cRpm
+                    $prevGpu = $gRpm
+                }
+                $sw.Stop()
+                $FansReport.maxFanMeasurement.status = 'supported'
+                $FansReport.maxFanMeasurement.samples = @($samples)
+                $FansReport.maxFanMeasurement.peakCpuRpm = ($samples | Measure-Object -Property cpuFanRpm -Maximum).Maximum
+                $FansReport.maxFanMeasurement.peakGpuRpm = ($samples | Measure-Object -Property gpuFanRpm -Maximum).Maximum
+                $FansReport.maxFanMeasurement.note = "Sampled $($samples.Count) points over $([math]::Round($sw.Elapsed.TotalSeconds, 1))s."
+            }
+        }
+        catch {
+            $FansReport.maxFanMeasurement.status = 'failed'
+            $FansReport.maxFanMeasurement.note = $_.Exception.Message
+            Write-CollectorLog -Level 'ERROR' -Message "-MeasureFans failed: $($_.Exception.Message)"
+        }
+        finally {
+            # Always restore Auto fan behavior and original operating mode / CoolBoost
+            $restoreFan = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'SetGamingFanBehavior' -InputValue 0x410009
+            $restoreMode = $null
+            if ($null -ne $origMode) {
+                $payload = [uint64](0x0B -bor (([uint64]$origMode) -shl 8))
+                $restoreMode = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'SetGamingMiscSetting' -InputValue $payload
+            }
+            if ($CoolBoostStatus -eq 'supported' -and $null -ne $origCoolBoost) {
+                $cbPayload = if ($origCoolBoost) { 0x10007 } else { 0x0007 }
+                [void](Invoke-AcerWmiMethod -ClassName 'APGeAction' -MethodName 'SetFunction' -InputValue $cbPayload)
+            }
+            $FansReport.maxFanMeasurement.restored = [ordered]@{
+                fanAutoOk     = $restoreFan.ok
+                operatingMode = if ($restoreMode) { $restoreMode.ok } else { $null }
+            }
+            Write-CollectorLog -Level 'INFO' -Message "Restored fan Auto=$($restoreFan.ok)."
+        }
+    }
+}
+
+$Capabilities.Add((New-ProbeResult -Name 'FanControl' -Status $FanControlStatus -Detail "Modes: $($FansReport.supportedFanModes -join ', '); CoolBoost: $CoolBoostStatus; NativeFanTable: $NativeFanTableStatus" -Source 'root\wmi:AcerGamingFunction, APGeAction'))
+
+#endregion
+
+#region 6. CPU, Power Limits & PreySenseDriver
+
+Write-CollectorLog -Level 'INFO' -Message 'Collecting CPU, MCHBAR/power limit interfaces, and PreySenseDriver status...'
+$CpuReport = [ordered]@{
+    processors          = @()
+    hostBridges         = @()
+    thermalPlatformServices = @()
+    activePowerPlan     = $null
+    mchbarCapability    = 'unverified'
+    preySenseDriver     = [ordered]@{
+        serviceName = 'PreySenseDriver'
+        status      = 'unavailable'
+        state       = $null
+        startType   = $null
+        exitCode    = $null
+        sysPresent  = $false
+        sysSha256   = $null
+        error       = $null
+    }
+}
+
+try {
+    $procs = @(Get-SafeCim -ClassName 'Win32_Processor')
+    $CpuReport.processors = @($procs | ForEach-Object {
+        Add-SensitiveLiteral -Value $_.ProcessorId
+        [ordered]@{
+            name                      = $_.Name.Trim()
+            manufacturer              = $_.Manufacturer
+            description               = $_.Description
+            socketDesignation         = $_.SocketDesignation
+            numberOfCores             = $_.NumberOfCores
+            numberOfLogicalProcessors = $_.NumberOfLogicalProcessors
+            maxClockSpeedMhz          = $_.MaxClockSpeed
+            architecture              = $_.Architecture
+        }
+    })
+
+    $CpuReport.hostBridges = @($PciDevices | Where-Object {
+        $_.vendorId -eq '8086' -and ($_.name -match 'Host Bridge|DRAM|PCI Express Root' -or $_.pnpClass -eq 'System')
+    } | Select-Object -First 12)
+
+    $dttSvcs = @(Get-SafeCim -ClassName 'Win32_Service' -Filter "Name LIKE '%esif%' OR Name LIKE '%ipf%' OR Name LIKE '%dtt%' OR Name LIKE '%Intel%Dynamic%' OR Name LIKE '%Ryzen%'")
+    $CpuReport.thermalPlatformServices = @($dttSvcs | ForEach-Object {
+        [ordered]@{
+            name        = $_.Name
+            displayName = $_.DisplayName
+            state       = $_.State
+            startMode   = $_.StartMode
+        }
+    })
+
+    $plan = Get-SafeCim -Namespace 'root\cimv2\power' -ClassName 'Win32_PowerPlan' -Filter 'IsActive = TRUE' | Select-Object -First 1
+    if ($plan) {
+        $CpuReport.activePowerPlan = [ordered]@{
+            elementName = $plan.ElementName
+            instanceId  = $plan.InstanceID
+        }
+    }
+}
+catch {
+    Write-CollectorLog -Level 'ERROR' -Message "CPU collection failed: $($_.Exception.Message)"
+}
+
+try {
+    $drv = Get-SafeCim -ClassName 'Win32_SystemDriver' -Filter "Name='PreySenseDriver'" | Select-Object -First 1
+    $progDataSys = Join-Path $env:ProgramData 'PreySense\Drivers\PreySenseDriver.sys'
+    if (Test-Path -LiteralPath $progDataSys) {
+        $CpuReport.preySenseDriver.sysPresent = $true
+        $CpuReport.preySenseDriver.sysSha256 = (Get-FileHash -LiteralPath $progDataSys -Algorithm SHA256).Hash
+    }
+
+    if ($drv) {
+        $CpuReport.preySenseDriver.state = $drv.State
+        $CpuReport.preySenseDriver.startType = $drv.StartMode
+        $CpuReport.preySenseDriver.exitCode = $drv.ExitCode
+        $CpuReport.preySenseDriver.status = if ($drv.State -eq 'Running') { 'supported' } else { 'unavailable' }
+        $Capabilities.Add((New-ProbeResult -Name 'PreySenseDriver' -Status $CpuReport.preySenseDriver.status -Detail "State=$($drv.State), StartMode=$($drv.StartMode), ExitCode=$($drv.ExitCode)" -Source 'Win32_SystemDriver'))
+    }
+    else {
+        $CpuReport.preySenseDriver.status = 'unavailable'
+        $Capabilities.Add((New-ProbeResult -Name 'PreySenseDriver' -Status 'unavailable' -Detail 'PreySenseDriver service not installed' -Source 'Win32_SystemDriver'))
+    }
+
+    $isIntel = @($CpuReport.processors | Where-Object { $_.manufacturer -match 'GenuineIntel' }).Count -gt 0
+    if ($isIntel) {
+        $CpuReport.mchbarCapability = if ($CpuReport.preySenseDriver.status -eq 'supported') { 'supported' } else { 'unverified' }
+        $Capabilities.Add((New-ProbeResult -Name 'CpuPowerLimitsMchbar' -Status $CpuReport.mchbarCapability -Detail "Intel CPU + HostBridge present; PreySenseDriver=$($CpuReport.preySenseDriver.status)" -Source 'Win32_Processor, Win32_SystemDriver'))
+    }
+    else {
+        $CpuReport.mchbarCapability = 'unsupported'
+        $Capabilities.Add((New-ProbeResult -Name 'CpuPowerLimitsMchbar' -Status 'unsupported' -Detail 'Non-Intel CPU (MCHBAR layout is Intel-specific)' -Source 'Win32_Processor'))
+    }
+}
+catch {
+    $CpuReport.preySenseDriver.status = 'failed'
+    $CpuReport.preySenseDriver.error = $_.Exception.Message
+    Write-CollectorLog -Level 'ERROR' -Message "PreySenseDriver query failed: $($_.Exception.Message)"
+    $Capabilities.Add((New-ProbeResult -Name 'PreySenseDriver' -Status 'failed' -Detail 'Driver query failed' -Source 'Win32_SystemDriver' -Error $_.Exception.Message))
+}
+
+#endregion
+
+#region 7. GPU Power Limits, vBIOS, Dynamic Boost, MUX & DDS
+
+Write-CollectorLog -Level 'INFO' -Message 'Collecting GPU, vBIOS, NVPCF, and MUX/DDS capabilities...'
+$GpuReport = [ordered]@{
+    adapters        = @()
+    nvidiaSmi       = [ordered]@{ status = 'unavailable'; data = $null }
+    nvpcf           = [ordered]@{ status = 'unsupported'; devices = @(); service = $null }
+    muxDds          = [ordered]@{
+        status         = 'unverified'
+        acerWmiMuxMode = $AcerWmiReport.gamingFunction.gpuMuxMode
+    }
+}
+
+try {
+    $gpus = @(Get-SafeCim -ClassName 'Win32_VideoController')
+    $GpuReport.adapters = @($gpus | ForEach-Object {
+        $ids = Parse-PciIds -HardwareIds @($_.PNPDeviceID)
+        [ordered]@{
+            name                 = $_.Name
+            adapterCompatibility = $_.AdapterCompatibility
+            driverVersion        = $_.DriverVersion
+            driverDate           = if ($_.DriverDate) { $_.DriverDate.ToString('yyyy-MM-dd') } else { $null }
+            adapterRamBytes      = $_.AdapterRAM
+            videoModeDescription = $_.VideoModeDescription
+            currentRefreshRate   = $_.CurrentRefreshRate
+            minRefreshRate       = $_.MinRefreshRate
+            maxRefreshRate       = $_.MaxRefreshRate
+            vendorId             = $ids.vendorId
+            deviceId             = $ids.deviceId
+            subsystemId          = $ids.subsystemId
+            revision             = $ids.revision
+        }
+    })
+
+    $nvpcfDevs = @(Get-SafeCim -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE '%NVDA0820%' OR Name LIKE '%Platform Controllers and Framework%'")
+    $nvpcfSvc = Get-SafeCim -ClassName 'Win32_SystemDriver' -Filter "Name='nvpcf'" | Select-Object -First 1
+    if ($nvpcfDevs.Count -gt 0 -or $null -ne $nvpcfSvc) {
+        $GpuReport.nvpcf.status = 'supported'
+        $GpuReport.nvpcf.devices = @($nvpcfDevs | ForEach-Object { [ordered]@{ name = $_.Name; status = $_.Status; hardwareId = @($_.HardwareID) } })
+        $GpuReport.nvpcf.service = if ($nvpcfSvc) { [ordered]@{ state = $nvpcfSvc.State; startMode = $nvpcfSvc.StartMode } } else { $null }
+    }
+
+    $hasNvidia = @($GpuReport.adapters | Where-Object { $_.vendorId -eq '10DE' -or $_.name -match 'NVIDIA' }).Count -gt 0
+    if ($hasNvidia) {
+        $smiPath = @(
+            'nvidia-smi.exe',
+            'C:\Windows\System32\nvidia-smi.exe',
+            'C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe'
+        ) | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue } | Select-Object -First 1
+
+        if ($smiPath) {
+            try {
+                $smiOut = & $smiPath '--query-gpu=name,vbios_version,driver_version,power.limit,power.default_limit,power.min_limit,power.max_limit,pstate' '--format=csv,noheader,nounits' 2>&1
+                if ($LASTEXITCODE -eq 0 -and $smiOut) {
+                    $GpuReport.nvidiaSmi = [ordered]@{
+                        status = 'supported'
+                        data   = @($smiOut | ForEach-Object { $_.ToString().Trim() })
+                    }
+                }
+                else {
+                    $GpuReport.nvidiaSmi = [ordered]@{
+                        status = 'unavailable'
+                        data   = ($smiOut | Out-String).Trim()
+                    }
+                }
+            }
+            catch {
+                $GpuReport.nvidiaSmi = [ordered]@{ status = 'failed'; error = $_.Exception.Message }
+            }
+        }
+    }
+    else {
+        $GpuReport.nvidiaSmi.status = 'unsupported'
+    }
+
+    if ($null -ne $AcerWmiReport.gamingFunction.gpuMuxMode) {
+        $GpuReport.muxDds.status = 'supported'
+    }
+    elseif ($hasNvidia) {
+        $GpuReport.muxDds.status = 'unverified'
+    }
+    else {
+        $GpuReport.muxDds.status = 'unsupported'
+    }
+
+    $muxLabelText = if ($null -ne $AcerWmiReport.gamingFunction.gpuMuxMode) { $AcerWmiReport.gamingFunction.gpuMuxMode.label } else { 'unavailable' }
+    $Capabilities.Add((New-ProbeResult -Name 'GpuPowerAndDynamicBoost' -Status $(if ($hasNvidia) { $GpuReport.nvpcf.status } else { 'unsupported' }) -Detail "NVIDIA=$($hasNvidia), NVPCF=$($GpuReport.nvpcf.status), nvidia-smi=$($GpuReport.nvidiaSmi.status)" -Source 'Win32_VideoController, NVPCF, nvidia-smi'))
+    $Capabilities.Add((New-ProbeResult -Name 'GpuMuxDds' -Status $GpuReport.muxDds.status -Detail "AcerWMI MUX=$muxLabelText" -Source 'root\wmi:AcerGamingFunction(GetGamingMiscSetting(2))'))
+}
+catch {
+    Write-CollectorLog -Level 'ERROR' -Message "GPU collection failed: $($_.Exception.Message)"
+    $Capabilities.Add((New-ProbeResult -Name 'GpuPowerAndDynamicBoost' -Status 'failed' -Detail 'GPU query failed' -Source 'CIM/nvidia-smi' -Error $_.Exception.Message))
+}
+
+#endregion
+
+#region 8. Display EDID & Refresh Rates
+
+Write-CollectorLog -Level 'INFO' -Message 'Collecting display EDID and supported refresh rates...'
+$DisplayReport = [ordered]@{
+    monitors     = @()
+    displayModes = @()
+}
+
+try {
+    $monIds = @(Get-SafeCim -Namespace 'root\wmi' -ClassName 'WmiMonitorID')
+    $monBasic = @(Get-SafeCim -Namespace 'root\wmi' -ClassName 'WmiMonitorBasicDisplayParams')
+    $monConn = @(Get-SafeCim -Namespace 'root\wmi' -ClassName 'WmiMonitorConnectionParams')
+
+    $decodeU16Chars = {
+        param([uint16[]]$arr)
+        if (-not $arr) { return '' }
+        $chars = $arr | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ }
+        return (-join $chars).Trim()
+    }
+
+    for ($i = 0; $i -lt $monIds.Count; $i++) {
+        $m = $monIds[$i]
+        $basic = $monBasic | Where-Object { $_.InstanceName -eq $m.InstanceName } | Select-Object -First 1
+        $conn = $monConn | Where-Object { $_.InstanceName -eq $m.InstanceName } | Select-Object -First 1
+
+        $DisplayReport.monitors += [ordered]@{
+            manufacturer          = (& $decodeU16Chars $m.ManufacturerName)
+            productCodeId         = (& $decodeU16Chars $m.ProductCodeID)
+            userFriendlyName      = (& $decodeU16Chars $m.UserFriendlyName)
+            serialNumberId        = '<REDACTED>'
+            yearOfManufacture     = $m.YearOfManufacture
+            weekOfManufacture     = $m.WeekOfManufacture
+            maxHorizontalSizeCm   = if ($basic) { $basic.MaxHorizontalImageSize } else { $null }
+            maxVerticalSizeCm     = if ($basic) { $basic.MaxVerticalImageSize } else { $null }
+            videoOutputTechnology = if ($conn) { $conn.VideoOutputTechnology } else { $null }
+        }
+    }
+
+    # Query supported display modes via user32 EnumDisplaySettingsW
+    $displayHelperType = @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+
+public static class DisplayModeProbe {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct DEVMODE {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmDeviceName;
+        public ushort dmSpecVersion;
+        public ushort dmDriverVersion;
+        public ushort dmSize;
+        public ushort dmDriverExtra;
+        public uint dmFields;
+        public int dmPositionX;
+        public int dmPositionY;
+        public uint dmDisplayOrientation;
+        public uint dmDisplayFixedOutput;
+        public short dmColor;
+        public short dmDuplex;
+        public short dmYResolution;
+        public short dmTTOption;
+        public short dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmFormName;
+        public ushort dmLogPixels;
+        public uint dmBitsPerPel;
+        public uint dmPelsWidth;
+        public uint dmPelsHeight;
+        public uint dmDisplayFlags;
+        public uint dmDisplayFrequency;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern bool EnumDisplaySettings(string deviceName, int modeNum, ref DEVMODE devMode);
+
+    public static string[] GetModes() {
+        var set = new SortedSet<string>();
+        var dm = new DEVMODE();
+        dm.dmSize = (ushort)Marshal.SizeOf(typeof(DEVMODE));
+        int i = 0;
+        while (EnumDisplaySettings(null, i, ref dm)) {
+            if (dm.dmBitsPerPel >= 24) {
+                set.Add(string.Format("{0}x{1}@{2}Hz", dm.dmPelsWidth, dm.dmPelsHeight, dm.dmDisplayFrequency));
+            }
+            i++;
+        }
+        var arr = new string[set.Count];
+        set.CopyTo(arr);
+        return arr;
+    }
+}
+'@
+    if (-not ('DisplayModeProbe' -as [type])) {
+        Add-Type -TypeDefinition $displayHelperType -ErrorAction Stop
+    }
+    $DisplayReport.displayModes = @([DisplayModeProbe]::GetModes())
+    $Capabilities.Add((New-ProbeResult -Name 'DisplayEdidAndRefreshRates' -Status 'supported' -Detail "Monitors: $($DisplayReport.monitors.Count), Modes: $($DisplayReport.displayModes.Count)" -Source 'root\wmi:WmiMonitor*, user32:EnumDisplaySettings'))
+}
+catch {
+    Write-CollectorLog -Level 'ERROR' -Message "Display collection failed: $($_.Exception.Message)"
+    $Capabilities.Add((New-ProbeResult -Name 'DisplayEdidAndRefreshRates' -Status 'failed' -Detail 'Display/EDID query failed' -Source 'root\wmi:WmiMonitor*' -Error $_.Exception.Message))
+}
+
+#endregion
+
+#region 9. Keyboard Lighting & Battery
+
+Write-CollectorLog -Level 'INFO' -Message 'Collecting keyboard lighting and battery capabilities...'
+$KeyboardLighting = [ordered]@{
+    status     = 'unsupported'
+    hidDevices = @()
+}
+
+try {
+    $kbHids = @(Get-SafeCim -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE 'HID\\%VID_048D%' OR PNPDeviceID LIKE 'HID\\%1025174B%' OR PNPDeviceID LIKE 'HID\\%VID_04F2%' OR PNPDeviceID LIKE 'HID\\%VID_0B05%'")
+    $KeyboardLighting.hidDevices = @($kbHids | ForEach-Object {
+        [ordered]@{
+            name       = $_.Name
+            status     = $_.Status
+            service    = $_.Service
+            hardwareId = @($_.HardwareID | Select-Object -First 4)
+        }
+    })
+    if ($KeyboardLighting.hidDevices.Count -gt 0) {
+        $KeyboardLighting.status = 'supported'
+    }
+    $Capabilities.Add((New-ProbeResult -Name 'KeyboardLighting' -Status $KeyboardLighting.status -Detail "Matched HID lighting devices: $($KeyboardLighting.hidDevices.Count)" -Source 'Win32_PnPEntity (HID)'))
+}
+catch {
+    $KeyboardLighting.status = 'failed'
+    Write-CollectorLog -Level 'ERROR' -Message "Keyboard lighting collection failed: $($_.Exception.Message)"
+    $Capabilities.Add((New-ProbeResult -Name 'KeyboardLighting' -Status 'failed' -Detail 'HID enumeration failed' -Source 'Win32_PnPEntity' -Error $_.Exception.Message))
+}
+
+$BatteryReport = [ordered]@{
+    status          = 'unavailable'
+    win32Battery    = @()
+    staticData      = @()
+    fullCharged     = @()
+    cycleCount      = @()
+    chargingControl = [ordered]@{
+        status = if ($AcerWmiReport.batteryControl.present) { 'supported' } else { 'unsupported' }
+        class  = 'root\wmi:BatteryControl'
+        methods = $AcerWmiReport.batteryControl.methods
+    }
+}
+
+try {
+    try {
+        $w32Bat = @(Get-SafeCim -ClassName 'Win32_Battery')
+        $BatteryReport.win32Battery = @($w32Bat | ForEach-Object {
+            [ordered]@{
+                name                     = $_.Name
+                chemistry                = $_.Chemistry
+                designVoltageMv          = $_.DesignVoltage
+                estimatedChargeRemaining = $_.EstimatedChargeRemaining
+                batteryStatus            = $_.BatteryStatus
+            }
+        })
+    } catch { Write-CollectorLog -Level 'WARN' -Message "Win32_Battery unavailable: $($_.Exception.Message)" }
+
+    try {
+        $staticBat = @(Get-SafeCim -Namespace 'root\wmi' -ClassName 'BatteryStaticData')
+        $BatteryReport.staticData = @($staticBat | ForEach-Object {
+            Add-SensitiveLiteral -Value $_.SerialNumber
+            Add-SensitiveLiteral -Value $_.UniqueID
+            [ordered]@{
+                deviceName       = $_.DeviceName
+                manufactureName  = $_.ManufactureName
+                designedCapacity = $_.DesignedCapacity
+                chemistry        = if ($_.Chemistry) { [System.Text.Encoding]::ASCII.GetString([BitConverter]::GetBytes([uint32]$_.Chemistry)).Trim([char]0) } else { $null }
+                serialNumber     = '<REDACTED>'
+                uniqueId         = '<REDACTED>'
+            }
+        })
+    } catch { Write-CollectorLog -Level 'WARN' -Message "BatteryStaticData unavailable: $($_.Exception.Message)" }
+
+    try {
+        $fullBat = @(Get-SafeCim -Namespace 'root\wmi' -ClassName 'BatteryFullChargedCapacity')
+        $BatteryReport.fullCharged = @($fullBat | ForEach-Object { [ordered]@{ fullChargedCapacity = $_.FullChargedCapacity } })
+    } catch { Write-CollectorLog -Level 'WARN' -Message "BatteryFullChargedCapacity unavailable: $($_.Exception.Message)" }
+
+    try {
+        $cycleBat = @(Get-SafeCim -Namespace 'root\wmi' -ClassName 'BatteryCycleCount')
+        $BatteryReport.cycleCount = @($cycleBat | ForEach-Object { [ordered]@{ cycleCount = $_.CycleCount } })
+    } catch { Write-CollectorLog -Level 'WARN' -Message "BatteryCycleCount unavailable: $($_.Exception.Message)" }
+
+    if ($BatteryReport.win32Battery.Count -gt 0 -or $BatteryReport.staticData.Count -gt 0) {
+        $BatteryReport.status = 'supported'
+    }
+    $Capabilities.Add((New-ProbeResult -Name 'BatteryAndChargeLimit' -Status $BatteryReport.status -Detail "Batteries: $($BatteryReport.win32Battery.Count); ChargeLimit WMI: $($BatteryReport.chargingControl.status)" -Source 'Win32_Battery, root\wmi:Battery*'))
+}
+catch {
+    $BatteryReport.status = 'failed'
+    Write-CollectorLog -Level 'ERROR' -Message "Battery collection failed: $($_.Exception.Message)"
+    $Capabilities.Add((New-ProbeResult -Name 'BatteryAndChargeLimit' -Status 'failed' -Detail 'Battery query failed' -Source 'root\wmi:Battery*' -Error $_.Exception.Message))
+}
+
+#endregion
+
+#region 10. Optional Extract-FirmwareInfo.ps1 Invocation
+
+$FirmwareReport = [ordered]@{
+    status = 'unavailable'
+    scriptPath = 'tools/hardware-research/Extract-FirmwareInfo.ps1'
+    detail = 'Extract-FirmwareInfo.ps1 not present; skipped.'
+}
+
+$ExtractScript = Join-Path $PSScriptRoot 'Extract-FirmwareInfo.ps1'
+if (Test-Path -LiteralPath $ExtractScript) {
+    Write-CollectorLog -Level 'INFO' -Message 'Invoking Extract-FirmwareInfo.ps1...'
+    try {
+        $cmdInfo = Get-Command -Name $ExtractScript -ErrorAction Stop
+        $fwParams = @{}
+        if ($cmdInfo.Parameters.ContainsKey('OutputDir')) { $fwParams['OutputDir'] = $FirmwareDir }
+        elseif ($cmdInfo.Parameters.ContainsKey('OutDir')) { $fwParams['OutDir'] = $FirmwareDir }
+        elseif ($cmdInfo.Parameters.ContainsKey('OutputPath')) { $fwParams['OutputPath'] = $FirmwareDir }
+
+        $fwOut = & $ExtractScript @fwParams 2>&1
+        $FirmwareReport.status = 'supported'
+        $FirmwareReport.detail = 'Extract-FirmwareInfo.ps1 executed.'
+        $FirmwareReport.output = ($fwOut | Out-String).Trim()
+        $Capabilities.Add((New-ProbeResult -Name 'FirmwareExtraction' -Status 'supported' -Detail 'Extract-FirmwareInfo.ps1 completed' -Source 'Extract-FirmwareInfo.ps1'))
+    }
+    catch {
+        $FirmwareReport.status = 'failed'
+        $FirmwareReport.detail = $_.Exception.Message
+        Write-CollectorLog -Level 'WARN' -Message "Extract-FirmwareInfo.ps1 failed (non-fatal): $($_.Exception.Message)"
+        $Capabilities.Add((New-ProbeResult -Name 'FirmwareExtraction' -Status 'failed' -Detail 'Extract-FirmwareInfo.ps1 failed' -Source 'Extract-FirmwareInfo.ps1' -Error $_.Exception.Message))
+    }
+}
+else {
+    $Capabilities.Add((New-ProbeResult -Name 'FirmwareExtraction' -Status 'unavailable' -Detail 'Extract-FirmwareInfo.ps1 not found; skipped' -Source 'tools/hardware-research'))
+}
+
+#endregion
+
+#region 11. Write JSON Reports, SUMMARY.md, Logs & ZIP
+
+Write-CollectorLog -Level 'INFO' -Message 'Writing JSON artifacts and SUMMARY.md...'
+
+$HardwareJson = [ordered]@{
+    system           = $SystemInfo
+    ecDiscovery      = $EcDiscovery
+    keyboardLighting = $KeyboardLighting
+    battery          = $BatteryReport
+    pciDevices       = $PciDevices
+}
+
+$CapabilitiesJson = [ordered]@{
+    collectorVersion = $ScriptVersion
+    collectedAtUtc   = $SystemInfo.collectedAtUtc
+    taxonomy         = @('supported', 'unsupported', 'unavailable', 'unverified', 'failed')
+    capabilities     = $Capabilities
+}
+
+Write-SafeJson -Data $HardwareJson -Path (Join-Path $ReportDir 'hardware.json')
+Write-SafeJson -Data $CapabilitiesJson -Path (Join-Path $ReportDir 'capabilities.json')
+Write-SafeJson -Data $AcerWmiReport -Path (Join-Path $ReportDir 'acer-wmi.json')
+Write-SafeJson -Data $FansReport -Path (Join-Path $ReportDir 'fans.json')
+Write-SafeJson -Data $CpuReport -Path (Join-Path $ReportDir 'cpu.json')
+Write-SafeJson -Data $GpuReport -Path (Join-Path $ReportDir 'gpu.json')
+Write-SafeJson -Data $DisplayReport -Path (Join-Path $ReportDir 'display.json')
+Write-SafeJson -Data $FirmwareReport -Path (Join-Path $FirmwareDir 'firmware-status.json')
+
+$capRows = ($Capabilities | ForEach-Object {
+    "| $($_.name) | ``$($_.status)`` | $($_.detail) |"
+}) -join "`n"
+
+$gpuNames = ($GpuReport.adapters | ForEach-Object { "- $($_.name) (VEN_$($_.vendorId) DEV_$($_.deviceId), Driver $($_.driverVersion))" }) -join "`n"
+$cpuNames = ($CpuReport.processors | ForEach-Object { "- $($_.name) ($($_.numberOfCores)C/$($_.numberOfLogicalProcessors)T)" }) -join "`n"
+
+$SummaryMd = @"
+# PreySense Hardware Research Report
+
+- **Generated (UTC)**: $($SystemInfo.collectedAtUtc)
+- **Collector Version**: $ScriptVersion
+- **Elevated (Admin)**: $IsAdmin
+- **System Model**: $($SystemInfo.computerSystem.model) ($($SystemInfo.computerSystem.manufacturer))
+- **Product / SKU**: $($SystemInfo.product.name) / $($SystemInfo.computerSystem.systemSkuNumber)
+- **Motherboard**: $($SystemInfo.baseBoard.manufacturer) $($SystemInfo.baseBoard.product) ($($SystemInfo.baseBoard.version))
+- **BIOS / EC**: $($SystemInfo.bios.smbiosBiosVersion) ($($SystemInfo.bios.releaseDate)) / EC $($SystemInfo.ecVersion)
+- **OS**: $($SystemInfo.os.caption) ($($SystemInfo.os.version), Build $($SystemInfo.os.buildNumber))
+
+## CPU
+$cpuNames
+
+## GPUs
+$gpuNames
+
+## Capability Matrix
+| Capability | Status | Detail |
+| --- | --- | --- |
+$capRows
+
+## Files Included
+- ``hardware.json`` - System identity, EC discovery, keyboard lighting, battery, PCI IDs
+- ``capabilities.json`` - Normalized capability matrix (``supported``, ``unsupported``, ``unavailable``, ``unverified``, ``failed``)
+- ``acer-wmi.json`` - ``root\wmi`` Acer classes, methods, and safe read-only probes
+- ``fans.json`` - Fan modes, CoolBoost, native fan table probe, and optional ``-MeasureFans`` RPM samples
+- ``cpu.json`` - CPU topology, Intel host bridge PCI IDs, thermal services, and ``PreySenseDriver`` status
+- ``gpu.json`` - GPU adapters, NVPCF, ``nvidia-smi`` power/vBIOS, and MUX/DDS status
+- ``display.json`` - Monitor EDID metadata (serials redacted) and supported display modes
+- ``acpi/`` - Exported ``HKLM\HARDWARE\ACPI`` binary tables (excluding ``MSDM``/``SLIC``) + ``acpi-index.json``
+- ``firmware/`` - Output from ``Extract-FirmwareInfo.ps1`` if present
+- ``logs/collector.log`` - Execution log
+"@
+
+[System.IO.File]::WriteAllText((Join-Path $ReportDir 'SUMMARY.md'), (Protect-RedactedText -Text $SummaryMd), [System.Text.UTF8Encoding]::new($false))
+Write-CollectorLog -Level 'INFO' -Message 'Collection complete.'
+[System.IO.File]::WriteAllLines($LogPath, $script:LogEntries, [System.Text.UTF8Encoding]::new($false))
+
+if (-not $NoZip) {
+    if (Test-Path -LiteralPath $ZipPath) {
+        Remove-Item -LiteralPath $ZipPath -Force
+    }
+    Compress-Archive -Path $ReportDir -DestinationPath $ZipPath -CompressionLevel Optimal -Force
+}
+
+[PSCustomObject]@{
+    ReportDirectory = $ReportDir
+    ZipArchive      = if ($NoZip) { $null } else { $ZipPath }
+    Capabilities    = $Capabilities.Count
+}
