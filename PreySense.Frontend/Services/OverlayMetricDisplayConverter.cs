@@ -18,6 +18,8 @@ public sealed class OverlayMetricDisplayConverter : IValueConverter
             "Power Limit" => "Power_Limit",
             "Memory Speed" => "Memory_Speed",
             "Fan Speed" => "Fan_Speed",
+            "Battery Temp" => "Battery_Temp",
+            "Hybrid Throttle" => "Hybrid_Throttle",
             _ => id
         };
         return LocalizationService.Get(key);

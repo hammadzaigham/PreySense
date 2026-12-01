@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -1487,5 +1487,161 @@
     <value>与 Optimus 不同，仅集成显卡模式会在 Windows 中禁用 NVIDIA GPU，以防止应用程序使用或唤醒它，从而可能延长电池续航。
 
 连接到 NVIDIA GPU 的外接显示器可能会断开连接。选择 Auto 无需重启即可重新启用 GPU。</value>
+  </data>
+  <data name="Diag_Label_DdsMux" xml:space="preserve">
+    <value>DDS / BIOS MUX</value>
+  </data>
+  <data name="Diag_Label_UmasFlag" xml:space="preserve">
+    <value>UMAS 标志（只读）</value>
+  </data>
+  <data name="Diag_Label_EcVgaf" xml:space="preserve">
+    <value>EC 独显电源状态 (VGAF)</value>
+  </data>
+  <data name="Diag_Section_CpuPower" xml:space="preserve">
+    <value>CPU 与功耗限制</value>
+  </data>
+  <data name="Diag_Label_DetectedAdapter" xml:space="preserve">
+    <value>检测到的适配器功率</value>
+  </data>
+  <data name="Diag_Label_AvailableGpuModes" xml:space="preserve">
+    <value>可用模式</value>
+  </data>
+  <data name="Diag_Label_CoolBoost" xml:space="preserve">
+    <value>CoolBoost</value>
+  </data>
+  <data name="Diag_Label_DisplayPanel" xml:space="preserve">
+    <value>显示面板</value>
+  </data>
+  <data name="Diag_Label_CoolingVariant" xml:space="preserve">
+    <value>散热规格版本</value>
+  </data>
+  <data name="Diag_Label_BatteryVoltageCurrent" xml:space="preserve">
+    <value>电压 / 电流</value>
+  </data>
+  <data name="Diag_Section_BatteryAc" xml:space="preserve">
+    <value>电池与交流适配器</value>
+  </data>
+  <data name="Diag_Label_EcRequestedLimits" xml:space="preserve">
+    <value>EC 请求 PL1 / PL2</value>
+  </data>
+  <data name="Diag_Label_ActiveFanStage" xml:space="preserve">
+    <value>当前出厂风扇挡位</value>
+  </data>
+  <data name="Diag_Section_GpuDisplay" xml:space="preserve">
+    <value>GPU 与显示</value>
+  </data>
+  <data name="Diag_Label_EnforcedLimits" xml:space="preserve">
+    <value>实际生效 PL1 / PL2</value>
+  </data>
+  <data name="Diag_Label_ConfiguredLimits" xml:space="preserve">
+    <value>已配置 PL1 / PL2 / Tau</value>
+  </data>
+  <data name="Diag_Label_Sku" xml:space="preserve">
+    <value>SKU</value>
+  </data>
+  <data name="Diag_Label_BatteryHealth" xml:space="preserve">
+    <value>电池健康度</value>
+  </data>
+  <data name="Hybrid_Throttle" xml:space="preserve">
+    <value>混合供电降频</value>
+  </data>
+  <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
+    <value>已验证温度传感器</value>
+  </data>
+  <data name="Diag_Label_SupportedTauRange" xml:space="preserve">
+    <value>支持的 Tau 范围</value>
+  </data>
+  <data name="Diag_Label_BrightnessSync" xml:space="preserve">
+    <value>亮度同步状态</value>
+  </data>
+  <data name="Diag_Label_HybridThrottle" xml:space="preserve">
+    <value>混合供电降频</value>
+  </data>
+  <data name="Diag_Label_CycleCount" xml:space="preserve">
+    <value>循环次数</value>
+  </data>
+  <data name="Diag_Label_Vbios" xml:space="preserve">
+    <value>vBIOS 版本</value>
+  </data>
+  <data name="Battery_Temp" xml:space="preserve">
+    <value>电池温度</value>
+  </data>
+  <data name="Diag_Label_ConfiguredBrightness" xml:space="preserve">
+    <value>已配置 RGB 亮度</value>
+  </data>
+  <data name="Diag_Label_LiveFanTable" xml:space="preserve">
+    <value>实时风扇表校验</value>
+  </data>
+  <data name="Diag_Label_BacklightTimeout" xml:space="preserve">
+    <value>背光超时</value>
+  </data>
+  <data name="Diag_Label_LightingDevices" xml:space="preserve">
+    <value>灯效设备</value>
+  </data>
+  <data name="Diag_Label_CurrentGpuMode" xml:space="preserve">
+    <value>当前 GPU 模式</value>
+  </data>
+  <data name="Diag_Label_PowerInterfaces" xml:space="preserve">
+    <value>功耗限制接口</value>
+  </data>
+  <data name="Diag_Label_MeasuredMaxRpm" xml:space="preserve">
+    <value>实测最大转速 (CPU / GPU)</value>
+  </data>
+  <data name="Diag_Label_CellVoltages" xml:space="preserve">
+    <value>电芯电压</value>
+  </data>
+  <data name="Diag_Section_LightingEc" xml:space="preserve">
+    <value>灯效与嵌入式控制器</value>
+  </data>
+  <data name="Diag_Label_BatteryTemp" xml:space="preserve">
+    <value>电池温度</value>
+  </data>
+  <data name="Diag_Label_EcFirmware" xml:space="preserve">
+    <value>EC 固件</value>
+  </data>
+  <data name="Diag_Label_GpuPowerRange" xml:space="preserve">
+    <value>GPU 功耗范围</value>
+  </data>
+  <data name="Diag_Label_GpuPowerLimits" xml:space="preserve">
+    <value>出厂 / 已配置 / 实际生效</value>
+  </data>
+  <data name="Diag_Label_Motherboard" xml:space="preserve">
+    <value>主板</value>
+  </data>
+  <data name="Diag_Label_FactoryMaxRpm" xml:space="preserve">
+    <value>出厂最大转速 (CPU / GPU)</value>
+  </data>
+  <data name="Diag_Label_SupportedPl1Pl2Range" xml:space="preserve">
+    <value>支持的 PL1 / PL2 范围</value>
+  </data>
+  <data name="Diag_Label_CpuBoostPolicy" xml:space="preserve">
+    <value>CPU 加速策略</value>
+  </data>
+  <data name="Diag_Label_EcChip" xml:space="preserve">
+    <value>EC 芯片 ID</value>
+  </data>
+  <data name="Diag_Label_EcBrightness" xml:space="preserve">
+    <value>EC 报告亮度</value>
+  </data>
+  <data name="Diag_Label_RefreshRates" xml:space="preserve">
+    <value>支持的刷新率</value>
+  </data>
+  <data name="Diag_Label_BatteryCapacity" xml:space="preserve">
+    <value>设计 / 满充容量</value>
+  </data>
+  <data name="Diag_Label_FanBackend" xml:space="preserve">
+    <value>风扇控制后端</value>
+  </data>
+  <data name="Diag_Label_ConfiguredAdapterLimit" xml:space="preserve">
+    <value>已配置适配器限制</value>
+  </data>
+  <data name="Diag_Label_EcAccess" xml:space="preserve">
+    <value>EC 访问方式</value>
+  </data>
+  <data name="Diag_Label_ReferenceSource" xml:space="preserve">
+    <value>出厂基准来源</value>
+  </data>
+  <data name="Diag_Section_FansThermal" xml:space="preserve">
+    <value>风扇与散热</value>
   </data>
 </root>

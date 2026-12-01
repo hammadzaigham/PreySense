@@ -77,13 +77,19 @@ public class AppLoggerTests
     }
 
     [TestMethod]
-    public void RotationAndRetention_EnforcesMaxFilesAndReusesActiveFileAcrossRestarts()
+    public void SingleLogFile_AppendsAcrossRestarts_ConsolidatesLegacyLogs_AndTruncatesOnClear()
     {
         string dir = CreateTempDir();
         try
         {
-            // First session writes a small entry; second session reuses the same file.
-            using (var logger1 = new RollingFileLogger(dir, maxFileBytes: 512, maxFiles: 5, rateLimitWindow: TimeSpan.Zero))
+            string legacyDir = Path.Combine(dir, "logs");
+            Directory.CreateDirectory(legacyDir);
+            File.WriteAllText(Path.Combine(legacyDir, "preysense.1.log"), "legacy-archived-entry\n");
+            File.WriteAllText(Path.Combine(legacyDir, "preysense.log"), "legacy-current-entry\n");
+            string unrelatedFile = Path.Combine(dir, "preysense.json");
+            File.WriteAllText(unrelatedFile, "{}");
+
+            using (var logger1 = new RollingFileLogger(dir, rateLimitWindow: TimeSpan.Zero))
             {
                 logger1.Log(LogLevel.Information, "session-1-entry");
                 logger1.Flush(TimeSpan.FromSeconds(2));
@@ -91,30 +97,56 @@ public class AppLoggerTests
 
             string activePath = Path.Combine(dir, RollingFileLogger.DefaultLogFileName);
             Assert.IsTrue(File.Exists(activePath));
+            Assert.IsFalse(Directory.Exists(legacyDir), "Legacy logs subdirectory should be removed after consolidation.");
             long sizeAfterSession1 = new FileInfo(activePath).Length;
 
-            using (var logger2 = new RollingFileLogger(dir, maxFileBytes: 512, maxFiles: 5, rateLimitWindow: TimeSpan.Zero))
+            using (var logger2 = new RollingFileLogger(dir, rateLimitWindow: TimeSpan.Zero))
             {
                 logger2.Log(LogLevel.Information, "session-2-entry");
                 logger2.Flush(TimeSpan.FromSeconds(2));
 
                 string afterReuse = ReadLogText(activePath);
+                Assert.IsTrue(afterReuse.Contains("legacy-archived-entry", StringComparison.Ordinal));
+                Assert.IsTrue(afterReuse.Contains("legacy-current-entry", StringComparison.Ordinal));
                 Assert.IsTrue(afterReuse.Contains("session-1-entry", StringComparison.Ordinal));
                 Assert.IsTrue(afterReuse.Contains("session-2-entry", StringComparison.Ordinal));
                 Assert.IsGreaterThan(sizeAfterSession1, new FileInfo(activePath).Length);
 
-                // Write enough lines to trigger multiple rotations beyond maxFiles=5.
-                for (int i = 0; i < 45; i++)
-                    logger2.Log(LogLevel.Information, $"rotation-payload-line-{i:D2}-" + new string('X', 60));
-
-                logger2.Flush(TimeSpan.FromSeconds(3));
+                logger2.Clear();
+                Assert.IsTrue(File.Exists(activePath));
+                Assert.AreEqual(0L, new FileInfo(activePath).Length);
+                Assert.IsTrue(File.Exists(unrelatedFile), "Clear must never delete unrelated files.");
             }
 
             var logFiles = Directory.GetFiles(dir, "preysense*.log");
-            Assert.IsLessThanOrEqualTo(5, logFiles.Length);
-            Assert.IsTrue(File.Exists(activePath));
-            Assert.IsTrue(File.Exists(Path.Combine(dir, "preysense.1.log")));
-            Assert.IsFalse(File.Exists(Path.Combine(dir, "preysense.5.log")));
+            Assert.HasCount(1, logFiles);
+        }
+        finally
+        {
+            SafeDeleteDir(dir);
+        }
+    }
+
+    [TestMethod]
+    public void BoundedSingleFile_TrimsOldestCompleteEntries_AndPreservesChronologicalOrder()
+    {
+        string dir = CreateTempDir();
+        try
+        {
+            using (var logger = new RollingFileLogger(dir, maxFileBytes: 1200, retainedBytes: 600, rateLimitWindow: TimeSpan.Zero))
+            {
+                for (int i = 0; i < 40; i++)
+                    logger.Log(LogLevel.Information, $"bounded-entry-{i:D2}-" + new string('A', 40));
+                logger.Flush(TimeSpan.FromSeconds(3));
+            }
+
+            string path = Path.Combine(dir, RollingFileLogger.DefaultLogFileName);
+            Assert.IsTrue(File.Exists(path));
+            Assert.IsLessThanOrEqualTo(1200L, new FileInfo(path).Length);
+            string[] lines = File.ReadAllLines(path);
+            Assert.IsTrue(lines.Length > 0);
+            Assert.IsFalse(lines.Any(l => l.Contains("bounded-entry-00-", StringComparison.Ordinal)), "Oldest entries should be trimmed.");
+            Assert.IsTrue(lines[^1].Contains("bounded-entry-39-", StringComparison.Ordinal), "Newest entry should be preserved.");
         }
         finally
         {
@@ -232,7 +264,9 @@ public class AppLoggerTests
             Assert.IsTrue(content.Contains("(suppressed 4 similar)", StringComparison.Ordinal));
 
             logger.Clear();
-            Assert.IsEmpty(Directory.GetFiles(dir, "preysense*.log"));
+            string clearedPath = Path.Combine(dir, RollingFileLogger.DefaultLogFileName);
+            Assert.IsTrue(File.Exists(clearedPath));
+            Assert.AreEqual(0L, new FileInfo(clearedPath).Length);
             Assert.IsEmpty(logger.GetRecentWarningsAndErrors(5));
         }
         finally

@@ -62,4 +62,59 @@ public class AcerEcHidBacklightTests
         Assert.IsFalse(AcerEcHidBacklight.IsAcknowledged(Hex("00 E0 0B 00")));
         Assert.IsFalse(AcerEcHidBacklight.TryParseStatus(Hex("00 E0 0A 00 00 03 01 00 64 00 14 00"), out _));
     }
+
+    [TestMethod]
+    [TestCategory("Hardware")]
+    public void Hardware_ProbeBacklightChannels_ReportsBehavior()
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable("PREYSENSE_RUN_HARDWARE_TESTS"), "1", StringComparison.Ordinal))
+            Assert.Inconclusive("Set PREYSENSE_RUN_HARDWARE_TESTS=1 to run physical hardware tests.");
+
+        using var ec = new AcerEcHidBacklight();
+        using var enek = new PreySense.EnekRgbClient();
+        using var oem = new PreySense.Rgb.OemLightingController();
+        var devices = oem.Discover();
+        string? kbdId = devices.FirstOrDefault(d => string.Equals(d.Kind, "Keyboard", StringComparison.OrdinalIgnoreCase))?.Id;
+
+        bool ecOk = ec.TryGet(out var origStatus);
+        int? origOemBri = kbdId is not null ? oem.TryGetDeviceBrightness(kbdId) : null;
+        Console.WriteLine($"INITIAL: EC_Avail={ec.IsAvailable}, EC_Get={ecOk} (En={origStatus.Enabled}, Bri={origStatus.Brightness}, To={origStatus.TimeoutSeconds}) | OEM_Devices={devices.Count} (KbdId={kbdId ?? "none"}, Bri={origOemBri?.ToString() ?? "null"}) | ENEK_Avail={enek.IsAvailable}");
+        Assert.IsTrue(ec.IsAvailable, "Expected EC HID backlight to be available on PHN16S-71.");
+        Assert.IsTrue(ecOk, "Expected AcerEcHidBacklight.TryGet to succeed.");
+
+        var colors = new[]
+        {
+            System.Drawing.Color.FromArgb(0, 180, 255),
+            System.Drawing.Color.FromArgb(0, 180, 255),
+            System.Drawing.Color.FromArgb(0, 180, 255),
+            System.Drawing.Color.FromArgb(0, 180, 255)
+        };
+
+        try
+        {
+            foreach (int b in new[] { 25, 50, 75, 37, 0, 100 })
+            {
+                bool enekSet = enek.SetZoneColors(colors, (byte)b);
+                Thread.Sleep(50);
+                bool g1 = ec.TryGet(out var s2);
+                int? w2 = kbdId is not null ? oem.TryGetDeviceBrightness(kbdId) : null;
+                Console.WriteLine($"AFTER ENEK SetZoneColors({b}, ok={enekSet}): EC_Get={g1} (En={s2.Enabled}, Bri={s2.Brightness}, To={s2.TimeoutSeconds}) | OEM_Bri={w2?.ToString() ?? "null"}");
+            }
+
+            foreach (int b in new[] { 25, 50, 75, 37, 0, 100 })
+            {
+                bool ecSet = ec.TrySet(b, origStatus.TimeoutSeconds);
+                Thread.Sleep(50);
+                bool g1 = ec.TryGet(out var s3);
+                int? w3 = kbdId is not null ? oem.TryGetDeviceBrightness(kbdId) : null;
+                Console.WriteLine($"AFTER EC TrySet({b}, {origStatus.TimeoutSeconds}, ok={ecSet}): EC_Get={g1} (En={s3.Enabled}, Bri={s3.Brightness}, To={s3.TimeoutSeconds}) | OEM_Bri={w3?.ToString() ?? "null"}");
+            }
+        }
+        finally
+        {
+            ec.TrySet(origStatus.Brightness, origStatus.TimeoutSeconds);
+            if (enek.IsAvailable)
+                enek.SetZoneColors(colors, (byte)Math.Clamp(origStatus.Brightness, 0, 100));
+        }
+    }
 }

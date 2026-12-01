@@ -74,6 +74,27 @@ namespace PreySense.Frontend.Services
         int? ITelemetrySources.ReadRamSpeed() => _memorySpeed.Value;
         string? ITelemetrySources.ReadDisplayGpuName() => DisplayManager.GetPrimaryDisplayGpuName();
         BatteryPowerReading? ITelemetrySources.ReadBatteryPower() => _batteryPowerReader.Read();
+        double? ITelemetrySources.ReadBatteryTemperatureC() =>
+            PreySense.Core.Hardware.EcDiagnosticsReader.TryReadBatteryTemperatureC(PreySense.Core.Hardware.CpuDriverRuntime.Backend, GetSystemModelCached());
+        bool? ITelemetrySources.ReadHybridPowerThrottled() =>
+            PreySense.Core.Hardware.EcDiagnosticsReader.TryReadHybridPowerThrottled(PreySense.Core.Hardware.CpuDriverRuntime.Backend);
+
+        private string? _cachedSystemModel;
+        private string GetSystemModelCached()
+        {
+            if (_cachedSystemModel is not null) return _cachedSystemModel;
+            try
+            {
+                using var searcher = new System.Management.ManagementObjectSearcher("SELECT Model FROM Win32_ComputerSystem");
+                foreach (var obj in searcher.Get())
+                {
+                    _cachedSystemModel = obj["Model"]?.ToString() ?? string.Empty;
+                    break;
+                }
+            }
+            catch { }
+            return _cachedSystemModel ??= string.Empty;
+        }
         NvidiaGpuControl.Metrics ITelemetrySources.ReadGpu(TelemetryMetrics metrics)
         {
             // Read Windows' cached power data before touching NVAPI/NVML or even
@@ -403,6 +424,11 @@ namespace PreySense.Frontend.Services
                     LightingEngine.SetIdleTimeoutSeconds(_kbdTimeoutSeconds);
             }
         }
+
+        public bool TryGetKeyboardBacklightStatus(out PreySense.Core.Hardware.AcerEcHidBacklight.Status status) =>
+            _wmi.TryGetEcHidKeyboardStatus(out status);
+
+        public void NoteKeyboardBrightness(byte brightness) => _wmi.NoteBrightness(brightness);
 
         public int GetUsbChargingLevel() => _wmi.GetUsbChargingLevel();
         public void SetUsbChargingLevel(int percent) => _wmi.SetUsbChargingLevel(percent);

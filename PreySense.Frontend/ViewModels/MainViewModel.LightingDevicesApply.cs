@@ -90,7 +90,12 @@ public partial class MainViewModel
                         // The four-zone editor owns this keyboard through Lighting.Keyboard. An old
                         // device profile must not overwrite the settings just restored by that path.
                         if (ShouldSkipDeviceForLegacyEditor(device, useLegacyEditors)) continue;
-                        var settings = profiles.TryGetValue(device.Id, out var saved) ? saved : new DeviceLightingConfig();
+                        var settings = profiles.TryGetValue(device.Id, out var saved)
+                            ? saved
+                            : new DeviceLightingConfig
+                            {
+                                Brightness = device.Kind == "Keyboard" ? lighting.Keyboard.Brightness : 100
+                            };
                         try
                         {
                             hardware.ApplyLightingDevice(device.Id, ModeKeyLighting.ResolveForApply(settings, ActivePowerMode, lighting.PowerModeColors, lighting.ModeBrightness));

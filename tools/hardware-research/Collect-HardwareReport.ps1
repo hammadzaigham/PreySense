@@ -1498,7 +1498,17 @@ public static class PreySenseEcProbe
             {
                 if (table132[i] != second[i]) { coherent = false; break; }
             }
-            detail = string.Format("ITE EC2I 0x{0:X2}/0x{1:X2} ChipID=0x{2:X4}", idxPort, datPort, chipId);
+            byte[] extra = new byte[6];
+            bool hasBacklight =
+                ReadXramByte(h, idxPort, datPort, 0x0548, out extra[0]) &&
+                ReadXramByte(h, idxPort, datPort, 0x032F, out extra[1]) &&
+                ReadXramByte(h, idxPort, datPort, 0x0F44, out extra[2]) &&
+                ReadXramByte(h, idxPort, datPort, 0x05F2, out extra[3]) &&
+                ReadXramByte(h, idxPort, datPort, 0x0A0A, out extra[4]) &&
+                ReadXramByte(h, idxPort, datPort, 0x0561, out extra[5]);
+            detail = string.Format("ITE EC2I 0x{0:X2}/0x{1:X2} ChipID=0x{2:X4}", idxPort, datPort, chipId) +
+                (hasBacklight ? string.Format(" KBD(0x0548=0x{0:X2},step={1},pwm={2}%,to={3}s,rem={4}s,0x0561=0x{5:X2})",
+                    extra[0], extra[1], extra[2], extra[3], extra[4], extra[5]) : "");
             return true;
         }
         finally

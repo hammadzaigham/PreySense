@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -1487,5 +1487,161 @@
     <value>Optimus'tan farklı olarak Yalnızca iGPU, uygulamaların NVIDIA GPU'yu kullanmasını veya uyandırmasını önlemek için onu Windows'ta devre dışı bırakır ve pil ömrünü uzatabilir.
 
 NVIDIA GPU'ya bağlı harici ekranların bağlantısı kesilebilir. Yeniden başlatmadan GPU'yu yeniden etkinleştirmek için Auto'yu seçin.</value>
+  </data>
+  <data name="Diag_Label_DdsMux" xml:space="preserve">
+    <value>DDS / BIOS MUX</value>
+  </data>
+  <data name="Diag_Label_UmasFlag" xml:space="preserve">
+    <value>UMAS Bayrağı (Salt Okunur)</value>
+  </data>
+  <data name="Diag_Label_EcVgaf" xml:space="preserve">
+    <value>EC dGPU Güç Durumu (VGAF)</value>
+  </data>
+  <data name="Diag_Section_CpuPower" xml:space="preserve">
+    <value>CPU ve Güç Sınırları</value>
+  </data>
+  <data name="Diag_Label_DetectedAdapter" xml:space="preserve">
+    <value>Algılanan Adaptör Gücü</value>
+  </data>
+  <data name="Diag_Label_AvailableGpuModes" xml:space="preserve">
+    <value>Kullanılabilir Modlar</value>
+  </data>
+  <data name="Diag_Label_CoolBoost" xml:space="preserve">
+    <value>CoolBoost</value>
+  </data>
+  <data name="Diag_Label_DisplayPanel" xml:space="preserve">
+    <value>Ekran Paneli</value>
+  </data>
+  <data name="Diag_Label_CoolingVariant" xml:space="preserve">
+    <value>Soğutma Varyantı</value>
+  </data>
+  <data name="Diag_Label_BatteryVoltageCurrent" xml:space="preserve">
+    <value>Voltaj / Akım</value>
+  </data>
+  <data name="Diag_Section_BatteryAc" xml:space="preserve">
+    <value>Pil ve AC Adaptörü</value>
+  </data>
+  <data name="Diag_Label_EcRequestedLimits" xml:space="preserve">
+    <value>EC Tarafından İstenen PL1 / PL2</value>
+  </data>
+  <data name="Diag_Label_ActiveFanStage" xml:space="preserve">
+    <value>Etkin Fabrika Fan Aşaması</value>
+  </data>
+  <data name="Diag_Section_GpuDisplay" xml:space="preserve">
+    <value>GPU ve Ekran</value>
+  </data>
+  <data name="Diag_Label_EnforcedLimits" xml:space="preserve">
+    <value>Uygulanan PL1 / PL2</value>
+  </data>
+  <data name="Diag_Label_ConfiguredLimits" xml:space="preserve">
+    <value>Yapılandırılmış PL1 / PL2 / Tau</value>
+  </data>
+  <data name="Diag_Label_Sku" xml:space="preserve">
+    <value>SKU</value>
+  </data>
+  <data name="Diag_Label_BatteryHealth" xml:space="preserve">
+    <value>Pil Sağlığı</value>
+  </data>
+  <data name="Hybrid_Throttle" xml:space="preserve">
+    <value>Hibrit Kısıtlama</value>
+  </data>
+  <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
+    <value>Doğrulanmış Sıcaklıklar</value>
+  </data>
+  <data name="Diag_Label_SupportedTauRange" xml:space="preserve">
+    <value>Desteklenen Tau Aralığı</value>
+  </data>
+  <data name="Diag_Label_BrightnessSync" xml:space="preserve">
+    <value>Parlaklık Senkronizasyonu</value>
+  </data>
+  <data name="Diag_Label_HybridThrottle" xml:space="preserve">
+    <value>Hibrit Güç Kısıtlaması</value>
+  </data>
+  <data name="Diag_Label_CycleCount" xml:space="preserve">
+    <value>Döngü Sayısı</value>
+  </data>
+  <data name="Diag_Label_Vbios" xml:space="preserve">
+    <value>vBIOS Sürümü</value>
+  </data>
+  <data name="Battery_Temp" xml:space="preserve">
+    <value>Pil Sıcaklığı</value>
+  </data>
+  <data name="Diag_Label_ConfiguredBrightness" xml:space="preserve">
+    <value>Yapılandırılmış RGB Parlaklığı</value>
+  </data>
+  <data name="Diag_Label_LiveFanTable" xml:space="preserve">
+    <value>Canlı Fan Tablosu Doğrulaması</value>
+  </data>
+  <data name="Diag_Label_BacklightTimeout" xml:space="preserve">
+    <value>Arka Aydınlatma Zaman Aşımı</value>
+  </data>
+  <data name="Diag_Label_LightingDevices" xml:space="preserve">
+    <value>Aydınlatma Cihazları</value>
+  </data>
+  <data name="Diag_Label_CurrentGpuMode" xml:space="preserve">
+    <value>Geçerli GPU Modu</value>
+  </data>
+  <data name="Diag_Label_PowerInterfaces" xml:space="preserve">
+    <value>Güç Sınırı Arayüzleri</value>
+  </data>
+  <data name="Diag_Label_MeasuredMaxRpm" xml:space="preserve">
+    <value>Ölçülen Maks. RPM (CPU / GPU)</value>
+  </data>
+  <data name="Diag_Label_CellVoltages" xml:space="preserve">
+    <value>Hücre Voltajları</value>
+  </data>
+  <data name="Diag_Section_LightingEc" xml:space="preserve">
+    <value>Aydınlatma ve Gömülü Denetleyici</value>
+  </data>
+  <data name="Diag_Label_BatteryTemp" xml:space="preserve">
+    <value>Pil Sıcaklığı</value>
+  </data>
+  <data name="Diag_Label_EcFirmware" xml:space="preserve">
+    <value>EC Donanım Yazılımı</value>
+  </data>
+  <data name="Diag_Label_GpuPowerRange" xml:space="preserve">
+    <value>GPU Güç Aralığı</value>
+  </data>
+  <data name="Diag_Label_GpuPowerLimits" xml:space="preserve">
+    <value>Fabrika / Yapılandırılmış / Uygulanan</value>
+  </data>
+  <data name="Diag_Label_Motherboard" xml:space="preserve">
+    <value>Anakart</value>
+  </data>
+  <data name="Diag_Label_FactoryMaxRpm" xml:space="preserve">
+    <value>Fabrika Maks. RPM (CPU / GPU)</value>
+  </data>
+  <data name="Diag_Label_SupportedPl1Pl2Range" xml:space="preserve">
+    <value>Desteklenen PL1 / PL2 Aralığı</value>
+  </data>
+  <data name="Diag_Label_CpuBoostPolicy" xml:space="preserve">
+    <value>CPU Boost İlkesi</value>
+  </data>
+  <data name="Diag_Label_EcChip" xml:space="preserve">
+    <value>EC Çip Kimliği</value>
+  </data>
+  <data name="Diag_Label_EcBrightness" xml:space="preserve">
+    <value>EC Tarafından Bildirilen Parlaklık</value>
+  </data>
+  <data name="Diag_Label_RefreshRates" xml:space="preserve">
+    <value>Desteklenen Yenileme Hızları</value>
+  </data>
+  <data name="Diag_Label_BatteryCapacity" xml:space="preserve">
+    <value>Tasarım / Tam Şarj Kapasitesi</value>
+  </data>
+  <data name="Diag_Label_FanBackend" xml:space="preserve">
+    <value>Fan Kontrol Arka Ucu</value>
+  </data>
+  <data name="Diag_Label_ConfiguredAdapterLimit" xml:space="preserve">
+    <value>Yapılandırılmış Adaptör Sınırı</value>
+  </data>
+  <data name="Diag_Label_EcAccess" xml:space="preserve">
+    <value>EC Erişim Mekanizması</value>
+  </data>
+  <data name="Diag_Label_ReferenceSource" xml:space="preserve">
+    <value>Fabrika Referans Kaynağı</value>
+  </data>
+  <data name="Diag_Section_FansThermal" xml:space="preserve">
+    <value>Fanlar ve Termal</value>
   </data>
 </root>

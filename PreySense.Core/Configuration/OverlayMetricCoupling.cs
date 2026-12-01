@@ -32,9 +32,11 @@ public static class OverlayMetricCoupling
         new("Memory", "Mem", "Memory", "Memory"),
         new("Memory Speed", "MemClk", "Memory Speed", "Memory Speed"),
         new("Fan Speed", "Fan", "Fan Speed", "Fan Speed"),
+        new("Battery Temp", "Bat", "Battery Temp", "None"),
+        new("Hybrid Throttle", "Hyb", "Hybrid Throttle", "None"),
     ];
 
-    public static bool SupportsGraph(Couple couple) => couple.Id is not ("None" or "PerfCap");
+    public static bool SupportsGraph(Couple couple) => couple.Id is not ("None" or "PerfCap" or "Hybrid Throttle");
 
     public static Couple Resolve(OverlaySlotConfig slot)
     {

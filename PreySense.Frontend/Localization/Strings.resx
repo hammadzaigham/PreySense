@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -1487,5 +1487,161 @@
     <value>Unlike Optimus, iGPU Only disables the NVIDIA GPU in Windows to prevent applications from using or waking it, potentially improving battery life.
 
 External displays connected to the NVIDIA GPU may disconnect. Select Auto to re-enable the GPU without restarting.</value>
+  </data>
+  <data name="Diag_Label_DdsMux" xml:space="preserve">
+    <value>DDS / BIOS MUX</value>
+  </data>
+  <data name="Diag_Label_UmasFlag" xml:space="preserve">
+    <value>UMAS Flag (Read-Only)</value>
+  </data>
+  <data name="Diag_Label_EcVgaf" xml:space="preserve">
+    <value>EC dGPU Power State (VGAF)</value>
+  </data>
+  <data name="Diag_Section_CpuPower" xml:space="preserve">
+    <value>CPU &amp; Power Limits</value>
+  </data>
+  <data name="Diag_Label_DetectedAdapter" xml:space="preserve">
+    <value>Detected Adapter Wattage</value>
+  </data>
+  <data name="Diag_Label_AvailableGpuModes" xml:space="preserve">
+    <value>Available Modes</value>
+  </data>
+  <data name="Diag_Label_CoolBoost" xml:space="preserve">
+    <value>CoolBoost</value>
+  </data>
+  <data name="Diag_Label_DisplayPanel" xml:space="preserve">
+    <value>Display Panel</value>
+  </data>
+  <data name="Diag_Label_CoolingVariant" xml:space="preserve">
+    <value>Cooling Variant</value>
+  </data>
+  <data name="Diag_Label_BatteryVoltageCurrent" xml:space="preserve">
+    <value>Voltage / Current</value>
+  </data>
+  <data name="Diag_Section_BatteryAc" xml:space="preserve">
+    <value>Battery &amp; AC Adapter</value>
+  </data>
+  <data name="Diag_Label_EcRequestedLimits" xml:space="preserve">
+    <value>EC-Requested PL1 / PL2</value>
+  </data>
+  <data name="Diag_Label_ActiveFanStage" xml:space="preserve">
+    <value>Active Factory Fan Stage</value>
+  </data>
+  <data name="Diag_Section_GpuDisplay" xml:space="preserve">
+    <value>GPU &amp; Display</value>
+  </data>
+  <data name="Diag_Label_EnforcedLimits" xml:space="preserve">
+    <value>Enforced PL1 / PL2</value>
+  </data>
+  <data name="Diag_Label_ConfiguredLimits" xml:space="preserve">
+    <value>Configured PL1 / PL2 / Tau</value>
+  </data>
+  <data name="Diag_Label_Sku" xml:space="preserve">
+    <value>SKU</value>
+  </data>
+  <data name="Diag_Label_BatteryHealth" xml:space="preserve">
+    <value>Battery Health</value>
+  </data>
+  <data name="Hybrid_Throttle" xml:space="preserve">
+    <value>Hybrid Throttle</value>
+  </data>
+  <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
+    <value>Verified Temperatures</value>
+  </data>
+  <data name="Diag_Label_SupportedTauRange" xml:space="preserve">
+    <value>Supported Tau Range</value>
+  </data>
+  <data name="Diag_Label_BrightnessSync" xml:space="preserve">
+    <value>Brightness Synchronization</value>
+  </data>
+  <data name="Diag_Label_HybridThrottle" xml:space="preserve">
+    <value>Hybrid-Power Throttling</value>
+  </data>
+  <data name="Diag_Label_CycleCount" xml:space="preserve">
+    <value>Cycle Count</value>
+  </data>
+  <data name="Diag_Label_Vbios" xml:space="preserve">
+    <value>vBIOS Version</value>
+  </data>
+  <data name="Battery_Temp" xml:space="preserve">
+    <value>Battery Temp</value>
+  </data>
+  <data name="Diag_Label_ConfiguredBrightness" xml:space="preserve">
+    <value>Configured RGB Brightness</value>
+  </data>
+  <data name="Diag_Label_LiveFanTable" xml:space="preserve">
+    <value>Live Fan Table Validation</value>
+  </data>
+  <data name="Diag_Label_BacklightTimeout" xml:space="preserve">
+    <value>Backlight Timeout</value>
+  </data>
+  <data name="Diag_Label_LightingDevices" xml:space="preserve">
+    <value>Lighting Devices</value>
+  </data>
+  <data name="Diag_Label_CurrentGpuMode" xml:space="preserve">
+    <value>Current GPU Mode</value>
+  </data>
+  <data name="Diag_Label_PowerInterfaces" xml:space="preserve">
+    <value>Power-Limit Interfaces</value>
+  </data>
+  <data name="Diag_Label_MeasuredMaxRpm" xml:space="preserve">
+    <value>Measured Max RPM (CPU / GPU)</value>
+  </data>
+  <data name="Diag_Label_CellVoltages" xml:space="preserve">
+    <value>Cell Voltages</value>
+  </data>
+  <data name="Diag_Section_LightingEc" xml:space="preserve">
+    <value>Lighting &amp; Embedded Controller</value>
+  </data>
+  <data name="Diag_Label_BatteryTemp" xml:space="preserve">
+    <value>Battery Temperature</value>
+  </data>
+  <data name="Diag_Label_EcFirmware" xml:space="preserve">
+    <value>EC Firmware</value>
+  </data>
+  <data name="Diag_Label_GpuPowerRange" xml:space="preserve">
+    <value>GPU Power Range</value>
+  </data>
+  <data name="Diag_Label_GpuPowerLimits" xml:space="preserve">
+    <value>Factory / Configured / Enforced</value>
+  </data>
+  <data name="Diag_Label_Motherboard" xml:space="preserve">
+    <value>Motherboard</value>
+  </data>
+  <data name="Diag_Label_FactoryMaxRpm" xml:space="preserve">
+    <value>Factory Max RPM (CPU / GPU)</value>
+  </data>
+  <data name="Diag_Label_SupportedPl1Pl2Range" xml:space="preserve">
+    <value>Supported PL1 / PL2 Range</value>
+  </data>
+  <data name="Diag_Label_CpuBoostPolicy" xml:space="preserve">
+    <value>CPU Boost Policy</value>
+  </data>
+  <data name="Diag_Label_EcChip" xml:space="preserve">
+    <value>EC Chip ID</value>
+  </data>
+  <data name="Diag_Label_EcBrightness" xml:space="preserve">
+    <value>EC-Reported Brightness</value>
+  </data>
+  <data name="Diag_Label_RefreshRates" xml:space="preserve">
+    <value>Supported Refresh Rates</value>
+  </data>
+  <data name="Diag_Label_BatteryCapacity" xml:space="preserve">
+    <value>Design / Full Charge Capacity</value>
+  </data>
+  <data name="Diag_Label_FanBackend" xml:space="preserve">
+    <value>Fan Control Backend</value>
+  </data>
+  <data name="Diag_Label_ConfiguredAdapterLimit" xml:space="preserve">
+    <value>Configured Adapter Limit</value>
+  </data>
+  <data name="Diag_Label_EcAccess" xml:space="preserve">
+    <value>EC Access Mechanism</value>
+  </data>
+  <data name="Diag_Label_ReferenceSource" xml:space="preserve">
+    <value>Factory Reference Source</value>
+  </data>
+  <data name="Diag_Section_FansThermal" xml:space="preserve">
+    <value>Fans &amp; Thermal</value>
   </data>
 </root>

@@ -65,7 +65,9 @@ public readonly record struct TelemetrySnapshot(
     int? FrameProcessId = null,
     string? DisplayGpuName = null,
     ulong? CpuThrottleReasons = null,
-    BatteryPowerReading? BatteryPower = null)
+    BatteryPowerReading? BatteryPower = null,
+    double? BatteryTemperatureC = null,
+    bool? HybridPowerThrottled = null)
 {
     public long EffectiveThermalTicks => ThermalTimestampTicks > 0 ? ThermalTimestampTicks : TimestampTicks;
 

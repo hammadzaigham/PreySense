@@ -27,6 +27,8 @@ public interface ITelemetrySources
     (int? Cpu, int? Gpu) ReadFanRpms(bool cpu, bool gpu);
     NvidiaGpuControl.Metrics ReadGpu(TelemetryMetrics metrics);
     BatteryPowerReading? ReadBatteryPower() => null;
+    double? ReadBatteryTemperatureC() => null;
+    bool? ReadHybridPowerThrottled() => null;
 }
 
 /// <summary>Reads only the physical sources required by the current selection.</summary>
@@ -50,6 +52,8 @@ public static class TelemetryCollector
         var gpu = Wants(TelemetryMetrics.Gpu) ? sources.ReadGpu(metrics & TelemetryMetrics.Gpu) : default;
         string? displayGpu = Wants(TelemetryMetrics.DisplayAdapter) ? sources.ReadDisplayGpuName() : null;
         var batteryPower = Wants(TelemetryMetrics.BatteryPower) ? sources.ReadBatteryPower() : null;
+        double? batteryTempC = Wants(TelemetryMetrics.EcBatteryTemperature) ? sources.ReadBatteryTemperatureC() : null;
+        bool? hybridThrottle = Wants(TelemetryMetrics.EcHybridThrottle) ? sources.ReadHybridPowerThrottled() : null;
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         return TelemetrySnapshot.Empty with
         {
@@ -73,6 +77,8 @@ public static class TelemetryCollector
             VramSpeedMhz = gpu.MemoryClockMhz, GpuThrottleReasons = gpu.ThrottleReasons, GpuInUse = gpu.InUse,
             CpuThrottleReasons = cpuThrottle,
             BatteryPower = batteryPower,
+            BatteryTemperatureC = batteryTempC,
+            HybridPowerThrottled = hybridThrottle,
             BatteryPercent = batteryPower?.BatteryPercent ?? float.NaN,
             IsAcConnected = batteryPower?.IsAcConnected ?? false,
             PowerSource = batteryPower is { } bp ? (bp.IsAcConnected ? PowerSourceKind.Ac : PowerSourceKind.Battery) : PowerSourceKind.Ac

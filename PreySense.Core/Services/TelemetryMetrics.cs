@@ -33,7 +33,9 @@ public enum TelemetryMetrics
     DisplayAdapter = 1 << 24,
     CpuThrottleReasons = 1 << 25,
     BatteryPower = 1 << 26,
-    Hardware = 0x7FFFFF | DisplayAdapter | CpuThrottleReasons | BatteryPower,
+    EcBatteryTemperature = 1 << 27,
+    EcHybridThrottle = 1 << 28,
+    Hardware = 0x7FFFFF | DisplayAdapter | CpuThrottleReasons | BatteryPower | EcBatteryTemperature | EcHybridThrottle,
     All = Hardware | FrameRate
 }
 
@@ -57,6 +59,8 @@ public static class TelemetrySelection
         "PerfCap Reason" or "Throttle Reason" => TelemetryMetrics.CpuThrottleReasons,
         "Memory" => TelemetryMetrics.RamUsage,
         "Memory Speed" => TelemetryMetrics.RamSpeed,
+        "Battery Temp" => TelemetryMetrics.EcBatteryTemperature,
+        "Hybrid Throttle" => TelemetryMetrics.EcHybridThrottle,
         _ => TelemetryMetrics.None
     };
 

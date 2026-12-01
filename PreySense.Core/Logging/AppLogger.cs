@@ -22,13 +22,13 @@ namespace PreySense
     }
 
     /// <summary>
-    /// Bounded, asynchronous, rolling file logger with privacy sanitization and rate limiting.
+    /// Bounded, asynchronous, single-file logger with privacy sanitization and rate limiting.
     /// </summary>
     public sealed class RollingFileLogger : IDisposable
     {
         public const string DefaultLogFileName = "preysense.log";
-        public const long DefaultMaxFileBytes = 2 * 1024 * 1024;
-        public const int DefaultMaxFiles = 5;
+        public const long DefaultMaxFileBytes = 20L * 1024 * 1024;
+        public const long DefaultRetainedBytes = 10L * 1024 * 1024;
         public const int DefaultQueueCapacity = 2048;
 
         private readonly record struct LogEntry(DateTimeOffset TimestampUtc, LogLevel Level, string Message);
@@ -42,7 +42,7 @@ namespace PreySense
         private readonly string _primaryDirectory;
         private readonly string? _fallbackDirectory;
         private readonly long _maxFileBytes;
-        private readonly int _maxFiles;
+        private readonly long _retainedBytes;
         private readonly TimeSpan _flushInterval;
         private readonly TimeSpan _rateLimitWindow;
         private readonly Func<DateTimeOffset> _utcNow;
@@ -65,12 +65,13 @@ namespace PreySense
         private int _minimumLevel = (int)LogLevel.Information;
         private int _disposed;
         private bool _fileSinkDisabled;
+        private bool _legacyLogsConsolidated;
 
         public RollingFileLogger(
             string primaryDirectory,
             string? fallbackDirectory = null,
             long maxFileBytes = DefaultMaxFileBytes,
-            int maxFiles = DefaultMaxFiles,
+            long retainedBytes = DefaultRetainedBytes,
             int queueCapacity = DefaultQueueCapacity,
             TimeSpan? flushInterval = null,
             TimeSpan? rateLimitWindow = null,
@@ -82,8 +83,8 @@ namespace PreySense
             _primaryDirectory = primaryDirectory;
             _fallbackDirectory = string.IsNullOrWhiteSpace(fallbackDirectory) ? null : fallbackDirectory;
             _activeDirectory = _primaryDirectory;
-            _maxFileBytes = Math.Max(256, maxFileBytes);
-            _maxFiles = Math.Max(1, maxFiles);
+            _maxFileBytes = Math.Max(512, maxFileBytes);
+            _retainedBytes = Math.Clamp(retainedBytes, 256, _maxFileBytes);
             _flushInterval = flushInterval ?? TimeSpan.FromMilliseconds(150);
             _rateLimitWindow = rateLimitWindow ?? TimeSpan.FromSeconds(10);
             _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
@@ -208,11 +209,11 @@ namespace PreySense
                 lock (_recentGate)
                     _recentIssues.Clear();
 
-                DeleteLogFilesInDirectory(ActiveDirectory);
+                TruncateLogFileInDirectory(ActiveDirectory);
                 if (!string.IsNullOrWhiteSpace(_fallbackDirectory) &&
                     !string.Equals(_fallbackDirectory, ActiveDirectory, StringComparison.OrdinalIgnoreCase))
                 {
-                    DeleteLogFilesInDirectory(_fallbackDirectory);
+                    TruncateLogFileInDirectory(_fallbackDirectory);
                 }
             }
             catch
@@ -377,8 +378,8 @@ namespace PreySense
             if (_writer is not null)
             {
                 if (_currentFileBytes > 0 && _currentFileBytes + incomingBytes > _maxFileBytes)
-                    RotateFiles();
-                return _writer is not null || OpenWriter();
+                    TrimOldestEntries(Path.Combine(ActiveDirectory, DefaultLogFileName));
+                return _writer is not null || OpenWriter(incomingBytes);
             }
 
             return OpenWriter(incomingBytes);
@@ -393,18 +394,15 @@ namespace PreySense
                     string dir = ActiveDirectory;
                     Directory.CreateDirectory(dir);
                     string path = Path.Combine(dir, DefaultLogFileName);
+                    ConsolidateLegacyLogsOnce(dir, path);
 
                     if (File.Exists(path))
                     {
                         long existingLen = new FileInfo(path).Length;
                         if (existingLen > 0 && existingLen + incomingBytes > _maxFileBytes)
-                        {
-                            RotateFiles();
-                        }
+                            TrimOldestEntries(path);
                         else
-                        {
                             _currentFileBytes = existingLen;
-                        }
                     }
                     else
                     {
@@ -450,39 +448,60 @@ namespace PreySense
             return true;
         }
 
-        private void RotateFiles()
+        private void TrimOldestEntries(string path)
         {
             CloseWriterNoThrow();
-            string dir = ActiveDirectory;
-            string basePath = Path.Combine(dir, DefaultLogFileName);
-
             try
             {
-                if (_maxFiles <= 1)
+                if (!File.Exists(path))
                 {
-                    if (File.Exists(basePath))
-                        File.Delete(basePath);
                     _currentFileBytes = 0;
                     return;
                 }
 
-                int maxArchiveIndex = _maxFiles - 1;
-                string oldestArchive = GetArchivePath(dir, maxArchiveIndex);
-                if (File.Exists(oldestArchive))
-                    File.Delete(oldestArchive);
-
-                for (int i = maxArchiveIndex - 1; i >= 1; i--)
+                long length = new FileInfo(path).Length;
+                if (length <= _retainedBytes)
                 {
-                    string src = GetArchivePath(dir, i);
-                    string dst = GetArchivePath(dir, i + 1);
-                    if (File.Exists(src))
-                        File.Move(src, dst, overwrite: true);
+                    _currentFileBytes = length;
+                    return;
                 }
 
-                if (File.Exists(basePath))
-                    File.Move(basePath, GetArchivePath(dir, 1), overwrite: true);
+                long startOffset = Math.Max(0, length - _retainedBytes);
+                byte[] tail;
+                using (var reader = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    reader.Seek(startOffset, SeekOrigin.Begin);
+                    // Advance past the next newline so we never split a UTF-8 character or log line.
+                    if (startOffset > 0)
+                    {
+                        int b;
+                        while ((b = reader.ReadByte()) != -1)
+                        {
+                            if (b == '\n')
+                                break;
+                        }
+                    }
 
-                _currentFileBytes = 0;
+                    long remaining = reader.Length - reader.Position;
+                    tail = new byte[Math.Max(0, remaining)];
+                    int readTotal = 0;
+                    while (readTotal < tail.Length)
+                    {
+                        int n = reader.Read(tail, readTotal, tail.Length - readTotal);
+                        if (n == 0) break;
+                        readTotal += n;
+                    }
+                    if (readTotal < tail.Length)
+                        Array.Resize(ref tail, readTotal);
+                }
+
+                using (var writer = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.ReadWrite))
+                {
+                    writer.Write(tail, 0, tail.Length);
+                    writer.Flush();
+                }
+
+                _currentFileBytes = tail.Length;
             }
             catch
             {
@@ -490,19 +509,90 @@ namespace PreySense
             }
         }
 
-        private static string GetArchivePath(string directory, int index) =>
-            Path.Combine(directory, $"preysense.{index}.log");
+        private void ConsolidateLegacyLogsOnce(string dir, string activeLogPath)
+        {
+            if (_legacyLogsConsolidated)
+                return;
+            _legacyLogsConsolidated = true;
 
-        private static void DeleteLogFilesInDirectory(string directory)
+            try
+            {
+                var sources = new List<string>();
+                string legacyDir = Path.Combine(dir, "logs");
+                if (Directory.Exists(legacyDir))
+                {
+                    // Collect archived preysense.<n>.log from oldest to newest, then preysense.log.
+                    var numbered = new List<(int Index, string Path)>();
+                    foreach (string file in Directory.EnumerateFiles(legacyDir, "preysense.*.log"))
+                    {
+                        string stem = Path.GetFileNameWithoutExtension(file);
+                        if (stem.Length > "preysense.".Length && int.TryParse(stem.AsSpan("preysense.".Length), out int idx))
+                            numbered.Add((idx, file));
+                    }
+                    numbered.Sort((a, b) => b.Index.CompareTo(a.Index));
+                    foreach (var item in numbered)
+                        sources.Add(item.Path);
+
+                    string legacyCurrent = Path.Combine(legacyDir, DefaultLogFileName);
+                    if (File.Exists(legacyCurrent))
+                        sources.Add(legacyCurrent);
+                }
+
+                // Also consolidate any rotated preysense.<n>.log or debug.log directly in dir.
+                var rootNumbered = new List<(int Index, string Path)>();
+                foreach (string file in Directory.EnumerateFiles(dir, "preysense.*.log"))
+                {
+                    string stem = Path.GetFileNameWithoutExtension(file);
+                    if (stem.Length > "preysense.".Length && int.TryParse(stem.AsSpan("preysense.".Length), out int idx))
+                        rootNumbered.Add((idx, file));
+                }
+                rootNumbered.Sort((a, b) => b.Index.CompareTo(a.Index));
+                foreach (var item in rootNumbered)
+                    sources.Add(item.Path);
+
+                string legacyDebug = Path.Combine(dir, "debug.log");
+                if (File.Exists(legacyDebug))
+                    sources.Add(legacyDebug);
+
+                if (sources.Count == 0)
+                    return;
+
+                using (var target = new FileStream(activeLogPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
+                {
+                    foreach (string src in sources)
+                    {
+                        try
+                        {
+                            using (var input = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                                input.CopyTo(target);
+                            File.Delete(src);
+                        }
+                        catch { }
+                    }
+                }
+
+                if (Directory.Exists(legacyDir) && !Directory.EnumerateFileSystemEntries(legacyDir).Any())
+                {
+                    try { Directory.Delete(legacyDir); } catch { }
+                }
+            }
+            catch { }
+        }
+
+        private static void TruncateLogFileInDirectory(string directory)
         {
             if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory))
                 return;
 
-            foreach (string file in Directory.EnumerateFiles(directory, "preysense*.log"))
+            string path = Path.Combine(directory, DefaultLogFileName);
+            if (!File.Exists(path))
+                return;
+
+            try
             {
-                try { File.Delete(file); }
-                catch { }
+                using var stream = new FileStream(path, FileMode.Truncate, FileAccess.Write, FileShare.ReadWrite);
             }
+            catch { }
         }
 
         private void CloseWriterNoThrow()
@@ -575,11 +665,10 @@ namespace PreySense
     public static class AppLogger
     {
         private static readonly RollingFileLogger Instance = new(
-            primaryDirectory: Path.Combine(ConfigurationService.DefaultConfigDirectory, "logs"),
+            primaryDirectory: ConfigurationService.DefaultConfigDirectory,
             fallbackDirectory: Path.Combine(
                 Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "PreySense",
-                "logs"));
+                "PreySense"));
 
         public static string LogDirectory => Instance.ActiveDirectory;
 

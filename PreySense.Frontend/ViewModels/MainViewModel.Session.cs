@@ -232,13 +232,18 @@ namespace PreySense.Frontend.ViewModels
                         ? ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex)
                         : ProfileManager.SourceProfileMode(AcPowerModeIndex);
 
-                    if (!string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase))
-                        ApplySavedLighting();
-                    restoreWarning = ApplyPersistedHardwareSettings(mode);
+                    bool isStartup = string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase);
+                    restoreWarning = ApplyPersistedHardwareSettings(mode, applyKbdTimeout: isStartup);
                     if (_hw.TryGetPowerMode(out byte confirmedMode)) mode = confirmedMode;
-                    if (string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase))
+                    if (isStartup)
                         ApplyStartupBatteryRefreshRate();
                 });
+
+                if (source != PowerSourceKind.Unknown && !string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase))
+                {
+                    await ApplySavedLightingAsync();
+                    await Task.Run(() => _hw.SetKbdBacklightTimeoutSeconds(KbdTimeoutSeconds));
+                }
 
                 if (string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase) && OverlayBridge.ShouldRun)
                     await _dispatcher.InvokeAsync(OverlayBridge.StartIfNeeded);
@@ -283,7 +288,7 @@ namespace PreySense.Frontend.ViewModels
                 await _gameLaunchWatcher.RecheckForegroundAfterResumeAsync();
         }
 
-        private string ApplyPersistedHardwareSettings(byte? modeOverride = null)
+        private string ApplyPersistedHardwareSettings(byte? modeOverride = null, bool applyKbdTimeout = true)
         {
             byte mode = modeOverride ?? ActivePowerMode;
             var failures = new System.Collections.Generic.List<string>();
@@ -299,7 +304,8 @@ namespace PreySense.Frontend.ViewModels
             _hw.SetBatteryChargeLimit(IsBatteryLimitEnabled ? 1 : 0);
             try { ApplyUsbChargingCutoff(_usbChargingCutoffPercent); }
             catch (Exception ex) { failures.Add(ex.Message); }
-            _hw.SetKbdBacklightTimeoutSeconds(KbdTimeoutSeconds);
+            if (applyKbdTimeout)
+                _hw.SetKbdBacklightTimeoutSeconds(KbdTimeoutSeconds);
             ApplyPersistedLcdOverdrive();
             string warning = string.Join("; ", failures);
             if (failures.Count > 0) AppLogger.Log("Settings restore partial: " + warning);

@@ -156,6 +156,15 @@ namespace PreySense.Core.Services
             return true;
         }
         public void SetKbdBacklightTimeoutSeconds(int seconds) { }
+        public PreySense.Core.Hardware.AcerEcHidBacklight.Status? MockKeyboardBacklightStatus { get; set; }
+        public byte? NotedKeyboardBrightness { get; private set; }
+        public bool TryGetKeyboardBacklightStatus(out PreySense.Core.Hardware.AcerEcHidBacklight.Status status)
+        {
+            if (MockKeyboardBacklightStatus is { } s) { status = s; return true; }
+            status = default;
+            return false;
+        }
+        public void NoteKeyboardBrightness(byte brightness) => NotedKeyboardBrightness = brightness;
         public int GetUsbChargingLevel() => _mockUsbCharging;
         public void SetUsbChargingLevel(int percent) => _mockUsbCharging = percent;
 

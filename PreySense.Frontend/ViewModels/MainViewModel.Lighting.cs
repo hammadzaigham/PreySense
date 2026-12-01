@@ -317,7 +317,9 @@ namespace PreySense.Frontend.ViewModels
                 }
 
                 int current = KeyboardBrightnessForFn(lighting, keyboardDevice);
-                int next = StepFnBrightness(current, delta);
+                int next = TryReadFnHardwareBrightness(delta, current, out int confirmed)
+                    ? confirmed
+                    : StepFnBrightness(current, delta);
                 _isSyncingRgbBrightness = true;
                 RgbBrightness = next;
                 _isSyncingRgbBrightness = false;
@@ -332,6 +334,21 @@ namespace PreySense.Frontend.ViewModels
                 DiagnosticMessage = $"Keyboard Brightness: {next}%";
                 AppLogger.Log($"TurboKey: Fn brightness {next}% saved");
             });
+        }
+
+        internal bool TryReadFnHardwareBrightness(int delta, int fallbackCurrent, out int confirmed)
+        {
+            confirmed = fallbackCurrent;
+            if (!_hw.TryGetKeyboardBacklightStatus(out var ecStatus))
+                return false;
+            if (ecStatus.Brightness is < 0 or > 100)
+                return false;
+            // If the keyboard is idle-dimmed off (Enabled=false, Brightness=0) while pressing Fn Up,
+            // do not treat idle-off as 0%; fall back to stepping from the last confirmed value.
+            if (!ecStatus.Enabled && ecStatus.Brightness == 0 && delta > 0)
+                return false;
+            confirmed = ecStatus.Brightness;
+            return true;
         }
 
         private Task? _fnKeyboardBrightnessSave;
@@ -577,11 +594,15 @@ namespace PreySense.Frontend.ViewModels
             return RestoreExtendedLightingAfterAsync(keyboardStartup);
         }
 
-        private void ApplySavedLighting()
+        public bool TryGetKeyboardBacklightStatusForDiagnostics(out PreySense.Core.Hardware.AcerEcHidBacklight.Status status) =>
+            _hw.TryGetKeyboardBacklightStatus(out status);
+
+        internal Task ApplySavedLightingAsync()
         {
-            if (_dispatcher.CheckAccess())
-                _ = RestoreExtendedLightingAfterAsync(QueueLighting(LightingWork.Keyboard | LightingWork.Cover));
-            else _dispatcher.BeginInvoke(() => ApplySavedLighting());
+            if (_disposed) return Task.CompletedTask;
+            if (_dispatcher != null && !_dispatcher.CheckAccess())
+                return _dispatcher.InvokeAsync(ApplySavedLightingAsync).Task.Unwrap();
+            return RestoreExtendedLightingAfterAsync(QueueLighting(LightingWork.Keyboard | LightingWork.Cover));
         }
 
         public void LoadRgbSettings(PreySenseConfig? initialConfig = null)
@@ -591,6 +612,9 @@ namespace PreySense.Frontend.ViewModels
             {
                 var lighting = (initialConfig ?? PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent()).Lighting;
                 var kbd = lighting.Keyboard;
+                bool isModeEffect = string.Equals(kbd.EffectTag, "MODE", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(kbd.EffectTag, "HW:Mode", StringComparison.OrdinalIgnoreCase);
+                _hw.NoteKeyboardBrightness((byte)Math.Clamp(isModeEffect ? lighting.ModeBrightness : SnapBrightness(kbd.Brightness), 0, 100));
                 LoadKeyboardModeColors(lighting.PowerModeColors);
                 _keyboardLightingDirection = kbd.Direction;
                 OnPropertyChanged(nameof(KeyboardLightingDirection));

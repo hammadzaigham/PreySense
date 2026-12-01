@@ -183,6 +183,8 @@ Use `Motion` for shared feedback and `WindowTransition` for window content. Appl
 
 ## 7. Maintenance and review
 
+- **Hardware Diagnostics**: Organize `DiagnosticsWindow` into collapsible `Expander` sections (`System Information` expanded by default; `CPU & Power Limits`, `GPU & Display`, `Fans & Thermal`, `Battery & AC Adapter`, `Lighting & Embedded Controller`, and `Initialization Failures` collapsed by default, with `Initialization Failures` auto-expanded when failures exist). Preserve section expansion state across automatic refreshes, display structured label/value rows (never serialized diagnostic strings), keep `Logging` and `Copy Report` accessible, and clamp window height to monitor work-area bounds with vertical scrolling.
+
 Use `AGENTS.md` for engineering rules, the Frontend README for ownership conventions, the Localization README for resources, `docs/configuration_json.md` for persistence, and `docs/engineering-references.md` for upstream research. Do not duplicate those documents here. Preserve hardware safety, session restoration, debounced writes and deterministic cleanup.
 
 Scale review to the change. A label or styling edit needs a focused build/visual check; shared controls and behavior changes warrant relevant regression tests. Inspect representative Dark, Light and Glass surfaces, localization, DPI, input states and layout as affected. Do not repeat comprehensive captures or performance benchmarks for unrelated edits. Record observed defects and actual verification limits. Update this document when a deliberate design decision changes; remove superseded rules instead of appending development history.

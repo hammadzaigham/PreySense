@@ -58,22 +58,17 @@ public partial class DiagnosticsWindow : Window
         }
     }
 
-    private sealed record CapabilityRowItem(
-        string Label,
-        string StatusText,
-        Brush StatusBrush,
-        string? Details)
-    {
-        public bool HasDetails => !string.IsNullOrWhiteSpace(Details);
-    }
+    private sealed record DiagnosticRowItem(string Label, string Value);
 
     public DiagnosticsWindow()
     {
         InitializeComponent();
+        MaxHeight = Math.Max(420, SystemParameters.WorkArea.Height - 48);
         SyncDebugLoggingFromConfig();
         DataContextChanged += (_, _) => UpdateVmSubscription();
         Loaded += async (_, _) =>
         {
+            MaxHeight = Math.Max(420, SystemParameters.WorkArea.Height - 48);
             UpdateVmSubscription();
             SyncDebugLoggingFromConfig();
             await RefreshDiagnosticsAsync();
@@ -213,16 +208,46 @@ public partial class DiagnosticsWindow : Window
         string? gpuCapSummary = vm.GpuPowerCapState is { } cap
             ? $"{cap.MinimumWatts}–{cap.MaximumWatts} W"
             : null;
+        var modeStates = new (string Name, PreySense.Gpu.GpuModeState State)[]
+        {
+            ("Auto", vm.GpuCapabilities.Auto),
+            ("iGPU Only", vm.GpuCapabilities.IgpuOnly),
+            ("Optimus", vm.GpuCapabilities.Optimus),
+            ("Advanced Optimus", vm.GpuCapabilities.AdvancedOptimus),
+            ("dGPU Only", vm.GpuCapabilities.DgpuOnly)
+        };
+        string? availableModes = string.Join(", ", modeStates
+            .Where(m => m.State.Availability != PreySense.Gpu.GpuModeAvailability.Unsupported)
+            .Select(m => m.Name));
+        if (string.IsNullOrWhiteSpace(availableModes)) availableModes = null;
+
+        int? ecKbdBri = null;
+        bool? ecKbdEnabled = null;
+        if (vm.TryGetKeyboardBacklightStatusForDiagnostics(out var ecKbd))
+        {
+            ecKbdBri = ecKbd.Brightness;
+            ecKbdEnabled = ecKbd.Enabled;
+        }
 
         return new DiagnosticHardwareContext
         {
             IsHardwareTuningEnabled = vm.IsHardwareTuningEnabled,
+            ConfiguredPl1Watts = vm.Pl1Watts > 0 ? vm.Pl1Watts : null,
+            ConfiguredPl2Watts = vm.Pl2Watts > 0 ? vm.Pl2Watts : null,
+            ConfiguredTauSeconds = vm.TauSeconds > 0 ? vm.TauSeconds : null,
+            SupportedPl1Range = $"5–{PreySense.Core.Driver.CpuPowerLimitConfiguration.MaxPowerLimitWatts} W",
+            SupportedPl2Range = $"5–{PreySense.Core.Driver.CpuPowerLimitConfiguration.MaxPowerLimitWatts} W",
+            SupportedTauRange = $"1–{PreySense.Core.Driver.CpuPowerLimitConfiguration.InfiniteTauSliderValue} s",
             IsAdapterPowerLimitAvailable = vm.IsAdapterPowerLimitAvailable,
             IsModeGpuPowerTuningAvailable = vm.IsModeGpuPowerTuningAvailable,
             GpuPowerCapSummary = gpuCapSummary,
+            FactoryGpuPowerLimitWatts = vm.GpuPowerCapState?.UnoverriddenBaselineMilliwatts is int baseMw ? baseMw / 1000 : null,
+            ConfiguredGpuPowerLimitWatts = vm.GpuPowerCapState?.CapMilliwatts is int capMw ? capMw / 1000 : null,
+            EnforcedGpuPowerLimitWatts = vm.GpuPowerCapState?.EnforcedMilliwatts is int enfMw ? enfMw / 1000 : null,
             IsBiosDiscreteGpuActive = vm.IsBiosDiscreteGpuActive,
             ActiveGpuMuxMode = vm.ActiveGpuMuxMode,
             GpuMuxModeName = vm.GpuMuxModeName,
+            AvailableGpuModesSummary = availableModes,
             NvidiaDisplayDisabled = vm.NvidiaDisplayDisabled,
             IsDdsAvailable = vm.IsDdsHardwareSupported ?? (vm.ActiveGpuMuxMode is >= 0 and <= 2 || vm.ShowDdsGpuTiles),
             IsGpuDetectionPending = vm.IsGpuDetectionPending,
@@ -237,15 +262,26 @@ public partial class DiagnosticsWindow : Window
                 _ => null
             },
             LightingDeviceSummaries = lightingSummaries,
+            ConfiguredRgbBrightness = vm.RgbBrightness,
+            BacklightTimeoutSeconds = vm.KbdTimeoutSeconds,
+            EcReportedKeyboardBrightness = ecKbdBri,
+            EcKeyboardBacklightEnabled = ecKbdEnabled,
             FanControlStateSummary = fanDiag.State.ToString(),
-            FanControlDetailsSummary =
-                $"{fanDiag.State}; backend={fanDiag.Backend}; mechanisms=[{fanDiag.SupportedMechanisms}]; " +
-                $"ref={fanDiag.FactoryReferenceSource}; model={fanDiag.DetectedModel}; bios={fanDiag.DetectedBiosVersion}; ec={fanDiag.DetectedEcVersion}; " +
-                $"variant={fanDiag.TableVariant}; fwMax={fanDiag.FirmwareMaxCpuRpm?.ToString() ?? "—"}/{fanDiag.FirmwareMaxGpuRpm?.ToString() ?? "—"}; " +
-                $"measuredMax={fanDiag.MeasuredMaxCpuRpm?.ToString() ?? "—"}/{fanDiag.MeasuredMaxGpuRpm?.ToString() ?? "—"}; " +
-                $"calibration={fanDiag.CalibrationStatus}; rpmEditor={fanDiag.RpmEditorAvailable}; " +
-                $"coolBoost={(fanDiag.CoolBoostSupported ? (fanDiag.CoolBoostEnabled == true ? "On" : "Off") : "Unsupported")}; " +
-                $"nativeTable={fanDiag.NativeFanTableSupported}",
+            FanControlDetailsSummary = fanDiag.Backend.ToString(),
+            FanControlBackend = fanDiag.Backend.ToString(),
+            FanFactoryReferenceSource = fanDiag.FactoryReferenceSource,
+            FanCoolingVariant = fanDiag.TableVariant,
+            FanVariantDetectionSource = fanDiag.FactoryReferenceSource,
+            FanFactoryMaxCpuRpm = fanDiag.FirmwareMaxCpuRpm,
+            FanFactoryMaxGpuRpm = fanDiag.FirmwareMaxGpuRpm,
+            FanMeasuredMaxCpuRpm = fanDiag.MeasuredMaxCpuRpm,
+            FanMeasuredMaxGpuRpm = fanDiag.MeasuredMaxGpuRpm,
+            SupportedFanModes = fanDiag.RpmEditorAvailable ? "Auto, Max, Custom (Curve & Slider)" : "Auto, Max, Custom (Percentage)",
+            CoolBoostSupported = fanDiag.CoolBoostSupported,
+            CoolBoostEnabled = fanDiag.CoolBoostEnabled,
+            LiveFanTableValidationStatus = fanDiag.NativeFanTableSupported ? "Verified (Live EC XRAM)" : "Bundled / Percentage Fallback",
+            CpuTemperatureC = TryParseTempC(vm.CpuTemperatureText),
+            GpuTemperatureC = TryParseTempC(vm.GpuTemperatureText),
             SupportedPerformanceModes = vm.SourceProfileNames.Count > 0
                 ? vm.SourceProfileNames
                 : ProfileManager.BuildProfileNames(vm.SupportedPowerModes),
@@ -255,20 +291,107 @@ public partial class DiagnosticsWindow : Window
 
     private void ApplyReport(HardwareDiagnosticsReport report)
     {
-        TextModel.Text = $"{report.Manufacturer} {report.Model}".Trim();
-        TextBios.Text = report.BiosVersion;
-        TextWindows.Text = report.WindowsVersion;
-        TextAppVersion.Text = $"{report.PreySenseVersion} ({report.CommitRevision})";
-        TextCpu.Text = report.CpuModel;
-        TextGpu.Text = string.Join(", ", report.GpuModels);
-        TextDriver.Text = report.DriverStatus;
-        TextModes.Text = string.Join(", ", report.SupportedPerformanceModes);
+        SystemRowsList.ItemsSource = new DiagnosticRowItem[]
+        {
+            new(LocalizationService.Get("Manufacturer_and_Model"), $"{report.Manufacturer} {report.Model}".Trim()),
+            new(LocalizationService.Get("Diag_Label_Motherboard"), report.Motherboard),
+            new(LocalizationService.Get("Diag_Label_Sku"), report.Sku),
+            new(LocalizationService.Get("BIOS_Version"), report.BiosVersion),
+            new(LocalizationService.Get("Diag_Label_EcFirmware"), report.EcFirmwareVersion),
+            new(LocalizationService.Get("Windows_Version"), report.WindowsVersion),
+            new(LocalizationService.Get("PreySense_Version"), $"{report.PreySenseVersion} ({report.CommitRevision})"),
+            new(LocalizationService.Get("CPU_Model"), report.CpuModel),
+            new(LocalizationService.Get("GPU_Models"), string.Join(", ", report.GpuModels)),
+            new(LocalizationService.Get("Driver_Status"), report.DriverStatus),
+            new(LocalizationService.Get("Supported_Performance_Modes"), string.Join(", ", report.SupportedPerformanceModes))
+        };
 
-        CapabilitiesList.ItemsSource = report.Capabilities.Select(c => new CapabilityRowItem(
-            Label: LocalizeCapabilityLabel(c.Key),
-            StatusText: LocalizeStatus(c.Status),
-            StatusBrush: ResolveStatusBrush(c.Status),
-            Details: c.Details)).ToArray();
+        if (report.CpuPower is { } cpu)
+        {
+            CpuPowerRowsList.ItemsSource = new DiagnosticRowItem[]
+            {
+                new(LocalizationService.Get("Diag_Label_ConfiguredLimits"), $"{FmtW(cpu.ConfiguredPl1Watts)} / {FmtW(cpu.ConfiguredPl2Watts)} / {(cpu.ConfiguredTauSeconds is int t ? $"{t} s" : "—")}"),
+                new(LocalizationService.Get("Diag_Label_EcRequestedLimits"), $"{FmtWD(cpu.EcRequestedPl1Watts)} / {FmtWD(cpu.EcRequestedPl2Watts)}"),
+                new(LocalizationService.Get("Diag_Label_EnforcedLimits"), $"{FmtW(cpu.EnforcedPl1Watts)} / {FmtW(cpu.EnforcedPl2Watts)}"),
+                new(LocalizationService.Get("Diag_Label_CpuBoostPolicy"), cpu.CpuBoostPolicy ?? "—"),
+                new(LocalizationService.Get("Diag_Label_SupportedPl1Pl2Range"), $"{cpu.SupportedPl1Range ?? "—"} / {cpu.SupportedPl2Range ?? "—"}"),
+                new(LocalizationService.Get("Diag_Label_SupportedTauRange"), cpu.SupportedTauRange ?? "—"),
+                new(LocalizationService.Get("Diag_Label_PowerInterfaces"), cpu.AvailableInterfaces ?? "—")
+            };
+        }
+
+        if (report.GpuDisplay is { } gpu)
+        {
+            GpuDisplayRowsList.ItemsSource = new DiagnosticRowItem[]
+            {
+                new(LocalizationService.Get("Diag_Label_CurrentGpuMode"), gpu.CurrentGpuMode ?? "—"),
+                new(LocalizationService.Get("Diag_Label_AvailableGpuModes"), gpu.AvailableModes ?? "—"),
+                new(LocalizationService.Get("Diag_Label_GpuPowerRange"), gpu.GpuPowerRange ?? "—"),
+                new(LocalizationService.Get("Diag_Label_GpuPowerLimits"), $"{FmtW(gpu.FactoryGpuPowerLimitWatts)} / {FmtW(gpu.ConfiguredGpuPowerLimitWatts)} / {FmtW(gpu.EnforcedGpuPowerLimitWatts)}"),
+                new(LocalizationService.Get("Diag_Label_Vbios"), gpu.VbiosVersion ?? "—"),
+                new(LocalizationService.Get("Diag_Label_DdsMux"), $"{gpu.DdsCapability ?? "—"} / {gpu.BiosMuxCapability ?? "—"}"),
+                new(LocalizationService.Get("Diag_Label_EcVgaf"), gpu.EcVgafDgpuActive is bool v ? (v ? "Awake (1)" : "Asleep (0)") : "—"),
+                new(LocalizationService.Get("Diag_Label_DisplayPanel"), gpu.DisplayPanel ?? "—"),
+                new(LocalizationService.Get("Diag_Label_RefreshRates"), gpu.SupportedRefreshRates ?? "—")
+            };
+        }
+
+        if (report.FansThermal is { } fans)
+        {
+            FansThermalRowsList.ItemsSource = new DiagnosticRowItem[]
+            {
+                new(LocalizationService.Get("Diag_Label_FanBackend"), fans.FanControlBackend ?? "—"),
+                new(LocalizationService.Get("Diag_Label_ReferenceSource"), fans.FactoryReferenceSource ?? "—"),
+                new(LocalizationService.Get("Diag_Label_CoolingVariant"), fans.CoolingVariant ?? "—"),
+                new(LocalizationService.Get("Diag_Label_FactoryMaxRpm"), $"{FmtRpm(fans.FactoryMaxCpuRpm)} / {FmtRpm(fans.FactoryMaxGpuRpm)}"),
+                new(LocalizationService.Get("Diag_Label_MeasuredMaxRpm"), $"{FmtRpm(fans.MeasuredMaxCpuRpm)} / {FmtRpm(fans.MeasuredMaxGpuRpm)}"),
+                new(LocalizationService.Get("Diag_Label_ActiveFanStage"), fans.ActiveFanStage is int st ? st.ToString() : "—"),
+                new(LocalizationService.Get("Diag_Label_CoolBoost"), fans.CoolBoostStatus ?? "—"),
+                new(LocalizationService.Get("Diag_Label_LiveFanTable"), fans.LiveFanTableValidationStatus ?? "—"),
+                new(LocalizationService.Get("Diag_Label_VerifiedTemps"), fans.VerifiedTemperaturesSummary ?? "—")
+            };
+        }
+
+        if (report.BatteryAc is { } bat)
+        {
+            BatteryAcRowsList.ItemsSource = new DiagnosticRowItem[]
+            {
+                new(LocalizationService.Get("Diag_Label_DetectedAdapter"), FmtW(bat.DetectedAdapterWatts)),
+                new(LocalizationService.Get("Diag_Label_ConfiguredAdapterLimit"), FmtW(bat.ConfiguredAdapterLimitWatts)),
+                new(LocalizationService.Get("Diag_Label_HybridThrottle"), bat.HybridPowerThrottled is bool ht ? (ht ? "Active" : "Inactive") : "—"),
+                new(LocalizationService.Get("Battery_Charge_Limit"), bat.BatteryChargeLimitPercent is int cl ? $"{cl}%" : "—"),
+                new(LocalizationService.Get("Diag_Label_BatteryCapacity"), $"{FmtMwh(bat.DesignCapacityMwh)} / {FmtMwh(bat.FullChargeCapacityMwh)}"),
+                new(LocalizationService.Get("Diag_Label_BatteryHealth"), bat.BatteryHealthPercent is double hp ? $"{hp:F1}%" : "—"),
+                new(LocalizationService.Get("Diag_Label_BatteryTemp"), bat.BatteryTemperatureC is double bt ? $"{bt:F1} °C" : "—"),
+                new(LocalizationService.Get("Diag_Label_BatteryVoltageCurrent"), $"{(bat.BatteryVoltageMv is int bv ? $"{bv} mV" : "—")} / {(bat.BatteryCurrentMa is int ba ? $"{ba} mA" : "—")}"),
+                new(LocalizationService.Get("Diag_Label_CellVoltages"), bat.CellVoltagesMv is { Count: > 0 } cells ? string.Join(", ", cells.Select(c => $"{c} mV")) : "—"),
+                new(LocalizationService.Get("Diag_Label_CycleCount"), bat.CycleCount is int cc ? cc.ToString() : "—")
+            };
+        }
+
+        if (report.LightingEc is { } lec)
+        {
+            var rows = new List<DiagnosticRowItem>
+            {
+                new(LocalizationService.Get("Diag_Label_EcChip"), lec.EcChipId ?? "—"),
+                new(LocalizationService.Get("Diag_Label_EcAccess"), lec.EcAccessMechanism ?? "—"),
+                new(LocalizationService.Get("Diag_Label_UmasFlag"), lec.UmasFlag is bool um ? (um ? "1" : "0") : "—"),
+                new(LocalizationService.Get("Diag_Label_LightingDevices"), lec.LightingDevices is { Count: > 0 } devs ? string.Join(", ", devs) : "—"),
+                new(LocalizationService.Get("Diag_Label_EcBrightness"), lec.EcReportedBrightness is int eb ? $"{eb}%" : "—"),
+                new(LocalizationService.Get("Diag_Label_ConfiguredBrightness"), lec.ConfiguredRgbBrightness is int cb ? $"{cb}%" : "—"),
+                new(LocalizationService.Get("Diag_Label_BacklightTimeout"), lec.BacklightTimeoutSeconds is int to ? (to == 0 ? "Always On" : $"{to} s") : "—")
+            };
+            if (lec.EcBrightnessStep is int step)
+                rows.Add(new("EC Brightness Step", $"{step} / 4"));
+            if (lec.EcPwmBrightness is int pwm)
+                rows.Add(new("EC PWM Brightness", $"{pwm}%"));
+            if (lec.EcBacklightActive is bool active)
+                rows.Add(new("Backlight Active", active ? "On" : "Off"));
+            if (lec.EcRemainingCountdownSeconds is int cd)
+                rows.Add(new("Remaining Countdown", $"{cd} s"));
+            rows.Add(new(LocalizationService.Get("Diag_Label_BrightnessSync"), lec.BrightnessSyncStatus ?? "—"));
+            LightingEcRowsList.ItemsSource = rows;
+        }
 
         if (report.Failures.Count == 0)
         {
@@ -281,58 +404,43 @@ public partial class DiagnosticsWindow : Window
             TextNoFailures.Visibility = Visibility.Collapsed;
             FailuresList.Visibility = Visibility.Visible;
             FailuresList.ItemsSource = report.Failures.Select(f => $"• {f}").ToArray();
+            ExpFailures.IsExpanded = true;
         }
     }
 
-    private Brush ResolveStatusBrush(DiagnosticCapabilityStatus status)
+    private static int? TryParseTempC(string? text)
     {
-        string resourceKey = status switch
-        {
-            DiagnosticCapabilityStatus.Supported => "SuccessTextBrush",
-            DiagnosticCapabilityStatus.Unsupported => "TextMutedBrush",
-            DiagnosticCapabilityStatus.Unavailable => "WarningTextBrush",
-            _ => "TextSecondaryBrush"
-        };
-
-        return TryFindResource(resourceKey) as Brush ?? Foreground;
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        string digits = new(text.TakeWhile(c => char.IsDigit(c) || c == '-').ToArray());
+        return int.TryParse(digits, out int val) ? val : null;
     }
 
-    private static string LocalizeCapabilityLabel(string key) => key switch
-    {
-        "EmbeddedController" => LocalizationService.Get("Embedded_Controller"),
-        "CpuBoostAndPowerLimits" => LocalizationService.Get("CPU_Boost_and_Power_Limits"),
-        "GpuPowerLimit" => LocalizationService.Get("GPU_Power_Limit"),
-        "AcAdapterPowerLimit" => LocalizationService.Get("AC_Adapter_Power_Limit"),
-        "FanControl" => LocalizationService.Get("Fan_Control"),
-        "KeyboardLighting" => LocalizationService.Get("Keyboard_Lighting"),
-        "BatteryChargeLimit" => LocalizationService.Get("Battery_Charge_Limit"),
-        "MuxDds" => LocalizationService.Get("MUX_DDS"),
-        _ => key
-    };
-
-    private static string LocalizeStatus(DiagnosticCapabilityStatus status) => status switch
-    {
-        DiagnosticCapabilityStatus.Supported => LocalizationService.Get("Status_Supported"),
-        DiagnosticCapabilityStatus.Unsupported => LocalizationService.Get("Status_Unsupported"),
-        DiagnosticCapabilityStatus.Unavailable => LocalizationService.Get("Status_Unavailable"),
-        _ => LocalizationService.Get("Status_Unknown")
-    };
+    private static string FmtW(int? watts) => watts is int w ? $"{w} W" : "—";
+    private static string FmtWD(double? watts) => watts is double w ? $"{w:F1} W" : "—";
+    private static string FmtRpm(int? rpm) => rpm is int r ? $"{r:N0} RPM" : "—";
+    private static string FmtMwh(int? mwh) => mwh is int m ? $"{m:N0} mWh" : "—";
 
     private void OpenLogsButton_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            string logDir = AppLogger.LogDirectory;
-            Directory.CreateDirectory(logDir);
+            AppLogger.Flush(TimeSpan.FromMilliseconds(500));
+            string logPath = AppLogger.LogPath;
+            string? dir = Path.GetDirectoryName(logPath);
+            if (!string.IsNullOrWhiteSpace(dir))
+                Directory.CreateDirectory(dir);
+            if (!File.Exists(logPath))
+                File.WriteAllText(logPath, string.Empty);
+
             Process.Start(new ProcessStartInfo
             {
-                FileName = logDir,
+                FileName = logPath,
                 UseShellExecute = true
             });
         }
         catch (Exception ex)
         {
-            AppLogger.Error("Failed to open logs directory", ex);
+            AppLogger.Error("Failed to open log file", ex);
         }
     }
 

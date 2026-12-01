@@ -31,6 +31,15 @@ public interface IHardwareDiagnosticsProbe
     int? ReadNvidiaDisplayPowerState();
     int ReadConfiguredBatteryLimitPercent();
     IReadOnlyList<string> ReadRecentHardwareErrors();
+    string ReadMotherboard() => "Unknown";
+    string ReadSku() => "Unknown";
+    string ReadEcFirmwareVersion() => "Unknown";
+    EcDiagnosticsSnapshot ReadEcDiagnostics(string model) =>
+        new(null, null, null, null, null, null, null, null, null, null, Array.Empty<int>(), null, null);
+    (int? Pl1Watts, int? Pl2Watts) ReadEnforcedCpuPowerLimits() => default;
+    string ReadCpuBoostPolicyName() => "Unknown";
+    (int? DesignMwh, int? FullChargeMwh, int? CycleCount) ReadBatteryHealthInfo() => default;
+    (string? VbiosVersion, string? PanelName, IReadOnlyList<int> RefreshRates) ReadGpuDisplayDetails(bool dgpuActive) => default;
 }
 
 public sealed class HardwareDiagnosticsService
@@ -84,6 +93,18 @@ public sealed class HardwareDiagnosticsService
             ? ctxModes.ToArray()
             : ProfileManager.SourceProfileNames.ToArray();
 
+        string motherboard = SanitizeOrFallback(_probe.ReadMotherboard(), "Unknown");
+        string sku = SanitizeOrFallback(_probe.ReadSku(), "Unknown");
+        string ecFwVersion = SanitizeOrFallback(_probe.ReadEcFirmwareVersion(), "Unknown");
+        var ecSnap = context?.IsMockHardware == true
+            ? new EcDiagnosticsSnapshot(null, null, null, null, null, null, null, null, null, null, Array.Empty<int>(), null, null)
+            : _probe.ReadEcDiagnostics(model);
+        var enforcedLimits = driverInfo.IsInitialized ? _probe.ReadEnforcedCpuPowerLimits() : default;
+        string boostPolicyName = cpuBoostAvailable ? _probe.ReadCpuBoostPolicyName() : "Unavailable";
+        var batteryHealth = _probe.ReadBatteryHealthInfo();
+        bool dgpuActive = hasNvidia && nvidiaPowerState == 1;
+        var gpuDisplayDetails = _probe.ReadGpuDisplayDetails(dgpuActive);
+
         var capabilities = new List<DiagnosticCapabilityItem>
         {
             EvaluateEmbeddedController(hasGamingWmi, context),
@@ -98,6 +119,12 @@ public sealed class HardwareDiagnosticsService
 
         var failures = CollectFailures(driverInfo, hasGamingWmi, context);
 
+        var cpuPowerSection = BuildCpuPowerSection(driverInfo, cpuBoostAvailable, boostPolicyName, enforcedLimits, ecSnap, context);
+        var gpuDisplaySection = BuildGpuDisplaySection(hasNvidia, nvidiaPowerState, ecSnap, gpuDisplayDetails, context);
+        var fansThermalSection = BuildFansThermalSection(ecSnap, context);
+        var batteryAcSection = BuildBatteryAcSection(adapterProfile, batteryLimitPercent, batteryHealth, ecSnap, context);
+        var lightingEcSection = BuildLightingEcSection(ecFwVersion, ecSnap, context);
+
         return new HardwareDiagnosticsReport(
             Manufacturer: manufacturer,
             Model: model,
@@ -111,7 +138,161 @@ public sealed class HardwareDiagnosticsService
             SupportedPerformanceModes: modes,
             Capabilities: capabilities,
             Failures: failures,
-            GeneratedAtUtc: DateTimeOffset.UtcNow);
+            GeneratedAtUtc: DateTimeOffset.UtcNow,
+            Motherboard: motherboard,
+            Sku: sku,
+            EcFirmwareVersion: ecFwVersion,
+            CpuPower: cpuPowerSection,
+            GpuDisplay: gpuDisplaySection,
+            FansThermal: fansThermalSection,
+            BatteryAc: batteryAcSection,
+            LightingEc: lightingEcSection);
+    }
+
+    private static CpuPowerDiagnosticsSection BuildCpuPowerSection(
+        (bool IsInitialized, bool ServiceRunning, string Status, string? Error) driverInfo,
+        bool cpuBoostAvailable,
+        string boostPolicyName,
+        (int? Pl1Watts, int? Pl2Watts) enforcedLimits,
+        EcDiagnosticsSnapshot ec,
+        DiagnosticHardwareContext? context)
+    {
+        var interfaces = new List<string>(2);
+        if (driverInfo.IsInitialized) interfaces.Add("MSR / MMIO (PreySenseDriver)");
+        if (cpuBoostAvailable) interfaces.Add("Windows Power Plan (Boost Policy)");
+        return new CpuPowerDiagnosticsSection(
+            ConfiguredPl1Watts: context?.ConfiguredPl1Watts,
+            ConfiguredPl2Watts: context?.ConfiguredPl2Watts,
+            ConfiguredTauSeconds: context?.ConfiguredTauSeconds,
+            EcRequestedPl1Watts: ec.EcRequestedPl1Watts,
+            EcRequestedPl2Watts: ec.EcRequestedPl2Watts,
+            EnforcedPl1Watts: enforcedLimits.Pl1Watts,
+            EnforcedPl2Watts: enforcedLimits.Pl2Watts,
+            CpuBoostPolicy: boostPolicyName,
+            SupportedPl1Range: context?.SupportedPl1Range,
+            SupportedPl2Range: context?.SupportedPl2Range,
+            SupportedTauRange: context?.SupportedTauRange,
+            FactoryModeLimitsSummary: context?.FactoryModeLimitsSummary,
+            AvailableInterfaces: interfaces.Count > 0 ? string.Join(", ", interfaces) : "Unavailable");
+    }
+
+    private static GpuDisplayDiagnosticsSection BuildGpuDisplaySection(
+        bool hasNvidia,
+        int? nvidiaPowerState,
+        EcDiagnosticsSnapshot ec,
+        (string? VbiosVersion, string? PanelName, IReadOnlyList<int> RefreshRates) details,
+        DiagnosticHardwareContext? context)
+    {
+        string ddsText = context?.IsDdsHardwareSupported == true || context?.IsDdsAvailable == true
+            ? "Supported"
+            : context?.IsDdsHardwareSupported == false ? "Unsupported" : "Unknown";
+        string muxText = context?.IsBiosMuxHardwareSupported == true
+            ? "Supported"
+            : context?.IsBiosMuxHardwareSupported == false ? "Unsupported" : "Unknown";
+        string? refreshSummary = details.RefreshRates is { Count: > 0 } rates
+            ? string.Join(", ", rates.Select(r => $"{r} Hz"))
+            : null;
+        return new GpuDisplayDiagnosticsSection(
+            CurrentGpuMode: context?.GpuMuxModeName,
+            AvailableModes: context?.AvailableGpuModesSummary,
+            GpuPowerRange: context?.GpuPowerCapSummary,
+            FactoryGpuPowerLimitWatts: context?.FactoryGpuPowerLimitWatts,
+            ConfiguredGpuPowerLimitWatts: context?.ConfiguredGpuPowerLimitWatts,
+            EnforcedGpuPowerLimitWatts: context?.EnforcedGpuPowerLimitWatts,
+            VbiosVersion: details.VbiosVersion ?? (hasNvidia && nvidiaPowerState != 1 ? "dGPU asleep" : null),
+            DdsCapability: ddsText,
+            BiosMuxCapability: muxText,
+            EcVgafDgpuActive: ec.VgafDgpuActive,
+            DisplayPanel: details.PanelName,
+            SupportedRefreshRates: refreshSummary);
+    }
+
+    private static FansThermalDiagnosticsSection BuildFansThermalSection(
+        EcDiagnosticsSnapshot ec,
+        DiagnosticHardwareContext? context)
+    {
+        var temps = new List<string>(2);
+        if (context?.CpuTemperatureC is int ct and > 0) temps.Add($"CPU {ct} °C");
+        if (context?.GpuTemperatureC is int gt and > 0) temps.Add($"GPU {gt} °C");
+        string? coolBoost = context?.CoolBoostSupported switch
+        {
+            true => context.CoolBoostEnabled == true ? "Supported (On)" : "Supported (Off)",
+            false => "Unsupported",
+            _ => null
+        };
+        return new FansThermalDiagnosticsSection(
+            FanControlBackend: context?.FanControlBackend,
+            FactoryReferenceSource: context?.FanFactoryReferenceSource,
+            CoolingVariant: context?.FanCoolingVariant,
+            VariantDetectionSource: context?.FanVariantDetectionSource,
+            FactoryMaxCpuRpm: context?.FanFactoryMaxCpuRpm,
+            FactoryMaxGpuRpm: context?.FanFactoryMaxGpuRpm,
+            MeasuredMaxCpuRpm: context?.FanMeasuredMaxCpuRpm,
+            MeasuredMaxGpuRpm: context?.FanMeasuredMaxGpuRpm,
+            ActiveFanStage: ec.ActiveFanStage,
+            StageTargetCpuRpm: context?.FanStageTargetCpuRpm,
+            StageTargetGpuRpm: context?.FanStageTargetGpuRpm,
+            SupportedFanModes: context?.SupportedFanModes,
+            CoolBoostStatus: coolBoost,
+            LiveFanTableValidationStatus: context?.LiveFanTableValidationStatus,
+            VerifiedTemperaturesSummary: temps.Count > 0 ? string.Join(" / ", temps) : null);
+    }
+
+    private static BatteryAcDiagnosticsSection BuildBatteryAcSection(
+        AdapterPowerLimitProfile? adapterProfile,
+        int batteryLimitPercent,
+        (int? DesignMwh, int? FullChargeMwh, int? CycleCount) batteryHealth,
+        EcDiagnosticsSnapshot ec,
+        DiagnosticHardwareContext? context)
+    {
+        double? healthPct = batteryHealth.DesignMwh is > 0 && batteryHealth.FullChargeMwh is > 0
+            ? Math.Round(batteryHealth.FullChargeMwh.Value * 100.0 / batteryHealth.DesignMwh.Value, 1)
+            : null;
+        return new BatteryAcDiagnosticsSection(
+            DetectedAdapterWatts: ec.AdapterWattageWatts,
+            ConfiguredAdapterLimitWatts: context?.ConfiguredAdapterLimitWatts ?? (adapterProfile is not null ? null : null),
+            HybridPowerThrottled: ec.HybridPowerThrottled,
+            BatteryChargeLimitPercent: batteryLimitPercent,
+            DesignCapacityMwh: batteryHealth.DesignMwh,
+            FullChargeCapacityMwh: batteryHealth.FullChargeMwh,
+            BatteryHealthPercent: healthPct,
+            BatteryTemperatureC: ec.BatteryTemperatureC,
+            BatteryVoltageMv: ec.BatteryVoltageMv,
+            BatteryCurrentMa: ec.BatteryCurrentMa,
+            CellVoltagesMv: ec.BatteryCellVoltagesMv.Count > 0 ? ec.BatteryCellVoltagesMv : null,
+            CycleCount: batteryHealth.CycleCount);
+    }
+
+    private static LightingEcDiagnosticsSection BuildLightingEcSection(
+        string ecFwVersion,
+        EcDiagnosticsSnapshot ec,
+        DiagnosticHardwareContext? context)
+    {
+        var regs = ec.BacklightRegisters;
+        int? ecCompareBri = context?.EcReportedKeyboardBrightness ?? regs?.PwmBrightnessPercent;
+        string? syncStatus = null;
+        if (ecCompareBri is int ecBri && context?.ConfiguredRgbBrightness is int cfgBri)
+        {
+            syncStatus = ecBri == cfgBri ? "Synchronized" : $"Mismatch (EC {ecBri}% vs Config {cfgBri}%)";
+        }
+        return new LightingEcDiagnosticsSection(
+            EcChipId: ec.EcChipId,
+            EcFirmwareVersion: ecFwVersion,
+            EcAccessMechanism: ec.AccessMechanism,
+            UmasFlag: ec.UmasFlag,
+            LightingDevices: context?.LightingDeviceSummaries,
+            SupportedTransports: context?.LightingTransportsSummary,
+            EcReportedBrightness: context?.EcReportedKeyboardBrightness,
+            ConfiguredRgbBrightness: context?.ConfiguredRgbBrightness,
+            BacklightTimeoutSeconds: context?.BacklightTimeoutSeconds,
+            BrightnessSyncStatus: syncStatus,
+            EcBrightnessStep: regs?.BrightnessStep,
+            EcPwmBrightness: regs?.PwmBrightnessPercent,
+            EcBacklightEnabled: regs?.EnabledFlag,
+            EcBacklightActive: regs?.ActiveFlag,
+            EcTimeoutSeconds: regs?.ConfiguredTimeoutSeconds,
+            EcRemainingCountdownSeconds: regs?.RemainingCountdownSeconds,
+            EcWakeReloadFlag: regs?.WakeReloadFlag);
     }
 
     private static DiagnosticCapabilityItem EvaluateEmbeddedController(bool? hasGamingWmi, DiagnosticHardwareContext? context)
@@ -403,13 +584,92 @@ public sealed class HardwareDiagnosticsService
         sb.AppendLine("| --- | --- |");
         sb.AppendLine($"| PreySense Version | {EscapeMarkdownCell(report.PreySenseVersion)} ({EscapeMarkdownCell(report.CommitRevision)}) |");
         sb.AppendLine($"| Manufacturer / Model | {EscapeMarkdownCell(report.Manufacturer)} {EscapeMarkdownCell(report.Model)} |");
-        sb.AppendLine($"| BIOS Version | {EscapeMarkdownCell(report.BiosVersion)} |");
+        sb.AppendLine($"| Motherboard / SKU | {EscapeMarkdownCell(report.Motherboard)} / {EscapeMarkdownCell(report.Sku)} |");
+        sb.AppendLine($"| BIOS / EC Firmware | {EscapeMarkdownCell(report.BiosVersion)} / {EscapeMarkdownCell(report.EcFirmwareVersion)} |");
         sb.AppendLine($"| Windows Version | {EscapeMarkdownCell(report.WindowsVersion)} |");
         sb.AppendLine($"| CPU | {EscapeMarkdownCell(report.CpuModel)} |");
         sb.AppendLine($"| GPU | {EscapeMarkdownCell(string.Join(", ", report.GpuModels))} |");
         sb.AppendLine($"| Hardware Access Driver | {EscapeMarkdownCell(report.DriverStatus)} |");
         sb.AppendLine($"| Supported Performance Modes | {EscapeMarkdownCell(string.Join(", ", report.SupportedPerformanceModes))} |");
         sb.AppendLine();
+
+        if (report.CpuPower is { } cpu)
+        {
+            sb.AppendLine("### CPU & Power Limits");
+            sb.AppendLine();
+            sb.AppendLine("| Field | Value |");
+            sb.AppendLine("| --- | --- |");
+            sb.AppendLine($"| Configured PL1 / PL2 / Tau | {FmtWatts(cpu.ConfiguredPl1Watts)} / {FmtWatts(cpu.ConfiguredPl2Watts)} / {(cpu.ConfiguredTauSeconds is int t ? $"{t} s" : "—")} |");
+            sb.AppendLine($"| EC-Requested PL1 / PL2 | {FmtWattsD(cpu.EcRequestedPl1Watts)} / {FmtWattsD(cpu.EcRequestedPl2Watts)} |");
+            sb.AppendLine($"| Enforced PL1 / PL2 | {FmtWatts(cpu.EnforcedPl1Watts)} / {FmtWatts(cpu.EnforcedPl2Watts)} |");
+            sb.AppendLine($"| CPU Boost Policy | {EscapeMarkdownCell(cpu.CpuBoostPolicy ?? "—")} |");
+            sb.AppendLine($"| Supported Ranges (PL1 / PL2 / Tau) | {EscapeMarkdownCell(cpu.SupportedPl1Range ?? "—")} / {EscapeMarkdownCell(cpu.SupportedPl2Range ?? "—")} / {EscapeMarkdownCell(cpu.SupportedTauRange ?? "—")} |");
+            sb.AppendLine($"| Available Interfaces | {EscapeMarkdownCell(cpu.AvailableInterfaces ?? "—")} |");
+            sb.AppendLine();
+        }
+
+        if (report.GpuDisplay is { } gpu)
+        {
+            sb.AppendLine("### GPU & Display");
+            sb.AppendLine();
+            sb.AppendLine("| Field | Value |");
+            sb.AppendLine("| --- | --- |");
+            sb.AppendLine($"| Current / Available GPU Modes | {EscapeMarkdownCell(gpu.CurrentGpuMode ?? "—")} ({EscapeMarkdownCell(gpu.AvailableModes ?? "—")}) |");
+            sb.AppendLine($"| GPU Power Range | {EscapeMarkdownCell(gpu.GpuPowerRange ?? "—")} |");
+            sb.AppendLine($"| Factory / Configured / Enforced GPU Limit | {FmtWatts(gpu.FactoryGpuPowerLimitWatts)} / {FmtWatts(gpu.ConfiguredGpuPowerLimitWatts)} / {FmtWatts(gpu.EnforcedGpuPowerLimitWatts)} |");
+            sb.AppendLine($"| vBIOS Version | {EscapeMarkdownCell(gpu.VbiosVersion ?? "—")} |");
+            sb.AppendLine($"| DDS / BIOS MUX | {EscapeMarkdownCell(gpu.DdsCapability ?? "—")} / {EscapeMarkdownCell(gpu.BiosMuxCapability ?? "—")} |");
+            sb.AppendLine($"| EC VGAF (dGPU Power State) | {(gpu.EcVgafDgpuActive is bool v ? (v ? "Awake (1)" : "Asleep (0)") : "—")} |");
+            sb.AppendLine($"| Display Panel / Refresh Rates | {EscapeMarkdownCell(gpu.DisplayPanel ?? "—")} / {EscapeMarkdownCell(gpu.SupportedRefreshRates ?? "—")} |");
+            sb.AppendLine();
+        }
+
+        if (report.FansThermal is { } fans)
+        {
+            sb.AppendLine("### Fans & Thermal");
+            sb.AppendLine();
+            sb.AppendLine("| Field | Value |");
+            sb.AppendLine("| --- | --- |");
+            sb.AppendLine($"| Backend / Reference Source | {EscapeMarkdownCell(fans.FanControlBackend ?? "—")} / {EscapeMarkdownCell(fans.FactoryReferenceSource ?? "—")} |");
+            sb.AppendLine($"| Cooling Variant | {EscapeMarkdownCell(fans.CoolingVariant ?? "—")} ({EscapeMarkdownCell(fans.VariantDetectionSource ?? "—")}) |");
+            sb.AppendLine($"| Factory Max RPM (CPU / GPU) | {FmtRpm(fans.FactoryMaxCpuRpm)} / {FmtRpm(fans.FactoryMaxGpuRpm)} |");
+            sb.AppendLine($"| Measured Max RPM (CPU / GPU) | {FmtRpm(fans.MeasuredMaxCpuRpm)} / {FmtRpm(fans.MeasuredMaxGpuRpm)} |");
+            sb.AppendLine($"| Active Stage / Target RPM | {(fans.ActiveFanStage is int st ? st.ToString(CultureInfo.InvariantCulture) : "—")} ({FmtRpm(fans.StageTargetCpuRpm)} / {FmtRpm(fans.StageTargetGpuRpm)}) |");
+            sb.AppendLine($"| CoolBoost / Live Table Validation | {EscapeMarkdownCell(fans.CoolBoostStatus ?? "—")} / {EscapeMarkdownCell(fans.LiveFanTableValidationStatus ?? "—")} |");
+            sb.AppendLine($"| Verified Temperatures | {EscapeMarkdownCell(fans.VerifiedTemperaturesSummary ?? "—")} |");
+            sb.AppendLine();
+        }
+
+        if (report.BatteryAc is { } bat)
+        {
+            sb.AppendLine("### Battery & AC Adapter");
+            sb.AppendLine();
+            sb.AppendLine("| Field | Value |");
+            sb.AppendLine("| --- | --- |");
+            sb.AppendLine($"| Detected Adapter / Configured Limit | {FmtWatts(bat.DetectedAdapterWatts)} / {FmtWatts(bat.ConfiguredAdapterLimitWatts)} |");
+            sb.AppendLine($"| Hybrid-Power Throttling | {(bat.HybridPowerThrottled is bool ht ? (ht ? "Active" : "Inactive") : "—")} |");
+            sb.AppendLine($"| Charge Limit | {(bat.BatteryChargeLimitPercent is int cl ? $"{cl}%" : "—")} |");
+            sb.AppendLine($"| Design / Full Charge / Health | {(bat.DesignCapacityMwh is int dc ? $"{dc} mWh" : "—")} / {(bat.FullChargeCapacityMwh is int fc ? $"{fc} mWh" : "—")} / {(bat.BatteryHealthPercent is double hp ? $"{hp:F1}%" : "—")} |");
+            sb.AppendLine($"| Battery Temp / Voltage / Current | {(bat.BatteryTemperatureC is double bt ? $"{bt:F1} °C" : "—")} / {(bat.BatteryVoltageMv is int bv ? $"{bv} mV" : "—")} / {(bat.BatteryCurrentMa is int ba ? $"{ba} mA" : "—")} |");
+            sb.AppendLine($"| Cell Voltages / Cycle Count | {(bat.CellVoltagesMv is { Count: > 0 } cells ? string.Join(", ", cells.Select(c => $"{c} mV")) : "—")} / {(bat.CycleCount is int cc ? cc.ToString(CultureInfo.InvariantCulture) : "—")} |");
+            sb.AppendLine();
+        }
+
+        if (report.LightingEc is { } lec)
+        {
+            sb.AppendLine("### Lighting & Embedded Controller");
+            sb.AppendLine();
+            sb.AppendLine("| Field | Value |");
+            sb.AppendLine("| --- | --- |");
+            sb.AppendLine($"| EC Chip / Firmware / Access | {EscapeMarkdownCell(lec.EcChipId ?? "—")} / {EscapeMarkdownCell(lec.EcFirmwareVersion ?? "—")} / {EscapeMarkdownCell(lec.EcAccessMechanism ?? "—")} |");
+            sb.AppendLine($"| UMAS Flag (Read-Only) | {(lec.UmasFlag is bool um ? (um ? "1" : "0") : "—")} |");
+            sb.AppendLine($"| Lighting Devices | {(lec.LightingDevices is { Count: > 0 } devs ? EscapeMarkdownCell(string.Join(", ", devs)) : "—")} |");
+            sb.AppendLine($"| EC / Configured Brightness / Timeout | {(lec.EcReportedBrightness is int eb ? $"{eb}%" : "—")} / {(lec.ConfiguredRgbBrightness is int cb ? $"{cb}%" : "—")} / {(lec.BacklightTimeoutSeconds is int to ? (to == 0 ? "Always On" : $"{to} s") : "—")} |");
+            if (lec.EcBrightnessStep is int step)
+                sb.AppendLine($"| EC Step / PWM / Active / Countdown | {step} / 4 | {(lec.EcPwmBrightness is int pwm ? $"{pwm}%" : "—")} | {(lec.EcBacklightActive is bool act ? (act ? "On" : "Off") : "—")} | {(lec.EcRemainingCountdownSeconds is int cd ? $"{cd} s" : "—")} |");
+            sb.AppendLine($"| Brightness Sync Status | {EscapeMarkdownCell(lec.BrightnessSyncStatus ?? "—")} |");
+            sb.AppendLine();
+        }
         sb.AppendLine("### Interfaces & Capabilities");
         sb.AppendLine();
         sb.AppendLine("| Interface | Status | Details |");
@@ -455,6 +715,10 @@ public sealed class HardwareDiagnosticsService
         value.Replace("|", "\\|", StringComparison.Ordinal)
              .Replace("\r", " ", StringComparison.Ordinal)
              .Replace("\n", " ", StringComparison.Ordinal);
+
+    private static string FmtWatts(int? watts) => watts is int w ? $"{w} W" : "—";
+    private static string FmtWattsD(double? watts) => watts is double w ? string.Create(CultureInfo.InvariantCulture, $"{w:F1} W") : "—";
+    private static string FmtRpm(int? rpm) => rpm is int r ? $"{r:N0} RPM" : "—";
 }
 
 internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
@@ -653,7 +917,7 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
             {
                 string fallback = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "PreySense", "logs", RollingFileLogger.DefaultLogFileName);
+                    "PreySense", RollingFileLogger.DefaultLogFileName);
                 if (File.Exists(fallback))
                     path = fallback;
             }
@@ -682,5 +946,126 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
         catch { }
 
         return errors;
+    }
+
+    public string ReadMotherboard() => ReadWmiString("SELECT Product FROM Win32_BaseBoard", "Product");
+
+    public string ReadSku() => ReadWmiString("SELECT SystemSKUNumber FROM Win32_ComputerSystem", "SystemSKUNumber");
+
+    public string ReadEcFirmwareVersion()
+    {
+        try
+        {
+            using var searcher = new ManagementObjectSearcher("SELECT EmbeddedControllerMajorVersion, EmbeddedControllerMinorVersion FROM Win32_BIOS");
+            using var results = searcher.Get();
+            foreach (ManagementBaseObject item in results)
+            {
+                using (item)
+                {
+                    if (item["EmbeddedControllerMajorVersion"] is byte maj &&
+                        item["EmbeddedControllerMinorVersion"] is byte min &&
+                        maj != 255 && min != 255)
+                        return $"{maj}.{min:D2}";
+                }
+            }
+        }
+        catch { }
+        return string.Empty;
+    }
+
+    public EcDiagnosticsSnapshot ReadEcDiagnostics(string model) =>
+        EcDiagnosticsReader.ReadSnapshot(CpuDriverRuntime.Backend, model);
+
+    public (int? Pl1Watts, int? Pl2Watts) ReadEnforcedCpuPowerLimits() =>
+        CpuDriverRuntime.PowerLimits?.ReadMsrPowerLimits() is { Success: true } snap
+            ? (snap.Pl1Watts, snap.Pl2Watts)
+            : default;
+
+    public string ReadCpuBoostPolicyName() =>
+        WindowsCpuBoostPolicy.Read() is { } p ? $"Mode {p.AcMode}" : "Unknown";
+
+    public (int? DesignMwh, int? FullChargeMwh, int? CycleCount) ReadBatteryHealthInfo()
+    {
+        int? design = null;
+        int? full = null;
+        int? cycles = null;
+        try
+        {
+            using var s1 = new ManagementObjectSearcher(@"root\WMI", "SELECT DesignedCapacity FROM BatteryStaticData");
+            foreach (ManagementBaseObject item in s1.Get())
+            {
+                using (item)
+                {
+                    if (item["DesignedCapacity"] is uint d && d > 0) { design = (int)d; break; }
+                }
+            }
+        }
+        catch { }
+        try
+        {
+            using var s2 = new ManagementObjectSearcher(@"root\WMI", "SELECT FullChargedCapacity FROM BatteryFullChargedCapacity");
+            foreach (ManagementBaseObject item in s2.Get())
+            {
+                using (item)
+                {
+                    if (item["FullChargedCapacity"] is uint f && f > 0) { full = (int)f; break; }
+                }
+            }
+        }
+        catch { }
+        try
+        {
+            using var s3 = new ManagementObjectSearcher(@"root\WMI", "SELECT CycleCount FROM BatteryCycleCount");
+            foreach (ManagementBaseObject item in s3.Get())
+            {
+                using (item)
+                {
+                    if (item["CycleCount"] is uint c && c > 0) { cycles = (int)c; break; }
+                }
+            }
+        }
+        catch { }
+        return (design, full, cycles);
+    }
+
+    public (string? VbiosVersion, string? PanelName, IReadOnlyList<int> RefreshRates) ReadGpuDisplayDetails(bool dgpuActive)
+    {
+        string? vbios = null;
+        if (dgpuActive)
+        {
+            try
+            {
+                using var searcher = new ManagementObjectSearcher("SELECT VideoProcessor FROM Win32_VideoController WHERE PNPDeviceID LIKE '%VEN_10DE%'");
+                foreach (ManagementBaseObject item in searcher.Get())
+                {
+                    using (item)
+                    {
+                        if (item["VideoProcessor"] is string vp && !string.IsNullOrWhiteSpace(vp)) { vbios = vp.Trim(); break; }
+                    }
+                }
+            }
+            catch { }
+        }
+        string panel = ReadWmiString("SELECT Name FROM Win32_DesktopMonitor", "Name");
+        var rates = DisplayManager.GetSupportedRefreshRates();
+        return (vbios, string.IsNullOrWhiteSpace(panel) ? null : panel, rates);
+    }
+
+    private static string ReadWmiString(string query, string property)
+    {
+        try
+        {
+            using var searcher = new ManagementObjectSearcher(query);
+            foreach (ManagementBaseObject item in searcher.Get())
+            {
+                using (item)
+                {
+                    if (item[property] is string val && !string.IsNullOrWhiteSpace(val))
+                        return val.Trim();
+                }
+            }
+        }
+        catch { }
+        return string.Empty;
     }
 }

@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -1487,5 +1487,161 @@
     <value>Optimus के विपरीत, iGPU Only Windows में NVIDIA GPU को अक्षम कर देता है ताकि ऐप्स इसका उपयोग न कर सकें या इसे जगा न सकें, जिससे बैटरी लाइफ बेहतर हो सकती है।
 
 NVIDIA GPU से जुड़े बाहरी डिस्प्ले डिस्कनेक्ट हो सकते हैं। बिना रीस्टार्ट किए GPU को फिर से सक्षम करने के लिए Auto चुनें।</value>
+  </data>
+  <data name="Diag_Label_DdsMux" xml:space="preserve">
+    <value>DDS / BIOS MUX</value>
+  </data>
+  <data name="Diag_Label_UmasFlag" xml:space="preserve">
+    <value>UMAS फ़्लैग (केवल-पठन)</value>
+  </data>
+  <data name="Diag_Label_EcVgaf" xml:space="preserve">
+    <value>EC dGPU पावर स्थिति (VGAF)</value>
+  </data>
+  <data name="Diag_Section_CpuPower" xml:space="preserve">
+    <value>CPU और पावर सीमाएँ</value>
+  </data>
+  <data name="Diag_Label_DetectedAdapter" xml:space="preserve">
+    <value>पहचाना गया अडैप्टर वाटेज</value>
+  </data>
+  <data name="Diag_Label_AvailableGpuModes" xml:space="preserve">
+    <value>उपलब्ध मोड</value>
+  </data>
+  <data name="Diag_Label_CoolBoost" xml:space="preserve">
+    <value>CoolBoost</value>
+  </data>
+  <data name="Diag_Label_DisplayPanel" xml:space="preserve">
+    <value>डिस्प्ले पैनल</value>
+  </data>
+  <data name="Diag_Label_CoolingVariant" xml:space="preserve">
+    <value>कूलिंग वेरिएंट</value>
+  </data>
+  <data name="Diag_Label_BatteryVoltageCurrent" xml:space="preserve">
+    <value>वोल्टेज / करंट</value>
+  </data>
+  <data name="Diag_Section_BatteryAc" xml:space="preserve">
+    <value>बैटरी और AC अडैप्टर</value>
+  </data>
+  <data name="Diag_Label_EcRequestedLimits" xml:space="preserve">
+    <value>EC-अनुरोधित PL1 / PL2</value>
+  </data>
+  <data name="Diag_Label_ActiveFanStage" xml:space="preserve">
+    <value>सक्रिय फ़ैक्टरी फैन चरण</value>
+  </data>
+  <data name="Diag_Section_GpuDisplay" xml:space="preserve">
+    <value>GPU और डिस्प्ले</value>
+  </data>
+  <data name="Diag_Label_EnforcedLimits" xml:space="preserve">
+    <value>लागू PL1 / PL2</value>
+  </data>
+  <data name="Diag_Label_ConfiguredLimits" xml:space="preserve">
+    <value>कॉन्फ़िगर PL1 / PL2 / Tau</value>
+  </data>
+  <data name="Diag_Label_Sku" xml:space="preserve">
+    <value>SKU</value>
+  </data>
+  <data name="Diag_Label_BatteryHealth" xml:space="preserve">
+    <value>बैटरी स्वास्थ्य</value>
+  </data>
+  <data name="Hybrid_Throttle" xml:space="preserve">
+    <value>हाइब्रिड थ्रॉटलिंग</value>
+  </data>
+  <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
+    <value>सत्यापित तापमान</value>
+  </data>
+  <data name="Diag_Label_SupportedTauRange" xml:space="preserve">
+    <value>समर्थित Tau सीमा</value>
+  </data>
+  <data name="Diag_Label_BrightnessSync" xml:space="preserve">
+    <value>चमक सिंक्रनाइज़ेशन</value>
+  </data>
+  <data name="Diag_Label_HybridThrottle" xml:space="preserve">
+    <value>हाइब्रिड-पावर थ्रॉटलिंग</value>
+  </data>
+  <data name="Diag_Label_CycleCount" xml:space="preserve">
+    <value>चक्र गणना</value>
+  </data>
+  <data name="Diag_Label_Vbios" xml:space="preserve">
+    <value>vBIOS संस्करण</value>
+  </data>
+  <data name="Battery_Temp" xml:space="preserve">
+    <value>बैटरी तापमान</value>
+  </data>
+  <data name="Diag_Label_ConfiguredBrightness" xml:space="preserve">
+    <value>कॉन्फ़िगर RGB चमक</value>
+  </data>
+  <data name="Diag_Label_LiveFanTable" xml:space="preserve">
+    <value>लाइव फैन तालिका सत्यापन</value>
+  </data>
+  <data name="Diag_Label_BacklightTimeout" xml:space="preserve">
+    <value>बैकलाइट समयसमाप्ति</value>
+  </data>
+  <data name="Diag_Label_LightingDevices" xml:space="preserve">
+    <value>लाइटिंग उपकरण</value>
+  </data>
+  <data name="Diag_Label_CurrentGpuMode" xml:space="preserve">
+    <value>वर्तमान GPU मोड</value>
+  </data>
+  <data name="Diag_Label_PowerInterfaces" xml:space="preserve">
+    <value>पावर-सीमा इंटरफ़ेस</value>
+  </data>
+  <data name="Diag_Label_MeasuredMaxRpm" xml:space="preserve">
+    <value>मापा अधिकतम RPM (CPU / GPU)</value>
+  </data>
+  <data name="Diag_Label_CellVoltages" xml:space="preserve">
+    <value>सेल वोल्टेज</value>
+  </data>
+  <data name="Diag_Section_LightingEc" xml:space="preserve">
+    <value>लाइटिंग और एम्बेडेड नियंत्रक</value>
+  </data>
+  <data name="Diag_Label_BatteryTemp" xml:space="preserve">
+    <value>बैटरी तापमान</value>
+  </data>
+  <data name="Diag_Label_EcFirmware" xml:space="preserve">
+    <value>EC फ़र्मवेयर</value>
+  </data>
+  <data name="Diag_Label_GpuPowerRange" xml:space="preserve">
+    <value>GPU पावर सीमा</value>
+  </data>
+  <data name="Diag_Label_GpuPowerLimits" xml:space="preserve">
+    <value>फ़ैक्टरी / कॉन्फ़िगर / लागू</value>
+  </data>
+  <data name="Diag_Label_Motherboard" xml:space="preserve">
+    <value>मदरबोर्ड</value>
+  </data>
+  <data name="Diag_Label_FactoryMaxRpm" xml:space="preserve">
+    <value>फ़ैक्टरी अधिकतम RPM (CPU / GPU)</value>
+  </data>
+  <data name="Diag_Label_SupportedPl1Pl2Range" xml:space="preserve">
+    <value>समर्थित PL1 / PL2 सीमा</value>
+  </data>
+  <data name="Diag_Label_CpuBoostPolicy" xml:space="preserve">
+    <value>CPU बूस्ट नीति</value>
+  </data>
+  <data name="Diag_Label_EcChip" xml:space="preserve">
+    <value>EC चिप ID</value>
+  </data>
+  <data name="Diag_Label_EcBrightness" xml:space="preserve">
+    <value>EC-रिपोर्ट की गई चमक</value>
+  </data>
+  <data name="Diag_Label_RefreshRates" xml:space="preserve">
+    <value>समर्थित रिफ़्रेश दरें</value>
+  </data>
+  <data name="Diag_Label_BatteryCapacity" xml:space="preserve">
+    <value>डिज़ाइन / पूर्ण चार्ज क्षमता</value>
+  </data>
+  <data name="Diag_Label_FanBackend" xml:space="preserve">
+    <value>फैन नियंत्रण बैकएंड</value>
+  </data>
+  <data name="Diag_Label_ConfiguredAdapterLimit" xml:space="preserve">
+    <value>कॉन्फ़िगर अडैप्टर सीमा</value>
+  </data>
+  <data name="Diag_Label_EcAccess" xml:space="preserve">
+    <value>EC एक्सेस तंत्र</value>
+  </data>
+  <data name="Diag_Label_ReferenceSource" xml:space="preserve">
+    <value>फ़ैक्टरी संदर्भ स्रोत</value>
+  </data>
+  <data name="Diag_Section_FansThermal" xml:space="preserve">
+    <value>पंखे और थर्मल</value>
   </data>
 </root>

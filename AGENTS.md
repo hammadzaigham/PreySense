@@ -33,6 +33,7 @@
 
 ## Logging
 
+- Maintain a single bounded `preysense.log` alongside `PreySense.exe` (LocalAppData fallback only when the portable directory is not writable; 20 MB cap, trimming the oldest entries to ~10 MB on the background writer without rotation backups or a `logs` subdirectory).
 - Log meaningful lifecycle, hardware, game-session, update, and error events only; never log continuous telemetry ticks, polls, raw input, or frame loops.
 - Keep logging asynchronous, bounded, and lightweight via `AppLogger`; gate verbose `Debug` formatting behind `AppLogger.IsDebugEnabled` or `AppLogger.Debug(Func<string>)`.
 - Include error codes and concise context on failure; do not silently swallow unexpected exceptions or duplicate logs across layers.
