@@ -1330,4 +1330,106 @@
   <data name="Update_Frequency_Never" xml:space="preserve">
     <value>从不</value>
   </data>
+  <data name="Battery" xml:space="preserve">
+    <value>电池</value>
+  </data>
+  <data name="Battery_Power" xml:space="preserve">
+    <value>电池功率</value>
+  </data>
+  <data name="Battery_Charging" xml:space="preserve">
+    <value>正在充电</value>
+  </data>
+  <data name="Battery_Discharging" xml:space="preserve">
+    <value>正在放电</value>
+  </data>
+  <data name="Battery_Discharging_On_AC" xml:space="preserve">
+    <value>交流电源下放电</value>
+  </data>
+  <data name="Battery_Idle" xml:space="preserve">
+    <value>空闲</value>
+  </data>
+  <data name="Battery_Unavailable" xml:space="preserve">
+    <value>不可用</value>
+  </data>
+  <data name="Battery_AC" xml:space="preserve">
+    <value>交流电源</value>
+  </data>
+  <data name="Hardware_Diagnostics" xml:space="preserve">
+    <value>硬件诊断</value>
+  </data>
+  <data name="AppTitle_Diagnostics" xml:space="preserve">
+    <value>PreySense • 硬件诊断</value>
+  </data>
+  <data name="System_Information" xml:space="preserve">
+    <value>系统信息</value>
+  </data>
+  <data name="Interfaces_and_Capabilities" xml:space="preserve">
+    <value>接口与功能</value>
+  </data>
+  <data name="Initialization_Failures" xml:space="preserve">
+    <value>初始化失败</value>
+  </data>
+  <data name="Manufacturer_and_Model" xml:space="preserve">
+    <value>制造商与型号</value>
+  </data>
+  <data name="BIOS_Version" xml:space="preserve">
+    <value>BIOS 版本</value>
+  </data>
+  <data name="Windows_Version" xml:space="preserve">
+    <value>Windows 版本</value>
+  </data>
+  <data name="PreySense_Version" xml:space="preserve">
+    <value>PreySense 版本</value>
+  </data>
+  <data name="CPU_Model" xml:space="preserve">
+    <value>处理器</value>
+  </data>
+  <data name="GPU_Models" xml:space="preserve">
+    <value>显卡</value>
+  </data>
+  <data name="Driver_Status" xml:space="preserve">
+    <value>硬件访问驱动</value>
+  </data>
+  <data name="Supported_Performance_Modes" xml:space="preserve">
+    <value>支持的性能模式</value>
+  </data>
+  <data name="Embedded_Controller" xml:space="preserve">
+    <value>嵌入式控制器 (EC)</value>
+  </data>
+  <data name="CPU_Boost_and_Power_Limits" xml:space="preserve">
+    <value>CPU 睿频与功耗限制</value>
+  </data>
+  <data name="MUX_DDS" xml:space="preserve">
+    <value>MUX / DDS</value>
+  </data>
+  <data name="Status_Supported" xml:space="preserve">
+    <value>支持</value>
+  </data>
+  <data name="Status_Unsupported" xml:space="preserve">
+    <value>不支持</value>
+  </data>
+  <data name="Status_Unavailable" xml:space="preserve">
+    <value>不可用</value>
+  </data>
+  <data name="Status_Unknown" xml:space="preserve">
+    <value>未知</value>
+  </data>
+  <data name="Copy_Report" xml:space="preserve">
+    <value>复制报告</value>
+  </data>
+  <data name="Copied_to_Clipboard" xml:space="preserve">
+    <value>已复制</value>
+  </data>
+  <data name="Collecting_Diagnostics" xml:space="preserve">
+    <value>正在收集硬件诊断信息…</value>
+  </data>
+  <data name="No_Failures_Reported" xml:space="preserve">
+    <value>未报告故障。</value>
+  </data>
+  <data name="Fan_Control" xml:space="preserve">
+    <value>风扇控制</value>
+  </data>
+  <data name="Keyboard_Lighting" xml:space="preserve">
+    <value>键盘灯效</value>
+  </data>
 </root>

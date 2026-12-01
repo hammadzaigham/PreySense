@@ -42,6 +42,7 @@ public static class Strings
     public static string Amber => Get(nameof(Amber));
     public static string Animation_Speed => Get(nameof(Animation_Speed));
     public static string Another_power_limit_0_W_is_currently_overriding_PreySense_s_GPU_power_limit => Get(nameof(Another_power_limit_0_W_is_currently_overriding_PreySense_s_GPU_power_limit));
+    public static string AppTitle_Diagnostics => Get(nameof(AppTitle_Diagnostics));
     public static string AppTitle_Discover_Games => Get(nameof(AppTitle_Discover_Games));
     public static string AppTitle_Fan_Settings => Get(nameof(AppTitle_Fan_Settings));
     public static string AppTitle_Fans => Get(nameof(AppTitle_Fans));
@@ -65,11 +66,20 @@ public static class Strings
     public static string Aurora_Drift => Get(nameof(Aurora_Drift));
     public static string Auto => Get(nameof(Auto));
     public static string Automatic_Artwork => Get(nameof(Automatic_Artwork));
+    public static string BIOS_Version => Get(nameof(BIOS_Version));
     public static string Background => Get(nameof(Background));
     public static string Background_Opacity => Get(nameof(Background_Opacity));
     public static string Backlight_Timeout => Get(nameof(Backlight_Timeout));
     public static string Balanced => Get(nameof(Balanced));
+    public static string Battery => Get(nameof(Battery));
+    public static string Battery_AC => Get(nameof(Battery_AC));
     public static string Battery_Charge_Limit => Get(nameof(Battery_Charge_Limit));
+    public static string Battery_Charging => Get(nameof(Battery_Charging));
+    public static string Battery_Discharging => Get(nameof(Battery_Discharging));
+    public static string Battery_Discharging_On_AC => Get(nameof(Battery_Discharging_On_AC));
+    public static string Battery_Idle => Get(nameof(Battery_Idle));
+    public static string Battery_Power => Get(nameof(Battery_Power));
+    public static string Battery_Unavailable => Get(nameof(Battery_Unavailable));
     public static string Bio_Hazard => Get(nameof(Bio_Hazard));
     public static string Bottom => Get(nameof(Bottom));
     public static string Breathing => Get(nameof(Breathing));
@@ -78,8 +88,10 @@ public static class Strings
     public static string Burst_Peak_Power_PL2 => Get(nameof(Burst_Peak_Power_PL2));
     public static string CPU_Boost => Get(nameof(CPU_Boost));
     public static string CPU_Boost_Tuning => Get(nameof(CPU_Boost_Tuning));
+    public static string CPU_Boost_and_Power_Limits => Get(nameof(CPU_Boost_and_Power_Limits));
     public static string CPU_Fan => Get(nameof(CPU_Fan));
     public static string CPU_Fan_Boost => Get(nameof(CPU_Fan_Boost));
+    public static string CPU_Model => Get(nameof(CPU_Model));
     public static string CPU_Power_Limits => Get(nameof(CPU_Power_Limits));
     public static string CPU_limits_are_out_of_range => Get(nameof(CPU_limits_are_out_of_range));
     public static string Calibrate => Get(nameof(Calibrate));
@@ -92,10 +104,13 @@ public static class Strings
     public static string Click_Scan_Now_to_search_your_configured_folders => Get(nameof(Click_Scan_Now_to_search_your_configured_folders));
     public static string Clock => Get(nameof(Clock));
     public static string Close => Get(nameof(Close));
+    public static string Collecting_Diagnostics => Get(nameof(Collecting_Diagnostics));
     public static string Color => Get(nameof(Color));
     public static string Color_Wave => Get(nameof(Color_Wave));
     public static string Columns => Get(nameof(Columns));
     public static string Configure => Get(nameof(Configure));
+    public static string Copied_to_Clipboard => Get(nameof(Copied_to_Clipboard));
+    public static string Copy_Report => Get(nameof(Copy_Report));
     public static string Could_not_apply => Get(nameof(Could_not_apply));
     public static string Could_not_apply_CPU_boost => Get(nameof(Could_not_apply_CPU_boost));
     public static string Could_not_launch_0 => Get(nameof(Could_not_launch_0));
@@ -129,6 +144,7 @@ public static class Strings
     public static string Display_Name_cannot_be_empty => Get(nameof(Display_Name_cannot_be_empty));
     public static string Down => Get(nameof(Down));
     public static string Download => Get(nameof(Download));
+    public static string Driver_Status => Get(nameof(Driver_Status));
     public static string Duty => Get(nameof(Duty));
     public static string Dynamic => Get(nameof(Dynamic));
     public static string Dynamic_Bar => Get(nameof(Dynamic_Bar));
@@ -140,6 +156,7 @@ public static class Strings
     public static string Efficient_Aggressive => Get(nameof(Efficient_Aggressive));
     public static string Efficient_Aggressive_At_Guaranteed => Get(nameof(Efficient_Aggressive_At_Guaranteed));
     public static string Efficient_Enabled => Get(nameof(Efficient_Enabled));
+    public static string Embedded_Controller => Get(nameof(Embedded_Controller));
     public static string Enable_Game_Profile => Get(nameof(Enable_Game_Profile));
     public static string Enable_Game_Profiles => Get(nameof(Enable_Game_Profiles));
     public static string Enable_Metrics_Overlay => Get(nameof(Enable_Metrics_Overlay));
@@ -152,6 +169,7 @@ public static class Strings
     public static string Executable_filter => Get(nameof(Executable_filter));
     public static string Failed_to_launch_game => Get(nameof(Failed_to_launch_game));
     public static string Fall => Get(nameof(Fall));
+    public static string Fan_Control => Get(nameof(Fan_Control));
     public static string Fan_Mode => Get(nameof(Fan_Mode));
     public static string Fan_Settings => Get(nameof(Fan_Settings));
     public static string Fan_Speed => Get(nameof(Fan_Speed));
@@ -162,6 +180,7 @@ public static class Strings
     public static string French => Get(nameof(French));
     public static string GPU_Fan => Get(nameof(GPU_Fan));
     public static string GPU_Mode => Get(nameof(GPU_Mode));
+    public static string GPU_Models => Get(nameof(GPU_Models));
     public static string GPU_Power_Limit => Get(nameof(GPU_Power_Limit));
     public static string GPU_power_limit_control_is_unavailable => Get(nameof(GPU_power_limit_control_is_unavailable));
     public static string GPU_power_limit_is_out_of_range => Get(nameof(GPU_power_limit_is_out_of_range));
@@ -187,6 +206,7 @@ public static class Strings
     public static string Grey => Get(nameof(Grey));
     public static string Gruvbox => Get(nameof(Gruvbox));
     public static string HUD_Scale => Get(nameof(HUD_Scale));
+    public static string Hardware_Diagnostics => Get(nameof(Hardware_Diagnostics));
     public static string Hardware_Display_MUX => Get(nameof(Hardware_Display_MUX));
     public static string Heartbeat => Get(nameof(Heartbeat));
     public static string Hellfire_Red => Get(nameof(Hellfire_Red));
@@ -202,9 +222,12 @@ public static class Strings
     public static string Import_Selected_0 => Get(nameof(Import_Selected_0));
     public static string Imported_Game_One => Get(nameof(Imported_Game_One));
     public static string Imported_Games_Many => Get(nameof(Imported_Games_Many));
+    public static string Initialization_Failures => Get(nameof(Initialization_Failures));
     public static string Install_Directory => Get(nameof(Install_Directory));
+    public static string Interfaces_and_Capabilities => Get(nameof(Interfaces_and_Capabilities));
     public static string Invalid_power_mode => Get(nameof(Invalid_power_mode));
     public static string Keyboard => Get(nameof(Keyboard));
+    public static string Keyboard_Lighting => Get(nameof(Keyboard_Lighting));
     public static string LCD_Overdrive => Get(nameof(LCD_Overdrive));
     public static string Language => Get(nameof(Language));
     public static string Language_English => Get(nameof(Language_English));
@@ -230,7 +253,9 @@ public static class Strings
     public static string Lighting_Settings => Get(nameof(Lighting_Settings));
     public static string Lightning_Storm => Get(nameof(Lightning_Storm));
     public static string Logo => Get(nameof(Logo));
+    public static string MUX_DDS => Get(nameof(MUX_DDS));
     public static string Manual => Get(nameof(Manual));
+    public static string Manufacturer_and_Model => Get(nameof(Manufacturer_and_Model));
     public static string Match_Application => Get(nameof(Match_Application));
     public static string Matrix_Cascade => Get(nameof(Matrix_Cascade));
     public static string Matrix_Green => Get(nameof(Matrix_Green));
@@ -253,6 +278,7 @@ public static class Strings
     public static string Neon => Get(nameof(Neon));
     public static string Neon_Pulse => Get(nameof(Neon_Pulse));
     public static string Neon_Wave => Get(nameof(Neon_Wave));
+    public static string No_Failures_Reported => Get(nameof(No_Failures_Reported));
     public static string No_games_found => Get(nameof(No_games_found));
     public static string No_games_in_your_library => Get(nameof(No_games_in_your_library));
     public static string No_matching_games => Get(nameof(No_matching_games));
@@ -284,6 +310,7 @@ public static class Strings
     public static string Predator => Get(nameof(Predator));
     public static string Preset_Themes => Get(nameof(Preset_Themes));
     public static string Previous_game_settings_could_not_be_fully_restored => Get(nameof(Previous_game_settings_could_not_be_fully_restored));
+    public static string PreySense_Version => Get(nameof(PreySense_Version));
     public static string Primary_Executable => Get(nameof(Primary_Executable));
     public static string Profile => Get(nameof(Profile));
     public static string Profile_Mode => Get(nameof(Profile_Mode));
@@ -353,6 +380,10 @@ public static class Strings
     public static string Split => Get(nameof(Split));
     public static string Starlight => Get(nameof(Starlight));
     public static string Static => Get(nameof(Static));
+    public static string Status_Supported => Get(nameof(Status_Supported));
+    public static string Status_Unavailable => Get(nameof(Status_Unavailable));
+    public static string Status_Unknown => Get(nameof(Status_Unknown));
+    public static string Status_Unsupported => Get(nameof(Status_Unsupported));
     public static string Stealth => Get(nameof(Stealth));
     public static string Steam => Get(nameof(Steam));
     public static string SteamGridDB => Get(nameof(SteamGridDB));
@@ -368,11 +399,13 @@ public static class Strings
     public static string Store_import_failed_0 => Get(nameof(Store_import_failed_0));
     public static string Style => Get(nameof(Style));
     public static string Sunset_Orange => Get(nameof(Sunset_Orange));
+    public static string Supported_Performance_Modes => Get(nameof(Supported_Performance_Modes));
     public static string Sustained_Long_Power_PL1 => Get(nameof(Sustained_Long_Power_PL1));
     public static string Sync_All_LEDs => Get(nameof(Sync_All_LEDs));
     public static string Sync_All_Zones => Get(nameof(Sync_All_Zones));
     public static string Sync_With_Keyboard => Get(nameof(Sync_With_Keyboard));
     public static string Synthwave => Get(nameof(Synthwave));
+    public static string System_Information => Get(nameof(System_Information));
     public static string Tactical_Amber => Get(nameof(Tactical_Amber));
     public static string Temp => Get(nameof(Temp));
     public static string Temperature => Get(nameof(Temperature));
@@ -455,6 +488,7 @@ public static class Strings
     public static string White => Get(nameof(White));
     public static string WindowSubtitle_Format => Get(nameof(WindowSubtitle_Format));
     public static string WindowTitle_Format => Get(nameof(WindowTitle_Format));
+    public static string Windows_Version => Get(nameof(Windows_Version));
     public static string Working_Directory => Get(nameof(Working_Directory));
     public static string Zone_Keyboard => Get(nameof(Zone_Keyboard));
     public static string Zoom => Get(nameof(Zoom));

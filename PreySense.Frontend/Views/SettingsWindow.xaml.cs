@@ -8,6 +8,7 @@ namespace PreySense.Frontend.Views
     {
         private bool _openingTuningSettings;
         private bool _syncingPreferences;
+        private DiagnosticsWindow? _diagnosticsWindow;
 
         public SettingsWindow()
         {
@@ -98,6 +99,31 @@ namespace PreySense.Frontend.Views
         private void QuitButton_Click(object sender, RoutedEventArgs e)
         {
             (Owner as MainWindow ?? Application.Current.MainWindow as MainWindow)?.QuitApplication();
+        }
+
+        private void DiagnosticsButton_Click(object sender, RoutedEventArgs e)
+        {
+            if (_diagnosticsWindow is { IsLoaded: true } existing)
+            {
+                existing.DataContext = DataContext;
+                if (existing.WindowState == WindowState.Minimized)
+                    existing.WindowState = WindowState.Normal;
+                existing.Activate();
+                return;
+            }
+
+            var win = new DiagnosticsWindow
+            {
+                Owner = this,
+                DataContext = DataContext
+            };
+            win.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(_diagnosticsWindow, win))
+                    _diagnosticsWindow = null;
+            };
+            _diagnosticsWindow = win;
+            win.Show();
         }
 
         private void BtnOpenTuningSettings_Click(object sender, RoutedEventArgs e)

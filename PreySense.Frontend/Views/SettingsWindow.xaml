@@ -104,7 +104,7 @@
                     </Border>
 
                     <!-- Section: Automatic Performance Mode -->
-                    <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}">
                         <StackPanel>
                             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}">
                                 <TextBlock Text="{loc:Translate Performance_Mode}" Style="{StaticResource OriginalSectionTitleStyle}"/>
@@ -121,6 +121,15 @@
                                                          DropdownWidth="NaN"
                                                          DropdownMinWidth="200"/>
                         </StackPanel>
+                    </Border>
+
+                    <!-- Section: Hardware Diagnostics -->
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
+                        <controls:SettingActionRow x:Name="BtnHardwareDiagnostics"
+                                                   Title="{loc:Translate Hardware_Diagnostics}"
+                                                   ActionText="{loc:Translate Open}"
+                                                   Click="DiagnosticsButton_Click"
+                                                   AutomationProperties.AutomationId="Settings.HardwareDiagnostics"/>
                     </Border>
 
                 </StackPanel>

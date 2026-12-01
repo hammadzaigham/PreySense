@@ -1330,4 +1330,106 @@
   <data name="Update_Frequency_Never" xml:space="preserve">
     <value>Never</value>
   </data>
+  <data name="Battery" xml:space="preserve">
+    <value>Battery</value>
+  </data>
+  <data name="Battery_Power" xml:space="preserve">
+    <value>Battery Power</value>
+  </data>
+  <data name="Battery_Charging" xml:space="preserve">
+    <value>Charging</value>
+  </data>
+  <data name="Battery_Discharging" xml:space="preserve">
+    <value>Discharging</value>
+  </data>
+  <data name="Battery_Discharging_On_AC" xml:space="preserve">
+    <value>Discharging on AC</value>
+  </data>
+  <data name="Battery_Idle" xml:space="preserve">
+    <value>Idle</value>
+  </data>
+  <data name="Battery_Unavailable" xml:space="preserve">
+    <value>Unavailable</value>
+  </data>
+  <data name="Battery_AC" xml:space="preserve">
+    <value>AC</value>
+  </data>
+  <data name="Hardware_Diagnostics" xml:space="preserve">
+    <value>Hardware Diagnostics</value>
+  </data>
+  <data name="AppTitle_Diagnostics" xml:space="preserve">
+    <value>PreySense • Hardware Diagnostics</value>
+  </data>
+  <data name="System_Information" xml:space="preserve">
+    <value>System Information</value>
+  </data>
+  <data name="Interfaces_and_Capabilities" xml:space="preserve">
+    <value>Interfaces &amp; Capabilities</value>
+  </data>
+  <data name="Initialization_Failures" xml:space="preserve">
+    <value>Initialization Failures</value>
+  </data>
+  <data name="Manufacturer_and_Model" xml:space="preserve">
+    <value>Manufacturer &amp; Model</value>
+  </data>
+  <data name="BIOS_Version" xml:space="preserve">
+    <value>BIOS Version</value>
+  </data>
+  <data name="Windows_Version" xml:space="preserve">
+    <value>Windows Version</value>
+  </data>
+  <data name="PreySense_Version" xml:space="preserve">
+    <value>PreySense Version</value>
+  </data>
+  <data name="CPU_Model" xml:space="preserve">
+    <value>CPU</value>
+  </data>
+  <data name="GPU_Models" xml:space="preserve">
+    <value>GPU</value>
+  </data>
+  <data name="Driver_Status" xml:space="preserve">
+    <value>Hardware Access Driver</value>
+  </data>
+  <data name="Supported_Performance_Modes" xml:space="preserve">
+    <value>Supported Performance Modes</value>
+  </data>
+  <data name="Embedded_Controller" xml:space="preserve">
+    <value>Embedded Controller</value>
+  </data>
+  <data name="CPU_Boost_and_Power_Limits" xml:space="preserve">
+    <value>CPU Boost &amp; Power Limits</value>
+  </data>
+  <data name="MUX_DDS" xml:space="preserve">
+    <value>MUX / DDS</value>
+  </data>
+  <data name="Status_Supported" xml:space="preserve">
+    <value>Supported</value>
+  </data>
+  <data name="Status_Unsupported" xml:space="preserve">
+    <value>Unsupported</value>
+  </data>
+  <data name="Status_Unavailable" xml:space="preserve">
+    <value>Unavailable</value>
+  </data>
+  <data name="Status_Unknown" xml:space="preserve">
+    <value>Unknown</value>
+  </data>
+  <data name="Copy_Report" xml:space="preserve">
+    <value>Copy Report</value>
+  </data>
+  <data name="Copied_to_Clipboard" xml:space="preserve">
+    <value>Copied</value>
+  </data>
+  <data name="Collecting_Diagnostics" xml:space="preserve">
+    <value>Collecting hardware diagnostics…</value>
+  </data>
+  <data name="No_Failures_Reported" xml:space="preserve">
+    <value>None reported.</value>
+  </data>
+  <data name="Fan_Control" xml:space="preserve">
+    <value>Fan Control</value>
+  </data>
+  <data name="Keyboard_Lighting" xml:space="preserve">
+    <value>Keyboard Lighting</value>
+  </data>
 </root>

@@ -1330,4 +1330,106 @@
   <data name="Update_Frequency_Never" xml:space="preserve">
     <value>Asla</value>
   </data>
+  <data name="Battery" xml:space="preserve">
+    <value>Pil</value>
+  </data>
+  <data name="Battery_Power" xml:space="preserve">
+    <value>Pil Gücü</value>
+  </data>
+  <data name="Battery_Charging" xml:space="preserve">
+    <value>Şarj oluyor</value>
+  </data>
+  <data name="Battery_Discharging" xml:space="preserve">
+    <value>Deşarj oluyor</value>
+  </data>
+  <data name="Battery_Discharging_On_AC" xml:space="preserve">
+    <value>AC'de deşarj oluyor</value>
+  </data>
+  <data name="Battery_Idle" xml:space="preserve">
+    <value>Boşta</value>
+  </data>
+  <data name="Battery_Unavailable" xml:space="preserve">
+    <value>Kullanılamıyor</value>
+  </data>
+  <data name="Battery_AC" xml:space="preserve">
+    <value>AC</value>
+  </data>
+  <data name="Hardware_Diagnostics" xml:space="preserve">
+    <value>Donanım Tanılama</value>
+  </data>
+  <data name="AppTitle_Diagnostics" xml:space="preserve">
+    <value>PreySense • Donanım Tanılama</value>
+  </data>
+  <data name="System_Information" xml:space="preserve">
+    <value>Sistem Bilgileri</value>
+  </data>
+  <data name="Interfaces_and_Capabilities" xml:space="preserve">
+    <value>Arayüzler ve Özellikler</value>
+  </data>
+  <data name="Initialization_Failures" xml:space="preserve">
+    <value>Başlatma Hataları</value>
+  </data>
+  <data name="Manufacturer_and_Model" xml:space="preserve">
+    <value>Üretici ve Model</value>
+  </data>
+  <data name="BIOS_Version" xml:space="preserve">
+    <value>BIOS Sürümü</value>
+  </data>
+  <data name="Windows_Version" xml:space="preserve">
+    <value>Windows Sürümü</value>
+  </data>
+  <data name="PreySense_Version" xml:space="preserve">
+    <value>PreySense Sürümü</value>
+  </data>
+  <data name="CPU_Model" xml:space="preserve">
+    <value>CPU</value>
+  </data>
+  <data name="GPU_Models" xml:space="preserve">
+    <value>GPU</value>
+  </data>
+  <data name="Driver_Status" xml:space="preserve">
+    <value>Donanım Erişim Sürücüsü</value>
+  </data>
+  <data name="Supported_Performance_Modes" xml:space="preserve">
+    <value>Desteklenen Performans Modları</value>
+  </data>
+  <data name="Embedded_Controller" xml:space="preserve">
+    <value>Gömülü Denetleyici (EC)</value>
+  </data>
+  <data name="CPU_Boost_and_Power_Limits" xml:space="preserve">
+    <value>CPU Boost ve Güç Sınırları</value>
+  </data>
+  <data name="MUX_DDS" xml:space="preserve">
+    <value>MUX / DDS</value>
+  </data>
+  <data name="Status_Supported" xml:space="preserve">
+    <value>Destekleniyor</value>
+  </data>
+  <data name="Status_Unsupported" xml:space="preserve">
+    <value>Desteklenmiyor</value>
+  </data>
+  <data name="Status_Unavailable" xml:space="preserve">
+    <value>Kullanılamıyor</value>
+  </data>
+  <data name="Status_Unknown" xml:space="preserve">
+    <value>Bilinmiyor</value>
+  </data>
+  <data name="Copy_Report" xml:space="preserve">
+    <value>Raporu Kopyala</value>
+  </data>
+  <data name="Copied_to_Clipboard" xml:space="preserve">
+    <value>Kopyalandı</value>
+  </data>
+  <data name="Collecting_Diagnostics" xml:space="preserve">
+    <value>Donanım tanılama toplanıyor…</value>
+  </data>
+  <data name="No_Failures_Reported" xml:space="preserve">
+    <value>Bildirilen hata yok.</value>
+  </data>
+  <data name="Fan_Control" xml:space="preserve">
+    <value>Fan Kontrolü</value>
+  </data>
+  <data name="Keyboard_Lighting" xml:space="preserve">
+    <value>Klavye Aydınlatması</value>
+  </data>
 </root>

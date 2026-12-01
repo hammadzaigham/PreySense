@@ -81,12 +81,13 @@ body:
   - type: textarea
     id: logs_and_config
     attributes:
-      label: Logs & Configuration
+      label: Diagnostics, Logs & Configuration
       description: |
-        Attach or paste relevant lines from `preysense.json` next to `PreySense.exe` (or your published output folder) and `debug.log` beside the executable (or `%LOCALAPPDATA%\PreySense\debug.log` if the install directory is not writable). Please redact personal paths and never paste SteamGridDB API keys.
+        In PreySense, open **Settings → Hardware Diagnostics → Copy Report** and paste the sanitized Markdown report here.
+        You may also attach or paste relevant lines from `preysense.json` next to `PreySense.exe` (or your published output folder) and `debug.log` beside the executable (or `%LOCALAPPDATA%\PreySense\debug.log` if the install directory is not writable). Please redact personal paths and never paste SteamGridDB API keys.
         For antivirus reports, include the exact detection name, affected filename, release URL, and whether Windows Security blocked or quarantined it.
         For startup failures, include whether PreySense still opens manually and the Last Run Result for the PreySense task in Task Scheduler.
-      render: text
+      render: markdown
     validations:
       required: false
 

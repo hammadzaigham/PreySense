@@ -1330,4 +1330,106 @@
   <data name="Update_Frequency_Never" xml:space="preserve">
     <value>कभी नहीं</value>
   </data>
+  <data name="Battery" xml:space="preserve">
+    <value>बैटरी</value>
+  </data>
+  <data name="Battery_Power" xml:space="preserve">
+    <value>बैटरी पावर</value>
+  </data>
+  <data name="Battery_Charging" xml:space="preserve">
+    <value>चार्ज हो रही है</value>
+  </data>
+  <data name="Battery_Discharging" xml:space="preserve">
+    <value>डिस्चार्ज हो रही है</value>
+  </data>
+  <data name="Battery_Discharging_On_AC" xml:space="preserve">
+    <value>AC पर डिस्चार्ज</value>
+  </data>
+  <data name="Battery_Idle" xml:space="preserve">
+    <value>निष्क्रिय</value>
+  </data>
+  <data name="Battery_Unavailable" xml:space="preserve">
+    <value>अनुपलब्ध</value>
+  </data>
+  <data name="Battery_AC" xml:space="preserve">
+    <value>AC</value>
+  </data>
+  <data name="Hardware_Diagnostics" xml:space="preserve">
+    <value>हार्डवेयर निदान</value>
+  </data>
+  <data name="AppTitle_Diagnostics" xml:space="preserve">
+    <value>PreySense • हार्डवेयर निदान</value>
+  </data>
+  <data name="System_Information" xml:space="preserve">
+    <value>सिस्टम जानकारी</value>
+  </data>
+  <data name="Interfaces_and_Capabilities" xml:space="preserve">
+    <value>इंटरफ़ेस और क्षमताएँ</value>
+  </data>
+  <data name="Initialization_Failures" xml:space="preserve">
+    <value>आरंभीकरण विफलताएँ</value>
+  </data>
+  <data name="Manufacturer_and_Model" xml:space="preserve">
+    <value>निर्माता और मॉडल</value>
+  </data>
+  <data name="BIOS_Version" xml:space="preserve">
+    <value>BIOS संस्करण</value>
+  </data>
+  <data name="Windows_Version" xml:space="preserve">
+    <value>Windows संस्करण</value>
+  </data>
+  <data name="PreySense_Version" xml:space="preserve">
+    <value>PreySense संस्करण</value>
+  </data>
+  <data name="CPU_Model" xml:space="preserve">
+    <value>CPU</value>
+  </data>
+  <data name="GPU_Models" xml:space="preserve">
+    <value>GPU</value>
+  </data>
+  <data name="Driver_Status" xml:space="preserve">
+    <value>हार्डवेयर एक्सेस ड्राइवर</value>
+  </data>
+  <data name="Supported_Performance_Modes" xml:space="preserve">
+    <value>समर्थित प्रदर्शन मोड</value>
+  </data>
+  <data name="Embedded_Controller" xml:space="preserve">
+    <value>एम्बेडेड कंट्रोलर</value>
+  </data>
+  <data name="CPU_Boost_and_Power_Limits" xml:space="preserve">
+    <value>CPU बूस्ट और पावर सीमाएँ</value>
+  </data>
+  <data name="MUX_DDS" xml:space="preserve">
+    <value>MUX / DDS</value>
+  </data>
+  <data name="Status_Supported" xml:space="preserve">
+    <value>समर्थित</value>
+  </data>
+  <data name="Status_Unsupported" xml:space="preserve">
+    <value>असमर्थित</value>
+  </data>
+  <data name="Status_Unavailable" xml:space="preserve">
+    <value>अनुपलब्ध</value>
+  </data>
+  <data name="Status_Unknown" xml:space="preserve">
+    <value>अज्ञात</value>
+  </data>
+  <data name="Copy_Report" xml:space="preserve">
+    <value>रिपोर्ट कॉपी करें</value>
+  </data>
+  <data name="Copied_to_Clipboard" xml:space="preserve">
+    <value>कॉपी किया गया</value>
+  </data>
+  <data name="Collecting_Diagnostics" xml:space="preserve">
+    <value>हार्डवेयर निदान एकत्र किया जा रहा है…</value>
+  </data>
+  <data name="No_Failures_Reported" xml:space="preserve">
+    <value>कोई विफलता रिपोर्ट नहीं की गई।</value>
+  </data>
+  <data name="Fan_Control" xml:space="preserve">
+    <value>फ़ैन नियंत्रण</value>
+  </data>
+  <data name="Keyboard_Lighting" xml:space="preserve">
+    <value>कीबोर्ड लाइटिंग</value>
+  </data>
 </root>
