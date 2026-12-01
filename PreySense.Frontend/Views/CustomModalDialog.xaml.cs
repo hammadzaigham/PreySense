@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Windows;
 
 namespace PreySense.Frontend.Views
@@ -5,6 +7,7 @@ namespace PreySense.Frontend.Views
     public partial class CustomModalDialog : Window
     {
         private bool? _result;
+        private IReadOnlyList<string> _warningItems = Array.Empty<string>();
         public bool AllowClose { get; set; } = true;
 
         protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
@@ -54,6 +57,47 @@ namespace PreySense.Frontend.Views
         {
             get => MessageText.Text;
             set => MessageText.Text = value;
+        }
+
+        public string WarningTitle
+        {
+            get => WarningTitleText.Text;
+            set => WarningTitleText.Text = value;
+        }
+
+        public IReadOnlyList<string> WarningItems
+        {
+            get => _warningItems;
+            set
+            {
+                var items = new List<string>();
+                if (value is not null)
+                {
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    foreach (string? item in value)
+                    {
+                        if (string.IsNullOrWhiteSpace(item))
+                            continue;
+                        string trimmed = item.Trim();
+                        if (seen.Add(trimmed))
+                            items.Add(trimmed);
+                    }
+                }
+
+                _warningItems = items;
+                if (items.Count > 0)
+                {
+                    if (string.IsNullOrWhiteSpace(WarningTitleText.Text))
+                        WarningTitleText.Text = "Active NVIDIA GPU Applications";
+                    WarningItemsList.ItemsSource = items;
+                    WarningPanel.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    WarningItemsList.ItemsSource = null;
+                    WarningPanel.Visibility = Visibility.Collapsed;
+                }
+            }
         }
 
         public string ConfirmText

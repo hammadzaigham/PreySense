@@ -29,11 +29,66 @@
             <controls:WindowTitleBar x:Name="HeaderBar" Grid.Row="0" CloseClick="CloseButton_Click"/>
 
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="{StaticResource WindowContentMargin}">
-                <TextBlock x:Name="MessageText"
-                           TextWrapping="Wrap"
-                           FontSize="{DynamicResource FontSizeBody}"
-                           Foreground="{DynamicResource TextPrimaryBrush}"
-                           Margin="0,2,0,0"/>
+                <StackPanel>
+                    <TextBlock x:Name="MessageText"
+                               TextWrapping="Wrap"
+                               FontSize="{DynamicResource FontSizeBody}"
+                               Foreground="{DynamicResource TextPrimaryBrush}"
+                               Margin="0,2,0,0"/>
+
+                    <Border x:Name="WarningPanel"
+                            Style="{DynamicResource OriginalSectionPanelStyle}"
+                            Background="{DynamicResource ElevatedCardBgBrush}"
+                            Margin="0,12,0,0"
+                            Visibility="Collapsed"
+                            AutomationProperties.AutomationId="Confirmation.WarningPanel">
+                        <StackPanel>
+                            <Grid Margin="0,0,0,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <controls:ThemedIcon Grid.Column="0"
+                                                     Data="{DynamicResource Lucide.AlertTriangle}"
+                                                     Width="14" Height="14"
+                                                     Foreground="{DynamicResource WarningTextBrush}"
+                                                     VerticalAlignment="Center"
+                                                     Margin="0,0,6,0"/>
+                                <TextBlock x:Name="WarningTitleText"
+                                           Grid.Column="1"
+                                           TextWrapping="Wrap"
+                                           FontSize="{DynamicResource FontSizeSection}"
+                                           FontWeight="SemiBold"
+                                           Foreground="{DynamicResource WarningTextBrush}"
+                                           VerticalAlignment="Center"
+                                           AutomationProperties.AutomationId="Confirmation.WarningTitle"/>
+                            </Grid>
+                            <ItemsControl x:Name="WarningItemsList"
+                                          AutomationProperties.AutomationId="Confirmation.WarningItemsList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,2,0,2">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0"
+                                                       Text="•"
+                                                       FontSize="{DynamicResource FontSizeBody}"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       Margin="2,0,8,0"/>
+                                            <TextBlock Grid.Column="1"
+                                                       Text="{Binding}"
+                                                       TextWrapping="Wrap"
+                                                       FontSize="{DynamicResource FontSizeBody}"
+                                                       Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
             </ScrollViewer>
 
             <Border Grid.Row="2" Style="{DynamicResource WindowFooterSurfaceStyle}">

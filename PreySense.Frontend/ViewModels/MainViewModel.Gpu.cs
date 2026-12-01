@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
@@ -519,10 +522,19 @@ namespace PreySense.Frontend.ViewModels
                     DiagnosticMessage = "Close apps blocking the GPU switch, then try again.";
                     return;
                 }
-                if (_hw is ProductionHardwareService && !ConfirmGpuChange(
-                    "Switching to iGPU Only disables the NVIDIA GPU in Windows. Displays connected to it may disconnect. Select Auto to re-enable it.",
-                    "PreySense • iGPU Only", " • iGPU Only", "Switch"))
-                    return;
+                if (_hw is ProductionHardwareService || GpuChangeConfirmer is not null || GpuChangeRequestConfirmer is not null)
+                {
+                    var processSnapshot = await Task.Run(DetectActiveNvidiaGpuProcesses);
+                    var request = BuildGpuChangeConfirmationRequest(
+                        LocalizeOrFallback("GpuMode_IgpuOnly_ConfirmMessage",
+                            "Switching to iGPU Only disables the NVIDIA GPU in Windows. Displays connected to it may disconnect. Select Auto to re-enable it."),
+                        LocalizeOrFallback("GpuMode_IgpuOnly_ConfirmTitle", "PreySense • iGPU Only"),
+                        LocalizeOrFallback("GpuMode_IgpuOnly_ConfirmSubtitle", " • iGPU Only"),
+                        LocalizeOrFallback("Switch", "Switch"),
+                        processSnapshot);
+                    if (!ConfirmGpuChange(request))
+                        return;
+                }
 
                 System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
                 if (System.Windows.Application.Current is App app &&
@@ -589,7 +601,16 @@ namespace PreySense.Frontend.ViewModels
 
         private async Task SetBiosGpuModeAsync(int muxMode, string message, string title, string subtitle)
         {
-            if (!ConfirmGpuChange(message, title, subtitle))
+            var processSnapshot = (_hw is ProductionHardwareService || GpuProcessDetector is not null)
+                ? await Task.Run(DetectActiveNvidiaGpuProcesses)
+                : new GpuProcessSnapshot(IsAvailable: true, Applications: Array.Empty<string>());
+            var request = BuildGpuChangeConfirmationRequest(
+                message,
+                title,
+                subtitle,
+                LocalizeOrFallback("Apply_And_Restart_Now", "Apply & Restart Now"),
+                processSnapshot);
+            if (!ConfirmGpuChange(request))
                 return;
 
             IsBusy = true;
@@ -618,10 +639,252 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
-        internal Func<bool>? GpuChangeConfirmer { get; set; }
+        internal sealed record GpuProcessCandidate(
+            int ProcessId,
+            int SessionId,
+            string ProcessName,
+            string? FileDescription,
+            string? ProductName,
+            string? ExecutablePathOrName);
 
-        private bool ConfirmGpuChange(string message, string title, string subtitle, string confirmText = "Apply & Restart Now")
+        internal sealed record GpuProcessSnapshot(bool IsAvailable, IReadOnlyList<string> Applications);
+
+        internal sealed record GpuChangeConfirmationRequest(
+            string Title,
+            string Subtitle,
+            string Message,
+            string ConfirmText,
+            string WarningTitle,
+            IReadOnlyList<string> WarningItems,
+            bool IsProcessDetectionAvailable);
+
+        private static readonly HashSet<string> _ignoredGpuSystemProcessNames = new(StringComparer.OrdinalIgnoreCase)
         {
+            "dwm", "csrss", "winlogon", "services", "lsass", "smss", "wininit",
+            "svchost", "fontdrvhost", "igfxem", "igfxhk", "igfxext",
+            "nvcontainer", "nvdisplay.container", "nvsettings", "nvspcaps64",
+            "nvsphelper64", "nvwmi64", "nvcplui", "atieclxx", "atiesrxx",
+            "explorer", "taskhostw", "sihost", "runtimebroker", "shellexperiencehost",
+            "searchhost", "startmenuexperiencehost", "textinputhost",
+            "applicationframehost", "systemsettings", "dllhost", "conhost",
+            "audiodg", "ctfloader", "spoolsv", "wlanext", "msdtc",
+        };
+
+        internal Func<bool>? GpuChangeConfirmer { get; set; }
+        internal Func<GpuChangeConfirmationRequest, bool>? GpuChangeRequestConfirmer { get; set; }
+        internal Func<GpuProcessSnapshot>? GpuProcessDetector { get; set; }
+
+        private static string LocalizeOrFallback(string key, string fallback)
+        {
+            string value = LocalizationService.Get(key);
+            return string.IsNullOrEmpty(value) || string.Equals(value, key, StringComparison.Ordinal)
+                ? fallback
+                : value;
+        }
+
+        internal static string ResolveFriendlyApplicationName(
+            string? fileDescription,
+            string? productName,
+            string? executablePathOrName)
+        {
+            if (!string.IsNullOrWhiteSpace(fileDescription))
+                return fileDescription.Trim();
+
+            if (!string.IsNullOrWhiteSpace(productName))
+                return productName.Trim();
+
+            if (!string.IsNullOrWhiteSpace(executablePathOrName))
+            {
+                string trimmed = executablePathOrName.Trim();
+                string fileName = Path.GetFileNameWithoutExtension(trimmed);
+                if (!string.IsNullOrWhiteSpace(fileName))
+                    return fileName;
+                return trimmed;
+            }
+
+            return string.Empty;
+        }
+
+        internal static GpuProcessSnapshot DetectActiveNvidiaGpuProcessesCore(
+            Func<int?> readDisplayPowerState,
+            Func<IReadOnlyList<GpuProcessCandidate>?> queryActiveProcesses,
+            int? currentProcessId = null)
+        {
+            int? powerState;
+            try
+            {
+                powerState = readDisplayPowerState();
+            }
+            catch
+            {
+                return new GpuProcessSnapshot(IsAvailable: false, Applications: Array.Empty<string>());
+            }
+
+            if (powerState is null)
+                return new GpuProcessSnapshot(IsAvailable: false, Applications: Array.Empty<string>());
+
+            // Skip NVAPI queries when the dGPU is asleep (not in D0) so we never wake it.
+            if (powerState != 1)
+                return new GpuProcessSnapshot(IsAvailable: true, Applications: Array.Empty<string>());
+
+            IReadOnlyList<GpuProcessCandidate>? candidates;
+            try
+            {
+                candidates = queryActiveProcesses();
+            }
+            catch
+            {
+                return new GpuProcessSnapshot(IsAvailable: false, Applications: Array.Empty<string>());
+            }
+
+            if (candidates is null)
+                return new GpuProcessSnapshot(IsAvailable: false, Applications: Array.Empty<string>());
+
+            int selfPid = currentProcessId ?? Environment.ProcessId;
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var apps = new List<string>();
+
+            foreach (var candidate in candidates)
+            {
+                if (candidate.ProcessId == selfPid || candidate.SessionId == 0)
+                    continue;
+
+                if (string.IsNullOrWhiteSpace(candidate.ProcessName) ||
+                    _ignoredGpuSystemProcessNames.Contains(candidate.ProcessName))
+                    continue;
+
+                string friendlyName = ResolveFriendlyApplicationName(
+                    candidate.FileDescription,
+                    candidate.ProductName,
+                    candidate.ExecutablePathOrName ?? candidate.ProcessName);
+
+                if (!string.IsNullOrWhiteSpace(friendlyName) && seen.Add(friendlyName))
+                    apps.Add(friendlyName);
+            }
+
+            return new GpuProcessSnapshot(IsAvailable: true, Applications: apps);
+        }
+
+        private GpuProcessSnapshot DetectActiveNvidiaGpuProcesses()
+        {
+            if (GpuProcessDetector is not null)
+                return GpuProcessDetector();
+
+            if (_hw is not ProductionHardwareService)
+                return new GpuProcessSnapshot(IsAvailable: true, Applications: Array.Empty<string>());
+
+            return DetectActiveNvidiaGpuProcessesCore(
+                readDisplayPowerState: () => DeviceHelper.GetDisplayDevicePowerState("VEN_10DE"),
+                queryActiveProcesses: QueryNvidiaActiveApplications);
+        }
+
+        private static IReadOnlyList<GpuProcessCandidate>? QueryNvidiaActiveApplications()
+        {
+            try
+            {
+                var gpu = NvAPIWrapper.GPU.PhysicalGPU
+                    .GetPhysicalGPUs()
+                    .FirstOrDefault(g =>
+                        g.FullName.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) &&
+                        g.SystemType != NvAPIWrapper.Native.GPU.SystemType.Unknown);
+                if (gpu is null)
+                    return null;
+
+                Process[] processes = gpu.GetActiveApplications();
+                var results = new List<GpuProcessCandidate>(processes.Length);
+                foreach (Process process in processes)
+                {
+                    try
+                    {
+                        int pid = process.Id;
+                        int sessionId = process.SessionId;
+                        string processName = process.ProcessName;
+                        string? fileDescription = null;
+                        string? productName = null;
+                        string? fileName = null;
+                        try
+                        {
+                            var module = process.MainModule;
+                            if (module is not null)
+                            {
+                                fileName = module.FileName;
+                                var versionInfo = module.FileVersionInfo;
+                                fileDescription = versionInfo.FileDescription;
+                                productName = versionInfo.ProductName;
+                            }
+                        }
+                        catch
+                        {
+                            // Protected/elevated processes may deny MainModule access; ProcessName still applies.
+                        }
+
+                        results.Add(new GpuProcessCandidate(
+                            pid,
+                            sessionId,
+                            processName,
+                            fileDescription,
+                            productName,
+                            fileName ?? processName));
+                    }
+                    catch
+                    {
+                        // Process may have exited during enumeration.
+                    }
+                    finally
+                    {
+                        process.Dispose();
+                    }
+                }
+
+                return results;
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Debug(() => $"GPU active process detection unavailable: {ex.Message}");
+                return null;
+            }
+        }
+
+        internal static GpuChangeConfirmationRequest BuildGpuChangeConfirmationRequest(
+            string baseMessage,
+            string title,
+            string subtitle,
+            string confirmText,
+            GpuProcessSnapshot processSnapshot)
+        {
+            if (processSnapshot.IsAvailable && processSnapshot.Applications.Count > 0)
+            {
+                string appNotice = LocalizeOrFallback(
+                    "GpuMode_ActiveAppsWarningNotice",
+                    "The following applications are currently using the NVIDIA GPU and may be interrupted:");
+                string warningTitle = LocalizeOrFallback(
+                    "GpuMode_ActiveAppsWarningTitle",
+                    "Active NVIDIA GPU Applications");
+                return new GpuChangeConfirmationRequest(
+                    Title: title,
+                    Subtitle: subtitle,
+                    Message: $"{baseMessage}\n\n{appNotice}",
+                    ConfirmText: confirmText,
+                    WarningTitle: warningTitle,
+                    WarningItems: processSnapshot.Applications,
+                    IsProcessDetectionAvailable: true);
+            }
+
+            return new GpuChangeConfirmationRequest(
+                Title: title,
+                Subtitle: subtitle,
+                Message: baseMessage,
+                ConfirmText: confirmText,
+                WarningTitle: string.Empty,
+                WarningItems: Array.Empty<string>(),
+                IsProcessDetectionAvailable: processSnapshot.IsAvailable);
+        }
+
+        private bool ConfirmGpuChange(GpuChangeConfirmationRequest request)
+        {
+            if (GpuChangeRequestConfirmer is not null)
+                return GpuChangeRequestConfirmer(request);
+
             if (GpuChangeConfirmer is not null)
                 return GpuChangeConfirmer();
 
@@ -637,10 +900,12 @@ namespace PreySense.Frontend.ViewModels
                 var dialog = new Views.CustomModalDialog
                 {
                     Owner = owner,
-                    Title = title,
-                    HeaderSubtitle = subtitle,
-                    Message = message,
-                    ConfirmText = confirmText
+                    Title = request.Title,
+                    HeaderSubtitle = request.Subtitle,
+                    Message = request.Message,
+                    ConfirmText = request.ConfirmText,
+                    WarningTitle = request.WarningTitle,
+                    WarningItems = request.WarningItems
                 };
                 dialogResult = dialog.ShowDialog();
             }
