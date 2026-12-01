@@ -21,7 +21,7 @@ public partial class GamesWindow : Window
     private readonly List<GameCardItem> _allCardItems = new();
     private MainViewModel? _viewModel;
     private CancellationTokenSource? _artworkCts;
-    private int _currentColumns = 3;
+    private int _currentColumns = 5;
     private bool _isClosed;
     private bool _isLoadingSteamGridDbKey;
     private GameConfigWindow? _configurationWindow;
@@ -143,7 +143,7 @@ public partial class GamesWindow : Window
 
     private bool UpdateResponsiveColumns()
     {
-        int nextColumns = ActualWidth >= 720 ? 3 : (ActualWidth >= 480 ? 2 : 1);
+        int nextColumns = ActualWidth >= 860 ? 5 : (ActualWidth >= 700 ? 4 : (ActualWidth >= 520 ? 3 : (ActualWidth >= 360 ? 2 : 1)));
         if (nextColumns == _currentColumns) return false;
         _currentColumns = nextColumns;
         return true;
@@ -226,7 +226,7 @@ public partial class GamesWindow : Window
         var config = ConfigurationService.Instance.GetCurrent().Games ?? new GamesConfig();
         config = config.Clone();
         config.ArtworkCacheEnabled = true;
-        int targetDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(this, 300, minWidth: 640);
+        int targetDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(this, 200, minWidth: 400);
 
         _ = Task.Run(async () =>
         {
@@ -482,7 +482,14 @@ public partial class GamesWindow : Window
 
     private void ConfigureCard_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { CommandParameter: GameCardItem item })
+        GameCardItem? item = sender switch
+        {
+            Button { CommandParameter: GameCardItem buttonItem } => buttonItem,
+            MenuItem { CommandParameter: GameCardItem menuItem } => menuItem,
+            FrameworkElement { DataContext: GameCardItem dcItem } => dcItem,
+            _ => null
+        };
+        if (item is not null)
         {
             e.Handled = true;
             OpenConfigForCard(item);

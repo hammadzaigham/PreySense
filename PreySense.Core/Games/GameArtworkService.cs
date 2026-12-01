@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
@@ -29,8 +30,8 @@ public sealed class GameArtworkService : IDisposable
 
     public string CacheDirectory => _cacheDirectory;
 
-    private const string SteamGridDbLandscapeFilter =
-        "dimensions=920x430,460x215&mimes=image/png,image/jpeg&types=static&nsfw=false&humor=false&epilepsy=false";
+    private const string SteamGridDbPortraitFilter =
+        "dimensions=600x900&mimes=image/png,image/jpeg&types=static&nsfw=false&humor=false&epilepsy=false";
 
     public GameArtworkService(
         string? cacheDirectory = null,
@@ -72,25 +73,42 @@ public sealed class GameArtworkService : IDisposable
 
         bool cacheEnabled = config?.ArtworkCacheEnabled ?? true;
 
-        // 1) CustomArtworkPath
+        // 1) CustomArtworkPath (always preserved regardless of aspect ratio)
         if (IsValidImageFile(profile.CustomArtworkPath))
             return Path.GetFullPath(profile.CustomArtworkPath!);
 
-        // Existing valid CachedArtworkPath (if still on disk and not corrupt)
-        if (!refresh && cacheEnabled && IsValidImageFile(profile.CachedArtworkPath))
-            return Path.GetFullPath(profile.CachedArtworkPath!);
+        string? landscapeFallback = null;
 
-        // 2) Local Steam librarycache
+        // Existing valid CachedArtworkPath (if still on disk, not corrupt, and not landscape needing portrait refresh)
+        if (!refresh && cacheEnabled && IsValidImageFile(profile.CachedArtworkPath))
+        {
+            string fullCached = Path.GetFullPath(profile.CachedArtworkPath!);
+            if (!IsLandscapeImageFile(fullCached))
+                return fullCached;
+
+            landscapeFallback = fullCached;
+        }
+
+        // 2) Local Steam librarycache (prefer 600x900 portrait; keep landscape only as fallback)
         if (profile.SteamAppId is int steamAppId && steamAppId > 0)
         {
             string? steamPath = ResolveSteamPath(refresh);
+            string? localPortrait = FindLocalSteamPortraitArtwork(steamPath, steamAppId);
+            if (IsValidImageFile(localPortrait))
+                return localPortrait;
+
             string? localSteamArt = SteamLibraryImporter.FindLocalLibraryCacheArtwork(steamPath, steamAppId);
             if (IsValidImageFile(localSteamArt))
-                return localSteamArt;
+            {
+                if (!IsLandscapeImageFile(localSteamArt))
+                    return localSteamArt;
+
+                landscapeFallback ??= localSteamArt;
+            }
         }
 
         if (!cacheEnabled)
-            return null;
+            return landscapeFallback;
 
         EnsureCacheDirectory();
         string stableId = GetStableProfileId(profile);
@@ -98,9 +116,16 @@ public sealed class GameArtworkService : IDisposable
         // Check if we already have a cached image for this stableId
         string? existingCached = FindExistingCachedFile(stableId);
         if (!refresh && existingCached != null)
-            return existingCached;
+        {
+            if (!IsLandscapeImageFile(existingCached))
+                return existingCached;
 
-        // The curated landscape pool provides 920 × 430 or 460 × 215 images.
+            landscapeFallback ??= existingCached;
+        }
+
+        bool portraitOnly = landscapeFallback != null && !refresh;
+
+        // 3) SteamGridDB portrait pool (600x900)
         string? apiKey = config?.SteamGridDbApiKey?.Trim();
         if (!string.IsNullOrWhiteSpace(apiKey))
         {
@@ -110,10 +135,10 @@ public sealed class GameArtworkService : IDisposable
                 return sgdbPath;
         }
 
-        // A known Steam artwork ID avoids a title search, regardless of game source.
+        // 4) Steam CDN (prefer 600x900 portrait; fall back to header.jpg if no landscape fallback exists)
         if (profile.SteamAppId is int cdnAppId && cdnAppId > 0)
         {
-            string? downloaded = await TryDownloadSteamCdnArtworkAsync(cdnAppId, stableId, cancellationToken)
+            string? downloaded = await TryDownloadSteamCdnArtworkAsync(cdnAppId, stableId, portraitOnly, cancellationToken)
                 .ConfigureAwait(false);
             if (downloaded != null)
                 return downloaded;
@@ -123,11 +148,14 @@ public sealed class GameArtworkService : IDisposable
         if ((profile.SteamAppId is not int existingAppId || existingAppId <= 0) &&
             !string.IsNullOrWhiteSpace(profile.DisplayName))
         {
-            string? storeSearchPath = await TryDownloadSteamStoreSearchArtworkAsync(profile.DisplayName, stableId, cancellationToken)
+            string? storeSearchPath = await TryDownloadSteamStoreSearchArtworkAsync(profile.DisplayName, stableId, portraitOnly, cancellationToken)
                 .ConfigureAwait(false);
             if (storeSearchPath != null)
                 return storeSearchPath;
         }
+
+        if (landscapeFallback != null)
+            return landscapeFallback;
 
         // 6) Exe icon extraction
         if (existingCached is null && !string.IsNullOrWhiteSpace(profile.ExecutablePath) && File.Exists(profile.ExecutablePath))
@@ -170,9 +198,30 @@ public sealed class GameArtworkService : IDisposable
     private async Task<string?> TryDownloadSteamCdnArtworkAsync(
         int steamAppId,
         string stableId,
+        bool portraitOnly,
         CancellationToken cancellationToken)
     {
-        // Prefer Steam header (460×215) to match GameArtworkFrame; fall back to 616×353 capsule.
+        // Prefer Steam 600×900 library capsule (2x then 1x), then keyless library_capsule fallback.
+        string[] portraitUrls =
+        [
+            $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{steamAppId}/library_600x900_2x.jpg",
+            $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{steamAppId}/library_600x900.jpg",
+            $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{steamAppId}/library_capsule_2x.jpg",
+            $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{steamAppId}/library_capsule.jpg"
+        ];
+
+        foreach (string url in portraitUrls)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string targetPath = Path.Combine(_cacheDirectory, $"{stableId}.jpg");
+            if (await TryDownloadAndValidateImageAsync(url, targetPath, stableId, cancellationToken).ConfigureAwait(false))
+                return targetPath;
+        }
+
+        if (portraitOnly)
+            return null;
+
+        // Fall back to Steam header (460×215) or 616×353 capsule when portrait artwork is unavailable.
         string[] landscapeUrls =
         [
             $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{steamAppId}/header.jpg",
@@ -197,13 +246,6 @@ public sealed class GameArtworkService : IDisposable
             if (await TryDownloadAndValidateImageAsync(appDetailsHeader, targetPath, stableId, cancellationToken).ConfigureAwait(false))
                 return targetPath;
         }
-
-        // Fall back to portrait cover only if no landscape artwork is available.
-        cancellationToken.ThrowIfCancellationRequested();
-        string portraitUrl = $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{steamAppId}/library_600x900_2x.jpg";
-        string portraitTarget = Path.Combine(_cacheDirectory, $"{stableId}.jpg");
-        if (await TryDownloadAndValidateImageAsync(portraitUrl, portraitTarget, stableId, cancellationToken).ConfigureAwait(false))
-            return portraitTarget;
 
         return null;
     }
@@ -254,6 +296,7 @@ public sealed class GameArtworkService : IDisposable
     private async Task<string?> TryDownloadSteamStoreSearchArtworkAsync(
         string displayName,
         string stableId,
+        bool portraitOnly,
         CancellationToken cancellationToken)
     {
         try
@@ -309,7 +352,27 @@ public sealed class GameArtworkService : IDisposable
                 return null;
 
             var matched = candidates[matchedIndex];
-            // Prefer exact 460×215 header; use store-provided header URL when distinct; then 616×353 capsule.
+            // Prefer Steam 600×900 portrait capsule first, then keyless library_capsule fallback.
+            string[] portraitUrls =
+            [
+                $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/library_600x900_2x.jpg",
+                $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/library_600x900.jpg",
+                $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/library_capsule_2x.jpg",
+                $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/library_capsule.jpg"
+            ];
+
+            foreach (string url in portraitUrls)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                string targetPath = Path.Combine(_cacheDirectory, $"{stableId}.jpg");
+                if (await TryDownloadAndValidateImageAsync(url, targetPath, stableId, cancellationToken).ConfigureAwait(false))
+                    return targetPath;
+            }
+
+            if (portraitOnly)
+                return null;
+
+            // Fall back to header.jpg, store-provided header URL when distinct, then 616×353 capsule.
             var highResUrls = new List<string>(3)
             {
                 $"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{matched.AppId}/header.jpg"
@@ -487,10 +550,10 @@ public sealed class GameArtworkService : IDisposable
         {
             string? imageUrl = null;
 
-            // Direct Steam AppId grid lookup (single API call, landscape JPEG/PNG preferred).
+            // Direct Steam AppId grid lookup (single API call, 600×900 portrait JPEG/PNG preferred).
             if (profile.SteamAppId is int steamAppId && steamAppId > 0)
             {
-                string directGridsUrl = $"https://www.steamgriddb.com/api/v2/grids/steam/{steamAppId}?{SteamGridDbLandscapeFilter}";
+                string directGridsUrl = $"https://www.steamgriddb.com/api/v2/grids/steam/{steamAppId}?{SteamGridDbPortraitFilter}";
                 imageUrl = await QueryBestGridImageUrlAsync(directGridsUrl, apiKey, cancellationToken).ConfigureAwait(false);
             }
 
@@ -505,7 +568,7 @@ public sealed class GameArtworkService : IDisposable
 
                 if (sgdbGameId != null)
                 {
-                    string gridsUrl = $"https://www.steamgriddb.com/api/v2/grids/game/{sgdbGameId.Value}?{SteamGridDbLandscapeFilter}";
+                    string gridsUrl = $"https://www.steamgriddb.com/api/v2/grids/game/{sgdbGameId.Value}?{SteamGridDbPortraitFilter}";
                     imageUrl = await QueryBestGridImageUrlAsync(gridsUrl, apiKey, cancellationToken).ConfigureAwait(false);
                 }
             }
@@ -628,14 +691,14 @@ public sealed class GameArtworkService : IDisposable
         return bestUrl;
     }
 
-    /// <summary>Ranks SGDB grids for the 460:215 frame: exact dims, then 2× landscape, then aspect proximity, then votes.</summary>
+    /// <summary>Ranks SGDB grids for the 2:3 portrait frame: exact 600×900, then 2× portrait, then aspect proximity, then votes.</summary>
     internal static long ScoreSteamGridDbCandidate(long communityScore, int width, int height)
     {
-        const double targetAspect = 460d / 215d;
+        const double targetAspect = 2d / 3d;
         long dimensionBonus = 0;
-        if (width == 460 && height == 215)
+        if (width == 600 && height == 900)
             dimensionBonus = 1_000_000;
-        else if (width == 920 && height == 430)
+        else if (width == 1200 && height == 1800)
             dimensionBonus = 750_000;
         else if (width > 0 && height > 0)
         {
@@ -784,6 +847,135 @@ public sealed class GameArtworkService : IDisposable
 
         byte[] hash = SHA256.HashData(Encoding.UTF8.GetBytes(key.ToLowerInvariant()));
         return $"game_{Convert.ToHexString(hash)[..16].ToLowerInvariant()}";
+    }
+
+    internal static string? FindLocalSteamPortraitArtwork(string? steamPath, int steamAppId)
+    {
+        if (string.IsNullOrWhiteSpace(steamPath) || steamAppId <= 0)
+            return null;
+
+        string cacheDir = Path.Combine(steamPath, "appcache", "librarycache");
+        if (!Directory.Exists(cacheDir))
+            return null;
+
+        string appSubDir = Path.Combine(cacheDir, steamAppId.ToString());
+        var candidates = new List<string>
+        {
+            Path.Combine(appSubDir, "library_600x900_2x.jpg"),
+            Path.Combine(appSubDir, "library_600x900.jpg"),
+            Path.Combine(appSubDir, "library_capsule_2x.jpg"),
+            Path.Combine(appSubDir, "library_capsule.jpg"),
+            Path.Combine(cacheDir, $"{steamAppId}_library_600x900.jpg")
+        };
+
+        if (Directory.Exists(appSubDir))
+        {
+            try
+            {
+                foreach (string hashDir in Directory.GetDirectories(appSubDir).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+                {
+                    candidates.Add(Path.Combine(hashDir, "library_600x900_2x.jpg"));
+                    candidates.Add(Path.Combine(hashDir, "library_600x900.jpg"));
+                    candidates.Add(Path.Combine(hashDir, "library_capsule_2x.jpg"));
+                    candidates.Add(Path.Combine(hashDir, "library_capsule.jpg"));
+                }
+            }
+            catch { }
+        }
+
+        foreach (string candidate in candidates)
+        {
+            if (IsValidImageFile(candidate))
+                return candidate;
+        }
+
+        return null;
+    }
+
+    internal static bool IsLandscapeImageFile(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+            return false;
+
+        try
+        {
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 64);
+            return TryGetImageDimensions(fs, out int width, out int height) && width > height;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    internal static bool TryGetImageDimensions(Stream stream, out int width, out int height)
+    {
+        width = 0;
+        height = 0;
+        if (!stream.CanRead || !stream.CanSeek)
+            return false;
+
+        stream.Position = 0;
+        Span<byte> header = stackalloc byte[26];
+        int read = stream.Read(header);
+        if (read < 8)
+            return false;
+
+        // PNG: 89 50 4E 47 0D 0A 1A 0A, IHDR width/height at offsets 16 and 20.
+        if (header[0] == 0x89 && header[1] == 0x50 && header[2] == 0x4E && header[3] == 0x47 &&
+            header[4] == 0x0D && header[5] == 0x0A && header[6] == 0x1A && header[7] == 0x0A)
+        {
+            if (read < 24)
+                return false;
+            width = BinaryPrimitives.ReadInt32BigEndian(header[16..20]);
+            height = BinaryPrimitives.ReadInt32BigEndian(header[20..24]);
+            return width > 0 && height > 0;
+        }
+
+        // BMP: 42 4D, width/height at offsets 18 and 22.
+        if (header[0] == 0x42 && header[1] == 0x4D)
+        {
+            if (read < 26)
+                return false;
+            width = BinaryPrimitives.ReadInt32LittleEndian(header[18..22]);
+            height = Math.Abs(BinaryPrimitives.ReadInt32LittleEndian(header[22..26]));
+            return width > 0 && height > 0;
+        }
+
+        // JPEG: FF D8, scan SOF0..SOF15 markers.
+        if (header[0] == 0xFF && header[1] == 0xD8)
+        {
+            stream.Position = 2;
+            Span<byte> buf = stackalloc byte[5];
+            while (true)
+            {
+                int b = stream.ReadByte();
+                if (b < 0) return false;
+                if (b != 0xFF) continue;
+
+                int marker;
+                do { marker = stream.ReadByte(); } while (marker == 0xFF);
+                if (marker < 0 || marker == 0xD9 || marker == 0xDA) return false;
+                if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7)) continue;
+
+                if (stream.Read(buf[..2]) != 2) return false;
+                int segLen = (buf[0] << 8) | buf[1];
+                if (segLen < 2) return false;
+
+                if (marker is 0xC0 or 0xC1 or 0xC2 or 0xC3 or 0xC5 or 0xC6 or 0xC7
+                    or 0xC9 or 0xCA or 0xCB or 0xCD or 0xCE or 0xCF)
+                {
+                    if (segLen < 7 || stream.Read(buf[..5]) != 5) return false;
+                    height = (buf[1] << 8) | buf[2];
+                    width = (buf[3] << 8) | buf[4];
+                    return width > 0 && height > 0;
+                }
+
+                stream.Position += segLen - 2;
+            }
+        }
+
+        return false;
     }
 
     internal static bool IsValidImageFile(string? path)

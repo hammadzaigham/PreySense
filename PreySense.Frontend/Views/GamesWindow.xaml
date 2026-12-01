@@ -35,6 +35,22 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="GameCardLaunchButtonStyle" TargetType="{x:Type Button}">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FocusVisualStyle" Value="{StaticResource KeyboardFocusVisualStyle}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border Background="{TemplateBinding Background}">
+                            <ContentPresenter/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
     <Border Style="{DynamicResource AppWindowShellStyle}"
             TextElement.Foreground="{DynamicResource TextPrimaryBrush}"
@@ -171,87 +187,127 @@
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate>
-                                        <Border x:Name="GameCardBorder"
-                                                Margin="6,0"
-                                                CornerRadius="8">
-                                            <Border.Style>
-                                                <Style TargetType="Border">
-                                                    <Setter Property="services:Motion.Background" Value="{DynamicResource ElevatedCardBgBrush}"/>
-                                                    <Style.Triggers>
-                                                        <Trigger Property="IsMouseOver" Value="True">
-                                                            <Setter Property="services:Motion.Background" Value="{DynamicResource ButtonHoverBrush}"/>
-                                                        </Trigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </Border.Style>
-                                            <Grid>
-                                                <Grid.RowDefinitions>
-                                                    <RowDefinition Height="Auto"/>
-                                                    <RowDefinition Height="Auto"/>
-                                                </Grid.RowDefinitions>
-
-                                                <controls:GameArtworkFrame Grid.Row="0">
-                                                    <Grid>
-                                                        <controls:ThemedIcon Data="{StaticResource Lucide.Gamepad2}"
-                                                                             Width="34" Height="34" Opacity="0.35"
-                                                                             HorizontalAlignment="Center" VerticalAlignment="Center">
-                                                            <controls:ThemedIcon.Style>
-                                                                <Style TargetType="controls:ThemedIcon" BasedOn="{StaticResource {x:Type controls:ThemedIcon}}">
-                                                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                                                    <Style.Triggers>
-                                                                        <DataTrigger Binding="{Binding HasArtwork}" Value="False">
-                                                                            <Setter Property="Visibility" Value="Visible"/>
-                                                                        </DataTrigger>
-                                                                    </Style.Triggers>
-                                                                </Style>
-                                                            </controls:ThemedIcon.Style>
-                                                        </controls:ThemedIcon>
-                                                        <Image Source="{Binding Artwork}" Stretch="Uniform" StretchDirection="Both"
-                                                               SnapsToDevicePixels="True" UseLayoutRounding="True"
-                                                               RenderOptions.BitmapScalingMode="HighQuality"/>
-                                                    </Grid>
-                                                </controls:GameArtworkFrame>
-
-                                                <Button Grid.Row="0" Style="{StaticResource GameFavoriteButtonStyle}"
-                                                        AutomationProperties.AutomationId="{Binding Profile.Id, StringFormat=Games.Favorite.{0}}"
-                                                        Click="ToggleFavorite_Click"/>
-
-                                                <!-- Card Info & Actions -->
-                                                <Grid Grid.Row="1" Margin="10,10,10,10">
-                                                    <Grid.RowDefinitions>
-                                                        <RowDefinition Height="Auto"/>
-                                                        <RowDefinition Height="Auto"/>
-                                                    </Grid.RowDefinitions>
-
-                                                    <TextBlock Grid.Row="0" Margin="0,0,0,8" Text="{Binding DisplayName}"
-                                                               FontWeight="SemiBold" FontSize="13.5" TextTrimming="CharacterEllipsis"
-                                                               ToolTip="{Binding DisplayName}"
-                                                               ToolTipService.InitialShowDelay="400"
-                                                               ToolTipOpening="CardTitle_ToolTipOpening"/>
-
-                                                    <Grid Grid.Row="1">
-                                                        <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="*"/>
-                                                            <ColumnDefinition Width="Auto"/>
-                                                        </Grid.ColumnDefinitions>
-                                                        <Button Grid.Column="0" Height="30" Click="LaunchCard_Click"
-                                                                AutomationProperties.AutomationId="{Binding Profile.Id, StringFormat=Games.Launch.{0}}"
-                                                                ToolTip="{loc:Translate Tooltip_Launch_Game}">
-                                                            <StackPanel Orientation="Horizontal">
-                                                                <controls:ThemedIcon Data="{StaticResource Lucide.Play}" Width="12" Height="12" Margin="0,0,6,0"/>
-                                                                <TextBlock Text="{loc:Translate Launch}" VerticalAlignment="Center"/>
-                                                            </StackPanel>
-                                                        </Button>
-                                                        <Button Grid.Column="1" Width="32" Height="30" Margin="6,0,0,0" Padding="0"
-                                                                Click="ConfigureCard_Click" CommandParameter="{Binding}" AutomationProperties.Name="{loc:Translate Configure}"
-                                                                AutomationProperties.AutomationId="{Binding Profile.Id, StringFormat=Games.Configure.{0}}"
-                                                                ToolTip="{loc:Translate Configure}">
+                                        <Grid x:Name="CardRoot" Margin="6,0">
+                                            <Grid.ContextMenu>
+                                                <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                                    <MenuItem Header="{loc:Translate Launch}" Click="LaunchCard_Click">
+                                                        <MenuItem.Icon>
+                                                            <controls:ThemedIcon Data="{StaticResource Lucide.Play}" Width="13" Height="13"/>
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                    <MenuItem Header="{loc:Translate Configure}" Click="ConfigureCard_Click" CommandParameter="{Binding}">
+                                                        <MenuItem.Icon>
                                                             <controls:ThemedIcon Data="{StaticResource Lucide.Settings}" Width="13" Height="13"/>
-                                                        </Button>
-                                                    </Grid>
+                                                        </MenuItem.Icon>
+                                                    </MenuItem>
+                                                </ContextMenu>
+                                            </Grid.ContextMenu>
+                                            <controls:GameArtworkFrame IsPortrait="True" CornerRadius="8">
+                                                <Grid>
+                                                    <!-- Placeholder with game title when artwork is unavailable -->
+                                                    <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="12,0" IsHitTestVisible="False">
+                                                        <StackPanel.Style>
+                                                            <Style TargetType="StackPanel">
+                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding HasArtwork}" Value="False">
+                                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </StackPanel.Style>
+                                                        <controls:ThemedIcon Data="{StaticResource Lucide.Gamepad2}"
+                                                                             Width="32" Height="32" Opacity="0.35"
+                                                                             HorizontalAlignment="Center" Margin="0,0,0,8"/>
+                                                        <TextBlock Text="{Binding DisplayName}"
+                                                                   FontSize="12" FontWeight="SemiBold"
+                                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                                   TextAlignment="Center" TextWrapping="Wrap"
+                                                                   TextTrimming="CharacterEllipsis" MaxHeight="52"/>
+                                                    </StackPanel>
+
+                                                    <!-- Portrait / Uniform Artwork -->
+                                                    <Image Source="{Binding Artwork}" Stretch="Uniform" StretchDirection="Both"
+                                                           SnapsToDevicePixels="True" UseLayoutRounding="True"
+                                                           RenderOptions.BitmapScalingMode="HighQuality"/>
+
+                                                    <!-- Full-card Launch Button (keyboard accessible & clickable) -->
+                                                    <Button x:Name="LaunchButton"
+                                                            Style="{StaticResource GameCardLaunchButtonStyle}"
+                                                            Click="LaunchCard_Click"
+                                                            AutomationProperties.Name="{Binding DisplayName}"
+                                                            AutomationProperties.AutomationId="{Binding Profile.Id, StringFormat=Games.Launch.{0}}"
+                                                            ToolTip="{loc:Translate Tooltip_Launch_Game}"/>
+
+                                                    <!-- Hover / Keyboard Focus Overlay -->
+                                                    <Border x:Name="CardOverlay" Opacity="0" CornerRadius="8" IsHitTestVisible="False">
+                                                        <Grid>
+                                                            <Border Background="#40000000" CornerRadius="8"/>
+
+                                                            <!-- Central circular accent Play button -->
+                                                            <Border Width="42" Height="42" CornerRadius="21"
+                                                                    HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                    Background="{DynamicResource AccentBrush}">
+                                                                <controls:ThemedIcon Data="{StaticResource Lucide.Play}" Width="20" Height="20"
+                                                                                     HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                                     Foreground="{DynamicResource TextOnAccentBrush}"/>
+                                                            </Border>
+
+                                                            <!-- Bottom dark gradient + title -->
+                                                            <Border VerticalAlignment="Bottom" CornerRadius="0,0,8,8" Padding="10,22,42,10">
+                                                                <Border.Background>
+                                                                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                                        <GradientStop Color="#00000000" Offset="0"/>
+                                                                        <GradientStop Color="#CC000000" Offset="1"/>
+                                                                    </LinearGradientBrush>
+                                                                </Border.Background>
+                                                                <TextBlock Text="{Binding DisplayName}"
+                                                                           Foreground="#FFFFFF"
+                                                                           FontWeight="SemiBold" FontSize="12.5"
+                                                                           TextTrimming="CharacterEllipsis"/>
+                                                            </Border>
+                                                        </Grid>
+                                                    </Border>
+
+                                                    <!-- Favorite Star (top-right; stays visible for favorited games) -->
+                                                    <Button Style="{StaticResource GameFavoriteButtonStyle}"
+                                                            AutomationProperties.AutomationId="{Binding Profile.Id, StringFormat=Games.Favorite.{0}}"
+                                                            Click="ToggleFavorite_Click"/>
+
+                                                    <!-- Configure Gear (bottom-right; revealed on hover or keyboard focus) -->
+                                                    <Button x:Name="ConfigureButton"
+                                                            Width="32" Height="32" Margin="6" Padding="0"
+                                                            HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                                            Content="{StaticResource Lucide.Settings}"
+                                                            Click="ConfigureCard_Click" CommandParameter="{Binding}"
+                                                            AutomationProperties.Name="{loc:Translate Configure}"
+                                                            AutomationProperties.AutomationId="{Binding Profile.Id, StringFormat=Games.Configure.{0}}"
+                                                            ToolTip="{loc:Translate Configure}">
+                                                        <Button.Style>
+                                                            <Style TargetType="{x:Type Button}" BasedOn="{StaticResource SettingIconButtonStyle}">
+                                                                <Setter Property="Opacity" Value="0"/>
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsMouseOver, ElementName=CardRoot}" Value="True">
+                                                                        <Setter Property="Opacity" Value="1"/>
+                                                                    </DataTrigger>
+                                                                    <DataTrigger Binding="{Binding IsKeyboardFocusWithin, ElementName=CardRoot}" Value="True">
+                                                                        <Setter Property="Opacity" Value="1"/>
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Button.Style>
+                                                    </Button>
                                                 </Grid>
-                                            </Grid>
-                                        </Border>
+                                            </controls:GameArtworkFrame>
+                                        </Grid>
+                                        <DataTemplate.Triggers>
+                                            <Trigger SourceName="CardRoot" Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="CardOverlay" Property="services:Motion.SelectionVisible" Value="True"/>
+                                            </Trigger>
+                                            <Trigger SourceName="CardRoot" Property="IsKeyboardFocusWithin" Value="True">
+                                                <Setter TargetName="CardOverlay" Property="services:Motion.SelectionVisible" Value="True"/>
+                                            </Trigger>
+                                        </DataTemplate.Triggers>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>

@@ -145,7 +145,7 @@ public class GameArtworkServiceTests
                     };
                 }
 
-                if (url.Contains("/292030/header.jpg", StringComparison.OrdinalIgnoreCase))
+                if (url.Contains("/292030/library_600x900_2x.jpg", StringComparison.OrdinalIgnoreCase))
                 {
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     {
@@ -168,7 +168,7 @@ public class GameArtworkServiceTests
             string? resolved = await service.ResolveArtworkAsync(profile, new GamesConfig());
             Assert.IsNotNull(resolved);
             Assert.IsTrue(File.Exists(resolved));
-            Assert.AreEqual(2, handler.RequestCount); // 1 storesearch + 1 header.jpg (460×215 preferred)
+            Assert.AreEqual(2, handler.RequestCount); // 1 storesearch + 1 library_600x900_2x.jpg (2:3 portrait preferred)
 
             // Second call should hit local cache with zero HTTP requests
             string? cached = await service.ResolveArtworkAsync(profile, new GamesConfig());
@@ -235,19 +235,19 @@ public class GameArtworkServiceTests
     }
 
     [TestMethod]
-    public void SteamGridDb_ScorePrefersExact460x215OverHigherVote2x()
+    public void SteamGridDb_ScorePrefersExact600x900OverHigherVote2x()
     {
-        long exact = GameArtworkService.ScoreSteamGridDbCandidate(communityScore: 3, width: 460, height: 215);
-        long twoX = GameArtworkService.ScoreSteamGridDbCandidate(communityScore: 50, width: 920, height: 430);
-        long mismatched = GameArtworkService.ScoreSteamGridDbCandidate(communityScore: 100, width: 600, height: 900);
+        long exact = GameArtworkService.ScoreSteamGridDbCandidate(communityScore: 3, width: 600, height: 900);
+        long twoX = GameArtworkService.ScoreSteamGridDbCandidate(communityScore: 50, width: 1200, height: 1800);
+        long mismatched = GameArtworkService.ScoreSteamGridDbCandidate(communityScore: 100, width: 460, height: 215);
         Assert.IsGreaterThan(twoX, exact);
         Assert.IsGreaterThan(mismatched, twoX);
     }
 
     [TestMethod]
-    public async Task SteamCdn_PrefersHeaderMatchingArtworkFrameAspect()
+    public async Task SteamCdn_PrefersPortraitCapsuleMatchingArtworkFrameAspect()
     {
-        string root = Directory.CreateTempSubdirectory("preysense-art-landscape-").FullName;
+        string root = Directory.CreateTempSubdirectory("preysense-art-portrait-").FullName;
         try
         {
             var requestedUrls = new List<string>();
@@ -268,13 +268,13 @@ public class GameArtworkServiceTests
             string? resolved = await service.ResolveArtworkAsync(profile, new GamesConfig());
             Assert.IsNotNull(resolved);
             Assert.HasCount(1, requestedUrls);
-            StringAssert.Contains(requestedUrls[0], "/1091500/header.jpg");
+            StringAssert.Contains(requestedUrls[0], "/1091500/library_600x900_2x.jpg");
         }
         finally { Directory.Delete(root, recursive: true); }
     }
 
     [TestMethod]
-    public async Task SteamGridDb_SelectsHighestScoredTrustedLandscapeGridAndFallsBackOnInvalidKey()
+    public async Task SteamGridDb_SelectsHighestScoredTrustedPortraitGridAndFallsBackOnInvalidKey()
     {
         string root = Directory.CreateTempSubdirectory("preysense-art-sgdb-").FullName;
         try
@@ -304,7 +304,7 @@ public class GameArtworkServiceTests
 
                 if (url.Contains("steamgriddb.com/api/v2/grids/game/200", StringComparison.OrdinalIgnoreCase))
                 {
-                    StringAssert.Contains(url, "dimensions=920x430,460x215");
+                    StringAssert.Contains(url, "dimensions=600x900");
                     StringAssert.Contains(url, "mimes=image/png,image/jpeg");
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     {
@@ -621,6 +621,110 @@ public class GameArtworkServiceTests
             Assert.AreNotEqual(tempSteam, refreshed);
         }
         finally { Directory.Delete(tempSteam, recursive: true); }
+    }
+
+    [TestMethod]
+    public async Task SteamCdn_FallsBackToKeylessLibraryCapsuleAndHeaderWhen600x900Missing()
+    {
+        string root = Directory.CreateTempSubdirectory("preysense-art-fallback-").FullName;
+        try
+        {
+            var requestedUrls = new List<string>();
+            var handler = new StubHttpHandler(req =>
+            {
+                string url = req.RequestUri?.ToString() ?? string.Empty;
+                requestedUrls.Add(url);
+                if (url.EndsWith("/header.jpg", StringComparison.OrdinalIgnoreCase))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(ValidJpeg) };
+
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+
+            using var http = new HttpClient(handler);
+            using var service = new GameArtworkService(root, http, () => null);
+            var profile = new GameProfile { SteamAppId = 1091500 };
+
+            string? resolved = await service.ResolveArtworkAsync(profile, new GamesConfig());
+            Assert.IsNotNull(resolved);
+            Assert.IsTrue(File.Exists(resolved));
+            Assert.IsTrue(requestedUrls.Any(u => u.EndsWith("/library_600x900_2x.jpg", StringComparison.OrdinalIgnoreCase)));
+            Assert.IsTrue(requestedUrls.Any(u => u.EndsWith("/library_600x900.jpg", StringComparison.OrdinalIgnoreCase)));
+            Assert.IsTrue(requestedUrls.Any(u => u.EndsWith("/library_capsule.jpg", StringComparison.OrdinalIgnoreCase)));
+            Assert.IsTrue(requestedUrls.Last().EndsWith("/header.jpg", StringComparison.OrdinalIgnoreCase));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public async Task AutomaticLandscapeCache_RefreshesToPortraitWhilePreservingLandscapeFallbackAndCustomArtwork()
+    {
+        string root = Directory.CreateTempSubdirectory("preysense-art-landscape-refresh-").FullName;
+        try
+        {
+            // Minimal valid PNG bytes with explicit IHDR dimensions (460x215 landscape vs 600x900 portrait).
+            byte[] landscapePng = CreatePngWithDimensions(460, 215);
+            byte[] portraitPng = CreatePngWithDimensions(600, 900);
+
+            string cachedLandscape = Path.Combine(root, "steam_730.png");
+            await File.WriteAllBytesAsync(cachedLandscape, landscapePng);
+
+            // 1) Landscape automatic cache triggers portrait fetch and replaces with portrait.
+            var portraitHandler = new StubHttpHandler(req =>
+            {
+                string url = req.RequestUri?.ToString() ?? string.Empty;
+                if (url.Contains("/730/library_600x900_2x.jpg", StringComparison.OrdinalIgnoreCase))
+                    return new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(portraitPng) };
+                return new HttpResponseMessage(HttpStatusCode.NotFound);
+            });
+
+            using (var http = new HttpClient(portraitHandler))
+            using (var service = new GameArtworkService(root, http, () => null))
+            {
+                var profile = new GameProfile { SteamAppId = 730, CachedArtworkPath = cachedLandscape };
+                string? resolved = await service.ResolveArtworkAsync(profile, new GamesConfig());
+                Assert.IsNotNull(resolved);
+                Assert.IsGreaterThan(0, portraitHandler.RequestCount);
+                Assert.IsFalse(GameArtworkService.IsLandscapeImageFile(resolved), "Refreshed artwork should be portrait.");
+            }
+
+            // 2) When portrait fetch fails, existing automatic landscape cache is preserved as fallback.
+            foreach (string existing in Directory.GetFiles(root, "steam_730.*"))
+                File.Delete(existing);
+            await File.WriteAllBytesAsync(cachedLandscape, landscapePng);
+            var offlineHandler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.NotFound));
+            using (var http = new HttpClient(offlineHandler))
+            using (var service = new GameArtworkService(root, http, () => null))
+            {
+                var profile = new GameProfile { SteamAppId = 730, CachedArtworkPath = cachedLandscape };
+                string? resolved = await service.ResolveArtworkAsync(profile, new GamesConfig());
+                Assert.AreEqual(Path.GetFullPath(cachedLandscape), resolved);
+                Assert.IsGreaterThan(0, offlineHandler.RequestCount);
+            }
+
+            // 3) User-selected CustomArtworkPath (even if landscape) is always preserved with zero HTTP requests.
+            string customLandscape = Path.Combine(root, "custom-wide.png");
+            await File.WriteAllBytesAsync(customLandscape, landscapePng);
+            var noCallHandler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(portraitPng) });
+            using (var http = new HttpClient(noCallHandler))
+            using (var service = new GameArtworkService(root, http, () => null))
+            {
+                var profile = new GameProfile { SteamAppId = 730, CustomArtworkPath = customLandscape, CachedArtworkPath = cachedLandscape };
+                string? resolved = await service.ResolveArtworkAsync(profile, new GamesConfig(), refresh: true);
+                Assert.AreEqual(Path.GetFullPath(customLandscape), resolved);
+                Assert.AreEqual(0, noCallHandler.RequestCount);
+            }
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private static byte[] CreatePngWithDimensions(int width, int height)
+    {
+        byte[] png = new byte[24];
+        byte[] sig = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, (byte)'I', (byte)'H', (byte)'D', (byte)'R'];
+        sig.CopyTo(png, 0);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(png.AsSpan(16, 4), width);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(png.AsSpan(20, 4), height);
+        return png;
     }
 
     private sealed class StubHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> responder) : HttpMessageHandler
