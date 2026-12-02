@@ -448,6 +448,12 @@ namespace PreySense.Frontend.Views
             Draft.CpuPl1Watts = pl1; Draft.CpuPl2Watts = pl2;
         }
 
+        private void SliderTau_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (SliderTau == null || LabelTau == null) return;
+            LabelTau.Text = FormatTau(ReadTauSeconds());
+        }
+
         private void SliderTau_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (SliderTau == null || LabelTau == null) return;

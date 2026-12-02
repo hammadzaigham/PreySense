@@ -287,6 +287,7 @@
                                                 <Slider x:Name="TauSlider" Minimum="0" Maximum="11" SmallChange="1" LargeChange="1"
                                                         TickFrequency="1" IsSnapToTickEnabled="True"
                                                         Margin="{StaticResource SliderTrackMargin}"
+                                                        services:SliderDebounce.DraftValueChanged="TauSlider_ValueChanged"
                                                         ValueChanged="TauSlider_ValueChanged" AutomationProperties.AutomationId="GameConfiguration.TauSlider"/>
                                             </StackPanel>
                                         </StackPanel>

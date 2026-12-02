@@ -266,11 +266,37 @@ namespace PreySense.Frontend.Controls
             set => SetValue(SliderSnapStepProperty, value);
         }
 
-        private void SyncNumericInputText()
+        private void SyncNumericInputText() => SyncNumericInputText(Value);
+
+        private void SyncNumericInputText(double value)
         {
             if (!AllowNumericInput || NumericInputBox == null || NumericInputBox.IsKeyboardFocusWithin)
                 return;
-            NumericInputBox.Text = Math.Round(Value).ToString("0", System.Globalization.CultureInfo.CurrentCulture);
+            NumericInputBox.Text = Math.Round(value).ToString("0", System.Globalization.CultureInfo.CurrentCulture);
+        }
+
+        /// <summary>
+        /// Immediate draft UI: keep local Value / numeric readout in sync while SliderDebounce
+        /// still defers committed <see cref="ValueChanged"/> for hardware/persistence.
+        /// </summary>
+        private void ApplyDraftDisplay(double next)
+        {
+            var binding = System.Windows.Data.BindingOperations.GetBinding(this, ValueProperty);
+            bool twoWayLiveSource = binding?.Mode is System.Windows.Data.BindingMode.TwoWay or System.Windows.Data.BindingMode.Default &&
+                binding.UpdateSourceTrigger is System.Windows.Data.UpdateSourceTrigger.PropertyChanged
+                    or System.Windows.Data.UpdateSourceTrigger.Default;
+            // OneWay / unbound: update local Value for display. TwoWay+live source: avoid writing VM during drag.
+            if (!twoWayLiveSource && Math.Abs(Value - next) > 0.0001)
+                SetCurrentValue(ValueProperty, next);
+            else
+                SyncNumericInputText(next);
+
+            if (!AllowNumericInput &&
+                !string.IsNullOrEmpty(Unit) &&
+                System.Windows.Data.BindingOperations.GetBinding(this, ValueTextProperty) is null)
+            {
+                ValueText = $"{Math.Round(next):0} {Unit}".TrimEnd();
+            }
         }
 
         private void CommitNumericInput()
@@ -325,9 +351,13 @@ namespace PreySense.Frontend.Controls
         {
             if (_updatingSliderFromCode) return;
             double next = ApplySliderSnap(e.NewValue);
-            var binding = System.Windows.Data.BindingOperations.GetBinding(this, ValueProperty);
-            if (binding?.Mode != System.Windows.Data.BindingMode.TwoWay && Math.Abs(Value - next) > 0.0001)
-                SetCurrentValue(ValueProperty, next);
+            if (Math.Abs(InnerSlider.Value - next) > 0.0001)
+            {
+                _updatingSliderFromCode = true;
+                try { InnerSlider.SetCurrentValue(System.Windows.Controls.Primitives.RangeBase.ValueProperty, next); }
+                finally { _updatingSliderFromCode = false; }
+            }
+            ApplyDraftDisplay(next);
             DraftValueChanged?.Invoke(this, new RoutedPropertyChangedEventArgs<double>(e.OldValue, next, e.RoutedEvent));
         }
 
@@ -343,6 +373,8 @@ namespace PreySense.Frontend.Controls
             }
             if (Math.Abs(Value - next) > 0.0001)
                 SetCurrentValue(ValueProperty, next);
+            else
+                SyncNumericInputText(next);
             ValueChanged?.Invoke(this, new RoutedPropertyChangedEventArgs<double>(e.OldValue, next, e.RoutedEvent));
         }
     }

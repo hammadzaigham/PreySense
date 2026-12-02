@@ -195,6 +195,7 @@
                                                                    Minimum="5" Maximum="175" TickFrequency="5" SmallChange="5" LargeChange="5"
                                                                    IsSnapToTickEnabled="True" SliderSnapStep="5" StepIncrement="5" ShowStepper="True"
                                                                    AllowNumericInput="True" Unit="W"
+                                                                   DraftValueChanged="GpuDraftChanged"
                                                                    ValueChanged="GpuChanged" InputAutomationId="QuickGaming.GpuPower"/>
                                     </StackPanel>
                                 </StackPanel>

@@ -1,0 +1,140 @@
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
+using PreySense.Frontend.Controls;
+using PreySense.Frontend.Services;
+
+namespace PreySense.Tests;
+
+[TestClass]
+[TestCategory("UI")]
+[DoNotParallelize]
+public class SettingSliderRowResponsivenessTests
+{
+    private static void OnSta(Action test)
+    {
+        Exception? failure = null;
+        var thread = new Thread(() => { try { test(); } catch (Exception ex) { failure = ex; } });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        Assert.IsTrue(thread.Join(TimeSpan.FromSeconds(10)));
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(failure).Throw();
+    }
+
+    [TestMethod]
+    public void DraftUpdatesNumericInputBeforeCommittedValueChanged() => OnSta(() =>
+    {
+        var row = new SettingSliderRow
+        {
+            Minimum = 5,
+            Maximum = 175,
+            AllowNumericInput = true,
+            Unit = "W",
+            SliderSnapStep = 5,
+            Value = 100
+        };
+        row.Measure(new Size(420, 120));
+        row.Arrange(new Rect(0, 0, 420, 120));
+        row.UpdateLayout();
+
+        var inner = (Slider)row.FindName("InnerSlider")!;
+        var numeric = (TextBox)row.FindName("NumericInputBox")!;
+        Assert.AreEqual("100", numeric.Text);
+
+        int commits = 0;
+        int drafts = 0;
+        double draftValue = -1;
+        row.ValueChanged += (_, _) => commits++;
+        row.DraftValueChanged += (_, e) => { drafts++; draftValue = e.NewValue; };
+
+        inner.RaiseEvent(new RoutedPropertyChangedEventArgs<double>(100, 125, SliderDebounce.DraftValueChangedEvent));
+
+        Assert.AreEqual(1, drafts);
+        Assert.AreEqual(125d, draftValue);
+        Assert.AreEqual(0, commits, "Hardware/commit ValueChanged must stay deferred during draft.");
+        Assert.AreEqual(125d, row.Value, 0.001);
+        Assert.AreEqual("125", numeric.Text);
+    });
+
+    [TestMethod]
+    public void DraftUpdatesUnitValueTextWhenNumericInputDisabled() => OnSta(() =>
+    {
+        var row = new SettingSliderRow
+        {
+            Minimum = 0,
+            Maximum = 100,
+            AllowNumericInput = false,
+            Unit = "%",
+            Value = 40,
+            ValueText = "40 %"
+        };
+        row.Measure(new Size(420, 120));
+        row.Arrange(new Rect(0, 0, 420, 120));
+        row.UpdateLayout();
+
+        var inner = (Slider)row.FindName("InnerSlider")!;
+        inner.RaiseEvent(new RoutedPropertyChangedEventArgs<double>(40, 70, SliderDebounce.DraftValueChangedEvent));
+
+        Assert.AreEqual(70d, row.Value, 0.001);
+        Assert.AreEqual("70 %", row.ValueText);
+    });
+
+    [TestMethod]
+    public void CaptureDefersCommitWhileDraftDisplayCanAdvanceIndependently() => OnSta(() =>
+    {
+        var slider = new Slider { Minimum = 0, Maximum = 100, Value = 10 };
+        SliderDebounce.SetEnabled(slider, true);
+        int commits = 0;
+        double latestCommit = -1;
+        slider.ValueChanged += (_, e) => { commits++; latestCommit = e.NewValue; };
+
+        var row = new SettingSliderRow
+        {
+            Minimum = 0,
+            Maximum = 100,
+            AllowNumericInput = true,
+            Unit = "W",
+            Value = 10
+        };
+        row.Measure(new Size(420, 120));
+        row.Arrange(new Rect(0, 0, 420, 120));
+        row.UpdateLayout();
+        var numeric = (TextBox)row.FindName("NumericInputBox")!;
+        var inner = (Slider)row.FindName("InnerSlider")!;
+
+        var previous = SliderDebounce.IsDragCaptureActive;
+        bool captured = true;
+        SliderDebounce.IsDragCaptureActive = s => ReferenceEquals(s, slider) && captured;
+        try
+        {
+            SliderDebounce.QueueChange(slider, 10, 55);
+            inner.RaiseEvent(new RoutedPropertyChangedEventArgs<double>(10, 55, SliderDebounce.DraftValueChangedEvent));
+
+            Assert.AreEqual("55", numeric.Text);
+            Assert.AreEqual(0, commits);
+
+            var frame = new DispatcherFrame();
+            var stop = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+            stop.Tick += (_, _) => { stop.Stop(); frame.Continue = false; };
+            stop.Start();
+            Dispatcher.PushFrame(frame);
+            Assert.AreEqual(0, commits, "Capture must defer hardware commit past the debounce timer.");
+
+            captured = false;
+            slider.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+            {
+                RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent,
+                Handled = true
+            });
+
+            Assert.AreEqual(1, commits);
+            Assert.AreEqual(55d, latestCommit);
+        }
+        finally
+        {
+            SliderDebounce.IsDragCaptureActive = previous;
+        }
+    });
+}

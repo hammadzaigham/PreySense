@@ -32,6 +32,7 @@ public partial class QuickGamingWindow : Window
     private bool _isDismissing;
     private bool _allowImmediateClose;
     private int? _pendingGpuWatts;
+    private int _gpuApplyGeneration;
     private string? _statusKey;
     private object[] _statusArguments = [];
     private GameCardItem? _lastFailedCard;
@@ -592,14 +593,29 @@ public partial class QuickGamingWindow : Window
         await Apply(new(ApplyGpuLimits: enable));
     }
 
-    private void GpuChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void GpuDraftChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_refreshing || _busy || _closed || !_isTuning)
+        if (_refreshing || _closed || !_isTuning)
             return;
         int watts = PreySense.Gpu.GpuPowerCap.ClampRequestedWatts((int)Math.Round(e.NewValue), (int)GpuRow.Minimum, (int)GpuRow.Maximum);
         GpuRow.ValueText = $"{watts} W";
         _pendingGpuWatts = watts;
-        _gpuDebouncer.Debounce(async () => await Apply(new()));
+    }
+
+    private void GpuChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_refreshing || _closed || !_isTuning)
+            return;
+        GpuDraftChanged(sender, e);
+        int applyGeneration = ++_gpuApplyGeneration;
+        if (_busy)
+            return;
+        _gpuDebouncer.Debounce(async () =>
+        {
+            if (applyGeneration != _gpuApplyGeneration || _closed)
+                return;
+            await Apply(new(), gpuApplyGeneration: applyGeneration);
+        });
     }
 
     private async void FanOverrideSwitch_Changed(object sender, RoutedEventArgs e)
@@ -622,7 +638,7 @@ public partial class QuickGamingWindow : Window
 
     private async void SaveProfile(object sender, RoutedEventArgs e) => await Apply(new(), save: true);
 
-    private async Task Apply(Change change, bool save = false)
+    private async Task Apply(Change change, bool save = false, int? gpuApplyGeneration = null)
     {
         if (_refreshing || _busy || _closed || !_isTuning)
             return;
@@ -652,10 +668,23 @@ public partial class QuickGamingWindow : Window
                     UpdateStatusBarVisibility();
                     if (save && error is null)
                         ShowStatus("Game_Profile_Saved");
-                    RefreshTuning();
+                    // Skip refresh when a newer GPU draft superseded this apply (avoids stale snap-back).
+                    if (gpuApplyGeneration is null || gpuApplyGeneration == _gpuApplyGeneration)
+                        RefreshTuning();
                 }
                 _busy = false;
                 TuningControls.IsEnabled = Save.IsEnabled = true;
+                // Ensure the latest drafted GPU watts still apply after overlapping async work.
+                if (!_closed && _pendingGpuWatts is not null)
+                {
+                    int trailingGeneration = _gpuApplyGeneration;
+                    _gpuDebouncer.Debounce(async () =>
+                    {
+                        if (trailingGeneration != _gpuApplyGeneration || _closed)
+                            return;
+                        await Apply(new(), gpuApplyGeneration: trailingGeneration);
+                    });
+                }
             }
             if (Dispatcher.CheckAccess()) CompleteUi();
             else _ = Dispatcher.BeginInvoke(CompleteUi);

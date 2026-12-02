@@ -134,7 +134,7 @@
                                                     <TextBlock Text="{loc:Translate Turbo_Time_Limit_Tau}" Style="{DynamicResource SettingLabelStyle}"/>
                                                     <TextBlock x:Name="LabelTau" Text="" Style="{DynamicResource SettingValueStyle}"/>
                                                 </Grid>
-                                                <Slider x:Name="SliderTau" Minimum="0" Maximum="11" SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True" Margin="{StaticResource SliderTrackMargin}" services:SliderDebounce.DraftValueChanged="SliderTau_ValueChanged" ValueChanged="SliderTau_ValueChanged" AutomationProperties.AutomationId="Tuning.SliderTau"/>
+                                                <Slider x:Name="SliderTau" Minimum="0" Maximum="11" SmallChange="1" LargeChange="1" TickFrequency="1" IsSnapToTickEnabled="True" Margin="{StaticResource SliderTrackMargin}" services:SliderDebounce.DraftValueChanged="SliderTau_DraftValueChanged" ValueChanged="SliderTau_ValueChanged" AutomationProperties.AutomationId="Tuning.SliderTau"/>
                                             </StackPanel>
                                         </Grid>
                                     </StackPanel>
