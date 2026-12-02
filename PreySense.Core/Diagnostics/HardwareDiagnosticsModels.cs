@@ -109,6 +109,9 @@ public sealed record BatteryAcDiagnosticsSection(
     int? PlatformPeciLimit08C4Raw = null,
     int? PlatformPeciLimit08C6Raw = null,
     int? HybridPeciLimit05A4Raw = null,
+    int? HostMsr65cPl1Watts = null,
+    int? HostMsr65cPl2Watts = null,
+    bool? HostMsr65cLocked = null,
     bool? HybridPowerThrottled = null,
     int? BatteryChargeLimitPercent = null,
     int? DesignCapacityMwh = null,
@@ -119,7 +122,13 @@ public sealed record BatteryAcDiagnosticsSection(
     int? BatteryCurrentMa = null,
     IReadOnlyList<int>? CellVoltagesMv = null,
     int? CellVoltageDifferenceMv = null,
-    int? CycleCount = null);
+    int? CycleCount = null,
+    string? ActivePowerInlet = null,
+    string? UsbCContractSummary = null,
+    bool? BarrelAdapterPresetWritable = null,
+    string? BarrelAdapterPresetStatus = null,
+    double? EcRequestedPl1Watts = null,
+    double? EcRequestedPl2Watts = null);
 
 public sealed record LightingEcDiagnosticsSection(
     string? EcChipId = null,

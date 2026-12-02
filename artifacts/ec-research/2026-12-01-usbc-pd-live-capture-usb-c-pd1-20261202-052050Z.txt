@@ -1,0 +1,35 @@
+capturedUtc=2026-12-02 05:20:50Z
+model=Predator PHN16S-71
+powerSource=Ac
+ucsiPnP=ACPI\USBC000\0 (see companion ucsi-pnp capture)
+eramBase=0xFE800500 eubcBase=0xFE800B00 (DSDT ERAM OpRegion 0xFE800500; Predator ERM4 signature verified at 0xFE800400)
+sessionClass=usb-c-pd1
+usbCIsActiveSource=True
+0x0B16(PD0)=00 attached=False nibble=00
+0x0B27(PD1)=89 attached=True nibble=08
+0x0B17/18 TYPEC0=0000
+0x0B28/29 TYPEC1=3684
+0x0B4D(activeSrc)=2 (0=bat 1=PD0 2=PD1 3=barrel) mirror0x0B4A=2 trace0x0B4C=17
+0x0B48/49 TCP watts=0/100
+0x0B32 siliconIdCandidate=00
+Port0 I/V raw BE=0/0 => 0 mA / 0 mV (0 V / 0 A / calc 0 W)
+Port1 I/V raw BE=500/400 => 5000 mA / 20000 mV (20 V / 5 A / calc 100 W)
+ACTP=0x08 (230 W label)
+0x05DE InputCurrent staging raw=1728 (BQ sense units; wall watts unproven)
+0x0A0C=0A bit4(PD0 attach mirror)=False
+0x0130=10 barrelLabelWatts=230 pdMinThresholdWatts=90
+0x013C hybridFlags=0x00 hybridThrottleBit5=False
+batteryTempC=25.2
+batteryVoltageMv=15383
+batteryCurrentMa=0 (neg=discharge / hybrid supplement)
+batteryChargeState=idle
+EC PL1/PL2 requestedW=40/50
+platformPeci08C2/C4/C6 raw=0x02D0/0x02D0/0x0280 => 90/90/80 W
+hybridPeci05A4 snapRaw=0280 eramLeProbe=0x8002
+host MSR 0x610 PKG PL1/PL2=85/140 W locked=False
+host MSR 0x65C PLATFORM PL1/PL2=310/310 W locked=False
+gpuPowerLimitW=25 gpuPowerW=n/a
+verdict=USB_C_ACTIVE port=1
+expect=usb-c-only: matching PD attach bit set, non-zero TCP watts likely, 0x0B4D in {1,2}
+attachMatchesActivePort=True
+activePortTcpW=100 activePortCalcW=100 tcpVsCalcDeltaW=0

@@ -38,6 +38,7 @@ public interface IHardwareDiagnosticsProbe
     EcDiagnosticsSnapshot ReadEcDiagnostics(string model) =>
         new(BatteryCellVoltagesMv: Array.Empty<int>());
     (int? Pl1Watts, int? Pl2Watts, bool? Locked) ReadMsrCpuPowerLimits() => default;
+    (int? Pl1Watts, int? Pl2Watts, bool? Locked) ReadMsrPlatformPowerLimits() => default;
     (int? Pl1Watts, int? Pl2Watts, bool? Locked) ReadMmioCpuPowerLimits() => default;
     (int? Pl1Watts, int? Pl2Watts, double? TauSeconds, bool? Pl1Enabled, bool? Pl2Enabled, bool? Locked) ReadMsrCpuPowerDetails()
     {
@@ -116,6 +117,7 @@ public sealed class HardwareDiagnosticsService
             : _probe.ReadEcDiagnostics(model);
         var msrLimits = driverInfo.IsInitialized ? _probe.ReadMsrCpuPowerDetails() : default;
         var mmioLimits = driverInfo.IsInitialized ? _probe.ReadMmioCpuPowerDetails() : default;
+        var platformMsr = driverInfo.IsInitialized ? _probe.ReadMsrPlatformPowerLimits() : default;
         var batteryHealth = _probe.ReadBatteryHealthInfo();
         bool dgpuActive = hasNvidia && nvidiaPowerState == 1;
         var gpuDisplayDetails = _probe.ReadGpuDisplayDetails(dgpuActive);
@@ -136,13 +138,13 @@ public sealed class HardwareDiagnosticsService
         };
 
         var allIssues = CollectFailures(driverInfo, hasGamingWmi, context);
-        var runtimeWarnings = allIssues.Where(IsRuntimeLatencyOrTransientWarning).ToArray();
+        var runtimeWarnings = allIssues.Where(f => IsRuntimeLatencyOrTransientWarning(f)).ToArray();
         var failures = allIssues.Where(f => !IsRuntimeLatencyOrTransientWarning(f)).ToArray();
 
         var cpuPowerSection = BuildCpuPowerSection(driverInfo, cpuBoostAvailable, boostPolicyName, msrLimits, mmioLimits, ecSnap, context);
         var gpuDisplaySection = BuildGpuDisplaySection(hasNvidia, nvidiaPowerState, ecSnap, gpuDisplayDetails, context);
         var fansThermalSection = BuildFansThermalSection(ecSnap, telemetryBackend, context);
-        var batteryAcSection = BuildBatteryAcSection(adapterProfile, batteryLimitPercent, batteryHealth, ecSnap, context);
+        var batteryAcSection = BuildBatteryAcSection(adapterProfile, batteryLimitPercent, batteryHealth, ecSnap, platformMsr, context);
         var lightingEcSection = BuildLightingEcSection(ecFwVersion, ecProfile, ecSnap, ecHidKbd, context);
 
         return new HardwareDiagnosticsReport(
@@ -331,6 +333,7 @@ public sealed class HardwareDiagnosticsService
         int batteryLimitPercent,
         (int? DesignMwh, int? FullChargeMwh, int? CycleCount) batteryHealth,
         EcDiagnosticsSnapshot ec,
+        (int? Pl1Watts, int? Pl2Watts, bool? Locked) hostPlatformMsr,
         DiagnosticHardwareContext? context)
     {
         double? healthPct = batteryHealth.DesignMwh is > 0 && batteryHealth.FullChargeMwh is > 0
@@ -339,6 +342,34 @@ public sealed class HardwareDiagnosticsService
         int? cellDiffMv = ec.BatteryCellVoltagesMv is { Count: >= 2 } cells
             ? cells.Max() - cells.Min()
             : null;
+        string? inletLabel = null;
+        string? usbContract = null;
+        bool? barrelWritable = null;
+        string? barrelStatus = null;
+        if (ec.PowerInlet is { Supported: true } inlet)
+        {
+            inletLabel = EcPowerInletTelemetrySelection.FormatInletLabel(inlet.Inlet, inlet.Contract);
+            if (inlet.Inlet == PowerInletKind.UsbCPd)
+            {
+                var c = inlet.Contract;
+                usbContract = c.IsValid
+                    ? $"Port {c.ActivePort}: {c.VoltageVolts:0.##} V / {c.CurrentAmps:0.###} A / {c.NegotiatedWatts} W negotiated contract (not instantaneous draw)"
+                    : $"Invalid / unavailable ({c.InvalidReason ?? "inconsistent"})";
+                barrelWritable = false;
+                barrelStatus = "ACTP barrel preset not applied while USB-C is active; configured barrel preference preserved";
+            }
+            else if (inlet.Inlet == PowerInletKind.Barrel)
+            {
+                barrelWritable = true;
+                barrelStatus = "Barrel ACTP preset may be applied";
+            }
+            else if (inlet.Inlet == PowerInletKind.Battery)
+            {
+                barrelWritable = true;
+                barrelStatus = "On battery; barrel ACTP write still gated by capability checks";
+            }
+        }
+
         return new BatteryAcDiagnosticsSection(
             FactoryAdapterWatts: adapterProfile?.FactoryDefaultWatts,
             ConfiguredAdapterLimitWatts: context?.ConfiguredAdapterLimitWatts,
@@ -350,6 +381,9 @@ public sealed class HardwareDiagnosticsService
             PlatformPeciLimit08C4Raw: ec.PlatformPeciLimit08C4Raw,
             PlatformPeciLimit08C6Raw: ec.PlatformPeciLimit08C6Raw,
             HybridPeciLimit05A4Raw: ec.HybridPeciLimit05A4Raw,
+            HostMsr65cPl1Watts: hostPlatformMsr.Pl1Watts,
+            HostMsr65cPl2Watts: hostPlatformMsr.Pl2Watts,
+            HostMsr65cLocked: hostPlatformMsr.Locked,
             HybridPowerThrottled: ec.HybridPowerThrottled,
             BatteryChargeLimitPercent: batteryLimitPercent,
             DesignCapacityMwh: batteryHealth.DesignMwh,
@@ -360,7 +394,13 @@ public sealed class HardwareDiagnosticsService
             BatteryCurrentMa: ec.BatteryCurrentMa,
             CellVoltagesMv: ec.BatteryCellVoltagesMv is { Count: > 0 } list ? list : null,
             CellVoltageDifferenceMv: cellDiffMv,
-            CycleCount: batteryHealth.CycleCount);
+            CycleCount: batteryHealth.CycleCount,
+            ActivePowerInlet: inletLabel,
+            UsbCContractSummary: usbContract,
+            BarrelAdapterPresetWritable: barrelWritable,
+            BarrelAdapterPresetStatus: barrelStatus,
+            EcRequestedPl1Watts: ec.EcRequestedPl1Watts,
+            EcRequestedPl2Watts: ec.EcRequestedPl2Watts);
     }
 
     private static string BuildTelemetryBackendSummary(
@@ -813,14 +853,31 @@ public sealed class HardwareDiagnosticsService
             sb.AppendLine();
             sb.AppendLine("| Field | Value |");
             sb.AppendLine("| --- | --- |");
-            sb.AppendLine($"| Factory / Configured Adapter Limit | {FmtWatts(bat.FactoryAdapterWatts)} / {FmtWatts(bat.ConfiguredAdapterLimitWatts)} |");
-            sb.AppendLine($"| EC ACTP Class / Fw Calculated (0x012E) | {(bat.EcActpPowerClassWatts is int aw ? $"{aw} W" : "—")} ({(bat.RawActpCode is byte rc ? $"0x{rc:X2}" : "—")}) / {FmtWatts(bat.FirmwareCalculatedAdapterWatts)} |");
-            sb.AppendLine($"| Charger InputCurrent register (0x05DE) | {(bat.ChargerInputCurrentRegister is int ic ? $"{ic} (firmware table units; not proven electrical amps)" : "—")} |");
+            sb.AppendLine($"| Active Power Inlet | {EscapeMarkdownCell(bat.ActivePowerInlet ?? "—")} |");
+            sb.AppendLine($"| USB-C Negotiated Contract | {EscapeMarkdownCell(bat.UsbCContractSummary ?? "—")} |");
+            sb.AppendLine($"| Factory / Configured Barrel Adapter Limit | {FmtWatts(bat.FactoryAdapterWatts)} / {FmtWatts(bat.ConfiguredAdapterLimitWatts)} |");
+            sb.AppendLine($"| Barrel ACTP Preset Writable | {(bat.BarrelAdapterPresetWritable is bool bw ? (bw ? "Yes" : "No") : "—")} ({EscapeMarkdownCell(bat.BarrelAdapterPresetStatus ?? "—")}) |");
+            sb.AppendLine($"| EC ACTP Class / Fw Calculated (0x012E) (barrel preset label) | {(bat.EcActpPowerClassWatts is int aw ? $"{aw} W" : "—")} ({(bat.RawActpCode is byte rc ? $"0x{rc:X2}" : "—")}) / {FmtWatts(bat.FirmwareCalculatedAdapterWatts)} |");
+            sb.AppendLine($"| Charger InputCurrent staging (0x05DE) | {(bat.ChargerInputCurrentRegister is int ic ? $"{ic} (firmware table units; not proven wall amps)" : "—")} |");
+            sb.AppendLine($"| EC-Requested CPU PL1 / PL2 | {FmtWattsD(bat.EcRequestedPl1Watts)} / {FmtWattsD(bat.EcRequestedPl2Watts)} |");
             static string FmtPeciStaging(int? raw) =>
-                raw is int r ? $"{r * 0.125:0.#} W (raw 0x{r:X4}; EC staging only — host MSR 0x65C unproven)" : "—";
-            sb.AppendLine($"| Platform PECI staging 0x08C2 / 0x08C4 / 0x08C6 | {FmtPeciStaging(bat.PlatformPeciLimit08C2Raw)} / {FmtPeciStaging(bat.PlatformPeciLimit08C4Raw)} / {FmtPeciStaging(bat.PlatformPeciLimit08C6Raw)} |");
-            sb.AppendLine($"| Hybrid PECI staging 0x05A4 | {FmtPeciStaging(bat.HybridPeciLimit05A4Raw)} |");
-            sb.AppendLine($"| Hybrid-Power Throttling | {(bat.HybridPowerThrottled is bool ht ? (ht ? "Active" : "Inactive") : "—")} |");
+                raw is int r ? $"{r * 0.125:0.#} W (raw 0x{r:X4}; EC staging only)" : "—";
+            sb.AppendLine($"| Platform PECI staging 0x08C2 / 0x08C4 / 0x08C6 (requested by EC) | {FmtPeciStaging(bat.PlatformPeciLimit08C2Raw)} / {FmtPeciStaging(bat.PlatformPeciLimit08C4Raw)} / {FmtPeciStaging(bat.PlatformPeciLimit08C6Raw)} |");
+            sb.AppendLine($"| Hybrid PECI staging 0x05A4 (requested by EC) | {FmtPeciStaging(bat.HybridPeciLimit05A4Raw)} |");
+            string host65c = bat.HostMsr65cPl1Watts is int || bat.HostMsr65cPl2Watts is int
+                ? $"{FmtWatts(bat.HostMsr65cPl1Watts)} / {FmtWatts(bat.HostMsr65cPl2Watts)} ({(bat.HostMsr65cLocked is bool lk ? (lk ? "Locked" : "Unlocked") : "—")}; host MSR readback — not proof of EC enforcement)"
+                : "— (unread)";
+            sb.AppendLine($"| Host MSR 0x65C PLATFORM PL1 / PL2 | {host65c} |");
+            string hybridSupp = "—";
+            if (bat.HybridPowerThrottled is bool ht)
+            {
+                hybridSupp = ht ? "Throttle active" : "Inactive";
+                if (bat.BatteryCurrentMa is int baSupp && baSupp < -50)
+                    hybridSupp += "; battery discharging (supplement)";
+                else if (bat.BatteryCurrentMa is int baChg && baChg > 50)
+                    hybridSupp += "; battery charging";
+            }
+            sb.AppendLine($"| Hybrid-Power / Battery Supplementation | {EscapeMarkdownCell(hybridSupp)} |");
             sb.AppendLine($"| Charge Limit | {(bat.BatteryChargeLimitPercent is int cl ? $"{cl}%" : "—")} |");
             sb.AppendLine($"| Design / Full Charge / Health | {(bat.DesignCapacityMwh is int dc ? $"{dc / 1000.0:F2} Wh" : "—")} / {(bat.FullChargeCapacityMwh is int fc ? $"{fc / 1000.0:F2} Wh" : "—")} / {(bat.BatteryHealthPercent is double hp ? $"{hp:F1}%" : "—")} |");
             sb.AppendLine($"| Battery Temp / Voltage / Current | {(bat.BatteryTemperatureC is double bt ? $"{bt:F1} °C" : "—")} / {(bat.BatteryVoltageMv is int bv ? $"{bv / 1000.0:F3} V" : "—")} / {(bat.BatteryCurrentMa is int ba ? $"{ba / 1000.0:F2} A" : "—")} |");
@@ -1155,6 +1212,11 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
 
     public (int? Pl1Watts, int? Pl2Watts, bool? Locked) ReadMsrCpuPowerLimits() =>
         CpuDriverRuntime.PowerLimits?.ReadMsrPowerLimits() is { Success: true } snap
+            ? (snap.Pl1Watts, snap.Pl2Watts, snap.MsrLocked)
+            : default;
+
+    public (int? Pl1Watts, int? Pl2Watts, bool? Locked) ReadMsrPlatformPowerLimits() =>
+        CpuDriverRuntime.PowerLimits?.ReadMsrPlatformPowerLimits() is { Success: true } snap
             ? (snap.Pl1Watts, snap.Pl2Watts, snap.MsrLocked)
             : default;
 

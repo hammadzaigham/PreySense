@@ -106,6 +106,48 @@ public class EcDiagnosticsReaderTests
         Assert.IsTrue(awake.DgpuActive);
     }
 
+    [TestMethod]
+    public void TryReadPowerInletTelemetry_RequiresPredatorSignature_AndDecodesLivePort1Contract()
+    {
+        var mem = new FakeEramMemory();
+        Assert.IsFalse(EcDiagnosticsReader.TryReadPowerInletTelemetry(mem, "Predator PHN16S-71", out _));
+
+        WritePredatorSignature(mem, AcerErm4Table.Phn16s71Base);
+        ulong eubc = EcDiagnosticsReader.Phn16s71EramBase + EcDiagnosticsReader.EubcOffsetFromEram;
+        // Live-verified USB-C Port1 20 V / 5 A / 100 W snapshot shape.
+        mem.WritePhysicalByte(eubc + 0x4D, EcPowerInletTelemetrySelection.SourceUsbCPort1);
+        mem.WritePhysicalByte(eubc + 0x4A, EcPowerInletTelemetrySelection.SourceUsbCPort1);
+        mem.WritePhysicalByte(eubc + 0x4C, 0x17);
+        mem.WritePhysicalByte(eubc + 0x16, 0);
+        mem.WritePhysicalByte(eubc + 0x27, 0x89);
+        mem.WriteBe16(eubc + 0x40, 0);
+        mem.WriteBe16(eubc + 0x42, 500);
+        mem.WriteBe16(eubc + 0x44, 0);
+        mem.WriteBe16(eubc + 0x46, 400);
+        mem.WritePhysicalByte(eubc + 0x48, 0);
+        mem.WritePhysicalByte(eubc + 0x49, 100);
+
+        Assert.IsTrue(EcDiagnosticsReader.TryReadPowerInletTelemetry(mem, "Predator PHN16S-71", out var inlet));
+        Assert.IsTrue(inlet.Supported);
+        Assert.AreEqual(PowerInletKind.UsbCPd, inlet.Inlet);
+        Assert.IsTrue(inlet.Contract.IsValid);
+        Assert.AreEqual(1, inlet.Contract.ActivePort);
+        Assert.AreEqual(100, inlet.Contract.NegotiatedWatts);
+        Assert.AreEqual(20.0, inlet.Contract.VoltageVolts);
+        Assert.AreEqual(5.0, inlet.Contract.CurrentAmps);
+    }
+
+    [TestMethod]
+    public void TryReadPowerInletTelemetry_UnsupportedWithoutVerifiedPredatorEram()
+    {
+        var mem = new FakeEramMemory();
+        ulong eubc = EcDiagnosticsReader.Phn16s71EramBase + EcDiagnosticsReader.EubcOffsetFromEram;
+        mem.WritePhysicalByte(eubc + 0x4D, 2);
+        mem.WritePhysicalByte(eubc + 0x4A, 2);
+        Assert.IsFalse(EcDiagnosticsReader.TryReadPowerInletTelemetry(mem, "Nitro ANV15-41", out var telemetry));
+        Assert.IsFalse(telemetry.Supported);
+    }
+
     private static void WritePredatorSignature(FakeEramMemory mem, ulong erm4Base)
     {
         // "Predator" ASCII at ERM4 base — AcerErm4Table.HasPredatorSignature scans this region.

@@ -421,7 +421,56 @@ public class HardwareDiagnosticsTests
         Assert.AreEqual(5632, report.BatteryAc?.ChargerInputCurrentRegister);
         Assert.AreEqual(0x0960, report.BatteryAc?.PlatformPeciLimit08C2Raw);
         Assert.IsTrue(markdown.Contains("Platform PECI staging 0x08C2", StringComparison.Ordinal));
-        Assert.IsTrue(markdown.Contains("host MSR 0x65C unproven", StringComparison.Ordinal));
-        Assert.IsTrue(markdown.Contains("firmware table units; not proven electrical amps", StringComparison.Ordinal));
+        Assert.IsTrue(markdown.Contains("Host MSR 0x65C PLATFORM", StringComparison.Ordinal));
+        Assert.IsTrue(markdown.Contains("firmware table units; not proven wall amps", StringComparison.Ordinal));
+    }
+
+    [TestMethod]
+    public async Task CollectAsync_UsbCInlet_SeparatesContractFromBarrelActpAndMsr()
+    {
+        var contract = new UsbCPdContractTelemetry(1, 20.0, 5.0, 100, true);
+        var probe = new FakeDiagnosticsProbe
+        {
+            EcSnapshot = new(
+                RawActpCode: 0x08,
+                AdapterWattageWatts: 230,
+                EcRequestedPl1Watts: 40,
+                EcRequestedPl2Watts: 50,
+                ChargerInputCurrentRegister: 1728,
+                HybridPowerThrottled: false,
+                BatteryCurrentMa: 0,
+                BatteryCellVoltagesMv: Array.Empty<int>(),
+                PowerInlet: new EcPowerInletTelemetry(
+                    Supported: true,
+                    Inlet: PowerInletKind.UsbCPd,
+                    RawSourceCode: 2,
+                    RawSourceMirror: 2,
+                    SourceMirrorMatches: true,
+                    DecisionTraceCode: 0x17,
+                    Port0Attached: false,
+                    Port1Attached: true,
+                    Contract: contract))
+        };
+        var service = new HardwareDiagnosticsService(probe);
+        var report = await service.CollectAsync(new DiagnosticHardwareContext
+        {
+            ConfiguredAdapterLimitWatts = 230
+        });
+
+        Assert.AreEqual("USB-C PD (Port 1, 100 W contract)", report.BatteryAc?.ActivePowerInlet);
+        Assert.IsTrue(report.BatteryAc?.UsbCContractSummary?.Contains("100 W negotiated contract", StringComparison.Ordinal));
+        Assert.IsFalse(report.BatteryAc?.BarrelAdapterPresetWritable);
+        Assert.AreEqual(230, report.BatteryAc?.EcActpPowerClassWatts);
+        Assert.AreEqual(40.0, report.BatteryAc?.EcRequestedPl1Watts);
+        Assert.AreEqual(50.0, report.BatteryAc?.EcRequestedPl2Watts);
+
+        string markdown = HardwareDiagnosticsService.FormatMarkdownReport(report);
+        Assert.IsTrue(markdown.Contains("Active Power Inlet", StringComparison.Ordinal));
+        Assert.IsTrue(markdown.Contains("USB-C Negotiated Contract", StringComparison.Ordinal));
+        Assert.IsTrue(markdown.Contains("not instantaneous draw", StringComparison.Ordinal));
+        Assert.IsTrue(markdown.Contains("Barrel ACTP Preset Writable", StringComparison.Ordinal));
+        Assert.IsTrue(markdown.Contains("Host MSR 0x65C PLATFORM", StringComparison.Ordinal));
+        Assert.IsTrue(markdown.Contains("barrel preset label", StringComparison.Ordinal));
+        Assert.IsTrue(markdown.Contains("EC-Requested CPU PL1 / PL2", StringComparison.Ordinal));
     }
 }

@@ -1,4 +1,4 @@
-# USB-C Power Delivery Historical Audit & v3.4.0 Architecture Research
+# USB-C Power Delivery Historical Audit & v3.3.5 Implementation
 
 **Target Platform:** Acer Predator Helios Neo 16S AI (`PHN16S-71`)  
 **EC Firmware Audited:** `ZBJ-KQ EC 1.08` (`C:\Windows\Firmware\BIOS_V1.26.fd` @ `0x1E6B50..0x20EB50`, 160 KB `0x28000` bytes: Common `C:` + `B0..B3`; ITE `IT5570` 8051)  
@@ -145,35 +145,76 @@ USB-C PD (0x0B4D == 1 or 2):
 | Windows `UCM-UCSI ACPI Device` (`ACPI\USBC000\0`) is active and backed by `EUBC` `0x0BA0..0x0BCF` | **Verified** | Live `Get-PnpDevice`, `DSDT` `EUBC` (`0x34573`) |
 | Exact PD controller silicon is Cypress/Infineon CCG5/CCG6 | **Hypothesized** | 16-bit HPIv2-style register map (`0x1008`/`0x100C`/`0x1010`), `0x0B32` / I2C `0x5D` (`0x2E`) — needs live `0x0B32` or hardware check |
 | Electrical watts drawn over USB-C PD match `TCP1`/`TCP2` or `0x05DE` | **Hypothesized** | Requires live USB-C PD charger + inline USB-C power meter validation |
+| Live USB-C-only session: `0x0B4D=2`, Port1 `20 V / 5 A / 100 W`, `TCP2=100`, `0x05DE=1728` | **Live verified** | `2026-12-01-usbc-pd-live-capture-usb-c-pd1-20261202-052050Z.txt` vs barrel capture; see §11 |
+| `ACTP` remains barrel preset while USB-C is active inlet | **Live verified** | `ACTP=0x08` during 100 W PD1 session |
+| Host MSR `0x65C` does not follow USB-C EC platform staging | **Live verified** | Staging `90/90/80 W`; host PLATFORM `310/310 W` |
 
 ---
 
-## 9. Potential Production Features (Targeted for v3.4.0)
+## 9. v3.3.5 Production Implementation (Core)
 
-1. **Read-Only USB-C PD & Active Source Diagnostics (Low Risk, High Value):**
-   - Expose read-only `EUBC` telemetry in `EcDiagnosticsReader` / Hardware Diagnostics (gated by verified Predator `EUBC` / `ERM4` signature):
-     - Active Power Source (`0xFE800B4D`: Battery / USB-C Port 0 / USB-C Port 1 / Barrel DC)
-     - Negotiated USB-C PD Contract per port (`TCP1` `0xFE800B48` W, `TCP2` `0xFE800B49` W, plus retry-until-equal `0x0B40..0x0B47` V/I)
-     - Coexisting Barrel `ACTP` (`0xFE80056D`), `0x05DE` `InputCurrent()` register, and `MCUR` (`0xFE80057E`) battery supplementation indicator.
-2. **Power-Source-Aware UI & Profile Policy:**
-   - Distinguish **Barrel DC** vs **USB-C PD** in Dashboard/Diagnostics and prevent `ACTP` barrel-preset writes from being presented as USB-C PD controls when `0x0B4D in {1, 2}`.
-3. **Explicit Non-Goals (Do Not Implement Without Hardware Proof):**
-   - Do **not** write to PD controller registers, `EUBC` UCSI mailbox (`0x0BA0..0x0BCF`), or `0x0B4D` from PreySense.
-   - Do **not** claim EPR (>140 W) USB-C PD support or expose unverified PD wattage overrides.
+Shipped as **read-only** PreySense.Core telemetry (not deferred to v3.4.0):
+
+1. **`EcPowerInletTelemetry` / `EcDiagnosticsReader.TryReadPowerInletTelemetry`**
+   - Gated to verified Predator ERAM (`ERM4` signature); unsupported layouts return unavailable.
+   - Active inlet from `0x0B4D` with mirror `0x0B4A` (mismatch → Unknown, no stale contract).
+   - Fixed Supply contract: active port, V (`50 mV` LSB), I (`10 mA` LSB), TCP watts, validity vs attach + V×I consistency.
+2. **AC/battery policy compatibility**
+   - `EcPowerInletTelemetrySelection.ToAcBatteryKind` maps Battery→Battery, Barrel/USB-C→Ac.
+   - Existing `PowerSourceKind` mode policy unchanged; inlet is additive detail.
+3. **Barrel ACTP gating**
+   - `AdapterPowerLimitService.GetBarrelPresetApplicability` / `ApplyPreset` refuse ACTP writes while USB-C is the active inlet.
+   - Configured barrel preference in `preysense.json` is preserved for reapply when barrel returns.
+4. **Hardware Diagnostics**
+   - Distinguishes active inlet, USB-C contract, barrel ACTP preset, EC-requested CPU PL, host MSR `0x65C`, GPU limits, and battery supplementation.
+5. **Antigravity UI contract:** `artifacts/antigravity-usbc-power-contract.md`.
+
+### Explicit non-goals (unchanged)
+
+- Do **not** write PD controller registers, `EUBC` UCSI mailbox (`0x0BA0..0x0BCF`), or `0x0B4D`.
+- Do **not** auto-write adapter / CPU / GPU limits from negotiated `TCP` watts.
+- Do **not** claim EPR (>140 W) support or treat negotiated watts as instantaneous draw / MSR as enforcement proof.
 
 ---
 
-## 10. Hardware Validation Requirements (For Cursor Live Testing)
+## 10. Hardware Validation Requirements
 
-Before promoting any USB-C PD telemetry to v3.4.0 UI:
+Live promotion checklist (Port1 done; remaining items stay open research):
 1. **Live `EUBC` Read-Only Probe (`PHN16S-71`):**
    - Read `0xFE800B4D`, `0xFE800B48`, `0xFE800B49`, `0xFE800B16`, `0xFE800B27`, `0xFE800B32`, `0xFE800B40..0x0B47`, `0xFE80056D`, `0xFE8005DE..0x05DF`, and `0xFE80057E..0x057F` across:
-     - Barrel DC only (`230 W`)
-     - USB-C PD Port 0 only (e.g., `65 W` / `100 W` / `140 W` charger)
-     - USB-C PD Port 1 only
-     - Simultaneous Barrel DC + USB-C PD (verify `0x0B4D` arbitration and `0x05DE` halving when PD is active)
-     - USB-C PD sink/phone or unpowered hub attached (verify `0x0B16.0` / `0x0B16[4:2]` / `0x0B48 == 0` distinction).
+     - Barrel DC only (`230 W`) — **done** (`0x0B4D=3`, TCP `0/0`, `0x05DE=5632`)
+     - USB-C PD Port 0 only (e.g., `65 W` / `100 W` / `140 W` charger) — **pending**
+     - USB-C PD Port 1 only — **done** (`0x0B4D=2`, `20 V/5 A/100 W`, `TCP2=100`, `0x05DE=1728`)
+     - Simultaneous Barrel DC + USB-C PD (verify `0x0B4D` arbitration and `0x05DE` halving when PD is active) — **pending**
+     - USB-C PD sink/phone or unpowered hub attached (verify `0x0B16.0` / `0x0B16[4:2]` / `0x0B48 == 0` distinction) — **pending**
 2. **Inline USB-C Power Meter & Sense-Resistor Check:**
-   - Compare negotiated `TCP1`/`TCP2` (`V × I`) and `0x05DE` against actual inline USB-C meter volts/amps/watts under idle and load.
+   - Compare negotiated `TCP1`/`TCP2` (`V × I`) and `0x05DE` against actual inline USB-C meter volts/amps/watts under idle and load. (**Still open** — `TCP` matched `V×I` at 100 W, but wall/input electrical proof deferred.)
 3. **No-Write & ACPI Coexistence Check:**
-   - Confirm read-only `IOCTL_PHYS_READ` on `0xFE800B00..0xFE800BFF` causes zero UCSI (`ACPI\USBC000\0`) glitches or `0x62`/`0x66` contention.
+   - Confirm read-only `IOCTL_PHYS_READ` on `0xFE800B00..0xFE800BFF` causes zero UCSI (`ACPI\USBC000\0`) glitches or `0x62`/`0x66` contention. (**Pass for this session:** UCSI stayed `OK`.)
+
+---
+
+## 11. Live USB-C-Only Validation (2026-12-01 / capture UTC 2026-12-02)
+
+Read-only capture while USB-C was the active inlet (barrel not winning arbitration). Full table: `artifacts/ec-research/2026-12-01-usbc-vs-barrel-comparison.md`.
+
+### Confirmed this session
+
+| Item | Value |
+| --- | --- |
+| Active source | `0x0B4D=2` (**USB-C PD Port 1**), mirror `0x0B4A=2`, trace `0x0B4C=0x17` |
+| Attach | Port1 `0x0B27=0x89` attached; Port0 clear; `0x0A0C.4` clear |
+| Contract | Port1 **20.00 V / 5.00 A / 100 W**; `TCP2=100`; `V×I` delta **0 W** |
+| Charger staging | `0x05DE=1728` (vs barrel `5632`) |
+| `ACTP` | Remained `0x08` / 230 W **label** (not the PD contract) |
+| EC CPU PL1/PL2 requested | **40 / 50 W** (source-aware vs typical barrel 90 / 160 W) |
+| EC platform PECI staging | **90 / 90 / 80 W** (`08C2/C4/C6`); hybrid `0x05A4` **80 W** |
+| Host MSR `0x65C` | **310 / 310 W** (unchanged; still not EC-driven) |
+| Battery | Idle `0 mA` at ~79% / 15.4 V; Win32 AC available |
+| UCSI | `ACPI\USBC000\0` Status **OK** |
+
+### v3.3.5 production status
+
+**Implemented in Core (capability-gated):** active source (`0x0B4D`/`0x0B4A`), active port, negotiated Fixed-Supply V/I/W with consistency checks, Hardware Diagnostics distinctions, and ACTP write block while USB-C is active. Frontend wiring: Antigravity via `artifacts/antigravity-usbc-power-contract.md`.
+
+**Still forbidden:** PD/UCSI writes, auto-writing adapter/CPU/GPU limits from `TCP` watts, presenting `ACTP` as USB-C power control, or claiming host PSYS / wall watts.

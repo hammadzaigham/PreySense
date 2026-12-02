@@ -42,7 +42,8 @@ public sealed record EcDiagnosticsSnapshot(
     IReadOnlyList<int>? BatteryCellVoltagesMv = null,
     string? EcChipId = null,
     string? AccessMechanism = null,
-    EcBacklightRegisters? BacklightRegisters = null);
+    EcBacklightRegisters? BacklightRegisters = null,
+    EcPowerInletTelemetry? PowerInlet = null);
 
 /// <summary>
 /// Coherent Direct EC thermal/fan snapshot from verified Predator ERAM.
@@ -91,6 +92,19 @@ public static class EcDiagnosticsReader
     private const ushort XramBacklightStep = 0x032F;
     private const ushort XramBacklightCountdown = 0x0A0A;
     private const ushort XramBacklightPwm = 0x0F44;
+    /// <summary>EUBC is SystemMemory at ERAM-0x500+0xB00 (PHN16S-71: 0xFE800B00).</summary>
+    public const ulong EubcOffsetFromEram = 0x600UL;
+    private const byte EubcPd0Status = 0x16;
+    private const byte EubcPd1Status = 0x27;
+    private const byte EubcPort0Current = 0x40;
+    private const byte EubcPort1Current = 0x42;
+    private const byte EubcPort0Voltage = 0x44;
+    private const byte EubcPort1Voltage = 0x46;
+    private const byte EubcTcp0 = 0x48;
+    private const byte EubcTcp1 = 0x49;
+    private const byte EubcSourceMirror = 0x4A;
+    private const byte EubcDecisionTrace = 0x4C;
+    private const byte EubcActiveSource = 0x4D;
 
     public static int? DecodeAdapterWattageFromActp(byte actp) =>
         AdapterPowerLimitService.DecodePhn16s71ActpWatts(actp);
@@ -273,6 +287,10 @@ public static class EcDiagnosticsReader
             }
         }
 
+        EcPowerInletTelemetry? powerInlet = null;
+        if (TryReadPowerInletTelemetry(backend, model, out var inlet))
+            powerInlet = inlet;
+
         return new EcDiagnosticsSnapshot(
             VgafDgpuActive: vgaf,
             UmasFlag: umas,
@@ -298,7 +316,56 @@ public static class EcDiagnosticsReader
             BatteryCellVoltagesMv: cellMvs,
             EcChipId: chipId,
             AccessMechanism: mechanisms.Count > 0 ? string.Join(" + ", mechanisms) : null,
-            BacklightRegisters: TryReadBacklightRegisters(backend, model, eramSupported));
+            BacklightRegisters: TryReadBacklightRegisters(backend, model, eramSupported),
+            PowerInlet: powerInlet);
+    }
+
+    /// <summary>
+    /// Read-only Predator EUBC power-inlet / USB-C Fixed Supply snapshot.
+    /// Gated to verified Predator ERAM; other Acer layouts return false.
+    /// </summary>
+    public static bool TryReadPowerInletTelemetry(
+        IPhysicalMemoryByteAccess? memory,
+        string? model,
+        out EcPowerInletTelemetry telemetry)
+    {
+        telemetry = EcPowerInletTelemetry.Unsupported("Predator EUBC power-inlet telemetry unavailable");
+        if (memory is null || !TryResolveVerifiedPredatorEramBase(memory, model, out ulong eramBase, out _))
+            return false;
+
+        ulong eubcBase = eramBase + EubcOffsetFromEram;
+        if (!TryReadEubcByte(memory, eubcBase, EubcActiveSource, out byte source) ||
+            !TryReadEubcByte(memory, eubcBase, EubcSourceMirror, out byte mirror) ||
+            !TryReadEubcByte(memory, eubcBase, EubcDecisionTrace, out byte trace) ||
+            !TryReadEubcByte(memory, eubcBase, EubcPd0Status, out byte pd0) ||
+            !TryReadEubcByte(memory, eubcBase, EubcPd1Status, out byte pd1) ||
+            !TryReadEubcByte(memory, eubcBase, EubcTcp0, out byte tcp0) ||
+            !TryReadEubcByte(memory, eubcBase, EubcTcp1, out byte tcp1) ||
+            !TryReadEubcBe16(memory, eubcBase, EubcPort0Current, out ushort i0) ||
+            !TryReadEubcBe16(memory, eubcBase, EubcPort0Voltage, out ushort v0) ||
+            !TryReadEubcBe16(memory, eubcBase, EubcPort1Current, out ushort i1) ||
+            !TryReadEubcBe16(memory, eubcBase, EubcPort1Voltage, out ushort v1))
+        {
+            telemetry = EcPowerInletTelemetry.Unsupported("EUBC power-inlet registers unread");
+            return false;
+        }
+
+        telemetry = EcPowerInletTelemetrySelection.Assemble(
+            source, mirror, trace, pd0, pd1, i0, v0, i1, v1, tcp0, tcp1);
+        return true;
+    }
+
+    private static bool TryReadEubcByte(IPhysicalMemoryByteAccess memory, ulong eubcBase, byte offset, out byte value) =>
+        memory.ReadPhysicalByte(eubcBase + offset, out value);
+
+    private static bool TryReadEubcBe16(IPhysicalMemoryByteAccess memory, ulong eubcBase, byte offset, out ushort value)
+    {
+        value = 0;
+        if (!memory.ReadPhysicalByte(eubcBase + offset, out byte hi) ||
+            !memory.ReadPhysicalByte(eubcBase + offset + 1UL, out byte lo))
+            return false;
+        value = (ushort)((hi << 8) | lo);
+        return true;
     }
 
     private static EcDiagnosticsSnapshot EmptySnapshot() =>

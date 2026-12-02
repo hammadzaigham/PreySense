@@ -30,6 +30,15 @@ public readonly record struct AdapterPowerLimitApplyResult(
     string Status);
 
 /// <summary>
+/// Whether the barrel ACTP/ProjectHook preset may be written right now.
+/// USB-C negotiated contracts must not drive barrel preset writes.
+/// </summary>
+public readonly record struct BarrelAdapterPresetApplicability(
+    bool CanApply,
+    PowerInletKind Inlet,
+    string Reason);
+
+/// <summary>
 /// Reads and writes the EC adapter power-limit preset byte (Quanta ACTP or Compal ProjectHook)
 /// via <see cref="IPhysicalMemoryByteAccess"/> on verified Predator and Nitro hardware.
 /// Success means the EC accepted the preset byte (readback match). It does not prove the laptop
@@ -378,12 +387,63 @@ public sealed class AdapterPowerLimitService
         return false;
     }
 
+    /// <summary>
+    /// Barrel ACTP writes are blocked while verified EUBC reports USB-C as the active inlet.
+    /// The user's configured barrel preference remains in <c>preysense.json</c> and can reapply when barrel returns.
+    /// </summary>
+    public BarrelAdapterPresetApplicability GetBarrelPresetApplicability()
+    {
+        var memory = _memoryProvider();
+        string model = _productNameProvider();
+        if (memory is null ||
+            !EcDiagnosticsReader.TryReadPowerInletTelemetry(memory, model, out var inlet) ||
+            !inlet.Supported)
+        {
+            return new(true, PowerInletKind.Unknown,
+                "EC USB-C inlet telemetry unavailable; barrel ACTP writes follow existing capability checks only.");
+        }
+
+        if (inlet.Inlet == PowerInletKind.UsbCPd)
+        {
+            string contract = inlet.Contract.IsValid && inlet.Contract.NegotiatedWatts is int w
+                ? $"{w} W contract"
+                : "USB-C active";
+            return new(false, inlet.Inlet,
+                $"Barrel adapter preset (ACTP) is not applied while USB-C PD is the active power source ({contract}). Configured barrel preference is preserved for when barrel power returns.");
+        }
+
+        return new(true, inlet.Inlet, "Barrel adapter preset may be applied.");
+    }
+
+    /// <summary>
+    /// Applies a configured barrel ACTP preference only when the active inlet allows barrel writes.
+    /// Safe for automatic AC-reconnect / USB-C→barrel reconciliation paths; never clears caller config.
+    /// </summary>
+    public AdapterPowerLimitApplyResult TryReconcileConfiguredBarrelPreset(int configuredWatts)
+    {
+        var applicability = GetBarrelPresetApplicability();
+        if (!applicability.CanApply)
+        {
+            TryEncodeWatts(GetSupportedPresets(), configuredWatts, out byte blockedCode);
+            return new(false, configuredWatts, blockedCode == 0 ? null : blockedCode, null, null, applicability.Reason);
+        }
+
+        return ApplyPreset(configuredWatts);
+    }
+
     public AdapterPowerLimitApplyResult ApplyPreset(int watts)
     {
         if (!CheckCapability(out string capabilityStatus))
         {
             TryEncodeWatts(GetSupportedPresets(), watts, out byte maybeCode);
             return new(false, watts, maybeCode == 0 ? null : maybeCode, null, null, capabilityStatus);
+        }
+
+        var applicability = GetBarrelPresetApplicability();
+        if (!applicability.CanApply)
+        {
+            TryEncodeWatts(GetSupportedPresets(), watts, out byte blockedCode);
+            return new(false, watts, blockedCode == 0 ? null : blockedCode, null, null, applicability.Reason);
         }
 
         var profile = CurrentProfile!;

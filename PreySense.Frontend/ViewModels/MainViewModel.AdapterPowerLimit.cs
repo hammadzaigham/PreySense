@@ -18,6 +18,9 @@ public partial class MainViewModel
     private bool _isAdapterPowerLimitAvailable;
     private bool _adapterPowerLimitBusy;
     private string _adapterPowerLimitStatus = string.Empty;
+    private bool _barrelAdapterPresetCanApply = true;
+    private string _barrelAdapterPresetStatus = string.Empty;
+    private PowerInletKind _barrelAdapterPresetInlet = PowerInletKind.Unknown;
 
     internal Func<AdapterPowerLimitService>? AdapterPowerLimitServiceFactory { get; set; }
 
@@ -30,7 +33,12 @@ public partial class MainViewModel
     public int? AdapterPowerLimitReadbackWatts => _adapterPowerLimitReadbackWatts;
     public byte? AdapterPowerLimitReadbackCode => _adapterPowerLimitReadbackCode;
     public bool IsAdapterPowerLimitAvailable => _isAdapterPowerLimitAvailable;
-    public bool CanChangeAdapterPowerLimit => _isAdapterPowerLimitAvailable && !_adapterPowerLimitBusy;
+    /// <summary>True when hardware capability allows ACTP and USB-C is not the active inlet.</summary>
+    public bool CanChangeAdapterPowerLimit =>
+        _isAdapterPowerLimitAvailable && _barrelAdapterPresetCanApply && !_adapterPowerLimitBusy;
+    public bool IsBarrelAdapterPresetWritable => _barrelAdapterPresetCanApply;
+    public PowerInletKind ActivePowerInletKind => _barrelAdapterPresetInlet;
+    public string BarrelAdapterPresetStatus => _barrelAdapterPresetStatus;
     public bool IsAdapterPowerLimit330WSelected => SelectedAdapterPreset.IsExperimental;
     public string AdapterPowerLimitStatus => string.IsNullOrEmpty(_adapterPowerLimitStatus)
         ? string.Empty
@@ -117,8 +125,9 @@ public partial class MainViewModel
     }
 
     /// <summary>
-    /// Reapplies the persisted EC adapter preset on startup, resume, and AC reconnect.
+    /// Reapplies the persisted EC adapter preset on startup, resume, AC reconnect, and USB-C→barrel return.
     /// Confirms register readback only — not electrical draw or PSYS/CPU/GPU limit changes.
+    /// Does not modify <c>Tuning.AdapterPowerLimitWatts</c> when USB-C blocks ACTP writes.
     /// </summary>
     internal void ApplyPersistedAdapterPowerLimit()
     {
@@ -138,7 +147,10 @@ public partial class MainViewModel
                 return;
             }
 
-            var result = service.ApplyPreset(target);
+            var applicability = service.GetBarrelPresetApplicability();
+            UpdateBarrelApplicability(applicability);
+
+            var result = service.TryReconcileConfiguredBarrelPreset(target);
             if (result.Success)
             {
                 _adapterPowerLimitRequestedWatts = target;
@@ -148,13 +160,20 @@ public partial class MainViewModel
             }
             else
             {
-                AppLogger.Log($"Adapter power limit restore failed: {result.Status}");
+                AppLogger.Log($"Adapter power limit restore deferred/failed: {result.Status}");
             }
         }
         catch (Exception ex)
         {
             AppLogger.Error($"Could not apply persisted adapter power limit: {ex.Message}");
         }
+    }
+
+    private void UpdateBarrelApplicability(BarrelAdapterPresetApplicability applicability)
+    {
+        _barrelAdapterPresetCanApply = applicability.CanApply;
+        _barrelAdapterPresetInlet = applicability.Inlet;
+        _barrelAdapterPresetStatus = applicability.Reason ?? string.Empty;
     }
 
     public void PreviewAdapterPowerLimitPresetIndex(int index)
@@ -172,6 +191,7 @@ public partial class MainViewModel
 
         try
         {
+            bool wasWritable = _barrelAdapterPresetCanApply;
             var result = await Task.Run(() =>
             {
                 var service = CreateAdapterPowerLimitService();
@@ -179,10 +199,11 @@ public partial class MainViewModel
                 var presets = service.GetSupportedPresets();
                 int defaultWatts = service.GetFactoryDefaultWatts();
                 bool available = service.CheckCapability(out string capStatus);
+                var applicability = service.GetBarrelPresetApplicability();
                 var read = available
                     ? service.ReadPreset()
                     : new AdapterPowerLimitReadResult(false, null, null, capStatus);
-                return (profile, presets, defaultWatts, available, capStatus, read);
+                return (profile, presets, defaultWatts, available, capStatus, read, applicability);
             });
 
             if (_disposed) return;
@@ -191,6 +212,7 @@ public partial class MainViewModel
             _adapterPowerLimitPresets = result.presets;
             _adapterPowerLimitFactoryDefaultWatts = result.defaultWatts;
             _isAdapterPowerLimitAvailable = result.available;
+            UpdateBarrelApplicability(result.applicability);
             _adapterPowerLimitReadbackCode = result.read.RawCode;
             _adapterPowerLimitReadbackWatts = result.read.Watts;
             _adapterPowerLimitStatus = result.read.Success
@@ -205,7 +227,15 @@ public partial class MainViewModel
                 _adapterPowerLimitRequestedWatts = null;
             }
 
-            if (result.read.Watts is int readWatts &&
+            // Prefer configured barrel preference for the slider while USB-C blocks ACTP writes.
+            if (!result.applicability.CanApply &&
+                TuningStore.GetCurrent().Tuning.AdapterPowerLimitWatts is int configured &&
+                AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, configured))
+            {
+                _adapterPowerLimitRequestedWatts = configured;
+                SetAdapterPowerLimitPresetIndexCore(AdapterPowerLimitService.WattsToPresetIndex(_adapterPowerLimitPresets, configured));
+            }
+            else if (result.read.Watts is int readWatts &&
                 AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, readWatts))
             {
                 SetAdapterPowerLimitPresetIndexCore(AdapterPowerLimitService.WattsToPresetIndex(_adapterPowerLimitPresets, readWatts));
@@ -218,6 +248,10 @@ public partial class MainViewModel
             {
                 SetAdapterPowerLimitPresetIndexCore(ResolvePresetIndexOrDefault(_adapterPowerLimitFactoryDefaultWatts));
             }
+
+            // USB-C → barrel often stays on Windows AC, so reconcile on demand-driven refresh.
+            if (!wasWritable && result.applicability.CanApply && result.available)
+                ApplyPersistedAdapterPowerLimit();
         }
         catch (Exception ex)
         {
@@ -312,6 +346,9 @@ public partial class MainViewModel
     {
         OnPropertyChanged(nameof(IsAdapterPowerLimitAvailable));
         OnPropertyChanged(nameof(CanChangeAdapterPowerLimit));
+        OnPropertyChanged(nameof(IsBarrelAdapterPresetWritable));
+        OnPropertyChanged(nameof(ActivePowerInletKind));
+        OnPropertyChanged(nameof(BarrelAdapterPresetStatus));
         OnPropertyChanged(nameof(AdapterPowerLimitTitle));
         OnPropertyChanged(nameof(AdapterPowerLimitMaxIndex));
         OnPropertyChanged(nameof(AdapterPowerLimitPresetIndex));

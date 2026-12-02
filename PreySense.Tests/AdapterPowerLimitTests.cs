@@ -358,4 +358,112 @@ public class AdapterPowerLimitTests
             if (File.Exists(tempPath)) File.Delete(tempPath);
         }
     }
+
+    [TestMethod]
+    public void GetBarrelPresetApplicability_BlocksWhenUsbCActive_AllowsWhenBarrel()
+    {
+        using var mem = new FakePhysicalMemory();
+        SeedPredatorErm4(mem);
+        mem.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = AdapterPowerLimitService.Preset230WCode;
+        SeedEubcUsbCPort1(mem, currentRaw: 500, voltageRaw: 400, tcpWatts: 100);
+
+        var svc = new AdapterPowerLimitService(mem, "Predator PHN16S-71");
+        var blocked = svc.GetBarrelPresetApplicability();
+        Assert.IsFalse(blocked.CanApply);
+        Assert.AreEqual(PowerInletKind.UsbCPd, blocked.Inlet);
+        StringAssert.Contains(blocked.Reason, "USB-C");
+
+        var applyBlocked = svc.ApplyPreset(180);
+        Assert.IsFalse(applyBlocked.Success);
+        Assert.AreEqual(0, mem.WriteCount, "USB-C active must not write ACTP.");
+        Assert.AreEqual((byte)0x08, mem.Bytes[AdapterPowerLimitService.ActpPhysicalAddress]);
+
+        SeedEubcSource(mem, source: 3, mirror: 3, pd0: 0, pd1: 0);
+        var allowed = svc.GetBarrelPresetApplicability();
+        Assert.IsTrue(allowed.CanApply);
+        Assert.AreEqual(PowerInletKind.Barrel, allowed.Inlet);
+
+        var applyOk = svc.ApplyPreset(180);
+        Assert.IsTrue(applyOk.Success);
+        Assert.AreEqual((byte)0x07, mem.Bytes[AdapterPowerLimitService.ActpPhysicalAddress]);
+    }
+
+    [TestMethod]
+    public void GetBarrelPresetApplicability_UnsupportedEc_FallsBackToAllowWithExistingChecks()
+    {
+        using var mem = new FakePhysicalMemory();
+        mem.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = AdapterPowerLimitService.Preset230WCode;
+        var svc = new AdapterPowerLimitService(mem, "Predator PHN16S-71");
+
+        var applicability = svc.GetBarrelPresetApplicability();
+        Assert.IsTrue(applicability.CanApply);
+        Assert.AreEqual(PowerInletKind.Unknown, applicability.Inlet);
+        StringAssert.Contains(applicability.Reason, "unavailable");
+    }
+
+    [TestMethod]
+    public void TryReconcileConfiguredBarrelPreset_BlocksOnUsbC_ThenAppliesWhenBarrelReturns()
+    {
+        using var mem = new FakePhysicalMemory();
+        SeedPredatorErm4(mem);
+        mem.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = AdapterPowerLimitService.Preset230WCode;
+        SeedEubcUsbCPort1(mem, currentRaw: 500, voltageRaw: 400, tcpWatts: 100);
+
+        var svc = new AdapterPowerLimitService(mem, "Predator PHN16S-71");
+        var blocked = svc.TryReconcileConfiguredBarrelPreset(180);
+        Assert.IsFalse(blocked.Success);
+        Assert.AreEqual(0, mem.WriteCount);
+        Assert.AreEqual((byte)0x08, mem.Bytes[AdapterPowerLimitService.ActpPhysicalAddress]);
+
+        SeedEubcSource(mem, source: 3, mirror: 3, pd0: 0, pd1: 0);
+        var reconciled = svc.TryReconcileConfiguredBarrelPreset(180);
+        Assert.IsTrue(reconciled.Success, reconciled.Status);
+        Assert.AreEqual(180, reconciled.ReadbackWatts);
+        Assert.AreEqual((byte)0x07, mem.Bytes[AdapterPowerLimitService.ActpPhysicalAddress]);
+    }
+
+    private static void SeedPredatorErm4(FakePhysicalMemory mem)
+    {
+        ReadOnlySpan<byte> signature = "Predator"u8;
+        for (int i = 0; i < signature.Length; i++)
+            mem.Bytes[AcerErm4Table.Phn16s71Base + (ulong)i] = signature[i];
+    }
+
+    private static void SeedEubcUsbCPort1(FakePhysicalMemory mem, ushort currentRaw, ushort voltageRaw, byte tcpWatts)
+    {
+        SeedEubcSource(mem,
+            source: EcPowerInletTelemetrySelection.SourceUsbCPort1,
+            mirror: EcPowerInletTelemetrySelection.SourceUsbCPort1,
+            pd0: 0,
+            pd1: 0x89);
+        ulong eubc = EcDiagnosticsReader.Phn16s71EramBase + EcDiagnosticsReader.EubcOffsetFromEram;
+        mem.Bytes[eubc + 0x42] = (byte)(currentRaw >> 8);
+        mem.Bytes[eubc + 0x43] = (byte)(currentRaw & 0xFF);
+        mem.Bytes[eubc + 0x46] = (byte)(voltageRaw >> 8);
+        mem.Bytes[eubc + 0x47] = (byte)(voltageRaw & 0xFF);
+        mem.Bytes[eubc + 0x49] = tcpWatts;
+        // Zero unused Fixed Supply / TCP / status companions so reads succeed.
+        mem.Bytes[eubc + 0x40] = 0;
+        mem.Bytes[eubc + 0x41] = 0;
+        mem.Bytes[eubc + 0x44] = 0;
+        mem.Bytes[eubc + 0x45] = 0;
+        mem.Bytes[eubc + 0x48] = 0;
+        mem.Bytes[eubc + 0x4C] = 0x17;
+    }
+
+    private static void SeedEubcSource(FakePhysicalMemory mem, byte source, byte mirror, byte pd0, byte pd1)
+    {
+        ulong eubc = EcDiagnosticsReader.Phn16s71EramBase + EcDiagnosticsReader.EubcOffsetFromEram;
+        mem.Bytes[eubc + 0x4D] = source;
+        mem.Bytes[eubc + 0x4A] = mirror;
+        mem.Bytes[eubc + 0x16] = pd0;
+        mem.Bytes[eubc + 0x27] = pd1;
+        mem.Bytes[eubc + 0x4C] = 0x17;
+        // Ensure BE16/TCP companions exist for TryReadPowerInletTelemetry.
+        foreach (ulong off in new ulong[] { 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49 })
+        {
+            if (!mem.Bytes.ContainsKey(eubc + off))
+                mem.Bytes[eubc + off] = 0;
+        }
+    }
 }

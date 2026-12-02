@@ -20,8 +20,10 @@ Continue beyond ACTP barrel-adapter presets. Identify PD path, contracts, and ho
 | `0x0B16` polled as USB-C/PD status nibble | Multiple DPTR loads; used as presence/role qualifier | **Observed** as status byte; bitfield meaning partially decoded (`& 0x1C`) |
 | Parallel block around `0x0B27` / `B1:DD06` | Similar structure to `0x0B16` path; sets `0x0562 |= 0x20` | **Observed** — second Type-C port |
 | `B1:DF8B` classifies `XRAM[0x0130]` values `0x44` / `0x55` into `0x0ED7` | Looks like adapter/source ID enum → internal code | **Observed** mapping; semantic labels unknown |
-| Live barrel session: `0x0B4D=3`, PD ports `0`, `0x0A0C.4=0`, ACTP `0x08` | `UsbCPdLiveCaptureHardwareTests` + `2026-12-01-usbc-pd-live-capture.md` | **Live verified** (barrel only; USB-C-only session still pending) |
-| `ACPI\USBC000\0` UCSI client OK | PnP + `UcmUcsiAcpiClient` | **Live verified** |
+| Live barrel session: `0x0B4D=3`, PD ports `0`, `0x0A0C.4=0`, ACTP `0x08` | `UsbCPdLiveCaptureHardwareTests` + `2026-12-01-usbc-pd-live-capture.md` | **Live verified** |
+| Live USB-C-only Port1: `0x0B4D=2`, `20 V/5 A/100 W`, `TCP2=100`, `0x05DE=1728` | `...usb-c-pd1-20261202-052050Z.txt` + comparison report | **Live verified** |
+| `ACTP` unchanged (`0x08`) while USB-C is active inlet | Same USB-C capture | **Live verified** |
+| `ACPI\USBC000\0` UCSI client OK | PnP + `UcmUcsiAcpiClient` | **Live verified** (both sessions) |
 
 ## Hypotheses (unproven)
 
