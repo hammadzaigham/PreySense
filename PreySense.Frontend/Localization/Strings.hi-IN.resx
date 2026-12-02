@@ -1933,9 +1933,6 @@
   <data name="Fan_Compass_Projection" xml:space="preserve">
     <value>दूसरे सेंसर को ठंडा मानकर चुने गए सेंसर का तापमान बढ़ने पर लक्ष्य। असल पंखा गति दोनों सेंसरों और मौजूदा चरण पर निर्भर करती है।</value>
   </data>
-  <data name="Software_Legacy_Cooling_Note" xml:space="preserve">
-    <value>कूलिंग कर्व संपादित करने तक यह प्रोफ़ाइल CPU और GPU का सहेजा गया व्यवहार बनाए रखती है।</value>
-  </data>
   <data name="Native_Rising_Temperature" xml:space="preserve">
     <value>बढ़ना</value>
   </data>

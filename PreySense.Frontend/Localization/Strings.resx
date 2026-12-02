@@ -1929,9 +1929,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Fan_Compass_Projection" xml:space="preserve">
     <value>Targets as the selected sensor warms with the other sensor held cool. Live fan speeds depend on both sensors and the current stage.</value>
   </data>
-  <data name="Software_Legacy_Cooling_Note" xml:space="preserve">
-    <value>This profile keeps its saved CPU and GPU behavior until you edit the cooling curve.</value>
-  </data>
   <data name="Native_Rising_Temperature" xml:space="preserve">
     <value>Rise</value>
   </data>

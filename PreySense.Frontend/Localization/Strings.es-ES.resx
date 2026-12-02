@@ -1933,9 +1933,6 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Fan_Compass_Projection" xml:space="preserve">
     <value>Objetivos al calentarse el sensor seleccionado con el otro sensor frío. Las velocidades reales dependen de ambos sensores y de la etapa actual.</value>
   </data>
-  <data name="Software_Legacy_Cooling_Note" xml:space="preserve">
-    <value>Este perfil conserva el comportamiento de CPU y GPU guardado hasta que edites la curva de refrigeración.</value>
-  </data>
   <data name="Native_Rising_Temperature" xml:space="preserve">
     <value>Subida</value>
   </data>

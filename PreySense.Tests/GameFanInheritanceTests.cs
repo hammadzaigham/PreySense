@@ -24,12 +24,18 @@ public class GameFanInheritanceTests
         var original = store.GetCurrent();
         var cfg = original.Clone();
         cfg.Fans.InterpolationMode = (int)FanCurveInterpolationMode.Linear;
+        cfg.Fans.CustomMethod = (int)CustomFanControlMethod.Software;
         cfg.Fans.HysteresisCelsius = 4;
         cfg.Fans.DecreaseDelaySeconds = 10;
         cfg.Fans.Balanced.ControlMode = (int)FanControlMode.Auto;
         cfg.Fans.Turbo.ControlMode = (int)FanControlMode.Custom;
         cfg.Fans.Turbo.CpuPoints = [new FanPointConfig { TempC = 55, BoostPercent = 35 }, new FanPointConfig { TempC = 80, BoostPercent = 75 }];
         cfg.Fans.Turbo.GpuPoints = [new FanPointConfig { TempC = 52, BoostPercent = 30 }, new FanPointConfig { TempC = 78, BoostPercent = 70 }];
+        cfg.Fans.Turbo.SoftwareCoolingPoints =
+        [
+            new SoftwareCoolingPoint { CpuTempC = 55, GpuTempC = 52, CoolingPercent = 0 },
+            new SoftwareCoolingPoint { CpuTempC = 80, GpuTempC = 78, CoolingPercent = 75 }
+        ];
         cfg.Tuning.GpuBasePowerWatts = 85;
         foreach (string mode in new[] { "Eco", "Quiet", "Balanced", "Performance", "Turbo" })
         {
@@ -65,6 +71,7 @@ public class GameFanInheritanceTests
         vm.GameBoostPolicyReader = () => new CpuBoostPolicySnapshot(Guid.NewGuid(), 2, 2);
         vm.GameBoostPolicyRestorer = _ => true;
         vm.CpuBoostWriter = _ => true;
+        vm.DriverTuningExecutor = _ => new(true, "ok");
         return (vm, hardware, original);
     }
 
@@ -77,6 +84,41 @@ public class GameFanInheritanceTests
 
     private static FanCurveProfile? GetRunningFanProfile(MainViewModel vm) =>
         (FanCurveProfile?)typeof(MainViewModel).GetField("_runningFanProfile", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm);
+
+    private sealed class WmiFans : MockHardwareService, IHardwareService
+    {
+        public bool IsDirectEcBoostSupported => false;
+        public bool IsWmiFanBoostSupported => true;
+        public bool SetWmiFanBoost(byte cpuPercent, byte gpuPercent) => true;
+    }
+
+    [TestMethod]
+    public async Task WmiGameCustomUsesSavedSlidersForSelectedMode()
+    {
+        var (vm, _, original) = CreateTestHarness(hardwareOverride: new WmiFans());
+        try
+        {
+            var config = ConfigurationService.Instance.GetCurrent().Clone();
+            config.Fans.Turbo.WmiCpuBoostPercent = 24;
+            config.Fans.Turbo.WmiGpuBoostPercent = 37;
+            ConfigurationService.Instance.Save(config);
+            var game = new GameProfile
+            {
+                PowerMode = 5,
+                ApplyFanOverride = true,
+                FanMode = FanControlMode.Custom
+            };
+
+            Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, null, null)));
+            Assert.AreEqual((byte)5, vm.ActivePowerMode);
+            Assert.AreEqual(24, vm.AppliedCpuFanPercent);
+            Assert.AreEqual(37, vm.AppliedGpuFanPercent);
+            Assert.IsTrue(await vm.EndExclusiveGameSessionAsync(), vm.GameModeStatus);
+            Assert.IsNull(vm.AppliedCpuFanPercent);
+            Assert.IsNull(vm.AppliedGpuFanPercent);
+        }
+        finally { Cleanup(vm, original); }
+    }
 
     [TestMethod]
     public async Task BalancedToTurboGame_InheritFalse_FollowsTurboCustomCurve_AndRestoresOnExit()
@@ -132,11 +174,16 @@ public class GameFanInheritanceTests
     }
 
     [TestMethod]
-    public async Task ExplicitFanOverrides_ApplyAutoMaxCustom_AndDisableRestoresInherited()
+    [DataRow(CustomFanControlMethod.Software)]
+    [DataRow(CustomFanControlMethod.NativeEc)]
+    public async Task ExplicitFanOverrides_ApplyAutoMaxCustom_AndDisableRestoresInherited(CustomFanControlMethod method)
     {
         var (vm, hardware, original) = CreateTestHarness(initialMode: 1);
         try
         {
+            var config = ConfigurationService.Instance.GetCurrent().Clone();
+            config.Fans.CustomMethod = (int)method;
+            ConfigurationService.Instance.Save(config);
             var game = new GameProfile
             {
                 ExecutablePath = @"C:\Games\Test\game.exe",
@@ -159,10 +206,23 @@ public class GameFanInheritanceTests
             Assert.IsNull(await vm.ApplyQuickTuningAsync(gen, new(ApplyFanOverride: false)));
             Assert.AreEqual(FanControlMode.Custom, GetRunningFanProfile(vm)?.ControlMode);
 
-            // Re-enabling Custom override and simulating calibration/mode-event RestoreFanMode keeps override.
+            Assert.IsNull(await vm.ApplyQuickTuningAsync(gen, new(ApplyFanOverride: true, FanMode: FanControlMode.Custom)));
+            var profile = GetRunningFanProfile(vm);
+            Assert.IsNotNull(profile);
+            Assert.AreEqual(method, profile.CustomMethod);
+            Assert.IsNotNull(profile.SoftwareCoolingPoints);
+            var point = profile.SoftwareCoolingPoints[1];
+            Assert.AreEqual(80, point.CpuTempC);
+            Assert.AreEqual(78, point.GpuTempC);
+            Assert.AreEqual(75, point.CoolingPercent);
+
+            // A mode event must keep the active game override.
             Assert.IsNull(await vm.ApplyQuickTuningAsync(gen, new(ApplyFanOverride: true, FanMode: FanControlMode.Max)));
             typeof(MainViewModel).GetMethod("RestoreFanMode", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(vm, null);
             Assert.AreEqual(FanControlMode.Max, GetRunningFanProfile(vm)?.ControlMode);
+            Assert.IsTrue(await vm.EndExclusiveGameSessionAsync(), vm.GameModeStatus);
+            Assert.AreEqual((byte)1, vm.ActivePowerMode);
+            Assert.AreEqual(FanControlMode.Auto, GetRunningFanProfile(vm)?.ControlMode);
         }
         finally { Cleanup(vm, original); }
     }

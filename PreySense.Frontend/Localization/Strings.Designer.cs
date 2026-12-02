@@ -533,7 +533,6 @@ public static class Strings
     public static string Slot_0_2 => Get(nameof(Slot_0_2));
     public static string Snake => Get(nameof(Snake));
     public static string Software => Get(nameof(Software));
-    public static string Software_Legacy_Cooling_Note => Get(nameof(Software_Legacy_Cooling_Note));
     public static string Solar_Flare => Get(nameof(Solar_Flare));
     public static string Sort => Get(nameof(Sort));
     public static string Spanish => Get(nameof(Spanish));

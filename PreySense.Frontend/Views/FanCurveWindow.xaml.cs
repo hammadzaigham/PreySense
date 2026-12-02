@@ -375,9 +375,6 @@ public partial class FanCurveWindow : Window
             ? temperature => table.EstimateTargetRpmAtTemperature(temperature,
                 FanCurveFollower.EvaluateCoolingDemandAtTemperature(_softwarePoints, temperature, _gpu), _gpu)
             : null;
-        Curve.ToolTip = _profile.SoftwareCoolingPoints is null
-            ? LocalizationService.Get("Software_Legacy_Cooling_Note")
-            : null;
         Curve.Temperatures = _temperatureLabels;
         Curve.Values = _graphValues;
         Curve.BoostValues = _softwarePoints.Select(point => point.CoolingPercent).ToArray();

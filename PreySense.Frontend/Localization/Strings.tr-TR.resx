@@ -1933,9 +1933,6 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Fan_Compass_Projection" xml:space="preserve">
     <value>Diğer sensör soğuk kalırken seçili sensör ısındığında geçerli hedefler. Gerçek fan hızları iki sensöre ve mevcut kademeye bağlıdır.</value>
   </data>
-  <data name="Software_Legacy_Cooling_Note" xml:space="preserve">
-    <value>Bu profil, soğutma eğrisi düzenlenene kadar kayıtlı CPU ve GPU davranışını korur.</value>
-  </data>
   <data name="Native_Rising_Temperature" xml:space="preserve">
     <value>Yükselme</value>
   </data>
