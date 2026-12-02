@@ -99,6 +99,8 @@ PreySense is free and open source. Optional support on **[Ko-fi](https://ko-fi.c
 
 ## Community hardware support
 
+See the [hardware compatibility matrix](docs/hardware_wmi_and_services.md#community-compatibility-matrix) for model-specific reports and the evidence needed to expand support.
+
 PreySense is verified in depth on **Predator PHN16S-71**. Other Predator and Nitro laptops may already work for overlapping WMI, lighting, GPU mode, or key controls — and community reports are how support expands without owning every SKU.
 
 ### How to contribute a diagnostic report
