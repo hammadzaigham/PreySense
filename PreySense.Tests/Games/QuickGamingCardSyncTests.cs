@@ -486,6 +486,47 @@ public class QuickGamingCardSyncTests
     }
 
     [TestMethod]
+    public void QuickGamingWindow_CentersAfterSizingToContent()
+    {
+        RunIsolatedSta(nameof(QuickGamingWindow_CentersAfterSizingToContent), () =>
+        {
+            using var vm = new MainViewModel(new MockHardwareService());
+            vm.GameProfiles.Clear();
+            foreach (int count in new[] { 0, 1, 4 })
+            {
+                while (vm.GameProfiles.Count < count)
+                {
+                    int index = vm.GameProfiles.Count + 1;
+                    vm.GameProfiles.Add(new GameProfile
+                    {
+                        Id = $"game-{index}",
+                        DisplayName = $"Game {index}",
+                        ExecutablePath = $@"C:\Games\game{index}.exe"
+                    });
+                }
+
+                var launcher = new QuickGamingWindow(vm) { ShowActivated = false };
+                try
+                {
+                    new System.Windows.Interop.WindowInteropHelper(launcher).EnsureHandle();
+                    Rect work = SystemParameters.WorkArea;
+                    var dpi = VisualTreeHelper.GetDpi(launcher);
+                    work.Scale(dpi.DpiScaleX, dpi.DpiScaleY);
+                    PreySense.Frontend.MainWindow.ShowQuickGamingCentered(launcher, work);
+
+                    var center = launcher.PointToScreen(new Point(launcher.ActualWidth / 2, launcher.ActualHeight / 2));
+                    Assert.AreEqual(work.Left + work.Width / 2, center.X, 2, $"Horizontal center at {count} games.");
+                    Assert.AreEqual(work.Top + work.Height / 2, center.Y, 2, $"Vertical center at {count} games.");
+                }
+                finally
+                {
+                    launcher.Close();
+                }
+            }
+        });
+    }
+
+    [TestMethod]
     public void QuickGamingWindow_ScrollbarAndCardWidth_AcrossCountsAndFilter()
     {
         RunIsolatedSta(nameof(QuickGamingWindow_ScrollbarAndCardWidth_AcrossCountsAndFilter), () =>

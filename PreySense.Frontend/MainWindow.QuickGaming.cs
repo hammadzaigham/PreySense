@@ -58,10 +58,10 @@ public partial class MainWindow
                 SetForegroundWindow(foreground);
         };
         Topmost = false;
-        PlaceQuickGaming(window, foreground);
+        Rect work = PrepareQuickGamingPlacement(window, foreground);
         WindowSystemShadow.RefreshAfterRestore(window);
         WindowTransition.PrepareEnter(window);
-        window.Show();
+        ShowQuickGamingCentered(window, work);
         WindowTransition.PlayEnter(window);
         RequestForegroundFromHotkey(window);
         window.FocusSearchOnOpen();
@@ -117,7 +117,7 @@ public partial class MainWindow
         }
     }
 
-    private static void PlaceQuickGaming(Window window, IntPtr foreground)
+    private static Rect PrepareQuickGamingPlacement(Window window, IntPtr foreground)
     {
         var hwnd = new WindowInteropHelper(window).Handle;
         Rect work = GetCursorMonitorWorkArea();
@@ -132,17 +132,18 @@ public partial class MainWindow
         // Move the hidden HWND first so WPF uses the destination monitor's DPI.
         SetWindowPos(hwnd, IntPtr.Zero, (int)work.Left, (int)work.Top, 0, 0, MoveWindowOnly);
         WindowSystemShadow.ApplyWorkAreaBounds(window);
-        var dpi = VisualTreeHelper.GetDpi(window);
-        double width = Math.Min(window.Width, window.MaxWidth);
-        double height = window.Height;
-        if (double.IsNaN(height) && window.Content is FrameworkElement content)
-        {
-            content.Measure(new Size(width, window.MaxHeight));
-            height = content.DesiredSize.Height;
-        }
+        return work;
+    }
 
-        double widthPx = width * dpi.DpiScaleX;
-        double heightPx = Math.Min(height, window.MaxHeight) * dpi.DpiScaleY;
+    internal static void ShowQuickGamingCentered(Window window, Rect work)
+    {
+        window.Show();
+        // Show applies SizeToContent and can replace a pre-show HWND position.
+        // Center the final window bounds before playing the entrance animation.
+        var hwnd = new WindowInteropHelper(window).Handle;
+        var dpi = VisualTreeHelper.GetDpi(window);
+        double widthPx = window.ActualWidth * dpi.DpiScaleX;
+        double heightPx = window.ActualHeight * dpi.DpiScaleY;
         MoveWindowWithinWorkArea(hwnd, work, work.Left + (work.Width - widthPx) / 2,
             work.Top + (work.Height - heightPx) / 2, widthPx, heightPx);
     }
