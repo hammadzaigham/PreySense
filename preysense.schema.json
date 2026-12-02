@@ -336,11 +336,6 @@
               "maximum": 120,
               "title": "Backlight Timeout Seconds"
             },
-            "PowerModeColors": {
-              "type": "object",
-              "additionalProperties": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
-              "title": "Power Mode Colors"
-            },
             "SelectedColorHex": {
               "type": "string",
               "title": "Selected Color Hex"
@@ -794,10 +789,6 @@
         "SyncLeds": { "type": "boolean" },
         "RandomColors": { "type": "boolean" },
         "LedColors": {
-          "type": "object",
-          "additionalProperties": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
-        },
-        "PowerModeColors": {
           "type": "object",
           "additionalProperties": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" }
         },

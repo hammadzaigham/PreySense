@@ -313,7 +313,7 @@ namespace PreySense.Core.Configuration
             if (config.Lighting.ModeBrightness is < 0 or > 100)
                 throw new ArgumentOutOfRangeException(nameof(config.Lighting.ModeBrightness), "Mode brightness must be 0-100.");
             config.Lighting.PowerModeColors ??= new();
-            PreySense.Rgb.OemLightingController.Validate(new DeviceLightingConfig { PowerModeColors = config.Lighting.PowerModeColors });
+            PreySense.Rgb.OemLightingController.ValidatePowerModeColors(config.Lighting.PowerModeColors);
             config.Lighting.Devices ??= new();
             if (config.Lighting.Devices.Count > 128) throw new ArgumentException("Too many lighting device profiles.");
             foreach (var profile in config.Lighting.Devices.Values) PreySense.Rgb.OemLightingController.Validate(profile);
@@ -472,6 +472,14 @@ namespace PreySense.Core.Configuration
                     ConfigurationMigrations.MigrateToCurrent(node, schemaVersion, PreySenseConfig.CurrentSchemaVersion);
                     effectiveJson = node.ToJsonString(SerializerOptions);
                 }
+                else if (ConfigurationMigrations.NeedsLightingNormalization(document.RootElement))
+                {
+                    var node = JsonNode.Parse(json) as JsonObject
+                        ?? throw new InvalidDataException("Configuration root must be a JSON object.");
+                    if (node["Lighting"] is JsonObject lighting)
+                        ConfigurationMigrations.NormalizeLighting(lighting);
+                    effectiveJson = node.ToJsonString(SerializerOptions);
+                }
 
                 var loaded = JsonSerializer.Deserialize<PreySenseConfig>(effectiveJson, SerializerOptions);
                 if (loaded == null)
@@ -552,7 +560,7 @@ namespace PreySense.Core.Configuration
             loaded.Tuning.Turbo ??= new ModeTuningConfig();
             loaded.Lighting.Keyboard ??= new KeyboardLightingConfig();
             loaded.Lighting.Cover ??= new CoverLightingConfig();
-            loaded.Lighting.PowerModeColors ??= new();
+            loaded.Lighting.PowerModeColors = PreySense.Rgb.ModeKeyLighting.OnlyCustomOverrides(loaded.Lighting.PowerModeColors);
             loaded.Lighting.Devices ??= new();
             loaded.Overlay.Slots ??= OverlayConfig.CreateDefaultSlots();
 

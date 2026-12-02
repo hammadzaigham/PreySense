@@ -404,12 +404,22 @@ public sealed class OemLightingController : IDisposable
             if (pair.Key < 0 || pair.Key > 4095) throw new ArgumentOutOfRangeException(nameof(settings));
             CheckColor(pair.Value);
         }
+#pragma warning disable CS0618
         settings.PowerModeColors ??= new();
-        if (settings.PowerModeColors.Count > 32) throw new ArgumentOutOfRangeException(nameof(settings), "Too many power-mode colors.");
-        foreach (var pair in settings.PowerModeColors)
+        ValidatePowerModeColors(settings.PowerModeColors);
+#pragma warning restore CS0618
+    }
+
+    public static void ValidatePowerModeColors(IReadOnlyDictionary<string, string>? powerModeColors)
+    {
+        if (powerModeColors is null) return;
+        if (powerModeColors.Count > 32) throw new ArgumentOutOfRangeException(nameof(powerModeColors), "Too many power-mode colors.");
+        foreach (var pair in powerModeColors)
         {
-            if (string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length > 8) throw new ArgumentOutOfRangeException(nameof(settings));
-            CheckColor(pair.Value);
+            if (string.IsNullOrWhiteSpace(pair.Key) || pair.Key.Length > 8) throw new ArgumentOutOfRangeException(nameof(powerModeColors));
+            if (pair.Value is null || pair.Value.Length != 7 || pair.Value[0] != '#'
+                || !uint.TryParse(pair.Value.AsSpan(1), System.Globalization.NumberStyles.AllowHexSpecifier, System.Globalization.CultureInfo.InvariantCulture, out _))
+                throw new ArgumentException("Lighting colors must be #RRGGBB.");
         }
     }
 

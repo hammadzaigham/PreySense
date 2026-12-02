@@ -166,12 +166,11 @@ public class AllDeviceModeLightingTests
             store.Update(cfg =>
             {
                 cfg.Lighting.PowerModeColors.Clear();
-                cfg.Lighting.Keyboard.PowerModeColors = new() { ["05"] = "#654321" };
                 foreach (var device in hardware.Devices)
                     cfg.Lighting.Devices[device.Id] = new()
                     {
                         Mode = device.Id == "static-test" ? 0 : ModeKeyLighting.FollowOperatingMode,
-                        ColorHex = "#111111", PowerModeColors = new() { ["05"] = "#987654" }
+                        ColorHex = "#111111"
                     };
             });
             var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
@@ -188,7 +187,6 @@ public class AllDeviceModeLightingTests
             Assert.IsTrue(hardware.Writes.All(w => w.Settings.ColorHex == "#123456"));
             Assert.IsFalse(hardware.Writes.Any(w => w.DeviceId == "static-test"));
             Assert.AreEqual("#111111", store.GetCurrent().Lighting.Devices["static-test"].ColorHex);
-            Assert.AreEqual("#987654", store.GetCurrent().Lighting.Devices["Keyboard"].PowerModeColors["05"], "Old individual overrides remain in the file but do not control shared Mode lighting.");
         }
         finally { store.Save(original); }
     }

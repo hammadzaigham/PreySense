@@ -46,7 +46,7 @@ Current serialized names are `CpuTurboTimeLimitSeconds`, `GpuNominalPowerWatts`,
 | `Session` | Desired power modes for the session, AC and battery, plus GPU-mode preference. Mode codes: 0 Quiet, 1 Balanced, 4 Performance, 5 Turbo, 6 Eco. |
 | `Tuning` | Optional global controls, per-mode user profiles and separately captured factory defaults. |
 | `Fans` | Per-mode Auto/Max/Custom fan control and stage values, and fan maximum RPM. |
-| `Lighting` | Keyboard and Cover lighting configuration. |
+| `Lighting` | Shared Mode lighting palette/brightness plus Keyboard, Cover, and per-device lighting configuration. |
 | `Overlay` | Visibility, FPS, scale, opacity, position and selected metric slots. |
 | `Games` | Game detection and per-executable mode/tuning `Profiles` (API key is not stored in plaintext here). |
 
@@ -97,6 +97,12 @@ The five user profiles are `Quiet`, `Eco`, `Balanced`, `Performance` and `Turbo`
 ## Credentials
 
 SteamGridDB API keys entered in the Games UI are protected with Windows DPAPI (`CurrentUser`) and stored in `preysense.json` as `Games.SteamGridDbApiKeyProtected` (Base64). The decrypted key is never written to JSON or logs. Copying `preysense.json` to another Windows user or computer requires re-entering the API key.
+
+## Lighting
+
+`Lighting.PowerModeColors` is the single authoritative performance-mode color palette shared across all lighting devices using Mode lighting (`Eco` = `06`, `Quiet` = `00`, `Balanced` = `01`, `Performance` = `04`, `Turbo` = `05`). Only non-default `#RRGGBB` overrides are persisted; omitted modes use the firmware default palette. `Lighting.ModeBrightness` (`0`–`100`, default `100`) controls shared Mode lighting brightness.
+
+Per-device entries under `Lighting.Keyboard`, `Lighting.Cover`, and `Lighting.Devices` store independent effect selections, brightness, speed, static/custom colors, and `SyncWithKeyboard` without duplicating `PowerModeColors`. When loading or migrating older configurations that contain per-device `PowerModeColors` copies, `ConfigurationMigrations` / `ConfigurationService` merges overrides into `Lighting.PowerModeColors` deterministically (preferring existing global `Lighting.PowerModeColors`, then `Lighting.Keyboard`, then keyboard device entries, then other devices sorted by ID) and removes the per-device copies.
 
 ## Application window geometry
 

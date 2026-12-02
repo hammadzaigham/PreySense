@@ -327,8 +327,7 @@ public class LatestBackgroundWorkerTests
         var vm = CreateLightingViewModel(hardware);
         var keyboard = new KeyboardLightingConfig
         {
-            EffectTag = "MODE", Zone1ColorHex = "#112233", Zone4ColorHex = "#445566",
-            PowerModeColors = new() { ["05"] = "#ABCDEF" }
+            EffectTag = "MODE", Zone1ColorHex = "#112233", Zone4ColorHex = "#445566"
         };
         foreach (var (mode, expected) in new[] { ((byte)5, "#C700FF"), ((byte)0, "#A0FF90"), ((byte)1, "#00AEC7") })
         {
@@ -340,7 +339,6 @@ public class LatestBackgroundWorkerTests
             Assert.AreEqual(ColorTranslator.FromHtml(expected), (Color)cover.Arguments[1]!);
         }
         Assert.AreEqual("#112233", keyboard.Zone1ColorHex, "Applying Mode must preserve the saved static palette.");
-        Assert.AreEqual("#ABCDEF", keyboard.PowerModeColors["05"], "Legacy individual overrides are ignored without rewriting them.");
         }
         finally { store.Save(original); }
     }

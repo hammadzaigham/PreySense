@@ -1,12 +1,14 @@
+using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json.Serialization;
 
 namespace PreySense.Core.Configuration
 {
     public sealed class LightingConfig
     {
         public int ModeBrightness { get; set; } = 100;
-        /// <summary>Shared color overrides for Mode lighting on every device; hex operating-mode keys.</summary>
+        /// <summary>Authoritative shared color overrides for Mode lighting across all devices; hex operating-mode keys.</summary>
         public Dictionary<string, string> PowerModeColors { get; set; } = new();
         public KeyboardLightingConfig Keyboard { get; set; } = new();
         public CoverLightingConfig Cover { get; set; } = new();
@@ -15,7 +17,7 @@ namespace PreySense.Core.Configuration
         public LightingConfig Clone() => new()
         {
             ModeBrightness = ModeBrightness,
-            PowerModeColors = PowerModeColors is not null ? new Dictionary<string, string>(PowerModeColors) : null!,
+            PowerModeColors = PowerModeColors is not null ? new Dictionary<string, string>(PowerModeColors, StringComparer.OrdinalIgnoreCase) : null!,
             Keyboard = Keyboard?.Clone()!,
             Cover = Cover?.Clone()!,
             Devices = Devices?.ToDictionary(kvp => kvp.Key, kvp => kvp.Value?.Clone()!)!
@@ -37,7 +39,9 @@ namespace PreySense.Core.Configuration
         public bool SyncLeds { get; set; }
         public bool RandomColors { get; set; }
         public Dictionary<int, string> LedColors { get; set; } = new();
-        /// <summary>Per Acer operating-mode colors for Mode Key "Mode" lighting (keys are hex mode bytes, e.g. "05").</summary>
+        /// <summary>Deprecated per-device palette; never persisted. Use <see cref="LightingConfig.PowerModeColors"/>.</summary>
+        [JsonIgnore]
+        [Obsolete("Use LightingConfig.PowerModeColors and ModeKeyLighting.SharedColorFor instead.")]
         public Dictionary<string, string> PowerModeColors { get; set; } = new();
         /// <summary>When true (Mode Key / Turbo Key), follow the keyboard color and brightness.</summary>
         public bool SyncWithKeyboard { get; set; }
@@ -46,7 +50,9 @@ namespace PreySense.Core.Configuration
         {
             var copy = (DeviceLightingConfig)MemberwiseClone();
             copy.LedColors = LedColors is not null ? new Dictionary<int, string>(LedColors) : null!;
+#pragma warning disable CS0618
             copy.PowerModeColors = PowerModeColors is not null ? new Dictionary<string, string>(PowerModeColors) : null!;
+#pragma warning restore CS0618
             return copy;
         }
     }
@@ -54,6 +60,9 @@ namespace PreySense.Core.Configuration
     public sealed class KeyboardLightingConfig
     {
         public int? Direction { get; set; }
+        /// <summary>Deprecated per-device palette; never persisted. Use <see cref="LightingConfig.PowerModeColors"/>.</summary>
+        [JsonIgnore]
+        [Obsolete("Use LightingConfig.PowerModeColors and ModeKeyLighting.SharedColorFor instead.")]
         public Dictionary<string, string> PowerModeColors { get; set; } = new();
         public int Brightness { get; set; } = 100;
         public int Speed { get; set; } = 50;
@@ -71,7 +80,9 @@ namespace PreySense.Core.Configuration
         public KeyboardLightingConfig Clone()
         {
             var copy = (KeyboardLightingConfig)MemberwiseClone();
+#pragma warning disable CS0618
             copy.PowerModeColors = PowerModeColors is not null ? new Dictionary<string, string>(PowerModeColors) : null!;
+#pragma warning restore CS0618
             return copy;
         }
     }

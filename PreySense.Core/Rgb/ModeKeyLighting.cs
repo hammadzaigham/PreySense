@@ -55,11 +55,13 @@ public static class ModeKeyLighting
     /// <summary>Effective display/apply color: stored override or default. Never invents a stored override.</summary>
     public static string ColorFor(DeviceLightingConfig settings, byte powerMode)
     {
+#pragma warning disable CS0618
         if (settings.PowerModeColors != null
             && settings.PowerModeColors.TryGetValue(Key(powerMode), out var stored)
             && !string.IsNullOrWhiteSpace(stored)
             && !IsDefault(powerMode, stored))
             return NormalizeHex(stored);
+#pragma warning restore CS0618
         if (DefaultPowerModeColors.TryGetValue(powerMode, out var def)) return def;
         return NormalizeHex(settings.ColorHex);
     }
@@ -78,6 +80,13 @@ public static class ModeKeyLighting
             result[Key(mode)] = NormalizeHex(pair.Value);
         }
         return result;
+    }
+
+    /// <summary>Keyboard Mode uses the same defaults and override rules as the Mode Key.</summary>
+    public static (string Z1, string Z2, string Z3, string Z4) GetZoneColors(byte powerMode, IReadOnlyDictionary<string, string>? sharedColors)
+    {
+        string color = SharedColorFor(sharedColors, powerMode);
+        return (color, color, color, color);
     }
 
     /// <summary>Keyboard Mode uses the same defaults and override rules as the Mode Key.</summary>
@@ -101,23 +110,39 @@ public static class ModeKeyLighting
             IndividualColors = false,
             RandomColors = false,
             LedColors = new() { [0] = z1, [1] = z2, [2] = z3, [3] = z4 },
+#pragma warning disable CS0618
             PowerModeColors = OnlyCustomOverrides(settings.PowerModeColors),
+#pragma warning restore CS0618
         };
     }
 
     /// <summary>Application Mode colors always come from the single shared palette.</summary>
-    public static string SharedColorFor(IReadOnlyDictionary<string, string>? colors, byte powerMode) =>
-        ColorFor(new DeviceLightingConfig { PowerModeColors = OnlyCustomOverrides(colors) }, powerMode);
+    public static string SharedColorFor(IReadOnlyDictionary<string, string>? colors, byte powerMode)
+    {
+        if (colors != null
+            && colors.TryGetValue(Key(powerMode), out var stored)
+            && !string.IsNullOrWhiteSpace(stored)
+            && !IsDefault(powerMode, stored))
+            return NormalizeHex(stored);
+        if (DefaultPowerModeColors.TryGetValue(powerMode, out var def)) return def;
+        return "#00E5FF";
+    }
 
     public static DeviceLightingConfig ResolveForApply(DeviceLightingConfig settings, byte powerMode,
         IReadOnlyDictionary<string, string>? sharedColors, int? sharedBrightness = null)
     {
         if (!IsFollowMode(settings.Mode)) return settings;
-        return ResolveForApply(new DeviceLightingConfig
+        string color = SharedColorFor(sharedColors, powerMode);
+        return new DeviceLightingConfig
         {
-            Mode = settings.Mode, Brightness = Math.Clamp(sharedBrightness ?? settings.Brightness, 0, 100), Speed = settings.Speed,
-            PowerModeColors = OnlyCustomOverrides(sharedColors)
-        }, powerMode);
+            Mode = FollowOperatingMode,
+            Brightness = Math.Clamp(sharedBrightness ?? settings.Brightness, 0, 100),
+            Speed = settings.Speed,
+            ColorHex = color,
+            IndividualColors = false,
+            RandomColors = false,
+            LedColors = new() { [0] = color, [1] = color, [2] = color, [3] = color },
+        };
     }
 
     public static bool IsFollowMode(int mode) => mode == FollowOperatingMode;

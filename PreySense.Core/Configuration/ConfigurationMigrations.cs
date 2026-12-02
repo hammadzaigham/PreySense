@@ -109,8 +109,112 @@ public static class ConfigurationMigrations
         if (root["Fans"] is JsonObject fans)
             NormalizeFans(fans);
 
+        if (root["Lighting"] is JsonObject lighting)
+            NormalizeLighting(lighting);
+
         if (root["Games"] is JsonObject games)
             NormalizeGames(games);
+    }
+
+    public static bool NeedsLightingNormalization(JsonElement root)
+    {
+        if (!root.TryGetProperty("Lighting", out var lighting) || lighting.ValueKind != JsonValueKind.Object)
+            return false;
+        if (lighting.TryGetProperty("ModeColors", out _))
+            return true;
+        if (lighting.TryGetProperty("Keyboard", out var keyboard) && keyboard.ValueKind == JsonValueKind.Object
+            && (keyboard.TryGetProperty("PowerModeColors", out _) || keyboard.TryGetProperty("ModeColors", out _)))
+            return true;
+        if (lighting.TryGetProperty("Devices", out var devices) && devices.ValueKind == JsonValueKind.Object)
+        {
+            foreach (var device in devices.EnumerateObject())
+            {
+                if (device.Value.ValueKind == JsonValueKind.Object
+                    && (device.Value.TryGetProperty("PowerModeColors", out _) || device.Value.TryGetProperty("ModeColors", out _)))
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    public static void NormalizeLighting(JsonObject lighting)
+    {
+        var merged = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        void MergePalette(JsonObject? palette)
+        {
+            if (palette is null) return;
+            foreach (var pair in palette)
+            {
+                if (string.IsNullOrWhiteSpace(pair.Key)) continue;
+                if (!byte.TryParse(pair.Key.Trim(), System.Globalization.NumberStyles.HexNumber,
+                        System.Globalization.CultureInfo.InvariantCulture, out byte mode))
+                    continue;
+                if (!Rgb.ModeKeyLighting.DefaultPowerModeColors.ContainsKey(mode))
+                    continue;
+                string key = Rgb.ModeKeyLighting.Key(mode);
+                if (merged.ContainsKey(key))
+                    continue;
+                if (pair.Value is not JsonValue val || !val.TryGetValue(out string? rawHex) || string.IsNullOrWhiteSpace(rawHex))
+                    continue;
+                string trimmed = rawHex.Trim();
+                if (trimmed.Length == 6 && trimmed[0] != '#')
+                    trimmed = "#" + trimmed;
+                if (trimmed.Length != 7 || trimmed[0] != '#'
+                    || !uint.TryParse(trimmed.AsSpan(1), System.Globalization.NumberStyles.AllowHexSpecifier,
+                        System.Globalization.CultureInfo.InvariantCulture, out _))
+                    continue;
+                merged[key] = trimmed.ToUpperInvariant();
+            }
+        }
+
+        // 1. Existing global palette has highest priority.
+        MergePalette(lighting["PowerModeColors"] as JsonObject);
+        MergePalette(lighting["ModeColors"] as JsonObject);
+
+        // 2. Legacy Keyboard section palette.
+        if (lighting["Keyboard"] is JsonObject keyboard)
+        {
+            MergePalette(keyboard["PowerModeColors"] as JsonObject);
+            MergePalette(keyboard["ModeColors"] as JsonObject);
+            keyboard.Remove("PowerModeColors");
+            keyboard.Remove("ModeColors");
+        }
+
+        // 3. Per-device palettes: prefer keyboard devices first, then other devices deterministically by ID.
+        if (lighting["Devices"] is JsonObject devices)
+        {
+            static bool IsKeyboardDeviceId(string id) =>
+                id.Contains("keyboard", StringComparison.OrdinalIgnoreCase)
+                || id.Equals("kbd", StringComparison.OrdinalIgnoreCase)
+                || id.StartsWith("usb:", StringComparison.OrdinalIgnoreCase);
+
+            var orderedEntries = devices
+                .Where(kvp => kvp.Value is JsonObject)
+                .OrderBy(kvp => IsKeyboardDeviceId(kvp.Key) ? 0 : 1)
+                .ThenBy(kvp => kvp.Key, StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            foreach (var entry in orderedEntries)
+            {
+                var deviceObj = (JsonObject)entry.Value!;
+                MergePalette(deviceObj["PowerModeColors"] as JsonObject);
+                MergePalette(deviceObj["ModeColors"] as JsonObject);
+                deviceObj.Remove("PowerModeColors");
+                deviceObj.Remove("ModeColors");
+            }
+        }
+
+        lighting.Remove("ModeColors");
+        var normalized = Rgb.ModeKeyLighting.OnlyCustomOverrides(merged);
+        var target = new JsonObject();
+        foreach (var slot in Rgb.ModeKeyLighting.Slots)
+        {
+            string key = Rgb.ModeKeyLighting.Key(slot.PowerMode);
+            if (normalized.TryGetValue(key, out string? color))
+                target[key] = color;
+        }
+        lighting["PowerModeColors"] = target;
     }
 
     private static void NormalizeGames(JsonObject games)
