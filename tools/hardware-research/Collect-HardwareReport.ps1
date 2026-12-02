@@ -1153,7 +1153,7 @@ try {
     }
 
     $muxLabelText = if ($null -ne $AcerWmiReport.gamingFunction.gpuMuxMode) { $AcerWmiReport.gamingFunction.gpuMuxMode.label } else { 'unavailable' }
-    $Capabilities.Add((New-ProbeResult -Name 'GpuPowerAndDynamicBoost' -Status $(if ($hasNvidia) { $GpuReport.nvpcf.status } else { 'unsupported' }) -Detail "NVIDIA=$($hasNvidia), NVPCF=$($GpuReport.nvpcf.status), nvidia-smi=$($GpuReport.nvidiaSmi.status)" -Source 'Win32_VideoController, NVPCF, nvidia-smi'))
+    $Capabilities.Add((New-ProbeResult -Name 'GpuPowerAndDynamicBoost' -Status $(if ($hasNvidia) { 'unverified' } else { 'unsupported' }) -Detail "NVIDIA=$($hasNvidia), NVPCF=$($GpuReport.nvpcf.status), nvidia-smi=$($GpuReport.nvidiaSmi.status); power and boost controls were not exercised" -Source 'Win32_VideoController, NVPCF, nvidia-smi'))
     $Capabilities.Add((New-ProbeResult -Name 'GpuMuxDds' -Status $GpuReport.muxDds.status -Detail "AcerWMI MUX=$muxLabelText" -Source 'root\wmi:AcerGamingFunction(GetGamingMiscSetting(2))'))
 }
 catch {
@@ -1282,7 +1282,7 @@ catch {
 
 Write-CollectorLog -Level 'INFO' -Message 'Collecting keyboard lighting and battery capabilities...'
 $KeyboardLighting = [ordered]@{
-    status     = 'unsupported'
+    status     = 'unverified'
     hidDevices = @()
 }
 
@@ -1296,10 +1296,7 @@ try {
             hardwareId = @($_.HardwareID | Select-Object -First 4)
         }
     })
-    if ($KeyboardLighting.hidDevices.Count -gt 0) {
-        $KeyboardLighting.status = 'supported'
-    }
-    $Capabilities.Add((New-ProbeResult -Name 'KeyboardLighting' -Status $KeyboardLighting.status -Detail "Matched HID lighting devices: $($KeyboardLighting.hidDevices.Count)" -Source 'Win32_PnPEntity (HID)'))
+    $Capabilities.Add((New-ProbeResult -Name 'KeyboardLighting' -Status $KeyboardLighting.status -Detail "HID candidates: $($KeyboardLighting.hidDevices.Count); lighting controls were not exercised" -Source 'Win32_PnPEntity (HID)'))
 }
 catch {
     $KeyboardLighting.status = 'failed'
