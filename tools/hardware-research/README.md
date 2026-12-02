@@ -13,7 +13,7 @@ powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-Hardw
 # Optional: save to a specific parent directory
 powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1 -OutputRoot .\artifacts
 
-# Optional: measure stabilized Max fan RPMs (close PreySense/PredatorSense first; uses 0x820009 Max and restores 0x410009 Auto)
+# Optional: select OEM Auto and close PreySense/PredatorSense before measuring Max fan RPMs
 powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1 -MeasureFans
 ```
 
@@ -74,7 +74,7 @@ Normalized capability matrix using the 5-state taxonomy (`supported`, `unsupport
 | `coolBoost` | `APGeAction` (`0x0007`, `0x0207`) | Detect CoolBoost support and current state. |
 | `nativeFanTable` | `AcerGamingFunction.GetGamingFanTable` / `SetGamingFanTable` | Check if firmware exposes native fan table methods. |
 | `baselineSensors` | `AcerGamingFunction.GetGamingSysInfo` | Baseline idle/current RPMs and temperatures. |
-| `maxFanMeasurement` | Opt-in `-MeasureFans` | When `-MeasureFans` is passed, records RPM ramp samples until stabilized or timeout, then restores `Auto` fan behavior and original operating mode/CoolBoost. |
+| `maxFanMeasurement` | Opt-in `-MeasureFans` from OEM Auto | Records RPM ramp samples until stabilization or timeout, then attempts to restore Auto and the captured operating mode and CoolBoost settings. |
 
 ### `cpu.json`
 | Field | Source | Research Purpose |

@@ -17,9 +17,10 @@
     will be created. Defaults to the current working directory.
 
 .PARAMETER MeasureFans
-    Opt-in switch. When specified, saves the current operating mode and
-    CoolBoost state, temporarily sets fans to Max, samples CPU/GPU fan RPMs
-    until stabilized or timeout, and always restores the original settings.
+    Opt-in switch. Set both fans to OEM Auto before running. The test saves
+    the operating mode and available CoolBoost state, temporarily sets fans
+    to Max, and samples CPU/GPU fan RPMs until stabilized or timeout. It
+    attempts to restore Auto, the saved operating mode, and CoolBoost.
     Never runs by default.
 
 .PARAMETER FanSampleTimeoutSeconds

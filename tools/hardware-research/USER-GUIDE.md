@@ -21,10 +21,12 @@ Optional switches:
 # Save under a chosen parent folder
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Collect-HardwareReport.ps1 -OutputRoot .\reports
 
-# Temporarily measure Max fan RPMs, then restore Auto / previous settings
-# Close PreySense and PredatorSense / NitroSense first
+# Set both fans to OEM Auto, then close PreySense and PredatorSense / NitroSense
+# Temporarily measure Max fan RPMs, then return the fans to Auto
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Collect-HardwareReport.ps1 -MeasureFans
 ```
+
+Use `-MeasureFans` only from OEM Auto. The test returns the fans to Auto because it cannot read back and restore an arbitrary starting fan profile.
 
 ## What you get
 
