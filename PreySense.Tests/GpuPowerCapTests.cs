@@ -19,11 +19,11 @@ public class GpuPowerCapTests
     [DataRow(false, true)]
     [DataRow(true, false)]
     [DataRow(true, true)]
-    public async Task PcfVerificationRequiresReadbackWithOrWithoutRequestedTelemetry(bool clear, bool hasReadback)
+    public async Task PcfVerificationRequiresReadback(bool clear, bool hasReadback)
     {
         var initial = new RuntimeObservation("gpu0", "RTX Laptop", "driver", "vbios",
             140m, null, null, null, 81.72m, null, null, new RuntimeQualification(true, "qualified"),
-            "fixture", PcfRuntimeMw: clear ? 90_000u : 0u, NvmlRequestedWatts: null, MinimumWatts: 5m);
+            "fixture", PcfRuntimeMw: clear ? 90_000u : 0u, MinimumWatts: 5m);
         using var transport = new FakeRuntimeTransport(initial)
         {
             AfterWrite = initial with { PcfRuntimeMw = hasReadback ? (clear ? 0u : 90_000u) : null }
@@ -117,7 +117,6 @@ public class GpuPowerCapTests
             Temperature: 45m,
             Qualification: new RuntimeQualification(true, "ok"),
             PcfRuntimeMw: null,
-            NvmlRequestedWatts: 115m,
             MinimumWatts: 5m));
         var client = new RuntimeClient(transport, new FakeRuntimeRecovery(), RuntimePath.PcfUpstream);
 

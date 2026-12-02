@@ -15,7 +15,7 @@ public static class IdentityBinding {
   return new(true,true,reason,p,runtime);
  }
 }
-public sealed record PowerSnapshot(DateTimeOffset Timestamp,string Name,string Driver,string Vbios,string Bdf,string RuntimeSubsystem,decimal? ActiveMax,decimal? Default,decimal? Enforced,decimal? Requested,decimal? Draw,Binding Binding,string Diagnostics,decimal? Temperature=null,decimal? Clock=null,decimal? Voltage=null,string? CapReason=null,decimal? Base=null,IReadOnlyDictionary<string,decimal?>? AdditionalMetrics=null);
+public sealed record PowerSnapshot(DateTimeOffset Timestamp,string Name,string Driver,string Vbios,string Bdf,string RuntimeSubsystem,decimal? ActiveMax,decimal? Default,decimal? Enforced,decimal? Draw,Binding Binding,string Diagnostics,decimal? Temperature=null,decimal? Clock=null,decimal? Voltage=null,string? CapReason=null,decimal? Base=null,IReadOnlyDictionary<string,decimal?>? AdditionalMetrics=null);
 public static class TelemetryValues {
  public static decimal? VoltsFromMicrovolts(uint? value,int? status)=>status==0&&value is >0?value.Value/1000000m:null;
 }

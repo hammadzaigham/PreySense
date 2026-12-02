@@ -11,7 +11,7 @@ namespace PreySense.GpuPower.Windows;
 public static class NativeGpuMetrics {
  static readonly object Gate=new(); static bool initializedMl,initializedApi;
  static readonly Lazy<IntPtr> Shim=new(()=>NativeLibrary.Load(Path.Combine(Environment.SystemDirectory,"nvapi64.dll")));
- static readonly NvmlFieldValue[] PowerFieldScratch=new NvmlFieldValue[7];
+ static readonly NvmlFieldValue[] PowerFieldScratch=new NvmlFieldValue[6];
  [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Ansi)] struct PciInfo {
   [MarshalAs(UnmanagedType.ByValTStr,SizeConst=16)] public string LegacyBusId;
   public uint Domain,Bus,Device,DeviceId,Subsystem;
@@ -34,7 +34,7 @@ public static class NativeGpuMetrics {
   [FieldOffset(32)] public int SIntValue;
  }
  const uint NvmlFiDevPowerAverage=185,NvmlFiDevPowerInstant=186,NvmlFiDevPowerMinLimit=187,NvmlFiDevPowerMaxLimit=188,
-  NvmlFiDevPowerDefaultLimit=189,NvmlFiDevPowerCurrentLimit=190,NvmlFiDevPowerRequestedLimit=192;
+  NvmlFiDevPowerDefaultLimit=189,NvmlFiDevPowerCurrentLimit=190;
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("nvml.dll")] static extern int nvmlInit_v2();
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("nvml.dll")] static extern int nvmlShutdown();
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("nvml.dll",CharSet=CharSet.Ansi)] static extern int nvmlDeviceGetHandleByPciBusId_v2(string bus,out IntPtr device);
@@ -43,7 +43,6 @@ public static class NativeGpuMetrics {
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("nvml.dll",CharSet=CharSet.Ansi)] static extern int nvmlSystemGetDriverVersion(StringBuilder text,uint length);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("nvml.dll",CharSet=CharSet.Ansi)] static extern int nvmlDeviceGetVbiosVersion(IntPtr device,StringBuilder text,uint length);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("nvml.dll")] static extern int nvmlDeviceGetPowerUsage(IntPtr device,out uint value);
- [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("nvml.dll")] static extern int nvmlDeviceGetPowerManagementLimit(IntPtr device,out uint value);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("nvml.dll")] static extern int nvmlDeviceGetEnforcedPowerLimit(IntPtr device,out uint value);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("nvml.dll")] static extern int nvmlDeviceGetPowerManagementDefaultLimit(IntPtr device,out uint value);
  [DefaultDllImportSearchPaths(DllImportSearchPath.System32)][DllImport("nvml.dll")] static extern int nvmlDeviceGetPowerManagementLimitConstraints(IntPtr device,out uint minimum,out uint maximum);
@@ -78,7 +77,7 @@ public static class NativeGpuMetrics {
      try{if(!initializedMl)initializedMl=nvmlInit_v2()==0;ml=initializedMl;}catch(Exception ex){System.Diagnostics.Debug.WriteLine($"NativeGpuMetrics NVML init failed: {ex.Message}");}
     }
     string driver=ml?Text(s=>nvmlSystemGetDriverVersion(s,128)):"N/A";
-    foreach(var p in physical){token.ThrowIfCancellationRequested();if(p.PowerState!=1){rows.Add(new(DateTimeOffset.Now,p.Name,driver,"N/A",p.Identity.Bdf,p.Identity.Subsystem??"N/A",null,null,null,null,null,new(false,false,"GPU is asleep or Windows power state is unavailable; sensor queries skipped.",p.Identity,null),"Windows CM_POWER_DATA checked before initializing NVIDIA APIs."));continue;}
+    foreach(var p in physical){token.ThrowIfCancellationRequested();if(p.PowerState!=1){rows.Add(new(DateTimeOffset.Now,p.Name,driver,"N/A",p.Identity.Bdf,p.Identity.Subsystem??"N/A",null,null,null,null,new(false,false,"GPU is asleep or Windows power state is unavailable; sensor queries skipped.",p.Identity,null),"Windows CM_POWER_DATA checked before initializing NVIDIA APIs."));continue;}
      IntPtr gpu=IntPtr.Zero;PciInfo pci=default;bool linked=false;try{linked=ml&&!string.IsNullOrEmpty(p.Identity.Bdf)&&nvmlDeviceGetHandleByPciBusId_v2(p.Identity.Bdf,out gpu)==0&&nvmlDeviceGetPciInfo_v3(gpu,out pci)==0&&IdentityBinding.NormalizeBdf(pci.BusId)==IdentityBinding.NormalizeBdf(p.Identity.Bdf);}catch{}
      var candidates=devices.Where(d=>{try{return GPUApi.GetBusId(d.Handle)==pci.Bus&&(GPUApiExtensions.GetPCIIdentifiersDevice(d)==p.Identity.Device);}catch{return false;}}).ToArray();
      // NVAPI does not expose a complete domain/function tuple here: require a unique bus/device candidate.
@@ -87,7 +86,6 @@ public static class NativeGpuMetrics {
      var runtime=linked?new Adapter("",pci.BusId??"",((pci.DeviceId>>16)&65535).ToString("X4"),sub.ToString("X8")):null;
      var binding=runtime is null?new Binding(false,false,"NVIDIA device association unavailable.",p.Identity,null):IdentityBinding.Bind(runtime,physical.Select(x=>x.Identity).ToArray());
      decimal? draw=linked?Metric(gpu,nvmlDeviceGetPowerUsage,1000):null;
-     decimal? requested=linked?Metric(gpu,nvmlDeviceGetPowerManagementLimit,1000):null;
      decimal? enforced=linked?Metric(gpu,nvmlDeviceGetEnforcedPowerLimit,1000):null;
      decimal? def=linked?Metric(gpu,nvmlDeviceGetPowerManagementDefaultLimit,1000):null;
      var limits = linked ? Read(() =>
@@ -127,12 +125,10 @@ public static class NativeGpuMetrics {
        fi[3].FieldId=NvmlFiDevPowerMaxLimit;
        fi[4].FieldId=NvmlFiDevPowerDefaultLimit;
        fi[5].FieldId=NvmlFiDevPowerCurrentLimit;
-       fi[6].FieldId=NvmlFiDevPowerRequestedLimit;
        int fiRc=nvmlDeviceGetFieldValues(gpu,fi.Length,fi);
        (string Key,int Index)[] map=[
         ("NvmlFiPowerAverage",0),("NvmlFiPowerInstant",1),("NvmlFiPowerMinLimit",2),
-        ("NvmlFiPowerMaxLimit",3),("NvmlFiPowerDefaultLimit",4),("NvmlFiPowerCurrentLimit",5),
-        ("NvmlFiPowerRequestedLimit",6)
+        ("NvmlFiPowerMaxLimit",3),("NvmlFiPowerDefaultLimit",4),("NvmlFiPowerCurrentLimit",5)
        ];
        foreach(var(key,idx)in map){
         int entryRc=fiRc!=0?fiRc:fi[idx].NvmlReturn;
@@ -141,7 +137,7 @@ public static class NativeGpuMetrics {
        }
       }catch(Exception ex){System.Diagnostics.Debug.WriteLine($"NativeGpuMetrics field query failed: {ex.Message}");}
      }
-     rows.Add(new(DateTimeOffset.Now,linked?Text(s=>nvmlDeviceGetName(gpu,s,128)):p.Name,driver,linked?Text(s=>nvmlDeviceGetVbiosVersion(gpu,s,128)):"N/A",p.Identity.Bdf,runtime?.Subsystem??"N/A",max,def,enforced,requested,draw,binding,"PreySense-style read-only NVAPI/NVML batch; no external telemetry process. PCF, Base and requested runtime originals remain unavailable.",temp,clock,voltage,Reasons(reasons),null,extras));
+     rows.Add(new(DateTimeOffset.Now,linked?Text(s=>nvmlDeviceGetName(gpu,s,128)):p.Name,driver,linked?Text(s=>nvmlDeviceGetVbiosVersion(gpu,s,128)):"N/A",p.Identity.Bdf,runtime?.Subsystem??"N/A",max,def,enforced,draw,binding,"PreySense-style read-only NVAPI/NVML batch; no external telemetry process. PCF and Base runtime originals remain unavailable.",temp,clock,voltage,Reasons(reasons),null,extras));
     }return rows;
    }finally{if(initializedMl){try{nvmlShutdown();}catch{}initializedMl=false;}}
   }

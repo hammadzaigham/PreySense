@@ -125,4 +125,4 @@ The acquisition catalog records verified Acer download IDs and the PHN16-71 V1.2
 
 The report analyzer compares coherent PHN16-71 EC 1.05 snapshots from multiple archives against supplied EC payloads. JSON output records the stride, stage count, FANM value, exact-match offset and EC payload hash. A byte match does not enable runtime fan control.
 
-NVIDIA reports keep the existing requested limit and query the enforced limit separately when the driver supports that field. ACPI output includes exported binaries and the parsed table-header index. Full AML disassembly is outside the collector.
+NVIDIA reports query the enforced limit separately when the driver supports that field. ACPI output includes exported binaries and the parsed table-header index. Full AML disassembly is outside the collector.

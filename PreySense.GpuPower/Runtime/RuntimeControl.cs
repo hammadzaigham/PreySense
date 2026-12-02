@@ -22,7 +22,7 @@ public sealed record RuntimeObservation(
     string Identity, string GpuName, string Driver, string Vbios, decimal? MaximumWatts,
     uint? RawF7, uint? F8, uint? FE, decimal? EnforcedWatts, decimal? DrawWatts,
     decimal? Temperature, RuntimeQualification Qualification, string Details = "",
-    uint? PcfRuntimeMw = null, decimal? NvmlRequestedWatts = null, decimal? MinimumWatts = null,
+    uint? PcfRuntimeMw = null, decimal? MinimumWatts = null,
     uint? UnoverriddenBaselineMw = null, uint? Bank6OverrideMw = null, uint? Bank7OverrideMw = null);
 
 public sealed record RuntimeResult(RuntimeState State, string Details, decimal? RequestedWatts,
@@ -64,7 +64,6 @@ public sealed record NativeGpuPowerLimits(
     DateTimeOffset CapturedUtc,
     PowerLimitField<decimal> EnforcedLimitWatts,
     PowerLimitField<uint> RawF7Mw,
-    PowerLimitField<decimal> NvmlRequestedLimitWatts,
     PowerLimitField<decimal> DefaultLimitWatts,
     PowerLimitField<decimal> MaximumLimitWatts,
     PowerLimitField<decimal> MinimumLimitWatts,

@@ -1125,7 +1125,7 @@ try {
 
         if ($smiPath) {
             try {
-                $smiOut = & $smiPath '--query-gpu=name,vbios_version,driver_version,power.limit,power.default_limit,power.min_limit,power.max_limit,pstate' '--format=csv,noheader,nounits' 2>&1
+                $smiOut = & $smiPath '--query-gpu=name,vbios_version,driver_version,power.default_limit,power.min_limit,power.max_limit,pstate' '--format=csv,noheader,nounits' 2>&1
                 if ($LASTEXITCODE -eq 0 -and $smiOut) {
                     $enforced = & $smiPath '--query-gpu=index,enforced.power.limit' '--format=csv,noheader,nounits' 2>&1
                     $enforcedOk = $LASTEXITCODE -eq 0 -and $enforced

@@ -69,7 +69,7 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
         decimal? minWatts = gpu.AdditionalMetrics?.GetValueOrDefault("PowerMinimumWatts");
         return new(id, gpu.Name, gpu.Driver, gpu.Vbios, gpu.ActiveMax, f7, f8, fe,
             gpu.Enforced, gpu.Draw, gpu.Temperature, qualification, details,
-            PcfRuntimeMw: pcfRuntimeMw, NvmlRequestedWatts: gpu.Requested,
+            PcfRuntimeMw: pcfRuntimeMw,
             MinimumWatts: minWatts,
             UnoverriddenBaselineMw: unoverriddenBaselineMw,
             Bank6OverrideMw: bank6OverrideMw,
@@ -132,7 +132,6 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
         }
 
         var enforcedField = ReconcileNvmlWatts(gpu.Enforced, "nvmlDeviceGetEnforcedPowerLimit", "NvmlFiPowerCurrentLimit", 190);
-        var requestedField = ReconcileNvmlWatts(gpu.Requested, "nvmlDeviceGetPowerManagementLimit", "NvmlFiPowerRequestedLimit", 192);
         var defaultField = ReconcileNvmlWatts(gpu.Default, "nvmlDeviceGetPowerManagementDefaultLimit", "NvmlFiPowerDefaultLimit", 189);
         var maxField = ReconcileNvmlWatts(gpu.ActiveMax, "nvmlDeviceGetPowerManagementLimitConstraints(max)", "NvmlFiPowerMaxLimit", 188);
         var minField = ReconcileNvmlWatts(extras?.GetValueOrDefault("PowerMinimumWatts"),
@@ -213,7 +212,6 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
             DateTimeOffset.UtcNow,
             enforcedField,
             rawF7Field,
-            requestedField,
             defaultField,
             maxField,
             minField,

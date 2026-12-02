@@ -16,8 +16,6 @@ public interface IRuntimeTransport : IDisposable
                 obs.EnforcedWatts.HasValue ? TelemetryConfidence.Observed : TelemetryConfidence.Unavailable),
             new(obs.RawF7, "Raw RM 0x2080A632 (0xF7)",
                 obs.RawF7 is > 0 and < uint.MaxValue ? TelemetryConfidence.Observed : TelemetryConfidence.Unavailable),
-            new(obs.NvmlRequestedWatts, "NVML Requested Limit",
-                obs.NvmlRequestedWatts.HasValue ? TelemetryConfidence.Observed : TelemetryConfidence.Unavailable),
             new(null, "NVML Default Limit", TelemetryConfidence.Unavailable),
             new(obs.MaximumWatts, "NVML Constraints Max",
                 obs.MaximumWatts.HasValue ? TelemetryConfidence.Observed : TelemetryConfidence.Unavailable),
