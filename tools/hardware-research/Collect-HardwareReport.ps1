@@ -873,12 +873,13 @@ if ($MeasureFans) {
         $FansReport.maxFanMeasurement.status = 'unsupported'
         $FansReport.maxFanMeasurement.note = 'SetGamingFanBehavior not supported on this machine.'
     }
+    elseif ($AcerWmiReport.gamingFunction.currentMode -notmatch '^0x(0[01456])$') {
+        $FansReport.maxFanMeasurement.status = 'unavailable'
+        $FansReport.maxFanMeasurement.note = 'Skipped Max because a known starting performance mode could not be captured for restoration.'
+    }
     else {
         Write-CollectorLog -Level 'INFO' -Message "Starting -MeasureFans test (timeout=${FanSampleTimeoutSeconds}s)..."
-        $origMode = $null
-        if ($AcerWmiReport.gamingFunction.currentMode -match '^0x([0-9A-Fa-f]{2})$') {
-            $origMode = [Convert]::ToByte($Matches[1], 16)
-        }
+        $origMode = [Convert]::ToByte($AcerWmiReport.gamingFunction.currentMode.Substring(2), 16)
         $origCoolBoost = $CoolBoostEnabled
         $samples = [System.Collections.Generic.List[object]]::new()
         $stabilized = $false
