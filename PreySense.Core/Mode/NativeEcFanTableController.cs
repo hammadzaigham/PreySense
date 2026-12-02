@@ -163,6 +163,45 @@ public static class NativeEcFanTableController
         return true;
     }
 
+    public static bool TryEncodeNativeStages(
+        IReadOnlyList<NativeEcStageConfig>? stages,
+        FactoryFanTable? immutableFactory,
+        out byte[] table132)
+    {
+        table132 = Array.Empty<byte>();
+        if (stages is null || stages.Count == 0 || immutableFactory is null || immutableFactory.Stages.Count != StageCount)
+            return false;
+
+        table132 = EncodeFactoryTable(immutableFactory);
+        int maxCpu = immutableFactory.MaxCpuRpm;
+        int maxGpu = immutableFactory.MaxGpuRpm;
+
+        for (int stage = 0; stage <= 10; stage++)
+        {
+            var s = stage < stages.Count ? stages[stage] : stages[^1];
+            int cpuRise = Math.Clamp(s.CpuRiseC, 0, FactoryFanReference.DisabledTransitionCelsius);
+            int gpuRise = Math.Clamp(s.GpuRiseC, 0, FactoryFanReference.DisabledTransitionCelsius);
+            int cpuFall = cpuRise >= FactoryFanReference.DisabledTransitionCelsius
+                ? FactoryFanReference.DisabledTransitionCelsius
+                : Math.Clamp(s.CpuFallC, 0, cpuRise);
+            int gpuFall = gpuRise >= FactoryFanReference.DisabledTransitionCelsius
+                ? FactoryFanReference.DisabledTransitionCelsius
+                : Math.Clamp(s.GpuFallC, 0, gpuRise);
+            int cpuRpm = Math.Clamp(s.CpuTargetRpm, 0, maxCpu);
+            int gpuRpm = Math.Clamp(s.GpuTargetRpm, 0, maxGpu);
+            byte counter = (byte)Math.Clamp(s.TransitionCounter, 1, 0xFF);
+            byte filterFlag = s.FilterEnabled ? (byte)1 : (byte)0;
+
+            WriteStage(table132, stage, counter,
+                (byte)cpuRise, (byte)cpuFall,
+                (byte)gpuRise, (byte)gpuFall,
+                (ushort)cpuRpm, (ushort)gpuRpm, filterFlag);
+        }
+
+        // Stage 11 remains verbatim from immutableFactory.
+        return true;
+    }
+
     public static bool IsSupportedHardware(PreySenseDriverBackend? backend, FanReferenceIdentity? identity, out string detail)
     {
         if (!FanReferenceResolver.Resolve(identity).HasVerifiedReference)
@@ -184,7 +223,7 @@ public static class NativeEcFanTableController
         return true;
     }
 
-    internal static bool TryApplyNativeTable(
+    public static bool TryApplyNativeTable(
         PreySenseDriverBackend? backend,
         FanReferenceIdentity? identity,
         byte expectedFanmMode,

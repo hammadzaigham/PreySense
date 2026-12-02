@@ -76,6 +76,17 @@ namespace PreySense.Core.Services
             sourceDetail = null;
             return false;
         }
+        bool IsDirectEcBoostSupported => false;
+        bool TryApplyNativeEcFanTable(byte wmiMode, ReadOnlySpan<byte> table132, out string detail)
+        {
+            detail = "Unsupported";
+            return false;
+        }
+        bool TryRestoreNativeEcFactoryTable(byte wmiMode, int variantBit, out string detail)
+        {
+            detail = "Unsupported";
+            return false;
+        }
 
         // Battery Control
         int GetBatteryChargeLimit();

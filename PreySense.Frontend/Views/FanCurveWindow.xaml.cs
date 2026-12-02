@@ -53,6 +53,7 @@ public partial class FanCurveWindow : Window
     public FanCurveWindow()
     {
         InitializeComponent();
+        NativeFilterSwitch.InnerSwitch.Click += NativeFilterSwitch_Changed;
         _fanTelemetry.SnapshotAvailable += OnFanWindowSnapshot;
         DataContextChanged += (_, _) =>
         {
@@ -152,9 +153,15 @@ public partial class FanCurveWindow : Window
         AutoOption.IsChecked = _profile.ControlMode == FanControlMode.Auto;
         MaxOption.IsChecked = _profile.ControlMode == FanControlMode.Max;
         CustomOption.IsChecked = _profile.ControlMode == FanControlMode.Custom;
+        bool nativeSupported = Vm?.IsNativeFanTableSupported == true;
+        bool isNative = nativeSupported && _profile.CustomMethod == CustomFanControlMethod.NativeEc;
+        if (SoftwareMethodOption is not null) SoftwareMethodOption.IsChecked = !isNative;
+        if (NativeEcMethodOption is not null) NativeEcMethodOption.IsChecked = isNative;
+        _profile.NativeStages ??= FanCurveProfile.CreateDefaultNativeStages(ActiveFactoryTable);
         Curve.SelectedIndex = _profile.GetPoints(_gpu).Count > 0 ? 0 : -1;
         SyncManualSlider();
         SyncSoftwareCurveSettings();
+        SyncNativeStageEditor();
         _loading = false;
         UpdateEditor();
         SyncCurve();
@@ -571,29 +578,40 @@ public partial class FanCurveWindow : Window
     {
         if (CurveEditor == null) return;
         bool isCustom = CustomOption.IsChecked == true;
-        bool useSlider = Vm?.FanCustomUseSlider ?? _profile.UseSlider;
+        bool nativeSupported = Vm?.IsNativeFanTableSupported == true;
+        bool isNative = isCustom && nativeSupported && _profile.CustomMethod == CustomFanControlMethod.NativeEc;
+        bool useSlider = !isNative && (Vm?.FanCustomUseSlider ?? _profile.UseSlider);
         if (CustomContent != null)
             CustomContent.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
+        if (CustomMethodTabs != null)
+            CustomMethodTabs.Visibility = isCustom && nativeSupported ? Visibility.Visible : Visibility.Collapsed;
+        if (FanTabs != null)
+            FanTabs.Visibility = isCustom && !isNative ? Visibility.Visible : Visibility.Collapsed;
         if (SliderEditor != null)
         {
-            SliderEditor.Visibility = isCustom && useSlider ? Visibility.Visible : Visibility.Collapsed;
-            SliderEditor.IsEnabled = isCustom && useSlider && !_applying;
+            SliderEditor.Visibility = isCustom && !isNative && useSlider ? Visibility.Visible : Visibility.Collapsed;
+            SliderEditor.IsEnabled = isCustom && !isNative && useSlider && !_applying;
         }
-        CurveEditor.Visibility = isCustom && !useSlider ? Visibility.Visible : Visibility.Collapsed;
-        CurveEditor.IsEnabled = isCustom && !useSlider && !_applying;
+        CurveEditor.Visibility = isCustom && !isNative && !useSlider ? Visibility.Visible : Visibility.Collapsed;
+        CurveEditor.IsEnabled = isCustom && !isNative && !useSlider && !_applying;
+        if (NativeEcEditor != null)
+        {
+            NativeEcEditor.Visibility = isNative ? Visibility.Visible : Visibility.Collapsed;
+            NativeEcEditor.IsEnabled = isNative && !_applying;
+        }
         if (SoftwareCurveSettingsPanel != null)
         {
-            SoftwareCurveSettingsPanel.Visibility = isCustom && !useSlider ? Visibility.Visible : Visibility.Collapsed;
-            SoftwareCurveSettingsPanel.IsEnabled = isCustom && !useSlider && !_applying;
+            SoftwareCurveSettingsPanel.Visibility = isCustom && !isNative && !useSlider ? Visibility.Visible : Visibility.Collapsed;
+            SoftwareCurveSettingsPanel.IsEnabled = isCustom && !isNative && !useSlider && !_applying;
         }
         if (RemovePointButton != null)
-            RemovePointButton.IsEnabled = isCustom && !useSlider && !_applying && Curve.SelectedIndex >= 0 && _profile.GetPoints(_gpu).Count > 1;
+            RemovePointButton.IsEnabled = isCustom && !isNative && !useSlider && !_applying && Curve.SelectedIndex >= 0 && _profile.GetPoints(_gpu).Count > 1;
         if (MeasureFanRpmGrid != null)
         {
             bool hasVerified = Vm?.GetFanReferenceResolution().HasVerifiedReference == true;
             MeasureFanRpmGrid.Visibility = hasVerified ? Visibility.Collapsed : Visibility.Visible;
         }
-        bool showFooter = isCustom && !useSlider;
+        bool showFooter = isCustom && (isNative || !useSlider);
         if (FooterSurface != null)
             FooterSurface.Visibility = showFooter ? Visibility.Visible : Visibility.Collapsed;
         if (FooterPanel != null)
@@ -777,10 +795,122 @@ public partial class FanCurveWindow : Window
         if (_applying) return;
         RowTemp.CommitText();
         RowDuty.CommitText();
+        NativeCpuRiseRow?.CommitText();
+        NativeCpuFallRow?.CommitText();
+        NativeGpuRiseRow?.CommitText();
+        NativeGpuFallRow?.CommitText();
+        NativeCpuRpmRow?.CommitText();
+        NativeGpuRpmRow?.CommitText();
+        NativeTransitionRow?.CommitText();
         SetApplying(true);
         try { await SaveAllAsync(); }
         catch (Exception ex) { ReportFailure(ex); }
         finally { SetApplying(false); }
+    }
+
+    private void CustomMethod_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loading || _applying) return;
+        _profile.CustomMethod = NativeEcMethodOption?.IsChecked == true
+            ? CustomFanControlMethod.NativeEc
+            : CustomFanControlMethod.Software;
+        _profile.NativeStages ??= FanCurveProfile.CreateDefaultNativeStages(ActiveFactoryTable);
+        SyncNativeStageEditor();
+        SaveDraft();
+        UpdateEditor();
+    }
+
+    private void SyncNativeStageEditor()
+    {
+        if (NativeStageCombo is null) return;
+        var stages = _profile.NativeStages ??= FanCurveProfile.CreateDefaultNativeStages(ActiveFactoryTable);
+        int selected = Math.Clamp(NativeStageCombo.SelectedIndex, 0, Math.Max(0, stages.Count - 1));
+        bool wasLoading = _loading;
+        _loading = true;
+        NativeStageCombo.ItemsSource = stages.Select((s, idx) =>
+            $"Stage {idx}: {s.CpuRiseC}°/{s.CpuFallC}° · {s.CpuTargetRpm:N0}/{s.GpuTargetRpm:N0} RPM").ToArray();
+        NativeStageCombo.SelectedIndex = selected;
+        PopulateNativeStageFields(selected);
+        UpdateNativePreviewGraph(stages);
+        _loading = wasLoading;
+    }
+
+    private void PopulateNativeStageFields(int index)
+    {
+        var stages = _profile.NativeStages;
+        if (stages is null || index < 0 || index >= stages.Count) return;
+        var s = stages[index];
+        var factory = ActiveFactoryTable;
+        int maxCpu = factory?.MaxCpuRpm ?? 6800;
+        int maxGpu = factory?.MaxGpuRpm ?? 6400;
+        NativeCpuRiseRow.Value = Math.Clamp(s.CpuRiseC, 0, 127);
+        NativeCpuFallRow.Value = Math.Clamp(s.CpuFallC, 0, 127);
+        NativeGpuRiseRow.Value = Math.Clamp(s.GpuRiseC, 0, 127);
+        NativeGpuFallRow.Value = Math.Clamp(s.GpuFallC, 0, 127);
+        NativeCpuRpmRow.Maximum = maxCpu;
+        NativeCpuRpmRow.Value = Math.Clamp(s.CpuTargetRpm, 0, maxCpu);
+        NativeGpuRpmRow.Maximum = maxGpu;
+        NativeGpuRpmRow.Value = Math.Clamp(s.GpuTargetRpm, 0, maxGpu);
+        NativeTransitionRow.Value = Math.Clamp(s.TransitionCounter, 1, 30);
+        NativeFilterSwitch.IsChecked = s.FilterEnabled;
+    }
+
+    private void UpdateNativePreviewGraph(IReadOnlyList<NativeEcStageConfig> stages)
+    {
+        if (NativeCurvePreview is null || stages.Count == 0) return;
+        var factory = ActiveFactoryTable;
+        NativeCurvePreview.MaximumRpm = factory?.MaxCpuRpm ?? 6800;
+        var temps = new List<int>();
+        var rpms = new List<int>();
+        for (int i = 0; i < stages.Count - 1; i++)
+        {
+            int rise = stages[i].CpuRiseC;
+            if (rise >= FactoryFanReference.DisabledTransitionCelsius) break;
+            temps.Add(Math.Clamp(rise, WpfFanCurveControl.MinCelsius, WpfFanCurveControl.MaxCelsius));
+            rpms.Add(stages[i + 1].CpuTargetRpm);
+        }
+        NativeCurvePreview.LeadInDuty = stages[0].CpuTargetRpm;
+        NativeCurvePreview.Temperatures = temps.ToArray();
+        NativeCurvePreview.Values = rpms.ToArray();
+        NativeCurvePreview.SelectedIndex = Math.Clamp((NativeStageCombo?.SelectedIndex ?? 1) - 1, -1, temps.Count - 1);
+        NativeCurvePreview.InvalidateVisual();
+    }
+
+    private void NativeStageCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || NativeStageCombo is null || NativeStageCombo.SelectedIndex < 0) return;
+        bool wasLoading = _loading;
+        _loading = true;
+        PopulateNativeStageFields(NativeStageCombo.SelectedIndex);
+        if (_profile.NativeStages is { } stages)
+            UpdateNativePreviewGraph(stages);
+        _loading = wasLoading;
+    }
+
+    private void NativeStageField_Committed(object? sender, EventArgs e)
+    {
+        if (_loading || _profile.NativeStages is null || NativeStageCombo is null) return;
+        int idx = NativeStageCombo.SelectedIndex;
+        if (idx < 0 || idx >= _profile.NativeStages.Count) return;
+        var s = _profile.NativeStages[idx];
+        s.CpuRiseC = Math.Clamp((int)Math.Round(NativeCpuRiseRow.Value), 0, 127);
+        s.CpuFallC = Math.Clamp((int)Math.Round(NativeCpuFallRow.Value), 0, s.CpuRiseC);
+        s.GpuRiseC = Math.Clamp((int)Math.Round(NativeGpuRiseRow.Value), 0, 127);
+        s.GpuFallC = Math.Clamp((int)Math.Round(NativeGpuFallRow.Value), 0, s.GpuRiseC);
+        s.CpuTargetRpm = (int)Math.Round(NativeCpuRpmRow.Value);
+        s.GpuTargetRpm = (int)Math.Round(NativeGpuRpmRow.Value);
+        s.TransitionCounter = Math.Clamp((int)Math.Round(NativeTransitionRow.Value), 1, 30);
+        SyncNativeStageEditor();
+        SaveDraft();
+    }
+
+    private void NativeFilterSwitch_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loading || _profile.NativeStages is null || NativeStageCombo is null) return;
+        int idx = NativeStageCombo.SelectedIndex;
+        if (idx < 0 || idx >= _profile.NativeStages.Count) return;
+        _profile.NativeStages[idx].FilterEnabled = NativeFilterSwitch.IsChecked == true;
+        SaveDraft();
     }
 
     private async void MeasureFanRpm_Click(object sender, RoutedEventArgs e)

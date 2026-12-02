@@ -204,9 +204,28 @@ namespace PreySense.Frontend.Services
             return _wmi.SetFanControl(cpuMode);
         }
 
+        public bool IsDirectEcBoostSupported =>
+            PreySense.Mode.NativeEcFanTableController.IsSupportedHardware(
+                PreySense.Core.Hardware.CpuDriverRuntime.Backend,
+                _wmi.GetSystemIdentity(),
+                out _);
+
         public bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage)
         {
-            return _wmi.SetFanControl(2, cpuPercentage, gpuPercentage);
+            byte cpu = (byte)Math.Clamp((int)cpuPercentage, 0, 100);
+            byte gpu = (byte)Math.Clamp((int)gpuPercentage, 0, 100);
+            var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
+            if (PreySense.Mode.NativeEcFanTableController.IsSupportedHardware(backend, _wmi.GetSystemIdentity(), out _)
+                && _wmi.EnsureCustomFanBehavior()
+                && backend!.TryReadIteEcXramByte(0x0564, out byte flags, out _)
+                && (flags & 0x30) == 0x30
+                && backend.WritePhysicalByte(0xFE800549, cpu)
+                && backend.WritePhysicalByte(0xFE80054A, gpu))
+            {
+                _wmi.NoteDirectFanSpeeds(cpu, gpu);
+                return true;
+            }
+            return _wmi.SetFanControl(2, cpu, gpu);
         }
 
         public void InvalidateFanTargets() => _wmi.InvalidateFanTargets();
@@ -214,7 +233,30 @@ namespace PreySense.Frontend.Services
         public bool IsCoolBoostSupported => _wmi.ProbeCoolBoostSupport();
         public bool? GetCoolBoostEnabled() => _wmi.GetCoolBoostEnabled();
         public bool SetCoolBoostEnabled(bool enabled) => _wmi.SetCoolBoostEnabled(enabled);
-        public bool IsNativeFanTableSupported => _wmi.ProbeNativeFanTableSupport();
+        public bool IsNativeFanTableSupported => IsDirectEcBoostSupported || _wmi.ProbeNativeFanTableSupport();
+
+        public bool TryApplyNativeEcFanTable(byte wmiMode, ReadOnlySpan<byte> table132, out string detail)
+        {
+            byte? expectedFanm = wmiMode switch { 5 => (byte)0, 4 => (byte)1, 1 => (byte)2, 0 => (byte)3, 6 => (byte)4, _ => null };
+            if (expectedFanm is not byte fanm)
+            {
+                detail = $"Unsupported WMI mode 0x{wmiMode:X2} for native EC fan table.";
+                return false;
+            }
+            return PreySense.Mode.NativeEcFanTableController.TryApplyNativeTable(
+                PreySense.Core.Hardware.CpuDriverRuntime.Backend,
+                _wmi.GetSystemIdentity(),
+                fanm,
+                table132,
+                out detail);
+        }
+
+        public bool TryRestoreNativeEcFactoryTable(byte wmiMode, int variantBit, out string detail) =>
+            PreySense.Mode.NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(
+                PreySense.Core.Hardware.CpuDriverRuntime.Backend,
+                _wmi.GetSystemIdentity(),
+                variantBit,
+                out detail);
         public bool TryReadLiveEcFanTable(byte wmiMode, int variantBit, out PreySense.Mode.FactoryFanTable? table, out string? sourceDetail)
         {
             table = null;

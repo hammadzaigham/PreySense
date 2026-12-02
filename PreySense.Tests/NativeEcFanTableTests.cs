@@ -266,4 +266,74 @@ public class NativeEcFanTableTests
             CollectionAssert.AreEqual(origBytes, restored, "Expected exact 132-byte factory restoration.");
         }
     }
+
+    [TestMethod]
+    public void TryEncodeNativeStages_PreservesMaxSlotAndEncodesAllEditableFields()
+    {
+        var factory = FactoryFanReference.GetTable(1, 0);
+        var stages = FanCurveProfile.CreateDefaultNativeStages(factory);
+        stages[1].CpuRiseC = 48;
+        stages[1].CpuFallC = 44;
+        stages[1].GpuRiseC = 52;
+        stages[1].GpuFallC = 47;
+        stages[1].CpuTargetRpm = 2400;
+        stages[1].GpuTargetRpm = 2100;
+        stages[1].TransitionCounter = 4;
+        stages[1].FilterEnabled = false;
+
+        Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(stages, factory, out byte[] encoded));
+        Assert.HasCount(132, encoded);
+        Assert.AreEqual(4, encoded[11 + 1]);
+        Assert.AreEqual(48, encoded[11 + 2]);
+        Assert.AreEqual(44, encoded[11 + 3]);
+        Assert.AreEqual(52, encoded[11 + 4]);
+        Assert.AreEqual(47, encoded[11 + 5]);
+        Assert.AreEqual(2400, (encoded[11 + 6] << 8) | encoded[11 + 7]);
+        Assert.AreEqual(2100, (encoded[11 + 8] << 8) | encoded[11 + 9]);
+        Assert.AreEqual(0, encoded[11 + 10]);
+
+        byte[] factoryBytes = NativeEcFanTableController.EncodeFactoryTable(factory);
+        CollectionAssert.AreEqual(factoryBytes[(11 * 11)..], encoded[(11 * 11)..]);
+    }
+
+    [TestMethod]
+    [TestCategory("Hardware")]
+    public void Hardware_ProductionDirectEcBoost_VerifiesZeroWmiAndAsymmetricRpm()
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable("PREYSENSE_RUN_HARDWARE_TESTS"), "1", StringComparison.Ordinal))
+            Assert.Inconclusive("Set PREYSENSE_RUN_HARDWARE_TESTS=1 to run physical hardware tests.");
+
+        var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
+        Assert.IsNotNull(backend);
+        Assert.IsTrue(backend.IsInitialized);
+
+        using var hw = new PreySense.Frontend.Services.ProductionHardwareService();
+        var wmi = hw.Wmi;
+        Assert.IsTrue(hw.IsDirectEcBoostSupported, "Expected PHN16S-71 to support Direct EC Boost.");
+        Assert.IsTrue(hw.IsNativeFanTableSupported, "Expected PHN16S-71 to support Native EC Fan Table.");
+
+        try
+        {
+            Assert.IsTrue(hw.SetFanSpeeds(30, 10));
+            Assert.IsTrue(backend.TryReadIteEcXramByte(0x0549, out byte cpuBoost, out _));
+            Assert.IsTrue(backend.TryReadIteEcXramByte(0x054A, out byte gpuBoost, out _));
+            Assert.AreEqual(30, cpuBoost);
+            Assert.AreEqual(10, gpuBoost);
+
+            // Second update in reverse direction (GPU > CPU) via direct ERAM without SetFanMode
+            Assert.IsTrue(hw.SetFanSpeeds(10, 35));
+            Thread.Sleep(5000);
+            Assert.IsTrue(backend.TryReadIteEcXramByte(0x0549, out cpuBoost, out _));
+            Assert.IsTrue(backend.TryReadIteEcXramByte(0x054A, out gpuBoost, out _));
+            PreySense.Core.Hardware.EcDiagnosticsReader.TryReadFanRpmsEram(backend, wmi.GetSystemIdentity().Model, out int cpuRpm, out int gpuRpm);
+            Console.WriteLine($"Production Direct EC Boost (10%/35%): readback={cpuBoost}%/{gpuBoost}%, liveRPM CPU={cpuRpm}, GPU={gpuRpm}");
+            Assert.AreEqual(10, cpuBoost);
+            Assert.AreEqual(35, gpuBoost);
+            Assert.IsGreaterThan(cpuRpm + 300, gpuRpm, "Expected GPU RPM > CPU RPM on asymmetric GPU boost.");
+        }
+        finally
+        {
+            Assert.IsTrue(hw.SetFanMode(0, 0));
+        }
+    }
 }

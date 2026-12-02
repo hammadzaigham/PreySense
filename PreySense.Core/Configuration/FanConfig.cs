@@ -132,6 +132,9 @@ namespace PreySense.Core.Configuration
         /// <summary>Fan control mode: 0 = Auto, 1 = Max, 2 = Custom.</summary>
         public int ControlMode { get; set; } = 0;
 
+        /// <summary>Custom fan control method: 0 = Software (Direct EC Boost / WMI), 1 = Native EC.</summary>
+        public int CustomMethod { get; set; } = (int)CustomFanControlMethod.Software;
+
         /// <summary>Custom curve evaluation: 0 = Stepped (legacy), 1 = Linear (continuous).</summary>
         public int InterpolationMode { get; set; } = (int)FanCurveInterpolationMode.Linear;
 
@@ -152,6 +155,9 @@ namespace PreySense.Core.Configuration
         public FanPointConfig[]? CpuPoints { get; set; }
 
         public FanPointConfig[]? GpuPoints { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public NativeEcStageConfig[]? NativeStages { get; set; }
 
         private FanStageConfig[]? _stages;
 
@@ -194,6 +200,7 @@ namespace PreySense.Core.Configuration
         public ModeFanCurveConfig Clone() => new()
         {
             ControlMode = ControlMode,
+            CustomMethod = CustomMethod,
             InterpolationMode = InterpolationMode,
             HysteresisCelsius = HysteresisCelsius,
             DecreaseDelaySeconds = DecreaseDelaySeconds,
@@ -203,6 +210,7 @@ namespace PreySense.Core.Configuration
             LeadInGpuBoostPercent = LeadInGpuBoostPercent,
             CpuPoints = CpuPoints?.Select(p => p?.Clone()!).ToArray(),
             GpuPoints = GpuPoints?.Select(p => p?.Clone()!).ToArray(),
+            NativeStages = NativeStages?.Select(s => s?.Copy()!).ToArray(),
             _stages = _stages?.Select(s => s?.Clone()!).ToArray()
         };
     }

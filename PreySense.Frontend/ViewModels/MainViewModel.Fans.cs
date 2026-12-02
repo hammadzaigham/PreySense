@@ -325,6 +325,8 @@ public partial class MainViewModel
             : FanControlBackend.PercentageBoost;
 
         var mechanisms = new System.Collections.Generic.List<string>();
+        if (_hw.IsDirectEcBoostSupported) mechanisms.Add("Direct EC Boost (ERAM)");
+        if (_hw.IsNativeFanTableSupported) mechanisms.Add("Native EC Table");
         if (resolved.HasVerifiedReference) mechanisms.Add("Factory-Reference Headroom");
         mechanisms.Add("Percentage Boost");
         if (_coolBoostSupported) mechanisms.Add("CoolBoost");
@@ -347,6 +349,8 @@ public partial class MainViewModel
         lock (_fanControlGate)
         {
             bool custom = _runningFanProfile?.ControlMode == FanControlMode.Custom;
+            bool isNative = custom && _runningFanProfile?.CustomMethod == CustomFanControlMethod.NativeEc && _hw.IsNativeFanTableSupported;
+            var activeBackend = isNative ? FanControlBackend.NativeFanTable : backend;
             return new(_fanControllerState,
                 _runningFanProfile == null ? null : _runningFanProfileMode,
                 AppliedCpuFanPercent, AppliedGpuFanPercent,
@@ -355,7 +359,7 @@ public partial class MainViewModel
                 custom ? _fanFollower.CpuPendingStage : null,
                 custom ? _fanFollower.GpuPendingStage : null)
             {
-                Backend = backend,
+                Backend = activeBackend,
                 SupportedMechanisms = string.Join(", ", mechanisms),
                 FactoryReferenceSource = resolved.ReferenceSource,
                 DetectedModel = identity.Model ?? "Unknown",
@@ -369,10 +373,14 @@ public partial class MainViewModel
                 CalibrationStatus = calStatus,
                 RpmEditorAvailable = resolved.HasVerifiedReference,
                 CoolBoostSupported = _coolBoostSupported,
-                CoolBoostEnabled = _coolBoostSupported ? _coolBoostEnabled : null
+                CoolBoostEnabled = _coolBoostSupported ? _coolBoostEnabled : null,
+                NativeFanTableSupported = _hw.IsNativeFanTableSupported
             };
         }
     }
+
+    private bool _nativeEcTableApplied;
+    private byte _nativeEcTableMode = 0xFF;
 
     private bool RequiresFanTemperatures
     {
@@ -382,7 +390,8 @@ public partial class MainViewModel
             {
                 return !_fanWriteFailed
                     && _runningFanProfile?.ControlMode == FanControlMode.Custom
-                    && !_runningFanProfile.UseSlider;
+                    && !_runningFanProfile.UseSlider
+                    && !(_runningFanProfile.CustomMethod == CustomFanControlMethod.NativeEc && _hw.IsNativeFanTableSupported);
             }
         }
     }
@@ -476,6 +485,8 @@ public partial class MainViewModel
     {
         get { lock (_fanControlGate) return !_fanOverrideActive ? null : _sentMaxFanMode ? 100 : _sentGpuFan; }
     }
+    public bool IsNativeFanTableSupported => _hw.IsNativeFanTableSupported;
+
     public FanCurveProfile LoadFanProfile(byte mode) =>
         FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
     public void SaveFanProfile(byte mode, FanCurveProfile profile)
@@ -492,6 +503,7 @@ public partial class MainViewModel
         _sentMaxFanMode = false;
         _fanWriteFailed = false;
         _autoFanModeApplied = false;
+        _nativeEcTableMode = 0xFF;
         _fanControllerState = FanControllerState.Inactive;
         // Keep override ownership until hardware successfully returns to Auto.
     }
@@ -516,6 +528,11 @@ public partial class MainViewModel
             }
             if (_runningFanProfile.ControlMode == FanControlMode.Auto)
             {
+                if (_nativeEcTableApplied)
+                {
+                    _hw.TryRestoreNativeEcFactoryTable(mode, GetFanReferenceResolution().VariantBit, out _);
+                    _nativeEcTableApplied = false;
+                }
                 if (!_autoFanModeApplied)
                 {
                     // Auto hands control back to firmware; one failure pauses (no OEM reclaim retries).
@@ -530,6 +547,11 @@ public partial class MainViewModel
             }
             if (_runningFanProfile.ControlMode == FanControlMode.Max)
             {
+                if (_nativeEcTableApplied)
+                {
+                    _hw.TryRestoreNativeEcFactoryTable(mode, GetFanReferenceResolution().VariantBit, out _);
+                    _nativeEcTableApplied = false;
+                }
                 if (!_sentMaxFanMode)
                 {
                     _fanOverrideActive = true;
@@ -544,6 +566,36 @@ public partial class MainViewModel
                     else FanWriteFailed();
                 }
                 return;
+            }
+            if (_runningFanProfile.ControlMode == FanControlMode.Custom &&
+                _runningFanProfile.CustomMethod == CustomFanControlMethod.NativeEc &&
+                _hw.IsNativeFanTableSupported)
+            {
+                if (!_nativeEcTableApplied || _nativeEcTableMode != mode)
+                {
+                    if (!_hw.SetFanMode(0, 0)) { FanWriteFailed(); return; }
+                    var factory = TryGetFactoryFanTable(mode);
+                    if (!NativeEcFanTableController.TryEncodeNativeStages(_runningFanProfile.NativeStages, factory, out byte[] table132)
+                        || !_hw.TryApplyNativeEcFanTable(mode, table132, out _))
+                    {
+                        FanWriteFailed();
+                        return;
+                    }
+                    _nativeEcTableApplied = true;
+                    _nativeEcTableMode = mode;
+                    _fanOverrideActive = false;
+                    _sentMaxFanMode = false;
+                    _autoFanModeApplied = true;
+                    _sentCpuFan = _sentGpuFan = null;
+                    _fanControllerState = FanControllerState.FirmwareAuto;
+                    UpdateFanDemand();
+                }
+                return;
+            }
+            if (_nativeEcTableApplied)
+            {
+                _hw.TryRestoreNativeEcFactoryTable(mode, GetFanReferenceResolution().VariantBit, out _);
+                _nativeEcTableApplied = false;
             }
             if (_runningFanProfile.ControlMode == FanControlMode.Custom && _runningFanProfile.UseSlider)
             {

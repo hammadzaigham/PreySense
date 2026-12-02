@@ -54,6 +54,10 @@
                 <!-- Custom Fan Editor Card -->
                 <Border x:Name="CustomContent" Style="{StaticResource OriginalSectionPanelStyle}">
                     <StackPanel>
+                        <UniformGrid x:Name="CustomMethodTabs" Columns="2" Margin="{StaticResource StandardSectionMargin}" Visibility="Collapsed">
+                            <RadioButton x:Name="SoftwareMethodOption" Content="{loc:Translate Fan_Method_Software}" GroupName="CustomFanMethod" Style="{StaticResource SegmentedTabRadioStyle}" Checked="CustomMethod_Changed" AutomationProperties.AutomationId="Fans.SoftwareMethodOption"/>
+                            <RadioButton x:Name="NativeEcMethodOption" Content="{loc:Translate Fan_Method_NativeEc}" GroupName="CustomFanMethod" Style="{StaticResource SegmentedTabRadioStyle}" Checked="CustomMethod_Changed" AutomationProperties.AutomationId="Fans.NativeEcMethodOption"/>
+                        </UniformGrid>
                         <controls:LabeledTabSwitcher x:Name="FanTabs" Margin="{StaticResource StandardSectionMargin}"
                             LeftText="{loc:Translate CPU_Fan}" RightText="{loc:Translate GPU_Fan}"
                             LeftIcon="{StaticResource Lucide.Cpu}"
@@ -111,6 +115,27 @@
                                     <TextBlock Text="RPM" Margin="6,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
                                 </StackPanel>
                             </Grid>
+                        </StackPanel>
+
+                        <StackPanel x:Name="NativeEcEditor" Visibility="Collapsed">
+                            <controls:WpfFanCurveControl x:Name="NativeCurvePreview" Height="200" IsLinearCurve="False" UseRpmMode="True" IsHitTestVisible="False" Margin="0,0,0,8"/>
+                            <Grid Margin="{StaticResource StandardRowMargin}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{loc:Translate Native_Stage_Selector}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
+                                <ComboBox x:Name="NativeStageCombo" Grid.Column="1" MinWidth="220" Height="30" SelectedIndex="0"
+                                          SelectionChanged="NativeStageCombo_SelectionChanged" AutomationProperties.AutomationId="Fans.NativeStageCombo"/>
+                            </Grid>
+                            <controls:SettingValueRow x:Name="NativeCpuRiseRow" Title="{loc:Translate Native_Cpu_Rise}" Minimum="0" Maximum="127" Unit="°C" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuRiseRow"/>
+                            <controls:SettingValueRow x:Name="NativeCpuFallRow" Title="{loc:Translate Native_Cpu_Fall}" Minimum="0" Maximum="127" Unit="°C" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuFallRow"/>
+                            <controls:SettingValueRow x:Name="NativeGpuRiseRow" Title="{loc:Translate Native_Gpu_Rise}" Minimum="0" Maximum="127" Unit="°C" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuRiseRow"/>
+                            <controls:SettingValueRow x:Name="NativeGpuFallRow" Title="{loc:Translate Native_Gpu_Fall}" Minimum="0" Maximum="127" Unit="°C" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuFallRow"/>
+                            <controls:SettingValueRow x:Name="NativeCpuRpmRow" Title="{loc:Translate Native_Cpu_Rpm}" Minimum="0" Maximum="6800" Unit="RPM" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuRpmRow"/>
+                            <controls:SettingValueRow x:Name="NativeGpuRpmRow" Title="{loc:Translate Native_Gpu_Rpm}" Minimum="0" Maximum="6400" Unit="RPM" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuRpmRow"/>
+                            <controls:SettingValueRow x:Name="NativeTransitionRow" Title="{loc:Translate Native_Transition_Delay}" Minimum="1" Maximum="30" Unit="s" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeTransitionRow"/>
+                            <controls:SettingSwitchRow x:Name="NativeFilterSwitch" Title="{loc:Translate Native_Temp_Filtering}" ToggleButton.Checked="NativeFilterSwitch_Changed" ToggleButton.Unchecked="NativeFilterSwitch_Changed" InputAutomationId="Fans.NativeFilterSwitch"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>

@@ -142,8 +142,8 @@ namespace PreySense.Tests
             Assert.Contains("WpfFanCurveControl", fanWindowXaml);
 
             Assert.Contains("CustomContent.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
-            Assert.Contains("CurveEditor.Visibility = isCustom && !useSlider ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
-            Assert.Contains("CurveEditor.IsEnabled = isCustom && !useSlider && !_applying;", fanWindowCs);
+            Assert.Contains("CurveEditor.Visibility = isCustom && !isNative && !useSlider ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
+            Assert.Contains("CurveEditor.IsEnabled = isCustom && !isNative && !useSlider && !_applying;", fanWindowCs);
             Assert.Contains("FooterPanel.Visibility = showFooter ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
         }
 

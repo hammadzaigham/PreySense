@@ -288,6 +288,8 @@ public static class Strings
     public static string Failed_to_launch_game => Get(nameof(Failed_to_launch_game));
     public static string Fall => Get(nameof(Fall));
     public static string Fan_Control => Get(nameof(Fan_Control));
+    public static string Fan_Method_NativeEc => Get(nameof(Fan_Method_NativeEc));
+    public static string Fan_Method_Software => Get(nameof(Fan_Method_Software));
     public static string Fan_Mode => Get(nameof(Fan_Mode));
     public static string Fan_Settings => Get(nameof(Fan_Settings));
     public static string Fan_Speed => Get(nameof(Fan_Speed));
@@ -401,6 +403,15 @@ public static class Strings
     public static string Name => Get(nameof(Name));
     public static string Name_A_Z => Get(nameof(Name_A_Z));
     public static string Name_Z_A => Get(nameof(Name_Z_A));
+    public static string Native_Cpu_Fall => Get(nameof(Native_Cpu_Fall));
+    public static string Native_Cpu_Rise => Get(nameof(Native_Cpu_Rise));
+    public static string Native_Cpu_Rpm => Get(nameof(Native_Cpu_Rpm));
+    public static string Native_Gpu_Fall => Get(nameof(Native_Gpu_Fall));
+    public static string Native_Gpu_Rise => Get(nameof(Native_Gpu_Rise));
+    public static string Native_Gpu_Rpm => Get(nameof(Native_Gpu_Rpm));
+    public static string Native_Stage_Selector => Get(nameof(Native_Stage_Selector));
+    public static string Native_Temp_Filtering => Get(nameof(Native_Temp_Filtering));
+    public static string Native_Transition_Delay => Get(nameof(Native_Transition_Delay));
     public static string Neon => Get(nameof(Neon));
     public static string Neon_Pulse => Get(nameof(Neon_Pulse));
     public static string Neon_Wave => Get(nameof(Neon_Wave));

@@ -6,6 +6,32 @@ public enum FanControlMode { Auto = 0, Max = 1, Custom = 2 }
 
 public enum FanCurveInterpolationMode { Stepped = 0, Linear = 1 }
 
+public enum CustomFanControlMethod { Software = 0, NativeEc = 1 }
+
+public sealed class NativeEcStageConfig
+{
+    public int CpuRiseC { get; set; }
+    public int CpuFallC { get; set; }
+    public int GpuRiseC { get; set; }
+    public int GpuFallC { get; set; }
+    public int CpuTargetRpm { get; set; }
+    public int GpuTargetRpm { get; set; }
+    public int TransitionCounter { get; set; } = 3;
+    public bool FilterEnabled { get; set; } = true;
+
+    public NativeEcStageConfig Copy() => new()
+    {
+        CpuRiseC = CpuRiseC,
+        CpuFallC = CpuFallC,
+        GpuRiseC = GpuRiseC,
+        GpuFallC = GpuFallC,
+        CpuTargetRpm = CpuTargetRpm,
+        GpuTargetRpm = GpuTargetRpm,
+        TransitionCounter = TransitionCounter,
+        FilterEnabled = FilterEnabled
+    };
+}
+
 public sealed class FanControlPoint
 {
     public int TempC { get; set; }
@@ -32,6 +58,7 @@ public sealed class FanCurveProfile
     public static int CoolingTemperature(int cpu, int gpu) => gpu is > 0 and <= 125 ? Math.Max(cpu, gpu) : cpu;
 
     public FanControlMode ControlMode { get; set; } = FanControlMode.Auto;
+    public CustomFanControlMethod CustomMethod { get; set; } = CustomFanControlMethod.Software;
     public FanCurveInterpolationMode InterpolationMode { get; set; } = FanCurveInterpolationMode.Linear;
     public int HysteresisCelsius { get; set; } = DefaultHysteresisCelsius;
     public int DecreaseDelaySeconds { get; set; } = DefaultDecreaseDelaySeconds;
@@ -42,7 +69,50 @@ public sealed class FanCurveProfile
     public int LeadInGpuBoostPercent { get; set; } = 0;
     public List<FanControlPoint> CpuPoints { get; set; } = CreateGenericPoints();
     public List<FanControlPoint> GpuPoints { get; set; } = CreateGenericPoints();
+    public List<NativeEcStageConfig>? NativeStages { get; set; }
     public FanStage[] Stages { get; set; } = DefaultRequestStages(1);
+
+    public static List<NativeEcStageConfig> CreateDefaultNativeStages(FactoryFanTable? factory)
+    {
+        var list = new List<NativeEcStageConfig>(StageCount - 1);
+        if (factory is not null)
+        {
+            for (int i = 0; i < StageCount - 1 && i < factory.Stages.Count; i++)
+            {
+                var s = factory.Stages[i];
+                list.Add(new NativeEcStageConfig
+                {
+                    CpuRiseC = s.CpuRiseC,
+                    CpuFallC = s.CpuFallC,
+                    GpuRiseC = s.GpuRiseC,
+                    GpuFallC = s.GpuFallC,
+                    CpuTargetRpm = s.CpuTargetRpm,
+                    GpuTargetRpm = s.GpuTargetRpm,
+                    TransitionCounter = s.TransitionCounterRaw,
+                    FilterEnabled = s.FilterFlagRaw == 1
+                });
+            }
+            return list;
+        }
+        for (int i = 0; i < StageCount - 1; i++)
+        {
+            int rise = i < 10 ? 40 + i * 5 : FanStage.DisabledTripCelsius;
+            int fall = i == 0 ? 0 : Math.Max(0, rise - 3);
+            int rpm = i == 0 ? 0 : 1500 + i * 400;
+            list.Add(new NativeEcStageConfig
+            {
+                CpuRiseC = rise,
+                CpuFallC = fall,
+                GpuRiseC = rise,
+                GpuFallC = fall,
+                CpuTargetRpm = rpm,
+                GpuTargetRpm = rpm,
+                TransitionCounter = 3,
+                FilterEnabled = true
+            });
+        }
+        return list;
+    }
 
     public IReadOnlyList<FanControlPoint> GetPoints(bool gpu) => gpu ? GpuPoints : CpuPoints;
     public int LeadInBoostPercent(bool gpu) => gpu ? LeadInGpuBoostPercent : LeadInCpuBoostPercent;
@@ -99,6 +169,7 @@ public sealed class FanCurveProfile
     public FanCurveProfile Copy() => new()
     {
         ControlMode = ControlMode,
+        CustomMethod = CustomMethod,
         InterpolationMode = InterpolationMode,
         HysteresisCelsius = HysteresisCelsius,
         DecreaseDelaySeconds = DecreaseDelaySeconds,
@@ -109,6 +180,7 @@ public sealed class FanCurveProfile
         LeadInGpuBoostPercent = LeadInGpuBoostPercent,
         CpuPoints = CpuPoints.Select(p => p.Copy()).ToList(),
         GpuPoints = GpuPoints.Select(p => p.Copy()).ToList(),
+        NativeStages = NativeStages?.Select(s => s.Copy()).ToList(),
         Stages = Clone(Stages)
     };
 
@@ -352,6 +424,9 @@ public static class FanCurveStorage
             var cfg = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent();
             var fanMode = GetModeFanConfig(cfg, mode);
             profile.ControlMode = (FanControlMode)Math.Clamp(fanMode.ControlMode, 0, 2);
+            profile.CustomMethod = Enum.IsDefined((CustomFanControlMethod)fanMode.CustomMethod)
+                ? (CustomFanControlMethod)fanMode.CustomMethod
+                : CustomFanControlMethod.Software;
             profile.InterpolationMode = Enum.IsDefined((FanCurveInterpolationMode)fanMode.InterpolationMode)
                 ? (FanCurveInterpolationMode)fanMode.InterpolationMode
                 : FanCurveInterpolationMode.Linear;
@@ -384,6 +459,11 @@ public static class FanCurveStorage
                 profile.GpuPoints = FanCurveProfile.ExtractPointsFromStages(profile.Stages, gpu: true, out int gpuLead);
                 profile.LeadInGpuBoostPercent = Math.Max(profile.LeadInGpuBoostPercent, gpuLead);
             }
+
+            if (fanMode.NativeStages is { Length: > 0 } nativeStages)
+                profile.NativeStages = nativeStages.Where(s => s is not null).Select(s => s.Copy()).ToList();
+            else if (factoryTable is not null)
+                profile.NativeStages = FanCurveProfile.CreateDefaultNativeStages(factoryTable);
         }
         catch (Exception ex)
         {
@@ -409,6 +489,7 @@ public static class FanCurveStorage
         {
             var fanMode = GetModeFanConfig(cfg, mode);
             fanMode.ControlMode = (int)saved.ControlMode;
+            fanMode.CustomMethod = (int)saved.CustomMethod;
             fanMode.InterpolationMode = (int)saved.InterpolationMode;
             fanMode.HysteresisCelsius = saved.HysteresisCelsius;
             fanMode.DecreaseDelaySeconds = saved.DecreaseDelaySeconds;
@@ -418,6 +499,7 @@ public static class FanCurveStorage
             fanMode.LeadInGpuBoostPercent = saved.LeadInGpuBoostPercent;
             fanMode.CpuPoints = saved.CpuPoints.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();
             fanMode.GpuPoints = saved.GpuPoints.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();
+            fanMode.NativeStages = saved.NativeStages?.Select(s => s.Copy()).ToArray();
             fanMode.Stages = null;
         });
     }

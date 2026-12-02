@@ -38,6 +38,29 @@ public partial class WmiController
         return SendCommand(AcerWmi.GamingMethods.SetFanSpeed, payload).success;
     }
 
+    public bool EnsureCustomFanBehavior()
+    {
+        lock (_lock)
+        {
+            if (_lastSetFanMode == 2)
+                return true;
+            if (!SetFanBehavior(2))
+                return false;
+            _lastSetFanMode = 2;
+            return true;
+        }
+    }
+
+    public void NoteDirectFanSpeeds(int cpuSpeed, int gpuSpeed)
+    {
+        lock (_lock)
+        {
+            _lastSetFanMode = 2;
+            _lastSetCpuSpeed = EcFanPolicy.ClampDuty(cpuSpeed);
+            _lastSetGpuSpeed = EcFanPolicy.ClampDuty(gpuSpeed);
+        }
+    }
+
     public bool SetFanControlWmi(int mode, int cpuSpeed = 50, int gpuSpeed = 50)
     {
         lock (_lock)

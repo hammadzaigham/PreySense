@@ -1836,4 +1836,37 @@
   <data name="Diag_Software" xml:space="preserve">
     <value>软件</value>
   </data>
+  <data name="Fan_Method_Software" xml:space="preserve">
+    <value>软件控制</value>
+  </data>
+  <data name="Fan_Method_NativeEc" xml:space="preserve">
+    <value>原生 EC</value>
+  </data>
+  <data name="Native_Stage_Selector" xml:space="preserve">
+    <value>EC 阶段</value>
+  </data>
+  <data name="Native_Transition_Delay" xml:space="preserve">
+    <value>切换延迟</value>
+  </data>
+  <data name="Native_Temp_Filtering" xml:space="preserve">
+    <value>5 采样温度滤波</value>
+  </data>
+  <data name="Native_Cpu_Rise" xml:space="preserve">
+    <value>CPU ↑</value>
+  </data>
+  <data name="Native_Cpu_Fall" xml:space="preserve">
+    <value>CPU ↓</value>
+  </data>
+  <data name="Native_Gpu_Rise" xml:space="preserve">
+    <value>GPU ↑</value>
+  </data>
+  <data name="Native_Gpu_Fall" xml:space="preserve">
+    <value>GPU ↓</value>
+  </data>
+  <data name="Native_Cpu_Rpm" xml:space="preserve">
+    <value>CPU RPM</value>
+  </data>
+  <data name="Native_Gpu_Rpm" xml:space="preserve">
+    <value>GPU RPM</value>
+  </data>
 </root>
