@@ -221,17 +221,18 @@ public static class ConfigurationMigrations
             }
             modeObj.Remove("InterpolationMode");
 
-            ReducePointArrayIfNeeded(modeObj, "CpuPoints");
-            ReducePointArrayIfNeeded(modeObj, "GpuPoints");
-            ReducePointArrayIfNeeded(modeObj, "UnifiedNativePoints");
+            // Software curves keep all unique °C points; only Firmware unified curves stay at 10 stages.
+            ReducePointArrayIfNeeded(modeObj, "CpuPoints", Mode.FanCurveProfile.MaxSoftwareControlPointsPerFan);
+            ReducePointArrayIfNeeded(modeObj, "GpuPoints", Mode.FanCurveProfile.MaxSoftwareControlPointsPerFan);
+            ReducePointArrayIfNeeded(modeObj, "UnifiedNativePoints", Mode.FanCurveProfile.MaxFirmwareUserStages);
         }
     }
 
-    private static void ReducePointArrayIfNeeded(JsonObject modeObj, string key)
+    private static void ReducePointArrayIfNeeded(JsonObject modeObj, string key, int maxCount)
     {
-        if (modeObj[key] is not JsonArray arr || arr.Count <= Mode.FanCurveProfile.MaxControlPointsPerFan)
+        if (modeObj[key] is not JsonArray arr || arr.Count <= maxCount)
             return;
-        int[] indices = Mode.FanCurveProfile.SelectDeterministicIndices(arr.Count, Mode.FanCurveProfile.MaxControlPointsPerFan);
+        int[] indices = Mode.FanCurveProfile.SelectDeterministicIndices(arr.Count, maxCount);
         var reduced = new JsonArray();
         foreach (int idx in indices)
         {

@@ -356,8 +356,7 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException(nameof(profile.CpuPl1Watts));
             if (profile.CpuPl2Watts is < 5 or > 300)
                 throw new ArgumentOutOfRangeException(nameof(profile.CpuPl2Watts));
-            if (profile.CpuPl1Watts.HasValue && profile.CpuPl2Watts.HasValue && profile.CpuPl2Watts < profile.CpuPl1Watts)
-                throw new ArgumentOutOfRangeException(nameof(profile.CpuPl2Watts), "PL2 must be greater than or equal to PL1.");
+            // RAPL PACKAGE_RAPL_LIMIT programs PL1 and PL2 independently; do not couple them in persistence.
             if (profile.TauSeconds is < 0 or > 449)
                 throw new ArgumentOutOfRangeException(nameof(profile.TauSeconds));
             if (profile.CpuBoostMode is < 0 or > 6)
@@ -388,8 +387,7 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException($"Tuning.{modeName}.CpuPl1Watts", $"PL1 for {modeName} must be between 5W and 300W.");
             if (mode.CpuPl2Watts is < 5 or > 300)
                 throw new ArgumentOutOfRangeException($"Tuning.{modeName}.CpuPl2Watts", $"PL2 for {modeName} must be between 5W and 300W.");
-            if (mode.CpuPl1Watts.HasValue && mode.CpuPl2Watts.HasValue && mode.CpuPl2Watts < mode.CpuPl1Watts)
-                throw new ArgumentOutOfRangeException($"Tuning.{modeName}.CpuPl2Watts", $"PL2 for {modeName} must be greater than or equal to PL1.");
+            // RAPL PL1/PL2 are independent package limits; UI may still suggest PL2 >= PL1 as guidance only.
             if (mode.TauSeconds is < 0 or > 449)
                 throw new ArgumentOutOfRangeException($"Tuning.{modeName}.TauSeconds", $"Tau for {modeName} must be between 0s and 449s.");
             if (mode.CpuBoostMode is < 0 or > 6)

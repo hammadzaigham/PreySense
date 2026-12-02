@@ -49,14 +49,28 @@ public sealed class FanControlPoint
 public sealed class FanCurveProfile
 {
     public const int StageCount = 12;
-    public const int MaxControlPointsPerFan = 10;
+    /// <summary>Firmware EC user stages 1..10 (Stage 0 lead-in + immutable Stage 11). Fixed 132-byte XRAM table.</summary>
+    public const int MaxFirmwareUserStages = 10;
+    /// <summary>
+    /// Software host curves evaluate an arbitrary ordered point list in memory.
+    /// The only hard ceiling is unique temperatures in <c>1..126</c> °C (127 = disabled trip).
+    /// </summary>
+    public const int MaxSoftwareControlPointsPerFan = FanStage.DisabledTripCelsius - 1;
+    /// <summary>Alias of <see cref="MaxFirmwareUserStages"/> for Firmware/Native callers. Prefer the explicit names.</summary>
+    public const int MaxControlPointsPerFan = MaxFirmwareUserStages;
     public const int DefaultHysteresisCelsius = 3;
-    public const int MaxHysteresisCelsius = 10;
+    /// <summary>
+    /// Software/Native hysteresis ceiling matches the usable temperature span (<c>0..126</c>).
+    /// Not an EC FallC encoding limit beyond that span.
+    /// </summary>
+    public const int MaxHysteresisCelsius = FanStage.DisabledTripCelsius - 1;
     public const int DefaultDecreaseDelaySeconds = 0;
     public const int MaxDecreaseDelaySeconds = 30;
     /// <summary>Simple editor slider ceiling. Saved values above this remain effective until the user edits the control.</summary>
     public const int UiMaxDecreaseDelaySeconds = 5;
     public const int UiMaxNativeTransitionSeconds = 5;
+    /// <summary>EC FanTempCtrl 1 Hz transition counter full range (<c>0xFF</c> = immediate).</summary>
+    public const int MaxNativeTransitionCounter = 0xFF;
     public static readonly int[] GenericDefaultTemperatures = [50, 60, 70, 80, 90];
 
     public static bool ValidTemperatures(int cpu, int gpu) => cpu is > 0 and <= 125;
@@ -150,7 +164,7 @@ public sealed class FanCurveProfile
 
     public void SetPoints(bool gpu, IEnumerable<FanControlPoint> points)
     {
-        var normalized = NormalizePoints(points);
+        var normalized = NormalizePoints(points, MaxSoftwareControlPointsPerFan);
         if (gpu) GpuPoints = normalized;
         else CpuPoints = normalized;
     }
@@ -161,7 +175,7 @@ public sealed class FanCurveProfile
         var temperatures = factoryTable?.GetEditableControlTemperatures(gpu);
         if (temperatures is not { Count: > 0 }) return CreateGenericPoints();
 
-        return temperatures.Take(MaxControlPointsPerFan)
+        return temperatures
             .Select(temperature => new FanControlPoint
             {
                 TempC = temperature,
@@ -230,26 +244,28 @@ public sealed class FanCurveProfile
         if (!Enum.IsDefined(ControlMode)) ControlMode = FanControlMode.Auto;
         if (!Enum.IsDefined(InterpolationMode)) InterpolationMode = FanCurveInterpolationMode.Linear;
         HysteresisCelsius = Math.Clamp(HysteresisCelsius, 0, MaxHysteresisCelsius);
+        NativeHysteresisCelsius = Math.Clamp(NativeHysteresisCelsius, 0, MaxHysteresisCelsius);
         DecreaseDelaySeconds = Math.Clamp(DecreaseDelaySeconds, 0, MaxDecreaseDelaySeconds);
         LeadInCpuBoostPercent = Math.Clamp(LeadInCpuBoostPercent, 0, 100);
         LeadInGpuBoostPercent = Math.Clamp(LeadInGpuBoostPercent, 0, 100);
-        if (NativeStages is { Count: > MaxControlPointsPerFan + 1 })
-            NativeStages = NativeStages.Take(MaxControlPointsPerFan + 1).ToList();
-        if (UnifiedNativePoints is { Count: > MaxControlPointsPerFan })
-            UnifiedNativePoints = NormalizePoints(UnifiedNativePoints);
+        // Firmware: Stage 0..10 editable staging (11 entries); Stage 11 stays immutable outside this list.
+        if (NativeStages is { Count: > MaxFirmwareUserStages + 1 })
+            NativeStages = NativeStages.Take(MaxFirmwareUserStages + 1).ToList();
+        if (UnifiedNativePoints is { Count: > MaxFirmwareUserStages })
+            UnifiedNativePoints = NormalizePoints(UnifiedNativePoints, MaxFirmwareUserStages);
         Stages = NormalizeStages(Stages, mode);
         if (CpuPoints.Count == 0)
         {
             CpuPoints = ExtractPointsFromStages(Stages, gpu: false, out int cpuLead);
             LeadInCpuBoostPercent = Math.Max(LeadInCpuBoostPercent, cpuLead);
         }
-        else CpuPoints = NormalizePoints(CpuPoints);
+        else CpuPoints = NormalizePoints(CpuPoints, MaxSoftwareControlPointsPerFan);
         if (GpuPoints.Count == 0)
         {
             GpuPoints = ExtractPointsFromStages(Stages, gpu: true, out int gpuLead);
             LeadInGpuBoostPercent = Math.Max(LeadInGpuBoostPercent, gpuLead);
         }
-        else GpuPoints = NormalizePoints(GpuPoints);
+        else GpuPoints = NormalizePoints(GpuPoints, MaxSoftwareControlPointsPerFan);
     }
 
     public static List<FanControlPoint> ExtractPointsFromStages(FanStage[] stages, bool gpu) =>
@@ -258,8 +274,8 @@ public sealed class FanCurveProfile
     public static List<FanControlPoint> ExtractPointsFromStages(FanStage[] stages, bool gpu, out int leadInBoostPercent)
     {
         leadInBoostPercent = stages.Length > 0 ? Math.Clamp(stages[0].BoostPercent(gpu), 0, 100) : 0;
-        var points = new List<FanControlPoint>(MaxControlPointsPerFan);
-        for (int i = 0; i < stages.Length - 1 && points.Count < MaxControlPointsPerFan; i++)
+        var points = new List<FanControlPoint>(MaxSoftwareControlPointsPerFan);
+        for (int i = 0; i < stages.Length - 1 && points.Count < MaxSoftwareControlPointsPerFan; i++)
         {
             int rise = stages[i].RiseCelsius(gpu);
             if (rise >= FanStage.DisabledTripCelsius)
@@ -270,11 +286,18 @@ public sealed class FanCurveProfile
                 BoostPercent = Math.Clamp(stages[i + 1].BoostPercent(gpu), 0, 100)
             });
         }
-        return points.Count > 0 ? NormalizePoints(points) : CreateGenericPoints();
+        return points.Count > 0 ? NormalizePoints(points, MaxSoftwareControlPointsPerFan) : CreateGenericPoints();
     }
 
-    private static List<FanControlPoint> NormalizePoints(IEnumerable<FanControlPoint>? source)
+    /// <summary>
+    /// Normalizes Software or Firmware point lists. Downsamples only when <paramref name="maxCount"/> is exceeded
+    /// (Firmware unified curves); Software uses <see cref="MaxSoftwareControlPointsPerFan"/> so unique °C points are kept.
+    /// </summary>
+    public static List<FanControlPoint> NormalizePoints(IEnumerable<FanControlPoint>? source, int maxCount)
     {
+        if (maxCount <= 0)
+            return CreateGenericPoints();
+
         var list = (source ?? Enumerable.Empty<FanControlPoint>())
             .Where(p => p is not null)
             .Select(p => new FanControlPoint
@@ -298,10 +321,10 @@ public sealed class FanCurveProfile
             deduped.Add(pt);
         }
 
-        if (deduped.Count > MaxControlPointsPerFan)
+        if (deduped.Count > maxCount)
         {
-            var indices = SelectDeterministicIndices(deduped.Count, MaxControlPointsPerFan);
-            var reduced = new List<FanControlPoint>(MaxControlPointsPerFan);
+            var indices = SelectDeterministicIndices(deduped.Count, maxCount);
+            var reduced = new List<FanControlPoint>(maxCount);
             foreach (int idx in indices)
                 reduced.Add(deduped[idx]);
             deduped = reduced;

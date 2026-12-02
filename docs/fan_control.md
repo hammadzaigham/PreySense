@@ -20,7 +20,7 @@ The profile dropdown only selects a profile to edit and never changes the hardwa
 
 ## Software curve behavior
 
-A curve has at most 12 runtime stages / control points per fan. Rising thresholds increase the request immediately on the next temperature sample. Cooling uses configurable hysteresis (`HysteresisCelsius`, `0–10°C`, default `3°C`) and decrease delay (`DecreaseDelaySeconds`, UI `0–5s`, persisted `0–30s`, default Off).
+Software curves keep unique temperatures in `1–126°C` (no shared 10-point host cap). Firmware Native EC remains Stage 0 lead-in + up to 10 user stages + immutable Stage 11. Rising thresholds increase the request immediately on the next temperature sample. Cooling uses configurable hysteresis (`HysteresisCelsius`, Core `0–126°C`, default `3°C`) and decrease delay (`DecreaseDelaySeconds`, UI may still show `0–5s`, persisted `0–30s`, default Off).
 
 On hybrid-capable absolute hardware, Target RPM maps as absolute `%` of Max (`0..Max`) without clamping to the factory floor. On headroom-only hardware, Target RPM remains factory-floor + boost headroom. Unsupported hardware falls back to Boost % `0–100%`.
 

@@ -111,11 +111,11 @@ public static class NativeEcFanTableController
         if (mergedTemps.Count == 0 || mergedTemps.Count > 10)
             return false;
 
-        int hysteresis = Math.Clamp(profile.HysteresisCelsius, 0, 15);
-        // EC FanTempCtrl (B1:91D5) runs at 1 Hz; 0xFF = immediate transition.
+        int hysteresis = Math.Clamp(profile.HysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
+        // EC FanTempCtrl (B1:91D5) runs at 1 Hz; 0xFF = immediate transition (full 1..255 range).
         byte transitionCounter = profile.DecreaseDelaySeconds <= 0
             ? (byte)0xFF
-            : (byte)Math.Clamp(profile.DecreaseDelaySeconds, 1, 30);
+            : (byte)Math.Clamp(profile.DecreaseDelaySeconds, 1, FanCurveProfile.MaxNativeTransitionCounter);
 
         var stage0 = immutableFactory.Stages[0];
         int leadCpu = immutableFactory.EstimateAbsoluteTargetRpm(profile.LeadInCpuBoostPercent, gpu: false);

@@ -114,5 +114,17 @@ namespace PreySense.Core.Driver
         public const int FactoryTurboPl2 = 140;
 
         public const int MaxPowerLimitWatts = 300;
+        public const int MinPowerLimitWatts = 5;
+
+        /// <summary>Clamps PL1 independently of PL2 within PreySense's supported software envelope.</summary>
+        public static int ClampPl1Watts(int pl1Watts) =>
+            Math.Clamp(pl1Watts, MinPowerLimitWatts, MaxPowerLimitWatts);
+
+        /// <summary>
+        /// Clamps PL2 independently of PL1. Intel PACKAGE_RAPL_LIMIT stores PL1 and PL2 as separate fields;
+        /// PreySense does not require PL2 &gt;= PL1 at the Core persistence or apply boundary.
+        /// </summary>
+        public static int ClampPl2Watts(int pl2Watts) =>
+            Math.Clamp(pl2Watts, MinPowerLimitWatts, MaxPowerLimitWatts);
     }
 }

@@ -32,6 +32,17 @@ public sealed class GpuPowerCap
         return ToState(transport.ReadAsync(null, timeout.Token).GetAwaiter().GetResult(), managedCap: false);
     }
 
+    /// <summary>
+    /// Clamps a requested GPU power-cap wattage to the driver-reported range without quantization.
+    /// NVML/PCF accept milliwatt-backed integer watts; PreySense must not silently snap to 5 W steps.
+    /// </summary>
+    public static int ClampRequestedWatts(int watts, int minimumWatts, int maximumWatts)
+    {
+        int lo = Math.Max(1, minimumWatts);
+        int hi = Math.Max(lo, maximumWatts);
+        return Math.Clamp(watts, lo, hi);
+    }
+
     public GpuPowerCapState Apply(int watts, Action<GpuPowerCapState>? onLimitsRead = null, GpuPowerCapState? owned = null)
     {
         using var transport = new NativeRuntimeTransport(authorizedExperiment: true);
