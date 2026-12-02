@@ -245,6 +245,12 @@ public class ExclusiveGameSessionTests
         Assert.AreEqual(1, exitCount);
         Assert.IsTrue(game1Proc.Disposed);
         Assert.IsFalse(watcher.IsSessionActive);
+
+        // Exit callback completes before re-hook; wait briefly so CI scheduling does not race the assertion.
+        var hookDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
+        while (!watcher.IsHookRegistered && DateTime.UtcNow < hookDeadline)
+            await Task.Delay(10);
+
         Assert.IsTrue(watcher.IsHookRegistered);
         Assert.AreEqual(2, platform.SetHookCount);
     }

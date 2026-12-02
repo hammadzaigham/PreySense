@@ -125,13 +125,14 @@ public class ConfigurationPersistenceHardeningTests
             if (e.Kind == ConfigurationPersistKind.PersistFailed) Interlocked.Increment(ref failed);
         };
 
-        using (var locked = File.Open(_path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        // Exclusive lock so File.Replace cannot succeed (FileShare.Read is insufficient on some CI runners).
+        using (var locked = File.Open(_path, FileMode.Open, FileAccess.Read, FileShare.None))
         {
             service.ScheduleUpdate(c => c.General.Language = "zh-CN");
             var start = DateTime.UtcNow;
-            while (DateTime.UtcNow - start < TimeSpan.FromSeconds(2) && failed < 1)
+            while (DateTime.UtcNow - start < TimeSpan.FromSeconds(5) && Volatile.Read(ref failed) < 1)
                 Thread.Sleep(20);
-            Assert.IsGreaterThanOrEqualTo(1, failed);
+            Assert.IsGreaterThanOrEqualTo(1, Volatile.Read(ref failed));
             Assert.AreEqual("zh-CN", service.GetCurrent().General.Language);
             Assert.IsGreaterThan(0, service.PersistedRevision);
             Assert.IsGreaterThan(service.PersistedRevision, service.Revision);
