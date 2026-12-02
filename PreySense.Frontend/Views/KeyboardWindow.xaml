@@ -117,15 +117,7 @@
                         </Grid>
                     </Border>
 
-                    <Border x:Name="PanelKeyboardBrightness" Margin="0,0,0,8">
-                    <Border.Style>
-                        <Style TargetType="Border" BasedOn="{StaticResource OriginalSectionPanelStyle}">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding LightingEffectTag}" Value="MODE"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                                <DataTrigger Binding="{Binding LightingEffectTag}" Value="HW:Mode"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Border.Style>
+                    <Border x:Name="PanelKeyboardBrightness" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8">
                     <StackPanel>
                         <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}" Margin="0,0,0,2">
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -370,7 +362,6 @@
                                     <DataTrigger Binding="{Binding IsCoverSyncWithKeyboard}" Value="True">
                                         <Setter Property="Visibility" Value="Collapsed"/>
                                     </DataTrigger>
-                                    <DataTrigger Binding="{Binding CoverLightingMode}" Value="4"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
@@ -510,7 +501,7 @@
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBlock Text="{loc:Translate Effect}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
+                            <TextBlock Text="{loc:Translate Lighting_Mode}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,12,0"/>
                             <ComboBox Grid.Column="1" ItemsSource="{Binding LightingDeviceModes}" SelectedItem="{Binding SelectedLightingDeviceMode}"
                                       DisplayMemberPath="Name" MinWidth="210" HorizontalAlignment="Right" VerticalAlignment="Center"
                                       FontSize="{DynamicResource FontSizeControl}"/>
@@ -525,7 +516,6 @@
                                     <DataTrigger Binding="{Binding IsModeKeySyncWithKeyboard}" Value="True">
                                         <Setter Property="Visibility" Value="Collapsed"/>
                                     </DataTrigger>
-                                    <DataTrigger Binding="{Binding IsModeKeyFollowMode}" Value="True"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
                                 </Style.Triggers>
                             </Style>
                         </Border.Style>
@@ -660,79 +650,8 @@
                     </Border>
                 </StackPanel>
 
-                <!-- SHARED MODE LIGHTING CARD (Mode Colors & Mode Brightness; integrated from LightingSettingsWindow) -->
-                <Border x:Name="PanelSharedModeLighting" services:Motion.Reveal="True" Margin="{StaticResource StandardSectionMargin}">
-                    <Border.Style>
-                        <Style TargetType="Border" BasedOn="{StaticResource OriginalSectionPanelStyle}">
-                            <Setter Property="Visibility" Value="Collapsed"/>
-                            <Style.Triggers>
-                                <MultiDataTrigger>
-                                    <MultiDataTrigger.Conditions>
-                                        <Condition Binding="{Binding IsLegacyKeyboardEditorVisible}" Value="True"/>
-                                        <Condition Binding="{Binding SelectedIndex, ElementName=ComboLightingMode}" Value="0"/>
-                                    </MultiDataTrigger.Conditions>
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                </MultiDataTrigger>
-                                <MultiDataTrigger>
-                                    <MultiDataTrigger.Conditions>
-                                        <Condition Binding="{Binding IsLegacyCoverEditorVisible}" Value="True"/>
-                                        <Condition Binding="{Binding IsCoverSyncWithKeyboard}" Value="False"/>
-                                        <Condition Binding="{Binding SelectedIndex, ElementName=ComboCoverMode}" Value="0"/>
-                                    </MultiDataTrigger.Conditions>
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                </MultiDataTrigger>
-                                <MultiDataTrigger>
-                                    <MultiDataTrigger.Conditions>
-                                        <Condition Binding="{Binding IsDeviceLightingEditorVisible}" Value="True"/>
-                                        <Condition Binding="{Binding IsModeKeySyncWithKeyboard}" Value="False"/>
-                                        <Condition Binding="{Binding IsModeKeyFollowMode}" Value="True"/>
-                                    </MultiDataTrigger.Conditions>
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                </MultiDataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </Border.Style>
-                    <StackPanel>
-                        <controls:ColorSwatchPicker ItemsSource="{Binding KeyboardModeColorEditors}"
-                            SelectedItem="{Binding SelectedKeyboardModeColor, Mode=TwoWay}" Margin="0,0,0,12"/>
-                        <StackPanel HorizontalAlignment="Center">
-                            <controls:ColorWheelControl x:Name="ModeColorWheel" Width="140" Height="140" HorizontalAlignment="Center" Margin="0,4,0,10"
-                                IsEnabled="{Binding HasSelectedKeyboardModeColor}"
-                                DraftColorChanged="ModeColorWheel_DraftColorChanged"
-                                SelectedColor="{Binding SelectedKeyboardModeColor.ColorHex, Converter={StaticResource DeviceHexColorConverter}, Mode=TwoWay}"/>
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                <TextBlock Text="{loc:Translate Color}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <Border Width="22" Height="22" CornerRadius="4" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1"
-                                        Background="{Binding DraftHex, ElementName=ModeColorWheel, FallbackValue='#00AEC7'}" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                <TextBox x:Name="TextModeHexColor" Text="{Binding SelectedKeyboardModeColor.ColorHex, UpdateSourceTrigger=LostFocus}" Width="88" Height="30"
-                                         Style="{StaticResource HexTextBoxStyle}" MaxLength="7" Padding="6,2"
-                                         FontFamily="Consolas, Segoe UI" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
-                                         HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
-                                         IsEnabled="{Binding HasSelectedKeyboardModeColor}" AutomationProperties.AutomationId="Lighting.TextModeHexColor"/>
-                            </StackPanel>
-                            <Button x:Name="BtnResetModeColors" Style="{StaticResource OriginalRButtonActionStyle}"
-                                    Height="{StaticResource StandardActionHeight}" Padding="14,0" Margin="0,12,0,0"
-                                    HorizontalAlignment="Center" Command="{Binding ResetModeColorsCommand}"
-                                    AutomationProperties.AutomationId="Lighting.BtnResetModeColors">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <controls:ThemedIcon Data="{StaticResource Lucide.RotateCcw}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="{loc:Translate Reset_to_Defaults}" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Button>
-                        </StackPanel>
-                        <Separator Margin="0,10"/>
-                        <Grid Margin="0,0,0,4">
-                            <TextBlock Text="{loc:Translate Brightness}" Style="{DynamicResource SettingLabelStyle}"/>
-                            <TextBlock Text="{Binding Value, ElementName=SliderModeBrightness, StringFormat='{}{0:0}%'}" Style="{DynamicResource SettingValueStyle}"/>
-                        </Grid>
-                        <Slider x:Name="SliderModeBrightness" Minimum="0" Maximum="100" SmallChange="5" LargeChange="5" TickFrequency="5"
-                                IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                                Value="{Binding ModeLightingBrightness, Mode=TwoWay, Delay=150}" AutomationProperties.AutomationId="Lighting.SliderModeBrightness"/>
-                    </StackPanel>
-                </Border>
-
                 <!-- Backlight Timeout at bottom of keyboard editor -->
-                <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0"
+                <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8"
                         Visibility="{Binding ShowBacklightTimeout, Converter={StaticResource BoolToVis}}">
                     <StackPanel>
                         <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}">
@@ -757,6 +676,42 @@
                                 Value="{Binding KbdTimeoutSeconds, Mode=TwoWay, Delay=150}"
                                 Style="{StaticResource ReferenceBatterySliderStyle}" AutomationProperties.AutomationId="Lighting.SliderKbdTimeout"/>
                     </StackPanel>
+                </Border>
+
+                <!-- Collapsible Lighting Settings (Global Performance-Mode Palette, accessible from all device tabs) -->
+                <Border x:Name="PanelSharedModeLighting" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
+                    <Expander x:Name="ExpanderLightingSettings" Header="{loc:Translate Lighting_Settings}" IsExpanded="False"
+                              AutomationProperties.AutomationId="Lighting.ExpanderSettings">
+                        <StackPanel Margin="0,8,0,0">
+                            <controls:ColorSwatchPicker ItemsSource="{Binding KeyboardModeColorEditors}"
+                                SelectedItem="{Binding SelectedKeyboardModeColor, Mode=TwoWay}" Margin="0,0,0,12"/>
+                            <StackPanel HorizontalAlignment="Center">
+                                <controls:ColorWheelControl x:Name="ModeColorWheel" Width="140" Height="140" HorizontalAlignment="Center" Margin="0,4,0,10"
+                                    IsEnabled="{Binding HasSelectedKeyboardModeColor}"
+                                    DraftColorChanged="ModeColorWheel_DraftColorChanged"
+                                    SelectedColor="{Binding SelectedKeyboardModeColor.ColorHex, Converter={StaticResource DeviceHexColorConverter}, Mode=TwoWay}"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <TextBlock Text="{loc:Translate Color}" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                    <Border Width="22" Height="22" CornerRadius="4" BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1"
+                                            Background="{Binding DraftHex, ElementName=ModeColorWheel, FallbackValue='#00AEC7'}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                    <TextBox x:Name="TextModeHexColor" Text="{Binding SelectedKeyboardModeColor.ColorHex, UpdateSourceTrigger=LostFocus}" Width="88" Height="30"
+                                             Style="{StaticResource HexTextBoxStyle}" MaxLength="7" Padding="6,2"
+                                             FontFamily="Consolas, Segoe UI" FontSize="{DynamicResource FontSizeBody}" FontWeight="SemiBold"
+                                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                             IsEnabled="{Binding HasSelectedKeyboardModeColor}" AutomationProperties.AutomationId="Lighting.TextModeHexColor"/>
+                                </StackPanel>
+                                <Button x:Name="BtnResetModeColors" Style="{StaticResource OriginalRButtonActionStyle}"
+                                        Height="{StaticResource StandardActionHeight}" Padding="14,0" Margin="0,12,0,0"
+                                        HorizontalAlignment="Center" Command="{Binding ResetModeColorsCommand}"
+                                        AutomationProperties.AutomationId="Lighting.BtnResetModeColors">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <controls:ThemedIcon Data="{StaticResource Lucide.RotateCcw}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{loc:Translate Reset_to_Defaults}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                            </StackPanel>
+                        </StackPanel>
+                    </Expander>
                 </Border>
                     </StackPanel>
                 </ScrollViewer>

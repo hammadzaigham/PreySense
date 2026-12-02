@@ -8,6 +8,16 @@
              ToolTip="{Binding DisplayName}" ToolTipService.InitialShowDelay="400">
     <controls:GameArtworkFrame IsPortrait="True" x:Name="ArtworkFrame" CornerRadius="8" SizeChanged="FrameSizeChanged"
                                RenderTransformOrigin="0.5,0.5">
+        <controls:GameArtworkFrame.Style>
+            <Style TargetType="controls:GameArtworkFrame">
+                <Setter Property="Background" Value="{DynamicResource CardBgBrush}"/>
+                <Style.Triggers>
+                    <DataTrigger Binding="{Binding HasArtwork}" Value="True">
+                        <Setter Property="Background" Value="Transparent"/>
+                    </DataTrigger>
+                </Style.Triggers>
+            </Style>
+        </controls:GameArtworkFrame.Style>
         <controls:GameArtworkFrame.RenderTransform>
             <ScaleTransform x:Name="CardScaleTransform" ScaleX="1" ScaleY="1"/>
         </controls:GameArtworkFrame.RenderTransform>
@@ -122,13 +132,6 @@
                     <Style TargetType="Border">
                         <Setter Property="BorderBrush" Value="Transparent"/>
                         <Style.Triggers>
-                            <MultiDataTrigger>
-                                <MultiDataTrigger.Conditions>
-                                    <Condition Binding="{Binding IsPreview, ElementName=Card}" Value="False"/>
-                                    <Condition Binding="{Binding IsMouseOver, ElementName=Card}" Value="True"/>
-                                </MultiDataTrigger.Conditions>
-                                <Setter Property="BorderBrush" Value="{DynamicResource BorderMainBrush}"/>
-                            </MultiDataTrigger>
                             <MultiDataTrigger>
                                 <MultiDataTrigger.Conditions>
                                     <Condition Binding="{Binding IsPreview, ElementName=Card}" Value="False"/>

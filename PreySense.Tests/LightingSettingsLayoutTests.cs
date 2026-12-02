@@ -17,25 +17,27 @@ namespace PreySense.Tests;
 public class LightingSettingsLayoutTests
 {
     [TestMethod]
-    public void ModeBrightnessLivesInSettingsAndDeviceSlidersHideForMode()
+    public void DeviceBrightnessSlidersRemainVisibleInModeAndLightingSettingsIsCollapsible()
     {
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root is not null && !File.Exists(Path.Combine(root.FullName, "PreySense.slnx"))) root = root.Parent;
         Assert.IsNotNull(root);
         var views = Path.Combine(root.FullName, "PreySense.Frontend", "Views");
-        var settings = XDocument.Load(Path.Combine(views, "LightingSettingsWindow.xaml"));
-        Assert.IsTrue(settings.Descendants().Any(e => e.Name.LocalName == "Slider"
-            && (string?)e.Attribute("Value") == "{Binding ModeLightingBrightness, Mode=TwoWay, Delay=150}"));
         var lighting = XDocument.Load(Path.Combine(views, "KeyboardWindow.xaml"));
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
         foreach (var binding in new[] { "RgbBrightness", "CoverBrightness", "DeviceLightingBrightness" })
         {
             var slider = lighting.Descendants().Single(e => e.Name.LocalName == "Slider"
                 && ((string?)e.Attribute("Value"))?.StartsWith("{Binding " + binding) == true);
             var border = slider.Ancestors().First(e => e.Name.LocalName == "Border");
-            Assert.IsTrue(border.Descendants().Any(e => e.Name.LocalName == "DataTrigger"
+            Assert.IsFalse(border.Descendants().Any(e => e.Name.LocalName == "DataTrigger"
                 && ((string?)e.Attribute("Binding") is "{Binding LightingEffectTag}" or "{Binding CoverLightingMode}" or "{Binding IsModeKeyFollowMode}")
                 && e.Descendants().Any(setter => (string?)setter.Attribute("Property") == "Visibility" && (string?)setter.Attribute("Value") == "Collapsed")));
         }
+
+        var expander = lighting.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "ExpanderLightingSettings");
+        Assert.AreEqual("{loc:Translate Lighting_Settings}", (string?)expander.Attribute("Header"));
+        Assert.AreEqual("False", (string?)expander.Attribute("IsExpanded"));
     }
 
     [TestMethod]
@@ -53,6 +55,8 @@ public class LightingSettingsLayoutTests
                 ? "{loc:Translate Effect}"
                 : "{loc:Translate Lighting_Mode}")));
         }
+        var deviceModesCombo = document.Descendants().Single(e => (string?)e.Attribute("ItemsSource") == "{Binding LightingDeviceModes}");
+        Assert.IsTrue(deviceModesCombo.Parent!.Elements().Any(e => (string?)e.Attribute("Text") == "{loc:Translate Lighting_Mode}"));
         foreach (string sectionName in new[] { "SectionKeyboard", "SectionCover" })
         {
             var section = document.Descendants().Single(e => (string?)e.Attribute(x + "Name") == sectionName);
@@ -129,19 +133,27 @@ public class LightingSettingsLayoutTests
 
                 var staticPanel = (FrameworkElement)window.FindName("PanelStaticControls");
                 var panel = (FrameworkElement)window.FindName("PanelSharedModeLighting");
+                var expander = (Expander)window.FindName("ExpanderLightingSettings");
                 var reset = (Button)window.FindName("BtnResetModeColors");
                 var hex = (TextBox)window.FindName("TextModeHexColor");
-                var slider = (Slider)window.FindName("SliderModeBrightness");
                 Assert.AreEqual(Visibility.Collapsed, staticPanel.Visibility);
                 Assert.AreEqual(Visibility.Visible, panel.Visibility);
+                Assert.IsFalse(expander.IsExpanded);
+                expander.IsExpanded = true;
+                window.UpdateLayout();
                 Assert.AreEqual(Visibility.Visible, reset.Visibility);
                 Assert.IsFalse(string.IsNullOrWhiteSpace(hex.Text));
                 Assert.IsGreaterThan(20, reset.ActualHeight);
-                Assert.AreEqual(100, slider.Maximum);
 
                 if (Environment.GetEnvironmentVariable("PREYSENSE_LIGHTING_CAPTURE") is { Length: > 0 } path)
                 {
-                    var bitmap = new RenderTargetBitmap(500, (int)height, 96, 96, PixelFormats.Pbgra32);
+                    root.Measure(new Size(500, double.PositiveInfinity));
+                    double expandedHeight = Math.Min(820, Math.Ceiling(root.DesiredSize.Height));
+                    var expandedSize = new Size(500, expandedHeight);
+                    root.Measure(expandedSize);
+                    root.Arrange(new Rect(expandedSize));
+                    root.UpdateLayout();
+                    var bitmap = new RenderTargetBitmap(500, (int)expandedHeight, 96, 96, PixelFormats.Pbgra32);
                     bitmap.Render(root);
                     var encoder = new PngBitmapEncoder();
                     encoder.Frames.Add(BitmapFrame.Create(bitmap));

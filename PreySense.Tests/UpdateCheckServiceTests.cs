@@ -395,10 +395,14 @@ public class UpdateCheckServiceTests
                     Directory.Delete(staging, recursive: true);
                     break;
                 }
-                catch (Exception ex) when (attempt < 20 && ex is IOException or UnauthorizedAccessException)
+                catch (Exception ex) when (attempt < 60 && ex is IOException or UnauthorizedAccessException)
                 {
-                    // The restored fixture may still be exiting after the helper returns.
-                    await Task.Delay(50);
+                    // The restored fixture or Defender scan may still hold a handle briefly after the helper returns.
+                    await Task.Delay(100);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    break;
                 }
             }
         }

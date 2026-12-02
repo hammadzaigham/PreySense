@@ -61,24 +61,25 @@
                             SelectionChanged="FanTab_Changed" AutomationProperties.AutomationId="Fans.FanTabs"/>
 
                         <StackPanel x:Name="CurveEditor">
-                            <StackPanel x:Name="CurveLegendRow" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,4" Visibility="Collapsed">
-                                <Line X1="0" Y1="6" X2="14" Y2="6" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.5" StrokeDashArray="3,2" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                <TextBlock Text="{loc:Translate Factory}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
-                                <Line X1="0" Y1="6" X2="14" Y2="6" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                <TextBlock Text="{loc:Translate Custom}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,4">
+                                <StackPanel x:Name="CurveLegendRow" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed">
+                                    <Line X1="0" Y1="6" X2="14" Y2="6" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.5" StrokeDashArray="3,2" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <TextBlock Text="{loc:Translate Factory}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                    <Line X1="0" Y1="6" X2="14" Y2="6" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                                    <TextBlock Text="{loc:Translate Custom}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <Button x:Name="RemovePointButton" Click="RemovePoint_Click"
+                                        Style="{DynamicResource WindowFooterButtonStyle}" Width="28" Height="28" Padding="0" Margin="0" VerticalAlignment="Center"
+                                        ToolTip="{loc:Translate Remove_Point}"
+                                        AutomationProperties.Name="{loc:Translate Remove_Point}"
+                                        AutomationProperties.AutomationId="Fans.RemovePointButton"
+                                        IsEnabled="False">
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.Minus}" Width="14" Height="14"/>
+                                </Button>
                             </StackPanel>
                             <controls:WpfFanCurveControl x:Name="Curve" Height="360"/>
-                            <Grid Margin="0,6,0,0">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <controls:SettingValueRow x:Name="RowTemp" Grid.Column="0" Title="{loc:Translate Temp}" Minimum="40" Maximum="100" Unit="&#xB0;C" CommitOnTextChanged="False" ValueCommitted="StageField_Committed" Margin="0,0,8,0" AutomationProperties.AutomationId="Fans.RowTemp"/>
-                                <Button x:Name="RemovePointButton" Grid.Column="1" Content="{loc:Translate Remove_Point}" Click="RemovePoint_Click"
-                                        Style="{DynamicResource WindowFooterButtonStyle}" Height="28" Padding="10,0" Margin="0" VerticalAlignment="Center"
-                                        IsEnabled="False" AutomationProperties.AutomationId="Fans.RemovePointButton"/>
-                            </Grid>
-                            <controls:SettingValueRow x:Name="RowDuty" Title="{loc:Translate Target_RPM}" Minimum="0" Maximum="100" Unit="%" CommitOnTextChanged="False" ValueCommitted="StageField_Committed" AutomationProperties.AutomationId="Fans.RowDuty"/>
+                            <controls:SettingValueRow x:Name="RowTemp" Title="{loc:Translate Temp}" Minimum="40" Maximum="100" Unit="&#xB0;C" UnitWidth="36" CommitOnTextChanged="False" ValueCommitted="StageField_Committed" Margin="0,6,0,0" AutomationProperties.AutomationId="Fans.RowTemp"/>
+                            <controls:SettingValueRow x:Name="RowDuty" Title="{loc:Translate Target_RPM}" Minimum="0" Maximum="100" Unit="%" UnitWidth="36" CommitOnTextChanged="False" ValueCommitted="StageField_Committed" AutomationProperties.AutomationId="Fans.RowDuty"/>
                         </StackPanel>
 
                         <StackPanel x:Name="NativeEcEditor" Visibility="Collapsed">
@@ -88,6 +89,7 @@
                             <Grid Margin="0,0,0,4">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
@@ -135,6 +137,14 @@
                                         <RadioButton x:Name="NativeGpuAxis" Content="GPU" GroupName="FirmwareAxis" Checked="NativeAxis_Changed"/>
                                     </UniformGrid>
                                 </Border>
+                                <Button x:Name="RemoveNativePointButton" Grid.Column="2" Click="RemoveNativePoint_Click"
+                                        Style="{DynamicResource WindowFooterButtonStyle}" Width="28" Height="28" Padding="0" Margin="8,0,0,0" VerticalAlignment="Center"
+                                        ToolTip="{loc:Translate Remove_Point}"
+                                        AutomationProperties.Name="{loc:Translate Remove_Point}"
+                                        AutomationProperties.AutomationId="Fans.RemoveNativePointButton"
+                                        IsEnabled="False">
+                                    <controls:ThemedIcon Data="{StaticResource Lucide.Minus}" Width="14" Height="14"/>
+                                </Button>
                             </Grid>
                             <controls:NativeFanStageGraph x:Name="NativeStageGraph" Height="260" Margin="0,0,0,4"
                                                           AutomationProperties.Name="{loc:Translate Fan_Method_NativeEc}"/>
@@ -152,11 +162,10 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="NativeSelectedStageText" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold"/>
                                 <ToggleButton x:Name="NativeLinkedTargets" Grid.Column="1" IsChecked="True"
-                                              Width="30" Height="28" Margin="0,0,8,0" VerticalAlignment="Center"
+                                              Width="30" Height="28" Margin="0" VerticalAlignment="Center"
                                               Foreground="{DynamicResource TextMutedBrush}"
                                               Checked="NativeLinkedTargets_Changed"
                                               Unchecked="NativeLinkedTargets_Changed"
@@ -195,10 +204,6 @@
                                         </controls:ThemedIcon.Style>
                                     </controls:ThemedIcon>
                                 </ToggleButton>
-                                <Button x:Name="RemoveNativePointButton" Grid.Column="2" Click="RemoveNativePoint_Click"
-                                        Content="{loc:Translate Remove_Point}" Style="{DynamicResource WindowFooterButtonStyle}"
-                                        Height="28" Padding="10,0" Margin="0" VerticalAlignment="Center"
-                                        AutomationProperties.AutomationId="Fans.RemoveNativePointButton"/>
                             </Grid>
                             <StackPanel Margin="0,0,0,6">
                                 <Grid Margin="0,0,0,4">
