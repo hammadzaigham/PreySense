@@ -73,16 +73,18 @@ public partial class NativeEcStageEditorWindow : Window
     {
         if (index < 0 || index >= _stages.Count) return;
         var s = _stages[index];
-        int maxCpu = _factory?.MaxCpuRpm ?? 6800;
-        int maxGpu = _factory?.MaxGpuRpm ?? 6400;
+        int baseMaxCpu = _factory?.MaxCpuRpm ?? 6800;
+        int baseMaxGpu = _factory?.MaxGpuRpm ?? 6400;
+        int maxCpu = Math.Max(baseMaxCpu, s.CpuTargetRpm);
+        int maxGpu = Math.Max(baseMaxGpu, s.GpuTargetRpm);
         NativeCpuRiseRow.Value = Math.Clamp(s.CpuRiseC, 0, 127);
         NativeCpuFallRow.Value = Math.Clamp(s.CpuFallC, 0, 127);
         NativeGpuRiseRow.Value = Math.Clamp(s.GpuRiseC, 0, 127);
         NativeGpuFallRow.Value = Math.Clamp(s.GpuFallC, 0, 127);
         NativeCpuRpmRow.Maximum = maxCpu;
-        NativeCpuRpmRow.Value = Math.Clamp(s.CpuTargetRpm, 0, maxCpu);
+        NativeCpuRpmRow.Value = Math.Max(0, s.CpuTargetRpm);
         NativeGpuRpmRow.Maximum = maxGpu;
-        NativeGpuRpmRow.Value = Math.Clamp(s.GpuTargetRpm, 0, maxGpu);
+        NativeGpuRpmRow.Value = Math.Max(0, s.GpuTargetRpm);
         NativeTransitionCounterRow.Value = Math.Clamp(s.TransitionCounter, 1, 255);
     }
 

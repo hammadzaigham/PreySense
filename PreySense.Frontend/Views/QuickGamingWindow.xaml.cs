@@ -512,7 +512,7 @@ public partial class QuickGamingWindow : Window
             GpuLimitsSwitch.IsChecked = state.ApplyGpuLimits;
             if (range is { } limits && state.GpuPowerLimitWatts is int rawWatts)
             {
-                int watts = MainViewModel.SnapToFiveWatts(rawWatts, limits.Minimum, limits.Maximum);
+                int watts = PreySense.Gpu.GpuPowerCap.ClampRequestedWatts(rawWatts, limits.Minimum, limits.Maximum);
                 if (limits.Maximum > GpuRow.Maximum)
                 {
                     GpuRow.Maximum = limits.Maximum;
@@ -596,7 +596,7 @@ public partial class QuickGamingWindow : Window
     {
         if (_refreshing || _busy || _closed || !_isTuning)
             return;
-        int watts = MainViewModel.SnapToFiveWatts(e.NewValue, (int)GpuRow.Minimum, (int)GpuRow.Maximum);
+        int watts = PreySense.Gpu.GpuPowerCap.ClampRequestedWatts((int)Math.Round(e.NewValue), (int)GpuRow.Minimum, (int)GpuRow.Maximum);
         GpuRow.ValueText = $"{watts} W";
         _pendingGpuWatts = watts;
         _gpuDebouncer.Debounce(async () => await Apply(new()));

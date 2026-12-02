@@ -10,7 +10,7 @@ internal sealed record NativeFanPlotPoint(int Stage, int Temperature, int CpuRpm
 public sealed class NativeFanStageGraph : FrameworkElement
 {
     private int _lowTemperature = 30;
-    private int _highTemperature = 100;
+    private int _highTemperature = 110;
     private const int Radius = 4;
     private IReadOnlyList<NativeFanPlotPoint> _stages = [];
     private IReadOnlyList<NativeFanPlotPoint> _factory = [];
@@ -36,14 +36,17 @@ public sealed class NativeFanStageGraph : FrameworkElement
         _stages = stages;
         _factory = factory;
         _lowTemperature = 30;
-        _highTemperature = 100;
+        _highTemperature = 110;
         foreach (var point in stages.Concat(factory))
         {
             if (point.Temperature < 0) continue;
             _lowTemperature = Math.Min(_lowTemperature, point.Temperature / 10 * 10);
             _highTemperature = Math.Max(_highTemperature, (point.Temperature + 9) / 10 * 10);
         }
-        MaximumRpm = Math.Max(1, maximumRpm);
+        int maxRpm = Math.Max(1, maximumRpm);
+        foreach (var point in stages.Concat(factory))
+            maxRpm = Math.Max(maxRpm, Math.Max(point.CpuRpm, point.GpuRpm));
+        MaximumRpm = maxRpm;
         _selected = selected;
         InvalidateVisual();
     }

@@ -21,6 +21,11 @@ public sealed class WpfFanCurveControl : FrameworkElement
     /// <summary>When true, shade and clamp below the factory reference (software headroom backends).</summary>
     public bool RestrictBelowFactory { get => (bool)GetValue(RestrictBelowFactoryProperty); set => SetValue(RestrictBelowFactoryProperty, value); }
 
+    public static readonly DependencyProperty MinYValueProperty = DependencyProperty.Register(
+        nameof(MinYValue), typeof(int), typeof(WpfFanCurveControl),
+        new FrameworkPropertyMetadata(0, FrameworkPropertyMetadataOptions.AffectsRender));
+    public int MinYValue { get => (int)GetValue(MinYValueProperty); set => SetValue(MinYValueProperty, value); }
+
     public static readonly DependencyProperty IsLinearCurveProperty = DependencyProperty.Register(
         nameof(IsLinearCurve), typeof(bool), typeof(WpfFanCurveControl),
         new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
@@ -108,8 +113,36 @@ public sealed class WpfFanCurveControl : FrameworkElement
         SetResourceReference(SurfaceProperty, "TransparentBrush");
     }
 
-    public const int MinCelsius = 40;
-    public const int MaxCelsius = 100;
+    public const int MinCelsius = 30;
+    public const int MaxCelsius = 110;
+    public const int MinEditableCelsius = 1;
+    public const int MaxEditableCelsius = 126;
+
+    private int PlotMinCelsius
+    {
+        get
+        {
+            int min = MinCelsius;
+            foreach (int t in Temperatures)
+                if (t >= MinEditableCelsius && t < min) min = Math.Max(MinEditableCelsius, (t / 10) * 10);
+            foreach (int t in FactoryTemperatures)
+                if (t >= MinEditableCelsius && t < min) min = Math.Max(MinEditableCelsius, (t / 10) * 10);
+            return min;
+        }
+    }
+
+    private int PlotMaxCelsius
+    {
+        get
+        {
+            int max = MaxCelsius;
+            foreach (int t in Temperatures)
+                if (t <= MaxEditableCelsius && t > max) max = Math.Min(MaxEditableCelsius, ((t + 9) / 10) * 10);
+            foreach (int t in FactoryTemperatures)
+                if (t <= MaxEditableCelsius && t > max) max = Math.Min(MaxEditableCelsius, ((t + 9) / 10) * 10);
+            return max;
+        }
+    }
 
     private int MaxYValue => UseRpmMode ? Math.Max(1000, MaximumRpm) : 100;
 
@@ -119,8 +152,10 @@ public sealed class WpfFanCurveControl : FrameworkElement
     private double CelsiusToX(int celsius)
     {
         var r = Plot;
-        double t = Math.Clamp(celsius, MinCelsius, MaxCelsius);
-        return r.Left + r.Width * (t - MinCelsius) / (MaxCelsius - MinCelsius);
+        int minC = PlotMinCelsius;
+        int maxC = Math.Max(minC + 1, PlotMaxCelsius);
+        double t = Math.Clamp(celsius, minC, maxC);
+        return r.Left + r.Width * (t - minC) / (maxC - minC);
     }
 
     private double ValueToY(int value)
@@ -262,9 +297,11 @@ public sealed class WpfFanCurveControl : FrameworkElement
 
         if (UseRpmMode && RpmEvaluator is { } eval)
         {
-            int prevT = MinCelsius;
+            int minC = PlotMinCelsius;
+            int maxC = PlotMaxCelsius;
+            int prevT = minC;
             int prevRpm = eval(prevT);
-            for (int t = MinCelsius + 1; t <= MaxCelsius; t++)
+            for (int t = minC + 1; t <= maxC; t++)
             {
                 int rpm = eval(t);
                 if (IsLinearCurve)
@@ -523,6 +560,11 @@ public sealed class WpfFanCurveControl : FrameworkElement
     public void SetPointValue(int index, int target)
     {
         if (index < 0 || index >= Values.Length) return;
+        if (!RestrictBelowFactory)
+        {
+            Values[index] = Math.Clamp(target, Math.Max(0, MinYValue), MaxYValue);
+            return;
+        }
         int minFloor = index < Temperatures.Length ? FactoryRpmAtTemperature(Temperatures[index]) : 0;
         SetBoundedValue(Values, index, target, minFloor, MaxYValue);
         for (int i = 0; i < Values.Length && i < Temperatures.Length; i++)
@@ -553,9 +595,9 @@ public sealed class WpfFanCurveControl : FrameworkElement
     public static (int Min, int Max) TemperatureBounds(int[] temperatures, int index)
     {
         if (temperatures is null || index < 0 || index >= temperatures.Length)
-            return (MinCelsius, MaxCelsius);
-        int min = index == 0 ? MinCelsius : temperatures[index - 1] + 1;
-        int max = index == temperatures.Length - 1 ? MaxCelsius : temperatures[index + 1] - 1;
+            return (MinEditableCelsius, MaxEditableCelsius);
+        int min = index == 0 ? MinEditableCelsius : temperatures[index - 1] + 1;
+        int max = index == temperatures.Length - 1 ? MaxEditableCelsius : temperatures[index + 1] - 1;
         if (min > max) return (temperatures[index], temperatures[index]);
         return (min, max);
     }
@@ -563,9 +605,11 @@ public sealed class WpfFanCurveControl : FrameworkElement
     private int XToCelsius(double x)
     {
         var r = Plot;
-        if (r.Width <= 0) return MinCelsius;
+        int minC = PlotMinCelsius;
+        int maxC = Math.Max(minC + 1, PlotMaxCelsius);
+        if (r.Width <= 0) return minC;
         double t = (x - r.Left) / r.Width;
-        return (int)Math.Round(MinCelsius + Math.Clamp(t, 0, 1) * (MaxCelsius - MinCelsius));
+        return (int)Math.Round(minC + Math.Clamp(t, 0, 1) * (maxC - minC));
     }
 
     private bool BeginPointEdit(Point p)
@@ -647,7 +691,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
 
     private int EvaluateEffectiveValueAt(int tempC)
     {
-        int floor = RestrictBelowFactory ? FactoryRpmAtTemperature(tempC) : 0;
+        int floor = RestrictBelowFactory ? FactoryRpmAtTemperature(tempC) : Math.Max(0, MinYValue);
         int maxCap = MaxYValue;
         int count = PointCount;
         if (count == 0 || Temperatures.Length < count)

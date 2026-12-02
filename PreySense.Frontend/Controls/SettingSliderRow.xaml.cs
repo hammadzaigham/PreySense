@@ -17,6 +17,7 @@ namespace PreySense.Frontend.Controls
         public SettingSliderRow()
         {
             InitializeComponent();
+            SyncInnerSliderSnap();
             Services.SliderDebounce.AddDraftValueChangedHandler(InnerSlider, InnerSlider_DraftValueChanged);
         }
 
@@ -53,12 +54,15 @@ namespace PreySense.Frontend.Controls
                 typeof(SettingSliderRow),
                 new FrameworkPropertyMetadata(0.0, FrameworkPropertyMetadataOptions.BindsTwoWayByDefault, OnValueChanged));
 
+        private bool _updatingSliderFromCode;
+
         private static void OnValueChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             var row = (SettingSliderRow)d;
             double next = (double)e.NewValue;
             if (row.InnerSlider != null && Math.Abs(row.InnerSlider.Value - next) > 0.0001)
                 row.InnerSlider.SetCurrentValue(System.Windows.Controls.Primitives.RangeBase.ValueProperty, next);
+            row.SyncNumericInputText();
         }
 
         public double Value
@@ -137,7 +141,19 @@ namespace PreySense.Frontend.Controls
                 nameof(IsSnapToTickEnabled),
                 typeof(bool),
                 typeof(SettingSliderRow),
-                new PropertyMetadata(true));
+                new PropertyMetadata(true, OnIsSnapToTickEnabledChanged));
+
+        private static void OnIsSnapToTickEnabledChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            var row = (SettingSliderRow)d;
+            row.SyncInnerSliderSnap();
+        }
+
+        private void SyncInnerSliderSnap()
+        {
+            if (InnerSlider != null)
+                InnerSlider.IsSnapToTickEnabled = !AllowNumericInput && IsSnapToTickEnabled;
+        }
 
         public bool IsSnapToTickEnabled
         {
@@ -199,19 +215,135 @@ namespace PreySense.Frontend.Controls
         public event RoutedPropertyChangedEventHandler<double>? DraftValueChanged;
         public event RoutedPropertyChangedEventHandler<double>? ValueChanged;
 
+        public static readonly DependencyProperty AllowNumericInputProperty =
+            DependencyProperty.Register(
+                nameof(AllowNumericInput),
+                typeof(bool),
+                typeof(SettingSliderRow),
+                new PropertyMetadata(false, OnAllowNumericInputChanged));
+
+        public bool AllowNumericInput
+        {
+            get => (bool)GetValue(AllowNumericInputProperty);
+            set => SetValue(AllowNumericInputProperty, value);
+        }
+
+        private static void OnAllowNumericInputChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            var row = (SettingSliderRow)d;
+            bool allow = (bool)e.NewValue;
+            if (row.ValueTextBlock != null)
+                row.ValueTextBlock.Visibility = allow ? Visibility.Collapsed : Visibility.Visible;
+            if (row.NumericInputPanel != null)
+                row.NumericInputPanel.Visibility = allow ? Visibility.Visible : Visibility.Collapsed;
+            row.SyncInnerSliderSnap();
+            row.SyncNumericInputText();
+        }
+
+        public static readonly DependencyProperty UnitProperty =
+            DependencyProperty.Register(
+                nameof(Unit),
+                typeof(string),
+                typeof(SettingSliderRow),
+                new PropertyMetadata(string.Empty));
+
+        public string Unit
+        {
+            get => (string)GetValue(UnitProperty);
+            set => SetValue(UnitProperty, value);
+        }
+
+        public static readonly DependencyProperty SliderSnapStepProperty =
+            DependencyProperty.Register(
+                nameof(SliderSnapStep),
+                typeof(double),
+                typeof(SettingSliderRow),
+                new PropertyMetadata(0.0));
+
+        public double SliderSnapStep
+        {
+            get => (double)GetValue(SliderSnapStepProperty);
+            set => SetValue(SliderSnapStepProperty, value);
+        }
+
+        private void SyncNumericInputText()
+        {
+            if (!AllowNumericInput || NumericInputBox == null || NumericInputBox.IsKeyboardFocusWithin)
+                return;
+            NumericInputBox.Text = Math.Round(Value).ToString("0", System.Globalization.CultureInfo.CurrentCulture);
+        }
+
+        private void CommitNumericInput()
+        {
+            if (!AllowNumericInput || NumericInputBox == null) return;
+            if (!int.TryParse(NumericInputBox.Text.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.CurrentCulture, out int parsed))
+            {
+                NumericInputBox.Text = Math.Round(Value).ToString("0", System.Globalization.CultureInfo.CurrentCulture);
+                return;
+            }
+            int min = (int)Math.Ceiling(Minimum);
+            int max = Math.Max(min, (int)Math.Floor(Maximum));
+            int clamped = Math.Clamp(parsed, min, max);
+            NumericInputBox.Text = clamped.ToString("0", System.Globalization.CultureInfo.CurrentCulture);
+            double oldValue = Value;
+            if (Math.Abs(clamped - oldValue) <= 0.0001) return;
+            SetCurrentValue(ValueProperty, (double)clamped);
+            var args = new RoutedPropertyChangedEventArgs<double>(oldValue, clamped, System.Windows.Controls.Primitives.RangeBase.ValueChangedEvent);
+            DraftValueChanged?.Invoke(this, args);
+            ValueChanged?.Invoke(this, args);
+        }
+
+        private void NumericInputBox_KeyDown(object sender, System.Windows.Input.KeyEventArgs e)
+        {
+            if (e.Key == System.Windows.Input.Key.Enter)
+            {
+                CommitNumericInput();
+                System.Windows.Input.Keyboard.ClearFocus();
+                e.Handled = true;
+            }
+            else if (e.Key == System.Windows.Input.Key.Escape)
+            {
+                if (NumericInputBox != null)
+                    NumericInputBox.Text = Math.Round(Value).ToString("0", System.Globalization.CultureInfo.CurrentCulture);
+                System.Windows.Input.Keyboard.ClearFocus();
+                e.Handled = true;
+            }
+        }
+
+        private void NumericInputBox_LostKeyboardFocus(object sender, System.Windows.Input.KeyboardFocusChangedEventArgs e) =>
+            CommitNumericInput();
+
+        private double ApplySliderSnap(double raw)
+        {
+            if (SliderSnapStep <= 0 || InnerSlider == null) return raw;
+            if (!InnerSlider.IsMouseCaptureWithin && !InnerSlider.IsKeyboardFocusWithin) return raw;
+            double snapped = Math.Round(raw / SliderSnapStep, MidpointRounding.AwayFromZero) * SliderSnapStep;
+            return Math.Clamp(snapped, Minimum, Maximum);
+        }
+
         private void InnerSlider_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
+            if (_updatingSliderFromCode) return;
+            double next = ApplySliderSnap(e.NewValue);
             var binding = System.Windows.Data.BindingOperations.GetBinding(this, ValueProperty);
-            if (binding?.Mode != System.Windows.Data.BindingMode.TwoWay && Math.Abs(Value - e.NewValue) > 0.0001)
-                SetCurrentValue(ValueProperty, e.NewValue);
-            DraftValueChanged?.Invoke(this, e);
+            if (binding?.Mode != System.Windows.Data.BindingMode.TwoWay && Math.Abs(Value - next) > 0.0001)
+                SetCurrentValue(ValueProperty, next);
+            DraftValueChanged?.Invoke(this, new RoutedPropertyChangedEventArgs<double>(e.OldValue, next, e.RoutedEvent));
         }
 
         private void InnerSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
-            if (Math.Abs(Value - e.NewValue) > 0.0001)
-                SetCurrentValue(ValueProperty, e.NewValue);
-            ValueChanged?.Invoke(this, e);
+            if (_updatingSliderFromCode) return;
+            double next = ApplySliderSnap(e.NewValue);
+            if (Math.Abs(InnerSlider.Value - next) > 0.0001)
+            {
+                _updatingSliderFromCode = true;
+                try { InnerSlider.SetCurrentValue(System.Windows.Controls.Primitives.RangeBase.ValueProperty, next); }
+                finally { _updatingSliderFromCode = false; }
+            }
+            if (Math.Abs(Value - next) > 0.0001)
+                SetCurrentValue(ValueProperty, next);
+            ValueChanged?.Invoke(this, new RoutedPropertyChangedEventArgs<double>(e.OldValue, next, e.RoutedEvent));
         }
     }
 }

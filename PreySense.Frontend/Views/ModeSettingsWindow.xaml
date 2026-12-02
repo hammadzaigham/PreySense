@@ -166,7 +166,8 @@
                                     <controls:SettingSliderRow x:Name="RowGpuPowerCap" Title="{loc:Translate Power_Limit}"
                                                                Minimum="5" Maximum="5" TickFrequency="5"
                                                                SmallChange="5" LargeChange="5" IsSnapToTickEnabled="True"
-                                                               StepIncrement="5" ShowStepper="True"
+                                                               SliderSnapStep="5" StepIncrement="5" ShowStepper="True"
+                                                               AllowNumericInput="True" Unit="W"
                                                                DraftValueChanged="GpuPowerCap_DraftValueChanged"
                                                                ValueChanged="GpuPowerCap_ValueChanged" InputAutomationId="Tuning.RowGpuPowerCap"/>
                                     <Border x:Name="GpuOverrideWarningBanner"

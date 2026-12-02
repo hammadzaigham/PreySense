@@ -176,7 +176,7 @@
                                     <TextBlock Text="{loc:Translate Temperature_Hysteresis}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
                                     <TextBlock x:Name="NativeGlobalHystText" Text="3°C" Style="{DynamicResource SettingValueStyle}"/>
                                 </Grid>
-                                <Slider x:Name="NativeGlobalHystSlider" Minimum="0" Maximum="10" SmallChange="1" LargeChange="2"
+                                <Slider x:Name="NativeGlobalHystSlider" Minimum="0" Maximum="5" SmallChange="1" LargeChange="1"
                                         TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
                                         ValueChanged="NativeGlobalHystSlider_ValueChanged" AutomationProperties.Name="{loc:Translate Temperature_Hysteresis}" AutomationProperties.AutomationId="Fans.NativeGlobalHystSlider"/>
                             </StackPanel>
@@ -213,27 +213,12 @@
                                 </UniformGrid>
                             </Grid>
                             <StackPanel x:Name="SoftwareCurveSettingsPanel" Visibility="Collapsed">
-                                <Grid Margin="{StaticResource StandardRowMargin}">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{loc:Translate Curve_Interpolation}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
-                                    <UniformGrid Grid.Column="1" Columns="2" MinWidth="180">
-                                        <RadioButton x:Name="LinearInterpolationOption" Content="{loc:Translate Linear}" GroupName="CurveInterpolation"
-                                                     MinHeight="30" Height="30" Style="{StaticResource SegmentedTabRadioStyle}"
-                                                     Checked="Interpolation_Changed" AutomationProperties.AutomationId="Fans.LinearInterpolationOption"/>
-                                        <RadioButton x:Name="SteppedInterpolationOption" Content="{loc:Translate Stepped}" GroupName="CurveInterpolation"
-                                                     MinHeight="30" Height="30" Style="{StaticResource SegmentedTabRadioStyle}"
-                                                     Checked="Interpolation_Changed" AutomationProperties.AutomationId="Fans.SteppedInterpolationOption"/>
-                                    </UniformGrid>
-                                </Grid>
                                 <StackPanel Margin="{StaticResource StandardRowMargin}">
                                     <Grid Margin="0,0,0,4">
                                         <TextBlock Text="{loc:Translate Temperature_Hysteresis}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
                                         <TextBlock x:Name="HysteresisValueText" Text="3°C" Style="{DynamicResource SettingValueStyle}"/>
                                     </Grid>
-                                    <Slider x:Name="HysteresisSlider" Minimum="0" Maximum="10" SmallChange="1" LargeChange="2"
+                                    <Slider x:Name="HysteresisSlider" Minimum="0" Maximum="5" SmallChange="1" LargeChange="1"
                                             TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
                                             ValueChanged="HysteresisSlider_ValueChanged" AutomationProperties.AutomationId="Fans.HysteresisSlider"/>
                                 </StackPanel>

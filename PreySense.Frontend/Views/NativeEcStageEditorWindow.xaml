@@ -50,7 +50,7 @@
                     </Grid>
                     <ListBox x:Name="NativeStageList"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             ScrollViewer.VerticalScrollBarVisibility="Disabled"
                              Margin="0,0,0,10"
                              Padding="2"
                              Background="{DynamicResource ElevatedCardBgBrush}"

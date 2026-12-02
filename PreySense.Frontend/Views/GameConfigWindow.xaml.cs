@@ -180,7 +180,7 @@ public partial class GameConfigWindow : Window
         GpuPowerSlider.Minimum = gpuState?.MinimumWatts ?? 5;
         int? target = _viewModel.GetGameGpuCapTarget(_draft);
         GpuPowerSlider.Maximum = gpuState?.MaximumWatts ?? Math.Max(5, _draft.GpuPowerCapWatts ?? 5);
-        GpuPowerSlider.Value = MainViewModel.SnapToFiveWatts(target ?? 5, (int)GpuPowerSlider.Minimum, (int)GpuPowerSlider.Maximum);
+        GpuPowerSlider.Value = PreySense.Gpu.GpuPowerCap.ClampRequestedWatts(target ?? 5, (int)GpuPowerSlider.Minimum, (int)GpuPowerSlider.Maximum);
         GpuPowerSlider.ValueText = target.HasValue && (gpuState is not null || _draft.GpuPowerCapWatts.HasValue)
             ? $"{GpuPowerSlider.Value:0} W"
             : "—";
@@ -228,7 +228,7 @@ public partial class GameConfigWindow : Window
 
         _draft.ApplyGpuLimits = GpuLimitsSwitch.IsChecked == true;
         if (_draft.ApplyGpuLimits && (_viewModel.GpuPowerCapState is not null || _draft.GpuPowerCapWatts.HasValue))
-            _draft.GpuPowerCapWatts = MainViewModel.SnapToFiveWatts(GpuPowerSlider.Value, (int)GpuPowerSlider.Minimum, (int)GpuPowerSlider.Maximum);
+            _draft.GpuPowerCapWatts = PreySense.Gpu.GpuPowerCap.ClampRequestedWatts((int)Math.Round(GpuPowerSlider.Value), (int)GpuPowerSlider.Minimum, (int)GpuPowerSlider.Maximum);
         _draft.ApplyFanOverride = FanOverrideSwitch.IsChecked == true;
         _draft.FanMode = FanMaxOption.IsChecked == true ? FanControlMode.Max
             : FanCustomOption.IsChecked == true ? FanControlMode.Custom
@@ -608,7 +608,7 @@ public partial class GameConfigWindow : Window
     private void GpuPowerSlider_DraftChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_updatingControls) return;
-        int watts = MainViewModel.SnapToFiveWatts(e.NewValue, (int)GpuPowerSlider.Minimum, (int)GpuPowerSlider.Maximum);
+        int watts = PreySense.Gpu.GpuPowerCap.ClampRequestedWatts((int)Math.Round(e.NewValue), (int)GpuPowerSlider.Minimum, (int)GpuPowerSlider.Maximum);
         GpuPowerSlider.ValueText = $"{watts} W";
     }
 

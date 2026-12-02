@@ -78,7 +78,7 @@ public partial class MainViewModel
         if (GetQuickTuningGpuRange() is { } range)
         {
             int fallback = target is > 0 ? target.Value : range.Maximum;
-            return SnapToFiveWatts(fallback, range.Minimum, range.Maximum);
+            return PreySense.Gpu.GpuPowerCap.ClampRequestedWatts(fallback, range.Minimum, range.Maximum);
         }
 
         return target is > 0 ? target : null;
@@ -146,7 +146,7 @@ public partial class MainViewModel
             : inheritedGpu;
 
         if (gpuWatts is int rawGpu && GetQuickTuningGpuRange() is { } gpuRange)
-            gpuWatts = SnapToFiveWatts(rawGpu, gpuRange.Minimum, gpuRange.Maximum);
+            gpuWatts = PreySense.Gpu.GpuPowerCap.ClampRequestedWatts(rawGpu, gpuRange.Minimum, gpuRange.Maximum);
 
         bool applyFanOverride = _quickTuningEdits.ApplyFanOverride ?? activeProfile?.ApplyFanOverride ?? false;
         FanControlMode fanMode;

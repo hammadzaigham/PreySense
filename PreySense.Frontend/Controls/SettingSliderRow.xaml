@@ -11,7 +11,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" Text="{Binding Title, ElementName=RootSliderRow}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left" Margin="0,0,12,0" />
-            <TextBlock Grid.Column="1">
+            <TextBlock x:Name="ValueTextBlock" Grid.Column="1">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock">
                         <Setter Property="FontSize" Value="{DynamicResource FontSizeBody}" />
@@ -29,6 +29,27 @@
                     </Style>
                 </TextBlock.Style>
             </TextBlock>
+            <StackPanel x:Name="NumericInputPanel" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                <TextBox x:Name="NumericInputBox"
+                         Width="54"
+                         Height="26"
+                         Padding="6,0"
+                         TextAlignment="Right"
+                         VerticalContentAlignment="Center"
+                         FontSize="{DynamicResource FontSizeBody}"
+                         FontWeight="SemiBold"
+                         Style="{DynamicResource RoundedTextBoxStyle}"
+                         AutomationProperties.Name="{Binding Title, ElementName=RootSliderRow}"
+                         KeyDown="NumericInputBox_KeyDown"
+                         LostKeyboardFocus="NumericInputBox_LostKeyboardFocus"/>
+                <TextBlock x:Name="UnitTextBlock"
+                           Text="{Binding Unit, ElementName=RootSliderRow}"
+                           Margin="6,0,0,0"
+                           VerticalAlignment="Center"
+                           FontSize="{DynamicResource FontSizeBody}"
+                           FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextSecondaryBrush}"/>
+            </StackPanel>
             <StackPanel x:Name="StepperPanel"
                         Grid.Column="2"
                         Margin="6,0,0,0"
@@ -60,7 +81,7 @@
                 SmallChange="{Binding SmallChange, ElementName=RootSliderRow}"
                 LargeChange="{Binding LargeChange, ElementName=RootSliderRow}"
                 TickFrequency="{Binding TickFrequency, ElementName=RootSliderRow}"
-                IsSnapToTickEnabled="{Binding IsSnapToTickEnabled, ElementName=RootSliderRow}"
+                IsSnapToTickEnabled="False"
                 MinHeight="30"
                 Margin="{DynamicResource SliderTrackMargin}"
                 ValueChanged="InnerSlider_ValueChanged" />

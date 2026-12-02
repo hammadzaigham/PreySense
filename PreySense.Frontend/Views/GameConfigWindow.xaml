@@ -303,7 +303,8 @@
                                                 Visibility="{Binding IsChecked, ElementName=GpuLimitsSwitch, Converter={StaticResource BoolToVis}}">
                                         <controls:SettingSliderRow x:Name="GpuPowerSlider" Title="{loc:Translate GPU_Power_Limit}"
                                                                    Minimum="5" Maximum="175" TickFrequency="5" SmallChange="5" LargeChange="5"
-                                                                   IsSnapToTickEnabled="True" StepIncrement="5" ShowStepper="True"
+                                                                   IsSnapToTickEnabled="True" SliderSnapStep="5" StepIncrement="5" ShowStepper="True"
+                                                                   AllowNumericInput="True" Unit="W"
                                                                    DraftValueChanged="GpuPowerSlider_DraftChanged"
                                                                    ValueChanged="GpuPowerSlider_ValueChanged" InputAutomationId="GameConfiguration.GpuPowerSlider"/>
                                         <Border x:Name="GpuOverrideWarningBanner" Visibility="Collapsed"
