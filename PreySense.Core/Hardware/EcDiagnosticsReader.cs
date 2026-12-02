@@ -110,6 +110,17 @@ public static class EcDiagnosticsReader
     public static int? DecodeAdapterWattageFromActp(byte actp) =>
         AdapterPowerLimitService.DecodePhn16s71ActpWatts(actp);
 
+    internal static (byte? Code, int? Watts) ReadActpDiagnostic(
+        IPhysicalMemoryByteAccess memory, ulong eramBase, string? model)
+    {
+        if (!memory.ReadPhysicalByte(eramBase + EramActpOffset, out byte code))
+            return (null, null);
+
+        // Compass exposes the same ACPI field, but its preset-to-watts mapping remains unverified.
+        bool isCompass = model is not null && AdapterPowerLimitService.MatchesModelToken(model, "PHN16-71");
+        return (code, isCompass ? null : DecodeAdapterWattageFromActp(code));
+    }
+
     /// <summary>
     /// Predator Quanta ERAM telemetry is enabled when a live ERAM base is discovered and a
     /// Predator ERM4 signature verifies the neighboring firmware image. Model name is a hint
@@ -214,11 +225,7 @@ public static class EcDiagnosticsReader
             if (umas is null && backend.ReadPhysicalByte(eramBase + EramFlagsOffset, out byte flags2))
                 umas = (flags2 & 0x40) != 0;
 
-            if (backend.ReadPhysicalByte(eramBase + EramActpOffset, out byte actp))
-            {
-                rawActp = actp;
-                adapterWatts = DecodeAdapterWattageFromActp(actp);
-            }
+            (rawActp, adapterWatts) = ReadActpDiagnostic(backend, eramBase, model);
 
             if (TryReadEramUInt16Be(backend, eramBase + EramPl1Offset, out ushort rawPl1))
                 ecPl1 = Math.Round(rawPl1 * 0.125, 1);

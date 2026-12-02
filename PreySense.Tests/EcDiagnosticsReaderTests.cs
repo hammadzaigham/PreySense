@@ -59,6 +59,20 @@ public class EcDiagnosticsReaderTests
     }
 
     [TestMethod]
+    [DataRow("Predator PHN16-71", null)]
+    [DataRow("predator phn16-71 (retail)", null)]
+    [DataRow("Predator PHN16S-71", 230)]
+    public void ReadActpDiagnostic_PreservesRawCodeAndUsesOnlyApplicableWattage(string model, int? watts)
+    {
+        using var memory = new FakeEramMemory();
+        ulong address = AcerEramRegion.Phn1671Base + AcerEramRegion.ActpOffset;
+        memory.WritePhysicalByte(address, 0x08);
+
+        Assert.AreEqual(((byte?)0x08, watts), EcDiagnosticsReader.ReadActpDiagnostic(memory, AcerEramRegion.Phn1671Base, model));
+        Assert.AreEqual(((byte?)null, (int?)null), EcDiagnosticsReader.ReadActpDiagnostic(memory, AcerEramRegion.Phn16s71Base, model));
+    }
+
+    [TestMethod]
     public void TryReadEramUInt16BeAndLe_DecodesPl1AndBatteryFields()
     {
         var mem = new FakeEramMemory();

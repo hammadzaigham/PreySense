@@ -184,7 +184,7 @@ public sealed class AdapterPowerLimitService
         return false;
     }
 
-    private static bool MatchesModelToken(string productName, string modelId)
+    internal static bool MatchesModelToken(string productName, string modelId)
     {
         int idx = productName.IndexOf(modelId, StringComparison.OrdinalIgnoreCase);
         while (idx >= 0)
