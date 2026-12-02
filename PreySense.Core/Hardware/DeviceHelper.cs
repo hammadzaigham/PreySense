@@ -1,6 +1,5 @@
 using System;
 using System.Buffers;
-using System.Diagnostics;
 using System.Management;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -10,11 +9,8 @@ namespace PreySense.Helpers
 {
     public static class DeviceHelper
     {
-        private static readonly object PowerStateCacheGate = new();
-        private static string? _cachedPowerStateHwId;
-        private static int? _cachedPowerState;
-        private static long _cachedPowerStateTicks;
-        private static readonly long PowerStateCacheTicks = Stopwatch.Frequency; // ~1s
+        private static readonly DisplayPowerStateCache PowerStateCache =
+            new(QueryDisplayDevicePowerState, TimeProvider.System);
 
         private const uint DIGCF_PRESENT = 0x00000002;
 
@@ -65,7 +61,7 @@ namespace PreySense.Helpers
 
         public static void InvalidateDisplayDevicePowerStateCache()
         {
-            lock (PowerStateCacheGate) _cachedPowerStateHwId = null;
+            PowerStateCache.Invalidate();
         }
 
         public static bool SetNvidiaDisplayEnabled(bool enabled)
@@ -104,24 +100,8 @@ namespace PreySense.Helpers
         }
 
         /// <summary>Reads Windows-maintained CM_POWER_DATA; does not query the GPU driver.</summary>
-        public static int? GetDisplayDevicePowerState(string hardwareIdSubstring)
-        {
-            lock (PowerStateCacheGate)
-            {
-                long now = Stopwatch.GetTimestamp();
-                if (string.Equals(_cachedPowerStateHwId, hardwareIdSubstring, StringComparison.OrdinalIgnoreCase)
-                    && now - _cachedPowerStateTicks < PowerStateCacheTicks)
-                    return _cachedPowerState;
-
-                // Serialize cache misses with invalidation so a pre-refresh result
-                // cannot be published after an adapter refresh invalidates it.
-                int? state = QueryDisplayDevicePowerState(hardwareIdSubstring);
-                _cachedPowerStateHwId = hardwareIdSubstring;
-                _cachedPowerState = state;
-                _cachedPowerStateTicks = now;
-                return state;
-            }
-        }
+        public static int? GetDisplayDevicePowerState(string hardwareIdSubstring) =>
+            PowerStateCache.Read(hardwareIdSubstring);
 
         private static bool ContainsHardwareId(IntPtr devices, ref SP_DEVINFO_DATA info, string hardwareIdSubstring)
         {

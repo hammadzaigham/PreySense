@@ -86,6 +86,33 @@ public class EventAndSimpleFanTests
     }
 
     [TestMethod]
+    public void PassivePowerStateCacheExpiresAndInvalidatesWithoutReusingOldState()
+    {
+        var time = new PowerStateTestClock();
+        int reads = 0;
+        int? hardwareState = 4;
+        var state = new DisplayPowerStateCache(_ => { reads++; return hardwareState; }, time);
+        Assert.AreEqual(4, state.Read("VEN_10DE"));
+        Assert.AreEqual(4, state.Read("ven_10de"));
+        Assert.AreEqual(1, reads);
+        hardwareState = 1;
+        time.AdvanceOneSecond();
+        Assert.AreEqual(1, state.Read("VEN_10DE"));
+        hardwareState = null;
+        state.Invalidate();
+        Assert.IsNull(state.Read("VEN_10DE"));
+        Assert.IsNull(state.Read("VEN_10DE"));
+        Assert.AreEqual(3, reads);
+    }
+
+    private sealed class PowerStateTestClock : TimeProvider
+    {
+        private long _timestamp;
+        public override long GetTimestamp() => _timestamp;
+        public void AdvanceOneSecond() => _timestamp += TimestampFrequency;
+    }
+
+    [TestMethod]
     public void FanStagePresetsExposeEcRiseAndZeroBoostFields()
     {
         var balanced = FanCurveProfile.DefaultStages(1);
