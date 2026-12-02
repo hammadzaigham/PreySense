@@ -75,4 +75,47 @@ public class EcDiagnosticsReaderTests
         Assert.IsTrue(EcDiagnosticsReader.TryReadEramUInt16Le(mem, EcDiagnosticsReader.Phn16s71EramBase + 0x82, out ushort mvRaw));
         Assert.AreEqual((ushort)15392, mvRaw);
     }
+
+    [TestMethod]
+    public void TryReadThermalTelemetryEram_RequiresPredatorSignature_AndOmitsGtmpWhenVgafClear()
+    {
+        var mem = new FakeEramMemory();
+        ulong baseAddr = EcDiagnosticsReader.Phn16s71EramBase;
+        // Without Predator ERM4 signature, thermal ERAM reads stay gated.
+        mem.WritePhysicalByte(baseAddr + 0x4E, 0x20); // VGAF=0
+        mem.WritePhysicalByte(baseAddr + 0x58, 62);
+        mem.WritePhysicalByte(baseAddr + 0x59, 71);
+        mem.WriteBe16(baseAddr + 0x5C, 2100);
+        mem.WriteBe16(baseAddr + 0x6A, 2050);
+        mem.WritePhysicalByte(baseAddr + 0x55, 2);
+        Assert.IsFalse(EcDiagnosticsReader.TryReadThermalTelemetryEram(mem, "Predator PHN16S-71", out _));
+
+        // Seed Predator signature at ERM4 (base - 0x100).
+        WritePredatorSignature(mem, AcerErm4Table.Phn16s71Base);
+        Assert.IsTrue(EcDiagnosticsReader.TryReadThermalTelemetryEram(mem, "Predator PHN16S-71", out var asleep));
+        Assert.AreEqual(62, asleep.CpuTempC);
+        Assert.IsNull(asleep.GpuTempC);
+        Assert.AreEqual(2100, asleep.CpuRpm);
+        Assert.AreEqual(2050, asleep.GpuRpm);
+        Assert.AreEqual(2, asleep.FanStage);
+        Assert.IsFalse(asleep.DgpuActive);
+
+        mem.WritePhysicalByte(baseAddr + 0x4E, 0x30); // VGAF=1
+        Assert.IsTrue(EcDiagnosticsReader.TryReadThermalTelemetryEram(mem, "Predator PHN16S-71", out var awake));
+        Assert.AreEqual(71, awake.GpuTempC);
+        Assert.IsTrue(awake.DgpuActive);
+    }
+
+    private static void WritePredatorSignature(FakeEramMemory mem, ulong erm4Base)
+    {
+        // "Predator" ASCII at ERM4 base — AcerErm4Table.HasPredatorSignature scans this region.
+        foreach (var (offset, ch) in new (ulong, byte)[]
+                 {
+                     (0, (byte)'P'), (1, (byte)'r'), (2, (byte)'e'), (3, (byte)'d'),
+                     (4, (byte)'a'), (5, (byte)'t'), (6, (byte)'o'), (7, (byte)'r')
+                 })
+        {
+            mem.WritePhysicalByte(erm4Base + offset, ch);
+        }
+    }
 }

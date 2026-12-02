@@ -59,7 +59,7 @@ Exhaustive disassembly of all 128 KB of `ZBJ-KQ EC 1.08` and all live ACPI table
 | Capability | EC XRAM / ERAM Offset | Format / Units | Confirmed Firmware Evidence | Live Read-Only (`PHN16S-71`) | Unestablished / Caveats |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **EC-requested CPU `PL1` / `PL2`** | `0x0514..0x0515` (`PL1H/L`), `0x0516..0x0517` (`PL2H/L`) | 16-bit **BE**, `0.125 W` LSB (`1/8 W`) | Written by `B0:9A62..9D04` & `B1:9B78`; forwarded to PECI at `B2:E939..E964` (`Tau = 0x21` PL1, `0x00` PL2). | `PL1 = 0x02D0` (`90.0 W`), `PL2 = 0x0500` (`160.0 W`) | Enforced CPU limit may differ if OS/DPTF/MSR `0x610` overrides PECI; multi-byte `ERAM` reads can tear without retry-until-equal. |
-| **Hybrid-power / PECI limit (`0x05A4`)** | `0x05A4..0x05A5` | 16-bit (packed `& 0x1F` at `B2:E926`) | Updated in `B1:9C2A` (`B1:9B78` step-down path) when `0x0540.0 == 1`; sent to PECI `0x0221` at `B2:E91C..E930`. | `0x0A78` (at `ACTP = 0x0A`) | Exact physical units and CPU-vs-PSYS/GPU PECI domain remain unestablished. |
+| **Hybrid-power / PECI limit (`0x05A4`)** | `0x05A4..0x05A5` | 16-bit (packed `& 0x1F` at `B2:E926`); also written by `B3` ACTP path | Updated in `B1:9C2A` hybrid step-down and `B3` ACTP switch; sent to PECI at `B2:E91C..E930`. | Live: `0x0918` at `ACTP=0x08`, `0x0A78` at `ACTP=0x07` (restored) | Moves with ACTP; host MSR `0x65C` did not follow. Exact PECI domain vs PSYS still open — see §5. |
 | **Battery over-discharge throttle** | `XRAM 0x013C` bit 5 (`0x20`) | 1-bit flag | Set at `B1:9CD5..9DF7` when `\|MCUR\|` > `7840`/`8957 mA` (50 samples); cleared below `7300 mA` (`ESID[0]=0`). | Not in `ERAM` (`0x0500..0x05FF`) | Requires `EC2I` (`0x2E`/`0x2F`) to read `0x013C` (outside `ERAM` MMIO). |
 | **AC adapter ID & wattage (`ACTP`)** | `0x056D` (`ACTP`), `0x012E..0x012F` (wattage) | `ACTP`: enum `0..12`; `0x012E..0x012F`: 16-bit **BE** Watts | `B1:F8C7..F958` maps `ACTP`: `0->65W`, `1->90W`, `2->135W`, `3->65W`, `4->45W`, `5->280W`, `6->100W`, `7->180W`, `8->230W`, `9->330W`, `0xA->140W`, `0xB->400W` (default `65W`). `B3:82D1->B1:F959->B1:F69A` reads `B1:8178[2*ACTP]` (16-bit **BE** mA, 64 mA/LSB) and writes byte-swapped **LE** via `XRAM[0x05DE..0x05DF]` to SMBus slave `0x12` reg `0x3F` (TI `BQ24780S`/`BQ24800` `InputCurrent()`). | Live `PHN16S-71`: writing `ACTP` (`0x08`/`0x07`/`0x09`/`0x0A`) immediately updates `0x0361`, while `0x012E..0x012F` remains `230 W` until boot (`B0:ABC3`) or EC `0x0A05=0x98` (`B1:A961`). | `0x012E..0x012F` requires `EC2I`; `ACTP` (`0xFE80056D`) is readable/writable via `ERAM` MMIO. Note `B1:8178` gives `8064 mA` (`157.25 W @ 19.5 V`) for both `0x09` and `0x0A`, and `5760 mA` (`112.32 W`) for `0x0B`; `B1:F69A..F6B5` has no bounds check for `ACTP >= 0x0C` (`0x00FF`). |
 | **dGPU power / active state** | `0x054E` bit 4 (`VGAF`), `0x0559` (`GTMP`) | `VGAF`: 1-bit; `GTMP`: `uint8` °C | `SSDK` `_ON`/`_OFF` & `SSDO` `GC6I`/`GC6O` toggle `VGAF`; EC zeroes `GTMP` when `VGAF == 0`. | `VGAF = 0`, `GTMP = 0x00` (dGPU asleep) | `VGAF` tracks ACPI D0/GC6/D3cold transitions, not instantaneous GPU board power draw. |
@@ -131,8 +131,108 @@ Disassembly of `ZBJ-KQ EC 1.08` (`B1:9466..9555` CPU, `B3:9285..9372` GPU) and c
 | Below-factory / zero-RPM lead-in | **Physically verified** | Zero-RPM stop ~2.2 s; restart ~6.4 s; startup ~465 RPM. Continuous tracking accurate from ~1.3–2.0k RPM upward; sub-~1.5k non-zero targets may undershoot. Selectable range remains `0..Max` (no PreySense factory floor) |
 | Minimum stable RPM / fan restart | **Physically verified** | Live binary search (full-table override): CPU ≈ 1980 RPM, GPU ≈ 1330 RPM continuous; zero-RPM supported as a discrete stop. Documented for guidance, not as UI clamps |
 | Hybrid absolute Software baseline | **Physically verified** | Zero baseline stages 0..10 + Direct EC Boost for full user absolute RPM (below-factory + zero). Stage 11 max immutable. Direct EC ~0.03 ms vs WMI ~33 ms (~1100×). Caps in `FanHardwareCapabilities` |
-| PSYS PL1–PL4 / platform power | **Research open** | See §2 hybrid-power / PECI notes |
-| ACTP charger input current | **Partially verified** | `0x0361` updates immediately; electrical limit mapping incomplete |
+| PSYS / platform PECI staging (`0x08C2`/`0x08C4`/`0x08C6`/`0x05A4`) | **Partially verified** | Writers + RAPL-style packers mapped; MSR `0x65C` did not follow; diagnostics read-only; PCS index open |
+| ACTP charger input-current register (`0x05DE`) | **Register path verified** | Live value matches `B1:8178`; electrical watts / sense scaling unproven |
 | Keyboard brightness / timeout sync | **Implemented** | Fn/resume paths improved; software-timeout necessity still under review |
 | Global Mode lighting sync | **Implemented** | Shared Mode palette/brightness for participating devices |
 | Cross-model EC profiles | **Research open** | Do not assume XRAM semantics from chip ID alone |
+| Direct EC thermal telemetry (`CTMP`/`GTMP`/RPM) | **Physically verified** | Ready to replace hot `GetGamingSysInfo` WMI polls on verified ERAM |
+
+---
+
+## 5. ACTP Effective Enforcement, Platform PECI Staging & WMI Alternatives (2026-12-01)
+
+Offline disassembly of the full **160 KB** `ZBJ-KQ EC 1.08` image (`BIOS_V1.26.fd` `@ 0x1E6B50`, banks `C:` + `B0..B3`) plus controlled live read/write of the **verified** `ACTP` production path on `PHN16S-71` (driver loaded; restored to `ACTP=0x08`).
+
+### 5.1 What ACTP actually enforces
+
+| Observer | `ACTP=0x08` (230 W preset) | `ACTP=0x07` (180 W preset) | Restored `0x08` |
+| :--- | :---: | :---: | :---: |
+| `ERAM ACTP` (`0xFE80056D`) | `0x08` | `0x07` | `0x08` |
+| `XRAM 0x0361` (mirror) | `0x08` | `0x07` | `0x08` |
+| `XRAM 0x05DE..0x05DF` LE raw | **5632** | **4480** | **5632** |
+| `B1:8178` table expectation | 5632 | 4480 | 5632 |
+| Naive `raw × 19.5 V / 1000` | 109.8 W* | 87.4 W* | 109.8 W* |
+| `XRAM 0x012E` wattage label | 230 W | 230 W (unchanged) | 230 W |
+| EC CPU `PL1`/`PL2` | 90 / 160 W | 90 / 160 W (unchanged) | 90 / 160 W |
+| Host MSR `0x610` PKG | ~85 / 140 W | unchanged in follow-up | — |
+| Host MSR `0x65C` PLATFORM | **310 / 310 W** | **310 / 310 W (unchanged)** | **310 / 310 W** |
+
+\*Naive voltage×current conversion of the EC register value. **Do not treat this as proven wall input power.** Charger sense-resistor scaling / LSB meaning for the SMBus `InputCurrent()` write still needs physical verification (wall meter or confirmed TI register scaling). The important verified fact is that live `0x05DE` tracks `B1:8178[ACTP]` exactly when the preset changes.
+
+**Conclusion:** Runtime ACTP updates the charger **`InputCurrent()`** staging path (`B1:8178` → `XRAM[0x05DE..0x05DF]` LE → SMBus slave `0x12` reg `0x3F`). Register readback matched the firmware table for `0x07`/`0x08`. Nominal watt labels (`B1:F8C7`, UI presets) and `0x012E` describe policy/boot labels, not measured electrical enforcement. Wall-meter validation and sense-resistor scaling remain open (especially experimental `0x09` / 330 W).
+
+### 5.2 Platform PECI staging (`0x08C2` / `0x08C4` / `0x08C6` / `0x05A4`) — not host PSYS control yet
+
+Offline re-disassembly of `artifacts/ec-research/ZBJ-KQ_EC_1.08.bin` (160 KB) + prior live ACTP probe (2026-12-01).
+
+#### Writers (observed)
+
+| Register | Width / endian | Units (hypothesis → supported) | Primary writers |
+| :--- | :--- | :--- | :--- |
+| `XRAM 0x08C2` | 16-bit **BE** | **0.125 W** RAPL-style | `B3` ACTP policy (`B3:E00F` stores `0x0960` for the 230 W path; `B3:E0BF` stores `0x0A78` for the 180 W path) |
+| `XRAM 0x08C4` | 16-bit **BE** | **0.125 W** | Same ACTP policy family |
+| `XRAM 0x08C6` | 16-bit **BE** | **0.125 W** | Same; often pairs with `0x05A4` |
+| `ERAM 0x05A4` | 16-bit **BE** | **0.125 W** staging | ACTP policy + `B1:9C2A` hybrid step-down |
+| `XRAM 0x08C8` / `0x08C9` | bytes | Extended PECI payload for `0x08C6` packer | Written near end of ACTP apply (`B3:DFFF`) |
+
+`B3:E00F` (230 W / `ACTP=0x08` style) stores: `08C2=08C4=0x0960` (300 W), `08C6=05A4=0x0918` (291 W). `B3:E0BF` writes `0x0A78` (335 W) used on the live `ACTP=0x07` path.
+
+#### PECI packers (observed)
+
+Gated by `XRAM[0x0A11].0`. Bank-switch trampoline `C:6428` + dispatch table `C:6CB0..` targets:
+
+| Packer | Source | Buffer packing (`0x0220..`) | Tau / extras |
+| :--- | :--- | :--- | :--- |
+| `B2:E8B5` | `0x08C2` | `EDEA` → low byte @ `0x0220`; `EE0E` → high\|`0x80` @ `0x0221` (RAPL enable bit) | Tau `0x21` @ `0x0222`, `0x00` @ `0x0223` (**same Tau encoding as CPU PL1**) |
+| `B2:E8D0` | `0x08C4` | Same RAPL-style enable packing | Tau `0x01` |
+| `B2:E8EB` | `0x08C6` | Same power packing, then `0x08C8`/`0x08C9` → `0x0222`/`0x0223` (masked) | Extended window, not a single Tau immediate |
+| `B2:E915` | `0x05A4` | `EDEA` then high byte `& 0x1F` @ `0x0221`; zeros follow | **Different** from `0x08C2` — not proven identical to RAPL PL dword |
+| `B2:E939` / `E94D` | CPU `0x0514` / `0x0516` | Same RAPL-style as `0x08C2` | PL1 Tau `0x21`; PL2 Tau `0x00` |
+
+WrPkgConfig transport uses command **`0xA5`** (mailbox build around `B2:E760` / `0x3405..0x340B`). Exact PCS **index** bytes are not hard-coded next to these packers; they appear to come from a descriptor table (`0x9741 + index*3`, indices `0..0x0B`). OpenBMC `peci-ioctl.h` maps platform/PSYS services to indices **58/59/57/60** (`PL1/PL2/PL3/PL4`) — **hypothesis only** until the descriptor table is decoded.
+
+#### Host / MSR relationship (observed vs hypothesis)
+
+| Observation | Status |
+| :--- | :--- |
+| Live `ACTP=0x08`: `08C2/C4=300 W`, `08C6/05A4=291 W` | **Observed** |
+| Live `ACTP=0x07`: staging moves to `0x0A78` (335 W) | **Observed** |
+| Host MSR `0x65C` PLATFORM stayed **310 / 310 W** across `0x08↔0x07` | **Observed** — EC staging ≠ demonstrated host enforcement |
+| CPU `PL1`/`PL2` ERAM unchanged across that ACTP toggle | **Observed** |
+| Staging values are intended PSYS / platform RAPL limits | **Hypothesis** (encoding matches RAPL; PCS index unproven) |
+| NVIDIA Dynamic Boost / nvpcf interacts with these EC registers | **Unknown** — no firmware xref yet |
+
+#### Production guidance
+
+- Hardware Diagnostics may **read** staging (`0x08C2`/`0x08C4`/`0x08C6`/`0x05A4`) for correlation with ACTP.
+- **Do not write** these registers or expose UI controls.
+- Do **not** replace PreySense CPU PL1/PL2 MSR/MMIO tuning with these EC fields.
+- Claiming “PSYS control” still requires: decoded PCS index, demonstrated MSR `0x65C` (or equivalent) change, and load behavior proof.
+- `0x0518` / `0x051A` remain **not** PL3/PL4 (index/counter fields).
+
+### 5.3 Direct EC alternatives to hot WMI paths
+
+| Operation | Current path | Direct EC alternative | Production guidance |
+| :--- | :--- | :--- | :--- |
+| Fan RPM telemetry | `GetGamingSysInfo` WMI (~12 ms) | ERAM `CPUF`/`GPUF` `0x055C`/`0x056A` (~1 ms) | Prefer on verified Predator ERAM; keep WMI fallback |
+| Software fan boost loop | `SetGamingFanSpeed` WMI (~33 ms) | ERAM `0x0549`/`0x054A` (~0.03 ms) | **Already production** with counters + fallback |
+| CPU/GPU temperatures | `GetGamingSysInfo` WMI | ERAM `CTMP`/`GTMP` `0x0558`/`0x0559` | High-value telemetry replacement on verified ERAM |
+| Extra thermals | WMI / unused | `ETP1/2/4/5/6`, `MTMP` | Diagnostics / optional overlay only; board labels unverified |
+| Fan stage | Indirect | ERAM `0x0555` | Diagnostics / Firmware editor already |
+| ACTP preset | ERAM `0x056D` | + readback `0x05DE` mA | Improve diagnostics/status text to cite charger mA |
+| Performance mode / CoolBoost / MUX | Acer WMI / SMI / ACPI | None equivalent | Keep WMI; do not invent EC substitutes |
+| AC/battery source | `GetSystemPowerStatus` | ACPI `_Q20`/`Notify(ACAD/BAT*)` already feed Windows | Prefer existing power broadcast / status APIs over EC polling |
+
+### 5.4 Firmware events vs polling
+
+Live DSDT exposes many `_Qxx` handlers; `_Q20` notifies battery/AC. PreySense already uses `GetSystemPowerStatus` for source profiles. Replacing telemetry polling with EC SCI subscription is **not** attractive (would require racing `0x62`/`0x66` or fragile ACPI hooks). Better gains: **demand-driven Direct EC reads** for temps/RPM on verified hardware, and keep Windows power notifications for AC/battery transitions.
+
+### 5.5 Integration recommendations
+
+| Track | Action | UI settings? |
+| :--- | :--- | :---: |
+| **v3.3.5 (refinement)** | Optional diagnostics: show live `0x05DE` mA next to ACTP preset; prefer ERAM temps/RPM in telemetry when capability-gated | No new power knobs |
+| **v3.4.0 (hardware)** | Replace hot `GetGamingSysInfo` thermal polls with Direct EC on verified ERAM; cache capability once; keep WMI fallback | No |
+| **v3.4.0 research** | Map PECI command index for `0x08C2` family; wall-meter ACTP `0x07`/`0x08`/`0x09`; firmware-family probes via Hardware Probe | Only after enforcement proof |
+| **Never without proof** | Direct writes to `0x08C2`/`0x08C4`/`0x08C6`/`0x05A4`, BIOS/EC flashes, thermal-protection bypasses | — |

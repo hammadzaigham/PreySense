@@ -102,11 +102,12 @@ public class HardwareCapabilityDetectionTests
             Assert.IsTrue(vm.IsTurboSupported);
             CollectionAssert.AreEqual(new[] { "Eco", "Quiet", "Balanced", "Performance", "Turbo" }, vm.SourceProfileNames.ToArray());
 
-            // On AC, cycling skips Eco and cycles Quiet -> Balanced -> Performance -> Turbo -> Quiet
+            // On AC, all five firmware modes are available, including Eco
+            Assert.AreEqual((byte)0x00, vm.CyclePerformanceMode(0x06));
             Assert.AreEqual((byte)0x01, vm.CyclePerformanceMode(0x00));
             Assert.AreEqual((byte)0x04, vm.CyclePerformanceMode(0x01));
             Assert.AreEqual((byte)0x05, vm.CyclePerformanceMode(0x04));
-            Assert.AreEqual((byte)0x00, vm.CyclePerformanceMode(0x05));
+            Assert.AreEqual((byte)0x06, vm.CyclePerformanceMode(0x05));
         });
     }
 
@@ -119,38 +120,50 @@ public class HardwareCapabilityDetectionTests
             PowerSource = PowerSourceKind.Battery
         };
 
+        MainViewModel? vm = null;
         WpfTestApplication.Invoke(() =>
         {
-            using var vm = new MainViewModel(hw);
+            vm = new MainViewModel(hw);
 
-            // Still permanently supported (visible), but Quiet/Performance/Turbo are temporarily unavailable on battery when Eco is supported
+            // Quiet remains available on battery; Performance/Turbo are temporarily unavailable
             Assert.IsTrue(vm.IsQuietSupported);
             Assert.IsTrue(vm.IsPerformanceSupported);
             Assert.IsTrue(vm.IsTurboSupported);
-            Assert.IsFalse(vm.IsQuietAvailable);
+            Assert.IsTrue(vm.IsQuietAvailable);
             Assert.IsFalse(vm.IsPerformanceAvailable);
             Assert.IsFalse(vm.IsTurboAvailable);
             Assert.IsTrue(vm.IsEcoAvailable);
             Assert.IsTrue(vm.IsBalancedAvailable);
 
-            vm.SetModeAsync((byte)0x00).GetAwaiter().GetResult();
-            vm.SetModeAsync((byte)0x04).GetAwaiter().GetResult();
-            vm.SetModeAsync((byte)0x05).GetAwaiter().GetResult();
-            Assert.DoesNotContain((byte)0x00, hw.SetCalls);
-            Assert.DoesNotContain((byte)0x04, hw.SetCalls);
-            Assert.DoesNotContain((byte)0x05, hw.SetCalls);
-
-            // Cycling on battery skips Quiet, Performance, and Turbo (Eco <-> Balanced)
-            Assert.AreEqual((byte)0x01, vm.CyclePerformanceMode(0x06));
+            // Cycling on battery: Eco <-> Quiet <-> Balanced
+            Assert.AreEqual((byte)0x00, vm.CyclePerformanceMode(0x06));
+            Assert.AreEqual((byte)0x01, vm.CyclePerformanceMode(0x00));
             Assert.AreEqual((byte)0x06, vm.CyclePerformanceMode(0x01));
 
-            // Saved unavailable mode resolves a runtime fallback without mutating config
             byte fallback = ProfileManager.ResolveFallbackMode(0x05, vm.SupportedPowerModes, PowerSourceKind.Battery);
             Assert.AreEqual((byte)0x06, fallback);
 
             byte threeModeBatteryFallback = ProfileManager.ResolveFallbackMode(0x05, new byte[] { 0x00, 0x01, 0x04 }, PowerSourceKind.Battery);
             Assert.AreEqual((byte)0x00, threeModeBatteryFallback);
         });
+
+        try
+        {
+            // Avoid sync-blocking SetModeAsync on the WPF dispatcher thread.
+            vm!.SetModeAsync((byte)0x00).GetAwaiter().GetResult();
+            vm.SetModeAsync((byte)0x04).GetAwaiter().GetResult();
+            vm.SetModeAsync((byte)0x05).GetAwaiter().GetResult();
+            WpfTestApplication.Invoke(() =>
+            {
+                CollectionAssert.Contains(hw.SetCalls, (byte)0x00);
+                Assert.DoesNotContain((byte)0x04, hw.SetCalls);
+                Assert.DoesNotContain((byte)0x05, hw.SetCalls);
+            });
+        }
+        finally
+        {
+            WpfTestApplication.Invoke(() => vm?.Dispose());
+        }
     }
 
     [TestMethod]

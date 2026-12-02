@@ -32,7 +32,7 @@ public class HardwareDiagnosticsTests
         public bool QueriedActiveGpu { get; private set; }
 
         public EcDiagnosticsSnapshot ReadEcDiagnostics(string model) =>
-            EcSnapshot ?? new(null, null, null, null, null, null, null, null, null, null, null, null, null, null, [], null, null);
+            EcSnapshot ?? new(BatteryCellVoltagesMv: Array.Empty<int>());
         public (string? VbiosVersion, string? PanelName, string? ResolutionAndRefresh, IReadOnlyList<int> InternalRates,
             IReadOnlyList<int> ExternalRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts, string? PowerRange)
             ReadGpuDisplayDetails(bool dgpuActive)
@@ -136,8 +136,12 @@ public class HardwareDiagnosticsTests
         var table = PreySense.Mode.FactoryFanReference.GetTable(1, 0);
         var probe = new FakeDiagnosticsProbe
         {
-            EcSnapshot = new(null, null, null, null, null, null, null, null, 4, 2530, 2410, null, null, null,
-                [], null, null, new(true, true, 1, 37, 60, 48, false))
+            EcSnapshot = new(
+                ActiveFanStage: 4,
+                CpuFanRpm: 2530,
+                GpuFanRpm: 2410,
+                BatteryCellVoltagesMv: Array.Empty<int>(),
+                BacklightRegisters: new(true, true, 1, 37, 60, 48, false))
         };
         var service = new HardwareDiagnosticsService(probe);
         var report = await service.CollectAsync(new DiagnosticHardwareContext
@@ -374,6 +378,11 @@ public class HardwareDiagnosticsTests
                 FirmwareCalculatedAdapterWatts: 230,
                 EcRequestedPl1Watts: 65,
                 EcRequestedPl2Watts: 140,
+                PlatformPeciLimit08C2Raw: 0x0960,
+                PlatformPeciLimit08C4Raw: 0x0960,
+                PlatformPeciLimit08C6Raw: 0x0918,
+                HybridPeciLimit05A4Raw: 0x0918,
+                ChargerInputCurrentRegister: 5632,
                 HybridPowerThrottled: false,
                 BatteryVoltageMv: 15400,
                 BatteryCellVoltagesMv: new[] { 3850, 3850, 3850, 3850 },
@@ -409,5 +418,10 @@ public class HardwareDiagnosticsTests
         Assert.IsTrue(markdown.Contains("Always On", StringComparison.Ordinal));
         Assert.IsTrue(markdown.Contains("Telemetry Backend", StringComparison.Ordinal));
         Assert.IsTrue(markdown.Contains("EC Compatibility Profile", StringComparison.Ordinal));
+        Assert.AreEqual(5632, report.BatteryAc?.ChargerInputCurrentRegister);
+        Assert.AreEqual(0x0960, report.BatteryAc?.PlatformPeciLimit08C2Raw);
+        Assert.IsTrue(markdown.Contains("Platform PECI staging 0x08C2", StringComparison.Ordinal));
+        Assert.IsTrue(markdown.Contains("host MSR 0x65C unproven", StringComparison.Ordinal));
+        Assert.IsTrue(markdown.Contains("firmware table units; not proven electrical amps", StringComparison.Ordinal));
     }
 }

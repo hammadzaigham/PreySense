@@ -39,13 +39,13 @@ public class PowerSourceModeAndGpuLimitTests
         var allModes = ProfileManager.AllModes; // Eco, Quiet, Balanced, Performance, Turbo
 
         var acModes = ProfileManager.GetAvailableModes(allModes, PowerSourceKind.Ac);
-        CollectionAssert.AreEqual(new byte[] { 0x00, 0x01, 0x04, 0x05 }, acModes.ToArray());
-        CollectionAssert.AreEqual(new[] { "Quiet", "Balanced", "Performance", "Turbo" },
+        CollectionAssert.AreEqual(new byte[] { 0x06, 0x00, 0x01, 0x04, 0x05 }, acModes.ToArray());
+        CollectionAssert.AreEqual(new[] { "Eco", "Quiet", "Balanced", "Performance", "Turbo" },
             ProfileManager.BuildAvailableProfileNames(allModes, PowerSourceKind.Ac));
 
         var batteryModes = ProfileManager.GetAvailableModes(allModes, PowerSourceKind.Battery);
-        CollectionAssert.AreEqual(new byte[] { 0x06, 0x01 }, batteryModes.ToArray());
-        CollectionAssert.AreEqual(new[] { "Eco", "Balanced" },
+        CollectionAssert.AreEqual(new byte[] { 0x06, 0x00, 0x01 }, batteryModes.ToArray());
+        CollectionAssert.AreEqual(new[] { "Eco", "Quiet", "Balanced" },
             ProfileManager.BuildAvailableProfileNames(allModes, PowerSourceKind.Battery));
     }
 
@@ -62,7 +62,7 @@ public class PowerSourceModeAndGpuLimitTests
     }
 
     [TestMethod]
-    public void AcPower_HidesEcoFromAvailableCyclingAndBlocksActivation_WhilePreservingConfig()
+    public void AcPower_AllowsEcoAndCyclesAllFiveSupportedModes()
     {
         var hw = new PowerSourceMockHardwareService
         {
@@ -70,32 +70,43 @@ public class PowerSourceModeAndGpuLimitTests
             PowerSource = PowerSourceKind.Ac
         };
 
+        MainViewModel? vm = null;
         WpfTestApplication.Invoke(() =>
         {
-            using var vm = new MainViewModel(hw);
+            vm = new MainViewModel(hw);
 
             Assert.IsTrue(vm.IsEcoSupported);
-            Assert.IsFalse(vm.IsEcoAvailable);
+            Assert.IsTrue(vm.IsEcoAvailable);
             Assert.IsTrue(vm.IsQuietAvailable);
             Assert.IsTrue(vm.IsBalancedAvailable);
             Assert.IsTrue(vm.IsPerformanceAvailable);
             Assert.IsTrue(vm.IsTurboAvailable);
 
-            // Cycling on AC: Quiet -> Balanced -> Performance -> Turbo -> Quiet (skips Eco)
+            // Cycling on AC includes Eco: Eco -> Quiet -> Balanced -> Performance -> Turbo -> Eco
+            Assert.AreEqual((byte)0x00, vm.CyclePerformanceMode(0x06));
             Assert.AreEqual((byte)0x01, vm.CyclePerformanceMode(0x00));
             Assert.AreEqual((byte)0x04, vm.CyclePerformanceMode(0x01));
             Assert.AreEqual((byte)0x05, vm.CyclePerformanceMode(0x04));
-            Assert.AreEqual((byte)0x00, vm.CyclePerformanceMode(0x05));
-
-            // Attempting to activate Eco (0x06) on AC is ignored
-            vm.SetModeAsync((byte)0x06).GetAwaiter().GetResult();
-            Assert.IsEmpty(hw.SetCalls);
-
-            // Game profile targeting Eco on AC is rejected without mutating profile
-            var game = new GameProfile { ExecutablePath = "test.exe", PowerMode = 0x06 };
-            Assert.IsFalse(vm.TryCreateGameTuningPlan(game, out _, out _));
-            Assert.AreEqual((byte)0x06, game.PowerMode);
+            Assert.AreEqual((byte)0x06, vm.CyclePerformanceMode(0x05));
         });
+
+        try
+        {
+            // SetModeAsync must not sync-block on the WPF dispatcher thread (deadlock).
+            vm!.SetModeAsync((byte)0x06).GetAwaiter().GetResult();
+            WpfTestApplication.Invoke(() =>
+            {
+                CollectionAssert.Contains(hw.SetCalls, (byte)0x06);
+
+                var game = new GameProfile { ExecutablePath = "test.exe", PowerMode = 0x06 };
+                Assert.IsTrue(vm.TryCreateGameTuningPlan(game, out _, out _));
+                Assert.AreEqual((byte)0x06, game.PowerMode);
+            });
+        }
+        finally
+        {
+            WpfTestApplication.Invoke(() => vm?.Dispose());
+        }
     }
 
     [TestMethod]
@@ -120,19 +131,19 @@ public class PowerSourceModeAndGpuLimitTests
             transition.Invoke(vm, [PowerSourceKind.Battery]);
             Assert.IsFalse(vm.IsAcConnected);
             Assert.IsTrue(vm.IsEcoAvailable);
-            Assert.IsFalse(vm.IsQuietAvailable);
+            Assert.IsTrue(vm.IsQuietAvailable);
             Assert.IsFalse(vm.IsPerformanceAvailable);
             Assert.IsFalse(vm.IsTurboAvailable);
-            CollectionAssert.AreEqual(new[] { "Eco", "Balanced" }, vm.AvailableProfileNames.ToArray());
+            CollectionAssert.AreEqual(new[] { "Eco", "Quiet", "Balanced" }, vm.AvailableProfileNames.ToArray());
 
             // Transition back to AC
             transition.Invoke(vm, [PowerSourceKind.Ac]);
             Assert.IsTrue(vm.IsAcConnected);
-            Assert.IsFalse(vm.IsEcoAvailable);
+            Assert.IsTrue(vm.IsEcoAvailable);
             Assert.IsTrue(vm.IsQuietAvailable);
             Assert.IsTrue(vm.IsPerformanceAvailable);
             Assert.IsTrue(vm.IsTurboAvailable);
-            CollectionAssert.AreEqual(new[] { "Quiet", "Balanced", "Performance", "Turbo" }, vm.AvailableProfileNames.ToArray());
+            CollectionAssert.AreEqual(new[] { "Eco", "Quiet", "Balanced", "Performance", "Turbo" }, vm.AvailableProfileNames.ToArray());
         });
     }
 
@@ -149,13 +160,13 @@ public class PowerSourceModeAndGpuLimitTests
         {
             using var vm = new MainViewModel(hw);
 
-            CollectionAssert.AreEqual(new[] { "Quiet", "Balanced", "Performance", "Turbo" }, vm.AcAvailableProfileNames.ToArray());
-            CollectionAssert.AreEqual(new[] { "Eco", "Balanced" }, vm.BatteryAvailableProfileNames.ToArray());
+            CollectionAssert.AreEqual(new[] { "Eco", "Quiet", "Balanced", "Performance", "Turbo" }, vm.AcAvailableProfileNames.ToArray());
+            CollectionAssert.AreEqual(new[] { "Eco", "Quiet", "Balanced" }, vm.BatteryAvailableProfileNames.ToArray());
 
-            vm.AcAvailableModeIndex = 3; // Turbo
+            vm.AcAvailableModeIndex = 4; // Turbo
             Assert.AreEqual(ProfileManager.SourceProfileIndex(0x05), vm.AcPowerModeIndex);
 
-            vm.BatteryAvailableModeIndex = 1; // Balanced
+            vm.BatteryAvailableModeIndex = 2; // Balanced
             Assert.AreEqual(ProfileManager.SourceProfileIndex(0x01), vm.BatteryPowerModeIndex);
         });
     }

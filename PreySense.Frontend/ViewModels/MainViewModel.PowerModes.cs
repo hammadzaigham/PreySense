@@ -51,9 +51,6 @@ namespace PreySense.Frontend.ViewModels
         public bool IsBalancedActive => ActivePowerMode == 1;
         public bool IsPerformActive => ActivePowerMode == 4;
         public bool IsTurboActive => ActivePowerMode == 5;
-        public bool IsEcoOrQuietActive => IsAcConnected ? IsQuietActive : (IsEcoActive || IsQuietActive);
-        public string EcoOrQuietModeName => Services.LocalizationService.Get(IsAcConnected ? "Quiet" : "Eco");
-        public string EcoOrQuietModeParam => IsAcConnected ? "0" : "6";
 
         private IReadOnlyList<byte>? _supportedPowerModes;
         private IReadOnlyList<string>? _supportedProfileNames;
@@ -91,6 +88,14 @@ namespace PreySense.Frontend.ViewModels
         public bool IsBalancedAvailable => IsModeAvailable(0x01);
         public bool IsPerformanceAvailable => IsModeAvailable(0x04);
         public bool IsTurboAvailable => IsModeAvailable(0x05);
+
+        public string? PerformanceModeTooltip => GetModeAvailabilityTooltip(0x04);
+        public string? TurboModeTooltip => GetModeAvailabilityTooltip(0x05);
+
+        private string? GetModeAvailabilityTooltip(byte mode) =>
+            IsModeSupported(mode) && !IsModeAvailable(mode)
+                ? Services.LocalizationService.Get("Mode_Requires_Ac_Power")
+                : null;
 
         public IReadOnlyList<byte> GetAvailablePowerModes() =>
             ProfileManager.GetAvailableModes(SupportedPowerModes, _currentPowerSource);
@@ -623,9 +628,6 @@ namespace PreySense.Frontend.ViewModels
             OnPropertyChanged(nameof(IsBalancedActive));
             OnPropertyChanged(nameof(IsPerformActive));
             OnPropertyChanged(nameof(IsTurboActive));
-            OnPropertyChanged(nameof(IsEcoOrQuietActive));
-            OnPropertyChanged(nameof(EcoOrQuietModeName));
-            OnPropertyChanged(nameof(EcoOrQuietModeParam));
             OnPropertyChanged(nameof(IsEcoSupported));
             OnPropertyChanged(nameof(IsQuietSupported));
             OnPropertyChanged(nameof(IsBalancedSupported));
@@ -636,6 +638,8 @@ namespace PreySense.Frontend.ViewModels
             OnPropertyChanged(nameof(IsBalancedAvailable));
             OnPropertyChanged(nameof(IsPerformanceAvailable));
             OnPropertyChanged(nameof(IsTurboAvailable));
+            OnPropertyChanged(nameof(PerformanceModeTooltip));
+            OnPropertyChanged(nameof(TurboModeTooltip));
             OnPropertyChanged(nameof(AvailablePowerModes));
             OnPropertyChanged(nameof(AvailableProfileNames));
             OnPropertyChanged(nameof(AcAvailablePowerModes));

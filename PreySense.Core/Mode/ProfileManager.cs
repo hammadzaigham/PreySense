@@ -36,8 +36,9 @@ namespace PreySense.Mode
 
         /// <summary>
         /// Distinguishes permanently unsupported modes from modes temporarily unavailable due to AC/battery power.
-        /// Eco (0x06) is battery-only; Performance (0x04) and Turbo (0x05) require AC power.
-        /// Quiet (0x00) is AC-only when the hardware supports Eco (0x06), and remains available on battery otherwise.
+        /// Battery: Eco, Quiet, and Balanced (when firmware-supported).
+        /// AC: all firmware-supported modes, including Eco.
+        /// Performance (0x04) and Turbo (0x05) require AC power.
         /// </summary>
         public static bool IsModeAvailableForPowerSource(byte mode, PowerSourceKind powerSource)
             => IsModeAvailableForPowerSource(mode, powerSource, AllModes);
@@ -54,18 +55,8 @@ namespace PreySense.Mode
             if (supportedModes is not null && !supportedModes.Contains(mode))
                 return false;
 
-            if (powerSource == PowerSourceKind.Ac && mode == 0x06)
+            if (powerSource == PowerSourceKind.Battery && mode is 0x04 or 0x05)
                 return false;
-
-            if (powerSource == PowerSourceKind.Battery)
-            {
-                if (mode is 0x04 or 0x05)
-                    return false;
-
-                bool hasEco = supportedModes is null || supportedModes.Contains((byte)0x06);
-                if (mode == 0x00 && hasEco)
-                    return false;
-            }
 
             return true;
         }

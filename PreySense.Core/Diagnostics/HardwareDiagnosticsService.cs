@@ -36,7 +36,7 @@ public interface IHardwareDiagnosticsProbe
     string ReadSku() => "Unknown";
     string ReadEcFirmwareVersion() => "Unknown";
     EcDiagnosticsSnapshot ReadEcDiagnostics(string model) =>
-        new(null, null, null, null, null, null, null, null, null, null, null, null, null, null, Array.Empty<int>(), null, null);
+        new(BatteryCellVoltagesMv: Array.Empty<int>());
     (int? Pl1Watts, int? Pl2Watts, bool? Locked) ReadMsrCpuPowerLimits() => default;
     (int? Pl1Watts, int? Pl2Watts, bool? Locked) ReadMmioCpuPowerLimits() => default;
     (int? Pl1Watts, int? Pl2Watts, double? TauSeconds, bool? Pl1Enabled, bool? Pl2Enabled, bool? Locked) ReadMsrCpuPowerDetails()
@@ -112,7 +112,7 @@ public sealed class HardwareDiagnosticsService
         string sku = IsPlaceholderSku(rawSku) ? "Not specified" : rawSku;
         string ecFwVersion = SanitizeOrFallback(_probe.ReadEcFirmwareVersion(), "Unknown");
         var ecSnap = context?.IsMockHardware == true
-            ? new EcDiagnosticsSnapshot(null, null, null, null, null, null, null, null, null, null, null, null, null, null, Array.Empty<int>(), null, null)
+            ? new EcDiagnosticsSnapshot(BatteryCellVoltagesMv: Array.Empty<int>())
             : _probe.ReadEcDiagnostics(model);
         var msrLimits = driverInfo.IsInitialized ? _probe.ReadMsrCpuPowerDetails() : default;
         var mmioLimits = driverInfo.IsInitialized ? _probe.ReadMmioCpuPowerDetails() : default;
@@ -272,8 +272,10 @@ public sealed class HardwareDiagnosticsService
         DiagnosticHardwareContext? context)
     {
         var temps = new List<string>(2);
-        if (context?.CpuTemperatureC is int ct and > 0) temps.Add($"CPU {ct} °C");
-        if (context?.GpuTemperatureC is int gt and > 0) temps.Add($"GPU {gt} °C");
+        if (ec.CpuTemperatureC is int ect and > 0) temps.Add($"CPU {ect} °C (EC CTMP)");
+        else if (context?.CpuTemperatureC is int ct and > 0) temps.Add($"CPU {ct} °C");
+        if (ec.GpuTemperatureC is int egt and > 0) temps.Add($"GPU {egt} °C (EC GTMP)");
+        else if (context?.GpuTemperatureC is int gt and > 0) temps.Add($"GPU {gt} °C");
         string? coolBoost = context?.CoolBoostSupported switch
         {
             true => context.CoolBoostEnabled == true ? "Supported (On)" : "Supported (Off)",
@@ -343,6 +345,11 @@ public sealed class HardwareDiagnosticsService
             RawActpCode: ec.RawActpCode,
             EcActpPowerClassWatts: ec.AdapterWattageWatts,
             FirmwareCalculatedAdapterWatts: ec.FirmwareCalculatedAdapterWatts,
+            ChargerInputCurrentRegister: ec.ChargerInputCurrentRegister,
+            PlatformPeciLimit08C2Raw: ec.PlatformPeciLimit08C2Raw,
+            PlatformPeciLimit08C4Raw: ec.PlatformPeciLimit08C4Raw,
+            PlatformPeciLimit08C6Raw: ec.PlatformPeciLimit08C6Raw,
+            HybridPeciLimit05A4Raw: ec.HybridPeciLimit05A4Raw,
             HybridPowerThrottled: ec.HybridPowerThrottled,
             BatteryChargeLimitPercent: batteryLimitPercent,
             DesignCapacityMwh: batteryHealth.DesignMwh,
@@ -351,7 +358,7 @@ public sealed class HardwareDiagnosticsService
             BatteryTemperatureC: ec.BatteryTemperatureC,
             BatteryVoltageMv: ec.BatteryVoltageMv,
             BatteryCurrentMa: ec.BatteryCurrentMa,
-            CellVoltagesMv: ec.BatteryCellVoltagesMv.Count > 0 ? ec.BatteryCellVoltagesMv : null,
+            CellVoltagesMv: ec.BatteryCellVoltagesMv is { Count: > 0 } list ? list : null,
             CellVoltageDifferenceMv: cellDiffMv,
             CycleCount: batteryHealth.CycleCount);
     }
@@ -808,6 +815,11 @@ public sealed class HardwareDiagnosticsService
             sb.AppendLine("| --- | --- |");
             sb.AppendLine($"| Factory / Configured Adapter Limit | {FmtWatts(bat.FactoryAdapterWatts)} / {FmtWatts(bat.ConfiguredAdapterLimitWatts)} |");
             sb.AppendLine($"| EC ACTP Class / Fw Calculated (0x012E) | {(bat.EcActpPowerClassWatts is int aw ? $"{aw} W" : "—")} ({(bat.RawActpCode is byte rc ? $"0x{rc:X2}" : "—")}) / {FmtWatts(bat.FirmwareCalculatedAdapterWatts)} |");
+            sb.AppendLine($"| Charger InputCurrent register (0x05DE) | {(bat.ChargerInputCurrentRegister is int ic ? $"{ic} (firmware table units; not proven electrical amps)" : "—")} |");
+            static string FmtPeciStaging(int? raw) =>
+                raw is int r ? $"{r * 0.125:0.#} W (raw 0x{r:X4}; EC staging only — host MSR 0x65C unproven)" : "—";
+            sb.AppendLine($"| Platform PECI staging 0x08C2 / 0x08C4 / 0x08C6 | {FmtPeciStaging(bat.PlatformPeciLimit08C2Raw)} / {FmtPeciStaging(bat.PlatformPeciLimit08C4Raw)} / {FmtPeciStaging(bat.PlatformPeciLimit08C6Raw)} |");
+            sb.AppendLine($"| Hybrid PECI staging 0x05A4 | {FmtPeciStaging(bat.HybridPeciLimit05A4Raw)} |");
             sb.AppendLine($"| Hybrid-Power Throttling | {(bat.HybridPowerThrottled is bool ht ? (ht ? "Active" : "Inactive") : "—")} |");
             sb.AppendLine($"| Charge Limit | {(bat.BatteryChargeLimitPercent is int cl ? $"{cl}%" : "—")} |");
             sb.AppendLine($"| Design / Full Charge / Health | {(bat.DesignCapacityMwh is int dc ? $"{dc / 1000.0:F2} Wh" : "—")} / {(bat.FullChargeCapacityMwh is int fc ? $"{fc / 1000.0:F2} Wh" : "—")} / {(bat.BatteryHealthPercent is double hp ? $"{hp:F1}%" : "—")} |");

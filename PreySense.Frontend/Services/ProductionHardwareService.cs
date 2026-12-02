@@ -63,11 +63,41 @@ namespace PreySense.Frontend.Services
 
         public PowerSourceKind GetPowerSource() => _wmi.ReadPowerSource();
 
-        private TelemetrySnapshot SampleTelemetrySnapshot(TelemetryMetrics requested, bool fanOnly) =>
-            TelemetryCollector.Read(requested, this, fanOnly);
+        private PreySense.Core.Hardware.EcThermalTelemetry? _cycleEcThermal;
+        private bool _cycleEcThermalResolved;
+
+        private TelemetrySnapshot SampleTelemetrySnapshot(TelemetryMetrics requested, bool fanOnly)
+        {
+            // One Direct EC thermal pass per telemetry cycle, shared by temp + RPM consumers.
+            _cycleEcThermal = null;
+            _cycleEcThermalResolved = false;
+            return TelemetryCollector.Read(requested, this, fanOnly);
+        }
+
+        private PreySense.Core.Hardware.EcThermalTelemetry? GetCycleEcThermal()
+        {
+            if (_cycleEcThermalResolved)
+                return _cycleEcThermal;
+
+            _cycleEcThermalResolved = true;
+            if (PreySense.Core.Hardware.EcDiagnosticsReader.TryReadThermalTelemetryEram(
+                    PreySense.Core.Hardware.CpuDriverRuntime.Backend,
+                    GetSystemModelCached(),
+                    out var thermal))
+                _cycleEcThermal = thermal;
+            return _cycleEcThermal;
+        }
 
         CpuTelemetrySnapshot? ITelemetrySources.ReadCpuUsage() => CpuUsageMonitor.GetSnapshot(aggregateOnly: true);
-        int? ITelemetrySources.ReadCpuTemperature() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackageTemperature();
+        int? ITelemetrySources.ReadCpuTemperature()
+        {
+            // Prefer EC CTMP on verified Predator ERAM so Dashboard/overlay/Software fans
+            // follow the same sensor Firmware uses. Fall back to MSR package temperature.
+            var ec = GetCycleEcThermal();
+            if (ec?.CpuTempC is int ctmp)
+                return ctmp;
+            return PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackageTemperature();
+        }
         float? ITelemetrySources.ReadCpuVoltage() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadCoreVoltageVid();
         float? ITelemetrySources.ReadCpuPower() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackagePowerWatts();
         ulong? ITelemetrySources.ReadCpuThrottleReasons() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackageThrottleReasons();
@@ -156,9 +186,11 @@ namespace PreySense.Frontend.Services
 
         (int? Cpu, int? Gpu) ITelemetrySources.ReadFanRpms(bool cpu, bool gpu)
         {
-            if (PreySense.Core.Hardware.EcDiagnosticsReader.TryReadFanRpmsEram(
-                    PreySense.Core.Hardware.CpuDriverRuntime.Backend, GetSystemModelCached(), out int mmioCpu, out int mmioGpu))
-                return (cpu ? mmioCpu : null, gpu ? mmioGpu : null);
+            var ec = GetCycleEcThermal();
+            if (ec is { } thermal && (thermal.CpuRpm is not null || thermal.GpuRpm is not null))
+                return (cpu ? thermal.CpuRpm : null, gpu ? thermal.GpuRpm : null);
+
+            // WMI fallback only when Direct EC ERAM is unavailable or failed.
             var fans = _wmi.ReadThermalSensors(includeTemperatures: false, readCpuRpm: cpu, readGpuRpm: gpu);
             return (fans.CpuRpm >= 0 ? fans.CpuRpm : null, fans.GpuRpm >= 0 ? fans.GpuRpm : null);
         }
