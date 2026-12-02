@@ -10,6 +10,11 @@ public partial class WmiController
     private FanReferenceIdentity? _cachedSystemIdentity;
     private bool? _cachedCoolBoostSupported;
     private bool? _cachedNativeFanTableSupported;
+    private long _wmiFanSpeedCallCount;
+    private long _directEcBoostCallCount;
+
+    public long WmiFanSpeedCallCount => System.Threading.Interlocked.Read(ref _wmiFanSpeedCallCount);
+    public long DirectEcBoostCallCount => System.Threading.Interlocked.Read(ref _directEcBoostCallCount);
 
     public bool SetFanBehavior(byte mode)
     {
@@ -33,6 +38,7 @@ public partial class WmiController
 
     private bool SetFanDuty(int fan, int percent)
     {
+        System.Threading.Interlocked.Increment(ref _wmiFanSpeedCallCount);
         int duty = EcFanPolicy.ClampDuty(percent);
         ulong payload = (ulong)(((duty * 25600) / 100) & 0xFF00) + (uint)fan;
         return SendCommand(AcerWmi.GamingMethods.SetFanSpeed, payload).success;
@@ -47,12 +53,25 @@ public partial class WmiController
             if (!SetFanBehavior(2))
                 return false;
             _lastSetFanMode = 2;
+            _lastSetCpuSpeed = -1;
+            _lastSetGpuSpeed = -1;
             return true;
+        }
+    }
+
+    public bool TryGetLastCustomSpeeds(out int cpuSpeed, out int gpuSpeed)
+    {
+        lock (_lock)
+        {
+            cpuSpeed = _lastSetCpuSpeed;
+            gpuSpeed = _lastSetGpuSpeed;
+            return _lastSetFanMode == 2;
         }
     }
 
     public void NoteDirectFanSpeeds(int cpuSpeed, int gpuSpeed)
     {
+        System.Threading.Interlocked.Increment(ref _directEcBoostCallCount);
         lock (_lock)
         {
             _lastSetFanMode = 2;

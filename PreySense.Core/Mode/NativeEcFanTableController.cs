@@ -169,7 +169,7 @@ public static class NativeEcFanTableController
         out byte[] table132)
     {
         table132 = Array.Empty<byte>();
-        if (stages is null || stages.Count == 0 || immutableFactory is null || immutableFactory.Stages.Count != StageCount)
+        if (stages is null || stages.Count == 0 || stages.Count > 11 || immutableFactory is null || immutableFactory.Stages.Count != StageCount)
             return false;
 
         table132 = EncodeFactoryTable(immutableFactory);
@@ -179,27 +179,177 @@ public static class NativeEcFanTableController
         for (int stage = 0; stage <= 10; stage++)
         {
             var s = stage < stages.Count ? stages[stage] : stages[^1];
-            int cpuRise = Math.Clamp(s.CpuRiseC, 0, FactoryFanReference.DisabledTransitionCelsius);
-            int gpuRise = Math.Clamp(s.GpuRiseC, 0, FactoryFanReference.DisabledTransitionCelsius);
-            int cpuFall = cpuRise >= FactoryFanReference.DisabledTransitionCelsius
-                ? FactoryFanReference.DisabledTransitionCelsius
-                : Math.Clamp(s.CpuFallC, 0, cpuRise);
-            int gpuFall = gpuRise >= FactoryFanReference.DisabledTransitionCelsius
-                ? FactoryFanReference.DisabledTransitionCelsius
-                : Math.Clamp(s.GpuFallC, 0, gpuRise);
-            int cpuRpm = Math.Clamp(s.CpuTargetRpm, 0, maxCpu);
-            int gpuRpm = Math.Clamp(s.GpuTargetRpm, 0, maxGpu);
-            byte counter = (byte)Math.Clamp(s.TransitionCounter, 1, 0xFF);
-            byte filterFlag = s.FilterEnabled ? (byte)1 : (byte)0;
+            if (s.CpuRiseC is < 0 or > FactoryFanReference.DisabledTransitionCelsius ||
+                s.CpuFallC is < 0 or > FactoryFanReference.DisabledTransitionCelsius ||
+                s.GpuRiseC is < 0 or > FactoryFanReference.DisabledTransitionCelsius ||
+                s.GpuFallC is < 0 or > FactoryFanReference.DisabledTransitionCelsius ||
+                s.CpuTargetRpm < 0 || s.CpuTargetRpm > maxCpu ||
+                s.GpuTargetRpm < 0 || s.GpuTargetRpm > maxGpu ||
+                s.TransitionCounter is < 1 or > 0xFF)
+            {
+                table132 = Array.Empty<byte>();
+                return false;
+            }
 
-            WriteStage(table132, stage, counter,
-                (byte)cpuRise, (byte)cpuFall,
-                (byte)gpuRise, (byte)gpuFall,
-                (ushort)cpuRpm, (ushort)gpuRpm, filterFlag);
+            // Preserve rising and falling thresholds independently (127°C rise does NOT imply 127°C fall).
+            byte filterFlag = s.FilterEnabled ? (byte)1 : (byte)0;
+            WriteStage(table132, stage, (byte)s.TransitionCounter,
+                (byte)s.CpuRiseC, (byte)s.CpuFallC,
+                (byte)s.GpuRiseC, (byte)s.GpuFallC,
+                (ushort)s.CpuTargetRpm, (ushort)s.GpuTargetRpm, filterFlag);
         }
 
-        // Stage 11 remains verbatim from immutableFactory.
+        // Verify the complete 132-byte table (including immutable Stage 11) round-trips cleanly.
+        if (!FactoryFanReference.TryDecodeLiveXramTable(table132, immutableFactory.WmiMode, immutableFactory.VariantBit, out _, out _))
+        {
+            table132 = Array.Empty<byte>();
+            return false;
+        }
         return true;
+    }
+
+    /// <summary>
+    /// Compiles a unified absolute-percentage cooling curve (0..100% of each fan's verified Max RPM)
+    /// into 11 editable native EC stages (0..10), distributing intermediate breakpoints across unused slots
+    /// and preserving internal CPU/GPU thermal offset from the factory reference.
+    /// </summary>
+    public static List<NativeEcStageConfig> CompileUnifiedCurve(
+        IReadOnlyList<FanControlPoint> unifiedPoints,
+        int leadInPercent,
+        int hysteresisCelsius,
+        int transitionCounter,
+        bool filterEnabled,
+        FactoryFanTable immutableFactory)
+    {
+        ArgumentNullException.ThrowIfNull(immutableFactory);
+        var pts = (unifiedPoints ?? Array.Empty<FanControlPoint>())
+            .OrderBy(p => p.TempC)
+            .Select(p => (TempC: Math.Clamp(p.TempC, 30, 105), Pct: Math.Clamp(p.BoostPercent, 0, 100)))
+            .ToList();
+
+        if (pts.Count == 0)
+        {
+            pts.Add((50, 25));
+            pts.Add((65, 50));
+            pts.Add((80, 75));
+            pts.Add((90, 100));
+        }
+
+        // Always preserve explicit user breakpoints, and distribute remaining slots (up to 10) across intervals.
+        var expanded = new List<(int TempC, int Pct)>(10);
+        if (pts.Count >= 10)
+        {
+            for (int i = 0; i < 10; i++)
+                expanded.Add(pts[i]);
+        }
+        else if (pts.Count == 1)
+        {
+            expanded.Add(pts[0]);
+        }
+        else
+        {
+            var temps = new SortedSet<int>(pts.Select(p => p.TempC));
+            int extraSlots = 10 - temps.Count;
+            if (extraSlots > 0)
+            {
+                int intervals = pts.Count - 1;
+                for (int i = 0; i < intervals && temps.Count < 10; i++)
+                {
+                    int t0 = pts[i].TempC, t1 = pts[i + 1].TempC;
+                    int perInterval = Math.Max(1, extraSlots / intervals + (i < extraSlots % intervals ? 1 : 0));
+                    for (int k = 1; k <= perInterval && temps.Count < 10; k++)
+                    {
+                        int mid = (int)Math.Round(t0 + (t1 - t0) * (k / (double)(perInterval + 1)));
+                        if (mid > t0 && mid < t1)
+                            temps.Add(mid);
+                    }
+                }
+            }
+            foreach (int t in temps.Take(10))
+            {
+                int pct = InterpolatePercent(pts, t);
+                if (expanded.Count > 0 && pct < expanded[^1].Pct)
+                    pct = expanded[^1].Pct;
+                expanded.Add((t, pct));
+            }
+        }
+
+        // Compute typical CPU-GPU threshold offset from the factory table so GPU triggers appropriately earlier.
+        int gpuOffsetSum = 0, gpuOffsetCount = 0;
+        for (int i = 0; i < immutableFactory.Stages.Count - 1; i++)
+        {
+            var fs = immutableFactory.Stages[i];
+            if (fs.CpuRiseC < FactoryFanReference.DisabledTransitionCelsius &&
+                fs.GpuRiseC < FactoryFanReference.DisabledTransitionCelsius)
+            {
+                gpuOffsetSum += Math.Max(0, fs.CpuRiseC - fs.GpuRiseC);
+                gpuOffsetCount++;
+            }
+        }
+        int gpuDeltaC = gpuOffsetCount > 0 ? (int)Math.Round(gpuOffsetSum / (double)gpuOffsetCount) : 6;
+        int hyst = Math.Clamp(hysteresisCelsius, 0, 10);
+        int counter = Math.Clamp(transitionCounter, 1, 0xFF);
+        int leadPct = Math.Clamp(leadInPercent, 0, 100);
+
+        var result = new List<NativeEcStageConfig>(11);
+        int lastPct = leadPct;
+        int prevCpuRise = 0;
+        int prevGpuRise = 0;
+        for (int stage = 0; stage <= 10; stage++)
+        {
+            int pct = stage == 0
+                ? leadPct
+                : (stage - 1 < expanded.Count ? expanded[stage - 1].Pct : lastPct);
+            pct = Math.Max(lastPct, pct);
+            lastPct = pct;
+
+            int cpuRpm = (int)Math.Round(immutableFactory.MaxCpuRpm * (pct / 100.0));
+            int gpuRpm = (int)Math.Round(immutableFactory.MaxGpuRpm * (pct / 100.0));
+
+            int cpuRise = stage < expanded.Count
+                ? expanded[stage].TempC
+                : FactoryFanReference.DisabledTransitionCelsius;
+            int gpuRise = cpuRise >= FactoryFanReference.DisabledTransitionCelsius
+                ? FactoryFanReference.DisabledTransitionCelsius
+                : Math.Clamp(cpuRise - gpuDeltaC, 30, cpuRise);
+
+            // Falling thresholds retreat relative to the temperature that entered this stage
+            // (previous stage rise), matching factory EC hysteresis semantics.
+            int cpuFall = stage == 0 ? 0 : Math.Max(0, prevCpuRise - hyst);
+            int gpuFall = stage == 0 ? 0 : Math.Max(0, prevGpuRise - hyst);
+
+            result.Add(new NativeEcStageConfig
+            {
+                CpuRiseC = cpuRise,
+                CpuFallC = cpuFall,
+                GpuRiseC = gpuRise,
+                GpuFallC = gpuFall,
+                CpuTargetRpm = cpuRpm,
+                GpuTargetRpm = gpuRpm,
+                TransitionCounter = counter,
+                FilterEnabled = filterEnabled
+            });
+
+            prevCpuRise = cpuRise;
+            prevGpuRise = gpuRise;
+        }
+        return result;
+    }
+
+    private static int InterpolatePercent(IReadOnlyList<(int TempC, int Pct)> pts, int tempC)
+    {
+        if (tempC <= pts[0].TempC) return pts[0].Pct;
+        if (tempC >= pts[^1].TempC) return pts[^1].Pct;
+        for (int i = 1; i < pts.Count; i++)
+        {
+            if (tempC <= pts[i].TempC)
+            {
+                int t0 = pts[i - 1].TempC, t1 = pts[i].TempC;
+                double f = t1 == t0 ? 0 : (tempC - t0) / (double)(t1 - t0);
+                return (int)Math.Round(pts[i - 1].Pct + (pts[i].Pct - pts[i - 1].Pct) * f);
+            }
+        }
+        return pts[^1].Pct;
     }
 
     public static bool IsSupportedHardware(PreySenseDriverBackend? backend, FanReferenceIdentity? identity, out string detail)
@@ -238,6 +388,11 @@ public static class NativeEcFanTableController
             detail = $"Invalid table length {compiled132.Length}.";
             return false;
         }
+        if (!FactoryFanReference.TryDecodeLiveXramTable(compiled132, 1, 0, out _, out string? decodeError))
+        {
+            detail = $"Invalid native EC fan table: {decodeError}";
+            return false;
+        }
 
         if (!backend!.TryReadIteEcXramByte(FanmAddress, out byte fanmBefore, out detail) || fanmBefore != expectedFanmMode)
         {
@@ -262,8 +417,8 @@ public static class NativeEcFanTableController
 
         if (!backend.TryWriteIteEcXramBytes(TableBaseAddress, compiled132[..WritableStageBytes], out detail))
         {
-            backend.TryWriteIteEcXramBytes(TableBaseAddress, beforeBytes.AsSpan(0, WritableStageBytes), out _);
-            detail = $"EC fan-table write failed; attempted rollback ({detail}).";
+            bool rbOk = TryVerifiedRollback(backend, beforeBytes);
+            detail = $"EC fan-table write failed ({detail}); rollback {(rbOk ? "verified" : "FAILED")}.";
             return false;
         }
 
@@ -271,23 +426,32 @@ public static class NativeEcFanTableController
         byte[] rb2 = new byte[TableSizeBytes];
         if (!backend.TryReadIteEcXramBytes(TableBaseAddress, rb1, out detail) ||
             !backend.TryReadIteEcXramBytes(TableBaseAddress, rb2, out detail) ||
-            !rb1.AsSpan(0, WritableStageBytes).SequenceEqual(compiled132[..WritableStageBytes]) ||
+            !rb1.AsSpan().SequenceEqual(compiled132) ||
             !rb1.AsSpan().SequenceEqual(rb2))
         {
-            backend.TryWriteIteEcXramBytes(TableBaseAddress, beforeBytes.AsSpan(0, WritableStageBytes), out _);
-            detail = "Coherent EC fan-table readback verification failed; rolled back.";
+            bool rbOk = TryVerifiedRollback(backend, beforeBytes);
+            detail = $"Coherent 132-byte EC fan-table readback verification failed; rollback {(rbOk ? "verified" : "FAILED")}.";
             return false;
         }
 
         if (!backend.TryReadIteEcXramByte(FanmAddress, out byte fanmAfter, out detail) || fanmAfter != expectedFanmMode)
         {
-            backend.TryWriteIteEcXramBytes(TableBaseAddress, beforeBytes.AsSpan(0, WritableStageBytes), out _);
-            detail = $"FANM changed during write (0x{fanmBefore:X2} -> 0x{fanmAfter:X2}); rolled back.";
+            bool rbOk = TryVerifiedRollback(backend, beforeBytes);
+            detail = $"FANM changed during write (0x{fanmBefore:X2} -> 0x{fanmAfter:X2}); rollback {(rbOk ? "verified" : "FAILED")}.";
             return false;
         }
 
         detail = "Native EC fan table applied and verified.";
         return true;
+    }
+
+    private static bool TryVerifiedRollback(PreySenseDriverBackend backend, byte[] beforeBytes)
+    {
+        if (!backend.TryWriteIteEcXramBytes(TableBaseAddress, beforeBytes.AsSpan(0, WritableStageBytes), out _))
+            return false;
+        byte[] rb = new byte[TableSizeBytes];
+        return backend.TryReadIteEcXramBytes(TableBaseAddress, rb, out _)
+            && rb.AsSpan(0, WritableStageBytes).SequenceEqual(beforeBytes.AsSpan(0, WritableStageBytes));
     }
 
     public static bool TryRestoreFactoryTableForActiveMode(
@@ -329,6 +493,24 @@ public static class NativeEcFanTableController
             return false;
         }
 
+        byte? expectedFanm = immutableFactory.WmiMode switch
+        {
+            5 => (byte)0,
+            4 => (byte)1,
+            1 => (byte)2,
+            0 => (byte)3,
+            6 => (byte)4,
+            _ => null
+        };
+        if (expectedFanm is byte expFanm)
+        {
+            if (!backend!.TryReadIteEcXramByte(FanmAddress, out byte fanmBefore, out detail) || fanmBefore != expFanm)
+            {
+                detail = $"FANM changed before restore (expected 0x{expFanm:X2}, got 0x{fanmBefore:X2}); skipped restore.";
+                return false;
+            }
+        }
+
         byte[] factoryBytes = EncodeFactoryTable(immutableFactory);
         if (!backend!.TryWriteIteEcXramBytes(TableBaseAddress, factoryBytes.AsSpan(0, WritableStageBytes), out detail))
             return false;
@@ -337,9 +519,16 @@ public static class NativeEcFanTableController
         if (!backend.TryReadIteEcXramBytes(TableBaseAddress, rb, out detail))
             return false;
 
-        if (!rb.AsSpan(0, WritableStageBytes).SequenceEqual(factoryBytes.AsSpan(0, WritableStageBytes)))
+        if (!rb.AsSpan().SequenceEqual(factoryBytes))
         {
             detail = "Factory EC fan-table restoration readback mismatch.";
+            return false;
+        }
+
+        if (expectedFanm is byte expFanmAfter &&
+            (!backend.TryReadIteEcXramByte(FanmAddress, out byte fanmAfter, out detail) || fanmAfter != expFanmAfter))
+        {
+            detail = $"FANM changed during restore (expected 0x{expFanmAfter:X2}, got 0x{fanmAfter:X2}).";
             return false;
         }
 

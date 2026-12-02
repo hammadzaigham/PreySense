@@ -1869,4 +1869,31 @@
   <data name="Native_Gpu_Rpm" xml:space="preserve">
     <value>GPU RPM</value>
   </data>
+  <data name="Artwork_NoReplacement" xml:space="preserve">
+    <value>未找到替换封面，已保留现有图片。</value>
+  </data>
+  <data name="Native_Active_Stage" xml:space="preserve">
+    <value>当前 EC 阶段：{0}</value>
+  </data>
+  <data name="Native_Coupled_Note" xml:space="preserve">
+    <value>阶段切换为联动机制：CPU 或 GPU 任一达到升温阈值即升档；两者均低于降温阈值时降档。</value>
+  </data>
+  <data name="Native_Immediate_Transition" xml:space="preserve">
+    <value>立即切换</value>
+  </data>
+  <data name="Native_Stage_Row_Format" xml:space="preserve">
+    <value>阶段 {0}</value>
+  </data>
+  <data name="Advanced_Settings" xml:space="preserve">
+    <value>高级设置</value>
+  </data>
+  <data name="Native_Unified_Speed" xml:space="preserve">
+    <value>风扇转速</value>
+  </data>
+  <data name="Native_Cpu_Target" xml:space="preserve">
+    <value>CPU 目标</value>
+  </data>
+  <data name="Native_Gpu_Target" xml:space="preserve">
+    <value>GPU 目标</value>
+  </data>
 </root>

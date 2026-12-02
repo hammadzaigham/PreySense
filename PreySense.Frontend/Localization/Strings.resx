@@ -1869,4 +1869,31 @@ Select Auto to re-enable the GPU without restarting.</value>
   <data name="Native_Gpu_Rpm" xml:space="preserve">
     <value>GPU RPM</value>
   </data>
+  <data name="Artwork_NoReplacement" xml:space="preserve">
+    <value>No replacement artwork found. Existing artwork was kept.</value>
+  </data>
+  <data name="Native_Active_Stage" xml:space="preserve">
+    <value>Active EC Stage: {0}</value>
+  </data>
+  <data name="Native_Coupled_Note" xml:space="preserve">
+    <value>Stage transitions are coupled: rising triggers when CPU or GPU reaches its threshold; falling triggers when both cool below theirs.</value>
+  </data>
+  <data name="Native_Immediate_Transition" xml:space="preserve">
+    <value>Immediate Transition</value>
+  </data>
+  <data name="Native_Stage_Row_Format" xml:space="preserve">
+    <value>Stage {0}</value>
+  </data>
+  <data name="Advanced_Settings" xml:space="preserve">
+    <value>Advanced settings</value>
+  </data>
+  <data name="Native_Unified_Speed" xml:space="preserve">
+    <value>Fan speed</value>
+  </data>
+  <data name="Native_Cpu_Target" xml:space="preserve">
+    <value>CPU target</value>
+  </data>
+  <data name="Native_Gpu_Target" xml:space="preserve">
+    <value>GPU target</value>
+  </data>
 </root>

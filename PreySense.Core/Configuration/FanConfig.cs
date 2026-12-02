@@ -157,6 +157,14 @@ namespace PreySense.Core.Configuration
         public FanPointConfig[]? GpuPoints { get; set; }
 
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public FanPointConfig[]? UnifiedNativePoints { get; set; }
+
+        public int NativeLeadInPercent { get; set; } = 0;
+        public int NativeHysteresisCelsius { get; set; } = FanCurveProfile.DefaultHysteresisCelsius;
+        public int NativeTransitionCounter { get; set; } = 0xFF;
+        public bool NativeFilterEnabled { get; set; } = true;
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public NativeEcStageConfig[]? NativeStages { get; set; }
 
         private FanStageConfig[]? _stages;
@@ -210,6 +218,11 @@ namespace PreySense.Core.Configuration
             LeadInGpuBoostPercent = LeadInGpuBoostPercent,
             CpuPoints = CpuPoints?.Select(p => p?.Clone()!).ToArray(),
             GpuPoints = GpuPoints?.Select(p => p?.Clone()!).ToArray(),
+            UnifiedNativePoints = UnifiedNativePoints?.Select(p => p?.Clone()!).ToArray(),
+            NativeLeadInPercent = NativeLeadInPercent,
+            NativeHysteresisCelsius = NativeHysteresisCelsius,
+            NativeTransitionCounter = NativeTransitionCounter,
+            NativeFilterEnabled = NativeFilterEnabled,
             NativeStages = NativeStages?.Select(s => s?.Copy()!).ToArray(),
             _stages = _stages?.Select(s => s?.Clone()!).ToArray()
         };

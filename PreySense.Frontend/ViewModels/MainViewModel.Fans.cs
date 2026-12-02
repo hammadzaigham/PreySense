@@ -93,8 +93,25 @@ public partial class MainViewModel
                     _hw.TryReadLiveEcFanTable(activeMode, resolved.VariantBit, out var liveTable, out string? liveDetail) &&
                     liveTable is not null)
                 {
-                    _liveEcTables[activeMode] = liveTable;
-                    AppLogger.Info($"Live EC fan table verified for mode 0x{activeMode:X2}: {liveDetail}.");
+                    var factoryRef = FactoryFanReference.GetTable(activeMode, resolved.VariantBit);
+                    byte[] liveBytes = NativeEcFanTableController.EncodeFactoryTable(liveTable);
+                    byte[] factoryBytes = NativeEcFanTableController.EncodeFactoryTable(factoryRef);
+                    bool matchesFactory = liveBytes.AsSpan().SequenceEqual(factoryBytes);
+                    _liveTableMatchesFactory = matchesFactory;
+                    if (matchesFactory)
+                    {
+                        _liveEcTables[activeMode] = liveTable;
+                    }
+                    else
+                    {
+                        // Detect a previously applied custom native table after restart; keep factory reference separate.
+                        lock (_fanControlGate)
+                        {
+                            _nativeEcTableApplied = true;
+                            _nativeEcTableMode = activeMode;
+                        }
+                    }
+                    AppLogger.Info($"Live EC fan table verified for mode 0x{activeMode:X2} (matchesFactory={matchesFactory}): {liveDetail}.");
                 }
                 _coolBoostSupported = coolSupported;
                 _coolBoostEnabled = coolEnabled;
@@ -319,7 +336,7 @@ public partial class MainViewModel
         var resolved = GetFanReferenceResolution();
         var identity = resolved.Identity ?? _cachedFanIdentity ?? new FanReferenceIdentity(null, null, null);
         var cal = GetValidFanCalibration(identity);
-        // Native EC table writes remain experimental. Production applies the existing boost path.
+        // Software diagnostics report the configured software backend; live Native EC ownership is applied below.
         var backend = resolved.HasVerifiedReference
             ? FanControlBackend.FactoryReferenceHeadroom
             : FanControlBackend.PercentageBoost;
@@ -349,8 +366,10 @@ public partial class MainViewModel
         lock (_fanControlGate)
         {
             bool custom = _runningFanProfile?.ControlMode == FanControlMode.Custom;
-            bool isNative = custom && _runningFanProfile?.CustomMethod == CustomFanControlMethod.NativeEc && _hw.IsNativeFanTableSupported;
-            var activeBackend = isNative ? FanControlBackend.NativeFanTable : backend;
+            bool isNativeActive = _nativeEcTableApplied && custom && _runningFanProfile?.CustomMethod == CustomFanControlMethod.NativeEc;
+            var activeBackend = isNativeActive ? FanControlBackend.NativeFanTable : backend;
+            string transport = isNativeActive ? "Native EC Table" : _hw.ActiveFanBoostTransport;
+            string restoreStatus = _nativeEcTableApplied ? "Modified live table active" : _lastNativeRestoreStatus;
             return new(_fanControllerState,
                 _runningFanProfile == null ? null : _runningFanProfileMode,
                 AppliedCpuFanPercent, AppliedGpuFanPercent,
@@ -374,13 +393,44 @@ public partial class MainViewModel
                 RpmEditorAvailable = resolved.HasVerifiedReference,
                 CoolBoostSupported = _coolBoostSupported,
                 CoolBoostEnabled = _coolBoostSupported ? _coolBoostEnabled : null,
-                NativeFanTableSupported = _hw.IsNativeFanTableSupported
+                NativeFanTableSupported = _hw.IsNativeFanTableSupported,
+                ActiveBoostTransport = transport,
+                LiveTableMatchesFactory = _liveTableMatchesFactory,
+                NativeRestorationStatus = restoreStatus
             };
         }
     }
 
     private bool _nativeEcTableApplied;
     private byte _nativeEcTableMode = 0xFF;
+    private bool _liveTableMatchesFactory = true;
+    private string _lastNativeRestoreStatus = "Factory default";
+
+    private bool TryRestoreFactoryFanTableIfOwned(byte mode)
+    {
+        if (!_nativeEcTableApplied)
+            return true;
+        if (_nativeEcTableMode != 0xFF && _nativeEcTableMode != mode)
+        {
+            // Mode already switched in firmware; EC reloaded the new mode's ROM table.
+            _nativeEcTableApplied = false;
+            _nativeEcTableMode = 0xFF;
+            _liveTableMatchesFactory = true;
+            _lastNativeRestoreStatus = "Mode switched (EC reloaded ROM)";
+            return true;
+        }
+        if (_hw.TryRestoreNativeEcFactoryTable(mode, GetFanReferenceResolution().VariantBit, out string detail))
+        {
+            _nativeEcTableApplied = false;
+            _nativeEcTableMode = 0xFF;
+            _liveTableMatchesFactory = true;
+            _lastNativeRestoreStatus = "Restored to factory";
+            return true;
+        }
+        _lastNativeRestoreStatus = $"Restore failed: {detail}";
+        AppLogger.Error($"Native EC factory restoration failed: {detail}");
+        return false;
+    }
 
     private bool RequiresFanTemperatures
     {
@@ -503,8 +553,8 @@ public partial class MainViewModel
         _sentMaxFanMode = false;
         _fanWriteFailed = false;
         _autoFanModeApplied = false;
-        _nativeEcTableMode = 0xFF;
         _fanControllerState = FanControllerState.Inactive;
+        // Preserve native table ownership across follower resets so mode/AC transitions can restore correctly.
         // Keep override ownership until hardware successfully returns to Auto.
     }
     private void ProcessFanCurves(HardwareTelemetry telemetry)
@@ -528,11 +578,7 @@ public partial class MainViewModel
             }
             if (_runningFanProfile.ControlMode == FanControlMode.Auto)
             {
-                if (_nativeEcTableApplied)
-                {
-                    _hw.TryRestoreNativeEcFactoryTable(mode, GetFanReferenceResolution().VariantBit, out _);
-                    _nativeEcTableApplied = false;
-                }
+                if (!TryRestoreFactoryFanTableIfOwned(mode)) { FanWriteFailed(); return; }
                 if (!_autoFanModeApplied)
                 {
                     // Auto hands control back to firmware; one failure pauses (no OEM reclaim retries).
@@ -547,11 +593,7 @@ public partial class MainViewModel
             }
             if (_runningFanProfile.ControlMode == FanControlMode.Max)
             {
-                if (_nativeEcTableApplied)
-                {
-                    _hw.TryRestoreNativeEcFactoryTable(mode, GetFanReferenceResolution().VariantBit, out _);
-                    _nativeEcTableApplied = false;
-                }
+                if (!TryRestoreFactoryFanTableIfOwned(mode)) { FanWriteFailed(); return; }
                 if (!_sentMaxFanMode)
                 {
                     _fanOverrideActive = true;
@@ -583,6 +625,8 @@ public partial class MainViewModel
                     }
                     _nativeEcTableApplied = true;
                     _nativeEcTableMode = mode;
+                    _liveTableMatchesFactory = false;
+                    _lastNativeRestoreStatus = "Modified live table active";
                     _fanOverrideActive = false;
                     _sentMaxFanMode = false;
                     _autoFanModeApplied = true;
@@ -592,11 +636,7 @@ public partial class MainViewModel
                 }
                 return;
             }
-            if (_nativeEcTableApplied)
-            {
-                _hw.TryRestoreNativeEcFactoryTable(mode, GetFanReferenceResolution().VariantBit, out _);
-                _nativeEcTableApplied = false;
-            }
+            if (!TryRestoreFactoryFanTableIfOwned(mode)) { FanWriteFailed(); return; }
             if (_runningFanProfile.ControlMode == FanControlMode.Custom && _runningFanProfile.UseSlider)
             {
                 int manualCpu = Math.Clamp(_runningFanProfile.ManualCpuBoostPercent, 0, 100);

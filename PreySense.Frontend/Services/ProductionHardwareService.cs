@@ -204,27 +204,69 @@ namespace PreySense.Frontend.Services
             return _wmi.SetFanControl(cpuMode);
         }
 
-        public bool IsDirectEcBoostSupported =>
-            PreySense.Mode.NativeEcFanTableController.IsSupportedHardware(
-                PreySense.Core.Hardware.CpuDriverRuntime.Backend,
-                _wmi.GetSystemIdentity(),
-                out _);
+        private readonly object _directEcGate = new();
+        private PreySense.Core.Hardware.PreySenseDriverBackend? _cachedDirectEcBackend;
+        private bool? _cachedDirectEcSupport;
+        private string _activeFanBoostTransport = "WMI Boost";
+
+        public bool IsDirectEcBoostSupported
+        {
+            get
+            {
+                var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
+                if (backend is null || !backend.IsInitialized)
+                {
+                    _cachedDirectEcSupport = null;
+                    _cachedDirectEcBackend = null;
+                    return false;
+                }
+                lock (_directEcGate)
+                {
+                    if (_cachedDirectEcSupport.HasValue && ReferenceEquals(_cachedDirectEcBackend, backend))
+                        return _cachedDirectEcSupport.Value;
+                    bool supported = PreySense.Mode.NativeEcFanTableController.IsSupportedHardware(
+                        backend, _wmi.GetSystemIdentity(), out _);
+                    _cachedDirectEcBackend = backend;
+                    _cachedDirectEcSupport = supported;
+                    return supported;
+                }
+            }
+        }
+
+        public string ActiveFanBoostTransport => _activeFanBoostTransport;
+        public long WmiFanSpeedCallCount => _wmi.WmiFanSpeedCallCount;
+        public long DirectEcBoostCallCount => _wmi.DirectEcBoostCallCount;
 
         public bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage)
         {
             byte cpu = (byte)Math.Clamp((int)cpuPercentage, 0, 100);
             byte gpu = (byte)Math.Clamp((int)gpuPercentage, 0, 100);
-            var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
-            if (PreySense.Mode.NativeEcFanTableController.IsSupportedHardware(backend, _wmi.GetSystemIdentity(), out _)
-                && _wmi.EnsureCustomFanBehavior()
-                && backend!.TryReadIteEcXramByte(0x0564, out byte flags, out _)
-                && (flags & 0x30) == 0x30
-                && backend.WritePhysicalByte(0xFE800549, cpu)
-                && backend.WritePhysicalByte(0xFE80054A, gpu))
+            if (IsDirectEcBoostSupported)
             {
-                _wmi.NoteDirectFanSpeeds(cpu, gpu);
-                return true;
+                var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
+                lock (_directEcGate)
+                {
+                    bool entered = _wmi.EnsureCustomFanBehavior();
+                    if (entered
+                        && backend is not null
+                        && backend.TryReadIteEcXramByte(0x0564, out byte flags, out _)
+                        && (flags & 0x30) == 0x30)
+                    {
+                        bool hasCached = _wmi.TryGetLastCustomSpeeds(out int lastCpu, out int lastGpu);
+                        bool cpuOk = (hasCached && lastCpu == cpu) || backend.WritePhysicalByte(0xFE800549, cpu);
+                        bool gpuOk = (hasCached && lastGpu == gpu) || backend.WritePhysicalByte(0xFE80054A, gpu);
+                        if (cpuOk && gpuOk)
+                        {
+                            _wmi.NoteDirectFanSpeeds(cpu, gpu);
+                            _activeFanBoostTransport = "Direct EC Boost (ERAM)";
+                            return true;
+                        }
+                    }
+                    // Direct EC path failed or firmware exited Custom bits; invalidate cached WMI state before fallback.
+                    _wmi.InvalidateFanTargets();
+                }
             }
+            _activeFanBoostTransport = "WMI Boost";
             return _wmi.SetFanControl(2, cpu, gpu);
         }
 

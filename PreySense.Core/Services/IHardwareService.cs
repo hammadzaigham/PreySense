@@ -77,6 +77,9 @@ namespace PreySense.Core.Services
             return false;
         }
         bool IsDirectEcBoostSupported => false;
+        string ActiveFanBoostTransport => "WMI Boost";
+        long WmiFanSpeedCallCount => 0;
+        long DirectEcBoostCallCount => 0;
         bool TryApplyNativeEcFanTable(byte wmiMode, ReadOnlySpan<byte> table132, out string detail)
         {
             detail = "Unsupported";

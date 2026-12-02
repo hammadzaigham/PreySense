@@ -1869,4 +1869,31 @@ Yeniden başlatmadan GPU'yu tekrar etkinleştirmek için Auto'yu seçin.</value>
   <data name="Native_Gpu_Rpm" xml:space="preserve">
     <value>GPU RPM</value>
   </data>
+  <data name="Artwork_NoReplacement" xml:space="preserve">
+    <value>Yeni görsel bulunamadı. Mevcut görsel korundu.</value>
+  </data>
+  <data name="Native_Active_Stage" xml:space="preserve">
+    <value>Etkin EC Aşaması: {0}</value>
+  </data>
+  <data name="Native_Coupled_Note" xml:space="preserve">
+    <value>Aşama geçişleri bağlıdır: CPU veya GPU eşiğe ulaştığında yükselir; her ikisi de altına indiğinde düşer.</value>
+  </data>
+  <data name="Native_Immediate_Transition" xml:space="preserve">
+    <value>Anında Geçiş</value>
+  </data>
+  <data name="Native_Stage_Row_Format" xml:space="preserve">
+    <value>Aşama {0}</value>
+  </data>
+  <data name="Advanced_Settings" xml:space="preserve">
+    <value>Gelişmiş ayarlar</value>
+  </data>
+  <data name="Native_Unified_Speed" xml:space="preserve">
+    <value>Fan hızı</value>
+  </data>
+  <data name="Native_Cpu_Target" xml:space="preserve">
+    <value>CPU hedefi</value>
+  </data>
+  <data name="Native_Gpu_Target" xml:space="preserve">
+    <value>GPU hedefi</value>
+  </data>
 </root>

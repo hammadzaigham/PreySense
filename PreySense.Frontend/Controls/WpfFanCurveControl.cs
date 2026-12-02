@@ -230,7 +230,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
             dc.DrawText(label, new(x - 10, plot.Bottom + 7));
         }
 
-        if (UseRpmMode && FactoryRpms.Length > 0)
+        if (FactoryRpms.Length > 0)
             DrawFactoryReference(dc, plot, labelColor);
 
         if (PointCount == 0) return;

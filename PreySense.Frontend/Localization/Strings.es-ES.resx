@@ -1869,4 +1869,31 @@ Selecciona Auto para volver a habilitar la GPU sin reiniciar.</value>
   <data name="Native_Gpu_Rpm" xml:space="preserve">
     <value>GPU RPM</value>
   </data>
+  <data name="Artwork_NoReplacement" xml:space="preserve">
+    <value>No se encontró una imagen de reemplazo. Se conservó la imagen actual.</value>
+  </data>
+  <data name="Native_Active_Stage" xml:space="preserve">
+    <value>Etapa EC activa: {0}</value>
+  </data>
+  <data name="Native_Coupled_Note" xml:space="preserve">
+    <value>Las transiciones de etapa están acopladas: sube si CPU o GPU alcanza su umbral; baja cuando ambos se enfrían por debajo del suyo.</value>
+  </data>
+  <data name="Native_Immediate_Transition" xml:space="preserve">
+    <value>Transición inmediata</value>
+  </data>
+  <data name="Native_Stage_Row_Format" xml:space="preserve">
+    <value>Etapa {0}</value>
+  </data>
+  <data name="Advanced_Settings" xml:space="preserve">
+    <value>Configuración avanzada</value>
+  </data>
+  <data name="Native_Unified_Speed" xml:space="preserve">
+    <value>Velocidad del ventilador</value>
+  </data>
+  <data name="Native_Cpu_Target" xml:space="preserve">
+    <value>Objetivo CPU</value>
+  </data>
+  <data name="Native_Gpu_Target" xml:space="preserve">
+    <value>Objetivo GPU</value>
+  </data>
 </root>

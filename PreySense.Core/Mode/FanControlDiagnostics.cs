@@ -43,4 +43,7 @@ public sealed record FanControlDiagnostics(
     public bool CoolBoostSupported { get; init; }
     public bool? CoolBoostEnabled { get; init; }
     public bool NativeFanTableSupported { get; init; }
+    public string ActiveBoostTransport { get; init; } = "WMI Boost";
+    public bool LiveTableMatchesFactory { get; init; } = true;
+    public string NativeRestorationStatus { get; init; } = "Not modified";
 }

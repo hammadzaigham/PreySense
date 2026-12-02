@@ -69,8 +69,37 @@ public sealed class FanCurveProfile
     public int LeadInGpuBoostPercent { get; set; } = 0;
     public List<FanControlPoint> CpuPoints { get; set; } = CreateGenericPoints();
     public List<FanControlPoint> GpuPoints { get; set; } = CreateGenericPoints();
+    public List<FanControlPoint>? UnifiedNativePoints { get; set; }
+    public int NativeLeadInPercent { get; set; } = 0;
+    public int NativeHysteresisCelsius { get; set; } = DefaultHysteresisCelsius;
+    public int NativeTransitionCounter { get; set; } = 0xFF;
+    public bool NativeFilterEnabled { get; set; } = true;
     public List<NativeEcStageConfig>? NativeStages { get; set; }
     public FanStage[] Stages { get; set; } = DefaultRequestStages(1);
+
+    public static List<FanControlPoint> CreateDefaultUnifiedNativePoints(FactoryFanTable? factory)
+    {
+        if (factory is not null && factory.MaxCpuRpm > 0)
+        {
+            var pts = new List<FanControlPoint>();
+            for (int i = 0; i < factory.Stages.Count - 1; i++)
+            {
+                int rise = factory.Stages[i].CpuRiseC;
+                if (rise >= FactoryFanReference.DisabledTransitionCelsius) break;
+                int nextRpm = factory.Stages[i + 1].CpuTargetRpm;
+                int pct = Math.Clamp((int)Math.Round(nextRpm * 100.0 / factory.MaxCpuRpm), 0, 100);
+                pts.Add(new FanControlPoint { TempC = Math.Clamp(rise, 30, 105), BoostPercent = pct });
+            }
+            if (pts.Count > 0) return pts;
+        }
+        return
+        [
+            new FanControlPoint { TempC = 50, BoostPercent = 25 },
+            new FanControlPoint { TempC = 65, BoostPercent = 50 },
+            new FanControlPoint { TempC = 80, BoostPercent = 75 },
+            new FanControlPoint { TempC = 90, BoostPercent = 100 }
+        ];
+    }
 
     public static List<NativeEcStageConfig> CreateDefaultNativeStages(FactoryFanTable? factory)
     {
@@ -180,6 +209,11 @@ public sealed class FanCurveProfile
         LeadInGpuBoostPercent = LeadInGpuBoostPercent,
         CpuPoints = CpuPoints.Select(p => p.Copy()).ToList(),
         GpuPoints = GpuPoints.Select(p => p.Copy()).ToList(),
+        UnifiedNativePoints = UnifiedNativePoints?.Select(p => p.Copy()).ToList(),
+        NativeLeadInPercent = NativeLeadInPercent,
+        NativeHysteresisCelsius = NativeHysteresisCelsius,
+        NativeTransitionCounter = NativeTransitionCounter,
+        NativeFilterEnabled = NativeFilterEnabled,
         NativeStages = NativeStages?.Select(s => s.Copy()).ToList(),
         Stages = Clone(Stages)
     };
@@ -464,6 +498,15 @@ public static class FanCurveStorage
                 profile.NativeStages = nativeStages.Where(s => s is not null).Select(s => s.Copy()).ToList();
             else if (factoryTable is not null)
                 profile.NativeStages = FanCurveProfile.CreateDefaultNativeStages(factoryTable);
+
+            if (fanMode.UnifiedNativePoints is { Length: > 0 } unifiedPts)
+                profile.UnifiedNativePoints = unifiedPts.Where(p => p is not null).Select(p => p.ToControlPoint()).ToList();
+            else
+                profile.UnifiedNativePoints = FanCurveProfile.CreateDefaultUnifiedNativePoints(factoryTable);
+            profile.NativeLeadInPercent = Math.Clamp(fanMode.NativeLeadInPercent, 0, 100);
+            profile.NativeHysteresisCelsius = Math.Clamp(fanMode.NativeHysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
+            profile.NativeTransitionCounter = Math.Clamp(fanMode.NativeTransitionCounter, 1, 0xFF);
+            profile.NativeFilterEnabled = fanMode.NativeFilterEnabled;
         }
         catch (Exception ex)
         {
@@ -499,6 +542,11 @@ public static class FanCurveStorage
             fanMode.LeadInGpuBoostPercent = saved.LeadInGpuBoostPercent;
             fanMode.CpuPoints = saved.CpuPoints.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();
             fanMode.GpuPoints = saved.GpuPoints.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();
+            fanMode.UnifiedNativePoints = saved.UnifiedNativePoints?.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();
+            fanMode.NativeLeadInPercent = saved.NativeLeadInPercent;
+            fanMode.NativeHysteresisCelsius = saved.NativeHysteresisCelsius;
+            fanMode.NativeTransitionCounter = saved.NativeTransitionCounter;
+            fanMode.NativeFilterEnabled = saved.NativeFilterEnabled;
             fanMode.NativeStages = saved.NativeStages?.Select(s => s.Copy()).ToArray();
             fanMode.Stages = null;
         });

@@ -1869,4 +1869,31 @@
   <data name="Native_Gpu_Rpm" xml:space="preserve">
     <value>GPU RPM</value>
   </data>
+  <data name="Artwork_NoReplacement" xml:space="preserve">
+    <value>बदलने के लिए कोई चित्र नहीं मिला। मौजूदा चित्र रखा गया है।</value>
+  </data>
+  <data name="Native_Active_Stage" xml:space="preserve">
+    <value>सक्रिय EC चरण: {0}</value>
+  </data>
+  <data name="Native_Coupled_Note" xml:space="preserve">
+    <value>चरण परिवर्तन युग्मित हैं: CPU या GPU के सीमा पर पहुँचने पर गति बढ़ती है; दोनों के नीचे ठंडा होने पर कम होती है।</value>
+  </data>
+  <data name="Native_Immediate_Transition" xml:space="preserve">
+    <value>तत्काल परिवर्तन</value>
+  </data>
+  <data name="Native_Stage_Row_Format" xml:space="preserve">
+    <value>चरण {0}</value>
+  </data>
+  <data name="Advanced_Settings" xml:space="preserve">
+    <value>उन्नत सेटिंग्स</value>
+  </data>
+  <data name="Native_Unified_Speed" xml:space="preserve">
+    <value>फ़ैन की गति</value>
+  </data>
+  <data name="Native_Cpu_Target" xml:space="preserve">
+    <value>CPU लक्ष्य</value>
+  </data>
+  <data name="Native_Gpu_Target" xml:space="preserve">
+    <value>GPU लक्ष्य</value>
+  </data>
 </root>
