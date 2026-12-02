@@ -1939,4 +1939,28 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Fan_Compass_Projection" xml:space="preserve">
     <value>Consignes lors du réchauffement du capteur sélectionné, l’autre capteur restant froid. La vitesse réelle dépend des deux capteurs et du palier actuel.</value>
   </data>
+  <data name="Cooling_Level" xml:space="preserve">
+    <value>Niveau de refroidissement</value>
+  </data>
+  <data name="Fan_Cpu_Trigger" xml:space="preserve">
+    <value>Seuil CPU</value>
+  </data>
+  <data name="Fan_Gpu_Trigger" xml:space="preserve">
+    <value>Seuil GPU</value>
+  </data>
+  <data name="Fan_Targets_Format" xml:space="preserve">
+    <value>CPU: {0:N0} RPM · GPU: {1:N0} RPM</value>
+  </data>
+  <data name="Fan_Custom_Level" xml:space="preserve">
+    <value>Personnalisé</value>
+  </data>
+  <data name="Software_Legacy_Cooling_Note" xml:space="preserve">
+    <value>Ce profil conserve le comportement enregistré du CPU et du GPU jusqu’à la modification de la courbe de refroidissement.</value>
+  </data>
+  <data name="Native_Rising_Temperature" xml:space="preserve">
+    <value>Montée</value>
+  </data>
+  <data name="Native_Falling_Temperature" xml:space="preserve">
+    <value>Descente</value>
+  </data>
 </root>

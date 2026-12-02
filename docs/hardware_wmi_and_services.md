@@ -190,6 +190,10 @@ An elevated PHN16S-71 run on December 2, 2026 compared the published v3.3.2 exec
 
 The D0 observations occurred around 1.4–2.7 seconds after startup. Both builds returned to D3 and stayed there in the remaining samples. This single run establishes that a brief D0 state was observable during startup. It cannot attribute the transition to a specific startup call or establish that shorter wakes never occur. The process counter recorded no additional CPU time for v3.3.3 in the final window. The run did not measure hardware transaction counts, telemetry freshness, or lighting restoration.
 
+Startup traces found two paths into the NVIDIA control-panel library during ordinary initialization. GPU display discovery and its background refresh called the DDS availability probe, which initializes NvCpl before reading display status. The power-cap availability getter could also call that probe. Passive discovery now checks the Windows D0 state first and retains known DDS state while asleep. The availability getter uses cached capabilities. Explicit GPU operations and first-time factory calibration retain their live discovery behavior.
+
+An elevated follow-up compared `986c277` and `3e29ddb` with identical saved factory profiles and the existing 70 W GPU baseline. Both started in D3, using Windows PnP power data and process module enumeration. In 15 samples, the baseline reported D0 once at 1.57 s with NvCpl loaded. The candidate reported D0 at 1.53 s and 2.69 s with NvCpl absent. At 3.82 s, the candidate reported D3 and NvCpl was present. Both remained in D3 through the final sample at approximately 16 s. The guard eliminates the unconditional DDS probe while asleep, but this launch still reached D0 before NvCpl loaded. The initiating operation remains unisolated.
+
 ### EC temperature accuracy
 
 In the PHN16S-71 probe archive, `nativeFanTable.status` describes discovery of Acer's WMI fan-table methods. The separate `liveEcXram` section records the direct EC read. On the test unit, WMI fan-table discovery returned unsupported while two EC table reads matched and WMI reported Balanced before and after capture.

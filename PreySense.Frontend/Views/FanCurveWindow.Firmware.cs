@@ -1,5 +1,4 @@
 using System.Windows;
-using PreySense.Core.Configuration;
 using PreySense.Frontend.Controls;
 using PreySense.Frontend.Services;
 using PreySense.Mode;
@@ -62,8 +61,6 @@ public partial class FanCurveWindow
         if (NativeStageGraph is null) return;
         bool gpu = NativeFanTabs.SelectedIndex == 1;
         NativeStageGraph.IsGpu = gpu;
-        NativeCpuTemperatureRow.Visibility = NativeCpuTargetRow.Visibility = gpu ? Visibility.Collapsed : Visibility.Visible;
-        NativeGpuTemperatureRow.Visibility = NativeGpuTargetRow.Visibility = gpu ? Visibility.Visible : Visibility.Collapsed;
         var stages = _profile.NativeStages;
         var authority = VerifiedFanAuthority;
         int authorityMaxCpu = authority.SelectableMaxCpuRpm > 0 ? authority.SelectableMaxCpuRpm : factory?.MaxCpuRpm ?? 0;
@@ -82,34 +79,28 @@ public partial class FanCurveWindow
 
         bool wasLoading = _loading;
         _loading = true;
-        if (NativeLinkedTargets is not null)
-            NativeLinkedTargets.IsChecked = ConfigurationService.Instance.GetCurrent().Fans.FirmwareLinkedTargets;
         bool selected = canEdit && count > 0;
         NativeCpuTemperatureRow.IsEnabled = NativeGpuTemperatureRow.IsEnabled = selected;
-        NativeCpuTargetRow.IsEnabled = NativeGpuTargetRow.IsEnabled = selected;
+        NativeCoolingLevelRow.IsEnabled = selected;
         RemoveNativePointButton.IsEnabled = selected;
         if (selected)
         {
             var before = stages![_selectedNativeStage - 1];
             var stage = stages[_selectedNativeStage];
-            var minimum = NativeMinimumTargets(factory!, before);
             NativeCpuTemperatureRow.Value = before.CpuRiseC;
             NativeGpuTemperatureRow.Value = before.GpuRiseC;
-            NativeCpuTargetRow.Minimum = minimum.Cpu;
-            NativeGpuTargetRow.Minimum = minimum.Gpu;
-            NativeCpuTargetRow.Maximum = authorityMaxCpu;
-            NativeGpuTargetRow.Maximum = authorityMaxGpu;
-            NativeCpuTargetRow.Value = Math.Clamp(stage.CpuTargetRpm, minimum.Cpu, authorityMaxCpu);
-            NativeGpuTargetRow.Value = Math.Clamp(stage.GpuTargetRpm, minimum.Gpu, authorityMaxGpu);
+            var level = ExactNativeCoolingLevel(factory!, before, stage);
+            NativeCoolingLevelRow.Value = level ?? double.NaN;
+            NativeCoolingLevelRow.ToolTip = level is null ? LocalizationService.Get("Fan_Custom_Level") : null;
+            NativeTargetReadings.Text = LocalizationService.Format("Fan_Targets_Format", stage.CpuTargetRpm, stage.GpuTargetRpm);
+        }
+        else
+        {
+            NativeCoolingLevelRow.Value = double.NaN;
+            NativeCoolingLevelRow.ToolTip = null;
+            NativeTargetReadings.Text = string.Empty;
         }
         _loading = wasLoading;
-    }
-
-    private void NativeLinkedTargets_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_loading || _applying || NativeLinkedTargets is null) return;
-        bool linked = NativeLinkedTargets.IsChecked == true;
-        ConfigurationService.Instance.Update(cfg => cfg.Fans.FirmwareLinkedTargets = linked);
     }
 
     private void SelectNativeStage(int stage)
@@ -123,8 +114,7 @@ public partial class FanCurveWindow
     {
         NativeCpuTemperatureRow?.CommitText();
         NativeGpuTemperatureRow?.CommitText();
-        NativeCpuTargetRow?.CommitText();
-        NativeGpuTargetRow?.CommitText();
+        NativeCoolingLevelRow?.CommitText();
     }
 
     private static void SetNativeTrigger(IReadOnlyList<NativeEcStageConfig> stages, int index, bool gpu, int requested)
@@ -148,15 +138,39 @@ public partial class FanCurveWindow
         }
     }
 
-    internal static (int Cpu, int Gpu) NativeTargetsAfterDelta(
-        int cpu, int gpu, bool editGpu, bool linked, int delta, int maxCpu, int maxGpu, int minCpu = 0, int minGpu = 0)
+    internal static (int Cpu, int Gpu) NativeTargetsForLevel(
+        int level, int maxCpu, int maxGpu, int minCpu = 0, int minGpu = 0)
     {
-        if (!linked)
-            return editGpu ? (cpu, Math.Clamp(gpu + delta, minGpu, maxGpu)) : (Math.Clamp(cpu + delta, minCpu, maxCpu), gpu);
-        int minimum = Math.Max(minCpu - cpu, minGpu - gpu);
-        int maximum = Math.Min(maxCpu - cpu, maxGpu - gpu);
-        int appliedDelta = minimum <= maximum ? Math.Clamp(delta, minimum, maximum) : 0;
-        return (cpu + appliedDelta, gpu + appliedDelta);
+        level = Math.Clamp(level, 0, 100);
+        return (Math.Clamp(Interpolate(0, maxCpu, level / 100.0), minCpu, maxCpu),
+            Math.Clamp(Interpolate(0, maxGpu, level / 100.0), minGpu, maxGpu));
+    }
+
+    private (int Cpu, int Gpu) NativeMaximumTargets(FactoryFanTable factory)
+    {
+        var authority = VerifiedFanAuthority;
+        return (authority.SelectableMaxCpuRpm > 0 ? Math.Min(authority.SelectableMaxCpuRpm, factory.MaxCpuRpm) : factory.MaxCpuRpm,
+            authority.SelectableMaxGpuRpm > 0 ? Math.Min(authority.SelectableMaxGpuRpm, factory.MaxGpuRpm) : factory.MaxGpuRpm);
+    }
+
+    private static int NativeLevelForTarget(int rpm, int maximum) =>
+        maximum > 0 ? Math.Clamp((int)Math.Round(rpm * 100.0 / maximum), 0, 100) : 0;
+
+    private int? ExactNativeCoolingLevel(FactoryFanTable factory, NativeEcStageConfig entry, NativeEcStageConfig stage)
+    {
+        var (maxCpu, maxGpu) = NativeMaximumTargets(factory);
+        var (minCpu, minGpu) = NativeMinimumTargets(factory, entry);
+        int level = Math.Min(NativeLevelForTarget(stage.CpuTargetRpm, maxCpu), NativeLevelForTarget(stage.GpuTargetRpm, maxGpu));
+        var expected = NativeTargetsForLevel(level, maxCpu, maxGpu, Math.Min(minCpu, maxCpu), Math.Min(minGpu, maxGpu));
+        return expected == (stage.CpuTargetRpm, stage.GpuTargetRpm) ? level : null;
+    }
+
+    private void ApplyNativeCoolingLevel(FactoryFanTable factory, NativeEcStageConfig entry, NativeEcStageConfig stage, int level)
+    {
+        var (maxCpu, maxGpu) = NativeMaximumTargets(factory);
+        var (minCpu, minGpu) = NativeMinimumTargets(factory, entry);
+        (stage.CpuTargetRpm, stage.GpuTargetRpm) =
+            NativeTargetsForLevel(level, maxCpu, maxGpu, Math.Min(minCpu, maxCpu), Math.Min(minGpu, maxGpu));
     }
 
     private (int Cpu, int Gpu) NativeMinimumTargets(FactoryFanTable factory, NativeEcStageConfig entry)
@@ -181,18 +195,13 @@ public partial class FanCurveWindow
             SetNativeTrigger(stages, _selectedNativeStage, false, (int)NativeCpuTemperatureRow.Value);
         else if (ReferenceEquals(sender, NativeGpuTemperatureRow))
             SetNativeTrigger(stages, _selectedNativeStage, true, (int)NativeGpuTemperatureRow.Value);
-        else
+        else if (ReferenceEquals(sender, NativeCoolingLevelRow) && double.IsFinite(NativeCoolingLevelRow.Value))
         {
-            bool gpu = ReferenceEquals(sender, NativeGpuTargetRow);
-            int delta = gpu ? (int)NativeGpuTargetRow.Value - stage.GpuTargetRpm : (int)NativeCpuTargetRow.Value - stage.CpuTargetRpm;
-            if (delta == 0) return;
-            var authority = VerifiedFanAuthority;
-            int maxCpu = Math.Max(authority.SelectableMaxCpuRpm > 0 ? authority.SelectableMaxCpuRpm : factory.MaxCpuRpm, stage.CpuTargetRpm);
-            int maxGpu = Math.Max(authority.SelectableMaxGpuRpm > 0 ? authority.SelectableMaxGpuRpm : factory.MaxGpuRpm, stage.GpuTargetRpm);
-            var minimum = NativeMinimumTargets(factory, stages[_selectedNativeStage - 1]);
-            (stage.CpuTargetRpm, stage.GpuTargetRpm) = NativeTargetsAfterDelta(stage.CpuTargetRpm, stage.GpuTargetRpm,
-                gpu, NativeLinkedTargets.IsChecked == true, delta, maxCpu, maxGpu, minimum.Cpu, minimum.Gpu);
+            int level = (int)Math.Round(NativeCoolingLevelRow.Value);
+            if (ExactNativeCoolingLevel(factory, stages[_selectedNativeStage - 1], stage) == level) return;
+            ApplyNativeCoolingLevel(factory, stages[_selectedNativeStage - 1], stage, level);
         }
+        else return;
         FinishNativeStageEdit();
     }
 
@@ -208,12 +217,9 @@ public partial class FanCurveWindow
         }
         else
         {
-            var authority = VerifiedFanAuthority;
-            int maxCpu = Math.Max(authority.SelectableMaxCpuRpm > 0 ? authority.SelectableMaxCpuRpm : factory.MaxCpuRpm, startCpu);
-            int maxGpu = Math.Max(authority.SelectableMaxGpuRpm > 0 ? authority.SelectableMaxGpuRpm : factory.MaxGpuRpm, startGpu);
-            var minimum = NativeMinimumTargets(factory, stages[index - 1]);
-            (stages[index].CpuTargetRpm, stages[index].GpuTargetRpm) = NativeTargetsAfterDelta(startCpu, startGpu,
-                gpu, NativeLinkedTargets.IsChecked == true, delta, maxCpu, maxGpu, minimum.Cpu, minimum.Gpu);
+            var (maxCpu, maxGpu) = NativeMaximumTargets(factory);
+            int level = NativeLevelForTarget((gpu ? startGpu : startCpu) + delta, gpu ? maxGpu : maxCpu);
+            ApplyNativeCoolingLevel(factory, stages[index - 1], stages[index], level);
         }
         FinishNativeStageEdit();
     }

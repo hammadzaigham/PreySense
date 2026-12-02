@@ -163,6 +163,9 @@ namespace PreySense.Core.Configuration
         public FanPointConfig[]? GpuPoints { get; set; }
 
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public SoftwareCoolingPoint[]? SoftwareCoolingPoints { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public FanPointConfig[]? UnifiedNativePoints { get; set; }
 
         public int NativeLeadInPercent { get; set; } = 0;
@@ -215,6 +218,7 @@ namespace PreySense.Core.Configuration
             LeadInGpuBoostPercent = LeadInGpuBoostPercent,
             CpuPoints = CpuPoints?.Select(p => p?.Clone()!).ToArray(),
             GpuPoints = GpuPoints?.Select(p => p?.Clone()!).ToArray(),
+            SoftwareCoolingPoints = SoftwareCoolingPoints?.Select(point => point?.Copy()!).ToArray(),
             UnifiedNativePoints = UnifiedNativePoints?.Select(p => p?.Clone()!).ToArray(),
             NativeLeadInPercent = NativeLeadInPercent,
             NativeHysteresisCelsius = NativeHysteresisCelsius,

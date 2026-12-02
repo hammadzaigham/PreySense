@@ -23,20 +23,26 @@
                             <ColumnDefinition Width="88"/>
                             <ColumnDefinition Width="56"/>
                             <ColumnDefinition Width="56"/>
-                            <ColumnDefinition Width="56"/>
-                            <ColumnDefinition Width="56"/>
                             <ColumnDefinition Width="72"/>
+                            <ColumnDefinition Width="56"/>
+                            <ColumnDefinition Width="56"/>
                             <ColumnDefinition Width="72"/>
                             <ColumnDefinition Width="152"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Grid.Column="0" Text="{loc:Translate Native_Stage_Header}" />
-                        <TextBlock Grid.Column="1" Text="{loc:Translate Native_Cpu_Rise}" TextAlignment="Right" ToolTip="{loc:Translate Native_Coupled_Note}" />
-                        <TextBlock Grid.Column="2" Text="{loc:Translate Native_Cpu_Fall}" TextAlignment="Right" ToolTip="{loc:Translate Native_Coupled_Note}" />
-                        <TextBlock Grid.Column="3" Text="{loc:Translate Native_Gpu_Rise}" TextAlignment="Right" ToolTip="{loc:Translate Native_Coupled_Note}" />
-                        <TextBlock Grid.Column="4" Text="{loc:Translate Native_Gpu_Fall}" TextAlignment="Right" ToolTip="{loc:Translate Native_Coupled_Note}" />
-                        <TextBlock Grid.Column="5" Text="{loc:Translate Native_Cpu_Rpm}" TextAlignment="Right" />
-                        <TextBlock Grid.Column="6" Text="{loc:Translate Native_Gpu_Rpm}" TextAlignment="Right" />
-                        <TextBlock Grid.Column="7" Text="{loc:Translate Native_Transition_Counter}" TextAlignment="Right" />
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <TextBlock Grid.Column="1" Grid.ColumnSpan="3" Text="CPU" HorizontalAlignment="Center" FontWeight="SemiBold"/>
+                        <TextBlock Grid.Column="4" Grid.ColumnSpan="3" Text="GPU" HorizontalAlignment="Center" FontWeight="SemiBold"/>
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="{loc:Translate Native_Stage_Header}"/>
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{loc:Translate Native_Rising_Temperature}" TextAlignment="Right"/>
+                        <TextBlock Grid.Row="1" Grid.Column="2" Text="{loc:Translate Native_Falling_Temperature}" TextAlignment="Right"/>
+                        <TextBlock Grid.Row="1" Grid.Column="3" Text="RPM" TextAlignment="Right"/>
+                        <TextBlock Grid.Row="1" Grid.Column="4" Text="{loc:Translate Native_Rising_Temperature}" TextAlignment="Right"/>
+                        <TextBlock Grid.Row="1" Grid.Column="5" Text="{loc:Translate Native_Falling_Temperature}" TextAlignment="Right"/>
+                        <TextBlock Grid.Row="1" Grid.Column="6" Text="RPM" TextAlignment="Right"/>
+                        <TextBlock Grid.Row="1" Grid.Column="7" Text="{loc:Translate Native_Transition_Delay}" TextAlignment="Right"/>
                     </Grid>
                     <ListBox x:Name="NativeStageList"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -98,9 +104,9 @@
                                         <ColumnDefinition Width="88"/>
                                         <ColumnDefinition Width="56"/>
                                         <ColumnDefinition Width="56"/>
-                                        <ColumnDefinition Width="56"/>
-                                        <ColumnDefinition Width="56"/>
                                         <ColumnDefinition Width="72"/>
+                                        <ColumnDefinition Width="56"/>
+                                        <ColumnDefinition Width="56"/>
                                         <ColumnDefinition Width="72"/>
                                         <ColumnDefinition Width="152"/>
                                     </Grid.ColumnDefinitions>
@@ -132,9 +138,9 @@
                                     </StackPanel>
                                     <TextBlock Grid.Column="1" Text="{Binding CpuRiseText}" TextAlignment="Right" VerticalAlignment="Center"/>
                                     <TextBlock Grid.Column="2" Text="{Binding CpuFallText}" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                    <TextBlock Grid.Column="3" Text="{Binding GpuRiseText}" TextAlignment="Right" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="4" Text="{Binding GpuFallText}" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                    <TextBlock Grid.Column="5" Text="{Binding CpuRpmText}" TextAlignment="Right" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="4" Text="{Binding GpuRiseText}" TextAlignment="Right" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="5" Text="{Binding GpuFallText}" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding CpuRpmText}" TextAlignment="Right" VerticalAlignment="Center"/>
                                     <TextBlock Grid.Column="6" Text="{Binding GpuRpmText}" TextAlignment="Right" VerticalAlignment="Center"/>
                                     <TextBlock Grid.Column="7" Text="{Binding CounterText}" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
                                 </Grid>
@@ -151,14 +157,14 @@
                     </UniformGrid>
                     <StackPanel Margin="0,8,0,0" ToolTip="{loc:Translate Native_Transition_Delay_Tooltip}">
                         <Grid Margin="0,0,0,4">
-                            <TextBlock Text="{loc:Translate Native_Transition_Counter}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
+                            <TextBlock Text="{loc:Translate Native_Transition_Delay}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
                             <TextBlock x:Name="NativeTransitionDelayText" Text="{loc:Translate Off}" Style="{DynamicResource SettingValueStyle}"/>
                         </Grid>
                         <Slider x:Name="NativeTransitionDelaySlider" Minimum="0" Maximum="254" SmallChange="1" LargeChange="10"
                                 TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
                                 loc:SliderDebounce.DraftValueChanged="NativeTransitionDelaySlider_DraftValueChanged"
                                 ValueChanged="NativeTransitionDelaySlider_ValueChanged"
-                                AutomationProperties.Name="{loc:Translate Native_Transition_Counter}"
+                                AutomationProperties.Name="{loc:Translate Native_Transition_Delay}"
                                 AutomationProperties.AutomationId="Fans.NativeTransitionDelaySlider"/>
                     </StackPanel>
                 </StackPanel>

@@ -41,6 +41,8 @@ public sealed class FanCurveFollower
     {
         if (profile is null) return 0;
         int temp = Math.Clamp(temperatureC, 0, 125);
+        if (profile.SoftwareCoolingPoints is { Count: > 0 } shared)
+            return EvaluateCoolingDemandAtTemperature(shared, temp, gpu);
         if (absoluteOfMaxRpm && factoryTable is not null)
             return factoryTable.EstimateAbsoluteBoostPercent(EvaluateAbsoluteRpm(profile, temp, gpu, factoryTable), gpu);
         var points = profile.GetPoints(gpu);
@@ -66,6 +68,13 @@ public sealed class FanCurveFollower
         FactoryFanTable factoryTable,
         bool absoluteOfMaxRpm = false)
     {
+        if (profile.SoftwareCoolingPoints is { Count: > 0 } shared)
+        {
+            int demand = EvaluateCoolingDemandAtTemperature(shared, temperatureC, gpu);
+            return absoluteOfMaxRpm
+                ? factoryTable.EstimateAbsoluteTargetRpm(demand, gpu)
+                : factoryTable.EstimateTargetRpmAtTemperature(temperatureC, demand, gpu);
+        }
         if (absoluteOfMaxRpm)
             return EvaluateAbsoluteRpm(profile, Math.Clamp(temperatureC, 0, 125), gpu, factoryTable);
         int boost = EvaluateBoostAtTemperature(profile, temperatureC, gpu, factoryTable);
@@ -104,7 +113,7 @@ public sealed class FanCurveFollower
         return (int)Math.Round(rpm + (GetAbsolutePointTarget(right, gpu, factory) - rpm) * fraction);
     }
 
-    /// <summary>Evaluates dynamic independent CPU/GPU control point curves (linear or stepped) with configurable hysteresis and decrease delay.</summary>
+    /// <summary>Evaluates shared Software cooling, with independent control retained for saved legacy profiles.</summary>
     public (int CpuPercent, int GpuPercent, int Stage) EvaluateProfile(
         int cpuTemp,
         int gpuTemp,
@@ -120,6 +129,21 @@ public sealed class FanCurveFollower
 
         int actualCpu = Math.Clamp(cpuTemp, 0, 125);
         int actualGpu = Math.Clamp(gpuTemp is > 0 and <= 125 ? gpuTemp : cpuTemp, 0, 125);
+
+        if (profile.SoftwareCoolingPoints is { Count: > 0 } shared)
+        {
+            int cpuTempWithHysteresis = UpdateEffectiveTemp(actualCpu, ref _cpuEffectiveTemp, clampedHyst);
+            int gpuTempWithHysteresis = UpdateEffectiveTemp(actualGpu, ref _gpuEffectiveTemp, clampedHyst);
+            int cpuDemand = EvaluateCoolingDemandAtTemperature(shared, cpuTempWithHysteresis, false, out int cpuPoint);
+            int gpuDemand = EvaluateCoolingDemandAtTemperature(shared, gpuTempWithHysteresis, true, out int gpuPoint);
+            int demand = Math.Max(cpuDemand, gpuDemand);
+            int boost = ApplyDecreaseDelay(demand, delaySeconds, effectiveNow, ref _cpuLastAppliedBoost, ref _cpuDecreasePendingSinceMs);
+            int stage = cpuDemand == gpuDemand ? Math.Max(cpuPoint, gpuPoint) : cpuDemand > gpuDemand ? cpuPoint : gpuPoint;
+            _cpuStage = _gpuStage = stage;
+            // Both current transports take percentages. The hybrid baseline scales each request
+            // against its fan maximum, while the OEM path applies it to available headroom.
+            return (boost, boost, stage);
+        }
 
         int rawCpuBoost;
         int rawGpuBoost;
@@ -161,6 +185,33 @@ public sealed class FanCurveFollower
         int cpuBoost = ApplyDecreaseDelay(rawCpuBoost, delaySeconds, effectiveNow, ref _cpuLastAppliedBoost, ref _cpuDecreasePendingSinceMs);
         int gpuBoost = ApplyDecreaseDelay(rawGpuBoost, delaySeconds, effectiveNow, ref _gpuLastAppliedBoost, ref _gpuDecreasePendingSinceMs);
         return (cpuBoost, gpuBoost, Math.Max(cpuStage, gpuStage));
+    }
+
+    public static int EvaluateCoolingDemandAtTemperature(IReadOnlyList<SoftwareCoolingPoint> points, int temperature, bool gpu) =>
+        EvaluateCoolingDemandAtTemperature(points, temperature, gpu, out _);
+
+    private static int EvaluateCoolingDemandAtTemperature(
+        IReadOnlyList<SoftwareCoolingPoint> points, int temperature, bool gpu, out int stage)
+    {
+        stage = 0;
+        if (points.Count == 0 || temperature < points[0].Temperature(gpu)) return 0;
+
+        stage = 1;
+        for (int i = 1; i < points.Count; i++)
+        {
+            var right = points[i];
+            if (temperature >= right.Temperature(gpu))
+            {
+                stage = i + 1;
+                continue;
+            }
+            var left = points[i - 1];
+            int offset = temperature - left.Temperature(gpu);
+            int width = right.Temperature(gpu) - left.Temperature(gpu);
+            double demand = left.CoolingPercent + (right.CoolingPercent - left.CoolingPercent) * (double)offset / width;
+            return (int)Math.Round(demand, MidpointRounding.AwayFromZero);
+        }
+        return points[^1].CoolingPercent;
     }
 
     /// <summary>

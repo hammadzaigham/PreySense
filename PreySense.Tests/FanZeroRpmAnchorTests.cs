@@ -119,29 +119,28 @@ public sealed class FanZeroRpmAnchorTests
                 // Numerical editing of activation temperature on anchor preserves 0 RPM.
                 rowTemp.Value = 45;
                 InvokePrivate(window, "StageField_Committed", rowTemp, EventArgs.Empty);
-                Assert.AreEqual(45, profile.CpuPoints[0].TempC);
-                Assert.AreEqual(0, profile.CpuPoints[0].TargetRpm ?? 0);
-                Assert.AreEqual(0, profile.CpuPoints[0].BoostPercent);
+                Assert.IsNotNull(profile.SoftwareCoolingPoints);
+                var points = profile.SoftwareCoolingPoints;
+                Assert.AreEqual(45, points[0].CpuTempC);
+                Assert.AreEqual(0, points[0].CoolingPercent);
+                Assert.AreNotEqual(45, profile.CpuPoints[0].TempC, "The legacy curve remains intact.");
 
-                // Attempting to delete anchor index 0 does nothing.
-                int countBefore = profile.CpuPoints.Count;
+                int countBefore = points.Count;
                 InvokePrivate(window, "RemoveControlPoint", 0);
-                Assert.HasCount(countBefore, profile.CpuPoints);
+                Assert.HasCount(countBefore, points);
 
-                // Selecting index 1 enables Target RPM editing and Delete button.
                 curve.SelectedIndex = 1;
                 Assert.IsTrue(rowDuty.IsValueEnabled);
                 Assert.IsTrue(removeButton.IsEnabled);
 
-                // Capacity guard: fill up to 10 points and verify 11th point is rejected.
-                while (profile.CpuPoints.Count < FanCurveProfile.MaxSoftwareControlPointsPerFan)
+                for (int i = countBefore; i < FanCurveProfile.MaxSoftwareControlPointsPerFan; i++)
                 {
-                    int nextTemp = profile.CpuPoints[^1].TempC + 2;
-                    InvokePrivate(window, "AddControlPoint", nextTemp, 3500);
+                    int nextTemp = points[^1].CpuTempC + 1;
+                    InvokePrivate(window, "AddControlPoint", nextTemp, 75);
                 }
-                Assert.HasCount(FanCurveProfile.MaxSoftwareControlPointsPerFan, profile.CpuPoints);
-                InvokePrivate(window, "AddControlPoint", 110, 4000);
-                Assert.HasCount(FanCurveProfile.MaxSoftwareControlPointsPerFan, profile.CpuPoints);
+                Assert.HasCount(FanCurveProfile.MaxSoftwareControlPointsPerFan, points);
+                InvokePrivate(window, "AddControlPoint", 110, 80);
+                Assert.HasCount(FanCurveProfile.MaxSoftwareControlPointsPerFan, points);
             }
             finally
             {

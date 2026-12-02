@@ -55,7 +55,7 @@
                 <Border x:Name="CustomContent" Style="{StaticResource OriginalSectionPanelStyle}">
                     <StackPanel>
                         <controls:LabeledTabSwitcher x:Name="FanTabs" Margin="{StaticResource StandardSectionMargin}"
-                            LeftText="{loc:Translate CPU_Fan}" RightText="{loc:Translate GPU_Fan}"
+                            LeftText="{loc:Translate Fan_Cpu_Trigger}" RightText="{loc:Translate Fan_Gpu_Trigger}"
                             LeftIcon="{StaticResource Lucide.Cpu}"
                             RightIcon="{StaticResource Lucide.CircuitBoard}"
                             SelectionChanged="FanTab_Changed" AutomationProperties.AutomationId="Fans.FanTabs"/>
@@ -78,8 +78,19 @@
                                 </Button>
                             </StackPanel>
                             <controls:WpfFanCurveControl x:Name="Curve" Height="360"/>
-                            <controls:SettingValueRow x:Name="RowTemp" Title="{loc:Translate Temp}" Minimum="40" Maximum="100" Unit="&#xB0;C" UnitWidth="36" CommitOnTextChanged="False" ValueCommitted="StageField_Committed" Margin="0,6,0,0" AutomationProperties.AutomationId="Fans.RowTemp"/>
-                            <controls:SettingValueRow x:Name="RowDuty" Title="{loc:Translate Target_RPM}" Minimum="0" Maximum="100" Unit="%" UnitWidth="36" CommitOnTextChanged="False" ValueCommitted="StageField_Committed" AutomationProperties.AutomationId="Fans.RowDuty"/>
+                            <controls:SettingValueRow x:Name="RowTemp" Title="{loc:Translate Fan_Cpu_Trigger}"
+                                Minimum="1" Maximum="126" Unit="°C" UnitWidth="36" CommitOnTextChanged="False"
+                                ValueCommitted="StageField_Committed" Margin="0,6,0,0" AutomationProperties.AutomationId="Fans.RowTemp"/>
+                            <controls:SettingValueRow x:Name="SoftwareGpuTemperatureRow" Title="{loc:Translate Fan_Gpu_Trigger}"
+                                Minimum="1" Maximum="126" Unit="°C" UnitWidth="36" CommitOnTextChanged="False"
+                                ValueCommitted="StageField_Committed" AutomationProperties.AutomationId="Fans.SoftwareGpuTrigger"/>
+                            <controls:SettingValueRow x:Name="RowDuty" Title="{loc:Translate Cooling_Level}"
+                                Minimum="0" Maximum="100" Unit="%" UnitWidth="36" CommitOnTextChanged="False"
+                                ValueCommitted="StageField_Committed" AutomationProperties.AutomationId="Fans.RowDuty"/>
+                            <TextBlock x:Name="SoftwareTargetReadings" Style="{StaticResource OriginalStatusTextStyle}" Margin="0,2,0,0"
+                                       AutomationProperties.AutomationId="Fans.SoftwareTargetReadings"/>
+                            <TextBlock x:Name="LegacyCoolingNote" Text="{loc:Translate Software_Legacy_Cooling_Note}"
+                                       Style="{StaticResource OriginalStatusTextStyle}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
                         </StackPanel>
 
                         <StackPanel x:Name="NativeEcEditor" Visibility="Collapsed">
@@ -87,7 +98,7 @@
                                 <Thickness x:Key="StandardRowMargin">0</Thickness>
                             </StackPanel.Resources>
                             <controls:LabeledTabSwitcher x:Name="NativeFanTabs" Margin="{StaticResource StandardSectionMargin}"
-                                LeftText="{loc:Translate CPU_Fan}" RightText="{loc:Translate GPU_Fan}"
+                                LeftText="{loc:Translate Fan_Cpu_Trigger}" RightText="{loc:Translate Fan_Gpu_Trigger}"
                                 LeftIcon="{StaticResource Lucide.Cpu}" RightIcon="{StaticResource Lucide.CircuitBoard}"
                                 ToolTip="{loc:Translate Native_Coupled_Note}" SelectionChanged="NativeFanTab_Changed" AutomationProperties.AutomationId="Fans.FirmwareFanTabs"/>
                             <Grid Margin="0,0,0,4">
@@ -110,67 +121,22 @@
                             </Grid>
                             <controls:NativeFanStageGraph x:Name="NativeStageGraph" Height="360" Margin="0,0,0,4"
                                                           AutomationProperties.Name="{loc:Translate Fan_Method_NativeEc}"/>
-                            <StackPanel>
-                                <controls:SettingValueRow x:Name="NativeCpuTemperatureRow" Title="{loc:Translate Temp}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30"
-                                                         CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" Margin="0,0,0,4"/>
-                                <controls:SettingValueRow x:Name="NativeGpuTemperatureRow" Visibility="Collapsed" Title="{loc:Translate Temp}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30"
-                                                         CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" Margin="0,0,0,4"/>
-                                <controls:SettingValueRow x:Name="NativeCpuTargetRow" Title="{loc:Translate Target_RPM}" Minimum="0" Unit="RPM" UnitWidth="30"
-                                                         CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" Margin="0,0,0,4"/>
-                                <controls:SettingValueRow x:Name="NativeGpuTargetRow" Visibility="Collapsed" Title="{loc:Translate Target_RPM}" Minimum="0" Unit="RPM" UnitWidth="30"
-                                                         CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" Margin="0,0,0,4"/>
+                            <StackPanel Orientation="Horizontal" Margin="0,6,0,4"
+                                        ToolTip="{loc:Translate Native_Coupled_Note}">
+                                <TextBlock x:Name="NativeSelectedStageText" FontWeight="SemiBold"/>
+                                <TextBlock x:Name="NativeActiveStageText" Margin="12,0,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
                             </StackPanel>
-                            <Grid Margin="0,0,0,6">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center"
-                                            ToolTip="{loc:Translate Native_Coupled_Note}">
-                                    <TextBlock x:Name="NativeSelectedStageText" FontWeight="SemiBold"/>
-                                    <TextBlock x:Name="NativeActiveStageText" Margin="12,0,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                </StackPanel>
-                                <ToggleButton x:Name="NativeLinkedTargets" Grid.Column="1"
-                                              Width="30" Height="28" Margin="0" VerticalAlignment="Center"
-                                              Foreground="{DynamicResource TextMutedBrush}"
-                                              Checked="NativeLinkedTargets_Changed"
-                                              Unchecked="NativeLinkedTargets_Changed"
-                                              ToolTip="{loc:Translate Firmware_Link_Fans}"
-                                              AutomationProperties.Name="{loc:Translate Firmware_Link_Fans}"
-                                              AutomationProperties.AutomationId="Fans.LinkFirmwareFans">
-                                    <ToggleButton.Template>
-                                        <ControlTemplate TargetType="ToggleButton">
-                                            <Border x:Name="LinkSurface" CornerRadius="6" BorderThickness="1"
-                                                    BorderBrush="Transparent" Background="{DynamicResource ElevatedCardBgBrush}">
-                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                            </Border>
-                                            <ControlTemplate.Triggers>
-                                                <Trigger Property="IsMouseOver" Value="True">
-                                                    <Setter TargetName="LinkSurface" Property="Background" Value="{DynamicResource ButtonHoverBrush}"/>
-                                                </Trigger>
-                                                <Trigger Property="IsChecked" Value="True">
-                                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
-                                                </Trigger>
-                                                <Trigger Property="IsKeyboardFocused" Value="True">
-                                                    <Setter TargetName="LinkSurface" Property="BorderBrush" Value="{DynamicResource ControlFocusedBorderBrush}"/>
-                                                </Trigger>
-                                            </ControlTemplate.Triggers>
-                                        </ControlTemplate>
-                                    </ToggleButton.Template>
-                                    <controls:ThemedIcon Width="15" Height="15" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
-                                        <controls:ThemedIcon.Style>
-                                            <Style TargetType="controls:ThemedIcon">
-                                                <Setter Property="Data" Value="{StaticResource Lucide.Unlink}"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsChecked, ElementName=NativeLinkedTargets}" Value="True">
-                                                        <Setter Property="Data" Value="{StaticResource Lucide.Link}"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </controls:ThemedIcon.Style>
-                                    </controls:ThemedIcon>
-                                </ToggleButton>
-                            </Grid>
+                            <controls:SettingValueRow x:Name="NativeCpuTemperatureRow" Title="{loc:Translate Fan_Cpu_Trigger}"
+                                Minimum="0" Maximum="127" Unit="°C" UnitWidth="36" CommitOnTextChanged="False"
+                                ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuTrigger"/>
+                            <controls:SettingValueRow x:Name="NativeGpuTemperatureRow" Title="{loc:Translate Fan_Gpu_Trigger}"
+                                Minimum="0" Maximum="127" Unit="°C" UnitWidth="36" CommitOnTextChanged="False"
+                                ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuTrigger"/>
+                            <controls:SettingValueRow x:Name="NativeCoolingLevelRow" Title="{loc:Translate Cooling_Level}"
+                                Minimum="0" Maximum="100" Unit="%" UnitWidth="36" AllowEmpty="True" CommitOnTextChanged="False"
+                                ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCoolingLevel"/>
+                            <TextBlock x:Name="NativeTargetReadings" Style="{StaticResource OriginalStatusTextStyle}" Margin="0,2,0,8"
+                                       AutomationProperties.AutomationId="Fans.NativeTargetReadings"/>
                             <Button x:Name="OpenNativeAdvancedButton" Click="OpenNativeAdvanced_Click"
                                     Style="{DynamicResource WindowFooterButtonStyle}" Height="34" HorizontalAlignment="Stretch"
                                     AutomationProperties.AutomationId="Fans.OpenNativeAdvancedButton">

@@ -46,6 +46,16 @@ public sealed class FanControlPoint
     };
 }
 
+public sealed class SoftwareCoolingPoint
+{
+    public int CpuTempC { get; set; }
+    public int GpuTempC { get; set; }
+    public int CoolingPercent { get; set; }
+
+    public int Temperature(bool gpu) => gpu ? GpuTempC : CpuTempC;
+    public SoftwareCoolingPoint Copy() => (SoftwareCoolingPoint)MemberwiseClone();
+}
+
 public sealed class FanCurveProfile
 {
     public const int StageCount = 12;
@@ -94,6 +104,7 @@ public sealed class FanCurveProfile
     public int LeadInGpuBoostPercent { get; set; } = 0;
     public List<FanControlPoint> CpuPoints { get; set; } = CreateGenericPoints();
     public List<FanControlPoint> GpuPoints { get; set; } = CreateGenericPoints();
+    public List<SoftwareCoolingPoint>? SoftwareCoolingPoints { get; set; }
     public List<FanControlPoint>? UnifiedNativePoints { get; set; }
     public int NativeLeadInPercent { get; set; } = 0;
     public int NativeHysteresisCelsius { get; set; } = DefaultHysteresisCelsius;
@@ -159,6 +170,42 @@ public sealed class FanCurveProfile
         var normalized = NormalizeSoftwarePoints(points);
         if (gpu) GpuPoints = normalized;
         else CpuPoints = normalized;
+    }
+
+    /// <summary>Projects a legacy curve for editing without changing its stored targets or runtime behavior.</summary>
+    public List<SoftwareCoolingPoint> CreateSoftwareCoolingDraft(FactoryFanTable? factory, bool absoluteOfMaxRpm)
+    {
+        if (SoftwareCoolingPoints is { Count: > 0 } shared)
+            return shared.Select(point => point.Copy()).ToList();
+
+        var cpu = CpuPoints.Count > 0 ? CpuPoints : CreateGenericPoints();
+        var gpu = GpuPoints.Count > 0 ? GpuPoints : CreateGenericPoints();
+        int count = Math.Min(MaxSoftwareControlPointsPerFan, Math.Max(cpu.Count, gpu.Count));
+        var draft = new List<SoftwareCoolingPoint>(count);
+        for (int i = 0; i < count; i++)
+        {
+            int upper = FanStage.DisabledTripCelsius - count + i;
+            int cpuTemp = SampleTemperature(cpu, i, count, i == 0 ? 1 : draft[^1].CpuTempC + 1, upper);
+            int gpuTemp = SampleTemperature(gpu, i, count, i == 0 ? 1 : draft[^1].GpuTempC + 1, upper);
+            draft.Add(new SoftwareCoolingPoint
+            {
+                CpuTempC = cpuTemp,
+                GpuTempC = gpuTemp,
+                CoolingPercent = i == 0 ? 0 : Math.Max(
+                    FanCurveFollower.EvaluateBoostAtTemperature(this, cpuTemp, false, factory, absoluteOfMaxRpm),
+                    FanCurveFollower.EvaluateBoostAtTemperature(this, gpuTemp, true, factory, absoluteOfMaxRpm))
+            });
+        }
+        return draft;
+    }
+
+    private static int SampleTemperature(IReadOnlyList<FanControlPoint> points, int index, int count, int minimum, int maximum)
+    {
+        double position = count == 1 ? 0 : index * (points.Count - 1.0) / (count - 1);
+        int left = (int)position;
+        int right = Math.Min(left + 1, points.Count - 1);
+        int value = (int)Math.Round(points[left].TempC + (points[right].TempC - points[left].TempC) * (position - left));
+        return Math.Clamp(value, minimum, maximum);
     }
 
     /// <summary>Approximates the factory steps within the Software point budget.</summary>
@@ -266,6 +313,7 @@ public sealed class FanCurveProfile
         LeadInGpuBoostPercent = LeadInGpuBoostPercent,
         CpuPoints = CpuPoints.Select(p => p.Copy()).ToList(),
         GpuPoints = GpuPoints.Select(p => p.Copy()).ToList(),
+        SoftwareCoolingPoints = SoftwareCoolingPoints?.Select(point => point?.Copy()!).ToList(),
         UnifiedNativePoints = UnifiedNativePoints?.Select(p => p.Copy()).ToList(),
         NativeLeadInPercent = NativeLeadInPercent,
         NativeHysteresisCelsius = NativeHysteresisCelsius,
@@ -305,6 +353,29 @@ public sealed class FanCurveProfile
             GpuPoints = ExtractPointsFromStages(Stages, gpu: true, out _);
         GpuPoints = NormalizeSoftwarePoints(GpuPoints);
         LeadInGpuBoostPercent = 0;
+        if (!HasValidSoftwareCoolingPoints(SoftwareCoolingPoints))
+            SoftwareCoolingPoints = null;
+    }
+
+    private static bool HasValidSoftwareCoolingPoints(IReadOnlyList<SoftwareCoolingPoint>? points)
+    {
+        if (points is not { Count: > 0 and <= MaxSoftwareControlPointsPerFan } ||
+            points[0] is not { CoolingPercent: 0 })
+            return false;
+
+        int previousCpu = 0;
+        int previousGpu = 0;
+        foreach (var point in points)
+        {
+            if (point is null ||
+                point.CpuTempC <= previousCpu || point.CpuTempC >= FanStage.DisabledTripCelsius ||
+                point.GpuTempC <= previousGpu || point.GpuTempC >= FanStage.DisabledTripCelsius ||
+                point.CoolingPercent is < 0 or > 100)
+                return false;
+            previousCpu = point.CpuTempC;
+            previousGpu = point.GpuTempC;
+        }
+        return true;
     }
 
     public static List<FanControlPoint> ExtractPointsFromStages(FanStage[] stages, bool gpu) =>
@@ -647,6 +718,9 @@ public static class FanCurveStorage
                 profile.LeadInGpuBoostPercent = Math.Max(profile.LeadInGpuBoostPercent, gpuLead);
             }
 
+            if (fanMode.SoftwareCoolingPoints is { Length: > 0 } coolingPoints)
+                profile.SoftwareCoolingPoints = coolingPoints.Select(point => point?.Copy()!).ToList();
+
             if (fanMode.NativeStages?.Where(s => s is not null).Select(s => s.Copy()).ToList() is { Count: > 0 } nativeStages)
                 profile.NativeStages = nativeStages;
 
@@ -692,6 +766,7 @@ public static class FanCurveStorage
             fanMode.LeadInGpuBoostPercent = saved.LeadInGpuBoostPercent;
             fanMode.CpuPoints = saved.CpuPoints.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();
             fanMode.GpuPoints = saved.GpuPoints.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();
+            fanMode.SoftwareCoolingPoints = saved.SoftwareCoolingPoints?.Select(point => point.Copy()).ToArray();
             fanMode.UnifiedNativePoints = saved.UnifiedNativePoints?.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();
             fanMode.NativeLeadInPercent = saved.NativeLeadInPercent;
             fanMode.NativeHysteresisCelsius = saved.NativeHysteresisCelsius;

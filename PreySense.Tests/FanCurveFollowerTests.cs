@@ -1,11 +1,75 @@
 using PreySense.Core.Configuration;
 using PreySense.Mode;
+using System.Text.Json;
 
 namespace PreySense.Tests;
 
 [TestClass]
 public class FanCurveFollowerTests
 {
+    [TestMethod]
+    public void SharedDemandUsesBothLinearCurvesAndDelaysOnlyTheSharedDecrease()
+    {
+        var profile = new FanCurveProfile
+        {
+            HysteresisCelsius = 3,
+            DecreaseDelaySeconds = 2,
+            SoftwareCoolingPoints =
+            [
+                new() { CpuTempC = 40, GpuTempC = 30, CoolingPercent = 0 },
+                new() { CpuTempC = 80, GpuTempC = 70, CoolingPercent = 100 }
+            ]
+        };
+        var follower = new FanCurveFollower();
+        Assert.AreEqual((0, 0, 0), follower.EvaluateProfile(35, 25, profile, nowMs: 1000));
+        Assert.AreEqual((50, 50, 1), follower.EvaluateProfile(55, 50, profile, nowMs: 2000));
+        Assert.AreEqual((75, 75, 1), follower.EvaluateProfile(70, 40, profile, nowMs: 3000));
+        Assert.AreEqual((75, 75, 1), follower.EvaluateProfile(69, 39, profile, nowMs: 4000));
+        Assert.AreEqual((75, 75, 1), follower.EvaluateProfile(55, 25, profile, nowMs: 5000));
+        Assert.AreEqual((38, 38, 1), follower.EvaluateProfile(55, 25, profile, nowMs: 7000));
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void SharedCoolingPersistsOnlyAfterAnExplicitDraftWhileRetainingLegacySettings()
+    {
+        var service = ConfigurationService.Instance;
+        var original = service.GetCurrent().Fans;
+        try
+        {
+            var profile = new FanCurveProfile
+            {
+                ControlMode = FanControlMode.Custom,
+                CpuPoints = [new() { TempC = 44 }, new() { TempC = 80, BoostPercent = 75 }],
+                GpuPoints = [new() { TempC = 35 }, new() { TempC = 65, BoostPercent = 20 }, new() { TempC = 90, BoostPercent = 45 }]
+            };
+            FanCurveStorage.Save(1, profile);
+            var saved = FanCurveStorage.Load(1);
+            string before = JsonSerializer.Serialize(saved);
+            var draft = saved.CreateSoftwareCoolingDraft(null, false);
+            Assert.HasCount(3, draft);
+            Assert.AreEqual(0, draft[0].CoolingPercent);
+            Assert.AreEqual(before, JsonSerializer.Serialize(saved));
+
+            FanCurveStorage.Save(1, saved);
+            var legacy = FanCurveStorage.Load(1);
+            Assert.IsNull(legacy.SoftwareCoolingPoints);
+            Assert.AreEqual((75, 20, 2), new FanCurveFollower().EvaluateProfile(80, 65, legacy));
+
+            saved.SoftwareCoolingPoints = draft;
+            FanCurveStorage.Save(1, saved);
+            var converted = FanCurveStorage.Load(1);
+            Assert.AreEqual(JsonSerializer.Serialize(draft), JsonSerializer.Serialize(converted.SoftwareCoolingPoints));
+            Assert.AreEqual(JsonSerializer.Serialize(legacy.CpuPoints), JsonSerializer.Serialize(converted.CpuPoints));
+            Assert.AreEqual(JsonSerializer.Serialize(legacy.GpuPoints), JsonSerializer.Serialize(converted.GpuPoints));
+            Assert.AreEqual((75, 75, 3), new FanCurveFollower().EvaluateProfile(80, 65, converted));
+        }
+        finally
+        {
+            service.Update(config => config.Fans = original);
+        }
+    }
+
     [TestMethod]
     public void ProgressReportsImmediateIndependentStagesAndNoPendingState()
     {

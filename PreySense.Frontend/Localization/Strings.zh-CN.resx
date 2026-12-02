@@ -1939,4 +1939,28 @@
   <data name="Fan_Compass_Projection" xml:space="preserve">
     <value>另一传感器保持低温时，所选传感器升温对应的目标转速。实际转速取决于两个传感器与当前档位。</value>
   </data>
+  <data name="Cooling_Level" xml:space="preserve">
+    <value>散热强度</value>
+  </data>
+  <data name="Fan_Cpu_Trigger" xml:space="preserve">
+    <value>CPU 触发温度</value>
+  </data>
+  <data name="Fan_Gpu_Trigger" xml:space="preserve">
+    <value>GPU 触发温度</value>
+  </data>
+  <data name="Fan_Targets_Format" xml:space="preserve">
+    <value>CPU: {0:N0} RPM · GPU: {1:N0} RPM</value>
+  </data>
+  <data name="Fan_Custom_Level" xml:space="preserve">
+    <value>自定义</value>
+  </data>
+  <data name="Software_Legacy_Cooling_Note" xml:space="preserve">
+    <value>编辑散热曲线之前，此配置文件会保留已保存的 CPU 和 GPU 行为。</value>
+  </data>
+  <data name="Native_Rising_Temperature" xml:space="preserve">
+    <value>升温</value>
+  </data>
+  <data name="Native_Falling_Temperature" xml:space="preserve">
+    <value>降温</value>
+  </data>
 </root>
