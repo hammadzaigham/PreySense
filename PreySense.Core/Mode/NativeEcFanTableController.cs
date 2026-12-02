@@ -168,15 +168,34 @@ public static class NativeEcFanTableController
     public static bool TryEncodeNativeStages(
         IReadOnlyList<NativeEcStageConfig>? stages,
         FactoryFanTable? immutableFactory,
-        out byte[] table132)
+        out byte[] table132) =>
+        TryEncodeNativeStages(stages, immutableFactory, out table132, out _);
+
+    public static bool TryEncodeNativeStages(
+        IReadOnlyList<NativeEcStageConfig>? stages,
+        FactoryFanTable? immutableFactory,
+        out byte[] table132,
+        out string? failureReason)
     {
         table132 = Array.Empty<byte>();
-        if (stages is null || stages.Count == 0 || stages.Count > 11 || immutableFactory is null || immutableFactory.Stages.Count != StageCount)
+        failureReason = null;
+        if (stages is null || stages.Count == 0 || stages.Count > 11)
+        {
+            failureReason = "Firmware fan table must contain between 1 and 11 stages.";
             return false;
+        }
+        if (immutableFactory is null || immutableFactory.Stages.Count != StageCount)
+        {
+            failureReason = "Verified factory fan reference table is unavailable.";
+            return false;
+        }
 
         table132 = EncodeFactoryTable(immutableFactory);
         int maxCpu = immutableFactory.MaxCpuRpm;
         int maxGpu = immutableFactory.MaxGpuRpm;
+        bool trailingDisabled = false;
+        int lastReachableCpuRpm = 0;
+        int lastReachableGpuRpm = 0;
 
         for (int stage = 0; stage <= 10; stage++)
         {
@@ -184,27 +203,62 @@ public static class NativeEcFanTableController
             if (s.CpuRiseC is < 0 or > FactoryFanReference.DisabledTransitionCelsius ||
                 s.CpuFallC is < 0 or > FactoryFanReference.DisabledTransitionCelsius ||
                 s.GpuRiseC is < 0 or > FactoryFanReference.DisabledTransitionCelsius ||
-                s.GpuFallC is < 0 or > FactoryFanReference.DisabledTransitionCelsius ||
-                s.CpuTargetRpm < 0 || s.CpuTargetRpm > maxCpu ||
-                s.GpuTargetRpm < 0 || s.GpuTargetRpm > maxGpu ||
-                s.TransitionCounter is < 1 or > 0xFF)
+                s.GpuFallC is < 0 or > FactoryFanReference.DisabledTransitionCelsius)
             {
                 table132 = Array.Empty<byte>();
+                failureReason = $"Stage {stage} has a temperature threshold outside 0–{FactoryFanReference.DisabledTransitionCelsius}°C.";
                 return false;
+            }
+            if (s.CpuTargetRpm < 0 || s.CpuTargetRpm > maxCpu ||
+                s.GpuTargetRpm < 0 || s.GpuTargetRpm > maxGpu)
+            {
+                table132 = Array.Empty<byte>();
+                failureReason = $"Stage {stage} RPM target ({s.CpuTargetRpm}/{s.GpuTargetRpm}) is outside 0–{maxCpu}/{maxGpu} RPM.";
+                return false;
+            }
+            if (s.TransitionCounter is < 1 or > 0xFF)
+            {
+                table132 = Array.Empty<byte>();
+                failureReason = $"Stage {stage} transition delay counter ({s.TransitionCounter}) is outside 1–255.";
+                return false;
+            }
+
+            int cpuRise = s.CpuRiseC;
+            int gpuRise = s.GpuRiseC;
+            int cpuRpm = s.CpuTargetRpm;
+            int gpuRpm = s.GpuTargetRpm;
+
+            if (trailingDisabled)
+            {
+                cpuRise = FactoryFanReference.DisabledTransitionCelsius;
+                gpuRise = FactoryFanReference.DisabledTransitionCelsius;
+                cpuRpm = Math.Clamp(Math.Max(cpuRpm, lastReachableCpuRpm), 0, maxCpu);
+                gpuRpm = Math.Clamp(Math.Max(gpuRpm, lastReachableGpuRpm), 0, maxGpu);
+            }
+            else
+            {
+                lastReachableCpuRpm = Math.Max(lastReachableCpuRpm, cpuRpm);
+                lastReachableGpuRpm = Math.Max(lastReachableGpuRpm, gpuRpm);
+                if (cpuRise >= FactoryFanReference.DisabledTransitionCelsius &&
+                    gpuRise >= FactoryFanReference.DisabledTransitionCelsius)
+                {
+                    trailingDisabled = true;
+                }
             }
 
             // Preserve rising and falling thresholds independently (127°C rise does NOT imply 127°C fall).
             byte filterFlag = s.FilterEnabled ? (byte)1 : (byte)0;
             WriteStage(table132, stage, (byte)s.TransitionCounter,
-                (byte)s.CpuRiseC, (byte)s.CpuFallC,
-                (byte)s.GpuRiseC, (byte)s.GpuFallC,
-                (ushort)s.CpuTargetRpm, (ushort)s.GpuTargetRpm, filterFlag);
+                (byte)cpuRise, (byte)s.CpuFallC,
+                (byte)gpuRise, (byte)s.GpuFallC,
+                (ushort)cpuRpm, (ushort)gpuRpm, filterFlag);
         }
 
         // Verify the complete 132-byte table (including immutable Stage 11) round-trips cleanly.
-        if (!FactoryFanReference.TryDecodeLiveXramTable(table132, immutableFactory.WmiMode, immutableFactory.VariantBit, out _, out _))
+        if (!FactoryFanReference.TryDecodeLiveXramTable(table132, immutableFactory.WmiMode, immutableFactory.VariantBit, out _, out string? decodeError))
         {
             table132 = Array.Empty<byte>();
+            failureReason = decodeError ?? "Compiled firmware fan table failed validation.";
             return false;
         }
         return true;

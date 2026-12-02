@@ -468,6 +468,56 @@ public class FirmwareStageEditorTests
         });
     }
 
+    [TestMethod]
+    public void TryEncodeNativeStages_NormalizesUnusedTrailingStages_AndReportsSpecificValidationErrors()
+    {
+        var factory = FactoryFanReference.GetTable(1);
+        var stages = FanCurveProfile.CreateDefaultNativeStages(factory);
+
+        // Exact reproduction: Stage 4 is the last reachable stage with 3670/3660 RPM and disabled rising thresholds,
+        // while unused trailing Stages 5..10 retain factory 3600/3600 RPM.
+        stages[4].CpuRiseC = FactoryFanReference.DisabledTransitionCelsius;
+        stages[4].GpuRiseC = FactoryFanReference.DisabledTransitionCelsius;
+        stages[4].CpuTargetRpm = 3670;
+        stages[4].GpuTargetRpm = 3660;
+        for (int i = 5; i <= 10; i++)
+        {
+            stages[i].CpuRiseC = FactoryFanReference.DisabledTransitionCelsius;
+            stages[i].GpuRiseC = FactoryFanReference.DisabledTransitionCelsius;
+            stages[i].CpuTargetRpm = 3600;
+            stages[i].GpuTargetRpm = 3600;
+        }
+
+        Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(stages, factory, out byte[] encoded, out string? error), error);
+        Assert.IsNull(error);
+        Assert.IsTrue(FactoryFanReference.TryDecodeLiveXramTable(encoded, factory.WmiMode, factory.VariantBit, out var decoded, out string? decodeError), decodeError);
+        Assert.IsNotNull(decoded);
+        Assert.AreEqual(3670, decoded.Stages[4].CpuTargetRpm);
+        Assert.AreEqual(3660, decoded.Stages[4].GpuTargetRpm);
+        for (int i = 5; i <= 10; i++)
+        {
+            Assert.AreEqual(3670, decoded.Stages[i].CpuTargetRpm);
+            Assert.AreEqual(3660, decoded.Stages[i].GpuTargetRpm);
+            Assert.AreEqual(FactoryFanReference.DisabledTransitionCelsius, decoded.Stages[i].CpuRiseC);
+            Assert.AreEqual(FactoryFanReference.DisabledTransitionCelsius, decoded.Stages[i].GpuRiseC);
+        }
+        Assert.AreEqual(factory.Stages[11].CpuTargetRpm, decoded.Stages[11].CpuTargetRpm);
+        Assert.AreEqual(factory.Stages[11].GpuTargetRpm, decoded.Stages[11].GpuTargetRpm);
+
+        // Reachable decreasing RPM ordering must still be rejected with a specific ordering error.
+        var badOrder = FanCurveProfile.CreateDefaultNativeStages(factory);
+        badOrder[2].CpuTargetRpm = 3000;
+        badOrder[3].CpuTargetRpm = 2000;
+        Assert.IsFalse(NativeEcFanTableController.TryEncodeNativeStages(badOrder, factory, out _, out string? orderError));
+        StringAssert.Contains(orderError, "ordering");
+
+        // Out-of-range RPM must be rejected with a specific RPM error.
+        var badRpm = FanCurveProfile.CreateDefaultNativeStages(factory);
+        badRpm[4].CpuTargetRpm = factory.MaxCpuRpm + 500;
+        Assert.IsFalse(NativeEcFanTableController.TryEncodeNativeStages(badRpm, factory, out _, out string? rpmError));
+        StringAssert.Contains(rpmError, "RPM");
+    }
+
     public class NoOpHardwareProxy : DispatchProxy
     {
         protected override object? Invoke(MethodInfo? method, object?[]? args) =>

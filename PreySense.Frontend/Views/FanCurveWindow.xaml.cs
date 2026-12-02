@@ -856,6 +856,16 @@ public partial class FanCurveWindow : Window
         if (Vm is not { } vm) return;
         SaveDraft();
         var snapshots = _drafts.Select(entry => (entry.Key, Profile: entry.Value.Copy())).ToArray();
+        foreach (var (mode, profile) in snapshots)
+        {
+            if (profile.ControlMode == FanControlMode.Custom &&
+                profile.CustomMethod == CustomFanControlMethod.NativeEc &&
+                vm.TryGetFactoryFanTable(mode) is { } factory &&
+                !NativeEcFanTableController.TryEncodeNativeStages(profile.NativeStages, factory, out _, out string? validationError))
+            {
+                throw new InvalidOperationException($"Firmware fan table validation failed: {validationError}");
+            }
+        }
         await System.Threading.Tasks.Task.Run(() =>
         {
                 foreach (var (mode, profile) in snapshots)

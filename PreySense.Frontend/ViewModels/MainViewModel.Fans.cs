@@ -606,12 +606,27 @@ public partial class MainViewModel
                 if (!_nativeEcProfileApplied || _nativeEcTableMode != mode)
                 {
                     var factory = TryGetFactoryFanTable(mode);
-                    if (!NativeEcFanTableController.TryEncodeNativeStages(_runningFanProfile.NativeStages, factory, out byte[] table132)
-                        || !_hw.SetFanMode(0, 0) || !_hw.TryApplyNativeEcFanTable(mode, table132, out _))
+                    if (factory is null)
                     {
-                        FanWriteFailed();
+                        FanWriteFailed("Firmware fan reference table is unavailable for the active mode.");
                         return;
                     }
+                    if (!NativeEcFanTableController.TryEncodeNativeStages(_runningFanProfile.NativeStages, factory, out byte[] table132, out string? encodeError))
+                    {
+                        FanWriteFailed($"Firmware fan table validation failed: {encodeError}");
+                        return;
+                    }
+                    if (!_hw.SetFanMode(0, 0))
+                    {
+                        FanWriteFailed("EC communication failed: could not switch fan control to Auto before applying firmware table.");
+                        return;
+                    }
+                    if (!_hw.TryApplyNativeEcFanTable(mode, table132, out string applyDetail))
+                    {
+                        FanWriteFailed($"Firmware fan table apply failed: {applyDetail}");
+                        return;
+                    }
+                    _lastFanWriteError = null;
                     _nativeEcTableApplied = _nativeEcProfileApplied = true;
                     _hybridAbsoluteBaselineActive = false;
                     _nativeEcTableMode = mode;
@@ -692,14 +707,19 @@ public partial class MainViewModel
             else FanWriteFailed();
         }
     }
-    private void FanWriteFailed()
+    private string? _lastFanWriteError;
+
+    private void FanWriteFailed(string? reason = null)
     {
         _fanWriteFailed = true;
+        _lastFanWriteError = reason;
         _fanControllerState = FanControllerState.WriteFailed;
+        if (!string.IsNullOrWhiteSpace(reason))
+            AppLogger.Log($"Fan write failed: {reason}");
         UpdateFanDemand();
         _sentCpuFan = _sentGpuFan = null;
         _sentMaxFanMode = false;
-        _dispatcher.InvokeAsync(() => DiagnosticMessage = "Fan update failed. Apply fan settings again to resume.");
+        _dispatcher.InvokeAsync(() => DiagnosticMessage = reason ?? "Fan update failed. Apply fan settings again to resume.");
     }
     private void RestoreFanMode()
     {
@@ -759,7 +779,7 @@ public partial class MainViewModel
         lock (_fanControlGate)
         {
             if (_runningFanProfile == null || _fanWriteFailed)
-                throw new InvalidOperationException("Fan settings could not be applied.");
+                throw new InvalidOperationException(_lastFanWriteError ?? "Fan settings could not be applied.");
         }
         DiagnosticMessage = "Fan settings saved; following the selected mode.";
     }
