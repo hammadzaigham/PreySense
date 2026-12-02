@@ -152,7 +152,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
     private int MaxYValue => UseRpmMode ? Math.Max(1000, MaximumRpm) : 100;
     private int EditableMaxYValue => MaxEditableYValue > 0 ? Math.Min(MaxYValue, MaxEditableYValue) : MaxYValue;
 
-    private Rect Plot => new(UseRpmMode ? 44 : 32, 14, Math.Max(1, ActualWidth - (UseRpmMode ? 60 : 48)), Math.Max(1, ActualHeight - 42));
+    private Rect Plot => new(UseRpmMode ? 46 : 34, 12, Math.Max(1, ActualWidth - (UseRpmMode ? 62 : 50)), Math.Max(1, ActualHeight - 38));
     private int PointCount => Values.Length;
 
     private double CelsiusToX(int celsius)
@@ -265,22 +265,19 @@ public sealed class WpfFanCurveControl : FrameworkElement
             }
         }
 
-        double lastLabelX = double.NegativeInfinity;
-        for (int i = 0; i < Temperatures.Length; i++)
+        int minC = PlotMinCelsius;
+        int maxC = PlotMaxCelsius;
+        int firstTick = ((minC + 9) / 10) * 10;
+        for (int temp = firstTick; temp <= maxC; temp += 10)
         {
-            int temp = Temperatures[i];
             double x = CelsiusToX(temp);
             dc.DrawLine(thin, new(x, plot.Top), new(x, plot.Bottom));
-            if (x - lastLabelX >= 22 || i == SelectedIndex || i == Temperatures.Length - 1)
+            if (!_cachedTempLabels.TryGetValue(temp, out var label))
             {
-                if (!_cachedTempLabels.TryGetValue(temp, out var label))
-                {
-                    label = CreateLabel(temp + "°", dpi);
-                    _cachedTempLabels[temp] = label;
-                }
-                dc.DrawText(label, new(x - label.Width / 2, plot.Bottom + 7));
-                lastLabelX = x;
+                label = CreateLabel(temp + "°", dpi);
+                _cachedTempLabels[temp] = label;
             }
+            dc.DrawText(label, new(x - label.Width / 2, plot.Bottom + 6));
         }
 
         if (FactoryRpms.Length > 0)
@@ -303,8 +300,6 @@ public sealed class WpfFanCurveControl : FrameworkElement
 
         if (UseRpmMode && RpmEvaluator is { } eval)
         {
-            int minC = PlotMinCelsius;
-            int maxC = PlotMaxCelsius;
             int prevT = minC;
             int prevRpm = eval(prevT);
             for (int t = minC + 1; t <= maxC; t++)
@@ -534,7 +529,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         _cachedTypeface ??= new Typeface((FontFamily?)TryFindResource("AppFontFamily") ?? new FontFamily("Segoe UI"),
             FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         return new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-            _cachedTypeface, 10, TextBrush, dpi);
+            _cachedTypeface, 10.5, TextBrush, dpi);
     }
 
     private int HitPoint(Point p)

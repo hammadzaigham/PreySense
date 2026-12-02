@@ -65,7 +65,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
         void DrawLabel(string text, double x, double y, bool centered = false)
         {
             var formatted = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                new Typeface("Segoe UI"), 11, label, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+                new Typeface("Segoe UI"), 10.5, label, VisualTreeHelper.GetDpi(this).PixelsPerDip);
             dc.DrawText(formatted, new Point(centered ? x - formatted.Width / 2 : x, y));
         }
         for (int i = 0; i <= 10; i++)

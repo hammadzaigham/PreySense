@@ -484,4 +484,83 @@ public class QuickGamingCardSyncTests
             }
         });
     }
+
+    [TestMethod]
+    public void QuickGamingWindow_ScrollbarAndCardWidth_AcrossCountsAndFilter()
+    {
+        RunIsolatedSta(nameof(QuickGamingWindow_ScrollbarAndCardWidth_AcrossCountsAndFilter), () =>
+        {
+            using var vm = new MainViewModel(new MockHardwareService());
+            vm.GameProfiles.Clear();
+            var launcher = new QuickGamingWindow(vm) { ShowActivated = false };
+            try
+            {
+                launcher.Show();
+                launcher.UpdateLayout();
+                var gameRows = (ListBox)launcher.FindName("GameRows");
+                var searchBox = (TextBox)launcher.FindName("SearchBox");
+
+                void AddGamesUpTo(int target)
+                {
+                    while (vm.GameProfiles.Count < target)
+                    {
+                        int i = vm.GameProfiles.Count + 1;
+                        vm.GameProfiles.Add(new GameProfile
+                        {
+                            Id = $"game-{i}",
+                            DisplayName = $"Game {i}",
+                            ExecutablePath = $@"C:\Games\game{i}.exe"
+                        });
+                    }
+                    launcher.UpdateLayout();
+                }
+
+                ScrollViewer GetScrollViewer() =>
+                    FindVisualDescendants<ScrollViewer>(gameRows).First();
+
+                foreach (int count in new[] { 1, 3, 6 })
+                {
+                    AddGamesUpTo(count);
+                    Assert.AreEqual(Visibility.Collapsed, GetScrollViewer().ComputedVerticalScrollBarVisibility,
+                        $"Scrollbar must be collapsed for {count} games.");
+                    var cards = VisibleCards(launcher).ToArray();
+                    Assert.HasCount(count, cards);
+                    Assert.AreEqual(165d, cards[0].ActualWidth, 2, $"Card width shifted at {count} games.");
+                }
+
+                foreach (int count in new[] { 7, 12 })
+                {
+                    AddGamesUpTo(count);
+                    Assert.AreEqual(Visibility.Visible, GetScrollViewer().ComputedVerticalScrollBarVisibility,
+                        $"Scrollbar must be visible for {count} games.");
+                    var firstCard = VisibleCards(launcher).First();
+                    Assert.AreEqual(165d, firstCard.ActualWidth, 2, $"Card width shifted when scrollbar appeared at {count} games.");
+                }
+
+                searchBox.Text = "Game 12";
+                launcher.UpdateLayout();
+                Assert.AreEqual(Visibility.Collapsed, GetScrollViewer().ComputedVerticalScrollBarVisibility,
+                    "Scrollbar must collapse when filtered results fit within 6 cards.");
+                var filteredCards = VisibleCards(launcher).ToArray();
+                Assert.HasCount(1, filteredCards);
+                Assert.AreEqual(165d, filteredCards[0].ActualWidth, 2);
+            }
+            finally
+            {
+                launcher.Close();
+            }
+        });
+    }
+
+    private static IEnumerable<T> FindVisualDescendants<T>(DependencyObject root) where T : DependencyObject
+    {
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            var child = VisualTreeHelper.GetChild(root, i);
+            if (child is T match)
+                yield return match;
+            foreach (var nested in FindVisualDescendants<T>(child))
+                yield return nested;
+        }
+    }
 }

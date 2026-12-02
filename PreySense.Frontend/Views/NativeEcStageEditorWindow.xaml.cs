@@ -62,9 +62,6 @@ public partial class NativeEcStageEditorWindow : Window
             FmtCounter(s.TransitionCounter),
             idx == activeStage)).ToArray();
         NativeStageList.SelectedIndex = selected;
-        TextNativeActiveStage.Text = activeStage is int st
-            ? LocalizationService.Format("Native_Active_Stage", st)
-            : LocalizationService.Format("Native_Active_Stage", "—");
         PopulateFields(selected);
         _loading = false;
     }

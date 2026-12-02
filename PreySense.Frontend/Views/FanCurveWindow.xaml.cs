@@ -80,7 +80,6 @@ public partial class FanCurveWindow : Window
                 ProfileRow.SelectedItem = ProfileManager.ModeToProfileName(_mode);
                 _loading = false;
                 LoadProfile();
-                if (!Dispatcher.HasShutdownStarted) { UpdateRpmEstimate(); }
             }
         };
         Closing += (_, _) =>
@@ -112,7 +111,6 @@ public partial class FanCurveWindow : Window
             ProfileRow.SelectedItem = ProfileManager.ModeToProfileName(_mode);
             _loading = false;
             LoadProfile();
-            if (!Dispatcher.HasShutdownStarted) { UpdateRpmEstimate(); }
 
             await Vm.EnsureFanCapabilitiesProbedAsync();
             if (IsLoaded && Vm is { } vm)
@@ -472,6 +470,8 @@ public partial class FanCurveWindow : Window
         var points = _profile.GetPoints(_gpu);
         int visible = Curve.SelectedIndex;
         bool hasSelection = visible >= 0 && visible < points.Count;
+        if (SoftwarePointCount is not null)
+            SoftwarePointCount.Text = LocalizationService.Format("Firmware_Point_Count", points.Count, FanCurveProfile.MaxSoftwareControlPointsPerFan);
         if (RemovePointButton is not null)
             RemovePointButton.IsEnabled = CustomOption.IsChecked == true && hasSelection && points.Count > 1 && !_applying;
 
@@ -518,7 +518,6 @@ public partial class FanCurveWindow : Window
                     RowDuty.Value = points[0].BoostPercent;
                 }
             }
-            UpdateRpmEstimate();
             _loading = false;
             return;
         }
@@ -569,7 +568,6 @@ public partial class FanCurveWindow : Window
             RowDuty.Value = point.BoostPercent;
         }
 
-        UpdateRpmEstimate();
         _loading = false;
         UpdateEditor();
     }
@@ -586,36 +584,8 @@ public partial class FanCurveWindow : Window
                 ProfileRow.SelectedItem = ProfileManager.ModeToProfileName(_mode);
                 _loading = false;
                 LoadProfile();
-                if (!Dispatcher.HasShutdownStarted) { UpdateRpmEstimate(); }
             }
         }
-    }
-
-    private void UpdateRpmEstimate()
-    {
-        if (EstimatedRpmRow is null || EstimatedRpmLabel is null)
-            return;
-
-        if (ActiveFactoryTable is not { } table)
-        {
-            EstimatedRpmRow.Visibility = Visibility.Collapsed;
-            EstimatedRpmReading.Text = "—";
-            return;
-        }
-
-        EstimatedRpmRow.Visibility = Visibility.Visible;
-        int visible = Curve.SelectedIndex;
-        if (!SupportedModes.Contains(_mode) || visible < 0 || visible >= _temperatureLabels.Length)
-        {
-            EstimatedRpmLabel.Text = LocalizationService.Get("Estimated_RPM");
-            EstimatedRpmReading.Text = "—";
-            return;
-        }
-
-        int celsius = _temperatureLabels[visible];
-        var (factoryRpm, _) = table.GetSelectableRpmRange(celsius, _gpu);
-        EstimatedRpmLabel.Text = LocalizationService.Format("Factory_Reference_At_N_0", celsius);
-        EstimatedRpmReading.Text = $"{factoryRpm:N0}";
     }
 
     internal static void ApplyGraphDuties(FanStage[] stages, IReadOnlyList<int> stageIndices, int[] values, bool gpu)
@@ -767,6 +737,7 @@ public partial class FanCurveWindow : Window
         updated.CustomMethod = _profile.CustomMethod;
         if (updated.CustomMethod == CustomFanControlMethod.NativeEc)
         {
+            _firmwareTargetsLinked = true;
             updated.NativeStages = defaultProfile.NativeStages;
             updated.NativeHysteresisCelsius = FanCurveProfile.DefaultHysteresisCelsius;
             updated.NativeTransitionCounter = factory is not null && defaultProfile.NativeStages is { Count: > 0 } stages

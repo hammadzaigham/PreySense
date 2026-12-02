@@ -4,7 +4,7 @@
         xmlns:loc="clr-namespace:PreySense.Frontend.Services"
         xmlns:services="clr-namespace:PreySense.Frontend.Services"
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
-        Title="{loc:Translate Game_Launcher}" Width="560" SizeToContent="Height"
+        Title="{loc:Translate Game_Launcher}" Width="576" SizeToContent="Height"
         ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="Manual"
         Style="{DynamicResource AppWindowRenderingStyle}" AutomationProperties.AutomationId="QuickGaming.Window">
     <Window.Resources>
@@ -61,7 +61,7 @@
                              AutomationProperties.Name="{loc:Translate Search_games}"
                              TextChanged="SearchChanged"/>
                     <Grid>
-                        <ListBox x:Name="GameRows" BorderThickness="0" Background="Transparent" Margin="-6,0,-6,-12" MaxHeight="520"
+                        <ListBox x:Name="GameRows" BorderThickness="0" Padding="0" Background="Transparent" Margin="-6,0,-6,-12" MaxHeight="526"
                                  AutomationProperties.AutomationId="QuickGaming.Library"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
                                  ScrollViewer.CanContentScroll="True"

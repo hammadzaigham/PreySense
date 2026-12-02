@@ -26,6 +26,16 @@ namespace PreySense.Frontend.Controls
             Loaded += (_, _) => SyncTextFromValue();
         }
 
+        public static readonly DependencyProperty UnitWidthProperty =
+            DependencyProperty.Register(nameof(UnitWidth), typeof(double), typeof(SettingValueRow),
+                new PropertyMetadata(double.NaN));
+
+        public double UnitWidth
+        {
+            get => (double)GetValue(UnitWidthProperty);
+            set => SetValue(UnitWidthProperty, value);
+        }
+
         public static readonly DependencyProperty IsValueEnabledProperty =
             DependencyProperty.Register(nameof(IsValueEnabled), typeof(bool), typeof(SettingValueRow),
                 new PropertyMetadata(true));

@@ -6,7 +6,11 @@
              x:Name="Card" Focusable="False" MaxWidth="165"
              AutomationProperties.Name="{Binding DisplayName}"
              ToolTip="{Binding DisplayName}" ToolTipService.InitialShowDelay="400">
-    <controls:GameArtworkFrame IsPortrait="True" CornerRadius="8" SizeChanged="FrameSizeChanged">
+    <controls:GameArtworkFrame IsPortrait="True" x:Name="ArtworkFrame" CornerRadius="8" SizeChanged="FrameSizeChanged"
+                               RenderTransformOrigin="0.5,0.5">
+        <controls:GameArtworkFrame.RenderTransform>
+            <ScaleTransform x:Name="CardScaleTransform" ScaleX="1" ScaleY="1"/>
+        </controls:GameArtworkFrame.RenderTransform>
         <Grid>
             <Grid IsHitTestVisible="False">
                 <Grid.Background>
@@ -112,6 +116,30 @@
                     </Grid>
                 </Border>
             </Grid>
+
+            <Border IsHitTestVisible="False" CornerRadius="8" BorderThickness="1.5">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="BorderBrush" Value="Transparent"/>
+                        <Style.Triggers>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsPreview, ElementName=Card}" Value="False"/>
+                                    <Condition Binding="{Binding IsMouseOver, ElementName=Card}" Value="True"/>
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="BorderBrush" Value="{DynamicResource BorderMainBrush}"/>
+                            </MultiDataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsPreview, ElementName=Card}" Value="False"/>
+                                    <Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=Card}" Value="True"/>
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                            </MultiDataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+            </Border>
         </Grid>
     </controls:GameArtworkFrame>
 </UserControl>

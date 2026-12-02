@@ -50,6 +50,7 @@
             </StackPanel>
             <TextBlock Grid.Column="2"
                        Text="{Binding Unit, ElementName=RootValueRow}"
+                       Width="{Binding UnitWidth, ElementName=RootValueRow}"
                        Margin="6,0,0,0"
                        VerticalAlignment="Center"
                        FontWeight="SemiBold" />
