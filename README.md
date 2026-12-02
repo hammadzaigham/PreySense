@@ -73,13 +73,15 @@ PreySense is free and open source. Optional support on **[Ko-fi](https://ko-fi.c
 | :---: | :---: | :---: |
 | <img src="pics/v3.3.1/Fans-Advanced-Stage-Editor.png" alt="Firmware Advanced Stage Editor" width="260"> | <img src="pics/v3.3.1/Fans-Settings.png" alt="Expandable Fan Settings" width="260"> | <img src="pics/v3.3.1/Hardware-Diagnostics.png" alt="Hardware Diagnostics" width="260"> |
 
-| Games | Game Launcher | Game Configuration |
+### Games
+
+| Games | Game Launcher | Game Tuning |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.0/Games.png" alt="Games library with portrait artwork" width="260"> | <img src="pics/v3.3.1/Game-Launcher.png" alt="Game Launcher with six visible portrait cards" width="260"> | <img src="pics/v3.3.1/Game-Configuration.png" alt="Game Configuration artwork section" width="260"> |
+| <img src="pics/v3.3.1/Games.png" alt="Games library with six populated portrait cards" width="260"> | <img src="pics/v3.3.1/Game-Launcher.png" alt="Game Launcher with six visible portrait cards" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="Game Tuning per-game performance, CPU, GPU, and fan controls" width="260"> |
 
 | Lighting | Tuning | Settings |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.0/Lighting-Mode.png" alt="Mode lighting" width="260"> | <img src="pics/Tuning.png" alt="Tuning" width="260"> | <img src="pics/v3.3.0/Settings.png" alt="Application settings" width="260"> |
+| <img src="pics/v3.3.1/Lighting-Mode.png" alt="Consolidated Mode lighting settings" width="260"> | <img src="pics/Tuning.png" alt="Tuning" width="260"> | <img src="pics/v3.3.0/Settings.png" alt="Application settings" width="260"> |
 
 ### Overlay
 
