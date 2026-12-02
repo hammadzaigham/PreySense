@@ -49,6 +49,12 @@ No network uploads — nothing leaves your PC unless you attach the report yours
 2. Open a [Hardware Support Request](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml).
 3. Attach the diagnostic ZIP. You can also paste `SUMMARY.md`.
 
+### PHN16-71 fan mode follow-up
+
+If a maintainer already has your report and only needs the mode-to-table mapping, share just the `liveEcXram` object from `fans.json`. On AC power, leave fan control in OEM Auto and select an available performance mode using the normal Acer controls. Wait for the mode change to settle, then run the collector without `-MeasureFans`. Keep the mode unchanged during collection. Repeat for the requested modes and restore your original mode afterward.
+
+Label each excerpt with the selected mode, BIOS and EC versions, and AC or battery state. A usable excerpt has `tableCoherent: true`, a nonempty `stableWmiMode`, and `raw0800Hex`. If coherence fails, repeat after the system settles. These captures establish table selection and do not require any custom fan table or adapter power writes.
+
 ## Included files
 
 | File | Purpose |
