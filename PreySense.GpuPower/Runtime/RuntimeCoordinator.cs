@@ -90,7 +90,7 @@ public sealed class RuntimeCoordinator
 
             await settle(token);
             latest = await ReadBoundAsync(identity, token, latest);
-            if (path == RuntimePath.PcfUpstream && latest.PcfRuntimeMw.HasValue && latest.PcfRuntimeMw != target)
+            if (path == RuntimePath.PcfUpstream && latest.PcfRuntimeMw != target)
                 throw new InvalidOperationException("PCF Runtime override readback did not retain the target.");
             return Result(RuntimeState.Verified, "Runtime power cap applied.");
         }
@@ -120,7 +120,7 @@ public sealed class RuntimeCoordinator
             await transport.ClearPcfRuntimeAsync(identity, token);
             await settle(token);
             latest = await ReadBoundAsync(identity, token, latest);
-            if (latest.PcfRuntimeMw is > 0 and < uint.MaxValue)
+            if (latest.PcfRuntimeMw is not (0 or uint.MaxValue))
                 throw new InvalidOperationException("PCF Runtime override readback did not verify the clear.");
             return Result(RuntimeState.Verified, "PCF Bank 5 Runtime override cleared.");
         }

@@ -15,6 +15,30 @@ namespace PreySense.Tests;
 public class GpuPowerCapTests
 {
     [TestMethod]
+    [DataRow(false, false)]
+    [DataRow(false, true)]
+    [DataRow(true, false)]
+    [DataRow(true, true)]
+    public async Task PcfVerificationRequiresReadbackWithOrWithoutRequestedTelemetry(bool clear, bool hasReadback)
+    {
+        var initial = new RuntimeObservation("gpu0", "RTX Laptop", "driver", "vbios",
+            140m, null, null, null, 81.72m, null, null, new RuntimeQualification(true, "qualified"),
+            "fixture", PcfRuntimeMw: clear ? 90_000u : 0u, NvmlRequestedWatts: null, MinimumWatts: 5m);
+        using var transport = new FakeRuntimeTransport(initial)
+        {
+            AfterWrite = initial with { PcfRuntimeMw = hasReadback ? (clear ? 0u : 90_000u) : null }
+        };
+        var coordinator = new RuntimeCoordinator(transport, new FakeRuntimeRecovery(),
+            _ => Task.CompletedTask, RuntimePath.PcfUpstream);
+
+        var result = clear
+            ? await coordinator.ClearAuthorizedAsync("gpu0", CancellationToken.None)
+            : await coordinator.ApplyAsync("gpu0", 90m, CancellationToken.None);
+
+        Assert.AreEqual(hasReadback ? RuntimeState.Verified : RuntimeState.TransportUnavailable, result.State);
+    }
+
+    [TestMethod]
     public void IdentityBinding_BindsUniqueAdapterWithNormalizedBdf()
     {
         var runtime = new Adapter("hash-r", "00000001:00:00.0", "2860", "10251789");
@@ -374,8 +398,14 @@ public class GpuPowerCapTests
 
     private sealed class FakeRuntimeTransport(RuntimeObservation observation) : IRuntimeTransport
     {
+        public RuntimeObservation? AfterWrite { get; init; }
         public Task<RuntimeObservation> ReadAsync(string? identity, CancellationToken token) => Task.FromResult(observation);
-        public Task SetPcfRuntimeAsync(string identity, uint target, CancellationToken token) => Task.CompletedTask;
+        public Task SetPcfRuntimeAsync(string identity, uint target, CancellationToken token)
+        {
+            observation = AfterWrite ?? observation;
+            return Task.CompletedTask;
+        }
+        public Task ClearPcfRuntimeAsync(string identity, CancellationToken token) => SetPcfRuntimeAsync(identity, 0, token);
         public Task SetRawF7Async(string identity, uint target, CancellationToken token) => Task.CompletedTask;
         public void Dispose() { }
     }
