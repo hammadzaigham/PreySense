@@ -402,9 +402,11 @@ public static class NativeEcFanTableController
 
     public static bool IsSupportedHardware(PreySenseDriverBackend? backend, FanReferenceIdentity? identity, out string detail)
     {
+        // Retained model + EC + chip gates: fan-table stage/RPM layout cannot be inferred from a
+        // writable XRAM window alone. Expand via verified firmware-family profiles when evidence exists.
         if (!FanReferenceResolver.Resolve(identity).HasVerifiedReference)
         {
-            detail = "Native EC fan table requires verified Predator PHN16S-71 (EC 1.08) firmware.";
+            detail = "Native EC fan table requires verified Predator PHN16S-71 (EC 1.08) firmware family.";
             return false;
         }
         if (backend is null || !backend.IsInitialized)
@@ -417,7 +419,7 @@ public static class NativeEcFanTableController
             detail = $"Expected ITE IT5570 (0x{ExpectedChipId:X4}), found 0x{chipId:X4}.";
             return false;
         }
-        detail = "Verified PHN16S-71 IT5570 EC 1.08.";
+        detail = "Verified PHN16S-71 IT5570 EC 1.08 firmware family.";
         return true;
     }
 

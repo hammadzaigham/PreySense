@@ -116,6 +116,47 @@ public partial class MainViewModel
         RaiseAdapterPowerLimitProperties();
     }
 
+    /// <summary>
+    /// Reapplies the persisted EC adapter preset on startup, resume, and AC reconnect.
+    /// Confirms register readback only — not electrical draw or PSYS/CPU/GPU limit changes.
+    /// </summary>
+    internal void ApplyPersistedAdapterPowerLimit()
+    {
+        try
+        {
+            int? watts = TuningStore.GetCurrent().Tuning.AdapterPowerLimitWatts;
+            if (watts is not int target)
+                return;
+
+            var service = CreateAdapterPowerLimitService();
+            SyncProfileFromService(service);
+            if (!AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, target))
+                return;
+            if (!service.CheckCapability(out string capStatus))
+            {
+                AppLogger.Log($"Adapter power limit restore skipped: {capStatus}");
+                return;
+            }
+
+            var result = service.ApplyPreset(target);
+            if (result.Success)
+            {
+                _adapterPowerLimitRequestedWatts = target;
+                _adapterPowerLimitReadbackCode = result.ReadbackCode;
+                _adapterPowerLimitReadbackWatts = result.ReadbackWatts;
+                AppLogger.Log($"Adapter power limit restored to {target} W (EC register readback only).");
+            }
+            else
+            {
+                AppLogger.Log($"Adapter power limit restore failed: {result.Status}");
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Could not apply persisted adapter power limit: {ex.Message}");
+        }
+    }
+
     public void PreviewAdapterPowerLimitPresetIndex(int index)
     {
         int clamped = Math.Clamp(index, 0, AdapterPowerLimitMaxIndex);

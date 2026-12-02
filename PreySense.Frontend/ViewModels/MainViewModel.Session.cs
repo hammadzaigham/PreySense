@@ -307,6 +307,7 @@ namespace PreySense.Frontend.ViewModels
             if (applyKbdTimeout)
                 _hw.SetKbdBacklightTimeoutSeconds(KbdTimeoutSeconds);
             ApplyPersistedLcdOverdrive();
+            ApplyPersistedAdapterPowerLimit();
             string warning = string.Join("; ", failures);
             if (failures.Count > 0) AppLogger.Log("Settings restore partial: " + warning);
             return warning;

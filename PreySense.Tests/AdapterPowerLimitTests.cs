@@ -12,6 +12,9 @@ namespace PreySense.Tests;
 [TestClass]
 public class AdapterPowerLimitTests
 {
+    [TestInitialize]
+    public void ResetEramDiscoveryCache() => AcerEramRegion.Reset();
+
     private sealed class FakePhysicalMemory : IPhysicalMemoryByteAccess
     {
         public Dictionary<ulong, byte> Bytes { get; } = new();
@@ -148,6 +151,18 @@ public class AdapterPowerLimitTests
 
         var valid = new AdapterPowerLimitService(memory, "Predator PHN16S-71");
         Assert.IsTrue(valid.CheckCapability(out _));
+    }
+
+    [TestMethod]
+    public void TryResolveRegisterAddress_PrefersDiscoveredQuantaEramActpWhenSemanticsMatch()
+    {
+        using var memory = new FakePhysicalMemory();
+        memory.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = AdapterPowerLimitService.Preset230WCode;
+        var service = new AdapterPowerLimitService(memory, "Predator PHN16S-71");
+
+        Assert.IsTrue(service.TryResolveRegisterAddress(out ulong address, out string evidence));
+        Assert.AreEqual(AdapterPowerLimitService.ActpPhysicalAddress, address);
+        StringAssert.Contains(evidence, "0xFE80056D");
     }
 
     [TestMethod]

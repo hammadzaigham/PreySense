@@ -32,9 +32,14 @@ public readonly record struct AdapterPowerLimitApplyResult(
 /// <summary>
 /// Reads and writes the EC adapter power-limit preset byte (Quanta ACTP or Compal ProjectHook)
 /// via <see cref="IPhysicalMemoryByteAccess"/> on verified Predator and Nitro hardware.
+/// Success means the EC accepted the preset byte (readback match). It does not prove the laptop
+/// can electrically draw that wattage or that PSYS/CPU/GPU limits were raised.
 /// </summary>
 public sealed class AdapterPowerLimitService
 {
+    private ulong? _resolvedAddress;
+    private string _addressEvidence = string.Empty;
+
     /// <summary>ACPI DSDT ERAM SystemMemory address for Predator PHN16S-71 ACTP (base 0xFE800500 + offset 0x6D).</summary>
     public const ulong ActpPhysicalAddress = 0xFE80056DUL;
 
@@ -275,9 +280,65 @@ public sealed class AdapterPowerLimitService
             return false;
         }
 
-        status = profile.IsLiveTested
-            ? "Ready."
-            : $"Ready ({profile.ModelId} {profile.PlatformName} — statically matched; live hardware validation pending).";
+        string readiness = profile.IsLiveTested
+            ? "Ready (EC preset register control; electrical draw / PSYS enforcement not verified)."
+            : $"Ready ({profile.ModelId} {profile.PlatformName} — statically matched; live hardware validation pending). EC preset register only.";
+
+        if (TryResolveRegisterAddress(out ulong address, out string evidence))
+            status = $"{readiness} Address 0x{address:X8} ({evidence}).";
+        else
+            status = readiness;
+        return true;
+    }
+
+    /// <summary>
+    /// Resolves the physical ACTP/ProjectHook address for the active profile.
+    /// Quanta ACTP families prefer DSDT ERAM discovery + Predator signature when available.
+    /// </summary>
+    public bool TryResolveRegisterAddress(out ulong address, out string evidence)
+    {
+        if (_resolvedAddress is ulong cached)
+        {
+            address = cached;
+            evidence = _addressEvidence;
+            return true;
+        }
+
+        if (!TryGetProfile(_productNameProvider(), out var profile))
+        {
+            address = 0;
+            evidence = "No adapter profile.";
+            return false;
+        }
+
+        var memory = _memoryProvider();
+        if (memory is null)
+        {
+            address = 0;
+            evidence = "Driver memory backend unavailable.";
+            return false;
+        }
+
+        address = profile.PhysicalAddress;
+        evidence = $"Profile {profile.ModelId} catalog address 0x{address:X8}";
+
+        if (profile.PlatformName.Contains("Quanta ACTP", StringComparison.OrdinalIgnoreCase) &&
+            AcerEramRegion.TryResolveActpAddress(memory, out ulong discovered, out string discEvidence) &&
+            memory.ReadPhysicalByte(discovered, out byte discCode) &&
+            TryDecodeProfileOrFirmwareCode(profile, discCode, out _))
+        {
+            address = discovered;
+            evidence = discEvidence;
+        }
+        else if (!memory.ReadPhysicalByte(address, out byte code) ||
+                 !TryDecodeProfileOrFirmwareCode(profile, code, out _))
+        {
+            // Keep catalog address for Apply's existing pre-read abort, but report semantics gap.
+            evidence = $"{evidence}; register semantics not confirmed on read";
+        }
+
+        _resolvedAddress = address;
+        _addressEvidence = evidence;
         return true;
     }
 
@@ -288,13 +349,16 @@ public sealed class AdapterPowerLimitService
 
         var profile = CurrentProfile!;
         var memory = _memoryProvider()!;
-        if (!memory.ReadPhysicalByte(profile.PhysicalAddress, out byte code))
-            return new(false, null, null, $"Could not read {profile.RegisterName} register at 0x{profile.PhysicalAddress:X8}.");
+        if (!TryResolveRegisterAddress(out ulong address, out string evidence))
+            return new(false, null, null, evidence);
+
+        if (!memory.ReadPhysicalByte(address, out byte code))
+            return new(false, null, null, $"Could not read {profile.RegisterName} register at 0x{address:X8} ({evidence}).");
 
         if (TryDecodeProfileOrFirmwareCode(profile, code, out int watts))
-            return new(true, code, watts, $"Read {watts} W (0x{code:X2}).");
+            return new(true, code, watts, $"Read {watts} W (0x{code:X2}) at 0x{address:X8}. EC preset accepted; not an electrical-draw measurement.");
 
-        return new(false, code, null, $"Unrecognized {profile.RegisterName} preset code 0x{code:X2} at 0x{profile.PhysicalAddress:X8}.");
+        return new(false, code, null, $"Unrecognized {profile.RegisterName} preset code 0x{code:X2} at 0x{address:X8}.");
     }
 
     private static bool TryDecodeProfileOrFirmwareCode(AdapterPowerLimitProfile profile, byte code, out int watts)
@@ -302,7 +366,8 @@ public sealed class AdapterPowerLimitService
         if (TryDecodeCode(profile.Presets, code, out watts))
             return true;
 
-        if (profile.ModelId.Equals("PHN16S-71", StringComparison.OrdinalIgnoreCase)
+        // Quanta ACTP firmware enum (shared Predator/Nitro Quanta family table).
+        if (profile.PlatformName.Contains("Quanta ACTP", StringComparison.OrdinalIgnoreCase)
             && DecodePhn16s71ActpWatts(code) is int firmwareWatts)
         {
             watts = firmwareWatts;
@@ -330,23 +395,26 @@ public sealed class AdapterPowerLimitService
         }
 
         var memory = _memoryProvider()!;
-        if (!memory.ReadPhysicalByte(profile.PhysicalAddress, out byte beforeCode))
+        if (!TryResolveRegisterAddress(out ulong address, out string evidence))
+            return new(false, watts, requestedCode, null, null, evidence);
+
+        if (!memory.ReadPhysicalByte(address, out byte beforeCode))
         {
             return new(false, watts, requestedCode, null, null,
-                $"Could not verify {profile.RegisterName} register at 0x{profile.PhysicalAddress:X8} before writing.");
+                $"Could not verify {profile.RegisterName} register at 0x{address:X8} before writing ({evidence}).");
         }
 
         if (!TryDecodeProfileOrFirmwareCode(profile, beforeCode, out int beforeWatts))
         {
             return new(false, watts, requestedCode, null, beforeCode,
-                $"Safety abort: {profile.RegisterName} at 0x{profile.PhysicalAddress:X8} returned unexpected value 0x{beforeCode:X2}.");
+                $"Safety abort: {profile.RegisterName} at 0x{address:X8} returned unexpected value 0x{beforeCode:X2}. Writable address alone is not treated as compatible.");
         }
 
-        if (!memory.WritePhysicalByte(profile.PhysicalAddress, requestedCode))
+        if (!memory.WritePhysicalByte(address, requestedCode))
             return new(false, watts, requestedCode, beforeWatts, beforeCode,
-                $"Could not write {profile.RegisterName} register 0x{profile.PhysicalAddress:X8}.");
+                $"Could not write {profile.RegisterName} register 0x{address:X8}.");
 
-        if (!memory.ReadPhysicalByte(profile.PhysicalAddress, out byte readbackCode))
+        if (!memory.ReadPhysicalByte(address, out byte readbackCode))
             return new(false, watts, requestedCode, null, null,
                 $"Wrote {watts} W (0x{requestedCode:X2}), but readback failed.");
 
@@ -361,7 +429,7 @@ public sealed class AdapterPowerLimitService
         }
 
         return new(true, watts, requestedCode, readbackWatts, readbackCode,
-            $"Applied {watts} W (0x{requestedCode:X2}) to {profile.RegisterName} and read back {readbackWatts} W.");
+            $"EC accepted {watts} W preset (0x{requestedCode:X2}) at 0x{address:X8}. This confirms register write/readback only — not sustained electrical input power or PSYS/CPU/GPU limit changes.");
     }
 
     private static string[] FormatSupportedWatts(IReadOnlyList<AdapterPowerPreset> presets)

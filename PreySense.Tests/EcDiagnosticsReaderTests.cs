@@ -28,6 +28,22 @@ public class EcDiagnosticsReaderTests
         public void Dispose() { }
     }
 
+    [TestInitialize]
+    public void ResetEramDiscoveryCache() => AcerEramRegion.Reset();
+
+    [TestMethod]
+    public void IsPhn16s71EramSupported_RequiresPredatorSignatureNotAdapterModelList()
+    {
+        var mem = new FakeEramMemory();
+        // Nitro Quanta ACTP alone must not unlock Predator ERAM telemetry layout.
+        mem.WritePhysicalByte(AcerEramRegion.Phn1671Base + AcerEramRegion.ActpOffset, 0x02);
+        Assert.IsFalse(EcDiagnosticsReader.IsPhn16s71EramSupported(mem, "Nitro ANV15-41"));
+
+        // Catalog Predator ERAM without signature remains gated.
+        mem.WritePhysicalByte(EcDiagnosticsReader.Phn16s71EramBase + AcerEramRegion.ActpOffset, 0x08);
+        Assert.IsFalse(EcDiagnosticsReader.IsPhn16s71EramSupported(mem, "Predator PHN16S-71"));
+    }
+
     [TestMethod]
     public void DecodeAdapterWattageFromActp_MatchesVerifiedTable()
     {

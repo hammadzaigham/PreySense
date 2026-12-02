@@ -504,9 +504,11 @@ public sealed class HardwareDiagnosticsService
         DiagnosticHardwareContext? context)
     {
         if (profile is null)
-            return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Unsupported, "Model not in verified profile list");
+            return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Unsupported,
+                "No verified Quanta ACTP / Compal ProjectHook firmware profile (model is a hint; family expansion needs community probe evidence)");
 
-        string profileDetail = $"{profile.PlatformName} ({profile.RegisterName})";
+        string profileDetail =
+            $"{profile.PlatformName} ({profile.RegisterName} @ 0x{profile.PhysicalAddress:X8}); EC preset register only — electrical draw / PSYS not verified";
         if (context?.IsAdapterPowerLimitAvailable == true || driverInfo.IsInitialized)
             return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Supported, profileDetail);
 

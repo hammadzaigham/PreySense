@@ -64,15 +64,51 @@ public static class EcDiagnosticsReader
     public static int? DecodeAdapterWattageFromActp(byte actp) =>
         AdapterPowerLimitService.DecodePhn16s71ActpWatts(actp);
 
+    /// <summary>
+    /// Predator Quanta ERAM telemetry is enabled when a live ERAM base is discovered and a
+    /// Predator ERM4 signature verifies the neighboring firmware image. Model name is a hint
+    /// for catalog fallback only — a readable address alone is never enough.
+    /// </summary>
     public static bool IsPhn16s71EramSupported(IPhysicalMemoryByteAccess? memory, string? model)
     {
-        if (memory is null || string.IsNullOrWhiteSpace(model))
+        if (memory is null)
             return false;
 
-        if (!AdapterPowerLimitService.TryGetProfile(model, out _))
-            return false;
+        if (TryResolveVerifiedPredatorEramBase(memory, model, out _, out _))
+            return true;
 
-        return AcerErm4Table.HasPredatorSignature(memory, AcerErm4Table.Phn16s71Base);
+        return false;
+    }
+
+    /// <summary>
+    /// Resolve the ERAM SystemMemory base used for Predator Quanta field layout (ACTP, fans, PL*).
+    /// </summary>
+    public static bool TryResolveVerifiedPredatorEramBase(
+        IPhysicalMemoryByteAccess memory,
+        string? model,
+        out ulong eramBase,
+        out string evidence)
+    {
+        if (AcerEramRegion.TryResolve(memory, out ulong resolved, out string discEvidence) &&
+            AcerErm4Table.HasPredatorSignature(memory, resolved - 0x100UL))
+        {
+            eramBase = resolved;
+            evidence = $"{discEvidence}; Predator ERM4 signature verified at 0x{resolved - 0x100UL:X8}";
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(model) &&
+            model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
+            AcerErm4Table.HasPredatorSignature(memory, AcerErm4Table.Phn16s71Base))
+        {
+            eramBase = Phn16s71EramBase;
+            evidence = "PHN16S-71 model hint + catalog ERAM 0xFE800500 with Predator signature";
+            return true;
+        }
+
+        eramBase = 0;
+        evidence = "Predator Quanta ERAM unverified";
+        return false;
     }
 
     public static EcDiagnosticsSnapshot ReadSnapshot(PreySenseDriverBackend? backend, string? model)
@@ -80,7 +116,7 @@ public static class EcDiagnosticsReader
         if (backend is null || !backend.IsInitialized)
             return new(null, null, null, null, null, null, null, null, null, null, null, null, null, null, Array.Empty<int>(), null, null);
 
-        bool eramSupported = IsPhn16s71EramSupported(backend, model);
+        bool eramSupported = TryResolveVerifiedPredatorEramBase(backend, model, out ulong eramBase, out _);
 
         bool? vgaf = null;
         bool? umas = null;
@@ -105,55 +141,55 @@ public static class EcDiagnosticsReader
 
         if (eramSupported)
         {
-            mechanisms.Add("ERAM MMIO (0xFE800500)");
+            mechanisms.Add($"ERAM MMIO (0x{eramBase:X8})");
 
-            if (backend.ReadPhysicalByte(Phn16s71EramBase + EramFlagsOffset, out byte flags))
+            if (backend.ReadPhysicalByte(eramBase + EramFlagsOffset, out byte flags))
             {
                 vgaf = (flags & 0x10) != 0;
                 umas = (flags & 0x40) != 0;
             }
 
-            if (backend.ReadPhysicalByte(Phn16s71EramBase + EramActpOffset, out byte actp))
+            if (backend.ReadPhysicalByte(eramBase + EramActpOffset, out byte actp))
             {
                 rawActp = actp;
                 adapterWatts = DecodeAdapterWattageFromActp(actp);
             }
 
-            if (TryReadEramUInt16Be(backend, Phn16s71EramBase + EramPl1Offset, out ushort rawPl1))
+            if (TryReadEramUInt16Be(backend, eramBase + EramPl1Offset, out ushort rawPl1))
                 ecPl1 = Math.Round(rawPl1 * 0.125, 1);
 
-            if (TryReadEramUInt16Be(backend, Phn16s71EramBase + EramPl2Offset, out ushort rawPl2))
+            if (TryReadEramUInt16Be(backend, eramBase + EramPl2Offset, out ushort rawPl2))
                 ecPl2 = Math.Round(rawPl2 * 0.125, 1);
 
-            if (backend.ReadPhysicalByte(Phn16s71EramBase + EramFanStageOffset, out byte rawStage) && rawStage <= 11)
+            if (backend.ReadPhysicalByte(eramBase + EramFanStageOffset, out byte rawStage) && rawStage <= 11)
                 fanStage = rawStage;
 
-            if (TryReadEramUInt16Be(backend, Phn16s71EramBase + EramCpuFanRpmOffset, out ushort rawCpuRpm) && rawCpuRpm <= 15000)
+            if (TryReadEramUInt16Be(backend, eramBase + EramCpuFanRpmOffset, out ushort rawCpuRpm) && rawCpuRpm <= 15000)
                 cpuFanRpm = rawCpuRpm;
 
-            if (TryReadEramUInt16Be(backend, Phn16s71EramBase + EramGpuFanRpmOffset, out ushort rawGpuRpm) && rawGpuRpm <= 15000)
+            if (TryReadEramUInt16Be(backend, eramBase + EramGpuFanRpmOffset, out ushort rawGpuRpm) && rawGpuRpm <= 15000)
                 gpuFanRpm = rawGpuRpm;
 
-            if (TryReadEramUInt16Le(backend, Phn16s71EramBase + EramBatteryTempOffset, out ushort rawTemp))
+            if (TryReadEramUInt16Le(backend, eramBase + EramBatteryTempOffset, out ushort rawTemp))
             {
                 double tempC = rawTemp / 10.0 - 273.15;
                 if (tempC is >= -20.0 and <= 100.0)
                     batTempC = Math.Round(tempC, 1);
             }
 
-            if (TryReadEramUInt16Le(backend, Phn16s71EramBase + EramBatteryVoltageOffset, out ushort rawMv) && rawMv > 0)
+            if (TryReadEramUInt16Le(backend, eramBase + EramBatteryVoltageOffset, out ushort rawMv) && rawMv > 0)
                 batMv = rawMv;
 
-            if (TryReadEramUInt16Le(backend, Phn16s71EramBase + EramBatteryCurrentOffset, out ushort rawMa))
+            if (TryReadEramUInt16Le(backend, eramBase + EramBatteryCurrentOffset, out ushort rawMa))
                 batMa = unchecked((short)rawMa);
 
             for (int i = 0; i < 4; i++)
             {
-                if (TryReadEramUInt16Le(backend, Phn16s71EramBase + (ulong)(EramCell1Offset + i * 2), out ushort cellMv) && cellMv > 0)
+                if (TryReadEramUInt16Le(backend, eramBase + (ulong)(EramCell1Offset + i * 2), out ushort cellMv) && cellMv > 0)
                     cellMvs.Add(cellMv);
             }
 
-            // Model-gated EC2I reads for registers outside ERAM MMIO.
+            // EC2I reads for registers outside ERAM MMIO (Predator Quanta layout).
             if (chipId is not null)
             {
                 mechanisms.Add("ITE EC2I");
@@ -196,11 +232,11 @@ public static class EcDiagnosticsReader
     {
         cpuRpm = -1;
         gpuRpm = -1;
-        if (!IsPhn16s71EramSupported(memory, model))
+        if (memory is null || !TryResolveVerifiedPredatorEramBase(memory, model, out ulong eramBase, out _))
             return false;
 
-        if (!TryReadEramUInt16Be(memory!, Phn16s71EramBase + EramCpuFanRpmOffset, out ushort c) ||
-            !TryReadEramUInt16Be(memory!, Phn16s71EramBase + EramGpuFanRpmOffset, out ushort g) ||
+        if (!TryReadEramUInt16Be(memory, eramBase + EramCpuFanRpmOffset, out ushort c) ||
+            !TryReadEramUInt16Be(memory, eramBase + EramGpuFanRpmOffset, out ushort g) ||
             c > 15000 || g > 15000)
             return false;
 
@@ -217,13 +253,16 @@ public static class EcDiagnosticsReader
         if (backend is null || !backend.IsInitialized)
             return null;
 
-        bool eramSupported = eramSupportedOverride ?? IsPhn16s71EramSupported(backend, model);
+        bool resolved = TryResolveVerifiedPredatorEramBase(backend, model, out ulong eramBase, out _);
+        bool eramSupported = eramSupportedOverride ?? resolved;
         if (!eramSupported)
             return null;
+        if (!resolved)
+            eramBase = Phn16s71EramBase;
 
-        if (!backend.ReadPhysicalByte(Phn16s71EramBase + EramBacklightFlagsOffset, out byte kbdFlags) ||
-            !backend.ReadPhysicalByte(Phn16s71EramBase + EramBacklightTimeoutOffset, out byte kbdTimeout) ||
-            !backend.ReadPhysicalByte(Phn16s71EramBase + EramWakeFlagsOffset, out byte wakeFlags))
+        if (!backend.ReadPhysicalByte(eramBase + EramBacklightFlagsOffset, out byte kbdFlags) ||
+            !backend.ReadPhysicalByte(eramBase + EramBacklightTimeoutOffset, out byte kbdTimeout) ||
+            !backend.ReadPhysicalByte(eramBase + EramWakeFlagsOffset, out byte wakeFlags))
             return null;
 
         if (!backend.TryReadIteEcXramByte(XramBacklightStep, out byte step, out _) ||
@@ -243,10 +282,10 @@ public static class EcDiagnosticsReader
 
     public static double? TryReadBatteryTemperatureC(IPhysicalMemoryByteAccess? memory, string? model)
     {
-        if (!IsPhn16s71EramSupported(memory, model))
+        if (memory is null || !TryResolveVerifiedPredatorEramBase(memory, model, out ulong eramBase, out _))
             return null;
 
-        if (!TryReadEramUInt16Le(memory!, Phn16s71EramBase + EramBatteryTempOffset, out ushort rawTemp))
+        if (!TryReadEramUInt16Le(memory, eramBase + EramBatteryTempOffset, out ushort rawTemp))
             return null;
 
         double tempC = rawTemp / 10.0 - 273.15;

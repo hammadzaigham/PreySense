@@ -97,7 +97,12 @@ public sealed class FanReferenceResolution
     }
 }
 
-/// <summary>Resolves model- and firmware-specific factory fan references without fabricating RPMs for unknown laptops or unverified EC versions.</summary>
+/// <summary>
+/// Resolves model- and firmware-specific factory fan references without fabricating RPMs for
+/// unknown laptops or unverified EC versions. Absolute factory tables remain PHN16S-71 EC 1.08
+/// gated until community reports prove an equivalent fan-table firmware family; readable EC
+/// addresses alone are never treated as proof of compatible stage/RPM semantics.
+/// </summary>
 public static class FanReferenceResolver
 {
     public const int VariantInferenceToleranceRpm = 600;
