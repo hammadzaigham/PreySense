@@ -174,6 +174,12 @@ CPU temperature previously evaluated the package MSR fallback before selecting t
 
 On the PHN16S-71, the opt-in `Hardware_MeasureWindowsGpuPowerStateReadLatency` test measured 64 read pairs through the production Windows power-state cache. Uncached reads averaged 0.1160 ms with a P95 of 0.0554 ms. Cache hits averaged 0.0002 ms with a P95 of 0.0002 ms. All pairs returned matching known states. This measures query cost in one desktop session. Measuring device wakeups requires observing a sleep transition independently.
 
+### EC temperature accuracy
+
+The three PHN16-71 community reports each recorded 0 °C for CPU and no GPU temperature in the Acer WMI baseline fields. The live EC sections contain fan table data and lack instantaneous CTMP and GTMP readings. Factory table thresholds describe cooling decisions. These captures therefore provide no paired samples for estimating sensor error.
+
+On the PHN16S-71, the opt-in `Hardware_CapturePairedEcAndNativeTemperatures` test compares EC readings with CPU package MSR and NVIDIA temperature readings, recording timestamps for each provider. On December 2, 2026, the driver service was running but device access from the test process returned Win32 error 5. The run collected no pairs. An elevated run must compare idle, stable load and cooldown samples to distinguish steady-state differences from update lag. A separate PHN16-71 run needs verified access to its instantaneous EC sensor fields. Keep existing provider selection until the comparisons establish the size and timing of the differences.
+
 ### PHN16-71 write validation
 
 Before testing an experimental backend, capture the selected WMI mode, FANM slot, complete live table and fan-mode state together in OEM Auto. Repeat for each named mode and verify both fan RPMs under a bounded load. For software absolute RPM, establish an independently reversible target mechanism and compare its readback with the tachometers. For native tables, first verify ownership transfer, the reload triggered by a mode change, and byte-for-byte OEM restoration on the target firmware. A matching XRAM read does not establish the write transport or its behavior on a partial update. Keep Max and emergency control available and use OEM Auto as the abort state. For ACTP, compare the raw code and actual adapter input behavior on barrel and USB-C separately before assigning wattage or enabling presets. These checks require the PHN16-71 itself.
