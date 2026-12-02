@@ -95,21 +95,17 @@ public partial class MainWindow
             bool nearTray = reason is DashboardShowReason.TrayToggle or DashboardShowReason.TrayMenuOpen
                 or DashboardShowReason.TrayDoubleClick;
             IntPtr trayHwnd = new WindowInteropHelper(this).Handle;
-            PlaceDashboard(nearTray, trayHwnd, Services.TrayIconManager.TrayIconId);
-            WindowSystemShadow.RefreshAfterRestore(this);
-
             bool wasMinimized = WindowState == WindowState.Minimized;
             if (wasMinimized) WindowState = WindowState.Normal;
 
             bool needsEnter = !IsVisible || wasMinimized || _visibilitySession.IsOpening;
             if (!IsVisible)
             {
-                _ = new WindowInteropHelper(this).EnsureHandle();
+                PlaceDashboard(nearTray, trayHwnd, Services.TrayIconManager.TrayIconId);
                 WindowSystemShadow.RefreshAfterRestore(this);
                 WindowSurfaceDiagnostics.Record(this, "dashboard-pre-show");
                 WindowTransition.PrepareEnter(this);
                 Show();
-                PlaceDashboard(nearTray, trayHwnd, Services.TrayIconManager.TrayIconId);
                 WindowSystemShadow.RefreshAfterRestore(this);
                 WindowSurfaceDiagnostics.Record(this, "dashboard-post-show");
             }
@@ -450,63 +446,67 @@ public partial class MainWindow
 
     private void PlaceNearTray(Rect iconRectPx)
     {
-        Rect workPx = GetWorkAreaForPoint(iconRectPx.TopLeft);
-        DpiScale dpi = EnsureMonitorDpi(workPx);
-        Rect workDip = ToDipRect(workPx, dpi);
-        Rect iconDip = ToDipRect(iconRectPx, dpi);
+        Rect work = GetWorkAreaForPoint(iconRectPx.TopLeft);
+        var (hwnd, dpi) = PrepareDashboardPlacement(work);
+        var (widthDip, heightDip) = MeasureDashboardDip(work, dpi);
+        double width = widthDip * dpi.DpiScaleX;
+        double height = heightDip * dpi.DpiScaleY;
+        double left = iconRectPx.Left + (iconRectPx.Width - width) / 2;
+        double top = iconRectPx.Top + (iconRectPx.Height - height) / 2;
 
-        WindowStartupLocation = WindowStartupLocation.Manual;
-        (double width, double height) = MeasureDashboardDip(workPx, dpi);
-        double left = iconDip.Left + iconDip.Width / 2 - width / 2;
-        double top = iconDip.Top - height - 8;
-        if (top < workDip.Top)
-            top = iconDip.Bottom + 8;
-        ClampToWorkArea(ref left, ref top, width, height, workDip);
-        Left = left;
-        Top = top;
+        // Place inward from the nearest tray edge, including vertical taskbars.
+        double gapX = 8 * dpi.DpiScaleX;
+        double gapY = 8 * dpi.DpiScaleY;
+        if (iconRectPx.Bottom <= work.Top)
+            top = work.Top + gapY;
+        else if (iconRectPx.Top >= work.Bottom)
+            top = work.Bottom - height - gapY;
+        else if (iconRectPx.Right <= work.Left)
+            left = work.Left + gapX;
+        else if (iconRectPx.Left >= work.Right)
+            left = work.Right - width - gapX;
+        else
+            top = iconRectPx.Top - height - gapY;
+
+        MoveWindowWithinWorkArea(hwnd, work, left, top, width, height);
     }
 
-    private void PlaceCenteredOnMonitor(Rect workPx)
+    private void PlaceCenteredOnMonitor(Rect work)
     {
-        DpiScale dpi = EnsureMonitorDpi(workPx);
-        Rect workDip = ToDipRect(workPx, dpi);
-
-        WindowStartupLocation = WindowStartupLocation.Manual;
-        (double width, double height) = MeasureDashboardDip(workPx, dpi);
-        double left = workDip.Left + (workDip.Width - width) / 2.0;
-        double top = workDip.Top + (workDip.Height - height) / 2.0;
-        ClampToWorkArea(ref left, ref top, width, height, workDip);
-        Left = left;
-        Top = top;
+        var (hwnd, dpi) = PrepareDashboardPlacement(work);
+        var (widthDip, heightDip) = MeasureDashboardDip(work, dpi);
+        double width = widthDip * dpi.DpiScaleX;
+        double height = heightDip * dpi.DpiScaleY;
+        MoveWindowWithinWorkArea(hwnd, work, work.Left + (work.Width - width) / 2,
+            work.Top + (work.Height - height) / 2, width, height);
     }
 
-    private DpiScale EnsureMonitorDpi(Rect workPx)
+    private (IntPtr Hwnd, DpiScale Dpi) PrepareDashboardPlacement(Rect work)
     {
-        if (!IsVisible)
-        {
-            IntPtr hwnd = new WindowInteropHelper(this).EnsureHandle();
-            if (hwnd != IntPtr.Zero)
-                SetWindowPos(hwnd, IntPtr.Zero, (int)workPx.Left, (int)workPx.Top, 0, 0, 0x0015); // NOSIZE | NOZORDER | NOACTIVATE
-        }
-        return VisualTreeHelper.GetDpi(this);
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        IntPtr hwnd = new WindowInteropHelper(this).EnsureHandle();
+        // Move the hidden HWND first so its layout uses the destination monitor's DPI.
+        SetWindowPos(hwnd, IntPtr.Zero, (int)work.Left, (int)work.Top, 0, 0, MoveWindowOnly);
+        WindowSystemShadow.ApplyWorkAreaBounds(this);
+        return (hwnd, VisualTreeHelper.GetDpi(this));
     }
 
-    private static Rect ToDipRect(Rect rectPx, DpiScale dpi) =>
-        new(rectPx.Left / dpi.DpiScaleX, rectPx.Top / dpi.DpiScaleY,
-            rectPx.Width / dpi.DpiScaleX, rectPx.Height / dpi.DpiScaleY);
+    private const uint MoveWindowOnly = 0x0015; // NOSIZE | NOZORDER | NOACTIVATE
+
+    private static void MoveWindowWithinWorkArea(IntPtr hwnd, Rect work, double left, double top, double width, double height)
+    {
+        left = Math.Clamp(left, work.Left, Math.Max(work.Left, work.Right - width));
+        top = Math.Clamp(top, work.Top, Math.Max(work.Top, work.Bottom - height));
+        SetWindowPos(hwnd, IntPtr.Zero, (int)Math.Round(left), (int)Math.Round(top), 0, 0, MoveWindowOnly);
+    }
 
     private (double Width, double Height) MeasureDashboardDip(Rect workPx, DpiScale dpi)
     {
-        double width = ActualWidth > 0 ? ActualWidth
-            : (Width > 0 && !double.IsNaN(Width) ? Width : 500);
+        double width = Math.Min(double.IsNaN(Width) ? 500 : Width, MaxWidth);
         double maxHeight = Math.Max(1, workPx.Height / dpi.DpiScaleY - 16);
 
         double height;
-        if (ActualHeight > 0)
-        {
-            height = ActualHeight;
-        }
-        else if (Height > 0 && !double.IsNaN(Height))
+        if (Height > 0 && !double.IsNaN(Height))
         {
             height = Height;
         }
@@ -521,16 +521,6 @@ public partial class MainWindow
         }
 
         return (width, Math.Min(height, maxHeight));
-    }
-
-    private static void ClampToWorkArea(ref double left, ref double top, double width, double height, Rect work)
-    {
-        if (width > work.Width) width = work.Width;
-        if (height > work.Height) height = work.Height;
-        if (left + width > work.Right) left = work.Right - width;
-        if (top + height > work.Bottom) top = work.Bottom - height;
-        if (left < work.Left) left = work.Left;
-        if (top < work.Top) top = work.Top;
     }
 
     private static Rect GetCursorMonitorWorkArea()

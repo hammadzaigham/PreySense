@@ -248,6 +248,52 @@ public class SharedUiRegressionTests
     });
 
     [TestMethod]
+    public void WindowPlacement_ClampsOffscreenPositionAtShowAndPreservesValidPositionOnReopen() => OnSta(window =>
+    {
+        double desktopRight = SystemParameters.VirtualScreenLeft + SystemParameters.VirtualScreenWidth;
+        var work = SystemParameters.WorkArea;
+        window.WindowStartupLocation = WindowStartupLocation.Manual;
+        window.Left = desktopRight + 2000;
+        window.Top = work.Top + 30;
+        WindowSystemShadow.SetEnable(window, true);
+
+        window.Show();
+        Assert.IsLessThanOrEqualTo(desktopRight + 1, window.Left + window.ActualWidth);
+
+        window.Left = work.Left + 32;
+        window.Top = work.Top + 40;
+        window.Hide();
+        window.Show();
+        Assert.AreEqual(work.Left + 32, window.Left, 1);
+        Assert.AreEqual(work.Top + 40, window.Top, 1);
+    });
+
+    [TestMethod]
+    public void WindowPlacement_OwnedWindowUsesOwnerCenter() => OnSta(owner =>
+    {
+        var work = SystemParameters.WorkArea;
+        owner.WindowStartupLocation = WindowStartupLocation.Manual;
+        owner.Left = work.Left + 32;
+        owner.Top = work.Top + 40;
+        owner.Show();
+
+        var child = new Window
+        {
+            Owner = owner, WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 160, Height = 100, ShowActivated = false, ShowInTaskbar = false,
+            WindowStyle = WindowStyle.None, ResizeMode = ResizeMode.NoResize
+        };
+        WindowSystemShadow.SetEnable(child, true);
+        try
+        {
+            child.Show();
+            Assert.AreEqual(owner.Left + (owner.ActualWidth - child.ActualWidth) / 2, child.Left, 1);
+            Assert.AreEqual(owner.Top + (owner.ActualHeight - child.ActualHeight) / 2, child.Top, 1);
+        }
+        finally { child.Close(); }
+    });
+
+    [TestMethod]
     public void CustomModalDialog_SizesToContentAndScrollsLargeMessages() => WpfTestApplication.Invoke(() =>
     {
         var app = Application.Current!;

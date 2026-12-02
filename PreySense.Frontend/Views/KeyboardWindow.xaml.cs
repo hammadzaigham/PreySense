@@ -14,7 +14,6 @@ namespace PreySense.Frontend.Views
         private bool _isUpdatingColorWheel = false;
         private bool _isUpdatingCoverColorWheel = false;
         private bool _isLoaded = false;
-        private bool _hasCenteredInitialLayout = false;
         private string _pendingLightingEffectTag = "HW:0";
         private MainViewModel? _boundVm;
 
@@ -22,6 +21,11 @@ namespace PreySense.Frontend.Views
         {
             InitializeComponent();
             Loaded += KeyboardWindow_Loaded;
+            SourceInitialized += (_, _) =>
+            {
+                if (DataContext is MainViewModel vm)
+                    UpdateLightingWindowWidth(vm);
+            };
             IsVisibleChanged += KeyboardWindow_IsVisibleChanged;
             Closed += KeyboardWindow_Closed;
         }
@@ -115,29 +119,16 @@ namespace PreySense.Frontend.Views
                     BindLightingViewModel(vm);
                     SyncFromViewModel(vm);
                     UpdateLightingWindowWidth(vm);
-                    CenterOnInitialShow(markComplete: false);
                     _isLoaded = true;
                     PreySense.Core.Hardware.HidArrivalHub.Arrived += OnLightingDevicesChanged;
                     await vm.DetectLightingDevicesAsync();
                     UpdateLightingWindowWidth(vm);
-                    CenterOnInitialShow(markComplete: true);
                 }
                 catch (Exception ex)
                 {
                     AppLogger.Error($"KeyboardWindow_Loaded: {ex}");
                 }
             }
-        }
-
-        private void CenterOnInitialShow(bool markComplete)
-        {
-            if (_hasCenteredInitialLayout)
-                return;
-
-            UpdateLayout();
-            CenterOnCurrentMonitor();
-            if (markComplete)
-                _hasCenteredInitialLayout = true;
         }
 
         private void OnLightingDevicesChanged()
@@ -694,36 +685,6 @@ namespace PreySense.Frontend.Views
             return SystemParameters.WorkArea.Width;
         }
 
-        private void CenterOnCurrentMonitor()
-        {
-            if (WindowState != WindowState.Normal)
-                return;
-
-            IntPtr hwnd = new WindowInteropHelper(this).Handle;
-            if (hwnd == IntPtr.Zero)
-                return;
-
-            var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
-            IntPtr monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
-            if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info) || !GetWindowRect(hwnd, out RectNative bounds))
-                return;
-
-            int widthPx = bounds.Right - bounds.Left;
-            int heightPx = bounds.Bottom - bounds.Top;
-            if (widthPx <= 0 || heightPx <= 0)
-                return;
-
-            int workWidth = info.rcWork.Right - info.rcWork.Left;
-            int workHeight = info.rcWork.Bottom - info.rcWork.Top;
-            int clampedW = Math.Min(widthPx, workWidth);
-            int clampedH = Math.Min(heightPx, workHeight);
-            int left = Math.Clamp(info.rcWork.Left + (workWidth - widthPx) / 2, info.rcWork.Left, info.rcWork.Right - clampedW);
-            int top = Math.Clamp(info.rcWork.Top + (workHeight - heightPx) / 2, info.rcWork.Top, info.rcWork.Bottom - clampedH);
-
-            if (left != bounds.Left || top != bounds.Top)
-                SetWindowPos(hwnd, IntPtr.Zero, left, top, 0, 0, 0x0015); // NOSIZE | NOZORDER | NOACTIVATE
-        }
-
         private const uint MonitorDefaultToNearest = 2;
 
         [StructLayout(LayoutKind.Sequential)]
@@ -740,7 +701,5 @@ namespace PreySense.Frontend.Views
 
         [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
         [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo lpmi);
-        [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr window, out RectNative rect);
-        [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     }
 }

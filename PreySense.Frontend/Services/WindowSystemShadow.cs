@@ -42,7 +42,6 @@ public static class WindowSystemShadow
             window.SourceInitialized -= Window_SourceInitialized;
             window.Loaded -= Window_Loaded;
             window.IsVisibleChanged -= Window_IsVisibleChanged;
-            window.SizeChanged -= Window_SizeChanged;
             window.Closed -= Window_Closed;
             CancelRefresh(window);
             DetachNativeHook(window);
@@ -52,13 +51,11 @@ public static class WindowSystemShadow
 
         window.Loaded -= Window_Loaded;
         window.IsVisibleChanged -= Window_IsVisibleChanged;
-        window.SizeChanged -= Window_SizeChanged;
         window.Closed -= Window_Closed;
         window.SourceInitialized -= Window_SourceInitialized;
 
         window.Loaded += Window_Loaded;
         window.IsVisibleChanged += Window_IsVisibleChanged;
-        window.SizeChanged += Window_SizeChanged;
         window.Closed += Window_Closed;
         window.SourceInitialized += Window_SourceInitialized;
 
@@ -91,7 +88,6 @@ public static class WindowSystemShadow
     private static void Window_Loaded(object sender, RoutedEventArgs e)
     {
         var window = (Window)sender;
-        ApplyWorkAreaBounds(window);
         EnsureSurface(window);
     }
 
@@ -103,15 +99,6 @@ public static class WindowSystemShadow
         else CancelRefresh(window);
     }
 
-    private static void Window_SizeChanged(object sender, SizeChangedEventArgs e)
-    {
-        var window = (Window)sender;
-        if (!window.IsVisible || window.WindowState != WindowState.Normal ||
-            window.SizeToContent is not (SizeToContent.Height or SizeToContent.WidthAndHeight))
-            return;
-        ClampPositionToWorkArea(window);
-    }
-
     private static void Window_Closed(object? sender, EventArgs e)
     {
         var window = (Window)sender!;
@@ -119,7 +106,6 @@ public static class WindowSystemShadow
         DetachNativeHook(window);
         window.Loaded -= Window_Loaded;
         window.IsVisibleChanged -= Window_IsVisibleChanged;
-        window.SizeChanged -= Window_SizeChanged;
         window.Closed -= Window_Closed;
         window.SourceInitialized -= Window_SourceInitialized;
     }
@@ -154,6 +140,9 @@ public static class WindowSystemShadow
                 handled = true;
                 return (IntPtr)1;
             }
+
+            if (message == WmWindowPosChanging && lParam != IntPtr.Zero && window.WindowState == WindowState.Normal)
+                ClampWindowPosition(hwnd, lParam);
 
             // ShowInTaskbar uses SetWindowPos to hide/show the HWND; WPF IsVisible
             // need not change. Composition/theme/DPI changes also invalidate its frame.
@@ -253,10 +242,12 @@ public static class WindowSystemShadow
         return brush;
     }
 
-    private static readonly DependencyProperty AppliedMaxHeightProperty = DependencyProperty.RegisterAttached(
-        "AppliedMaxHeight", typeof(double), typeof(WindowSystemShadow), new PropertyMetadata(double.NaN));
+    private sealed record WindowSizeLimits(double MinWidth, double MaxWidth, double MaxHeight);
 
-    private static void ApplyWorkAreaBounds(Window window)
+    private static readonly DependencyProperty OriginalSizeLimitsProperty = DependencyProperty.RegisterAttached(
+        "OriginalSizeLimits", typeof(WindowSizeLimits), typeof(WindowSystemShadow));
+
+    internal static void ApplyWorkAreaBounds(Window window)
     {
         if (window.WindowState != WindowState.Normal ||
             window.SizeToContent is not (SizeToContent.Height or SizeToContent.WidthAndHeight))
@@ -264,54 +255,53 @@ public static class WindowSystemShadow
         if (!TryGetMonitorWorkArea(window, out RectNative work))
             return;
 
-        DpiScale dpi = VisualTreeHelper.GetDpi(window);
-        if (dpi.DpiScaleX <= 0 || dpi.DpiScaleY <= 0)
-            return;
+        var monitorWindow = new WindowInteropHelper(window).Handle == IntPtr.Zero ? window.Owner ?? window : window;
+        DpiScale dpi = VisualTreeHelper.GetDpi(monitorWindow);
+        double maxWorkWidth = Math.Max(1, (work.Right - work.Left) / dpi.DpiScaleX - 16);
+        double maxWorkHeight = Math.Max(1, (work.Bottom - work.Top) / dpi.DpiScaleY - 16);
 
-        double maxWorkWidth = Math.Max(200, (work.Right - work.Left) / dpi.DpiScaleX - 16);
-        double maxWorkHeight = Math.Max(120, (work.Bottom - work.Top) / dpi.DpiScaleY - 16);
-
-        if (window.SizeToContent == SizeToContent.WidthAndHeight)
+        var limits = window.GetValue(OriginalSizeLimitsProperty) as WindowSizeLimits;
+        if (limits is null)
         {
-            if (window.MinWidth > maxWorkWidth)
-                window.SetCurrentValue(FrameworkElement.MinWidthProperty, maxWorkWidth);
-            if (window.MaxWidth > maxWorkWidth)
-                window.SetCurrentValue(FrameworkElement.MaxWidthProperty, maxWorkWidth);
+            limits = new WindowSizeLimits(window.MinWidth, window.MaxWidth, window.MaxHeight);
+            window.SetValue(OriginalSizeLimitsProperty, limits);
         }
 
-        double prevMaxHeight = (double)window.GetValue(AppliedMaxHeightProperty);
-        bool wasAutoCapped = !double.IsNaN(prevMaxHeight) && Math.Abs(window.MaxHeight - prevMaxHeight) < 0.5;
-        if (double.IsInfinity(window.MaxHeight) || window.MaxHeight > maxWorkHeight || wasAutoCapped)
-        {
-            window.SetValue(AppliedMaxHeightProperty, maxWorkHeight);
-            window.SetCurrentValue(FrameworkElement.MaxHeightProperty, maxWorkHeight);
-        }
+        window.SetCurrentValue(FrameworkElement.MinWidthProperty, Math.Min(limits.MinWidth, maxWorkWidth));
+        window.SetCurrentValue(FrameworkElement.MaxWidthProperty, Math.Min(limits.MaxWidth, maxWorkWidth));
+        window.SetCurrentValue(FrameworkElement.MaxHeightProperty, Math.Min(limits.MaxHeight, maxWorkHeight));
     }
 
-    private static void ClampPositionToWorkArea(Window window)
+    private static void ClampWindowPosition(IntPtr hwnd, IntPtr data)
     {
-        IntPtr hwnd = new WindowInteropHelper(window).Handle;
-        if (hwnd == IntPtr.Zero || !TryGetMonitorWorkArea(window, out RectNative work) || !GetWindowRect(hwnd, out RectNative bounds))
+        var position = Marshal.PtrToStructure<WindowPosition>(data);
+        bool showing = (position.Flags & SwpShowWindow) != 0;
+        bool sizing = (position.Flags & SwpNoSize) == 0;
+        if ((!showing && (!sizing || !IsWindowVisible(hwnd))) || !GetWindowRect(hwnd, out RectNative current))
             return;
 
-        int width = bounds.Right - bounds.Left;
-        int height = bounds.Bottom - bounds.Top;
-        int workWidth = work.Right - work.Left;
-        int workHeight = work.Bottom - work.Top;
-        if (width <= 0 || height <= 0 || workWidth <= 0 || workHeight <= 0)
+        bool moving = (position.Flags & SwpNoMove) == 0;
+        int left = moving ? position.X : current.Left;
+        int top = moving ? position.Y : current.Top;
+        int width = sizing ? position.Width : current.Right - current.Left;
+        int height = sizing ? position.Height : current.Bottom - current.Top;
+        if (width <= 0 || height <= 0)
             return;
 
-        int clampedWidth = Math.Min(width, workWidth);
-        int clampedHeight = Math.Min(height, workHeight);
-        int left = bounds.Left;
-        int top = bounds.Top;
-        if (left + clampedWidth > work.Right) left = work.Right - clampedWidth;
-        if (top + clampedHeight > work.Bottom) top = work.Bottom - clampedHeight;
-        if (left < work.Left) left = work.Left;
-        if (top < work.Top) top = work.Top;
+        var proposed = new RectNative { Left = left, Top = top, Right = left + width, Bottom = top + height };
+        IntPtr monitor = MonitorFromRect(ref proposed, MonitorDefaultToNearest);
+        if (!TryGetWorkArea(monitor, out RectNative work))
+            return;
 
-        if (left != bounds.Left || top != bounds.Top)
-            SetWindowPos(hwnd, IntPtr.Zero, left, top, 0, 0, SwpNoSize | SwpNoZOrder | SwpNoActivate);
+        int clampedLeft = Math.Clamp(left, work.Left, Math.Max(work.Left, work.Right - width));
+        int clampedTop = Math.Clamp(top, work.Top, Math.Max(work.Top, work.Bottom - height));
+        if (clampedLeft == left && clampedTop == top)
+            return;
+
+        position.X = clampedLeft;
+        position.Y = clampedTop;
+        position.Flags &= ~SwpNoMove;
+        Marshal.StructureToPtr(position, data, false);
     }
 
     private static bool TryGetMonitorWorkArea(Window window, out RectNative work)
@@ -323,7 +313,12 @@ public static class WindowSystemShadow
         if (hwnd == IntPtr.Zero)
             return false;
 
-        IntPtr monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
+        return TryGetWorkArea(MonitorFromWindow(hwnd, MonitorDefaultToNearest), out work);
+    }
+
+    private static bool TryGetWorkArea(IntPtr monitor, out RectNative work)
+    {
+        work = default;
         var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
         if (monitor == IntPtr.Zero || !GetMonitorInfo(monitor, ref info))
             return false;
@@ -333,6 +328,7 @@ public static class WindowSystemShadow
     }
 
     private const int WmShowWindow = 0x0018;
+    private const int WmWindowPosChanging = 0x0046;
     private const int WmWindowPosChanged = 0x0047;
     private const int WmEraseBkgnd = 0x0014;
     private const int WmDwmCompositionChanged = 0x031E;
@@ -340,8 +336,7 @@ public static class WindowSystemShadow
     private const int WmDpiChanged = 0x02E0;
     private const uint SwpShowWindow = 0x0040;
     private const uint SwpNoSize = 0x0001;
-    private const uint SwpNoZOrder = 0x0004;
-    private const uint SwpNoActivate = 0x0010;
+    private const uint SwpNoMove = 0x0002;
     private const uint MonitorDefaultToNearest = 2;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -374,5 +369,6 @@ public static class WindowSystemShadow
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
     [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo lpmi);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hWnd, out RectNative lpRect);
-    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
+    [DllImport("user32.dll")] private static extern IntPtr MonitorFromRect(ref RectNative rect, uint flags);
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsWindowVisible(IntPtr hwnd);
 }

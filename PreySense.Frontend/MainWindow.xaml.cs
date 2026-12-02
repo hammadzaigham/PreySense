@@ -286,10 +286,8 @@ namespace PreySense.Frontend
 
                 if (!window.IsVisible)
                 {
-                    // First show: CenterScreen. Reactivation keeps the existing HWND position.
-                    window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+                    // Apply monitor limits before the first content layout. WPF centers on Show.
                     _ = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
-                    Services.WindowSystemShadow.RefreshAfterRestore(window);
                     Services.WindowSurfaceDiagnostics.Record(window, "pre-show");
                     WindowTransition.PrepareEnter(window);
                     window.Show();

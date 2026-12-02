@@ -1,10 +1,7 @@
 using System.Collections.ObjectModel;
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Interop;
-using System.Windows.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using PreySense.Core.Games;
 using PreySense.Frontend.Services;
@@ -32,8 +29,6 @@ public sealed partial class DiscoveryCandidateItem : ObservableObject
 
 public partial class GameDiscoveryDialog : Window
 {
-    private const double DefaultDialogWidth = 620;
-    private const double MinDialogWidth = 480;
     private readonly GameDiscoveryMode _mode;
     private readonly MainViewModel _viewModel;
     private readonly GameStorePlatform? _store;
@@ -58,9 +53,6 @@ public partial class GameDiscoveryDialog : Window
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
 
         InitializeComponent();
-        ClampWidthToWorkArea(this, VisualTreeHelper.GetDpi(this));
-        SourceInitialized += (_, _) => ClampWidthToWorkArea(this, VisualTreeHelper.GetDpi(this));
-        DpiChanged += (_, e) => ClampWidthToWorkArea(this, e.NewDpi);
         PreySense.Frontend.Services.WindowTransition.PrepareModal(this);
 
         FoldersListBox.ItemsSource = _scanFolders;
@@ -101,9 +93,8 @@ public partial class GameDiscoveryDialog : Window
     {
         using var _ = Services.AutoHideScope.Enter();
         _dialogChoice = null;
-        // CenterOwner uses the initial width before SourceInitialized is raised.
-        if (Owner is { } owner)
-            ClampWidthToWorkArea(owner, VisualTreeHelper.GetDpi(owner));
+        // Apply the owner monitor's width limit before WPF calculates CenterOwner.
+        Services.WindowSystemShadow.ApplyWorkAreaBounds(this);
         base.ShowDialog();
         return _dialogChoice;
     }
@@ -335,47 +326,4 @@ public partial class GameDiscoveryDialog : Window
         _dialogChoice = false;
         Close();
     }
-
-    private void ClampWidthToWorkArea(Window monitorWindow, DpiScale dpi)
-    {
-        double workAreaWidth = GetWorkAreaWidthDip(monitorWindow, dpi);
-        double targetWidth = Math.Min(workAreaWidth, Math.Clamp(workAreaWidth - 16, 200, DefaultDialogWidth));
-        MinWidth = Math.Min(MinDialogWidth, targetWidth);
-        MaxWidth = targetWidth;
-        Width = targetWidth;
-    }
-
-    private static double GetWorkAreaWidthDip(Window monitorWindow, DpiScale dpi)
-    {
-        IntPtr hwnd = new WindowInteropHelper(monitorWindow).Handle;
-        if (hwnd != IntPtr.Zero)
-        {
-            IntPtr monitor = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
-            var info = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
-            if (monitor != IntPtr.Zero && GetMonitorInfo(monitor, ref info))
-                return (info.rcWork.Right - info.rcWork.Left) / dpi.DpiScaleX;
-        }
-
-        return SystemParameters.WorkArea.Width;
-    }
-
-    private const uint MonitorDefaultToNearest = 2;
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct RectNative
-    {
-        public int Left, Top, Right, Bottom;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MonitorInfo
-    {
-        public int cbSize;
-        public RectNative rcMonitor;
-        public RectNative rcWork;
-        public uint dwFlags;
-    }
-
-    [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
-    [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern bool GetMonitorInfo(IntPtr hMonitor, ref MonitorInfo lpmi);
 }
