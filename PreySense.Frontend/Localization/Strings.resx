@@ -1513,7 +1513,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>CoolBoost</value>
   </data>
   <data name="Diag_Label_DisplayPanel" xml:space="preserve">
-    <value>Display Panel</value>
+    <value>Display Panel ID</value>
   </data>
   <data name="Diag_Label_CoolingVariant" xml:space="preserve">
     <value>Cooling Variant</value>
@@ -1527,9 +1527,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Diag_Label_EcRequestedLimits" xml:space="preserve">
     <value>EC-Requested PL1 / PL2</value>
   </data>
-  <data name="Diag_Label_ActiveFanStage" xml:space="preserve">
-    <value>Active Factory Fan Stage</value>
-  </data>
   <data name="Diag_Section_GpuDisplay" xml:space="preserve">
     <value>GPU &amp; Display</value>
   </data>
@@ -1539,23 +1536,14 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Diag_Label_ConfiguredLimits" xml:space="preserve">
     <value>Configured PL1 / PL2 / Tau</value>
   </data>
-  <data name="Diag_Label_Sku" xml:space="preserve">
-    <value>SKU</value>
-  </data>
   <data name="Diag_Label_BatteryHealth" xml:space="preserve">
     <value>Battery Health</value>
   </data>
   <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
-    <value>Verified Temperatures</value>
+    <value>Temperatures</value>
   </data>
   <data name="Diag_Label_SupportedTauRange" xml:space="preserve">
     <value>Supported Tau Range</value>
-  </data>
-  <data name="Diag_Label_BrightnessSync" xml:space="preserve">
-    <value>Brightness Synchronization</value>
-  </data>
-  <data name="Diag_Label_HybridThrottle" xml:space="preserve">
-    <value>Hybrid-Power Throttling</value>
   </data>
   <data name="Diag_Label_CycleCount" xml:space="preserve">
     <value>Cycle Count</value>
@@ -1563,14 +1551,8 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Diag_Label_Vbios" xml:space="preserve">
     <value>vBIOS Version</value>
   </data>
-  <data name="Diag_Label_ConfiguredBrightness" xml:space="preserve">
-    <value>Configured RGB Brightness</value>
-  </data>
-  <data name="Diag_Label_LiveFanTable" xml:space="preserve">
-    <value>Live Fan Table Validation</value>
-  </data>
   <data name="Diag_Label_BacklightTimeout" xml:space="preserve">
-    <value>Configured Timeout</value>
+    <value>Backlight Timeout</value>
   </data>
   <data name="Diag_Label_LightingDevices" xml:space="preserve">
     <value>Lighting Devices</value>
@@ -1580,9 +1562,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Diag_Label_PowerInterfaces" xml:space="preserve">
     <value>Power-Limit Interfaces</value>
-  </data>
-  <data name="Diag_Label_MeasuredMaxRpm" xml:space="preserve">
-    <value>Measured Max RPM (CPU / GPU)</value>
   </data>
   <data name="Diag_Label_CellVoltages" xml:space="preserve">
     <value>Cell Voltages</value>
@@ -1606,7 +1585,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Motherboard</value>
   </data>
   <data name="Diag_Label_FactoryMaxRpm" xml:space="preserve">
-    <value>Factory Max RPM (CPU / GPU)</value>
+    <value>Maximum Fan Speed</value>
   </data>
   <data name="Diag_Label_SupportedPl1Pl2Range" xml:space="preserve">
     <value>Supported PL1 / PL2 Range</value>
@@ -1616,9 +1595,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Diag_Label_EcChip" xml:space="preserve">
     <value>EC Chip ID</value>
-  </data>
-  <data name="Diag_Label_EcBrightness" xml:space="preserve">
-    <value>EC-Reported Brightness</value>
   </data>
   <data name="Diag_Label_RefreshRates" xml:space="preserve">
     <value>Supported Refresh Rates</value>
@@ -1634,9 +1610,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Diag_Label_EcAccess" xml:space="preserve">
     <value>EC Access Mechanism</value>
-  </data>
-  <data name="Diag_Label_ReferenceSource" xml:space="preserve">
-    <value>Factory Reference Source</value>
   </data>
   <data name="Diag_Section_FansThermal" xml:space="preserve">
     <value>Fans &amp; Thermal</value>
@@ -1674,9 +1647,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Diag_FactoryModeLimits" xml:space="preserve">
     <value>Factory Mode Limits</value>
   </data>
-  <data name="Diag_FactoryConditions" xml:space="preserve">
-    <value>Capture source: {0}. Capture conditions were not recorded.</value>
-  </data>
   <data name="Diag_FactoryNotCaptured" xml:space="preserve">
     <value>Factory limits have not been captured.</value>
   </data>
@@ -1686,14 +1656,8 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Diag_FailureCount" xml:space="preserve">
     <value>Initialization Failures ({0})</value>
   </data>
-  <data name="Diag_GpuFactory" xml:space="preserve">
-    <value>Factory GPU limit</value>
-  </data>
   <data name="Diag_GpuConfigured" xml:space="preserve">
     <value>Configured GPU limit</value>
-  </data>
-  <data name="Diag_GpuEnforced" xml:space="preserve">
-    <value>Enforced GPU limit</value>
   </data>
   <data name="Diag_GpuVbiosDefault" xml:space="preserve">
     <value>vBIOS default GPU limit</value>
@@ -1706,12 +1670,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Diag_LiveEc" xml:space="preserve">
     <value>Live EC XRAM</value>
-  </data>
-  <data name="Diag_Experimental" xml:space="preserve">
-    <value>Experimental — not enabled</value>
-  </data>
-  <data name="Diag_NotCalibrated" xml:space="preserve">
-    <value>Not calibrated</value>
   </data>
   <data name="Diag_VariantDetected" xml:space="preserve">
     <value>Variant {0} (EC detected)</value>
@@ -1726,31 +1684,13 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Firmware Fan Control</value>
   </data>
   <data name="Diag_CurrentRpm" xml:space="preserve">
-    <value>Current CPU / GPU RPM</value>
-  </data>
-  <data name="Diag_FactoryTargetRpm" xml:space="preserve">
-    <value>Factory target CPU / GPU RPM</value>
-  </data>
-  <data name="Diag_RequestedRpm" xml:space="preserve">
-    <value>Requested CPU / GPU RPM (est.)</value>
+    <value>Current Fan Speed</value>
   </data>
   <data name="Diag_PercentageBoost" xml:space="preserve">
     <value>Percentage boost</value>
   </data>
   <data name="Diag_FactoryHeadroom" xml:space="preserve">
     <value>Factory target + boost</value>
-  </data>
-  <data name="Diag_PhysicalAdapter" xml:space="preserve">
-    <value>Physical Adapter</value>
-  </data>
-  <data name="Diag_EcAdapterClass" xml:space="preserve">
-    <value>EC Adapter Power Class</value>
-  </data>
-  <data name="Diag_EcAdapterWatts" xml:space="preserve">
-    <value>Firmware-Calculated Wattage</value>
-  </data>
-  <data name="Diag_EcTimeout" xml:space="preserve">
-    <value>EC Backlight Timeout</value>
   </data>
   <data name="Diag_AlwaysOn" xml:space="preserve">
     <value>Always on</value>
@@ -1765,16 +1705,13 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Current Refresh Rate</value>
   </data>
   <data name="Diag_DisplayRefresh" xml:space="preserve">
-    <value>Internal / External Refresh Rates</value>
+    <value>Supported Refresh Rates</value>
   </data>
   <data name="Diag_FactoryAdapter" xml:space="preserve">
     <value>Factory Adapter</value>
   </data>
   <data name="Diag_CellVoltageDelta" xml:space="preserve">
     <value>Cell Voltage Difference</value>
-  </data>
-  <data name="Diag_EcPwm" xml:space="preserve">
-    <value>EC PWM Brightness</value>
   </data>
   <data name="Diag_ActiveBacklight" xml:space="preserve">
     <value>Backlight Active</value>
@@ -1809,9 +1746,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Open_Report" xml:space="preserve">
     <value>Open Report</value>
   </data>
-  <data name="Diag_Label_EcProfile" xml:space="preserve">
-    <value>EC Compatibility Profile</value>
-  </data>
   <data name="Diag_Label_TelemetryBackend" xml:space="preserve">
     <value>Telemetry Backend</value>
   </data>
@@ -1820,9 +1754,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Diag_Label_MsrMmioTau" xml:space="preserve">
     <value>MSR / MMIO Tau</value>
-  </data>
-  <data name="Diag_Label_TimeoutOwner" xml:space="preserve">
-    <value>Timeout Owner</value>
   </data>
   <data name="Diag_GpuAwake" xml:space="preserve">
     <value>Awake</value>
@@ -1926,12 +1857,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Mode_Requires_Ac_Power" xml:space="preserve">
     <value>Requires AC power.</value>
   </data>
-  <data name="Diag_ChargerInputCurrentRegister" xml:space="preserve">
-    <value>Charger Input Current Register</value>
-  </data>
-  <data name="Diag_FirmwareTableUnits" xml:space="preserve">
-    <value>{0} (firmware table units)</value>
-  </data>
   <data name="Native_Counter_Header" xml:space="preserve">
     <value>Delay</value>
   </data>
@@ -1947,9 +1872,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Power_Source_UsbC" xml:space="preserve">
     <value>USB-C</value>
   </data>
-  <data name="Diag_Label_EcRequestedPowerLimits" xml:space="preserve">
-    <value>EC Requested PL1 / PL2</value>
-  </data>
   <data name="UsbC_Power_Delivery" xml:space="preserve">
     <value>USB-C Power Delivery</value>
   </data>
@@ -1958,12 +1880,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Power_Source_UsbC_Watts" xml:space="preserve">
     <value>USB-C · {0} W</value>
-  </data>
-  <data name="Power_Source_AcAdapter_Watts" xml:space="preserve">
-    <value>AC Adapter · {0} W</value>
-  </data>
-  <data name="Power_Source_Tooltip_Barrel_Watts" xml:space="preserve">
-    <value>Firmware-reported barrel adapter rating ({0} W). Not instantaneous power draw. May not change when the ACTP preset is adjusted until reboot or EC policy refresh.</value>
   </data>
   <data name="Power_Source_Tooltip_UsbC_Watts" xml:space="preserve">
     <value>Negotiated USB-C PD contract ({0} W). Not instantaneous power draw.</value>
@@ -1985,5 +1901,11 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Reset_to_Defaults" xml:space="preserve">
     <value>Reset to Defaults</value>
+  </data>
+  <data name="Diag_Pl1Sustained" xml:space="preserve">
+    <value>Sustained</value>
+  </data>
+  <data name="Diag_Pl2Peak" xml:space="preserve">
+    <value>Peak</value>
   </data>
 </root>

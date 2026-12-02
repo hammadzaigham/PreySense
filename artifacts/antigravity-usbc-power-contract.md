@@ -1,4 +1,6 @@
-# USB-C power inlet — Core → Antigravity contract (v3.3.5)
+# USB-C power inlet — Core → Antigravity contract (v3.3.1)
+
+Dashboard labels a detected barrel inlet “AC Adapter” and shows watts only for a valid negotiated USB-C contract. Firmware barrel rating and ACTP remain diagnostic values.
 
 **Owner:** Cursor (Core / ViewModel hooks). **UI visuals:** Antigravity. Read-only USB-C telemetry + barrel ACTP gating. No PD writes. No new WPF controls required for Core safety.
 

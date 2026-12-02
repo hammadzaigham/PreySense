@@ -63,10 +63,16 @@ public partial class DiagnosticsWindow : Window
     }
 
     private sealed record DiagnosticRowItem(string Label, string Value);
-    private sealed record PowerLimitRow(string Label, string Pl1, string Pl2);
+    private sealed record PowerLimitRow(string Label, string Pl1, string Pl2, Geometry? Icon = null,
+        bool IsActive = false, bool IsConfigured = false, string? Pl1Reference = null, string? Pl2Reference = null)
+    {
+        public bool HasModeIcon => Icon is not null;
+        public bool Pl1Differs => Pl1Reference is not null;
+        public bool Pl2Differs => Pl2Reference is not null;
+    }
     private static string L(string key) => LocalizationService.Get(key);
     private static string Unavailable => L("Diag_Unavailable");
-    private static string PairRpm(int? cpu, int? gpu) => $"{FmtRpm(cpu)} / {FmtRpm(gpu)}";
+    private static string PairRpm(int? cpu, int? gpu) => $"CPU {FmtRpm(cpu)} / GPU {FmtRpm(gpu)}";
     private static string LockState(bool? value) => value.HasValue ? L(value.Value ? "Diag_Locked" : "Diag_Unlocked") : Unavailable;
 
     public DiagnosticsWindow()
@@ -343,7 +349,7 @@ public partial class DiagnosticsWindow : Window
             LiveFanTable = liveFanTable,
             FanAppliedCpuPercent = fanDiag.CpuRequestPercent,
             FanAppliedGpuPercent = fanDiag.GpuRequestPercent,
-            NativeFanTableExperimentVerified = fanReference.HasVerifiedReference,
+            NativeFanTableActive = fanDiag.Backend == FanControlBackend.NativeFanTable,
             NativeFanTableSupported = fanDiag.NativeFanTableSupported,
             CpuTemperatureC = TryParseTempC(vm.CpuTemperatureText),
             GpuTemperatureC = TryParseTempC(vm.GpuTemperatureText),
@@ -366,14 +372,10 @@ public partial class DiagnosticsWindow : Window
             new(LocalizationService.Get("Manufacturer_and_Model"), $"{report.Manufacturer} {report.Model}".Trim()),
             new(LocalizationService.Get("Diag_Label_Motherboard"), report.Motherboard)
         };
-        if (!string.IsNullOrWhiteSpace(report.Sku) && !string.Equals(report.Sku, "Not specified", StringComparison.OrdinalIgnoreCase))
-            systemRows.Add(new(LocalizationService.Get("Diag_Label_Sku"), report.Sku));
         systemRows.AddRange(new DiagnosticRowItem[]
         {
             new(LocalizationService.Get("BIOS_Version"), report.BiosVersion),
             new(LocalizationService.Get("Diag_Label_EcFirmware"), report.EcFirmwareVersion),
-            new(L("Diag_Label_EcProfile"), report.EcCompatibilityProfile ?? Unavailable),
-            new(L("Diag_Label_TelemetryBackend"), report.TelemetryBackend ?? Unavailable),
             new(L("Diag_ModeAndPower"), $"{report.ActivePerformanceMode} / {report.PowerSource}"),
             new(LocalizationService.Get("Windows_Version"), report.WindowsVersion),
             new(LocalizationService.Get("PreySense_Version"), $"{report.PreySenseVersion} ({report.CommitRevision})"),
@@ -382,81 +384,78 @@ public partial class DiagnosticsWindow : Window
             new(LocalizationService.Get("Driver_Status"), report.DriverStatus),
             new(LocalizationService.Get("Supported_Performance_Modes"), string.Join(", ", report.SupportedPerformanceModes))
         });
-        SystemRowsList.ItemsSource = systemRows;
+        if (HasValue(report.TelemetryBackend))
+            systemRows.Add(new(L("Diag_Label_TelemetryBackend"),
+                System.Text.RegularExpressions.Regex.Replace(report.TelemetryBackend!, @" \(0x[0-9A-Fa-f]+\)", "")));
+        SystemRowsList.ItemsSource = systemRows.Where(row => HasValue(row.Value)).ToArray();
 
         if (report.CpuPower is { } cpu)
         {
+            string configuredPl1 = FmtWD(cpu.ConfiguredPl1Watts);
+            string configuredPl2 = FmtWD(cpu.ConfiguredPl2Watts);
             CpuLimitsTable.ItemsSource = new PowerLimitRow[]
             {
-                new(L("Diag_Configured"), FmtW(cpu.ConfiguredPl1Watts), FmtW(cpu.ConfiguredPl2Watts)),
-                new(L("Diag_EcRequested"), FmtWD(cpu.EcRequestedPl1Watts), FmtWD(cpu.EcRequestedPl2Watts)),
-                new("MSR", FmtW(cpu.MsrPl1Watts), FmtW(cpu.MsrPl2Watts)),
-                new("MMIO", FmtW(cpu.MmioPl1Watts), FmtW(cpu.MmioPl2Watts))
+                new(L("Diag_Configured"), configuredPl1, configuredPl2, IsConfigured: true),
+                ReportedLimitRow(L("Diag_EcRequested"), cpu.EcRequestedPl1Watts, cpu.EcRequestedPl2Watts, configuredPl1, configuredPl2),
+                ReportedLimitRow("MSR", cpu.MsrPl1Watts, cpu.MsrPl2Watts, configuredPl1, configuredPl2),
+                ReportedLimitRow("MMIO", cpu.MmioPl1Watts, cpu.MmioPl2Watts, configuredPl1, configuredPl2)
             };
-            CpuPowerRowsList.ItemsSource = new DiagnosticRowItem[]
-            {
-                new(L("Diag_MsrMmioLocks"), $"{LockState(cpu.MsrLocked)} / {LockState(cpu.MmioLocked)}"),
-                new(L("Diag_Label_CpuBoostPolicy"), LocalStatus(cpu.CpuBoostPolicy)),
-                new(L("Diag_ConfiguredTau"), cpu.ConfiguredTauSeconds is int t ? (t == 0 ? L("Off") : PreySense.Core.Driver.CpuPowerLimitConfiguration.FormatTauSelection(t)) : Unavailable)
-            };
+            var cpuRows = new List<DiagnosticRowItem>();
+            if (HasValue(cpu.CpuBoostPolicy))
+                cpuRows.Add(new(L("Diag_Label_CpuBoostPolicy"), LocalStatus(cpu.CpuBoostPolicy)));
+            if (cpu.ConfiguredTauSeconds is int tau)
+                cpuRows.Add(new(L("Diag_ConfiguredTau"), tau == 0 ? L("Off") : PreySense.Core.Driver.CpuPowerLimitConfiguration.FormatTauSelection(tau)));
+            if (cpu.MsrLocked.HasValue || cpu.MmioLocked.HasValue)
+                cpuRows.Add(new(L("Diag_MsrMmioLocks"), $"{LockState(cpu.MsrLocked)} / {LockState(cpu.MmioLocked)}"));
+            CpuPowerRowsList.ItemsSource = cpuRows;
             FactoryLimitsTable.ItemsSource = cpu.FactoryModeLimits?.Select(mode =>
-                new PowerLimitRow(L(mode.Mode), FmtW(mode.Pl1Watts), FmtW(mode.Pl2Watts))).ToArray();
-            FactoryLimitsNote.Text = cpu.FactoryModeLimits is { Count: > 0 }
-                ? LocalizationService.Format("Diag_FactoryConditions", cpu.FactoryModeLimitSource ?? L("Diag_Unknown"))
-                : L("Diag_FactoryNotCaptured");
+                new PowerLimitRow(L(mode.Mode), FmtWD(mode.Pl1Watts), FmtWD(mode.Pl2Watts),
+                    FactoryModeIcon(mode.Mode), string.Equals(mode.Mode, report.ActivePerformanceMode, StringComparison.OrdinalIgnoreCase))).ToArray();
+            FactoryLimitsNote.Text = L("Diag_FactoryNotCaptured");
+            FactoryLimitsNote.Visibility = cpu.FactoryModeLimits is { Count: > 0 }
+                ? Visibility.Collapsed : Visibility.Visible;
         }
 
         if (report.GpuDisplay is { } gpu)
         {
-            var gpuRows = new List<DiagnosticRowItem>
-            {
-                new(LocalizationService.Get("Diag_Label_CurrentGpuMode"), gpu.CurrentGpuMode ?? Unavailable),
-                new(LocalizationService.Get("Diag_Label_AvailableGpuModes"), gpu.AvailableModes ?? Unavailable),
-                new(LocalizationService.Get("Diag_Label_GpuPowerRange"), gpu.GpuPowerRange ?? LocalStatus(gpu.GpuPowerRangeStatus))
-            };
-            gpuRows.Add(new(L("Diag_GpuFactory"), FmtW(gpu.FactoryGpuPowerLimitWatts)));
-            gpuRows.Add(new(L("Diag_GpuConfigured"), FmtW(gpu.ConfiguredGpuPowerLimitWatts)));
-            gpuRows.Add(new(L("Diag_GpuEnforced"), FmtW(gpu.EnforcedGpuPowerLimitWatts)));
-            gpuRows.Add(new(L("Diag_GpuVbiosDefault"), FmtW(gpu.VbiosDefaultPowerLimitWatts)));
-            if (!string.IsNullOrWhiteSpace(gpu.VbiosVersion))
+            var gpuRows = new List<DiagnosticRowItem>();
+            if (HasValue(gpu.CurrentGpuMode)) gpuRows.Add(new(L("Diag_Label_CurrentGpuMode"), gpu.CurrentGpuMode!));
+            if (HasValue(gpu.AvailableModes)) gpuRows.Add(new(L("Diag_Label_AvailableGpuModes"), gpu.AvailableModes!));
+            if (HasValue(gpu.GpuPowerRange ?? gpu.GpuPowerRangeStatus))
+                gpuRows.Add(new(L("Diag_Label_GpuPowerRange"), gpu.GpuPowerRange ?? LocalStatus(gpu.GpuPowerRangeStatus)));
+            AddWatts(gpuRows, "Diag_GpuConfigured", gpu.ConfiguredGpuPowerLimitWatts);
+            AddWatts(gpuRows, "Diag_GpuVbiosDefault", gpu.VbiosDefaultPowerLimitWatts);
+            if (HasValue(gpu.VbiosVersion))
                 gpuRows.Add(new(LocalizationService.Get("Diag_Label_Vbios"), LocalStatus(gpu.VbiosVersion)));
-            gpuRows.Add(new(LocalizationService.Get("Diag_Label_DdsMux"), $"{LocalStatus(gpu.DdsCapability)} / {LocalStatus(gpu.BiosMuxCapability)}"));
+            if (HasValue(gpu.DdsCapability) || HasValue(gpu.BiosMuxCapability))
+                gpuRows.Add(new(L("Diag_Label_DdsMux"), $"{LocalStatus(gpu.DdsCapability)} / {LocalStatus(gpu.BiosMuxCapability)}"));
             if (gpu.EcVgafDgpuActive is bool vgaf)
                 gpuRows.Add(new("dGPU Power State", vgaf ? L("Diag_GpuAwake") : L("Diag_GpuAsleep")));
             if (!string.IsNullOrWhiteSpace(gpu.DisplayPanel))
                 gpuRows.Add(new(LocalizationService.Get("Diag_Label_DisplayPanel"), gpu.DisplayPanel));
-            gpuRows.Add(new(L("Diag_CurrentRefresh"), gpu.CurrentResolutionAndRefresh ?? Unavailable));
-            if (!string.IsNullOrWhiteSpace(gpu.InternalRefreshRates) || !string.IsNullOrWhiteSpace(gpu.ExternalRefreshRates))
-                gpuRows.Add(new(L("Diag_DisplayRefresh"), $"{gpu.InternalRefreshRates ?? Unavailable} / {gpu.ExternalRefreshRates ?? Unavailable}"));
+            if (!string.IsNullOrWhiteSpace(gpu.CurrentRefreshRate))
+                gpuRows.Add(new(L("Diag_CurrentRefresh"), gpu.CurrentRefreshRate));
+            if (!string.IsNullOrWhiteSpace(gpu.SupportedRefreshRates))
+                gpuRows.Add(new(L("Diag_DisplayRefresh"), gpu.SupportedRefreshRates));
             GpuDisplayRowsList.ItemsSource = gpuRows;
         }
 
         if (report.FansThermal is { } fans)
         {
-            var fanRows = new List<DiagnosticRowItem>
-            {
-                new(LocalizationService.Get("Diag_Label_FanBackend"),
-                    !string.IsNullOrWhiteSpace(fans.ConfiguredFanBackend) && !string.Equals(fans.ConfiguredFanBackend, fans.FanControlBackend, StringComparison.Ordinal)
-                        ? $"{LocalStatus(fans.ConfiguredFanBackend)} -> {LocalStatus(fans.FanControlBackend)}"
-                        : LocalStatus(fans.FanControlBackend)),
-                new(LocalizationService.Get("Diag_Label_CoolingVariant"), FormatCoolingVariant(fans)),
-                new(LocalizationService.Get("Diag_Label_FactoryMaxRpm"), $"{FmtRpm(fans.FactoryMaxCpuRpm)} / {FmtRpm(fans.FactoryMaxGpuRpm)}")
-            };
-            fanRows.Add(new(L("Diag_Label_ReferenceSource"),
-                fans.FactoryMaxCpuRpm.HasValue ? L("Diag_BundledFirmware") : Unavailable));
-            fanRows.Add(new(L("Diag_Label_LiveFanTable"), LocalStatus(fans.LiveTableSourceStatus)));
-            fanRows.Add(new(L("Diag_Label_MeasuredMaxRpm"), fans.MeasuredMaxCpuRpm is null && fans.MeasuredMaxGpuRpm is null
-                ? L("Diag_NotCalibrated") : PairRpm(fans.MeasuredMaxCpuRpm, fans.MeasuredMaxGpuRpm)));
-            fanRows.Add(new(L("Diag_CurrentRpm"), PairRpm(fans.CurrentCpuRpm, fans.CurrentGpuRpm)));
-            fanRows.Add(new(L("Diag_FactoryTargetRpm"), PairRpm(fans.StageTargetCpuRpm, fans.StageTargetGpuRpm)));
-            fanRows.Add(new(L("Diag_RequestedRpm"), PairRpm(fans.RequestedCpuRpm, fans.RequestedGpuRpm)));
-            if (fans.ActiveFanStage is int st)
-                fanRows.Add(new(LocalizationService.Get("Diag_Label_ActiveFanStage"), st.ToString()));
-            fanRows.Add(new(L("Diag_NativeFanControl"), LocalStatus(fans.NativeFanControlStatus)));
+            var fanRows = new List<DiagnosticRowItem>();
+            if (HasValue(fans.FanControlBackend))
+                fanRows.Add(new(L("Diag_Label_FanBackend"), FormatFanBackend(fans.FanControlBackend!)));
+            if (fans.CoolingVariantBit.HasValue || HasValue(fans.CoolingVariant))
+                fanRows.Add(new(L("Diag_Label_CoolingVariant"), FormatCoolingVariant(fans)));
+            AddRpm(fanRows, "Diag_Label_FactoryMaxRpm", fans.FactoryMaxCpuRpm ?? fans.MeasuredMaxCpuRpm,
+                fans.FactoryMaxGpuRpm ?? fans.MeasuredMaxGpuRpm);
+            AddRpm(fanRows, "Diag_CurrentRpm", fans.CurrentCpuRpm, fans.CurrentGpuRpm);
+            if (HasValue(fans.NativeFanControlStatus))
+                fanRows.Add(new(L("Diag_NativeFanControl"), LocalStatus(fans.NativeFanControlStatus)));
             if (!string.IsNullOrWhiteSpace(fans.CoolBoostStatus))
                 fanRows.Add(new(LocalizationService.Get("Diag_Label_CoolBoost"), fans.CoolBoostStatus));
             if (!string.IsNullOrWhiteSpace(fans.VerifiedTemperaturesSummary))
-                fanRows.Add(new(LocalizationService.Get("Diag_Label_VerifiedTemps"), fans.VerifiedTemperaturesSummary));
+                fanRows.Add(new(LocalizationService.Get("Diag_Label_VerifiedTemps"), fans.VerifiedTemperaturesSummary.Replace(" (EC CTMP)", "").Replace(" (EC GTMP)", "")));
             FansThermalRowsList.ItemsSource = fanRows;
 
             bool liveVerified = string.Equals(fans.LiveTableSourceStatus, "Live EC XRAM", StringComparison.Ordinal);
@@ -474,26 +473,19 @@ public partial class DiagnosticsWindow : Window
                 batRows.Add(new(L("Diag_Label_ActivePowerSource"), bat.ActivePowerInlet));
             if (!string.IsNullOrWhiteSpace(bat.UsbCContractSummary))
                 batRows.Add(new(L("Diag_Label_UsbCNegotiatedContract"), bat.UsbCContractSummary));
-            batRows.Add(new(L("Diag_FactoryAdapter"), FmtW(bat.FactoryAdapterWatts)));
-            batRows.Add(new(LocalizationService.Get("Diag_Label_ConfiguredAdapterLimit"), FmtW(bat.ConfiguredAdapterLimitWatts)));
-            batRows.Add(new(L("Diag_EcAdapterClass"), FmtW(bat.EcActpPowerClassWatts)));
-            batRows.Add(new(L("Diag_EcAdapterWatts"), FmtW(bat.FirmwareCalculatedAdapterWatts)));
-            batRows.Add(new(L("Diag_ChargerInputCurrentRegister"), bat.ChargerInputCurrentRegister is int ic
-                ? LocalizationService.Format("Diag_FirmwareTableUnits", ic)
-                : Unavailable));
-            if (bat.EcRequestedPl1Watts is double ecPl1 || bat.EcRequestedPl2Watts is double ecPl2)
-                batRows.Add(new(L("Diag_Label_EcRequestedPowerLimits"), $"{(bat.EcRequestedPl1Watts is double p1 ? $"{p1:0.#} W" : Unavailable)} / {(bat.EcRequestedPl2Watts is double p2 ? $"{p2:0.#} W" : Unavailable)}"));
-            batRows.Add(new(L("Diag_PhysicalAdapter"), L("Diag_Unknown")));
-            if (bat.HybridPowerThrottled is bool ht)
-                batRows.Add(new(LocalizationService.Get("Diag_Label_HybridThrottle"), ht ? "Active" : "Inactive"));
-            batRows.Add(new(LocalizationService.Get("Battery_Charge_Limit"), bat.BatteryChargeLimitPercent is int cl ? $"{cl}%" : Unavailable));
-            batRows.Add(new(LocalizationService.Get("Diag_Label_BatteryCapacity"), $"{FmtWh(bat.DesignCapacityMwh)} / {FmtWh(bat.FullChargeCapacityMwh)}"));
+            AddWatts(batRows, "Diag_FactoryAdapter", bat.FactoryAdapterWatts);
+            AddWatts(batRows, "Diag_Label_ConfiguredAdapterLimit", bat.ConfiguredAdapterLimitWatts);
+            if (bat.BatteryChargeLimitPercent is int cl)
+                batRows.Add(new(L("Battery_Charge_Limit"), $"{cl}%"));
+            if (bat.DesignCapacityMwh.HasValue || bat.FullChargeCapacityMwh.HasValue)
+                batRows.Add(new(LocalizationService.Get("Diag_Label_BatteryCapacity"), $"{FmtWh(bat.DesignCapacityMwh)} / {FmtWh(bat.FullChargeCapacityMwh)}"));
             if (bat.BatteryHealthPercent is double hp)
                 batRows.Add(new(LocalizationService.Get("Diag_Label_BatteryHealth"), $"{hp:F1}%"));
             if (bat.BatteryTemperatureC is double bt)
                 batRows.Add(new(LocalizationService.Get("Diag_Label_BatteryTemp"), $"{bt:F1} °C"));
-            batRows.Add(new(LocalizationService.Get("Diag_Label_BatteryVoltageCurrent"),
-                $"{(bat.BatteryVoltageMv is int bv ? $"{bv / 1000.0:F3} V" : Unavailable)} / {(bat.BatteryCurrentMa is int ba ? $"{ba / 1000.0:F2} A" : Unavailable)}"));
+            if (bat.BatteryVoltageMv.HasValue || bat.BatteryCurrentMa.HasValue)
+                batRows.Add(new(LocalizationService.Get("Diag_Label_BatteryVoltageCurrent"),
+                    $"{(bat.BatteryVoltageMv is int bv ? $"{bv / 1000.0:F3} V" : Unavailable)} / {(bat.BatteryCurrentMa is int ba ? $"{ba / 1000.0:F2} A" : Unavailable)}"));
             if (bat.CellVoltageDifferenceMv is int diff)
                 batRows.Add(new(L("Diag_CellVoltageDelta"), $"{diff} mV"));
             if (bat.CycleCount is int cc)
@@ -503,22 +495,20 @@ public partial class DiagnosticsWindow : Window
 
         if (report.LightingEc is { } lec)
         {
-            var rows = new List<DiagnosticRowItem>
-            {
-                new(LocalizationService.Get("Diag_Label_EcChip"), lec.EcChipId ?? Unavailable),
-                new(LocalizationService.Get("Diag_Label_LightingDevices"), lec.LightingDevices is { Count: > 0 } devs ? string.Join(", ", devs) : Unavailable),
-                new(L("Diag_Label_ConfiguredBrightness"), lec.ConfiguredRgbBrightness is int cb ? $"{cb}%" : Unavailable),
-                new(LocalizationService.Get("Diag_Label_EcBrightness"), lec.EcReportedBrightness is int eb ? $"{eb}%" : Unavailable)
-            };
-            if (lec.EcPwmBrightness is int pwm)
-                rows.Add(new(L("Diag_EcPwm"), $"{pwm}%"));
-            rows.Add(new(L("Diag_Label_TimeoutOwner"), LocalStatus(lec.BacklightTimeoutOwner)));
-            rows.Add(new(LocalizationService.Get("Diag_Label_BacklightTimeout"), lec.BacklightTimeoutSeconds is int to ? (to == 0 ? L("Diag_AlwaysOn") : $"{to} s") : Unavailable));
-            rows.Add(new(L("Diag_EcTimeout"), lec.EcTimeoutSeconds is int ecTo
-                ? (ecTo == 0 ? L("Diag_AlwaysOn") : $"{ecTo} s") : Unavailable));
+            var rows = new List<DiagnosticRowItem>();
+            if (HasValue(lec.EcChipId))
+                rows.Add(new(L("Diag_Label_EcChip"), lec.EcChipId!));
+            if (lec.LightingDevices is { Count: > 0 } devices)
+                rows.Add(new(L("Diag_Label_LightingDevices"), string.Join(", ",
+                    devices.Select(name => name.Replace("Mode Key", "Turbo Key", StringComparison.OrdinalIgnoreCase)
+                        .Replace("Turbo Key", L("Turbo_Key"), StringComparison.OrdinalIgnoreCase)))));
+            int? actualBrightness = lec.BrightnessSyncStatus == "Separate RGB transport"
+                ? null : lec.EcPwmBrightness ?? lec.EcReportedBrightness;
+            AddSetting(rows, "Brightness", actualBrightness, lec.ConfiguredRgbBrightness, value => $"{value}%");
+            AddSetting(rows, "Diag_Label_BacklightTimeout", lec.EcTimeoutSeconds, lec.BacklightTimeoutSeconds,
+                value => value == 0 ? L("Diag_AlwaysOn") : $"{value} s");
             if (lec.EcBacklightActive is bool active)
                 rows.Add(new(L("Diag_ActiveBacklight"), active ? L("Diag_On") : L("Off")));
-            rows.Add(new(LocalizationService.Get("Diag_Label_BrightnessSync"), LocalStatus(lec.BrightnessSyncStatus)));
             LightingEcRowsList.ItemsSource = rows;
         }
 
@@ -548,6 +538,60 @@ public partial class DiagnosticsWindow : Window
         }
     }
 
+    private static PowerLimitRow ReportedLimitRow(string label, double? pl1, double? pl2,
+        string configuredPl1, string configuredPl2)
+    {
+        string pl1Text = FmtWD(pl1);
+        string pl2Text = FmtWD(pl2);
+        return new(label, pl1Text, pl2Text,
+            Pl1Reference: ConfiguredReference(pl1Text, configuredPl1),
+            Pl2Reference: ConfiguredReference(pl2Text, configuredPl2));
+    }
+
+    private static string? ConfiguredReference(string reading, string configured) =>
+        reading != Unavailable && configured != Unavailable && reading != configured
+            ? $"{L("Diag_Configured")}: {configured}" : null;
+
+    private Geometry? FactoryModeIcon(string mode) => mode switch
+    {
+        "Eco" => TryFindResource("Lucide.Leaf") as Geometry,
+        "Quiet" => TryFindResource("Lucide.Wind") as Geometry,
+        "Balanced" => TryFindResource("Lucide.Scale") as Geometry,
+        "Performance" => TryFindResource("Lucide.Gauge") as Geometry,
+        "Turbo" => TryFindResource("Lucide.Zap") as Geometry,
+        _ => null
+    };
+
+    private static bool HasValue(string? value) =>
+        !string.IsNullOrWhiteSpace(value) && value is not ("Unknown" or "Unavailable" or "dGPU power state unknown");
+
+    private static void AddWatts(List<DiagnosticRowItem> rows, string label, int? watts)
+    {
+        if (watts.HasValue) rows.Add(new(L(label), FmtW(watts)));
+    }
+
+    private static void AddRpm(List<DiagnosticRowItem> rows, string label, int? cpu, int? gpu)
+    {
+        if (cpu.HasValue || gpu.HasValue) rows.Add(new(L(label), PairRpm(cpu, gpu)));
+    }
+
+    private static void AddSetting(List<DiagnosticRowItem> rows, string label, int? actual, int? configured, Func<int, string> format)
+    {
+        if ((actual ?? configured) is not int value) return;
+        string text = format(value);
+        if (actual.HasValue && configured is int setting && setting != value)
+            text = $"{text} ({L("Diag_Configured")}: {format(setting)})";
+        rows.Add(new(L(label), text));
+    }
+
+    private static string FormatFanBackend(string backend) => backend.Split(' ', 2)[0] switch
+    {
+        "NativeFanTable" => L("Diag_Firmware"),
+        "FactoryReferenceHeadroom" => L("Diag_FactoryHeadroom"),
+        "PercentageBoost" => L("Diag_PercentageBoost"),
+        _ => L("Diag_Software")
+    };
+
     private static string FormatCoolingVariant(FansThermalDiagnosticsSection fans)
     {
         if (fans.CoolingVariantBit is not int variant)
@@ -570,7 +614,8 @@ public partial class DiagnosticsWindow : Window
         "Supported" => L("Diag_Supported"),
         "dGPU asleep" => L("Diag_GpuAsleep"),
         "Live EC XRAM" => L("Diag_LiveEc"),
-        "Experimental - not enabled" => L("Diag_Experimental"),
+        "Enabled" => L("Enabled"),
+        "Disabled" => L("Disabled"),
         "PercentageBoost" => L("Diag_PercentageBoost"),
         "FactoryReferenceHeadroom" => L("Diag_FactoryHeadroom"),
         "NativeFanTable" => L("Diag_LiveEc"),

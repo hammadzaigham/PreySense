@@ -63,14 +63,10 @@ public sealed record GpuDisplayDiagnosticsSection(
     string? BiosMuxCapability = null,
     bool? EcVgafDgpuActive = null,
     string? DisplayPanel = null,
-    string? CurrentResolutionAndRefresh = null,
-    string? InternalRefreshRates = null,
-    string? ExternalRefreshRates = null,
+    string? CurrentRefreshRate = null,
+    string? SupportedRefreshRates = null,
     int? VbiosDefaultPowerLimitWatts = null,
-    string? GpuPowerRangeStatus = null)
-{
-    public string? SupportedRefreshRates => InternalRefreshRates;
-}
+    string? GpuPowerRangeStatus = null);
 
 public sealed record FansThermalDiagnosticsSection(
     string? FanControlBackend = null,
@@ -167,8 +163,6 @@ public sealed record HardwareDiagnosticsReport(
     IReadOnlyList<string> Failures,
     DateTimeOffset GeneratedAtUtc,
     string Motherboard = "Unknown",
-    string Sku = "Not specified",
-    string RawSku = "Unknown",
     string EcFirmwareVersion = "Unknown",
     string ActivePerformanceMode = "Unknown",
     string PowerSource = "Unknown",
@@ -244,7 +238,7 @@ public sealed class DiagnosticHardwareContext
     public PreySense.Mode.FactoryFanTable? LiveFanTable { get; init; }
     public int? FanAppliedCpuPercent { get; init; }
     public int? FanAppliedGpuPercent { get; init; }
-    public bool NativeFanTableExperimentVerified { get; init; }
+    public bool NativeFanTableActive { get; init; }
     public bool? NativeFanTableSupported { get; init; }
     public int? CpuTemperatureC { get; init; }
     public int? GpuTemperatureC { get; init; }

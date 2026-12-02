@@ -103,6 +103,12 @@ Concise reference library for PreySense development. Consult this file before re
 
 ### Hardware Diagnostics
 
+The display probe selects an active internal connection from [WmiMonitorConnectionParams](https://learn.microsoft.com/en-us/windows/win32/wmicoreprov/wmimonitorconnectionparams) and matches its instance to [the GDI monitor interface](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-enumdisplaydevicesw). Only that device is queried for display modes. Tested on the SDC41AB panel and with a fixture containing two separate instances of the same panel model.
+
 The diagnostic GPU range uses the existing NVML path with the documented [power-limit constraint query](https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlDeviceQueries.html) only when the dGPU is already awake. The UI uses [read-only WPF text boxes](https://learn.microsoft.com/en-us/dotnet/desktop/wpf/controls/how-to-make-a-textbox-control-read-only) for selectable values. Mock probes cover unavailable/asleep states and the source labels, and an isolated WPF fixture covers the power-limit tables.
 
 SteamGridDB rejected the old fixed-dimension grid query for the local Modern Warfare 4 profile (HTTP 400). The same authenticated query without the dimension filter returned usable portrait files. Candidate ranking and byte-level portrait validation run locally. The cache retains prior format siblings for existing readers, and cached icons stay available during provider retry backoff. WebP dimensions follow the [RIFF container specification](https://developers.google.com/speed/webp/docs/riff_container).
+
+### WPF window placement (v3.3.1)
+
+- WPF recalculates first-show centering after content layout and retains the existing HWND position on subsequent shows. Keep native startup locations for tools and owned dialogs. Clamp the proposed native rectangle before show and content resizing, and keep Dashboard and Quick Gaming placement in device pixels on the destination monitor. [WPF Window.cs, v10.0.0 (MIT)](https://github.com/dotnet/wpf/blob/v10.0.0/src/Microsoft.DotNet.Wpf/src/PresentationFramework/System/Windows/Window.cs)

@@ -64,6 +64,7 @@ public readonly record struct EcThermalTelemetry(
 public static class EcDiagnosticsReader
 {
     public const ulong Phn16s71EramBase = 0xFE800500UL;
+    // Boot/EC policy rating, separate from the live ACTP preset and the physical adapter.
     private const ushort XramAdapterWattage = 0x012E;
     private const ushort XramHybridThrottle = 0x013C;
     private const ushort XramChargerInputCurrent = 0x05DE;

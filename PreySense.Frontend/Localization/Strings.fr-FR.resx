@@ -1501,7 +1501,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>CoolBoost</value>
   </data>
   <data name="Diag_Label_DisplayPanel" xml:space="preserve">
-    <value>Panneau d'affichage</value>
+    <value>Identifiant de la dalle</value>
   </data>
   <data name="Diag_Label_CoolingVariant" xml:space="preserve">
     <value>Variante de refroidissement</value>
@@ -1515,9 +1515,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Diag_Label_EcRequestedLimits" xml:space="preserve">
     <value>PL1 / PL2 demandés par EC</value>
   </data>
-  <data name="Diag_Label_ActiveFanStage" xml:space="preserve">
-    <value>Palier de ventilateur usine actif</value>
-  </data>
   <data name="Diag_Section_GpuDisplay" xml:space="preserve">
     <value>GPU et affichage</value>
   </data>
@@ -1527,23 +1524,14 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Diag_Label_ConfiguredLimits" xml:space="preserve">
     <value>PL1 / PL2 / Tau configurés</value>
   </data>
-  <data name="Diag_Label_Sku" xml:space="preserve">
-    <value>SKU</value>
-  </data>
   <data name="Diag_Label_BatteryHealth" xml:space="preserve">
     <value>État de santé de la batterie</value>
   </data>
   <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
-    <value>Températures vérifiées</value>
+    <value>Températures</value>
   </data>
   <data name="Diag_Label_SupportedTauRange" xml:space="preserve">
     <value>Plage Tau prise en charge</value>
-  </data>
-  <data name="Diag_Label_BrightnessSync" xml:space="preserve">
-    <value>Synchronisation de la luminosité</value>
-  </data>
-  <data name="Diag_Label_HybridThrottle" xml:space="preserve">
-    <value>Limitation puissance hybride</value>
   </data>
   <data name="Diag_Label_CycleCount" xml:space="preserve">
     <value>Nombre de cycles</value>
@@ -1551,14 +1539,8 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Diag_Label_Vbios" xml:space="preserve">
     <value>Version vBIOS</value>
   </data>
-  <data name="Diag_Label_ConfiguredBrightness" xml:space="preserve">
-    <value>Luminosité RVB configurée</value>
-  </data>
-  <data name="Diag_Label_LiveFanTable" xml:space="preserve">
-    <value>Validation table ventilateur en direct</value>
-  </data>
   <data name="Diag_Label_BacklightTimeout" xml:space="preserve">
-    <value>Délai configuré</value>
+    <value>Délai du rétroéclairage</value>
   </data>
   <data name="Diag_Label_LightingDevices" xml:space="preserve">
     <value>Périphériques d'éclairage</value>
@@ -1568,9 +1550,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Diag_Label_PowerInterfaces" xml:space="preserve">
     <value>Interfaces de limite de puissance</value>
-  </data>
-  <data name="Diag_Label_MeasuredMaxRpm" xml:space="preserve">
-    <value>RPM max mesuré (CPU / GPU)</value>
   </data>
   <data name="Diag_Label_CellVoltages" xml:space="preserve">
     <value>Tensions des cellules</value>
@@ -1594,7 +1573,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Carte mère</value>
   </data>
   <data name="Diag_Label_FactoryMaxRpm" xml:space="preserve">
-    <value>RPM max usine (CPU / GPU)</value>
+    <value>Vitesse maximale des ventilateurs</value>
   </data>
   <data name="Diag_Label_SupportedPl1Pl2Range" xml:space="preserve">
     <value>Plage PL1 / PL2 prise en charge</value>
@@ -1604,9 +1583,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Diag_Label_EcChip" xml:space="preserve">
     <value>ID puce EC</value>
-  </data>
-  <data name="Diag_Label_EcBrightness" xml:space="preserve">
-    <value>Luminosité signalée par EC</value>
   </data>
   <data name="Diag_Label_RefreshRates" xml:space="preserve">
     <value>Taux de rafraîchissement pris en charge</value>
@@ -1622,9 +1598,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Diag_Label_EcAccess" xml:space="preserve">
     <value>Mécanisme d'accès EC</value>
-  </data>
-  <data name="Diag_Label_ReferenceSource" xml:space="preserve">
-    <value>Source de référence usine</value>
   </data>
   <data name="Diag_Section_FansThermal" xml:space="preserve">
     <value>Ventilateurs et thermique</value>
@@ -1662,9 +1635,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Diag_FactoryModeLimits" xml:space="preserve">
     <value>Limites d’usine par mode</value>
   </data>
-  <data name="Diag_FactoryConditions" xml:space="preserve">
-    <value>Source du relevé : {0}. Les conditions du relevé n’ont pas été enregistrées.</value>
-  </data>
   <data name="Diag_FactoryNotCaptured" xml:space="preserve">
     <value>Les limites d’usine n’ont pas été relevées.</value>
   </data>
@@ -1674,14 +1644,8 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Diag_FailureCount" xml:space="preserve">
     <value>Échecs d’initialisation ({0})</value>
   </data>
-  <data name="Diag_GpuFactory" xml:space="preserve">
-    <value>Limite GPU d’usine</value>
-  </data>
   <data name="Diag_GpuConfigured" xml:space="preserve">
     <value>Limite GPU configurée</value>
-  </data>
-  <data name="Diag_GpuEnforced" xml:space="preserve">
-    <value>Limite GPU appliquée</value>
   </data>
   <data name="Diag_GpuVbiosDefault" xml:space="preserve">
     <value>Limite GPU par défaut du vBIOS</value>
@@ -1694,12 +1658,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Diag_LiveEc" xml:space="preserve">
     <value>XRAM de l’EC en direct</value>
-  </data>
-  <data name="Diag_Experimental" xml:space="preserve">
-    <value>Expérimental — désactivé</value>
-  </data>
-  <data name="Diag_NotCalibrated" xml:space="preserve">
-    <value>Non étalonné</value>
   </data>
   <data name="Diag_VariantDetected" xml:space="preserve">
     <value>Variante {0} (détectée par l’EC)</value>
@@ -1714,31 +1672,13 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Ventilation par micrologiciel</value>
   </data>
   <data name="Diag_CurrentRpm" xml:space="preserve">
-    <value>Régime CPU / GPU actuel</value>
-  </data>
-  <data name="Diag_FactoryTargetRpm" xml:space="preserve">
-    <value>Régime cible d’usine CPU / GPU</value>
-  </data>
-  <data name="Diag_RequestedRpm" xml:space="preserve">
-    <value>Régime demandé CPU / GPU (est.)</value>
+    <value>Vitesse actuelle des ventilateurs</value>
   </data>
   <data name="Diag_PercentageBoost" xml:space="preserve">
     <value>Surcroît en pourcentage</value>
   </data>
   <data name="Diag_FactoryHeadroom" xml:space="preserve">
     <value>Cible d’usine + surcroît</value>
-  </data>
-  <data name="Diag_PhysicalAdapter" xml:space="preserve">
-    <value>Adaptateur physique</value>
-  </data>
-  <data name="Diag_EcAdapterClass" xml:space="preserve">
-    <value>Classe de puissance EC</value>
-  </data>
-  <data name="Diag_EcAdapterWatts" xml:space="preserve">
-    <value>Puissance calculée par le micrologiciel</value>
-  </data>
-  <data name="Diag_EcTimeout" xml:space="preserve">
-    <value>Délai du rétroéclairage EC</value>
   </data>
   <data name="Diag_AlwaysOn" xml:space="preserve">
     <value>Toujours allumé</value>
@@ -1753,16 +1693,13 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Fréquence de rafraîchissement actuelle</value>
   </data>
   <data name="Diag_DisplayRefresh" xml:space="preserve">
-    <value>Fréquences interne / externe</value>
+    <value>Fréquences de rafraîchissement prises en charge</value>
   </data>
   <data name="Diag_FactoryAdapter" xml:space="preserve">
     <value>Adaptateur d’usine</value>
   </data>
   <data name="Diag_CellVoltageDelta" xml:space="preserve">
     <value>Écart de tension entre cellules</value>
-  </data>
-  <data name="Diag_EcPwm" xml:space="preserve">
-    <value>Luminosité PWM de l’EC</value>
   </data>
   <data name="Diag_ActiveBacklight" xml:space="preserve">
     <value>Rétroéclairage actif</value>
@@ -1797,9 +1734,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Open_Report" xml:space="preserve">
     <value>Ouvrir le rapport</value>
   </data>
-  <data name="Diag_Label_EcProfile" xml:space="preserve">
-    <value>Profil de compatibilité EC</value>
-  </data>
   <data name="Diag_Label_TelemetryBackend" xml:space="preserve">
     <value>Backend de télémétrie</value>
   </data>
@@ -1808,9 +1742,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Diag_Label_MsrMmioTau" xml:space="preserve">
     <value>Tau MSR / MMIO</value>
-  </data>
-  <data name="Diag_Label_TimeoutOwner" xml:space="preserve">
-    <value>Gestionnaire du délai</value>
   </data>
   <data name="Diag_GpuAwake" xml:space="preserve">
     <value>Actif</value>
@@ -1914,12 +1845,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Mode_Requires_Ac_Power" xml:space="preserve">
     <value>Nécessite une alimentation secteur.</value>
   </data>
-  <data name="Diag_ChargerInputCurrentRegister" xml:space="preserve">
-    <value>Registre de courant d'entrée du chargeur</value>
-  </data>
-  <data name="Diag_FirmwareTableUnits" xml:space="preserve">
-    <value>{0} (unités de table du micrologiciel)</value>
-  </data>
   <data name="Native_Counter_Header" xml:space="preserve">
     <value>Délai</value>
   </data>
@@ -1935,9 +1860,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Power_Source_UsbC" xml:space="preserve">
     <value>USB-C</value>
   </data>
-  <data name="Diag_Label_EcRequestedPowerLimits" xml:space="preserve">
-    <value>PL1 / PL2 demandés par l'EC</value>
-  </data>
   <data name="UsbC_Power_Delivery" xml:space="preserve">
     <value>USB-C Power Delivery</value>
   </data>
@@ -1946,12 +1868,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Power_Source_UsbC_Watts" xml:space="preserve">
     <value>USB-C · {0} W</value>
-  </data>
-  <data name="Power_Source_AcAdapter_Watts" xml:space="preserve">
-    <value>Adaptateur secteur · {0} W</value>
-  </data>
-  <data name="Power_Source_Tooltip_Barrel_Watts" xml:space="preserve">
-    <value>Puissance adaptateur cylindrique rapportée par le micrologiciel ({0} W). Pas une consommation instantanée. Peut ne pas changer après un réglage ACTP avant un redémarrage ou une actualisation de politique EC.</value>
   </data>
   <data name="Power_Source_Tooltip_UsbC_Watts" xml:space="preserve">
     <value>Contrat USB-C PD négocié ({0} W). Pas une consommation instantanée.</value>
@@ -1989,5 +1905,11 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="GpuMode_ActiveAppsWarningTitle" xml:space="preserve">
     <value>Applications actives sur le GPU NVIDIA</value>
+  </data>
+  <data name="Diag_Pl1Sustained" xml:space="preserve">
+    <value>Soutenue</value>
+  </data>
+  <data name="Diag_Pl2Peak" xml:space="preserve">
+    <value>Crête</value>
   </data>
 </root>

@@ -1501,7 +1501,7 @@
     <value>CoolBoost</value>
   </data>
   <data name="Diag_Label_DisplayPanel" xml:space="preserve">
-    <value>डिस्प्ले पैनल</value>
+    <value>डिस्प्ले पैनल आईडी</value>
   </data>
   <data name="Diag_Label_CoolingVariant" xml:space="preserve">
     <value>कूलिंग वेरिएंट</value>
@@ -1515,9 +1515,6 @@
   <data name="Diag_Label_EcRequestedLimits" xml:space="preserve">
     <value>EC-अनुरोधित PL1 / PL2</value>
   </data>
-  <data name="Diag_Label_ActiveFanStage" xml:space="preserve">
-    <value>सक्रिय फ़ैक्टरी फैन चरण</value>
-  </data>
   <data name="Diag_Section_GpuDisplay" xml:space="preserve">
     <value>GPU और डिस्प्ले</value>
   </data>
@@ -1527,23 +1524,14 @@
   <data name="Diag_Label_ConfiguredLimits" xml:space="preserve">
     <value>कॉन्फ़िगर PL1 / PL2 / Tau</value>
   </data>
-  <data name="Diag_Label_Sku" xml:space="preserve">
-    <value>SKU</value>
-  </data>
   <data name="Diag_Label_BatteryHealth" xml:space="preserve">
     <value>बैटरी स्वास्थ्य</value>
   </data>
   <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
-    <value>सत्यापित तापमान</value>
+    <value>तापमान</value>
   </data>
   <data name="Diag_Label_SupportedTauRange" xml:space="preserve">
     <value>समर्थित Tau सीमा</value>
-  </data>
-  <data name="Diag_Label_BrightnessSync" xml:space="preserve">
-    <value>चमक सिंक्रनाइज़ेशन</value>
-  </data>
-  <data name="Diag_Label_HybridThrottle" xml:space="preserve">
-    <value>हाइब्रिड-पावर थ्रॉटलिंग</value>
   </data>
   <data name="Diag_Label_CycleCount" xml:space="preserve">
     <value>चक्र गणना</value>
@@ -1551,14 +1539,8 @@
   <data name="Diag_Label_Vbios" xml:space="preserve">
     <value>vBIOS संस्करण</value>
   </data>
-  <data name="Diag_Label_ConfiguredBrightness" xml:space="preserve">
-    <value>कॉन्फ़िगर RGB चमक</value>
-  </data>
-  <data name="Diag_Label_LiveFanTable" xml:space="preserve">
-    <value>लाइव फैन तालिका सत्यापन</value>
-  </data>
   <data name="Diag_Label_BacklightTimeout" xml:space="preserve">
-    <value>कॉन्फ़िगर किया गया टाइमआउट</value>
+    <value>बैकलाइट टाइमआउट</value>
   </data>
   <data name="Diag_Label_LightingDevices" xml:space="preserve">
     <value>लाइटिंग उपकरण</value>
@@ -1568,9 +1550,6 @@
   </data>
   <data name="Diag_Label_PowerInterfaces" xml:space="preserve">
     <value>पावर-सीमा इंटरफ़ेस</value>
-  </data>
-  <data name="Diag_Label_MeasuredMaxRpm" xml:space="preserve">
-    <value>मापा अधिकतम RPM (CPU / GPU)</value>
   </data>
   <data name="Diag_Label_CellVoltages" xml:space="preserve">
     <value>सेल वोल्टेज</value>
@@ -1594,7 +1573,7 @@
     <value>मदरबोर्ड</value>
   </data>
   <data name="Diag_Label_FactoryMaxRpm" xml:space="preserve">
-    <value>फ़ैक्टरी अधिकतम RPM (CPU / GPU)</value>
+    <value>अधिकतम पंखे की गति</value>
   </data>
   <data name="Diag_Label_SupportedPl1Pl2Range" xml:space="preserve">
     <value>समर्थित PL1 / PL2 सीमा</value>
@@ -1604,9 +1583,6 @@
   </data>
   <data name="Diag_Label_EcChip" xml:space="preserve">
     <value>EC चिप ID</value>
-  </data>
-  <data name="Diag_Label_EcBrightness" xml:space="preserve">
-    <value>EC-रिपोर्ट की गई चमक</value>
   </data>
   <data name="Diag_Label_RefreshRates" xml:space="preserve">
     <value>समर्थित रिफ़्रेश दरें</value>
@@ -1622,9 +1598,6 @@
   </data>
   <data name="Diag_Label_EcAccess" xml:space="preserve">
     <value>EC एक्सेस तंत्र</value>
-  </data>
-  <data name="Diag_Label_ReferenceSource" xml:space="preserve">
-    <value>फ़ैक्टरी संदर्भ स्रोत</value>
   </data>
   <data name="Diag_Section_FansThermal" xml:space="preserve">
     <value>पंखे और थर्मल</value>
@@ -1662,9 +1635,6 @@
   <data name="Diag_FactoryModeLimits" xml:space="preserve">
     <value>मोड के अनुसार फ़ैक्टरी सीमाएँ</value>
   </data>
-  <data name="Diag_FactoryConditions" xml:space="preserve">
-    <value>कैप्चर स्रोत: {0}। कैप्चर की परिस्थितियाँ दर्ज नहीं हैं।</value>
-  </data>
   <data name="Diag_FactoryNotCaptured" xml:space="preserve">
     <value>फ़ैक्टरी सीमाएँ कैप्चर नहीं की गई हैं।</value>
   </data>
@@ -1674,14 +1644,8 @@
   <data name="Diag_FailureCount" xml:space="preserve">
     <value>आरंभीकरण विफलताएँ ({0})</value>
   </data>
-  <data name="Diag_GpuFactory" xml:space="preserve">
-    <value>फ़ैक्टरी GPU सीमा</value>
-  </data>
   <data name="Diag_GpuConfigured" xml:space="preserve">
     <value>कॉन्फ़िगर की गई GPU सीमा</value>
-  </data>
-  <data name="Diag_GpuEnforced" xml:space="preserve">
-    <value>लागू GPU सीमा</value>
   </data>
   <data name="Diag_GpuVbiosDefault" xml:space="preserve">
     <value>vBIOS की डिफ़ॉल्ट GPU सीमा</value>
@@ -1694,12 +1658,6 @@
   </data>
   <data name="Diag_LiveEc" xml:space="preserve">
     <value>लाइव EC XRAM</value>
-  </data>
-  <data name="Diag_Experimental" xml:space="preserve">
-    <value>प्रायोगिक — चालू नहीं</value>
-  </data>
-  <data name="Diag_NotCalibrated" xml:space="preserve">
-    <value>कैलिब्रेट नहीं किया गया</value>
   </data>
   <data name="Diag_VariantDetected" xml:space="preserve">
     <value>वेरिएंट {0} (EC ने पहचाना)</value>
@@ -1714,31 +1672,13 @@
     <value>फ़र्मवेयर पंखा नियंत्रण</value>
   </data>
   <data name="Diag_CurrentRpm" xml:space="preserve">
-    <value>मौजूदा CPU / GPU RPM</value>
-  </data>
-  <data name="Diag_FactoryTargetRpm" xml:space="preserve">
-    <value>फ़ैक्टरी लक्ष्य CPU / GPU RPM</value>
-  </data>
-  <data name="Diag_RequestedRpm" xml:space="preserve">
-    <value>अनुरोधित CPU / GPU RPM (अनुमान)</value>
+    <value>मौजूदा पंखे की गति</value>
   </data>
   <data name="Diag_PercentageBoost" xml:space="preserve">
     <value>प्रतिशत वृद्धि</value>
   </data>
   <data name="Diag_FactoryHeadroom" xml:space="preserve">
     <value>फ़ैक्टरी लक्ष्य + वृद्धि</value>
-  </data>
-  <data name="Diag_PhysicalAdapter" xml:space="preserve">
-    <value>भौतिक अडैप्टर</value>
-  </data>
-  <data name="Diag_EcAdapterClass" xml:space="preserve">
-    <value>EC अडैप्टर पावर श्रेणी</value>
-  </data>
-  <data name="Diag_EcAdapterWatts" xml:space="preserve">
-    <value>फ़र्मवेयर द्वारा गणना की गई पावर</value>
-  </data>
-  <data name="Diag_EcTimeout" xml:space="preserve">
-    <value>EC बैकलाइट टाइमआउट</value>
   </data>
   <data name="Diag_AlwaysOn" xml:space="preserve">
     <value>हमेशा चालू</value>
@@ -1753,16 +1693,13 @@
     <value>मौजूदा रिफ़्रेश दर</value>
   </data>
   <data name="Diag_DisplayRefresh" xml:space="preserve">
-    <value>आंतरिक / बाहरी रिफ़्रेश दरें</value>
+    <value>समर्थित रिफ़्रेश दरें</value>
   </data>
   <data name="Diag_FactoryAdapter" xml:space="preserve">
     <value>फ़ैक्टरी अडैप्टर</value>
   </data>
   <data name="Diag_CellVoltageDelta" xml:space="preserve">
     <value>सेल वोल्टेज का अंतर</value>
-  </data>
-  <data name="Diag_EcPwm" xml:space="preserve">
-    <value>EC PWM चमक</value>
   </data>
   <data name="Diag_ActiveBacklight" xml:space="preserve">
     <value>बैकलाइट चालू है</value>
@@ -1797,9 +1734,6 @@
   <data name="Open_Report" xml:space="preserve">
     <value>रिपोर्ट खोलें</value>
   </data>
-  <data name="Diag_Label_EcProfile" xml:space="preserve">
-    <value>EC संगतता प्रोफ़ाइल</value>
-  </data>
   <data name="Diag_Label_TelemetryBackend" xml:space="preserve">
     <value>टेलीमेट्री बैकएंड</value>
   </data>
@@ -1808,9 +1742,6 @@
   </data>
   <data name="Diag_Label_MsrMmioTau" xml:space="preserve">
     <value>MSR / MMIO Tau</value>
-  </data>
-  <data name="Diag_Label_TimeoutOwner" xml:space="preserve">
-    <value>टाइमआउट स्वामी</value>
   </data>
   <data name="Diag_GpuAwake" xml:space="preserve">
     <value>सक्रिय</value>
@@ -1914,12 +1845,6 @@
   <data name="Mode_Requires_Ac_Power" xml:space="preserve">
     <value>AC पावर आवश्यक है।</value>
   </data>
-  <data name="Diag_ChargerInputCurrentRegister" xml:space="preserve">
-    <value>चार्जर इनपुट करंट रजिस्टर</value>
-  </data>
-  <data name="Diag_FirmwareTableUnits" xml:space="preserve">
-    <value>{0} (फ़र्मवेयर तालिका इकाइयाँ)</value>
-  </data>
   <data name="Native_Counter_Header" xml:space="preserve">
     <value>विलंब</value>
   </data>
@@ -1935,9 +1860,6 @@
   <data name="Power_Source_UsbC" xml:space="preserve">
     <value>USB-C</value>
   </data>
-  <data name="Diag_Label_EcRequestedPowerLimits" xml:space="preserve">
-    <value>EC अनुरोधित PL1 / PL2</value>
-  </data>
   <data name="UsbC_Power_Delivery" xml:space="preserve">
     <value>USB-C Power Delivery</value>
   </data>
@@ -1946,12 +1868,6 @@
   </data>
   <data name="Power_Source_UsbC_Watts" xml:space="preserve">
     <value>USB-C · {0} W</value>
-  </data>
-  <data name="Power_Source_AcAdapter_Watts" xml:space="preserve">
-    <value>AC एडैप्टर · {0} W</value>
-  </data>
-  <data name="Power_Source_Tooltip_Barrel_Watts" xml:space="preserve">
-    <value>फ़र्मवेयर द्वारा बताई गई बैरल एडैप्टर रेटिंग ({0} W)। यह तात्कालिक खपत नहीं है। ACTP प्रीसेट बदलने पर रीबूट या EC नीति रीफ़्रेश तक अपडेट नहीं हो सकती।</value>
   </data>
   <data name="Power_Source_Tooltip_UsbC_Watts" xml:space="preserve">
     <value>समझौताकृत USB-C PD कॉन्ट्रैक्ट ({0} W)। यह तात्कालिक खपत नहीं है।</value>
@@ -1989,5 +1905,11 @@
   </data>
   <data name="GpuMode_ActiveAppsWarningTitle" xml:space="preserve">
     <value>सक्रिय NVIDIA GPU अनुप्रयोग</value>
+  </data>
+  <data name="Diag_Pl1Sustained" xml:space="preserve">
+    <value>निरंतर</value>
+  </data>
+  <data name="Diag_Pl2Peak" xml:space="preserve">
+    <value>शिखर</value>
   </data>
 </root>

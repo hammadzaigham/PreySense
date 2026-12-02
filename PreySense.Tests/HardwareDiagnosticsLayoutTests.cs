@@ -57,8 +57,14 @@ public sealed class HardwareDiagnosticsLayoutTests
                 var window = new DiagnosticsWindow();
                 try
                 {
+                    if (Environment.GetEnvironmentVariable("PREYSENSE_DIAGNOSTICS_CAPTURE") is { Length: > 0 })
+                    {
+                        window.ShowActivated = false;
+                        window.Show();
+                    }
                     window.ApplyReport(new HardwareDiagnosticsReport("Acer", "Fixture", "1.0", "Windows", "3.2.1", "fixture",
                         "CPU", ["NVIDIA"], "Ready", ["Balanced"], [], [], DateTimeOffset.Now,
+                        ActivePerformanceMode: "Balanced",
                         CpuPower: new CpuPowerDiagnosticsSection(ConfiguredPl1Watts: 65, ConfiguredPl2Watts: 140, ConfiguredTauSeconds: 0,
                             EcRequestedPl1Watts: 90, EcRequestedPl2Watts: 160, MsrPl1Watts: 45, MsrPl2Watts: 80,
                             MsrLocked: false, MmioPl1Watts: 65, MmioPl2Watts: 140, MmioLocked: false,
@@ -66,12 +72,14 @@ public sealed class HardwareDiagnosticsLayoutTests
                                 new("Performance", 70, 90), new("Turbo", 90, 160)],
                             FactoryModeLimitSource: "ERM4"),
                         GpuDisplay: new GpuDisplayDiagnosticsSection(FactoryGpuPowerLimitWatts: 70, EnforcedGpuPowerLimitWatts: 59,
-                            GpuPowerRangeStatus: "dGPU asleep", VbiosDefaultPowerLimitWatts: 115),
+                            GpuPowerRangeStatus: "dGPU asleep", VbiosDefaultPowerLimitWatts: 115,
+                            DisplayPanel: "SDC41AB", CurrentRefreshRate: "240 Hz", SupportedRefreshRates: "60 Hz, 240 Hz"),
                         FansThermal: new FansThermalDiagnosticsSection(LiveTableSourceStatus: "Live EC XRAM",
-                            NativeFanControlStatus: "Experimental - not enabled", CoolingVariantBit: 0,
+                            NativeFanControlStatus: "Disabled", CoolingVariantBit: 0,
                             CoolingVariantSource: PreySense.Mode.FanVariantSource.DirectEcXramSelector),
                         BatteryAc: new BatteryAcDiagnosticsSection(),
-                        LightingEc: new LightingEcDiagnosticsSection(BacklightTimeoutSeconds: 45, EcTimeoutSeconds: 60)));
+                        LightingEc: new LightingEcDiagnosticsSection(BacklightTimeoutSeconds: 45, EcTimeoutSeconds: 60,
+                            ConfiguredRgbBrightness: 50, EcPwmBrightness: 75)));
                     ((Expander)window.FindName("ExpSystem")).IsExpanded = false;
                     ((Expander)window.FindName("ExpCpuPower")).IsExpanded = true;
                     var root = (FrameworkElement)window.Content;
@@ -83,6 +91,14 @@ public sealed class HardwareDiagnosticsLayoutTests
                     var factory = (HeaderedItemsControl)window.FindName("FactoryLimitsTable");
                     Assert.AreEqual(4, limits.Items.Count);
                     Assert.AreEqual(5, factory.Items.Count);
+                    var mismatch = Descendants<TextBox>(limits).First(value => value.Text == "45 W");
+                    Assert.AreEqual(TextAlignment.Right, mismatch.TextAlignment);
+                    Assert.AreEqual(FontWeights.SemiBold, mismatch.FontWeight);
+                    Assert.AreEqual("Configured: 65 W", mismatch.ToolTip);
+                    var activeMode = Descendants<TextBlock>(factory).Single(label => label.Text == "Balanced");
+                    Assert.AreEqual(FontWeights.SemiBold, activeMode.FontWeight);
+                    Assert.IsTrue(Descendants<TextBlock>(limits).Any(label => label.Text == "Sustained"));
+                    Assert.IsTrue(Descendants<TextBlock>(limits).Any(label => label.Text == "Peak"));
                     Assert.IsTrue(Descendants<TextBox>(limits).Any(value => value.IsReadOnly && value.Text == "65 W"));
                     Assert.AreEqual("Initialization Failures (0)", ((TextBlock)window.FindName("TextFailureCount")).Text);
                     Assert.IsNull(window.FindName("BtnCopyReport"));
@@ -94,8 +110,26 @@ public sealed class HardwareDiagnosticsLayoutTests
                     Assert.IsFalse(Descendants<Button>(scroll).Contains((Button)window.FindName("BtnRefresh")));
                     Assert.IsFalse(Descendants<Button>(scroll).Contains(generate));
 
+                    ((Expander)window.FindName("ExpCpuPower")).IsExpanded = false;
+                    ((Expander)window.FindName("ExpGpuDisplay")).IsExpanded = true;
+                    ((Expander)window.FindName("ExpLightingEc")).IsExpanded = true;
+                    root.Measure(size);
+                    root.Arrange(new Rect(size));
+                    root.UpdateLayout();
+                    var gpuRows = (ItemsControl)window.FindName("GpuDisplayRowsList");
+                    var lightingRows = (ItemsControl)window.FindName("LightingEcRowsList");
+                    Assert.IsTrue(Descendants<TextBox>(gpuRows).Any(value => value.Text == "60 Hz, 240 Hz"));
+                    Assert.IsTrue(Descendants<TextBox>(lightingRows).Any(value => value.Text == "75% (Configured: 50%)"));
+                    Assert.IsTrue(Descendants<TextBox>(lightingRows).Any(value => value.Text == "60 s (Configured: 45 s)"));
+
                     if (Environment.GetEnvironmentVariable("PREYSENSE_DIAGNOSTICS_CAPTURE") is { Length: > 0 } path)
                     {
+                        ((Expander)window.FindName("ExpGpuDisplay")).IsExpanded = false;
+                        ((Expander)window.FindName("ExpLightingEc")).IsExpanded = false;
+                        ((Expander)window.FindName("ExpCpuPower")).IsExpanded = true;
+                        root.Measure(size);
+                        root.Arrange(new Rect(size));
+                        root.UpdateLayout();
                         var bitmap = new RenderTargetBitmap(620, 735, 96, 96, PixelFormats.Pbgra32);
                         bitmap.Render(root);
                         var encoder = new PngBitmapEncoder();

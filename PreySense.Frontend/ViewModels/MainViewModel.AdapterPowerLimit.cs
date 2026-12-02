@@ -96,10 +96,10 @@ public partial class MainViewModel
                 if (string.Equals(profile.ModelId, "PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
                     preset.Watts == AdapterPowerLimitService.Preset330WWatts)
                 {
-                    return "Experimental: PHN16S-71 SKU spec is 230 W (19.5 V, 11.8 A). Selecting 330 W (~16.9 A) exceeds the factory power supply rating and has not been validated under sustained load.";
+                    return "Experimental: PHN16S-71 factory adapter specification is 230 W (19.5 V, 11.8 A). Selecting 330 W (~16.9 A) exceeds the factory power supply rating and has not been validated under sustained load.";
                 }
 
-                return $"Experimental: {profile.ModelId} factory limit is {profile.SkuSpecSummary}. Selecting {preset.Watts} W exceeds the stock adapter spec — use an appropriately rated OEM power adapter.";
+                return $"Experimental: {profile.ModelId} factory limit is {profile.FactoryAdapterSpecSummary}. Selecting {preset.Watts} W exceeds the stock adapter spec — use an appropriately rated OEM power adapter.";
             }
 
             return $"Experimental: Selected {preset.Watts} W preset exceeds the factory power supply rating and has not been validated under sustained load.";

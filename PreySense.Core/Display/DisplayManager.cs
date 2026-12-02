@@ -176,73 +176,85 @@ namespace PreySense.Helpers
             return false;
         }
 
-        public static string? GetInternalDisplayEdidSummary()
+        internal static (string? PanelId, int CurrentRate, System.Collections.Generic.IReadOnlyList<int> SupportedRates) ReadInternalPanel()
         {
             try
             {
-                using var searcher = new System.Management.ManagementObjectSearcher(@"root\WMI",
-                    "SELECT InstanceName, ManufacturerName, UserFriendlyName, ProductCodeID FROM WmiMonitorID");
-                string? fallback = null;
-                foreach (System.Management.ManagementBaseObject item in searcher.Get())
+                using var connections = new System.Management.ManagementObjectSearcher(@"root\WMI",
+                    "SELECT InstanceName FROM WmiMonitorConnectionParams WHERE Active = TRUE " +
+                    "AND (VideoOutputTechnology = 2147483648 OR VideoOutputTechnology = 6 OR VideoOutputTechnology = 11)");
+                using var rows = connections.Get();
+                foreach (System.Management.ManagementBaseObject row in rows)
                 {
-                    using (item)
+                    using (row)
                     {
-                        string instance = item["InstanceName"]?.ToString() ?? string.Empty;
-                        string mfg = DecodeUInt16String(item["ManufacturerName"] as ushort[]);
-                        string name = DecodeUInt16String(item["UserFriendlyName"] as ushort[]);
-                        string prod = DecodeUInt16String(item["ProductCodeID"] as ushort[]);
-                        string summary = !string.IsNullOrWhiteSpace(name)
-                            ? $"{mfg} {name} ({prod})".Trim()
-                            : $"{mfg} {prod}".Trim();
-                        if (string.IsNullOrWhiteSpace(summary)) continue;
-                        fallback ??= summary;
-                        if (IsInternalMonitorInstance(instance))
-                            return summary;
+                        if (row["InstanceName"] is not string instance)
+                            continue;
+
+                        string? panelId = ReadPanelId(instance);
+                        string? device = FindPanelDevice(instance);
+                        if (device is null)
+                            return (panelId, 0, []);
+
+                        DEVMODE dm = new() { dmSize = (short)Marshal.SizeOf<DEVMODE>() };
+                        int current = EnumDisplaySettings(device, -1, ref dm) && dm.dmDisplayFrequency > 1
+                            ? dm.dmDisplayFrequency : 0;
+                        return (panelId, current, GetSupportedRefreshRatesForDevice(device));
                     }
                 }
-                return fallback;
             }
-            catch
+            catch (System.Management.ManagementException)
             {
-                return null;
+                // The WMI monitor provider can be unavailable in remote sessions.
+            }
+
+            return (null, 0, []);
+        }
+
+        private static string? ReadPanelId(string instance)
+        {
+            // WmiMonitorConnectionParams instance names include the EDID vendor/product ID.
+            string[] parts = instance.Split('\\');
+            return parts.Length == 3 && parts[0].Equals("DISPLAY", StringComparison.OrdinalIgnoreCase)
+                ? parts[1] : null;
+        }
+
+        private static string? FindPanelDevice(string instance)
+        {
+            const int attachedToDesktop = 1;
+            const uint getDeviceInterfaceName = 1;
+            for (uint adapterIndex = 0; ; adapterIndex++)
+            {
+                var adapter = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+                if (!EnumDisplayDevices(null, adapterIndex, ref adapter, 0))
+                    return null;
+                if ((adapter.StateFlags & attachedToDesktop) == 0)
+                    continue;
+
+                for (uint monitorIndex = 0; ; monitorIndex++)
+                {
+                    var monitor = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+                    if (!EnumDisplayDevices(adapter.DeviceName, monitorIndex, ref monitor, getDeviceInterfaceName))
+                        break;
+                    if (IsSameMonitor(instance, monitor.DeviceID))
+                        return adapter.DeviceName;
+                }
             }
         }
 
-        public static (System.Collections.Generic.List<int> InternalRates, System.Collections.Generic.List<int> ExternalRates) GetInternalAndExternalRefreshRates()
+        internal static bool IsSameMonitor(string instance, string interfaceName)
         {
-            var internalRates = new System.Collections.Generic.List<int>();
-            var externalRates = new System.Collections.Generic.List<int>();
-            try
-            {
-                var attachedDevices = new System.Collections.Generic.List<(string DeviceName, bool IsPrimary)>();
-                for (uint i = 0; ; i++)
-                {
-                    var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
-                    if (!EnumDisplayDevices(null, i, ref dd, 0)) break;
-                    if ((dd.StateFlags & 1) != 0) // DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
-                        attachedDevices.Add((dd.DeviceName, (dd.StateFlags & 4) != 0));
-                }
+            const string prefix = @"\\?\";
+            if (string.IsNullOrEmpty(interfaceName) || !interfaceName.StartsWith(prefix, StringComparison.Ordinal))
+                return false;
 
-                if (attachedDevices.Count == 1)
-                {
-                    internalRates.AddRange(GetSupportedRefreshRatesForDevice(attachedDevices[0].DeviceName));
-                    return (internalRates, externalRates);
-                }
+            int classSeparator = interfaceName.LastIndexOf("#{", StringComparison.Ordinal);
+            int instanceSuffix = instance.LastIndexOf('_');
+            if (classSeparator <= prefix.Length || instanceSuffix < 0)
+                return false;
 
-                foreach (var (devName, isPrimary) in attachedDevices)
-                {
-                    var rates = GetSupportedRefreshRatesForDevice(devName);
-                    if (isPrimary && internalRates.Count == 0)
-                        internalRates.AddRange(rates);
-                    else
-                        foreach (int r in rates)
-                            if (!externalRates.Contains(r)) externalRates.Add(r);
-                }
-                internalRates.Sort();
-                externalRates.Sort();
-            }
-            catch { }
-            return (internalRates, externalRates);
+            string deviceInstance = interfaceName[prefix.Length..classSeparator].Replace('#', '\\');
+            return instance.AsSpan(0, instanceSuffix).Equals(deviceInstance, StringComparison.OrdinalIgnoreCase);
         }
 
         private static System.Collections.Generic.List<int> GetSupportedRefreshRatesForDevice(string devName)
@@ -260,41 +272,5 @@ namespace PreySense.Helpers
             return rates;
         }
 
-        private static bool IsInternalMonitorInstance(string instanceName)
-        {
-            if (string.IsNullOrWhiteSpace(instanceName)) return false;
-            try
-            {
-                using var searcher = new System.Management.ManagementObjectSearcher(@"root\WMI",
-                    "SELECT InstanceName, VideoOutputTechnology FROM WmiMonitorConnectionParams");
-                foreach (System.Management.ManagementBaseObject item in searcher.Get())
-                {
-                    using (item)
-                    {
-                        if (string.Equals(item["InstanceName"]?.ToString(), instanceName, StringComparison.OrdinalIgnoreCase)
-                            && item["VideoOutputTechnology"] is uint tech)
-                        {
-                            // D3DKMDT_VOT_INTERNAL = 0x80000000, LVDS = 6, DISPLAYPORT_EMBEDDED = 11
-                            return tech is 0x80000000u or 6u or 11u;
-                        }
-                    }
-                }
-            }
-            catch { }
-            return false;
-        }
-
-        private static string DecodeUInt16String(ushort[]? values)
-        {
-            if (values is null || values.Length == 0) return string.Empty;
-            var chars = new char[values.Length];
-            int count = 0;
-            foreach (ushort v in values)
-            {
-                if (v == 0) break;
-                chars[count++] = (char)v;
-            }
-            return new string(chars, 0, count).Trim();
-        }
     }
 }

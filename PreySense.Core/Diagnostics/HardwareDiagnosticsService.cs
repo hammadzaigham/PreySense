@@ -33,7 +33,6 @@ public interface IHardwareDiagnosticsProbe
     int ReadConfiguredBatteryLimitPercent();
     IReadOnlyList<string> ReadRecentHardwareErrors();
     string ReadMotherboard() => "Unknown";
-    string ReadSku() => "Unknown";
     string ReadEcFirmwareVersion() => "Unknown";
     EcDiagnosticsSnapshot ReadEcDiagnostics(string model) =>
         new(BatteryCellVoltagesMv: Array.Empty<int>());
@@ -52,7 +51,7 @@ public interface IHardwareDiagnosticsProbe
     }
     string ReadCpuBoostPolicyName() => ReadCpuBoostPolicyAvailable() ? "Unknown" : "Unavailable";
     (int? DesignMwh, int? FullChargeMwh, int? CycleCount) ReadBatteryHealthInfo() => default;
-    (string? VbiosVersion, string? PanelName, string? ResolutionAndRefresh, IReadOnlyList<int> InternalRates, IReadOnlyList<int> ExternalRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts, string? PowerRange) ReadGpuDisplayDetails(bool dgpuActive) => default;
+    (string? VbiosVersion, string? PanelName, string? CurrentRefreshRate, IReadOnlyList<int> SupportedRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts, string? PowerRange) ReadGpuDisplayDetails(bool dgpuActive) => default;
     AcerEcHidBacklight.Status? ReadEcHidKeyboardBacklightStatus() => null;
 }
 
@@ -109,8 +108,6 @@ public sealed class HardwareDiagnosticsService
             : ProfileManager.SourceProfileNames.ToArray();
 
         string motherboard = SanitizeOrFallback(_probe.ReadMotherboard(), "Unknown");
-        string rawSku = SanitizeOrFallback(_probe.ReadSku(), "Unknown");
-        string sku = IsPlaceholderSku(rawSku) ? "Not specified" : rawSku;
         string ecFwVersion = SanitizeOrFallback(_probe.ReadEcFirmwareVersion(), "Unknown");
         var ecSnap = context?.IsMockHardware == true
             ? new EcDiagnosticsSnapshot(BatteryCellVoltagesMv: Array.Empty<int>())
@@ -162,8 +159,6 @@ public sealed class HardwareDiagnosticsService
             Failures: failures,
             GeneratedAtUtc: DateTimeOffset.UtcNow,
             Motherboard: motherboard,
-            Sku: sku,
-            RawSku: rawSku,
             EcFirmwareVersion: ecFwVersion,
             ActivePerformanceMode: context?.ActivePerformanceMode ?? "Unknown",
             PowerSource: context?.PowerSource ?? "Unknown",
@@ -176,15 +171,6 @@ public sealed class HardwareDiagnosticsService
             TelemetryBackend: telemetryBackend,
             EcCompatibilityProfile: ecProfile);
     }
-
-    private static bool IsPlaceholderSku(string sku) =>
-        string.IsNullOrWhiteSpace(sku) ||
-        sku.Equals("Unknown", StringComparison.OrdinalIgnoreCase) ||
-        sku.Equals("Not Applicable", StringComparison.OrdinalIgnoreCase) ||
-        sku.Equals("None", StringComparison.OrdinalIgnoreCase) ||
-        sku.Equals("Default string", StringComparison.OrdinalIgnoreCase) ||
-        sku.Contains("To be filled", StringComparison.OrdinalIgnoreCase) ||
-        sku.All(c => c == '0');
 
     private static bool IsRuntimeLatencyOrTransientWarning(string message) =>
         message.Contains("Slow EC", StringComparison.OrdinalIgnoreCase) ||
@@ -233,7 +219,7 @@ public sealed class HardwareDiagnosticsService
         bool hasNvidia,
         int? nvidiaPowerState,
         EcDiagnosticsSnapshot ec,
-        (string? VbiosVersion, string? PanelName, string? ResolutionAndRefresh, IReadOnlyList<int> InternalRates, IReadOnlyList<int> ExternalRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts, string? PowerRange) details,
+        (string? VbiosVersion, string? PanelName, string? CurrentRefreshRate, IReadOnlyList<int> SupportedRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts, string? PowerRange) details,
         DiagnosticHardwareContext? context)
     {
         string ddsText = context?.IsDdsHardwareSupported == true || context?.IsDdsAvailable == true
@@ -242,11 +228,8 @@ public sealed class HardwareDiagnosticsService
         string muxText = context?.IsBiosMuxHardwareSupported == true
             ? "Supported"
             : context?.IsBiosMuxHardwareSupported == false ? "Unsupported" : "Unknown";
-        string? internalRates = details.InternalRates is { Count: > 0 } ir
+        string? supportedRates = details.SupportedRates is { Count: > 0 } ir
             ? string.Join(", ", ir.Select(r => $"{r} Hz"))
-            : null;
-        string? externalRates = details.ExternalRates is { Count: > 0 } er
-            ? string.Join(", ", er.Select(r => $"{r} Hz"))
             : null;
         return new GpuDisplayDiagnosticsSection(
             CurrentGpuMode: context?.GpuMuxModeName,
@@ -263,9 +246,8 @@ public sealed class HardwareDiagnosticsService
             BiosMuxCapability: muxText,
             EcVgafDgpuActive: ec.VgafDgpuActive,
             DisplayPanel: details.PanelName,
-            CurrentResolutionAndRefresh: details.ResolutionAndRefresh,
-            InternalRefreshRates: internalRates,
-            ExternalRefreshRates: externalRates);
+            CurrentRefreshRate: details.CurrentRefreshRate,
+            SupportedRefreshRates: supportedRates);
     }
 
     private static FansThermalDiagnosticsSection BuildFansThermalSection(
@@ -289,9 +271,12 @@ public sealed class HardwareDiagnosticsService
         int? stage = ec.ActiveFanStage;
         bool stageKnown = stage is >= 0 and < 12;
         string liveStatus = live is not null ? "Live EC XRAM" : "Unavailable";
-        string nativeStatus = context?.NativeFanTableExperimentVerified == true ? "Experimental - not enabled"
-            : context?.NativeFanTableSupported == true ? "Firmware table supported"
-            : "Unsupported";
+        string? nativeStatus = context?.NativeFanTableSupported switch
+        {
+            true => context.NativeFanTableActive ? "Enabled" : "Disabled",
+            false => "Unsupported",
+            _ => null
+        };
         int? RequestedRpm(bool gpu)
         {
             if (!stageKnown || live is null)
@@ -767,7 +752,7 @@ public sealed class HardwareDiagnosticsService
         sb.AppendLine("| --- | --- |");
         sb.AppendLine($"| PreySense Version | {EscapeMarkdownCell(report.PreySenseVersion)} ({EscapeMarkdownCell(report.CommitRevision)}) |");
         sb.AppendLine($"| Manufacturer / Model | {EscapeMarkdownCell(report.Manufacturer)} {EscapeMarkdownCell(report.Model)} |");
-        sb.AppendLine($"| Motherboard / SKU (Raw) | {EscapeMarkdownCell(report.Motherboard)} / {EscapeMarkdownCell(report.Sku)} ({EscapeMarkdownCell(report.RawSku)}) |");
+        sb.AppendLine($"| Motherboard | {EscapeMarkdownCell(report.Motherboard)} |");
         sb.AppendLine($"| BIOS / EC Firmware | {EscapeMarkdownCell(report.BiosVersion)} / {EscapeMarkdownCell(report.EcFirmwareVersion)} |");
         sb.AppendLine($"| Active Mode / Power Source | {EscapeMarkdownCell(report.ActivePerformanceMode)} / {EscapeMarkdownCell(report.PowerSource)} |");
         sb.AppendLine($"| Windows Version | {EscapeMarkdownCell(report.WindowsVersion)} |");
@@ -822,8 +807,12 @@ public sealed class HardwareDiagnosticsService
             sb.AppendLine($"| vBIOS Version | {EscapeMarkdownCell(gpu.VbiosVersion ?? "—")} |");
             sb.AppendLine($"| DDS / BIOS MUX | {EscapeMarkdownCell(gpu.DdsCapability ?? "—")} / {EscapeMarkdownCell(gpu.BiosMuxCapability ?? "—")} |");
             sb.AppendLine($"| EC VGAF (dGPU Power State) | {(gpu.EcVgafDgpuActive is bool v ? (v ? "Awake (1)" : "Asleep (0)") : "—")} |");
-            sb.AppendLine($"| Display Panel / Mode | {EscapeMarkdownCell(gpu.DisplayPanel ?? "—")} / {EscapeMarkdownCell(gpu.CurrentResolutionAndRefresh ?? "—")} |");
-            sb.AppendLine($"| Internal / External Refresh Rates | {EscapeMarkdownCell(gpu.InternalRefreshRates ?? "—")} / {EscapeMarkdownCell(gpu.ExternalRefreshRates ?? "—")} |");
+            if (gpu.DisplayPanel is { } panel)
+                sb.AppendLine($"| Display Panel ID | {EscapeMarkdownCell(panel)} |");
+            if (gpu.CurrentRefreshRate is { } currentRate)
+                sb.AppendLine($"| Current Refresh Rate | {EscapeMarkdownCell(currentRate)} |");
+            if (gpu.SupportedRefreshRates is { } supportedRates)
+                sb.AppendLine($"| Supported Refresh Rates | {EscapeMarkdownCell(supportedRates)} |");
             sb.AppendLine();
         }
 
@@ -857,7 +846,7 @@ public sealed class HardwareDiagnosticsService
             sb.AppendLine($"| USB-C Negotiated Contract | {EscapeMarkdownCell(bat.UsbCContractSummary ?? "—")} |");
             sb.AppendLine($"| Factory / Configured Barrel Adapter Limit | {FmtWatts(bat.FactoryAdapterWatts)} / {FmtWatts(bat.ConfiguredAdapterLimitWatts)} |");
             sb.AppendLine($"| Barrel ACTP Preset Writable | {(bat.BarrelAdapterPresetWritable is bool bw ? (bw ? "Yes" : "No") : "—")} ({EscapeMarkdownCell(bat.BarrelAdapterPresetStatus ?? "—")}) |");
-            sb.AppendLine($"| EC ACTP Class / Fw Calculated (0x012E) (barrel preset label) | {(bat.EcActpPowerClassWatts is int aw ? $"{aw} W" : "—")} ({(bat.RawActpCode is byte rc ? $"0x{rc:X2}" : "—")}) / {FmtWatts(bat.FirmwareCalculatedAdapterWatts)} |");
+            sb.AppendLine($"| EC ACTP Class / Fw Barrel Label (0x012E boot/policy; not live ACTP) | {(bat.EcActpPowerClassWatts is int aw ? $"{aw} W" : "—")} ({(bat.RawActpCode is byte rc ? $"0x{rc:X2}" : "—")}) / {FmtWatts(bat.FirmwareCalculatedAdapterWatts)} |");
             sb.AppendLine($"| Charger InputCurrent staging (0x05DE) | {(bat.ChargerInputCurrentRegister is int ic ? $"{ic} (firmware table units; not proven wall amps)" : "—")} |");
             sb.AppendLine($"| EC-Requested CPU PL1 / PL2 | {FmtWattsD(bat.EcRequestedPl1Watts)} / {FmtWattsD(bat.EcRequestedPl2Watts)} |");
             static string FmtPeciStaging(int? raw) =>
@@ -1184,8 +1173,6 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
 
     public string ReadMotherboard() => ReadWmiString("SELECT Product FROM Win32_BaseBoard", "Product");
 
-    public string ReadSku() => ReadWmiString("SELECT SystemSKUNumber FROM Win32_ComputerSystem", "SystemSKUNumber");
-
     public string ReadEcFirmwareVersion()
     {
         try
@@ -1314,7 +1301,7 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
         return (design, full, cycles);
     }
 
-    public (string? VbiosVersion, string? PanelName, string? ResolutionAndRefresh, IReadOnlyList<int> InternalRates, IReadOnlyList<int> ExternalRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts, string? PowerRange) ReadGpuDisplayDetails(bool dgpuActive)
+    public (string? VbiosVersion, string? PanelName, string? CurrentRefreshRate, IReadOnlyList<int> SupportedRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts, string? PowerRange) ReadGpuDisplayDetails(bool dgpuActive)
     {
         string? vbios = null;
         int? defaultLimitW = null;
@@ -1329,11 +1316,8 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
             if (PreySense.Gpu.NvmlHelper.GetGpuPowerLimitWatts(0) is float enfW && enfW > 0)
                 enforcedLimitW = (int)Math.Round(enfW);
         }
-        string? panel = DisplayManager.GetInternalDisplayEdidSummary();
-        var (internalRates, externalRates) = DisplayManager.GetInternalAndExternalRefreshRates();
-        int currentHz = DisplayManager.GetCurrentRefreshRate();
-        string? resRefresh = currentHz > 0 ? $"{currentHz} Hz" : null;
-        return (vbios, panel, resRefresh, internalRates, externalRates, defaultLimitW, enforcedLimitW, powerRange);
+        var (panel, currentHz, rates) = DisplayManager.ReadInternalPanel();
+        return (vbios, panel, currentHz > 0 ? $"{currentHz} Hz" : null, rates, defaultLimitW, enforcedLimitW, powerRange);
     }
 
     public AcerEcHidBacklight.Status? ReadEcHidKeyboardBacklightStatus()

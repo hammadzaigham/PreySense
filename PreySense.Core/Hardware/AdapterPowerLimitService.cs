@@ -11,7 +11,7 @@ public sealed record AdapterPowerLimitProfile(
     string RegisterName,
     ulong PhysicalAddress,
     int FactoryDefaultWatts,
-    string SkuSpecSummary,
+    string FactoryAdapterSpecSummary,
     bool IsLiveTested,
     IReadOnlyList<AdapterPowerPreset> Presets);
 

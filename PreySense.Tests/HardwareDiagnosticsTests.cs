@@ -33,12 +33,11 @@ public class HardwareDiagnosticsTests
 
         public EcDiagnosticsSnapshot ReadEcDiagnostics(string model) =>
             EcSnapshot ?? new(BatteryCellVoltagesMv: Array.Empty<int>());
-        public (string? VbiosVersion, string? PanelName, string? ResolutionAndRefresh, IReadOnlyList<int> InternalRates,
-            IReadOnlyList<int> ExternalRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts, string? PowerRange)
+        public (string? VbiosVersion, string? PanelName, string? CurrentRefreshRate, IReadOnlyList<int> SupportedRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts, string? PowerRange)
             ReadGpuDisplayDetails(bool dgpuActive)
         {
             QueriedActiveGpu = dgpuActive;
-            return dgpuActive ? ("1.0", null, null, [], [], 115, 59, "45-140 W (NVML)") : default;
+            return dgpuActive ? ("1.0", null, null, [], 115, 59, "45-140 W (NVML)") : default;
         }
 
         public string ReadManufacturer() => Manufacturer;
@@ -57,6 +56,16 @@ public class HardwareDiagnosticsTests
         public int? ReadNvidiaDisplayPowerState() => NvidiaPowerState;
         public int ReadConfiguredBatteryLimitPercent() => BatteryLimitPercent;
         public IReadOnlyList<string> ReadRecentHardwareErrors() => RecentErrors;
+    }
+
+    [TestMethod]
+    public void InternalPanelMatchRequiresTheExactMonitorInstance()
+    {
+        const string actual = @"DISPLAY\SDC41AB\4&ABC&0&UID123_0";
+        const string panel = @"\\?\DISPLAY#SDC41AB#4&ABC&0&UID123#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+        const string differentMonitor = @"\\?\DISPLAY#SDC41AB#4&ABC&0&UID456#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}";
+        Assert.IsTrue(PreySense.Helpers.DisplayManager.IsSameMonitor(actual, panel));
+        Assert.IsFalse(PreySense.Helpers.DisplayManager.IsSameMonitor(actual, differentMonitor));
     }
 
     private sealed class SpyNoWriteHardwareService : IHardwareService
@@ -149,14 +158,15 @@ public class HardwareDiagnosticsTests
             BundledFanTable = table,
             LiveFanTable = table,
             FanAppliedCpuPercent = 10,
-            NativeFanTableExperimentVerified = true,
+            NativeFanTableSupported = true,
+            NativeFanTableActive = true,
             ConfiguredRgbBrightness = 37,
             BacklightTimeoutSeconds = 45,
             UsesEcBacklightBrightness = true
         });
         var fans = report.FansThermal!;
         Assert.AreEqual("Live EC XRAM", fans.LiveTableSourceStatus);
-        Assert.AreEqual("Experimental - not enabled", fans.NativeFanControlStatus);
+        Assert.AreEqual("Enabled", fans.NativeFanControlStatus);
         Assert.AreEqual(2530, fans.CurrentCpuRpm);
         Assert.AreEqual(table.FactoryTargetRpm(4), fans.StageTargetCpuRpm);
         Assert.AreEqual(table.EstimateCustomTargetRpm(4, 10), fans.RequestedCpuRpm);
@@ -470,7 +480,7 @@ public class HardwareDiagnosticsTests
         Assert.IsTrue(markdown.Contains("not instantaneous draw", StringComparison.Ordinal));
         Assert.IsTrue(markdown.Contains("Barrel ACTP Preset Writable", StringComparison.Ordinal));
         Assert.IsTrue(markdown.Contains("Host MSR 0x65C PLATFORM", StringComparison.Ordinal));
-        Assert.IsTrue(markdown.Contains("barrel preset label", StringComparison.Ordinal));
+        Assert.IsTrue(markdown.Contains("Fw Barrel Label (0x012E", StringComparison.Ordinal));
         Assert.IsTrue(markdown.Contains("EC-Requested CPU PL1 / PL2", StringComparison.Ordinal));
     }
 }

@@ -29,37 +29,76 @@
             <Setter Property="Typography.NumeralAlignment" Value="Tabular"/>
         </Style>
         <DataTemplate x:Key="PowerLimitRowTemplate">
-            <Border BorderBrush="{DynamicResource BorderSecondBrush}" BorderThickness="0,0,0,1" Padding="0,4">
+            <Border x:Name="LimitRow" Background="Transparent" CornerRadius="4" Padding="8,4">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto" MinWidth="105" SharedSizeGroup="PowerPl1"/>
                         <ColumnDefinition Width="Auto" MinWidth="105" SharedSizeGroup="PowerPl2"/>
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,8,0"/>
-                    <TextBox Grid.Column="1" Text="{Binding Pl1, Mode=OneWay}" Style="{StaticResource DiagnosticValueStyle}"
-                             TextAlignment="Right" AutomationProperties.Name="PL1" Margin="8,0,0,0"/>
-                    <TextBox Grid.Column="2" Text="{Binding Pl2, Mode=OneWay}" Style="{StaticResource DiagnosticValueStyle}"
-                             TextAlignment="Right" AutomationProperties.Name="PL2" Margin="8,0,0,0"/>
+                    <DockPanel Margin="0,0,8,0">
+                        <controls:ThemedIcon x:Name="ModeIcon" Data="{Binding Icon}" Visibility="Collapsed"
+                                             Foreground="{DynamicResource IconForegroundBrush}"
+                                             Width="13" Height="13" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="LimitLabel" Text="{Binding Label}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                    </DockPanel>
+                    <TextBox x:Name="Pl1Value" Grid.Column="1" Text="{Binding Pl1, Mode=OneWay}" Style="{StaticResource DiagnosticValueStyle}"
+                             TextAlignment="Right" AutomationProperties.Name="{loc:Translate Sustained_Long_Power_PL1}"
+                             ToolTip="{Binding Pl1Reference}" Margin="8,0,0,0"/>
+                    <TextBox x:Name="Pl2Value" Grid.Column="2" Text="{Binding Pl2, Mode=OneWay}" Style="{StaticResource DiagnosticValueStyle}"
+                             TextAlignment="Right" AutomationProperties.Name="{loc:Translate Burst_Peak_Power_PL2}"
+                             ToolTip="{Binding Pl2Reference}" Margin="8,0,0,0"/>
                 </Grid>
             </Border>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding HasModeIcon}" Value="True">
+                    <Setter TargetName="ModeIcon" Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsActive}" Value="True">
+                    <Setter TargetName="LimitRow" Property="Background" Value="{DynamicResource ControlSelectedBrush}"/>
+                    <Setter TargetName="LimitLabel" Property="FontWeight" Value="SemiBold"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsConfigured}" Value="True">
+                    <Setter TargetName="LimitLabel" Property="FontWeight" Value="SemiBold"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Pl1Differs}" Value="True">
+                    <Setter TargetName="Pl1Value" Property="FontWeight" Value="SemiBold"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding Pl2Differs}" Value="True">
+                    <Setter TargetName="Pl2Value" Property="FontWeight" Value="SemiBold"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
         <ControlTemplate x:Key="PowerLimitTableTemplate" TargetType="HeaderedItemsControl">
             <StackPanel>
-                <Grid Margin="0,0,0,4" TextElement.Foreground="{DynamicResource TextSecondaryBrush}"
+                <Grid Margin="8,0,8,4" TextElement.Foreground="{DynamicResource TextSecondaryBrush}"
                       TextElement.FontSize="{DynamicResource FontSizeCaption}">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto" MinWidth="105" SharedSizeGroup="PowerPl1"/>
                         <ColumnDefinition Width="Auto" MinWidth="105" SharedSizeGroup="PowerPl2"/>
                     </Grid.ColumnDefinitions>
-                    <ContentPresenter ContentSource="Header"/>
-                    <TextBlock Grid.Column="1" Text="PL1" TextAlignment="Right"/>
-                    <TextBlock Grid.Column="2" Text="PL2" TextAlignment="Right"/>
+                    <ContentPresenter ContentSource="Header" VerticalAlignment="Bottom"/>
+                    <StackPanel Grid.Column="1">
+                        <TextBlock Text="PL1" TextAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                        <TextBlock Text="{loc:Translate Diag_Pl1Sustained}" TextAlignment="Right"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2">
+                        <TextBlock Text="PL2" TextAlignment="Right" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"/>
+                        <TextBlock Text="{loc:Translate Diag_Pl2Peak}" TextAlignment="Right"/>
+                    </StackPanel>
                 </Grid>
                 <ItemsPresenter/>
             </StackPanel>
         </ControlTemplate>
+        <DataTemplate x:Key="CpuConfigurationItemTemplate">
+            <StackPanel Margin="0,0,12,0">
+                <TextBlock Text="{Binding Label}" TextWrapping="Wrap" Margin="0,0,0,3"
+                           FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                <TextBox Text="{Binding Value, Mode=OneWay}" Style="{StaticResource DiagnosticValueStyle}"
+                         AutomationProperties.Name="{Binding Label}"/>
+            </StackPanel>
+        </DataTemplate>
         <DataTemplate x:Key="DiagnosticRowTemplate">
             <Grid Margin="0,0,0,6">
                 <Grid.ColumnDefinitions>
@@ -155,10 +194,15 @@
                                 <HeaderedItemsControl x:Name="CpuLimitsTable" Header="{loc:Translate Diag_Source}"
                                                       Focusable="False" Template="{StaticResource PowerLimitTableTemplate}"
                                                       ItemTemplate="{StaticResource PowerLimitRowTemplate}"/>
-                                <ItemsControl x:Name="CpuPowerRowsList" Focusable="False" Margin="0,10,0,0"
-                                              ItemTemplate="{StaticResource DiagnosticRowTemplate}"/>
-                                <Separator Margin="0,4,0,10"/>
-                                <TextBlock Text="{loc:Translate Diag_FactoryModeLimits}" FontWeight="SemiBold" Margin="0,0,0,8"/>
+                                <ItemsControl x:Name="CpuPowerRowsList" Focusable="False" Margin="8,12,8,0"
+                                              ItemTemplate="{StaticResource CpuConfigurationItemTemplate}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <UniformGrid Rows="1"/>
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                </ItemsControl>
+                                <TextBlock Text="{loc:Translate Diag_FactoryModeLimits}" FontWeight="SemiBold" Margin="8,16,8,7"/>
                                 <HeaderedItemsControl x:Name="FactoryLimitsTable" Header="{loc:Translate Mode}"
                                                       Focusable="False" Template="{StaticResource PowerLimitTableTemplate}"
                                                       ItemTemplate="{StaticResource PowerLimitRowTemplate}"/>
