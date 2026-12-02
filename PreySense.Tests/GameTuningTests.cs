@@ -113,7 +113,7 @@ public class GameTuningTests
             Assert.AreEqual(FanControlMode.Max, vm.GetQuickTuningState(generation)?.FanMode);
             Assert.IsNull(await vm.ApplyQuickTuningAsync(generation, new(FanMode: FanControlMode.Custom)));
             Assert.AreEqual(FanControlMode.Custom, vm.GetQuickTuningState(generation)?.FanMode);
-            Assert.AreEqual(FanControllerState.Settling, vm.GetFanControlDiagnostics().State);
+            Assert.AreEqual(FanControllerState.WaitingForCpuTemperature, vm.GetFanControlDiagnostics().State);
         }
         finally
         {

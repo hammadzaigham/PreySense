@@ -221,6 +221,34 @@ public class FanModeRuntimeTests
 
     [TestMethod]
     [DoNotParallelize]
+    public void SoftwareProfileAppliesTheFirstValidTemperatureSample()
+    {
+        var hardware = new RecordingFans();
+        var vm = Create(hardware);
+        TelemetryCoordinator.Reset();
+        try
+        {
+            var profile = FanCurveProfile.CreateDefault(1);
+            profile.ControlMode = FanControlMode.Custom;
+            profile.CustomMethod = CustomFanControlMethod.Software;
+            profile.DecreaseDelaySeconds = 5;
+            var sample = hardware.GetCurrentTelemetry();
+            Run(vm, "ApplyRunningFanProfile", (byte)1, profile);
+            Run(vm, "ProcessFanCurves", sample with { CpuTemp = -1, GpuTemp = -1 });
+            Assert.HasCount(0, hardware.Calls);
+            Run(vm, "ProcessFanCurves", sample);
+            Assert.HasCount(1, hardware.Calls);
+            Assert.AreEqual(FanControllerState.Following, vm.GetFanControlDiagnostics().State);
+        }
+        finally
+        {
+            Run(vm, "DisposeFanTelemetry");
+            TelemetryCoordinator.Reset();
+        }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
     public void OnlyCustomControlSubscribesToSharedTemperatureSamples()
     {
         TelemetryCoordinator.Reset();

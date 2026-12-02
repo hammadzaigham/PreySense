@@ -16,7 +16,6 @@ public partial class MainViewModel
     private byte _runningFanProfileMode = 0xFF;
     private int? _sentCpuFan, _sentGpuFan;
     private bool _sentMaxFanMode, _fanOverrideActive, _autoFanModeApplied, _fanWriteFailed;
-    private long _fanModeSettlesAt;
     private bool _fanSnapshotsSubscribed;
     private FanControllerState _fanControllerState;
 
@@ -558,7 +557,6 @@ public partial class MainViewModel
                 _runningFanProfile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
                 _runningFanProfileMode = mode;
                 _hw.InvalidateFanTargets();
-                _fanModeSettlesAt = Environment.TickCount64 + 3000;
             }
             if (_runningFanProfile.ControlMode == FanControlMode.Auto)
             {
@@ -661,11 +659,6 @@ public partial class MainViewModel
                 return;
             }
             bool valid = FanCurveProfile.ValidTemperatures(telemetry.CpuTemp, telemetry.GpuTemp);
-            if (Environment.TickCount64 < _fanModeSettlesAt)
-            {
-                _fanControllerState = FanControllerState.Settling;
-                return;
-            }
             if (!valid)
             {
                 _fanControllerState = FanControllerState.WaitingForCpuTemperature;
@@ -736,9 +729,8 @@ public partial class MainViewModel
         _runningFanProfile = profile;
         _runningFanProfileMode = mode;
         _hw.InvalidateFanTargets();
-        _fanModeSettlesAt = Environment.TickCount64 + 3000;
         if (RequiresFanTemperatures)
-            _fanControllerState = FanControllerState.Settling;
+            _fanControllerState = FanControllerState.WaitingForCpuTemperature;
         UpdateFanDemand();
         if (!RequiresFanTemperatures)
             ProcessFanCurves(default);
