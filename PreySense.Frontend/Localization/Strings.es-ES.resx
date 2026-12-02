@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -1473,15 +1473,6 @@
   </data>
   <data name="Remove_Point" xml:space="preserve">
     <value>Quitar punto</value>
-  </data>
-  <data name="Linear" xml:space="preserve">
-    <value>Lineal</value>
-  </data>
-  <data name="Curve_Interpolation" xml:space="preserve">
-    <value>Interpolación de curva</value>
-  </data>
-  <data name="Stepped" xml:space="preserve">
-    <value>Escalonada</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
     <value>iGPU Only desactiva la GPU NVIDIA, impidiendo que las aplicaciones accedan a ella y ayudando a reducir el consumo de energía.

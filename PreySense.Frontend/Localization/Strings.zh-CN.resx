@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -1473,15 +1473,6 @@
   </data>
   <data name="Remove_Point" xml:space="preserve">
     <value>移除控制点</value>
-  </data>
-  <data name="Linear" xml:space="preserve">
-    <value>线性</value>
-  </data>
-  <data name="Curve_Interpolation" xml:space="preserve">
-    <value>曲线插值</value>
-  </data>
-  <data name="Stepped" xml:space="preserve">
-    <value>阶梯</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
     <value>iGPU Only 会禁用 NVIDIA GPU，防止应用程序访问它并有助于降低功耗。

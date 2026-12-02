@@ -26,6 +26,11 @@ public sealed class WpfFanCurveControl : FrameworkElement
         new FrameworkPropertyMetadata(0, FrameworkPropertyMetadataOptions.AffectsRender));
     public int MinYValue { get => (int)GetValue(MinYValueProperty); set => SetValue(MinYValueProperty, value); }
 
+    public static readonly DependencyProperty MaxEditableYValueProperty = DependencyProperty.Register(
+        nameof(MaxEditableYValue), typeof(int), typeof(WpfFanCurveControl),
+        new FrameworkPropertyMetadata(0, FrameworkPropertyMetadataOptions.AffectsRender));
+    public int MaxEditableYValue { get => (int)GetValue(MaxEditableYValueProperty); set => SetValue(MaxEditableYValueProperty, value); }
+
     public static readonly DependencyProperty IsLinearCurveProperty = DependencyProperty.Register(
         nameof(IsLinearCurve), typeof(bool), typeof(WpfFanCurveControl),
         new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
@@ -145,6 +150,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
     }
 
     private int MaxYValue => UseRpmMode ? Math.Max(1000, MaximumRpm) : 100;
+    private int EditableMaxYValue => MaxEditableYValue > 0 ? Math.Min(MaxYValue, MaxEditableYValue) : MaxYValue;
 
     private Rect Plot => new(UseRpmMode ? 44 : 32, 14, Math.Max(1, ActualWidth - (UseRpmMode ? 60 : 48)), Math.Max(1, ActualHeight - 42));
     private int PointCount => Values.Length;
@@ -560,13 +566,14 @@ public sealed class WpfFanCurveControl : FrameworkElement
     public void SetPointValue(int index, int target)
     {
         if (index < 0 || index >= Values.Length) return;
+        int editableMax = EditableMaxYValue;
         if (!RestrictBelowFactory)
         {
-            Values[index] = Math.Clamp(target, Math.Max(0, MinYValue), MaxYValue);
+            Values[index] = Math.Clamp(target, Math.Max(0, MinYValue), editableMax);
             return;
         }
         int minFloor = index < Temperatures.Length ? FactoryRpmAtTemperature(Temperatures[index]) : 0;
-        SetBoundedValue(Values, index, target, minFloor, MaxYValue);
+        SetBoundedValue(Values, index, target, minFloor, editableMax);
         for (int i = 0; i < Values.Length && i < Temperatures.Length; i++)
         {
             int floor = FactoryRpmAtTemperature(Temperatures[i]);
@@ -676,7 +683,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         base.OnMouseLeftButtonDown(e);
         if (!IsEnabled) return;
         Point pos = e.GetPosition(this);
-        if (e.ClickCount == 2 && HitPoint(pos) < 0 && PointCount < PreySense.Mode.FanCurveProfile.MaxControlPointsPerFan)
+        if (e.ClickCount == 2 && HitPoint(pos) < 0 && PointCount < PreySense.Mode.FanCurveProfile.MaxSoftwareControlPointsPerFan)
         {
             int tempC = XToCelsius(pos.X);
             int value = EvaluateEffectiveValueAt(tempC);
@@ -692,7 +699,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
     private int EvaluateEffectiveValueAt(int tempC)
     {
         int floor = RestrictBelowFactory ? FactoryRpmAtTemperature(tempC) : Math.Max(0, MinYValue);
-        int maxCap = MaxYValue;
+        int maxCap = EditableMaxYValue;
         int count = PointCount;
         if (count == 0 || Temperatures.Length < count)
             return floor;

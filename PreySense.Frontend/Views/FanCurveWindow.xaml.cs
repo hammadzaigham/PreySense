@@ -53,6 +53,9 @@ public partial class FanCurveWindow : Window
     public FanCurveWindow()
     {
         InitializeComponent();
+        HysteresisSlider.Maximum = FanCurveProfile.MaxSoftwareHysteresisCelsius;
+        DecreaseDelaySlider.Maximum = FanCurveProfile.MaxSoftwareDecreaseDelaySeconds;
+        NativeGlobalHystSlider.Maximum = FanCurveProfile.UiMaxHysteresisCelsius;
         NativeStageGraph.StageSelected += SelectNativeStage;
         NativeStageGraph.StageAdded += AddNativeStage;
         NativeStageGraph.StageRemoved += RemoveNativeStage;
@@ -214,14 +217,14 @@ public partial class FanCurveWindow : Window
         if (HysteresisSlider is not null)
         {
             int hyst = Math.Clamp(_profile.HysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
-            HysteresisSlider.Value = Math.Clamp(hyst, 0, FanCurveProfile.UiMaxHysteresisCelsius);
+            HysteresisSlider.Value = Math.Clamp(hyst, 0, FanCurveProfile.MaxSoftwareHysteresisCelsius);
             if (HysteresisValueText is not null)
                 HysteresisValueText.Text = $"{hyst}°C";
         }
         if (DecreaseDelaySlider is not null)
         {
             int delay = Math.Clamp(_profile.DecreaseDelaySeconds, 0, FanCurveProfile.MaxDecreaseDelaySeconds);
-            DecreaseDelaySlider.Value = Math.Clamp(delay, 0, FanCurveProfile.UiMaxDecreaseDelaySeconds);
+            DecreaseDelaySlider.Value = Math.Clamp(delay, 0, FanCurveProfile.MaxSoftwareDecreaseDelaySeconds);
             if (DecreaseDelayValueText is not null)
                 DecreaseDelayValueText.Text = delay == 0 ? LocalizationService.Get("Off") : $"{delay}s";
         }
@@ -327,8 +330,8 @@ public partial class FanCurveWindow : Window
         Curve.MinYValue = completeControl
             ? (_gpu ? authority.SelectableMinGpuRpm : authority.SelectableMinCpuRpm)
             : 0;
-        Curve.IsLinearCurve = true;
-        _profile.InterpolationMode = FanCurveInterpolationMode.Linear;
+        Curve.IsLinearCurve = FanCurveProfile.SoftwareInterpolationMode == FanCurveInterpolationMode.Linear;
+        _profile.InterpolationMode = FanCurveProfile.SoftwareInterpolationMode;
         if (CurveLegendRow is not null)
             CurveLegendRow.Visibility = useRpm ? Visibility.Visible : Visibility.Collapsed;
 
@@ -350,6 +353,7 @@ public partial class FanCurveWindow : Window
             int customMax = _graphValues.Length > 0 ? _graphValues.Max() : 0;
             int factoryMax = fRpms.Count > 0 ? fRpms.Max() : 0;
             Curve.MaximumRpm = Math.Max(baseMaxRpm, Math.Max(customMax, factoryMax));
+            Curve.MaxEditableYValue = baseMaxRpm;
             Curve.LeadInFactoryRpm = table.FactoryTargetRpm(0, _gpu);
             Curve.FactoryTemperatures = fTemps.ToArray();
             Curve.FactoryRpms = fRpms.ToArray();
@@ -364,6 +368,7 @@ public partial class FanCurveWindow : Window
             Curve.FactoryRpms = Array.Empty<int>();
             Curve.LeadInFactoryRpm = null;
             Curve.RpmEvaluator = null;
+            Curve.MaxEditableYValue = 0;
         }
 
         Curve.Temperatures = _temperatureLabels;
@@ -418,7 +423,7 @@ public partial class FanCurveWindow : Window
     {
         if (_loading || _applying || CustomOption.IsChecked != true) return;
         var current = _profile.GetPoints(_gpu).ToList();
-        if (current.Count >= FanCurveProfile.MaxControlPointsPerFan) return;
+        if (current.Count >= FanCurveProfile.MaxSoftwareControlPointsPerFan) return;
 
         int tempC = Math.Clamp(requestedTempC, WpfFanCurveControl.MinEditableCelsius, WpfFanCurveControl.MaxEditableCelsius);
         if (current.Any(p => p.TempC == tempC))
@@ -503,8 +508,8 @@ public partial class FanCurveWindow : Window
                             ? FanCurveFollower.GetAbsolutePointTarget(points[0], _gpu, table)
                             : table.EstimateTargetRpmAtTemperature(firstTemp, points[0].BoostPercent, _gpu));
                     RowDuty.Minimum = minRpm;
-                    RowDuty.Maximum = Math.Max(mRpm, tRpm);
-                    RowDuty.Value = Math.Clamp(tRpm, minRpm, (int)RowDuty.Maximum);
+                    RowDuty.Maximum = mRpm;
+                    RowDuty.Value = Math.Clamp(tRpm, minRpm, mRpm);
                 }
                 else
                 {
@@ -552,8 +557,8 @@ public partial class FanCurveWindow : Window
             RowDuty.Title = LocalizationService.Get("Target_RPM");
             RowDuty.Unit = "RPM";
             RowDuty.Minimum = minRpm;
-            RowDuty.Maximum = Math.Max(maxRpm, targetRpm);
-            RowDuty.Value = Math.Clamp(targetRpm, minRpm, (int)RowDuty.Maximum);
+            RowDuty.Maximum = maxRpm;
+            RowDuty.Value = Math.Clamp(targetRpm, minRpm, maxRpm);
         }
         else
         {
@@ -731,7 +736,7 @@ public partial class FanCurveWindow : Window
     private void HysteresisSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_loading || _applying) return;
-        int hyst = Math.Clamp((int)Math.Round(e.NewValue), 0, FanCurveProfile.UiMaxHysteresisCelsius);
+        int hyst = Math.Clamp((int)Math.Round(e.NewValue), 0, FanCurveProfile.MaxSoftwareHysteresisCelsius);
         if (HysteresisValueText is not null)
             HysteresisValueText.Text = $"{hyst}°C";
         _profile.HysteresisCelsius = hyst;
@@ -742,7 +747,7 @@ public partial class FanCurveWindow : Window
     private void DecreaseDelaySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_loading || _applying) return;
-        int delay = Math.Clamp((int)Math.Round(e.NewValue), 0, FanCurveProfile.UiMaxDecreaseDelaySeconds);
+        int delay = Math.Clamp((int)Math.Round(e.NewValue), 0, FanCurveProfile.MaxSoftwareDecreaseDelaySeconds);
         if (DecreaseDelayValueText is not null)
             DecreaseDelayValueText.Text = delay == 0 ? LocalizationService.Get("Off") : $"{delay}s";
         _profile.DecreaseDelaySeconds = delay;

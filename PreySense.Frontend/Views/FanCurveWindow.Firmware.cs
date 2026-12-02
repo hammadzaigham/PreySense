@@ -7,7 +7,7 @@ namespace PreySense.Frontend.Views;
 
 public partial class FanCurveWindow
 {
-    private const int NativePointCapacity = FanCurveProfile.MaxControlPointsPerFan;
+    private const int NativePointCapacity = FanCurveProfile.MaxFirmwareUserStages;
     private const int DisabledTrigger = FactoryFanReference.DisabledTransitionCelsius;
     private int _selectedNativeStage = 1;
     private bool NativeGpuAxisSelected => NativeGpuAxis?.IsChecked == true;
@@ -79,10 +79,10 @@ public partial class FanCurveWindow
             NativeGpuTemperatureRow.Value = before.GpuRiseC;
             NativeCpuTargetRow.Minimum = minimum.Cpu;
             NativeGpuTargetRow.Minimum = minimum.Gpu;
-            NativeCpuTargetRow.Maximum = Math.Max(authorityMaxCpu, stage.CpuTargetRpm);
-            NativeGpuTargetRow.Maximum = Math.Max(authorityMaxGpu, stage.GpuTargetRpm);
-            NativeCpuTargetRow.Value = stage.CpuTargetRpm;
-            NativeGpuTargetRow.Value = stage.GpuTargetRpm;
+            NativeCpuTargetRow.Maximum = authorityMaxCpu;
+            NativeGpuTargetRow.Maximum = authorityMaxGpu;
+            NativeCpuTargetRow.Value = Math.Clamp(stage.CpuTargetRpm, minimum.Cpu, authorityMaxCpu);
+            NativeGpuTargetRow.Value = Math.Clamp(stage.GpuTargetRpm, minimum.Gpu, authorityMaxGpu);
         }
         int hysteresis = Math.Clamp(_profile.NativeHysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
         NativeGlobalHystSlider.Value = Math.Clamp(hysteresis, 0, FanCurveProfile.UiMaxHysteresisCelsius);
