@@ -160,6 +160,18 @@ The shared telemetry coordinator serializes timed and explicit refreshes, limits
 
 The NVIDIA diagnostic path now obtains minimum and maximum constraints from the same NVML call. This reduces that specific operation from two native calls to one per bound GPU and keeps both values from the same sample. Native latency, EC contention, idle CPU use, and GPU wakeups have not been measured. Keep capability and interactive diagnostic reads separate from recurring telemetry until their freshness and cost are measured on the target machine.
 
+CPU temperature previously evaluated the package MSR fallback before selecting the EC value. The shared sampler now short-circuits that fallback. A valid EC CPU temperature removes one package-temperature read per requested sample. A missing EC value still falls back to the package temperature.
+
+| Metric | Current shared sampling path | Provider comparison still needed |
+| --- | --- | --- |
+| CPU temperature | Verified EC CTMP, then package MSR | Compare against steady-state and transient package readings. The sensors describe different points. |
+| GPU temperature | NVIDIA when Windows reports D0, then valid EC GTMP | Compare delay and validity during transitions. GTMP availability alone does not establish PCI power state. |
+| CPU/GPU fan RPM | One EC thermal snapshot per cycle, WMI for missing channels | Measure EC and WMI latency and verify zero RPM independently of unavailable readings. |
+| CPU clocks, voltage, power and throttling | Driver-backed counters and MSRs, requested per metric | Benchmark active/effective clock reads, energy deltas and topology sampling separately. |
+| CPU power limits | Driver MCHBAR and MMIO readback | Compare with MSR limits as distinct settings. Measure the cost of resolving MCHBAR separately. |
+| GPU usage, clocks and power | Native NVIDIA sensor reader after passive Windows power-state check | Compare requested metric combinations and test wakeups on hybrid systems. |
+| Battery power and temperature | Windows battery reader and model-qualified EC temperature | Measure tag revalidation cost and verify invalidation across resume. |
+
 ### PHN16-71 write validation
 
 Before testing an experimental backend, capture the selected WMI mode, FANM slot, complete live table and fan-mode state together in OEM Auto. Repeat for each named mode and verify both fan RPMs under a bounded load. For software absolute RPM, establish an independently reversible target mechanism and compare its readback with the tachometers. For native tables, first verify ownership transfer, the reload triggered by a mode change, and byte-for-byte OEM restoration on the target firmware. A matching XRAM read does not establish the write transport or its behavior on a partial update. Keep Max and emergency control available and use OEM Auto as the abort state. For ACTP, compare the raw code and actual adapter input behavior on barrel and USB-C separately before assigning wattage or enabling presets. These checks require the PHN16-71 itself.

@@ -125,9 +125,8 @@ namespace PreySense.Frontend.Services
         {
             // Prefer EC CTMP on verified Predator ERAM so Dashboard/overlay/Software fans
             // follow the same sensor Firmware uses. Fall back to MSR package temperature.
-            return PreySense.Core.Hardware.EcThermalTelemetrySelection.PreferCpuTemperature(
-                GetCycleEcThermal(),
-                PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackageTemperature());
+            return GetCycleEcThermal()?.CpuTempC
+                ?? PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackageTemperature();
         }
         float? ITelemetrySources.ReadCpuVoltage() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadCoreVoltageVid();
         float? ITelemetrySources.ReadCpuPower() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackagePowerWatts();
