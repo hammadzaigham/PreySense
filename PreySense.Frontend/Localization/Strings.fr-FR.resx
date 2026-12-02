@@ -1533,9 +1533,6 @@ Sélectionnez Auto pour réactiver le GPU sans redémarrer.</value>
   <data name="Diag_Label_BatteryHealth" xml:space="preserve">
     <value>État de santé de la batterie</value>
   </data>
-  <data name="Hybrid_Throttle" xml:space="preserve">
-    <value>Limitation hybride</value>
-  </data>
   <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
     <value>Températures vérifiées</value>
   </data>
@@ -1553,9 +1550,6 @@ Sélectionnez Auto pour réactiver le GPU sans redémarrer.</value>
   </data>
   <data name="Diag_Label_Vbios" xml:space="preserve">
     <value>Version vBIOS</value>
-  </data>
-  <data name="Battery_Temp" xml:space="preserve">
-    <value>Temp. batterie</value>
   </data>
   <data name="Diag_Label_ConfiguredBrightness" xml:space="preserve">
     <value>Luminosité RVB configurée</value>
@@ -1954,27 +1948,30 @@ Sélectionnez Auto pour réactiver le GPU sans redémarrer.</value>
     <value>USB-C · {0} W</value>
   </data>
   <data name="Power_Source_AcAdapter_Watts" xml:space="preserve">
-    <value>AC Adapter · {0} W</value>
+    <value>Adaptateur secteur · {0} W</value>
   </data>
   <data name="Power_Source_Tooltip_Barrel_Watts" xml:space="preserve">
-    <value>Firmware-reported barrel adapter rating ({0} W). Not instantaneous power draw. May not change when the ACTP preset is adjusted until reboot or EC policy refresh.</value>
+    <value>Puissance adaptateur cylindrique rapportée par le micrologiciel ({0} W). Pas une consommation instantanée. Peut ne pas changer après un réglage ACTP avant un redémarrage ou une actualisation de politique EC.</value>
   </data>
   <data name="Power_Source_Tooltip_UsbC_Watts" xml:space="preserve">
-    <value>Negotiated USB-C PD contract ({0} W). Not instantaneous power draw.</value>
+    <value>Contrat USB-C PD négocié ({0} W). Pas une consommation instantanée.</value>
   </data>
   <data name="Power_Source_Tooltip_UsbC" xml:space="preserve">
-    <value>USB-C power delivery active. Negotiated contract unavailable.</value>
+    <value>Alimentation USB-C active. Contrat négocié indisponible.</value>
   </data>
   <data name="Power_Source_Tooltip_AcAdapter" xml:space="preserve">
-    <value>AC adapter connected. Firmware barrel wattage label unavailable.</value>
+    <value>Adaptateur secteur connecté. Étiquette de puissance micrologiciel indisponible.</value>
   </data>
   <data name="Power_Source_Tooltip_Battery" xml:space="preserve">
-    <value>Running on battery.</value>
+    <value>Fonctionne sur batterie.</value>
   </data>
   <data name="Diag_Label_ActivePowerSource" xml:space="preserve">
     <value>Source d'alimentation active</value>
   </data>
   <data name="UsbC_Contract_Unavailable" xml:space="preserve">
     <value>Contrat négocié indisponible</value>
+  </data>
+  <data name="Reset_to_Defaults" xml:space="preserve">
+    <value>Rétablir les valeurs par défaut</value>
   </data>
 </root>

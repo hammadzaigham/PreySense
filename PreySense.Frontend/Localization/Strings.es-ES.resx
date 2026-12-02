@@ -1533,9 +1533,6 @@ Selecciona Auto para volver a habilitar la GPU sin reiniciar.</value>
   <data name="Diag_Label_BatteryHealth" xml:space="preserve">
     <value>Salud de la batería</value>
   </data>
-  <data name="Hybrid_Throttle" xml:space="preserve">
-    <value>Limitación híbrida</value>
-  </data>
   <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
     <value>Temperaturas verificadas</value>
   </data>
@@ -1553,9 +1550,6 @@ Selecciona Auto para volver a habilitar la GPU sin reiniciar.</value>
   </data>
   <data name="Diag_Label_Vbios" xml:space="preserve">
     <value>Versión de vBIOS</value>
-  </data>
-  <data name="Battery_Temp" xml:space="preserve">
-    <value>Temp. de batería</value>
   </data>
   <data name="Diag_Label_ConfiguredBrightness" xml:space="preserve">
     <value>Brillo RGB configurado</value>
@@ -1976,5 +1970,8 @@ Selecciona Auto para volver a habilitar la GPU sin reiniciar.</value>
   </data>
   <data name="UsbC_Contract_Unavailable" xml:space="preserve">
     <value>Contrato negociado no disponible</value>
+  </data>
+  <data name="Reset_to_Defaults" xml:space="preserve">
+    <value>Restablecer valores predeterminados</value>
   </data>
 </root>

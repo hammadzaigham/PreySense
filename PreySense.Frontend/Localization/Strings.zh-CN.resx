@@ -1533,9 +1533,6 @@
   <data name="Diag_Label_BatteryHealth" xml:space="preserve">
     <value>电池健康度</value>
   </data>
-  <data name="Hybrid_Throttle" xml:space="preserve">
-    <value>混合供电降频</value>
-  </data>
   <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
     <value>已验证温度传感器</value>
   </data>
@@ -1553,9 +1550,6 @@
   </data>
   <data name="Diag_Label_Vbios" xml:space="preserve">
     <value>vBIOS 版本</value>
-  </data>
-  <data name="Battery_Temp" xml:space="preserve">
-    <value>电池温度</value>
   </data>
   <data name="Diag_Label_ConfiguredBrightness" xml:space="preserve">
     <value>已配置 RGB 亮度</value>
@@ -1954,27 +1948,30 @@
     <value>USB-C · {0} W</value>
   </data>
   <data name="Power_Source_AcAdapter_Watts" xml:space="preserve">
-    <value>AC Adapter · {0} W</value>
+    <value>交流电源适配器 · {0} W</value>
   </data>
   <data name="Power_Source_Tooltip_Barrel_Watts" xml:space="preserve">
-    <value>Firmware-reported barrel adapter rating ({0} W). Not instantaneous power draw. May not change when the ACTP preset is adjusted until reboot or EC policy refresh.</value>
+    <value>固件报告的圆口适配器额定功率（{0} W）。不是瞬时功耗。调整 ACTP 预设后可能在重启或 EC 策略刷新前保持不变。</value>
   </data>
   <data name="Power_Source_Tooltip_UsbC_Watts" xml:space="preserve">
-    <value>Negotiated USB-C PD contract ({0} W). Not instantaneous power draw.</value>
+    <value>已协商的 USB-C PD 合约功率（{0} W）。不是瞬时功耗。</value>
   </data>
   <data name="Power_Source_Tooltip_UsbC" xml:space="preserve">
-    <value>USB-C power delivery active. Negotiated contract unavailable.</value>
+    <value>USB-C 供电已连接。协商合约不可用。</value>
   </data>
   <data name="Power_Source_Tooltip_AcAdapter" xml:space="preserve">
-    <value>AC adapter connected. Firmware barrel wattage label unavailable.</value>
+    <value>已连接交流适配器。固件瓦特标签不可用。</value>
   </data>
   <data name="Power_Source_Tooltip_Battery" xml:space="preserve">
-    <value>Running on battery.</value>
+    <value>使用电池供电。</value>
   </data>
   <data name="Diag_Label_ActivePowerSource" xml:space="preserve">
     <value>当前电源</value>
   </data>
   <data name="UsbC_Contract_Unavailable" xml:space="preserve">
     <value>协商协议不可用</value>
+  </data>
+  <data name="Reset_to_Defaults" xml:space="preserve">
+    <value>恢复默认设置</value>
   </data>
 </root>

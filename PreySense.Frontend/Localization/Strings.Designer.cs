@@ -83,7 +83,6 @@ public static class Strings
     public static string Battery_Discharging_On_AC => Get(nameof(Battery_Discharging_On_AC));
     public static string Battery_Idle => Get(nameof(Battery_Idle));
     public static string Battery_Power => Get(nameof(Battery_Power));
-    public static string Battery_Temp => Get(nameof(Battery_Temp));
     public static string Battery_Unavailable => Get(nameof(Battery_Unavailable));
     public static string Bio_Hazard => Get(nameof(Bio_Hazard));
     public static string Bottom => Get(nameof(Bottom));
@@ -348,7 +347,6 @@ public static class Strings
     public static string Hindi => Get(nameof(Hindi));
     public static string Horizontal => Get(nameof(Horizontal));
     public static string Horizontal_Position => Get(nameof(Horizontal_Position));
-    public static string Hybrid_Throttle => Get(nameof(Hybrid_Throttle));
     public static string Ice => Get(nameof(Ice));
     public static string Ice_Blue => Get(nameof(Ice_Blue));
     public static string Image_files_filter => Get(nameof(Image_files_filter));
@@ -509,6 +507,7 @@ public static class Strings
     public static string Reset_0_to_factory_power_settings_and_apply_them_now => Get(nameof(Reset_0_to_factory_power_settings_and_apply_them_now));
     public static string Reset_Apply => Get(nameof(Reset_Apply));
     public static string Reset_Mode => Get(nameof(Reset_Mode));
+    public static string Reset_to_Defaults => Get(nameof(Reset_to_Defaults));
     public static string Retry => Get(nameof(Retry));
     public static string Right => Get(nameof(Right));
     public static string Ripple => Get(nameof(Ripple));

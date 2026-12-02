@@ -15,18 +15,6 @@ public partial class MainViewModel
     public ObservableCollection<LightingModeInfo> LightingDeviceModes { get; } = new();
     public ObservableCollection<LightingLedEditor> LightingLedEditors { get; } = new();
     public ObservableCollection<LightingLedEditor> SelectedLightingKeys { get; } = new();
-    public ObservableCollection<ModePowerModeColorEditor> ModePowerModeColorEditors { get; } = new();
-    private ModePowerModeColorEditor? _selectedModePowerModeColor;
-    public ModePowerModeColorEditor? SelectedModePowerModeColor
-    {
-        get => _selectedModePowerModeColor;
-        set
-        {
-            if (!SetProperty(ref _selectedModePowerModeColor, value)) return;
-            OnPropertyChanged(nameof(HasSelectedModePowerModeColor));
-        }
-    }
-    public bool HasSelectedModePowerModeColor => SelectedModePowerModeColor != null;
     private UiDebouncer? _deviceLightingDebouncer;
     private bool _loadingDeviceEditor, _propagatingKeyColor, _deviceLightingEditPending;
     private readonly bool _autoDeviceLightingEnabled = true;
@@ -116,7 +104,6 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(ShowDeviceIndividualColors));
         OnPropertyChanged(nameof(ShowDeviceColorFields));
         OnPropertyChanged(nameof(ShowDeviceColorWheel));
-        OnPropertyChanged(nameof(ShowModePowerModeColors));
         OnPropertyChanged(nameof(IsModeKeyFollowMode));
         OnPropertyChanged(nameof(IsModeKeyLightingDevice));
         OnPropertyChanged(nameof(ShowModeKeyIndependentControls));
@@ -153,7 +140,6 @@ public partial class MainViewModel
             OnPropertyChanged(nameof(ShowDeviceColorFields));
             OnPropertyChanged(nameof(ShowDeviceColorWheel));
             OnPropertyChanged(nameof(IsModeKeyFollowMode));
-            OnPropertyChanged(nameof(ShowModePowerModeColors));
             OnPropertyChanged(nameof(ShowModeKeyIndependentControls));
             OnPropertyChanged(nameof(HasDeviceLightingSpeed));
             OnPropertyChanged(nameof(HasDeviceLightingRandomColors));
@@ -161,8 +147,6 @@ public partial class MainViewModel
             OnPropertyChanged(nameof(HasDeviceLightingDirection));
             _deviceLightingDirection = value?.ResolveDirection(null) ?? 0;
             OnPropertyChanged(nameof(DeviceLightingDirection));
-            if (value?.Value == ModeKeyLighting.FollowOperatingMode && !_loadingDeviceEditor && !IsModeKeySyncWithKeyboard)
-                SyncModePowerModeColorEditorsFromProfile();
             // Mirrored Breathing/Neon (4/5) must not clear sync — only a real user pick does.
             if (!_loadingDeviceEditor && IsModeKeySyncWithKeyboard
                 && value?.Value != SyncedModeKeyModeFromKeyboardEffect(_lightingEffectTag))
@@ -234,7 +218,6 @@ public partial class MainViewModel
         {
             if (!SetProperty(ref _isModeKeySyncWithKeyboard, value)) return;
             OnPropertyChanged(nameof(IsModeKeyFollowMode));
-            OnPropertyChanged(nameof(ShowModePowerModeColors));
             OnPropertyChanged(nameof(ShowModeKeyIndependentControls));
             OnPropertyChanged(nameof(ShowDeviceColorFields));
             OnPropertyChanged(nameof(ShowDeviceColorWheel));
@@ -251,7 +234,6 @@ public partial class MainViewModel
     public bool IsModeKeyFollowMode =>
         !IsModeKeySyncWithKeyboard
         && SelectedLightingDeviceMode?.Value == ModeKeyLighting.FollowOperatingMode;
-    public bool ShowModePowerModeColors => IsModeKeyFollowMode;
     public bool ShowModeKeyIndependentControls => IsModeKeyLightingDevice && !IsModeKeySyncWithKeyboard;
     public bool ShowDeviceColorFields =>
         !IsModeKeySyncWithKeyboard
@@ -530,10 +512,6 @@ public partial class MainViewModel
             }
             if (IsDirectLightingDeviceMode && !IsPerKeyKeyboard)
                 SelectedLightingKey = LightingLedEditors.FirstOrDefault();
-            if ((device.Kind.Equals("Hotkey", StringComparison.OrdinalIgnoreCase) || ModeKeyLighting.IsFollowMode(settings.Mode)) && !settings.SyncWithKeyboard)
-                LoadModePowerModeColorEditors(settings, lighting);
-            else
-                ClearModePowerModeColorEditors();
             if (settings.SyncWithKeyboard)
                 MirrorModeKeyEditorFromKeyboard();
         }
@@ -648,9 +626,6 @@ public partial class MainViewModel
             Speed = mode is 4 or 5 ? keyboard.Speed : 0,
             ColorHex = ModeKeyColorFromKeyboardConfig(keyboard),
             SyncWithKeyboard = true,
-            PowerModeColors = prior?.PowerModeColors != null
-                ? new Dictionary<string, string>(prior.PowerModeColors, StringComparer.OrdinalIgnoreCase)
-                : new(),
         };
     }
 
@@ -699,42 +674,5 @@ public partial class MainViewModel
                 return true;
         }
         return false;
-    }
-
-    private void ClearModePowerModeColorEditors()
-    {
-        foreach (var editor in ModePowerModeColorEditors)
-            editor.PropertyChanged -= OnModePowerModeColorEdited;
-        ModePowerModeColorEditors.Clear();
-        SelectedModePowerModeColor = null;
-    }
-
-    private void LoadModePowerModeColorEditors(DeviceLightingConfig settings, LightingConfig? lightingConfig = null)
-    {
-        ClearModePowerModeColorEditors();
-        var lighting = lightingConfig ?? ConfigurationService.Instance.GetCurrent().Lighting;
-        foreach (var slot in ModeKeyLighting.Slots)
-        {
-            var editor = new ModePowerModeColorEditor(
-                slot.PowerMode, slot.Name, slot.DefaultHex, ModeKeyLighting.SharedColorFor(lighting.PowerModeColors, slot.PowerMode));
-            editor.PropertyChanged += OnModePowerModeColorEdited;
-            ModePowerModeColorEditors.Add(editor);
-        }
-        SelectedModePowerModeColor = ModePowerModeColorEditors.FirstOrDefault(e => e.PowerMode == ActivePowerMode)
-            ?? ModePowerModeColorEditors.FirstOrDefault();
-    }
-
-    private void SyncModePowerModeColorEditorsFromProfile()
-    {
-        DeviceLightingConfig? saved = null;
-        if (SelectedLightingDevice != null)
-            ConfigurationService.Instance.GetCurrent().Lighting.Devices.TryGetValue(SelectedLightingDevice.Id, out saved);
-        LoadModePowerModeColorEditors(saved ?? new DeviceLightingConfig { Mode = ModeKeyLighting.FollowOperatingMode });
-    }
-
-    private void OnModePowerModeColorEdited(object? sender, PropertyChangedEventArgs e)
-    {
-        if (_loadingDeviceEditor || e.PropertyName != nameof(ModePowerModeColorEditor.ColorHex)) return;
-        ScheduleDeviceLighting();
     }
 }

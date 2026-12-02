@@ -1533,9 +1533,6 @@
   <data name="Diag_Label_BatteryHealth" xml:space="preserve">
     <value>बैटरी स्वास्थ्य</value>
   </data>
-  <data name="Hybrid_Throttle" xml:space="preserve">
-    <value>हाइब्रिड थ्रॉटलिंग</value>
-  </data>
   <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
     <value>सत्यापित तापमान</value>
   </data>
@@ -1553,9 +1550,6 @@
   </data>
   <data name="Diag_Label_Vbios" xml:space="preserve">
     <value>vBIOS संस्करण</value>
-  </data>
-  <data name="Battery_Temp" xml:space="preserve">
-    <value>बैटरी तापमान</value>
   </data>
   <data name="Diag_Label_ConfiguredBrightness" xml:space="preserve">
     <value>कॉन्फ़िगर RGB चमक</value>
@@ -1954,27 +1948,30 @@
     <value>USB-C · {0} W</value>
   </data>
   <data name="Power_Source_AcAdapter_Watts" xml:space="preserve">
-    <value>AC Adapter · {0} W</value>
+    <value>AC एडैप्टर · {0} W</value>
   </data>
   <data name="Power_Source_Tooltip_Barrel_Watts" xml:space="preserve">
-    <value>Firmware-reported barrel adapter rating ({0} W). Not instantaneous power draw. May not change when the ACTP preset is adjusted until reboot or EC policy refresh.</value>
+    <value>फ़र्मवेयर द्वारा बताई गई बैरल एडैप्टर रेटिंग ({0} W)। यह तात्कालिक खपत नहीं है। ACTP प्रीसेट बदलने पर रीबूट या EC नीति रीफ़्रेश तक अपडेट नहीं हो सकती।</value>
   </data>
   <data name="Power_Source_Tooltip_UsbC_Watts" xml:space="preserve">
-    <value>Negotiated USB-C PD contract ({0} W). Not instantaneous power draw.</value>
+    <value>समझौताकृत USB-C PD कॉन्ट्रैक्ट ({0} W)। यह तात्कालिक खपत नहीं है।</value>
   </data>
   <data name="Power_Source_Tooltip_UsbC" xml:space="preserve">
-    <value>USB-C power delivery active. Negotiated contract unavailable.</value>
+    <value>USB-C पावर डिलीवरी सक्रिय। समझौताकृत कॉन्ट्रैक्ट उपलब्ध नहीं।</value>
   </data>
   <data name="Power_Source_Tooltip_AcAdapter" xml:space="preserve">
-    <value>AC adapter connected. Firmware barrel wattage label unavailable.</value>
+    <value>AC एडैप्टर जुड़ा है। फ़र्मवेयर वाट लेबल उपलब्ध नहीं।</value>
   </data>
   <data name="Power_Source_Tooltip_Battery" xml:space="preserve">
-    <value>Running on battery.</value>
+    <value>बैटरी पर चल रहा है।</value>
   </data>
   <data name="Diag_Label_ActivePowerSource" xml:space="preserve">
     <value>सक्रिय पावर स्रोत</value>
   </data>
   <data name="UsbC_Contract_Unavailable" xml:space="preserve">
     <value>अनुबंधित कॉन्ट्रैक्ट उपलब्ध नहीं</value>
+  </data>
+  <data name="Reset_to_Defaults" xml:space="preserve">
+    <value>डिफ़ॉल्ट पर रीसेट करें</value>
   </data>
 </root>

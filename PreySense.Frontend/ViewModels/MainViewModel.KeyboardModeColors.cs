@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using PreySense.Core.Configuration;
 using PreySense.Rgb;
 
@@ -46,16 +47,37 @@ public partial class MainViewModel
         foreach (var editor in KeyboardModeColorEditors)
             editor.PropertyChanged -= OnKeyboardModeColorEdited;
         KeyboardModeColorEditors.Clear();
-        var settings = new DeviceLightingConfig { PowerModeColors = _keyboardPowerModeColors };
         foreach (var slot in ModeKeyLighting.Slots)
         {
             var editor = new ModePowerModeColorEditor(slot.PowerMode, slot.Name, slot.DefaultHex,
-                ModeKeyLighting.ColorFor(settings, slot.PowerMode));
+                ModeKeyLighting.SharedColorFor(_keyboardPowerModeColors, slot.PowerMode));
             editor.PropertyChanged += OnKeyboardModeColorEdited;
             KeyboardModeColorEditors.Add(editor);
         }
         SelectedKeyboardModeColor = KeyboardModeColorEditors.FirstOrDefault(e => e.PowerMode == ActivePowerMode)
             ?? KeyboardModeColorEditors.FirstOrDefault();
+    }
+
+    [RelayCommand]
+    public void ResetModeColors()
+    {
+        bool wasLoading = _isLoadingLighting;
+        _isLoadingLighting = true;
+        try
+        {
+            _keyboardPowerModeColors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var editor in KeyboardModeColorEditors)
+                editor.ColorHex = editor.DefaultHex;
+            ConfigurationService.Instance.Update(config =>
+                config.Lighting.PowerModeColors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            _isLoadingLighting = wasLoading;
+        }
+        UpdateKeyboardForMode(ActivePowerMode);
+        if (_disposed || _dispatcher == null) return;
+        _ = ApplySharedModePaletteAsync();
     }
 
     private void OnKeyboardModeColorEdited(object? sender, PropertyChangedEventArgs e)

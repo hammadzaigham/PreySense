@@ -54,7 +54,6 @@ public partial class MainViewModel
                 SelectedColorHex = selected, SelectedZone = SelectedRgbZone, SyncZones = IsRgbSyncZonesEnabled,
                 Zone1ColorHex = z1, Zone2ColorHex = z2, Zone3ColorHex = z3, Zone4ColorHex = z4,
                 EffectTag = _lightingEffectTag, PresetTheme = _selectedZonePreset,
-                PowerModeColors = new(),
                 Direction = HasKeyboardLightingDirection ? KeyboardLightingDirection : _keyboardLightingDirection
             }, new()
             {
@@ -113,8 +112,7 @@ public partial class MainViewModel
             if (isMode)
             {
                 // Resolve on every apply; stale static colors cannot replace Mode.
-                var (z1, z2, z3, z4) = ModeKeyLighting.GetZoneColors(ActivePowerMode,
-                    new DeviceLightingConfig { PowerModeColors = sharedLighting.PowerModeColors });
+                var (z1, z2, z3, z4) = ModeKeyLighting.GetZoneColors(ActivePowerMode, sharedLighting.PowerModeColors);
                 _hw.SetRgbAllZones(
                     ParseColorOrDefault(z1), ParseColorOrDefault(z2),
                     ParseColorOrDefault(z3), ParseColorOrDefault(z4), brightness);
@@ -156,10 +154,8 @@ public partial class MainViewModel
             int mode = !coverEnabled ? 0 : cover.SyncWithKeyboard
                 ? SyncedCoverModeFromKeyboardEffect(keyboard.EffectTag)
                 : cover.Mode == 4 ? 1 : cover.Mode;
-            var coverColor = syncKeyboardMode
-                ? ParseColorOrDefault(ModeKeyLighting.ColorFor(new DeviceLightingConfig { PowerModeColors = sharedLighting.PowerModeColors }, ActivePowerMode))
-                : cover.Mode == 4
-                ? ParseColorOrDefault(ModeKeyLighting.ColorFor(new DeviceLightingConfig { PowerModeColors = sharedLighting.PowerModeColors }, ActivePowerMode))
+            var coverColor = syncKeyboardMode || cover.Mode == 4
+                ? ParseColorOrDefault(ModeKeyLighting.SharedColorFor(sharedLighting.PowerModeColors, ActivePowerMode))
                 : ParseColorOrDefault(cover.ColorHex);
             _hw.SetCoverLogoLighting(mode, coverColor,
                 (byte)Math.Clamp(syncKeyboardMode || cover.Mode == 4 ? sharedLighting.ModeBrightness

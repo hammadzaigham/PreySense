@@ -505,7 +505,7 @@ namespace PreySense.Frontend.ViewModels
             if (_disposed || _isRestoringSession || _isLoadingLighting || _isApplyingLighting)
                 return;
             _pendingLightingWork |= work;
-            _lightingDebouncer.Debounce(FlushLightingCommits);
+            _lightingDebouncer?.Debounce(FlushLightingCommits);
         }
 
         private void FlushLightingCommits()
@@ -762,7 +762,7 @@ namespace PreySense.Frontend.ViewModels
             if (_lightingEffectTag.Equals("MODE", StringComparison.OrdinalIgnoreCase) ||
                 _lightingEffectTag.Equals("HW:Mode", StringComparison.OrdinalIgnoreCase))
             {
-                var (z1, z2, z3, z4) = ModeKeyLighting.GetZoneColors(mode, new DeviceLightingConfig { PowerModeColors = _keyboardPowerModeColors });
+                var (z1, z2, z3, z4) = ModeKeyLighting.GetZoneColors(mode, _keyboardPowerModeColors);
                 _zoneHexColors[0] = z1;
                 _zoneHexColors[1] = z2;
                 _zoneHexColors[2] = z3;
@@ -775,13 +775,13 @@ namespace PreySense.Frontend.ViewModels
                 if (IsCoverSyncWithKeyboard || CoverLightingMode == 4)
                 {
                     CoverHexColor = IsCoverSyncWithKeyboard ? z1
-                        : ModeKeyLighting.ColorFor(new DeviceLightingConfig { PowerModeColors = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Lighting.PowerModeColors }, mode);
+                        : ModeKeyLighting.SharedColorFor(PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Lighting.PowerModeColors, mode);
                 }
                 ScheduleKeyboardLightingCommit();
             }
             else if (CoverLightingMode == 4)
             {
-                CoverHexColor = ModeKeyLighting.ColorFor(new DeviceLightingConfig { PowerModeColors = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Lighting.PowerModeColors }, mode);
+                CoverHexColor = ModeKeyLighting.SharedColorFor(PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Lighting.PowerModeColors, mode);
                 ScheduleCoverLightingCommit();
             }
         }

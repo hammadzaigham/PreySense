@@ -1,8 +1,19 @@
+using System.Runtime.ExceptionServices;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using System.Xml.Linq;
+using PreySense.Core.Configuration;
+using PreySense.Core.Services;
+using PreySense.Frontend.Services;
+using PreySense.Frontend.ViewModels;
+using PreySense.Frontend.Views;
 
 namespace PreySense.Tests;
 
 [TestClass]
+[DoNotParallelize]
 public class LightingSettingsLayoutTests
 {
     [TestMethod]
@@ -62,8 +73,105 @@ public class LightingSettingsLayoutTests
         var lighting = XDocument.Load(Path.Combine(folder, "KeyboardWindow.xaml"));
         var settings = XDocument.Load(Path.Combine(folder, "LightingSettingsWindow.xaml"));
         Assert.IsTrue(lighting.Descendants().Any(e => (string?)e.Attribute("Name") == "PanelSharedModeLighting" || (string?)e.Attribute("ItemsSource") == "{Binding KeyboardModeColorEditors}"));
+        Assert.IsTrue(lighting.Descendants().Any(e => e.Name.LocalName == "Button" && (string?)e.Attribute("Command") == "{Binding ResetModeColorsCommand}"));
         Assert.IsTrue(settings.Descendants().Any(e => (string?)e.Attribute("ItemsSource") == "{Binding KeyboardModeColorEditors}"));
+        Assert.IsTrue(settings.Descendants().Any(e => e.Name.LocalName == "Button" && (string?)e.Attribute("Command") == "{Binding ResetModeColorsCommand}"));
         Assert.IsFalse(settings.Descendants().Any(e => (string?)e.Attribute("Content") == "Close"));
         Assert.HasCount(1, settings.Descendants().Where(e => e.Name.LocalName == "ColorWheelControl").ToArray());
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
+    public void SharedModeLightingSectionRendersSwatchesWheelHexInputResetButtonAndBrightness()
+    {
+        void Run()
+        {
+            MainViewModel? vm = null;
+            KeyboardWindow? window = null;
+            try
+            {
+                if (Application.Current is null)
+                {
+                    var app = new PreySense.Frontend.App { SuppressStartupForTests = true };
+                    app.InitializeComponent();
+                    app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                }
+                else if (Application.Current.TryFindResource("AppFontFamily") is null)
+                {
+                    foreach (string name in new[] { "Colors", "Typography", "Spacing", "LucideIcons", "Controls" })
+                    {
+                        Application.Current.Resources.MergedDictionaries.Add(new ResourceDictionary
+                        {
+                            Source = new Uri($"pack://application:,,,/PreySense;component/Styles/{name}.xaml", UriKind.Absolute)
+                        });
+                    }
+                }
+                LocalizationService.SetLanguage("en-US", persist: false);
+                ThemeManager.Apply(ApplicationTheme.Graphite, persist: false);
+                vm = new MainViewModel(new MockHardwareService());
+                window = new KeyboardWindow
+                {
+                    DataContext = vm,
+                    Left = -20000,
+                    Top = -20000,
+                    ShowActivated = false,
+                    ShowInTaskbar = false
+                };
+                window.Show();
+                window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                var root = (FrameworkElement)window.Content;
+                root.Measure(new Size(500, double.PositiveInfinity));
+                double height = Math.Min(820, Math.Ceiling(root.DesiredSize.Height));
+                var size = new Size(500, height);
+                root.Measure(size);
+                root.Arrange(new Rect(size));
+                root.UpdateLayout();
+
+                var staticPanel = (FrameworkElement)window.FindName("PanelStaticControls");
+                var panel = (FrameworkElement)window.FindName("PanelSharedModeLighting");
+                var reset = (Button)window.FindName("BtnResetModeColors");
+                var hex = (TextBox)window.FindName("TextModeHexColor");
+                var slider = (Slider)window.FindName("SliderModeBrightness");
+                Assert.AreEqual(Visibility.Collapsed, staticPanel.Visibility);
+                Assert.AreEqual(Visibility.Visible, panel.Visibility);
+                Assert.AreEqual(Visibility.Visible, reset.Visibility);
+                Assert.IsFalse(string.IsNullOrWhiteSpace(hex.Text));
+                Assert.IsGreaterThan(20, reset.ActualHeight);
+                Assert.AreEqual(100, slider.Maximum);
+
+                if (Environment.GetEnvironmentVariable("PREYSENSE_LIGHTING_CAPTURE") is { Length: > 0 } path)
+                {
+                    var bitmap = new RenderTargetBitmap(500, (int)height, 96, 96, PixelFormats.Pbgra32);
+                    bitmap.Render(root);
+                    var encoder = new PngBitmapEncoder();
+                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                    using var output = File.Create(path);
+                    encoder.Save(output);
+                }
+            }
+            finally
+            {
+                window?.Close();
+                vm?.Dispose();
+            }
+        }
+
+        if (Application.Current is not null)
+        {
+            WpfTestApplication.Invoke(Run);
+            return;
+        }
+
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try { Run(); }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure is not null)
+            ExceptionDispatchInfo.Capture(failure).Throw();
     }
 }

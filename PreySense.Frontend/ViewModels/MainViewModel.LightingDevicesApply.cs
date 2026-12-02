@@ -131,9 +131,6 @@ public partial class MainViewModel
                 {
                     if (_disposed || revision != System.Threading.Volatile.Read(ref _modeLightingRestoreRevision))
                         return Task.CompletedTask;
-                    if (IsModeKeyFollowMode && ModePowerModeColorEditors != null)
-                        SelectedModePowerModeColor = ModePowerModeColorEditors.FirstOrDefault(e => e.PowerMode == ActivePowerMode)
-                            ?? SelectedModePowerModeColor;
                     if (_zoneHexColors != null) UpdateKeyboardForMode(ActivePowerMode);
                     return ApplySharedModePaletteAsync();
                 }).Task.Unwrap().ConfigureAwait(false);

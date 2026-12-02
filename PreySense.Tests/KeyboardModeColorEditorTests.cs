@@ -71,4 +71,31 @@ public class KeyboardModeColorEditorTests
         }
         finally { store.Save(original); }
     }
+
+    [TestMethod]
+    public void ResetModeColorsCommandRestoresAllFiveSlotsToDefaultsAndClearsOverrides()
+    {
+        var store = ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        try
+        {
+            store.Update(cfg => cfg.Lighting.PowerModeColors = new() { ["06"] = "#111111", ["01"] = "#222222", ["05"] = "#333333" });
+            var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+            void Set(string name, object value) => typeof(MainViewModel).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, value);
+            Set("<KeyboardModeColorEditors>k__BackingField", new ObservableCollection<ModePowerModeColorEditor>());
+            Set("_activePowerMode", (byte)1);
+            Set("_zoneHexColors", new[] { "#222222", "#222222", "#222222", "#222222" });
+            Set("_lightingEffectTag", "MODE");
+            typeof(MainViewModel).GetMethod("LoadKeyboardModeColors", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(vm, [store.GetCurrent().Lighting.PowerModeColors]);
+
+            vm.ResetModeColorsCommand.Execute(null);
+
+            Assert.IsEmpty(store.GetCurrent().Lighting.PowerModeColors);
+            foreach (var slot in ModeKeyLighting.Slots)
+                Assert.AreEqual(slot.DefaultHex, vm.KeyboardModeColorEditors.Single(e => e.PowerMode == slot.PowerMode).ColorHex);
+            Assert.AreEqual("#00AEC7", vm.SelectedHexColor);
+        }
+        finally { store.Save(original); }
+    }
 }

@@ -1533,9 +1533,6 @@ Select Auto to re-enable the GPU without restarting.</value>
   <data name="Diag_Label_BatteryHealth" xml:space="preserve">
     <value>Battery Health</value>
   </data>
-  <data name="Hybrid_Throttle" xml:space="preserve">
-    <value>Hybrid Throttle</value>
-  </data>
   <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
     <value>Verified Temperatures</value>
   </data>
@@ -1553,9 +1550,6 @@ Select Auto to re-enable the GPU without restarting.</value>
   </data>
   <data name="Diag_Label_Vbios" xml:space="preserve">
     <value>vBIOS Version</value>
-  </data>
-  <data name="Battery_Temp" xml:space="preserve">
-    <value>Battery Temp</value>
   </data>
   <data name="Diag_Label_ConfiguredBrightness" xml:space="preserve">
     <value>Configured RGB Brightness</value>
@@ -1976,5 +1970,8 @@ Select Auto to re-enable the GPU without restarting.</value>
   </data>
   <data name="UsbC_Contract_Unavailable" xml:space="preserve">
     <value>Negotiated contract unavailable</value>
+  </data>
+  <data name="Reset_to_Defaults" xml:space="preserve">
+    <value>Reset to Defaults</value>
   </data>
 </root>

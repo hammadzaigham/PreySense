@@ -25,7 +25,7 @@ public class ExtendedLightingEditorTests
         string id = "default-mode-" + Guid.NewGuid().ToString("N");
         vm.SelectedLightingDevice = new(id, "Test", kind, [new(0, "LED")], [new(-1, "Static")], "");
         Assert.AreEqual(ModeKeyLighting.FollowOperatingMode, vm.SelectedLightingDeviceMode!.Value);
-        Assert.HasCount(5, vm.ModePowerModeColorEditors);
+        Assert.IsTrue(vm.IsModeKeyFollowMode);
         Assert.IsFalse(hardware.Entered.IsSet);
         Assert.IsFalse(ConfigurationService.Instance.GetCurrent().Lighting.Devices.ContainsKey(id));
         vm.StopExtendedLightingAsync().GetAwaiter().GetResult();
@@ -305,7 +305,6 @@ public class ExtendedLightingEditorTests
             Assert.AreEqual("Mode", vm.SelectedLightingDeviceMode.Name);
             Assert.AreEqual(ModeKeyLighting.FollowOperatingMode, vm.SelectedLightingDeviceMode.Value);
             Assert.IsTrue(vm.IsModeKeyFollowMode);
-            Assert.IsTrue(vm.ShowModePowerModeColors);
         }
         finally
         {
@@ -445,7 +444,6 @@ public class ExtendedLightingEditorTests
         Set("<LightingDeviceModes>k__BackingField", new ObservableCollection<LightingModeInfo>());
         Set("<LightingLedEditors>k__BackingField", new ObservableCollection<LightingLedEditor>());
         Set("<SelectedLightingKeys>k__BackingField", new ObservableCollection<LightingLedEditor>());
-        Set("<ModePowerModeColorEditors>k__BackingField", new ObservableCollection<ModePowerModeColorEditor>());
         return vm;
     }
 
