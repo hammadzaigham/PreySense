@@ -123,7 +123,7 @@ public partial class FanCurveWindow
         var stage = stages[index];
         int current = Trigger(before, gpu);
         int minimum = index == 1 ? 0 : Trigger(stages[index - 2], gpu) + 1;
-        int maximum = Math.Min(DisabledTrigger - 1, Trigger(stage, gpu) - 1);
+        int maximum = Math.Min(WpfFanCurveControl.MaxEditableCelsius, Trigger(stage, gpu) - 1);
         if (current == requested || minimum > maximum) return;
         int next = Math.Clamp(requested, minimum, maximum);
         if (gpu)
@@ -237,6 +237,7 @@ public partial class FanCurveWindow
     internal static int InsertNativeStage(List<NativeEcStageConfig> stages, FactoryFanTable factory, bool gpu,
         int temperature, int hysteresis, int counter)
     {
+        if (temperature is < 0 or > WpfFanCurveControl.MaxEditableCelsius) return -1;
         int count = NativePointCountFor(stages);
         if (count >= NativePointCapacity || count >= stages.Count - 1) return -1;
         // Reuse a disabled slot only. Advanced edits may occupy otherwise unreachable slots.
@@ -251,10 +252,11 @@ public partial class FanCurveWindow
             int right = next <= count ? Trigger(previous, gpu) : DisabledTrigger;
             int otherLeft = previousEntry is null ? -1 : Trigger(previousEntry, !gpu);
             int otherRight = next <= count ? Trigger(previous, !gpu) : DisabledTrigger;
+            int otherMaximum = Math.Min(WpfFanCurveControl.MaxEditableCelsius, otherRight - 1);
             if (temperature <= left || temperature >= right || (next <= count && (right >= DisabledTrigger || otherRight >= DisabledTrigger))
-                || otherRight - otherLeft < 2) continue;
+                || otherMaximum <= otherLeft) continue;
             double fraction = (temperature - left) / (double)(right - left);
-            int other = Math.Clamp(Interpolate(otherLeft, otherRight, fraction), otherLeft + 1, otherRight - 1);
+            int other = Math.Clamp(Interpolate(otherLeft, otherRight, fraction), otherLeft + 1, otherMaximum);
             int cpuTrigger = gpu ? other : temperature;
             int gpuTrigger = gpu ? temperature : other;
             var inserted = previous.Copy();

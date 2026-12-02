@@ -12,6 +12,14 @@ namespace PreySense.Tests;
 public sealed class FanZeroRpmAnchorTests
 {
     [TestMethod]
+    public void GraphEditsCapAt100WithoutRewritingSavedHotterPoints()
+    {
+        int[] temperatures = [55, 85, 115, 120];
+        WpfFanCurveControl.SetTemperature(temperatures, 1, 113);
+        CollectionAssert.AreEqual(new[] { 55, 100, 115, 120 }, temperatures);
+    }
+
+    [TestMethod]
     [TestCategory("UI")]
     public void ZeroBoostAnchorKeepsEstimatedFactoryRpm()
     {

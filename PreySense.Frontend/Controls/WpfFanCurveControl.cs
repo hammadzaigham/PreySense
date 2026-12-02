@@ -125,9 +125,9 @@ public sealed class WpfFanCurveControl : FrameworkElement
     }
 
     public const int MinCelsius = 30;
-    public const int MaxCelsius = 110;
+    public const int MaxCelsius = 100;
     public const int MinEditableCelsius = 1;
-    public const int MaxEditableCelsius = 126;
+    public const int MaxEditableCelsius = MaxCelsius;
 
     private int PlotMinCelsius
     {
@@ -142,19 +142,6 @@ public sealed class WpfFanCurveControl : FrameworkElement
         }
     }
 
-    private int PlotMaxCelsius
-    {
-        get
-        {
-            int max = MaxCelsius;
-            foreach (int t in Temperatures)
-                if (t <= MaxEditableCelsius && t > max) max = Math.Min(MaxEditableCelsius, ((t + 9) / 10) * 10);
-            foreach (int t in FactoryTemperatures)
-                if (t <= MaxEditableCelsius && t > max) max = Math.Min(MaxEditableCelsius, ((t + 9) / 10) * 10);
-            return max;
-        }
-    }
-
     private int MaxYValue => UseRpmMode ? Math.Max(1000, MaximumRpm) : 100;
     private int EditableMaxYValue => MaxEditableYValue > 0 ? Math.Min(MaxYValue, MaxEditableYValue) : MaxYValue;
 
@@ -165,7 +152,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
     {
         var r = Plot;
         int minC = PlotMinCelsius;
-        int maxC = Math.Max(minC + 1, PlotMaxCelsius);
+        int maxC = Math.Max(minC + 1, MaxCelsius);
         double t = Math.Clamp(celsius, minC, maxC);
         return r.Left + r.Width * (t - minC) / (maxC - minC);
     }
@@ -272,7 +259,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         }
 
         int minC = PlotMinCelsius;
-        int maxC = PlotMaxCelsius;
+        int maxC = MaxCelsius;
         int firstTick = ((minC + 9) / 10) * 10;
         for (int temp = firstTick; temp <= maxC; temp += 10)
         {
@@ -287,9 +274,14 @@ public sealed class WpfFanCurveControl : FrameworkElement
         }
 
         if (FactoryRpms.Length > 0)
+        {
+            dc.PushClip(new RectangleGeometry(plot));
             DrawFactoryReference(dc, plot, labelColor);
+            dc.Pop();
+        }
 
         if (PointCount == 0) return;
+        dc.PushClip(new RectangleGeometry(new Rect(plot.X - 8, plot.Y - 8, plot.Width + 16, plot.Height + 16)));
         var accentColor = (Accent as SolidColorBrush)?.Color;
         if (!ReferenceEquals(Accent, _lastAccentBrush) || _lastAccentColor != accentColor || _cachedAccentPen == null)
         {
@@ -422,6 +414,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         }
         for (int i = 0; i < PointCount; i++)
         {
+            if (i < Temperatures.Length && Temperatures[i] > MaxCelsius) continue;
             var pt = At(i, Values[i]);
             bool isSelected = i == SelectedIndex;
             bool isHovered = i == _hoverIndex;
@@ -435,8 +428,9 @@ public sealed class WpfFanCurveControl : FrameworkElement
             dc.DrawEllipse(isSelected ? Accent : Surface, line, pt, r, r);
         }
 
+        dc.Pop();
         int badgeIndex = _dragging || SelectedIndex >= 0 ? SelectedIndex : _hoverIndex;
-        if (badgeIndex >= 0 && badgeIndex < PointCount && badgeIndex < Temperatures.Length)
+        if (badgeIndex >= 0 && badgeIndex < PointCount && badgeIndex < Temperatures.Length && Temperatures[badgeIndex] <= MaxCelsius)
         {
             var pt = At(badgeIndex, Values[badgeIndex]);
             string readout = UseRpmMode
@@ -545,6 +539,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         double distance = 14 * 14;
         for (int i = 0; i < PointCount; i++)
         {
+            if (i < Temperatures.Length && Temperatures[i] > MaxCelsius) continue;
             Vector delta = p - At(i, Values[i]);
             if (delta.LengthSquared <= distance) { hit = i; distance = delta.LengthSquared; }
         }
@@ -612,7 +607,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         if (temperatures is null || index < 0 || index >= temperatures.Length)
             return (MinEditableCelsius, MaxEditableCelsius);
         int min = index == 0 ? MinEditableCelsius : temperatures[index - 1] + 1;
-        int max = index == temperatures.Length - 1 ? MaxEditableCelsius : temperatures[index + 1] - 1;
+        int max = index == temperatures.Length - 1 ? MaxEditableCelsius : Math.Min(MaxEditableCelsius, temperatures[index + 1] - 1);
         if (min > max) return (temperatures[index], temperatures[index]);
         return (min, max);
     }
@@ -621,7 +616,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
     {
         var r = Plot;
         int minC = PlotMinCelsius;
-        int maxC = Math.Max(minC + 1, PlotMaxCelsius);
+        int maxC = Math.Max(minC + 1, MaxCelsius);
         if (r.Width <= 0) return minC;
         double t = (x - r.Left) / r.Width;
         return (int)Math.Round(minC + Math.Clamp(t, 0, 1) * (maxC - minC));

@@ -440,8 +440,8 @@ public class FirmwareStageEditorTests
 
                 tabs.SelectedIndex = 1;
                 Assert.IsTrue(graph.IsGpu);
-                Assert.AreEqual(Visibility.Visible, cpuTempRow.Visibility);
-                Assert.AreEqual(Visibility.Visible, gpuTempRow.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, cpuTempRow.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, gpuTempRow.Visibility);
                 var plot = FanCurveWindow.NativePlot(stages, table)[1];
                 Point gpuStart = graph.Position(plot, gpu: true);
                 Assert.IsTrue(graph.BeginDragAt(gpuStart));

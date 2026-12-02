@@ -55,7 +55,7 @@
                 <Border x:Name="CustomContent" Style="{StaticResource OriginalSectionPanelStyle}">
                     <StackPanel>
                         <controls:LabeledTabSwitcher x:Name="FanTabs" Margin="{StaticResource StandardSectionMargin}"
-                            LeftText="{loc:Translate Fan_Cpu_Trigger}" RightText="{loc:Translate Fan_Gpu_Trigger}"
+                            LeftText="{loc:Translate CPU_Fan}" RightText="{loc:Translate GPU_Fan}"
                             LeftIcon="{StaticResource Lucide.Cpu}"
                             RightIcon="{StaticResource Lucide.CircuitBoard}"
                             SelectionChanged="FanTab_Changed" AutomationProperties.AutomationId="Fans.FanTabs"/>
@@ -78,10 +78,10 @@
                                 </Button>
                             </StackPanel>
                             <controls:WpfFanCurveControl x:Name="Curve" Height="360"/>
-                            <controls:SettingValueRow x:Name="RowTemp" Title="{loc:Translate Fan_Cpu_Trigger}"
+                            <controls:SettingValueRow x:Name="RowTemp" Visibility="Collapsed" Title="{loc:Translate Fan_Cpu_Trigger}"
                                 Minimum="1" Maximum="126" Unit="°C" UnitWidth="36" CommitOnTextChanged="False"
                                 ValueCommitted="StageField_Committed" Margin="0,6,0,0" AutomationProperties.AutomationId="Fans.RowTemp"/>
-                            <controls:SettingValueRow x:Name="SoftwareGpuTemperatureRow" Title="{loc:Translate Fan_Gpu_Trigger}"
+                            <controls:SettingValueRow x:Name="SoftwareGpuTemperatureRow" Visibility="Collapsed" Title="{loc:Translate Fan_Gpu_Trigger}"
                                 Minimum="1" Maximum="126" Unit="°C" UnitWidth="36" CommitOnTextChanged="False"
                                 ValueCommitted="StageField_Committed" AutomationProperties.AutomationId="Fans.SoftwareGpuTrigger"/>
                             <controls:SettingValueRow x:Name="RowDuty" Title="{loc:Translate Cooling_Level}"
@@ -98,7 +98,7 @@
                                 <Thickness x:Key="StandardRowMargin">0</Thickness>
                             </StackPanel.Resources>
                             <controls:LabeledTabSwitcher x:Name="NativeFanTabs" Margin="{StaticResource StandardSectionMargin}"
-                                LeftText="{loc:Translate Fan_Cpu_Trigger}" RightText="{loc:Translate Fan_Gpu_Trigger}"
+                                LeftText="{loc:Translate CPU_Fan}" RightText="{loc:Translate GPU_Fan}"
                                 LeftIcon="{StaticResource Lucide.Cpu}" RightIcon="{StaticResource Lucide.CircuitBoard}"
                                 ToolTip="{loc:Translate Native_Coupled_Note}" SelectionChanged="NativeFanTab_Changed" AutomationProperties.AutomationId="Fans.FirmwareFanTabs"/>
                             <Grid Margin="0,0,0,4">
@@ -126,10 +126,10 @@
                                 <TextBlock x:Name="NativeSelectedStageText" FontWeight="SemiBold"/>
                                 <TextBlock x:Name="NativeActiveStageText" Margin="12,0,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
                             </StackPanel>
-                            <controls:SettingValueRow x:Name="NativeCpuTemperatureRow" Title="{loc:Translate Fan_Cpu_Trigger}"
+                            <controls:SettingValueRow x:Name="NativeCpuTemperatureRow" Visibility="Collapsed" Title="{loc:Translate Fan_Cpu_Trigger}"
                                 Minimum="0" Maximum="127" Unit="°C" UnitWidth="36" CommitOnTextChanged="False"
                                 ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuTrigger"/>
-                            <controls:SettingValueRow x:Name="NativeGpuTemperatureRow" Title="{loc:Translate Fan_Gpu_Trigger}"
+                            <controls:SettingValueRow x:Name="NativeGpuTemperatureRow" Visibility="Collapsed" Title="{loc:Translate Fan_Gpu_Trigger}"
                                 Minimum="0" Maximum="127" Unit="°C" UnitWidth="36" CommitOnTextChanged="False"
                                 ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuTrigger"/>
                             <controls:SettingValueRow x:Name="NativeCoolingLevelRow" Title="{loc:Translate Cooling_Level}"

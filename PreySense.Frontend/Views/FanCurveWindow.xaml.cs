@@ -419,11 +419,12 @@ public partial class FanCurveWindow : Window
         var after = index < _softwarePoints.Count ? _softwarePoints[index] : null;
         int otherLeft = SoftwareTemperature(before, !_gpu);
         int otherRight = after is null ? WpfFanCurveControl.MaxEditableCelsius + 1 : SoftwareTemperature(after, !_gpu);
-        if (otherRight - otherLeft < 2) return;
+        int otherMaximum = Math.Min(WpfFanCurveControl.MaxEditableCelsius, otherRight - 1);
+        if (otherMaximum <= otherLeft) return;
         int left = SoftwareTemperature(before, _gpu);
         int right = after is null ? WpfFanCurveControl.MaxEditableCelsius + 1 : SoftwareTemperature(after, _gpu);
         int other = Math.Clamp(Interpolate(otherLeft, otherRight, (temperature - left) / (double)(right - left)),
-            otherLeft + 1, otherRight - 1);
+            otherLeft + 1, otherMaximum);
         _softwarePoints.Insert(index, new SoftwareCoolingPoint
         {
             CpuTempC = _gpu ? other : temperature,
