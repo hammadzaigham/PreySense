@@ -27,6 +27,24 @@ public class FanModeRuntimeTests
         CollectionAssert.AreEqual(new[] { "wmi:24/37" }, hardware.Calls.ToArray());
     }
 
+    [TestMethod]
+    public void FailedWmiBoostRestoresAuto()
+    {
+        var hardware = new RecordingFans
+        {
+            IsDirectEcBoostSupported = false, IsWmiFanBoostSupported = true, FailWmiBoost = true
+        };
+        var vm = Create(hardware);
+        var profile = new FanCurveProfile
+        {
+            ControlMode = FanControlMode.Custom, WmiCpuBoostPercent = 24, WmiGpuBoostPercent = 37
+        };
+        Run(vm, "ApplyRunningFanProfile", (byte)1, profile);
+        CollectionAssert.AreEqual(new[] { "wmi:24/37", "mode:0" }, hardware.Calls.ToArray());
+        Assert.AreEqual(FanControllerState.WriteFailed, vm.GetFanControlDiagnostics().State);
+        Assert.IsNull(vm.AppliedCpuFanPercent);
+    }
+
     // Skip the UI constructor, which starts real hotkey watchers and startup work.
     // Supply only the state used by the fan controller, backed entirely by a fake.
     private static MainViewModel Create(RecordingFans hardware)
@@ -413,7 +431,8 @@ public class FanModeRuntimeTests
     {
         public bool IsDirectEcBoostSupported { get; set; } = true;
         public bool IsWmiFanBoostSupported { get; init; }
-        public bool SetWmiFanBoost(byte cpu, byte gpu) { Calls.Add($"wmi:{cpu}/{gpu}"); return !FailWrites; }
+        public bool FailWmiBoost { get; init; }
+        public bool SetWmiFanBoost(byte cpu, byte gpu) { Calls.Add($"wmi:{cpu}/{gpu}"); return !FailWmiBoost; }
         public List<string> Calls { get; } = new();
         public List<byte[]> NativeTables { get; } = new();
 

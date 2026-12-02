@@ -496,7 +496,16 @@ public partial class MainViewModel
                 int gpuBoost = Math.Clamp(_runningFanProfile.WmiGpuBoostPercent!.Value, 0, 100);
                 if (_sentCpuFan == cpuBoost && _sentGpuFan == gpuBoost) return;
                 _fanOverrideActive = true;
-                if (!_hw.SetWmiFanBoost((byte)cpuBoost, (byte)gpuBoost)) { FanWriteFailed(); return; }
+                if (!_hw.SetWmiFanBoost((byte)cpuBoost, (byte)gpuBoost))
+                {
+                    // The WMI transaction may have entered Custom or changed one channel.
+                    _hw.InvalidateFanTargets();
+                    ReleaseCustomFans();
+                    FanWriteFailed(_fanOverrideActive
+                        ? "WMI fan boost failed and Auto restoration could not be confirmed."
+                        : "WMI fan boost failed. Fans returned to Auto.");
+                    return;
+                }
                 _sentCpuFan = cpuBoost;
                 _sentGpuFan = gpuBoost;
                 _autoFanModeApplied = _sentMaxFanMode = false;
