@@ -227,12 +227,17 @@ def compare_compass_fan_snapshots(
         records = snapshot[:110]
         matches = []
         for digest, payload in payloads.items():
+            offsets = []
             offset = payload.find(records)
-            if offset >= 0:
+            while offset >= 0:
+                offsets.append(offset)
+                offset = payload.find(records, offset + 1)
+            if offsets:
                 matches.append({
                     "payload_sha256": digest,
-                    "offset": offset,
-                    "unique_in_payload": payload.find(records, offset + 1) < 0,
+                    "offset": offsets[0],
+                    "matching_offsets": offsets,
+                    "unique_in_payload": len(offsets) == 1,
                 })
 
         summary["cooling_and_fans"]["compass_live_snapshot"] = {

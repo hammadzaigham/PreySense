@@ -78,6 +78,7 @@ class ReportCompatibilityTests(unittest.TestCase):
         self.assertEqual(result["reported_fanm_mode"], 2)
         self.assertEqual(result["stable_wmi_mode"], "0x04")
         self.assertEqual(result["exact_ec_payload_matches"][0]["offset"], 6)
+        self.assertEqual(result["exact_ec_payload_matches"][0]["matching_offsets"], [6])
         self.assertTrue(result["exact_ec_payload_matches"][0]["unique_in_payload"])
         self.assertEqual(summaries[1]["cooling_and_fans"]["decoded_factory_profiles"], 0)
 
@@ -85,6 +86,7 @@ class ReportCompatibilityTests(unittest.TestCase):
         summaries = [extract_report_summary(report) for report in reports]
         compare_compass_fan_snapshots(reports, summaries)
         matches = summaries[1]["cooling_and_fans"]["compass_live_snapshot"]["exact_ec_payload_matches"]
+        self.assertEqual(matches[0]["matching_offsets"], [0, 110])
         self.assertFalse(matches[0]["unique_in_payload"])
 
         for changed in ({"tableCoherent": False}, {"raw0800Hex": "z" * 264},
