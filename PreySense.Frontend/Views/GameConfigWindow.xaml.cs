@@ -281,11 +281,11 @@ public partial class GameConfigWindow : Window
 
         string? path = artwork?.Path;
         bool hasCustom = path is not null && string.Equals(path, profile.CustomArtworkPath, StringComparison.OrdinalIgnoreCase);
-        ArtworkModeText.Text = LocalizationService.Get(hasCustom ? "Custom_Artwork" : "Automatic_Artwork");
+        string modeLabel = LocalizationService.Get(hasCustom ? "Custom_Artwork" : "Automatic_Artwork");
         string? sourceText = hasCustom ? Path.GetFileName(path) : DescribeAutomaticArtworkSource(path);
-        ArtworkSourceText.Text = sourceText ?? string.Empty;
-        ArtworkSourceText.ToolTip = hasCustom ? path : null;
-        ArtworkSourceText.Visibility = string.IsNullOrWhiteSpace(sourceText) ? Visibility.Collapsed : Visibility.Visible;
+        ArtworkPreviewCard.ToolTip = string.IsNullOrWhiteSpace(sourceText)
+            ? modeLabel
+            : $"{modeLabel}: {sourceText}";
     }
 
     private static string? DescribeAutomaticArtworkSource(string? cachedPath)
@@ -352,6 +352,19 @@ public partial class GameConfigWindow : Window
         ConfigStatusText.Visibility = Visibility.Collapsed;
     }
 
+    private void ShowArtworkStatus(string message, bool isWarning = false)
+    {
+        ArtworkStatusText.SetResourceReference(TextBlock.ForegroundProperty, isWarning ? "WarningTextBrush" : "TextSecondaryBrush");
+        ArtworkStatusText.Text = message;
+        ArtworkStatusText.Visibility = string.IsNullOrWhiteSpace(message) ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void HideArtworkStatus()
+    {
+        ArtworkStatusText.Text = string.Empty;
+        ArtworkStatusText.Visibility = Visibility.Collapsed;
+    }
+
     private async void BrowseArtwork_Click(object sender, RoutedEventArgs e)
     {
         using (Services.AutoHideScope.Enter())
@@ -369,10 +382,11 @@ public partial class GameConfigWindow : Window
             if (token.IsCancellationRequested) return;
             if (bitmap is null)
             {
-                ShowStatus(LocalizationService.Get("Artwork_Unavailable"));
+                ShowArtworkStatus(LocalizationService.Get("Artwork_Unavailable"), isWarning: true);
                 return;
             }
             _draft.CustomArtworkPath = path;
+            HideArtworkStatus();
             UpdateArtworkPreview();
         }
     }
@@ -380,6 +394,7 @@ public partial class GameConfigWindow : Window
     private void ResetArtwork_Click(object sender, RoutedEventArgs e)
     {
         _draft.CustomArtworkPath = null;
+        HideArtworkStatus();
         UpdateArtworkPreview();
     }
 
@@ -446,6 +461,7 @@ public partial class GameConfigWindow : Window
     {
         if (!RefreshArtworkButton.IsEnabled) return;
         RefreshArtworkButton.IsEnabled = false;
+        ShowArtworkStatus(LocalizationService.Get("Artwork_Refreshing"));
         var cancellation = _artworkLifetime.Token;
         int cardDecodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(this, GameArtworkBitmapCache.CardWidth);
         try
@@ -469,11 +485,13 @@ public partial class GameConfigWindow : Window
             {
                 bool hasArtwork = ArtworkPreviewCard.DataContext is GameCardItem { Artwork: not null }
                     or GameCardItem { AppIcon: not null };
-                ShowStatus(LocalizationService.Get(hasArtwork ? "Artwork_NoReplacement" : "Artwork_Unavailable"));
+                ShowArtworkStatus(LocalizationService.Get(hasArtwork ? "Artwork_NoReplacement" : "Artwork_Unavailable"), isWarning: true);
                 return;
             }
             if (!result.Replacement)
-                ShowStatus(LocalizationService.Get("Artwork_NoReplacement"));
+                ShowArtworkStatus(LocalizationService.Get("Artwork_NoReplacement"), isWarning: true);
+            else
+                HideArtworkStatus();
             _draft.CachedArtworkPath = result.Path;
             _originalProfile.CachedArtworkPath = result.Path;
             _draft.CachedLandscapeArtworkPath = null;
@@ -488,7 +506,7 @@ public partial class GameConfigWindow : Window
             AppLogger.Error($"Game artwork refresh failed: {ex.GetType().Name}");
             bool hasArtwork = ArtworkPreviewCard.DataContext is GameCardItem { Artwork: not null }
                 or GameCardItem { AppIcon: not null };
-            ShowStatus(LocalizationService.Get(hasArtwork ? "Artwork_NoReplacement" : "Artwork_Unavailable"));
+            ShowArtworkStatus(LocalizationService.Get(hasArtwork ? "Artwork_NoReplacement" : "Artwork_Unavailable"), isWarning: true);
         }
         finally
         {

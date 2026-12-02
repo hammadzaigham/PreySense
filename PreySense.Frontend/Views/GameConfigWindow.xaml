@@ -57,15 +57,7 @@
                                         <controls:PortraitGameCard x:Name="ArtworkPreviewCard" Grid.Column="0" Width="88"
                                                                    VerticalAlignment="Top" IsPreview="True"/>
                                         <StackPanel Grid.Column="1" Margin="12,0,0,0" VerticalAlignment="Center">
-                                            <TextBlock x:Name="ArtworkModeText" Style="{DynamicResource SettingLabelStyle}"
-                                                       Text="{loc:Translate Automatic_Artwork}" TextWrapping="Wrap"
-                                                       AutomationProperties.AutomationId="GameConfiguration.ArtworkModeText"/>
-                                            <TextBlock x:Name="ArtworkSourceText" Margin="0,2,0,0"
-                                                       FontSize="{DynamicResource FontSizeCaption}"
-                                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                                       TextTrimming="CharacterEllipsis" Visibility="Collapsed"
-                                                       AutomationProperties.AutomationId="GameConfiguration.ArtworkSourceText"/>
-                                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                                            <StackPanel Orientation="Horizontal">
                                                 <Button Padding="10,0" Click="BrowseArtwork_Click"
                                                         AutomationProperties.AutomationId="GameConfiguration.BrowseArtworkButton">
                                                     <StackPanel Orientation="Horizontal">
@@ -93,6 +85,12 @@
                                                     </StackPanel>
                                                 </Button>
                                             </StackPanel>
+                                            <TextBlock x:Name="ArtworkStatusText" Margin="0,6,0,0"
+                                                       FontSize="{DynamicResource FontSizeCaption}"
+                                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                                       TextWrapping="Wrap" Visibility="Collapsed"
+                                                       AutomationProperties.LiveSetting="Polite"
+                                                       AutomationProperties.AutomationId="GameConfiguration.ArtworkStatusText"/>
                                         </StackPanel>
                                     </Grid>
                                 </StackPanel>

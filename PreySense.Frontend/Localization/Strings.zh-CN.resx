@@ -1923,4 +1923,22 @@
   <data name="Firmware_Point_Count" xml:space="preserve">
     <value>{0}/{1} 个点</value>
   </data>
+  <data name="Artwork_Refreshing" xml:space="preserve">
+    <value>正在刷新封面...</value>
+  </data>
+  <data name="Mode_Requires_Ac_Power" xml:space="preserve">
+    <value>需要连接交流电源。</value>
+  </data>
+  <data name="Diag_ChargerInputCurrentRegister" xml:space="preserve">
+    <value>充电器输入电流寄存器</value>
+  </data>
+  <data name="Diag_FirmwareTableUnits" xml:space="preserve">
+    <value>{0}（固件表单位）</value>
+  </data>
+  <data name="Native_Counter_Header" xml:space="preserve">
+    <value>延迟</value>
+  </data>
+  <data name="Native_Transition_Counter" xml:space="preserve">
+    <value>切换计数</value>
+  </data>
 </root>

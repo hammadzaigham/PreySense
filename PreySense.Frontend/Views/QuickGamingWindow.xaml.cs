@@ -263,7 +263,10 @@ public partial class QuickGamingWindow : Window
     private void SearchChanged(object sender, TextChangedEventArgs e)
     {
         if (RetryButton is not null)
+        {
             RetryButton.Visibility = Visibility.Collapsed;
+            UpdateStatusBarVisibility();
+        }
         _lastFailedCard = null;
         if (GameRows is not null)
             RefreshLibrary();
@@ -431,6 +434,7 @@ public partial class QuickGamingWindow : Window
         {
             _lastFailedCard = null;
             RetryButton.Visibility = Visibility.Collapsed;
+            UpdateStatusBarVisibility();
             await _viewModel.NotifyGameLaunchedAsync(card.Profile, result.ProcessId);
             if (!_closed)
                 Close();
@@ -645,6 +649,7 @@ public partial class QuickGamingWindow : Window
                     _statusKey = null;
                     Status.Text = error ?? string.Empty;
                     Status.Visibility = VisibilityFor(error is not null);
+                    UpdateStatusBarVisibility();
                     if (save && error is null)
                         ShowStatus("Game_Profile_Saved");
                     RefreshTuning();
@@ -680,6 +685,14 @@ public partial class QuickGamingWindow : Window
         _statusArguments = arguments;
         Status.Text = LocalizationService.Format(key, arguments);
         Status.Visibility = Visibility.Visible;
+        UpdateStatusBarVisibility();
+    }
+
+    private void UpdateStatusBarVisibility()
+    {
+        if (StatusBar is null) return;
+        bool visible = Status.Visibility == Visibility.Visible || RetryButton.Visibility == Visibility.Visible;
+        StatusBar.Visibility = VisibilityFor(visible);
     }
 
     [DllImport("user32.dll")]

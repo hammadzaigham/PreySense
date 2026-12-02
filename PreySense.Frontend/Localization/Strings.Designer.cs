@@ -63,6 +63,7 @@ public static class Strings
     public static string Arctic_White => Get(nameof(Arctic_White));
     public static string Artwork => Get(nameof(Artwork));
     public static string Artwork_NoReplacement => Get(nameof(Artwork_NoReplacement));
+    public static string Artwork_Refreshing => Get(nameof(Artwork_Refreshing));
     public static string Artwork_Unavailable => Get(nameof(Artwork_Unavailable));
     public static string Artwork_cache_cleared => Get(nameof(Artwork_cache_cleared));
     public static string Aurora => Get(nameof(Aurora));
@@ -145,6 +146,7 @@ public static class Strings
     public static string Diag_AlwaysOn => Get(nameof(Diag_AlwaysOn));
     public static string Diag_BundledFirmware => Get(nameof(Diag_BundledFirmware));
     public static string Diag_CellVoltageDelta => Get(nameof(Diag_CellVoltageDelta));
+    public static string Diag_ChargerInputCurrentRegister => Get(nameof(Diag_ChargerInputCurrentRegister));
     public static string Diag_Configured => Get(nameof(Diag_Configured));
     public static string Diag_ConfiguredTau => Get(nameof(Diag_ConfiguredTau));
     public static string Diag_Countdown => Get(nameof(Diag_Countdown));
@@ -165,6 +167,7 @@ public static class Strings
     public static string Diag_FactoryTargetRpm => Get(nameof(Diag_FactoryTargetRpm));
     public static string Diag_FailureCount => Get(nameof(Diag_FailureCount));
     public static string Diag_Firmware => Get(nameof(Diag_Firmware));
+    public static string Diag_FirmwareTableUnits => Get(nameof(Diag_FirmwareTableUnits));
     public static string Diag_GpuAsleep => Get(nameof(Diag_GpuAsleep));
     public static string Diag_GpuAwake => Get(nameof(Diag_GpuAwake));
     public static string Diag_GpuConfigured => Get(nameof(Diag_GpuConfigured));
@@ -405,11 +408,13 @@ public static class Strings
     public static string Minimal => Get(nameof(Minimal));
     public static string Mocha => Get(nameof(Mocha));
     public static string Mode => Get(nameof(Mode));
+    public static string Mode_Requires_Ac_Power => Get(nameof(Mode_Requires_Ac_Power));
     public static string N_0_Fan_Boost => Get(nameof(N_0_Fan_Boost));
     public static string Name => Get(nameof(Name));
     public static string Name_A_Z => Get(nameof(Name_A_Z));
     public static string Name_Z_A => Get(nameof(Name_Z_A));
     public static string Native_Active_Stage => Get(nameof(Native_Active_Stage));
+    public static string Native_Counter_Header => Get(nameof(Native_Counter_Header));
     public static string Native_Coupled_Note => Get(nameof(Native_Coupled_Note));
     public static string Native_Cpu_Fall => Get(nameof(Native_Cpu_Fall));
     public static string Native_Cpu_Rise => Get(nameof(Native_Cpu_Rise));
@@ -427,6 +432,7 @@ public static class Strings
     public static string Native_Stage_Selector => Get(nameof(Native_Stage_Selector));
     public static string Native_Target_Rpm_Summary => Get(nameof(Native_Target_Rpm_Summary));
     public static string Native_Temp_Filtering => Get(nameof(Native_Temp_Filtering));
+    public static string Native_Transition_Counter => Get(nameof(Native_Transition_Counter));
     public static string Native_Transition_Delay => Get(nameof(Native_Transition_Delay));
     public static string Native_Unified_Speed => Get(nameof(Native_Unified_Speed));
     public static string Neon => Get(nameof(Neon));

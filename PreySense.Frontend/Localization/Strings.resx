@@ -1923,4 +1923,22 @@ Select Auto to re-enable the GPU without restarting.</value>
   <data name="Firmware_Point_Count" xml:space="preserve">
     <value>{0}/{1} points</value>
   </data>
+  <data name="Artwork_Refreshing" xml:space="preserve">
+    <value>Refreshing artwork...</value>
+  </data>
+  <data name="Mode_Requires_Ac_Power" xml:space="preserve">
+    <value>Requires AC power.</value>
+  </data>
+  <data name="Diag_ChargerInputCurrentRegister" xml:space="preserve">
+    <value>Charger Input Current Register</value>
+  </data>
+  <data name="Diag_FirmwareTableUnits" xml:space="preserve">
+    <value>{0} (firmware table units)</value>
+  </data>
+  <data name="Native_Counter_Header" xml:space="preserve">
+    <value>Delay</value>
+  </data>
+  <data name="Native_Transition_Counter" xml:space="preserve">
+    <value>Transition Counter</value>
+  </data>
 </root>

@@ -39,7 +39,7 @@
             TextElement.FontFamily="{StaticResource AppFontFamily}">
         <DockPanel>
             <controls:WindowTitleBar x:Name="QuickTitleBar" DockPanel.Dock="Top"/>
-            <Grid DockPanel.Dock="Bottom" Margin="16,0,16,16">
+            <Grid x:Name="StatusBar" DockPanel.Dock="Bottom" Margin="16,0,16,16" Visibility="Collapsed">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*"/>
                     <ColumnDefinition Width="Auto"/>

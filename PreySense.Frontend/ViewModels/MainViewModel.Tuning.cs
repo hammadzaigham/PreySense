@@ -63,7 +63,8 @@ namespace PreySense.Frontend.ViewModels
         {
             OnPropertyChanged(nameof(AdapterPowerLimitStatus));
             OnPropertyChanged(nameof(AdapterPowerLimitTitle));
-            OnPropertyChanged(nameof(EcoOrQuietModeName));
+            OnPropertyChanged(nameof(PerformanceModeTooltip));
+            OnPropertyChanged(nameof(TurboModeTooltip));
             OnPropertyChanged(nameof(GameCpuBoostNames));
             OnPropertyChanged(nameof(GpuOverrideWarningText));
             UpdateModeName(ActivePowerMode);

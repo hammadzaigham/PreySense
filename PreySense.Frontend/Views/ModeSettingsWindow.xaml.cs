@@ -167,12 +167,16 @@ namespace PreySense.Frontend.Views
                 {
                     int canonicalIndex = ModeByteToIndex(mode);
                     string key = PreySense.Mode.ProfileManager.ModeToProfileName(mode);
+                    bool available = vm.IsModeAvailable(mode);
                     var item = new System.Windows.Controls.ComboBoxItem
                     {
                         Content = Services.LocalizationService.Get(key),
                         Tag = canonicalIndex,
-                        IsEnabled = vm.IsModeAvailable(mode)
+                        IsEnabled = available,
+                        ToolTip = available ? null : Services.LocalizationService.Get("Mode_Requires_Ac_Power")
                     };
+                    if (!available)
+                        System.Windows.Controls.ToolTipService.SetShowOnDisabled(item, true);
                     ComboModeSelect.Items.Add(item);
                 }
             }

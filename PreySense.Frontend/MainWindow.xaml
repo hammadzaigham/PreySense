@@ -82,7 +82,7 @@
                   <TextBlock Text="{loc:Translate Balanced}" FontSize="{DynamicResource FontSizeTile}" HorizontalAlignment="Center" TextAlignment="Center" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
               </Button>
-              <Button AutomationProperties.AutomationId="BtnModePerformance" CommandParameter="4" Command="{Binding SetModeCommand}" Visibility="{Binding IsPerformanceSupported, Converter={StaticResource BoolToVis}}" IsEnabled="{Binding IsPerformanceAvailable}">
+              <Button AutomationProperties.AutomationId="BtnModePerformance" CommandParameter="4" Command="{Binding SetModeCommand}" Visibility="{Binding IsPerformanceSupported, Converter={StaticResource BoolToVis}}" IsEnabled="{Binding IsPerformanceAvailable}" ToolTip="{Binding PerformanceModeTooltip}" ToolTipService.ShowOnDisabled="True">
                 <FrameworkElement.Style>
                   <Style BasedOn="{StaticResource OriginalRButtonTileStyle}" TargetType="{x:Type Button}">
                     <Style.Triggers>
@@ -97,7 +97,7 @@
                   <TextBlock Text="{loc:Translate Performance}" FontSize="{DynamicResource FontSizeTile}" TextWrapping="Wrap" TextAlignment="Center" HorizontalAlignment="Center" />
                 </StackPanel>
               </Button>
-              <Button AutomationProperties.AutomationId="BtnModeTurbo" CommandParameter="5" Command="{Binding SetModeCommand}" Visibility="{Binding IsTurboSupported, Converter={StaticResource BoolToVis}}" IsEnabled="{Binding IsTurboAvailable}">
+              <Button AutomationProperties.AutomationId="BtnModeTurbo" CommandParameter="5" Command="{Binding SetModeCommand}" Visibility="{Binding IsTurboSupported, Converter={StaticResource BoolToVis}}" IsEnabled="{Binding IsTurboAvailable}" ToolTip="{Binding TurboModeTooltip}" ToolTipService.ShowOnDisabled="True">
                 <FrameworkElement.Style>
                   <Style BasedOn="{StaticResource OriginalRButtonTileStyle}" TargetType="{x:Type Button}">
                     <Style.Triggers>

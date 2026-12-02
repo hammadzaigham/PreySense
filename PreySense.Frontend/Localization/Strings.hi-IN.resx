@@ -1923,4 +1923,22 @@
   <data name="Firmware_Point_Count" xml:space="preserve">
     <value>{0}/{1} बिंदु</value>
   </data>
+  <data name="Artwork_Refreshing" xml:space="preserve">
+    <value>आर्टवर्क रीफ़्रेश हो रहा है...</value>
+  </data>
+  <data name="Mode_Requires_Ac_Power" xml:space="preserve">
+    <value>AC पावर आवश्यक है।</value>
+  </data>
+  <data name="Diag_ChargerInputCurrentRegister" xml:space="preserve">
+    <value>चार्जर इनपुट करंट रजिस्टर</value>
+  </data>
+  <data name="Diag_FirmwareTableUnits" xml:space="preserve">
+    <value>{0} (फ़र्मवेयर तालिका इकाइयाँ)</value>
+  </data>
+  <data name="Native_Counter_Header" xml:space="preserve">
+    <value>विलंब</value>
+  </data>
+  <data name="Native_Transition_Counter" xml:space="preserve">
+    <value>संक्रमण काउंटर</value>
+  </data>
 </root>

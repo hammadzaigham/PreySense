@@ -475,6 +475,9 @@ public partial class DiagnosticsWindow : Window
                 new(LocalizationService.Get("Diag_Label_ConfiguredAdapterLimit"), FmtW(bat.ConfiguredAdapterLimitWatts)),
                 new(L("Diag_EcAdapterClass"), FmtW(bat.EcActpPowerClassWatts)),
                 new(L("Diag_EcAdapterWatts"), FmtW(bat.FirmwareCalculatedAdapterWatts)),
+                new(L("Diag_ChargerInputCurrentRegister"), bat.ChargerInputCurrentRegister is int ic
+                    ? LocalizationService.Format("Diag_FirmwareTableUnits", ic)
+                    : Unavailable),
                 new(L("Diag_PhysicalAdapter"), L("Diag_Unknown"))
             };
             if (bat.HybridPowerThrottled is bool ht)
