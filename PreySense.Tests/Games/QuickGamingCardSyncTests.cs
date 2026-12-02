@@ -549,6 +549,35 @@ public class QuickGamingCardSyncTests
             {
                 launcher.Close();
             }
+
+            // Verify GamesWindow displays up to 3 complete rows (15 cards) before scrolling.
+            var gamesWin = new GamesWindow { DataContext = vm, ShowActivated = false, ShowInTaskbar = false };
+            try
+            {
+                gamesWin.Show();
+                gamesWin.UpdateLayout();
+                var rowsControl = (ItemsControl)gamesWin.FindName("GameRowsControl");
+                var gamesScroll = FindVisualDescendants<ScrollViewer>(rowsControl).First();
+                Assert.AreEqual(Visibility.Collapsed, gamesScroll.ComputedVerticalScrollBarVisibility,
+                    "GamesWindow scrollbar must be collapsed for 12 games (3 rows).");
+
+                for (int i = 13; i <= 16; i++)
+                {
+                    vm.GameProfiles.Add(new GameProfile
+                    {
+                        Id = $"game-{i}",
+                        DisplayName = $"Game {i}",
+                        ExecutablePath = $@"C:\Games\game{i}.exe"
+                    });
+                }
+                gamesWin.UpdateLayout();
+                Assert.AreEqual(Visibility.Visible, gamesScroll.ComputedVerticalScrollBarVisibility,
+                    "GamesWindow scrollbar must be visible when exceeding 3 rows (16 games).");
+            }
+            finally
+            {
+                gamesWin.Close();
+            }
         });
     }
 

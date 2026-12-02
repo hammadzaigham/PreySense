@@ -4,7 +4,7 @@
         xmlns:services="clr-namespace:PreySense.Frontend.Services"
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
         Title="{loc:Translate AppTitle_Games}"
-        Width="920" Height="760"
+        Width="920" SizeToContent="Height" MinHeight="520"
         WindowStartupLocation="CenterScreen"
         Foreground="{DynamicResource TextPrimaryBrush}"
         FontFamily="{StaticResource AppFontFamily}"
@@ -138,21 +138,31 @@
             </StackPanel>
 
             <!-- Main Game Library Grid (Virtualized 5-Column Portrait Rows) -->
-            <Grid Grid.Row="2" Margin="16,0,16,10">
+            <Grid Grid.Row="2" Margin="16,0,16,16" MinHeight="380">
                 <ItemsControl x:Name="GameRowsControl"
+                              Margin="-6,-6,-6,-12"
+                              MaxHeight="790"
                               VirtualizingPanel.IsVirtualizing="True"
                               VirtualizingPanel.VirtualizationMode="Recycling"
                               VirtualizingPanel.ScrollUnit="Pixel"
                               ScrollViewer.CanContentScroll="True"
                               ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                               ScrollViewer.VerticalScrollBarVisibility="Auto">
+                    <ItemsControl.ItemContainerStyle>
+                        <Style TargetType="ContentPresenter">
+                            <Style.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True"><Setter Property="Panel.ZIndex" Value="1"/></Trigger>
+                                <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="Panel.ZIndex" Value="1"/></Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ItemsControl.ItemContainerStyle>
                     <ItemsControl.Template>
                         <ControlTemplate TargetType="ItemsControl">
                             <ScrollViewer Focusable="False" CanContentScroll="True"
                                           HorizontalScrollBarVisibility="Disabled"
                                           VerticalScrollBarVisibility="Auto"
                                           Padding="0,0,4,0">
-                                <ItemsPresenter/>
+                                <ItemsPresenter Margin="0,6,0,0"/>
                             </ScrollViewer>
                         </ControlTemplate>
                     </ItemsControl.Template>
@@ -163,10 +173,18 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <ItemsControl ItemsSource="{Binding Items}" Margin="0,0,0,12">
+                            <ItemsControl ItemsSource="{Binding Items}" Margin="0,0,0,12" ClipToBounds="False">
+                                <ItemsControl.ItemContainerStyle>
+                                    <Style TargetType="ContentPresenter">
+                                        <Style.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True"><Setter Property="Panel.ZIndex" Value="1"/></Trigger>
+                                            <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="Panel.ZIndex" Value="1"/></Trigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </ItemsControl.ItemContainerStyle>
                                 <ItemsControl.ItemsPanel>
                                     <ItemsPanelTemplate>
-                                        <UniformGrid Columns="{Binding Columns}" Rows="1"/>
+                                        <UniformGrid Columns="{Binding Columns}" Rows="1" ClipToBounds="False"/>
                                     </ItemsPanelTemplate>
                                 </ItemsControl.ItemsPanel>
                                 <ItemsControl.ItemTemplate>
