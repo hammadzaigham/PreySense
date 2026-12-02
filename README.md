@@ -32,7 +32,7 @@ PreySense is free and open source. Optional support on **[Ko-fi](https://ko-fi.c
 - Global **Software** vs **Firmware** custom control method in expandable **Fan Settings**, preserving both configurations independently when switching
 - Unified **10-point** curve limit across Software (up to 10 points per fan) and Firmware (up to 10 user-editable stages plus internal Stage 0 lead-in and immutable Stage 11 max-speed protection)
 - On verified hardware (**Predator PHN16S-71** EC **1.08**): absolute RPM Software and Firmware curves from **0** to each fan’s verified maximum, including below-factory and zero-RPM where supported
-- **Software Custom**: independent CPU/GPU curves with Direct EC Boost (WMI fallback), global interpolation (Linear/Stepped), temperature hysteresis, and decrease delay
+- **Software Custom**: independent linear CPU/GPU curves with Direct EC Boost (WMI fallback), global temperature hysteresis (`0–5 °C`), and decrease delay (`0–5 s`)
 - **Firmware Custom**: shared stepped graph showing both CPU and GPU absolute-RPM curves and dashed factory references, inline **Linked** RPM editing, double-click stage insertion, and **Advanced Stage Editor** for per-stage rise/fall thresholds, RPM targets, and transition counters
 - Factory defaults, dashed factory references, and **Reset** to Acer factory targets
 - **CoolBoost** only when firmware exposes a genuine CoolBoost control
@@ -224,7 +224,7 @@ Settings are saved as `preysense.json` next to the executable. Closing the windo
 ### Upgrade notes (v3.3.5)
 
 - Configuration continues to use **SchemaVersion 4**, migrating automatically from public v3.1.6 / v3.2.0 / v3.3.0.
-- `Fans.CustomMethod` (`Software` vs `Firmware`), `Fans.InterpolationMode`, `Fans.HysteresisCelsius`, and `Fans.DecreaseDelaySeconds` are now global under `Fans`; legacy `UseSlider` is removed, and curves with more than 10 points are deterministically reduced to 10 points while preserving endpoints.
+- `Fans.CustomMethod` (`Software` vs `Firmware`), `Fans.HysteresisCelsius`, and `Fans.DecreaseDelaySeconds` are now global under `Fans` (Software curves migrate to `Linear` interpolation while preserving all curve points); legacy `UseSlider` is removed, and curves with more than 10 points are deterministically reduced to 10 points while preserving endpoints.
 - Saved themes, lighting, games, and fan profiles are preserved.
 - New installs default to the **Graphite** theme; existing explicit theme choices are kept.
 - Absolute fan UI appears only on verified hardware; other models keep compatible backends.
