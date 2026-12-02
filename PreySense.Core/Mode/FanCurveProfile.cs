@@ -49,28 +49,37 @@ public sealed class FanControlPoint
 public sealed class FanCurveProfile
 {
     public const int StageCount = 12;
+
+    // --- Normal application configuration limits (Software Custom) ---
+    /// <summary>Software Custom editable points per fan (product configuration limit).</summary>
+    public const int MaxSoftwareControlPointsPerFan = 10;
+    /// <summary>Normal Software hysteresis range ceiling (0–5°C). Saved values above this remain effective until edited.</summary>
+    public const int MaxSoftwareHysteresisCelsius = 5;
+    /// <summary>Normal Software decrease-delay ceiling (0–5 s). Saved values above this remain effective until edited.</summary>
+    public const int MaxSoftwareDecreaseDelaySeconds = 5;
+    /// <summary>Software Custom interpolation is Linear only.</summary>
+    public const FanCurveInterpolationMode SoftwareInterpolationMode = FanCurveInterpolationMode.Linear;
+
+    // --- Firmware / Native EC limits ---
     /// <summary>Firmware EC user stages 1..10 (Stage 0 lead-in + immutable Stage 11). Fixed 132-byte XRAM table.</summary>
     public const int MaxFirmwareUserStages = 10;
-    /// <summary>
-    /// Software host curves evaluate an arbitrary ordered point list in memory.
-    /// The only hard ceiling is unique temperatures in <c>1..126</c> °C (127 = disabled trip).
-    /// </summary>
-    public const int MaxSoftwareControlPointsPerFan = FanStage.DisabledTripCelsius - 1;
-    /// <summary>Alias of <see cref="MaxFirmwareUserStages"/> for Firmware/Native callers. Prefer the explicit names.</summary>
-    public const int MaxControlPointsPerFan = MaxFirmwareUserStages;
-    public const int DefaultHysteresisCelsius = 3;
-    /// <summary>
-    /// Software/Native hysteresis ceiling matches the usable temperature span (<c>0..126</c>).
-    /// Not an EC FallC encoding limit beyond that span.
-    /// </summary>
-    public const int MaxHysteresisCelsius = FanStage.DisabledTripCelsius - 1;
-    public const int DefaultDecreaseDelaySeconds = 0;
-    public const int MaxDecreaseDelaySeconds = 30;
-    /// <summary>Simple editor slider ceiling. Saved values above this remain effective until the user edits the control.</summary>
-    public const int UiMaxDecreaseDelaySeconds = 5;
-    public const int UiMaxNativeTransitionSeconds = 5;
     /// <summary>EC FanTempCtrl 1 Hz transition counter full range (<c>0xFF</c> = immediate).</summary>
     public const int MaxNativeTransitionCounter = 0xFF;
+
+    // --- Shared aliases / absolute encoding ceilings (not silent UI rewrite triggers) ---
+    /// <summary>Shared editable-point alias used by Software and Firmware configuration (both 10).</summary>
+    public const int MaxControlPointsPerFan = MaxSoftwareControlPointsPerFan;
+    public const int DefaultHysteresisCelsius = 3;
+    /// <summary>Absolute hysteresis encoding ceiling (<c>0..126</c>). Prefer <see cref="MaxSoftwareHysteresisCelsius"/> for normal UI.</summary>
+    public const int MaxHysteresisCelsius = FanStage.DisabledTripCelsius - 1;
+    /// <summary>Alias of <see cref="MaxSoftwareHysteresisCelsius"/> for editor sliders.</summary>
+    public const int UiMaxHysteresisCelsius = MaxSoftwareHysteresisCelsius;
+    public const int DefaultDecreaseDelaySeconds = 0;
+    /// <summary>Absolute decrease-delay ceiling for persisted legacy values. Prefer <see cref="MaxSoftwareDecreaseDelaySeconds"/> for normal UI.</summary>
+    public const int MaxDecreaseDelaySeconds = 30;
+    /// <summary>Alias of <see cref="MaxSoftwareDecreaseDelaySeconds"/> for editor sliders.</summary>
+    public const int UiMaxDecreaseDelaySeconds = MaxSoftwareDecreaseDelaySeconds;
+    public const int UiMaxNativeTransitionSeconds = 5;
     public static readonly int[] GenericDefaultTemperatures = [50, 60, 70, 80, 90];
 
     public static bool ValidTemperatures(int cpu, int gpu) => cpu is > 0 and <= 125;
@@ -203,7 +212,7 @@ public sealed class FanCurveProfile
         return new()
         {
             ControlMode = FanControlMode.Auto,
-            InterpolationMode = factoryTable is null ? FanCurveInterpolationMode.Linear : FanCurveInterpolationMode.Stepped,
+            InterpolationMode = FanCurveInterpolationMode.Linear,
             HysteresisCelsius = DefaultHysteresisCelsius,
             DecreaseDelaySeconds = DefaultDecreaseDelaySeconds,
             CpuPoints = CreateDefaultPoints(gpu: false, factoryTable),
@@ -242,10 +251,14 @@ public sealed class FanCurveProfile
     public void Normalize(byte mode)
     {
         if (!Enum.IsDefined(ControlMode)) ControlMode = FanControlMode.Auto;
-        if (!Enum.IsDefined(InterpolationMode)) InterpolationMode = FanCurveInterpolationMode.Linear;
+        if (!Enum.IsDefined(CustomMethod)) CustomMethod = CustomFanControlMethod.Software;
+        // Software Custom is Linear-only; Firmware Native EC is intrinsically Stepped (stage table).
+        InterpolationMode = SoftwareInterpolationMode;
+        // Absolute encoding clamps only — normal UI ceilings are MaxSoftware* / UiMax* (do not rewrite legacy saved values here).
         HysteresisCelsius = Math.Clamp(HysteresisCelsius, 0, MaxHysteresisCelsius);
         NativeHysteresisCelsius = Math.Clamp(NativeHysteresisCelsius, 0, MaxHysteresisCelsius);
         DecreaseDelaySeconds = Math.Clamp(DecreaseDelaySeconds, 0, MaxDecreaseDelaySeconds);
+        NativeTransitionCounter = Math.Clamp(NativeTransitionCounter, 1, MaxNativeTransitionCounter);
         LeadInCpuBoostPercent = Math.Clamp(LeadInCpuBoostPercent, 0, 100);
         LeadInGpuBoostPercent = Math.Clamp(LeadInGpuBoostPercent, 0, 100);
         // Firmware: Stage 0..10 editable staging (11 entries); Stage 11 stays immutable outside this list.
@@ -290,8 +303,8 @@ public sealed class FanCurveProfile
     }
 
     /// <summary>
-    /// Normalizes Software or Firmware point lists. Downsamples only when <paramref name="maxCount"/> is exceeded
-    /// (Firmware unified curves); Software uses <see cref="MaxSoftwareControlPointsPerFan"/> so unique °C points are kept.
+    /// Normalizes Software or Firmware point lists. Downsamples when <paramref name="maxCount"/> is exceeded
+    /// (Software Custom and Firmware unified both use 10 editable points under product policy).
     /// </summary>
     public static List<FanControlPoint> NormalizePoints(IEnumerable<FanControlPoint>? source, int maxCount)
     {
@@ -522,8 +535,9 @@ public static class FanCurveStorage
             profile.CustomMethod = Enum.IsDefined((CustomFanControlMethod)cfg.Fans.CustomMethod)
                 ? (CustomFanControlMethod)cfg.Fans.CustomMethod
                 : CustomFanControlMethod.Software;
-            if (cfg.Fans.InterpolationMode is int interp && Enum.IsDefined((FanCurveInterpolationMode)interp))
-                profile.InterpolationMode = (FanCurveInterpolationMode)interp;
+            // Product policy: Software interpolation is Linear only (points preserved; Stepped enum discarded).
+            profile.InterpolationMode = FanCurveProfile.SoftwareInterpolationMode;
+            // Absolute clamps only — values above MaxSoftwareHysteresisCelsius / MaxSoftwareDecreaseDelaySeconds stay until UI edit.
             profile.HysteresisCelsius = Math.Clamp(cfg.Fans.HysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
             profile.DecreaseDelaySeconds = Math.Clamp(cfg.Fans.DecreaseDelaySeconds, 0, FanCurveProfile.MaxDecreaseDelaySeconds);
             profile.LeadInCpuBoostPercent = fanMode.LeadInCpuBoostPercent;

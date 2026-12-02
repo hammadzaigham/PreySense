@@ -212,16 +212,11 @@ public static class ConfigurationMigrations
                 }
             }
 
-            if (fans["InterpolationMode"] is null)
-            {
-                if (TryGetInt(modeObj, "InterpolationMode") is int interpVal)
-                    fans["InterpolationMode"] = interpVal;
-                else if (TryGetInt(modeObj, "ControlMode") == 2 || hasCustomBoosts)
-                    fans["InterpolationMode"] = (int)Mode.FanCurveInterpolationMode.Stepped;
-            }
+            // Software curves always use Linear interpolation; migrate legacy Stepped (0) to Linear (1) while preserving points.
+            fans["InterpolationMode"] = (int)Mode.FanCurveProfile.SoftwareInterpolationMode;
             modeObj.Remove("InterpolationMode");
 
-            // Software curves keep all unique °C points; only Firmware unified curves stay at 10 stages.
+            // Product policy: Software and Firmware editable curves are both 10 points.
             ReducePointArrayIfNeeded(modeObj, "CpuPoints", Mode.FanCurveProfile.MaxSoftwareControlPointsPerFan);
             ReducePointArrayIfNeeded(modeObj, "GpuPoints", Mode.FanCurveProfile.MaxSoftwareControlPointsPerFan);
             ReducePointArrayIfNeeded(modeObj, "UnifiedNativePoints", Mode.FanCurveProfile.MaxFirmwareUserStages);

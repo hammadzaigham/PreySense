@@ -191,7 +191,7 @@ public class FanCurveFollowerTests
         foreach (var table in FactoryFanReference.AllTables)
         {
             var profile = FanCurveProfile.CreateDefault(1, table);
-            Assert.AreEqual(FanCurveInterpolationMode.Stepped, profile.InterpolationMode);
+            Assert.AreEqual(FanCurveInterpolationMode.Linear, profile.InterpolationMode);
             foreach (bool gpu in new[] { false, true })
             {
                 CollectionAssert.AreEqual(table.GetEditableControlTemperatures(gpu).ToArray(),

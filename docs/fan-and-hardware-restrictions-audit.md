@@ -78,15 +78,14 @@ Every limit or guard in PreySense belongs to one of three distinct tiers:
    - `NativeMinimumTargets` in `FanCurveWindow.Firmware.cs` uses `SelectableMinRpm` (`0` when `ZeroRpmSupported`) instead of factory stage floors.
    - Both Software and Firmware graphs dynamically scale `MaximumRpm` above factory max, and `NativeFanStageGraph` dynamically expands temperature axes beyond `30..100 °C`.
 
-2. **Resolved in Core (2026-12-01)**:
-   - Software point count → `MaxSoftwareControlPointsPerFan = 126`; Firmware remains `MaxFirmwareUserStages = 10`.
-   - `MaxHysteresisCelsius = 126`.
-   - `TryCompile` transition counter → full EC `1..255`.
-   - Persistence allows independent PL1/PL2; `GpuPowerCap.ClampRequestedWatts` is 1 W (no 5 W snap).
-   - Contract for Frontend follow-up: `artifacts/antigravity-restriction-removal-contract.md`.
+2. **Product policy in Core (2026-12-01, supersedes broad soft-cap removal)**:
+   - Normal Software limits: 10 points, Linear only, hysteresis/delay UI `0–5` (`MaxSoftware*` / `UiMax*`).
+   - Absolute ceilings (`MaxHysteresisCelsius = 126`, `MaxDecreaseDelaySeconds = 30`) preserve legacy saved values until edited.
+   - Firmware: 10 user stages, Stepped native table, transition `1..255`.
+   - PL2 ≥ PL1 restored as application configuration policy; GPU watts remain 1 W.
+   - Contract: `artifacts/antigravity-restriction-removal-contract.md`.
 
 3. **Still Frontend-owned**:
-   - `WpfFanCurveControl` Software point cap still uses firmware alias `MaxControlPointsPerFan`.
-   - Hysteresis / decrease-delay slider ceilings (`10 °C`, `5 s`).
-   - `WpfFanCurveControl.MinCelsius = 40` / `MaxCelsius = 100`.
-   - `SnapToFiveWatts` and `LimitPl2` / game preflight `PL2 >= PL1`.
+   - Bind Software editors to `MaxSoftware*` / `UiMax*` / `SoftwareInterpolationMode`.
+   - `WpfFanCurveControl.MinCelsius = 40` / `MaxCelsius = 100` (still narrower than Core `1..126`).
+   - Drop any remaining `SnapToFiveWatts`; keep `LimitPl2` / PL2≥PL1 aligned with Core policy.

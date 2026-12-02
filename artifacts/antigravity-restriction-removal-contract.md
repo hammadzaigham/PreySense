@@ -1,42 +1,37 @@
-# Antigravity contract — Core restriction removal (v3.3.5)
+# Antigravity contract — fan/power configuration limits (v3.3.5)
 
-Date: 2026-12-01  
-Owner: Cursor (Core) → Antigravity (WPF)
+Date: 2026-12-01 (supersedes earlier “remove all soft caps” draft)  
+Owner: Cursor (Core constants) ↔ Antigravity (WPF)
 
-## Software curve point count
+Keep **normal application configuration limits** separate from **absolute / firmware encoding ceilings**.
 
-| Constant | Value | Use |
+## Shared constants (`FanCurveProfile`)
+
+| Constant | Value | Role |
 | --- | --- | --- |
-| `FanCurveProfile.MaxFirmwareUserStages` | `10` | Firmware / Native EC / `UnifiedNativePoints` |
-| `FanCurveProfile.MaxSoftwareControlPointsPerFan` | `126` | Software `CpuPoints` / `GpuPoints` |
-| `FanCurveProfile.MaxControlPointsPerFan` | `10` | **Alias of firmware only** — do not use for Software graphs |
+| `MaxSoftwareControlPointsPerFan` | `10` | Software Custom editable points |
+| `MaxFirmwareUserStages` | `10` | Firmware Native EC user stages 1..10 |
+| `MaxControlPointsPerFan` | `10` | Shared alias (Software = Firmware count) |
+| `SoftwareInterpolationMode` | `Linear` | Software Custom only |
+| `MaxSoftwareHysteresisCelsius` / `UiMaxHysteresisCelsius` | `5` | Normal Software hysteresis UI |
+| `MaxSoftwareDecreaseDelaySeconds` / `UiMaxDecreaseDelaySeconds` | `5` | Normal Software delay UI |
+| `MaxHysteresisCelsius` | `126` | Absolute encoding ceiling only |
+| `MaxDecreaseDelaySeconds` | `30` | Absolute persist ceiling for legacy values |
+| `MaxNativeTransitionCounter` | `0xFF` | Full Firmware transition counter |
 
-**Frontend must** switch Software add-point / graph capacity from `MaxControlPointsPerFan` to `MaxSoftwareControlPointsPerFan` (`WpfFanCurveControl`, `FanCurveWindow.xaml.cs`). Keep Firmware `NativePointCapacity` on `MaxFirmwareUserStages`.
+## Frontend rules
 
-## Hysteresis
+1. **Software graph / add-point** → `MaxSoftwareControlPointsPerFan` (10).
+2. **Firmware stage editor** → `MaxFirmwareUserStages` (10) + immutable Stage 11.
+3. **Software interpolation** → Linear only (hide/disable Stepped for Software).
+4. **Firmware** → native Stepped stage machine (no Software Linear overlay).
+5. **Hysteresis / decrease-delay sliders** → `0..UiMax*` (5). Do **not** rewrite saved values `> 5` until the user edits the control.
+6. **GPU power** → `GpuPowerCap.ClampRequestedWatts` (1 W). Do not reintroduce `SnapToFiveWatts`.
+7. **CPU PL1/PL2** → normal policy `PL2 >= PL1` via `CpuPowerLimitConfiguration.ClampPl2ForConfiguration` / existing `LimitPl2`.
 
-`FanCurveProfile.MaxHysteresisCelsius` is now `126` (temperature-span ceiling). Software and Native hysteresis sliders may expose the full Core range; do not hardcode `10` in XAML.
+## Retained low-level capabilities (do not strip)
 
-## Decrease delay
-
-Core remains `0..30` s. `UiMaxDecreaseDelaySeconds = 5` is UX-only — raise the Software delay slider to Core max or stop rewriting saved values `> 5` when the slider is touched.
-
-## GPU power cap
-
-- Core `GpuPowerCap.Apply(int watts)` and `GpuPowerCap.ClampRequestedWatts` use **1 W** steps inside the driver range.
-- **Remove** `MainViewModel.SnapToFiveWatts` from Mode Settings, Game Config, and Quick Gaming. Replace with `GpuPowerCap.ClampRequestedWatts` (or plain `Math.Clamp` to min/max).
-- Do not silently round user requests to multiples of 5.
-
-## CPU PL1 / PL2
-
-- Core persistence no longer requires `PL2 >= PL1`.
-- Use `CpuPowerLimitConfiguration.ClampPl1Watts` / `ClampPl2Watts` independently.
-- Replace `MainViewModel.LimitPl2(pl1, pl2)` coupling with independent clamps; optional UX guidance is fine, forced mutation is not.
-
-## Retained (do not bypass)
-
-- Firmware 12-stage EC table / Stage 11 immutable / Software vs Firmware method split.
-- Physical fan Max RPM / ZeroRpm / MinContinuous.
-- Temperature encoding `1..126` / `127` disabled.
-- ACTP discrete codes, power-mode battery mask, Windows `PERFBOOSTMODE` `0..6`.
-- `MaxPowerLimitWatts = 300` Core envelope (VRM/safety software ceiling — not RAPL bit-width).
+- Complete fan-control authority / absolute RPM `0..Max` on verified hardware.
+- Firmware Stage 11 immutable; Native transition `1..255`.
+- Absolute hyst/delay ceilings for load of legacy configs.
+- ACTP discrete codes, battery mode mask, `PERFBOOSTMODE` 0..6, `MaxPowerLimitWatts = 300`.
