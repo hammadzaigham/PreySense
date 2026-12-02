@@ -96,17 +96,22 @@ public class NativeEcFanTableTests
         Assert.IsNotNull(backend);
         Assert.IsTrue(backend.IsInitialized);
 
-        var identity = new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08");
+        var probe = new PreySense.Core.Diagnostics.SystemHardwareDiagnosticsProbe();
+        var identity = new FanReferenceIdentity(probe.ReadModel(), EcVersion: probe.ReadEcFirmwareVersion());
         Assert.IsTrue(NativeEcFanTableController.IsSupportedHardware(backend, identity, out string detail), detail);
+        Assert.IsTrue(backend.TryReadIteEcXramByte(0x054E, out byte variantSelector, out detail), detail);
+        int variantBit = variantSelector & 1;
         Assert.IsTrue(backend.TryReadIteEcXramByte(NativeEcFanTableController.FanmAddress, out byte fanm, out detail), detail);
         Assert.IsTrue(backend.TryReadIteEcXramByte(NativeEcFanTableController.FanStageAddress, out byte stage, out detail), detail);
         Assert.IsLessThan(11, (int)stage);
 
         byte wmiMode = fanm switch { 0 => 5, 1 => 4, 2 => 1, 3 => 0, 4 => 6, _ => 1 };
-        var factory = FactoryFanReference.GetTable(wmiMode, 0);
+        var factory = FactoryFanReference.GetTable(wmiMode, variantBit);
 
         byte[] origBytes = new byte[132];
         Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, origBytes, out detail), detail);
+        if (!origBytes.SequenceEqual(NativeEcFanTableController.EncodeFactoryTable(factory)))
+            Assert.Inconclusive("The live table must match the factory baseline before applying a test curve.");
         PreySense.Core.Hardware.EcDiagnosticsReader.TryReadFanRpmsEram(backend, "Predator PHN16S-71", out int beforeCpu, out int beforeGpu);
 
         try
@@ -147,10 +152,10 @@ public class NativeEcFanTableTests
         }
         finally
         {
-            Assert.IsTrue(NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(backend, identity, 0, out string restoreDetail), restoreDetail);
+            Assert.IsTrue(NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(backend, identity, variantBit, out string restoreDetail), restoreDetail);
             byte[] restored = new byte[132];
             Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, restored, out _));
-            CollectionAssert.AreEqual(NativeEcFanTableController.EncodeFactoryTable(factory), restored,
+            CollectionAssert.AreEqual(origBytes, restored,
                 "Expected exact 132-byte restoration to the immutable factory reference.");
         }
     }
