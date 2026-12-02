@@ -1963,4 +1963,10 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Native_Falling_Temperature" xml:space="preserve">
     <value>Descente</value>
   </data>
+  <data name="Cooling_Boost" xml:space="preserve">
+    <value>Renfort de refroidissement</value>
+  </data>
+  <data name="Fan_Estimated_Targets_Format" xml:space="preserve">
+    <value>Estimation — CPU: {0:N0} RPM · GPU: {1:N0} RPM</value>
+  </data>
 </root>

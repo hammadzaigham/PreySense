@@ -1963,4 +1963,10 @@
   <data name="Native_Falling_Temperature" xml:space="preserve">
     <value>降温</value>
   </data>
+  <data name="Cooling_Boost" xml:space="preserve">
+    <value>散热增量</value>
+  </data>
+  <data name="Fan_Estimated_Targets_Format" xml:space="preserve">
+    <value>估算 — CPU: {0:N0} RPM · GPU: {1:N0} RPM</value>
+  </data>
 </root>

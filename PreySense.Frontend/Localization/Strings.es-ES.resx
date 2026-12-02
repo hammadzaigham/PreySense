@@ -1963,4 +1963,10 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Native_Falling_Temperature" xml:space="preserve">
     <value>Bajada</value>
   </data>
+  <data name="Cooling_Boost" xml:space="preserve">
+    <value>Refuerzo de refrigeración</value>
+  </data>
+  <data name="Fan_Estimated_Targets_Format" xml:space="preserve">
+    <value>Estimación — CPU: {0:N0} RPM · GPU: {1:N0} RPM</value>
+  </data>
 </root>

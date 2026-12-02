@@ -13,6 +13,27 @@ public sealed class FanZeroRpmAnchorTests
 {
     [TestMethod]
     [TestCategory("UI")]
+    public void ZeroBoostAnchorKeepsEstimatedFactoryRpm()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            var graph = new WpfFanCurveControl
+            {
+                UseRpmMode = true,
+                Temperatures = [50, 75],
+                Values = [2000, 4500],
+                RpmEvaluator = temp => temp < 60 ? 2000 : 2500
+            };
+            graph.SetPointValue(0, 6000);
+            Assert.AreEqual(2000, graph.Values[0]);
+            graph.Temperatures[0] = 65;
+            graph.SetPointValue(0, 0);
+            Assert.AreEqual(2500, graph.Values[0]);
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
     public void WpfFanCurveControl_LocksAnchorAtZeroRpm_AllowsHorizontalMovement_AndBlocksDelete()
     {
         WpfTestApplication.Invoke(() =>

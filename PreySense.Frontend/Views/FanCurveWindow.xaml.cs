@@ -340,8 +340,8 @@ public partial class FanCurveWindow : Window
         var table = ActiveFactoryTable;
         _softwarePoints = _profile.SoftwareCoolingPoints ?? _profile.CreateSoftwareCoolingDraft(table, UseSoftwareHybridAbsolute);
         _temperatureLabels = _softwarePoints.Select(point => SoftwareTemperature(point, _gpu)).ToArray();
-        _graphValues = _softwarePoints.Select((point, index) => index == 0 ? 0
-            : SoftwareGraphTarget(table, _temperatureLabels[index], point.CoolingPercent, _gpu)).ToArray();
+        _graphValues = _softwarePoints.Select((point, index) =>
+            SoftwareGraphTarget(table, _temperatureLabels[index], point.CoolingPercent, _gpu)).ToArray();
         Curve.UseRpmMode = table is not null;
         Curve.RestrictBelowFactory = false;
         Curve.MinYValue = 0;
@@ -371,13 +371,18 @@ public partial class FanCurveWindow : Window
             Curve.LeadInFactoryRpm = null;
             Curve.MaxEditableYValue = 0;
         }
-        Curve.RpmEvaluator = null;
+        Curve.RpmEvaluator = table is not null && !UseSoftwareHybridAbsolute
+            ? temperature => table.EstimateTargetRpmAtTemperature(temperature,
+                FanCurveFollower.EvaluateCoolingDemandAtTemperature(_softwarePoints, temperature, _gpu), _gpu)
+            : null;
         CurveLegendRow.Visibility = table is not null ? Visibility.Visible : Visibility.Collapsed;
         LegacyCoolingNote.Visibility = _profile.SoftwareCoolingPoints is null ? Visibility.Visible : Visibility.Collapsed;
         Curve.Temperatures = _temperatureLabels;
         Curve.Values = _graphValues;
         Curve.BoostValues = _softwarePoints.Select(point => point.CoolingPercent).ToArray();
-        Curve.LeadInDuty = 0;
+        Curve.LeadInDuty = table is not null && !UseSoftwareHybridAbsolute
+            ? table.FactoryTargetRpm(0, _gpu)
+            : 0;
         Curve.SelectedIndex = previousIndex >= 0 && previousIndex < _softwarePoints.Count
             ? previousIndex : (_softwarePoints.Count > 0 ? 0 : -1);
         Curve.InvalidateVisual();
@@ -392,7 +397,7 @@ public partial class FanCurveWindow : Window
         int previousTemperature = SoftwareTemperature(point, _gpu);
         int temperature = _temperatureLabels[index];
         var table = ActiveFactoryTable;
-        int previousTarget = index == 0 ? 0 : SoftwareGraphTarget(table, previousTemperature, point.CoolingPercent, _gpu);
+        int previousTarget = SoftwareGraphTarget(table, previousTemperature, point.CoolingPercent, _gpu);
         int nextLevel = index > 0 && _graphValues[index] != previousTarget
             ? SoftwareLevelFromGraph(table, temperature, _graphValues[index]) : point.CoolingPercent;
         if (temperature == previousTemperature && nextLevel == point.CoolingPercent) return;
@@ -460,10 +465,12 @@ public partial class FanCurveWindow : Window
         SetSoftwareTriggerField(SoftwareGpuTemperatureRow, true);
         RowDuty.IsValueEnabled = index > 0;
         RowDuty.Value = point.CoolingPercent;
+        RowDuty.Title = LocalizationService.Get(UseSoftwareHybridAbsolute ? "Cooling_Level" : "Cooling_Boost");
         var table = ActiveFactoryTable;
-        SoftwareTargetReadings.Text = table is null ? string.Empty : LocalizationService.Format("Fan_Targets_Format",
-            index == 0 ? 0 : SoftwareGraphTarget(table, point.CpuTempC, point.CoolingPercent, false),
-            index == 0 ? 0 : SoftwareGraphTarget(table, point.GpuTempC, point.CoolingPercent, true));
+        SoftwareTargetReadings.Text = table is null ? string.Empty : LocalizationService.Format(
+            UseSoftwareHybridAbsolute ? "Fan_Targets_Format" : "Fan_Estimated_Targets_Format",
+            SoftwareGraphTarget(table, point.CpuTempC, point.CoolingPercent, false),
+            SoftwareGraphTarget(table, point.GpuTempC, point.CoolingPercent, true));
         _loading = false;
         UpdateEditor();
 

@@ -39,7 +39,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
     public static readonly DependencyProperty LockFirstPointAtZeroProperty = DependencyProperty.Register(
         nameof(LockFirstPointAtZero), typeof(bool), typeof(WpfFanCurveControl),
         new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
-    /// <summary>When true, index 0 is a permanent 0 RPM activation anchor (horizontal drag only, no delete).</summary>
+    /// <summary>When true, index 0 is a permanent zero-demand anchor (horizontal drag only, no delete).</summary>
     public bool LockFirstPointAtZero { get => (bool)GetValue(LockFirstPointAtZeroProperty); set => SetValue(LockFirstPointAtZeroProperty, value); }
 
     public Func<int, int>? RpmEvaluator { get; set; }
@@ -569,7 +569,9 @@ public sealed class WpfFanCurveControl : FrameworkElement
         if (index < 0 || index >= Values.Length) return;
         if (LockFirstPointAtZero && index == 0)
         {
-            Values[0] = 0;
+            Values[0] = UseRpmMode && RpmEvaluator is { } evaluate && Temperatures.Length > 0
+                ? evaluate(Temperatures[0])
+                : 0;
             return;
         }
         int editableMax = EditableMaxYValue;

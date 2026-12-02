@@ -1963,4 +1963,10 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Native_Falling_Temperature" xml:space="preserve">
     <value>Düşme</value>
   </data>
+  <data name="Cooling_Boost" xml:space="preserve">
+    <value>Soğutma takviyesi</value>
+  </data>
+  <data name="Fan_Estimated_Targets_Format" xml:space="preserve">
+    <value>Tahmini — CPU: {0:N0} RPM · GPU: {1:N0} RPM</value>
+  </data>
 </root>

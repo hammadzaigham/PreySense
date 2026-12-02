@@ -118,6 +118,7 @@ public static class Strings
     public static string Columns => Get(nameof(Columns));
     public static string Configure => Get(nameof(Configure));
     public static string CoolBoost => Get(nameof(CoolBoost));
+    public static string Cooling_Boost => Get(nameof(Cooling_Boost));
     public static string Cooling_Level => Get(nameof(Cooling_Level));
     public static string Copied_to_Clipboard => Get(nameof(Copied_to_Clipboard));
     public static string Copy_Report => Get(nameof(Copy_Report));
@@ -278,6 +279,7 @@ public static class Strings
     public static string Fan_Control => Get(nameof(Fan_Control));
     public static string Fan_Cpu_Trigger => Get(nameof(Fan_Cpu_Trigger));
     public static string Fan_Custom_Level => Get(nameof(Fan_Custom_Level));
+    public static string Fan_Estimated_Targets_Format => Get(nameof(Fan_Estimated_Targets_Format));
     public static string Fan_Factory_Curve_Unavailable => Get(nameof(Fan_Factory_Curve_Unavailable));
     public static string Fan_Gpu_Trigger => Get(nameof(Fan_Gpu_Trigger));
     public static string Fan_Method_NativeEc => Get(nameof(Fan_Method_NativeEc));

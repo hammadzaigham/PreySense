@@ -1959,4 +1959,10 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Native_Falling_Temperature" xml:space="preserve">
     <value>Fall</value>
   </data>
+  <data name="Cooling_Boost" xml:space="preserve">
+    <value>Cooling boost</value>
+  </data>
+  <data name="Fan_Estimated_Targets_Format" xml:space="preserve">
+    <value>Estimated — CPU: {0:N0} RPM · GPU: {1:N0} RPM</value>
+  </data>
 </root>
