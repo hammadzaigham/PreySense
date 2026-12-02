@@ -91,7 +91,7 @@ Normalized capability matrix using the 5-state taxonomy (`supported`, `unsupport
 | --- | --- | --- |
 | `adapters` | `Win32_VideoController` | All display adapters, PCI VEN/DEV/SUBSYS/REV, driver version, VRAM, and refresh bounds. |
 | `nvpcf` | `Win32_PnPEntity` (`NVDA0820`) + `Win32_SystemDriver` (`nvpcf`) | NVIDIA Platform Controllers and Framework (Dynamic Boost) availability. |
-| `nvidiaSmi` | `nvidia-smi.exe` (if installed) | GPU name, vBIOS version, driver version, current/default/min/max power limits, and P-state. |
+| `nvidiaSmi` | `nvidia-smi.exe` (if installed) | GPU name, VBIOS version with hyphen-separated bytes, driver version, enforced/default/min/max power limits, and P-state. |
 | `muxDds` | `AcerGamingFunction.GetGamingMiscSetting(2)` | Hardware MUX / NVIDIA DDS capability status. |
 
 ### `display.json`

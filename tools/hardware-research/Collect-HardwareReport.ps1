@@ -1131,7 +1131,17 @@ try {
                     $enforcedOk = $LASTEXITCODE -eq 0 -and $enforced
                     $GpuReport.nvidiaSmi = [ordered]@{
                         status = 'supported'
-                        data   = @($smiOut | ForEach-Object { $_.ToString().Trim() })
+                        data   = @($smiOut | ForEach-Object {
+                            # NVIDIA uses five hexadecimal byte groups. Normalize just the
+                            # VBIOS column so numeric groups cannot be mistaken for an IPv4 address.
+                            $row = $_.ToString().Trim()
+                            $columns = $row -split ',\s*', 3
+                            if ($columns.Count -eq 3 -and $columns[1] -match '^(?:[0-9A-Fa-f]{2}\.){4}[0-9A-Fa-f]{2}$') {
+                                $columns[1] = $columns[1].Replace('.', '-')
+                                $row = $columns -join ', '
+                            }
+                            $row
+                        })
                         enforcedPowerLimit = [ordered]@{
                             status = if ($enforcedOk) { 'queried' } else { 'unavailable' }
                             data   = if ($enforcedOk) { @($enforced | ForEach-Object { $_.ToString().Trim() }) } else { @() }
