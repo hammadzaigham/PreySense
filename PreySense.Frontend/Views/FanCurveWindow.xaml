@@ -86,16 +86,16 @@
                             <StackPanel.Resources>
                                 <Thickness x:Key="StandardRowMargin">0</Thickness>
                             </StackPanel.Resources>
+                            <controls:LabeledTabSwitcher x:Name="NativeFanTabs" Margin="{StaticResource StandardSectionMargin}"
+                                LeftText="{loc:Translate CPU_Fan}" RightText="{loc:Translate GPU_Fan}"
+                                LeftIcon="{StaticResource Lucide.Cpu}" RightIcon="{StaticResource Lucide.CircuitBoard}"
+                                ToolTip="{loc:Translate Native_Coupled_Note}" SelectionChanged="NativeFanTab_Changed" AutomationProperties.AutomationId="Fans.FirmwareFanTabs"/>
                             <Grid Margin="0,0,0,4">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
-                                    <Ellipse Width="6" Height="6" Fill="{DynamicResource AccentBrush}" Margin="0,0,4,0"/>
-                                    <TextBlock Text="CPU" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource AccentBrush}" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                                    <Rectangle Width="6" Height="6" Fill="{DynamicResource WarningTextBrush}" Margin="0,0,4,0"/>
-                                    <TextBlock Text="GPU" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource WarningTextBrush}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Line X1="0" Y1="6" X2="12" Y2="6" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.5" StrokeDashArray="3,2" VerticalAlignment="Center" Margin="0,0,5,0"/>
                                     <TextBlock Text="{loc:Translate Factory}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                                 </StackPanel>
@@ -108,25 +108,29 @@
                                     <controls:ThemedIcon Data="{StaticResource Lucide.Minus}" Width="14" Height="14"/>
                                 </Button>
                             </Grid>
-                            <controls:NativeFanStageGraph x:Name="NativeStageGraph" Height="260" Margin="0,0,0,4"
+                            <controls:NativeFanStageGraph x:Name="NativeStageGraph" Height="360" Margin="0,0,0,4"
                                                           AutomationProperties.Name="{loc:Translate Fan_Method_NativeEc}"/>
-                            <UniformGrid Columns="2">
-                                <controls:SettingValueRow x:Name="NativeCpuTemperatureRow" Title="{loc:Translate Native_Cpu_Rise}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30"
-                                                         CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" Margin="0,0,12,4"/>
-                                <controls:SettingValueRow x:Name="NativeGpuTemperatureRow" Title="{loc:Translate Native_Gpu_Rise}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30"
+                            <StackPanel>
+                                <controls:SettingValueRow x:Name="NativeCpuTemperatureRow" Title="{loc:Translate Temp}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30"
                                                          CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" Margin="0,0,0,4"/>
-                                <controls:SettingValueRow x:Name="NativeCpuTargetRow" Title="{loc:Translate Native_Cpu_Rpm}" Minimum="0" Unit="RPM" UnitWidth="30"
-                                                         CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" Margin="0,0,12,4"/>
-                                <controls:SettingValueRow x:Name="NativeGpuTargetRow" Title="{loc:Translate Native_Gpu_Rpm}" Minimum="0" Unit="RPM" UnitWidth="30"
+                                <controls:SettingValueRow x:Name="NativeGpuTemperatureRow" Visibility="Collapsed" Title="{loc:Translate Temp}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30"
                                                          CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" Margin="0,0,0,4"/>
-                            </UniformGrid>
+                                <controls:SettingValueRow x:Name="NativeCpuTargetRow" Title="{loc:Translate Target_RPM}" Minimum="0" Unit="RPM" UnitWidth="30"
+                                                         CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" Margin="0,0,0,4"/>
+                                <controls:SettingValueRow x:Name="NativeGpuTargetRow" Visibility="Collapsed" Title="{loc:Translate Target_RPM}" Minimum="0" Unit="RPM" UnitWidth="30"
+                                                         CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" Margin="0,0,0,4"/>
+                            </StackPanel>
                             <Grid Margin="0,0,0,6">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="NativeSelectedStageText" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold"/>
-                                <ToggleButton x:Name="NativeLinkedTargets" Grid.Column="1" IsChecked="True"
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center"
+                                            ToolTip="{loc:Translate Native_Coupled_Note}">
+                                    <TextBlock x:Name="NativeSelectedStageText" FontWeight="SemiBold"/>
+                                    <TextBlock x:Name="NativeActiveStageText" Margin="12,0,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                </StackPanel>
+                                <ToggleButton x:Name="NativeLinkedTargets" Grid.Column="1"
                                               Width="30" Height="28" Margin="0" VerticalAlignment="Center"
                                               Foreground="{DynamicResource TextMutedBrush}"
                                               Checked="NativeLinkedTargets_Changed"

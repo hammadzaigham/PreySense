@@ -220,7 +220,7 @@ namespace PreySense.Frontend.ViewModels
         {
             try
             {
-                var state = ReadGpuDisplayState();
+                var state = ReadGpuDisplayState(passive: true);
                 ApplyGpuDisplayState(state.biosDiscrete, state.dds, state.nvidiaDisabled);
             }
             catch { }
@@ -233,7 +233,7 @@ namespace PreySense.Frontend.ViewModels
             var gpuTask = Task.Run(() =>
             {
                 using var gpuLease = HardwareOperationGate.TryEnterTelemetry();
-                return gpuLease == null ? ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)?)null : ReadGpuDisplayState();
+                return gpuLease == null ? ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)?)null : ReadGpuDisplayState(passive: true);
             });
             var refreshTask = Task.Run(() =>
             {

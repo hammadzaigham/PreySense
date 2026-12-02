@@ -114,6 +114,7 @@ namespace PreySense.Core.Services
 
         private Gpu.DdsDisplayMode _mockDdsMode = Gpu.DdsDisplayMode.Automatic;
         public bool IsDdsAvailable => true;
+        public bool IsNvidiaGpuAwake() => true;
         public bool IsDdsSupported() => true;
         public Gpu.DdsStatus? GetDdsStatus() => new Gpu.DdsStatus(
             IsSupported: true,

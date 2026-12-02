@@ -25,7 +25,7 @@ namespace PreySense.Core.Configuration
         public bool? CoolBoostEnabled { get; set; }
 
         [JsonPropertyOrder(6)]
-        public bool FirmwareLinkedTargets { get; set; } = true;
+        public bool FirmwareLinkedTargets { get; set; }
 
         [JsonPropertyOrder(7)]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

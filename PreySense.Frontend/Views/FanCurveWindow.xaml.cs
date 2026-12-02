@@ -170,6 +170,10 @@ public partial class FanCurveWindow : Window
         CpuFanReading.Text = readings.CpuFan;
         GpuTemperatureReading.Text = readings.GpuTemperature;
         GpuFanReading.Text = readings.GpuFan;
+        NativeStageGraph.SetActiveStage(snapshot.NativeFanStage);
+        NativeActiveStageText.Text = snapshot.NativeFanStage is int stage
+            ? LocalizationService.Format("Native_Active_Stage", stage)
+            : string.Empty;
     }
 
     private void SaveDraft()

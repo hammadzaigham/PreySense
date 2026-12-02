@@ -150,7 +150,7 @@ namespace PreySense.Frontend.ViewModels
                 GpuMuxModeName = "dGPU Only";
         }
 
-        private (bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled) ReadGpuDisplayState()
+        private (bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled) ReadGpuDisplayState(bool passive)
         {
             try
             {
@@ -164,6 +164,10 @@ namespace PreySense.Frontend.ViewModels
 
             bool? disabled = _hw.ReadNvidiaDisplayDisabled();
             if (disabled == true) return (false, null, true);
+            // Checking DDS availability itself initializes NvCpl. Only do so passively in D0.
+            if (passive && !_hw.IsNvidiaGpuAwake())
+                return (false, _lastDdsStatus, disabled);
+
             DdsStatus? dds = ReadLiveDdsStatus();
             bool? effectiveDisabled = HasKnownDdsSelection(dds) || dds?.IsSupported == true || _wasDdsSupported == true
                 ? disabled
@@ -217,7 +221,7 @@ namespace PreySense.Frontend.ViewModels
             {
                 var (biosDiscrete, dds, nvidiaDisabled, biosMuxSupported) = await Task.Run(() =>
                 {
-                    var state = ReadGpuDisplayState();
+                    var state = ReadGpuDisplayState(passive: false);
                     bool? muxSupported = _isBiosMuxSupported;
                     if (muxSupported == null)
                     {
@@ -744,7 +748,7 @@ namespace PreySense.Frontend.ViewModels
             try
             {
                 using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
-                var current = await Task.Run(ReadGpuDisplayState);
+                var current = await Task.Run(() => ReadGpuDisplayState(passive: false));
                 if (current.biosDiscrete || current.nvidiaDisabled != false || !HasKnownDdsSelection(current.dds))
                 {
                     DiagnosticMessage = "iGPU Only requires a working NVIDIA Advanced Optimus connection.";

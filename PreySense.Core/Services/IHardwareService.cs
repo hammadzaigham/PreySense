@@ -107,6 +107,7 @@ namespace PreySense.Core.Services
 
         // NVIDIA Advanced Optimus (Dynamic Display Switch / DDS - Reboot-Free)
         bool IsDdsAvailable { get; }
+        bool IsNvidiaGpuAwake() => false;
         void RefreshGpuAdapter() { }
         bool TryRefreshGpuAdapter() { RefreshGpuAdapter(); return true; }
         bool? ReadNvidiaDisplayDisabled() => null;

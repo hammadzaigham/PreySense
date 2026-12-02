@@ -12,6 +12,37 @@ namespace PreySense.Tests;
 public class GpuCapabilityDetectionTests
 {
     [TestMethod]
+    public async Task MainViewModel_PassiveRefreshSkipsSleepingGpu_AndExplicitRefreshStillDiscoversIt()
+    {
+        var hw = new CapabilityProbeHardware(
+            biosMuxMode: 1,
+            isDdsAvailable: true,
+            ddsStatus: new DdsStatus(true, false, DdsActiveMux.Optimus, 0, 0),
+            nvidiaDisabled: false) { GpuAwake = false };
+        var vm = CreateViewModel(hw);
+
+        await vm.RefreshDisplayAndDdsStateAsync();
+        Assert.AreEqual(0, hw.DdsAvailabilityReads);
+        Assert.AreEqual(0, hw.DdsStatusReads);
+        Assert.IsNull(vm.IsDdsHardwareSupported);
+        Assert.IsTrue(vm.IsOptimusTileEnabled);
+
+        await vm.RefreshGpuCapabilitiesAsync();
+        Assert.AreEqual(1, hw.DdsAvailabilityReads);
+        Assert.AreEqual(1, hw.DdsStatusReads);
+        Assert.IsTrue(vm.IsGpuOptimusActive);
+
+        await vm.RefreshDisplayAndDdsStateAsync();
+        Assert.AreEqual(1, hw.DdsStatusReads);
+        Assert.IsTrue(vm.IsGpuOptimusActive);
+
+        hw.GpuAwake = true;
+        await vm.RefreshDisplayAndDdsStateAsync();
+        Assert.AreEqual(2, hw.DdsStatusReads);
+        Assert.AreEqual(0, hw.DdsWrites);
+    }
+
+    [TestMethod]
     public void Evaluate_Pending_DisablesModesWithoutHiding()
     {
         var caps = GpuModeCapabilityEvaluator.Evaluate(
@@ -306,10 +337,21 @@ public class GpuCapabilityDetectionTests
         bool? nvidiaDisabled) : MockHardwareService, IHardwareService
     {
         public int DdsWrites { get; private set; }
+        public int DdsAvailabilityReads { get; private set; }
+        public int DdsStatusReads { get; private set; }
+        public bool GpuAwake { get; set; } = true;
+        public new bool IsNvidiaGpuAwake() => GpuAwake;
         public new int? GetGpuMuxMode() => biosMuxMode;
-        public new bool IsDdsAvailable => isDdsAvailable;
+        public new bool IsDdsAvailable
+        {
+            get { DdsAvailabilityReads++; return isDdsAvailable; }
+        }
         public new bool IsDdsSupported() => ddsStatus?.IsSupported ?? false;
-        public new DdsStatus? GetDdsStatus() => ddsStatus;
+        public new DdsStatus? GetDdsStatus()
+        {
+            DdsStatusReads++;
+            return ddsStatus;
+        }
         public bool? ReadNvidiaDisplayDisabled() => nvidiaDisabled;
         public new (bool Success, string Message) SetDdsMode(DdsDisplayMode mode)
         {

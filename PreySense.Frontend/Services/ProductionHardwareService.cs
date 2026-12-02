@@ -100,7 +100,7 @@ namespace PreySense.Frontend.Services
                     snapshot = snapshot with { GpuTemp = ecGpu };
             }
 
-            return snapshot;
+            return snapshot with { NativeFanStage = _cycleEcThermal?.FanStage };
         }
 
         private PreySense.Core.Hardware.EcThermalTelemetry? GetCycleEcThermal()
@@ -494,6 +494,7 @@ namespace PreySense.Frontend.Services
         }
 
         public bool IsDdsAvailable => NvidiaDdsService.Instance.IsAvailable;
+        public bool IsNvidiaGpuAwake() => DeviceHelper.GetDisplayDevicePowerState("VEN_10DE") == 1;
         public bool IsDdsSupported() => NvidiaDdsService.Instance.IsDdsSupported();
         public DdsStatus? GetDdsStatus() => NvidiaDdsService.Instance.GetStatus();
         public bool HasDdsBlockers() => NvidiaDdsService.Instance.HasBlockingApps();

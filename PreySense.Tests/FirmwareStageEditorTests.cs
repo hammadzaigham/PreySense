@@ -139,8 +139,8 @@ public class FirmwareStageEditorTests
                 Assert.IsNotNull(softwareSlider);
                 Assert.IsNotNull(delaySlider);
                 Assert.IsNotNull(linkedToggle);
-                Assert.IsTrue(linkedToggle.IsChecked.GetValueOrDefault(),
-                    "Firmware linked-target editing preference should be enabled by default.");
+                Assert.IsFalse(linkedToggle.IsChecked.GetValueOrDefault(),
+                    "Firmware linked-target editing should start off.");
                 Assert.IsTrue(IsLogicalDescendant(softwareSlider, softwarePanel));
                 Assert.IsTrue(IsLogicalDescendant(delaySlider, softwarePanel));
                 Assert.AreEqual(0d, softwareSlider.Minimum);
@@ -273,7 +273,7 @@ public class FirmwareStageEditorTests
 
     [TestMethod]
     [TestCategory("UI")]
-    public void NativeFanStageGraph_MouseDrag_DistinguishesCpuGpuAndOverlappingPoints()
+    public void NativeFanStageGraph_MouseDrag_UsesSelectedFanChannel()
     {
         WpfTestApplication.Invoke(() =>
         {
@@ -294,8 +294,9 @@ public class FirmwareStageEditorTests
             graph.StageDragged += (s, t, g, c, gp, d) => lastDrag = (s, t, g, c, gp, d);
 
             // Click and drag GPU point (at 48°C, 2600 RPM) without Shift
+            graph.IsGpu = true;
             Point gpuPos = graph.Position(stages[1], gpu: true);
-            Assert.IsTrue(graph.BeginDragAt(gpuPos, shiftPressed: false));
+            Assert.IsTrue(graph.BeginDragAt(gpuPos));
             Assert.IsTrue(graph.MoveDragTo(new Point(gpuPos.X + 20, gpuPos.Y - 30)));
             graph.EndDrag();
             Assert.IsNotNull(lastDrag);
@@ -307,8 +308,9 @@ public class FirmwareStageEditorTests
 
             // Click and drag CPU point (at 55°C, 2200 RPM) without Shift
             lastDrag = null;
+            graph.IsGpu = false;
             Point cpuPos = graph.Position(stages[1], gpu: false);
-            Assert.IsTrue(graph.BeginDragAt(cpuPos, shiftPressed: false));
+            Assert.IsTrue(graph.BeginDragAt(cpuPos));
             Assert.IsTrue(graph.MoveDragTo(new Point(cpuPos.X - 30, cpuPos.Y + 25)));
             graph.EndDrag();
             Assert.IsNotNull(lastDrag);
@@ -317,17 +319,18 @@ public class FirmwareStageEditorTests
             Assert.IsLessThan(55, lastDrag.Value.Temp);
             Assert.IsLessThan(0, lastDrag.Value.Delta);
 
-            // Overlapping stage 2 (75°C, 3600 RPM): without Shift selects CPU, with Shift selects GPU
+            // Identical coordinates still edit only the selected fan.
             Point overlapPos = graph.Position(stages[2], gpu: false);
             lastDrag = null;
-            Assert.IsTrue(graph.BeginDragAt(overlapPos, shiftPressed: false));
+            Assert.IsTrue(graph.BeginDragAt(overlapPos));
             Assert.IsTrue(graph.MoveDragTo(new Point(overlapPos.X + 20, overlapPos.Y - 20)));
             graph.EndDrag();
             Assert.IsNotNull(lastDrag);
             Assert.IsFalse(lastDrag.Value.Gpu);
 
+            graph.IsGpu = true;
             lastDrag = null;
-            Assert.IsTrue(graph.BeginDragAt(overlapPos, shiftPressed: true));
+            Assert.IsTrue(graph.BeginDragAt(overlapPos));
             Assert.IsTrue(graph.MoveDragTo(new Point(overlapPos.X + 20, overlapPos.Y - 20)));
             graph.EndDrag();
             Assert.IsNotNull(lastDrag);
@@ -368,6 +371,7 @@ public class FirmwareStageEditorTests
                 SetField(window, "_mode", (byte)1);
                 SetField(window, "_profile", profile);
                 var graph = (NativeFanStageGraph)window.FindName("NativeStageGraph")!;
+                var tabs = (LabeledTabSwitcher)window.FindName("NativeFanTabs")!;
                 var linkedToggle = (ToggleButton)window.FindName("NativeLinkedTargets")!;
                 var cpuTempRow = (SettingValueRow)window.FindName("NativeCpuTemperatureRow")!;
                 var gpuTempRow = (SettingValueRow)window.FindName("NativeGpuTemperatureRow")!;
@@ -382,7 +386,7 @@ public class FirmwareStageEditorTests
                 linkedToggle.IsChecked = true;
                 var plot1 = FanCurveWindow.NativePlot(stages, table)[1];
                 Point cpuStart = graph.Position(plot1, gpu: false);
-                Assert.IsTrue(graph.BeginDragAt(cpuStart, shiftPressed: false));
+                Assert.IsTrue(graph.BeginDragAt(cpuStart));
                 Assert.IsTrue(graph.MoveDragTo(new Point(cpuStart.X + 30, cpuStart.Y - 30)));
                 graph.EndDrag();
 
@@ -400,8 +404,11 @@ public class FirmwareStageEditorTests
                 int prevCpuRpm = stages[1].CpuTargetRpm;
                 int prevGpuRpm = stages[1].GpuTargetRpm;
                 var plotAfterCpu = FanCurveWindow.NativePlot(stages, table)[1];
+                tabs.SelectedIndex = 1;
+                Assert.AreEqual(Visibility.Collapsed, cpuTempRow.Visibility);
+                Assert.AreEqual(Visibility.Visible, gpuTempRow.Visibility);
                 Point gpuStart = graph.Position(plotAfterCpu, gpu: true);
-                Assert.IsTrue(graph.BeginDragAt(gpuStart, shiftPressed: false));
+                Assert.IsTrue(graph.BeginDragAt(gpuStart));
                 Assert.IsTrue(graph.MoveDragTo(new Point(gpuStart.X + 25, gpuStart.Y - 25)));
                 graph.EndDrag();
 
@@ -421,7 +428,7 @@ public class FirmwareStageEditorTests
                 int gpuRpmBeforeUnlinked = stages[1].GpuTargetRpm;
                 var plotBeforeUnlinkedGpu = FanCurveWindow.NativePlot(stages, table)[1];
                 Point gpuUnlinkedStart = graph.Position(plotBeforeUnlinkedGpu, gpu: true);
-                Assert.IsTrue(graph.BeginDragAt(gpuUnlinkedStart, shiftPressed: false));
+                Assert.IsTrue(graph.BeginDragAt(gpuUnlinkedStart));
                 Assert.IsTrue(graph.MoveDragTo(new Point(gpuUnlinkedStart.X - 25, gpuUnlinkedStart.Y + 25)));
                 graph.EndDrag();
 
@@ -436,8 +443,11 @@ public class FirmwareStageEditorTests
                 int cpuRiseBeforeUnlinked = stages[0].CpuRiseC;
                 int cpuRpmBeforeUnlinked = stages[1].CpuTargetRpm;
                 var plotBeforeUnlinkedCpu = FanCurveWindow.NativePlot(stages, table)[1];
+                tabs.SelectedIndex = 0;
+                Assert.AreEqual(Visibility.Visible, cpuRpmRow.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, gpuRpmRow.Visibility);
                 Point cpuUnlinkedStart = graph.Position(plotBeforeUnlinkedCpu, gpu: false);
-                Assert.IsTrue(graph.BeginDragAt(cpuUnlinkedStart, shiftPressed: false));
+                Assert.IsTrue(graph.BeginDragAt(cpuUnlinkedStart));
                 Assert.IsTrue(graph.MoveDragTo(new Point(cpuUnlinkedStart.X - 25, cpuUnlinkedStart.Y + 25)));
                 graph.EndDrag();
 
@@ -458,7 +468,7 @@ public class FirmwareStageEditorTests
                 // 6. Protected/baseline stages (Stage == -1 or index >= stages.Count) cannot be dragged
                 var baselinePlot = FanCurveWindow.NativePlot(stages, table)[0];
                 Assert.AreEqual(-1, baselinePlot.Stage);
-                Assert.IsFalse(graph.BeginDragAt(graph.Position(baselinePlot, gpu: false), shiftPressed: false));
+                Assert.IsFalse(graph.BeginDragAt(graph.Position(baselinePlot, gpu: false)));
                 var protectedBefore = (stages[^1].CpuRiseC, stages[^1].GpuRiseC, stages[^1].CpuTargetRpm, stages[^1].GpuTargetRpm);
                 window.DragNativeStage(stages.Count, 99, gpu: false, stages[^1].CpuTargetRpm, stages[^1].GpuTargetRpm, 500);
                 Assert.AreEqual(protectedBefore, (stages[^1].CpuRiseC, stages[^1].GpuRiseC, stages[^1].CpuTargetRpm, stages[^1].GpuTargetRpm));

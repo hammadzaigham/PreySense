@@ -138,13 +138,13 @@ public class FanCurveStorageTests
     }
 
     [TestMethod]
-    public void FirmwareLinkedTargets_DefaultsTrueAndPersistsGlobally()
+    public void FirmwareLinkedTargets_DefaultsFalseAndPersistsGlobally()
     {
         var service = ConfigurationService.Instance;
         var original = service.GetCurrent().Fans.Clone();
         try
         {
-            Assert.IsTrue(new FanConfig().FirmwareLinkedTargets);
+            Assert.IsFalse(new FanConfig().FirmwareLinkedTargets);
             service.Update(config => config.Fans.FirmwareLinkedTargets = false);
             service.Flush();
             Assert.IsFalse(service.GetCurrent().Fans.FirmwareLinkedTargets);

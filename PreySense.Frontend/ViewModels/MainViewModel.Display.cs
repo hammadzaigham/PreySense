@@ -101,7 +101,7 @@ namespace PreySense.Frontend.ViewModels
 
             var result = await Task.Run(() =>
             {
-                var (biosDiscrete, dds, nvidiaDisabled) = ReadGpuDisplayState();
+                var (biosDiscrete, dds, nvidiaDisabled) = ReadGpuDisplayState(passive: true);
 
                 System.Collections.Generic.List<int>? supportedRates = null;
                 int currentRate = 0;

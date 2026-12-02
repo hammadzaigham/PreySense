@@ -67,7 +67,8 @@ public readonly record struct TelemetrySnapshot(
     ulong? CpuThrottleReasons = null,
     BatteryPowerReading? BatteryPower = null,
     double? BatteryTemperatureC = null,
-    bool? HybridPowerThrottled = null)
+    bool? HybridPowerThrottled = null,
+    int? NativeFanStage = null)
 {
     public long EffectiveThermalTicks => ThermalTimestampTicks > 0 ? ThermalTimestampTicks : TimestampTicks;
 
@@ -540,7 +541,8 @@ public static class TelemetryCoordinator
                             {
                                 long now = _customTimestampProvider != null ? _customTimestampProvider() : Stopwatch.GetTimestamp();
                                 snapshot = _currentSnapshot.ExpireFullTelemetryIfStale(now, StaleSnapshotSeconds, _customTimestampProvider)
-                                    .WithFanTemperatures(snapshot.CpuTemp, snapshot.GpuTemp, snapshot.EffectiveThermalTicks);
+                                    .WithFanTemperatures(snapshot.CpuTemp, snapshot.GpuTemp, snapshot.EffectiveThermalTicks) with
+                                    { NativeFanStage = snapshot.NativeFanStage };
                             }
                         }
                     }

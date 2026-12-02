@@ -54,7 +54,8 @@ public partial class MainViewModel
         bool knownSupported = _hasKnownGpuPowerCapSupport
             || IsGpuProfileTuningAvailable
             || hasSavedOverride
-            || (_hw is not null && (_hw.IsDdsAvailable || _hw.IsBiosDiscreteGpuActive));
+            || _isDdsAvailable == true
+            || IsBiosDiscreteGpuActive;
 
         return knownSupported ? GpuPowerLimitAvailability.Unavailable : GpuPowerLimitAvailability.Unsupported;
     }

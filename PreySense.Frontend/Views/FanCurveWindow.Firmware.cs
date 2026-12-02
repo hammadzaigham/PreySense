@@ -48,11 +48,22 @@ public partial class FanCurveWindow
         return points;
     }
 
+    private void NativeFanTab_Changed(object sender, RoutedEventArgs e)
+    {
+        if (NativeStageGraph is null) return;
+        CommitNativeFields();
+        SyncNativeStageEditor();
+    }
+
     private void SyncNativeStageEditor() => SyncNativeStageEditor(ActiveFactoryTable);
 
     private void SyncNativeStageEditor(FactoryFanTable? factory)
     {
         if (NativeStageGraph is null) return;
+        bool gpu = NativeFanTabs.SelectedIndex == 1;
+        NativeStageGraph.IsGpu = gpu;
+        NativeCpuTemperatureRow.Visibility = NativeCpuTargetRow.Visibility = gpu ? Visibility.Collapsed : Visibility.Visible;
+        NativeGpuTemperatureRow.Visibility = NativeGpuTargetRow.Visibility = gpu ? Visibility.Visible : Visibility.Collapsed;
         var stages = _profile.NativeStages;
         var authority = VerifiedFanAuthority;
         int authorityMaxCpu = authority.SelectableMaxCpuRpm > 0 ? authority.SelectableMaxCpuRpm : factory?.MaxCpuRpm ?? 0;
@@ -64,7 +75,7 @@ public partial class FanCurveWindow
         NativeStageGraph.Update(
             canEdit ? NativePlot(stages!, factory!) : [],
             canEdit ? NativePlot(FanCurveProfile.CreateDefaultNativeStages(factory), factory!) : [],
-            factory is null ? 1 : Math.Max(authorityMaxCpu, authorityMaxGpu),
+            factory is null ? 1 : gpu ? authorityMaxGpu : authorityMaxCpu,
             _selectedNativeStage);
         NativeStageGraph.IsEnabled = canEdit;
         NativeSelectedStageText.Text = _selectedNativeStage > 0 ? LocalizationService.Format("Native_Stage_Row_Format", _selectedNativeStage) : string.Empty;
@@ -210,7 +221,7 @@ public partial class FanCurveWindow
     private void AddNativeStage(int temperature)
     {
         if (_applying || ActiveFactoryTable is not { } factory || _profile.NativeStages is not { } stages) return;
-        int inserted = InsertNativeStage(stages, factory, gpu: false, temperature,
+        int inserted = InsertNativeStage(stages, factory, NativeStageGraph.IsGpu, temperature,
             _profile.NativeHysteresisCelsius, _profile.NativeTransitionCounter);
         if (inserted < 0) return;
         _selectedNativeStage = inserted;
