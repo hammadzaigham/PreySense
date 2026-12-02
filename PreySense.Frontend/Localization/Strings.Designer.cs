@@ -69,6 +69,7 @@ public static class Strings
     public static string Aurora => Get(nameof(Aurora));
     public static string Aurora_Drift => Get(nameof(Aurora_Drift));
     public static string Auto => Get(nameof(Auto));
+    public static string Automatic => Get(nameof(Automatic));
     public static string Automatic_Artwork => Get(nameof(Automatic_Artwork));
     public static string BIOS_Version => Get(nameof(BIOS_Version));
     public static string Background => Get(nameof(Background));
@@ -211,14 +212,14 @@ public static class Strings
     public static string Diag_NativeFanControl => Get(nameof(Diag_NativeFanControl));
     public static string Diag_On => Get(nameof(Diag_On));
     public static string Diag_PercentageBoost => Get(nameof(Diag_PercentageBoost));
+    public static string Diag_Pl1Sustained => Get(nameof(Diag_Pl1Sustained));
+    public static string Diag_Pl2Peak => Get(nameof(Diag_Pl2Peak));
     public static string Diag_Section_BatteryAc => Get(nameof(Diag_Section_BatteryAc));
     public static string Diag_Section_CpuPower => Get(nameof(Diag_Section_CpuPower));
     public static string Diag_Section_FansThermal => Get(nameof(Diag_Section_FansThermal));
     public static string Diag_Section_GpuDisplay => Get(nameof(Diag_Section_GpuDisplay));
     public static string Diag_Section_LightingEc => Get(nameof(Diag_Section_LightingEc));
     public static string Diag_SeparateRgb => Get(nameof(Diag_SeparateRgb));
-    public static string Diag_Pl1Sustained => Get(nameof(Diag_Pl1Sustained));
-    public static string Diag_Pl2Peak => Get(nameof(Diag_Pl2Peak));
     public static string Diag_Software => Get(nameof(Diag_Software));
     public static string Diag_Source => Get(nameof(Diag_Source));
     public static string Diag_Supported => Get(nameof(Diag_Supported));
@@ -271,6 +272,7 @@ public static class Strings
     public static string Failed_to_launch_game => Get(nameof(Failed_to_launch_game));
     public static string Fall => Get(nameof(Fall));
     public static string Fan_Control => Get(nameof(Fan_Control));
+    public static string Fan_Factory_Curve_Unavailable => Get(nameof(Fan_Factory_Curve_Unavailable));
     public static string Fan_Method_NativeEc => Get(nameof(Fan_Method_NativeEc));
     public static string Fan_Method_Software => Get(nameof(Fan_Method_Software));
     public static string Fan_Mode => Get(nameof(Fan_Mode));
@@ -294,6 +296,7 @@ public static class Strings
     public static string Game_Configuration => Get(nameof(Game_Configuration));
     public static string Game_Configuration_Open_Failed => Get(nameof(Game_Configuration_Open_Failed));
     public static string Game_Detection => Get(nameof(Game_Detection));
+    public static string Game_Executable => Get(nameof(Game_Executable));
     public static string Game_Folder_Unavailable => Get(nameof(Game_Folder_Unavailable));
     public static string Game_Launch_Cancelled => Get(nameof(Game_Launch_Cancelled));
     public static string Game_Launcher => Get(nameof(Game_Launcher));
@@ -355,6 +358,7 @@ public static class Strings
     public static string Launch_Arguments => Get(nameof(Launch_Arguments));
     public static string Launch_Options => Get(nameof(Launch_Options));
     public static string Launch_Target => Get(nameof(Launch_Target));
+    public static string Launch_and_Detection_Settings => Get(nameof(Launch_and_Detection_Settings));
     public static string Launch_targets_filter => Get(nameof(Launch_targets_filter));
     public static string Launched_0 => Get(nameof(Launched_0));
     public static string Launching => Get(nameof(Launching));
@@ -638,6 +642,7 @@ public static class Strings
     public static string UsbC_Contract_Details => Get(nameof(UsbC_Contract_Details));
     public static string UsbC_Contract_Unavailable => Get(nameof(UsbC_Contract_Unavailable));
     public static string UsbC_Power_Delivery => Get(nameof(UsbC_Power_Delivery));
+    public static string Use_Game_Executable => Get(nameof(Use_Game_Executable));
     public static string Use_Primary_Executable => Get(nameof(Use_Primary_Executable));
     public static string Vaporwave_Pink => Get(nameof(Vaporwave_Pink));
     public static string Vertical => Get(nameof(Vertical));

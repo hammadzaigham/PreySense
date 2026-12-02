@@ -1624,7 +1624,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>Yapılandırılan Tau</value>
   </data>
   <data name="Diag_MsrMmioLocks" xml:space="preserve">
-    <value>MSR / MMIO kilitleri</value>
+    <value>MSR / MMIO durumu</value>
   </data>
   <data name="Diag_Locked" xml:space="preserve">
     <value>Kilitli</value>
@@ -1911,5 +1911,20 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   </data>
   <data name="Diag_Pl2Peak" xml:space="preserve">
     <value>Tepe</value>
+  </data>
+  <data name="Fan_Factory_Curve_Unavailable" xml:space="preserve">
+    <value>Bu model için fabrika fan eğrisi kullanılamıyor.</value>
+  </data>
+  <data name="Game_Executable" xml:space="preserve">
+    <value>Oyun Yürütülebilir Dosyası</value>
+  </data>
+  <data name="Launch_and_Detection_Settings" xml:space="preserve">
+    <value>Başlatma ve Algılama Ayarları</value>
+  </data>
+  <data name="Use_Game_Executable" xml:space="preserve">
+    <value>Oyun yürütülebilir dosyasını kullan</value>
+  </data>
+  <data name="Automatic" xml:space="preserve">
+    <value>Otomatik</value>
   </data>
 </root>

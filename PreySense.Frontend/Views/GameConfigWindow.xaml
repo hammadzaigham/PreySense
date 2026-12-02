@@ -24,12 +24,10 @@
 
             <controls:WindowTitleBar x:Name="ConfigTitleBar" Grid.Row="0" Title="{loc:Translate Game_Configuration}" CloseClick="CloseWindow_Click"/>
 
-            <!-- 3-Tab Bar: General | Launch & Detection | Performance -->
-            <UniformGrid Grid.Row="1" Columns="3" Margin="14,8,14,4">
+            <!-- 2-Tab Bar: General | Performance -->
+            <UniformGrid Grid.Row="1" Columns="2" Margin="14,8,14,4">
                 <RadioButton x:Name="TabGeneralRadio" Content="{loc:Translate General}" GroupName="GameConfigTabs"
                              Style="{StaticResource SegmentedTabRadioStyle}" Padding="6,4" IsChecked="True" Checked="ConfigTab_Changed" AutomationProperties.AutomationId="GameConfiguration.TabGeneralRadio"/>
-                <RadioButton x:Name="TabLaunchingRadio" Content="{loc:Translate Launching}" GroupName="GameConfigTabs"
-                             Style="{StaticResource SegmentedTabRadioStyle}" Padding="6,4" Checked="ConfigTab_Changed" AutomationProperties.AutomationId="GameConfiguration.TabLaunchingRadio"/>
                 <RadioButton x:Name="TabPerformanceRadio" Content="{loc:Translate Performance}" GroupName="GameConfigTabs"
                              Style="{StaticResource SegmentedTabRadioStyle}" Padding="6,4" Checked="ConfigTab_Changed" AutomationProperties.AutomationId="GameConfiguration.TabPerformanceRadio"/>
             </UniformGrid>
@@ -39,9 +37,9 @@
 
                     <!-- TAB 1: GENERAL -->
                     <StackPanel x:Name="TabGeneralPanel" services:Motion.Reveal="True" Visibility="Visible">
-                        <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
+                        <Border Style="{StaticResource OriginalSectionPanelStyle}">
                             <StackPanel>
-                                <StackPanel Margin="0,10,0,0">
+                                <StackPanel>
                                     <TextBlock Text="{loc:Translate Display_Name}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,0,4"/>
                                     <TextBox x:Name="DisplayNameBox" Style="{StaticResource HexTextBoxStyle}" Height="{StaticResource StandardActionHeight}"
                                              VerticalContentAlignment="Center" Padding="8,0" AutomationProperties.AutomationId="GameConfiguration.DisplayNameBox"/>
@@ -91,103 +89,124 @@
                                                        TextWrapping="Wrap" Visibility="Collapsed"
                                                        AutomationProperties.LiveSetting="Polite"
                                                        AutomationProperties.AutomationId="GameConfiguration.ArtworkStatusText"/>
+
+                                            <StackPanel Margin="0,12,0,0">
+                                                <TextBlock Text="{loc:Translate Install_Directory}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,0,4"/>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                        <ColumnDefinition Width="Auto"/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBox x:Name="InstallDirBox" Grid.Column="0" Style="{StaticResource HexTextBoxStyle}" Height="{StaticResource StandardActionHeight}"
+                                                             VerticalContentAlignment="Center" Padding="8,0" TextChanged="InstallDirBox_TextChanged"
+                                                             AutomationProperties.AutomationId="GameConfiguration.InstallDirBox"/>
+                                                    <Button Grid.Column="1" Content="{loc:Translate Browse}" Height="{StaticResource StandardActionHeight}" Padding="10,0" Margin="6,0,0,0" Click="BrowseInstallDir_Click"/>
+                                                    <Button x:Name="OpenGameFolderButton" Grid.Column="2" Width="34" Height="{StaticResource StandardActionHeight}" Padding="0" Margin="6,0,0,0"
+                                                            Click="OpenGameFolder_Click" ToolTip="{loc:Translate Open_Game_Folder}"
+                                                            AutomationProperties.Name="{loc:Translate Open_Game_Folder}"
+                                                            AutomationProperties.AutomationId="GameConfiguration.OpenGameFolderButton">
+                                                        <controls:ThemedIcon Data="{StaticResource Lucide.FolderOpen}" Width="15" Height="15"/>
+                                                    </Button>
+                                                </Grid>
+                                            </StackPanel>
                                         </StackPanel>
                                     </Grid>
                                 </StackPanel>
 
                                 <StackPanel Margin="0,10,0,0">
-                                    <TextBlock Text="{loc:Translate Install_Directory}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,0,4"/>
+                                    <TextBlock Text="{loc:Translate Game_Executable}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,0,4"/>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="*"/>
                                             <ColumnDefinition Width="Auto"/>
                                         </Grid.ColumnDefinitions>
-                                        <TextBox x:Name="InstallDirBox" Grid.Column="0" Style="{StaticResource HexTextBoxStyle}" Height="{StaticResource StandardActionHeight}"
-                                                 VerticalContentAlignment="Center" Padding="8,0" AutomationProperties.AutomationId="GameConfiguration.InstallDirBox"/>
-                                        <Button Grid.Column="1" Content="{loc:Translate Browse}" Height="{StaticResource StandardActionHeight}" Padding="10,0" Margin="6,0,0,0" Click="BrowseInstallDir_Click"/>
+                                        <TextBox x:Name="ExecutablePathBox" Grid.Column="0" Style="{StaticResource HexTextBoxStyle}" Height="{StaticResource StandardActionHeight}"
+                                                 VerticalContentAlignment="Center" Padding="8,0" TextChanged="ExecutablePathBox_TextChanged"
+                                                 AutomationProperties.AutomationId="GameConfiguration.ExecutablePathBox"/>
+                                        <Button Grid.Column="1" Content="{loc:Translate Browse}" Height="{StaticResource StandardActionHeight}" Padding="10,0" Margin="6,0,0,0" Click="BrowseExe_Click"/>
                                     </Grid>
                                 </StackPanel>
                             </StackPanel>
                         </Border>
-                    </StackPanel>
 
-                    <!-- TAB 2: LAUNCHING -->
-                    <StackPanel x:Name="TabLaunchingPanel" services:Motion.Reveal="True" Visibility="Collapsed">
-                        <!-- Game Detection -->
-                        <Border Style="{StaticResource OriginalSectionPanelStyle}">
-                            <StackPanel>
-                                <TextBlock Text="{loc:Translate Game_Detection}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,8"/>
-
-                                <TextBlock Text="{loc:Translate Primary_Executable}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,0,4"/>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="ExecutablePathBox" Grid.Column="0" Style="{StaticResource HexTextBoxStyle}" Height="{StaticResource StandardActionHeight}"
-                                             VerticalContentAlignment="Center" Padding="8,0" TextChanged="ExecutablePathBox_TextChanged"
-                                             AutomationProperties.AutomationId="GameConfiguration.ExecutablePathBox"/>
-                                    <Button Grid.Column="1" Content="{loc:Translate Browse}" Height="{StaticResource StandardActionHeight}" Padding="10,0" Margin="6,0,0,0" Click="BrowseExe_Click"/>
-                                </Grid>
-
-                                <Grid Margin="0,10,0,0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{loc:Translate Additional_Executables}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
-                                    <Button Grid.Column="1" Content="{loc:Translate Add_Executable}" Height="28" Padding="10,0" Click="AddRuntimeExe_Click"
-                                            AutomationProperties.AutomationId="GameConfiguration.AddRuntimeExeButton"/>
-                                </Grid>
-
-                                <ItemsControl x:Name="RuntimeExecutablesList" Visibility="Collapsed" Margin="0,4,0,0"
-                                              AutomationProperties.AutomationId="GameConfiguration.RuntimeExecutablesList">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <Border Background="{DynamicResource ButtonMainBrush}" CornerRadius="6" Padding="8,4" Margin="0,4,0,0">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="*"/>
-                                                        <ColumnDefinition Width="Auto"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip="{Binding}"
-                                                               VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
-                                                               Foreground="{DynamicResource TextPrimaryBrush}"/>
-                                                    <Button Grid.Column="1" Width="24" Height="24" Padding="0" Margin="6,0,0,0"
-                                                            Background="Transparent" Click="RemoveRuntimeExe_Click" Tag="{Binding}"
-                                                            ToolTip="{loc:Translate Remove}" AutomationProperties.Name="{loc:Translate Remove}">
-                                                        <controls:ThemedIcon Data="{StaticResource Lucide.X}" Width="12" Height="12"/>
-                                                    </Button>
-                                                </Grid>
-                                            </Border>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- Launch Options -->
+                        <!-- Collapsible Launch & Detection Settings -->
                         <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
-                            <StackPanel>
-                                <TextBlock Text="{loc:Translate Launch_Options}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0,0,0,8"/>
+                            <Expander x:Name="ExpanderLaunchDetection" Header="{loc:Translate Launch_and_Detection_Settings}" IsExpanded="False"
+                                      AutomationProperties.AutomationId="GameConfiguration.ExpanderLaunchDetection">
+                                <StackPanel Margin="0,10,0,0">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Text="{loc:Translate Additional_Executables}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
+                                        <Button Grid.Column="1" Content="{loc:Translate Add_Executable}" Height="28" Padding="10,0" Click="AddRuntimeExe_Click"
+                                                AutomationProperties.AutomationId="GameConfiguration.AddRuntimeExeButton"/>
+                                    </Grid>
 
-                                <TextBlock Text="{loc:Translate Launch_Target}" Style="{DynamicResource SettingLabelStyle}" Margin="0,0,0,4"/>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Grid Grid.Column="0">
-                                        <TextBox x:Name="LaunchTargetBox" Style="{StaticResource HexTextBoxStyle}" Height="{StaticResource StandardActionHeight}"
-                                                 VerticalContentAlignment="Center" Padding="8,0" TextChanged="LaunchTargetBox_TextChanged"
-                                                 AutomationProperties.AutomationId="GameConfiguration.LaunchTargetBox"/>
-                                        <TextBlock Text="{loc:Translate Use_Primary_Executable}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="10,0,8,0"
+                                    <ItemsControl x:Name="RuntimeExecutablesList" Visibility="Collapsed" Margin="0,4,0,0"
+                                                  AutomationProperties.AutomationId="GameConfiguration.RuntimeExecutablesList">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <Border Background="{DynamicResource ButtonMainBrush}" CornerRadius="6" Padding="8,4" Margin="0,4,0,0">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="*"/>
+                                                            <ColumnDefinition Width="Auto"/>
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Grid.Column="0" Text="{Binding}" TextTrimming="CharacterEllipsis" ToolTip="{Binding}"
+                                                                   VerticalAlignment="Center" FontSize="{DynamicResource FontSizeControl}"
+                                                                   Foreground="{DynamicResource TextPrimaryBrush}"/>
+                                                        <Button Grid.Column="1" Width="24" Height="24" Padding="0" Margin="6,0,0,0"
+                                                                Background="Transparent" Click="RemoveRuntimeExe_Click" Tag="{Binding}"
+                                                                ToolTip="{loc:Translate Remove}" AutomationProperties.Name="{loc:Translate Remove}">
+                                                            <controls:ThemedIcon Data="{StaticResource Lucide.X}" Width="12" Height="12"/>
+                                                        </Button>
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+
+                                    <TextBlock Text="{loc:Translate Launch_Target}" Style="{DynamicResource SettingLabelStyle}" Margin="0,10,0,4"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid Grid.Column="0">
+                                            <TextBox x:Name="LaunchTargetBox" Style="{StaticResource HexTextBoxStyle}" Height="{StaticResource StandardActionHeight}"
+                                                     VerticalContentAlignment="Center" Padding="8,0" TextChanged="LaunchTargetBox_TextChanged"
+                                                     AutomationProperties.AutomationId="GameConfiguration.LaunchTargetBox"/>
+                                            <TextBlock Text="{loc:Translate Use_Game_Executable}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="10,0,8,0"
+                                                       Foreground="{DynamicResource TextMutedBrush}" FontSize="{DynamicResource FontSizeBody}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Text, ElementName=LaunchTargetBox}" Value="">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Grid>
+                                        <Button Grid.Column="1" Content="{loc:Translate Browse}" Height="{StaticResource StandardActionHeight}" Padding="10,0" Margin="6,0,0,0" Click="BrowseLaunchTarget_Click"/>
+                                    </Grid>
+
+                                    <TextBlock Text="{loc:Translate Launch_Arguments}" Style="{DynamicResource SettingLabelStyle}" Margin="0,10,0,4"/>
+                                    <Grid>
+                                        <TextBox x:Name="LaunchArgsBox" Style="{StaticResource HexTextBoxStyle}" Height="{StaticResource StandardActionHeight}"
+                                                 VerticalContentAlignment="Center" Padding="8,0" AutomationProperties.AutomationId="GameConfiguration.LaunchArgsBox"/>
+                                        <TextBlock Text="{loc:Translate Optional}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="10,0,8,0"
                                                    Foreground="{DynamicResource TextMutedBrush}" FontSize="{DynamicResource FontSizeBody}">
                                             <TextBlock.Style>
                                                 <Style TargetType="TextBlock">
                                                     <Setter Property="Visibility" Value="Collapsed"/>
                                                     <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding Text, ElementName=LaunchTargetBox}" Value="">
+                                                        <DataTrigger Binding="{Binding Text, ElementName=LaunchArgsBox}" Value="">
                                                             <Setter Property="Visibility" Value="Visible"/>
                                                         </DataTrigger>
                                                     </Style.Triggers>
@@ -195,53 +214,41 @@
                                             </TextBlock.Style>
                                         </TextBlock>
                                     </Grid>
-                                    <Button Grid.Column="1" Content="{loc:Translate Browse}" Height="{StaticResource StandardActionHeight}" Padding="10,0" Margin="6,0,0,0" Click="BrowseLaunchTarget_Click"/>
-                                </Grid>
 
-                                <TextBlock Text="{loc:Translate Launch_Arguments}" Style="{DynamicResource SettingLabelStyle}" Margin="0,10,0,4"/>
-                                <Grid>
-                                    <TextBox x:Name="LaunchArgsBox" Style="{StaticResource HexTextBoxStyle}" Height="{StaticResource StandardActionHeight}"
-                                             VerticalContentAlignment="Center" Padding="8,0" AutomationProperties.AutomationId="GameConfiguration.LaunchArgsBox"/>
-                                    <TextBlock Text="{loc:Translate Optional}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="10,0,8,0"
-                                               Foreground="{DynamicResource TextMutedBrush}" FontSize="{DynamicResource FontSizeBody}">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding Text, ElementName=LaunchArgsBox}" Value="">
-                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                </Grid>
+                                    <TextBlock Text="{loc:Translate Working_Directory}" Style="{DynamicResource SettingLabelStyle}" Margin="0,10,0,4"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid Grid.Column="0">
+                                            <TextBox x:Name="WorkingDirBox" Style="{StaticResource HexTextBoxStyle}" Height="{StaticResource StandardActionHeight}"
+                                                     VerticalContentAlignment="Center" Padding="8,0" AutomationProperties.AutomationId="GameConfiguration.WorkingDirBox"/>
+                                            <TextBlock Text="{loc:Translate Automatic}" IsHitTestVisible="False" VerticalAlignment="Center" Margin="10,0,8,0"
+                                                       Foreground="{DynamicResource TextMutedBrush}" FontSize="{DynamicResource FontSizeBody}">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Text, ElementName=WorkingDirBox}" Value="">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Grid>
+                                        <Button Grid.Column="1" Content="{loc:Translate Browse}" Height="{StaticResource StandardActionHeight}" Padding="10,0" Margin="6,0,0,0" Click="BrowseWorkingDir_Click"/>
+                                    </Grid>
 
-                                <TextBlock Text="{loc:Translate Working_Directory}" Style="{DynamicResource SettingLabelStyle}" Margin="0,10,0,4"/>
-                                <Grid>
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBox x:Name="WorkingDirBox" Grid.Column="0" Style="{StaticResource HexTextBoxStyle}" Height="{StaticResource StandardActionHeight}"
-                                             VerticalContentAlignment="Center" Padding="8,0" AutomationProperties.AutomationId="GameConfiguration.WorkingDirBox"/>
-                                    <Button Grid.Column="1" Content="{loc:Translate Browse}" Height="{StaticResource StandardActionHeight}" Padding="10,0" Margin="6,0,0,0" Click="BrowseWorkingDir_Click"/>
-                                    <Button x:Name="OpenGameFolderButton" Grid.Column="2" Width="34" Height="{StaticResource StandardActionHeight}" Padding="0" Margin="6,0,0,0"
-                                            Click="OpenGameFolder_Click" ToolTip="{loc:Translate Open_Game_Folder}"
-                                            AutomationProperties.Name="{loc:Translate Open_Game_Folder}"
-                                            AutomationProperties.AutomationId="GameConfiguration.OpenGameFolderButton">
-                                        <controls:ThemedIcon Data="{StaticResource Lucide.FolderOpen}" Width="15" Height="15"/>
-                                    </Button>
-                                </Grid>
-
-                                <controls:SettingSwitchRow x:Name="RunAsAdminSwitch" Title="{loc:Translate Run_as_Administrator}" Margin="0,8,0,0"
-                                                           Icon="{StaticResource Lucide.Zap}" InputAutomationId="GameConfiguration.RunAsAdminSwitch"/>
-                            </StackPanel>
+                                    <controls:SettingSwitchRow x:Name="RunAsAdminSwitch" Title="{loc:Translate Run_as_Administrator}" Margin="0,8,0,0"
+                                                               Icon="{StaticResource Lucide.Zap}" InputAutomationId="GameConfiguration.RunAsAdminSwitch"/>
+                                </StackPanel>
+                            </Expander>
                         </Border>
                     </StackPanel>
 
-                    <!-- TAB 3: PERFORMANCE -->
+                    <!-- TAB 2: PERFORMANCE -->
                     <StackPanel x:Name="TabPerformancePanel" services:Motion.Reveal="True" Visibility="Collapsed">
                         <Border Style="{StaticResource OriginalSectionPanelStyle}">
                             <controls:SettingSwitchRow x:Name="EnabledSwitch" Title="{loc:Translate Enable_Game_Profile}"

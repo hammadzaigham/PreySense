@@ -807,7 +807,11 @@ public class SettingsWindowInitializationTests
         Assert.IsTrue(fanCustom.IsChecked);
         var scroll = (System.Windows.Controls.ScrollViewer)window.FindName("ConfigScroll");
         var footer = (System.Windows.Controls.Primitives.UniformGrid)window.FindName("ConfigFooter");
-        foreach (string name in new[] { "TabGeneralRadio", "TabLaunchingRadio", "TabPerformanceRadio", "TabGeneralRadio" })
+        Assert.IsNull(window.FindName("TabLaunchingRadio"));
+        var expander = (System.Windows.Controls.Expander)window.FindName("ExpanderLaunchDetection");
+        Assert.IsNotNull(expander);
+        Assert.IsFalse(expander.IsExpanded);
+        foreach (string name in new[] { "TabGeneralRadio", "TabPerformanceRadio", "TabGeneralRadio" })
         {
             var tab = (System.Windows.Controls.RadioButton)window.FindName(name);
             tab.IsChecked = true;

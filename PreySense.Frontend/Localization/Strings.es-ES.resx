@@ -1624,7 +1624,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Tau configurado</value>
   </data>
   <data name="Diag_MsrMmioLocks" xml:space="preserve">
-    <value>Bloqueos MSR / MMIO</value>
+    <value>Estado de MSR / MMIO</value>
   </data>
   <data name="Diag_Locked" xml:space="preserve">
     <value>Bloqueado</value>
@@ -1911,5 +1911,20 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   </data>
   <data name="Diag_Pl2Peak" xml:space="preserve">
     <value>Pico</value>
+  </data>
+  <data name="Fan_Factory_Curve_Unavailable" xml:space="preserve">
+    <value>La curva de ventilación de fábrica no está disponible para este modelo.</value>
+  </data>
+  <data name="Game_Executable" xml:space="preserve">
+    <value>Ejecutable del juego</value>
+  </data>
+  <data name="Launch_and_Detection_Settings" xml:space="preserve">
+    <value>Configuración de inicio y detección</value>
+  </data>
+  <data name="Use_Game_Executable" xml:space="preserve">
+    <value>Usar ejecutable del juego</value>
+  </data>
+  <data name="Automatic" xml:space="preserve">
+    <value>Automático</value>
   </data>
 </root>

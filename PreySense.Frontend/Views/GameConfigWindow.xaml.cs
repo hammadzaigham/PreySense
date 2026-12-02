@@ -79,6 +79,7 @@ public partial class GameConfigWindow : Window
             EnabledSwitch.IsChecked = _draft.Enabled;
             DisplayNameBox.Text = _draft.DisplayName ?? string.Empty;
             InstallDirBox.Text = _draft.InstallDirectory ?? string.Empty;
+            UpdateOpenInstallDirButtonState();
             UpdateArtworkPreview();
 
             // Detection
@@ -189,7 +190,7 @@ public partial class GameConfigWindow : Window
         GpuOverrideWarningText.Text = _viewModel.GpuOverrideWarningText;
     }
 
-    private void CommitControlsToDraft()
+    internal void CommitControlsToDraft()
     {
         Pl1Row.CommitText();
         Pl2Row.CommitText();
@@ -422,8 +423,6 @@ public partial class GameConfigWindow : Window
             ExecutablePathBox.Text = picker.FileName;
             if (string.IsNullOrWhiteSpace(DisplayNameBox.Text))
                 DisplayNameBox.Text = GameMetadataHelper.ExtractDisplayName(picker.FileName);
-            if (string.IsNullOrWhiteSpace(WorkingDirBox.Text))
-                WorkingDirBox.Text = GameMetadataHelper.GetWorkingDirectory(picker.FileName) ?? string.Empty;
         }
     }
 
@@ -451,9 +450,8 @@ public partial class GameConfigWindow : Window
 
     private void ConfigTab_Changed(object sender, RoutedEventArgs e)
     {
-        if (TabGeneralPanel is null || TabLaunchingPanel is null || TabPerformancePanel is null) return;
+        if (TabGeneralPanel is null || TabPerformancePanel is null) return;
         TabGeneralPanel.Visibility = TabGeneralRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-        TabLaunchingPanel.Visibility = TabLaunchingRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
         TabPerformancePanel.Visibility = TabPerformanceRadio.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -515,12 +513,28 @@ public partial class GameConfigWindow : Window
         }
     }
 
+    internal string? ResolveInstallDirectoryPath()
+    {
+        string? dir = string.IsNullOrWhiteSpace(InstallDirBox.Text) ? null : InstallDirBox.Text.Trim();
+        return dir is not null && Directory.Exists(dir) ? dir : null;
+    }
+
+    private void UpdateOpenInstallDirButtonState()
+    {
+        if (OpenGameFolderButton is null) return;
+        OpenGameFolderButton.IsEnabled = ResolveInstallDirectoryPath() is not null;
+    }
+
+    private void InstallDirBox_TextChanged(object sender, TextChangedEventArgs e)
+    {
+        UpdateOpenInstallDirButtonState();
+    }
+
     private void OpenGameFolder_Click(object sender, RoutedEventArgs e)
     {
         try
         {
-            string? folder = new[] { WorkingDirBox.Text, InstallDirBox.Text, Path.GetDirectoryName(ExecutablePathBox.Text) }
-                .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p) && Directory.Exists(p));
+            string? folder = ResolveInstallDirectoryPath();
             if (folder is null)
             {
                 ShowStatus(LocalizationService.Get("Game_Folder_Unavailable"));
