@@ -1475,9 +1475,9 @@
     <value>Noktayı Kaldır</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
-    <value>iGPU Only, NVIDIA GPU'yu devre dışı bırakarak uygulamaların erişmesini engeller ve güç tüketimini azaltmaya yardımcı olur.
+    <value>Yalnızca iGPU moduna geçmek güç tüketimini azaltmak için NVIDIA GPU'yu devre dışı bırakır.
 
-Yeniden başlatmadan GPU'yu tekrar etkinleştirmek için Auto'yu seçin.</value>
+Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsiniz. Yeniden başlatma gerekmez.</value>
   </data>
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / BIOS MUX</value>
@@ -1973,5 +1973,21 @@ Yeniden başlatmadan GPU'yu tekrar etkinleştirmek için Auto'yu seçin.</value>
   </data>
   <data name="Reset_to_Defaults" xml:space="preserve">
     <value>Varsayılanlara Sıfırla</value>
+  </data>
+  
+  
+  
+  
+  <data name="GpuMode_ActiveAppsWarningNotice" xml:space="preserve">
+    <value>Aşağıdaki uygulamalar kesintiye uğrayabilir:</value>
+  </data>
+  <data name="GpuMode_IgpuOnly_ConfirmTitle" xml:space="preserve">
+    <value>Yalnızca iGPU'ya geçilsin mi?</value>
+  </data>
+  <data name="Switch" xml:space="preserve">
+    <value>Geç</value>
+  </data>
+  <data name="GpuMode_ActiveAppsWarningTitle" xml:space="preserve">
+    <value>Etkin NVIDIA GPU Uygulamaları</value>
   </data>
 </root>

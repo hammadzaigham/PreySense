@@ -1475,9 +1475,9 @@
     <value>移除控制点</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
-    <value>iGPU Only 会禁用 NVIDIA GPU，防止应用程序访问它并有助于降低功耗。
+    <value>切换到仅核显会禁用 NVIDIA GPU 以降低功耗。
 
-选择 Auto 即可无需重启重新启用 GPU。</value>
+您可以随时选择自动重新启用。无需重启。</value>
   </data>
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / BIOS MUX</value>
@@ -1973,5 +1973,21 @@
   </data>
   <data name="Reset_to_Defaults" xml:space="preserve">
     <value>恢复默认设置</value>
+  </data>
+  
+  
+  
+  
+  <data name="GpuMode_ActiveAppsWarningNotice" xml:space="preserve">
+    <value>以下应用可能会被中断：</value>
+  </data>
+  <data name="GpuMode_IgpuOnly_ConfirmTitle" xml:space="preserve">
+    <value>切换到仅核显？</value>
+  </data>
+  <data name="Switch" xml:space="preserve">
+    <value>切换</value>
+  </data>
+  <data name="GpuMode_ActiveAppsWarningTitle" xml:space="preserve">
+    <value>正在使用 NVIDIA GPU 的应用</value>
   </data>
 </root>

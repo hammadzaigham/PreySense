@@ -1475,9 +1475,9 @@
     <value>Quitar punto</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
-    <value>iGPU Only desactiva la GPU NVIDIA, impidiendo que las aplicaciones accedan a ella y ayudando a reducir el consumo de energía.
+    <value>Cambiar a Solo iGPU desactiva la GPU NVIDIA para reducir el consumo de energía.
 
-Selecciona Auto para volver a habilitar la GPU sin reiniciar.</value>
+Puedes volver a activarla en cualquier momento seleccionando Auto. No se requiere reiniciar.</value>
   </data>
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / MUX de BIOS</value>
@@ -1973,5 +1973,21 @@ Selecciona Auto para volver a habilitar la GPU sin reiniciar.</value>
   </data>
   <data name="Reset_to_Defaults" xml:space="preserve">
     <value>Restablecer valores predeterminados</value>
+  </data>
+  
+  
+  
+  
+  <data name="GpuMode_ActiveAppsWarningNotice" xml:space="preserve">
+    <value>Las siguientes aplicaciones pueden verse interrumpidas:</value>
+  </data>
+  <data name="GpuMode_IgpuOnly_ConfirmTitle" xml:space="preserve">
+    <value>¿Cambiar a Solo iGPU?</value>
+  </data>
+  <data name="Switch" xml:space="preserve">
+    <value>Cambiar</value>
+  </data>
+  <data name="GpuMode_ActiveAppsWarningTitle" xml:space="preserve">
+    <value>Aplicaciones activas en la GPU NVIDIA</value>
   </data>
 </root>

@@ -760,9 +760,9 @@ namespace PreySense.Frontend.ViewModels
                     var processSnapshot = await Task.Run(DetectActiveNvidiaGpuProcesses);
                     var request = BuildGpuChangeConfirmationRequest(
                         LocalizeOrFallback("GpuMode_IgpuOnly_ConfirmMessage",
-                            "iGPU Only disables the NVIDIA GPU, preventing applications from accessing it and helping reduce power consumption.\n\nSelect Auto to re-enable the GPU without restarting."),
-                        LocalizeOrFallback("GpuMode_IgpuOnly_ConfirmTitle", "PreySense • iGPU Only"),
-                        LocalizeOrFallback("GpuMode_IgpuOnly_ConfirmSubtitle", " • iGPU Only"),
+                            "Switching to iGPU Only disables the NVIDIA GPU to reduce power consumption.\n\nYou can re-enable it at any time by selecting Auto. No restart is required."),
+                        LocalizationService.WindowTitle("GpuMode_IgpuOnly_ConfirmTitle"),
+                        LocalizationService.WindowSubtitle("GpuMode_IgpuOnly_ConfirmTitle"),
                         LocalizeOrFallback("Switch", "Switch"),
                         processSnapshot);
                     if (!ConfirmGpuChange(request))
@@ -888,6 +888,7 @@ namespace PreySense.Frontend.ViewModels
             string Message,
             string ConfirmText,
             string WarningTitle,
+            string WarningMessage,
             IReadOnlyList<string> WarningItems,
             bool IsProcessDetectionAvailable);
 
@@ -1087,18 +1088,19 @@ namespace PreySense.Frontend.ViewModels
         {
             if (processSnapshot.IsAvailable && processSnapshot.Applications.Count > 0)
             {
-                string appNotice = LocalizeOrFallback(
-                    "GpuMode_ActiveAppsWarningNotice",
-                    "The following applications are currently using the NVIDIA GPU and may be interrupted:");
                 string warningTitle = LocalizeOrFallback(
                     "GpuMode_ActiveAppsWarningTitle",
                     "Active NVIDIA GPU Applications");
+                string warningMessage = LocalizeOrFallback(
+                    "GpuMode_ActiveAppsWarningNotice",
+                    "The following applications may be interrupted:");
                 return new GpuChangeConfirmationRequest(
                     Title: title,
                     Subtitle: subtitle,
-                    Message: $"{baseMessage}\n\n{appNotice}",
+                    Message: baseMessage,
                     ConfirmText: confirmText,
                     WarningTitle: warningTitle,
+                    WarningMessage: warningMessage,
                     WarningItems: processSnapshot.Applications,
                     IsProcessDetectionAvailable: true);
             }
@@ -1109,6 +1111,7 @@ namespace PreySense.Frontend.ViewModels
                 Message: baseMessage,
                 ConfirmText: confirmText,
                 WarningTitle: string.Empty,
+                WarningMessage: string.Empty,
                 WarningItems: Array.Empty<string>(),
                 IsProcessDetectionAvailable: processSnapshot.IsAvailable);
         }
@@ -1138,6 +1141,7 @@ namespace PreySense.Frontend.ViewModels
                     Message = request.Message,
                     ConfirmText = request.ConfirmText,
                     WarningTitle = request.WarningTitle,
+                    WarningMessage = request.WarningMessage,
                     WarningItems = request.WarningItems
                 };
                 dialogResult = dialog.ShowDialog();

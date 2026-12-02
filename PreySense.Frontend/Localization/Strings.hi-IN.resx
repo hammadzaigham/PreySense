@@ -1475,9 +1475,9 @@
     <value>बिंदु हटाएँ</value>
   </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
-    <value>iGPU Only NVIDIA GPU को अक्षम कर देता है, जिससे ऐप्स इसका उपयोग नहीं कर पाते और बिजली की खपत कम करने में मदद मिलती है।
+    <value>केवल iGPU पर स्विच करने से बिजली की खपत कम करने के लिए NVIDIA GPU अक्षम हो जाता है।
 
-बिना पुनः आरंभ किए GPU को फिर से सक्षम करने के लिए Auto चुनें।</value>
+आप स्वतः चुनकर इसे किसी भी समय फिर से सक्षम कर सकते हैं। रीस्टार्ट की आवश्यकता नहीं है।</value>
   </data>
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / BIOS MUX</value>
@@ -1973,5 +1973,21 @@
   </data>
   <data name="Reset_to_Defaults" xml:space="preserve">
     <value>डिफ़ॉल्ट पर रीसेट करें</value>
+  </data>
+  
+  
+  
+  
+  <data name="GpuMode_ActiveAppsWarningNotice" xml:space="preserve">
+    <value>निम्नलिखित अनुप्रयोग बाधित हो सकते हैं:</value>
+  </data>
+  <data name="GpuMode_IgpuOnly_ConfirmTitle" xml:space="preserve">
+    <value>केवल iGPU पर स्विच करें?</value>
+  </data>
+  <data name="Switch" xml:space="preserve">
+    <value>स्विच करें</value>
+  </data>
+  <data name="GpuMode_ActiveAppsWarningTitle" xml:space="preserve">
+    <value>सक्रिय NVIDIA GPU अनुप्रयोग</value>
   </data>
 </root>

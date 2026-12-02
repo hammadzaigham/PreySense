@@ -65,6 +65,19 @@ namespace PreySense.Frontend.Views
             set => WarningTitleText.Text = value;
         }
 
+        public string WarningMessage
+        {
+            get => WarningMessageText.Text;
+            set
+            {
+                string text = value ?? string.Empty;
+                WarningMessageText.Text = text;
+                WarningMessageText.Visibility = string.IsNullOrWhiteSpace(text)
+                    ? Visibility.Collapsed
+                    : Visibility.Visible;
+            }
+        }
+
         public IReadOnlyList<string> WarningItems
         {
             get => _warningItems;

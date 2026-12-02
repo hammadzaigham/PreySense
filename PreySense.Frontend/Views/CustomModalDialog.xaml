@@ -63,6 +63,13 @@
                                            VerticalAlignment="Center"
                                            AutomationProperties.AutomationId="Confirmation.WarningTitle"/>
                             </Grid>
+                            <TextBlock x:Name="WarningMessageText"
+                                       TextWrapping="Wrap"
+                                       FontSize="{DynamicResource FontSizeBody}"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       Margin="0,0,0,6"
+                                       Visibility="Collapsed"
+                                       AutomationProperties.AutomationId="Confirmation.WarningMessage"/>
                             <ItemsControl x:Name="WarningItemsList"
                                           AutomationProperties.AutomationId="Confirmation.WarningItemsList">
                                 <ItemsControl.ItemTemplate>
@@ -73,10 +80,10 @@
                                                 <ColumnDefinition Width="*"/>
                                             </Grid.ColumnDefinitions>
                                             <TextBlock Grid.Column="0"
-                                                       Text="•"
+                                                       Text="-"
                                                        FontSize="{DynamicResource FontSizeBody}"
                                                        Foreground="{DynamicResource TextSecondaryBrush}"
-                                                       Margin="2,0,8,0"/>
+                                                       Margin="2,0,6,0"/>
                                             <TextBlock Grid.Column="1"
                                                        Text="{Binding}"
                                                        TextWrapping="Wrap"

@@ -12,6 +12,7 @@ using PreySense.Frontend.Views;
 namespace PreySense.Tests;
 
 [TestClass]
+[DoNotParallelize]
 public sealed class GpuProcessWarningTests
 {
     [TestMethod]
@@ -105,14 +106,22 @@ public sealed class GpuProcessWarningTests
             return false;
         };
 
+        const string expectedBody =
+            "Switching to iGPU Only disables the NVIDIA GPU to reduce power consumption.\n\nYou can re-enable it at any time by selecting Auto. No restart is required.";
+
         // 1. Detected active applications
         vm.GpuProcessDetector = () => new MainViewModel.GpuProcessSnapshot(true, new[] { "Blender", "Google Chrome" });
         await vm.SetGpuMuxModeAsync("igpu");
 
         Assert.IsNotNull(captured);
         Assert.IsTrue(captured.IsProcessDetectionAvailable);
-        Assert.Contains("iGPU Only disables the NVIDIA GPU", captured.Message);
-        Assert.Contains("Select Auto to re-enable the GPU", captured.Message);
+        Assert.AreEqual("PreySense • Switch to iGPU Only?", captured.Title);
+        Assert.AreEqual(" • Switch to iGPU Only?", captured.Subtitle);
+        Assert.AreEqual("Switch", captured.ConfirmText);
+        Assert.AreEqual(expectedBody, captured.Message.Replace("\r\n", "\n"));
+        Assert.IsFalse(captured.Message.Contains("interrupted", StringComparison.OrdinalIgnoreCase));
+        Assert.AreEqual("Active NVIDIA GPU Applications", captured.WarningTitle);
+        Assert.AreEqual("The following applications may be interrupted:", captured.WarningMessage);
         CollectionAssert.AreEqual(new[] { "Blender", "Google Chrome" }, captured.WarningItems.ToArray());
 
         // 2. Empty active applications
@@ -122,17 +131,21 @@ public sealed class GpuProcessWarningTests
 
         Assert.IsNotNull(captured);
         Assert.IsTrue(captured.IsProcessDetectionAvailable);
-        Assert.Contains("iGPU Only disables the NVIDIA GPU", captured.Message);
+        Assert.AreEqual(expectedBody, captured.Message.Replace("\r\n", "\n"));
+        Assert.AreEqual(string.Empty, captured.WarningTitle);
+        Assert.AreEqual(string.Empty, captured.WarningMessage);
         Assert.IsEmpty(captured.WarningItems);
 
-        // 3. Unavailable process detection — retains generic warning without claiming 0 apps affected
+        // 3. Unavailable process detection — retains generic body without claiming 0 apps affected
         captured = null;
         vm.GpuProcessDetector = () => new MainViewModel.GpuProcessSnapshot(false, Array.Empty<string>());
         await vm.SetGpuMuxModeAsync("igpu");
 
         Assert.IsNotNull(captured);
         Assert.IsFalse(captured.IsProcessDetectionAvailable);
-        Assert.Contains("iGPU Only disables the NVIDIA GPU", captured.Message);
+        Assert.AreEqual(expectedBody, captured.Message.Replace("\r\n", "\n"));
+        Assert.AreEqual(string.Empty, captured.WarningTitle);
+        Assert.AreEqual(string.Empty, captured.WarningMessage);
         Assert.IsEmpty(captured.WarningItems);
         Assert.IsFalse(captured.Message.Contains("no applications", StringComparison.OrdinalIgnoreCase));
     }
@@ -147,17 +160,36 @@ public sealed class GpuProcessWarningTests
             try
             {
                 var panel = (Border)dialog.FindName("WarningPanel");
+                var warningTitle = (TextBlock)dialog.FindName("WarningTitleText");
+                var warningMessage = (TextBlock)dialog.FindName("WarningMessageText");
                 var itemsList = (ItemsControl)dialog.FindName("WarningItemsList");
+                var cancelButton = (Button)dialog.FindName("CancelButton");
+                var confirmButton = (Button)dialog.FindName("ConfirmButton");
 
                 Assert.AreEqual(Visibility.Collapsed, panel.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, warningMessage.Visibility);
 
+                dialog.Title = "PreySense • Switch to iGPU Only?";
+                dialog.HeaderSubtitle = " • Switch to iGPU Only?";
+                dialog.Message = "Switching to iGPU Only disables the NVIDIA GPU to reduce power consumption.\n\nYou can re-enable it at any time by selecting Auto. No restart is required.";
+                dialog.WarningTitle = "Active NVIDIA GPU Applications";
+                dialog.WarningMessage = "The following applications may be interrupted:";
                 dialog.WarningItems = new[] { "Blender", "blender", " ", "OBS Studio" };
+                dialog.ConfirmText = "Switch";
+
                 Assert.AreEqual(Visibility.Visible, panel.Visibility);
+                Assert.AreEqual("Active NVIDIA GPU Applications", warningTitle.Text);
+                Assert.AreEqual(Visibility.Visible, warningMessage.Visibility);
+                Assert.AreEqual("The following applications may be interrupted:", warningMessage.Text);
+                Assert.AreEqual("Cancel", cancelButton.Content?.ToString());
+                Assert.AreEqual("Switch", confirmButton.Content?.ToString());
                 var items = itemsList.ItemsSource.Cast<string>().ToArray();
                 CollectionAssert.AreEqual(new[] { "Blender", "OBS Studio" }, items);
 
+                dialog.WarningMessage = string.Empty;
                 dialog.WarningItems = Array.Empty<string>();
                 Assert.AreEqual(Visibility.Collapsed, panel.Visibility);
+                Assert.AreEqual(Visibility.Collapsed, warningMessage.Visibility);
             }
             finally
             {
