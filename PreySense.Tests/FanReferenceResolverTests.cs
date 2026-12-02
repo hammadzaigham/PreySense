@@ -342,8 +342,11 @@ public class FanReferenceResolverTests
             Assert.Inconclusive("Set PREYSENSE_RUN_HARDWARE_TESTS=1 to run physical hardware tests.");
 
         var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
+        var probe = new PreySense.Core.Diagnostics.SystemHardwareDiagnosticsProbe();
+        var identity = new FanReferenceIdentity(probe.ReadModel(), EcVersion: probe.ReadEcFirmwareVersion());
+        if (!NativeEcFanTableController.IsSupportedHardware(backend, identity, out string gateDetail))
+            Assert.Inconclusive(gateDetail);
         Assert.IsNotNull(backend);
-        Assert.IsTrue(backend.IsInitialized, "PreySenseDriver must be initialized.");
 
         byte[] original = new byte[132];
         byte[] verify = new byte[132];
@@ -357,6 +360,8 @@ public class FanReferenceResolverTests
         int offset = stage * 11 + 6; // cpu_target_rpm (16-bit BE)
         ushort origTarget = (ushort)((original[offset] << 8) | original[offset + 1]);
         ushort boostedTarget = (ushort)Math.Min(origTarget + 400, 4500);
+        if (boostedTarget <= origTarget)
+            Assert.Inconclusive("The active target is already at or above the conservative test ceiling.");
 
         PreySense.Core.Hardware.EcDiagnosticsReader.TryReadFanRpmsEram(backend, "Predator PHN16S-71", out int beforeCpu, out int beforeGpu);
         Console.WriteLine($"BEFORE: {detail}, stage={stage}, origTarget={origTarget} RPM, liveCPU={beforeCpu} RPM, liveGPU={beforeGpu} RPM");
@@ -382,10 +387,12 @@ public class FanReferenceResolverTests
         }
         finally
         {
-            bool restored = backend.TryWriteIteEcXramBytes((ushort)(0x0800 + offset), original.AsSpan(offset, 2), out _);
+            bool restored = backend.TryWriteIteEcXramBytes((ushort)(0x0800 + offset), original.AsSpan(offset, 2), out string restoreDetail);
             byte[] post = new byte[132];
-            backend.TryReadIteEcXramBytes(0x0800, post, out _);
+            bool readBack = backend.TryReadIteEcXramBytes(0x0800, post, out string readDetail);
             Console.WriteLine($"RESTORE: ok={restored}, exactMatch={original.SequenceEqual(post)}");
+            Assert.IsTrue(restored, restoreDetail);
+            Assert.IsTrue(readBack, readDetail);
             CollectionAssert.AreEqual(original, post, "Original factory fan table must be restored byte-for-byte.");
         }
     }
