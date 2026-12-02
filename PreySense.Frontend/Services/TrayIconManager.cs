@@ -20,6 +20,7 @@ namespace PreySense.Frontend.Services
         private const int NIF_MESSAGE = 0x00000001;
         private const int NIF_ICON = 0x00000002;
         private const int NIF_TIP = 0x00000004;
+        private const int NIF_SHOWTIP = 0x00000080;
 
         private const int NOTIFYICON_VERSION_4 = 4;
 
@@ -234,10 +235,10 @@ namespace PreySense.Frontend.Services
                 cbSize = Marshal.SizeOf<NOTIFYICONDATA>(),
                 hWnd = _hWnd,
                 uID = TrayIconId,
-                uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP,
+                uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP,
                 uCallbackMessage = WM_TRAY_CALLBACK,
                 hIcon = _hIcon,
-                szTip = "PreySense"
+                szTip = $"PreySense {UpdateCheckService.DisplayVersion}"
             };
 
             _isCreated = Shell_NotifyIcon(NIM_ADD, ref _nid);

@@ -94,16 +94,13 @@ public partial class MainWindow
         {
             // Keep ShowInTaskbar=True (XAML) so visible Dashboard appears in taskbar without HWND recreation.
             Topmost = true;
-            bool nearTray = reason is DashboardShowReason.TrayToggle or DashboardShowReason.TrayMenuOpen
-                or DashboardShowReason.TrayDoubleClick;
-            IntPtr trayHwnd = new WindowInteropHelper(this).Handle;
             bool wasMinimized = WindowState == WindowState.Minimized;
             if (wasMinimized) WindowState = WindowState.Normal;
 
             bool needsEnter = !IsVisible || wasMinimized || _visibilitySession.IsOpening;
             if (!IsVisible)
             {
-                PlaceDashboard(nearTray, trayHwnd, Services.TrayIconManager.TrayIconId);
+                PlaceDashboard();
                 WindowSystemShadow.RefreshAfterRestore(this);
                 WindowSurfaceDiagnostics.Record(this, "dashboard-pre-show");
                 WindowTransition.PrepareEnter(this);
@@ -434,16 +431,8 @@ public partial class MainWindow
         window.Activate();
     }
 
-    private void PlaceDashboard(bool nearTray, IntPtr trayHwnd, int trayIconId)
+    private void PlaceDashboard()
     {
-        if (nearTray &&
-            TryGetNotifyIconRect(trayHwnd, trayIconId, out Rect iconRect) &&
-            iconRect.Width > 0 && iconRect.Height > 0)
-        {
-            PlaceNearTray(iconRect);
-            return;
-        }
-
         if (!_hasShownDashboard)
         {
             // EnsureHandle was called for the tray icon. WPF still centers the first show
@@ -453,33 +442,6 @@ public partial class MainWindow
         }
 
         PlaceCenteredOnMonitor(GetCursorMonitorWorkArea());
-    }
-
-    private void PlaceNearTray(Rect iconRectPx)
-    {
-        Rect work = GetWorkAreaForPoint(iconRectPx.TopLeft);
-        var (hwnd, dpi) = PrepareDashboardPlacement(work);
-        var (widthDip, heightDip) = MeasureDashboardDip(work, dpi);
-        double width = widthDip * dpi.DpiScaleX;
-        double height = heightDip * dpi.DpiScaleY;
-        double left = iconRectPx.Left + (iconRectPx.Width - width) / 2;
-        double top = iconRectPx.Top + (iconRectPx.Height - height) / 2;
-
-        // Place inward from the nearest tray edge, including vertical taskbars.
-        double gapX = 8 * dpi.DpiScaleX;
-        double gapY = 8 * dpi.DpiScaleY;
-        if (iconRectPx.Bottom <= work.Top)
-            top = work.Top + gapY;
-        else if (iconRectPx.Top >= work.Bottom)
-            top = work.Bottom - height - gapY;
-        else if (iconRectPx.Right <= work.Left)
-            left = work.Left + gapX;
-        else if (iconRectPx.Left >= work.Right)
-            left = work.Right - width - gapX;
-        else
-            top = iconRectPx.Top - height - gapY;
-
-        MoveWindowWithinWorkArea(hwnd, work, left, top, width, height);
     }
 
     private void PlaceCenteredOnMonitor(Rect work)
@@ -555,22 +517,6 @@ public partial class MainWindow
         return SystemParameters.WorkArea;
     }
 
-    private static bool TryGetNotifyIconRect(IntPtr hwnd, int id, out Rect rect)
-    {
-        rect = default;
-        var idStruct = new NotifyIconIdentifier
-        {
-            cbSize = (uint)Marshal.SizeOf<NotifyIconIdentifier>(),
-            hWnd = hwnd,
-            uID = (uint)id,
-            guidItem = Guid.Empty
-        };
-        int hr = Shell_NotifyIconGetRect(ref idStruct, out PlacementRect rc);
-        if (hr != 0) return false;
-        rect = new Rect(rc.Left, rc.Top, Math.Max(0, rc.Right - rc.Left), Math.Max(0, rc.Bottom - rc.Top));
-        return true;
-    }
-
     private const int SwRestore = 9;
     private const uint MonitorDefaultToNearest = 2;
 
@@ -589,15 +535,6 @@ public partial class MainWindow
         public uint dwFlags;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct NotifyIconIdentifier
-    {
-        public uint cbSize;
-        public IntPtr hWnd;
-        public uint uID;
-        public Guid guidItem;
-    }
-
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern bool BringWindowToTop(IntPtr hWnd);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
@@ -610,6 +547,5 @@ public partial class MainWindow
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out PlacementPoint lpPoint);
     [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(PlacementPoint pt, uint flags);
     [DllImport("user32.dll", CharSet = CharSet.Auto)] private static extern bool GetMonitorInfo(IntPtr hMonitor, ref PlacementMonitorInfo lpmi);
-    [DllImport("shell32.dll", SetLastError = true)] private static extern int Shell_NotifyIconGetRect(ref NotifyIconIdentifier identifier, out PlacementRect iconLocation);
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
 }
