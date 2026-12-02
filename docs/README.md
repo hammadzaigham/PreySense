@@ -17,8 +17,8 @@ Product overview: [root README](../README.md).
 | [Lighting devices](lighting_devices.md) | Detected RGB targets and compatibility limits |
 | [Display and color](display_and_color.md) | Refresh rate and auto-on-battery |
 | [LCD Overdrive](lcd_overdrive.md) | Panel overdrive capability and firmware readback |
-| [v3.3.1](releases/v3.3.1.md) | Latest release notes (Unified Fan Control, Games & Artwork, USB-C PD, Diagnostics) |
-| [v3.3.0](releases/v3.3.0.md) · [v3.2.0](releases/v3.2.0.md) · [v3.1.5](releases/v3.1.5.md) · [v3.1.4](releases/v3.1.4.md) · [v3.1.1](releases/v3.1.1.md) · [v3.1.0](releases/v3.1.0.md) · [v3.0.8](releases/v3.0.8.md) · [v3.0.7](releases/v3.0.7.md) · [v3.0.6](releases/v3.0.6.md) · [v3.0.5](releases/v3.0.5.md) · [v3.0.4](releases/v3.0.4.md) · [v3.0.3](releases/v3.0.3.md) · [v3.0.2](releases/v3.0.2.md) · [v3.0.1](releases/v3.0.1.md) · [v3.0.0](releases/v3.0.0.md) | Earlier release notes |
+| [v3.3.2](releases/v3.3.2.md) | Latest release notes (Firmware Fan Control Hotfix) |
+| [v3.3.1](releases/v3.3.1.md) · [v3.3.0](releases/v3.3.0.md) · [v3.2.0](releases/v3.2.0.md) · [v3.1.5](releases/v3.1.5.md) · [v3.1.4](releases/v3.1.4.md) · [v3.1.1](releases/v3.1.1.md) · [v3.1.0](releases/v3.1.0.md) · [v3.0.8](releases/v3.0.8.md) · [v3.0.7](releases/v3.0.7.md) · [v3.0.6](releases/v3.0.6.md) · [v3.0.5](releases/v3.0.5.md) · [v3.0.4](releases/v3.0.4.md) · [v3.0.3](releases/v3.0.3.md) · [v3.0.2](releases/v3.0.2.md) · [v3.0.1](releases/v3.0.1.md) · [v3.0.0](releases/v3.0.0.md) | Earlier release notes |
 | [Hardware research toolkit](../tools/hardware-research/USER-GUIDE.md) | Community EC / WMI probe package guide |
 
 Helper scripts used by Settings live in [`scripts/`](scripts/).

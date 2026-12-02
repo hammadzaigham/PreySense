@@ -6,7 +6,7 @@ Take control of your laptop's performance, cooling, lighting, and gaming experie
 
 PreySense combines hardware tuning, automatic game profiles, an integrated game launcher, and a customizable performance overlay with a modern interface, nine application themes, and six supported languages.
 
-**[Download Latest Release](https://github.com/hammadzaigham/PreySense/releases/latest)** · [Release Notes](docs/releases/v3.3.1.md) · [Documentation](docs/README.md)
+**[Download Latest Release](https://github.com/hammadzaigham/PreySense/releases/latest)** · [Release Notes](docs/releases/v3.3.2.md) · [Documentation](docs/README.md)
 
 <p align="center">
   <a href="https://ko-fi.com/hammadzaigham"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support Hammad Zaigham on Ko-fi"></a>
