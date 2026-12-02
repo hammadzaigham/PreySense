@@ -341,6 +341,7 @@ public partial class QuickGamingWindow : Window
             ? _allCards
             : _allCards.Where(card => CultureInfo.CurrentUICulture.CompareInfo.IndexOf(card.DisplayName, query, CompareOptions.IgnoreCase) >= 0);
         var cards = GameCardItem.OrderFavoritesFirst(filtered).Chunk(3).ToArray();
+        LauncherViewport.SetRowCount(cards.Length);
         GameRows.ItemsSource = cards;
         GameRows.Visibility = cards.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyLibraryPanel.Visibility = hasGames ? Visibility.Collapsed : Visibility.Visible;

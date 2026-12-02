@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:loc="clr-namespace:PreySense.Frontend.Services"
         xmlns:services="clr-namespace:PreySense.Frontend.Services"
+        xmlns:views="clr-namespace:PreySense.Frontend.Views"
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
         Title="{loc:Translate Game_Launcher}" Width="576" SizeToContent="Height"
         ResizeMode="NoResize" ShowInTaskbar="False" WindowStartupLocation="Manual"
@@ -60,13 +61,13 @@
                              AutomationProperties.AutomationId="QuickGaming.Search"
                              AutomationProperties.Name="{loc:Translate Search_games}"
                              TextChanged="SearchChanged"/>
-                    <Grid Height="514">
-                        <ListBox x:Name="GameRows" BorderThickness="0" Padding="0" Background="Transparent" Margin="-6,-6,-6,-12" Height="532" MaxHeight="532"
+                    <views:LauncherRowViewport x:Name="LauncherViewport" VerticalAlignment="Top">
+                        <ListBox x:Name="GameRows" BorderThickness="0" Padding="0" Background="Transparent" Margin="-6,-6,-6,-12"
                                  AutomationProperties.AutomationId="QuickGaming.Library"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
                                  ScrollViewer.CanContentScroll="True"
                                  VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
-                                 VirtualizingPanel.ScrollUnit="Pixel" KeyboardNavigation.DirectionalNavigation="Contained">
+                                 VirtualizingPanel.ScrollUnit="Item" KeyboardNavigation.DirectionalNavigation="Contained">
                             <ListBox.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <VirtualizingStackPanel Margin="0,6,0,0"/>
@@ -148,7 +149,7 @@
                         <TextBlock x:Name="EmptyText" Text="{loc:Translate No_games_found}"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
                                    Foreground="{DynamicResource TextSecondaryBrush}" Visibility="Collapsed"/>
-                    </Grid>
+                    </views:LauncherRowViewport>
                 </DockPanel>
                 <DockPanel x:Name="Tuning" Visibility="Collapsed">
                     <Grid DockPanel.Dock="Top" Margin="0,0,0,10">

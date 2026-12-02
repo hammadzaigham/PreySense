@@ -518,12 +518,19 @@ public class QuickGamingCardSyncTests
                 ScrollViewer GetScrollViewer() =>
                     FindVisualDescendants<ScrollViewer>(gameRows).First();
 
-                double expectedLauncherHeight = launcher.ActualHeight;
-                foreach (int count in new[] { 0, 1, 3, 6 })
+                double emptyHeight = launcher.ActualHeight;
+                var empty = (FrameworkElement)launcher.FindName("EmptyLibraryPanel");
+                Assert.AreEqual(Visibility.Visible, empty.Visibility);
+                Assert.IsTrue(((Button)launcher.FindName("AddGameButton")).IsEnabled);
+                double oneRowHeight = 0;
+                double twoRowHeight = 0;
+                foreach (int count in new[] { 1, 2, 3, 4, 6 })
                 {
                     AddGamesUpTo(count);
-                    Assert.AreEqual(expectedLauncherHeight, launcher.ActualHeight, 1,
-                        $"Launcher height changed at {count} games.");
+                    if (count == 1) oneRowHeight = launcher.ActualHeight;
+                    if (count == 4) twoRowHeight = launcher.ActualHeight;
+                    Assert.AreEqual(count <= 3 ? oneRowHeight : twoRowHeight, launcher.ActualHeight, 3,
+                        $"Unexpected launcher height at {count} games.");
                     if (count > 0)
                     {
                         Assert.AreEqual(Visibility.Collapsed, GetScrollViewer().ComputedVerticalScrollBarVisibility,
@@ -534,25 +541,55 @@ public class QuickGamingCardSyncTests
                     }
                 }
 
+                Assert.IsGreaterThan(240d, twoRowHeight - oneRowHeight);
                 foreach (int count in new[] { 7, 12, 16 })
                 {
                     AddGamesUpTo(count);
-                    Assert.AreEqual(expectedLauncherHeight, launcher.ActualHeight, 1,
+                    Assert.AreEqual(twoRowHeight, launcher.ActualHeight, 3,
                         $"Launcher height changed at {count} games.");
                     Assert.AreEqual(Visibility.Visible, GetScrollViewer().ComputedVerticalScrollBarVisibility,
                         $"Scrollbar must be visible for {count} games.");
                     var firstCard = VisibleCards(launcher).First();
                     Assert.AreEqual(165d, firstCard.ActualWidth, 2, $"Card width shifted when scrollbar appeared at {count} games.");
+                    var presenter = FindVisualDescendants<ScrollContentPresenter>(GetScrollViewer()).First();
+                    foreach (var card in VisibleCards(launcher).Take(6))
+                    {
+                        var bounds = card.TransformToAncestor(presenter)
+                            .TransformBounds(new Rect(new Point(), card.RenderSize));
+                        Assert.IsTrue(bounds.Top >= -1 && bounds.Bottom <= presenter.ActualHeight + 1,
+                            $"A card in the first two rows was clipped at {count} games.");
+                    }
+                    foreach (var card in VisibleCards(launcher).Skip(6))
+                    {
+                        var origin = card.TranslatePoint(new Point(), presenter);
+                        Assert.IsGreaterThanOrEqualTo(presenter.ActualHeight - 1, origin.Y,
+                            $"A third row was partially visible at {count} games.");
+                    }
                 }
 
                 searchBox.Text = "Game 12";
                 launcher.UpdateLayout();
-                Assert.AreEqual(expectedLauncherHeight, launcher.ActualHeight, 1);
+                Assert.AreEqual(oneRowHeight, launcher.ActualHeight, 3);
                 Assert.AreEqual(Visibility.Collapsed, GetScrollViewer().ComputedVerticalScrollBarVisibility,
                     "Scrollbar must collapse when filtered results fit within 6 cards.");
                 var filteredCards = VisibleCards(launcher).ToArray();
                 Assert.HasCount(1, filteredCards);
                 Assert.AreEqual(165d, filteredCards[0].ActualWidth, 2);
+                searchBox.Clear();
+                double originalMaxHeight = launcher.MaxHeight;
+                launcher.MaxHeight = (oneRowHeight + twoRowHeight) / 2;
+                launcher.UpdateLayout();
+                Assert.AreEqual(oneRowHeight, launcher.ActualHeight, 3);
+                Assert.AreEqual(Visibility.Visible, GetScrollViewer().ComputedVerticalScrollBarVisibility);
+                launcher.MaxHeight = originalMaxHeight;
+                while (vm.GameProfiles.Count > 3)
+                    vm.GameProfiles.RemoveAt(vm.GameProfiles.Count - 1);
+                launcher.UpdateLayout();
+                Assert.AreEqual(oneRowHeight, launcher.ActualHeight, 3);
+                vm.GameProfiles.Clear();
+                launcher.UpdateLayout();
+                Assert.AreEqual(emptyHeight, launcher.ActualHeight, 3);
+                Assert.AreEqual(Visibility.Visible, empty.Visibility);
             }
             finally
             {
