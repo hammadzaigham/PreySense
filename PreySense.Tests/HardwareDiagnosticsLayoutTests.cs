@@ -105,7 +105,17 @@ public sealed class HardwareDiagnosticsLayoutTests
                     var generate = (Button)window.FindName("BtnGenerateReport");
                     Assert.IsGreaterThan(530, generate.ActualWidth);
                     var cpuRows = (ItemsControl)window.FindName("CpuPowerRowsList");
-                    Assert.IsTrue(Descendants<TextBox>(cpuRows).Any(value => value.Text == "Off"));
+                    var tauValue = Descendants<TextBox>(cpuRows).Single(value => value.Text == "Off");
+                    var statusValue = Descendants<TextBox>(cpuRows).Single(value => value.Text == "Unlocked / Unlocked");
+                    var statusLabel = Descendants<TextBlock>(cpuRows).Single(label => label.Text == "MSR / MMIO Status");
+                    var pl2 = Descendants<TextBox>(limits).First(value => value.Text == "140 W");
+                    Assert.AreEqual(TextAlignment.Left, tauValue.TextAlignment);
+                    Assert.AreEqual(TextAlignment.Right, statusLabel.TextAlignment);
+                    Assert.AreEqual(TextAlignment.Right, statusValue.TextAlignment);
+                    Assert.AreEqual(pl2.TranslatePoint(new Point(pl2.ActualWidth, 0), root).X,
+                        statusValue.TranslatePoint(new Point(statusValue.ActualWidth, 0), root).X, 1);
+                    Assert.AreEqual(tauValue.TranslatePoint(new Point(), root).Y,
+                        statusValue.TranslatePoint(new Point(), root).Y, 1);
                     var scroll = (ScrollViewer)window.FindName("DiagnosticsScroll");
                     Assert.IsFalse(Descendants<Button>(scroll).Contains((Button)window.FindName("BtnRefresh")));
                     Assert.IsFalse(Descendants<Button>(scroll).Contains(generate));

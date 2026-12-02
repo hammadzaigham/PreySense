@@ -62,7 +62,7 @@ public partial class DiagnosticsWindow : Window
         }
     }
 
-    private sealed record DiagnosticRowItem(string Label, string Value);
+    private sealed record DiagnosticRowItem(string Label, string Value, bool AlignRight = false);
     private sealed record PowerLimitRow(string Label, string Pl1, string Pl2, Geometry? Icon = null,
         bool IsActive = false, bool IsConfigured = false, string? Pl1Reference = null, string? Pl2Reference = null)
     {
@@ -406,7 +406,7 @@ public partial class DiagnosticsWindow : Window
             if (cpu.ConfiguredTauSeconds is int tau)
                 cpuRows.Add(new(L("Diag_ConfiguredTau"), tau == 0 ? L("Off") : PreySense.Core.Driver.CpuPowerLimitConfiguration.FormatTauSelection(tau)));
             if (cpu.MsrLocked.HasValue || cpu.MmioLocked.HasValue)
-                cpuRows.Add(new(L("Diag_MsrMmioLocks"), $"{LockState(cpu.MsrLocked)} / {LockState(cpu.MmioLocked)}"));
+                cpuRows.Add(new(L("Diag_MsrMmioLocks"), $"{LockState(cpu.MsrLocked)} / {LockState(cpu.MmioLocked)}", AlignRight: true));
             CpuPowerRowsList.ItemsSource = cpuRows;
             FactoryLimitsTable.ItemsSource = cpu.FactoryModeLimits?.Select(mode =>
                 new PowerLimitRow(L(mode.Mode), FmtWD(mode.Pl1Watts), FmtWD(mode.Pl2Watts),

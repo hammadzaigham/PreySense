@@ -92,12 +92,19 @@
             </StackPanel>
         </ControlTemplate>
         <DataTemplate x:Key="CpuConfigurationItemTemplate">
-            <StackPanel Margin="0,0,12,0">
-                <TextBlock Text="{Binding Label}" TextWrapping="Wrap" Margin="0,0,0,3"
+            <StackPanel x:Name="ConfigurationItem" Margin="0,0,12,0">
+                <TextBlock x:Name="ConfigurationLabel" Text="{Binding Label}" TextWrapping="Wrap" Margin="0,0,0,3"
                            FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                <TextBox Text="{Binding Value, Mode=OneWay}" Style="{StaticResource DiagnosticValueStyle}"
+                <TextBox x:Name="ConfigurationValue" Text="{Binding Value, Mode=OneWay}" Style="{StaticResource DiagnosticValueStyle}"
                          AutomationProperties.Name="{Binding Label}"/>
             </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding AlignRight}" Value="True">
+                    <Setter TargetName="ConfigurationItem" Property="Margin" Value="0"/>
+                    <Setter TargetName="ConfigurationLabel" Property="TextAlignment" Value="Right"/>
+                    <Setter TargetName="ConfigurationValue" Property="TextAlignment" Value="Right"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
         </DataTemplate>
         <DataTemplate x:Key="DiagnosticRowTemplate">
             <Grid Margin="0,0,0,6">
