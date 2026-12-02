@@ -65,12 +65,50 @@ namespace PreySense.Frontend.Services
 
         private PreySense.Core.Hardware.EcThermalTelemetry? _cycleEcThermal;
         private bool _cycleEcThermalResolved;
+        private PreySense.Core.Hardware.EcPowerInletTelemetry? _latestPowerInlet;
+        private int? _latestFirmwareBarrelAdapterWatts;
+
+        internal PreySense.Core.Hardware.EcPowerInletTelemetry? LatestPowerInlet => _latestPowerInlet;
+        /// <summary>Firmware barrel rating label from XRAM 0x012E (boot/policy). Not live ACTP / not draw.</summary>
+        internal int? LatestFirmwareBarrelAdapterWatts => _latestFirmwareBarrelAdapterWatts;
+
+        internal PreySense.Core.Hardware.EcPowerInletTelemetry? ReadPowerInletTelemetry()
+        {
+            var next = PreySense.Core.Hardware.EcDiagnosticsReader.TryReadPowerInletTelemetry(
+                    PreySense.Core.Hardware.CpuDriverRuntime.Backend,
+                    GetSystemModelCached(),
+                    out var telemetry)
+                && telemetry.Supported
+                ? telemetry
+                : (PreySense.Core.Hardware.EcPowerInletTelemetry?)null;
+            _latestPowerInlet = next;
+            return next;
+        }
+
+        internal int? ReadFirmwareBarrelAdapterWatts()
+        {
+            if (PreySense.Core.Hardware.EcDiagnosticsReader.TryReadFirmwareBarrelAdapterWatts(
+                    PreySense.Core.Hardware.CpuDriverRuntime.Backend,
+                    out int watts))
+            {
+                _latestFirmwareBarrelAdapterWatts = watts;
+                return watts;
+            }
+
+            _latestFirmwareBarrelAdapterWatts = null;
+            return null;
+        }
 
         private TelemetrySnapshot SampleTelemetrySnapshot(TelemetryMetrics requested, bool fanOnly)
         {
             // One Direct EC thermal pass per telemetry cycle, shared by temp + RPM consumers.
             _cycleEcThermal = null;
             _cycleEcThermalResolved = false;
+            if ((requested & TelemetryMetrics.BatteryPower) != 0)
+            {
+                _ = ReadPowerInletTelemetry();
+                _ = ReadFirmwareBarrelAdapterWatts();
+            }
             var snapshot = TelemetryCollector.Read(requested, this, fanOnly);
 
             // NVIDIA remains preferred for GPU °C; overlay EC GTMP only when NVAPI had no reading

@@ -1932,4 +1932,49 @@
   <data name="Native_Transition_Counter" xml:space="preserve">
     <value>संक्रमण काउंटर</value>
   </data>
+  <data name="UsbC_Contract_Details" xml:space="preserve">
+    <value>{0} V · {1} A · अनुबंधित</value>
+  </data>
+  <data name="Diag_Label_UsbCNegotiatedContract" xml:space="preserve">
+    <value>USB-C अनुबंधित कॉन्ट्रैक्ट</value>
+  </data>
+  <data name="Power_Source_UsbC" xml:space="preserve">
+    <value>USB-C</value>
+  </data>
+  <data name="Diag_Label_EcRequestedPowerLimits" xml:space="preserve">
+    <value>EC अनुरोधित PL1 / PL2</value>
+  </data>
+  <data name="UsbC_Power_Delivery" xml:space="preserve">
+    <value>USB-C Power Delivery</value>
+  </data>
+  <data name="Power_Source_AcAdapter" xml:space="preserve">
+    <value>AC एडैप्टर</value>
+  </data>
+  <data name="Power_Source_UsbC_Watts" xml:space="preserve">
+    <value>USB-C · {0} W</value>
+  </data>
+  <data name="Power_Source_AcAdapter_Watts" xml:space="preserve">
+    <value>AC Adapter · {0} W</value>
+  </data>
+  <data name="Power_Source_Tooltip_Barrel_Watts" xml:space="preserve">
+    <value>Firmware-reported barrel adapter rating ({0} W). Not instantaneous power draw. May not change when the ACTP preset is adjusted until reboot or EC policy refresh.</value>
+  </data>
+  <data name="Power_Source_Tooltip_UsbC_Watts" xml:space="preserve">
+    <value>Negotiated USB-C PD contract ({0} W). Not instantaneous power draw.</value>
+  </data>
+  <data name="Power_Source_Tooltip_UsbC" xml:space="preserve">
+    <value>USB-C power delivery active. Negotiated contract unavailable.</value>
+  </data>
+  <data name="Power_Source_Tooltip_AcAdapter" xml:space="preserve">
+    <value>AC adapter connected. Firmware barrel wattage label unavailable.</value>
+  </data>
+  <data name="Power_Source_Tooltip_Battery" xml:space="preserve">
+    <value>Running on battery.</value>
+  </data>
+  <data name="Diag_Label_ActivePowerSource" xml:space="preserve">
+    <value>सक्रिय पावर स्रोत</value>
+  </data>
+  <data name="UsbC_Contract_Unavailable" xml:space="preserve">
+    <value>अनुबंधित कॉन्ट्रैक्ट उपलब्ध नहीं</value>
+  </data>
 </root>

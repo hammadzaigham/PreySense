@@ -174,6 +174,7 @@ public static class Strings
     public static string Diag_GpuFactory => Get(nameof(Diag_GpuFactory));
     public static string Diag_GpuVbiosDefault => Get(nameof(Diag_GpuVbiosDefault));
     public static string Diag_Label_ActiveFanStage => Get(nameof(Diag_Label_ActiveFanStage));
+    public static string Diag_Label_ActivePowerSource => Get(nameof(Diag_Label_ActivePowerSource));
     public static string Diag_Label_AvailableGpuModes => Get(nameof(Diag_Label_AvailableGpuModes));
     public static string Diag_Label_BacklightTimeout => Get(nameof(Diag_Label_BacklightTimeout));
     public static string Diag_Label_BatteryCapacity => Get(nameof(Diag_Label_BatteryCapacity));
@@ -199,6 +200,7 @@ public static class Strings
     public static string Diag_Label_EcFirmware => Get(nameof(Diag_Label_EcFirmware));
     public static string Diag_Label_EcProfile => Get(nameof(Diag_Label_EcProfile));
     public static string Diag_Label_EcRequestedLimits => Get(nameof(Diag_Label_EcRequestedLimits));
+    public static string Diag_Label_EcRequestedPowerLimits => Get(nameof(Diag_Label_EcRequestedPowerLimits));
     public static string Diag_Label_EcVgaf => Get(nameof(Diag_Label_EcVgaf));
     public static string Diag_Label_EnforcedLimits => Get(nameof(Diag_Label_EnforcedLimits));
     public static string Diag_Label_FactoryMaxRpm => Get(nameof(Diag_Label_FactoryMaxRpm));
@@ -221,6 +223,7 @@ public static class Strings
     public static string Diag_Label_TelemetryBackend => Get(nameof(Diag_Label_TelemetryBackend));
     public static string Diag_Label_TimeoutOwner => Get(nameof(Diag_Label_TimeoutOwner));
     public static string Diag_Label_UmasFlag => Get(nameof(Diag_Label_UmasFlag));
+    public static string Diag_Label_UsbCNegotiatedContract => Get(nameof(Diag_Label_UsbCNegotiatedContract));
     public static string Diag_Label_Vbios => Get(nameof(Diag_Label_Vbios));
     public static string Diag_Label_VerifiedTemps => Get(nameof(Diag_Label_VerifiedTemps));
     public static string Diag_LastCollected => Get(nameof(Diag_LastCollected));
@@ -467,6 +470,15 @@ public static class Strings
     public static string Police_Strobe => Get(nameof(Police_Strobe));
     public static string Power => Get(nameof(Power));
     public static string Power_Limit => Get(nameof(Power_Limit));
+    public static string Power_Source_AcAdapter => Get(nameof(Power_Source_AcAdapter));
+    public static string Power_Source_AcAdapter_Watts => Get(nameof(Power_Source_AcAdapter_Watts));
+    public static string Power_Source_Tooltip_AcAdapter => Get(nameof(Power_Source_Tooltip_AcAdapter));
+    public static string Power_Source_Tooltip_Barrel_Watts => Get(nameof(Power_Source_Tooltip_Barrel_Watts));
+    public static string Power_Source_Tooltip_Battery => Get(nameof(Power_Source_Tooltip_Battery));
+    public static string Power_Source_Tooltip_UsbC => Get(nameof(Power_Source_Tooltip_UsbC));
+    public static string Power_Source_Tooltip_UsbC_Watts => Get(nameof(Power_Source_Tooltip_UsbC_Watts));
+    public static string Power_Source_UsbC => Get(nameof(Power_Source_UsbC));
+    public static string Power_Source_UsbC_Watts => Get(nameof(Power_Source_UsbC_Watts));
     public static string Predator => Get(nameof(Predator));
     public static string Preset_Themes => Get(nameof(Preset_Themes));
     public static string Previous_game_settings_could_not_be_fully_restored => Get(nameof(Previous_game_settings_could_not_be_fully_restored));
@@ -646,6 +658,9 @@ public static class Strings
     public static string Update_View_Full_Notes => Get(nameof(Update_View_Full_Notes));
     public static string Update_Whats_New => Get(nameof(Update_Whats_New));
     public static string Usage => Get(nameof(Usage));
+    public static string UsbC_Contract_Details => Get(nameof(UsbC_Contract_Details));
+    public static string UsbC_Contract_Unavailable => Get(nameof(UsbC_Contract_Unavailable));
+    public static string UsbC_Power_Delivery => Get(nameof(UsbC_Power_Delivery));
     public static string Use_Primary_Executable => Get(nameof(Use_Primary_Executable));
     public static string Vaporwave_Pink => Get(nameof(Vaporwave_Pink));
     public static string Vertical => Get(nameof(Vertical));

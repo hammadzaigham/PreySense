@@ -469,17 +469,21 @@ public partial class DiagnosticsWindow : Window
 
         if (report.BatteryAc is { } bat)
         {
-            var batRows = new List<DiagnosticRowItem>
-            {
-                new(L("Diag_FactoryAdapter"), FmtW(bat.FactoryAdapterWatts)),
-                new(LocalizationService.Get("Diag_Label_ConfiguredAdapterLimit"), FmtW(bat.ConfiguredAdapterLimitWatts)),
-                new(L("Diag_EcAdapterClass"), FmtW(bat.EcActpPowerClassWatts)),
-                new(L("Diag_EcAdapterWatts"), FmtW(bat.FirmwareCalculatedAdapterWatts)),
-                new(L("Diag_ChargerInputCurrentRegister"), bat.ChargerInputCurrentRegister is int ic
-                    ? LocalizationService.Format("Diag_FirmwareTableUnits", ic)
-                    : Unavailable),
-                new(L("Diag_PhysicalAdapter"), L("Diag_Unknown"))
-            };
+            var batRows = new List<DiagnosticRowItem>();
+            if (!string.IsNullOrWhiteSpace(bat.ActivePowerInlet))
+                batRows.Add(new(L("Diag_Label_ActivePowerSource"), bat.ActivePowerInlet));
+            if (!string.IsNullOrWhiteSpace(bat.UsbCContractSummary))
+                batRows.Add(new(L("Diag_Label_UsbCNegotiatedContract"), bat.UsbCContractSummary));
+            batRows.Add(new(L("Diag_FactoryAdapter"), FmtW(bat.FactoryAdapterWatts)));
+            batRows.Add(new(LocalizationService.Get("Diag_Label_ConfiguredAdapterLimit"), FmtW(bat.ConfiguredAdapterLimitWatts)));
+            batRows.Add(new(L("Diag_EcAdapterClass"), FmtW(bat.EcActpPowerClassWatts)));
+            batRows.Add(new(L("Diag_EcAdapterWatts"), FmtW(bat.FirmwareCalculatedAdapterWatts)));
+            batRows.Add(new(L("Diag_ChargerInputCurrentRegister"), bat.ChargerInputCurrentRegister is int ic
+                ? LocalizationService.Format("Diag_FirmwareTableUnits", ic)
+                : Unavailable));
+            if (bat.EcRequestedPl1Watts is double ecPl1 || bat.EcRequestedPl2Watts is double ecPl2)
+                batRows.Add(new(L("Diag_Label_EcRequestedPowerLimits"), $"{(bat.EcRequestedPl1Watts is double p1 ? $"{p1:0.#} W" : Unavailable)} / {(bat.EcRequestedPl2Watts is double p2 ? $"{p2:0.#} W" : Unavailable)}"));
+            batRows.Add(new(L("Diag_PhysicalAdapter"), L("Diag_Unknown")));
             if (bat.HybridPowerThrottled is bool ht)
                 batRows.Add(new(LocalizationService.Get("Diag_Label_HybridThrottle"), ht ? "Active" : "Inactive"));
             batRows.Add(new(LocalizationService.Get("Battery_Charge_Limit"), bat.BatteryChargeLimitPercent is int cl ? $"{cl}%" : Unavailable));

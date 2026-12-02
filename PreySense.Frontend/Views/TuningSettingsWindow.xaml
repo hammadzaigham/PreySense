@@ -41,7 +41,39 @@
                                                    ValueText="{Binding AdapterPowerLimitValueText}"
                                                    IsEnabled="{Binding CanChangeAdapterPowerLimit}"
                                                    services:SliderDebounce.DraftValueChanged="AdapterPowerLimit_DraftValueChanged"
-                                                   ValueChanged="AdapterPowerLimit_ValueChanged"/>
+                                                   ValueChanged="AdapterPowerLimit_ValueChanged">
+                            <controls:SettingSliderRow.Style>
+                                <Style TargetType="controls:SettingSliderRow">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsUsbCPowerDeliveryActive}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </controls:SettingSliderRow.Style>
+                        </controls:SettingSliderRow>
+
+                        <Grid x:Name="UsbCPowerDeliveryRow"
+                              Margin="{DynamicResource StandardRowMargin}"
+                              ToolTip="{Binding UsbCPowerDeliverySubtext}"
+                              Visibility="{Binding IsUsbCPowerDeliveryActive, Converter={StaticResource BoolToVis}}">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+                                <TextBlock Text="{Binding UsbCPowerDeliveryTitle}" Style="{DynamicResource SettingLabelStyle}"/>
+                                <TextBlock Text="{Binding UsbCPowerDeliverySubtext}"
+                                           FontSize="{DynamicResource FontSizeCaption}"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           Margin="0,2,0,0"/>
+                            </StackPanel>
+                            <TextBlock x:Name="UsbCPowerDeliveryValueText"
+                                       Grid.Column="1"
+                                       Text="{Binding UsbCPowerDeliveryValueText}"
+                                       Style="{DynamicResource SettingValueStyle}"
+                                       VerticalAlignment="Center"/>
+                        </Grid>
 
                         <TextBlock x:Name="AdapterPowerLimitStatusText"
                                    Text="{Binding AdapterPowerLimitStatus}"
@@ -53,6 +85,9 @@
                                 <Style TargetType="TextBlock">
                                     <Style.Triggers>
                                         <DataTrigger Binding="{Binding AdapterPowerLimitStatus}" Value="">
+                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding IsUsbCPowerDeliveryActive}" Value="True">
                                             <Setter Property="Visibility" Value="Collapsed"/>
                                         </DataTrigger>
                                     </Style.Triggers>

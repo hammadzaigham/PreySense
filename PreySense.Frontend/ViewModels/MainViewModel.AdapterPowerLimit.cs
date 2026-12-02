@@ -21,6 +21,7 @@ public partial class MainViewModel
     private bool _barrelAdapterPresetCanApply = true;
     private string _barrelAdapterPresetStatus = string.Empty;
     private PowerInletKind _barrelAdapterPresetInlet = PowerInletKind.Unknown;
+    private EcPowerInletTelemetry? _currentPowerInlet;
 
     internal Func<AdapterPowerLimitService>? AdapterPowerLimitServiceFactory { get; set; }
 
@@ -39,6 +40,16 @@ public partial class MainViewModel
     public bool IsBarrelAdapterPresetWritable => _barrelAdapterPresetCanApply;
     public PowerInletKind ActivePowerInletKind => _barrelAdapterPresetInlet;
     public string BarrelAdapterPresetStatus => _barrelAdapterPresetStatus;
+    public bool IsUsbCPowerDeliveryActive => _currentPowerInlet is { Supported: true, Inlet: PowerInletKind.UsbCPd };
+    public string UsbCPowerDeliveryTitle => LocalizationService.Get("UsbC_Power_Delivery");
+    public string UsbCPowerDeliveryValueText =>
+        _currentPowerInlet is { Supported: true, Inlet: PowerInletKind.UsbCPd, Contract: { IsValid: true, NegotiatedWatts: int w and > 0 } }
+            ? $"{w} W"
+            : "—";
+    public string UsbCPowerDeliverySubtext =>
+        _currentPowerInlet is { Supported: true, Inlet: PowerInletKind.UsbCPd, Contract: { IsValid: true, VoltageVolts: double v, CurrentAmps: double a } }
+            ? LocalizationService.Format("UsbC_Contract_Details", $"{v:0.##}", $"{a:0.###}")
+            : LocalizationService.Get("UsbC_Contract_Unavailable");
     public bool IsAdapterPowerLimit330WSelected => SelectedAdapterPreset.IsExperimental;
     public string AdapterPowerLimitStatus => string.IsNullOrEmpty(_adapterPowerLimitStatus)
         ? string.Empty
@@ -169,6 +180,35 @@ public partial class MainViewModel
         }
     }
 
+    internal void UpdatePowerInletState(EcPowerInletTelemetry? inlet)
+    {
+        var previous = _currentPowerInlet;
+        _currentPowerInlet = inlet;
+        if (Equals(previous, inlet))
+            return;
+
+        if (inlet is { Supported: true } ecInlet)
+        {
+            _barrelAdapterPresetInlet = ecInlet.Inlet;
+            _barrelAdapterPresetCanApply = ecInlet.Inlet != PowerInletKind.UsbCPd;
+            if (previous is { Supported: true, Inlet: PowerInletKind.UsbCPd } && ecInlet.Inlet == PowerInletKind.Barrel)
+                _ = Task.Run(ApplyPersistedAdapterPowerLimit);
+        }
+        else if (previous is { Supported: true })
+        {
+            _barrelAdapterPresetInlet = PowerInletKind.Unknown;
+            _barrelAdapterPresetCanApply = true;
+        }
+
+        OnPropertyChanged(nameof(IsUsbCPowerDeliveryActive));
+        OnPropertyChanged(nameof(UsbCPowerDeliveryTitle));
+        OnPropertyChanged(nameof(UsbCPowerDeliveryValueText));
+        OnPropertyChanged(nameof(UsbCPowerDeliverySubtext));
+        OnPropertyChanged(nameof(CanChangeAdapterPowerLimit));
+        OnPropertyChanged(nameof(IsBarrelAdapterPresetWritable));
+        OnPropertyChanged(nameof(ActivePowerInletKind));
+    }
+
     private void UpdateBarrelApplicability(BarrelAdapterPresetApplicability applicability)
     {
         _barrelAdapterPresetCanApply = applicability.CanApply;
@@ -200,10 +240,13 @@ public partial class MainViewModel
                 int defaultWatts = service.GetFactoryDefaultWatts();
                 bool available = service.CheckCapability(out string capStatus);
                 var applicability = service.GetBarrelPresetApplicability();
+                var inlet = PowerInletReader is not null
+                    ? PowerInletReader()
+                    : (_hw as ProductionHardwareService)?.ReadPowerInletTelemetry();
                 var read = available
                     ? service.ReadPreset()
                     : new AdapterPowerLimitReadResult(false, null, null, capStatus);
-                return (profile, presets, defaultWatts, available, capStatus, read, applicability);
+                return (profile, presets, defaultWatts, available, capStatus, read, applicability, inlet);
             });
 
             if (_disposed) return;
@@ -212,6 +255,7 @@ public partial class MainViewModel
             _adapterPowerLimitPresets = result.presets;
             _adapterPowerLimitFactoryDefaultWatts = result.defaultWatts;
             _isAdapterPowerLimitAvailable = result.available;
+            _currentPowerInlet = result.inlet;
             UpdateBarrelApplicability(result.applicability);
             _adapterPowerLimitReadbackCode = result.read.RawCode;
             _adapterPowerLimitReadbackWatts = result.read.Watts;
@@ -349,6 +393,10 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(IsBarrelAdapterPresetWritable));
         OnPropertyChanged(nameof(ActivePowerInletKind));
         OnPropertyChanged(nameof(BarrelAdapterPresetStatus));
+        OnPropertyChanged(nameof(IsUsbCPowerDeliveryActive));
+        OnPropertyChanged(nameof(UsbCPowerDeliveryTitle));
+        OnPropertyChanged(nameof(UsbCPowerDeliveryValueText));
+        OnPropertyChanged(nameof(UsbCPowerDeliverySubtext));
         OnPropertyChanged(nameof(AdapterPowerLimitTitle));
         OnPropertyChanged(nameof(AdapterPowerLimitMaxIndex));
         OnPropertyChanged(nameof(AdapterPowerLimitPresetIndex));
