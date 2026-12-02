@@ -181,7 +181,9 @@ On the PHN16S-71, the opt-in `Hardware_MeasureWindowsGpuPowerStateReadLatency` t
 
 The three PHN16-71 community reports each recorded 0 °C for CPU and no GPU temperature in the Acer WMI baseline fields. The live EC sections contain fan table data and lack instantaneous CTMP and GTMP readings. Factory table thresholds describe cooling decisions. These captures therefore provide no paired samples for estimating sensor error.
 
-On the PHN16S-71, the opt-in `Hardware_CapturePairedEcAndNativeTemperatures` test compares EC readings with CPU package MSR and NVIDIA temperature readings, recording timestamps for each provider. On December 2, 2026, the driver service was running but device access from the test process returned Win32 error 5. The run collected no pairs. An elevated run must compare idle, stable load and cooldown samples to distinguish steady-state differences from update lag. A separate PHN16-71 run needs verified access to its instantaneous EC sensor fields. Keep existing provider selection until the comparisons establish the size and timing of the differences.
+On December 2, 2026, the elevated `Hardware_CapturePairedEcAndNativeTemperatures` test on the PHN16S-71 captured 12 CPU pairs over 12 seconds with no controlled load. EC CTMP minus native package temperature ranged from −8 to +26 °C, with a mean absolute difference of 6.25 °C. The largest gap occurred as package temperature fell from 84 to 57 °C between samples while CTMP fell from 86 to 83 °C. The two read calls started in the same millisecond at that sample. This is consistent with different sensor locations or refresh behavior. It does not establish the cause or a steady-state correction. One valid GPU pair matched at 43 °C, which is insufficient to establish GPU accuracy.
+
+Compare idle, stable load and cooldown samples next to distinguish steady-state differences from update lag. A separate PHN16-71 run needs verified access to its instantaneous EC sensor fields. Keep existing provider selection until those comparisons establish the size and timing of the differences.
 
 ### PHN16-71 write validation
 
