@@ -195,6 +195,8 @@ public partial class FanCurveWindow : Window
     private FactoryFanTable? ActiveFactoryTable =>
         Vm?.TryGetFactoryFanTable(_mode);
 
+    private FanHardwareCapabilities? VerifiedFanCapabilities => Vm?.GetVerifiedFanHardwareCapabilities();
+
     private bool UseSoftwareHybridAbsolute =>
         _profile.CustomMethod != CustomFanControlMethod.NativeEc
         && Vm?.IsSoftwareHybridAbsoluteSupported == true;
@@ -261,10 +263,10 @@ public partial class FanCurveWindow : Window
             for (int i = 0; i < points.Count; i++)
             {
                 _graphValues[i] = absolute
-                    ? table.EstimateAbsoluteTargetRpm(_graphBoosts[i], _gpu)
+                    ? FanCurveFollower.GetAbsolutePointTarget(points[i], _gpu, table)
                     : table.EstimateTargetRpmAtTemperature(_temperatureLabels[i], _graphBoosts[i], _gpu);
             }
-            _leadInValue = absolute ? 0 : table.FactoryTargetRpm(0, _gpu);
+            _leadInValue = absolute ? FanCurveFollower.GetAbsoluteLeadIn(_profile, _gpu, table) : table.FactoryTargetRpm(0, _gpu);
         }
         else
         {
@@ -288,7 +290,7 @@ public partial class FanCurveWindow : Window
 
         if (table is not null)
         {
-            Curve.MaximumRpm = table.MaxRpm(_gpu);
+            Curve.MaximumRpm = absolute ? VerifiedFanCapabilities!.SelectableMaxRpm(_gpu) : table.MaxRpm(_gpu);
             int lastFactory = table.LastNormalStageIndex();
             var fTemps = new List<int>();
             var fRpms = new List<int>();
@@ -343,12 +345,9 @@ public partial class FanCurveWindow : Window
         int[] boosts = new int[_graphValues.Length];
         if (ActiveFactoryTable is { } table)
         {
-            bool absolute = UseSoftwareHybridAbsolute;
             for (int i = 0; i < _graphValues.Length && i < _temperatureLabels.Length; i++)
             {
-                boosts[i] = absolute
-                    ? table.EstimateAbsoluteBoostPercent(_graphValues[i], _gpu)
-                    : table.EstimateBoostPercentAtTemperature(_temperatureLabels[i], _graphValues[i], _gpu);
+                boosts[i] = table.EstimateBoostPercentAtTemperature(_temperatureLabels[i], _graphValues[i], _gpu);
             }
         }
         else
@@ -361,7 +360,8 @@ public partial class FanCurveWindow : Window
         Curve.BoostValues = _graphBoosts;
         var updated = new List<FanControlPoint>(_temperatureLabels.Length);
         for (int i = 0; i < _temperatureLabels.Length && i < boosts.Length; i++)
-            updated.Add(new FanControlPoint { TempC = _temperatureLabels[i], BoostPercent = boosts[i] });
+            updated.Add(new FanControlPoint { TempC = _temperatureLabels[i], BoostPercent = boosts[i],
+                TargetRpm = UseSoftwareHybridAbsolute ? _graphValues[i] : null });
         _profile.SetPoints(_gpu, updated);
     }
 
@@ -382,12 +382,11 @@ public partial class FanCurveWindow : Window
         }
 
         int boost = ActiveFactoryTable is { } table
-            ? (UseSoftwareHybridAbsolute
-                ? table.EstimateAbsoluteBoostPercent(requestedValue, _gpu)
-                : table.EstimateBoostPercentAtTemperature(tempC, requestedValue, _gpu))
+            ? table.EstimateBoostPercentAtTemperature(tempC, requestedValue, _gpu)
             : Math.Clamp(requestedValue, 0, 100);
 
-        current.Add(new FanControlPoint { TempC = tempC, BoostPercent = boost });
+        current.Add(new FanControlPoint { TempC = tempC, BoostPercent = boost,
+            TargetRpm = UseSoftwareHybridAbsolute ? requestedValue : null });
         _profile.SetPoints(_gpu, current);
         int newIndex = _profile.GetPoints(_gpu).ToList().FindIndex(p => p.TempC == tempC);
         Curve.SelectedIndex = newIndex;
@@ -442,11 +441,12 @@ public partial class FanCurveWindow : Window
                 {
                     bool absolute = UseSoftwareHybridAbsolute;
                     var (fRpm, mRpm) = table.GetSelectableRpmRange(firstTemp, _gpu);
-                    int minRpm = absolute ? 0 : fRpm;
+                    int minRpm = absolute ? VerifiedFanCapabilities!.SelectableMinRpm(_gpu) : fRpm;
+                    if (absolute) mRpm = VerifiedFanCapabilities!.SelectableMaxRpm(_gpu);
                     int tRpm = _graphValues.Length > 0
                         ? _graphValues[0]
                         : (absolute
-                            ? table.EstimateAbsoluteTargetRpm(points[0].BoostPercent, _gpu)
+                            ? FanCurveFollower.GetAbsolutePointTarget(points[0], _gpu, table)
                             : table.EstimateTargetRpmAtTemperature(firstTemp, points[0].BoostPercent, _gpu));
                     RowDuty.Minimum = minRpm;
                     RowDuty.Maximum = mRpm;
@@ -483,11 +483,12 @@ public partial class FanCurveWindow : Window
         {
             bool absolute = UseSoftwareHybridAbsolute;
             var (factoryRpm, maxRpm) = table.GetSelectableRpmRange(celsius, _gpu);
-            int minRpm = absolute ? 0 : factoryRpm;
+            int minRpm = absolute ? VerifiedFanCapabilities!.SelectableMinRpm(_gpu) : factoryRpm;
+            if (absolute) maxRpm = VerifiedFanCapabilities!.SelectableMaxRpm(_gpu);
             int targetRpm = visible < _graphValues.Length
                 ? _graphValues[visible]
                 : (absolute
-                    ? table.EstimateAbsoluteTargetRpm(point.BoostPercent, _gpu)
+                    ? FanCurveFollower.GetAbsolutePointTarget(point, _gpu, table)
                     : table.EstimateTargetRpmAtTemperature(celsius, point.BoostPercent, _gpu));
             RowDuty.Title = LocalizationService.Get("Target_RPM");
             RowDuty.Unit = "RPM";
@@ -778,14 +779,16 @@ public partial class FanCurveWindow : Window
     {
         if (_applying) return;
         var factory = ActiveFactoryTable;
+        // Reset restores Acer factory EC curves for the active power profile / cooling variant.
         var defaultProfile = FanCurveProfile.CreateDefault(_mode, factory);
         defaultProfile.ControlMode = _profile.ControlMode;
         defaultProfile.CustomMethod = _profile.CustomMethod;
-        if (defaultProfile.CustomMethod == CustomFanControlMethod.NativeEc)
+        if (defaultProfile.CustomMethod == CustomFanControlMethod.NativeEc &&
+            factory is not null &&
+            defaultProfile.NativeStages is { Count: > 0 } stages)
         {
-            defaultProfile.NativeStages = FanCurveProfile.CreateDefaultNativeStages(factory);
-            if (factory is not null && defaultProfile.NativeStages.Count > 0)
-                defaultProfile.NativeTransitionCounter = defaultProfile.NativeStages[0].TransitionCounter;
+            defaultProfile.NativeTransitionCounter = stages[0].TransitionCounter;
+            defaultProfile.NativeHysteresisCelsius = FanCurveProfile.DefaultHysteresisCelsius;
         }
         _drafts[_mode] = defaultProfile;
         LoadProfile();

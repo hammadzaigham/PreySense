@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Windows;
@@ -148,15 +148,16 @@ namespace PreySense.Tests
         }
 
         [TestMethod]
-        public void FanCurveWindow_Reset_SwitchesToAutoAndResetsToDefault()
+        public void FanCurveWindow_Reset_RestoresFactoryStagesAndKeepsTheSelectedMethod()
         {
             string root = GetSolutionRoot();
             string fanWindowCs = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml.cs"));
 
-            // Reset creates default profile (including Native EC unified defaults), updates draft, persists and applies
+            // Reset loads Acer factory curves for the active mode/variant, updates the draft, persists and applies.
             Assert.Contains("var defaultProfile = FanCurveProfile.CreateDefault(_mode, factory);", fanWindowCs);
             Assert.Contains("defaultProfile.CustomMethod = _profile.CustomMethod;", fanWindowCs);
-            Assert.Contains("CompileUnifiedCurve(", fanWindowCs);
+            Assert.Contains("CreateDefault(_mode, factory)", fanWindowCs);
+            Assert.DoesNotContain("CompileUnifiedCurve(", fanWindowCs);
             Assert.DoesNotContain("EnsureModeActiveAsync", fanWindowCs);
             Assert.DoesNotContain("SetModeAsync(", fanWindowCs);
             Assert.DoesNotContain("Apply_Click", fanWindowCs);

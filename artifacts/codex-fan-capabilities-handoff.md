@@ -1,6 +1,6 @@
 # Codex handoff — verified fan capabilities (PHN16S-71 EC 1.08)
 
-Use these limits for Software and Firmware graph editors. Do not clamp selectable RPM to the factory curve when absolute control is available. Factory dashes are reference-only.
+Use these limits for Software and Firmware graph editors. Do not clamp selectable RPM to the factory curve when absolute control is available. Factory dashes stay visible as reference-only overlays in both editors.
 
 | Capability | CPU | GPU |
 | --- | ---: | ---: |
@@ -10,7 +10,9 @@ Use these limits for Software and Firmware graph editors. Do not clamp selectabl
 | Zero-RPM | Supported | Supported |
 | Below-factory | Verified | Verified |
 
-Source of truth in code: `PreySense.Mode.FanHardwareCapabilities.Phn16s71Ec108` via `TryGetVerified(identity)` / `MainViewModel.GetVerifiedFanHardwareCapabilities()`.
+Defaults / Reset: Software `CpuPoints`/`GpuPoints` and Firmware `UnifiedNativePoints`/`NativeStages` initialize from the Acer factory EC ladder for the active power profile + verified cooling variant (absolute `%` of Max). Preserve saved custom curves; migrate only legacy all-zero factory-shaped ladders. The hybrid Software zero-RPM EC baseline is internal only — never the user-facing default.
+
+Source of truth in code: `PreySense.Mode.FanHardwareCapabilities.Phn16s71Ec108` via `TryGetVerified(identity)` / `MainViewModel.GetVerifiedFanHardwareCapabilities()`; defaults via `FanCurveProfile.CreateDefault(mode, factoryTable)`.
 
 User-facing Custom method label is **Firmware** (persisted enum still `NativeEc`). Leave artwork / Games ownership to Codex.
 

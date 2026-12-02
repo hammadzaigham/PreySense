@@ -567,7 +567,8 @@ public static class NativeEcFanTableController
         if (!backend.TryReadIteEcXramBytes(TableBaseAddress, rb, out detail))
             return false;
 
-        if (!rb.AsSpan().SequenceEqual(factoryBytes))
+        // Stage 11 max-speed protection is intentionally immutable and may differ by cooling variant.
+        if (!rb.AsSpan(0, WritableStageBytes).SequenceEqual(factoryBytes.AsSpan(0, WritableStageBytes)))
         {
             detail = "Factory EC fan-table restoration readback mismatch.";
             return false;

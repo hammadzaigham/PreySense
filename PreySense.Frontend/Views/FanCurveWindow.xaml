@@ -121,27 +121,26 @@
                             <StackPanel.Resources>
                                 <Thickness x:Key="StandardRowMargin">0</Thickness>
                             </StackPanel.Resources>
-                            <DockPanel Margin="0,0,0,4">
+                            <DockPanel Margin="0,0,0,2">
                                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
                                     <RadioButton x:Name="NativeCpuAxis" Content="CPU" IsChecked="True" GroupName="FirmwareAxis"
-                                                 Style="{StaticResource SegmentedTabRadioStyle}" Checked="NativeAxis_Changed"/>
+                                                 MinHeight="24" Height="24" Style="{StaticResource SegmentedTabRadioStyle}" Checked="NativeAxis_Changed"/>
                                     <RadioButton x:Name="NativeGpuAxis" Content="GPU" GroupName="FirmwareAxis"
-                                                 Style="{StaticResource SegmentedTabRadioStyle}" Checked="NativeAxis_Changed"/>
+                                                 MinHeight="24" Height="24" Style="{StaticResource SegmentedTabRadioStyle}" Checked="NativeAxis_Changed"/>
                                 </StackPanel>
-                                <TextBlock Text="{loc:Translate Firmware_Temperature_Reference}" VerticalAlignment="Center"
+                                <TextBlock DockPanel.Dock="Left" Text="{loc:Translate Firmware_Temperature_Reference}" VerticalAlignment="Center"
                                            Style="{DynamicResource SettingLabelStyle}"/>
-                            </DockPanel>
-                            <controls:NativeFanStageGraph x:Name="NativeStageGraph" Height="150"
-                                                          AutomationProperties.Name="{loc:Translate Fan_Method_NativeEc}"/>
-                            <DockPanel Margin="0,0,0,6">
-                                <TextBlock x:Name="NativePointCount" DockPanel.Dock="Right" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="● CPU" Foreground="{DynamicResource AccentBrush}" Margin="0,0,12,0"/>
-                                    <TextBlock Text="■ GPU" Foreground="{DynamicResource WarningTextBrush}" Margin="0,0,12,0"/>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                    <Ellipse Width="6" Height="6" Fill="{DynamicResource AccentBrush}" Margin="0,0,4,0"/>
+                                    <TextBlock Text="CPU" Foreground="{DynamicResource AccentBrush}" Margin="0,0,8,0"/>
+                                    <Rectangle Width="6" Height="6" Fill="{DynamicResource WarningTextBrush}" Margin="0,0,4,0"/>
+                                    <TextBlock Text="GPU" Foreground="{DynamicResource WarningTextBrush}" Margin="0,0,8,0"/>
+                                    <Line X2="12" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="2" StrokeDashArray="2,2" VerticalAlignment="Center" Margin="0,0,4,0"/>
                                     <TextBlock Text="{loc:Translate Factory}" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                    <Line X2="14" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="2" StrokeDashArray="2,2" VerticalAlignment="Center" Margin="6,0,0,0"/>
                                 </StackPanel>
                             </DockPanel>
+                            <controls:NativeFanStageGraph x:Name="NativeStageGraph" Height="144" Margin="0,0,0,2"
+                                                          AutomationProperties.Name="{loc:Translate Fan_Method_NativeEc}"/>
                             <UniformGrid Columns="2">
                                 <controls:SettingValueRow x:Name="NativeCpuTemperatureRow" Title="{loc:Translate Native_Cpu_Rise}" Minimum="0" Maximum="127" Unit="°C"
                                                          ValueCommitted="NativeStageField_Committed" Margin="0,0,12,4"/>
@@ -156,6 +155,8 @@
                                 <Button x:Name="RemoveNativePointButton" DockPanel.Dock="Right" Click="RemoveNativePoint_Click"
                                         Content="{loc:Translate Remove_Point}" Style="{DynamicResource WindowFooterButtonStyle}"
                                         Height="28" Padding="10,0" Margin="0" AutomationProperties.AutomationId="Fans.RemoveNativePointButton"/>
+                                <TextBlock x:Name="NativePointCount" DockPanel.Dock="Right" VerticalAlignment="Center"
+                                           Margin="8,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
                                 <CheckBox x:Name="NativeLinkedTargets" IsChecked="True" Content="{loc:Translate Firmware_Link_Fans}"
                                           VerticalAlignment="Center" AutomationProperties.AutomationId="Fans.LinkFirmwareFans"/>
                             </DockPanel>
@@ -179,7 +180,7 @@
                                             ValueChanged="NativeTransitionDelaySlider_ValueChanged" AutomationProperties.Name="{loc:Translate Native_Transition_Delay}" AutomationProperties.AutomationId="Fans.NativeTransitionDelaySlider"/>
                                 </StackPanel>
                             </UniformGrid>
-                            <Button x:Name="OpenNativeAdvancedButton" Click="OpenNativeAdvanced_Click" Margin="0,6,0,0"
+                            <Button x:Name="OpenNativeAdvancedButton" Click="OpenNativeAdvanced_Click"
                                     Style="{DynamicResource WindowFooterButtonStyle}" Height="34" HorizontalAlignment="Stretch"
                                     AutomationProperties.AutomationId="Fans.OpenNativeAdvancedButton">
                                 <DockPanel Margin="4,0">

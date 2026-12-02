@@ -5,7 +5,7 @@ namespace PreySense.Mode;
 /// PreySense exposes these limits to editors and diagnostics; it does not enforce
 /// factory curves as mandatory floors when absolute RPM control is available.
 /// </summary>
-public sealed class FanHardwareCapabilities
+public sealed record FanHardwareCapabilities
 {
     public const string Phn16s71Model = "Predator PHN16S-71";
     public const string Phn16s71EcVersion = "1.08";
@@ -71,6 +71,11 @@ public sealed class FanHardwareCapabilities
     /// </summary>
     public int SelectableMinRpm(bool gpu) =>
         ZeroRpmSupported ? 0 : (gpu ? MinContinuousGpuRpm : MinContinuousCpuRpm) ?? 0;
+
+    public FanHardwareCapabilities ForFactoryTable(FactoryFanTable table) =>
+        MaxCpuRpm == table.MaxCpuRpm && MaxGpuRpm == table.MaxGpuRpm
+            ? this
+            : this with { MaxCpuRpm = table.MaxCpuRpm, MaxGpuRpm = table.MaxGpuRpm };
 
     public int SelectableMaxRpm(bool gpu) => gpu ? MaxGpuRpm : MaxCpuRpm;
 }

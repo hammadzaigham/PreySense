@@ -36,11 +36,13 @@ public sealed class FanControlPoint
 {
     public int TempC { get; set; }
     public int BoostPercent { get; set; }
+    public int? TargetRpm { get; set; }
 
     public FanControlPoint Copy() => new()
     {
         TempC = TempC,
-        BoostPercent = BoostPercent
+        BoostPercent = BoostPercent,
+        TargetRpm = TargetRpm
     };
 }
 
@@ -156,24 +158,24 @@ public sealed class FanCurveProfile
         else CpuPoints = normalized;
     }
 
+    /// <summary>Starts each Software curve at the original thresholds and factory RPM targets.</summary>
     public static List<FanControlPoint> CreateDefaultPoints(bool gpu, FactoryFanTable? factoryTable)
     {
-        IReadOnlyList<int> temps = factoryTable is not null
-            ? factoryTable.GetEditableControlTemperatures(gpu)
-            : GenericDefaultTemperatures;
-        if (temps.Count == 0)
-            temps = GenericDefaultTemperatures;
+        var temperatures = factoryTable?.GetEditableControlTemperatures(gpu);
+        if (temperatures is not { Count: > 0 }) return CreateGenericPoints();
 
-        var points = new List<FanControlPoint>(Math.Min(temps.Count, MaxControlPointsPerFan));
-        for (int i = 0; i < temps.Count && i < MaxControlPointsPerFan; i++)
-            points.Add(new FanControlPoint { TempC = temps[i], BoostPercent = 0 });
-        return points;
+        return temperatures.Take(MaxControlPointsPerFan)
+            .Select(temperature => new FanControlPoint
+            {
+                TempC = temperature,
+                TargetRpm = factoryTable!.GetSelectableRpmRange(temperature, gpu).FactoryRpm
+            }).ToList();
     }
 
     private static List<FanControlPoint> CreateGenericPoints() =>
         GenericDefaultTemperatures.Select(t => new FanControlPoint { TempC = t, BoostPercent = 0 }).ToList();
 
-    /// <summary>Factory ZBJ-KQ EC 1.08 stage temperature ladders (rise/fall °C, 0% boost).</summary>
+    /// <summary>Factory ZBJ-KQ EC 1.08 stage temperature ladders (rise/fall °C).</summary>
     public static FanStage[] DefaultStages(byte mode) => mode switch
     {
         5 => Clone(Turbo),
@@ -182,21 +184,27 @@ public sealed class FanCurveProfile
         _ => Clone(Balanced)
     };
 
-    /// <summary>
-    /// New software curves retain the reference temperature ladder with 0% additional boost.
-    /// </summary>
+    /// <summary>Legacy discrete stage array used for compatibility; new profiles use Cpu/GpuPoints.</summary>
     public static FanStage[] DefaultRequestStages(byte mode) => DefaultStages(mode);
 
-    public static FanCurveProfile CreateDefault(byte mode, FactoryFanTable? factoryTable = null) => new()
+    public static FanCurveProfile CreateDefault(byte mode, FactoryFanTable? factoryTable = null)
     {
-        ControlMode = FanControlMode.Auto,
-        InterpolationMode = FanCurveInterpolationMode.Linear,
-        HysteresisCelsius = DefaultHysteresisCelsius,
-        DecreaseDelaySeconds = DefaultDecreaseDelaySeconds,
-        CpuPoints = CreateDefaultPoints(gpu: false, factoryTable),
-        GpuPoints = CreateDefaultPoints(gpu: true, factoryTable),
-        Stages = DefaultRequestStages(mode)
-    };
+        return new()
+        {
+            ControlMode = FanControlMode.Auto,
+            InterpolationMode = factoryTable is null ? FanCurveInterpolationMode.Linear : FanCurveInterpolationMode.Stepped,
+            HysteresisCelsius = DefaultHysteresisCelsius,
+            DecreaseDelaySeconds = DefaultDecreaseDelaySeconds,
+            CpuPoints = CreateDefaultPoints(gpu: false, factoryTable),
+            GpuPoints = CreateDefaultPoints(gpu: true, factoryTable),
+            UnifiedNativePoints = CreateDefaultUnifiedNativePoints(factoryTable),
+            NativeHysteresisCelsius = DefaultHysteresisCelsius,
+            NativeTransitionCounter = 0xFF,
+            NativeFilterEnabled = true,
+            NativeStages = CreateDefaultNativeStages(factoryTable),
+            Stages = DefaultRequestStages(mode)
+        };
+    }
 
     public FanCurveProfile Copy() => new()
     {
@@ -276,7 +284,8 @@ public sealed class FanCurveProfile
             .Select(p => new FanControlPoint
             {
                 TempC = Math.Clamp(p.TempC, 1, FanStage.DisabledTripCelsius - 1),
-                BoostPercent = Math.Clamp(p.BoostPercent, 0, 100)
+                BoostPercent = Math.Clamp(p.BoostPercent, 0, 100),
+                TargetRpm = p.TargetRpm is int rpm ? Math.Clamp(rpm, 0, ushort.MaxValue) : null
             })
             .OrderBy(p => p.TempC)
             .ToList();
@@ -464,7 +473,8 @@ public static class FanCurveStorage
             profile.CustomMethod = Enum.IsDefined((CustomFanControlMethod)fanMode.CustomMethod)
                 ? (CustomFanControlMethod)fanMode.CustomMethod
                 : CustomFanControlMethod.Software;
-            profile.InterpolationMode = Enum.IsDefined((FanCurveInterpolationMode)fanMode.InterpolationMode)
+            bool hasSavedCurve = fanMode.CpuPoints is { Length: > 0 } || fanMode.GpuPoints is { Length: > 0 } || fanMode.Stages is { Length: > 0 };
+            if (hasSavedCurve) profile.InterpolationMode = Enum.IsDefined((FanCurveInterpolationMode)fanMode.InterpolationMode)
                 ? (FanCurveInterpolationMode)fanMode.InterpolationMode
                 : FanCurveInterpolationMode.Linear;
             profile.HysteresisCelsius = Math.Clamp(fanMode.HysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);

@@ -41,6 +41,8 @@ public sealed class FanCurveFollower
     {
         if (profile is null) return 0;
         int temp = Math.Clamp(temperatureC, 0, 125);
+        if (absoluteOfMaxRpm && factoryTable is not null)
+            return factoryTable.EstimateAbsoluteBoostPercent(EvaluateAbsoluteRpm(profile, temp, gpu, factoryTable), gpu);
         var points = profile.GetPoints(gpu);
         int leadIn = gpu ? profile.LeadInGpuBoostPercent : profile.LeadInCpuBoostPercent;
         if (profile.InterpolationMode == FanCurveInterpolationMode.Stepped)
@@ -53,7 +55,7 @@ public sealed class FanCurveFollower
             }
             return PointBoostForStage(points, stage, leadIn);
         }
-        return EvaluateSingleContinuousPoints(temp, temp, points, leadIn, gpu, factoryTable, out _, absoluteOfMaxRpm);
+        return EvaluateSingleContinuousPoints(temp, temp, points, leadIn, gpu, factoryTable, out _);
     }
 
     /// <summary>Evaluates the target RPM at a single steady temperature using the shared curve rules and factory-headroom formula.</summary>
@@ -64,10 +66,32 @@ public sealed class FanCurveFollower
         FactoryFanTable factoryTable,
         bool absoluteOfMaxRpm = false)
     {
-        int boost = EvaluateBoostAtTemperature(profile, temperatureC, gpu, factoryTable, absoluteOfMaxRpm);
-        return absoluteOfMaxRpm
-            ? factoryTable.EstimateAbsoluteTargetRpm(boost, gpu)
-            : factoryTable.EstimateTargetRpmAtTemperature(temperatureC, boost, gpu);
+        if (absoluteOfMaxRpm)
+            return EvaluateAbsoluteRpm(profile, Math.Clamp(temperatureC, 0, 125), gpu, factoryTable);
+        int boost = EvaluateBoostAtTemperature(profile, temperatureC, gpu, factoryTable);
+        return factoryTable.EstimateTargetRpmAtTemperature(temperatureC, boost, gpu);
+    }
+
+    public static int GetAbsolutePointTarget(FanControlPoint point, bool gpu, FactoryFanTable factory) =>
+        Math.Clamp(point.TargetRpm ?? factory.EstimateTargetRpmAtTemperature(point.TempC, point.BoostPercent, gpu),
+            0, factory.MaxRpm(gpu));
+
+    public static int GetAbsoluteLeadIn(FanCurveProfile profile, bool gpu, FactoryFanTable factory) =>
+        factory.EstimateCustomTargetRpm(0, gpu ? profile.LeadInGpuBoostPercent : profile.LeadInCpuBoostPercent, gpu);
+
+    private static int EvaluateAbsoluteRpm(FanCurveProfile profile, int temperature, bool gpu, FactoryFanTable factory, int? heldStage = null)
+    {
+        var points = profile.GetPoints(gpu);
+        int stage = heldStage ?? FollowPoints(temperature, points, -1, 0);
+        if (stage <= 0 || points.Count == 0)
+            return GetAbsoluteLeadIn(profile, gpu, factory);
+        var left = points[Math.Min(stage, points.Count) - 1];
+        int rpm = GetAbsolutePointTarget(left, gpu, factory);
+        if (profile.InterpolationMode == FanCurveInterpolationMode.Stepped || stage >= points.Count || heldStage is not null && temperature < left.TempC)
+            return rpm;
+        var right = points[stage];
+        double fraction = (temperature - left.TempC) / (double)(right.TempC - left.TempC);
+        return (int)Math.Round(rpm + (GetAbsolutePointTarget(right, gpu, factory) - rpm) * fraction);
     }
 
     /// <summary>Evaluates dynamic independent CPU/GPU control point curves (linear or stepped) with configurable hysteresis and decrease delay.</summary>
@@ -92,19 +116,34 @@ public sealed class FanCurveFollower
         int cpuStage;
         int gpuStage;
 
+        var absoluteTable = absoluteOfMaxRpm ? factoryTable : null;
         if (profile.InterpolationMode == FanCurveInterpolationMode.Stepped)
         {
             cpuStage = FollowPoints(actualCpu, profile.CpuPoints, _cpuStage, clampedHyst);
             gpuStage = FollowPoints(actualGpu, profile.GpuPoints, _gpuStage, clampedHyst);
-            rawCpuBoost = PointBoostForStage(profile.CpuPoints, cpuStage, profile.LeadInCpuBoostPercent);
-            rawGpuBoost = PointBoostForStage(profile.GpuPoints, gpuStage, profile.LeadInGpuBoostPercent);
+            rawCpuBoost = absoluteTable is null
+                ? PointBoostForStage(profile.CpuPoints, cpuStage, profile.LeadInCpuBoostPercent)
+                : absoluteTable.EstimateAbsoluteBoostPercent(EvaluateAbsoluteRpm(profile, actualCpu, false, absoluteTable, cpuStage), false);
+            rawGpuBoost = absoluteTable is null
+                ? PointBoostForStage(profile.GpuPoints, gpuStage, profile.LeadInGpuBoostPercent)
+                : absoluteTable.EstimateAbsoluteBoostPercent(EvaluateAbsoluteRpm(profile, actualGpu, true, absoluteTable, gpuStage), true);
         }
         else
         {
             int effectiveCpu = UpdateEffectiveTemp(actualCpu, ref _cpuEffectiveTemp, clampedHyst);
             int effectiveGpu = UpdateEffectiveTemp(actualGpu, ref _gpuEffectiveTemp, clampedHyst);
-            rawCpuBoost = EvaluateSingleContinuousPoints(effectiveCpu, actualCpu, profile.CpuPoints, profile.LeadInCpuBoostPercent, gpu: false, factoryTable, out cpuStage, absoluteOfMaxRpm);
-            rawGpuBoost = EvaluateSingleContinuousPoints(effectiveGpu, actualGpu, profile.GpuPoints, profile.LeadInGpuBoostPercent, gpu: true, factoryTable, out gpuStage, absoluteOfMaxRpm);
+            if (absoluteTable is null)
+            {
+                rawCpuBoost = EvaluateSingleContinuousPoints(effectiveCpu, actualCpu, profile.CpuPoints, profile.LeadInCpuBoostPercent, gpu: false, factoryTable, out cpuStage);
+                rawGpuBoost = EvaluateSingleContinuousPoints(effectiveGpu, actualGpu, profile.GpuPoints, profile.LeadInGpuBoostPercent, gpu: true, factoryTable, out gpuStage);
+            }
+            else
+            {
+                cpuStage = FollowPoints(effectiveCpu, profile.CpuPoints, 0, 0);
+                gpuStage = FollowPoints(effectiveGpu, profile.GpuPoints, 0, 0);
+                rawCpuBoost = absoluteTable.EstimateAbsoluteBoostPercent(EvaluateAbsoluteRpm(profile, effectiveCpu, false, absoluteTable, cpuStage), false);
+                rawGpuBoost = absoluteTable.EstimateAbsoluteBoostPercent(EvaluateAbsoluteRpm(profile, effectiveGpu, true, absoluteTable, gpuStage), true);
+            }
         }
 
         _cpuStage = cpuStage;
@@ -198,14 +237,13 @@ public sealed class FanCurveFollower
         int leadInBoostPercent,
         bool gpu,
         FactoryFanTable? factoryTable,
-        out int nearestStage,
-        bool absoluteOfMaxRpm = false)
+        out int nearestStage)
     {
         int leadInBoost = Math.Clamp(leadInBoostPercent, 0, 100);
         if (points.Count == 0 || effectiveTemp < points[0].TempC)
         {
             nearestStage = 0;
-            if (factoryTable is null || leadInBoost == 0 || absoluteOfMaxRpm)
+            if (factoryTable is null || leadInBoost == 0)
                 return leadInBoost;
             int leadInRpm = factoryTable.EstimateCustomTargetRpm(0, leadInBoost, gpu);
             int floor = factoryTable.GetSelectableRpmRange(actualTemp, gpu).FactoryRpm;
@@ -224,7 +262,7 @@ public sealed class FanCurveFollower
         if (effectiveTemp >= points[^1].TempC)
         {
             int lastBoost = Math.Clamp(points[^1].BoostPercent, 0, 100);
-            if (factoryTable is null || lastBoost == 0 || absoluteOfMaxRpm)
+            if (factoryTable is null || lastBoost == 0)
                 return lastBoost;
             int tailRpm = factoryTable.EstimateTargetRpmAtTemperature(points[^1].TempC, lastBoost, gpu);
             int floor = factoryTable.GetSelectableRpmRange(actualTemp, gpu).FactoryRpm;
@@ -243,15 +281,8 @@ public sealed class FanCurveFollower
                 return 0;
 
             double fraction = t1 == t0 ? 0.0 : (effectiveTemp - t0) / (double)(t1 - t0);
-            if (factoryTable is null || absoluteOfMaxRpm)
+            if (factoryTable is null)
             {
-                if (absoluteOfMaxRpm && factoryTable is not null)
-                {
-                    int r0 = factoryTable.EstimateAbsoluteTargetRpm(b0, gpu);
-                    int r1 = factoryTable.EstimateAbsoluteTargetRpm(b1, gpu);
-                    int requestedRpm = (int)Math.Round(r0 + (r1 - r0) * fraction, MidpointRounding.AwayFromZero);
-                    return factoryTable.EstimateAbsoluteBoostPercent(requestedRpm, gpu);
-                }
                 return Math.Clamp((int)Math.Round(b0 + (b1 - b0) * fraction, MidpointRounding.AwayFromZero), 0, 100);
             }
 

@@ -172,9 +172,16 @@ public sealed class NativeFanStageGraph : FrameworkElement
     {
         base.OnKeyDown(e);
         var editable = _stages.Where(p => p.Stage >= 0).ToArray();
-        if (editable.Length == 0) return;
+        if (editable.Length == 0 && e.Key != Key.Insert) return;
         int index = Array.FindIndex(editable, p => p.Stage == _selected);
-        if (e.Key == Key.Delete && index >= 0)
+        if (e.Key == Key.Insert && CanAdd)
+        {
+            int temperature = editable.Length < 2 ? 60 : index < 0 || index == editable.Length - 1
+                ? (editable[0].Temperature + editable[1].Temperature) / 2
+                : (editable[index].Temperature + editable[index + 1].Temperature) / 2;
+            StageAdded?.Invoke(temperature);
+        }
+        else if (e.Key == Key.Delete && index >= 0)
             StageRemoved?.Invoke(_selected);
         else if (e.Key is Key.Left or Key.Right)
             StageSelected?.Invoke(editable[Math.Clamp(index + (e.Key == Key.Left ? -1 : 1), 0, editable.Length - 1)].Stage);

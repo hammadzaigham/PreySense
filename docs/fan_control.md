@@ -6,7 +6,7 @@ PreySense exposes verified hardware capabilities rather than mandating the facto
 
 ## Software Custom
 
-Software percentages are requests, not raw PWM. On verified `PHN16S-71` EC `1.08` with Direct EC Boost and firmware-table support, Software Custom curve mode applies a hybrid absolute baseline (stages 0–10 at 0 RPM with factory thresholds/filters retained, Stage 11 max preserved) once, then maps independent CPU/GPU curve percentages across the full `0..Max` RPM range through Direct EC Boost (`0x0549`/`0x054A`). That enables below-factory and zero-RPM curve targets. Live research measured Direct EC writes at ~0.03 ms versus WMI ~33 ms (~1,100×). Slider mode and unsupported hardware continue to use factory-headroom boost semantics (0% follows the factory floor via WMI/Direct EC).
+Software percentages are requests, not raw PWM. On verified `PHN16S-71` EC `1.08` with Direct EC Boost and firmware-table support, Software Custom curve mode applies a hybrid absolute baseline (stages 0–10 at 0 RPM with factory thresholds/filters retained, Stage 11 max preserved) once, then maps independent CPU/GPU curve percentages across the full `0..Max` RPM range through Direct EC Boost (`0x0549`/`0x054A`). That enables below-factory and zero-RPM curve targets. The zeroed hybrid baseline is an implementation detail only — user-facing Software defaults and Reset restore the Acer factory EC temperature thresholds and RPM targets for the selected power profile and verified cooling variant (absolute `%` of Max). Legacy saved ladders that still store `BoostPercent = 0` at exact factory temperatures migrate to those absolute factory percents; any custom non-zero boost or non-factory temperatures are preserved. Live research measured Direct EC writes at ~0.03 ms versus WMI ~33 ms (~1,100×). Slider mode and unsupported hardware continue to use factory-headroom boost semantics (0% follows the factory floor via WMI/Direct EC).
 
 Documented continuous minima (~1980 CPU / ~1330 GPU RPM) describe observed stable tracking; they do not restrict selectable targets when zero-RPM is supported. Sub-minimum non-zero requests may undershoot. High RPM near Max may not fully reach under idle thermal/power conditions.
 
@@ -26,9 +26,13 @@ On hybrid-capable absolute hardware, Target RPM maps as absolute `%` of Max (`0.
 
 Missing CPU temperature preserves the previous request and skips an update. A rejected fan write pauses automatic writes until the active profile is saved again or the mode changes. Exiting restores factory tables when PreySense owned the live XRAM table and returns fans to firmware Auto.
 
+## Defaults and Reset
+
+`FanCurveProfile.CreateDefault(mode, factoryTable)` initializes Software `CpuPoints` / `GpuPoints` and Firmware `UnifiedNativePoints` / `NativeStages` from the matching Acer factory EC ladder (profile mode + cooling variant). Reset in the fan editor calls that path while preserving Auto/Max/Custom and Software/Firmware method selection. Editors remain freely editable from `0` RPM to each fan's verified maximum on supported absolute-RPM hardware.
+
 ## Factory reference
 
-Software and Firmware editors display a dashed factory reference curve on verified absolute-RPM hardware. It is informational only when absolute control is available. Immutable bundled factory tables stay separate from any modified live XRAM table.
+Software and Firmware editors display a dashed factory reference curve on verified absolute-RPM hardware. It remains visible beside the editable curve so factory targets stay comparable while editing. Immutable bundled factory tables stay separate from any modified live XRAM table and from the internal hybrid zero-RPM baseline.
 
 ## Verified capabilities (`PHN16S-71` EC `1.08`)
 

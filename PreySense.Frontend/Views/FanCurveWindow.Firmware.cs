@@ -48,6 +48,7 @@ public partial class FanCurveWindow
     {
         if (NativeStageGraph is null || NativeTransitionDelaySlider is null) return;
         var stages = _profile.NativeStages;
+        var capabilities = VerifiedFanCapabilities;
         bool canEdit = factory is not null && stages is { Count: > 0 };
         int count = canEdit ? NativePointCountFor(stages!) : 0;
         _selectedNativeStage = count == 0 ? 0 : Math.Clamp(_selectedNativeStage, 1, count);
@@ -55,7 +56,7 @@ public partial class FanCurveWindow
         NativeStageGraph.Update(
             canEdit ? NativePlot(stages!, factory!, NativeGpuAxisSelected) : [],
             canEdit ? NativePlot(FanCurveProfile.CreateDefaultNativeStages(factory), factory!, NativeGpuAxisSelected) : [],
-            factory is null ? 1 : Math.Max(factory.MaxCpuRpm, factory.MaxGpuRpm),
+            factory is null ? 1 : Math.Max(capabilities?.MaxCpuRpm ?? factory.MaxCpuRpm, capabilities?.MaxGpuRpm ?? factory.MaxGpuRpm),
             _selectedNativeStage);
         NativeStageGraph.IsEnabled = canEdit;
         NativePointCount.Text = LocalizationService.Format("Firmware_Point_Count", count, NativePointCapacity);
@@ -72,14 +73,14 @@ public partial class FanCurveWindow
             var stage = stages[_selectedNativeStage];
             NativeCpuTemperatureRow.Value = before.CpuRiseC;
             NativeGpuTemperatureRow.Value = before.GpuRiseC;
-            NativeCpuTargetRow.Maximum = factory!.MaxCpuRpm;
-            NativeGpuTargetRow.Maximum = factory.MaxGpuRpm;
+            NativeCpuTargetRow.Maximum = capabilities?.MaxCpuRpm ?? factory!.MaxCpuRpm;
+            NativeGpuTargetRow.Maximum = capabilities?.MaxGpuRpm ?? factory!.MaxGpuRpm;
             NativeCpuTargetRow.Value = stage.CpuTargetRpm;
             NativeGpuTargetRow.Value = stage.GpuTargetRpm;
         }
         int hysteresis = Math.Clamp(_profile.NativeHysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
         NativeGlobalHystSlider.Value = hysteresis;
-        NativeGlobalHystText.Text = $"{hysteresis}Â°C";
+        NativeGlobalHystText.Text = $"{hysteresis}\u00B0C";
         int seconds = _profile.NativeTransitionCounter == 0xFF ? 0 : _profile.NativeTransitionCounter;
         NativeTransitionDelaySlider.Value = Math.Clamp(seconds, 0, FanCurveProfile.UiMaxNativeTransitionSeconds);
         NativeTransitionDelayText.Text = seconds == 0 ? LocalizationService.Get("Off") : $"{seconds}s";
@@ -137,7 +138,7 @@ public partial class FanCurveWindow
 
     private (int Cpu, int Gpu) NativeMinimumTargets(FactoryFanTable factory, NativeEcStageConfig entry)
     {
-        var caps = Vm?.GetVerifiedFanHardwareCapabilities();
+        var caps = VerifiedFanCapabilities;
         if (caps?.BelowFactorySupported == true)
             return (caps.SelectableMinRpm(false), caps.SelectableMinRpm(true));
         return (factory.FactoryTargetRpm(factory.FindRisingStage(entry.CpuRiseC)),
@@ -162,7 +163,8 @@ public partial class FanCurveWindow
             if (delta == 0) return;
             var minimum = NativeMinimumTargets(factory, stages[_selectedNativeStage - 1]);
             (stage.CpuTargetRpm, stage.GpuTargetRpm) = NativeTargetsAfterDelta(stage.CpuTargetRpm, stage.GpuTargetRpm,
-                gpu, NativeLinkedTargets.IsChecked == true, delta, factory.MaxCpuRpm, factory.MaxGpuRpm, minimum.Cpu, minimum.Gpu);
+                gpu, NativeLinkedTargets.IsChecked == true, delta, VerifiedFanCapabilities?.MaxCpuRpm ?? factory.MaxCpuRpm,
+                VerifiedFanCapabilities?.MaxGpuRpm ?? factory.MaxGpuRpm, minimum.Cpu, minimum.Gpu);
         }
         FinishNativeStageEdit();
     }
@@ -181,7 +183,8 @@ public partial class FanCurveWindow
         {
             var minimum = NativeMinimumTargets(factory, stages[index - 1]);
             (stages[index].CpuTargetRpm, stages[index].GpuTargetRpm) = NativeTargetsAfterDelta(startCpu, startGpu,
-                gpu, NativeLinkedTargets.IsChecked == true, delta, factory.MaxCpuRpm, factory.MaxGpuRpm, minimum.Cpu, minimum.Gpu);
+                gpu, NativeLinkedTargets.IsChecked == true, delta, VerifiedFanCapabilities?.MaxCpuRpm ?? factory.MaxCpuRpm,
+                VerifiedFanCapabilities?.MaxGpuRpm ?? factory.MaxGpuRpm, minimum.Cpu, minimum.Gpu);
         }
         FinishNativeStageEdit();
     }

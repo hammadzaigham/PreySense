@@ -110,12 +110,16 @@ namespace PreySense.Core.Configuration
         public int TempC { get; set; }
         public int BoostPercent { get; set; }
 
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? TargetRpm { get; set; }
+
         public FanPointConfig() { }
 
         public FanPointConfig(FanControlPoint point)
         {
             TempC = point.TempC;
             BoostPercent = point.BoostPercent;
+            TargetRpm = point.TargetRpm;
         }
 
         public FanPointConfig Clone() => (FanPointConfig)MemberwiseClone();
@@ -123,7 +127,8 @@ namespace PreySense.Core.Configuration
         public FanControlPoint ToControlPoint() => new()
         {
             TempC = Math.Clamp(TempC, 1, FanStage.DisabledTripCelsius - 1),
-            BoostPercent = Math.Clamp(BoostPercent, 0, 100)
+            BoostPercent = Math.Clamp(BoostPercent, 0, 100),
+            TargetRpm = TargetRpm is int rpm ? Math.Clamp(rpm, 0, ushort.MaxValue) : null
         };
     }
 

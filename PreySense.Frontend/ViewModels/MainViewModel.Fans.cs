@@ -417,8 +417,13 @@ public partial class MainViewModel
         }
     }
 
-    public FanHardwareCapabilities? GetVerifiedFanHardwareCapabilities() =>
-        FanHardwareCapabilities.TryGetVerified(_cachedFanIdentity ?? GetFanReferenceResolution().Identity);
+    public FanHardwareCapabilities? GetVerifiedFanHardwareCapabilities()
+    {
+        var reference = GetFanReferenceResolution();
+        return reference.TryGetTable(1) is { } table
+            ? FanHardwareCapabilities.TryGetVerified(reference.Identity)?.ForFactoryTable(table)
+            : null;
+    }
 
     private bool _nativeEcTableApplied;
     private bool _hybridAbsoluteBaselineActive;
@@ -563,7 +568,8 @@ public partial class MainViewModel
     public bool IsDirectEcBoostSupported => _hw.IsDirectEcBoostSupported;
     /// <summary>Software Custom can use a zero-RPM EC baseline + Direct EC Boost for absolute 0..Max RPM curves.</summary>
     public bool IsSoftwareHybridAbsoluteSupported =>
-        _hw.IsDirectEcBoostSupported && _hw.IsNativeFanTableSupported;
+        _hw.IsDirectEcBoostSupported && _hw.IsNativeFanTableSupported
+        && GetVerifiedFanHardwareCapabilities() is { AbsoluteRpmSupported: true, HybridAbsoluteSoftwareSupported: true };
 
     public FanCurveProfile LoadFanProfile(byte mode) =>
         FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
