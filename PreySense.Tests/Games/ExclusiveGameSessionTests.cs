@@ -247,12 +247,17 @@ public class ExclusiveGameSessionTests
         Assert.IsFalse(watcher.IsSessionActive);
 
         // Exit callback completes before re-hook; wait briefly so CI scheduling does not race the assertion.
+        await WaitForForegroundHookAsync(watcher);
+        Assert.AreEqual(2, platform.SetHookCount);
+    }
+
+    private static async Task WaitForForegroundHookAsync(GameLaunchWatcher watcher)
+    {
         var hookDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(3);
         while (!watcher.IsHookRegistered && DateTime.UtcNow < hookDeadline)
             await Task.Delay(10);
 
         Assert.IsTrue(watcher.IsHookRegistered);
-        Assert.AreEqual(2, platform.SetHookCount);
     }
 
     [TestMethod]
@@ -397,7 +402,7 @@ public class ExclusiveGameSessionTests
         Assert.AreEqual(1, exitCount);
         Assert.IsTrue(gameProc.Disposed);
         Assert.IsFalse(watcher.IsSessionActive);
-        Assert.IsTrue(watcher.IsHookRegistered);
+        await WaitForForegroundHookAsync(watcher);
     }
 
     [TestMethod]

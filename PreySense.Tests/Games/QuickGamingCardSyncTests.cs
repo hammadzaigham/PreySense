@@ -664,10 +664,12 @@ public class QuickGamingCardSyncTests
                     gamesWin.UpdateLayout();
                     Assert.AreEqual(expectedGamesHeight, gamesWin.ActualHeight, 1,
                         $"GamesWindow height changed at {count} games.");
-                    Assert.AreEqual(count > 15 ? Visibility.Visible : Visibility.Collapsed,
+                    bool fullHeight = SystemParameters.WorkArea.Height - 48 >= 928;
+                    bool needsScroll = fullHeight ? count > 15 : gamesScroll.ExtentHeight > gamesScroll.ViewportHeight;
+                    Assert.AreEqual(needsScroll ? Visibility.Visible : Visibility.Collapsed,
                         gamesScroll.ComputedVerticalScrollBarVisibility,
                         $"GamesWindow scrollbar mismatch at {count} games.");
-                    if (SystemParameters.WorkArea.Height - 48 >= 928)
+                    if (fullHeight)
                         Assert.IsGreaterThanOrEqualTo(786d, gamesScroll.ViewportHeight, "GamesWindow must fit 3 complete rows.");
                 }
 
