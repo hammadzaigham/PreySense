@@ -78,19 +78,6 @@
                                 </Button>
                             </StackPanel>
                             <controls:WpfFanCurveControl x:Name="Curve" Height="360"/>
-                            <controls:SettingValueRow x:Name="RowTemp" Visibility="Collapsed" Title="{loc:Translate Fan_Cpu_Trigger}"
-                                Minimum="1" Maximum="126" Unit="°C" UnitWidth="36" CommitOnTextChanged="False"
-                                ValueCommitted="StageField_Committed" Margin="0,6,0,0" AutomationProperties.AutomationId="Fans.RowTemp"/>
-                            <controls:SettingValueRow x:Name="SoftwareGpuTemperatureRow" Visibility="Collapsed" Title="{loc:Translate Fan_Gpu_Trigger}"
-                                Minimum="1" Maximum="126" Unit="°C" UnitWidth="36" CommitOnTextChanged="False"
-                                ValueCommitted="StageField_Committed" AutomationProperties.AutomationId="Fans.SoftwareGpuTrigger"/>
-                            <controls:SettingValueRow x:Name="RowDuty" Title="{loc:Translate Cooling_Level}"
-                                Minimum="0" Maximum="100" Unit="%" UnitWidth="36" CommitOnTextChanged="False"
-                                ValueCommitted="StageField_Committed" AutomationProperties.AutomationId="Fans.RowDuty"/>
-                            <TextBlock x:Name="SoftwareTargetReadings" Style="{StaticResource OriginalStatusTextStyle}" Margin="0,2,0,0"
-                                       AutomationProperties.AutomationId="Fans.SoftwareTargetReadings"/>
-                            <TextBlock x:Name="LegacyCoolingNote" Text="{loc:Translate Software_Legacy_Cooling_Note}"
-                                       Style="{StaticResource OriginalStatusTextStyle}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
                         </StackPanel>
 
                         <StackPanel x:Name="NativeEcEditor" Visibility="Collapsed">
@@ -100,7 +87,7 @@
                             <controls:LabeledTabSwitcher x:Name="NativeFanTabs" Margin="{StaticResource StandardSectionMargin}"
                                 LeftText="{loc:Translate CPU_Fan}" RightText="{loc:Translate GPU_Fan}"
                                 LeftIcon="{StaticResource Lucide.Cpu}" RightIcon="{StaticResource Lucide.CircuitBoard}"
-                                ToolTip="{loc:Translate Native_Coupled_Note}" SelectionChanged="NativeFanTab_Changed" AutomationProperties.AutomationId="Fans.FirmwareFanTabs"/>
+                                SelectionChanged="NativeFanTab_Changed" AutomationProperties.AutomationId="Fans.FirmwareFanTabs"/>
                             <Grid Margin="0,0,0,4">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
@@ -119,32 +106,16 @@
                                     <controls:ThemedIcon Data="{StaticResource Lucide.Minus}" Width="14" Height="14"/>
                                 </Button>
                             </Grid>
-                            <controls:NativeFanStageGraph x:Name="NativeStageGraph" Height="360" Margin="0,0,0,4"
-                                                          AutomationProperties.Name="{loc:Translate Fan_Method_NativeEc}"/>
-                            <StackPanel Orientation="Horizontal" Margin="0,6,0,4"
-                                        ToolTip="{loc:Translate Native_Coupled_Note}">
-                                <TextBlock x:Name="NativeSelectedStageText" FontWeight="SemiBold"/>
-                                <TextBlock x:Name="NativeActiveStageText" Margin="12,0,0,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                            </StackPanel>
-                            <controls:SettingValueRow x:Name="NativeCpuTemperatureRow" Visibility="Collapsed" Title="{loc:Translate Fan_Cpu_Trigger}"
-                                Minimum="0" Maximum="127" Unit="°C" UnitWidth="36" CommitOnTextChanged="False"
-                                ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuTrigger"/>
-                            <controls:SettingValueRow x:Name="NativeGpuTemperatureRow" Visibility="Collapsed" Title="{loc:Translate Fan_Gpu_Trigger}"
-                                Minimum="0" Maximum="127" Unit="°C" UnitWidth="36" CommitOnTextChanged="False"
-                                ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuTrigger"/>
-                            <controls:SettingValueRow x:Name="NativeCoolingLevelRow" Title="{loc:Translate Cooling_Level}"
-                                Minimum="0" Maximum="100" Unit="%" UnitWidth="36" AllowEmpty="True" CommitOnTextChanged="False"
-                                ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCoolingLevel"/>
-                            <TextBlock x:Name="NativeTargetReadings" Style="{StaticResource OriginalStatusTextStyle}" Margin="0,2,0,8"
-                                       AutomationProperties.AutomationId="Fans.NativeTargetReadings"/>
                             <Button x:Name="OpenNativeAdvancedButton" Click="OpenNativeAdvanced_Click"
-                                    Style="{DynamicResource WindowFooterButtonStyle}" Height="34" HorizontalAlignment="Stretch"
+                                    Style="{DynamicResource WindowFooterButtonStyle}" Height="34" Margin="0,0,0,6" HorizontalAlignment="Stretch"
                                     AutomationProperties.AutomationId="Fans.OpenNativeAdvancedButton">
                                 <DockPanel Margin="4,0">
                                     <controls:ThemedIcon DockPanel.Dock="Right" Data="{StaticResource Lucide.ChevronRight}" Width="14" Height="14" Margin="8,0,0,0" VerticalAlignment="Center"/>
                                     <TextBlock Text="{loc:Translate Advanced_Stage_Editor}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
                                 </DockPanel>
                             </Button>
+                            <controls:NativeFanStageGraph x:Name="NativeStageGraph" Height="360" Margin="0,0,0,4"
+                                                          AutomationProperties.Name="{loc:Translate Fan_Method_NativeEc}"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>

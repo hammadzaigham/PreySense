@@ -436,15 +436,24 @@ public sealed class WpfFanCurveControl : FrameworkElement
             string readout = UseRpmMode
                 ? $"{Temperatures[badgeIndex]}°C · {Values[badgeIndex]:N0} RPM"
                 : $"{Temperatures[badgeIndex]}°C · {Values[badgeIndex]}%";
-            var text = new FormattedText(readout, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                _cachedTypeface ?? new Typeface("Segoe UI"), 10.5,
-                TryFindResource("TextPrimaryBrush") as Brush ?? TextBrush, dpi);
-            double bx = Math.Clamp(pt.X - text.Width / 2 - 6, plot.Left + 2, Math.Max(plot.Left + 2, plot.Right - text.Width - 14));
-            double by = pt.Y - text.Height - 16 >= plot.Top ? pt.Y - text.Height - 14 : Math.Min(plot.Bottom - text.Height - 6, pt.Y + 12);
-            var bg = TryFindResource("ElevatedCardBgBrush") as Brush ?? Surface;
-            dc.DrawRoundedRectangle(bg, thin, new Rect(bx, by, text.Width + 12, text.Height + 4), 4, 4);
-            dc.DrawText(text, new Point(bx + 6, by + 2));
+            DrawPointReadout(dc, plot, pt, readout, thin, dpi,
+                TryFindResource("TextPrimaryBrush") as Brush ?? TextBrush,
+                TryFindResource("ElevatedCardBgBrush") as Brush ?? Surface);
         }
+    }
+
+    internal static void DrawPointReadout(DrawingContext dc, Rect plot, Point point, string readout,
+        Pen border, double dpi, Brush foreground, Brush background)
+    {
+        var text = new FormattedText(readout, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+            new Typeface("Segoe UI"), 10.5, foreground, dpi);
+        double x = Math.Clamp(point.X - text.Width / 2 - 6, plot.Left + 2,
+            Math.Max(plot.Left + 2, plot.Right - text.Width - 14));
+        double y = point.Y - text.Height - 16 >= plot.Top
+            ? point.Y - text.Height - 14
+            : Math.Min(plot.Bottom - text.Height - 6, point.Y + 12);
+        dc.DrawRoundedRectangle(background, border, new Rect(x, y, text.Width + 12, text.Height + 4), 4, 4);
+        dc.DrawText(text, new Point(x + 6, y + 2));
     }
 
     private void DrawSteppedFactorySegment(DrawingContext dc, Pen pen, int t0, int t1, int v0, int v1)

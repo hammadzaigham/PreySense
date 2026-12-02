@@ -94,7 +94,7 @@ public partial class FanCurveWindow : Window
             }
         };
         Curve.Edited += (_, _) => OnCurveEdited();
-        Curve.SelectionChanged += (_, _) => SyncSelectedStage();
+        Curve.SelectionChanged += (_, _) => UpdateEditor();
         Curve.PointAddRequested += (_, pt) => AddControlPoint(pt.TempC, pt.Value);
         Curve.PointRemoveRequested += (_, index) => RemoveControlPoint(index);
         CompassTableRow.ComboBox.SelectionChanged += CompassReference_Changed;
@@ -169,9 +169,6 @@ public partial class FanCurveWindow : Window
         GpuTemperatureReading.Text = readings.GpuTemperature;
         GpuFanReading.Text = readings.GpuFan;
         NativeStageGraph.SetActiveStage(snapshot.NativeFanStage);
-        NativeActiveStageText.Text = snapshot.NativeFanStage is int stage
-            ? LocalizationService.Format("Native_Active_Stage", stage)
-            : string.Empty;
     }
 
     private void SaveDraft()
@@ -376,7 +373,9 @@ public partial class FanCurveWindow : Window
                 FanCurveFollower.EvaluateCoolingDemandAtTemperature(_softwarePoints, temperature, _gpu), _gpu)
             : null;
         CurveLegendRow.Visibility = table is not null ? Visibility.Visible : Visibility.Collapsed;
-        LegacyCoolingNote.Visibility = _profile.SoftwareCoolingPoints is null ? Visibility.Visible : Visibility.Collapsed;
+        Curve.ToolTip = _profile.SoftwareCoolingPoints is null
+            ? LocalizationService.Get("Software_Legacy_Cooling_Note")
+            : null;
         Curve.Temperatures = _temperatureLabels;
         Curve.Values = _graphValues;
         Curve.BoostValues = _softwarePoints.Select(point => point.CoolingPercent).ToArray();
@@ -386,7 +385,7 @@ public partial class FanCurveWindow : Window
         Curve.SelectedIndex = previousIndex >= 0 && previousIndex < _softwarePoints.Count
             ? previousIndex : (_softwarePoints.Count > 0 ? 0 : -1);
         Curve.InvalidateVisual();
-        SyncSelectedStage();
+        UpdateEditor();
     }
 
     private void OnCurveEdited()
@@ -452,37 +451,6 @@ public partial class FanCurveWindow : Window
 
     private void RemovePoint_Click(object sender, RoutedEventArgs e) => RemoveControlPoint(Curve.SelectedIndex);
 
-    private void SyncSelectedStage()
-    {
-        if (_loading || Curve.SelectedIndex < 0 || Curve.SelectedIndex >= _softwarePoints.Count)
-        {
-            UpdateEditor();
-            return;
-        }
-        int index = Curve.SelectedIndex;
-        var point = _softwarePoints[index];
-        _loading = true;
-        SetSoftwareTriggerField(RowTemp, false);
-        SetSoftwareTriggerField(SoftwareGpuTemperatureRow, true);
-        RowDuty.IsValueEnabled = index > 0;
-        RowDuty.Value = point.CoolingPercent;
-        RowDuty.Title = LocalizationService.Get(UseSoftwareHybridAbsolute ? "Cooling_Level" : "Cooling_Boost");
-        var table = ActiveFactoryTable;
-        SoftwareTargetReadings.Text = table is null ? string.Empty : LocalizationService.Format(
-            UseSoftwareHybridAbsolute ? "Fan_Targets_Format" : "Fan_Estimated_Targets_Format",
-            SoftwareGraphTarget(table, point.CpuTempC, point.CoolingPercent, false),
-            SoftwareGraphTarget(table, point.GpuTempC, point.CoolingPercent, true));
-        _loading = false;
-        UpdateEditor();
-
-        void SetSoftwareTriggerField(SettingValueRow row, bool gpu)
-        {
-            var temperatures = _softwarePoints.Select(item => SoftwareTemperature(item, gpu)).ToArray();
-            (row.Minimum, row.Maximum) = WpfFanCurveControl.TemperatureBounds(temperatures, index);
-            row.Value = temperatures[index];
-        }
-    }
-
     private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName is not (nameof(MainViewModel.ActivePowerMode) or nameof(MainViewModel.SupportedPowerModes)))
@@ -517,35 +485,11 @@ public partial class FanCurveWindow : Window
         }
     }
 
-    private void StageField_Committed(object? sender, EventArgs e)
-    {
-        if (_loading || CustomOption.IsChecked != true) return;
-        int index = Curve.SelectedIndex;
-        if (index < 0 || index >= _softwarePoints.Count) return;
-        var point = _softwarePoints[index];
-        if (sender is SettingValueRow row && (ReferenceEquals(row, RowTemp) || ReferenceEquals(row, SoftwareGpuTemperatureRow)))
-        {
-            bool gpu = ReferenceEquals(row, SoftwareGpuTemperatureRow);
-            int temperature = (int)Math.Round(row.Value);
-            if (temperature == SoftwareTemperature(point, gpu)) return;
-            SetSoftwareTemperature(point, gpu, temperature);
-        }
-        else if (ReferenceEquals(sender, RowDuty) && index > 0)
-        {
-            int level = (int)Math.Round(RowDuty.Value);
-            if (level == point.CoolingPercent) return;
-            point.CoolingPercent = level;
-        }
-        else return;
-        FinishSoftwareEdit();
-    }
-
     private async void FanMode_Changed(object sender, RoutedEventArgs e)
     {
         if (_loading || _applying) return;
         SaveDraft();
         UpdateEditor();
-        SyncSelectedStage();
         if (_profile.ControlMode == FanControlMode.Custom || Vm is not { } vm) return;
 
         byte mode = _mode;
@@ -760,14 +704,6 @@ public partial class FanCurveWindow : Window
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
         if (_applying) return;
-        if (_profile.CustomMethod == CustomFanControlMethod.NativeEc)
-            CommitNativeFields();
-        else
-        {
-            RowTemp.CommitText();
-            SoftwareGpuTemperatureRow.CommitText();
-            RowDuty.CommitText();
-        }
         SetApplying(true);
         try { await SaveAllAsync(); }
         catch (Exception ex) { ReportFailure(ex); }

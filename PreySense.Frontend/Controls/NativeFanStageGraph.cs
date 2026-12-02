@@ -128,6 +128,16 @@ public sealed class NativeFanStageGraph : FrameworkElement
         }
         dc.Pop();
 
+        var selectedPoint = _stages.FirstOrDefault(point => point.Stage == _selected && IsPlottable(point, IsGpu));
+        if (selectedPoint is not null)
+        {
+            int rpm = IsGpu ? selectedPoint.GpuRpm : selectedPoint.CpuRpm;
+            WpfFanCurveControl.DrawPointReadout(dc, plot, Position(selectedPoint, IsGpu),
+                $"{selectedPoint.TemperatureFor(IsGpu)}°C · {rpm:N0} RPM", grid,
+                VisualTreeHelper.GetDpi(this).PixelsPerDip,
+                (Brush)FindResource("TextPrimaryBrush"), (Brush)FindResource("ElevatedCardBgBrush"));
+        }
+
         void DrawCurve(IReadOnlyList<NativeFanPlotPoint> points, Brush brush, bool gpu, bool factory)
         {
             if (points.Count == 0) return;

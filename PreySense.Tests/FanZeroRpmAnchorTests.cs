@@ -109,7 +109,7 @@ public sealed class FanZeroRpmAnchorTests
 
     [TestMethod]
     [TestCategory("UI")]
-    public void FanCurveWindow_EnforcesZeroRpmAnchorReadOnly_NumericalEditing_DeletionAndCapacityGuards()
+    public void FanCurveWindow_EnforcesZeroRpmAnchorReadOnly_GraphEditing_DeletionAndCapacityGuards()
     {
         WpfTestApplication.Invoke(() =>
         {
@@ -132,22 +132,17 @@ public sealed class FanZeroRpmAnchorTests
                 SetField(window, "_loading", false);
 
                 var curve = (WpfFanCurveControl)window.FindName("Curve")!;
-                var rowTemp = (SettingValueRow)window.FindName("RowTemp")!;
-                var rowDuty = (SettingValueRow)window.FindName("RowDuty")!;
                 var removeButton = (Button)window.FindName("RemovePointButton")!;
 
                 InvokePrivate(window, "SyncCurve");
 
                 // Index 0 (anchor) is selected by default: Temp editable, Target RPM read-only at 0, Delete disabled.
                 Assert.AreEqual(0, curve.SelectedIndex);
-                Assert.IsTrue(rowTemp.IsValueEnabled);
-                Assert.IsFalse(rowDuty.IsValueEnabled);
-                Assert.AreEqual(0d, rowDuty.Value);
                 Assert.IsFalse(removeButton.IsEnabled);
 
-                // Numerical editing of activation temperature on anchor preserves 0 RPM.
-                rowTemp.Value = 45;
-                InvokePrivate(window, "StageField_Committed", rowTemp, EventArgs.Empty);
+                // Editing the anchor temperature on anchor preserves 0 RPM.
+                curve.Temperatures[0] = 45;
+                InvokePrivate(window, "OnCurveEdited");
                 Assert.IsNotNull(profile.SoftwareCoolingPoints);
                 var points = profile.SoftwareCoolingPoints;
                 Assert.AreEqual(45, points[0].CpuTempC);
@@ -159,7 +154,6 @@ public sealed class FanZeroRpmAnchorTests
                 Assert.HasCount(countBefore, points);
 
                 curve.SelectedIndex = 1;
-                Assert.IsTrue(rowDuty.IsValueEnabled);
                 Assert.IsTrue(removeButton.IsEnabled);
 
                 for (int i = countBefore; i < FanCurveProfile.MaxSoftwareControlPointsPerFan; i++)

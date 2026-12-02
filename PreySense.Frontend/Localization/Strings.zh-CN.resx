@@ -1791,9 +1791,6 @@
   <data name="Native_Active_Stage" xml:space="preserve">
     <value>当前 EC 阶段：{0}</value>
   </data>
-  <data name="Native_Coupled_Note" xml:space="preserve">
-    <value>任一温度达到其阈值时阶段升高，两者均低于各自阈值时降低。</value>
-  </data>
   <data name="Native_Immediate_Transition" xml:space="preserve">
     <value>立即切换</value>
   </data>
@@ -1939,21 +1936,6 @@
   <data name="Fan_Compass_Projection" xml:space="preserve">
     <value>另一传感器保持低温时，所选传感器升温对应的目标转速。实际转速取决于两个传感器与当前档位。</value>
   </data>
-  <data name="Cooling_Level" xml:space="preserve">
-    <value>散热强度</value>
-  </data>
-  <data name="Fan_Cpu_Trigger" xml:space="preserve">
-    <value>CPU 触发温度</value>
-  </data>
-  <data name="Fan_Gpu_Trigger" xml:space="preserve">
-    <value>GPU 触发温度</value>
-  </data>
-  <data name="Fan_Targets_Format" xml:space="preserve">
-    <value>CPU: {0:N0} RPM · GPU: {1:N0} RPM</value>
-  </data>
-  <data name="Fan_Custom_Level" xml:space="preserve">
-    <value>自定义</value>
-  </data>
   <data name="Software_Legacy_Cooling_Note" xml:space="preserve">
     <value>编辑散热曲线之前，此配置文件会保留已保存的 CPU 和 GPU 行为。</value>
   </data>
@@ -1962,11 +1944,5 @@
   </data>
   <data name="Native_Falling_Temperature" xml:space="preserve">
     <value>降温</value>
-  </data>
-  <data name="Cooling_Boost" xml:space="preserve">
-    <value>散热增量</value>
-  </data>
-  <data name="Fan_Estimated_Targets_Format" xml:space="preserve">
-    <value>估算 — CPU: {0:N0} RPM · GPU: {1:N0} RPM</value>
   </data>
 </root>

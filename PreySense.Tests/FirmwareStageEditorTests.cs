@@ -39,14 +39,15 @@ public class FirmwareStageEditorTests
                 Assert.AreEqual(1, graph.SelectedIndex);
                 Assert.IsNull(profile.SoftwareCoolingPoints);
 
-                var cooling = (SettingValueRow)window.FindName("RowDuty");
-                cooling.Value = cooling.Value == 70 ? 71 : 70;
-                InvokePrivate(window, "StageField_Committed", cooling, EventArgs.Empty);
+                Assert.IsNull(window.FindName("RowDuty"));
+                graph.Values[1] = graph.Values[1] == 70 ? 71 : 70;
+                int level = graph.Values[1];
+                InvokePrivate(window, "OnCurveEdited");
                 Assert.IsNotNull(profile.SoftwareCoolingPoints);
-                Assert.AreEqual((int)cooling.Value, profile.SoftwareCoolingPoints[1].CoolingPercent);
+                Assert.AreEqual(level, profile.SoftwareCoolingPoints[1].CoolingPercent);
                 tabs.SelectedIndex = 0;
                 Assert.AreEqual(1, graph.SelectedIndex);
-                Assert.AreEqual((double)profile.SoftwareCoolingPoints[1].CoolingPercent, cooling.Value);
+                Assert.AreEqual(level, graph.Values[1]);
 
                 RenderEditor((FrameworkElement)window.FindName("CurveEditor"), "software");
             }
@@ -428,20 +429,14 @@ public class FirmwareStageEditorTests
                 SetField(window, "_profile", profile);
                 var graph = (NativeFanStageGraph)window.FindName("NativeStageGraph")!;
                 var tabs = (LabeledTabSwitcher)window.FindName("NativeFanTabs")!;
-                var cpuTempRow = (SettingValueRow)window.FindName("NativeCpuTemperatureRow")!;
-                var gpuTempRow = (SettingValueRow)window.FindName("NativeGpuTemperatureRow")!;
-                var levelRow = (SettingValueRow)window.FindName("NativeCoolingLevelRow")!;
 
                 graph.Measure(new Size(480, 260));
                 graph.Arrange(new Rect(0, 0, 480, 260));
                 InvokePrivate(window, "SyncNativeStageEditor", table);
-                Assert.IsTrue(double.IsNaN(levelRow.Value));
                 Assert.AreEqual((2200, 2000), (stages[1].CpuTargetRpm, stages[1].GpuTargetRpm));
 
                 tabs.SelectedIndex = 1;
                 Assert.IsTrue(graph.IsGpu);
-                Assert.AreEqual(Visibility.Collapsed, cpuTempRow.Visibility);
-                Assert.AreEqual(Visibility.Collapsed, gpuTempRow.Visibility);
                 var plot = FanCurveWindow.NativePlot(stages, table)[1];
                 Point gpuStart = graph.Position(plot, gpu: true);
                 Assert.IsTrue(graph.BeginDragAt(gpuStart));
@@ -453,8 +448,8 @@ public class FirmwareStageEditorTests
 
                 tabs.SelectedIndex = 0;
                 Assert.IsFalse(graph.IsGpu);
-                levelRow.Value = 75;
-                InvokePrivate(window, "NativeStageField_Committed", levelRow, EventArgs.Empty);
+                Assert.IsNull(window.FindName("NativeCoolingLevelRow"));
+                window.DragNativeStage(1, stages[0].CpuRiseC, false, 2200, 2000, 2900);
                 Assert.AreEqual(FanCurveWindow.NativeTargetsForLevel(75, table.MaxCpuRpm, table.MaxGpuRpm),
                     (stages[1].CpuTargetRpm, stages[1].GpuTargetRpm));
                 var editor = (FrameworkElement)window.FindName("NativeEcEditor");

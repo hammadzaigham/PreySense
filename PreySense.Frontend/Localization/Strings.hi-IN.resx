@@ -1791,9 +1791,6 @@
   <data name="Native_Active_Stage" xml:space="preserve">
     <value>सक्रिय EC चरण: {0}</value>
   </data>
-  <data name="Native_Coupled_Note" xml:space="preserve">
-    <value>जब कोई भी तापमान अपनी सीमा पर पहुँचता है तो चरण बढ़ता है, और जब दोनों अपनी सीमा से नीचे आते हैं तो घटता है।</value>
-  </data>
   <data name="Native_Immediate_Transition" xml:space="preserve">
     <value>तत्काल परिवर्तन</value>
   </data>
@@ -1939,21 +1936,6 @@
   <data name="Fan_Compass_Projection" xml:space="preserve">
     <value>दूसरे सेंसर को ठंडा मानकर चुने गए सेंसर का तापमान बढ़ने पर लक्ष्य। असल पंखा गति दोनों सेंसरों और मौजूदा चरण पर निर्भर करती है।</value>
   </data>
-  <data name="Cooling_Level" xml:space="preserve">
-    <value>कूलिंग स्तर</value>
-  </data>
-  <data name="Fan_Cpu_Trigger" xml:space="preserve">
-    <value>CPU ट्रिगर</value>
-  </data>
-  <data name="Fan_Gpu_Trigger" xml:space="preserve">
-    <value>GPU ट्रिगर</value>
-  </data>
-  <data name="Fan_Targets_Format" xml:space="preserve">
-    <value>CPU: {0:N0} RPM · GPU: {1:N0} RPM</value>
-  </data>
-  <data name="Fan_Custom_Level" xml:space="preserve">
-    <value>कस्टम</value>
-  </data>
   <data name="Software_Legacy_Cooling_Note" xml:space="preserve">
     <value>कूलिंग कर्व संपादित करने तक यह प्रोफ़ाइल CPU और GPU का सहेजा गया व्यवहार बनाए रखती है।</value>
   </data>
@@ -1962,11 +1944,5 @@
   </data>
   <data name="Native_Falling_Temperature" xml:space="preserve">
     <value>घटना</value>
-  </data>
-  <data name="Cooling_Boost" xml:space="preserve">
-    <value>कूलिंग बूस्ट</value>
-  </data>
-  <data name="Fan_Estimated_Targets_Format" xml:space="preserve">
-    <value>अनुमानित — CPU: {0:N0} RPM · GPU: {1:N0} RPM</value>
   </data>
 </root>

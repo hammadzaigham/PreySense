@@ -118,8 +118,6 @@ public static class Strings
     public static string Columns => Get(nameof(Columns));
     public static string Configure => Get(nameof(Configure));
     public static string CoolBoost => Get(nameof(CoolBoost));
-    public static string Cooling_Boost => Get(nameof(Cooling_Boost));
-    public static string Cooling_Level => Get(nameof(Cooling_Level));
     public static string Copied_to_Clipboard => Get(nameof(Copied_to_Clipboard));
     public static string Copy_Report => Get(nameof(Copy_Report));
     public static string Could_not_apply => Get(nameof(Could_not_apply));
@@ -277,18 +275,13 @@ public static class Strings
     public static string Fan_Compass_Reference => Get(nameof(Fan_Compass_Reference));
     public static string Fan_Compass_Slot => Get(nameof(Fan_Compass_Slot));
     public static string Fan_Control => Get(nameof(Fan_Control));
-    public static string Fan_Cpu_Trigger => Get(nameof(Fan_Cpu_Trigger));
-    public static string Fan_Custom_Level => Get(nameof(Fan_Custom_Level));
-    public static string Fan_Estimated_Targets_Format => Get(nameof(Fan_Estimated_Targets_Format));
     public static string Fan_Factory_Curve_Unavailable => Get(nameof(Fan_Factory_Curve_Unavailable));
-    public static string Fan_Gpu_Trigger => Get(nameof(Fan_Gpu_Trigger));
     public static string Fan_Method_NativeEc => Get(nameof(Fan_Method_NativeEc));
     public static string Fan_Method_Software => Get(nameof(Fan_Method_Software));
     public static string Fan_Mode => Get(nameof(Fan_Mode));
     public static string Fan_Settings => Get(nameof(Fan_Settings));
     public static string Fan_Speed => Get(nameof(Fan_Speed));
     public static string Fan_Speed_Decrease_Delay => Get(nameof(Fan_Speed_Decrease_Delay));
-    public static string Fan_Targets_Format => Get(nameof(Fan_Targets_Format));
     public static string Fans => Get(nameof(Fans));
     public static string Favorites => Get(nameof(Favorites));
     public static string Fire_Ember => Get(nameof(Fire_Ember));
@@ -407,7 +400,6 @@ public static class Strings
     public static string Name_Z_A => Get(nameof(Name_Z_A));
     public static string Native_Active_Stage => Get(nameof(Native_Active_Stage));
     public static string Native_Counter_Header => Get(nameof(Native_Counter_Header));
-    public static string Native_Coupled_Note => Get(nameof(Native_Coupled_Note));
     public static string Native_Cpu_Fall => Get(nameof(Native_Cpu_Fall));
     public static string Native_Cpu_Rise => Get(nameof(Native_Cpu_Rise));
     public static string Native_Cpu_Rpm => Get(nameof(Native_Cpu_Rpm));

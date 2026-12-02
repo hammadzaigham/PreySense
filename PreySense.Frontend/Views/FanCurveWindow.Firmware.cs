@@ -50,7 +50,6 @@ public partial class FanCurveWindow
     private void NativeFanTab_Changed(object sender, RoutedEventArgs e)
     {
         if (NativeStageGraph is null) return;
-        CommitNativeFields();
         SyncNativeStageEditor();
     }
 
@@ -75,46 +74,13 @@ public partial class FanCurveWindow
             factory is null ? 1 : gpu ? authorityMaxGpu : authorityMaxCpu,
             _selectedNativeStage);
         NativeStageGraph.IsEnabled = canEdit;
-        NativeSelectedStageText.Text = _selectedNativeStage > 0 ? LocalizationService.Format("Native_Stage_Row_Format", _selectedNativeStage) : string.Empty;
-
-        bool wasLoading = _loading;
-        _loading = true;
-        bool selected = canEdit && count > 0;
-        NativeCpuTemperatureRow.IsEnabled = NativeGpuTemperatureRow.IsEnabled = selected;
-        NativeCoolingLevelRow.IsEnabled = selected;
-        RemoveNativePointButton.IsEnabled = selected;
-        if (selected)
-        {
-            var before = stages![_selectedNativeStage - 1];
-            var stage = stages[_selectedNativeStage];
-            NativeCpuTemperatureRow.Value = before.CpuRiseC;
-            NativeGpuTemperatureRow.Value = before.GpuRiseC;
-            var level = ExactNativeCoolingLevel(factory!, before, stage);
-            NativeCoolingLevelRow.Value = level ?? double.NaN;
-            NativeCoolingLevelRow.ToolTip = level is null ? LocalizationService.Get("Fan_Custom_Level") : null;
-            NativeTargetReadings.Text = LocalizationService.Format("Fan_Targets_Format", stage.CpuTargetRpm, stage.GpuTargetRpm);
-        }
-        else
-        {
-            NativeCoolingLevelRow.Value = double.NaN;
-            NativeCoolingLevelRow.ToolTip = null;
-            NativeTargetReadings.Text = string.Empty;
-        }
-        _loading = wasLoading;
+        RemoveNativePointButton.IsEnabled = canEdit && count > 0;
     }
 
     private void SelectNativeStage(int stage)
     {
-        CommitNativeFields();
         _selectedNativeStage = stage;
         SyncNativeStageEditor();
-    }
-
-    private void CommitNativeFields()
-    {
-        NativeCpuTemperatureRow?.CommitText();
-        NativeGpuTemperatureRow?.CommitText();
-        NativeCoolingLevelRow?.CommitText();
     }
 
     private static void SetNativeTrigger(IReadOnlyList<NativeEcStageConfig> stages, int index, bool gpu, int requested)
@@ -156,15 +122,6 @@ public partial class FanCurveWindow
     private static int NativeLevelForTarget(int rpm, int maximum) =>
         maximum > 0 ? Math.Clamp((int)Math.Round(rpm * 100.0 / maximum), 0, 100) : 0;
 
-    private int? ExactNativeCoolingLevel(FactoryFanTable factory, NativeEcStageConfig entry, NativeEcStageConfig stage)
-    {
-        var (maxCpu, maxGpu) = NativeMaximumTargets(factory);
-        var (minCpu, minGpu) = NativeMinimumTargets(factory, entry);
-        int level = Math.Min(NativeLevelForTarget(stage.CpuTargetRpm, maxCpu), NativeLevelForTarget(stage.GpuTargetRpm, maxGpu));
-        var expected = NativeTargetsForLevel(level, maxCpu, maxGpu, Math.Min(minCpu, maxCpu), Math.Min(minGpu, maxGpu));
-        return expected == (stage.CpuTargetRpm, stage.GpuTargetRpm) ? level : null;
-    }
-
     private void ApplyNativeCoolingLevel(FactoryFanTable factory, NativeEcStageConfig entry, NativeEcStageConfig stage, int level)
     {
         var (maxCpu, maxGpu) = NativeMaximumTargets(factory);
@@ -182,27 +139,6 @@ public partial class FanCurveWindow
             return (authority.SelectableMinCpuRpm, authority.SelectableMinGpuRpm);
         return (factory.FactoryTargetRpm(factory.FindRisingStage(entry.CpuRiseC)),
             factory.FactoryTargetRpm(factory.FindRisingStage(entry.GpuRiseC, true), true));
-    }
-
-    private void NativeStageField_Committed(object? sender, EventArgs e)
-    {
-        if (_loading || _applying || ActiveFactoryTable is not { } factory ||
-            _profile.NativeStages is not { } stages || _selectedNativeStage <= 0 || _selectedNativeStage >= stages.Count)
-            return;
-
-        var stage = stages[_selectedNativeStage];
-        if (ReferenceEquals(sender, NativeCpuTemperatureRow))
-            SetNativeTrigger(stages, _selectedNativeStage, false, (int)NativeCpuTemperatureRow.Value);
-        else if (ReferenceEquals(sender, NativeGpuTemperatureRow))
-            SetNativeTrigger(stages, _selectedNativeStage, true, (int)NativeGpuTemperatureRow.Value);
-        else if (ReferenceEquals(sender, NativeCoolingLevelRow) && double.IsFinite(NativeCoolingLevelRow.Value))
-        {
-            int level = (int)Math.Round(NativeCoolingLevelRow.Value);
-            if (ExactNativeCoolingLevel(factory, stages[_selectedNativeStage - 1], stage) == level) return;
-            ApplyNativeCoolingLevel(factory, stages[_selectedNativeStage - 1], stage, level);
-        }
-        else return;
-        FinishNativeStageEdit();
     }
 
     internal void DragNativeStage(int index, int temperature, bool gpu, int startCpu, int startGpu, int delta)
@@ -303,7 +239,6 @@ public partial class FanCurveWindow
     private void OpenNativeAdvanced_Click(object sender, RoutedEventArgs e)
     {
         if (_loading || _applying || ActiveFactoryTable is not { } factory) return;
-        CommitNativeFields();
         EnsureNativeAuthoritativeTable();
         var editor = new NativeEcStageEditorWindow(_profile.NativeStages!, factory, () => Vm?.GetFanControlDiagnostics().CpuStage)
         {
