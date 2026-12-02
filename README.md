@@ -39,7 +39,7 @@ PreySense is free and open source. Optional support on **[Ko-fi](https://ko-fi.c
 
 - Eco, Quiet, Balanced, Performance, and Turbo, with separate AC and battery preferences where supported
 - CPU boost, CPU power limits, and GPU power limits when the PreySense driver and GPU stack allow it
-- AC Adapter Power Limit presets on supported models
+- AC Adapter Power Limit presets on supported models, with firmware preset readback
 - Keyboard, logo, light bar, and mode key lighting when your hardware exposes them, with Mode palette sync
 - Battery charge limit and USB power-off charging cutoff on supported firmware
 - GPU mode and display refresh-rate controls, including automatic 60 Hz on battery
@@ -75,7 +75,7 @@ PreySense is free and open source. Optional support on **[Ko-fi](https://ko-fi.c
 
 | Overlay | Overlay settings | Settings |
 | :---: | :---: | :---: |
-| <img src="pics/Overlay.png" alt="Overlay metrics" width="260"> | <img src="pics/Overlay-Settings.png" alt="Overlay appearance" width="260"> | <img src="pics/Settings.png" alt="Application settings" width="260"> |
+| <img src="pics/Overlay.png" alt="Overlay metrics" width="260"> | <img src="pics/Overlay-Settings.png" alt="Overlay appearance" width="260"> | <img src="pics/v3.3.0/Settings.png" alt="Application settings" width="260"> |
 
 ### Themes
 
