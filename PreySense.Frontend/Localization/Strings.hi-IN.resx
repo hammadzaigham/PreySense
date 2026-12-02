@@ -1573,7 +1573,7 @@
     <value>लाइव फैन तालिका सत्यापन</value>
   </data>
   <data name="Diag_Label_BacklightTimeout" xml:space="preserve">
-    <value>बैकलाइट समयसमाप्ति</value>
+    <value>कॉन्फ़िगर किया गया टाइमआउट</value>
   </data>
   <data name="Diag_Label_LightingDevices" xml:space="preserve">
     <value>लाइटिंग उपकरण</value>
@@ -1643,5 +1643,197 @@
   </data>
   <data name="Diag_Section_FansThermal" xml:space="preserve">
     <value>पंखे और थर्मल</value>
+  </data>
+  <data name="Diag_Unavailable" xml:space="preserve">
+    <value>उपलब्ध नहीं</value>
+  </data>
+  <data name="Diag_Unknown" xml:space="preserve">
+    <value>अज्ञात</value>
+  </data>
+  <data name="Diag_Unsupported" xml:space="preserve">
+    <value>असमर्थित</value>
+  </data>
+  <data name="Diag_Supported" xml:space="preserve">
+    <value>समर्थित</value>
+  </data>
+  <data name="Diag_Source" xml:space="preserve">
+    <value>स्रोत</value>
+  </data>
+  <data name="Diag_Configured" xml:space="preserve">
+    <value>कॉन्फ़िगर किया गया</value>
+  </data>
+  <data name="Diag_ConfiguredTau" xml:space="preserve">
+    <value>कॉन्फ़िगर किया गया Tau</value>
+  </data>
+  <data name="Diag_MsrMmioLocks" xml:space="preserve">
+    <value>MSR / MMIO लॉक</value>
+  </data>
+  <data name="Diag_Locked" xml:space="preserve">
+    <value>लॉक है</value>
+  </data>
+  <data name="Diag_Unlocked" xml:space="preserve">
+    <value>अनलॉक है</value>
+  </data>
+  <data name="Diag_FactoryModeLimits" xml:space="preserve">
+    <value>मोड के अनुसार फ़ैक्टरी सीमाएँ</value>
+  </data>
+  <data name="Diag_FactoryConditions" xml:space="preserve">
+    <value>कैप्चर स्रोत: {0}। कैप्चर की परिस्थितियाँ दर्ज नहीं हैं।</value>
+  </data>
+  <data name="Diag_FactoryNotCaptured" xml:space="preserve">
+    <value>फ़ैक्टरी सीमाएँ कैप्चर नहीं की गई हैं।</value>
+  </data>
+  <data name="Diag_LastCollected" xml:space="preserve">
+    <value>अंतिम संग्रह: {0:T}</value>
+  </data>
+  <data name="Diag_FailureCount" xml:space="preserve">
+    <value>आरंभीकरण विफलताएँ ({0})</value>
+  </data>
+  <data name="Diag_GpuFactory" xml:space="preserve">
+    <value>फ़ैक्टरी GPU सीमा</value>
+  </data>
+  <data name="Diag_GpuConfigured" xml:space="preserve">
+    <value>कॉन्फ़िगर की गई GPU सीमा</value>
+  </data>
+  <data name="Diag_GpuEnforced" xml:space="preserve">
+    <value>लागू GPU सीमा</value>
+  </data>
+  <data name="Diag_GpuVbiosDefault" xml:space="preserve">
+    <value>vBIOS की डिफ़ॉल्ट GPU सीमा</value>
+  </data>
+  <data name="Diag_GpuAsleep" xml:space="preserve">
+    <value>dGPU स्लीप में है</value>
+  </data>
+  <data name="Diag_BundledFirmware" xml:space="preserve">
+    <value>बंडल की गई फ़र्मवेयर तालिकाएँ</value>
+  </data>
+  <data name="Diag_LiveEc" xml:space="preserve">
+    <value>लाइव EC XRAM</value>
+  </data>
+  <data name="Diag_Experimental" xml:space="preserve">
+    <value>प्रायोगिक — चालू नहीं</value>
+  </data>
+  <data name="Diag_NotCalibrated" xml:space="preserve">
+    <value>कैलिब्रेट नहीं किया गया</value>
+  </data>
+  <data name="Diag_VariantDetected" xml:space="preserve">
+    <value>वेरिएंट {0} (EC ने पहचाना)</value>
+  </data>
+  <data name="Diag_VariantInferred" xml:space="preserve">
+    <value>वेरिएंट {0} (अनुमानित)</value>
+  </data>
+  <data name="Diag_VariantAssumed" xml:space="preserve">
+    <value>वेरिएंट {0} (मान लिया गया)</value>
+  </data>
+  <data name="Diag_NativeFanControl" xml:space="preserve">
+    <value>नेटिव पंखा नियंत्रण</value>
+  </data>
+  <data name="Diag_CurrentRpm" xml:space="preserve">
+    <value>मौजूदा CPU / GPU RPM</value>
+  </data>
+  <data name="Diag_FactoryTargetRpm" xml:space="preserve">
+    <value>फ़ैक्टरी लक्ष्य CPU / GPU RPM</value>
+  </data>
+  <data name="Diag_RequestedRpm" xml:space="preserve">
+    <value>अनुरोधित CPU / GPU RPM (अनुमान)</value>
+  </data>
+  <data name="Diag_PercentageBoost" xml:space="preserve">
+    <value>प्रतिशत वृद्धि</value>
+  </data>
+  <data name="Diag_FactoryHeadroom" xml:space="preserve">
+    <value>फ़ैक्टरी लक्ष्य + वृद्धि</value>
+  </data>
+  <data name="Diag_PhysicalAdapter" xml:space="preserve">
+    <value>भौतिक अडैप्टर</value>
+  </data>
+  <data name="Diag_EcAdapterClass" xml:space="preserve">
+    <value>EC अडैप्टर पावर श्रेणी</value>
+  </data>
+  <data name="Diag_EcAdapterWatts" xml:space="preserve">
+    <value>फ़र्मवेयर द्वारा गणना की गई पावर</value>
+  </data>
+  <data name="Diag_EcTimeout" xml:space="preserve">
+    <value>EC बैकलाइट टाइमआउट</value>
+  </data>
+  <data name="Diag_AlwaysOn" xml:space="preserve">
+    <value>हमेशा चालू</value>
+  </data>
+  <data name="Diag_SeparateRgb" xml:space="preserve">
+    <value>अलग RGB चैनल</value>
+  </data>
+  <data name="Diag_Synchronized" xml:space="preserve">
+    <value>सिंक किया गया</value>
+  </data>
+  <data name="Diag_CurrentRefresh" xml:space="preserve">
+    <value>मौजूदा रिफ़्रेश दर</value>
+  </data>
+  <data name="Diag_DisplayRefresh" xml:space="preserve">
+    <value>आंतरिक / बाहरी रिफ़्रेश दरें</value>
+  </data>
+  <data name="Diag_FactoryAdapter" xml:space="preserve">
+    <value>फ़ैक्टरी अडैप्टर</value>
+  </data>
+  <data name="Diag_CellVoltageDelta" xml:space="preserve">
+    <value>सेल वोल्टेज का अंतर</value>
+  </data>
+  <data name="Diag_EcPwm" xml:space="preserve">
+    <value>EC PWM चमक</value>
+  </data>
+  <data name="Diag_ActiveBacklight" xml:space="preserve">
+    <value>बैकलाइट चालू है</value>
+  </data>
+  <data name="Diag_On" xml:space="preserve">
+    <value>चालू</value>
+  </data>
+  <data name="Diag_Countdown" xml:space="preserve">
+    <value>शेष समय</value>
+  </data>
+  <data name="Diag_ModeAndPower" xml:space="preserve">
+    <value>सक्रिय मोड / पावर स्रोत</value>
+  </data>
+  <data name="Diag_Mismatch" xml:space="preserve">
+    <value>मेल नहीं खाता</value>
+  </data>
+  <data name="Diag_EcRequested" xml:space="preserve">
+    <value>EC का अनुरोध</value>
+  </data>
+  <data name="Generate_Report" xml:space="preserve">
+    <value>रिपोर्ट जनरेट करें</value>
+  </data>
+  <data name="Generating_Report" xml:space="preserve">
+    <value>रिपोर्ट बन रही है...</value>
+  </data>
+  <data name="Report_Generated_Title" xml:space="preserve">
+    <value>हार्डवेयर रिपोर्ट सहेजी गई</value>
+  </data>
+  <data name="Report_Generated_Message" xml:space="preserve">
+    <value>सैनिटाइज़ की गई हार्डवेयर रिपोर्ट {0} में सहेजी गई।</value>
+  </data>
+  <data name="Open_Report" xml:space="preserve">
+    <value>रिपोर्ट खोलें</value>
+  </data>
+  <data name="Diag_Label_EcProfile" xml:space="preserve">
+    <value>EC संगतता प्रोफ़ाइल</value>
+  </data>
+  <data name="Diag_Label_TelemetryBackend" xml:space="preserve">
+    <value>टेलीमेट्री बैकएंड</value>
+  </data>
+  <data name="Diag_Label_PowerLimitEnables" xml:space="preserve">
+    <value>PL1 / PL2 सक्षम (MSR / MMIO)</value>
+  </data>
+  <data name="Diag_Label_MsrMmioTau" xml:space="preserve">
+    <value>MSR / MMIO Tau</value>
+  </data>
+  <data name="Diag_Label_TimeoutOwner" xml:space="preserve">
+    <value>टाइमआउट स्वामी</value>
+  </data>
+  <data name="Diag_GpuAwake" xml:space="preserve">
+    <value>सक्रिय</value>
+  </data>
+  <data name="Diag_Firmware" xml:space="preserve">
+    <value>फ़र्मवेयर</value>
+  </data>
+  <data name="Diag_Software" xml:space="preserve">
+    <value>सॉफ़्टवेयर</value>
   </data>
 </root>

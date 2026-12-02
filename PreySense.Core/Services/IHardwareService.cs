@@ -116,6 +116,7 @@ namespace PreySense.Core.Services
         bool TryGetLcdOverdrive(out bool enabled) { enabled = false; return false; }
         bool SetLcdOverdrive(bool enable);
         void SetKbdBacklightTimeoutSeconds(int seconds);
+        string BacklightTimeoutOwner => "Firmware";
         bool TryGetKeyboardBacklightStatus(out PreySense.Core.Hardware.AcerEcHidBacklight.Status status) { status = default; return false; }
         void NoteKeyboardBrightness(byte brightness) { }
         int GetUsbChargingLevel();

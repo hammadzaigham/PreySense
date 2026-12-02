@@ -6,7 +6,7 @@ namespace PreySense.Tests;
 public class NativeEcFanTableTests
 {
     [TestMethod]
-    public void CanRepresentNatively_RequiresSteppedMatchingBreakpoints_AndRejectsLinearOrIndependent()
+    public void CanRepresentNatively_RequiresSteppedMonotonicMatchingCurves_AndRejectsLinearOrIndependent()
     {
         var steppedMatched = new FanCurveProfile
         {
@@ -14,7 +14,7 @@ public class NativeEcFanTableTests
             InterpolationMode = FanCurveInterpolationMode.Stepped,
             UseSlider = false,
             CpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 20 }, new FanControlPoint { TempC = 75, BoostPercent = 60 }],
-            GpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 25 }, new FanControlPoint { TempC = 75, BoostPercent = 65 }]
+            GpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 20 }, new FanControlPoint { TempC = 75, BoostPercent = 60 }]
         };
         Assert.IsTrue(NativeEcFanTableController.CanRepresentNatively(steppedMatched));
 
@@ -37,36 +37,50 @@ public class NativeEcFanTableTests
             GpuPoints = [new FanControlPoint { TempC = 55, BoostPercent = 25 }, new FanControlPoint { TempC = 80, BoostPercent = 65 }]
         };
         Assert.IsFalse(NativeEcFanTableController.CanRepresentNatively(independent));
+
+        var nonMonotonic = new FanCurveProfile
+        {
+            ControlMode = FanControlMode.Custom,
+            InterpolationMode = FanCurveInterpolationMode.Stepped,
+            UseSlider = false,
+            CpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 60 }, new FanControlPoint { TempC = 75, BoostPercent = 20 }],
+            GpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 60 }, new FanControlPoint { TempC = 75, BoostPercent = 20 }]
+        };
+        Assert.IsFalse(NativeEcFanTableController.CanRepresentNatively(nonMonotonic));
     }
 
     [TestMethod]
-    public void TryCompile_PreservesImmutableFactoryMaxSlot_AndEncodesMonotonicStages()
+    public void TryCompile_UsesFactoryHeadroomSemantics_PreservesZeroBoostAndZeroHysteresisAndMaxSlot()
     {
-        var factory = FactoryFanReference.GetTable(1, 0); // Balanced, variant 0
+        var factory = FactoryFanReference.GetTable(5, 0); // Turbo, variant 0 (Max=6800/6400)
         var profile = new FanCurveProfile
         {
             ControlMode = FanControlMode.Custom,
             InterpolationMode = FanCurveInterpolationMode.Stepped,
             UseSlider = false,
-            HysteresisCelsius = 4,
+            HysteresisCelsius = 0,
             DecreaseDelaySeconds = 5,
-            CpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 20 }, new FanControlPoint { TempC = 75, BoostPercent = 60 }],
-            GpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 20 }, new FanControlPoint { TempC = 75, BoostPercent = 60 }]
+            CpuPoints = [new FanControlPoint { TempC = 70, BoostPercent = 0 }, new FanControlPoint { TempC = 74, BoostPercent = 20 }],
+            GpuPoints = [new FanControlPoint { TempC = 70, BoostPercent = 0 }, new FanControlPoint { TempC = 74, BoostPercent = 20 }]
         };
 
         Assert.IsTrue(NativeEcFanTableController.TryCompile(profile, factory, out byte[] compiled));
         Assert.HasCount(NativeEcFanTableController.TableSizeBytes, compiled);
+
+        // Stage 0 preserves factory lead-in, NOT forced 0 RPM if factory has lead-in.
+        int stage0Cpu = (compiled[6] << 8) | compiled[7];
+        Assert.AreEqual(factory.Stages[0].CpuTargetRpm, stage0Cpu);
+
+        // Stage 1 (70°C, 0% boost): must preserve factory RPM (> 0), NOT 0 RPM!
+        int stage1Cpu = (compiled[11 + 6] << 8) | compiled[11 + 7];
+        Assert.IsGreaterThan(0, stage1Cpu);
+        Assert.AreEqual(70, compiled[11 + 3]); // 0°C hysteresis preserved (fall == rise)
+        Assert.AreEqual(5, compiled[11 + 1]);  // 5s transition counter
 
         // Stage 11 max-speed slot must remain identical to immutable factory reference.
         byte[] factoryBytes = NativeEcFanTableController.EncodeFactoryTable(factory);
         CollectionAssert.AreEqual(
             factoryBytes[(11 * 11)..],
             compiled[(11 * 11)..]);
-
-        // Stage 1 CPU target RPM = 20% of 6800 = 1360 RPM.
-        int stage1CpuRpm = (compiled[11 + 6] << 8) | compiled[11 + 7];
-        Assert.AreEqual(1360, stage1CpuRpm);
-        Assert.AreEqual(46, compiled[11 + 3]); // fall = 50 - 4
-        Assert.AreEqual(5, compiled[11 + 1]);  // transition counter = 5
     }
 }

@@ -1573,7 +1573,7 @@ Sélectionnez Auto pour réactiver le GPU sans redémarrer.</value>
     <value>Validation table ventilateur en direct</value>
   </data>
   <data name="Diag_Label_BacklightTimeout" xml:space="preserve">
-    <value>Délai du rétroéclairage</value>
+    <value>Délai configuré</value>
   </data>
   <data name="Diag_Label_LightingDevices" xml:space="preserve">
     <value>Périphériques d'éclairage</value>
@@ -1643,5 +1643,197 @@ Sélectionnez Auto pour réactiver le GPU sans redémarrer.</value>
   </data>
   <data name="Diag_Section_FansThermal" xml:space="preserve">
     <value>Ventilateurs et thermique</value>
+  </data>
+  <data name="Diag_Unavailable" xml:space="preserve">
+    <value>Non disponible</value>
+  </data>
+  <data name="Diag_Unknown" xml:space="preserve">
+    <value>Inconnu</value>
+  </data>
+  <data name="Diag_Unsupported" xml:space="preserve">
+    <value>Non pris en charge</value>
+  </data>
+  <data name="Diag_Supported" xml:space="preserve">
+    <value>Pris en charge</value>
+  </data>
+  <data name="Diag_Source" xml:space="preserve">
+    <value>Source</value>
+  </data>
+  <data name="Diag_Configured" xml:space="preserve">
+    <value>Configuré</value>
+  </data>
+  <data name="Diag_ConfiguredTau" xml:space="preserve">
+    <value>Tau configuré</value>
+  </data>
+  <data name="Diag_MsrMmioLocks" xml:space="preserve">
+    <value>Verrous MSR / MMIO</value>
+  </data>
+  <data name="Diag_Locked" xml:space="preserve">
+    <value>Verrouillé</value>
+  </data>
+  <data name="Diag_Unlocked" xml:space="preserve">
+    <value>Déverrouillé</value>
+  </data>
+  <data name="Diag_FactoryModeLimits" xml:space="preserve">
+    <value>Limites d’usine par mode</value>
+  </data>
+  <data name="Diag_FactoryConditions" xml:space="preserve">
+    <value>Source du relevé : {0}. Les conditions du relevé n’ont pas été enregistrées.</value>
+  </data>
+  <data name="Diag_FactoryNotCaptured" xml:space="preserve">
+    <value>Les limites d’usine n’ont pas été relevées.</value>
+  </data>
+  <data name="Diag_LastCollected" xml:space="preserve">
+    <value>Dernier relevé : {0:T}</value>
+  </data>
+  <data name="Diag_FailureCount" xml:space="preserve">
+    <value>Échecs d’initialisation ({0})</value>
+  </data>
+  <data name="Diag_GpuFactory" xml:space="preserve">
+    <value>Limite GPU d’usine</value>
+  </data>
+  <data name="Diag_GpuConfigured" xml:space="preserve">
+    <value>Limite GPU configurée</value>
+  </data>
+  <data name="Diag_GpuEnforced" xml:space="preserve">
+    <value>Limite GPU appliquée</value>
+  </data>
+  <data name="Diag_GpuVbiosDefault" xml:space="preserve">
+    <value>Limite GPU par défaut du vBIOS</value>
+  </data>
+  <data name="Diag_GpuAsleep" xml:space="preserve">
+    <value>GPU dédié en veille</value>
+  </data>
+  <data name="Diag_BundledFirmware" xml:space="preserve">
+    <value>Tables du micrologiciel intégrées</value>
+  </data>
+  <data name="Diag_LiveEc" xml:space="preserve">
+    <value>XRAM de l’EC en direct</value>
+  </data>
+  <data name="Diag_Experimental" xml:space="preserve">
+    <value>Expérimental — désactivé</value>
+  </data>
+  <data name="Diag_NotCalibrated" xml:space="preserve">
+    <value>Non étalonné</value>
+  </data>
+  <data name="Diag_VariantDetected" xml:space="preserve">
+    <value>Variante {0} (détectée par l’EC)</value>
+  </data>
+  <data name="Diag_VariantInferred" xml:space="preserve">
+    <value>Variante {0} (déduite)</value>
+  </data>
+  <data name="Diag_VariantAssumed" xml:space="preserve">
+    <value>Variante {0} (supposée)</value>
+  </data>
+  <data name="Diag_NativeFanControl" xml:space="preserve">
+    <value>Contrôle natif des ventilateurs</value>
+  </data>
+  <data name="Diag_CurrentRpm" xml:space="preserve">
+    <value>Régime CPU / GPU actuel</value>
+  </data>
+  <data name="Diag_FactoryTargetRpm" xml:space="preserve">
+    <value>Régime cible d’usine CPU / GPU</value>
+  </data>
+  <data name="Diag_RequestedRpm" xml:space="preserve">
+    <value>Régime demandé CPU / GPU (est.)</value>
+  </data>
+  <data name="Diag_PercentageBoost" xml:space="preserve">
+    <value>Surcroît en pourcentage</value>
+  </data>
+  <data name="Diag_FactoryHeadroom" xml:space="preserve">
+    <value>Cible d’usine + surcroît</value>
+  </data>
+  <data name="Diag_PhysicalAdapter" xml:space="preserve">
+    <value>Adaptateur physique</value>
+  </data>
+  <data name="Diag_EcAdapterClass" xml:space="preserve">
+    <value>Classe de puissance EC</value>
+  </data>
+  <data name="Diag_EcAdapterWatts" xml:space="preserve">
+    <value>Puissance calculée par le micrologiciel</value>
+  </data>
+  <data name="Diag_EcTimeout" xml:space="preserve">
+    <value>Délai du rétroéclairage EC</value>
+  </data>
+  <data name="Diag_AlwaysOn" xml:space="preserve">
+    <value>Toujours allumé</value>
+  </data>
+  <data name="Diag_SeparateRgb" xml:space="preserve">
+    <value>Canal RVB distinct</value>
+  </data>
+  <data name="Diag_Synchronized" xml:space="preserve">
+    <value>Synchronisé</value>
+  </data>
+  <data name="Diag_CurrentRefresh" xml:space="preserve">
+    <value>Fréquence de rafraîchissement actuelle</value>
+  </data>
+  <data name="Diag_DisplayRefresh" xml:space="preserve">
+    <value>Fréquences interne / externe</value>
+  </data>
+  <data name="Diag_FactoryAdapter" xml:space="preserve">
+    <value>Adaptateur d’usine</value>
+  </data>
+  <data name="Diag_CellVoltageDelta" xml:space="preserve">
+    <value>Écart de tension entre cellules</value>
+  </data>
+  <data name="Diag_EcPwm" xml:space="preserve">
+    <value>Luminosité PWM de l’EC</value>
+  </data>
+  <data name="Diag_ActiveBacklight" xml:space="preserve">
+    <value>Rétroéclairage actif</value>
+  </data>
+  <data name="Diag_On" xml:space="preserve">
+    <value>Activé</value>
+  </data>
+  <data name="Diag_Countdown" xml:space="preserve">
+    <value>Temps restant</value>
+  </data>
+  <data name="Diag_ModeAndPower" xml:space="preserve">
+    <value>Mode actif / Alimentation</value>
+  </data>
+  <data name="Diag_Mismatch" xml:space="preserve">
+    <value>Non concordant</value>
+  </data>
+  <data name="Diag_EcRequested" xml:space="preserve">
+    <value>Demande EC</value>
+  </data>
+  <data name="Generate_Report" xml:space="preserve">
+    <value>Générer le rapport</value>
+  </data>
+  <data name="Generating_Report" xml:space="preserve">
+    <value>Génération du rapport...</value>
+  </data>
+  <data name="Report_Generated_Title" xml:space="preserve">
+    <value>Rapport matériel enregistré</value>
+  </data>
+  <data name="Report_Generated_Message" xml:space="preserve">
+    <value>Le rapport matériel nettoyé a été enregistré dans {0}.</value>
+  </data>
+  <data name="Open_Report" xml:space="preserve">
+    <value>Ouvrir le rapport</value>
+  </data>
+  <data name="Diag_Label_EcProfile" xml:space="preserve">
+    <value>Profil de compatibilité EC</value>
+  </data>
+  <data name="Diag_Label_TelemetryBackend" xml:space="preserve">
+    <value>Backend de télémétrie</value>
+  </data>
+  <data name="Diag_Label_PowerLimitEnables" xml:space="preserve">
+    <value>Activation PL1 / PL2 (MSR / MMIO)</value>
+  </data>
+  <data name="Diag_Label_MsrMmioTau" xml:space="preserve">
+    <value>Tau MSR / MMIO</value>
+  </data>
+  <data name="Diag_Label_TimeoutOwner" xml:space="preserve">
+    <value>Gestionnaire du délai</value>
+  </data>
+  <data name="Diag_GpuAwake" xml:space="preserve">
+    <value>Actif</value>
+  </data>
+  <data name="Diag_Firmware" xml:space="preserve">
+    <value>Micrologiciel</value>
+  </data>
+  <data name="Diag_Software" xml:space="preserve">
+    <value>Logiciel</value>
   </data>
 </root>

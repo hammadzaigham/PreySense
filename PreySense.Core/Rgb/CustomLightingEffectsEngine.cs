@@ -265,22 +265,20 @@ namespace PreySense.Rgb
             }
 
             if (suppress)
-                _wmi.SetLedTimeoutSeconds(0);
+                _wmi.SuppressHardwareTimeout();
         }
 
         private void RestoreHardwareTimeout()
         {
-            int seconds;
             bool restore;
             lock (_lock)
             {
                 restore = _hardwareTimeoutSuppressed;
                 _hardwareTimeoutSuppressed = false;
-                seconds = _idleTimeoutSeconds;
             }
 
             if (restore)
-                _wmi.SetLedTimeoutSeconds(seconds);
+                _wmi.RestoreHardwareTimeout();
         }
 
         private async Task AnimationLoopAsync(CancellationTokenSource cts)

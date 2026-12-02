@@ -13,6 +13,7 @@ namespace PreySense.Gpu
         [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetHandleByIndex_v2(uint index, out IntPtr device);
         [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetPowerUsage(IntPtr device, out uint powerMilliWatts);
         [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetPowerManagementDefaultLimit(IntPtr device, out uint defaultMilliWatts);
+        [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetPowerManagementLimitConstraints(IntPtr device, out uint minimumMilliWatts, out uint maximumMilliWatts);
         [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetMemoryInfo(IntPtr device, out nvmlMemory_t memory);
         [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetClockInfo(IntPtr device, int clockType, out uint clockMHz);
         [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetCurrentClocksThrottleReasons(IntPtr device, out ulong clocksThrottleReasons);
@@ -76,6 +77,22 @@ namespace PreySense.Gpu
                     if (!TryGetDeviceLocked(gpuIndex, out IntPtr device)) return null;
                     if (nvmlDeviceGetPowerManagementDefaultLimit(device, out uint milliWatts) != NVML_SUCCESS) return null;
                     return PreySense.Core.Driver.GpuPowerBaseline.FromMilliwatts(milliWatts);
+                }
+                catch { return null; }
+            }
+        }
+
+        public static (decimal Minimum, decimal Maximum)? GetPowerLimitRangeWatts(uint gpuIndex = 0)
+        {
+            lock (_lock)
+            {
+                try
+                {
+                    if (!TryGetDeviceLocked(gpuIndex, out IntPtr device) ||
+                        nvmlDeviceGetPowerManagementLimitConstraints(device, out uint minimum, out uint maximum) != NVML_SUCCESS ||
+                        minimum == 0 || maximum < minimum)
+                        return null;
+                    return (minimum / 1000m, maximum / 1000m);
                 }
                 catch { return null; }
             }

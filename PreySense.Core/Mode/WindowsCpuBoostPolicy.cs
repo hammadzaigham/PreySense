@@ -17,16 +17,26 @@ public static class WindowsCpuBoostPolicy
         finally { LocalFree(pointer); }
     }
 
-    public static CpuBoostPolicySnapshot? Read()
+    internal static (Guid Scheme, uint? AcMode, uint? DcMode) ReadAvailable()
     {
         try
         {
-            if (ActiveScheme() is not Guid scheme ||
-                PowerReadACValueIndex(0, in scheme, in Processor, in Boost, out uint ac) != 0 ||
-                PowerReadDCValueIndex(0, in scheme, in Processor, in Boost, out uint dc) != 0 || ac > 6 || dc > 6) return null;
-            return new(scheme, ac, dc);
+            if (ActiveScheme() is not Guid scheme)
+                return default;
+
+            uint? ac = PowerReadACValueIndex(0, in scheme, in Processor, in Boost, out uint acMode) == 0 && acMode <= 6
+                ? acMode : null;
+            uint? dc = PowerReadDCValueIndex(0, in scheme, in Processor, in Boost, out uint dcMode) == 0 && dcMode <= 6
+                ? dcMode : null;
+            return (scheme, ac, dc);
         }
-        catch { return null; }
+        catch { return default; }
+    }
+
+    public static CpuBoostPolicySnapshot? Read()
+    {
+        var (scheme, ac, dc) = ReadAvailable();
+        return ac.HasValue && dc.HasValue ? new(scheme, ac.Value, dc.Value) : null;
     }
 
     public static bool Restore(CpuBoostPolicySnapshot snapshot)

@@ -275,12 +275,14 @@ public class SharedUiRegressionTests
     });
 
     [TestMethod]
-    public void GamesWindow_UsesGameArtworkFrameAndUniformImageWithoutVisualBrush()
+    public void GamesWindow_UsesSharedPortraitCardWithoutVisualBrush()
     {
         var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
-        var xaml = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "GamesWindow.xaml"));
-        StringAssert.Contains(xaml, "<controls:GameArtworkFrame");
-        StringAssert.Contains(xaml, "Stretch=\"Uniform\" StretchDirection=\"Both\"");
+        var view = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "GamesWindow.xaml"));
+        StringAssert.Contains(view, "<controls:PortraitGameCard");
+        var xaml = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Controls", "PortraitGameCard.xaml"));
+        StringAssert.Contains(xaml, "<controls:GameArtworkFrame IsPortrait=\"True\"");
+        StringAssert.Contains(xaml, "Stretch=\"UniformToFill\"");
         Assert.IsFalse(xaml.Contains("OpacityMask", StringComparison.Ordinal));
         Assert.IsFalse(xaml.Contains("VisualBrush", StringComparison.Ordinal));
     }

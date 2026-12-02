@@ -1573,7 +1573,7 @@
     <value>实时风扇表校验</value>
   </data>
   <data name="Diag_Label_BacklightTimeout" xml:space="preserve">
-    <value>背光超时</value>
+    <value>已配置的超时</value>
   </data>
   <data name="Diag_Label_LightingDevices" xml:space="preserve">
     <value>灯效设备</value>
@@ -1643,5 +1643,197 @@
   </data>
   <data name="Diag_Section_FansThermal" xml:space="preserve">
     <value>风扇与散热</value>
+  </data>
+  <data name="Diag_Unavailable" xml:space="preserve">
+    <value>不可用</value>
+  </data>
+  <data name="Diag_Unknown" xml:space="preserve">
+    <value>未知</value>
+  </data>
+  <data name="Diag_Unsupported" xml:space="preserve">
+    <value>不受支持</value>
+  </data>
+  <data name="Diag_Supported" xml:space="preserve">
+    <value>受支持</value>
+  </data>
+  <data name="Diag_Source" xml:space="preserve">
+    <value>来源</value>
+  </data>
+  <data name="Diag_Configured" xml:space="preserve">
+    <value>已配置</value>
+  </data>
+  <data name="Diag_ConfiguredTau" xml:space="preserve">
+    <value>已配置的 Tau</value>
+  </data>
+  <data name="Diag_MsrMmioLocks" xml:space="preserve">
+    <value>MSR / MMIO 锁</value>
+  </data>
+  <data name="Diag_Locked" xml:space="preserve">
+    <value>已锁定</value>
+  </data>
+  <data name="Diag_Unlocked" xml:space="preserve">
+    <value>未锁定</value>
+  </data>
+  <data name="Diag_FactoryModeLimits" xml:space="preserve">
+    <value>各模式的出厂功耗限制</value>
+  </data>
+  <data name="Diag_FactoryConditions" xml:space="preserve">
+    <value>采集来源：{0}。未记录采集条件。</value>
+  </data>
+  <data name="Diag_FactoryNotCaptured" xml:space="preserve">
+    <value>尚未采集出厂限制。</value>
+  </data>
+  <data name="Diag_LastCollected" xml:space="preserve">
+    <value>上次采集：{0:T}</value>
+  </data>
+  <data name="Diag_FailureCount" xml:space="preserve">
+    <value>初始化失败 ({0})</value>
+  </data>
+  <data name="Diag_GpuFactory" xml:space="preserve">
+    <value>GPU 出厂限制</value>
+  </data>
+  <data name="Diag_GpuConfigured" xml:space="preserve">
+    <value>已配置的 GPU 限制</value>
+  </data>
+  <data name="Diag_GpuEnforced" xml:space="preserve">
+    <value>GPU 实际执行限制</value>
+  </data>
+  <data name="Diag_GpuVbiosDefault" xml:space="preserve">
+    <value>vBIOS 默认 GPU 限制</value>
+  </data>
+  <data name="Diag_GpuAsleep" xml:space="preserve">
+    <value>独立 GPU 休眠</value>
+  </data>
+  <data name="Diag_BundledFirmware" xml:space="preserve">
+    <value>内置固件表</value>
+  </data>
+  <data name="Diag_LiveEc" xml:space="preserve">
+    <value>实时 EC XRAM</value>
+  </data>
+  <data name="Diag_Experimental" xml:space="preserve">
+    <value>实验性功能 — 未启用</value>
+  </data>
+  <data name="Diag_NotCalibrated" xml:space="preserve">
+    <value>未校准</value>
+  </data>
+  <data name="Diag_VariantDetected" xml:space="preserve">
+    <value>变体 {0}（EC 检测）</value>
+  </data>
+  <data name="Diag_VariantInferred" xml:space="preserve">
+    <value>变体 {0}（推断）</value>
+  </data>
+  <data name="Diag_VariantAssumed" xml:space="preserve">
+    <value>变体 {0}（假定）</value>
+  </data>
+  <data name="Diag_NativeFanControl" xml:space="preserve">
+    <value>原生风扇控制</value>
+  </data>
+  <data name="Diag_CurrentRpm" xml:space="preserve">
+    <value>当前 CPU / GPU 转速</value>
+  </data>
+  <data name="Diag_FactoryTargetRpm" xml:space="preserve">
+    <value>CPU / GPU 出厂目标转速</value>
+  </data>
+  <data name="Diag_RequestedRpm" xml:space="preserve">
+    <value>CPU / GPU 请求转速（估算）</value>
+  </data>
+  <data name="Diag_PercentageBoost" xml:space="preserve">
+    <value>百分比增速</value>
+  </data>
+  <data name="Diag_FactoryHeadroom" xml:space="preserve">
+    <value>出厂目标 + 增速</value>
+  </data>
+  <data name="Diag_PhysicalAdapter" xml:space="preserve">
+    <value>实际电源适配器</value>
+  </data>
+  <data name="Diag_EcAdapterClass" xml:space="preserve">
+    <value>EC 适配器功率等级</value>
+  </data>
+  <data name="Diag_EcAdapterWatts" xml:space="preserve">
+    <value>固件计算的功率</value>
+  </data>
+  <data name="Diag_EcTimeout" xml:space="preserve">
+    <value>EC 背光超时</value>
+  </data>
+  <data name="Diag_AlwaysOn" xml:space="preserve">
+    <value>始终开启</value>
+  </data>
+  <data name="Diag_SeparateRgb" xml:space="preserve">
+    <value>独立 RGB 通道</value>
+  </data>
+  <data name="Diag_Synchronized" xml:space="preserve">
+    <value>已同步</value>
+  </data>
+  <data name="Diag_CurrentRefresh" xml:space="preserve">
+    <value>当前刷新率</value>
+  </data>
+  <data name="Diag_DisplayRefresh" xml:space="preserve">
+    <value>内置 / 外接刷新率</value>
+  </data>
+  <data name="Diag_FactoryAdapter" xml:space="preserve">
+    <value>原配电源适配器</value>
+  </data>
+  <data name="Diag_CellVoltageDelta" xml:space="preserve">
+    <value>电芯电压差</value>
+  </data>
+  <data name="Diag_EcPwm" xml:space="preserve">
+    <value>EC PWM 亮度</value>
+  </data>
+  <data name="Diag_ActiveBacklight" xml:space="preserve">
+    <value>背光已开启</value>
+  </data>
+  <data name="Diag_On" xml:space="preserve">
+    <value>开启</value>
+  </data>
+  <data name="Diag_Countdown" xml:space="preserve">
+    <value>剩余倒计时</value>
+  </data>
+  <data name="Diag_ModeAndPower" xml:space="preserve">
+    <value>活动模式 / 电源</value>
+  </data>
+  <data name="Diag_Mismatch" xml:space="preserve">
+    <value>不一致</value>
+  </data>
+  <data name="Diag_EcRequested" xml:space="preserve">
+    <value>EC 请求</value>
+  </data>
+  <data name="Generate_Report" xml:space="preserve">
+    <value>生成报告</value>
+  </data>
+  <data name="Generating_Report" xml:space="preserve">
+    <value>正在生成报告...</value>
+  </data>
+  <data name="Report_Generated_Title" xml:space="preserve">
+    <value>硬件报告已保存</value>
+  </data>
+  <data name="Report_Generated_Message" xml:space="preserve">
+    <value>已将脱敏硬件报告保存至 {0}。</value>
+  </data>
+  <data name="Open_Report" xml:space="preserve">
+    <value>打开报告</value>
+  </data>
+  <data name="Diag_Label_EcProfile" xml:space="preserve">
+    <value>EC 兼容性配置文件</value>
+  </data>
+  <data name="Diag_Label_TelemetryBackend" xml:space="preserve">
+    <value>遥测后端</value>
+  </data>
+  <data name="Diag_Label_PowerLimitEnables" xml:space="preserve">
+    <value>PL1 / PL2 启用状态 (MSR / MMIO)</value>
+  </data>
+  <data name="Diag_Label_MsrMmioTau" xml:space="preserve">
+    <value>MSR / MMIO Tau</value>
+  </data>
+  <data name="Diag_Label_TimeoutOwner" xml:space="preserve">
+    <value>超时控制方</value>
+  </data>
+  <data name="Diag_GpuAwake" xml:space="preserve">
+    <value>唤醒</value>
+  </data>
+  <data name="Diag_Firmware" xml:space="preserve">
+    <value>固件</value>
+  </data>
+  <data name="Diag_Software" xml:space="preserve">
+    <value>软件</value>
   </data>
 </root>

@@ -83,6 +83,13 @@ namespace PreySense.Core.Driver
             return best;
         }
 
+        public static double DecodeTauSeconds(byte encoded)
+        {
+            int exponent = encoded & 0x1F;
+            int fraction = (encoded >> 5) & 0x03;
+            return Math.Round(Math.Pow(2, exponent) * (1.0 + fraction / 4.0) * RaplTimeUnitSeconds, 2);
+        }
+
         // Factory AC Hardware Constants from PHN16S-71 ERM4 EC Table (0xFE8004A0)
         // Quiet:    55W / 140W
         // Eco:      45W / 50W

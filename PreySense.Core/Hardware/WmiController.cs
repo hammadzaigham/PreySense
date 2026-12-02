@@ -210,6 +210,7 @@ namespace PreySense.Helpers
         private readonly Lazy<EnekRgbClient> _enekRgbClient = new(() => new EnekRgbClient(), true);
         private readonly Lazy<PreySense.Core.Hardware.AcerEcHidBacklight> _ecHidBacklight = new(() => new(), true);
         private int? _ledTimeoutSeconds;
+        private bool _hardwareTimeoutSuppressed;
         private volatile int _appliedKeyboardBrightness = -1;
         internal Func<PreySense.Core.Hardware.AcerEcHidBacklight.Status?>? EcHidStatusReader { get; set; }
         internal Func<int, int, bool>? EcHidBacklightWriter { get; set; }
@@ -719,10 +720,43 @@ namespace PreySense.Helpers
 
 
 
+        public string BacklightTimeoutOwner =>
+            IsSoftwareEffectRunning ? "Software" : (_ledTimeoutSeconds == 0 ? "Always On" : "Firmware");
+
         public void SetLedTimeoutSeconds(int seconds)
         {
             seconds = Math.Max(0, seconds);
             _ledTimeoutSeconds = seconds;
+            if (IsSoftwareEffectRunning && seconds > 0)
+            {
+                // Software effect owns the idle countdown; keep hardware timeout suppressed.
+                (_attachedEffects ?? (_customEffects?.IsValueCreated == true ? _customEffects.Value : null))?.SetIdleTimeoutSeconds(seconds);
+                SuppressHardwareTimeout();
+                return;
+            }
+            _hardwareTimeoutSuppressed = false;
+            ApplyHardwareTimeoutSeconds(seconds);
+        }
+
+        internal void SuppressHardwareTimeout()
+        {
+            if (_hardwareTimeoutSuppressed)
+                return;
+            _hardwareTimeoutSuppressed = true;
+            ApplyHardwareTimeoutSeconds(0);
+        }
+
+        internal void RestoreHardwareTimeout()
+        {
+            if (!_hardwareTimeoutSuppressed || IsSoftwareEffectRunning)
+                return;
+            _hardwareTimeoutSuppressed = false;
+            if (_ledTimeoutSeconds is int seconds && seconds > 0)
+                ApplyHardwareTimeoutSeconds(seconds);
+        }
+
+        private void ApplyHardwareTimeoutSeconds(int seconds)
+        {
             ulong val = seconds > 0 ? (((ulong)seconds << 40) | 0x088402ul) : 0x88402ul;
             bool wmiApplied = SendApgeCommand(AcerWmi.ApgeMethods.SetFunction, val).HasValue;
             // Acer's services arm the EC countdown through the EC HID channel; the APGe value alone
@@ -772,7 +806,7 @@ namespace PreySense.Helpers
         }
 
         private bool IsSoftwareEffectRunning =>
-            (_attachedEffects ?? (_customEffects.IsValueCreated ? _customEffects.Value : null))?.IsRunning == true;
+            (_attachedEffects ?? (_customEffects?.IsValueCreated == true ? _customEffects.Value : null))?.IsRunning == true;
 
         private bool TrySetEcHidKeyboardTimeout(int seconds, int brightness) =>
             EcHidBacklightWriter is not null

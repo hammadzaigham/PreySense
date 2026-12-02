@@ -201,10 +201,10 @@ public class ConfigurationPersistenceHardeningTests
     }
 
     [TestMethod]
-    public void NewConfiguration_DefaultsToTrueBlackDark()
+    public void NewConfiguration_DefaultsToGraphiteAndRetainsTrueBlackDark()
     {
         var service = new ConfigurationService(_path);
-        Assert.AreEqual(ApplicationTheme.Dark, service.GetCurrent().General.Theme);
+        Assert.AreEqual(ApplicationTheme.Graphite, service.GetCurrent().General.Theme);
         Assert.AreEqual("#000000", ThemePalettes.Application(ApplicationTheme.Dark).Background);
         Assert.AreEqual("#0C0D10", ThemePalettes.Application(ApplicationTheme.Charcoal).Background);
     }

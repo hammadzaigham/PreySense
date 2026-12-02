@@ -156,4 +156,43 @@ public class KeyboardBrightnessTests
         vm.DeviceLightingBrightness = 37;
         Assert.AreEqual(35, vm.DeviceLightingBrightness);
     }
+
+    [TestMethod]
+    public void SetLedTimeoutSeconds_WhileSoftwareEffectRunning_DoesNotOverrideSoftwareOwnership()
+    {
+        var wmi = (WmiController)RuntimeHelpers.GetUninitializedObject(typeof(WmiController));
+        typeof(WmiController).GetField("_lock", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(wmi, new object());
+        typeof(WmiController).GetField("_appliedKeyboardBrightness", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(wmi, 80);
+        typeof(WmiController).GetField("_brightness", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(wmi, (byte)80);
+
+        var engine = (PreySense.Rgb.CustomLightingEffectsEngine)RuntimeHelpers.GetUninitializedObject(typeof(PreySense.Rgb.CustomLightingEffectsEngine));
+        typeof(PreySense.Rgb.CustomLightingEffectsEngine).GetField("_lock", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(engine, new object());
+        typeof(PreySense.Rgb.CustomLightingEffectsEngine).GetField("_idleWake", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(engine, new AsyncChangeSignal());
+        typeof(PreySense.Rgb.CustomLightingEffectsEngine).GetField("_wmi", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(engine, wmi);
+        typeof(PreySense.Rgb.CustomLightingEffectsEngine).GetField("_currentMode", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(engine, PreySense.Rgb.CustomEffectMode.RainbowCycle);
+        using var cts = new CancellationTokenSource();
+        typeof(PreySense.Rgb.CustomLightingEffectsEngine).GetField("_cts", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(engine, cts);
+        wmi.AttachLightingEngine(engine);
+
+        var sentTimeouts = new List<int>();
+        wmi.EcHidBacklightWriter = (_, sec) => { sentTimeouts.Add(sec); return true; };
+
+        Assert.AreEqual("Software", wmi.BacklightTimeoutOwner);
+        wmi.SetLedTimeoutSeconds(30);
+        // Hardware must be suppressed (0), never armed with 30 while software effect runs.
+        CollectionAssert.AreEqual(new[] { 0 }, sentTimeouts);
+
+        // Stopping software effect restores firmware ownership and the configured 30s timeout.
+        cts.Cancel();
+        typeof(PreySense.Rgb.CustomLightingEffectsEngine).GetField("_currentMode", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .SetValue(engine, PreySense.Rgb.CustomEffectMode.None);
+        Assert.AreEqual("Firmware", wmi.BacklightTimeoutOwner);
+        wmi.RestoreHardwareTimeout();
+        CollectionAssert.AreEqual(new[] { 0, 30 }, sentTimeouts);
+    }
 }

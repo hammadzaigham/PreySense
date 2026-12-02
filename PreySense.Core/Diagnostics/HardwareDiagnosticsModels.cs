@@ -15,6 +15,8 @@ public sealed record DiagnosticCapabilityItem(
     DiagnosticCapabilityStatus Status,
     string? Details = null);
 
+public sealed record FactoryModePowerLimit(string Mode, int? Pl1Watts, int? Pl2Watts);
+
 public sealed record CpuPowerDiagnosticsSection(
     int? ConfiguredPl1Watts = null,
     int? ConfiguredPl2Watts = null,
@@ -31,8 +33,15 @@ public sealed record CpuPowerDiagnosticsSection(
     string? SoftwarePl1Range = null,
     string? SoftwarePl2Range = null,
     string? SoftwareTauRange = null,
-    string? FactoryModeLimitsSummary = null,
-    string? AvailableInterfaces = null)
+    IReadOnlyList<FactoryModePowerLimit>? FactoryModeLimits = null,
+    string? FactoryModeLimitSource = null,
+    string? AvailableInterfaces = null,
+    double? MsrTauSeconds = null,
+    double? MmioTauSeconds = null,
+    bool? MsrPl1Enabled = null,
+    bool? MsrPl2Enabled = null,
+    bool? MmioPl1Enabled = null,
+    bool? MmioPl2Enabled = null)
 {
     // Backward-compatible aliases for existing consumers/tests.
     public int? EnforcedPl1Watts => MsrPl1Watts;
@@ -56,7 +65,9 @@ public sealed record GpuDisplayDiagnosticsSection(
     string? DisplayPanel = null,
     string? CurrentResolutionAndRefresh = null,
     string? InternalRefreshRates = null,
-    string? ExternalRefreshRates = null)
+    string? ExternalRefreshRates = null,
+    int? VbiosDefaultPowerLimitWatts = null,
+    string? GpuPowerRangeStatus = null)
 {
     public string? SupportedRefreshRates => InternalRefreshRates;
 }
@@ -79,7 +90,13 @@ public sealed record FansThermalDiagnosticsSection(
     string? CoolBoostStatus = null,
     string? LiveTableSourceStatus = null,
     string? NativeFanControlStatus = null,
-    string? VerifiedTemperaturesSummary = null);
+    string? VerifiedTemperaturesSummary = null,
+    int? RequestedCpuRpm = null,
+    int? RequestedGpuRpm = null,
+    string? TelemetryBackend = null,
+    string? ConfiguredFanBackend = null,
+    int? CoolingVariantBit = null,
+    PreySense.Mode.FanVariantSource CoolingVariantSource = PreySense.Mode.FanVariantSource.None);
 
 public sealed record BatteryAcDiagnosticsSection(
     int? FactoryAdapterWatts = null,
@@ -117,7 +134,9 @@ public sealed record LightingEcDiagnosticsSection(
     bool? EcBacklightActive = null,
     int? EcTimeoutSeconds = null,
     int? EcRemainingCountdownSeconds = null,
-    bool? EcWakeReloadFlag = null);
+    bool? EcWakeReloadFlag = null,
+    string? BacklightTimeoutOwner = null,
+    string? EcCompatibilityProfile = null);
 
 public sealed record HardwareDiagnosticsReport(
     string Manufacturer,
@@ -144,7 +163,9 @@ public sealed record HardwareDiagnosticsReport(
     GpuDisplayDiagnosticsSection? GpuDisplay = null,
     FansThermalDiagnosticsSection? FansThermal = null,
     BatteryAcDiagnosticsSection? BatteryAc = null,
-    LightingEcDiagnosticsSection? LightingEc = null);
+    LightingEcDiagnosticsSection? LightingEc = null,
+    string? TelemetryBackend = null,
+    string? EcCompatibilityProfile = null);
 
 public sealed class DiagnosticHardwareContext
 {
@@ -157,7 +178,8 @@ public sealed class DiagnosticHardwareContext
     public string? SupportedPl1Range { get; init; }
     public string? SupportedPl2Range { get; init; }
     public string? SupportedTauRange { get; init; }
-    public string? FactoryModeLimitsSummary { get; init; }
+    public IReadOnlyList<FactoryModePowerLimit>? FactoryModeLimits { get; init; }
+    public string? FactoryModeLimitSource { get; init; }
 
     public bool? IsAdapterPowerLimitAvailable { get; init; }
     public int? ConfiguredAdapterLimitWatts { get; init; }
@@ -184,24 +206,31 @@ public sealed class DiagnosticHardwareContext
     public string? LightingTransportsSummary { get; init; }
     public int? ConfiguredRgbBrightness { get; init; }
     public string? BrightnessSourceLabel { get; init; }
+    public bool? UsesEcBacklightBrightness { get; init; }
     public int? BacklightTimeoutSeconds { get; init; }
+    public string? BacklightTimeoutOwner { get; init; }
+    public string? EcCompatibilityProfile { get; init; }
 
     public string? FanControlStateSummary { get; init; }
     public string? FanControlDetailsSummary { get; init; }
     public string? FanControlBackend { get; init; }
+    public string? ConfiguredFanBackend { get; init; }
     public string? FanFactoryReferenceSource { get; init; }
-    public string? FanCoolingVariant { get; init; }
+    public int? FanCoolingVariantBit { get; init; }
+    public PreySense.Mode.FanVariantSource FanCoolingVariantSource { get; init; }
     public string? FanVariantDetectionSource { get; init; }
     public int? FanFactoryMaxCpuRpm { get; init; }
     public int? FanFactoryMaxGpuRpm { get; init; }
     public int? FanMeasuredMaxCpuRpm { get; init; }
     public int? FanMeasuredMaxGpuRpm { get; init; }
-    public int? FanStageTargetCpuRpm { get; init; }
-    public int? FanStageTargetGpuRpm { get; init; }
     public string? SupportedFanModes { get; init; }
     public bool? CoolBoostSupported { get; init; }
     public bool? CoolBoostEnabled { get; init; }
-    public bool? LiveFanTableVerified { get; init; }
+    public PreySense.Mode.FactoryFanTable? BundledFanTable { get; init; }
+    public PreySense.Mode.FactoryFanTable? LiveFanTable { get; init; }
+    public int? FanAppliedCpuPercent { get; init; }
+    public int? FanAppliedGpuPercent { get; init; }
+    public bool NativeFanTableExperimentVerified { get; init; }
     public bool? NativeFanTableSupported { get; init; }
     public int? CpuTemperatureC { get; init; }
     public int? GpuTemperatureC { get; init; }

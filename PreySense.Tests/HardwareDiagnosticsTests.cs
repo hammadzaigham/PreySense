@@ -28,6 +28,19 @@ public class HardwareDiagnosticsTests
         public int BatteryLimitPercent { get; set; } = 80;
         public IReadOnlyList<string> RecentErrors { get; set; } = Array.Empty<string>();
 
+        public EcDiagnosticsSnapshot? EcSnapshot { get; set; }
+        public bool QueriedActiveGpu { get; private set; }
+
+        public EcDiagnosticsSnapshot ReadEcDiagnostics(string model) =>
+            EcSnapshot ?? new(null, null, null, null, null, null, null, null, null, null, null, null, null, null, [], null, null);
+        public (string? VbiosVersion, string? PanelName, string? ResolutionAndRefresh, IReadOnlyList<int> InternalRates,
+            IReadOnlyList<int> ExternalRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts, string? PowerRange)
+            ReadGpuDisplayDetails(bool dgpuActive)
+        {
+            QueriedActiveGpu = dgpuActive;
+            return dgpuActive ? ("1.0", null, null, [], [], 115, 59, "45-140 W (NVML)") : default;
+        }
+
         public string ReadManufacturer() => Manufacturer;
         public string ReadModel() => Model;
         public string ReadBiosVersion() => BiosVersion;
@@ -77,6 +90,75 @@ public class HardwareDiagnosticsTests
         public int GetDisplayRefreshRate() => 240;
         public bool SetDisplayRefreshRate(int hz) { WriteCalls++; return true; }
         public List<int> GetSupportedRefreshRates() => new() { 60, 240 };
+    }
+
+    [TestMethod]
+    public void BoostPolicyDisplaysAvailablePowerSourceWhenTheOtherReadFails()
+    {
+        Assert.AreEqual("AC: Enabled / Battery: Unavailable", SystemHardwareDiagnosticsProbe.FormatCpuBoostPolicy(1, null));
+        Assert.AreEqual("AC: Unavailable / Battery: Disabled", SystemHardwareDiagnosticsProbe.FormatCpuBoostPolicy(null, 0));
+        Assert.AreEqual("Enabled", SystemHardwareDiagnosticsProbe.FormatCpuBoostPolicy(1, 1));
+        Assert.AreEqual("Unavailable", SystemHardwareDiagnosticsProbe.FormatCpuBoostPolicy(null, null));
+    }
+
+    [TestMethod]
+    public async Task CollectAsync_PreservesIndependentGpuSourcesAndDoesNotQueryAsleepGpu()
+    {
+        var probe = new FakeDiagnosticsProbe();
+        var service = new HardwareDiagnosticsService(probe);
+        var context = new DiagnosticHardwareContext
+        {
+            FactoryGpuPowerLimitWatts = 70,
+            ConfiguredGpuPowerLimitWatts = 65,
+            EnforcedGpuPowerLimitWatts = 90,
+            FactoryModeLimits = [new("Balanced", 55, 60)],
+            FactoryModeLimitSource = "ERM4"
+        };
+        var report = await service.CollectAsync(context);
+        Assert.AreEqual(70, report.GpuDisplay!.FactoryGpuPowerLimitWatts);
+        Assert.AreEqual(65, report.GpuDisplay.ConfiguredGpuPowerLimitWatts);
+        Assert.AreEqual(59, report.GpuDisplay.EnforcedGpuPowerLimitWatts);
+        Assert.AreEqual(115, report.GpuDisplay.VbiosDefaultPowerLimitWatts);
+        Assert.AreEqual("45-140 W (NVML)", report.GpuDisplay.GpuPowerRange);
+        Assert.Contains("| Balanced | 55 W | 60 W |", HardwareDiagnosticsService.FormatMarkdownReport(report));
+
+        probe.NvidiaPowerState = 4;
+        report = await service.CollectAsync();
+        Assert.IsFalse(probe.QueriedActiveGpu);
+        Assert.IsNull(report.GpuDisplay!.GpuPowerRange);
+        Assert.AreEqual("dGPU asleep", report.GpuDisplay.GpuPowerRangeStatus);
+        Assert.IsNull(report.CpuPower!.FactoryModeLimits);
+    }
+
+    [TestMethod]
+    public async Task CollectAsync_SeparatesFanSourcesAndUsesEcPwmAndTimeoutRegisters()
+    {
+        var table = PreySense.Mode.FactoryFanReference.GetTable(1, 0);
+        var probe = new FakeDiagnosticsProbe
+        {
+            EcSnapshot = new(null, null, null, null, null, null, null, null, 4, 2530, 2410, null, null, null,
+                [], null, null, new(true, true, 1, 37, 60, 48, false))
+        };
+        var service = new HardwareDiagnosticsService(probe);
+        var report = await service.CollectAsync(new DiagnosticHardwareContext
+        {
+            BundledFanTable = table,
+            LiveFanTable = table,
+            FanAppliedCpuPercent = 10,
+            NativeFanTableExperimentVerified = true,
+            ConfiguredRgbBrightness = 37,
+            BacklightTimeoutSeconds = 45,
+            UsesEcBacklightBrightness = true
+        });
+        var fans = report.FansThermal!;
+        Assert.AreEqual("Live EC XRAM", fans.LiveTableSourceStatus);
+        Assert.AreEqual("Experimental - not enabled", fans.NativeFanControlStatus);
+        Assert.AreEqual(2530, fans.CurrentCpuRpm);
+        Assert.AreEqual(table.FactoryTargetRpm(4), fans.StageTargetCpuRpm);
+        Assert.AreEqual(table.EstimateCustomTargetRpm(4, 10), fans.RequestedCpuRpm);
+        Assert.AreEqual("Synchronized", report.LightingEc!.BrightnessSyncStatus);
+        Assert.AreEqual(45, report.LightingEc.BacklightTimeoutSeconds);
+        Assert.AreEqual(60, report.LightingEc.EcTimeoutSeconds);
     }
 
     [TestMethod]
@@ -272,5 +354,60 @@ public class HardwareDiagnosticsTests
         Assert.AreEqual(DiagnosticCapabilityStatus.Unsupported, unsupportedCaps["MuxDds"].Status);
         Assert.AreEqual("No switchable display MUX", unsupportedCaps["MuxDds"].Details);
         Assert.AreEqual(DiagnosticCapabilityStatus.Unsupported, unsupportedCaps["KeyboardLighting"].Status);
+    }
+
+    [TestMethod]
+    public async Task CollectAsync_PreservesLegitimateZerosAndPopulatesTimeoutOwnerAndTelemetryBackend()
+    {
+        var probe = new FakeDiagnosticsProbe
+        {
+            EcSnapshot = new EcDiagnosticsSnapshot(
+                AccessMechanism: "EC MMIO",
+                EcChipId: "ITE IT5570",
+                UmasFlag: false,
+                CpuFanRpm: 0,
+                GpuFanRpm: 0,
+                ActiveFanStage: 0,
+                VgafDgpuActive: false,
+                RawActpCode: 0x08,
+                AdapterWattageWatts: 230,
+                FirmwareCalculatedAdapterWatts: 230,
+                EcRequestedPl1Watts: 65,
+                EcRequestedPl2Watts: 140,
+                HybridPowerThrottled: false,
+                BatteryVoltageMv: 15400,
+                BatteryCellVoltagesMv: new[] { 3850, 3850, 3850, 3850 },
+                BatteryCurrentMa: 0,
+                BatteryTemperatureC: 30.0,
+                BacklightRegisters: new EcBacklightRegisters(
+                    EnabledFlag: true,
+                    ActiveFlag: false,
+                    BrightnessStep: 0,
+                    PwmBrightnessPercent: 0,
+                    ConfiguredTimeoutSeconds: 0,
+                    RemainingCountdownSeconds: 0,
+                    WakeReloadFlag: false))
+        };
+        var service = new HardwareDiagnosticsService(probe);
+        var report = await service.CollectAsync(new DiagnosticHardwareContext
+        {
+            BacklightTimeoutSeconds = 0,
+            BacklightTimeoutOwner = "Always On",
+            ConfiguredRgbBrightness = 0
+        });
+
+        Assert.AreEqual(0, report.FansThermal?.CurrentCpuRpm);
+        Assert.AreEqual(0, report.FansThermal?.CurrentGpuRpm);
+        Assert.AreEqual(0, report.BatteryAc?.BatteryCurrentMa);
+        Assert.AreEqual(0, report.LightingEc?.EcPwmBrightness);
+        Assert.AreEqual(0, report.LightingEc?.EcTimeoutSeconds);
+        Assert.IsFalse(report.GpuDisplay?.EcVgafDgpuActive);
+        Assert.AreEqual("Always On", report.LightingEc?.BacklightTimeoutOwner);
+        Assert.IsTrue(report.TelemetryBackend?.Contains("EC MMIO", StringComparison.Ordinal));
+
+        string markdown = HardwareDiagnosticsService.FormatMarkdownReport(report);
+        Assert.IsTrue(markdown.Contains("Always On", StringComparison.Ordinal));
+        Assert.IsTrue(markdown.Contains("Telemetry Backend", StringComparison.Ordinal));
+        Assert.IsTrue(markdown.Contains("EC Compatibility Profile", StringComparison.Ordinal));
     }
 }

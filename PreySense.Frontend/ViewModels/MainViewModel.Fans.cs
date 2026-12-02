@@ -27,12 +27,13 @@ public partial class MainViewModel
     private bool _fanCapabilitiesProbed;
     private bool _coolBoostSupported;
     private bool _coolBoostEnabled;
-    private bool _nativeFanTableSupported;
     private bool _isCalibratingFans;
     private string _fanCalibrationStatusText = string.Empty;
 
     public FanReferenceResolution GetFanReferenceResolution() =>
         _fanReferenceResolution ?? FanReferenceResolver.Unsupported(_cachedFanIdentity);
+
+    internal FactoryFanTable? GetVerifiedLiveFanTable(byte mode) => _liveEcTables.GetValueOrDefault(mode);
 
     public FactoryFanTable? TryGetFactoryFanTable(byte mode)
     {
@@ -85,7 +86,6 @@ public partial class MainViewModel
                     ? (_hw.GetCoolBoostEnabled()
                         ?? (PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Fans.CoolBoostEnabled ?? false))
                     : false;
-                bool nativeSupported = _hw.IsNativeFanTableSupported;
 
                 _fanReferenceResolution = resolved;
                 if (resolved.HasVerifiedReference &&
@@ -98,7 +98,6 @@ public partial class MainViewModel
                 }
                 _coolBoostSupported = coolSupported;
                 _coolBoostEnabled = coolEnabled;
-                _nativeFanTableSupported = nativeSupported;
                 _fanCapabilitiesProbed = true;
 
                 AppLogger.Info(
@@ -320,17 +319,15 @@ public partial class MainViewModel
         var resolved = GetFanReferenceResolution();
         var identity = resolved.Identity ?? _cachedFanIdentity ?? new FanReferenceIdentity(null, null, null);
         var cal = GetValidFanCalibration(identity);
-        var backend = _nativeFanTableSupported
-            ? FanControlBackend.NativeFanTable
-            : resolved.HasVerifiedReference
-                ? FanControlBackend.FactoryReferenceHeadroom
-                : FanControlBackend.PercentageBoost;
+        // Native EC table writes remain experimental. Production applies the existing boost path.
+        var backend = resolved.HasVerifiedReference
+            ? FanControlBackend.FactoryReferenceHeadroom
+            : FanControlBackend.PercentageBoost;
 
         var mechanisms = new System.Collections.Generic.List<string>();
         if (resolved.HasVerifiedReference) mechanisms.Add("Factory-Reference Headroom");
         mechanisms.Add("Percentage Boost");
         if (_coolBoostSupported) mechanisms.Add("CoolBoost");
-        if (_nativeFanTableSupported) mechanisms.Add("Native Fan Table");
 
         string variantDesc = !resolved.HasVerifiedReference
             ? "N/A"
@@ -372,8 +369,7 @@ public partial class MainViewModel
                 CalibrationStatus = calStatus,
                 RpmEditorAvailable = resolved.HasVerifiedReference,
                 CoolBoostSupported = _coolBoostSupported,
-                CoolBoostEnabled = _coolBoostSupported ? _coolBoostEnabled : null,
-                NativeFanTableSupported = _nativeFanTableSupported
+                CoolBoostEnabled = _coolBoostSupported ? _coolBoostEnabled : null
             };
         }
     }

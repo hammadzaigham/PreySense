@@ -415,17 +415,17 @@ namespace PreySense.Frontend.Services
             return _wmi.SetLcdOverdrive(enable);
         }
 
+        public string BacklightTimeoutOwner =>
+            _kbdTimeoutSeconds <= 0
+                ? "Always On"
+                : (_lightingEngine.IsValueCreated && LightingEngine.IsRunning ? "Software" : "Firmware");
+
         public void SetKbdBacklightTimeoutSeconds(int seconds)
         {
             _kbdTimeoutSeconds = Math.Max(0, seconds);
-            bool softwareOwnsTimeout = _lightingEngine.IsValueCreated && LightingEngine.IsRunning && _kbdTimeoutSeconds > 0;
-            // Animation frames reset the EC idle timer. While a software effect is running, keep the hardware timeout off.
-            try { _wmi.SetLedTimeoutSeconds(softwareOwnsTimeout ? 0 : _kbdTimeoutSeconds); }
-            finally
-            {
-                if (_lightingEngine.IsValueCreated)
-                    LightingEngine.SetIdleTimeoutSeconds(_kbdTimeoutSeconds);
-            }
+            if (_lightingEngine.IsValueCreated)
+                LightingEngine.SetIdleTimeoutSeconds(_kbdTimeoutSeconds);
+            _wmi.SetLedTimeoutSeconds(_kbdTimeoutSeconds);
         }
 
         public bool TryGetKeyboardBacklightStatus(out PreySense.Core.Hardware.AcerEcHidBacklight.Status status) =>

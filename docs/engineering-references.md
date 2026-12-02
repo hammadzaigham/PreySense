@@ -94,3 +94,7 @@ Concise reference library for PreySense development. Consult this file before re
   - **CoolBoost (`APGeAction` function `7`):** Query `GetFunction(0x0007)` first; only treat function `7` as CoolBoost when byte 2 == `1` (`KindCoolBoost`) and not on known stub/operating-mode models (`PHN16S-71` returns `0x060000`, `KindOperatingMode`).
   - **Native Fan Tables:** Upstream confirms `GetGamingFanTable` / `SetGamingFanTable` selects discrete preset indices on select NitroSense 3.01 models (`AN515-46/47/58`, `AN517-42/43/55`), not a writable custom RPM curve array (`PHN16S-71` returns `gmOutput = 1`).
 - **Validation:** `FactoryFanReferenceTests`, `FanReferenceResolverTests`, `FanBoostEditorTests`, `FanCurveFollowerTests`, `FanCurveStorageTests`, `FanDefaultRequestTests`, `FanMaxRpmTests`, `FanModeRuntimeTests`, and live read-only WMI probe on `PHN16S-71` BIOS `V1.28` / EC `1.08`.
+
+### Hardware Diagnostics
+
+The diagnostic GPU range uses the existing NVML path with the documented [power-limit constraint query](https://docs.nvidia.com/deploy/nvml-api/620/api/group__nvmlDeviceQueries.html) only when the dGPU is already awake. The UI uses [read-only WPF text boxes](https://learn.microsoft.com/en-us/dotnet/desktop/wpf/controls/how-to-make-a-textbox-control-read-only) for selectable values. Mock probes cover unavailable/asleep states and the source labels, and an isolated WPF fixture covers the power-limit tables.

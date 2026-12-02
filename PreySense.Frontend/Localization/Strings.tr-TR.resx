@@ -1573,7 +1573,7 @@ Yeniden başlatmadan GPU'yu tekrar etkinleştirmek için Auto'yu seçin.</value>
     <value>Canlı Fan Tablosu Doğrulaması</value>
   </data>
   <data name="Diag_Label_BacklightTimeout" xml:space="preserve">
-    <value>Arka Aydınlatma Zaman Aşımı</value>
+    <value>Yapılandırılan zaman aşımı</value>
   </data>
   <data name="Diag_Label_LightingDevices" xml:space="preserve">
     <value>Aydınlatma Cihazları</value>
@@ -1643,5 +1643,197 @@ Yeniden başlatmadan GPU'yu tekrar etkinleştirmek için Auto'yu seçin.</value>
   </data>
   <data name="Diag_Section_FansThermal" xml:space="preserve">
     <value>Fanlar ve Termal</value>
+  </data>
+  <data name="Diag_Unavailable" xml:space="preserve">
+    <value>Kullanılamıyor</value>
+  </data>
+  <data name="Diag_Unknown" xml:space="preserve">
+    <value>Bilinmiyor</value>
+  </data>
+  <data name="Diag_Unsupported" xml:space="preserve">
+    <value>Desteklenmiyor</value>
+  </data>
+  <data name="Diag_Supported" xml:space="preserve">
+    <value>Destekleniyor</value>
+  </data>
+  <data name="Diag_Source" xml:space="preserve">
+    <value>Kaynak</value>
+  </data>
+  <data name="Diag_Configured" xml:space="preserve">
+    <value>Yapılandırılan</value>
+  </data>
+  <data name="Diag_ConfiguredTau" xml:space="preserve">
+    <value>Yapılandırılan Tau</value>
+  </data>
+  <data name="Diag_MsrMmioLocks" xml:space="preserve">
+    <value>MSR / MMIO kilitleri</value>
+  </data>
+  <data name="Diag_Locked" xml:space="preserve">
+    <value>Kilitli</value>
+  </data>
+  <data name="Diag_Unlocked" xml:space="preserve">
+    <value>Kilitsiz</value>
+  </data>
+  <data name="Diag_FactoryModeLimits" xml:space="preserve">
+    <value>Moda göre fabrika sınırları</value>
+  </data>
+  <data name="Diag_FactoryConditions" xml:space="preserve">
+    <value>Ölçüm kaynağı: {0}. Ölçüm koşulları kaydedilmedi.</value>
+  </data>
+  <data name="Diag_FactoryNotCaptured" xml:space="preserve">
+    <value>Fabrika sınırları ölçülmedi.</value>
+  </data>
+  <data name="Diag_LastCollected" xml:space="preserve">
+    <value>Son toplama: {0:T}</value>
+  </data>
+  <data name="Diag_FailureCount" xml:space="preserve">
+    <value>Başlatma hataları ({0})</value>
+  </data>
+  <data name="Diag_GpuFactory" xml:space="preserve">
+    <value>Fabrika GPU sınırı</value>
+  </data>
+  <data name="Diag_GpuConfigured" xml:space="preserve">
+    <value>Yapılandırılan GPU sınırı</value>
+  </data>
+  <data name="Diag_GpuEnforced" xml:space="preserve">
+    <value>Uygulanan GPU sınırı</value>
+  </data>
+  <data name="Diag_GpuVbiosDefault" xml:space="preserve">
+    <value>vBIOS varsayılan GPU sınırı</value>
+  </data>
+  <data name="Diag_GpuAsleep" xml:space="preserve">
+    <value>dGPU uykuda</value>
+  </data>
+  <data name="Diag_BundledFirmware" xml:space="preserve">
+    <value>Paketlenmiş üretici yazılımı tabloları</value>
+  </data>
+  <data name="Diag_LiveEc" xml:space="preserve">
+    <value>Canlı EC XRAM</value>
+  </data>
+  <data name="Diag_Experimental" xml:space="preserve">
+    <value>Deneysel — etkin değil</value>
+  </data>
+  <data name="Diag_NotCalibrated" xml:space="preserve">
+    <value>Kalibre edilmedi</value>
+  </data>
+  <data name="Diag_VariantDetected" xml:space="preserve">
+    <value>Varyant {0} (EC algıladı)</value>
+  </data>
+  <data name="Diag_VariantInferred" xml:space="preserve">
+    <value>Varyant {0} (tahmini)</value>
+  </data>
+  <data name="Diag_VariantAssumed" xml:space="preserve">
+    <value>Varyant {0} (varsayılan)</value>
+  </data>
+  <data name="Diag_NativeFanControl" xml:space="preserve">
+    <value>Yerel fan denetimi</value>
+  </data>
+  <data name="Diag_CurrentRpm" xml:space="preserve">
+    <value>Güncel CPU / GPU devri</value>
+  </data>
+  <data name="Diag_FactoryTargetRpm" xml:space="preserve">
+    <value>Fabrika hedef CPU / GPU devri</value>
+  </data>
+  <data name="Diag_RequestedRpm" xml:space="preserve">
+    <value>İstenen CPU / GPU devri (tahmini)</value>
+  </data>
+  <data name="Diag_PercentageBoost" xml:space="preserve">
+    <value>Yüzde artışı</value>
+  </data>
+  <data name="Diag_FactoryHeadroom" xml:space="preserve">
+    <value>Fabrika hedefi + artış</value>
+  </data>
+  <data name="Diag_PhysicalAdapter" xml:space="preserve">
+    <value>Fiziksel adaptör</value>
+  </data>
+  <data name="Diag_EcAdapterClass" xml:space="preserve">
+    <value>EC adaptör güç sınıfı</value>
+  </data>
+  <data name="Diag_EcAdapterWatts" xml:space="preserve">
+    <value>Üretici yazılımının hesapladığı güç</value>
+  </data>
+  <data name="Diag_EcTimeout" xml:space="preserve">
+    <value>EC arka ışık zaman aşımı</value>
+  </data>
+  <data name="Diag_AlwaysOn" xml:space="preserve">
+    <value>Her zaman açık</value>
+  </data>
+  <data name="Diag_SeparateRgb" xml:space="preserve">
+    <value>Ayrı RGB kanalı</value>
+  </data>
+  <data name="Diag_Synchronized" xml:space="preserve">
+    <value>Eşitlendi</value>
+  </data>
+  <data name="Diag_CurrentRefresh" xml:space="preserve">
+    <value>Güncel yenileme hızı</value>
+  </data>
+  <data name="Diag_DisplayRefresh" xml:space="preserve">
+    <value>Dahili / harici yenileme hızları</value>
+  </data>
+  <data name="Diag_FactoryAdapter" xml:space="preserve">
+    <value>Fabrika adaptörü</value>
+  </data>
+  <data name="Diag_CellVoltageDelta" xml:space="preserve">
+    <value>Hücre gerilimi farkı</value>
+  </data>
+  <data name="Diag_EcPwm" xml:space="preserve">
+    <value>EC PWM parlaklığı</value>
+  </data>
+  <data name="Diag_ActiveBacklight" xml:space="preserve">
+    <value>Arka ışık etkin</value>
+  </data>
+  <data name="Diag_On" xml:space="preserve">
+    <value>Açık</value>
+  </data>
+  <data name="Diag_Countdown" xml:space="preserve">
+    <value>Kalan süre</value>
+  </data>
+  <data name="Diag_ModeAndPower" xml:space="preserve">
+    <value>Etkin mod / Güç kaynağı</value>
+  </data>
+  <data name="Diag_Mismatch" xml:space="preserve">
+    <value>Eşleşmiyor</value>
+  </data>
+  <data name="Diag_EcRequested" xml:space="preserve">
+    <value>EC istegi</value>
+  </data>
+  <data name="Generate_Report" xml:space="preserve">
+    <value>Rapor Oluştur</value>
+  </data>
+  <data name="Generating_Report" xml:space="preserve">
+    <value>Rapor Oluşturuluyor...</value>
+  </data>
+  <data name="Report_Generated_Title" xml:space="preserve">
+    <value>Donanım Raporu Kaydedildi</value>
+  </data>
+  <data name="Report_Generated_Message" xml:space="preserve">
+    <value>Temizlenmiş donanım raporu {0} konumuna kaydedildi.</value>
+  </data>
+  <data name="Open_Report" xml:space="preserve">
+    <value>Raporu Aç</value>
+  </data>
+  <data name="Diag_Label_EcProfile" xml:space="preserve">
+    <value>EC Uyumluluk Profili</value>
+  </data>
+  <data name="Diag_Label_TelemetryBackend" xml:space="preserve">
+    <value>Telemetri Arka Ucu</value>
+  </data>
+  <data name="Diag_Label_PowerLimitEnables" xml:space="preserve">
+    <value>PL1 / PL2 Etkinleştirme (MSR / MMIO)</value>
+  </data>
+  <data name="Diag_Label_MsrMmioTau" xml:space="preserve">
+    <value>MSR / MMIO Tau</value>
+  </data>
+  <data name="Diag_Label_TimeoutOwner" xml:space="preserve">
+    <value>Zaman Aşımı Sahibi</value>
+  </data>
+  <data name="Diag_GpuAwake" xml:space="preserve">
+    <value>Aktif</value>
+  </data>
+  <data name="Diag_Firmware" xml:space="preserve">
+    <value>Donanım Yazılımı</value>
+  </data>
+  <data name="Diag_Software" xml:space="preserve">
+    <value>Yazılım</value>
   </data>
 </root>

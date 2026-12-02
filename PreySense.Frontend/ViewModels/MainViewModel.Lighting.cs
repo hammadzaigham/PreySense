@@ -597,6 +597,8 @@ namespace PreySense.Frontend.ViewModels
         public bool TryGetKeyboardBacklightStatusForDiagnostics(out PreySense.Core.Hardware.AcerEcHidBacklight.Status status) =>
             _hw.TryGetKeyboardBacklightStatus(out status);
 
+        public string BacklightTimeoutOwnerForDiagnostics => _hw.BacklightTimeoutOwner;
+
         internal Task ApplySavedLightingAsync()
         {
             if (_disposed) return Task.CompletedTask;

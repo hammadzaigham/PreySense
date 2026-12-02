@@ -7,6 +7,7 @@ using System.Text;
 using Microsoft.Win32;
 using PreySense.Battery;
 using PreySense.Core.Configuration;
+using PreySense.Core.Driver;
 using PreySense.Core.Hardware;
 using PreySense.Core.Services;
 using PreySense.Helpers;
@@ -38,9 +39,19 @@ public interface IHardwareDiagnosticsProbe
         new(null, null, null, null, null, null, null, null, null, null, null, null, null, null, Array.Empty<int>(), null, null);
     (int? Pl1Watts, int? Pl2Watts, bool? Locked) ReadMsrCpuPowerLimits() => default;
     (int? Pl1Watts, int? Pl2Watts, bool? Locked) ReadMmioCpuPowerLimits() => default;
-    string ReadCpuBoostPolicyName() => "Unknown";
+    (int? Pl1Watts, int? Pl2Watts, double? TauSeconds, bool? Pl1Enabled, bool? Pl2Enabled, bool? Locked) ReadMsrCpuPowerDetails()
+    {
+        var basic = ReadMsrCpuPowerLimits();
+        return (basic.Pl1Watts, basic.Pl2Watts, null, null, null, basic.Locked);
+    }
+    (int? Pl1Watts, int? Pl2Watts, double? TauSeconds, bool? Pl1Enabled, bool? Pl2Enabled, bool? Locked) ReadMmioCpuPowerDetails()
+    {
+        var basic = ReadMmioCpuPowerLimits();
+        return (basic.Pl1Watts, basic.Pl2Watts, null, null, null, basic.Locked);
+    }
+    string ReadCpuBoostPolicyName() => ReadCpuBoostPolicyAvailable() ? "Unknown" : "Unavailable";
     (int? DesignMwh, int? FullChargeMwh, int? CycleCount) ReadBatteryHealthInfo() => default;
-    (string? VbiosVersion, string? PanelName, string? ResolutionAndRefresh, IReadOnlyList<int> InternalRates, IReadOnlyList<int> ExternalRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts) ReadGpuDisplayDetails(bool dgpuActive) => default;
+    (string? VbiosVersion, string? PanelName, string? ResolutionAndRefresh, IReadOnlyList<int> InternalRates, IReadOnlyList<int> ExternalRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts, string? PowerRange) ReadGpuDisplayDetails(bool dgpuActive) => default;
     AcerEcHidBacklight.Status? ReadEcHidKeyboardBacklightStatus() => null;
 }
 
@@ -85,7 +96,8 @@ public sealed class HardwareDiagnosticsService
 
         bool? hasGamingWmi = _probe.ProbeWmiClassExists(AcerWmi.Classes.GamingFunction);
         bool? hasBatteryWmi = _probe.ProbeWmiClassExists(AcerWmi.Classes.BatteryControl);
-        bool cpuBoostAvailable = _probe.ReadCpuBoostPolicyAvailable();
+        string boostPolicyName = _probe.ReadCpuBoostPolicyName();
+        bool cpuBoostAvailable = boostPolicyName != "Unavailable";
         var adapterProfile = _probe.ReadAdapterPowerLimitProfile(model);
         bool hasNvidia = _probe.HasNvidiaDisplayAdapter();
         int? nvidiaPowerState = hasNvidia ? _probe.ReadNvidiaDisplayPowerState() : null;
@@ -102,13 +114,14 @@ public sealed class HardwareDiagnosticsService
         var ecSnap = context?.IsMockHardware == true
             ? new EcDiagnosticsSnapshot(null, null, null, null, null, null, null, null, null, null, null, null, null, null, Array.Empty<int>(), null, null)
             : _probe.ReadEcDiagnostics(model);
-        var msrLimits = driverInfo.IsInitialized ? _probe.ReadMsrCpuPowerLimits() : default;
-        var mmioLimits = driverInfo.IsInitialized ? _probe.ReadMmioCpuPowerLimits() : default;
-        string boostPolicyName = cpuBoostAvailable ? _probe.ReadCpuBoostPolicyName() : "Unavailable";
+        var msrLimits = driverInfo.IsInitialized ? _probe.ReadMsrCpuPowerDetails() : default;
+        var mmioLimits = driverInfo.IsInitialized ? _probe.ReadMmioCpuPowerDetails() : default;
         var batteryHealth = _probe.ReadBatteryHealthInfo();
         bool dgpuActive = hasNvidia && nvidiaPowerState == 1;
         var gpuDisplayDetails = _probe.ReadGpuDisplayDetails(dgpuActive);
         var ecHidKbd = context?.IsMockHardware == true ? null : _probe.ReadEcHidKeyboardBacklightStatus();
+        string telemetryBackend = BuildTelemetryBackendSummary(ecSnap, hasGamingWmi, hasNvidia, driverInfo.IsInitialized);
+        string ecProfile = ResolveEcCompatibilityProfile(model, biosVersion, ecFwVersion, context);
 
         var capabilities = new List<DiagnosticCapabilityItem>
         {
@@ -128,9 +141,9 @@ public sealed class HardwareDiagnosticsService
 
         var cpuPowerSection = BuildCpuPowerSection(driverInfo, cpuBoostAvailable, boostPolicyName, msrLimits, mmioLimits, ecSnap, context);
         var gpuDisplaySection = BuildGpuDisplaySection(hasNvidia, nvidiaPowerState, ecSnap, gpuDisplayDetails, context);
-        var fansThermalSection = BuildFansThermalSection(ecSnap, context);
+        var fansThermalSection = BuildFansThermalSection(ecSnap, telemetryBackend, context);
         var batteryAcSection = BuildBatteryAcSection(adapterProfile, batteryLimitPercent, batteryHealth, ecSnap, context);
-        var lightingEcSection = BuildLightingEcSection(ecFwVersion, ecSnap, ecHidKbd, context);
+        var lightingEcSection = BuildLightingEcSection(ecFwVersion, ecProfile, ecSnap, ecHidKbd, context);
 
         return new HardwareDiagnosticsReport(
             Manufacturer: manufacturer,
@@ -157,7 +170,9 @@ public sealed class HardwareDiagnosticsService
             GpuDisplay: gpuDisplaySection,
             FansThermal: fansThermalSection,
             BatteryAc: batteryAcSection,
-            LightingEc: lightingEcSection);
+            LightingEc: lightingEcSection,
+            TelemetryBackend: telemetryBackend,
+            EcCompatibilityProfile: ecProfile);
     }
 
     private static bool IsPlaceholderSku(string sku) =>
@@ -177,8 +192,8 @@ public sealed class HardwareDiagnosticsService
         (bool IsInitialized, bool ServiceRunning, string Status, string? Error) driverInfo,
         bool cpuBoostAvailable,
         string boostPolicyName,
-        (int? Pl1Watts, int? Pl2Watts, bool? Locked) msrLimits,
-        (int? Pl1Watts, int? Pl2Watts, bool? Locked) mmioLimits,
+        (int? Pl1Watts, int? Pl2Watts, double? TauSeconds, bool? Pl1Enabled, bool? Pl2Enabled, bool? Locked) msrLimits,
+        (int? Pl1Watts, int? Pl2Watts, double? TauSeconds, bool? Pl1Enabled, bool? Pl2Enabled, bool? Locked) mmioLimits,
         EcDiagnosticsSnapshot ec,
         DiagnosticHardwareContext? context)
     {
@@ -201,15 +216,22 @@ public sealed class HardwareDiagnosticsService
             SoftwarePl1Range: context?.SupportedPl1Range,
             SoftwarePl2Range: context?.SupportedPl2Range,
             SoftwareTauRange: context?.SupportedTauRange,
-            FactoryModeLimitsSummary: context?.FactoryModeLimitsSummary,
-            AvailableInterfaces: interfaces.Count > 0 ? string.Join(", ", interfaces) : "Unavailable");
+            FactoryModeLimits: context?.FactoryModeLimits,
+            FactoryModeLimitSource: context?.FactoryModeLimitSource,
+            AvailableInterfaces: interfaces.Count > 0 ? string.Join(", ", interfaces) : "Unavailable",
+            MsrTauSeconds: msrLimits.TauSeconds,
+            MmioTauSeconds: mmioLimits.TauSeconds,
+            MsrPl1Enabled: msrLimits.Pl1Enabled,
+            MsrPl2Enabled: msrLimits.Pl2Enabled,
+            MmioPl1Enabled: mmioLimits.Pl1Enabled,
+            MmioPl2Enabled: mmioLimits.Pl2Enabled);
     }
 
     private static GpuDisplayDiagnosticsSection BuildGpuDisplaySection(
         bool hasNvidia,
         int? nvidiaPowerState,
         EcDiagnosticsSnapshot ec,
-        (string? VbiosVersion, string? PanelName, string? ResolutionAndRefresh, IReadOnlyList<int> InternalRates, IReadOnlyList<int> ExternalRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts) details,
+        (string? VbiosVersion, string? PanelName, string? ResolutionAndRefresh, IReadOnlyList<int> InternalRates, IReadOnlyList<int> ExternalRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts, string? PowerRange) details,
         DiagnosticHardwareContext? context)
     {
         string ddsText = context?.IsDdsHardwareSupported == true || context?.IsDdsAvailable == true
@@ -227,10 +249,13 @@ public sealed class HardwareDiagnosticsService
         return new GpuDisplayDiagnosticsSection(
             CurrentGpuMode: context?.GpuMuxModeName,
             AvailableModes: context?.AvailableGpuModesSummary,
-            GpuPowerRange: context?.GpuPowerCapSummary,
-            FactoryGpuPowerLimitWatts: context?.FactoryGpuPowerLimitWatts ?? details.DefaultPowerLimitWatts,
+            GpuPowerRange: context?.GpuPowerCapSummary ?? details.PowerRange,
+            GpuPowerRangeStatus: !hasNvidia ? "Unsupported" : nvidiaPowerState is > 1 ? "dGPU asleep"
+                : nvidiaPowerState != 1 ? "dGPU power state unknown" : "Unavailable",
+            VbiosDefaultPowerLimitWatts: details.DefaultPowerLimitWatts,
+            FactoryGpuPowerLimitWatts: context?.FactoryGpuPowerLimitWatts,
             ConfiguredGpuPowerLimitWatts: context?.ConfiguredGpuPowerLimitWatts,
-            EnforcedGpuPowerLimitWatts: context?.EnforcedGpuPowerLimitWatts ?? details.EnforcedPowerLimitWatts,
+            EnforcedGpuPowerLimitWatts: details.EnforcedPowerLimitWatts ?? context?.EnforcedGpuPowerLimitWatts,
             VbiosVersion: details.VbiosVersion ?? (hasNvidia && nvidiaPowerState != 1 ? "dGPU asleep" : null),
             DdsCapability: ddsText,
             BiosMuxCapability: muxText,
@@ -243,6 +268,7 @@ public sealed class HardwareDiagnosticsService
 
     private static FansThermalDiagnosticsSection BuildFansThermalSection(
         EcDiagnosticsSnapshot ec,
+        string telemetryBackend,
         DiagnosticHardwareContext? context)
     {
         var temps = new List<string>(2);
@@ -254,22 +280,29 @@ public sealed class HardwareDiagnosticsService
             false => "Unsupported",
             _ => null
         };
-        string? liveStatus = context?.LiveFanTableVerified switch
+        var factory = context?.BundledFanTable;
+        var live = context?.LiveFanTable;
+        int? stage = ec.ActiveFanStage;
+        bool stageKnown = stage is >= 0 and < 12;
+        string liveStatus = live is not null ? "Live EC XRAM" : "Unavailable";
+        string nativeStatus = context?.NativeFanTableExperimentVerified == true ? "Experimental - not enabled"
+            : context?.NativeFanTableSupported == true ? "Supported"
+            : "Unsupported";
+        int? RequestedRpm(bool gpu)
         {
-            true => "Verified (Live EC XRAM)",
-            false => "Needs verification",
-            _ => null
-        };
-        string? nativeStatus = context?.NativeFanTableSupported switch
-        {
-            true => "Supported",
-            false => "Not validated",
-            _ => null
-        };
+            if (!stageKnown || live is null)
+                return null;
+            int? applied = gpu ? context?.FanAppliedGpuPercent : context?.FanAppliedCpuPercent;
+            return applied is int percent
+                ? live.EstimateCustomTargetRpm(stage!.Value, percent, gpu)
+                : live.FactoryTargetRpm(stage!.Value, gpu);
+        }
         return new FansThermalDiagnosticsSection(
             FanControlBackend: context?.FanControlBackend,
             FactoryReferenceSource: context?.FanFactoryReferenceSource,
-            CoolingVariant: context?.FanCoolingVariant,
+            CoolingVariant: context?.FanCoolingVariantBit is int variant ? $"Variant {variant}" : null,
+            CoolingVariantBit: context?.FanCoolingVariantBit,
+            CoolingVariantSource: context?.FanCoolingVariantSource ?? FanVariantSource.None,
             CoolingVariantRawDetails: context?.FanVariantDetectionSource,
             FactoryMaxCpuRpm: context?.FanFactoryMaxCpuRpm,
             FactoryMaxGpuRpm: context?.FanFactoryMaxGpuRpm,
@@ -278,13 +311,17 @@ public sealed class HardwareDiagnosticsService
             ActiveFanStage: ec.ActiveFanStage,
             CurrentCpuRpm: ec.CpuFanRpm,
             CurrentGpuRpm: ec.GpuFanRpm,
-            StageTargetCpuRpm: context?.FanStageTargetCpuRpm,
-            StageTargetGpuRpm: context?.FanStageTargetGpuRpm,
+            StageTargetCpuRpm: stageKnown ? factory?.FactoryTargetRpm(stage!.Value) : null,
+            StageTargetGpuRpm: stageKnown ? factory?.FactoryTargetRpm(stage!.Value, gpu: true) : null,
+            RequestedCpuRpm: RequestedRpm(false),
+            RequestedGpuRpm: RequestedRpm(true),
             SupportedFanModes: context?.SupportedFanModes,
             CoolBoostStatus: coolBoost,
             LiveTableSourceStatus: liveStatus,
             NativeFanControlStatus: nativeStatus,
-            VerifiedTemperaturesSummary: temps.Count > 0 ? string.Join(" / ", temps) : null);
+            VerifiedTemperaturesSummary: temps.Count > 0 ? string.Join(" / ", temps) : null,
+            TelemetryBackend: telemetryBackend,
+            ConfiguredFanBackend: context?.ConfiguredFanBackend ?? context?.FanControlBackend);
     }
 
     private static BatteryAcDiagnosticsSection BuildBatteryAcSection(
@@ -319,20 +356,56 @@ public sealed class HardwareDiagnosticsService
             CycleCount: batteryHealth.CycleCount);
     }
 
+    private static string BuildTelemetryBackendSummary(
+        EcDiagnosticsSnapshot ec,
+        bool? hasGamingWmi,
+        bool hasNvidia,
+        bool driverInitialized)
+    {
+        var backends = new List<string>(4);
+        if (!string.IsNullOrWhiteSpace(ec.AccessMechanism))
+            backends.Add(ec.AccessMechanism);
+        if (hasGamingWmi == true)
+            backends.Add("WMI");
+        if (hasNvidia)
+            backends.Add("NVML");
+        if (driverInitialized)
+            backends.Add("MSR / MMIO");
+        return backends.Count > 0 ? string.Join(" / ", backends) : "Unavailable";
+    }
+
+    private static string ResolveEcCompatibilityProfile(
+        string model,
+        string biosVersion,
+        string ecFwVersion,
+        DiagnosticHardwareContext? context)
+    {
+        if (!string.IsNullOrWhiteSpace(context?.EcCompatibilityProfile))
+            return context.EcCompatibilityProfile;
+        var resolution = PreySense.Mode.FanReferenceResolver.Resolve(
+            new PreySense.Mode.FanReferenceIdentity(model, biosVersion, ecFwVersion));
+        return resolution.HasVerifiedReference ? resolution.ReferenceSource : "Unverified / Generic";
+    }
+
     private static LightingEcDiagnosticsSection BuildLightingEcSection(
         string ecFwVersion,
+        string ecProfile,
         EcDiagnosticsSnapshot ec,
         AcerEcHidBacklight.Status? ecHidKbd,
         DiagnosticHardwareContext? context)
     {
         var regs = ec.BacklightRegisters;
         int? ecHidBri = ecHidKbd?.Brightness;
-        int? ecCompareBri = ecHidBri ?? regs?.PwmBrightnessPercent;
+        int? ecCompareBri = regs?.PwmBrightnessPercent ?? ecHidBri;
         string? syncStatus = null;
-        if (ecCompareBri is int ecBri && context?.ConfiguredRgbBrightness is int cfgBri)
+        if (context?.UsesEcBacklightBrightness == false)
+            syncStatus = "Separate RGB transport";
+        else if (ecCompareBri is int ecBri && context?.ConfiguredRgbBrightness is int cfgBri)
         {
             syncStatus = ecBri == cfgBri ? "Synchronized" : $"Mismatch (EC {ecBri}% vs Config {cfgBri}%)";
         }
+        string? timeoutOwner = context?.BacklightTimeoutOwner
+            ?? (context?.BacklightTimeoutSeconds == 0 ? "Always On" : null);
         return new LightingEcDiagnosticsSection(
             EcChipId: ec.EcChipId,
             EcFirmwareVersion: ecFwVersion,
@@ -351,7 +424,9 @@ public sealed class HardwareDiagnosticsService
             EcBacklightActive: regs?.ActiveFlag,
             EcTimeoutSeconds: regs?.ConfiguredTimeoutSeconds ?? ecHidKbd?.TimeoutSeconds,
             EcRemainingCountdownSeconds: regs?.RemainingCountdownSeconds,
-            EcWakeReloadFlag: regs?.WakeReloadFlag);
+            EcWakeReloadFlag: regs?.WakeReloadFlag,
+            BacklightTimeoutOwner: timeoutOwner,
+            EcCompatibilityProfile: ecProfile);
     }
 
     private static DiagnosticCapabilityItem EvaluateEmbeddedController(bool? hasGamingWmi, DiagnosticHardwareContext? context)
@@ -650,6 +725,8 @@ public sealed class HardwareDiagnosticsService
         sb.AppendLine($"| CPU | {EscapeMarkdownCell(report.CpuModel)} |");
         sb.AppendLine($"| GPU | {EscapeMarkdownCell(string.Join(", ", report.GpuModels))} |");
         sb.AppendLine($"| Hardware Access Driver | {EscapeMarkdownCell(report.DriverStatus)} |");
+        sb.AppendLine($"| Telemetry Backend | {EscapeMarkdownCell(report.TelemetryBackend ?? "—")} |");
+        sb.AppendLine($"| EC Compatibility Profile | {EscapeMarkdownCell(report.EcCompatibilityProfile ?? "—")} |");
         sb.AppendLine($"| Supported Performance Modes | {EscapeMarkdownCell(string.Join(", ", report.SupportedPerformanceModes))} |");
         sb.AppendLine();
 
@@ -659,13 +736,25 @@ public sealed class HardwareDiagnosticsService
             sb.AppendLine();
             sb.AppendLine("| Field | Value |");
             sb.AppendLine("| --- | --- |");
-            sb.AppendLine($"| Configured PL1 / PL2 / Tau | {FmtWatts(cpu.ConfiguredPl1Watts)} / {FmtWatts(cpu.ConfiguredPl2Watts)} / {(cpu.ConfiguredTauSeconds is int t ? $"{t} s" : "—")} |");
+            sb.AppendLine($"| Configured PL1 / PL2 / Tau | {FmtWatts(cpu.ConfiguredPl1Watts)} / {FmtWatts(cpu.ConfiguredPl2Watts)} / {(cpu.ConfiguredTauSeconds is int t ? CpuPowerLimitConfiguration.FormatTauSelection(t) : "Unavailable")} |");
             sb.AppendLine($"| EC-Requested PL1 / PL2 | {FmtWattsD(cpu.EcRequestedPl1Watts)} / {FmtWattsD(cpu.EcRequestedPl2Watts)} |");
-            sb.AppendLine($"| MSR PL1 / PL2 (Locked) | {FmtWatts(cpu.MsrPl1Watts)} / {FmtWatts(cpu.MsrPl2Watts)} ({(cpu.MsrLocked is bool ml ? (ml ? "Locked" : "Unlocked") : "—")}) |");
-            sb.AppendLine($"| MMIO PL1 / PL2 (Locked) | {FmtWatts(cpu.MmioPl1Watts)} / {FmtWatts(cpu.MmioPl2Watts)} ({(cpu.MmioLocked is bool mml ? (mml ? "Locked" : "Unlocked") : "—")}) |");
+            sb.AppendLine($"| MSR PL1 / PL2 / Tau (Enabled / Lock) | {FmtWatts(cpu.MsrPl1Watts)} / {FmtWatts(cpu.MsrPl2Watts)} / {(cpu.MsrTauSeconds is double mt ? $"{mt:0.##} s" : "—")} ({FmtEnablePair(cpu.MsrPl1Enabled, cpu.MsrPl2Enabled)} / {(cpu.MsrLocked is bool ml ? (ml ? "Locked" : "Unlocked") : "—")}) |");
+            sb.AppendLine($"| MMIO PL1 / PL2 / Tau (Enabled / Lock) | {FmtWatts(cpu.MmioPl1Watts)} / {FmtWatts(cpu.MmioPl2Watts)} / {(cpu.MmioTauSeconds is double mmt ? $"{mmt:0.##} s" : "—")} ({FmtEnablePair(cpu.MmioPl1Enabled, cpu.MmioPl2Enabled)} / {(cpu.MmioLocked is bool mml ? (mml ? "Locked" : "Unlocked") : "—")}) |");
             sb.AppendLine($"| CPU Boost Policy | {EscapeMarkdownCell(cpu.CpuBoostPolicy ?? "—")} |");
             sb.AppendLine($"| Software Adjustment Range | {EscapeMarkdownCell(cpu.SoftwarePl1Range ?? "—")} / {EscapeMarkdownCell(cpu.SoftwareTauRange ?? "—")} |");
             sb.AppendLine($"| Available Interfaces | {EscapeMarkdownCell(cpu.AvailableInterfaces ?? "—")} |");
+            sb.AppendLine();
+        }
+
+        if (report.CpuPower is { FactoryModeLimits.Count: > 0 } factory)
+        {
+            sb.AppendLine("#### Factory Mode Limits");
+            sb.AppendLine($"Captured source: {EscapeMarkdownCell(factory.FactoryModeLimitSource ?? "Unknown")}. Capture power source and operating conditions were not recorded.");
+            sb.AppendLine();
+            sb.AppendLine("| Mode | PL1 | PL2 |");
+            sb.AppendLine("| --- | ---: | ---: |");
+            foreach (var mode in factory.FactoryModeLimits)
+                sb.AppendLine($"| {EscapeMarkdownCell(mode.Mode)} | {FmtWatts(mode.Pl1Watts)} | {FmtWatts(mode.Pl2Watts)} |");
             sb.AppendLine();
         }
 
@@ -676,8 +765,11 @@ public sealed class HardwareDiagnosticsService
             sb.AppendLine("| Field | Value |");
             sb.AppendLine("| --- | --- |");
             sb.AppendLine($"| Current / Available GPU Modes | {EscapeMarkdownCell(gpu.CurrentGpuMode ?? "—")} ({EscapeMarkdownCell(gpu.AvailableModes ?? "—")}) |");
-            sb.AppendLine($"| GPU Power Range | {EscapeMarkdownCell(gpu.GpuPowerRange ?? "—")} |");
-            sb.AppendLine($"| Factory / Configured / Enforced GPU Limit | {FmtWatts(gpu.FactoryGpuPowerLimitWatts)} / {FmtWatts(gpu.ConfiguredGpuPowerLimitWatts)} / {FmtWatts(gpu.EnforcedGpuPowerLimitWatts)} |");
+            sb.AppendLine($"| GPU Power Range | {EscapeMarkdownCell(gpu.GpuPowerRange ?? gpu.GpuPowerRangeStatus ?? "Unavailable")} |");
+            sb.AppendLine($"| Factory GPU Limit | {FmtWatts(gpu.FactoryGpuPowerLimitWatts)} |");
+            sb.AppendLine($"| Configured GPU Limit | {FmtWatts(gpu.ConfiguredGpuPowerLimitWatts)} |");
+            sb.AppendLine($"| Enforced GPU Limit | {FmtWatts(gpu.EnforcedGpuPowerLimitWatts)} |");
+            sb.AppendLine($"| vBIOS Default GPU Limit | {FmtWatts(gpu.VbiosDefaultPowerLimitWatts)} |");
             sb.AppendLine($"| vBIOS Version | {EscapeMarkdownCell(gpu.VbiosVersion ?? "—")} |");
             sb.AppendLine($"| DDS / BIOS MUX | {EscapeMarkdownCell(gpu.DdsCapability ?? "—")} / {EscapeMarkdownCell(gpu.BiosMuxCapability ?? "—")} |");
             sb.AppendLine($"| EC VGAF (dGPU Power State) | {(gpu.EcVgafDgpuActive is bool v ? (v ? "Awake (1)" : "Asleep (0)") : "—")} |");
@@ -692,11 +784,15 @@ public sealed class HardwareDiagnosticsService
             sb.AppendLine();
             sb.AppendLine("| Field | Value |");
             sb.AppendLine("| --- | --- |");
-            sb.AppendLine($"| Backend / Reference Source | {EscapeMarkdownCell(fans.FanControlBackend ?? "—")} / {EscapeMarkdownCell(fans.FactoryReferenceSource ?? "—")} |");
+            sb.AppendLine($"| Factory Reference Source | {EscapeMarkdownCell(fans.FactoryReferenceSource ?? "Unavailable")} |");
+            sb.AppendLine($"| Configured / Active Fan Backend | {EscapeMarkdownCell(fans.ConfiguredFanBackend ?? "—")} / {EscapeMarkdownCell(fans.FanControlBackend ?? "—")} |");
+            sb.AppendLine($"| Reference Source | {EscapeMarkdownCell(fans.FactoryReferenceSource ?? "—")} |");
             sb.AppendLine($"| Cooling Variant | {EscapeMarkdownCell(fans.CoolingVariant ?? "—")} ({EscapeMarkdownCell(fans.CoolingVariantRawDetails ?? "—")}) |");
             sb.AppendLine($"| Factory Max RPM (CPU / GPU) | {FmtRpm(fans.FactoryMaxCpuRpm)} / {FmtRpm(fans.FactoryMaxGpuRpm)} |");
             sb.AppendLine($"| Measured Max RPM (CPU / GPU) | {FmtRpm(fans.MeasuredMaxCpuRpm)} / {FmtRpm(fans.MeasuredMaxGpuRpm)} |");
             sb.AppendLine($"| Active Stage / Current RPM | {(fans.ActiveFanStage is int st ? st.ToString(CultureInfo.InvariantCulture) : "—")} ({FmtRpm(fans.CurrentCpuRpm)} / {FmtRpm(fans.CurrentGpuRpm)}) |");
+            sb.AppendLine($"| Factory Stage Target RPM | {FmtRpm(fans.StageTargetCpuRpm)} / {FmtRpm(fans.StageTargetGpuRpm)} |");
+            sb.AppendLine($"| Requested RPM (estimated) | {FmtRpm(fans.RequestedCpuRpm)} / {FmtRpm(fans.RequestedGpuRpm)} |");
             sb.AppendLine($"| CoolBoost / Live Table / Native Fan Control | {EscapeMarkdownCell(fans.CoolBoostStatus ?? "—")} / {EscapeMarkdownCell(fans.LiveTableSourceStatus ?? "—")} / {EscapeMarkdownCell(fans.NativeFanControlStatus ?? "—")} |");
             sb.AppendLine($"| Verified Temperatures | {EscapeMarkdownCell(fans.VerifiedTemperaturesSummary ?? "—")} |");
             sb.AppendLine();
@@ -730,6 +826,8 @@ public sealed class HardwareDiagnosticsService
             sb.AppendLine($"| EC HID / Configured Brightness / Timeout | {(lec.EcReportedBrightness is int eb ? $"{eb}%" : "—")} / {(lec.ConfiguredRgbBrightness is int cb ? $"{cb}%" : "—")} / {(lec.BacklightTimeoutSeconds is int to ? (to == 0 ? "Always On" : $"{to} s") : "—")} |");
             if (lec.EcBrightnessStep is int step)
                 sb.AppendLine($"| EC Step / PWM / Active / Countdown | {step} / 4, {(lec.EcPwmBrightness is int pwm ? $"{pwm}%" : "—")}, {(lec.EcBacklightActive is bool act ? (act ? "On" : "Off") : "—")}, {(lec.EcRemainingCountdownSeconds is int cd ? $"{cd} s" : "—")} |");
+            sb.AppendLine($"| Timeout Owner | {EscapeMarkdownCell(lec.BacklightTimeoutOwner ?? "—")} |");
+            sb.AppendLine($"| EC Backlight Timeout | {(lec.EcTimeoutSeconds is int ecTimeout ? (ecTimeout == 0 ? "Always On" : $"{ecTimeout} s") : "Unavailable")} |");
             sb.AppendLine($"| Brightness Sync Status | {EscapeMarkdownCell(lec.BrightnessSyncStatus ?? "—")} |");
             sb.AppendLine();
         }
@@ -780,6 +878,8 @@ public sealed class HardwareDiagnosticsService
              .Replace("\n", " ", StringComparison.Ordinal);
 
     private static string FmtWatts(int? watts) => watts is int w ? $"{w} W" : "—";
+    private static string FmtEnablePair(bool? pl1, bool? pl2) =>
+        $"{(pl1 is bool e1 ? (e1 ? "On" : "Off") : "—")}/{(pl2 is bool e2 ? (e2 ? "On" : "Off") : "—")}";
     private static string FmtWattsD(double? watts) => watts is double w ? string.Create(CultureInfo.InvariantCulture, $"{w:F1} W") : "—";
     private static string FmtRpm(int? rpm) => rpm is int r ? $"{r:N0} RPM" : "—";
 }
@@ -1044,6 +1144,11 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
             ? (snap.Pl1Watts, snap.Pl2Watts, snap.MsrLocked)
             : default;
 
+    public (int? Pl1Watts, int? Pl2Watts, double? TauSeconds, bool? Pl1Enabled, bool? Pl2Enabled, bool? Locked) ReadMsrCpuPowerDetails() =>
+        CpuDriverRuntime.PowerLimits?.ReadMsrPowerLimits() is { Success: true } snap
+            ? (snap.Pl1Watts, snap.Pl2Watts, CpuPowerLimitConfiguration.DecodeTauSeconds(snap.Pl1TauRaw), snap.Pl1Enabled, snap.Pl2Enabled, snap.MsrLocked)
+            : default;
+
     public (int? Pl1Watts, int? Pl2Watts, bool? Locked) ReadMmioCpuPowerLimits()
     {
         if (CpuDriverRuntime.Backend is not { IsInitialized: true } backend ||
@@ -1054,10 +1159,27 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
         return snap.Success ? (snap.Pl1Watts, snap.Pl2Watts, snap.MmioLocked) : default;
     }
 
+    public (int? Pl1Watts, int? Pl2Watts, double? TauSeconds, bool? Pl1Enabled, bool? Pl2Enabled, bool? Locked) ReadMmioCpuPowerDetails()
+    {
+        if (CpuDriverRuntime.Backend is not { IsInitialized: true } backend ||
+            CpuDriverRuntime.PowerLimits is not { } pl ||
+            !backend.TryReadMchbar(out ulong mchbar))
+            return default;
+        var snap = pl.ReadMmioPowerLimits(mchbar);
+        return snap.Success
+            ? (snap.Pl1Watts, snap.Pl2Watts, CpuPowerLimitConfiguration.DecodeTauSeconds(snap.Pl1TauRaw), snap.Pl1Enabled, snap.Pl2Enabled, snap.MmioLocked)
+            : default;
+    }
+
     public string ReadCpuBoostPolicyName()
     {
-        if (WindowsCpuBoostPolicy.Read() is not { } p) return "Unknown";
-        static string Name(uint mode) => mode switch
+        var (_, ac, dc) = WindowsCpuBoostPolicy.ReadAvailable();
+        return FormatCpuBoostPolicy(ac, dc);
+    }
+
+    internal static string FormatCpuBoostPolicy(uint? ac, uint? dc)
+    {
+        static string Name(uint? mode) => mode switch
         {
             0 => "Disabled",
             1 => "Enabled",
@@ -1066,9 +1188,10 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
             4 => "Efficient Aggressive",
             5 => "Aggressive at Guaranteed",
             6 => "Efficient Aggressive at Guaranteed",
+            null => "Unavailable",
             _ => $"Mode {mode}"
         };
-        return p.AcMode == p.DcMode ? Name(p.AcMode) : $"AC: {Name(p.AcMode)} / Battery: {Name(p.DcMode)}";
+        return ac == dc ? Name(ac) : $"AC: {Name(ac)} / Battery: {Name(dc)}";
     }
 
     public (int? DesignMwh, int? FullChargeMwh, int? CycleCount) ReadBatteryHealthInfo()
@@ -1115,15 +1238,18 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
         return (design, full, cycles);
     }
 
-    public (string? VbiosVersion, string? PanelName, string? ResolutionAndRefresh, IReadOnlyList<int> InternalRates, IReadOnlyList<int> ExternalRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts) ReadGpuDisplayDetails(bool dgpuActive)
+    public (string? VbiosVersion, string? PanelName, string? ResolutionAndRefresh, IReadOnlyList<int> InternalRates, IReadOnlyList<int> ExternalRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts, string? PowerRange) ReadGpuDisplayDetails(bool dgpuActive)
     {
         string? vbios = null;
         int? defaultLimitW = null;
         int? enforcedLimitW = null;
+        string? powerRange = null;
         if (dgpuActive)
         {
             vbios = PreySense.Gpu.NvmlHelper.GetVbiosVersion(0);
             defaultLimitW = PreySense.Gpu.NvmlHelper.GetGpuDefaultPowerLimitWatts(0);
+            if (PreySense.Gpu.NvmlHelper.GetPowerLimitRangeWatts() is { } range)
+                powerRange = $"{range.Minimum:g}–{range.Maximum:g} W (NVML)";
             if (PreySense.Gpu.NvmlHelper.GetGpuPowerLimitWatts(0) is float enfW && enfW > 0)
                 enforcedLimitW = (int)Math.Round(enfW);
         }
@@ -1131,7 +1257,7 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
         var (internalRates, externalRates) = DisplayManager.GetInternalAndExternalRefreshRates();
         int currentHz = DisplayManager.GetCurrentRefreshRate();
         string? resRefresh = currentHz > 0 ? $"{currentHz} Hz" : null;
-        return (vbios, panel, resRefresh, internalRates, externalRates, defaultLimitW, enforcedLimitW);
+        return (vbios, panel, resRefresh, internalRates, externalRates, defaultLimitW, enforcedLimitW, powerRange);
     }
 
     public AcerEcHidBacklight.Status? ReadEcHidKeyboardBacklightStatus()
