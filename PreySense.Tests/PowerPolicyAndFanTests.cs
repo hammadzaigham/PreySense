@@ -153,8 +153,10 @@ namespace PreySense.Tests
             string root = GetSolutionRoot();
             string fanWindowCs = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml.cs"));
 
-            // Reset creates default EC stages, updates draft, persists and applies
-            Assert.Contains("var defaultProfile = FanCurveProfile.CreateDefault(_mode, ActiveFactoryTable);", fanWindowCs);
+            // Reset creates default profile (including Native EC unified defaults), updates draft, persists and applies
+            Assert.Contains("var defaultProfile = FanCurveProfile.CreateDefault(_mode, factory);", fanWindowCs);
+            Assert.Contains("defaultProfile.CustomMethod = _profile.CustomMethod;", fanWindowCs);
+            Assert.Contains("CompileUnifiedCurve(", fanWindowCs);
             Assert.DoesNotContain("EnsureModeActiveAsync", fanWindowCs);
             Assert.DoesNotContain("SetModeAsync(", fanWindowCs);
             Assert.DoesNotContain("Apply_Click", fanWindowCs);

@@ -1,8 +1,14 @@
 # Custom fans
 
-The Fans button opens the fan editor. Eco, Quiet, Balanced, Performance and Turbo each save Auto, Max or Custom independently. Auto selects firmware policy; Max selects Acer's hardware Max mode. Custom evaluates a software temperature curve and sends percentage cooling requests through Acer WMI. New profiles default to Auto. Switching to Auto or Max preserves saved Custom points.
+The Fans button opens the fan editor. Eco, Quiet, Balanced, Performance and Turbo each save Auto, Max or Custom independently. Auto selects firmware policy; Max selects Acer's hardware Max mode. Custom supports two backends on verified hardware: **Software** (Direct EC Boost with WMI fallback) and **Native EC** (upload a 132-byte fan table and let firmware Auto run autonomously). New profiles default to Auto. Switching to Auto or Max preserves saved Custom points.
 
-Percentages are requests, not raw PWM, a percentage of measured maximum RPM, or an absolute RPM target. Firmware determines the result. On the verified PHN16S-71 ZBJ-KQ EC 1.08 image, Custom adds a percentage of the remaining RPM headroom above the current factory stage target. A 0% request therefore does not promise stopped fans. This decoded behavior is specific to that image; other models and firmware require verification. Firmware can retain its own thermal policy in Custom.
+## Software Custom
+
+Software percentages are requests, not raw PWM. On the verified PHN16S-71 ZBJ-KQ EC 1.08 image, Software Custom adds a percentage of the remaining RPM headroom above the current factory stage target through Direct EC Boost registers (`0x0549`/`0x054A`) when available, otherwise Acer WMI. A 0% request therefore does not promise stopped fans. This decoded behavior is specific to that image; other models and firmware require verification. Firmware can retain its own thermal policy in Custom.
+
+## Native EC Custom
+
+On verified `Predator PHN16S-71` EC `1.08`, Native EC compiles one unified absolute-percentage cooling curve (0–100% of each fan's verified maximum RPM) into stages 0–10 of the live XRAM table at `0x0800`, preserves Stage 11 max-speed protection, restores FANM Auto, and stops the software fan loop. Separate CPU/GPU rising and falling thresholds are retained internally (GPU typically triggers earlier). Global hysteresis, transition counter (`1–254` or `0xFF` immediate), and temperature filtering apply to the compiled table; Advanced settings expose per-stage edits. Factory restoration runs when leaving Native ownership (Auto/Max/Software, mode change, or exit paths). Zero-RPM lead-in is permitted where the firmware accepts it; software curves continue to clamp to the factory floor.
 
 The profile dropdown only selects a profile to edit and never changes the hardware mode. Reset saves zero boost defaults while preserving Auto/Max/Custom selection; Save persists drafts. Both refresh fan commands only for an already active profile. Inactive profiles only update configuration. The editor has no Apply button. Custom waits three seconds for a mode change to settle, then uses the shared one-second temperature producer. The editor displays the last successfully sent request separately from measured RPM, with no software-stage/status label. These are not EC ownership or enforcement readbacks. Opening the editor requests shared temperature/RPM telemetry while visible; it does not start a second hardware polling loop.
 
@@ -22,7 +28,7 @@ Unchanged requests are suppressed indefinitely. Fan behavior is sent on entry to
 
 ## Factory reference
 
-Factory reference data stays internal for estimates; it is not displayed in the editor. Firmware Auto runs the real coupled policy.
+Software and Native editors display a dashed factory reference curve on verified hardware. Firmware Auto runs the real coupled policy. Immutable bundled factory tables stay separate from any modified live XRAM table.
 
 ## Telemetry and latency
 
@@ -32,6 +38,6 @@ Version 1.4.0 resent identical Custom requests after its five-second suppression
 
 ## Storage
 
-Per-mode settings remain under `Fans.{Quiet|Eco|Balanced|Performance|Turbo}` in `preysense.json` (`SchemaVersion = 4`). `ControlMode` is Auto (`0`), Max (`1`), or Custom (`2`); `InterpolationMode` is Stepped (`0`) or Linear (`1`); `HysteresisCelsius` (`0–10`, default `3`) and `DecreaseDelaySeconds` (`0–30`, default `0`) configure software curve retreat behavior; `CpuPoints` and `GpuPoints` store independent dynamic control points (`TempC`, `BoostPercent`, up to 12 per fan), while `ManualCpuBoostPercent` / `ManualGpuBoostPercent` and `Stages` remain synchronized for compatibility. `Fans.UseSlider` is the single authoritative slider/curve toggle; `Fans.CoolBoostEnabled` and `Fans.Calibration` (measured max RPMs with model/BIOS/EC provenance) are optional. Legacy SchemaVersion 1, 2, and 3 `DutyPercent` / `CpuDutyPercent` / `GpuDutyPercent` fields migrate one-for-one to `BoostPercent` on load.
+Per-mode settings remain under `Fans.{Quiet|Eco|Balanced|Performance|Turbo}` in `preysense.json` (`SchemaVersion = 4`). `ControlMode` is Auto (`0`), Max (`1`), or Custom (`2`); `CustomMethod` is Software (`0`) or NativeEc (`1`); `InterpolationMode` is Stepped (`0`) or Linear (`1`); `HysteresisCelsius` (`0–10`, default `3`) and `DecreaseDelaySeconds` (`0–30`, default `0`) configure software curve retreat behavior; `CpuPoints` and `GpuPoints` store independent dynamic control points (`TempC`, `BoostPercent`, up to 12 per fan), while `UnifiedNativePoints`, `NativeLeadInPercent`, `NativeHysteresisCelsius`, `NativeTransitionCounter`, `NativeFilterEnabled`, and `NativeStages` persist Native EC configuration. `ManualCpuBoostPercent` / `ManualGpuBoostPercent` and `Stages` remain synchronized for compatibility. `Fans.UseSlider` is the single authoritative slider/curve toggle for Software Custom; `Fans.CoolBoostEnabled` and `Fans.Calibration` (measured max RPMs with model/BIOS/EC provenance) are optional. Legacy SchemaVersion 1, 2, and 3 `DutyPercent` / `CpuDutyPercent` / `GpuDutyPercent` fields migrate one-for-one to `BoostPercent` on load.
 
 Fan synchronization persistence, tuning saves and metrics settings run on serialized background workers or awaited worker tasks; UI values are captured before scheduling. Shutdown drains pending fan edits.

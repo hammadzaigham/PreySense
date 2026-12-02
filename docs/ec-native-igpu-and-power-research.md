@@ -119,3 +119,19 @@ Disassembly of `ZBJ-KQ EC 1.08` (`B1:9466..9555` CPU, `B3:9285..9372` GPU) and c
 | **Factory-Reference Software (WMI)** | Yes | Yes | Yes | Factory ROM | Continuous WMI |
 | **Native EC Stepped Table** | Limited (coupled stages) | Stepped only | Firmware 1 Hz / `0x0800` | Custom EC table | None after apply |
 | **Hybrid EC Baseline + Direct ERAM Boost** | Yes | Yes | Yes | Safe EC baseline (`0x0800`) | Once on mode enter; 0 during loop |
+
+### Capability status (`PHN16S-71` EC `1.08`) — 2026-12-01
+
+| Capability | Status | Notes |
+| :--- | :--- | :--- |
+| Direct EC RPM telemetry | **Physically verified** | ERAM MMIO path; ~0.95 ms vs WMI ~12 ms |
+| Direct EC Boost (`0x0549`/`0x054A`) | **Physically verified** | Production path with WMI fallback + call counters |
+| Native table write + restore | **Physically verified** | Coherent 132-byte readback + Stage 11 immutable |
+| Unified absolute-% Native editor | **Implemented** | Offline encode/simulator tests green; interactive UI pending smoke |
+| Below-factory / zero-RPM lead-in | **Implemented / experimental** | Allowed in Native encode; continuous zero-RPM stability not fully characterized |
+| Minimum stable RPM / fan restart | **Research open** | Needs controlled dwell tests after stop |
+| PSYS PL1–PL4 / platform power | **Research open** | See §2 hybrid-power / PECI notes |
+| ACTP charger input current | **Partially verified** | `0x0361` updates immediately; electrical limit mapping incomplete |
+| Keyboard brightness / timeout sync | **Implemented** | Fn/resume paths improved; software-timeout necessity still under review |
+| Global Mode lighting sync | **Implemented** | Shared Mode palette/brightness for participating devices |
+| Cross-model EC profiles | **Research open** | Do not assume XRAM semantics from chip ID alone |
