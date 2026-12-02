@@ -542,6 +542,19 @@ def render_markdown(summaries: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def compass_mode_evidence(summaries: list[dict[str, Any]]) -> dict[str, list[int]]:
+    """Summarize observed slots, retaining conflicting captures for review."""
+    modes = {mode: set() for mode in ("0x00", "0x01", "0x04", "0x05", "0x06")}
+    for summary in summaries:
+        snapshot = summary["cooling_and_fans"].get("compass_live_snapshot", {})
+        mode = snapshot.get("stable_wmi_mode")
+        raw_selector = snapshot.get("reported_fanm_mode")
+        if (isinstance(mode, str) and mode in modes
+                and type(raw_selector) is int and 0 <= raw_selector <= 255):
+            modes[mode].add(min(raw_selector & 0x0F, 4))
+    return {mode: sorted(slots) for mode, slots in modes.items()}
+
+
 def build_json_matrix(summaries: list[dict[str, Any]]) -> dict[str, Any]:
     all_tables = sorted({tbl for s in summaries for tbl in s["acpi"]["tables"].keys()})
     common_tables = [
@@ -551,6 +564,7 @@ def build_json_matrix(summaries: list[dict[str, Any]]) -> dict[str, Any]:
         "schema_version": "1.0",
         "report_count": len(summaries),
         "reports": summaries,
+        "compass_observed_fanm_slots_by_wmi_mode": compass_mode_evidence(summaries),
         "acpi_comparison": {
             "all_tables": all_tables,
             "common_tables": common_tables,

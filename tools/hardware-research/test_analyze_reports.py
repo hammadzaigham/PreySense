@@ -2,6 +2,7 @@ import copy
 import json
 import tempfile
 import unittest
+from analyze_reports import compass_mode_evidence
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -9,6 +10,20 @@ from analyze_reports import ReportData, compare_compass_fan_snapshots, extract_r
 
 
 class ReportCompatibilityTests(unittest.TestCase):
+    def test_compass_mode_evidence_keeps_conflicts_and_omits_unpaired_captures(self):
+        snapshots = [
+            {"stable_wmi_mode": "0x04", "reported_fanm_mode": 0x12},
+            {"stable_wmi_mode": "0x04", "reported_fanm_mode": 2},
+            {"stable_wmi_mode": "0x04", "reported_fanm_mode": 3},
+            {"stable_wmi_mode": "0x06", "reported_fanm_mode": 7},
+            {"reported_fanm_mode": 0},
+            {"stable_wmi_mode": "0x01", "reported_fanm_mode": -1},
+        ]
+        summaries = [{"cooling_and_fans": {"compass_live_snapshot": snapshot}}
+                     for snapshot in snapshots]
+        self.assertEqual(compass_mode_evidence(summaries),
+                         {"0x00": [], "0x01": [], "0x04": [2, 3], "0x05": [], "0x06": [4]})
+
     def test_compass_snapshot_matches_a_payload_from_another_report(self):
         # Sanitized shape: eleven indexed records followed by XRAM padding.
         records = b"".join(bytes((stage, 255)) + bytes(8) for stage in range(11))
