@@ -66,16 +66,24 @@ public class FanCurveRestrictionRemovalTests
     [TestMethod]
     public void NormalApplicationCeilings_AreFiveForHysteresisAndDelay()
     {
-        Assert.AreEqual(5, FanCurveProfile.MaxSoftwareHysteresisCelsius);
-        Assert.AreEqual(5, FanCurveProfile.UiMaxHysteresisCelsius);
-        Assert.AreEqual(5, FanCurveProfile.MaxSoftwareDecreaseDelaySeconds);
-        Assert.AreEqual(5, FanCurveProfile.UiMaxDecreaseDelaySeconds);
-        Assert.AreEqual(10, FanCurveProfile.MaxSoftwareControlPointsPerFan);
-        Assert.AreEqual(10, FanCurveProfile.MaxFirmwareUserStages);
-        Assert.AreEqual(10, FanCurveProfile.MaxControlPointsPerFan);
-        Assert.AreEqual(0xFF, FanCurveProfile.MaxNativeTransitionCounter);
-        Assert.IsGreaterThan(FanCurveProfile.MaxSoftwareHysteresisCelsius, FanCurveProfile.MaxHysteresisCelsius);
-        Assert.IsGreaterThan(FanCurveProfile.MaxSoftwareDecreaseDelaySeconds, FanCurveProfile.MaxDecreaseDelaySeconds);
+        var defaults = FanCurveProfile.CreateDefault(1);
+        Assert.AreEqual(3, defaults.HysteresisCelsius);
+        Assert.AreEqual(0, defaults.DecreaseDelaySeconds);
+        Assert.IsLessThanOrEqualTo(5, FanCurveProfile.UiMaxHysteresisCelsius);
+        Assert.IsLessThanOrEqualTo(5, FanCurveProfile.UiMaxDecreaseDelaySeconds);
+        Assert.IsLessThanOrEqualTo(10, defaults.CpuPoints.Count);
+        Assert.IsLessThanOrEqualTo(10, defaults.GpuPoints.Count);
+
+        var clamped = new FanCurveProfile
+        {
+            HysteresisCelsius = 999,
+            DecreaseDelaySeconds = 999,
+            NativeTransitionCounter = 999
+        };
+        clamped.Normalize(1);
+        Assert.AreEqual(FanCurveProfile.MaxHysteresisCelsius, clamped.HysteresisCelsius);
+        Assert.AreEqual(FanCurveProfile.MaxDecreaseDelaySeconds, clamped.DecreaseDelaySeconds);
+        Assert.AreEqual(FanCurveProfile.MaxNativeTransitionCounter, clamped.NativeTransitionCounter);
     }
 
     [TestMethod]

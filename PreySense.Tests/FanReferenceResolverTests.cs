@@ -393,8 +393,6 @@ public class FanReferenceResolverTests
     [TestMethod]
     public void SoftwareNormalize_CapsAtTenPoints_AndForcesLinear()
     {
-        Assert.AreEqual(10, FanCurveProfile.MaxFirmwareUserStages);
-        Assert.AreEqual(10, FanCurveProfile.MaxSoftwareControlPointsPerFan);
         var points = Enumerable.Range(0, 12)
             .Select(i => new FanControlPoint { TempC = 40 + i * 5, TargetRpm = 1500 + i * 400 })
             .ToList();

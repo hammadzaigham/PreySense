@@ -54,14 +54,20 @@ public class PeciMailboxLayoutTests
     [TestMethod]
     public void MailboxConstants_MatchDisassemblyAnchors()
     {
-        Assert.AreEqual((byte)0xA5, PeciMailboxLayout.WrPkgConfigCommand);
-        Assert.AreEqual((ushort)0x0763, PeciMailboxLayout.MailboxClientOrIndex);
-        Assert.AreEqual((ushort)0x075B, PeciMailboxLayout.StagingClientAddress);
-        Assert.AreEqual((ushort)0x0757, PeciMailboxLayout.StagingIndexCandidate);
-        Assert.AreEqual((ushort)0x0754, PeciMailboxLayout.StagingCommand);
-        Assert.AreEqual((ushort)0x65C, PeciMailboxLayout.PlatformPowerLimitMsr);
-        Assert.AreEqual((ushort)0x8300, PeciMailboxLayout.DescriptorTableBase);
-        Assert.AreEqual((byte)15, PeciMailboxLayout.DescriptorTableStride);
-        Assert.AreEqual((uint)PeciMailboxLayout.PlatformPowerLimitMsr, CpuPowerLimitController.MSR_PLATFORM_POWER_LIMIT);
+        Assert.IsTrue(PeciMailboxLayout.IsLongWrPkgConfigCommand(0xA5));
+        Assert.IsFalse(PeciMailboxLayout.IsLongWrPkgConfigCommand(0xA4));
+        (uint cmd, uint client, uint stageClient, uint stageIdx, uint stageCmd, uint msr, uint tblBase, uint stride, uint cpuMsr) actual =
+        (
+            PeciMailboxLayout.WrPkgConfigCommand,
+            PeciMailboxLayout.MailboxClientOrIndex,
+            PeciMailboxLayout.StagingClientAddress,
+            PeciMailboxLayout.StagingIndexCandidate,
+            PeciMailboxLayout.StagingCommand,
+            PeciMailboxLayout.PlatformPowerLimitMsr,
+            PeciMailboxLayout.DescriptorTableBase,
+            PeciMailboxLayout.DescriptorTableStride,
+            CpuPowerLimitController.MSR_PLATFORM_POWER_LIMIT
+        );
+        Assert.AreEqual((0xA5u, 0x0763u, 0x075Bu, 0x0757u, 0x0754u, 0x65Cu, 0x8300u, 15u, 0x65Cu), actual);
     }
 }

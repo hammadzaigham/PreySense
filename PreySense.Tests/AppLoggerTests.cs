@@ -144,7 +144,7 @@ public class AppLoggerTests
             Assert.IsTrue(File.Exists(path));
             Assert.IsLessThanOrEqualTo(1200L, new FileInfo(path).Length);
             string[] lines = File.ReadAllLines(path);
-            Assert.IsTrue(lines.Length > 0);
+            Assert.IsNotEmpty(lines);
             Assert.IsFalse(lines.Any(l => l.Contains("bounded-entry-00-", StringComparison.Ordinal)), "Oldest entries should be trimmed.");
             Assert.IsTrue(lines[^1].Contains("bounded-entry-39-", StringComparison.Ordinal), "Newest entry should be preserved.");
         }

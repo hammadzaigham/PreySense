@@ -37,14 +37,13 @@ public class ModeKeyLightingTests
     [TestMethod]
     public void StoredDefaultEqualsIsTreatedAsUnset()
     {
-        var settings = new DeviceLightingConfig
+        var lighting = new LightingConfig
         {
-            Mode = ModeKeyLighting.FollowOperatingMode,
             PowerModeColors = new() { ["05"] = "#C700FF", ["04"] = "#112233" }
         };
-        Assert.AreEqual("#C700FF", ModeKeyLighting.ColorFor(settings, 0x05));
-        Assert.AreEqual("#112233", ModeKeyLighting.ColorFor(settings, 0x04));
-        var cleaned = ModeKeyLighting.OnlyCustomOverrides(settings.PowerModeColors);
+        Assert.AreEqual("#C700FF", ModeKeyLighting.SharedColorFor(lighting.PowerModeColors, 0x05));
+        Assert.AreEqual("#112233", ModeKeyLighting.SharedColorFor(lighting.PowerModeColors, 0x04));
+        var cleaned = ModeKeyLighting.OnlyCustomOverrides(lighting.PowerModeColors);
         Assert.IsFalse(cleaned.ContainsKey("05"));
         Assert.AreEqual("#112233", cleaned["04"]);
     }
@@ -56,13 +55,17 @@ public class ModeKeyLightingTests
         {
             Mode = ModeKeyLighting.FollowOperatingMode,
             Brightness = 40,
+#pragma warning disable CS0618 // Legacy per-device PowerModeColors migration/fallback coverage.
             PowerModeColors = new() { ["04"] = "#AABBCC" }
+#pragma warning restore CS0618
         };
         var resolved = ModeKeyLighting.ResolveForApply(settings, 0x04);
         Assert.AreEqual(ModeKeyLighting.FollowOperatingMode, resolved.Mode);
         Assert.AreEqual("#AABBCC", resolved.ColorHex);
         Assert.AreEqual(40, resolved.Brightness);
+#pragma warning disable CS0618
         Assert.HasCount(1, resolved.PowerModeColors);
+#pragma warning restore CS0618
     }
 
     [TestMethod]
@@ -85,7 +88,9 @@ public class ModeKeyLightingTests
         var settings = new DeviceLightingConfig
         {
             Mode = ModeKeyLighting.FollowOperatingMode,
+#pragma warning disable CS0618 // Legacy per-device PowerModeColors fallback coverage.
             PowerModeColors = new() { ["01"] = "#112233" }
+#pragma warning restore CS0618
         };
         var zones = ModeKeyLighting.GetZoneColors(0x01, settings);
         Assert.AreEqual("#112233", zones.Z1);

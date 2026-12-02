@@ -136,7 +136,9 @@ public class AllDeviceModeLightingTests
                     {
                         Mode = device.Id == "static-test" ? 0 : ModeKeyLighting.FollowOperatingMode,
                         Brightness = 40,
+#pragma warning disable CS0618 // Intentionally verifying global Lighting.PowerModeColors overrides legacy per-device PowerModeColors.
                         PowerModeColors = new() { ["01"] = "#987654", ["04"] = "#987654" }
+#pragma warning restore CS0618
                     };
             });
             var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));

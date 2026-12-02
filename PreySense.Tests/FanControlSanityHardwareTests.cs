@@ -160,7 +160,7 @@ public class FanControlSanityHardwareTests
             Thread.Sleep(SettleMs);
             EcDiagnosticsReader.TryReadFanRpmsEram(backend, model, out nCpu, out nGpu);
             L($"BELOW_FACTORY factoryMid={factoryMid} target={below}/{below - 100} actual={nCpu}/{nGpu}");
-            Assert.IsTrue(nCpu < factoryMid - 100, $"Expected below-factory CPU ({nCpu} vs factory {factoryMid}).");
+            Assert.IsLessThan(factoryMid - 100, nCpu, $"Expected below-factory CPU ({nCpu} vs factory {factoryMid}).");
 
             // 3) Zero-RPM stop + restart
             AbortIfHot();

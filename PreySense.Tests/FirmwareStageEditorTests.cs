@@ -42,7 +42,7 @@ public class FirmwareStageEditorTests
         var later = stages[2];
 
         Assert.AreEqual(2, FanCurveWindow.InsertNativeStage(stages, factory, false, 65, 3, 4));
-        Assert.AreEqual(11, stages.Count);
+        Assert.HasCount(11, stages);
         Assert.AreEqual((65, 58), (stages[1].CpuRiseC, stages[1].GpuRiseC));
         Assert.AreEqual((70, 62), (stages[2].CpuRiseC, stages[2].GpuRiseC));
         Assert.AreEqual((2075, 2100), (stages[2].CpuTargetRpm, stages[2].GpuTargetRpm));
@@ -97,7 +97,7 @@ public class FirmwareStageEditorTests
                 Assert.IsNotNull(softwareSlider);
                 Assert.IsNotNull(delaySlider);
                 Assert.IsNotNull(linkedToggle);
-                Assert.IsTrue(linkedToggle.IsChecked == true,
+                Assert.IsTrue(linkedToggle.IsChecked.GetValueOrDefault(),
                     "Firmware linked-target editing preference should be enabled by default.");
                 Assert.IsTrue(IsLogicalDescendant(softwareSlider, softwarePanel));
                 Assert.IsTrue(IsLogicalDescendant(delaySlider, softwarePanel));
