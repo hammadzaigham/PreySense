@@ -57,6 +57,43 @@ public class FanModeRuntimeTests
     }
 
     [TestMethod]
+    public async Task FactoryProbeSharesOneTaskAndPublishesTheResolvedCurve()
+    {
+        var hardware = new RecordingFans { ModeReadable = false,
+            FanReferenceIdentity = new("Predator PHN16S-71", "V1.28", "1.08") };
+        var vm = Create(hardware);
+
+        var first = vm.EnsureFanCapabilitiesProbedAsync();
+        Assert.AreSame(first, vm.EnsureFanCapabilitiesProbedAsync());
+        await first;
+        Assert.IsNotNull(vm.TryGetFactoryFanTable(1));
+        Assert.IsTrue(vm.LoadFanProfile(1).CpuPoints.Any(point => point.TargetRpm > 0));
+    }
+
+    [TestMethod]
+    public void FirmwareResetReplacesAnAlreadyAppliedTableInTheSameMode()
+    {
+        var hardware = new RecordingFans { NativeFanTableSupported = true };
+        var vm = Create(hardware);
+        var reference = FanReferenceResolver.Resolve(new("Predator PHN16S-71", "V1.28", "1.08"));
+        Set(vm, "_fanReferenceResolution", reference);
+        var table = reference.TryGetTable(1)!;
+        var factory = FanCurveProfile.CreateDefault(1, table);
+        factory.ControlMode = FanControlMode.Custom;
+        factory.CustomMethod = CustomFanControlMethod.NativeEc;
+
+        var edited = factory.Copy();
+        var firstStage = edited.NativeStages![0];
+        firstStage.TransitionCounter = firstStage.TransitionCounter == 5 ? 6 : 5;
+        Run(vm, "ApplyRunningFanProfile", (byte)1, edited);
+        Assert.HasCount(1, hardware.NativeTables);
+
+        Run(vm, "ApplyRunningFanProfile", (byte)1, factory);
+        Assert.HasCount(2, hardware.NativeTables);
+        CollectionAssert.AreEqual(NativeEcFanTableController.EncodeFactoryTable(table), hardware.NativeTables[1]);
+    }
+
+    [TestMethod]
     public void DiagnosticsDistinguishRequestsFromUnavailableTemperatureAndFailure()
     {
         var hardware = new RecordingFans();
@@ -357,6 +394,14 @@ public class FanModeRuntimeTests
     private sealed class RecordingFans : MockHardwareService, IHardwareService
     {
         public List<string> Calls { get; } = new();
+        public List<byte[]> NativeTables { get; } = new();
+
+        public bool TryApplyNativeEcFanTable(byte mode, ReadOnlySpan<byte> table, out string detail)
+        {
+            NativeTables.Add(table.ToArray());
+            detail = string.Empty;
+            return true;
+        }
         public bool FailWrites { get; set; }
         public bool ModeReadable { get; init; } = true;
         public int PowerModeReads { get; private set; }

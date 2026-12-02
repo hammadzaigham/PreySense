@@ -35,6 +35,72 @@ public class FanCurveStorageTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
+    public void FactoryDefaultsRoundTripThroughStorageAndControllerForEveryModeAndVariant()
+    {
+        var service = ConfigurationService.Instance;
+        var original = service.GetCurrent().Fans.Clone();
+        try
+        {
+            foreach (var table in FactoryFanReference.AllTables)
+            {
+                service.Update(config => config.Fans = new FanConfig());
+                var software = FanCurveStorage.Load(table.WmiMode, table);
+                software.ControlMode = FanControlMode.Custom;
+                FanCurveStorage.Save(table.WmiMode, software);
+                var restored = FanCurveStorage.Load(table.WmiMode, table);
+                foreach (bool gpu in new[] { false, true })
+                {
+                    CollectionAssert.AreEqual(
+                        software.GetPoints(gpu).Select(point => (point.TempC, point.TargetRpm)).ToArray(),
+                        restored.GetPoints(gpu).Select(point => (point.TempC, point.TargetRpm)).ToArray());
+                    foreach (int temperature in table.GetEditableControlTemperatures(gpu))
+                    {
+                        var follower = new FanCurveFollower();
+                        var actual = follower.EvaluateProfile(temperature, temperature, restored, table, absoluteOfMaxRpm: true);
+                        int rpm = FanCurveFollower.EvaluateTargetRpmAtTemperature(restored, temperature, gpu, table, true);
+                        Assert.AreEqual(table.EstimateAbsoluteBoostPercent(rpm, gpu), gpu ? actual.GpuPercent : actual.CpuPercent);
+                    }
+                }
+
+                restored.CustomMethod = CustomFanControlMethod.NativeEc;
+                FanCurveStorage.Save(table.WmiMode, restored);
+                var firmware = FanCurveStorage.Load(table.WmiMode, table);
+                Assert.AreEqual(CustomFanControlMethod.NativeEc, firmware.CustomMethod);
+                Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(firmware.NativeStages, table, out var encoded));
+                CollectionAssert.AreEqual(NativeEcFanTableController.EncodeFactoryTable(table), encoded);
+            }
+        }
+        finally { service.Update(config => config.Fans = original); }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void LateFactoryReferenceLeavesSavedSoftwareAndFirmwareEditsInPlace()
+    {
+        var service = ConfigurationService.Instance;
+        var original = service.GetCurrent().Fans.Clone();
+        var table = FactoryFanReference.GetTable(1);
+        try
+        {
+            var custom = FanCurveProfile.CreateDefault(1, table);
+            custom.CpuPoints[1].TargetRpm = 3800;
+            custom.GpuPoints[1].TargetRpm = 3700;
+            custom.NativeStages![1].CpuTargetRpm = 4600;
+            FanCurveStorage.Save(1, custom);
+
+            foreach (var reference in new FactoryFanTable?[] { null, table })
+            {
+                var restored = FanCurveStorage.Load(1, reference);
+                Assert.AreEqual(3800, restored.CpuPoints[1].TargetRpm);
+                Assert.AreEqual(3700, restored.GpuPoints[1].TargetRpm);
+                Assert.AreEqual(4600, restored.NativeStages![1].CpuTargetRpm);
+            }
+        }
+        finally { service.Update(config => config.Fans = original); }
+    }
+
+    [TestMethod]
     public void GraphCreationForBothTabsDoesNotModifyTheCurve()
     {
         var profile = FanCurveProfile.CreateDefault(0);
@@ -69,5 +135,23 @@ public class FanCurveStorageTests
         profile.Normalize(5);
         var result = new FanCurveFollower().Evaluate(125, 125, profile.Stages);
         Assert.AreEqual(0, result.Stage);
+    }
+
+    [TestMethod]
+    public void FirmwareLinkedTargets_DefaultsTrueAndPersistsGlobally()
+    {
+        var service = ConfigurationService.Instance;
+        var original = service.GetCurrent().Fans.Clone();
+        try
+        {
+            Assert.IsTrue(new FanConfig().FirmwareLinkedTargets);
+            service.Update(config => config.Fans.FirmwareLinkedTargets = false);
+            service.Flush();
+            Assert.IsFalse(service.GetCurrent().Fans.FirmwareLinkedTargets);
+            service.Update(config => config.Fans.FirmwareLinkedTargets = true);
+            service.Flush();
+            Assert.IsTrue(service.GetCurrent().Fans.FirmwareLinkedTargets);
+        }
+        finally { service.Update(config => config.Fans = original); }
     }
 }

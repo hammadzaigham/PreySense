@@ -33,12 +33,16 @@ public partial class MainViewModel
         return _dispatcher.InvokeAsync(action).Task.Unwrap();
     }
 
-    private Task ApplyTemporaryFanModeAsync(
+    private async Task ApplyTemporaryFanModeAsync(
         byte mode,
         FanControlMode fanMode,
         CancellationToken cancellationToken,
-        PreySense.Core.Games.GlobalTuningSnapshot? snapshot = null) =>
-        Task.Run(() =>
+        PreySense.Core.Games.GlobalTuningSnapshot? snapshot = null)
+    {
+        if (fanMode == FanControlMode.Custom)
+            await EnsureFanCapabilitiesProbedAsync().WaitAsync(cancellationToken);
+
+        await Task.Run(() =>
         {
             var profile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
             profile.ControlMode = fanMode;
@@ -50,4 +54,5 @@ public partial class MainViewModel
                     throw new InvalidOperationException($"Could not apply {fanMode} fan mode.");
             }
         }, cancellationToken);
+    }
 }

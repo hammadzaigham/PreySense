@@ -350,6 +350,19 @@ namespace PreySense.Frontend.Services
         public bool SetCoolBoostEnabled(bool enabled) => _wmi.SetCoolBoostEnabled(enabled);
         public bool IsNativeFanTableSupported => IsDirectEcBoostSupported || _wmi.ProbeNativeFanTableSupport();
 
+        public bool TryReadNativeFanStage(out int stage)
+        {
+            stage = -1;
+            if (!PreySense.Core.Hardware.EcDiagnosticsReader.TryReadThermalTelemetryEram(
+                    PreySense.Core.Hardware.CpuDriverRuntime.Backend,
+                    GetSystemModelCached(),
+                    out var thermal) ||
+                thermal.FanStage is not int rawStage)
+                return false;
+            stage = rawStage;
+            return true;
+        }
+
         public bool TryApplyNativeEcFanTable(byte wmiMode, ReadOnlySpan<byte> table132, out string detail)
         {
             byte? expectedFanm = wmiMode switch { 5 => (byte)0, 4 => (byte)1, 1 => (byte)2, 0 => (byte)3, 6 => (byte)4, _ => null };

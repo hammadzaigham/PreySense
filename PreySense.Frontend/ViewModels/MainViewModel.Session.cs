@@ -213,6 +213,8 @@ namespace PreySense.Frontend.ViewModels
                 byte mode = ActivePowerMode;
                 PowerSourceKind source = PowerSourceKind.Unknown;
                 string restoreWarning = string.Empty;
+                await EnsureFanCapabilitiesProbedAsync();
+                if (_disposed) return;
                 await Task.Run(() =>
                 {
                     try

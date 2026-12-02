@@ -272,9 +272,10 @@ public sealed class FanCurveFollower
         if (effectiveTemp >= points[^1].TempC)
         {
             int lastBoost = Math.Clamp(points[^1].BoostPercent, 0, 100);
-            if (factoryTable is null || lastBoost == 0)
+            if (factoryTable is null || (lastBoost == 0 && points[^1].TargetRpm is null))
                 return lastBoost;
-            int tailRpm = factoryTable.EstimateTargetRpmAtTemperature(points[^1].TempC, lastBoost, gpu);
+            int tailRpm = points[^1].TargetRpm ??
+                factoryTable.EstimateTargetRpmAtTemperature(points[^1].TempC, lastBoost, gpu);
             int floor = factoryTable.GetSelectableRpmRange(actualTemp, gpu).FactoryRpm;
             return factoryTable.EstimateBoostPercentAtTemperature(actualTemp, Math.Max(tailRpm, floor), gpu);
         }
@@ -287,7 +288,9 @@ public sealed class FanCurveFollower
             int b0 = Math.Clamp(points[i - 1].BoostPercent, 0, 100);
             int b1 = Math.Clamp(points[i].BoostPercent, 0, 100);
 
-            if (b0 == 0 && b1 == 0)
+            int? rpm0 = points[i - 1].TargetRpm;
+            int? rpm1 = points[i].TargetRpm;
+            if (b0 == 0 && b1 == 0 && rpm0 is null && rpm1 is null)
                 return 0;
 
             double fraction = t1 == t0 ? 0.0 : (effectiveTemp - t0) / (double)(t1 - t0);
@@ -296,8 +299,8 @@ public sealed class FanCurveFollower
                 return Math.Clamp((int)Math.Round(b0 + (b1 - b0) * fraction, MidpointRounding.AwayFromZero), 0, 100);
             }
 
-            int headroomR0 = factoryTable.EstimateTargetRpmAtTemperature(t0, b0, gpu);
-            int headroomR1 = factoryTable.EstimateTargetRpmAtTemperature(t1, b1, gpu);
+            int headroomR0 = rpm0 ?? factoryTable.EstimateTargetRpmAtTemperature(t0, b0, gpu);
+            int headroomR1 = rpm1 ?? factoryTable.EstimateTargetRpmAtTemperature(t1, b1, gpu);
             int headroomRequestedRpm = (int)Math.Round(headroomR0 + (headroomR1 - headroomR0) * fraction, MidpointRounding.AwayFromZero);
             int factoryFloor = factoryTable.GetSelectableRpmRange(actualTemp, gpu).FactoryRpm;
             return factoryTable.EstimateBoostPercentAtTemperature(actualTemp, Math.Max(headroomRequestedRpm, factoryFloor), gpu);

@@ -64,6 +64,11 @@ namespace PreySense.Core.Services
         bool? GetCoolBoostEnabled() => null;
         bool SetCoolBoostEnabled(bool enabled) => false;
         bool IsNativeFanTableSupported => false;
+        bool TryReadNativeFanStage(out int stage)
+        {
+            stage = -1;
+            return false;
+        }
         bool TryReadLiveEcFanTable(byte wmiMode, int variantBit, out PreySense.Mode.FactoryFanTable? table, out string? sourceDetail)
         {
             table = null;

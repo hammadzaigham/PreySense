@@ -186,7 +186,7 @@ public class FanCurveFollowerTests
     }
 
     [TestMethod]
-    public void FactoryDefaults_UseOriginalTemperaturesAndExactPairedTargetsForEveryModeAndVariant()
+    public void FactoryDefaults_PreserveActivationAndTargetsWithinPointBudgetForEveryModeAndVariant()
     {
         foreach (var table in FactoryFanReference.AllTables)
         {
@@ -195,9 +195,12 @@ public class FanCurveFollowerTests
             foreach (bool gpu in new[] { false, true })
             {
                 var factoryTemps = table.GetEditableControlTemperatures(gpu);
-                var expectedTemps = new[] { Math.Max(1, factoryTemps[0] - 1) }.Concat(factoryTemps).ToArray();
-                CollectionAssert.AreEqual(expectedTemps,
-                    profile.GetPoints(gpu).Select(point => point.TempC).ToArray());
+                var temperatures = profile.GetPoints(gpu).Select(point => point.TempC).ToArray();
+                Assert.IsLessThanOrEqualTo(FanCurveProfile.MaxSoftwareControlPointsPerFan, temperatures.Length);
+                Assert.AreEqual(Math.Max(1, factoryTemps[0] - 1), temperatures[0]);
+                Assert.AreEqual(factoryTemps[^1], temperatures[^1]);
+                if (factoryTemps.Count < FanCurveProfile.MaxSoftwareControlPointsPerFan)
+                    CollectionAssert.IsSubsetOf(factoryTemps.ToArray(), temperatures);
                 // Absolute lead-in is % of Max (default 0% → 0 RPM), not the factory stage-0 floor.
                 Assert.AreEqual(0, FanCurveFollower.GetAbsoluteLeadIn(profile, gpu, table));
                 var pts = profile.GetPoints(gpu);

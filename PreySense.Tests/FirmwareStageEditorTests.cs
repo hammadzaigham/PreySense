@@ -434,6 +434,40 @@ public class FirmwareStageEditorTests
         });
     }
 
+    [TestMethod]
+    [TestCategory("UI")]
+    public void NativeEcStageEditorWindow_ActiveStageIndicator_UpdatesLiveWithoutResettingSelection()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            EnsureFrontendResources();
+            var factory = FactoryFanReference.GetTable(1);
+            var stages = FanCurveProfile.CreateDefaultNativeStages(factory);
+            int? liveStage = 1;
+            var window = new NativeEcStageEditorWindow(stages, factory, () => liveStage);
+            try
+            {
+                window.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                var stageList = (ListBox)window.FindName("NativeStageList")!;
+                stageList.SelectedIndex = 2;
+
+                Assert.IsTrue((bool)stageList.Items[1].GetType().GetProperty("IsActive")!.GetValue(stageList.Items[1])!);
+                Assert.IsFalse((bool)stageList.Items[0].GetType().GetProperty("IsActive")!.GetValue(stageList.Items[0])!);
+
+                liveStage = 3;
+                InvokePrivate(window, "UpdateActiveStageIndicator");
+
+                Assert.AreEqual(2, stageList.SelectedIndex, "Live active-stage refresh must preserve the selected stage.");
+                Assert.IsFalse((bool)stageList.Items[1].GetType().GetProperty("IsActive")!.GetValue(stageList.Items[1])!);
+                Assert.IsTrue((bool)stageList.Items[3].GetType().GetProperty("IsActive")!.GetValue(stageList.Items[3])!);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
     public class NoOpHardwareProxy : DispatchProxy
     {
         protected override object? Invoke(MethodInfo? method, object?[]? args) =>

@@ -269,6 +269,25 @@ public class SharedUiRegressionTests
     });
 
     [TestMethod]
+    public void WindowPlacement_FirstShowCentersContentSizedWindowWithExistingHandle() => OnSta(window =>
+    {
+        window.Height = double.NaN;
+        window.SizeToContent = SizeToContent.Height;
+        window.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        WindowSystemShadow.SetEnable(window, true);
+        _ = new System.Windows.Interop.WindowInteropHelper(window).EnsureHandle();
+
+        // Dashboard creates the tray HWND before assigning its content's data.
+        window.Content = new Border { Height = 275 };
+        window.Show();
+
+        var monitor = System.Windows.Forms.Screen.FromHandle(new System.Windows.Interop.WindowInteropHelper(window).Handle);
+        var work = monitor.WorkingArea;
+        double dpi = VisualTreeHelper.GetDpi(window).DpiScaleY;
+        Assert.AreEqual(work.Top + work.Height / 2.0, (window.Top + window.ActualHeight / 2) * dpi, 2);
+    });
+
+    [TestMethod]
     public void WindowPlacement_OwnedWindowUsesOwnerCenter() => OnSta(owner =>
     {
         var work = SystemParameters.WorkArea;

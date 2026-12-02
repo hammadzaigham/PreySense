@@ -306,6 +306,7 @@ namespace PreySense.Tests
                             var profileRow = (SettingDropdownRow)fans.FindName("ProfileRow");
                             Assert.AreEqual(2, comboMode.SelectedIndex);
                             Assert.AreEqual("Balanced", profileRow.SelectedItem);
+                            WaitUntil(() => profileRow.IsEnabled);
 
                             // 1. Selecting Performance in Tuning switches ActivePowerMode and syncs Fans dropdown.
                             hw.SetCalls.Clear();

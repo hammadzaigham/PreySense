@@ -22,7 +22,7 @@ public partial class MainViewModel
     private FanReferenceResolution? _fanReferenceResolution;
     private FanReferenceIdentity? _cachedFanIdentity;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<byte, FactoryFanTable> _liveEcTables = new();
-    private int _fanCapabilitiesProbeStarted;
+    private Task? _fanCapabilitiesProbe;
     private bool _fanCapabilitiesProbed;
     private bool _coolBoostSupported;
     private bool _coolBoostEnabled;
@@ -36,7 +36,7 @@ public partial class MainViewModel
 
     public FactoryFanTable? TryGetFactoryFanTable(byte mode)
     {
-        return GetFanReferenceResolution().TryGetTable(mode) ?? GetVerifiedLiveFanTable(mode);
+        return GetFanReferenceResolution().TryGetTable(mode);
     }
 
     public PreySense.Core.Configuration.FanCalibrationConfig? GetValidFanCalibration(FanReferenceIdentity? identity = null)
@@ -54,81 +54,81 @@ public partial class MainViewModel
 
     public Task EnsureFanCapabilitiesProbedAsync()
     {
-        if (_fanCapabilitiesProbed || System.Threading.Interlocked.Exchange(ref _fanCapabilitiesProbeStarted, 1) != 0)
-            return Task.CompletedTask;
+        lock (_fanControlGate)
+            return _fanCapabilitiesProbe ??= Task.Run(ProbeFanCapabilities);
+    }
 
-        return Task.Run(() =>
+    private void ProbeFanCapabilities()
+    {
+        try
         {
-            try
+            var identity = _hw.GetFanReferenceIdentity();
+            _cachedFanIdentity = identity;
+            var calibration = GetValidFanCalibration(identity);
+            int? directVariant = null;
+            string? directDetail = null;
+            if (FanReferenceResolver.Resolve(identity).HasVerifiedReference &&
+                _hw.TryReadEcFanTableVariant(out int ecBit, out string? ecDetail))
             {
-                var identity = _hw.GetFanReferenceIdentity();
-                _cachedFanIdentity = identity;
-                var calibration = GetValidFanCalibration(identity);
-                int? directVariant = null;
-                string? directDetail = null;
-                if (FanReferenceResolver.Resolve(identity).HasVerifiedReference &&
-                    _hw.TryReadEcFanTableVariant(out int ecBit, out string? ecDetail))
-                {
-                    directVariant = ecBit;
-                    directDetail = ecDetail;
-                }
-                var resolved = FanReferenceResolver.Resolve(
-                    identity,
-                    calibration?.CpuMeasuredMaxRpm,
-                    calibration?.GpuMeasuredMaxRpm,
-                    directVariant,
-                    directDetail);
-                bool coolSupported = _hw.IsCoolBoostSupported;
-                bool coolEnabled = coolSupported
-                    ? (_hw.GetCoolBoostEnabled()
-                        ?? (PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Fans.CoolBoostEnabled ?? false))
-                    : false;
-
-                _fanReferenceResolution = resolved;
-                if (resolved.HasVerifiedReference &&
-                    _hw.TryGetPowerMode(out byte activeMode) &&
-                    _hw.TryReadLiveEcFanTable(activeMode, resolved.VariantBit, out var liveTable, out string? liveDetail) &&
-                    liveTable is not null)
-                {
-                    var factoryRef = FactoryFanReference.GetTable(activeMode, resolved.VariantBit);
-                    byte[] liveBytes = NativeEcFanTableController.EncodeFactoryTable(liveTable);
-                    byte[] factoryBytes = NativeEcFanTableController.EncodeFactoryTable(factoryRef);
-                    bool matchesFactory = liveBytes.AsSpan().SequenceEqual(factoryBytes);
-                    _liveTableMatchesFactory = matchesFactory;
-                    if (matchesFactory)
-                    {
-                        _liveEcTables[activeMode] = liveTable;
-                    }
-                    else
-                    {
-                        // Detect a previously applied custom native table after restart; keep factory reference separate.
-                        lock (_fanControlGate)
-                        {
-                            _nativeEcTableApplied = true;
-                            _nativeEcTableMode = activeMode;
-                        }
-                    }
-                    AppLogger.Info($"Live EC fan table verified for mode 0x{activeMode:X2} (matchesFactory={matchesFactory}): {liveDetail}.");
-                }
-                _coolBoostSupported = coolSupported;
-                _coolBoostEnabled = coolEnabled;
-                _fanCapabilitiesProbed = true;
-
-                AppLogger.Info(
-                    $"Fan reference resolved: model='{identity.Model ?? "Unknown"}', bios='{identity.BiosVersion ?? "Unknown"}', " +
-                    $"ec='{identity.EcVersion ?? "Unknown"}', source='{resolved.ReferenceSource}', variant={resolved.VariantBit} ({resolved.VariantSource}).");
-
-                _dispatcher.InvokeAsync(() =>
-                {
-                    OnPropertyChanged(nameof(IsCoolBoostSupported));
-                    OnPropertyChanged(nameof(CoolBoostEnabled));
-                });
+                directVariant = ecBit;
+                directDetail = ecDetail;
             }
-            catch (Exception ex)
+            var resolved = FanReferenceResolver.Resolve(
+                identity,
+                calibration?.CpuMeasuredMaxRpm,
+                calibration?.GpuMeasuredMaxRpm,
+                directVariant,
+                directDetail);
+            bool coolSupported = _hw.IsCoolBoostSupported;
+            bool coolEnabled = coolSupported
+                ? (_hw.GetCoolBoostEnabled()
+                    ?? (PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Fans.CoolBoostEnabled ?? false))
+                : false;
+
+            _fanReferenceResolution = resolved;
+            if (resolved.HasVerifiedReference &&
+                _hw.TryGetPowerMode(out byte activeMode) &&
+                _hw.TryReadLiveEcFanTable(activeMode, resolved.VariantBit, out var liveTable, out string? liveDetail) &&
+                liveTable is not null)
             {
-                AppLogger.Error($"Fan capability probe failed: {ex.Message}");
+                var factoryRef = FactoryFanReference.GetTable(activeMode, resolved.VariantBit);
+                byte[] liveBytes = NativeEcFanTableController.EncodeFactoryTable(liveTable);
+                byte[] factoryBytes = NativeEcFanTableController.EncodeFactoryTable(factoryRef);
+                bool matchesFactory = liveBytes.AsSpan().SequenceEqual(factoryBytes);
+                _liveTableMatchesFactory = matchesFactory;
+                if (matchesFactory)
+                {
+                    _liveEcTables[activeMode] = liveTable;
+                }
+                else
+                {
+                    // Detect a previously applied custom native table after restart; keep factory reference separate.
+                    lock (_fanControlGate)
+                    {
+                        _nativeEcTableApplied = true;
+                        _nativeEcTableMode = activeMode;
+                    }
+                }
+                AppLogger.Info($"Live EC fan table verified for mode 0x{activeMode:X2} (matchesFactory={matchesFactory}): {liveDetail}.");
             }
-        });
+            _coolBoostSupported = coolSupported;
+            _coolBoostEnabled = coolEnabled;
+            _fanCapabilitiesProbed = true;
+
+            AppLogger.Info(
+                $"Fan reference resolved: model='{identity.Model ?? "Unknown"}', bios='{identity.BiosVersion ?? "Unknown"}', " +
+                $"ec='{identity.EcVersion ?? "Unknown"}', source='{resolved.ReferenceSource}', variant={resolved.VariantBit} ({resolved.VariantSource}).");
+
+            _dispatcher.InvokeAsync(() =>
+            {
+                OnPropertyChanged(nameof(IsCoolBoostSupported));
+                OnPropertyChanged(nameof(CoolBoostEnabled));
+            });
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Fan capability probe failed: {ex.Message}");
+        }
     }
 
     public bool IsCoolBoostSupported => _coolBoostSupported;
@@ -365,7 +365,7 @@ public partial class MainViewModel
         lock (_fanControlGate)
         {
             bool custom = _runningFanProfile?.ControlMode == FanControlMode.Custom;
-            bool isFirmwareActive = _nativeEcTableApplied && custom && _runningFanProfile?.CustomMethod == CustomFanControlMethod.NativeEc;
+            bool isFirmwareActive = _nativeEcProfileApplied && custom && _runningFanProfile?.CustomMethod == CustomFanControlMethod.NativeEc;
             bool hybridActive = _hybridAbsoluteBaselineActive && custom && _runningFanProfile?.CustomMethod == CustomFanControlMethod.Software;
             var activeBackend = isFirmwareActive ? FanControlBackend.NativeFanTable : backend;
             string transport = isFirmwareActive
@@ -374,13 +374,19 @@ public partial class MainViewModel
             string restoreStatus = _nativeEcTableApplied
                 ? (_hybridAbsoluteBaselineActive ? "Hybrid absolute baseline active" : "Modified live table active")
                 : _lastNativeRestoreStatus;
+            int? activeCpuStage = isFirmwareActive
+                ? (_hw.TryReadNativeFanStage(out int nativeStage) ? nativeStage : null)
+                : (custom ? _fanFollower.CpuStage : null);
+            int? activeGpuStage = isFirmwareActive
+                ? activeCpuStage
+                : (custom ? _fanFollower.GpuStage : null);
             return new(_fanControllerState,
                 _runningFanProfile == null ? null : _runningFanProfileMode,
                 AppliedCpuFanPercent, AppliedGpuFanPercent,
-                custom ? _fanFollower.CpuStage : null,
-                custom ? _fanFollower.GpuStage : null,
-                custom ? _fanFollower.CpuPendingStage : null,
-                custom ? _fanFollower.GpuPendingStage : null)
+                activeCpuStage,
+                activeGpuStage,
+                !isFirmwareActive && custom ? _fanFollower.CpuPendingStage : null,
+                !isFirmwareActive && custom ? _fanFollower.GpuPendingStage : null)
             {
                 Backend = activeBackend,
                 SupportedMechanisms = string.Join(", ", mechanisms),
@@ -423,6 +429,7 @@ public partial class MainViewModel
     }
 
     private bool _nativeEcTableApplied;
+    private bool _nativeEcProfileApplied;
     private bool _hybridAbsoluteBaselineActive;
     private byte _nativeEcTableMode = 0xFF;
     private bool _liveTableMatchesFactory = true;
@@ -435,7 +442,7 @@ public partial class MainViewModel
         if (_nativeEcTableMode != 0xFF && _nativeEcTableMode != mode)
         {
             // Mode already switched in firmware; EC reloaded the new mode's ROM table.
-            _nativeEcTableApplied = false;
+            _nativeEcTableApplied = _nativeEcProfileApplied = false;
             _hybridAbsoluteBaselineActive = false;
             _nativeEcTableMode = 0xFF;
             _liveTableMatchesFactory = true;
@@ -446,7 +453,7 @@ public partial class MainViewModel
         _ = _hw.SetFanMode(0, 0);
         if (_hw.TryRestoreNativeEcFactoryTable(mode, GetFanReferenceResolution().VariantBit, out string detail))
         {
-            _nativeEcTableApplied = false;
+            _nativeEcTableApplied = _nativeEcProfileApplied = false;
             _hybridAbsoluteBaselineActive = false;
             _nativeEcTableMode = 0xFF;
             _liveTableMatchesFactory = true;
@@ -532,6 +539,7 @@ public partial class MainViewModel
     {
         _fanFollower.Reset();
         _runningFanProfile = null;
+        _nativeEcProfileApplied = false;
         _runningFanProfileMode = 0xFF;
         _sentCpuFan = _sentGpuFan = null;
         _sentMaxFanMode = false;
@@ -595,17 +603,16 @@ public partial class MainViewModel
                 _runningFanProfile.CustomMethod == CustomFanControlMethod.NativeEc &&
                 _hw.IsNativeFanTableSupported)
             {
-                if (!_nativeEcTableApplied || _nativeEcTableMode != mode)
+                if (!_nativeEcProfileApplied || _nativeEcTableMode != mode)
                 {
-                    if (!_hw.SetFanMode(0, 0)) { FanWriteFailed(); return; }
                     var factory = TryGetFactoryFanTable(mode);
                     if (!NativeEcFanTableController.TryEncodeNativeStages(_runningFanProfile.NativeStages, factory, out byte[] table132)
-                        || !_hw.TryApplyNativeEcFanTable(mode, table132, out _))
+                        || !_hw.SetFanMode(0, 0) || !_hw.TryApplyNativeEcFanTable(mode, table132, out _))
                     {
                         FanWriteFailed();
                         return;
                     }
-                    _nativeEcTableApplied = true;
+                    _nativeEcTableApplied = _nativeEcProfileApplied = true;
                     _hybridAbsoluteBaselineActive = false;
                     _nativeEcTableMode = mode;
                     _liveTableMatchesFactory = false;
@@ -706,15 +713,6 @@ public partial class MainViewModel
                 UpdateFanDemand();
                 return;
             }
-            var resolved = GetFanReferenceResolution();
-            if (resolved.HasVerifiedReference &&
-                _liveEcTables?.ContainsKey(mode) != true &&
-                _hw.TryReadLiveEcFanTable(mode, resolved.VariantBit, out var liveTable, out _) &&
-                liveTable is not null &&
-                _liveEcTables is not null)
-            {
-                _liveEcTables[mode] = liveTable;
-            }
             var profile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
             var (gameActive, applyOverride, overrideMode) = GetActiveGameFanOverride();
             if (gameActive && applyOverride)
@@ -756,6 +754,7 @@ public partial class MainViewModel
     }
     public async Task ApplyFanProfileAsync()
     {
+        await EnsureFanCapabilitiesProbedAsync();
         await Task.Run(RestoreFanMode);
         lock (_fanControlGate)
         {

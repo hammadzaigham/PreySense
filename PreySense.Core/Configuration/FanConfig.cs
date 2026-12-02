@@ -25,18 +25,21 @@ namespace PreySense.Core.Configuration
         public bool? CoolBoostEnabled { get; set; }
 
         [JsonPropertyOrder(6)]
+        public bool FirmwareLinkedTargets { get; set; } = true;
+
+        [JsonPropertyOrder(7)]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public FanCalibrationConfig? Calibration { get; set; }
 
-        [JsonPropertyOrder(7)]
-        public ModeFanCurveConfig Quiet { get; set; } = ModeFanCurveConfig.CreateDefaultQuiet();
         [JsonPropertyOrder(8)]
-        public ModeFanCurveConfig Eco { get; set; } = ModeFanCurveConfig.CreateDefaultEco();
+        public ModeFanCurveConfig Quiet { get; set; } = ModeFanCurveConfig.CreateDefaultQuiet();
         [JsonPropertyOrder(9)]
-        public ModeFanCurveConfig Balanced { get; set; } = ModeFanCurveConfig.CreateDefaultBalanced();
+        public ModeFanCurveConfig Eco { get; set; } = ModeFanCurveConfig.CreateDefaultEco();
         [JsonPropertyOrder(10)]
-        public ModeFanCurveConfig Performance { get; set; } = ModeFanCurveConfig.CreateDefaultPerformance();
+        public ModeFanCurveConfig Balanced { get; set; } = ModeFanCurveConfig.CreateDefaultBalanced();
         [JsonPropertyOrder(11)]
+        public ModeFanCurveConfig Performance { get; set; } = ModeFanCurveConfig.CreateDefaultPerformance();
+        [JsonPropertyOrder(12)]
         public ModeFanCurveConfig Turbo { get; set; } = ModeFanCurveConfig.CreateDefaultTurbo();
 
         public FanConfig Clone() => new()
@@ -46,6 +49,7 @@ namespace PreySense.Core.Configuration
             HysteresisCelsius = HysteresisCelsius,
             DecreaseDelaySeconds = DecreaseDelaySeconds,
             CoolBoostEnabled = CoolBoostEnabled,
+            FirmwareLinkedTargets = FirmwareLinkedTargets,
             Calibration = Calibration?.Clone(),
             Quiet = Quiet?.Clone()!,
             Eco = Eco?.Clone()!,

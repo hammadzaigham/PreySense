@@ -68,6 +68,8 @@ public partial class MainWindow
                 ShowDashboardCore(DashboardShowReason.Hotkey);
         });
 
+    private bool _hasShownDashboard;
+
     private void ShowDashboardCore(DashboardShowReason reason)
     {
         if (_isExplicitExit) return;
@@ -106,6 +108,7 @@ public partial class MainWindow
                 WindowSurfaceDiagnostics.Record(this, "dashboard-pre-show");
                 WindowTransition.PrepareEnter(this);
                 Show();
+                _hasShownDashboard = true;
                 WindowSystemShadow.RefreshAfterRestore(this);
                 WindowSurfaceDiagnostics.Record(this, "dashboard-post-show");
             }
@@ -438,6 +441,14 @@ public partial class MainWindow
             iconRect.Width > 0 && iconRect.Height > 0)
         {
             PlaceNearTray(iconRect);
+            return;
+        }
+
+        if (!_hasShownDashboard)
+        {
+            // EnsureHandle was called for the tray icon. WPF still centers the first show
+            // after SizeToContent layout, when the real Dashboard height is known.
+            WindowStartupLocation = WindowStartupLocation.CenterScreen;
             return;
         }
 

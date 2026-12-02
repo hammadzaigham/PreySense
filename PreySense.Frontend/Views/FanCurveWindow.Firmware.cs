@@ -1,4 +1,5 @@
 using System.Windows;
+using PreySense.Core.Configuration;
 using PreySense.Frontend.Controls;
 using PreySense.Frontend.Services;
 using PreySense.Mode;
@@ -9,7 +10,6 @@ public partial class FanCurveWindow
 {
     private const int NativePointCapacity = FanCurveProfile.MaxFirmwareUserStages;
     private const int DisabledTrigger = FactoryFanReference.DisabledTransitionCelsius;
-    private static bool _firmwareTargetsLinked = true;
     private int _selectedNativeStage = 1;
 
     private void EnsureNativeAuthoritativeTable()
@@ -72,7 +72,7 @@ public partial class FanCurveWindow
         bool wasLoading = _loading;
         _loading = true;
         if (NativeLinkedTargets is not null)
-            NativeLinkedTargets.IsChecked = _firmwareTargetsLinked;
+            NativeLinkedTargets.IsChecked = ConfigurationService.Instance.GetCurrent().Fans.FirmwareLinkedTargets;
         bool selected = canEdit && count > 0;
         NativeCpuTemperatureRow.IsEnabled = NativeGpuTemperatureRow.IsEnabled = selected;
         NativeCpuTargetRow.IsEnabled = NativeGpuTargetRow.IsEnabled = selected;
@@ -97,7 +97,8 @@ public partial class FanCurveWindow
     private void NativeLinkedTargets_Changed(object sender, RoutedEventArgs e)
     {
         if (_loading || _applying || NativeLinkedTargets is null) return;
-        _firmwareTargetsLinked = NativeLinkedTargets.IsChecked == true;
+        bool linked = NativeLinkedTargets.IsChecked == true;
+        ConfigurationService.Instance.Update(cfg => cfg.Fans.FirmwareLinkedTargets = linked);
     }
 
     private void SelectNativeStage(int stage)

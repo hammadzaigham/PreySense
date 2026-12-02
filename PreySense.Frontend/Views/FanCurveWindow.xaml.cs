@@ -796,7 +796,6 @@ public partial class FanCurveWindow : Window
         updated.CustomMethod = _profile.CustomMethod;
         if (updated.CustomMethod == CustomFanControlMethod.NativeEc)
         {
-            _firmwareTargetsLinked = true;
             updated.NativeStages = defaultProfile.NativeStages;
             updated.UnifiedNativePoints = defaultProfile.UnifiedNativePoints;
             updated.NativeLeadInPercent = defaultProfile.NativeLeadInPercent;

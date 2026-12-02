@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using PreySense.Frontend.Services;
 using PreySense.Mode;
 
@@ -13,6 +14,8 @@ public partial class NativeEcStageEditorWindow : Window
     private readonly FactoryFanTable? _factory;
     private readonly Func<int?> _activeStageProvider;
     private readonly List<NativeEcStageConfig> _stages;
+    private readonly DispatcherTimer? _activeStageTimer;
+    private int? _lastActiveStage;
     private bool _loading;
 
     public IReadOnlyList<NativeEcStageConfig>? SavedStages { get; private set; }
@@ -26,7 +29,17 @@ public partial class NativeEcStageEditorWindow : Window
         _factory = factory;
         _activeStageProvider = activeStageProvider ?? (() => null);
         _stages = stages.Select(s => s.Copy()).ToList();
-        Loaded += (_, _) => RefreshStageList(selected: 0);
+        if (activeStageProvider is not null)
+        {
+            _activeStageTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _activeStageTimer.Tick += (_, _) => UpdateActiveStageIndicator();
+            Closed += (_, _) => _activeStageTimer.Stop();
+        }
+        Loaded += (_, _) =>
+        {
+            RefreshStageList(selected: 0);
+            _activeStageTimer?.Start();
+        };
     }
 
     private sealed record NativeStageRowItem(
@@ -57,6 +70,7 @@ public partial class NativeEcStageEditorWindow : Window
         _loading = true;
         selected = Math.Clamp(selected, 0, Math.Max(0, _stages.Count - 1));
         int? activeStage = _activeStageProvider();
+        _lastActiveStage = activeStage;
         NativeStageList.ItemsSource = _stages.Select((s, idx) => new NativeStageRowItem(
             LocalizationService.Format("Native_Stage_Row_Format", idx),
             FmtEcTemp(s.CpuRiseC),
@@ -69,6 +83,19 @@ public partial class NativeEcStageEditorWindow : Window
             idx == activeStage)).ToArray();
         NativeStageList.SelectedIndex = selected;
         PopulateFields(selected);
+        _loading = false;
+    }
+
+    private void UpdateActiveStageIndicator()
+    {
+        if (_loading || NativeStageList.ItemsSource is not NativeStageRowItem[] rows) return;
+        int? activeStage = _activeStageProvider();
+        if (activeStage == _lastActiveStage) return;
+        _lastActiveStage = activeStage;
+        int selected = NativeStageList.SelectedIndex;
+        _loading = true;
+        NativeStageList.ItemsSource = rows.Select((row, idx) => row with { IsActive = idx == activeStage }).ToArray();
+        NativeStageList.SelectedIndex = selected;
         _loading = false;
     }
 

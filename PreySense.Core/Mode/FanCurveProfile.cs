@@ -148,23 +148,6 @@ public sealed class FanCurveProfile
             }
             return list;
         }
-        for (int i = 0; i < StageCount - 1; i++)
-        {
-            int rise = i < 10 ? 40 + i * 5 : FanStage.DisabledTripCelsius;
-            int fall = i == 0 ? 0 : Math.Max(0, rise - 3);
-            int rpm = i == 0 ? 0 : 1500 + i * 400;
-            list.Add(new NativeEcStageConfig
-            {
-                CpuRiseC = rise,
-                CpuFallC = fall,
-                GpuRiseC = rise,
-                GpuFallC = fall,
-                CpuTargetRpm = rpm,
-                GpuTargetRpm = rpm,
-                TransitionCounter = 3,
-                FilterEnabled = true
-            });
-        }
         return list;
     }
 
@@ -178,30 +161,64 @@ public sealed class FanCurveProfile
         else CpuPoints = normalized;
     }
 
-    /// <summary>Starts each Software curve with a 0 RPM activation anchor followed by the factory thresholds and RPM targets.</summary>
+    /// <summary>Approximates the factory steps within the Software point budget.</summary>
     public static List<FanControlPoint> CreateDefaultPoints(bool gpu, FactoryFanTable? factoryTable)
     {
-        var temperatures = factoryTable?.GetEditableControlTemperatures(gpu);
-        if (temperatures is not { Count: > 0 }) return CreateGenericPoints();
+        if (factoryTable is null) return CreateGenericPoints();
 
-        var points = new List<FanControlPoint>(temperatures.Count + 1)
+        var thresholds = factoryTable.GetEditableControlTemperatures(gpu);
+        if (thresholds.Count == 0) return CreateGenericPoints();
+
+        // Sample both sides of each step so the linear curve can retain plateaus as well as activation points.
+        var samples = new SortedDictionary<int, int>();
+        foreach (int threshold in thresholds)
         {
-            new()
-            {
-                TempC = Math.Max(1, temperatures[0] - 1),
-                BoostPercent = 0,
-                TargetRpm = 0
-            }
-        };
-        foreach (int temperature in temperatures)
-        {
-            points.Add(new FanControlPoint
-            {
-                TempC = temperature,
-                TargetRpm = factoryTable!.GetSelectableRpmRange(temperature, gpu).FactoryRpm
-            });
+            samples[threshold - 1] = factoryTable.GetSelectableRpmRange(threshold - 1, gpu).FactoryRpm;
+            samples[threshold] = factoryTable.GetSelectableRpmRange(threshold, gpu).FactoryRpm;
         }
-        return NormalizeSoftwarePoints(points);
+
+        int anchor = Math.Max(1, thresholds[0] - 1);
+        samples[anchor] = 0;
+        var points = samples.Where(sample => sample.Key >= anchor)
+            .Select(sample => new FanControlPoint { TempC = sample.Key, TargetRpm = sample.Value }).ToArray();
+
+        // Preserve the anchor, first active target and final reachable factory target. Spend the
+        // remaining points where retaining a factory sample most reduces the interpolation error.
+        var retained = new SortedSet<int> { 0, points.Length - 1 };
+        int activation = Array.FindIndex(points, point => point.TargetRpm > 0);
+        if (activation >= 0) retained.Add(activation);
+        if (thresholds.Count < MaxSoftwareControlPointsPerFan)
+        {
+            for (int i = 0; i < points.Length; i++)
+                if (thresholds.Contains(points[i].TempC))
+                    retained.Add(i);
+        }
+        while (retained.Count < MaxSoftwareControlPointsPerFan)
+        {
+            int best = -1;
+            double bestError = 0;
+            int left = 0;
+            foreach (int right in retained)
+            {
+                for (int i = left + 1; i < right; i++)
+                {
+                    double fraction = (points[i].TempC - points[left].TempC) /
+                        (double)(points[right].TempC - points[left].TempC);
+                    double expected = points[left].TargetRpm!.Value +
+                        fraction * (points[right].TargetRpm!.Value - points[left].TargetRpm!.Value);
+                    double error = Math.Abs(points[i].TargetRpm!.Value - expected);
+                    if (error > bestError)
+                    {
+                        best = i;
+                        bestError = error;
+                    }
+                }
+                left = right;
+            }
+            if (best < 0) break;
+            retained.Add(best);
+        }
+        return retained.Select(index => points[index]).ToList();
     }
 
     private static List<FanControlPoint> CreateGenericPoints() =>
@@ -229,11 +246,11 @@ public sealed class FanCurveProfile
             DecreaseDelaySeconds = DefaultDecreaseDelaySeconds,
             CpuPoints = CreateDefaultPoints(gpu: false, factoryTable),
             GpuPoints = CreateDefaultPoints(gpu: true, factoryTable),
-            UnifiedNativePoints = CreateDefaultUnifiedNativePoints(factoryTable),
+            UnifiedNativePoints = factoryTable is null ? null : CreateDefaultUnifiedNativePoints(factoryTable),
             NativeHysteresisCelsius = DefaultHysteresisCelsius,
-            NativeTransitionCounter = 0xFF,
-            NativeFilterEnabled = true,
-            NativeStages = CreateDefaultNativeStages(factoryTable),
+            NativeTransitionCounter = factoryTable?.Stages[0].TransitionCounterRaw ?? 0xFF,
+            NativeFilterEnabled = factoryTable is null || factoryTable.Stages[0].FilterFlagRaw == 1,
+            NativeStages = factoryTable is null ? null : CreateDefaultNativeStages(factoryTable),
             Stages = DefaultRequestStages(mode)
         };
     }
@@ -630,19 +647,18 @@ public static class FanCurveStorage
                 profile.LeadInGpuBoostPercent = Math.Max(profile.LeadInGpuBoostPercent, gpuLead);
             }
 
-            if (fanMode.NativeStages is { Length: > 0 } nativeStages)
-                profile.NativeStages = nativeStages.Where(s => s is not null).Select(s => s.Copy()).ToList();
-            else if (factoryTable is not null)
-                profile.NativeStages = FanCurveProfile.CreateDefaultNativeStages(factoryTable);
+            if (fanMode.NativeStages?.Where(s => s is not null).Select(s => s.Copy()).ToList() is { Count: > 0 } nativeStages)
+                profile.NativeStages = nativeStages;
 
             if (fanMode.UnifiedNativePoints is { Length: > 0 } unifiedPts)
                 profile.UnifiedNativePoints = unifiedPts.Where(p => p is not null).Select(p => p.ToControlPoint()).ToList();
-            else
-                profile.UnifiedNativePoints = FanCurveProfile.CreateDefaultUnifiedNativePoints(factoryTable);
             profile.NativeLeadInPercent = Math.Clamp(fanMode.NativeLeadInPercent, 0, 100);
             profile.NativeHysteresisCelsius = Math.Clamp(fanMode.NativeHysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
-            profile.NativeTransitionCounter = Math.Clamp(fanMode.NativeTransitionCounter, 1, 0xFF);
-            profile.NativeFilterEnabled = fanMode.NativeFilterEnabled;
+            if (fanMode.NativeStages is { Length: > 0 } || fanMode.UnifiedNativePoints is { Length: > 0 })
+            {
+                profile.NativeTransitionCounter = Math.Clamp(fanMode.NativeTransitionCounter, 1, 0xFF);
+                profile.NativeFilterEnabled = fanMode.NativeFilterEnabled;
+            }
         }
         catch (Exception ex)
         {
