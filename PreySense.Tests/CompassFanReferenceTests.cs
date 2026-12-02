@@ -6,6 +6,23 @@ namespace PreySense.Tests;
 public class CompassFanReferenceTests
 {
     [TestMethod]
+    [DataRow(0, 15, 20, 0, 0, 1)]
+    [DataRow(0, 10, 58, 0, 0, 1)]
+    [DataRow(1, 55, 30, 9, 0, 1)]
+    [DataRow(1, 55, 30, 10, 0, 2)]
+    [DataRow(1, 1, 53, 0, 9, 1)]
+    [DataRow(1, 1, 53, 0, 10, 0)]
+    [DataRow(1, 1, 54, 0, 10, 1)]
+    [DataRow(10, 127, 20, 0, 0, 10)]
+    public void NormalZgrjTransitionUsesInclusiveThresholdsAndEvaluationCounts(
+        int stage, int cpu, int gpu, int riseCount, int fallCount, int expected)
+    {
+        Assert.AreEqual(expected, CompassFanTransition.EvaluateStage(
+            CompassFanReference.Tables[0][stage], (byte)cpu, (byte)gpu,
+            (byte)riseCount, (byte)fallCount));
+    }
+
+    [TestMethod]
     [DataRow("Predator PHN16-71", "V1.20", "1.05", true)]
     [DataRow("PHN16-71", "1.20", "1.5", true)]
     [DataRow("Predator PHN16S-71", "V1.20", "1.05", false)]
