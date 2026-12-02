@@ -168,6 +168,8 @@ namespace PreySense.Core.Configuration
 
         public DateTimeOffset? LastUpdateCheckUtc { get; set; }
 
+        public string? LastUpdateCheckVersion { get; set; }
+
         public string? SkippedUpdateVersion { get; set; }
 
         public GeneralConfig Clone() => (GeneralConfig)MemberwiseClone();

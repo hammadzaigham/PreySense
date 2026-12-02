@@ -671,4 +671,78 @@ public class UpdateCheckServiceTests
             store.Update(cfg => cfg.General.SkippedUpdateVersion = originalSkipped);
         }
     }
+
+    [TestMethod]
+    public async Task ConcurrentManualAndAutomaticChecks_ShareSingleRequest()
+    {
+        int requestCount = 0;
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        UpdateCheckService.TestCurrentVersionProvider = () => "3.3.0";
+        UpdateCheckService.TestHandlerFactory = () => new StubHttpHandler(async (_, ct) =>
+        {
+            Interlocked.Increment(ref requestCount);
+            await gate.Task.WaitAsync(ct);
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent("""
+                {
+                  "tag_name": "v3.3.2",
+                  "html_url": "https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.2",
+                  "body": "Hotfix",
+                  "assets": [
+                    { "name": "PreySense.exe", "browser_download_url": "https://github.com/hammadzaigham/PreySense/releases/download/v3.3.2/PreySense.exe", "size": 8192 }
+                  ]
+                }
+                """, Encoding.UTF8, "application/json")
+            };
+        });
+
+        var autoTask = UpdateCheckService.CheckNowAsync(userInitiated: false);
+        var manualTask = UpdateCheckService.CheckNowAsync(userInitiated: true);
+        gate.SetResult();
+        var results = await Task.WhenAll(autoTask, manualTask);
+
+        Assert.AreEqual(1, requestCount);
+        Assert.AreEqual(UpdateState.UpdateAvailable, results[0]);
+        Assert.AreEqual(UpdateState.UpdateAvailable, results[1]);
+    }
+
+    [TestMethod]
+    public void MarkdownNotesRenderer_SanitizesHtmlImagesAndRendersTablesAndV331Notes()
+    {
+        string notesPath = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "docs", "releases", "v3.3.1.md");
+        string v331Notes = File.Exists(notesPath)
+            ? File.ReadAllText(notesPath)
+            : "# PreySense v3.3.1\n\n<p align=\"center\">\n  <img src=\"https://example.com/test.png\" width=\"480\">\n</p>\n\n- **Fan Control** `Firmware`\n";
+
+        string combined = v331Notes + "\n\n| Mode | Behavior |\n| --- | --- |\n| Software | Linear |\n| Firmware | Stepped |\n\n![inline](https://example.com/shot.png)\n";
+
+        var tcs = new TaskCompletionSource<(string Plain, bool HasTable)>();
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var doc = MarkdownNotesRenderer.Render(combined);
+                string text = new TextRange(doc.ContentStart, doc.ContentEnd).Text;
+                bool hasTable = doc.Blocks.OfType<Table>().Any();
+                tcs.SetResult((text, hasTable));
+            }
+            catch (Exception ex) { tcs.SetException(ex); }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+
+        var (plain, hasTable) = tcs.Task.Result;
+
+        Assert.IsFalse(plain.Contains("<img", StringComparison.OrdinalIgnoreCase), "Raw <img> tags must be omitted.");
+        Assert.IsFalse(plain.Contains("</p>", StringComparison.OrdinalIgnoreCase), "Raw </p> tags must be omitted.");
+        Assert.IsFalse(plain.Contains("<p ", StringComparison.OrdinalIgnoreCase), "Raw <p> tags must be omitted.");
+        Assert.IsFalse(plain.Contains("<script", StringComparison.OrdinalIgnoreCase), "Raw <script> tags must be omitted.");
+        Assert.IsFalse(plain.Contains("![", StringComparison.OrdinalIgnoreCase), "Markdown images must be omitted.");
+        Assert.IsTrue(hasTable, "Markdown table should render as a native FlowDocument Table.");
+        Assert.Contains("USB-C Power Delivery", plain);
+        Assert.Contains("Software", plain);
+        Assert.Contains("Firmware", plain);
+    }
 }

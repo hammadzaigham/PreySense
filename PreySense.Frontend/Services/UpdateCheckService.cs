@@ -105,6 +105,8 @@ public static class UpdateCheckService
 
     private static DateTimeOffset UtcNow() => TestUtcNowProvider?.Invoke() ?? DateTimeOffset.UtcNow;
 
+    internal static TimeSpan FailedCheckRetryDelay { get; set; } = TimeSpan.FromMinutes(15);
+
     internal static TimeSpan? GetAutoCheckInterval(UpdateCheckFrequency frequency) => frequency switch
     {
         UpdateCheckFrequency.Daily => TimeSpan.FromHours(24),
@@ -112,7 +114,11 @@ public static class UpdateCheckService
         _ => null
     };
 
-    internal static TimeSpan? GetDelayUntilNextAutoCheck(GeneralConfig general, DateTimeOffset utcNow, bool hasCheckedOnStartup)
+    internal static TimeSpan? GetDelayUntilNextAutoCheck(
+        GeneralConfig general,
+        DateTimeOffset utcNow,
+        bool hasCheckedOnStartup,
+        string? currentVersion = null)
     {
         switch (general.UpdateCheckFrequency)
         {
@@ -124,6 +130,11 @@ public static class UpdateCheckService
             case UpdateCheckFrequency.Weekly:
                 var interval = GetAutoCheckInterval(general.UpdateCheckFrequency)!.Value;
                 if (general.LastUpdateCheckUtc is not { } lastCheck)
+                    return TimeSpan.Zero;
+                if (!string.IsNullOrWhiteSpace(currentVersion) &&
+                    !string.Equals(general.LastUpdateCheckVersion, currentVersion, StringComparison.OrdinalIgnoreCase))
+                    return TimeSpan.Zero;
+                if (lastCheck > utcNow)
                     return TimeSpan.Zero;
                 var elapsed = utcNow - lastCheck;
                 return elapsed >= interval ? TimeSpan.Zero : interval - elapsed;
@@ -161,7 +172,7 @@ public static class UpdateCheckService
             CancelScheduledCheckLocked();
 
             var general = ConfigurationService.Instance.GetCurrent().General;
-            var delay = GetDelayUntilNextAutoCheck(general, UtcNow(), _hasCheckedOnStartup);
+            var delay = GetDelayUntilNextAutoCheck(general, UtcNow(), _hasCheckedOnStartup, EffectiveCurrentVersion);
             if (delay is null)
                 return;
 
@@ -218,9 +229,10 @@ public static class UpdateCheckService
 
         if (shouldReschedule)
         {
-            var nextDelay = GetDelayUntilNextAutoCheck(ConfigurationService.Instance.GetCurrent().General, UtcNow(), _hasCheckedOnStartup);
-            if (nextDelay is { } nd && nd > TimeSpan.Zero)
-                RescheduleAutoCheck(initialDelay: null);
+            var nextDelay = GetDelayUntilNextAutoCheck(
+                ConfigurationService.Instance.GetCurrent().General, UtcNow(), _hasCheckedOnStartup, EffectiveCurrentVersion);
+            if (nextDelay is { } nd)
+                RescheduleAutoCheck(initialDelay: nd > TimeSpan.Zero ? null : FailedCheckRetryDelay);
         }
     }
 
@@ -230,14 +242,13 @@ public static class UpdateCheckService
     public static async Task CheckForUpdatesOnStartupAsync()
     {
         var general = ConfigurationService.Instance.GetCurrent().General;
-        var delay = GetDelayUntilNextAutoCheck(general, UtcNow(), _hasCheckedOnStartup);
+        var delay = GetDelayUntilNextAutoCheck(general, UtcNow(), _hasCheckedOnStartup, EffectiveCurrentVersion);
         if (delay is null || delay.Value > TimeSpan.Zero)
             return;
 
-        if (general.UpdateCheckFrequency == UpdateCheckFrequency.OnStartup)
-            _hasCheckedOnStartup = true;
-
         var state = await CheckNowAsync(userInitiated: false).ConfigureAwait(false);
+        if (general.UpdateCheckFrequency == UpdateCheckFrequency.OnStartup && state != UpdateState.Failed)
+            _hasCheckedOnStartup = true;
         if (state != UpdateState.UpdateAvailable || AvailableRelease is null)
             return;
 
@@ -311,7 +322,11 @@ public static class UpdateCheckService
 
             try
             {
-                ConfigurationService.Instance.ScheduleUpdate(cfg => cfg.General.LastUpdateCheckUtc = UtcNow());
+                ConfigurationService.Instance.ScheduleUpdate(cfg =>
+                {
+                    cfg.General.LastUpdateCheckUtc = UtcNow();
+                    cfg.General.LastUpdateCheckVersion = EffectiveCurrentVersion;
+                });
                 bool reschedule;
                 lock (ScheduleGate) { reschedule = _schedulerActive; }
                 if (reschedule)

@@ -312,4 +312,81 @@ public class UpdateCheckFrequencyTests
             store.Flush();
         }
     }
+
+    [TestMethod]
+    public async Task NewVersionFirstLaunch_ChecksImmediately_AndFailedCheckReschedulesRetry()
+    {
+        var now = new DateTimeOffset(2026, 12, 1, 12, 0, 0, TimeSpan.Zero);
+
+        // First launch of a newly installed version must check immediately even if previous version checked recently.
+        var upgraded = new GeneralConfig
+        {
+            UpdateCheckFrequency = UpdateCheckFrequency.Daily,
+            LastUpdateCheckUtc = now.AddHours(-1),
+            LastUpdateCheckVersion = "3.3.0"
+        };
+        Assert.AreEqual(TimeSpan.Zero, UpdateCheckService.GetDelayUntilNextAutoCheck(upgraded, now, hasCheckedOnStartup: false, currentVersion: "3.3.2"));
+
+        // Future/skewed timestamp must not block automatic checks.
+        var skewed = new GeneralConfig
+        {
+            UpdateCheckFrequency = UpdateCheckFrequency.Daily,
+            LastUpdateCheckUtc = now.AddHours(2),
+            LastUpdateCheckVersion = "3.3.2"
+        };
+        Assert.AreEqual(TimeSpan.Zero, UpdateCheckService.GetDelayUntilNextAutoCheck(skewed, now, hasCheckedOnStartup: false, currentVersion: "3.3.2"));
+
+        // Failed scheduled check must reschedule retry and succeed when network recovers.
+        var store = ConfigurationService.Instance;
+        var originalFreq = store.GetCurrent().General.UpdateCheckFrequency;
+        var originalLastCheck = store.GetCurrent().General.LastUpdateCheckUtc;
+        var originalLastVersion = store.GetCurrent().General.LastUpdateCheckVersion;
+        var originalRetryDelay = UpdateCheckService.FailedCheckRetryDelay;
+        int attempts = 0;
+        var recovered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var lifetime = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        try
+        {
+            UpdateCheckService.FailedCheckRetryDelay = TimeSpan.FromMilliseconds(50);
+            UpdateCheckService.TestUtcNowProvider = () => now;
+            UpdateCheckService.TestCurrentVersionProvider = () => "3.3.0";
+            UpdateCheckService.TestIsGameSessionActiveProvider = () => false;
+            store.Update(c =>
+            {
+                c.General.UpdateCheckFrequency = UpdateCheckFrequency.Daily;
+                c.General.LastUpdateCheckUtc = null;
+                c.General.LastUpdateCheckVersion = null;
+            });
+            store.Flush();
+
+            UpdateCheckService.TestHandlerFactory = () => new StubHttpHandler((_, _) =>
+            {
+                int n = Interlocked.Increment(ref attempts);
+                if (n == 1)
+                    throw new HttpRequestException("Simulated transient offline");
+                recovered.TrySetResult();
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(UpToDateReleaseJson, Encoding.UTF8, "application/json")
+                });
+            });
+
+            UpdateCheckService.StartAutoCheckScheduler(lifetime.Token, TimeSpan.FromMilliseconds(10));
+            var completed = await Task.WhenAny(recovered.Task, Task.Delay(TimeSpan.FromSeconds(5)));
+            Assert.AreSame(recovered.Task, completed, "Failed auto-check should reschedule retry and recover.");
+            Assert.IsGreaterThanOrEqualTo(2, attempts);
+        }
+        finally
+        {
+            UpdateCheckService.FailedCheckRetryDelay = originalRetryDelay;
+            store.Update(c =>
+            {
+                c.General.UpdateCheckFrequency = originalFreq;
+                c.General.LastUpdateCheckUtc = originalLastCheck;
+                c.General.LastUpdateCheckVersion = originalLastVersion;
+            });
+            store.Flush();
+        }
+    }
 }
