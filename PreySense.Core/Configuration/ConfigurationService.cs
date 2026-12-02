@@ -630,19 +630,24 @@ namespace PreySense.Core.Configuration
             _coalesceCts?.Dispose();
             var cts = new CancellationTokenSource();
             _coalesceCts = cts;
+            CancellationToken token = cts.Token;
 
             TimeSpan delay = _coalesceDelay;
-            TimeSpan elapsed = DateTime.UtcNow - _coalesceStartedUtc;
-            if (elapsed + delay > MaxCoalesceDelay)
-                delay = TimeSpan.Zero;
+            TimeSpan remaining = MaxCoalesceDelay - (DateTime.UtcNow - _coalesceStartedUtc);
+            if (delay > remaining)
+                delay = remaining;
 
             _persistLoop = Task.Run(async () =>
             {
                 try
                 {
                     if (delay > TimeSpan.Zero)
-                        await Task.Delay(delay, cts.Token).ConfigureAwait(false);
-                    Flush();
+                        await Task.Delay(delay, token).ConfigureAwait(false);
+                    lock (_gate)
+                    {
+                        if (ReferenceEquals(_coalesceCts, cts))
+                            Flush();
+                    }
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception ex)
