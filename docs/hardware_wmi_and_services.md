@@ -179,6 +179,17 @@ CPU temperature previously evaluated the package MSR fallback before selecting t
 
 On the PHN16S-71, the opt-in `Hardware_MeasureWindowsGpuPowerStateReadLatency` test measured 64 read pairs through the production Windows power-state cache. Uncached reads averaged 0.1160 ms with a P95 of 0.0554 ms. Cache hits averaged 0.0002 ms with a P95 of 0.0002 ms. All pairs returned matching known states. This measures query cost in one desktop session. Measuring device wakeups requires observing a sleep transition independently.
 
+### Tray startup and idle comparison
+
+An elevated PHN16S-71 run on December 2, 2026 compared the published v3.3.2 executable with v3.3.3 commit `986c277`. Both started tray-only from fresh, isolated portable directories. Each run began with Windows reporting NVIDIA D3. The observer read the Windows PnP power property and process counters, without using NVIDIA APIs.
+
+| Build | Windows state across 40 samples | CPU time across the final 25 s | Final private memory | Final working set |
+| --- | --- | --- | --- | --- |
+| v3.3.2 | 2 D0, 38 D3 | 46.9 ms | 92.84 MiB | 163.80 MiB |
+| v3.3.3 | 2 D0, 38 D3 | 0 ms recorded | 94.57 MiB | 163.65 MiB |
+
+The D0 observations occurred around 1.4–2.7 seconds after startup. Both builds returned to D3 and stayed there in the remaining samples. This single run establishes that a brief D0 state was observable during startup. It cannot attribute the transition to a specific startup call or establish that shorter wakes never occur. The process counter recorded no additional CPU time for v3.3.3 in the final window. The run did not measure hardware transaction counts, telemetry freshness, or lighting restoration.
+
 ### EC temperature accuracy
 
 In the PHN16S-71 probe archive, `nativeFanTable.status` describes discovery of Acer's WMI fan-table methods. The separate `liveEcXram` section records the direct EC read. On the test unit, WMI fan-table discovery returned unsupported while two EC table reads matched and WMI reported Balanced before and after capture.
