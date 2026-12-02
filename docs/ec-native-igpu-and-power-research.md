@@ -131,7 +131,7 @@ Disassembly of `ZBJ-KQ EC 1.08` (`B1:9466..9555` CPU, `B3:9285..9372` GPU) and c
 | Below-factory / zero-RPM lead-in | **Physically verified** | Zero-RPM stop ~2.2 s; restart ~6.4 s; startup ~465 RPM. Continuous tracking accurate from ~1.3–2.0k RPM upward; sub-~1.5k non-zero targets may undershoot. Selectable range remains `0..Max` (no PreySense factory floor) |
 | Minimum stable RPM / fan restart | **Physically verified** | Live binary search (full-table override): CPU ≈ 1980 RPM, GPU ≈ 1330 RPM continuous; zero-RPM supported as a discrete stop. Documented for guidance, not as UI clamps |
 | Hybrid absolute Software baseline | **Physically verified** | Zero baseline stages 0..10 + Direct EC Boost for full user absolute RPM (below-factory + zero). Stage 11 max immutable. Direct EC ~0.03 ms vs WMI ~33 ms (~1100×). Caps in `FanHardwareCapabilities` |
-| PSYS / platform PECI staging (`0x08C2`/`0x08C4`/`0x08C6`/`0x05A4`) | **Partially verified** | Writers + RAPL-style packers mapped; MSR `0x65C` did not follow; diagnostics read-only; short-path `0x0763` = PECI client (`0xA0..`); long-path index at `0x0757` still open |
+| PSYS / platform PECI staging (`0x08C2`/`0x08C4`/`0x08C6`/`0x05A4`) | **Partially verified** | Writers + RAPL-style packers mapped; MSR `0x65C` did not follow ACTP; diagnostics read EC staging + host `0x65C`; short-path `0x0763` = PECI client; long-path `0x0757` = routing byte (`0x01`→MSR `0x65C`, not OpenBMC 58/59) |
 | ACTP charger input-current register (`0x05DE`) | **Register path verified** | Live value matches `B1:8178`; electrical watts / sense scaling unproven |
 | Keyboard brightness / timeout sync | **Implemented** | Fn/resume paths improved; software-timeout necessity still under review |
 | Global Mode lighting sync | **Implemented** | Shared Mode palette/brightness for participating devices |
@@ -190,7 +190,7 @@ Gated by `XRAM[0x0A11].0`. Bank-switch trampoline `C:6428` + dispatch table `C:6
 | `B2:E915` | `0x05A4` | `EDEA` then high byte `& 0x1F` @ `0x0221`; zeros follow | **Different** from `0x08C2` — not proven identical to RAPL PL dword |
 | `B2:E939` / `E94D` | CPU `0x0514` / `0x0516` | Same RAPL-style as `0x08C2` | PL1 Tau `0x21`; PL2 Tau `0x00` |
 
-WrPkgConfig transport uses command **`0xA5`** (mailbox build around `B2:E760` / `0x3405..0x340B`). Value packers do not write the mailbox index. Staging `XRAM[0x075B]` is filled with PECI client addresses `0xA0`/`0xA1`/`0xA2`/`0xB0`/`0xB1`/`0xB2`; the short path copies that into `0x0763`. The long path copies `0x0757` → `0x0763` instead — **`0x0757` remains the unresolved index-candidate**. OpenBMC `peci-ioctl.h` platform/PSYS indices **58/59/57/60** stay **hypothesis only**. See `artifacts/ec-research/2026-12-01-psys-peci-mapping.md`.
+WrPkgConfig transport uses command **`0xA5`** (mailbox build around `B2:E760` / `0x3405..0x340B`). Value packers do not write the mailbox index. Staging `XRAM[0x075B]` is filled with PECI client addresses `0xA0`/`0xA1`/`0xA2`/`0xB0`/`0xB1`/`0xB2`; the short path copies that into `0x0763`. When `XRAM[0x0754] == 0xA5`, the long path copies `0x0757` → `0x0763`. **`0x0757` is a descriptor routing/service byte** (MOVC table `0x8300`, stride 15, field `+0x14`): route `0x01` selects an IAMSR-style path embedding MSR **`0x65C`**; `0x9E` redirects via `XRAM[0x08B2]`; dominant table values are `0x16`/`0x12` (exact PCS meaning open). OpenBMC PSYS indices **57–60 are absent** from that primary field and stay hypothesis only. See `artifacts/ec-research/2026-12-01-psys-peci-mapping.md` and `PeciMailboxLayout`.
 
 #### Host / MSR relationship (observed vs hypothesis)
 
@@ -215,12 +215,12 @@ WrPkgConfig transport uses command **`0xA5`** (mailbox build around `B2:E760` / 
 
 | Operation | Current path | Direct EC alternative | Production guidance |
 | :--- | :--- | :--- | :--- |
-| Fan RPM telemetry | `GetGamingSysInfo` WMI (~12 ms) | ERAM `CPUF`/`GPUF` `0x055C`/`0x056A` (~1 ms) | Prefer on verified Predator ERAM; keep WMI fallback |
+| Fan RPM telemetry | `GetGamingSysInfo` WMI (~12 ms) | ERAM `CPUF`/`GPUF` `0x055C`/`0x056A` (~1 ms) | **Production:** Direct EC first; WMI only for missing channels |
 | Software fan boost loop | `SetGamingFanSpeed` WMI (~33 ms) | ERAM `0x0549`/`0x054A` (~0.03 ms) | **Already production** with counters + fallback |
-| CPU/GPU temperatures | `GetGamingSysInfo` WMI | ERAM `CTMP`/`GTMP` `0x0558`/`0x0559` | High-value telemetry replacement on verified ERAM |
-| Extra thermals | WMI / unused | `ETP1/2/4/5/6`, `MTMP` | Diagnostics / optional overlay only; board labels unverified |
+| CPU/GPU temperatures | `GetGamingSysInfo` WMI | ERAM `CTMP`/`GTMP` `0x0558`/`0x0559` | **Production:** CTMP + VGAF-gated GTMP; no WMI temps on verified ERAM |
+| Extra thermals | unused | `ETP1/2/4/5/6`, `MTMP` | Diagnostics / optional overlay only; board labels unverified — **not** a WMI reduction target yet |
 | Fan stage | Indirect | ERAM `0x0555` | Diagnostics / Firmware editor already |
-| ACTP preset | ERAM `0x056D` | + readback `0x05DE` mA | Improve diagnostics/status text to cite charger mA |
+| ACTP preset | ERAM `0x056D` | + readback `0x05DE` | Diagnostics cite staging units (wall amps unproven) |
 | Performance mode / CoolBoost / MUX | Acer WMI / SMI / ACPI | None equivalent | Keep WMI; do not invent EC substitutes |
 | AC/battery source | `GetSystemPowerStatus` | ACPI `_Q20`/`Notify(ACAD/BAT*)` already feed Windows | Prefer existing power broadcast / status APIs over EC polling |
 

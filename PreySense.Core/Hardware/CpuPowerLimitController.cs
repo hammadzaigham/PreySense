@@ -15,6 +15,8 @@ public sealed class CpuPowerLimitController
     public const uint MSR_RAPL_POWER_UNIT   = 0x606;
     public const uint MSR_PKG_POWER_LIMIT   = 0x610;
     public const uint MSR_PKG_ENERGY_STATUS = 0x611;
+    /// <summary>PLATFORM_POWER_LIMIT (PSYS-style host RAPL). Read-only diagnostics correlation with EC staging.</summary>
+    public const uint MSR_PLATFORM_POWER_LIMIT = 0x65C;
 
     // Bit Masks and Constants for MSR 0x610
     public const ulong MSR_610_LOCK_BIT        = 1UL << 63; // PL_LOCK (firmware locked until reset)
@@ -89,32 +91,40 @@ public sealed class CpuPowerLimitController
     /// <summary>
     /// Reads and parses current static CPU power limits from MSR 0x610.
     /// </summary>
-    public PowerLimitsSnapshot ReadMsrPowerLimits()
+    public PowerLimitsSnapshot ReadMsrPowerLimits() => ReadRaplStylePowerLimitMsr(MSR_PKG_POWER_LIMIT);
+
+    /// <summary>
+    /// Reads host PLATFORM_POWER_LIMIT (MSR 0x65C) using the same RAPL bit layout as package PL.
+    /// Diagnostics / research only — does not write and does not imply EC PSYS control.
+    /// </summary>
+    public PowerLimitsSnapshot ReadMsrPlatformPowerLimits() => ReadRaplStylePowerLimitMsr(MSR_PLATFORM_POWER_LIMIT);
+
+    private PowerLimitsSnapshot ReadRaplStylePowerLimitMsr(uint msr)
     {
         if (!_backend.IsInitialized)
             return default;
 
         if (!_backend.ReadMsr(MSR_RAPL_POWER_UNIT, out ulong unitRaw) ||
-            !_backend.ReadMsr(MSR_PKG_POWER_LIMIT, out ulong msr610))
+            !_backend.ReadMsr(msr, out ulong rawMsr))
         {
             return default;
         }
 
         double powerUnit = Math.Pow(2, -(int)(unitRaw & 0xF));
-        bool isLocked = (msr610 & MSR_610_LOCK_BIT) != 0;
+        bool isLocked = (rawMsr & MSR_610_LOCK_BIT) != 0;
 
-        uint pl1Raw = (uint)(msr610 & MSR_610_PL1_POWER_MASK);
-        uint pl2Raw = (uint)((msr610 & MSR_610_PL2_POWER_MASK) >> 32);
+        uint pl1Raw = (uint)(rawMsr & MSR_610_PL1_POWER_MASK);
+        uint pl2Raw = (uint)((rawMsr & MSR_610_PL2_POWER_MASK) >> 32);
 
         int pl1Watts = (int)Math.Round(pl1Raw * powerUnit);
         int pl2Watts = (int)Math.Round(pl2Raw * powerUnit);
 
-        bool pl1En = (msr610 & MSR_610_PL1_ENABLE_BIT) != 0;
-        bool pl1Clamp = (msr610 & MSR_610_PL1_CLAMP_BIT) != 0;
-        byte pl1Tau = (byte)((msr610 & MSR_610_PL1_TIME_MASK) >> (int)MSR_610_PL1_TIME_SHIFT);
+        bool pl1En = (rawMsr & MSR_610_PL1_ENABLE_BIT) != 0;
+        bool pl1Clamp = (rawMsr & MSR_610_PL1_CLAMP_BIT) != 0;
+        byte pl1Tau = (byte)((rawMsr & MSR_610_PL1_TIME_MASK) >> (int)MSR_610_PL1_TIME_SHIFT);
 
-        bool pl2En = (msr610 & MSR_610_PL2_ENABLE_BIT) != 0;
-        bool pl2Clamp = (msr610 & MSR_610_PL2_CLAMP_BIT) != 0;
+        bool pl2En = (rawMsr & MSR_610_PL2_ENABLE_BIT) != 0;
+        bool pl2Clamp = (rawMsr & MSR_610_PL2_CLAMP_BIT) != 0;
 
         return new PowerLimitsSnapshot(
             Success: true,
@@ -126,7 +136,7 @@ public sealed class CpuPowerLimitController
             Pl2Clamped: pl2Clamp,
             Pl1TauRaw: pl1Tau,
             MsrLocked: isLocked,
-            RawMsrValue: msr610);
+            RawMsrValue: rawMsr);
     }
 
     /// <summary>

@@ -35,6 +35,15 @@ only selected GPU fields. NVML is released when no selected field needs it. RAM
 speed is read once, on first selection, because it is static module metadata.
 Power-source automation uses existing Acer events, not telemetry polling.
 
+### Remaining Acer WMI telemetry (v3.3.5)
+
+On verified Predator ERAM, demand-driven telemetry no longer uses
+`GetGamingSysInfo` for CPU/GPU temperatures. The only remaining hot
+`GetGamingSysInfo` path is **fan RPM fallback for channels missing from the
+Direct EC snapshot**. Mode / CoolBoost / MUX / battery-limit commands stay on
+WMI because there is no safe Direct EC substitute. Extra EC thermals (`ETP*`,
+`MTMP`) are diagnostics-only until board labels are verified.
+
 ## Delivery
 
 The shared timer runs lightweight overlay/FPS housekeeping, samples the requested

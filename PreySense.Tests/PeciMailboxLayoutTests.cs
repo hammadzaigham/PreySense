@@ -20,6 +20,23 @@ public class PeciMailboxLayoutTests
     }
 
     [TestMethod]
+    public void LongPath_RouteCode01_TargetsMsr65C()
+    {
+        Assert.IsTrue(PeciMailboxLayout.IsLongWrPkgConfigCommand(0xA5));
+        Assert.IsFalse(PeciMailboxLayout.IsLongWrPkgConfigCommand(0x01));
+        Assert.IsTrue(PeciMailboxLayout.TryExplainLongPathStagingByte(0x01, out string meaning));
+        StringAssert.Contains(meaning, "0x65C");
+        StringAssert.Contains(meaning, "IAMSR");
+    }
+
+    [TestMethod]
+    public void LongPath_RedirectSentinel9E_PointsAt08B2()
+    {
+        Assert.IsTrue(PeciMailboxLayout.TryExplainLongPathStagingByte(0x9E, out string meaning));
+        StringAssert.Contains(meaning, "0x08B2");
+    }
+
+    [TestMethod]
     public void OpenBmcPlatformIndices_RemainHypothesisOnly()
     {
         Assert.IsTrue(PeciMailboxLayout.IsOpenBmcPlatformPsysHypothesisIndex(58));
@@ -27,18 +44,24 @@ public class PeciMailboxLayoutTests
         // Confirmed client addresses must not be mislabeled as OpenBMC PSYS indices.
         Assert.IsFalse(PeciMailboxLayout.IsOpenBmcPlatformPsysHypothesisIndex(0xA0));
         Assert.IsFalse(PeciMailboxLayout.IsOpenBmcPlatformPsysHypothesisIndex(0x01));
+        // Primary descriptor field values are not treated as confirmed PSYS indices.
+        Assert.IsFalse(PeciMailboxLayout.TryExplainLongPathStagingByte(0x16, out string meaning16));
+        StringAssert.Contains(meaning16, "not a confirmed OpenBMC PSYS index");
+        Assert.IsFalse(PeciMailboxLayout.TryExplainLongPathStagingByte(58, out string meaning58));
+        StringAssert.Contains(meaning58, "hypothesis only");
     }
 
     [TestMethod]
     public void MailboxConstants_MatchDisassemblyAnchors()
     {
-        byte cmd = PeciMailboxLayout.WrPkgConfigCommand;
-        ushort mailbox = PeciMailboxLayout.MailboxClientOrIndex;
-        ushort client = PeciMailboxLayout.StagingClientAddress;
-        ushort indexCandidate = PeciMailboxLayout.StagingIndexCandidate;
-        Assert.AreEqual((byte)0xA5, cmd);
-        Assert.AreEqual((ushort)0x0763, mailbox);
-        Assert.AreEqual((ushort)0x075B, client);
-        Assert.AreEqual((ushort)0x0757, indexCandidate);
+        Assert.AreEqual((byte)0xA5, PeciMailboxLayout.WrPkgConfigCommand);
+        Assert.AreEqual((ushort)0x0763, PeciMailboxLayout.MailboxClientOrIndex);
+        Assert.AreEqual((ushort)0x075B, PeciMailboxLayout.StagingClientAddress);
+        Assert.AreEqual((ushort)0x0757, PeciMailboxLayout.StagingIndexCandidate);
+        Assert.AreEqual((ushort)0x0754, PeciMailboxLayout.StagingCommand);
+        Assert.AreEqual((ushort)0x65C, PeciMailboxLayout.PlatformPowerLimitMsr);
+        Assert.AreEqual((ushort)0x8300, PeciMailboxLayout.DescriptorTableBase);
+        Assert.AreEqual((byte)15, PeciMailboxLayout.DescriptorTableStride);
+        Assert.AreEqual((uint)PeciMailboxLayout.PlatformPowerLimitMsr, CpuPowerLimitController.MSR_PLATFORM_POWER_LIMIT);
     }
 }
