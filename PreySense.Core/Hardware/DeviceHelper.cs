@@ -106,22 +106,21 @@ namespace PreySense.Helpers
         /// <summary>Reads Windows-maintained CM_POWER_DATA; does not query the GPU driver.</summary>
         public static int? GetDisplayDevicePowerState(string hardwareIdSubstring)
         {
-            long now = Stopwatch.GetTimestamp();
             lock (PowerStateCacheGate)
             {
+                long now = Stopwatch.GetTimestamp();
                 if (string.Equals(_cachedPowerStateHwId, hardwareIdSubstring, StringComparison.OrdinalIgnoreCase)
                     && now - _cachedPowerStateTicks < PowerStateCacheTicks)
                     return _cachedPowerState;
-            }
 
-            int? state = QueryDisplayDevicePowerState(hardwareIdSubstring);
-            lock (PowerStateCacheGate)
-            {
+                // Serialize cache misses with invalidation so a pre-refresh result
+                // cannot be published after an adapter refresh invalidates it.
+                int? state = QueryDisplayDevicePowerState(hardwareIdSubstring);
                 _cachedPowerStateHwId = hardwareIdSubstring;
                 _cachedPowerState = state;
                 _cachedPowerStateTicks = now;
+                return state;
             }
-            return state;
         }
 
         private static bool ContainsHardwareId(IntPtr devices, ref SP_DEVINFO_DATA info, string hardwareIdSubstring)
