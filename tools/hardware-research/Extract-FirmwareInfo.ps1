@@ -114,17 +114,15 @@ function Find-AsciiPattern {
 function Get-SystemReferenceMetadata {
     $manufacturer = $null
     $model = $null
-    $sku = $null
     $biosVersion = $null
     $biosReleaseDate = $null
     $ecVersion = $null
     $queryStatus = "supported"
 
     try {
-        $cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
+        $cs = Get-CimInstance -ClassName Win32_ComputerSystem -Property Manufacturer, Model -ErrorAction Stop
         $manufacturer = $cs.Manufacturer
         $model = $cs.Model
-        $sku = $cs.SystemSKUNumber
     }
     catch {
         $queryStatus = "partial"
@@ -150,7 +148,6 @@ function Get-SystemReferenceMetadata {
         query_status      = $queryStatus
         manufacturer      = $manufacturer
         model             = $model
-        system_sku        = $sku
         bios_version      = $biosVersion
         bios_release_date = $biosReleaseDate
         ec_version        = $ecVersion

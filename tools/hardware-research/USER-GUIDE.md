@@ -8,7 +8,7 @@ This package does **not** require the PreySense desktop app. It uses built-in Wi
 
 1. Extract this ZIP to a permanent local folder.
 2. Open **Windows PowerShell** or **PowerShell 7**.
-3. Prefer **Run as administrator** for richer Acer WMI / driver / live EC status (standard collection still works without elevation).
+3. Approve the Administrator elevation prompt, or open PowerShell as Administrator first.
 4. Run:
 
 ```powershell
@@ -24,9 +24,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Collect-HardwareReport.ps1
 # Temporarily measure Max fan RPMs, then restore Auto / previous settings
 # Close PreySense and PredatorSense / NitroSense first
 powershell -NoProfile -ExecutionPolicy Bypass -File .\Collect-HardwareReport.ps1 -MeasureFans
-
-# Include raw ACPI table binaries (MSDM/SLIC licensing tables are always excluded)
-powershell -NoProfile -ExecutionPolicy Bypass -File .\Collect-HardwareReport.ps1 -IncludeAcpiBinaries
 ```
 
 ## What you get
@@ -34,9 +31,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Collect-HardwareReport.ps1
 Each run creates:
 
 - `PreySense-HardwareReport-<timestamp>/` with `SUMMARY.md`, JSON capability files, and logs
-- `PreySense-HardwareReport-<timestamp>.zip` companion archive (unless `-NoZip`)
+- `PreySense-HardwareReport-<timestamp>.zip` archive for manual attachment
 
-Review `SUMMARY.md` before sharing.
+Review the archive before sharing. Default collection includes ACPI binaries exposed by Windows (excluding MSDM and SLIC licensing tables).
 
 ## Privacy
 
@@ -50,7 +47,7 @@ No network uploads — nothing leaves your PC unless you attach the report yours
 
 1. Confirm redaction in `SUMMARY.md`.
 2. Open a [Hardware Support Request](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml).
-3. Paste `SUMMARY.md` and optionally attach the ZIP.
+3. Attach the diagnostic ZIP. You can also paste `SUMMARY.md`.
 
 ## Included files
 

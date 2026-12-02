@@ -179,13 +179,6 @@ def extract_report_summary(report: ReportData) -> dict[str, Any]:
         pick(fw_manifest, "system_reference", "model"),
         report.source_name,
     )
-    sku = first_non_empty(
-        pick(hardware, "system", "computerSystem", "systemSkuNumber"),
-        pick(hardware, "system", "sku"),
-        pick(hardware, "system", "system_sku"),
-        pick(hardware, "System", "SKU"),
-        pick(fw_manifest, "system_reference", "system_sku"),
-    )
     motherboard = first_non_empty(
         pick(hardware, "system", "baseboard", "product"),
         pick(hardware, "system", "motherboard"),
@@ -346,7 +339,6 @@ def extract_report_summary(report: ReportData) -> dict[str, Any]:
         "source": report.source_name,
         "system": {
             "model": model,
-            "sku": sku,
             "motherboard": motherboard,
             "bios_version": bios_version,
             "ec_version": ec_version,

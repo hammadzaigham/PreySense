@@ -10,7 +10,7 @@
     PreySenseDriver status.
 
     Outputs a timestamped PreySense-HardwareReport-<timestamp>/ directory and
-    companion .zip archive with sensitive identifiers redacted.
+    one ZIP archive for manual sharing. Requires Administrator privileges.
 
 .PARAMETER OutputRoot
     Parent directory where the timestamped report directory and ZIP archive
@@ -26,8 +26,6 @@
     Maximum seconds to sample fan RPMs when -MeasureFans is specified.
     Defaults to 20 seconds.
 
-.PARAMETER NoZip
-    Skip creating the companion .zip archive.
 #>
 [CmdletBinding()]
 param(
@@ -41,37 +39,12 @@ param(
     [ValidateRange(5, 60)]
     [int]$FanSampleTimeoutSeconds = 20,
 
-    [Parameter()]
-    [switch]$NoZip,
-
-    [Parameter()]
-    [switch]$IncludeAcpiBinaries
+    [Parameter(DontShow)]
+    [switch]$ElevationRequested
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Continue'
-
-$ScriptVersion = '1.0.0'
-$Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$ReportName = "PreySense-HardwareReport-$Timestamp"
-
-if (-not (Test-Path -LiteralPath $OutputRoot)) {
-    New-Item -ItemType Directory -Path $OutputRoot -Force | Out-Null
-}
-$ResolvedOutputRoot = (Resolve-Path -LiteralPath $OutputRoot).Path
-$ReportDir = Join-Path $ResolvedOutputRoot $ReportName
-$ZipPath = "$ReportDir.zip"
-
-$AcpiDir = Join-Path $ReportDir 'acpi'
-$FirmwareDir = Join-Path $ReportDir 'firmware'
-$LogsDir = Join-Path $ReportDir 'logs'
-
-foreach ($dir in @($ReportDir, $AcpiDir, $FirmwareDir, $LogsDir)) {
-    New-Item -ItemType Directory -Path $dir -Force | Out-Null
-}
-
-$LogPath = Join-Path $LogsDir 'collector.log'
-$script:LogEntries = [System.Collections.Generic.List[string]]::new()
 
 #region Redaction & Logging Helpers
 
@@ -184,14 +157,64 @@ function Test-IsAdministrator {
     }
 }
 
+$OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
+if (-not (Test-IsAdministrator)) {
+    if ($ElevationRequested) {
+        throw 'Hardware collection requires an elevated Administrator session.'
+    }
+
+    $hostExe = if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }
+    # Preserve trailing backslashes before the closing native argument quote.
+    $outputArgument = $OutputRoot -replace '(\\+)$', '$1$1'
+    $arguments = "-NoProfile -File `"$PSCommandPath`" -OutputRoot `"$outputArgument`" -ElevationRequested"
+    if ($MeasureFans) {
+        $arguments += " -MeasureFans -FanSampleTimeoutSeconds $FanSampleTimeoutSeconds"
+    }
+    try {
+        $child = Start-Process -FilePath (Join-Path $PSHOME $hostExe) -ArgumentList $arguments -Verb RunAs -Wait -PassThru -ErrorAction Stop
+    }
+    catch {
+        throw "Administrator elevation failed. Approve the Windows UAC prompt or open PowerShell as Administrator and retry. $($_.Exception.Message)"
+    }
+    if ($child.ExitCode -ne 0) {
+        throw "The elevated hardware collector failed (exit code $($child.ExitCode)). Run from an Administrator PowerShell window to see its error output."
+    }
+    Write-Host "Hardware collection complete. Find the report ZIP in $OutputRoot."
+    return
+}
+
+$ScriptVersion = '1.1.0'
+$Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
+$ReportName = "PreySense-HardwareReport-$Timestamp"
+
+if (-not (Test-Path -LiteralPath $OutputRoot)) {
+    New-Item -ItemType Directory -Path $OutputRoot -ErrorAction Stop | Out-Null
+}
+$ResolvedOutputRoot = (Resolve-Path -LiteralPath $OutputRoot).Path
+$ReportDir = Join-Path $ResolvedOutputRoot $ReportName
+$ZipPath = "$ReportDir.zip"
+
+$AcpiDir = Join-Path $ReportDir 'acpi'
+$FirmwareDir = Join-Path $ReportDir 'firmware'
+$LogsDir = Join-Path $ReportDir 'logs'
+
+foreach ($dir in @($ReportDir, $AcpiDir, $FirmwareDir, $LogsDir)) {
+    New-Item -ItemType Directory -Path $dir -ErrorAction Stop | Out-Null
+}
+
+$LogPath = Join-Path $LogsDir 'collector.log'
+$script:LogEntries = [System.Collections.Generic.List[string]]::new()
+
 function Get-SafeCim {
     param(
         [Parameter(Mandatory)][string]$ClassName,
         [string]$Namespace = 'root\cimv2',
-        [string]$Filter = $null
+        [string]$Filter = $null,
+        [string[]]$Property = '*'
     )
     $params = @{
         ClassName   = $ClassName
+        Property    = $Property
         Namespace   = $Namespace
         ErrorAction = 'Stop'
     }
@@ -327,7 +350,7 @@ function Parse-PciIds {
 
 Write-CollectorLog -Level 'INFO' -Message "Starting PreySense hardware research collector v$ScriptVersion (MeasureFans=$($MeasureFans.IsPresent), IsAdmin=$(Test-IsAdministrator))"
 
-$IsAdmin = Test-IsAdministrator
+$IsAdmin = $true
 $Capabilities = [System.Collections.Generic.List[object]]::new()
 
 #region 1. System Identity
@@ -356,18 +379,17 @@ try {
         }
     }
 
-    $cs = Get-SafeCim -ClassName 'Win32_ComputerSystem' | Select-Object -First 1
+    $cs = Get-SafeCim -ClassName 'Win32_ComputerSystem' -Property Manufacturer, Model, SystemFamily, TotalPhysicalMemory | Select-Object -First 1
     if ($cs) {
         $SystemInfo.computerSystem = [ordered]@{
             manufacturer    = $cs.Manufacturer
             model           = $cs.Model
             systemFamily    = $cs.SystemFamily
-            systemSkuNumber = $cs.SystemSKUNumber
             totalPhysicalMemoryBytes = $cs.TotalPhysicalMemory
         }
     }
 
-    $csp = Get-SafeCim -ClassName 'Win32_ComputerSystemProduct' | Select-Object -First 1
+    $csp = Get-SafeCim -ClassName 'Win32_ComputerSystemProduct' -Property Vendor, Name, Version, IdentifyingNumber, UUID | Select-Object -First 1
     if ($csp) {
         Add-SensitiveLiteral -Value $csp.IdentifyingNumber
         Add-SensitiveLiteral -Value $csp.UUID
@@ -375,7 +397,6 @@ try {
             vendor            = $csp.Vendor
             name              = $csp.Name
             version           = $csp.Version
-            skuNumber         = $csp.SKUNumber
             identifyingNumber = '<REDACTED>'
             uuid              = '<REDACTED_UUID>'
         }
@@ -398,7 +419,8 @@ try {
         $ecVer = $null
         if ($null -ne $bios.EmbeddedControllerMajorVersion -and
             $null -ne $bios.EmbeddedControllerMinorVersion -and
-            [int]$bios.EmbeddedControllerMajorVersion -ne 255) {
+            [int]$bios.EmbeddedControllerMajorVersion -ne 255 -and
+            [int]$bios.EmbeddedControllerMinorVersion -ne 255) {
             $ecVer = ('{0}.{1:D2}' -f [int]$bios.EmbeddedControllerMajorVersion, [int]$bios.EmbeddedControllerMinorVersion)
         }
         $SystemInfo.ecVersion = $ecVer
@@ -526,12 +548,10 @@ try {
             if ($null -eq $typeKey) { continue }
 
             $stack = [System.Collections.Generic.Stack[object]]::new()
-            $stack.Push(@{ Key = $typeKey; Path = $tableType })
+            $stack.Push($typeKey)
 
             while ($stack.Count -gt 0) {
-                $item = $stack.Pop()
-                $k = $item.Key
-                $relPath = $item.Path
+                $k = $stack.Pop()
 
                 foreach ($valName in $k.GetValueNames()) {
                     $val = $k.GetValue($valName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
@@ -542,11 +562,12 @@ try {
                         $revision = $val[8]
                         $length = [BitConverter]::ToUInt32($val, 4)
 
-                        if ($IncludeAcpiBinaries) {
-                            $safeFileName = ($relPath -replace '[\\/:*?"<>| ]', '_') + '_' + $exportedCount + '.bin'
-                            $outFile = Join-Path $AcpiDir $safeFileName
-                            [System.IO.File]::WriteAllBytes($outFile, $val)
-                        }
+                        # Check the embedded signature as well as the registry key.
+                        if ($sig -in $SensitiveAcpiTables) { continue }
+                        if ($sig -notmatch '^[A-Z0-9_]{4}$' -or $length -ne $val.Length) { continue }
+
+                        $safeFileName = "${sig}_$exportedCount.bin"
+                        [System.IO.File]::WriteAllBytes((Join-Path $AcpiDir $safeFileName), $val)
                         $exportedCount++
 
                         $AcpiIndex.Add([ordered]@{
@@ -556,7 +577,7 @@ try {
                             revision   = $revision
                             oemId      = $oemId
                             oemTableId = $oemTableId
-                            file       = if ($IncludeAcpiBinaries) { "acpi/$safeFileName" } else { $null }
+                            file       = "acpi/$safeFileName"
                         })
 
                         if ($sig -eq 'DSDT') {
@@ -573,7 +594,7 @@ try {
                 foreach ($subName in $k.GetSubKeyNames()) {
                     $subKey = $k.OpenSubKey($subName)
                     if ($null -ne $subKey) {
-                        $stack.Push(@{ Key = $subKey; Path = "$relPath\$subName" })
+                        $stack.Push($subKey)
                     }
                 }
                 if ($k -ne $typeKey) {
@@ -585,12 +606,8 @@ try {
         $acpiRoot.Dispose()
 
         Write-SafeJson -Data $AcpiIndex -Path (Join-Path $AcpiDir 'acpi-index.json')
-        $acpiDetail = if ($IncludeAcpiBinaries) {
-            "Indexed $exportedCount ACPI tables and exported raw unredacted binaries (MSDM/SLIC excluded)"
-        } else {
-            "Indexed $exportedCount ACPI tables (raw binaries omitted; pass -IncludeAcpiBinaries to export unredacted tables)"
-        }
-        $Capabilities.Add((New-ProbeResult -Name 'AcpiTables' -Status 'supported' -Detail $acpiDetail -Source 'HKLM\HARDWARE\ACPI'))
+        $acpiStatus = if ($exportedCount -gt 0) { 'supported' } else { 'unavailable' }
+        $Capabilities.Add((New-ProbeResult -Name 'AcpiTables' -Status $acpiStatus -Detail "Exported $exportedCount ACPI binaries (MSDM/SLIC excluded)" -Source 'HKLM\HARDWARE\ACPI'))
         Write-CollectorLog -Level 'INFO' -Message "Exported $exportedCount ACPI tables."
     }
 }
@@ -895,7 +912,7 @@ if ($MeasureFans) {
                     'timeout_peak'
                 }
                 $FansReport.maxFanMeasurement.stabilized = $stabilized
-                $FansReport.maxFanMeasurement.samples = @($samples)
+                $FansReport.maxFanMeasurement.samples = $samples.ToArray()
                 $FansReport.maxFanMeasurement.stabilizedCpuRpm = if ($stabilized -and $validCpu.Count -gt 0) { $validCpu[-1] } else { $null }
                 $FansReport.maxFanMeasurement.stabilizedGpuRpm = if ($stabilized -and $validGpu.Count -gt 0) { $validGpu[-1] } else { $null }
                 $FansReport.maxFanMeasurement.peakCpuRpm = if ($validCpu.Count -gt 0) { ($validCpu | Measure-Object -Maximum).Maximum } else { $null }
@@ -1093,9 +1110,8 @@ try {
     $hasNvidia = @($GpuReport.adapters | Where-Object { $_.vendorId -eq '10DE' -or $_.name -match 'NVIDIA' }).Count -gt 0
     if ($hasNvidia) {
         $smiPath = @(
-            'nvidia-smi.exe',
-            'C:\Windows\System32\nvidia-smi.exe',
-            'C:\Program Files\NVIDIA Corporation\NVSMI\nvidia-smi.exe'
+            (Join-Path ([Environment]::SystemDirectory) 'nvidia-smi.exe'),
+            (Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'NVIDIA Corporation\NVSMI\nvidia-smi.exe')
         ) | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue } | Select-Object -First 1
 
         if ($smiPath) {
@@ -1215,6 +1231,14 @@ public static class DisplayModeProbe {
         public uint dmPelsHeight;
         public uint dmDisplayFlags;
         public uint dmDisplayFrequency;
+        public uint dmICMMethod;
+        public uint dmICMIntent;
+        public uint dmMediaType;
+        public uint dmDitherType;
+        public uint dmReserved1;
+        public uint dmReserved2;
+        public uint dmPanningWidth;
+        public uint dmPanningHeight;
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -1241,7 +1265,8 @@ public static class DisplayModeProbe {
         Add-Type -TypeDefinition $displayHelperType -ErrorAction Stop
     }
     $DisplayReport.displayModes = @([DisplayModeProbe]::GetModes())
-    $Capabilities.Add((New-ProbeResult -Name 'DisplayEdidAndRefreshRates' -Status 'supported' -Detail "Monitors: $($DisplayReport.monitors.Count), Modes: $($DisplayReport.displayModes.Count)" -Source 'root\wmi:WmiMonitor*, user32:EnumDisplaySettings'))
+    $displayStatus = if ($DisplayReport.monitors.Count -or $DisplayReport.displayModes.Count) { 'supported' } else { 'unavailable' }
+    $Capabilities.Add((New-ProbeResult -Name 'DisplayEdidAndRefreshRates' -Status $displayStatus -Detail "Monitors: $($DisplayReport.monitors.Count), Modes: $($DisplayReport.displayModes.Count)" -Source 'root\wmi:WmiMonitor*, user32:EnumDisplaySettings'))
 }
 catch {
     Write-CollectorLog -Level 'ERROR' -Message "Display collection failed: $($_.Exception.Message)"
@@ -1345,6 +1370,21 @@ catch {
 
 #endregion
 
+# Inventory USB-C connector and AC adapter devices using hardware IDs only.
+$PowerInput = [ordered]@{ status = 'unavailable'; devices = @() }
+try {
+    $powerDevices = @(Get-SafeCim -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE 'ACPI\\PNP0C0A%' OR PNPDeviceID LIKE 'ACPI\\ACPI0003%' OR Service LIKE 'Ucm%' OR Name LIKE '%UCSI%'")
+    $PowerInput.devices = @($powerDevices | ForEach-Object {
+        [ordered]@{ name = $_.Name; service = $_.Service; status = $_.Status; hardwareId = @($_.HardwareID) }
+    })
+    if ($PowerInput.devices.Count) { $PowerInput.status = 'supported' }
+    $Capabilities.Add((New-ProbeResult -Name 'PowerInputInterfaces' -Status $PowerInput.status -Detail "USB-C and ACPI power interface devices: $($PowerInput.devices.Count)" -Source 'Win32_PnPEntity'))
+}
+catch {
+    $PowerInput.status = 'failed'
+    $Capabilities.Add((New-ProbeResult -Name 'PowerInputInterfaces' -Status 'failed' -Detail 'Power input interface inventory failed' -Source 'Win32_PnPEntity' -Error $_.Exception.Message))
+}
+
 #region 10. Optional Extract-FirmwareInfo.ps1 Invocation
 
 $FirmwareReport = [ordered]@{
@@ -1391,6 +1431,7 @@ $HardwareJson = [ordered]@{
     ecDiscovery      = $EcDiscovery
     keyboardLighting = $KeyboardLighting
     battery          = $BatteryReport
+    powerInput       = $PowerInput
     pciDevices       = $PciDevices
 }
 
@@ -1599,7 +1640,7 @@ public static class PreySenseEcProbe
                 $decodedObj = [ordered]@{
                     maxCpuRpm = $stages[11].cpuTargetRpm
                     maxGpuRpm = $stages[11].gpuTargetRpm
-                    stages    = @($stages)
+                    stages    = $stages.ToArray()
                 }
             }
         }
@@ -1641,6 +1682,7 @@ $capRows = ($Capabilities | ForEach-Object {
 $gpuNames = ($GpuReport.adapters | ForEach-Object { "- $($_.name) (VEN_$($_.vendorId) DEV_$($_.deviceId), Driver $($_.driverVersion))" }) -join "`n"
 $cpuNames = ($CpuReport.processors | ForEach-Object { "- $($_.name) ($($_.numberOfCores)C/$($_.numberOfLogicalProcessors)T)" }) -join "`n"
 
+$productName = if ($SystemInfo.product) { $SystemInfo.product.name }
 $SummaryMd = @"
 # PreySense Hardware Research Report
 
@@ -1648,7 +1690,7 @@ $SummaryMd = @"
 - **Collector Version**: $ScriptVersion
 - **Elevated (Admin)**: $IsAdmin
 - **System Model**: $($SystemInfo.computerSystem.model) ($($SystemInfo.computerSystem.manufacturer))
-- **Product / SKU**: $($SystemInfo.product.name) / $($SystemInfo.computerSystem.systemSkuNumber)
+- **Product**: $productName
 - **Motherboard**: $($SystemInfo.baseBoard.manufacturer) $($SystemInfo.baseBoard.product) ($($SystemInfo.baseBoard.version))
 - **BIOS / EC**: $($SystemInfo.bios.smbiosBiosVersion) ($($SystemInfo.bios.releaseDate)) / EC $($SystemInfo.ecVersion)
 - **OS**: $($SystemInfo.os.caption) ($($SystemInfo.os.version), Build $($SystemInfo.os.buildNumber))
@@ -1681,15 +1723,10 @@ $capRows
 Write-CollectorLog -Level 'INFO' -Message 'Collection complete.'
 [System.IO.File]::WriteAllLines($LogPath, $script:LogEntries, [System.Text.UTF8Encoding]::new($false))
 
-if (-not $NoZip) {
-    if (Test-Path -LiteralPath $ZipPath) {
-        Remove-Item -LiteralPath $ZipPath -Force
-    }
-    Compress-Archive -Path $ReportDir -DestinationPath $ZipPath -CompressionLevel Optimal -Force
-}
+Compress-Archive -LiteralPath $ReportDir -DestinationPath $ZipPath -CompressionLevel Optimal -ErrorAction Stop
 
 [PSCustomObject]@{
     ReportDirectory = $ReportDir
-    ZipArchive      = if ($NoZip) { $null } else { $ZipPath }
+    ZipArchive      = $ZipPath
     Capabilities    = $Capabilities.Count
 }

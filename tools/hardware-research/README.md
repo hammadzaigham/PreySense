@@ -15,12 +15,9 @@ powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-Hardw
 
 # Optional: measure stabilized Max fan RPMs (close PreySense/PredatorSense first; uses 0x820009 Max and restores 0x410009 Auto)
 powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1 -MeasureFans
-
-# Optional: include raw unredacted ACPI table binaries (MSDM/SLIC are always excluded)
-powershell -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1 -IncludeAcpiBinaries
 ```
 
-> **Note:** Running as Administrator is optional, though some `root\wmi` Acer Gaming WMI queries, `PreySenseDriver` inspection, and read-only `liveEcXram` (`0x054E` / `0x0800..0x0883`) collection may report richer status when elevated. Raw ACPI binaries are omitted by default because they are not text-redacted.
+The collector requires Administrator privileges and requests elevation through UAC. The default run includes ACPI binaries exposed by Windows, excluding licensing tables, and always creates one ZIP for manual sharing.
 
 ## Capability Status Taxonomy
 
@@ -43,7 +40,7 @@ Human-readable overview of system identity, CPU/GPU summary, capability matrix, 
 | Section / Field | Source | Research Purpose |
 | --- | --- | --- |
 | `system.os` | `Win32_OperatingSystem` | Identify Windows version, build, and architecture for driver/OS compatibility. |
-| `system.computerSystem` | `Win32_ComputerSystem` | Exact Acer model, manufacturer, SKU, family, and RAM capacity. |
+| `system.computerSystem` | `Win32_ComputerSystem` | Exact Acer model, manufacturer, family, RAM capacity. |
 | `system.product` | `Win32_ComputerSystemProduct` | Product name and version (`identifyingNumber` and `uuid` redacted). |
 | `system.baseBoard` | `Win32_BaseBoard` | Motherboard/platform board ID and revision (`serialNumber` redacted). |
 | `system.bios` / `system.ecVersion` | `Win32_BIOS` | SMBIOS BIOS version, release date, and EC major.minor version (`serialNumber` redacted). |
@@ -52,6 +49,7 @@ Human-readable overview of system identity, CPU/GPU summary, capability matrix, 
 | `ecDiscovery.dsdtEcMarkers` | ASCII scan of extracted `DSDT` | Detect ACPI EC/WMI/NVPCF tokens (`PNP0C09`, `WMID`, `APGE`, `NVPCF`, etc.). |
 | `keyboardLighting` | `Win32_PnPEntity` (`HID\*`) | Identify RGB keyboard/logo HID controllers (`0x048D`, `1025174B`, `0x04F2`, `0x0B05`). |
 | `battery` | `Win32_Battery`, `root\wmi:Battery*`, `root\wmi:BatteryControl` | Design capacity, full-charge capacity, cycle count, chemistry, and Acer 80% charge-limit WMI support (`serialNumber`/`uniqueId` redacted). |
+| `powerInput` | `Win32_PnPEntity` | USB-C connector manager, UCSI and ACPI adapter interfaces and hardware IDs. Negotiated voltage and current are available in in-app Hardware Diagnostics on supported models. |
 | `pciDevices` | `Win32_PnPEntity` (`PCI\*`) | Full PCI vendor, device, subsystem, and revision IDs for chipset, bridges, and controllers. |
 
 ### `capabilities.json`

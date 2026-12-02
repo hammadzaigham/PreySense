@@ -22,7 +22,7 @@ body:
     id: laptop_model
     attributes:
       label: Laptop Model
-      description: Exact Acer Predator model name/SKU (e.g. from PredatorSense, msinfo32, or the bottom label).
+      description: Exact Acer Predator model name (e.g. from PredatorSense, msinfo32, or the bottom label).
       placeholder: "e.g. PHN16S-71, PHN16-71, PHN16-73"
     validations:
       required: true
