@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 import zipfile
 from dataclasses import dataclass, field
@@ -171,6 +172,24 @@ def capabilities_map(capabilities: Any) -> dict[str, str]:
             if isinstance(item, dict) and item.get("name"):
                 result[str(item["name"]).lower()] = str(item.get("status", "unknown"))
     return result
+
+
+def enforced_gpu_limits(gpu: Any) -> dict[int, float]:
+    reading = pick(gpu, "nvidiaSmi", "enforcedPowerLimit", default={})
+    if pick(reading, "status") != "queried":
+        return {}
+    rows = pick(reading, "data", default=[])
+    # PowerShell may serialize a single GPU row as a scalar.
+    if isinstance(rows, str):
+        rows = [rows]
+    if not isinstance(rows, list):
+        return {}
+    limits = {}
+    for row in rows:
+        match = re.fullmatch(r"\s*([0-9]{1,3})\s*,\s*([0-9]{1,5}(?:\.[0-9]{1,6})?)\s*", row) if isinstance(row, str) else None
+        if match:
+            limits[int(match[1])] = float(match[2])
+    return limits
 
 
 def compare_compass_fan_snapshots(
@@ -352,6 +371,7 @@ def extract_report_summary(report: ReportData) -> dict[str, Any]:
         pick(capabilities, "cpu_power_limits"),
     )
     gpu_tuning = first_non_empty(
+        cap_map.get("gpupoweranddynamicboost"),
         cap_map.get("gpupowerandvbios"),
         cap_map.get("gpupowerlimits"),
         pick(gpu, "tuning"),
@@ -429,6 +449,7 @@ def extract_report_summary(report: ReportData) -> dict[str, Any]:
             "acer_wmi_classes": sorted(set(wmi_class_names)),
             "cpu_tuning": summarize_status_value(cpu_tuning),
             "gpu_tuning": summarize_status_value(gpu_tuning),
+            "gpu_enforced_limits_watts": enforced_gpu_limits(gpu),
             "mux_dds": summarize_status_value(mux_dds),
             "keyboard_rgb": summarize_status_value(keyboard_rgb),
             "preysense_driver": summarize_status_value(driver_status),
@@ -503,17 +524,21 @@ def render_markdown(summaries: list[dict[str, Any]]) -> str:
     # 3. WMI & Tuning Mechanisms
     lines.append("## 3. WMI Capabilities & Tuning Mechanisms")
     lines.append("")
-    lines.append("| Report | Model | Acer WMI Classes | CPU Tuning | GPU Tuning | MUX / DDS | Keyboard RGB | PreySenseDriver |")
-    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- |")
+    lines.append("| Report | Model | Acer WMI Classes | CPU Tuning | GPU Tuning | GPU Enforced Limit | MUX / DDS | Keyboard RGB | PreySenseDriver |")
+    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for s in summaries:
         wt = s["wmi_and_tuning"]
         lines.append(
-            "| {src} | {model} | {wmi} | {cpu} | {gpu} | {mux} | {rgb} | {drv} |".format(
+            "| {src} | {model} | {wmi} | {cpu} | {gpu} | {enforced} | {mux} | {rgb} | {drv} |".format(
                 src=fmt_cell(s["source"]),
                 model=fmt_cell(s["system"]["model"]),
                 wmi=fmt_cell(wt["acer_wmi_classes"]),
                 cpu=fmt_cell(wt["cpu_tuning"]),
                 gpu=fmt_cell(wt["gpu_tuning"]),
+                enforced=fmt_cell([
+                    f"GPU {index}: {watts:g} W"
+                    for index, watts in sorted(wt["gpu_enforced_limits_watts"].items())
+                ]),
                 mux=fmt_cell(wt["mux_dds"]),
                 rgb=fmt_cell(wt["keyboard_rgb"]),
                 drv=fmt_cell(wt["preysense_driver"]),

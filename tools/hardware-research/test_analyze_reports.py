@@ -6,10 +6,19 @@ from analyze_reports import compass_mode_evidence
 from pathlib import Path
 from zipfile import ZipFile
 
-from analyze_reports import ReportData, compare_compass_fan_snapshots, extract_report_summary, load_report
+from analyze_reports import ReportData, compare_compass_fan_snapshots, enforced_gpu_limits, extract_report_summary, load_report
 
 
 class ReportCompatibilityTests(unittest.TestCase):
+    def test_gpu_enforced_limit_does_not_infer_values_from_other_fields(self):
+        nvidia = {"data": ["RTX 4060, 95-07-26-00-26, 621.47, 80.00, 5.00, 140.00, P5"]}
+        gpu = {"nvidiaSmi": nvidia}
+        self.assertEqual(enforced_gpu_limits(gpu), {})
+        nvidia["enforcedPowerLimit"] = {"status": "queried", "data": "0, 71.28"}
+        self.assertEqual(enforced_gpu_limits(gpu), {0: 71.28})
+        nvidia["enforcedPowerLimit"]["data"] = ["0, [N/A]", "1, 80.00", "malformed"]
+        self.assertEqual(enforced_gpu_limits(gpu), {1: 80.0})
+
     def test_compass_mode_evidence_keeps_conflicts_and_omits_unpaired_captures(self):
         snapshots = [
             {"stable_wmi_mode": "0x04", "reported_fanm_mode": 0x12},
