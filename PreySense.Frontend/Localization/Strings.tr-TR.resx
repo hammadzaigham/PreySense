@@ -1459,9 +1459,6 @@
   <data name="Factory_Reference_At_N_0" xml:space="preserve">
     <value>{0}°C fabrika referansı</value>
   </data>
-  <data name="Measure_Fan_RPM" xml:space="preserve">
-    <value>Fan RPM Ölç</value>
-  </data>
   <data name="CoolBoost" xml:space="preserve">
     <value>CoolBoost</value>
   </data>
@@ -1944,5 +1941,8 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   </data>
   <data name="Native_Falling_Temperature" xml:space="preserve">
     <value>Düşme</value>
+  </data>
+  <data name="GPU_Fan_Boost" xml:space="preserve">
+    <value>GPU Fan Takviyesi</value>
   </data>
 </root>

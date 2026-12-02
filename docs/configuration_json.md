@@ -9,6 +9,7 @@ Files use `"SchemaVersion": 4`. Supported upgrade baseline is public **v3.1.6** 
 SchemaVersion **4** changes relative to public v3.2.0 / v3.3.0:
 
 - `Fans` stores global `CustomMethod` (`0` = Software, `1` = NativeEc / Firmware), `InterpolationMode` (`1` = Linear; legacy Software `0` = Stepped configurations migrate to Linear while preserving all curve points), `HysteresisCelsius` (UI `0–5`, default `3`; saved values up to `126` preserved), and `DecreaseDelaySeconds` (UI `0–5`, default `0`; saved values up to `30` preserved). Migrating earlier v3.3.0 / v4 files lifts those per-mode settings to `Fans` and removes the per-mode duplicates.
+- WMI-only Custom profiles store explicitly saved `WmiCpuBoostPercent` and `WmiGpuBoostPercent`. Older curve-only profiles use Auto on WMI-only systems until boost values are saved. Stored curves remain available on verified EC hardware.
 - Each mode can store `SoftwareCoolingPoints` with independent `CpuTempC` and `GpuTempC` thresholds and a shared `CoolingPercent`. Existing Software profiles keep their independent point arrays and runtime behavior until explicitly edited in the unified editor. Firmware continues to persist the native stage records, including advanced asymmetric RPM targets.
 - `Fans` per-mode profiles (`Quiet`, `Eco`, `Balanced`, `Performance`, `Turbo`) store `ControlMode` (`0` = Auto, `1` = Max, `2` = Custom), independent Software `CpuPoints` and `GpuPoints` (up to **10** control points per fan with `TempC`, `BoostPercent`, and optional `TargetRpm` for absolute Software curves), and Firmware `UnifiedNativePoints` / `NativeStages` (up to **10** user-editable stages plus internal Stage 0 lead-in and immutable Stage 11 max-speed protection). Curves with more than 10 points are deterministically reduced on load/migration while preserving endpoints.
 - `Fans.UseSlider` and Slider mode (`ManualCpuBoostPercent` / `ManualGpuBoostPercent`) are removed.
@@ -65,7 +66,7 @@ Game profiles store `ApplyFanOverride` (default `false`, inheriting the selected
 
 ## Fan maximum RPM & calibration
 
-`Fans.Calibration` stores `CpuMeasuredMaxRpm` and `GpuMeasuredMaxRpm` measured via **Measure Fan RPM**, alongside `Model`, `BiosVersion`, `EcVersion`, and `MeasuredAtUtc`. Measurements are ignored if the laptop's model, BIOS, or EC identity no longer matches. On laptops with a verified factory reference (`PHN16S-71` EC `1.08`), measured maximums also disambiguate hardware fan-table variants.
+`Fans.Calibration` stores `CpuMeasuredMaxRpm` and `GpuMeasuredMaxRpm` recorded by previous versions, alongside `Model`, `BiosVersion`, `EcVersion`, and `MeasuredAtUtc`. Measurements are ignored if the laptop's model, BIOS, or EC identity no longer matches. On laptops with a verified factory reference (`PHN16S-71` EC `1.08`), measured maximums also disambiguate hardware fan-table variants.
 
 ## USB power-off charging
 

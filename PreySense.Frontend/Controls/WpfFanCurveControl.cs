@@ -690,6 +690,15 @@ public sealed class WpfFanCurveControl : FrameworkElement
         if (IsMouseCaptured) ReleaseMouseCapture();
     }
 
+    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseRightButtonUp(e);
+        int index = HitPoint(e.GetPosition(this));
+        if (index < (LockFirstPointAtZero ? 1 : 0) || PointCount <= 1) return;
+        PointRemoveRequested?.Invoke(this, index);
+        e.Handled = true;
+    }
+
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);

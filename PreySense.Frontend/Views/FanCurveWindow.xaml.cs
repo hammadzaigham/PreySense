@@ -45,7 +45,6 @@ public partial class FanCurveWindow : Window
     private bool _gpu, _loading, _applying;
     private FanCurveProfile _profile = new();
     private MainViewModel? _subscribedVm;
-    private System.Threading.CancellationTokenSource? _calibrationCts;
     private MainViewModel? Vm => DataContext as MainViewModel;
 
     public FanCurveWindow()
@@ -80,7 +79,6 @@ public partial class FanCurveWindow : Window
         };
         Closing += (_, _) =>
         {
-            _calibrationCts?.Cancel();
         };
         Closed += (_, _) =>
         {
@@ -225,7 +223,12 @@ public partial class FanCurveWindow : Window
         }
         AutoOption.IsChecked = _profile.ControlMode == FanControlMode.Auto;
         MaxOption.IsChecked = _profile.ControlMode == FanControlMode.Max;
-        CustomOption.IsChecked = _profile.ControlMode == FanControlMode.Custom;
+        bool customAvailable = Vm is null || Vm.SupportsFanCurves || Vm.SupportsFanBoostSliders;
+        CustomOption.IsChecked = customAvailable && _profile.ControlMode == FanControlMode.Custom;
+        if (!customAvailable && _profile.ControlMode == FanControlMode.Custom)
+            AutoOption.IsChecked = true;
+        WmiCpuBoost.Value = Math.Clamp(_profile.WmiCpuBoostPercent ?? 0, 0, 100);
+        WmiGpuBoost.Value = Math.Clamp(_profile.WmiGpuBoostPercent ?? 0, 0, 100);
         bool nativeSupported = Vm?.IsNativeFanTableSupported == true;
         bool isNative = nativeSupported && _profile.CustomMethod == CustomFanControlMethod.NativeEc;
         if (SoftwareMethodOption is not null) SoftwareMethodOption.IsChecked = !isNative;
@@ -372,7 +375,6 @@ public partial class FanCurveWindow : Window
             ? temperature => table.EstimateTargetRpmAtTemperature(temperature,
                 FanCurveFollower.EvaluateCoolingDemandAtTemperature(_softwarePoints, temperature, _gpu), _gpu)
             : null;
-        CurveLegendRow.Visibility = table is not null ? Visibility.Visible : Visibility.Collapsed;
         Curve.ToolTip = _profile.SoftwareCoolingPoints is null
             ? LocalizationService.Get("Software_Legacy_Cooling_Note")
             : null;
@@ -449,7 +451,6 @@ public partial class FanCurveWindow : Window
         SaveDraft();
     }
 
-    private void RemovePoint_Click(object sender, RoutedEventArgs e) => RemoveControlPoint(Curve.SelectedIndex);
 
     private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
@@ -505,20 +506,38 @@ public partial class FanCurveWindow : Window
         finally { SetApplying(false); }
     }
 
+    private void WmiBoost_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loading || _applying || Vm?.SupportsFanBoostSliders != true || CustomOption.IsChecked != true) return;
+        CaptureWmiBoost();
+        SaveDraft();
+    }
+
+    private void CaptureWmiBoost()
+    {
+        _profile.WmiCpuBoostPercent = (int)Math.Round(WmiCpuBoost.Value);
+        _profile.WmiGpuBoostPercent = (int)Math.Round(WmiGpuBoost.Value);
+    }
+
     private void UpdateEditor()
     {
         if (CurveEditor == null) return;
         bool isCustom = CustomOption.IsChecked == true;
         bool nativeSupported = Vm?.IsNativeFanTableSupported == true;
+        bool curves = Vm is null || Vm.SupportsFanCurves;
+        bool sliders = Vm?.SupportsFanBoostSliders == true;
+        CustomOption.Visibility = curves || sliders ? Visibility.Visible : Visibility.Collapsed;
         bool isNative = nativeSupported && _profile.CustomMethod == CustomFanControlMethod.NativeEc;
+        WmiBoostEditor.Visibility = isCustom && sliders ? Visibility.Visible : Visibility.Collapsed;
+        WmiBoostEditor.IsEnabled = !_applying;
         if (CustomContent != null)
             CustomContent.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
         if (CustomMethodRow != null)
             CustomMethodRow.Visibility = nativeSupported ? Visibility.Visible : Visibility.Collapsed;
         if (FanTabs != null)
-            FanTabs.Visibility = isCustom && !isNative ? Visibility.Visible : Visibility.Collapsed;
-        CurveEditor.Visibility = isCustom && !isNative ? Visibility.Visible : Visibility.Collapsed;
-        CurveEditor.IsEnabled = isCustom && !isNative && !_applying;
+            FanTabs.Visibility = isCustom && curves && !isNative ? Visibility.Visible : Visibility.Collapsed;
+        CurveEditor.Visibility = isCustom && curves && !isNative ? Visibility.Visible : Visibility.Collapsed;
+        CurveEditor.IsEnabled = isCustom && curves && !isNative && !_applying;
         if (NativeEcEditor != null)
         {
             NativeEcEditor.Visibility = isCustom && isNative ? Visibility.Visible : Visibility.Collapsed;
@@ -526,15 +545,8 @@ public partial class FanCurveWindow : Window
         }
         if (SoftwareCurveSettingsPanel != null)
         {
-            SoftwareCurveSettingsPanel.Visibility = !isNative ? Visibility.Visible : Visibility.Collapsed;
-            SoftwareCurveSettingsPanel.IsEnabled = !isNative && !_applying;
-        }
-        if (RemovePointButton != null)
-            RemovePointButton.IsEnabled = isCustom && !isNative && !_applying && Curve.SelectedIndex > 0 && _softwarePoints.Count > 1;
-        if (MeasureFanRpmGrid != null)
-        {
-            bool hasVerified = Vm?.GetFanReferenceResolution().HasVerifiedReference == true;
-            MeasureFanRpmGrid.Visibility = hasVerified ? Visibility.Collapsed : Visibility.Visible;
+            SoftwareCurveSettingsPanel.Visibility = curves && !isNative ? Visibility.Visible : Visibility.Collapsed;
+            SoftwareCurveSettingsPanel.IsEnabled = curves && !isNative && !_applying;
         }
         bool showFooter = isCustom;
         if (FooterSurface != null)
@@ -618,7 +630,12 @@ public partial class FanCurveWindow : Window
         var updated = _profile.Copy();
         updated.ControlMode = _profile.ControlMode;
         updated.CustomMethod = _profile.CustomMethod;
-        if (updated.CustomMethod == CustomFanControlMethod.NativeEc)
+        if (Vm?.SupportsFanBoostSliders == true)
+        {
+            updated.WmiCpuBoostPercent = 0;
+            updated.WmiGpuBoostPercent = 0;
+        }
+        else if (updated.CustomMethod == CustomFanControlMethod.NativeEc)
         {
             updated.NativeStages = defaultProfile.NativeStages;
             updated.UnifiedNativePoints = defaultProfile.UnifiedNativePoints;
@@ -683,7 +700,7 @@ public partial class FanCurveWindow : Window
         var snapshots = _drafts.Select(entry => (entry.Key, Profile: entry.Value.Copy())).ToArray();
         foreach (var (mode, profile) in snapshots)
         {
-            if (profile.ControlMode == FanControlMode.Custom &&
+            if (vm.IsNativeFanTableSupported && profile.ControlMode == FanControlMode.Custom &&
                 profile.CustomMethod == CustomFanControlMethod.NativeEc &&
                 vm.TryGetFactoryFanTable(mode) is { } factory &&
                 !NativeEcFanTableController.TryEncodeNativeStages(profile.NativeStages, factory, out _, out string? validationError))
@@ -704,6 +721,8 @@ public partial class FanCurveWindow : Window
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
         if (_applying) return;
+        if (Vm?.SupportsFanBoostSliders == true && CustomOption.IsChecked == true)
+            CaptureWmiBoost();
         SetApplying(true);
         try { await SaveAllAsync(); }
         catch (Exception ex) { ReportFailure(ex); }
@@ -728,31 +747,6 @@ public partial class FanCurveWindow : Window
         ApplyGlobalFanSettingsToDrafts();
         SaveDraft();
         UpdateEditor();
-    }
-
-    private async void MeasureFanRpm_Click(object sender, RoutedEventArgs e)
-    {
-        if (Vm is not { } vm) return;
-        if (_calibrationCts is not null)
-        {
-            _calibrationCts.Cancel();
-            return;
-        }
-
-        _calibrationCts = new System.Threading.CancellationTokenSource();
-        MeasureFanRpmButton.Content = LocalizationService.Get("Cancel");
-        try
-        {
-            var result = await vm.MeasureFanMaxRpmAsync(_calibrationCts.Token);
-            if (result.Success)
-                SyncCurve();
-        }
-        finally
-        {
-            _calibrationCts.Dispose();
-            _calibrationCts = null;
-            MeasureFanRpmButton.Content = LocalizationService.Get("Measure_Fan_RPM");
-        }
     }
 
 }

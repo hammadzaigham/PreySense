@@ -61,25 +61,17 @@
                             SelectionChanged="FanTab_Changed" AutomationProperties.AutomationId="Fans.FanTabs"/>
 
                         <StackPanel x:Name="CurveEditor">
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,4">
-                                <StackPanel x:Name="CurveLegendRow" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0" Visibility="Collapsed">
-                                    <Line X1="0" Y1="6" X2="14" Y2="6" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.5" StrokeDashArray="3,2" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                    <TextBlock Text="{loc:Translate Factory}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
-                                    <Line X1="0" Y1="6" X2="14" Y2="6" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                    <TextBlock Text="{loc:Translate Custom}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                                </StackPanel>
-                                <Button x:Name="RemovePointButton" Click="RemovePoint_Click"
-                                        Style="{DynamicResource WindowFooterButtonStyle}" Width="28" Height="28" Padding="0" Margin="0" VerticalAlignment="Center"
-                                        ToolTip="{loc:Translate Remove_Point}"
-                                        AutomationProperties.Name="{loc:Translate Remove_Point}"
-                                        AutomationProperties.AutomationId="Fans.RemovePointButton"
-                                        IsEnabled="False">
-                                    <controls:ThemedIcon Data="{StaticResource Lucide.Minus}" Width="14" Height="14"/>
-                                </Button>
-                            </StackPanel>
                             <controls:WpfFanCurveControl x:Name="Curve" Height="360"/>
                         </StackPanel>
 
+                        <StackPanel x:Name="WmiBoostEditor" Visibility="Collapsed">
+                            <controls:SettingSliderRow x:Name="WmiCpuBoost" Title="{loc:Translate CPU_Fan_Boost}"
+                                Minimum="0" Maximum="100" TickFrequency="1" Unit="%" IsSnapToTickEnabled="True"
+                                ValueChanged="WmiBoost_ValueChanged" InputAutomationId="Fans.WmiCpuBoost"/>
+                            <controls:SettingSliderRow x:Name="WmiGpuBoost" Title="{loc:Translate GPU_Fan_Boost}"
+                                Minimum="0" Maximum="100" TickFrequency="1" Unit="%" IsSnapToTickEnabled="True"
+                                ValueChanged="WmiBoost_ValueChanged" InputAutomationId="Fans.WmiGpuBoost"/>
+                        </StackPanel>
                         <StackPanel x:Name="NativeEcEditor" Visibility="Collapsed">
                             <StackPanel.Resources>
                                 <Thickness x:Key="StandardRowMargin">0</Thickness>
@@ -88,24 +80,8 @@
                                 LeftText="{loc:Translate CPU_Fan}" RightText="{loc:Translate GPU_Fan}"
                                 LeftIcon="{StaticResource Lucide.Cpu}" RightIcon="{StaticResource Lucide.CircuitBoard}"
                                 SelectionChanged="NativeFanTab_Changed" AutomationProperties.AutomationId="Fans.FirmwareFanTabs"/>
-                            <Grid Margin="0,0,0,4">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Line X1="0" Y1="6" X2="12" Y2="6" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.5" StrokeDashArray="3,2" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                    <TextBlock Text="{loc:Translate Factory}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                                </StackPanel>
-                                <Button x:Name="RemoveNativePointButton" Grid.Column="1" Click="RemoveNativePoint_Click"
-                                        Style="{DynamicResource WindowFooterButtonStyle}" Width="28" Height="28" Padding="0" Margin="8,0,0,0" VerticalAlignment="Center"
-                                        ToolTip="{loc:Translate Remove_Point}"
-                                        AutomationProperties.Name="{loc:Translate Remove_Point}"
-                                        AutomationProperties.AutomationId="Fans.RemoveNativePointButton"
-                                        IsEnabled="False">
-                                    <controls:ThemedIcon Data="{StaticResource Lucide.Minus}" Width="14" Height="14"/>
-                                </Button>
-                            </Grid>
+                            <controls:NativeFanStageGraph x:Name="NativeStageGraph" Height="360" Margin="0,0,0,4"
+                                                          AutomationProperties.Name="{loc:Translate Fan_Method_NativeEc}"/>
                             <Button x:Name="OpenNativeAdvancedButton" Click="OpenNativeAdvanced_Click"
                                     Style="{DynamicResource WindowFooterButtonStyle}" Height="34" Margin="0,0,0,6" HorizontalAlignment="Stretch"
                                     AutomationProperties.AutomationId="Fans.OpenNativeAdvancedButton">
@@ -114,8 +90,6 @@
                                     <TextBlock Text="{loc:Translate Advanced_Stage_Editor}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
                                 </DockPanel>
                             </Button>
-                            <controls:NativeFanStageGraph x:Name="NativeStageGraph" Height="360" Margin="0,0,0,4"
-                                                          AutomationProperties.Name="{loc:Translate Fan_Method_NativeEc}"/>
                         </StackPanel>
                     </StackPanel>
                 </Border>
@@ -185,30 +159,6 @@
                                                        IsChecked="{Binding CoolBoostEnabled, Mode=TwoWay}"
                                                        Visibility="Collapsed"
                                                        AutomationProperties.AutomationId="Fans.CoolBoostSwitch"/>
-                            <Grid x:Name="MeasureFanRpmGrid" Margin="{StaticResource StandardRowMargin}">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
-                                    <TextBlock Text="{loc:Translate Measure_Fan_RPM}" Style="{DynamicResource SettingLabelStyle}"/>
-                                    <TextBlock x:Name="CalibrationStatusText"
-                                               Text="{Binding FanCalibrationStatusText}"
-                                               Style="{StaticResource OriginalStatusTextStyle}"
-                                               TextWrapping="Wrap"
-                                               Margin="0,2,0,0"/>
-                                </StackPanel>
-                                <Button x:Name="MeasureFanRpmButton"
-                                        Grid.Column="1"
-                                        Content="{loc:Translate Measure_Fan_RPM}"
-                                        Click="MeasureFanRpm_Click"
-                                        Style="{DynamicResource WindowFooterButtonStyle}"
-                                        Height="30"
-                                        Margin="0"
-                                        Padding="12,0"
-                                        VerticalAlignment="Center"
-                                        AutomationProperties.AutomationId="Fans.MeasureFanRpmButton"/>
-                            </Grid>
                         </StackPanel>
                     </Expander>
                 </Border>

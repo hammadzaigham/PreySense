@@ -1459,9 +1459,6 @@
   <data name="Factory_Reference_At_N_0" xml:space="preserve">
     <value>Referencia de fábrica a {0}°C</value>
   </data>
-  <data name="Measure_Fan_RPM" xml:space="preserve">
-    <value>Medir RPM del ventilador</value>
-  </data>
   <data name="CoolBoost" xml:space="preserve">
     <value>CoolBoost</value>
   </data>
@@ -1944,5 +1941,8 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   </data>
   <data name="Native_Falling_Temperature" xml:space="preserve">
     <value>Bajada</value>
+  </data>
+  <data name="GPU_Fan_Boost" xml:space="preserve">
+    <value>Refuerzo del ventilador GPU</value>
   </data>
 </root>

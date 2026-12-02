@@ -26,8 +26,6 @@ public partial class MainViewModel
     private bool _fanCapabilitiesProbed;
     private bool _coolBoostSupported;
     private bool _coolBoostEnabled;
-    private bool _isCalibratingFans;
-    private string _fanCalibrationStatusText = string.Empty;
 
     public FanReferenceResolution GetFanReferenceResolution() =>
         _fanReferenceResolution ?? FanReferenceResolver.Unsupported(_cachedFanIdentity);
@@ -79,6 +77,7 @@ public partial class MainViewModel
                 calibration?.GpuMeasuredMaxRpm,
                 directVariant,
                 directDetail);
+            _ = SupportsFanBoostSliders;
             bool coolSupported = _hw.IsCoolBoostSupported;
             bool coolEnabled = coolSupported
                 ? (_hw.GetCoolBoostEnabled()
@@ -168,163 +167,6 @@ public partial class MainViewModel
             catch (Exception ex) { AppLogger.Error($"CoolBoost preference save failed: {ex.Message}"); }
         });
         return true;
-    }
-
-    public bool IsCalibratingFans
-    {
-        get => _isCalibratingFans;
-        private set
-        {
-            if (_isCalibratingFans == value) return;
-            _isCalibratingFans = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public string FanCalibrationStatusText
-    {
-        get => _fanCalibrationStatusText;
-        private set
-        {
-            if (_fanCalibrationStatusText == value) return;
-            _fanCalibrationStatusText = value;
-            OnPropertyChanged();
-        }
-    }
-
-    public async Task<(bool Success, int? CpuMaxRpm, int? GpuMaxRpm, string Message)> MeasureFanMaxRpmAsync(
-        CancellationToken cancellationToken = default)
-    {
-        if (IsCalibratingFans)
-            return (false, null, null, "Fan measurement already in progress.");
-
-        IsCalibratingFans = true;
-        FanCalibrationStatusText = "Spinning fans to maximum...";
-        var cpuSamples = new System.Collections.Generic.List<int>();
-        var gpuSamples = new System.Collections.Generic.List<int>();
-        long lastTimestampTicks = -1;
-        bool sampling = false;
-        void OnCalibrationSnapshot(TelemetrySnapshot s)
-        {
-            if (!sampling || !s.IsValid) return;
-            lock (cpuSamples)
-            {
-                if (s.TimestampTicks > 0 && s.TimestampTicks <= lastTimestampTicks)
-                    return;
-                if (s.TimestampTicks > 0)
-                    lastTimestampTicks = s.TimestampTicks;
-                if (s.CpuRpm is > 0 and int cpu) cpuSamples.Add(cpu);
-                if (s.GpuRpm is > 0 and int gpu) gpuSamples.Add(gpu);
-            }
-        }
-        TelemetryCoordinator.SnapshotAvailable += OnCalibrationSnapshot;
-        TelemetryCoordinator.SetDemand(TelemetryDemand.FanWindow, true);
-        int cpuPeak = 0;
-        int gpuPeak = 0;
-
-        try
-        {
-            bool maxEntered = await Task.Run(() =>
-            {
-                lock (_fanControlGate)
-                {
-                    _hw.InvalidateFanTargets();
-                    return _hw.SetFanMode(1, 1);
-                }
-            }, cancellationToken);
-
-            if (!maxEntered)
-            {
-                FanCalibrationStatusText = "Could not switch fans to Max mode.";
-                AppLogger.Error("Fan calibration failed: could not enter Max mode.");
-                return (false, null, null, FanCalibrationStatusText);
-            }
-
-            // Allow fans to spin up (~4.5s) then sample over ~2.5s
-            await Task.Delay(4500, cancellationToken);
-            FanCalibrationStatusText = "Measuring stabilized RPM...";
-            sampling = true;
-
-            for (int i = 0; i < 6; i++)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var snap = TelemetryCoordinator.CurrentSnapshot;
-                if (snap.IsValid)
-                    OnCalibrationSnapshot(snap);
-                if (i < 5)
-                    await Task.Delay(450, cancellationToken);
-            }
-            sampling = false;
-
-            lock (cpuSamples)
-            {
-                cpuPeak = cpuSamples.Count > 0 ? cpuSamples.Max() : 0;
-                gpuPeak = gpuSamples.Count > 0 ? gpuSamples.Max() : 0;
-            }
-
-            if (cpuPeak <= 0 && gpuPeak <= 0)
-            {
-                FanCalibrationStatusText = "No valid RPM readings detected.";
-                AppLogger.Error("Fan calibration failed: no valid RPM readings.");
-                return (false, null, null, FanCalibrationStatusText);
-            }
-
-            var identity = _hw.GetFanReferenceIdentity();
-            var calibration = new PreySense.Core.Configuration.FanCalibrationConfig
-            {
-                CpuMeasuredMaxRpm = cpuPeak > 0 ? cpuPeak : null,
-                GpuMeasuredMaxRpm = gpuPeak > 0 ? gpuPeak : null,
-                Model = identity.Model,
-                BiosVersion = identity.BiosVersion,
-                EcVersion = identity.EcVersion,
-                MeasuredAtUtc = DateTimeOffset.UtcNow
-            };
-
-            await Task.Run(() =>
-            {
-                PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.Fans.Calibration = calibration);
-            }, CancellationToken.None);
-
-            _cachedFanIdentity = identity;
-            int? directVariant = null;
-            string? directDetail = null;
-            if (FanReferenceResolver.Resolve(identity).HasVerifiedReference &&
-                _hw.TryReadEcFanTableVariant(out int ecBit, out string? ecDetail))
-            {
-                directVariant = ecBit;
-                directDetail = ecDetail;
-            }
-            _fanReferenceResolution = FanReferenceResolver.Resolve(
-                identity,
-                calibration.CpuMeasuredMaxRpm,
-                calibration.GpuMeasuredMaxRpm,
-                directVariant,
-                directDetail);
-            var resolved = GetFanReferenceResolution();
-            string summary = $"Measured CPU {calibration.CpuMeasuredMaxRpm?.ToString() ?? "—"} / GPU {calibration.GpuMeasuredMaxRpm?.ToString() ?? "—"} RPM (variant {resolved.VariantBit}).";
-            FanCalibrationStatusText = summary;
-            AppLogger.Info($"Fan calibration complete: {summary}");
-            return (true, calibration.CpuMeasuredMaxRpm, calibration.GpuMeasuredMaxRpm, summary);
-        }
-        catch (OperationCanceledException)
-        {
-            FanCalibrationStatusText = "Measurement cancelled.";
-            AppLogger.Info("Fan calibration cancelled.");
-            return (false, null, null, FanCalibrationStatusText);
-        }
-        catch (Exception ex)
-        {
-            FanCalibrationStatusText = $"Measurement failed: {ex.Message}";
-            AppLogger.Error($"Fan calibration failed: {ex.Message}");
-            return (false, null, null, FanCalibrationStatusText);
-        }
-        finally
-        {
-            TelemetryCoordinator.SnapshotAvailable -= OnCalibrationSnapshot;
-            TelemetryCoordinator.SetDemand(TelemetryDemand.FanWindow, false);
-            IsCalibratingFans = false;
-            await Task.Run(RestoreFanMode);
-        }
     }
 
     /// <summary>Returns cached software diagnostics and resolved fan capabilities without blocking hardware writes.</summary>
@@ -472,6 +314,7 @@ public partial class MainViewModel
             lock (_fanControlGate)
             {
                 return !_fanWriteFailed
+                    && SupportsFanCurves
                     && _runningFanProfile?.ControlMode == FanControlMode.Custom
                     && !(_runningFanProfile.CustomMethod == CustomFanControlMethod.NativeEc && _hw.IsNativeFanTableSupported);
             }
@@ -521,6 +364,8 @@ public partial class MainViewModel
     {
         get { lock (_fanControlGate) return !_fanOverrideActive ? null : _sentMaxFanMode ? 100 : _sentGpuFan; }
     }
+    public bool SupportsFanCurves => IsNativeFanTableSupported || IsDirectEcBoostSupported;
+    public bool SupportsFanBoostSliders => !SupportsFanCurves && _hw.IsWmiFanBoostSupported;
     public bool IsNativeFanTableSupported => _hw.IsNativeFanTableSupported;
     public bool IsDirectEcBoostSupported => _hw.IsDirectEcBoostSupported;
     /// <summary>Software Custom can use a zero-RPM EC baseline + Direct EC Boost for absolute 0..Max RPM curves.</summary>
@@ -566,7 +411,10 @@ public partial class MainViewModel
                 _runningFanProfileMode = mode;
                 _hw.InvalidateFanTargets();
             }
-            if (_runningFanProfile.ControlMode == FanControlMode.Auto)
+            bool useSliders = _runningFanProfile.ControlMode == FanControlMode.Custom && SupportsFanBoostSliders
+                && _runningFanProfile.WmiCpuBoostPercent.HasValue && _runningFanProfile.WmiGpuBoostPercent.HasValue;
+            bool unavailableCurve = _runningFanProfile.ControlMode == FanControlMode.Custom && !SupportsFanCurves && !useSliders;
+            if (_runningFanProfile.ControlMode == FanControlMode.Auto || unavailableCurve)
             {
                 if (!TryRestoreFactoryFanTableIfOwned(mode)) { FanWriteFailed(); return; }
                 if (!_autoFanModeApplied)
@@ -641,6 +489,21 @@ public partial class MainViewModel
                 }
                 return;
             }
+            if (useSliders)
+            {
+                if (!TryRestoreFactoryFanTableIfOwned(mode)) { FanWriteFailed(); return; }
+                int cpuBoost = Math.Clamp(_runningFanProfile.WmiCpuBoostPercent!.Value, 0, 100);
+                int gpuBoost = Math.Clamp(_runningFanProfile.WmiGpuBoostPercent!.Value, 0, 100);
+                if (_sentCpuFan == cpuBoost && _sentGpuFan == gpuBoost) return;
+                _fanOverrideActive = true;
+                if (!_hw.SetWmiFanBoost((byte)cpuBoost, (byte)gpuBoost)) { FanWriteFailed(); return; }
+                _sentCpuFan = cpuBoost;
+                _sentGpuFan = gpuBoost;
+                _autoFanModeApplied = _sentMaxFanMode = false;
+                _fanControllerState = FanControllerState.Following;
+                return;
+            }
+
             bool softwareHybridAbsolute =
                 _runningFanProfile.ControlMode == FanControlMode.Custom &&
                 IsSoftwareHybridAbsoluteSupported;

@@ -1459,9 +1459,6 @@
   <data name="Factory_Reference_At_N_0" xml:space="preserve">
     <value>Factory reference at {0}°C</value>
   </data>
-  <data name="Measure_Fan_RPM" xml:space="preserve">
-    <value>Measure Fan RPM</value>
-  </data>
   <data name="CoolBoost" xml:space="preserve">
     <value>CoolBoost</value>
   </data>
@@ -1940,5 +1937,8 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Native_Falling_Temperature" xml:space="preserve">
     <value>Fall</value>
+  </data>
+  <data name="GPU_Fan_Boost" xml:space="preserve">
+    <value>GPU Fan Boost</value>
   </data>
 </root>

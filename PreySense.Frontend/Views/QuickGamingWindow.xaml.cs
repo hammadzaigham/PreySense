@@ -532,6 +532,8 @@ public partial class QuickGamingWindow : Window
             FanOverrideSwitch.IsChecked = state.ApplyFanOverride;
             FanAutoOption.IsChecked = state.FanMode == FanControlMode.Auto;
             FanMaxOption.IsChecked = state.FanMode == FanControlMode.Max;
+            FanCustomOption.Visibility = _viewModel.SupportsFanCurves || _viewModel.SupportsFanBoostSliders
+                ? Visibility.Visible : Visibility.Collapsed;
             FanCustomOption.IsChecked = state.FanMode == FanControlMode.Custom;
         }
         finally

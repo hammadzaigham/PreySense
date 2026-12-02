@@ -102,6 +102,8 @@ public sealed class FanCurveProfile
     public int DecreaseDelaySeconds { get; set; } = DefaultDecreaseDelaySeconds;
     public int LeadInCpuBoostPercent { get; set; } = 0;
     public int LeadInGpuBoostPercent { get; set; } = 0;
+    public int? WmiCpuBoostPercent { get; set; }
+    public int? WmiGpuBoostPercent { get; set; }
     public List<FanControlPoint> CpuPoints { get; set; } = CreateGenericPoints();
     public List<FanControlPoint> GpuPoints { get; set; } = CreateGenericPoints();
     public List<SoftwareCoolingPoint>? SoftwareCoolingPoints { get; set; }
@@ -311,6 +313,8 @@ public sealed class FanCurveProfile
         DecreaseDelaySeconds = DecreaseDelaySeconds,
         LeadInCpuBoostPercent = LeadInCpuBoostPercent,
         LeadInGpuBoostPercent = LeadInGpuBoostPercent,
+        WmiCpuBoostPercent = WmiCpuBoostPercent,
+        WmiGpuBoostPercent = WmiGpuBoostPercent,
         CpuPoints = CpuPoints.Select(p => p.Copy()).ToList(),
         GpuPoints = GpuPoints.Select(p => p.Copy()).ToList(),
         SoftwareCoolingPoints = SoftwareCoolingPoints?.Select(point => point?.Copy()!).ToList(),
@@ -718,6 +722,9 @@ public static class FanCurveStorage
                 profile.LeadInGpuBoostPercent = Math.Max(profile.LeadInGpuBoostPercent, gpuLead);
             }
 
+            profile.WmiCpuBoostPercent = fanMode.WmiCpuBoostPercent;
+            profile.WmiGpuBoostPercent = fanMode.WmiGpuBoostPercent;
+
             if (fanMode.SoftwareCoolingPoints is { Length: > 0 } coolingPoints)
                 profile.SoftwareCoolingPoints = coolingPoints.Select(point => point?.Copy()!).ToList();
 
@@ -764,6 +771,8 @@ public static class FanCurveStorage
             fanMode.ControlMode = (int)saved.ControlMode;
             fanMode.LeadInCpuBoostPercent = saved.LeadInCpuBoostPercent;
             fanMode.LeadInGpuBoostPercent = saved.LeadInGpuBoostPercent;
+            fanMode.WmiCpuBoostPercent = saved.WmiCpuBoostPercent;
+            fanMode.WmiGpuBoostPercent = saved.WmiGpuBoostPercent;
             fanMode.CpuPoints = saved.CpuPoints.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();
             fanMode.GpuPoints = saved.GpuPoints.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();
             fanMode.SoftwareCoolingPoints = saved.SoftwareCoolingPoints?.Select(point => point.Copy()).ToArray();

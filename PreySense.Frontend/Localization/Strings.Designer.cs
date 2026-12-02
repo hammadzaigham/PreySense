@@ -291,6 +291,7 @@ public static class Strings
     public static string Firmware_Temperature_Reference => Get(nameof(Firmware_Temperature_Reference));
     public static string French => Get(nameof(French));
     public static string GPU_Fan => Get(nameof(GPU_Fan));
+    public static string GPU_Fan_Boost => Get(nameof(GPU_Fan_Boost));
     public static string GPU_Mode => Get(nameof(GPU_Mode));
     public static string GPU_Models => Get(nameof(GPU_Models));
     public static string GPU_Power_Limit => Get(nameof(GPU_Power_Limit));
@@ -384,7 +385,6 @@ public static class Strings
     public static string Max_CPU_Fan_RPM => Get(nameof(Max_CPU_Fan_RPM));
     public static string Max_GPU_Fan_RPM => Get(nameof(Max_GPU_Fan_RPM));
     public static string Measure => Get(nameof(Measure));
-    public static string Measure_Fan_RPM => Get(nameof(Measure_Fan_RPM));
     public static string Memory => Get(nameof(Memory));
     public static string Memory_Speed => Get(nameof(Memory_Speed));
     public static string Metrics => Get(nameof(Metrics));

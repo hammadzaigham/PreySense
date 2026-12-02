@@ -309,6 +309,15 @@ namespace PreySense.Frontend.Services
         public long WmiFanSpeedCallCount => _wmi.WmiFanSpeedCallCount;
         public long DirectEcBoostCallCount => _wmi.DirectEcBoostCallCount;
 
+        public bool IsWmiFanBoostSupported => _wmi.IsWmiFanBoostSupported;
+
+        public bool SetWmiFanBoost(byte cpu, byte gpu)
+        {
+            if (!IsWmiFanBoostSupported) return false;
+            _activeFanBoostTransport = "WMI Boost";
+            return _wmi.SetFanControl(2, cpu, gpu);
+        }
+
         public bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage)
         {
             byte cpu = (byte)Math.Clamp((int)cpuPercentage, 0, 100);

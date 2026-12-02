@@ -158,6 +158,8 @@ namespace PreySense.Core.Configuration
 
         public int LeadInGpuBoostPercent { get; set; } = 0;
 
+        public int? WmiCpuBoostPercent { get; set; }
+        public int? WmiGpuBoostPercent { get; set; }
         public FanPointConfig[]? CpuPoints { get; set; }
 
         public FanPointConfig[]? GpuPoints { get; set; }
@@ -216,6 +218,8 @@ namespace PreySense.Core.Configuration
             ControlMode = ControlMode,
             LeadInCpuBoostPercent = LeadInCpuBoostPercent,
             LeadInGpuBoostPercent = LeadInGpuBoostPercent,
+            WmiCpuBoostPercent = WmiCpuBoostPercent,
+            WmiGpuBoostPercent = WmiGpuBoostPercent,
             CpuPoints = CpuPoints?.Select(p => p?.Clone()!).ToArray(),
             GpuPoints = GpuPoints?.Select(p => p?.Clone()!).ToArray(),
             SoftwareCoolingPoints = SoftwareCoolingPoints?.Select(point => point?.Copy()!).ToArray(),

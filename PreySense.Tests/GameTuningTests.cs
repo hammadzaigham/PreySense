@@ -13,6 +13,11 @@ namespace PreySense.Tests;
 [TestClass]
 public class GameTuningTests
 {
+    private sealed class CurveHardware : MockHardwareService, IHardwareService
+    {
+        public bool IsDirectEcBoostSupported => true;
+    }
+
     private static (MainViewModel Vm, PreySenseConfig Config, Action<byte> Select) Create()
     {
         var config = new PreySenseConfig();
@@ -24,7 +29,7 @@ public class GameTuningTests
                 GpuWatts = 140
             };
         var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
-        var hardware = new MockHardwareService();
+        var hardware = new CurveHardware();
         void Set(string name, object value) => typeof(MainViewModel).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, value);
         Set("_hw", hardware);
         Set("_modeSwitchGate", new SemaphoreSlim(1, 1));

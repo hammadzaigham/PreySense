@@ -132,13 +132,11 @@ public sealed class FanZeroRpmAnchorTests
                 SetField(window, "_loading", false);
 
                 var curve = (WpfFanCurveControl)window.FindName("Curve")!;
-                var removeButton = (Button)window.FindName("RemovePointButton")!;
 
                 InvokePrivate(window, "SyncCurve");
 
                 // Index 0 (anchor) is selected by default: Temp editable, Target RPM read-only at 0, Delete disabled.
                 Assert.AreEqual(0, curve.SelectedIndex);
-                Assert.IsFalse(removeButton.IsEnabled);
 
                 // Editing the anchor temperature on anchor preserves 0 RPM.
                 curve.Temperatures[0] = 45;
@@ -154,7 +152,6 @@ public sealed class FanZeroRpmAnchorTests
                 Assert.HasCount(countBefore, points);
 
                 curve.SelectedIndex = 1;
-                Assert.IsTrue(removeButton.IsEnabled);
 
                 for (int i = countBefore; i < FanCurveProfile.MaxSoftwareControlPointsPerFan; i++)
                 {

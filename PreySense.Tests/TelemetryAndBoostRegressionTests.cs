@@ -145,6 +145,7 @@ public class TelemetryAndBoostRegressionTests
 
     private sealed class RecordingHardware : MockHardwareService, IHardwareService
     {
+        public bool IsDirectEcBoostSupported { get; set; } = true;
         public int Reads, TemperatureReads, AutoWrites, DdsReads, RefreshRateReads;
         public new HardwareTelemetry GetCurrentTelemetry() { Reads++; return base.GetCurrentTelemetry(); }
         public HardwareTelemetry GetFanTemperatures() { TemperatureReads++; return base.GetCurrentTelemetry(); }

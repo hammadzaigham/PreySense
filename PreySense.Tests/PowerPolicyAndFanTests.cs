@@ -142,8 +142,8 @@ namespace PreySense.Tests
             Assert.Contains("WpfFanCurveControl", fanWindowXaml);
 
             Assert.Contains("CustomContent.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
-            Assert.Contains("CurveEditor.Visibility = isCustom && !isNative ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
-            Assert.Contains("CurveEditor.IsEnabled = isCustom && !isNative && !_applying;", fanWindowCs);
+            Assert.Contains("CurveEditor.Visibility = isCustom && curves && !isNative ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
+            Assert.Contains("CurveEditor.IsEnabled = isCustom && curves && !isNative && !_applying;", fanWindowCs);
             Assert.Contains("FooterPanel.Visibility = showFooter ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
         }
 
@@ -193,13 +193,13 @@ namespace PreySense.Tests
         }
 
         [TestMethod]
-        public void FanSettingsWindow_ExposesMaxRpmAndFansOperateIndependently()
+        public void FanSettingsWindow_KeepsCoolBoostWithoutRpmMeasurement()
         {
             string root = GetSolutionRoot();
             string fanWindowXaml = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml"));
             string fanWindowCs = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml.cs"));
 
-            Assert.Contains("MeasureFanRpmButton", fanWindowXaml);
+            Assert.DoesNotContain("MeasureFanRpmButton", fanWindowXaml);
             Assert.Contains("CoolBoostSwitch", fanWindowXaml);
             Assert.IsTrue(File.Exists(Path.Combine(root, "PreySense.Frontend", "Views", "FanSettingsWindow.xaml")));
             Assert.DoesNotContain("SynchronizeFanSpeeds", fanWindowCs);

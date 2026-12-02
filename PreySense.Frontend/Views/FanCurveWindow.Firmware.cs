@@ -74,7 +74,6 @@ public partial class FanCurveWindow
             factory is null ? 1 : gpu ? authorityMaxGpu : authorityMaxCpu,
             _selectedNativeStage);
         NativeStageGraph.IsEnabled = canEdit;
-        RemoveNativePointButton.IsEnabled = canEdit && count > 0;
     }
 
     private void SelectNativeStage(int stage)
@@ -214,7 +213,6 @@ public partial class FanCurveWindow
     private static int Interpolate(int start, int end, double fraction) =>
         (int)Math.Round(start + (end - start) * fraction, MidpointRounding.AwayFromZero);
 
-    private void RemoveNativePoint_Click(object sender, RoutedEventArgs e) => RemoveNativeStage(_selectedNativeStage);
 
     private void RemoveNativeStage(int index)
     {

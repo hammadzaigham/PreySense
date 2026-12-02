@@ -24,7 +24,7 @@
                                 <Setter Property="Background" Value="{DynamicResource ElevatedCardBgBrush}"/>
                                 <Setter Property="CornerRadius" Value="4"/>
                                 <Setter Property="Padding" Value="0,3"/>
-                                <Setter Property="Margin" Value="8,0,0,4"/>
+                                <Setter Property="Margin" Value="4,0,4,4"/>
                             </Style>
                             <Style x:Key="FanTableColumnHeader" TargetType="TextBlock">
                                 <Setter Property="TextAlignment" Value="Right"/>
@@ -40,7 +40,7 @@
                             <ColumnDefinition Width="56"/>
                             <ColumnDefinition Width="56"/>
                             <ColumnDefinition Width="72"/>
-                            <ColumnDefinition Width="152"/>
+                            <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
@@ -125,7 +125,7 @@
                                         <ColumnDefinition Width="56"/>
                                         <ColumnDefinition Width="56"/>
                                         <ColumnDefinition Width="72"/>
-                                        <ColumnDefinition Width="152"/>
+                                        <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Ellipse Width="7" Height="7" Fill="{DynamicResource AccentBrush}" Margin="0,0,6,0" VerticalAlignment="Center">

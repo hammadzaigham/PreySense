@@ -16,6 +16,29 @@ public partial class WmiController
     public long WmiFanSpeedCallCount => System.Threading.Interlocked.Read(ref _wmiFanSpeedCallCount);
     public long DirectEcBoostCallCount => System.Threading.Interlocked.Read(ref _directEcBoostCallCount);
 
+    private bool? _wmiFanBoostSupported;
+
+    public bool IsWmiFanBoostSupported
+    {
+        get
+        {
+            lock (_lock)
+            {
+                if (_wmiFanBoostSupported is bool cached) return cached;
+                try
+                {
+                    var instance = GetWmiObject();
+                    if (instance is null) return false;
+                    using var speed = instance.GetMethodParameters(AcerWmi.GamingMethods.SetFanSpeed);
+                    using var behavior = instance.GetMethodParameters(AcerWmi.GamingMethods.SetFanBehavior);
+                    return (_wmiFanBoostSupported = speed is not null && behavior is not null).Value;
+                }
+                catch (ManagementException) { return false; }
+                catch (System.Runtime.InteropServices.COMException) { return false; }
+            }
+        }
+    }
+
     public bool SetFanBehavior(byte mode)
     {
         ulong value = mode switch

@@ -243,29 +243,6 @@
                             </Expander.Header>
                             <StackPanel Margin="0,10,0,0">
                                 <ItemsControl x:Name="FansThermalRowsList" Focusable="False" ItemTemplate="{StaticResource DiagnosticRowTemplate}"/>
-                                <Grid x:Name="FansCalibrationPanel" Margin="0,8,0,0" Visibility="Collapsed">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="TextFanCalibrationStatus"
-                                               Text="{Binding FanCalibrationStatusText}"
-                                               FontSize="{DynamicResource FontSizeCaption}"
-                                               Foreground="{DynamicResource TextSecondaryBrush}"
-                                               TextWrapping="Wrap"
-                                               VerticalAlignment="Center"
-                                               Margin="0,0,12,0"/>
-                                    <Button x:Name="BtnMeasureFanRpm"
-                                            Grid.Column="1"
-                                            Content="{loc:Translate Measure_Fan_RPM}"
-                                            Click="MeasureFanRpmButton_Click"
-                                            Style="{DynamicResource WindowFooterButtonStyle}"
-                                            Height="30"
-                                            Margin="0"
-                                            Padding="12,0"
-                                            VerticalAlignment="Center"
-                                            AutomationProperties.AutomationId="Diagnostics.BtnMeasureFanRpm"/>
-                                </Grid>
                             </StackPanel>
                         </Expander>
                     </Border>

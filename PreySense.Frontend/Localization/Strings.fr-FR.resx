@@ -1459,9 +1459,6 @@
   <data name="Factory_Reference_At_N_0" xml:space="preserve">
     <value>Référence usine à {0}°C</value>
   </data>
-  <data name="Measure_Fan_RPM" xml:space="preserve">
-    <value>Mesurer les RPM</value>
-  </data>
   <data name="CoolBoost" xml:space="preserve">
     <value>CoolBoost</value>
   </data>
@@ -1944,5 +1941,8 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Native_Falling_Temperature" xml:space="preserve">
     <value>Descente</value>
+  </data>
+  <data name="GPU_Fan_Boost" xml:space="preserve">
+    <value>Renfort du ventilateur GPU</value>
   </data>
 </root>

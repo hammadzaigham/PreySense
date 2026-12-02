@@ -196,6 +196,17 @@ public sealed class NativeFanStageGraph : FrameworkElement
 
     internal void EndDrag() => _drag = null;
 
+    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseRightButtonUp(e);
+        Point mouse = e.GetPosition(this);
+        var point = _stages.Where(p => p.Stage > 0 && IsPlottable(p, IsGpu))
+            .OrderBy(p => (Position(p, IsGpu) - mouse).LengthSquared).FirstOrDefault();
+        if (point is null || (Position(point, IsGpu) - mouse).LengthSquared > 100) return;
+        StageRemoved?.Invoke(point.Stage);
+        e.Handled = true;
+    }
+
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);

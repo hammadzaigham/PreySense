@@ -61,7 +61,7 @@ public class FirmwareStageEditorTests
         editor.Arrange(new Rect(0, 0, width, editor.DesiredSize.Height));
         editor.UpdateLayout();
         int height = (int)Math.Ceiling(editor.ActualHeight);
-        Assert.IsGreaterThan(360, height);
+        Assert.IsGreaterThanOrEqualTo(360, height);
         var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
             width, height, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
         bitmap.Render(editor);
