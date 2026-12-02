@@ -15,7 +15,7 @@ class ReportCompatibilityTests(unittest.TestCase):
         system = {"model": "Predator PHN16-71", "baseBoard": {"product": "Compass_RTX"},
                   "ecVersion": "1.05"}
         live = {"raw0800Hex": (records + bytes(22)).hex(), "tableCoherent": True,
-                "xram0554Fanm": 2}
+                "xram0554Fanm": 2, "stableWmiMode": "0x04"}
         reports = [
             ReportData("firmware", {"firmware/BIOS_1.13_ec_0.bin": b"prefix" + records}),
             ReportData("snapshot", {
@@ -29,6 +29,7 @@ class ReportCompatibilityTests(unittest.TestCase):
         self.assertEqual(result["record_stride_bytes"], 10)
         self.assertEqual(result["record_count"], 11)
         self.assertEqual(result["reported_fanm_mode"], 2)
+        self.assertEqual(result["stable_wmi_mode"], "0x04")
         self.assertEqual(result["exact_ec_payload_matches"][0]["offset"], 6)
         self.assertTrue(result["exact_ec_payload_matches"][0]["unique_in_payload"])
         self.assertEqual(summaries[1]["cooling_and_fans"]["decoded_factory_profiles"], 0)

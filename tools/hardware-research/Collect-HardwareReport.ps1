@@ -1562,7 +1562,8 @@ public static class PreySenseEcProbe
                 return false;
             }
 
-            coherent = true;
+            byte finalFanm;
+            coherent = ReadXramByte(h, idxPort, datPort, 0x0554, out finalFanm) && finalFanm == xram0554;
             for (int i = 0; i < 132; i++)
             {
                 if (table132[i] != second[i]) { coherent = false; break; }
@@ -1629,7 +1630,11 @@ public static class PreySenseEcProbe
         $table132 = $null
         [bool]$coherent = $false
         [string]$ecDetail = $null
+        $modeBefore = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingMiscSetting' -InputValue 0x000B
         $okEc = [PreySenseEcProbe]::TryReadIteXram([ref]$chipId, [ref]$xram054E, [ref]$xram0554, [ref]$table132, [ref]$coherent, [ref]$ecDetail)
+        $modeAfter = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingMiscSetting' -InputValue 0x000B
+        $modeBeforeHex = if ($modeBefore.ok) { '0x{0:X2}' -f (($modeBefore.outputU64 -shr 8) -band 0xFF) } else { $null }
+        $modeAfterHex = if ($modeAfter.ok) { '0x{0:X2}' -f (($modeAfter.outputU64 -shr 8) -band 0xFF) } else { $null }
 
         $decodedObj = $null
         if ($okEc -and $coherent -and $table132 -and $table132.Length -eq 132) {
@@ -1667,6 +1672,9 @@ public static class PreySenseEcProbe
             xram0554Fanm  = if ($okEc) { [int]$xram0554 } else { $null }
             detail        = $ecDetail
             tableCoherent = $coherent
+            wmiModeBefore = $modeBeforeHex
+            wmiModeAfter  = $modeAfterHex
+            stableWmiMode = if ($okEc -and $coherent -and $modeBeforeHex -and $modeBeforeHex -eq $modeAfterHex) { $modeBeforeHex } else { $null }
             raw0800Hex    = if ($okEc -and $coherent) { [System.BitConverter]::ToString($table132).Replace('-', '').ToLowerInvariant() } else { $null }
             decodedTable  = $decodedObj
         }

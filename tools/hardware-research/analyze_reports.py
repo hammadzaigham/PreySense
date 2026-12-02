@@ -220,6 +220,7 @@ def compare_compass_fan_snapshots(
             "record_stride_bytes": 10,
             "record_count": 11,
             "reported_fanm_mode": pick(live, "xram0554Fanm"),
+            "stable_wmi_mode": pick(live, "stableWmiMode"),
             "exact_ec_payload_matches": matches,
         }
 
