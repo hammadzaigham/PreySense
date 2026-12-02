@@ -28,7 +28,7 @@
   <Color x:Key="ControlFocusedBorderColor">#00AEC7</Color>
   <Color x:Key="ControlActiveColor">#00AEC7</Color>
   <Color x:Key="ControlThumbBorderColor">#000000</Color>
-  <Color x:Key="ToastSurfaceColor">#EB080808</Color>
+  <Color x:Key="ToastSurfaceColor">#FF080808</Color>
   <Color x:Key="DangerColor">#E81123</Color>
   <Color x:Key="DangerPressedColor">#F1707A</Color>
   <Color x:Key="WarningColor">#E67E22</Color>

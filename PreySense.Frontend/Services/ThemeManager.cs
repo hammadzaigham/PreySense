@@ -65,7 +65,7 @@ public static class ThemeManager
             ["ControlFocusedBorderColor"] = (Parse("#00AEC7"), Parse("#007A8C")),
             ["ControlActiveColor"] = (Parse("#00AEC7"), Parse("#007A8C")),
             ["ControlThumbBorderColor"] = (Parse("#000000"), Parse("#566274")),
-            ["ToastSurfaceColor"] = (Parse("#EB080808"), Parse("#F4FFFFFF")),
+            ["ToastSurfaceColor"] = (Parse("#FF080808"), Parse("#F4FFFFFF")),
             ["WarningSurfaceColor"] = (Parse("#2A1810"), Parse("#FFF4E8")),
             ["WarningSurfaceSubtleColor"] = (Parse("#251A10"), Parse("#FFF8EF")),
             ["WarningTextColor"] = (Parse("#F5B041"), Parse("#8A4500")),
