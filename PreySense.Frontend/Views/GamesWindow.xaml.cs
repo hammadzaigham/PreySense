@@ -31,7 +31,9 @@ public partial class GamesWindow : Window
         _artworkLoader = new GameCardArtworkLoader(_artworkService);
         InitializeComponent();
 
-        MaxHeight = Math.Max(440, SystemParameters.WorkArea.Height - 48);
+        double workAreaMax = Math.Max(440, SystemParameters.WorkArea.Height - 48);
+        MaxHeight = workAreaMax;
+        Height = Math.Min(928, workAreaMax);
         GameRowsControl.ItemsSource = _cardRows;
 
         Loaded += (_, _) =>

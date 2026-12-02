@@ -60,8 +60,8 @@
                              AutomationProperties.AutomationId="QuickGaming.Search"
                              AutomationProperties.Name="{loc:Translate Search_games}"
                              TextChanged="SearchChanged"/>
-                    <Grid>
-                        <ListBox x:Name="GameRows" BorderThickness="0" Padding="0" Background="Transparent" Margin="-6,-6,-6,-12" MaxHeight="532"
+                    <Grid Height="514">
+                        <ListBox x:Name="GameRows" BorderThickness="0" Padding="0" Background="Transparent" Margin="-6,-6,-6,-12" Height="532" MaxHeight="532"
                                  AutomationProperties.AutomationId="QuickGaming.Library"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
                                  ScrollViewer.CanContentScroll="True"

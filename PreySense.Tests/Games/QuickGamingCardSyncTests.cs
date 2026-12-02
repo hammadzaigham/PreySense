@@ -518,19 +518,27 @@ public class QuickGamingCardSyncTests
                 ScrollViewer GetScrollViewer() =>
                     FindVisualDescendants<ScrollViewer>(gameRows).First();
 
-                foreach (int count in new[] { 1, 3, 6 })
+                double expectedLauncherHeight = launcher.ActualHeight;
+                foreach (int count in new[] { 0, 1, 3, 6 })
                 {
                     AddGamesUpTo(count);
-                    Assert.AreEqual(Visibility.Collapsed, GetScrollViewer().ComputedVerticalScrollBarVisibility,
-                        $"Scrollbar must be collapsed for {count} games.");
-                    var cards = VisibleCards(launcher).ToArray();
-                    Assert.HasCount(count, cards);
-                    Assert.AreEqual(165d, cards[0].ActualWidth, 2, $"Card width shifted at {count} games.");
+                    Assert.AreEqual(expectedLauncherHeight, launcher.ActualHeight, 1,
+                        $"Launcher height changed at {count} games.");
+                    if (count > 0)
+                    {
+                        Assert.AreEqual(Visibility.Collapsed, GetScrollViewer().ComputedVerticalScrollBarVisibility,
+                            $"Scrollbar must be collapsed for {count} games.");
+                        var cards = VisibleCards(launcher).ToArray();
+                        Assert.HasCount(count, cards);
+                        Assert.AreEqual(165d, cards[0].ActualWidth, 2, $"Card width shifted at {count} games.");
+                    }
                 }
 
-                foreach (int count in new[] { 7, 12 })
+                foreach (int count in new[] { 7, 12, 16 })
                 {
                     AddGamesUpTo(count);
+                    Assert.AreEqual(expectedLauncherHeight, launcher.ActualHeight, 1,
+                        $"Launcher height changed at {count} games.");
                     Assert.AreEqual(Visibility.Visible, GetScrollViewer().ComputedVerticalScrollBarVisibility,
                         $"Scrollbar must be visible for {count} games.");
                     var firstCard = VisibleCards(launcher).First();
@@ -539,6 +547,7 @@ public class QuickGamingCardSyncTests
 
                 searchBox.Text = "Game 12";
                 launcher.UpdateLayout();
+                Assert.AreEqual(expectedLauncherHeight, launcher.ActualHeight, 1);
                 Assert.AreEqual(Visibility.Collapsed, GetScrollViewer().ComputedVerticalScrollBarVisibility,
                     "Scrollbar must collapse when filtered results fit within 6 cards.");
                 var filteredCards = VisibleCards(launcher).ToArray();
@@ -550,29 +559,44 @@ public class QuickGamingCardSyncTests
                 launcher.Close();
             }
 
-            // Verify GamesWindow displays up to 3 complete rows (15 cards) before scrolling.
+            // Verify GamesWindow maintains fixed 3-row viewport height across 0, 1, 6, 12, and 16 games.
+            vm.GameProfiles.Clear();
             var gamesWin = new GamesWindow { DataContext = vm, ShowActivated = false, ShowInTaskbar = false };
             try
             {
                 gamesWin.Show();
                 gamesWin.UpdateLayout();
+                double expectedGamesHeight = gamesWin.ActualHeight;
                 var rowsControl = (ItemsControl)gamesWin.FindName("GameRowsControl");
                 var gamesScroll = FindVisualDescendants<ScrollViewer>(rowsControl).First();
-                Assert.AreEqual(Visibility.Collapsed, gamesScroll.ComputedVerticalScrollBarVisibility,
-                    "GamesWindow scrollbar must be collapsed for 12 games (3 rows).");
+                var gamesSearch = (TextBox)gamesWin.FindName("SearchBox");
 
-                for (int i = 13; i <= 16; i++)
+                foreach (int count in new[] { 0, 1, 6, 12, 16 })
                 {
-                    vm.GameProfiles.Add(new GameProfile
+                    while (vm.GameProfiles.Count < count)
                     {
-                        Id = $"game-{i}",
-                        DisplayName = $"Game {i}",
-                        ExecutablePath = $@"C:\Games\game{i}.exe"
-                    });
+                        int i = vm.GameProfiles.Count + 1;
+                        vm.GameProfiles.Add(new GameProfile
+                        {
+                            Id = $"g-win-{i}",
+                            DisplayName = $"Game {i}",
+                            ExecutablePath = $@"C:\Games\game{i}.exe"
+                        });
+                    }
+                    gamesWin.UpdateLayout();
+                    Assert.AreEqual(expectedGamesHeight, gamesWin.ActualHeight, 1,
+                        $"GamesWindow height changed at {count} games.");
+                    Assert.AreEqual(count > 15 ? Visibility.Visible : Visibility.Collapsed,
+                        gamesScroll.ComputedVerticalScrollBarVisibility,
+                        $"GamesWindow scrollbar mismatch at {count} games.");
+                    if (SystemParameters.WorkArea.Height - 48 >= 928)
+                        Assert.IsGreaterThanOrEqualTo(786d, gamesScroll.ViewportHeight, "GamesWindow must fit 3 complete rows.");
                 }
+
+                gamesSearch.Text = "Game 16";
                 gamesWin.UpdateLayout();
-                Assert.AreEqual(Visibility.Visible, gamesScroll.ComputedVerticalScrollBarVisibility,
-                    "GamesWindow scrollbar must be visible when exceeding 3 rows (16 games).");
+                Assert.AreEqual(expectedGamesHeight, gamesWin.ActualHeight, 1);
+                Assert.AreEqual(Visibility.Collapsed, gamesScroll.ComputedVerticalScrollBarVisibility);
             }
             finally
             {
