@@ -71,7 +71,19 @@ namespace PreySense.Frontend.Services
             // One Direct EC thermal pass per telemetry cycle, shared by temp + RPM consumers.
             _cycleEcThermal = null;
             _cycleEcThermalResolved = false;
-            return TelemetryCollector.Read(requested, this, fanOnly);
+            var snapshot = TelemetryCollector.Read(requested, this, fanOnly);
+
+            // NVIDIA remains preferred for GPU °C; overlay EC GTMP only when NVAPI had no reading
+            // and the coherent Direct EC snapshot already gated on VGAF.
+            if ((requested & TelemetryMetrics.Gpu) != 0 && snapshot.GpuTemp is null)
+            {
+                var gtmp = PreySense.Core.Hardware.EcThermalTelemetrySelection.PreferGpuTemperature(
+                    null, GetCycleEcThermal());
+                if (gtmp is int ecGpu)
+                    snapshot = snapshot with { GpuTemp = ecGpu };
+            }
+
+            return snapshot;
         }
 
         private PreySense.Core.Hardware.EcThermalTelemetry? GetCycleEcThermal()
@@ -84,7 +96,10 @@ namespace PreySense.Frontend.Services
                     PreySense.Core.Hardware.CpuDriverRuntime.Backend,
                     GetSystemModelCached(),
                     out var thermal))
+            {
                 _cycleEcThermal = thermal;
+                System.Threading.Interlocked.Increment(ref TelemetryInstrumentation.EcThermalReadCount);
+            }
             return _cycleEcThermal;
         }
 
@@ -93,10 +108,9 @@ namespace PreySense.Frontend.Services
         {
             // Prefer EC CTMP on verified Predator ERAM so Dashboard/overlay/Software fans
             // follow the same sensor Firmware uses. Fall back to MSR package temperature.
-            var ec = GetCycleEcThermal();
-            if (ec?.CpuTempC is int ctmp)
-                return ctmp;
-            return PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackageTemperature();
+            return PreySense.Core.Hardware.EcThermalTelemetrySelection.PreferCpuTemperature(
+                GetCycleEcThermal(),
+                PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackageTemperature());
         }
         float? ITelemetrySources.ReadCpuVoltage() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadCoreVoltageVid();
         float? ITelemetrySources.ReadCpuPower() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackagePowerWatts();
@@ -186,13 +200,23 @@ namespace PreySense.Frontend.Services
 
         (int? Cpu, int? Gpu) ITelemetrySources.ReadFanRpms(bool cpu, bool gpu)
         {
-            var ec = GetCycleEcThermal();
-            if (ec is { } thermal && (thermal.CpuRpm is not null || thermal.GpuRpm is not null))
-                return (cpu ? thermal.CpuRpm : null, gpu ? thermal.GpuRpm : null);
-
-            // WMI fallback only when Direct EC ERAM is unavailable or failed.
-            var fans = _wmi.ReadThermalSensors(includeTemperatures: false, readCpuRpm: cpu, readGpuRpm: gpu);
-            return (fans.CpuRpm >= 0 ? fans.CpuRpm : null, fans.GpuRpm >= 0 ? fans.GpuRpm : null);
+            // Prefer coherent Direct EC RPMs; call GetGamingSysInfo only for missing channels.
+            var selection = PreySense.Core.Hardware.EcThermalTelemetrySelection.PreferFanRpms(
+                GetCycleEcThermal(),
+                cpu,
+                gpu,
+                (needCpu, needGpu) =>
+                {
+                    System.Threading.Interlocked.Increment(ref TelemetryInstrumentation.WmiFanTelemetryFallbackCount);
+                    var fans = _wmi.ReadThermalSensors(
+                        includeTemperatures: false,
+                        readCpuRpm: needCpu,
+                        readGpuRpm: needGpu);
+                    return (
+                        needCpu && fans.CpuRpm >= 0 ? fans.CpuRpm : null,
+                        needGpu && fans.GpuRpm >= 0 ? fans.GpuRpm : null);
+                });
+            return (selection.CpuRpm, selection.GpuRpm);
         }
 
         private static int? ReadMemorySpeed()

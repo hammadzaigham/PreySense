@@ -187,6 +187,7 @@ public readonly record struct TelemetrySnapshot(
 public static class TelemetryInstrumentation
 {
     public static long EcThermalReadCount;
+    public static long WmiFanTelemetryFallbackCount;
     public static long GpuTelemetryReadCount;
     public static long CpuTelemetryReadCount;
     public static long RamTelemetryReadCount;
@@ -196,6 +197,7 @@ public static class TelemetryInstrumentation
     public static void Reset()
     {
         Interlocked.Exchange(ref EcThermalReadCount, 0);
+        Interlocked.Exchange(ref WmiFanTelemetryFallbackCount, 0);
         Interlocked.Exchange(ref GpuTelemetryReadCount, 0);
         Interlocked.Exchange(ref CpuTelemetryReadCount, 0);
         Interlocked.Exchange(ref RamTelemetryReadCount, 0);

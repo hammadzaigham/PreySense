@@ -25,13 +25,15 @@ when its graph is disabled.
 
 `TelemetryCollector` calls only the requested sources. CPU usage, frequencies, and memory information share their underlying OS queries.
 On verified Predator ERAM hardware, one Direct EC thermal pass supplies CTMP and
-fan RPMs for the cycle (with WMI RPM fallback). CPU temperature prefers EC CTMP
-so Software fans align with Firmware; MSR package temperature remains the
-fallback. GPU temperature still prefers NVIDIA; EC GTMP is only used when VGAF
-shows the dGPU active. The NVIDIA batch checks state once and queries only
-selected GPU fields. NVML is released when no selected field
-needs it. RAM speed is read once, on first selection, because it is static module
-metadata. Power-source automation uses existing Acer events, not telemetry polling.
+fan RPMs for the cycle. CPU temperature prefers EC CTMP so Software fans align
+with Firmware; MSR package temperature remains the fallback. Fan RPMs prefer the
+same coherent EC snapshot and call Acer `GetGamingSysInfo` **only for channels
+that are still missing** (`EcThermalTelemetrySelection`). GPU temperature still
+prefers NVIDIA; EC GTMP overlays only when NVAPI had no reading and the EC
+snapshot already gated on VGAF. The NVIDIA batch checks state once and queries
+only selected GPU fields. NVML is released when no selected field needs it. RAM
+speed is read once, on first selection, because it is static module metadata.
+Power-source automation uses existing Acer events, not telemetry polling.
 
 ## Delivery
 

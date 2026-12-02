@@ -1,0 +1,78 @@
+using System;
+
+namespace PreySense.Core.Hardware;
+
+/// <summary>
+/// Pure selection rules for Direct EC thermal telemetry versus MSR/NVIDIA/WMI fallbacks.
+/// Keeps factory/reference concerns out of the hot path: EC CTMP/RPM are preferred when coherent;
+/// WMI <c>GetGamingSysInfo</c> is only used for missing fan channels.
+/// </summary>
+public static class EcThermalTelemetrySelection
+{
+    /// <summary>Prefer verified ERAM CTMP; otherwise MSR/package temperature.</summary>
+    public static int? PreferCpuTemperature(EcThermalTelemetry? ec, int? packageTemperatureC) =>
+        ec?.CpuTempC ?? packageTemperatureC;
+
+    /// <summary>
+    /// Prefer NVIDIA GPU temperature when present. Fall back to EC GTMP only when the Direct EC
+    /// snapshot already reported VGAF-active GTMP (EC zeroes GTMP while the dGPU sleeps).
+    /// </summary>
+    public static int? PreferGpuTemperature(int? nvidiaTemperatureC, EcThermalTelemetry? ec)
+    {
+        if (nvidiaTemperatureC is int nvidia and > 0)
+            return nvidia;
+        if (ec is { DgpuActive: true, GpuTempC: int gtmp and > 0 })
+            return gtmp;
+        return null;
+    }
+
+    /// <summary>
+    /// Resolve CPU/GPU fan RPMs from a coherent EC snapshot, calling <paramref name="wmiFallback"/>
+    /// only for channels that remain missing. Returns whether any EC channel was used and whether
+    /// WMI was invoked.
+    /// </summary>
+    public static FanRpmSelection PreferFanRpms(
+        EcThermalTelemetry? ec,
+        bool wantCpu,
+        bool wantGpu,
+        Func<bool, bool, (int? Cpu, int? Gpu)> wmiFallback)
+    {
+        ArgumentNullException.ThrowIfNull(wmiFallback);
+
+        int? cpu = null;
+        int? gpu = null;
+        bool usedEc = false;
+
+        if (ec is { } thermal)
+        {
+            if (wantCpu && thermal.CpuRpm is int cpuRpm)
+            {
+                cpu = cpuRpm;
+                usedEc = true;
+            }
+
+            if (wantGpu && thermal.GpuRpm is int gpuRpm)
+            {
+                gpu = gpuRpm;
+                usedEc = true;
+            }
+        }
+
+        bool needCpu = wantCpu && cpu is null;
+        bool needGpu = wantGpu && gpu is null;
+        bool usedWmi = false;
+        if (needCpu || needGpu)
+        {
+            var wmi = wmiFallback(needCpu, needGpu);
+            if (needCpu)
+                cpu = wmi.Cpu;
+            if (needGpu)
+                gpu = wmi.Gpu;
+            usedWmi = true;
+        }
+
+        return new FanRpmSelection(cpu, gpu, usedEc, usedWmi);
+    }
+
+    public readonly record struct FanRpmSelection(int? CpuRpm, int? GpuRpm, bool UsedEc, bool UsedWmi);
+}

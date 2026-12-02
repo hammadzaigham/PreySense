@@ -131,7 +131,7 @@ Disassembly of `ZBJ-KQ EC 1.08` (`B1:9466..9555` CPU, `B3:9285..9372` GPU) and c
 | Below-factory / zero-RPM lead-in | **Physically verified** | Zero-RPM stop ~2.2 s; restart ~6.4 s; startup ~465 RPM. Continuous tracking accurate from ~1.3–2.0k RPM upward; sub-~1.5k non-zero targets may undershoot. Selectable range remains `0..Max` (no PreySense factory floor) |
 | Minimum stable RPM / fan restart | **Physically verified** | Live binary search (full-table override): CPU ≈ 1980 RPM, GPU ≈ 1330 RPM continuous; zero-RPM supported as a discrete stop. Documented for guidance, not as UI clamps |
 | Hybrid absolute Software baseline | **Physically verified** | Zero baseline stages 0..10 + Direct EC Boost for full user absolute RPM (below-factory + zero). Stage 11 max immutable. Direct EC ~0.03 ms vs WMI ~33 ms (~1100×). Caps in `FanHardwareCapabilities` |
-| PSYS / platform PECI staging (`0x08C2`/`0x08C4`/`0x08C6`/`0x05A4`) | **Partially verified** | Writers + RAPL-style packers mapped; MSR `0x65C` did not follow; diagnostics read-only; PCS index open |
+| PSYS / platform PECI staging (`0x08C2`/`0x08C4`/`0x08C6`/`0x05A4`) | **Partially verified** | Writers + RAPL-style packers mapped; MSR `0x65C` did not follow; diagnostics read-only; short-path `0x0763` = PECI client (`0xA0..`); long-path index at `0x0757` still open |
 | ACTP charger input-current register (`0x05DE`) | **Register path verified** | Live value matches `B1:8178`; electrical watts / sense scaling unproven |
 | Keyboard brightness / timeout sync | **Implemented** | Fn/resume paths improved; software-timeout necessity still under review |
 | Global Mode lighting sync | **Implemented** | Shared Mode palette/brightness for participating devices |
@@ -190,7 +190,7 @@ Gated by `XRAM[0x0A11].0`. Bank-switch trampoline `C:6428` + dispatch table `C:6
 | `B2:E915` | `0x05A4` | `EDEA` then high byte `& 0x1F` @ `0x0221`; zeros follow | **Different** from `0x08C2` — not proven identical to RAPL PL dword |
 | `B2:E939` / `E94D` | CPU `0x0514` / `0x0516` | Same RAPL-style as `0x08C2` | PL1 Tau `0x21`; PL2 Tau `0x00` |
 
-WrPkgConfig transport uses command **`0xA5`** (mailbox build around `B2:E760` / `0x3405..0x340B`). Exact PCS **index** bytes are not hard-coded next to these packers; they appear to come from a descriptor table (`0x9741 + index*3`, indices `0..0x0B`). OpenBMC `peci-ioctl.h` maps platform/PSYS services to indices **58/59/57/60** (`PL1/PL2/PL3/PL4`) — **hypothesis only** until the descriptor table is decoded.
+WrPkgConfig transport uses command **`0xA5`** (mailbox build around `B2:E760` / `0x3405..0x340B`). Value packers do not write the mailbox index. Staging `XRAM[0x075B]` is filled with PECI client addresses `0xA0`/`0xA1`/`0xA2`/`0xB0`/`0xB1`/`0xB2`; the short path copies that into `0x0763`. The long path copies `0x0757` → `0x0763` instead — **`0x0757` remains the unresolved index-candidate**. OpenBMC `peci-ioctl.h` platform/PSYS indices **58/59/57/60** stay **hypothesis only**. See `artifacts/ec-research/2026-12-01-psys-peci-mapping.md`.
 
 #### Host / MSR relationship (observed vs hypothesis)
 
@@ -233,6 +233,7 @@ Live DSDT exposes many `_Qxx` handlers; `_Q20` notifies battery/AC. PreySense al
 | Track | Action | UI settings? |
 | :--- | :--- | :---: |
 | **v3.3.5 (refinement)** | Optional diagnostics: show live `0x05DE` mA next to ACTP preset; prefer ERAM temps/RPM in telemetry when capability-gated | No new power knobs |
-| **v3.4.0 (hardware)** | Replace hot `GetGamingSysInfo` thermal polls with Direct EC on verified ERAM; cache capability once; keep WMI fallback | No |
+| **v3.3.5 (hardware)** | Prefer Direct EC CTMP/RPM via `EcThermalTelemetrySelection`; WMI `GetGamingSysInfo` only for missing fan channels; GTMP overlays when NVIDIA absent + VGAF | Landed in Core + `ProductionHardwareService` |
+| **v3.4.0 (hardware)** | Cross-model ERAM profiles; further WMI reductions beyond thermal RPM | No |
 | **v3.4.0 research** | Map PECI command index for `0x08C2` family; wall-meter ACTP `0x07`/`0x08`/`0x09`; firmware-family probes via Hardware Probe | Only after enforcement proof |
 | **Never without proof** | Direct writes to `0x08C2`/`0x08C4`/`0x08C6`/`0x05A4`, BIOS/EC flashes, thermal-protection bypasses | — |
