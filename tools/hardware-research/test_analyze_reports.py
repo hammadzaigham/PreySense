@@ -10,6 +10,29 @@ from analyze_reports import ReportData, compare_compass_fan_snapshots, enforced_
 
 
 class ReportCompatibilityTests(unittest.TestCase):
+    def test_summary_recognizes_current_collector_fields(self):
+        files = {
+            "fans.json": {
+                "supportedFanModes": ["Auto", "Max", "Custom"],
+                "maxFanMeasurement": {"peakCpuRpm": 6379, "peakGpuRpm": 6196},
+            },
+            "acer-wmi.json": {"discoveredClasses": [{"className": "AcerGamingFunction"}]},
+            "capabilities.json": {"capabilities": [
+                {"name": "CpuPowerLimitsMchbar", "status": "unverified"},
+                {"name": "GpuMuxDds", "status": "supported"},
+            ]},
+        }
+        report = ReportData("fixture", {name: json.dumps(value).encode() for name, value in files.items()})
+        summary = extract_report_summary(report)
+        cooling = summary["cooling_and_fans"]
+        self.assertEqual(cooling["supported_modes"], ["Auto", "Max", "Custom"])
+        self.assertEqual(cooling["measured_max_cpu_rpm"], 6379)
+        self.assertEqual(cooling["measured_max_gpu_rpm"], 6196)
+        tuning = summary["wmi_and_tuning"]
+        self.assertEqual(tuning["acer_wmi_classes"], ["AcerGamingFunction"])
+        self.assertEqual(tuning["cpu_tuning"], "unverified")
+        self.assertEqual(tuning["mux_dds"], "supported")
+
     def test_gpu_enforced_limit_does_not_infer_values_from_other_fields(self):
         nvidia = {"data": ["RTX 4060, 95-07-26-00-26, 621.47, 80.00, 5.00, 140.00, P5"]}
         gpu = {"nvidiaSmi": nvidia}

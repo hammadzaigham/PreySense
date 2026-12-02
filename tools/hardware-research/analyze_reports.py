@@ -309,6 +309,7 @@ def extract_report_summary(report: ReportData) -> dict[str, Any]:
 
     # Fans & Cooling
     fan_modes = first_non_empty(
+        pick(fans, "supportedFanModes"),
         pick(fans, "supported_modes"),
         pick(fans, "SupportedModes"),
         pick(capabilities, "fans", "supported_modes"),
@@ -325,11 +326,13 @@ def extract_report_summary(report: ReportData) -> dict[str, Any]:
         pick(capabilities, "fans", "native_fan_table"),
     )
     measured_max_cpu = first_non_empty(
+        pick(fans, "maxFanMeasurement", "peakCpuRpm"),
         pick(fans, "measured_max", "cpu_rpm"),
         pick(fans, "MeasuredMax", "CpuRpm"),
         pick(fans, "measured_max_cpu_rpm"),
     )
     measured_max_gpu = first_non_empty(
+        pick(fans, "maxFanMeasurement", "peakGpuRpm"),
         pick(fans, "measured_max", "gpu_rpm"),
         pick(fans, "MeasuredMax", "GpuRpm"),
         pick(fans, "measured_max_gpu_rpm"),
@@ -346,6 +349,7 @@ def extract_report_summary(report: ReportData) -> dict[str, Any]:
 
     # WMI & Capabilities
     wmi_classes = first_non_empty(
+        pick(acer_wmi, "discoveredClasses"),
         pick(acer_wmi, "classes"),
         pick(acer_wmi, "Classes"),
         default=[],
@@ -354,7 +358,7 @@ def extract_report_summary(report: ReportData) -> dict[str, Any]:
     if isinstance(wmi_classes, list):
         for item in wmi_classes:
             if isinstance(item, dict):
-                name = first_non_empty(item.get("name"), item.get("Name"), item.get("class_name"))
+                name = first_non_empty(pick(item, "name"), pick(item, "className"), pick(item, "class_name"))
                 if name:
                     wmi_class_names.append(str(name))
             elif isinstance(item, str):
@@ -364,6 +368,7 @@ def extract_report_summary(report: ReportData) -> dict[str, Any]:
 
     # Tuning mechanisms
     cpu_tuning = first_non_empty(
+        cap_map.get("cpupowerlimitsmchbar"),
         cap_map.get("cpumchbarandpower"),
         cap_map.get("cpupowerlimits"),
         pick(cpu, "tuning_interfaces"),
@@ -379,7 +384,9 @@ def extract_report_summary(report: ReportData) -> dict[str, Any]:
         pick(capabilities, "gpu_power_limits"),
     )
     mux_dds = first_non_empty(
+        cap_map.get("gpumuxdds"),
         cap_map.get("gpumuxanddds"),
+        pick(gpu, "muxDds"),
         pick(gpu, "mux_dds"),
         pick(gpu, "dds"),
         pick(capabilities, "gpu_mux_dds"),
