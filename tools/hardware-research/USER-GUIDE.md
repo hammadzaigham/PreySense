@@ -57,6 +57,12 @@ If a maintainer already has your report and only needs the mode-to-table mapping
 
 Label each excerpt with the selected mode, BIOS and EC versions, and AC or battery state. A usable excerpt has `tableCoherent: true`, a nonempty `stableWmiMode`, and `raw0800Hex`. If coherence fails, repeat after the system settles. These captures establish table selection and do not require any custom fan table or adapter power writes.
 
+### PHN16-71 adapter power follow-up
+
+If a maintainer asks for adapter evidence, export Diagnostics from the PreySense desktop app and share only the relevant rows under **Battery & AC Adapter**. Include **Active Power Inlet**, **USB-C Negotiated Contract**, **EC ACTP Class / Fw Barrel Label**, and **Charger InputCurrent staging**. Keep unavailable entries as shown. Label each sample with the BIOS and EC versions, the connector in use, and the adapter's rated wattage. Sample the normal barrel adapter and USB-C separately if both connections are already supported on your machine. Leave power presets at their existing settings.
+
+The raw ACTP code is in parentheses in the ACTP row. The adjacent firmware label and charger staging value do not measure adapter watts. If you already have an input-power measurement, label its source and include it separately.
+
 ## Included files
 
 | File | Purpose |
