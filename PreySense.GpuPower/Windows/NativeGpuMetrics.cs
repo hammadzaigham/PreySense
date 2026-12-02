@@ -90,8 +90,13 @@ public static class NativeGpuMetrics {
      decimal? requested=linked?Metric(gpu,nvmlDeviceGetPowerManagementLimit,1000):null;
      decimal? enforced=linked?Metric(gpu,nvmlDeviceGetEnforcedPowerLimit,1000):null;
      decimal? def=linked?Metric(gpu,nvmlDeviceGetPowerManagementDefaultLimit,1000):null;
-     decimal? max=linked?Read(()=>nvmlDeviceGetPowerManagementLimitConstraints(gpu,out _,out uint hi)==0?(decimal?)hi/1000:null):null;
-     decimal? minimum=linked?Read(()=>nvmlDeviceGetPowerManagementLimitConstraints(gpu,out uint lo,out _)==0?(decimal?)lo/1000:null):null;
+     var limits = linked ? Read(() =>
+     {
+         int status = nvmlDeviceGetPowerManagementLimitConstraints(gpu, out uint minimumMw, out uint maximumMw);
+         return status == 0 ? ((decimal Minimum, decimal Maximum)?)(minimumMw / 1000m, maximumMw / 1000m) : null;
+     }) : null;
+     decimal? max = limits?.Maximum;
+     decimal? minimum = limits?.Minimum;
      decimal? temp=linked?Read(()=>nvmlDeviceGetTemperature(gpu,0,out uint v)==0?(decimal?)v:null):null;
      decimal? clock=linked?Read(()=>nvmlDeviceGetClockInfo(gpu,0,out uint v)==0?(decimal?)v:null):null;
      decimal? voltage=null;decimal? usage=null;uint? voltageRaw=null;int? voltageStatus=null;
