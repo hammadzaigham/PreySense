@@ -247,4 +247,15 @@ public class SelectedTelemetryTests
         Assert.AreEqual(TelemetryMetrics.CpuThrottleReasons, TelemetrySelection.Cpu("PerfCap Reason"));
         Assert.AreEqual(TelemetryMetrics.CpuThrottleReasons, TelemetrySelection.Cpu("Throttle Reason"));
     }
+
+    [TestMethod]
+    public void ObsoleteOverlayMetrics_AreExcludedFromTelemetrySelection_WhilePreservedInHardwareFlags()
+    {
+        Assert.AreEqual(TelemetryMetrics.None, TelemetrySelection.Cpu("Battery Temp"));
+        Assert.AreEqual(TelemetryMetrics.None, TelemetrySelection.Cpu("Hybrid Throttle"));
+        Assert.AreEqual("None", TelemetrySelection.NormalizeCpu("Battery Temp"));
+        Assert.AreEqual("None", TelemetrySelection.NormalizeCpu("Hybrid Throttle"));
+        Assert.IsTrue(TelemetryMetrics.Hardware.HasFlag(TelemetryMetrics.EcBatteryTemperature));
+        Assert.IsTrue(TelemetryMetrics.Hardware.HasFlag(TelemetryMetrics.EcHybridThrottle));
+    }
 }

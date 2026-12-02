@@ -59,8 +59,6 @@ public static class TelemetrySelection
         "PerfCap Reason" or "Throttle Reason" => TelemetryMetrics.CpuThrottleReasons,
         "Memory" => TelemetryMetrics.RamUsage,
         "Memory Speed" => TelemetryMetrics.RamSpeed,
-        "Battery Temp" => TelemetryMetrics.EcBatteryTemperature,
-        "Hybrid Throttle" => TelemetryMetrics.EcHybridThrottle,
         _ => TelemetryMetrics.None
     };
 

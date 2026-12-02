@@ -257,6 +257,33 @@ public class OverlayAppearanceTests
     }
 
     [TestMethod]
+    public void OverlayMetricCoupling_RemovesObsoleteBatteryTempAndHybridThrottleSlots()
+    {
+        Assert.IsFalse(OverlayMetricCoupling.All.Any(c => c.Id is "Battery Temp" or "Hybrid Throttle"));
+
+        var slots = new List<OverlaySlotConfig>
+        {
+            new() { Row = 0, Column = 0, CpuMetric = "Battery Temp", GpuMetric = "None" },
+            new() { Row = 0, Column = 1, CpuMetric = "Usage", GpuMetric = "Usage" },
+            new() { Row = 0, Column = 2, CpuMetric = "Hybrid Throttle", GpuMetric = "None" },
+            new() { Row = 0, Column = 3, CpuMetric = "Temperature", GpuMetric = "Temperature" },
+        };
+
+        var coupled = OverlayMetricCoupling.NormalizeToCoupled(slots);
+        Assert.HasCount(2, coupled);
+        Assert.AreEqual("Usage", coupled[0].CpuMetric);
+        Assert.AreEqual(0, coupled[0].Column);
+        Assert.AreEqual("Temperature", coupled[1].CpuMetric);
+        Assert.AreEqual(1, coupled[1].Column);
+
+        var onlyObsolete = OverlayMetricCoupling.NormalizeToCoupled([
+            new() { Row = 0, Column = 0, CpuMetric = "Battery Temp", GpuMetric = "None" },
+            new() { Row = 0, Column = 1, CpuMetric = "Hybrid Throttle", GpuMetric = "None" },
+        ]);
+        Assert.HasCount(OverlayConfig.CreateDefaultSlots().Count, onlyObsolete);
+    }
+
+    [TestMethod]
     public void OverlayMetricCoupling_ExpandForLayout_BuildsCpuGpuBands()
     {
         var coupled = new List<OverlaySlotConfig>

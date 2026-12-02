@@ -32,11 +32,9 @@ public static class OverlayMetricCoupling
         new("Memory", "Mem", "Memory", "Memory"),
         new("Memory Speed", "MemClk", "Memory Speed", "Memory Speed"),
         new("Fan Speed", "Fan", "Fan Speed", "Fan Speed"),
-        new("Battery Temp", "Bat", "Battery Temp", "None"),
-        new("Hybrid Throttle", "Hyb", "Hybrid Throttle", "None"),
     ];
 
-    public static bool SupportsGraph(Couple couple) => couple.Id is not ("None" or "PerfCap" or "Hybrid Throttle");
+    public static bool SupportsGraph(Couple couple) => couple.Id is not ("None" or "PerfCap");
 
     public static Couple Resolve(OverlaySlotConfig slot)
     {
@@ -80,7 +78,7 @@ public static class OverlayMetricCoupling
     public static List<OverlaySlotConfig> NormalizeToCoupled(IEnumerable<OverlaySlotConfig>? slots)
     {
         var source = (slots ?? Enumerable.Empty<OverlaySlotConfig>())
-            .Where(s => s is not null)
+            .Where(s => s is not null && !IsObsoleteMetric(s))
             .ToList();
         if (source.Count == 0)
             return OverlayConfig.CreateDefaultSlots();
@@ -153,6 +151,10 @@ public static class OverlayMetricCoupling
         }
         return expanded;
     }
+
+    private static bool IsObsoleteMetric(OverlaySlotConfig slot) =>
+        slot.CpuMetric is "Battery Temp" or "Hybrid Throttle"
+        || slot.GpuMetric is "Battery Temp" or "Hybrid Throttle";
 
     private static string Normalize(string? metric) =>
         string.IsNullOrWhiteSpace(metric) ? "None" : metric;

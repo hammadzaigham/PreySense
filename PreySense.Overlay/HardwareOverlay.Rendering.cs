@@ -211,8 +211,6 @@ namespace PreySense.Overlay
             (true, "Memory") => "VRAM",
             (_, "Memory Speed") => "MClk",
             (_, "Fan Speed") => "Fan",
-            (_, "Battery Temp") => "Bat",
-            (_, "Hybrid Throttle") => "Hyb",
             _ => metric.Length <= 4 ? metric : metric[..3]
         };
 
@@ -308,15 +306,13 @@ namespace PreySense.Overlay
                 "Power" => FmtPow(gpu ? HardwareControl.gpuPower : HardwareControl.cpuPower),
                 "Memory" => TelemetryText.Format(memoryMb / 1024.0, "GB", 1),
                 "Memory Speed" => TelemetryText.Format(gpu ? HardwareControl.vramSpeedMhz : HardwareControl.ramSpeedMhz, "MHz"),
-                "Battery Temp" => FmtTemp(HardwareControl.batteryTempC is double bt ? (float)bt : null),
-                "Hybrid Throttle" => HardwareControl.hybridPowerThrottled is bool ht ? (ht ? "Yes" : "No") : "—",
                 _ => ""
             };
 
             string unit = metric switch
             {
                 "Usage" => "%",
-                "Temperature" or "Battery Temp" => "°C",
+                "Temperature" => "°C",
                 "Clock" or "Effective Clock" or "Memory Speed" => "MHz",
                 "Power" or "Power Limit" => "W",
                 "Voltage" => "v",

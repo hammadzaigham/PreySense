@@ -32,8 +32,6 @@ namespace PreySense.Overlay
         public static int?   vramSpeedMhz;
         public static ulong? cpuThrottleReasons;
         public static ulong? gpuThrottleReasons;
-        public static double? batteryTempC;
-        public static bool? hybridPowerThrottled;
 
         public static void ResetMetrics()
         {
@@ -49,8 +47,6 @@ namespace PreySense.Overlay
             cpuEffectiveMhz = null;
             cpuVoltage = null;
             cpuThrottleReasons = null;
-            batteryTempC = null;
-            hybridPowerThrottled = null;
             ClearGpuMetrics();
         }
 
@@ -83,8 +79,6 @@ namespace PreySense.Overlay
             cpuActiveMhz = snapshot.CpuActiveFrequencyMhz;
             cpuEffectiveMhz = snapshot.CpuEffectiveFrequencyMhz;
             cpuThrottleReasons = snapshot.CpuThrottleReasons;
-            batteryTempC = snapshot.BatteryTemperatureC;
-            hybridPowerThrottled = snapshot.HybridPowerThrottled;
 
             // Idle/asleep GPU snapshots must not keep the last active readings on screen.
             if (!snapshot.GpuInUse)
