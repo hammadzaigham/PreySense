@@ -1930,4 +1930,13 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Automatic" xml:space="preserve">
     <value>Automatique</value>
   </data>
+  <data name="Fan_Compass_Reference" xml:space="preserve">
+    <value>Courbes de ventilation d’usine (lecture seule)</value>
+  </data>
+  <data name="Fan_Compass_Slot" xml:space="preserve">
+    <value>Table du micrologiciel (FANM)</value>
+  </data>
+  <data name="Fan_Compass_Projection" xml:space="preserve">
+    <value>Consignes lors du réchauffement du capteur sélectionné, l’autre capteur restant froid. La vitesse réelle dépend des deux capteurs et du palier actuel.</value>
+  </data>
 </root>

@@ -16,6 +16,48 @@ namespace PreySense.Tests;
 public class FirmwareStageEditorTests
 {
     [TestMethod]
+    [TestCategory("UI")]
+    public void CompassFactoryPreviewShowsReadOnlyFanCurvesAndKeepsTheEditorIndependent()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            EnsureFrontendResources();
+            var window = new FanCurveWindow();
+            try
+            {
+                var card = (Border)window.FindName("CompassReferenceCard");
+                var table = (SettingDropdownRow)window.FindName("CompassTableRow");
+                var sensor = (LabeledTabSwitcher)window.FindName("CompassFanTabs");
+                var preview = (WpfFanCurveControl)window.FindName("CompassReferenceCurve");
+                var editor = (WpfFanCurveControl)window.FindName("Curve");
+                Assert.IsFalse(window.UpdateCompassReference(new("Predator PHN16S-71", "V1.20", "1.05")));
+                Assert.AreEqual(Visibility.Collapsed, card.Visibility);
+                Assert.IsTrue(window.UpdateCompassReference(new("Predator PHN16-71", "V1.20", "1.05")));
+                Assert.AreEqual(Visibility.Visible, card.Visibility);
+                Assert.AreEqual(5, table.Items.Count);
+                Assert.AreEqual(15, preview.FactoryTemperatures[0]);
+                Assert.IsFalse(preview.IsHitTestVisible);
+                Assert.IsFalse(editor.UseRpmMode);
+
+                table.ComboBox.SelectedIndex = 2;
+                sensor.SelectedIndex = 1;
+                Assert.AreEqual(82, preview.FactoryTemperatures[^1]);
+                Assert.AreEqual(4500, preview.FactoryRpms[^1]);
+                Assert.IsEmpty(editor.FactoryRpms);
+
+                ((Expander)card.Child).IsExpanded = true;
+                card.Measure(new Size(500, 500));
+                card.Arrange(new Rect(new Point(), card.DesiredSize));
+                var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(
+                    500, 500, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+                bitmap.Render(card);
+                Assert.AreEqual(200d, preview.ActualHeight);
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    [TestMethod]
     public void ResetTable_EncodesOriginalFactoryBytesExactly()
     {
         foreach (var factory in FactoryFanReference.AllTables)

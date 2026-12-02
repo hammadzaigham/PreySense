@@ -179,6 +179,24 @@
                     </StackPanel>
                 </Border>
 
+                <Border x:Name="CompassReferenceCard" Style="{StaticResource OriginalSectionPanelStyle}" Visibility="Collapsed">
+                    <Expander Header="{loc:Translate Fan_Compass_Reference}" AutomationProperties.AutomationId="Fans.FactoryReference">
+                        <StackPanel>
+                            <controls:SettingDropdownRow x:Name="CompassTableRow" Title="{loc:Translate Fan_Compass_Slot}"
+                                InputAutomationId="Fans.FactoryReference.Table" Margin="{StaticResource StandardRowMargin}"/>
+                            <controls:LabeledTabSwitcher x:Name="CompassFanTabs" LeftText="{loc:Translate CPU_Fan}"
+                                RightText="{loc:Translate GPU_Fan}" LeftIcon="{StaticResource Lucide.Cpu}"
+                                RightIcon="{StaticResource Lucide.CircuitBoard}" SelectionChanged="CompassReference_Changed"
+                                Margin="{StaticResource StandardSectionMargin}"/>
+                            <controls:WpfFanCurveControl x:Name="CompassReferenceCurve" Height="200" UseRpmMode="True"
+                                Focusable="False" IsHitTestVisible="False"
+                                AutomationProperties.Name="{loc:Translate Fan_Compass_Reference}"/>
+                            <TextBlock Text="{loc:Translate Fan_Compass_Projection}" TextWrapping="Wrap"
+                                Style="{StaticResource OriginalStatusTextStyle}" Margin="0,8,0,0"/>
+                        </StackPanel>
+                    </Expander>
+                </Border>
+
                 <!-- Fan Calibration & Control Method (Merged from FanSettingsWindow, collapsed by default) -->
                 <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
                     <Expander Header="{loc:Translate Fan_Settings}" IsExpanded="False"

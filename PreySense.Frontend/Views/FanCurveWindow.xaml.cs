@@ -99,6 +99,7 @@ public partial class FanCurveWindow : Window
         Curve.SelectionChanged += (_, _) => SyncSelectedStage();
         Curve.PointAddRequested += (_, pt) => AddControlPoint(pt.TempC, pt.Value);
         Curve.PointRemoveRequested += (_, index) => RemoveControlPoint(index);
+        CompassTableRow.ComboBox.SelectionChanged += CompassReference_Changed;
         UpdateEditor();
         Loaded += async (_, _) =>
         {
@@ -118,12 +119,38 @@ public partial class FanCurveWindow : Window
                 _loading = false;
                 LoadProfile();
                 CoolBoostSwitch.Visibility = vm.IsCoolBoostSupported ? Visibility.Visible : Visibility.Collapsed;
-                if (ActiveFactoryTable is null)
+                bool hasCompassPreview = UpdateCompassReference(vm.GetFanReferenceResolution().Identity);
+                if (ActiveFactoryTable is null && !hasCompassPreview)
                     ShowFactoryCurveUnavailable();
             }
             finally { SetApplying(false); }
         };
         ProfileRow.AddHandler(ComboBox.SelectionChangedEvent, new SelectionChangedEventHandler(Profile_Changed));
+    }
+
+    internal bool UpdateCompassReference(FanReferenceIdentity? identity)
+    {
+        bool supported = CompassFanReference.Matches(identity);
+        CompassReferenceCard.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
+        if (supported && CompassTableRow.ItemsSource is null)
+        {
+            CompassTableRow.ItemsSource = Enumerable.Range(0, CompassFanReference.Tables.Count).ToArray();
+            CompassTableRow.SelectedIndex = 0;
+        }
+        return supported;
+    }
+
+    private void CompassReference_Changed(object sender, RoutedEventArgs e)
+    {
+        if (CompassReferenceCurve is null || CompassTableRow?.SelectedIndex is not >= 0)
+            return;
+
+        var (temperatures, targets, leadIn) = CompassFanReference.GetRisingCurve(
+            CompassTableRow.SelectedIndex, gpu: CompassFanTabs.SelectedIndex == 1);
+        CompassReferenceCurve.FactoryTemperatures = temperatures;
+        CompassReferenceCurve.FactoryRpms = targets;
+        CompassReferenceCurve.LeadInFactoryRpm = leadIn;
+        CompassReferenceCurve.MaximumRpm = targets.Prepend(leadIn).Max();
     }
 
     private void OnFanWindowSnapshot(TelemetrySnapshot snapshot)

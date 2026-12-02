@@ -1930,4 +1930,13 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Automatic" xml:space="preserve">
     <value>Automático</value>
   </data>
+  <data name="Fan_Compass_Reference" xml:space="preserve">
+    <value>Curvas de ventilador de fábrica (solo lectura)</value>
+  </data>
+  <data name="Fan_Compass_Slot" xml:space="preserve">
+    <value>Tabla de firmware (FANM)</value>
+  </data>
+  <data name="Fan_Compass_Projection" xml:space="preserve">
+    <value>Objetivos al calentarse el sensor seleccionado con el otro sensor frío. Las velocidades reales dependen de ambos sensores y de la etapa actual.</value>
+  </data>
 </root>

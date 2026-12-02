@@ -1926,4 +1926,13 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Automatic" xml:space="preserve">
     <value>Automatic</value>
   </data>
+  <data name="Fan_Compass_Reference" xml:space="preserve">
+    <value>Factory fan curves (read-only)</value>
+  </data>
+  <data name="Fan_Compass_Slot" xml:space="preserve">
+    <value>Firmware table (FANM)</value>
+  </data>
+  <data name="Fan_Compass_Projection" xml:space="preserve">
+    <value>Targets as the selected sensor warms with the other sensor held cool. Live fan speeds depend on both sensors and the current stage.</value>
+  </data>
 </root>

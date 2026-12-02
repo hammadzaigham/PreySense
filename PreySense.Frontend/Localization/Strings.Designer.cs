@@ -271,6 +271,9 @@ public static class Strings
     public static string Factory_Reference_At_N_0 => Get(nameof(Factory_Reference_At_N_0));
     public static string Failed_to_launch_game => Get(nameof(Failed_to_launch_game));
     public static string Fall => Get(nameof(Fall));
+    public static string Fan_Compass_Projection => Get(nameof(Fan_Compass_Projection));
+    public static string Fan_Compass_Reference => Get(nameof(Fan_Compass_Reference));
+    public static string Fan_Compass_Slot => Get(nameof(Fan_Compass_Slot));
     public static string Fan_Control => Get(nameof(Fan_Control));
     public static string Fan_Factory_Curve_Unavailable => Get(nameof(Fan_Factory_Curve_Unavailable));
     public static string Fan_Method_NativeEc => Get(nameof(Fan_Method_NativeEc));

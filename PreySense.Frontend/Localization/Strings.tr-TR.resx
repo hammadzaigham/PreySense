@@ -1930,4 +1930,13 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Automatic" xml:space="preserve">
     <value>Otomatik</value>
   </data>
+  <data name="Fan_Compass_Reference" xml:space="preserve">
+    <value>Fabrika fan eğrileri (salt okunur)</value>
+  </data>
+  <data name="Fan_Compass_Slot" xml:space="preserve">
+    <value>Ürün yazılımı tablosu (FANM)</value>
+  </data>
+  <data name="Fan_Compass_Projection" xml:space="preserve">
+    <value>Diğer sensör soğuk kalırken seçili sensör ısındığında geçerli hedefler. Gerçek fan hızları iki sensöre ve mevcut kademeye bağlıdır.</value>
+  </data>
 </root>
