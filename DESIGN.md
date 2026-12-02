@@ -157,15 +157,14 @@ Game Tuning uses a rounded artwork thumbnail and vertically centered game name, 
 
 ### Game Configuration
 
-Modeless, owned by Games, with General / Launch & Detection / Performance tabs. Footer: equal Remove Game and Save actions, no Launch.
+Modeless, owned by Games, with General / Performance tabs. Footer: equal Remove Game and Save actions, no Launch.
 
 | Tab | Content |
 |---|---|
-| General | Display Name; Artwork (2:3 `PortraitGameCard` preview with artwork-source tooltip, Browse/Refresh/Reset actions, and inline status only while refreshing or on failure; no redundant heading or persistent provider label); Install Directory |
-| Launch & Detection | Primary Executable; optional manually added Additional Executables; Launch Target, Arguments, Working Directory and Run as Administrator |
+| General | Display Name; Artwork (2:3 `PortraitGameCard` preview with artwork-source tooltip, Browse/Refresh/Reset actions, and inline status only while refreshing or on failure; no redundant heading or persistent provider label) with Install Directory and compact Open Folder icon button beside it; Game Executable; collapsible `Launch & Detection Settings` expander (collapsed by default) containing Additional Executables, Launch Target, Launch Arguments, Working Directory, and Run as Administrator |
 | Performance | Enable Game Profile; performance mode; collapsible CPU Boost, CPU Power Limits (PL1/PL2 numeric and Tau slider), GPU Power Limit, and Fan Control (`Auto`/`Max`/`Custom` when enabled, inheriting mode fan settings when disabled) overrides |
 
-Automatically detect only one primary executable; additional paths are manual and deduplicated. Launch Target displays/follows Primary Executable unless an explicit override or store-specific target exists. Do not persist redundant path values. Keep working-directory folder shortcut inline. Artwork Browse selects a custom image, Refresh retrieves automatic artwork and Reset clears the custom override. Disable Game Profile collapses tuning settings but preserves values and never hides the game or prevents launching.
+Automatically detect only one primary executable; additional paths are manual and deduplicated. Launch Target displays/follows Game Executable unless an explicit override or store-specific target exists. Do not persist redundant path values. Working Directory is automatically resolved when no explicit override is configured, preserving custom values without conflating Install Directory with Working Directory. Artwork Browse selects a custom image, Refresh retrieves automatic artwork and Reset clears the custom override. Disable Game Profile collapses tuning settings but preserves values and never hides the game or prevents launching.
 
 ## 5. Performance overlay
 

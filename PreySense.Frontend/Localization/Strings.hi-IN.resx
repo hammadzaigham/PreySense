@@ -1624,7 +1624,7 @@
     <value>कॉन्फ़िगर किया गया Tau</value>
   </data>
   <data name="Diag_MsrMmioLocks" xml:space="preserve">
-    <value>MSR / MMIO लॉक</value>
+    <value>MSR / MMIO की स्थिति</value>
   </data>
   <data name="Diag_Locked" xml:space="preserve">
     <value>लॉक है</value>
@@ -1911,5 +1911,20 @@
   </data>
   <data name="Diag_Pl2Peak" xml:space="preserve">
     <value>शिखर</value>
+  </data>
+  <data name="Fan_Factory_Curve_Unavailable" xml:space="preserve">
+    <value>इस मॉडल के लिए फ़ैक्टरी फ़ैन कर्व उपलब्ध नहीं है।</value>
+  </data>
+  <data name="Game_Executable" xml:space="preserve">
+    <value>गेम निष्पादन फ़ाइल</value>
+  </data>
+  <data name="Launch_and_Detection_Settings" xml:space="preserve">
+    <value>लॉन्च और पहचान सेटिंग्स</value>
+  </data>
+  <data name="Use_Game_Executable" xml:space="preserve">
+    <value>गेम निष्पादन योग्य का उपयोग करें</value>
+  </data>
+  <data name="Automatic" xml:space="preserve">
+    <value>स्वचालित</value>
   </data>
 </root>

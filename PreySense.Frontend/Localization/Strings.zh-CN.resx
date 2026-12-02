@@ -1624,7 +1624,7 @@
     <value>已配置的 Tau</value>
   </data>
   <data name="Diag_MsrMmioLocks" xml:space="preserve">
-    <value>MSR / MMIO 锁</value>
+    <value>MSR / MMIO 状态</value>
   </data>
   <data name="Diag_Locked" xml:space="preserve">
     <value>已锁定</value>
@@ -1911,5 +1911,20 @@
   </data>
   <data name="Diag_Pl2Peak" xml:space="preserve">
     <value>峰值</value>
+  </data>
+  <data name="Fan_Factory_Curve_Unavailable" xml:space="preserve">
+    <value>此型号的出厂风扇曲线不可用。</value>
+  </data>
+  <data name="Game_Executable" xml:space="preserve">
+    <value>游戏可执行文件</value>
+  </data>
+  <data name="Launch_and_Detection_Settings" xml:space="preserve">
+    <value>启动与检测设置</value>
+  </data>
+  <data name="Use_Game_Executable" xml:space="preserve">
+    <value>使用游戏可执行文件</value>
+  </data>
+  <data name="Automatic" xml:space="preserve">
+    <value>自动</value>
   </data>
 </root>

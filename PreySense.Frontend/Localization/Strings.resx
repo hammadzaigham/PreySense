@@ -1636,7 +1636,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Configured Tau</value>
   </data>
   <data name="Diag_MsrMmioLocks" xml:space="preserve">
-    <value>MSR / MMIO locks</value>
+    <value>MSR / MMIO Status</value>
   </data>
   <data name="Diag_Locked" xml:space="preserve">
     <value>Locked</value>
@@ -1907,5 +1907,20 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Diag_Pl2Peak" xml:space="preserve">
     <value>Peak</value>
+  </data>
+  <data name="Fan_Factory_Curve_Unavailable" xml:space="preserve">
+    <value>Factory fan curve unavailable for this model.</value>
+  </data>
+  <data name="Game_Executable" xml:space="preserve">
+    <value>Game Executable</value>
+  </data>
+  <data name="Launch_and_Detection_Settings" xml:space="preserve">
+    <value>Launch &amp; Detection Settings</value>
+  </data>
+  <data name="Use_Game_Executable" xml:space="preserve">
+    <value>Use game executable</value>
+  </data>
+  <data name="Automatic" xml:space="preserve">
+    <value>Automatic</value>
   </data>
 </root>
