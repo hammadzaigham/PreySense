@@ -1804,7 +1804,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Active EC Stage: {0}</value>
   </data>
   <data name="Native_Coupled_Note" xml:space="preserve">
-    <value>Stage transitions are coupled: rising triggers when CPU or GPU reaches its threshold; falling triggers when both cool below theirs.</value>
+    <value>Stage increases when either temperature reaches its threshold and decreases when both fall below theirs.</value>
   </data>
   <data name="Native_Immediate_Transition" xml:space="preserve">
     <value>Immediate Transition</value>

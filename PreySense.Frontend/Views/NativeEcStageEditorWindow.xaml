@@ -18,8 +18,7 @@
             <controls:WindowTitleBar Grid.Row="0" Title="{loc:Translate Advanced_Stage_Editor}"/>
             <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="{StaticResource WindowContentMargin}">
-                    <Grid Margin="12,0,12,4" TextElement.Foreground="{DynamicResource TextSecondaryBrush}" TextElement.FontSize="{DynamicResource FontSizeCaption}"
-                          ToolTip="{loc:Translate Native_Coupled_Note}">
+                    <Grid Margin="12,0,12,4" TextElement.Foreground="{DynamicResource TextSecondaryBrush}" TextElement.FontSize="{DynamicResource FontSizeCaption}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="88"/>
                             <ColumnDefinition Width="56"/>
@@ -31,10 +30,10 @@
                             <ColumnDefinition Width="152"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="{loc:Translate Native_Stage_Header}" />
-                        <TextBlock Grid.Column="1" Text="{loc:Translate Native_Cpu_Rise}" TextAlignment="Right" />
-                        <TextBlock Grid.Column="2" Text="{loc:Translate Native_Cpu_Fall}" TextAlignment="Right" />
-                        <TextBlock Grid.Column="3" Text="{loc:Translate Native_Gpu_Rise}" TextAlignment="Right" />
-                        <TextBlock Grid.Column="4" Text="{loc:Translate Native_Gpu_Fall}" TextAlignment="Right" />
+                        <TextBlock Grid.Column="1" Text="{loc:Translate Native_Cpu_Rise}" TextAlignment="Right" ToolTip="{loc:Translate Native_Coupled_Note}" />
+                        <TextBlock Grid.Column="2" Text="{loc:Translate Native_Cpu_Fall}" TextAlignment="Right" ToolTip="{loc:Translate Native_Coupled_Note}" />
+                        <TextBlock Grid.Column="3" Text="{loc:Translate Native_Gpu_Rise}" TextAlignment="Right" ToolTip="{loc:Translate Native_Coupled_Note}" />
+                        <TextBlock Grid.Column="4" Text="{loc:Translate Native_Gpu_Fall}" TextAlignment="Right" ToolTip="{loc:Translate Native_Coupled_Note}" />
                         <TextBlock Grid.Column="5" Text="{loc:Translate Native_Cpu_Rpm}" TextAlignment="Right" />
                         <TextBlock Grid.Column="6" Text="{loc:Translate Native_Gpu_Rpm}" TextAlignment="Right" />
                         <TextBlock Grid.Column="7" Text="{loc:Translate Native_Transition_Counter}" TextAlignment="Right" />
@@ -47,7 +46,6 @@
                              Background="{DynamicResource ElevatedCardBgBrush}"
                              BorderBrush="{DynamicResource BorderSubtleBrush}"
                              BorderThickness="1"
-                             ToolTip="{loc:Translate Native_Coupled_Note}"
                              SelectionChanged="NativeStageList_SelectionChanged"
                              AutomationProperties.AutomationId="Fans.NativeStageList">
                         <ListBox.ItemContainerStyle>

@@ -1792,7 +1792,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>Etkin EC Aşaması: {0}</value>
   </data>
   <data name="Native_Coupled_Note" xml:space="preserve">
-    <value>Aşama geçişleri bağlıdır: CPU veya GPU eşiğe ulaştığında yükselir; her ikisi de altına indiğinde düşer.</value>
+    <value>Sıcaklıklardan biri eşiğe ulaştığında aşama yükselir, her ikisi de eşiğinin altına düştüğünde düşer.</value>
   </data>
   <data name="Native_Immediate_Transition" xml:space="preserve">
     <value>Anında Geçiş</value>

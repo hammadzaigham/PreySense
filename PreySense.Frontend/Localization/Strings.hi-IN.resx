@@ -1792,7 +1792,7 @@
     <value>सक्रिय EC चरण: {0}</value>
   </data>
   <data name="Native_Coupled_Note" xml:space="preserve">
-    <value>चरण परिवर्तन युग्मित हैं: CPU या GPU के सीमा पर पहुँचने पर गति बढ़ती है; दोनों के नीचे ठंडा होने पर कम होती है।</value>
+    <value>जब कोई भी तापमान अपनी सीमा पर पहुँचता है तो चरण बढ़ता है, और जब दोनों अपनी सीमा से नीचे आते हैं तो घटता है।</value>
   </data>
   <data name="Native_Immediate_Transition" xml:space="preserve">
     <value>तत्काल परिवर्तन</value>

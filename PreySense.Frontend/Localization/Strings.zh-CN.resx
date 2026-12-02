@@ -1792,7 +1792,7 @@
     <value>当前 EC 阶段：{0}</value>
   </data>
   <data name="Native_Coupled_Note" xml:space="preserve">
-    <value>阶段切换为联动机制：CPU 或 GPU 任一达到升温阈值即升档；两者均低于降温阈值时降档。</value>
+    <value>任一温度达到其阈值时阶段升高，两者均低于各自阈值时降低。</value>
   </data>
   <data name="Native_Immediate_Transition" xml:space="preserve">
     <value>立即切换</value>

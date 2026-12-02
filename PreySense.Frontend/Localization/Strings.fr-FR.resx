@@ -1792,7 +1792,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Palier EC actif : {0}</value>
   </data>
   <data name="Native_Coupled_Note" xml:space="preserve">
-    <value>Transitions couplées : la montée s'active si le CPU ou le GPU atteint son seuil ; la descente s'active lorsque les deux refroidissent en dessous.</value>
+    <value>Le palier monte dès qu'une température atteint son seuil et descend lorsque les deux passent sous le leur.</value>
   </data>
   <data name="Native_Immediate_Transition" xml:space="preserve">
     <value>Transition immédiate</value>

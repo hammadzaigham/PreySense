@@ -1792,7 +1792,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Etapa EC activa: {0}</value>
   </data>
   <data name="Native_Coupled_Note" xml:space="preserve">
-    <value>Las transiciones de etapa están acopladas: sube si CPU o GPU alcanza su umbral; baja cuando ambos se enfrían por debajo del suyo.</value>
+    <value>La etapa sube cuando cualquiera de las temperaturas alcanza su umbral y baja cuando ambas descienden por debajo del suyo.</value>
   </data>
   <data name="Native_Immediate_Transition" xml:space="preserve">
     <value>Transición inmediata</value>
