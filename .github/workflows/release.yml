@@ -55,6 +55,10 @@ jobs:
             $message = Get-Content -Raw -Encoding utf8 -LiteralPath $notesPath
           }
           if ([string]::IsNullOrWhiteSpace($message)) { throw "Add reviewed release notes in $notesPath or an annotated tag." }
+          # GitHub Releases have no docs/ path context; rewrite repo-relative pics to raw URLs for the tag.
+          $rawBase = "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_REF_NAME"
+          $message = $message -replace 'src="(?:\.\./)+pics/', "src=`"$rawBase/pics/"
+          $message = $message -replace 'src="/pics/', "src=`"$rawBase/pics/"
           Set-Content -Encoding utf8 -Path release_notes.md -Value $message.Trim()
 
       - name: Create GitHub release
