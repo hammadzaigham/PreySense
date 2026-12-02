@@ -43,7 +43,18 @@ public sealed record FanControlDiagnostics(
     public bool CoolBoostSupported { get; init; }
     public bool? CoolBoostEnabled { get; init; }
     public bool NativeFanTableSupported { get; init; }
+    /// <summary>User-facing Firmware table backend (persisted as NativeEc).</summary>
+    public bool FirmwareTableSupported => NativeFanTableSupported;
+    public bool ZeroRpmSupported { get; init; }
+    public bool BelowFactorySupported { get; init; }
+    public bool AbsoluteRpmSupported { get; init; }
+    public bool HybridAbsoluteSoftwareSupported { get; init; }
+    public int? MinContinuousCpuRpm { get; init; }
+    public int? MinContinuousGpuRpm { get; init; }
+    public int SelectableMinCpuRpm { get; init; }
+    public int SelectableMinGpuRpm { get; init; }
     public string ActiveBoostTransport { get; init; } = "WMI Boost";
     public bool LiveTableMatchesFactory { get; init; } = true;
     public string NativeRestorationStatus { get; init; } = "Not modified";
+    public string FirmwareCapabilityNotes { get; init; } = "";
 }

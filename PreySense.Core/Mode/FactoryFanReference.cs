@@ -305,4 +305,27 @@ public sealed class FactoryFanTable
         int stage = FindRisingStage(temperatureC, gpu);
         return EstimateBoostPercent(stage, requestedRpm, gpu);
     }
+
+    /// <summary>
+    /// Absolute RPM mapping used with the Software hybrid baseline (table RPM = 0 on stages 0..10):
+    /// <c>target = MaxRpm * percent / 100</c>.
+    /// </summary>
+    public int EstimateAbsoluteTargetRpm(int percent, bool gpu = false)
+    {
+        int pct = Math.Clamp(percent, 0, 100);
+        return (int)Math.Round(MaxRpm(gpu) * pct / 100.0, MidpointRounding.AwayFromZero);
+    }
+
+    /// <summary>
+    /// Inverse of <see cref="EstimateAbsoluteTargetRpm"/> for hybrid absolute Software curves.
+    /// </summary>
+    public int EstimateAbsoluteBoostPercent(int requestedRpm, bool gpu = false)
+    {
+        int maximum = MaxRpm(gpu);
+        if (maximum <= 0) return 0;
+        int clampedRpm = Math.Clamp(requestedRpm, 0, maximum);
+        return Math.Clamp(
+            (int)Math.Round(100.0 * clampedRpm / maximum, MidpointRounding.AwayFromZero),
+            0, 100);
+    }
 }

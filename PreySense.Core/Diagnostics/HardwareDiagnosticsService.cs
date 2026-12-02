@@ -286,7 +286,7 @@ public sealed class HardwareDiagnosticsService
         bool stageKnown = stage is >= 0 and < 12;
         string liveStatus = live is not null ? "Live EC XRAM" : "Unavailable";
         string nativeStatus = context?.NativeFanTableExperimentVerified == true ? "Experimental - not enabled"
-            : context?.NativeFanTableSupported == true ? "Supported"
+            : context?.NativeFanTableSupported == true ? "Firmware table supported"
             : "Unsupported";
         int? RequestedRpm(bool gpu)
         {

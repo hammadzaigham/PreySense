@@ -52,6 +52,9 @@ public sealed class FanCurveProfile
     public const int MaxHysteresisCelsius = 10;
     public const int DefaultDecreaseDelaySeconds = 0;
     public const int MaxDecreaseDelaySeconds = 30;
+    /// <summary>Simple editor slider ceiling. Saved values above this remain effective until the user edits the control.</summary>
+    public const int UiMaxDecreaseDelaySeconds = 5;
+    public const int UiMaxNativeTransitionSeconds = 5;
     public static readonly int[] GenericDefaultTemperatures = [50, 60, 70, 80, 90];
 
     public static bool ValidTemperatures(int cpu, int gpu) => cpu is > 0 and <= 125;

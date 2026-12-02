@@ -1,0 +1,76 @@
+namespace PreySense.Mode;
+
+/// <summary>
+/// Verified fan-control capabilities for a specific model/EC image.
+/// PreySense exposes these limits to editors and diagnostics; it does not enforce
+/// factory curves as mandatory floors when absolute RPM control is available.
+/// </summary>
+public sealed class FanHardwareCapabilities
+{
+    public const string Phn16s71Model = "Predator PHN16S-71";
+    public const string Phn16s71EcVersion = "1.08";
+
+    /// <summary>PHN16S-71 ZBJ-KQ EC 1.08 live research (2026-12-01).</summary>
+    public static FanHardwareCapabilities Phn16s71Ec108 { get; } = new()
+    {
+        Model = Phn16s71Model,
+        EcVersion = Phn16s71EcVersion,
+        MaxCpuRpm = 6800,
+        MaxGpuRpm = 6400,
+        MinContinuousCpuRpm = 1980,
+        MinContinuousGpuRpm = 1330,
+        ZeroRpmSupported = true,
+        BelowFactorySupported = true,
+        AbsoluteRpmSupported = true,
+        HybridAbsoluteSoftwareSupported = true,
+        FirmwareTableSupported = true,
+        DirectEcBoostSupported = true,
+        ObservedZeroStopMs = 2200,
+        ObservedRestartMs = 6400,
+        ObservedStartupRpm = 465,
+        DirectEcBoostLatencyMs = 0.03,
+        WmiBoostLatencyMs = 32.6,
+        Notes =
+            "Absolute RPM accurate ~1600–3000 under idle; higher targets may not fully reach Max without load. " +
+            "Sub-minimum non-zero requests may undershoot. Zero-RPM stop/restart verified. " +
+            "Stage 11 max-speed slot remains immutable under Firmware/Software hybrid ownership."
+    };
+
+    public string Model { get; init; } = "";
+    public string EcVersion { get; init; } = "";
+    public int MaxCpuRpm { get; init; }
+    public int MaxGpuRpm { get; init; }
+    public int? MinContinuousCpuRpm { get; init; }
+    public int? MinContinuousGpuRpm { get; init; }
+    public bool ZeroRpmSupported { get; init; }
+    public bool BelowFactorySupported { get; init; }
+    public bool AbsoluteRpmSupported { get; init; }
+    public bool HybridAbsoluteSoftwareSupported { get; init; }
+    public bool FirmwareTableSupported { get; init; }
+    public bool DirectEcBoostSupported { get; init; }
+    public int? ObservedZeroStopMs { get; init; }
+    public int? ObservedRestartMs { get; init; }
+    public int? ObservedStartupRpm { get; init; }
+    public double? DirectEcBoostLatencyMs { get; init; }
+    public double? WmiBoostLatencyMs { get; init; }
+    public string Notes { get; init; } = "";
+
+    public static FanHardwareCapabilities? TryGetVerified(FanReferenceIdentity? identity)
+    {
+        if (identity?.Model is null || identity.EcVersion is null)
+            return null;
+        if (identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
+            identity.EcVersion.Trim().Equals(Phn16s71EcVersion, StringComparison.Ordinal))
+            return Phn16s71Ec108;
+        return null;
+    }
+
+    /// <summary>
+    /// Selectable RPM floor for editors: 0 when zero-RPM is verified; otherwise documented min continuous.
+    /// Does not invent factory-curve floors.
+    /// </summary>
+    public int SelectableMinRpm(bool gpu) =>
+        ZeroRpmSupported ? 0 : (gpu ? MinContinuousGpuRpm : MinContinuousCpuRpm) ?? 0;
+
+    public int SelectableMaxRpm(bool gpu) => gpu ? MaxGpuRpm : MaxCpuRpm;
+}

@@ -218,7 +218,6 @@ public static class NativeEcFanTableController
         int leadInPercent,
         int hysteresisCelsius,
         int transitionCounter,
-        bool filterEnabled,
         FactoryFanTable immutableFactory)
     {
         ArgumentNullException.ThrowIfNull(immutableFactory);
@@ -327,13 +326,62 @@ public static class NativeEcFanTableController
                 CpuTargetRpm = cpuRpm,
                 GpuTargetRpm = gpuRpm,
                 TransitionCounter = counter,
-                FilterEnabled = filterEnabled
+                // Normal cooling stages use Acer's 5-sample filter; unused slots keep factory flags
+                // (Stage 11 max-speed filter remains immutable in TryEncodeNativeStages).
+                FilterEnabled = ResolveFactoryAlignedFilter(immutableFactory, stage, cpuRise)
             });
 
             prevCpuRise = cpuRise;
             prevGpuRise = gpuRise;
         }
         return result;
+    }
+
+    /// <summary>
+    /// Aligns per-stage temperature filtering with Acer factory tables: enable for active cooling
+    /// stages, preserve the original flag for unused (rise=127) slots, and never invent filtering
+    /// for the immutable max-speed stage.
+    /// </summary>
+    public static bool ResolveFactoryAlignedFilter(FactoryFanTable factory, int stageIndex, int cpuRiseC)
+    {
+        if (cpuRiseC < FactoryFanReference.DisabledTransitionCelsius)
+            return true;
+        if (stageIndex >= 0 && stageIndex < factory.Stages.Count)
+            return factory.Stages[stageIndex].FilterFlagRaw == 1;
+        return false;
+    }
+
+    /// <summary>
+    /// Rebuilds the simple unified absolute-% control points from the authoritative native stage table
+    /// so the simple editor graph always reflects the table that will be uploaded.
+    /// </summary>
+    public static (List<FanControlPoint> Points, int LeadInPercent) RebuildUnifiedPointsFromStages(
+        IReadOnlyList<NativeEcStageConfig> stages,
+        FactoryFanTable immutableFactory)
+    {
+        ArgumentNullException.ThrowIfNull(stages);
+        ArgumentNullException.ThrowIfNull(immutableFactory);
+        int maxCpu = Math.Max(1, immutableFactory.MaxCpuRpm);
+        int leadPct = stages.Count > 0
+            ? Math.Clamp((int)Math.Round(stages[0].CpuTargetRpm * 100.0 / maxCpu), 0, 100)
+            : 0;
+        var pts = new List<FanControlPoint>();
+        for (int i = 0; i < stages.Count; i++)
+        {
+            int rise = stages[i].CpuRiseC;
+            if (rise >= FactoryFanReference.DisabledTransitionCelsius)
+                break;
+            int nextRpm = i + 1 < stages.Count ? stages[i + 1].CpuTargetRpm : stages[i].CpuTargetRpm;
+            int pct = Math.Clamp((int)Math.Round(nextRpm * 100.0 / maxCpu), 0, 100);
+            if (pts.Count > 0 && pts[^1].TempC == Math.Clamp(rise, 30, 105))
+                pts[^1].BoostPercent = Math.Max(pts[^1].BoostPercent, pct);
+            else
+                pts.Add(new FanControlPoint { TempC = Math.Clamp(rise, 30, 105), BoostPercent = pct });
+            if (pts.Count >= 10) break;
+        }
+        if (pts.Count == 0)
+            pts = FanCurveProfile.CreateDefaultUnifiedNativePoints(immutableFactory);
+        return (pts, leadPct);
     }
 
     private static int InterpolatePercent(IReadOnlyList<(int TempC, int Pct)> pts, int tempC)
@@ -534,6 +582,27 @@ public static class NativeEcFanTableController
 
         detail = $"Factory EC fan table restored for {immutableFactory.ModeName}.";
         return true;
+    }
+
+    /// <summary>
+    /// Builds a Software-hybrid absolute-RPM baseline for full user control: stages 0..10 keep factory
+    /// thresholds/counters/filters but target 0 RPM so Direct EC Boost <c>0..100%</c> maps across
+    /// <c>0..Max</c> (including below-factory and zero-RPM). PreySense does not impose an artificial
+    /// minimum cooling curve. Stage 11 max-speed protection remains immutable.
+    /// </summary>
+    public static byte[] BuildAbsoluteHybridBaseline(FactoryFanTable immutableFactory)
+    {
+        ArgumentNullException.ThrowIfNull(immutableFactory);
+        byte[] table = EncodeFactoryTable(immutableFactory);
+        for (int stage = 0; stage <= 10; stage++)
+        {
+            int off = stage * RecordSize;
+            table[off + 6] = 0;
+            table[off + 7] = 0;
+            table[off + 8] = 0;
+            table[off + 9] = 0;
+        }
+        return table;
     }
 
     private static List<int> CollectMergedStageTemperatures(IReadOnlyList<FanControlPoint> cpu, FactoryFanTable factory)
