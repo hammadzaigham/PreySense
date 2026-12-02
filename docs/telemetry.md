@@ -35,7 +35,7 @@ only selected GPU fields. NVML is released when no selected field needs it. RAM
 speed is read once, on first selection, because it is static module metadata.
 Power-source automation uses existing Acer events, not telemetry polling.
 
-### Remaining Acer WMI telemetry (v3.3.5)
+### Remaining Acer WMI telemetry (v3.3.1)
 
 On verified Predator ERAM, demand-driven telemetry no longer uses
 `GetGamingSysInfo` for CPU/GPU temperatures. The only remaining hot

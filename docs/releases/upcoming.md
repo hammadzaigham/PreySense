@@ -8,7 +8,7 @@
 
 | Version | Focus |
 | --- | --- |
-| **v3.3.1** | UI/UX refinement and reliability: taller fan graphs, global Custom Control Method (Software/Firmware; remove Slider), power-mode availability (battery Eco/Quiet/Balanced; AC all five), artwork section simplification, workflow polish, and read-only USB-C power inlet/contract telemetry + barrel ACTP gating. |
+| **v3.3.1** | UI/UX refinement and reliability: taller fan graphs with Software 0 RPM anchor, global Custom Control Method (Software/Firmware; remove Slider), consolidated Mode lighting palette, overlay metric cleanup, clearer iGPU Only dialog, power-mode availability (battery Eco/Quiet/Balanced; AC all five), artwork/launcher polish, and read-only USB-C power inlet/contract telemetry + barrel ACTP gating. |
 | **v3.4.0** | Further EC integration: reduce hot WMI telemetry, ACTP charger-current / wall-meter diagnostics, verified platform-power research, broader firmware-family support from community probes. |
 
 ## Cursor ownership (post-v3.3.0)
