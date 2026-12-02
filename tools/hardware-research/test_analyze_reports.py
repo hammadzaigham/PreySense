@@ -5,10 +5,47 @@ import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
-from analyze_reports import extract_report_summary, load_report
+from analyze_reports import ReportData, compare_compass_fan_snapshots, extract_report_summary, load_report
 
 
 class ReportCompatibilityTests(unittest.TestCase):
+    def test_compass_snapshot_matches_a_payload_from_another_report(self):
+        # Sanitized shape: eleven indexed records followed by XRAM padding.
+        records = b"".join(bytes((stage, 255)) + bytes(8) for stage in range(11))
+        system = {"model": "Predator PHN16-71", "baseBoard": {"product": "Compass_RTX"},
+                  "ecVersion": "1.05"}
+        live = {"raw0800Hex": (records + bytes(22)).hex(), "tableCoherent": True,
+                "xram0554Fanm": 2}
+        reports = [
+            ReportData("firmware", {"firmware/BIOS_1.13_ec_0.bin": b"prefix" + records}),
+            ReportData("snapshot", {
+                "hardware.json": json.dumps({"system": system}).encode(),
+                "fans.json": json.dumps({"liveEcXram": live}).encode(),
+            }),
+        ]
+        summaries = [extract_report_summary(report) for report in reports]
+        compare_compass_fan_snapshots(reports, summaries)
+        result = summaries[1]["cooling_and_fans"]["compass_live_snapshot"]
+        self.assertEqual(result["record_stride_bytes"], 10)
+        self.assertEqual(result["record_count"], 11)
+        self.assertEqual(result["reported_fanm_mode"], 2)
+        self.assertEqual(result["exact_ec_payload_matches"][0]["offset"], 6)
+        self.assertTrue(result["exact_ec_payload_matches"][0]["unique_in_payload"])
+        self.assertEqual(summaries[1]["cooling_and_fans"]["decoded_factory_profiles"], 0)
+
+        reports[0].files["firmware/BIOS_1.13_ec_0.bin"] = records + records
+        summaries = [extract_report_summary(report) for report in reports]
+        compare_compass_fan_snapshots(reports, summaries)
+        matches = summaries[1]["cooling_and_fans"]["compass_live_snapshot"]["exact_ec_payload_matches"]
+        self.assertFalse(matches[0]["unique_in_payload"])
+
+        for changed in ({"tableCoherent": False}, {"raw0800Hex": "z" * 264},
+                        {"raw0800Hex": (records + bytes(21) + b"\x01").hex()}):
+            reports[1].files["fans.json"] = json.dumps({"liveEcXram": live | changed}).encode()
+            summaries = [extract_report_summary(report) for report in reports]
+            compare_compass_fan_snapshots(reports, summaries)
+            self.assertNotIn("compass_live_snapshot", summaries[1]["cooling_and_fans"])
+
     def test_legacy_identity_fields_do_not_change_summary(self):
         hardware = {
             "system": {

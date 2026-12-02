@@ -1,4 +1,4 @@
-"""Offline decoder for the verified PHN16S-71 ZBJ-KQ EC 1.08 layout.
+"""Offline decoder for verified Acer ZBJ-KQ and ZGRJ layouts.
 
 Reads an Acer firmware package or extracted EC image. Never accesses hardware.
 Unknown firmware layouts are rejected rather than interpreted as fan defaults.
@@ -7,6 +7,7 @@ import argparse
 import csv
 import hashlib
 import json
+import mmap
 import re
 from pathlib import Path
 
@@ -17,7 +18,43 @@ STAGES = 12
 STRIDE = 11
 
 
-def decode(image: bytes) -> dict:
+COMPASS_EC_HASH = "266dca8621ac14f85efab40c01d38165237ae10f641f19df802d1510f9812c95"
+COMPASS_CAPSULE_HASH = "5c1be17803e3c37e44d09701df9d41a215bb7d41c69ce0b2a6bd3b4788bd16c3"
+
+
+def decode_compass(image, source_hash):
+    base = 0 if source_hash == COMPASS_EC_HASH else 0x1E77B0
+    ec = image[base:base + 0x27000]
+    if hashlib.sha256(ec).hexdigest() != COMPASS_EC_HASH:
+        raise ValueError("ZGRJ EC bytes do not match the verified factory reference.")
+    profiles = []
+    for fanm in range(5):
+        offset = 0x1017C + fanm * 110
+        stages = []
+        for index in range(11):
+            start = offset + index * 10
+            raw = ec[start:start + 10]
+            if len(raw) != 10 or raw[0] != index:
+                raise ValueError(f"Invalid ZGRJ stage index at EC offset {start:#x}.")
+            stages.append(dict(stage=index, transition_byte=raw[1],
+                               threshold_bytes=raw[2:6].hex(),
+                               cpu_target_word=int.from_bytes(raw[6:8], "big"),
+                               gpu_target_word=int.from_bytes(raw[8:10], "big"),
+                               raw_hex=raw.hex()))
+        profiles.append(dict(mode=f"FANM {fanm}", ec_mode_code=fanm,
+                             ec_image_offset=hex(offset), stages=stages))
+    return dict(model="Predator PHN16-71", ec_version="1.05", ec_build="2023-04-25",
+                source_sha256=source_hash, ec_payload_offset=hex(base),
+                decoded_ec_prefix_sha256=COMPASS_EC_HASH,
+                provenance="Verified bytes from the official BIOS V1.20 capsule.",
+                semantics="FANM is the EC table index. WMI labels and thermal field semantics are unassigned.",
+                profiles=profiles)
+
+
+def decode(image: bytes | mmap.mmap) -> dict:
+    source_hash = hashlib.sha256(image).hexdigest()
+    if source_hash in (COMPASS_EC_HASH, COMPASS_CAPSULE_HASH):
+        return decode_compass(image, source_hash)
     marker = b"ITE EC-V14.0    \x00QUANTA\x00"
     matches = []
     start = 0
@@ -54,7 +91,7 @@ def decode(image: bytes) -> dict:
             profiles.append(dict(mode=name, ec_mode_code=mode_index, variant_bit=variant,
                                  ec_image_offset=hex(offset), stages=stages))
     return dict(model="Predator PHN16S-71", ec_version="1.08", ec_build="2025-12-29",
-                source_sha256=hashlib.sha256(image).hexdigest(),
+                source_sha256=source_hash,
                 ec_payload_offset=hex(base), decoded_ec_prefix_sha256=hashlib.sha256(ec).hexdigest(),
                 provenance="Offline firmware extraction; not a live private-EC-RAM capture.",
                 variant_selection="EC XRAM 0x054E bit 0; 0 selects tables 0-4, 1 selects tables 5-9.",
@@ -67,19 +104,27 @@ def main():
     parser.add_argument("firmware", type=Path)
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    result = decode(args.firmware.read_bytes())
+    with args.firmware.open("rb") as source, mmap.mmap(source.fileno(), 0, access=mmap.ACCESS_READ) as image:
+        result = decode(image)
     args.output.mkdir(parents=True, exist_ok=True)
     (args.output / "factory-fan-tables.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     columns = ["mode", "variant_bit", "stage", "cpu_rise_c", "cpu_fall_c", "gpu_rise_c",
                "gpu_fall_c", "cpu_target_rpm", "gpu_target_rpm", "transition_counter_raw",
                "filter_flag_raw", "raw_hex"]
+    if result["model"] == "Predator PHN16-71":
+        columns = ["mode", "stage", "transition_byte", "threshold_bytes",
+                   "cpu_target_word", "gpu_target_word", "raw_hex"]
     with (args.output / "factory-fan-tables.csv").open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=columns)
         writer.writeheader()
         for profile in result["profiles"]:
             for stage in profile["stages"]:
-                writer.writerow(dict(mode=profile["mode"], variant_bit=profile["variant_bit"], **stage))
-    print(f"Decoded {len(result['profiles'])} tables / 120 stages from EC {result['ec_version']}.")
+                row = dict(mode=profile["mode"], **stage)
+                if "variant_bit" in profile:
+                    row["variant_bit"] = profile["variant_bit"]
+                writer.writerow(row)
+    stage_count = sum(len(profile["stages"]) for profile in result["profiles"])
+    print(f"Decoded {len(result['profiles'])} tables / {stage_count} stages from EC {result['ec_version']}.")
 
 
 if __name__ == "__main__":

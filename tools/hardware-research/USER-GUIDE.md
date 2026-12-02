@@ -54,8 +54,18 @@ No network uploads — nothing leaves your PC unless you attach the report yours
 | File | Purpose |
 | --- | --- |
 | `Collect-HardwareReport.ps1` | Main collector |
-| `Extract-FirmwareInfo.ps1` | Optional firmware helpers invoked by the collector when present |
+| `Extract-FirmwareInfo.ps1` | Offline firmware inspection and manifest |
+| `Get-AcerFirmwarePackage.ps1` | Official package acquisition |
+| `extract_sfx_firmware.py` | Offline firmware extraction from supported updater archives |
+| `extract_factory_fans.py` | Offline factory fan table export for verified images |
 | `analyze_reports.py` | Maintainer-side report analysis helper (optional) |
 | `README.md` | This guide |
 
 For field-level documentation, see the repository copy under [`tools/hardware-research/`](https://github.com/hammadzaigham/PreySense/tree/main/tools/hardware-research).
+### Optional official firmware collection
+
+Pass `-AcquireOfficialFirmware` to the collector to look up the detected Acer model and exact installed BIOS in its compatibility research catalog. Add `-IncludeComparisonFirmware` to acquire one additional cataloged version for comparison. This may increase the ZIP size substantially. Review the firmware manifest and package contents before sharing.
+
+Packages are downloaded from Acer or Microsoft Update Catalog and inspected offline. The manifest records the package URL, declared BIOS version, component sizes and SHA-256 hashes. Standard 7-Zip updater containers can be inspected with Python 3.10+ and Windows `tar.exe`. Completeness labels refer to the evidence available for each component. The collector never runs updater executables.
+
+When the manifest reports `manual_lookup`, use the listed Acer support page and exact BIOS version. For Windows Update-only versions, match the firmware resource ID in the manifest to Microsoft Update Catalog. Obtain the package for offline inspection.

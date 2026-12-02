@@ -35,6 +35,10 @@ param(
     [Parameter()]
     [switch]$MeasureFans,
 
+    [switch]$AcquireOfficialFirmware,
+
+    [switch]$IncludeComparisonFirmware,
+
     [Parameter()]
     [ValidateRange(5, 60)]
     [int]$FanSampleTimeoutSeconds = 20,
@@ -170,6 +174,8 @@ if (-not (Test-IsAdministrator)) {
     if ($MeasureFans) {
         $arguments += " -MeasureFans -FanSampleTimeoutSeconds $FanSampleTimeoutSeconds"
     }
+    if ($AcquireOfficialFirmware) { $arguments += " -AcquireOfficialFirmware" }
+    if ($IncludeComparisonFirmware) { $arguments += " -IncludeComparisonFirmware" }
     try {
         $child = Start-Process -FilePath (Join-Path $PSHOME $hostExe) -ArgumentList $arguments -Verb RunAs -Wait -PassThru -ErrorAction Stop
     }
@@ -183,7 +189,7 @@ if (-not (Test-IsAdministrator)) {
     return
 }
 
-$ScriptVersion = '1.1.1'
+$ScriptVersion = '1.2.0'
 $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $ReportName = "PreySense-HardwareReport-$Timestamp"
 
@@ -1121,9 +1127,15 @@ try {
             try {
                 $smiOut = & $smiPath '--query-gpu=name,vbios_version,driver_version,power.limit,power.default_limit,power.min_limit,power.max_limit,pstate' '--format=csv,noheader,nounits' 2>&1
                 if ($LASTEXITCODE -eq 0 -and $smiOut) {
+                    $enforced = & $smiPath '--query-gpu=index,enforced.power.limit' '--format=csv,noheader,nounits' 2>&1
+                    $enforcedOk = $LASTEXITCODE -eq 0 -and $enforced
                     $GpuReport.nvidiaSmi = [ordered]@{
                         status = 'supported'
                         data   = @($smiOut | ForEach-Object { $_.ToString().Trim() })
+                        enforcedPowerLimit = [ordered]@{
+                            status = if ($enforcedOk) { 'queried' } else { 'unavailable' }
+                            data   = if ($enforcedOk) { @($enforced | ForEach-Object { $_.ToString().Trim() }) } else { @() }
+                        }
                     }
                 }
                 else {
@@ -1403,11 +1415,13 @@ if (Test-Path -LiteralPath $ExtractScript) {
         elseif ($cmdInfo.Parameters.ContainsKey('OutDir')) { $fwParams['OutDir'] = $FirmwareDir }
         elseif ($cmdInfo.Parameters.ContainsKey('OutputPath')) { $fwParams['OutputPath'] = $FirmwareDir }
 
-        $fwOut = & $ExtractScript @fwParams 2>&1
-        $FirmwareReport.status = 'supported'
-        $FirmwareReport.detail = 'Extract-FirmwareInfo.ps1 executed.'
-        $FirmwareReport.output = ($fwOut | Out-String).Trim()
-        $Capabilities.Add((New-ProbeResult -Name 'FirmwareExtraction' -Status 'supported' -Detail 'Extract-FirmwareInfo.ps1 completed' -Source 'Extract-FirmwareInfo.ps1'))
+        $fwParams['PassThru'] = $true
+        $fwParams['AcquireOfficialFirmware'] = $AcquireOfficialFirmware
+        $fwParams['IncludeComparisonFirmware'] = $IncludeComparisonFirmware
+        $manifest = & $ExtractScript @fwParams
+        $FirmwareReport.status = if ($manifest.local_images_found -gt 0) { 'unverified' } else { 'unavailable' }
+        $FirmwareReport.detail = "Source images found: $($manifest.local_images_found). See firmware-manifest.json for acquisition and extraction status."
+        $Capabilities.Add((New-ProbeResult -Name 'FirmwareExtraction' -Status $FirmwareReport.status -Detail $FirmwareReport.detail -Source 'Extract-FirmwareInfo.ps1'))
     }
     catch {
         $FirmwareReport.status = 'failed'
@@ -1723,7 +1737,9 @@ $capRows
 Write-CollectorLog -Level 'INFO' -Message 'Collection complete.'
 [System.IO.File]::WriteAllLines($LogPath, $script:LogEntries, [System.Text.UTF8Encoding]::new($false))
 
-Compress-Archive -LiteralPath $ReportDir -DestinationPath $ZipPath -CompressionLevel Optimal -ErrorAction Stop
+Add-Type -AssemblyName System.IO.Compression.FileSystem -ErrorAction Stop
+[System.IO.Compression.ZipFile]::CreateFromDirectory(
+    $ReportDir, $ZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $true)
 
 [PSCustomObject]@{
     ReportDirectory = $ReportDir

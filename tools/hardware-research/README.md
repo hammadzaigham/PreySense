@@ -113,3 +113,16 @@ Timestamped execution log with all redactions applied.
 - **Redacted automatically**: Serial numbers, system/machine UUIDs, Windows usernames and `C:\Users\<name>` paths (`C:\Users\<REDACTED>`), UNC hostnames, MAC addresses, IPv4 addresses, monitor serials, and battery unique IDs.
 - **Never collected**: Windows product keys (`MSDM`/`SLIC` ACPI tables, `SoftwareLicensingService`), SPI flash dumps, arbitrary physical memory, TPM secrets, credentials, or NVRAM variables.
 - **No network activity**: Never uploads or transmits any collected data.
+## Official firmware acquisition
+
+Use `Collect-HardwareReport.ps1 -AcquireOfficialFirmware` to include vendor firmware packages in a hardware report. Add `-IncludeComparisonFirmware` for one cataloged comparison version. The collector uses the detected model and BIOS version. For a different model, run the extractor without probing that machine.
+
+```powershell
+.\Extract-FirmwareInfo.ps1 -AcquireOfficialFirmware -IncludeComparisonFirmware -AcerModel PHN16-71 -AcerBiosVersion V1.20 -OutputDir .\firmware-research
+```
+
+The acquisition catalog records verified Acer download IDs and the PHN16-71 V1.20 Microsoft Update Catalog entry. Unlisted versions fall back to vendor support lookup. It keeps the original ZIP or CAB and recognized components. The scanner reads source files in bounded chunks. Standard 7-Zip SFX extraction uses Python and `tar.exe` to read firmware members as data. Protected or unknown wrappers remain preserved as source files. A verified Insyde EC record can supply a complete **container component**. Legacy marker windows are labeled partial or unverified. A complete component does not establish that the same bytes are installed on a specific machine.
+
+The report analyzer compares coherent PHN16-71 EC 1.05 snapshots from multiple archives against supplied EC payloads. JSON output records the stride, stage count, FANM value, exact-match offset and EC payload hash. A byte match does not enable runtime fan control.
+
+NVIDIA reports keep the existing requested limit and query the enforced limit separately when the driver supports that field. ACPI output includes exported binaries and the parsed table-header index. Full AML disassembly is outside the collector.

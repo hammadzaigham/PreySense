@@ -12,6 +12,7 @@ Generates a structured Markdown and/or JSON compatibility matrix comparing:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import zipfile
@@ -68,6 +69,15 @@ class ReportData:
         return results
 
 
+def is_analysis_member(name: str) -> bool:
+    path = Path(name.replace("\\", "/"))
+    return (
+        path.suffix.lower() == ".json"
+        or "acpi" in path.parts
+        or ("firmware" in path.parts and path.suffix == ".bin" and "_ec_" in path.stem)
+    )
+
+
 def load_report(path: Path) -> ReportData:
     if not path.exists():
         raise FileNotFoundError(f"Report path not found: {path}")
@@ -77,7 +87,8 @@ def load_report(path: Path) -> ReportData:
         for file_path in path.rglob("*"):
             if file_path.is_file():
                 rel = file_path.relative_to(path).as_posix()
-                report.files[rel] = file_path.read_bytes()
+                if is_analysis_member(rel) and file_path.stat().st_size <= MAX_FILE_BYTES:
+                    report.files[rel] = file_path.read_bytes()
         return report
 
     if path.is_file() and path.suffix.lower() == ".zip":
@@ -85,7 +96,10 @@ def load_report(path: Path) -> ReportData:
             infos = [info for info in zf.infolist() if not info.is_dir()]
             if len(infos) > MAX_ZIP_ENTRIES:
                 raise ValueError(f"Archive exceeds maximum entry limit ({len(infos)} > {MAX_ZIP_ENTRIES}).")
-            total_uncompressed = sum(max(0, info.file_size) for info in infos)
+            total_uncompressed = sum(
+                info.file_size for info in infos
+                if info.file_size <= MAX_FILE_BYTES and is_analysis_member(info.filename)
+            )
             if total_uncompressed > MAX_ZIP_UNCOMPRESSED_BYTES:
                 raise ValueError(f"Archive exceeds maximum uncompressed size ({total_uncompressed} > {MAX_ZIP_UNCOMPRESSED_BYTES}).")
             names = [info.filename for info in infos]
@@ -98,7 +112,7 @@ def load_report(path: Path) -> ReportData:
                 rel = info.filename.replace("\\", "/")
                 if rel.startswith("/") or ".." in Path(rel).parts:
                     continue
-                if info.file_size > MAX_FILE_BYTES:
+                if info.file_size > MAX_FILE_BYTES or not is_analysis_member(rel):
                     continue
                 if strip_prefix and rel.startswith(strip_prefix):
                     rel = rel[len(strip_prefix):]
@@ -157,6 +171,57 @@ def capabilities_map(capabilities: Any) -> dict[str, str]:
             if isinstance(item, dict) and item.get("name"):
                 result[str(item["name"]).lower()] = str(item.get("status", "unknown"))
     return result
+
+
+def compare_compass_fan_snapshots(
+    reports: list[ReportData], summaries: list[dict[str, Any]]
+) -> None:
+    """Corroborate the indexed Compass records against supplied EC payloads."""
+    payloads = {}
+    for report in reports:
+        for name, data in report.files.items():
+            path = Path(name)
+            if "firmware" in path.parts and path.suffix == ".bin" and "_ec_" in path.stem:
+                payloads.setdefault(hashlib.sha256(data).hexdigest(), data)
+
+    for report, summary in zip(reports, summaries, strict=True):
+        if (
+            str(summary["system"]["model"]).lower() not in {"predator phn16-71", "phn16-71"}
+            or str(summary["system"]["motherboard"]).lower() not in {"compass_rtx", "rpl compass_rtx"}
+            or summary["system"]["ec_version"] != "1.05"
+        ):
+            continue
+
+        live = pick(report.read_json("fans.json"), "liveEcXram", default={})
+        raw = pick(live, "raw0800Hex")
+        if pick(live, "tableCoherent") is not True or not isinstance(raw, str) or len(raw) != 264:
+            continue
+        try:
+            snapshot = bytes.fromhex(raw)
+        except ValueError:
+            continue
+        if len(snapshot) != 132 or snapshot[1] != 0xFF or any(snapshot[110:]):
+            continue
+        if snapshot[:110:10] != bytes(range(11)):
+            continue
+
+        records = snapshot[:110]
+        matches = []
+        for digest, payload in payloads.items():
+            offset = payload.find(records)
+            if offset >= 0:
+                matches.append({
+                    "payload_sha256": digest,
+                    "offset": offset,
+                    "unique_in_payload": payload.find(records, offset + 1) < 0,
+                })
+
+        summary["cooling_and_fans"]["compass_live_snapshot"] = {
+            "record_stride_bytes": 10,
+            "record_count": 11,
+            "reported_fanm_mode": pick(live, "xram0554Fanm"),
+            "exact_ec_payload_matches": matches,
+        }
 
 
 def extract_report_summary(report: ReportData) -> dict[str, Any]:
@@ -518,10 +583,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    summaries: list[dict[str, Any]] = []
-    for report_path in args.reports:
-        report = load_report(report_path)
-        summaries.append(extract_report_summary(report))
+    reports = [load_report(path) for path in args.reports]
+    summaries = [extract_report_summary(report) for report in reports]
+    compare_compass_fan_snapshots(reports, summaries)
 
     markdown_text = render_markdown(summaries)
     json_payload = build_json_matrix(summaries)

@@ -26,17 +26,28 @@ if (-not (Test-Path -LiteralPath $exe)) { throw "Missing $exe" }
 
 $staging = Join-Path $root 'artifacts\ec-probe-staging'
 New-Item -ItemType Directory -Force -Path $staging | Out-Null
-Copy-Item (Join-Path $root 'tools\hardware-research\Collect-HardwareReport.ps1') $staging -Force
-Copy-Item (Join-Path $root 'tools\hardware-research\Extract-FirmwareInfo.ps1') $staging -Force
-Copy-Item (Join-Path $root 'tools\hardware-research\analyze_reports.py') $staging -Force
+$probeFiles = @(
+    'tools\hardware-research\Collect-HardwareReport.ps1'
+    'tools\hardware-research\Extract-FirmwareInfo.ps1'
+    'tools\hardware-research\Get-AcerFirmwarePackage.ps1'
+    'tools\extract_factory_fans.py'
+    'tools\hardware-research\extract_sfx_firmware.py'
+    'tools\hardware-research\analyze_reports.py'
+)
+$stagedFiles = @(foreach ($relativePath in $probeFiles) {
+    $source = Join-Path $root $relativePath
+    Copy-Item -LiteralPath $source -Destination $staging -Force
+    Join-Path $staging (Split-Path $source -Leaf)
+})
 $userGuide = Join-Path $root 'tools\hardware-research\USER-GUIDE.md'
 $researchReadme = Join-Path $root 'tools\hardware-research\README.md'
 $zipReadme = if (Test-Path -LiteralPath $userGuide) { $userGuide } else { $researchReadme }
 Copy-Item $zipReadme (Join-Path $staging 'README.md') -Force
+$stagedFiles += Join-Path $staging 'README.md'
 
 $probeZip = Join-Path $outputPath 'PreySense-EC-Probe.zip'
 if (Test-Path -LiteralPath $probeZip) { Remove-Item -LiteralPath $probeZip -Force }
-Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $probeZip -Force
+Compress-Archive -LiteralPath $stagedFiles -DestinationPath $probeZip -Force
 
 foreach ($stale in @("$exe.sha256", "$probeZip.sha256", (Join-Path $outputPath 'SHA256SUMS.txt'))) {
     if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale -Force }
