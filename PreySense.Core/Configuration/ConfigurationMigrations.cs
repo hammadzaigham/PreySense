@@ -164,7 +164,6 @@ public static class ConfigurationMigrations
             modeObj.Remove("HysteresisCelsius");
             modeObj.Remove("DecreaseDelaySeconds");
 
-            bool hasCustomBoosts = false;
             if (modeObj["Stages"] is JsonArray stages)
             {
                 foreach (var node in stages)
@@ -193,8 +192,6 @@ public static class ConfigurationMigrations
                             boost = RpmToPercent(targetRpm, legacyCpuMax);
                         stage["CpuBoostPercent"] = Math.Clamp(boost ?? 0, 0, 100);
                     }
-                    if ((TryGetInt(stage, "CpuBoostPercent") ?? 0) > 0)
-                        hasCustomBoosts = true;
                     if (stage["GpuBoostPercent"] is null)
                     {
                         int? boost = TryGetInt(stage, "GpuDutyPercent") ?? TryGetInt(stage, "DutyPercent");
@@ -202,8 +199,6 @@ public static class ConfigurationMigrations
                             boost = RpmToPercent(targetRpm, legacyGpuMax);
                         stage["GpuBoostPercent"] = Math.Clamp(boost ?? 0, 0, 100);
                     }
-                    if ((TryGetInt(stage, "GpuBoostPercent") ?? 0) > 0)
-                        hasCustomBoosts = true;
                     stage.Remove("CpuDutyPercent");
                     stage.Remove("GpuDutyPercent");
                     stage.Remove("DutyPercent");
