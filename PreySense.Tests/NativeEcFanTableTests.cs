@@ -183,11 +183,16 @@ public class NativeEcFanTableTests
         Assert.IsLessThan(11, (int)stage);
 
         byte wmiMode = fanm switch { 0 => 5, 1 => 4, 2 => 1, 3 => 0, 4 => 6, _ => 1 };
-        var factory = FactoryFanReference.GetTable(wmiMode, 0);
+        Assert.IsTrue(backend.TryReadIteEcXramByte(0x054E, out byte selector, out detail), detail);
+        int variant = selector & 1;
+        var factory = FactoryFanReference.GetTable(wmiMode, variant);
 
         byte[] origBytes = new byte[132];
         Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, origBytes, out detail), detail);
         PreySense.Core.Hardware.EcDiagnosticsReader.TryReadFanRpmsEram(backend, model, out int beforeCpu, out int beforeGpu);
+
+        if (!origBytes.SequenceEqual(NativeEcFanTableController.EncodeFactoryTable(factory)))
+            Assert.Inconclusive("Expected an unmodified factory table.");
 
         int tripTemp = Math.Clamp((int)ctmp - 5, 35, 85);
         var profile = new FanCurveProfile
@@ -196,11 +201,14 @@ public class NativeEcFanTableTests
             InterpolationMode = FanCurveInterpolationMode.Stepped,
             HysteresisCelsius = 2,
             DecreaseDelaySeconds = 1,
-            CpuPoints = [new FanControlPoint { TempC = tripTemp, BoostPercent = 45 }, new FanControlPoint { TempC = tripTemp + 15, BoostPercent = 65 }],
-            GpuPoints = [new FanControlPoint { TempC = tripTemp, BoostPercent = 45 }, new FanControlPoint { TempC = tripTemp + 15, BoostPercent = 65 }]
+            LeadInCpuBoostPercent = 100,
+            LeadInGpuBoostPercent = 100,
+            CpuPoints = [new FanControlPoint { TempC = tripTemp, BoostPercent = 100 }, new FanControlPoint { TempC = tripTemp + 15, BoostPercent = 100 }],
+            GpuPoints = [new FanControlPoint { TempC = tripTemp, BoostPercent = 100 }, new FanControlPoint { TempC = tripTemp + 15, BoostPercent = 100 }]
         };
 
         Assert.IsTrue(NativeEcFanTableController.TryCompile(profile, factory, out byte[] compiled));
+        CollectionAssert.AreEqual(origBytes[121..], compiled[121..], "The factory maximum stage must remain byte-identical.");
 
         try
         {
@@ -214,7 +222,7 @@ public class NativeEcFanTableTests
         }
         finally
         {
-            Assert.IsTrue(NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(backend, identity, 0, out string restoreDetail), restoreDetail);
+            Assert.IsTrue(NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(backend, identity, variant, out string restoreDetail), restoreDetail);
             byte[] restored = new byte[132];
             Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, restored, out _));
             CollectionAssert.AreEqual(origBytes, restored, "Expected exact 132-byte factory restoration.");
