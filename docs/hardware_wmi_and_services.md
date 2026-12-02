@@ -145,6 +145,8 @@ The local library records downloaded packages, original updater containers, extr
 
 ### PHN16-71 lighting and power evidence
 
+Both available PHN16-71 DSDTs define 16-bit CPUF and GPUF fields at ERAM offsets `0x5C` and `0x6A`. These match the offsets used by the existing signature-qualified Predator tachometer reader, and the ZGRJ cooling loop compares their big-endian values against the factory RPM targets. The archives lack paired live tachometer readings, so runtime read availability and agreement with corrected WMI readings still need confirmation. The firmware evidence establishes the tachometer fields independently of writable absolute RPM control.
+
 Both available DSDTs define an 8-bit ACTP field at ERAM offset `0x6D`. ZGRJ initialization at `0x9DB5` sets EC `0x056D` to `0x08`. A routine at `0x17560` uses the field to select charger table words, and the `0x175BC` branch reports a separate nominal value for `0x09`. These paths do not establish safe write and restoration behavior. Diagnostics retain the raw ACTP code and leave watts unassigned for Compass.
 
 
