@@ -63,15 +63,20 @@ public class AdapterPowerLimitHardwareTests
         else
         {
             int target = presets[0].Watts;
-            var applied = service.ApplyPreset(target);
-            Assert.IsTrue(applied.Success, applied.Status);
-            Assert.AreEqual(target, applied.ReadbackWatts);
-            Console.WriteLine($"Applied {target} W: {applied.Status}");
-
-            var restored = service.ApplyPreset(startWatts);
-            Assert.IsTrue(restored.Success, restored.Status);
-            Assert.AreEqual(startWatts, restored.ReadbackWatts);
-            Console.WriteLine($"Restored {startWatts} W: {restored.Status}");
+            try
+            {
+                var applied = service.ApplyPreset(target);
+                Assert.IsTrue(applied.Success, applied.Status);
+                Assert.AreEqual(target, applied.ReadbackWatts);
+                Console.WriteLine($"Applied {target} W: {applied.Status}");
+            }
+            finally
+            {
+                var restored = service.ApplyPreset(startWatts);
+                Assert.IsTrue(restored.Success, restored.Status);
+                Assert.AreEqual(startWatts, restored.ReadbackWatts);
+                Console.WriteLine($"Restored {startWatts} W: {restored.Status}");
+            }
         }
 
         // Persistence path used by startup/resume/AC reconnect: apply configured watts again.
@@ -81,6 +86,7 @@ public class AdapterPowerLimitHardwareTests
         var finalRead = service.ReadPreset();
         Assert.IsTrue(finalRead.Success, finalRead.Status);
         Assert.AreEqual(startWatts, finalRead.Watts);
+        Assert.AreEqual(initial.RawCode, finalRead.RawCode, "The original ACTP byte must be restored.");
 
         Console.WriteLine("EC register readback/restore verified. Electrical draw / PSYS enforcement not measured.");
     }
