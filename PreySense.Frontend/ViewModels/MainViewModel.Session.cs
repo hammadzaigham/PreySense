@@ -228,6 +228,7 @@ namespace PreySense.Frontend.ViewModels
                     if (source == PowerSourceKind.Unknown)
                     {
                         restoreWarning = "Power source: —. Source-specific settings were not applied.";
+                        if (_hw.TryGetPowerMode(out byte currentMode)) mode = currentMode;
                         return;
                     }
                     mode = source == PowerSourceKind.Battery
@@ -241,10 +242,16 @@ namespace PreySense.Frontend.ViewModels
                         ApplyStartupBatteryRefreshRate();
                 });
 
-                if (source != PowerSourceKind.Unknown && !string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase))
+                if (!string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase))
                 {
+                    // The restored palette must resolve against the confirmed mode before any LED writes.
+                    await _dispatcher.InvokeAsync(() =>
+                    {
+                        if (!_disposed) ActivePowerMode = mode;
+                    });
                     await ApplySavedLightingAsync();
-                    await Task.Run(() => _hw.SetKbdBacklightTimeoutSeconds(KbdTimeoutSeconds));
+                    if (source != PowerSourceKind.Unknown)
+                        await Task.Run(() => _hw.SetKbdBacklightTimeoutSeconds(KbdTimeoutSeconds));
                 }
 
                 if (string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase) && OverlayBridge.ShouldRun)

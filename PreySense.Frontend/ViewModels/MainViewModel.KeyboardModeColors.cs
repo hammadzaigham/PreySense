@@ -93,7 +93,7 @@ public partial class MainViewModel
         if (_disposed || _dispatcher == null) return;
         _ = ApplySharedModePaletteAsync();
     }
-    internal async Task ApplySharedModePaletteAsync()
+    internal async Task ApplySharedModePaletteAsync(bool restoreSyncedCover = false)
     {
         if (_disposed) return;
         if (_lightingWorker != null && _dispatcher != null && _zoneHexColors != null)
@@ -102,7 +102,8 @@ public partial class MainViewModel
             bool keyboardMode = string.Equals(_lightingEffectTag, "MODE", StringComparison.OrdinalIgnoreCase)
                 || string.Equals(_lightingEffectTag, "HW:Mode", StringComparison.OrdinalIgnoreCase);
             if (keyboardMode) work |= LightingWork.Keyboard;
-            if (CoverLightingMode == 4 || (keyboardMode && IsCoverSyncWithKeyboard)) work |= LightingWork.Cover;
+            if (CoverLightingMode == 4 || (IsCoverSyncWithKeyboard && (keyboardMode || restoreSyncedCover)))
+                work |= LightingWork.Cover;
             if (work != LightingWork.None) await QueueLighting(work);
         }
         if (!_disposed && await Task.Run(() => ReapplyExtendedModeLighting(includeOtherHotkeyProfiles: false)))

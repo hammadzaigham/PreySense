@@ -84,12 +84,12 @@ public partial class MainViewModel
                     var profiles = lighting.Devices;
                     bool useLegacyEditors = !devices.Any(device => device.HasNamedKeys);
                     bool wroteAcerHid = false;
-                    foreach (var device in devices)
+                    foreach (var device in devices.OrderByDescending(device => device.Kind == "Keyboard"))
                     {
                         if (_disposed) return false;
                         // The four-zone editor owns this keyboard through Lighting.Keyboard. An old
                         // device profile must not overwrite the settings just restored by that path.
-                        if (ShouldSkipDeviceForLegacyEditor(device, useLegacyEditors)) continue;
+                        if (ShouldSkipDeviceForLegacyEditor(device, useLegacyEditors, lighting.Cover)) continue;
                         var settings = profiles.TryGetValue(device.Id, out var saved)
                             ? saved
                             : new DeviceLightingConfig
@@ -98,6 +98,8 @@ public partial class MainViewModel
                             };
                         try
                         {
+                            if (settings.SyncWithKeyboard && device.Kind.Equals("Hotkey", StringComparison.OrdinalIgnoreCase))
+                                settings = BuildSyncedModeKeySettings(lighting.Keyboard);
                             hardware.ApplyLightingDevice(device.Id, ModeKeyLighting.ResolveForApply(settings, ActivePowerMode, lighting.PowerModeColors, lighting.ModeBrightness));
                             wroteAcerHid |= IsAcerHidLightingDevice(device.Id);
                         }
@@ -132,7 +134,7 @@ public partial class MainViewModel
                     if (_disposed || revision != System.Threading.Volatile.Read(ref _modeLightingRestoreRevision))
                         return Task.CompletedTask;
                     if (_zoneHexColors != null) UpdateKeyboardForMode(ActivePowerMode);
-                    return ApplySharedModePaletteAsync();
+                    return ApplySharedModePaletteAsync(restoreSyncedCover: true);
                 }).Task.Unwrap().ConfigureAwait(false);
                 if (!_disposed && revision == System.Threading.Volatile.Read(ref _modeLightingRestoreRevision)
                     && ReapplyExtendedModeLighting())
@@ -150,10 +152,11 @@ public partial class MainViewModel
     private bool HasFourZoneKeyboard(IReadOnlyList<LightingDeviceInfo> devices) =>
         devices.Any(device => device is { Kind: "Keyboard", Leds.Count: 4 }) && _hw.IsRgbAvailable;
 
-    private bool ShouldSkipDeviceForLegacyEditor(LightingDeviceInfo device, bool useLegacyEditors) =>
-        useLegacyEditors
-        && ((device is { Kind: "Keyboard", Leds.Count: 4 } && _hw.IsRgbAvailable)
-            || (IsLogoLightingKind(device) && _hw.IsCoverLightingAvailable));
+    private bool ShouldSkipDeviceForLegacyEditor(LightingDeviceInfo device, bool useLegacyEditors, CoverLightingConfig cover) =>
+        (useLegacyEditors && device is { Kind: "Keyboard", Leds.Count: 4 } && _hw.IsRgbAvailable)
+        || (IsLogoLightingKind(device) && _hw.IsCoverLightingAvailable
+            && (useLegacyEditors || (cover.SyncWithKeyboard && IsAcerHidLightingDevice(device.Id)
+                && device.Id.EndsWith("-83", StringComparison.OrdinalIgnoreCase))));
 
     // Returns true if an Acer HID write can affect the four-zone keyboard's timeout.
     internal bool ReapplyExtendedModeLighting(bool includeOtherHotkeyProfiles = true)
@@ -170,7 +173,7 @@ public partial class MainViewModel
                 if (_disposed) return false;
                 // Keep the same single authoritative profile as startup. A stale extended
                 // profile must not replace the four-zone or cover editor's current choice.
-                if (ShouldSkipDeviceForLegacyEditor(device, useLegacyEditors)) continue;
+                if (ShouldSkipDeviceForLegacyEditor(device, useLegacyEditors, lighting.Cover)) continue;
                 var settings = lighting.Devices.TryGetValue(device.Id, out var saved) ? saved : new DeviceLightingConfig();
                 bool shouldRestore = ModeKeyLighting.IsFollowMode(settings.Mode)
                     || (settings.SyncWithKeyboard && (lighting.Keyboard.EffectTag.Equals("MODE", StringComparison.OrdinalIgnoreCase)
@@ -180,7 +183,7 @@ public partial class MainViewModel
                 try
                 {
                     var apply = settings.SyncWithKeyboard
-                        ? BuildSyncedModeKeySettings(lighting.Keyboard, settings) : settings;
+                        ? BuildSyncedModeKeySettings(lighting.Keyboard) : settings;
                     // Resolve for every write rather than caching color equality. This also gives
                     // every transport and fake the same explicit current-mode color.
                     hardware.ApplyLightingDevice(device.Id, ModeKeyLighting.ResolveForApply(apply, ActivePowerMode, lighting.PowerModeColors, lighting.ModeBrightness));

@@ -615,8 +615,7 @@ public partial class MainViewModel
         return string.IsNullOrWhiteSpace(keyboard.SelectedColorHex) ? "#00E5FF" : keyboard.SelectedColorHex;
     }
 
-    private static DeviceLightingConfig BuildSyncedModeKeySettings(
-        KeyboardLightingConfig keyboard, DeviceLightingConfig? prior)
+    private static DeviceLightingConfig BuildSyncedModeKeySettings(KeyboardLightingConfig keyboard)
     {
         int mode = SyncedModeKeyModeFromKeyboardEffect(keyboard.EffectTag);
         return new DeviceLightingConfig
@@ -645,7 +644,7 @@ public partial class MainViewModel
                 bool sync = saved?.SyncWithKeyboard == true
                     || (SelectedLightingDevice?.Id == device.Id && IsModeKeySyncWithKeyboard);
                 if (!sync) continue;
-                var settings = BuildSyncedModeKeySettings(keyboard, saved);
+                var settings = BuildSyncedModeKeySettings(keyboard);
                 try
                 {
                     OemLightingController.Validate(settings);

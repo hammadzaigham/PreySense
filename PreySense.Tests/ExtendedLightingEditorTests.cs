@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Collections.ObjectModel;
+using System.Drawing;
 using System.Windows.Threading;
 using PreySense.Core.Configuration;
 using PreySense.Core.Services;
@@ -13,6 +14,93 @@ namespace PreySense.Tests;
 [DoNotParallelize]
 public class ExtendedLightingEditorTests
 {
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task StartupRestoresAuxiliaryLightsAccordingToSavedSyncPreferences(bool sync)
+    {
+        const string hotkey = "acer-hid-test-65";
+        const string logo = "acer-hid-test-83";
+        var hardware = new FakeLightingHardware
+        {
+            Devices =
+            [
+                new("named-keyboard", "Per-key keyboard", "Keyboard",
+                    Enumerable.Range('A', 26).Select(key => new LightingLedInfo(key, ((char)key).ToString())).ToArray(),
+                    [new(0, "Static")], "Test"),
+                new(hotkey, "Turbo Key", "Hotkey", [new(0, "LED")], [new(2, "Static")], "Test"),
+                new(logo, "Cover Logo", "Logo", [new(0, "LED")], [new(2, "Static")], "Test")
+            ]
+        };
+        hardware.Release.Set();
+        var store = ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        MainViewModel? vm = null;
+        try
+        {
+            store.Update(config =>
+            {
+                config.Lighting.Keyboard = new()
+                {
+                    EffectTag = "HW:0", PresetTheme = "Custom", Brightness = 50,
+                    Zone1ColorHex = "#224466", Zone2ColorHex = "#224466",
+                    Zone3ColorHex = "#224466", Zone4ColorHex = "#224466"
+                };
+                config.Lighting.Cover = new() { SyncWithKeyboard = sync, ColorHex = "#112233", Brightness = 25 };
+                config.Lighting.Devices[hotkey] = new() { Mode = 2, SyncWithKeyboard = sync, ColorHex = "#112233", Brightness = 25 };
+                config.Lighting.Devices[logo] = new() { Mode = 2, ColorHex = "#556677", Brightness = 25 };
+            });
+            var json = System.Text.Json.JsonSerializer.Serialize(store.GetCurrent());
+            var decoded = System.Text.Json.JsonSerializer.Deserialize<PreySenseConfig>(json)!;
+            Assert.AreEqual(sync, decoded.Lighting.Devices[hotkey].SyncWithKeyboard);
+            Assert.AreEqual(sync, decoded.Lighting.Cover.SyncWithKeyboard);
+            Assert.IsTrue(store.Save(decoded).Succeeded);
+
+            Task startup = Task.CompletedTask;
+            WpfTestApplication.Invoke(() =>
+            {
+                vm = new MainViewModel(hardware);
+                startup = vm.ApplyStartupLightingAsync();
+            });
+            await startup.WaitAsync(TimeSpan.FromSeconds(5));
+
+            Assert.AreEqual(sync ? "#224466" : "#112233", hardware.DeviceWrites[hotkey].ColorHex);
+            Assert.AreEqual(sync ? 50 : 25, hardware.DeviceWrites[hotkey].Brightness);
+            if (sync)
+            {
+                Assert.AreEqual(ColorTranslator.FromHtml("#224466"), hardware.CoverColor);
+                Assert.IsFalse(hardware.DeviceWrites.ContainsKey(logo), "An old logo profile targets the same synced light.");
+
+                // Firmware may reset the logo during a mode transition or wake.
+                ((IHardwareService)hardware).SetCoverLogoLighting(1, Color.Black, 0, 1);
+                Task modeRestore = Task.CompletedTask;
+                WpfTestApplication.Invoke(() => modeRestore = vm!.ApplySharedModePaletteAsync(restoreSyncedCover: true));
+                await modeRestore.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.AreEqual(ColorTranslator.FromHtml("#224466"), hardware.CoverColor);
+
+                ((IHardwareService)hardware).SetCoverLogoLighting(1, Color.Black, 0, 1);
+                Task wakeRestore = Task.CompletedTask;
+                WpfTestApplication.Invoke(() => wakeRestore = vm!.ApplySavedLightingAsync());
+                await wakeRestore.WaitAsync(TimeSpan.FromSeconds(5));
+                Assert.AreEqual(ColorTranslator.FromHtml("#224466"), hardware.CoverColor);
+                Assert.AreEqual("#224466", hardware.DeviceWrites[hotkey].ColorHex);
+            }
+            else
+            {
+                Assert.AreEqual("#556677", hardware.DeviceWrites[logo].ColorHex);
+            }
+            var restored = store.GetCurrent().Lighting;
+            Assert.AreEqual(sync, restored.Cover.SyncWithKeyboard);
+            Assert.AreEqual(sync, restored.Devices[hotkey].SyncWithKeyboard);
+            Assert.AreEqual("#112233", restored.Devices[hotkey].ColorHex, "Startup must preserve the saved profile.");
+        }
+        finally
+        {
+            if (vm != null) WpfTestApplication.Invoke(vm.Dispose);
+            store.Save(original);
+        }
+    }
+
     [TestMethod]
     [DataRow("Keyboard")]
     [DataRow("Hotkey")]
@@ -456,6 +544,8 @@ public class ExtendedLightingEditorTests
         public bool FailTimeoutWrite { get; init; }
         public int? TimeoutAfterDeviceWrite { get; private set; }
         public DeviceLightingConfig? Applied { get; private set; }
+        public Dictionary<string, DeviceLightingConfig> DeviceWrites { get; } = new();
+        public Color CoverColor { get; private set; }
         public IReadOnlyList<LightingDeviceInfo> Devices { get; init; } = [];
         public Action? OnDiscover { get; init; }
         public IReadOnlyList<LightingDeviceInfo> DiscoverLightingDevices(bool refresh = false)
@@ -469,7 +559,10 @@ public class ExtendedLightingEditorTests
             if (!Release.Wait(TimeSpan.FromSeconds(3))) throw new TimeoutException();
             if (Fail) throw new IOException("Simulated failure");
             Applied = settings;
+            DeviceWrites[deviceId] = settings;
         }
+        void IHardwareService.SetCoverLogoLighting(int mode, Color color, byte brightness, byte speed, bool enabled) =>
+            CoverColor = color;
         void IHardwareService.SetKbdBacklightTimeoutSeconds(int seconds)
         {
             if (Applied != null) TimeoutAfterDeviceWrite = seconds;

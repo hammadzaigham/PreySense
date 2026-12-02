@@ -575,14 +575,17 @@ namespace PreySense.Frontend.ViewModels
                 if (_disposed)
                     return;
 
-                if (!clientConnected)
-                {
-                    AppLogger.Log("ApplyStartupLighting: RGB unavailable; skipping apply.");
-                    return;
-                }
-
                 try
                 {
+                    if (!clientConnected)
+                    {
+                        AppLogger.Log("ApplyStartupLighting: keyboard RGB unavailable.");
+                        if (_hw.IsCoverLightingAvailable)
+                            await _dispatcher.InvokeAsync(() => IsCoverSyncWithKeyboard
+                                ? QueueLighting(LightingWork.Cover) : Task.CompletedTask).Task.Unwrap();
+                        return;
+                    }
+
                     await _dispatcher.InvokeAsync(() => QueueLighting(LightingWork.Keyboard | LightingWork.Cover)).Task.Unwrap();
                     AppLogger.Log("ApplyStartupLighting: applied once from JSON.");
                 }
