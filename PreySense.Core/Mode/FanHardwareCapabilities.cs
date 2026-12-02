@@ -4,6 +4,7 @@ namespace PreySense.Mode;
 /// Verified fan-control capabilities for a specific model/EC image.
 /// PreySense exposes these limits to editors and diagnostics; it does not enforce
 /// factory curves as mandatory floors when absolute RPM control is available.
+/// Resolve the frontend contract through <see cref="FanControlAuthority.FromCapabilities"/>.
 /// </summary>
 public sealed record FanHardwareCapabilities
 {
@@ -54,6 +55,17 @@ public sealed record FanHardwareCapabilities
     public double? DirectEcBoostLatencyMs { get; init; }
     public double? WmiBoostLatencyMs { get; init; }
     public string Notes { get; init; } = "";
+
+    /// <summary>
+    /// Complete custom-curve authority: absolute RPM, below-factory (incl. zero when supported),
+    /// and at least one programming path. Factory ladders are references only.
+    /// </summary>
+    public bool HasCompleteCustomControlAuthority =>
+        AbsoluteRpmSupported &&
+        BelowFactorySupported &&
+        (FirmwareTableSupported || HybridAbsoluteSoftwareSupported);
+
+    public FanControlAuthority ToAuthority() => FanControlAuthority.FromCapabilities(this);
 
     public static FanHardwareCapabilities? TryGetVerified(FanReferenceIdentity? identity)
     {

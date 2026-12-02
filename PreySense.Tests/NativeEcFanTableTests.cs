@@ -47,7 +47,7 @@ public class NativeEcFanTableTests
     }
 
     [TestMethod]
-    public void TryCompile_UsesFactoryHeadroomSemantics_PreservesZeroBoostAndZeroHysteresisAndMaxSlot()
+    public void TryCompile_UsesAbsoluteOfMax_AllowsZeroBoostBelowFactory_PreservesMaxSlot()
     {
         var factory = FactoryFanReference.GetTable(5, 0); // Turbo, variant 0 (Max=6800/6400)
         var profile = new FanCurveProfile
@@ -56,6 +56,8 @@ public class NativeEcFanTableTests
             InterpolationMode = FanCurveInterpolationMode.Stepped,
             HysteresisCelsius = 0,
             DecreaseDelaySeconds = 5,
+            LeadInCpuBoostPercent = 0,
+            LeadInGpuBoostPercent = 0,
             CpuPoints = [new FanControlPoint { TempC = 70, BoostPercent = 0 }, new FanControlPoint { TempC = 74, BoostPercent = 20 }],
             GpuPoints = [new FanControlPoint { TempC = 70, BoostPercent = 0 }, new FanControlPoint { TempC = 74, BoostPercent = 20 }]
         };
@@ -63,15 +65,18 @@ public class NativeEcFanTableTests
         Assert.IsTrue(NativeEcFanTableController.TryCompile(profile, factory, out byte[] compiled));
         Assert.HasCount(NativeEcFanTableController.TableSizeBytes, compiled);
 
-        // Stage 0 preserves factory lead-in, NOT forced 0 RPM if factory has lead-in.
         int stage0Cpu = (compiled[6] << 8) | compiled[7];
-        Assert.AreEqual(factory.Stages[0].CpuTargetRpm, stage0Cpu);
+        Assert.AreEqual(0, stage0Cpu);
 
-        // Stage 1 (70°C, 0% boost): must preserve factory RPM (> 0), NOT 0 RPM!
+        // Stage 1 (70°C, 0% of Max): absolute zero — factory curve is not a floor.
         int stage1Cpu = (compiled[11 + 6] << 8) | compiled[11 + 7];
-        Assert.IsGreaterThan(0, stage1Cpu);
+        Assert.AreEqual(0, stage1Cpu);
         Assert.AreEqual(70, compiled[11 + 3]); // 0°C hysteresis preserved (fall == rise)
         Assert.AreEqual(5, compiled[11 + 1]);  // 5s transition counter
+
+        int stage2Cpu = (compiled[22 + 6] << 8) | compiled[22 + 7];
+        Assert.AreEqual(factory.EstimateAbsoluteTargetRpm(20, gpu: false), stage2Cpu);
+        Assert.IsGreaterThan(0, stage2Cpu);
 
         // Stage 11 max-speed slot must remain identical to immutable factory reference.
         byte[] factoryBytes = NativeEcFanTableController.EncodeFactoryTable(factory);
@@ -371,6 +376,7 @@ public class NativeEcFanTableTests
         Assert.IsTrue(caps.ZeroRpmSupported);
         Assert.IsTrue(caps.BelowFactorySupported);
         Assert.IsTrue(caps.AbsoluteRpmSupported);
+        Assert.IsTrue(caps.HasCompleteCustomControlAuthority);
         Assert.AreEqual(0, caps.SelectableMinRpm(gpu: false));
         Assert.AreEqual(6800, caps.SelectableMaxRpm(gpu: false));
         Assert.AreEqual(6400, caps.SelectableMaxRpm(gpu: true));
@@ -380,6 +386,15 @@ public class NativeEcFanTableTests
         var matched = FanHardwareCapabilities.TryGetVerified(new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08"));
         Assert.IsNotNull(matched);
         Assert.IsNull(FanHardwareCapabilities.TryGetVerified(new FanReferenceIdentity("Other", null, "1.08")));
+
+        var authority = FanControlAuthority.Resolve(new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08"));
+        Assert.IsTrue(authority.HasCompleteControl);
+        Assert.IsFalse(authority.RestrictToFactoryEnvelope);
+        Assert.AreEqual(0, authority.SelectableMinCpuRpm);
+        Assert.AreEqual(6800, authority.SelectableMaxCpuRpm);
+
+        Assert.IsFalse(FanControlAuthority.Resolve(new FanReferenceIdentity("Other", null, "1.08")).HasCompleteControl);
+        Assert.IsTrue(FanControlAuthority.None.RestrictToFactoryEnvelope);
     }
 
     [TestMethod]

@@ -92,9 +92,12 @@ public static class NativeEcFanTableController
     }
 
     /// <summary>
-    /// Compiles a stepped FanCurveProfile using factory-headroom semantics:
-    /// RPM = FactoryRPM + (MaximumRPM - FactoryRPM) * (Boost / 100),
-    /// preserving Stage 0 lead-in, Stage 11 max-speed protection, and factory filter flags.
+    /// <summary>
+    /// Compiles a stepped FanCurveProfile with absolute 0..Max RPM semantics
+    /// (BoostPercent of verified Max). Factory stage RPM is not a floor.
+    /// Preserves Stage 11 max-speed protection, factory filter flags where reused,
+    /// and non-decreasing stage RPM required by FanTempCtrl.
+    /// Prefer <see cref="CompileUnifiedCurve"/> + <see cref="TryEncodeNativeStages"/> for Firmware UI.
     /// </summary>
     public static bool TryCompile(FanCurveProfile profile, FactoryFanTable immutableFactory, out byte[] table132)
     {
@@ -114,29 +117,28 @@ public static class NativeEcFanTableController
             ? (byte)0xFF
             : (byte)Math.Clamp(profile.DecreaseDelaySeconds, 1, 30);
 
-        // Preserve Stage 0 factory lead-in RPM and filter flag, updating its rise threshold to the first stage.
         var stage0 = immutableFactory.Stages[0];
+        int leadCpu = immutableFactory.EstimateAbsoluteTargetRpm(profile.LeadInCpuBoostPercent, gpu: false);
+        int leadGpu = immutableFactory.EstimateAbsoluteTargetRpm(profile.LeadInGpuBoostPercent, gpu: true);
         WriteStage(table132, 0, (byte)stage0.TransitionCounterRaw,
             cpuRise: (byte)Math.Clamp(mergedTemps[0], 30, 105), cpuFall: (byte)stage0.CpuFallC,
             gpuRise: (byte)Math.Clamp(mergedTemps[0], 30, 105), gpuFall: (byte)stage0.GpuFallC,
-            cpuRpm: (ushort)stage0.CpuTargetRpm, gpuRpm: (ushort)stage0.GpuTargetRpm,
+            cpuRpm: (ushort)leadCpu, gpuRpm: (ushort)leadGpu,
             filterFlag: (byte)stage0.FilterFlagRaw);
 
-        int lastCpuRpm = stage0.CpuTargetRpm;
-        int lastGpuRpm = stage0.GpuTargetRpm;
+        int lastCpuRpm = leadCpu;
+        int lastGpuRpm = leadGpu;
         for (int i = 0; i < mergedTemps.Count; i++)
         {
             int stage = i + 1;
             int tempC = mergedTemps[i];
             int boost = EvaluateSteppedBoost(cpu, tempC);
 
-            int factoryCpuRpm = EvaluateFactoryRpm(immutableFactory, tempC, isCpu: true);
-            int factoryGpuRpm = EvaluateFactoryRpm(immutableFactory, tempC, isCpu: false);
-
-            int cpuRpm = (int)Math.Round(factoryCpuRpm + (immutableFactory.MaxCpuRpm - factoryCpuRpm) * (boost / 100.0));
-            int gpuRpm = (int)Math.Round(factoryGpuRpm + (immutableFactory.MaxGpuRpm - factoryGpuRpm) * (boost / 100.0));
-            cpuRpm = Math.Clamp(cpuRpm, lastCpuRpm, immutableFactory.MaxCpuRpm);
-            gpuRpm = Math.Clamp(gpuRpm, lastGpuRpm, immutableFactory.MaxGpuRpm);
+            int cpuRpm = immutableFactory.EstimateAbsoluteTargetRpm(boost, gpu: false);
+            int gpuRpm = immutableFactory.EstimateAbsoluteTargetRpm(boost, gpu: true);
+            // FanTempCtrl expects non-decreasing RPM across rising stages.
+            cpuRpm = Math.Clamp(Math.Max(cpuRpm, lastCpuRpm), 0, immutableFactory.MaxCpuRpm);
+            gpuRpm = Math.Clamp(Math.Max(gpuRpm, lastGpuRpm), 0, immutableFactory.MaxGpuRpm);
             lastCpuRpm = cpuRpm;
             lastGpuRpm = gpuRpm;
 

@@ -48,6 +48,14 @@ public sealed record FanControlDiagnostics(
     public bool BelowFactorySupported { get; init; }
     public bool AbsoluteRpmSupported { get; init; }
     public bool HybridAbsoluteSoftwareSupported { get; init; }
+    /// <summary>
+    /// Complete custom-curve authority (absolute + below-factory + programming path).
+    /// When true, factory curves are informational only — see <see cref="FanControlAuthority"/>.
+    /// </summary>
+    public bool HasCompleteCustomControlAuthority =>
+        AbsoluteRpmSupported &&
+        BelowFactorySupported &&
+        (FirmwareTableSupported || HybridAbsoluteSoftwareSupported);
     public int? MinContinuousCpuRpm { get; init; }
     public int? MinContinuousGpuRpm { get; init; }
     public int SelectableMinCpuRpm { get; init; }

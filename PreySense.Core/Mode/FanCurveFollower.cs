@@ -72,12 +72,22 @@ public sealed class FanCurveFollower
         return factoryTable.EstimateTargetRpmAtTemperature(temperatureC, boost, gpu);
     }
 
+    /// <summary>
+    /// Absolute Software target: explicit <see cref="FanControlPoint.TargetRpm"/> when set,
+    /// otherwise <see cref="FactoryFanTable.EstimateAbsoluteTargetRpm"/> of BoostPercent (0..Max).
+    /// Does not apply factory-curve floors.
+    /// </summary>
     public static int GetAbsolutePointTarget(FanControlPoint point, bool gpu, FactoryFanTable factory) =>
-        Math.Clamp(point.TargetRpm ?? factory.EstimateTargetRpmAtTemperature(point.TempC, point.BoostPercent, gpu),
-            0, factory.MaxRpm(gpu));
+        Math.Clamp(
+            point.TargetRpm ?? factory.EstimateAbsoluteTargetRpm(point.BoostPercent, gpu),
+            0,
+            factory.MaxRpm(gpu));
 
+    /// <summary>
+    /// Absolute lead-in RPM as percent of Max (0..Max). Factory stage-0 RPM is not a floor.
+    /// </summary>
     public static int GetAbsoluteLeadIn(FanCurveProfile profile, bool gpu, FactoryFanTable factory) =>
-        factory.EstimateCustomTargetRpm(0, gpu ? profile.LeadInGpuBoostPercent : profile.LeadInCpuBoostPercent, gpu);
+        factory.EstimateAbsoluteTargetRpm(gpu ? profile.LeadInGpuBoostPercent : profile.LeadInCpuBoostPercent, gpu);
 
     private static int EvaluateAbsoluteRpm(FanCurveProfile profile, int temperature, bool gpu, FactoryFanTable factory, int? heldStage = null)
     {
