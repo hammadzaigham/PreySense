@@ -194,11 +194,17 @@ public class FanCurveFollowerTests
             Assert.AreEqual(FanCurveInterpolationMode.Linear, profile.InterpolationMode);
             foreach (bool gpu in new[] { false, true })
             {
-                CollectionAssert.AreEqual(table.GetEditableControlTemperatures(gpu).ToArray(),
+                var factoryTemps = table.GetEditableControlTemperatures(gpu);
+                var expectedTemps = new[] { Math.Max(1, factoryTemps[0] - 1) }.Concat(factoryTemps).ToArray();
+                CollectionAssert.AreEqual(expectedTemps,
                     profile.GetPoints(gpu).Select(point => point.TempC).ToArray());
                 // Absolute lead-in is % of Max (default 0% → 0 RPM), not the factory stage-0 floor.
                 Assert.AreEqual(0, FanCurveFollower.GetAbsoluteLeadIn(profile, gpu, table));
-                foreach (var point in profile.GetPoints(gpu))
+                var pts = profile.GetPoints(gpu);
+                Assert.AreEqual(0, pts[0].TargetRpm);
+                Assert.AreEqual(0, pts[0].BoostPercent);
+                Assert.AreEqual(0, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, pts[0].TempC, gpu, table, true));
+                foreach (var point in pts.Skip(1))
                 {
                     int rpm = table.GetSelectableRpmRange(point.TempC, gpu).FactoryRpm;
                     Assert.AreEqual(rpm, point.TargetRpm);

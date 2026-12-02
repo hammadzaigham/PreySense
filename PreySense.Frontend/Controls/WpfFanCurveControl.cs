@@ -36,6 +36,12 @@ public sealed class WpfFanCurveControl : FrameworkElement
         new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
     public bool IsLinearCurve { get => (bool)GetValue(IsLinearCurveProperty); set => SetValue(IsLinearCurveProperty, value); }
 
+    public static readonly DependencyProperty LockFirstPointAtZeroProperty = DependencyProperty.Register(
+        nameof(LockFirstPointAtZero), typeof(bool), typeof(WpfFanCurveControl),
+        new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
+    /// <summary>When true, index 0 is a permanent 0 RPM activation anchor (horizontal drag only, no delete).</summary>
+    public bool LockFirstPointAtZero { get => (bool)GetValue(LockFirstPointAtZeroProperty); set => SetValue(LockFirstPointAtZeroProperty, value); }
+
     public Func<int, int>? RpmEvaluator { get; set; }
 
     public static readonly DependencyProperty MaximumRpmProperty = DependencyProperty.Register(
@@ -561,6 +567,11 @@ public sealed class WpfFanCurveControl : FrameworkElement
     public void SetPointValue(int index, int target)
     {
         if (index < 0 || index >= Values.Length) return;
+        if (LockFirstPointAtZero && index == 0)
+        {
+            Values[0] = 0;
+            return;
+        }
         int editableMax = EditableMaxYValue;
         if (!RestrictBelowFactory)
         {
@@ -569,7 +580,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         }
         int minFloor = index < Temperatures.Length ? FactoryRpmAtTemperature(Temperatures[index]) : 0;
         SetBoundedValue(Values, index, target, minFloor, editableMax);
-        for (int i = 0; i < Values.Length && i < Temperatures.Length; i++)
+        for (int i = LockFirstPointAtZero ? 1 : 0; i < Values.Length && i < Temperatures.Length; i++)
         {
             int floor = FactoryRpmAtTemperature(Temperatures[i]);
             if (Values[i] < floor) Values[i] = floor;
@@ -681,6 +692,11 @@ public sealed class WpfFanCurveControl : FrameworkElement
         if (e.ClickCount == 2 && HitPoint(pos) < 0 && PointCount < PreySense.Mode.FanCurveProfile.MaxSoftwareControlPointsPerFan)
         {
             int tempC = XToCelsius(pos.X);
+            if (LockFirstPointAtZero && Temperatures.Length > 0 && tempC <= Temperatures[0])
+            {
+                e.Handled = true;
+                return;
+            }
             int value = EvaluateEffectiveValueAt(tempC);
             PointAddRequested?.Invoke(this, (tempC, value));
             Focus();
@@ -768,7 +784,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
             if (SelectedIndex >= 0) { SelectedIndex = -1; e.Handled = true; return; }
         }
         if (PointCount == 0 || _editingPoint) return;
-        if (e.Key == Key.Delete && SelectedIndex >= 0 && PointCount > 1)
+        if (e.Key == Key.Delete && SelectedIndex >= (LockFirstPointAtZero ? 1 : 0) && PointCount > 1)
         {
             PointRemoveRequested?.Invoke(this, SelectedIndex);
             e.Handled = true;
@@ -778,7 +794,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         else if (e.Key == Key.Right) SelectedIndex = SelectedIndex < 0 ? 0 : Math.Min(PointCount - 1, SelectedIndex + 1);
         else if (e.Key is Key.Up or Key.Down)
         {
-            if (SelectedIndex < 0) return;
+            if (SelectedIndex < 0 || (LockFirstPointAtZero && SelectedIndex == 0)) return;
             int step = UseRpmMode ? 50 : 1;
             SetPointValue(SelectedIndex, Values[SelectedIndex] + (e.Key == Key.Up ? step : -step));
             InvalidateVisual();

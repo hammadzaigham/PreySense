@@ -34,7 +34,9 @@ public class FanCurveRestrictionRemovalTests
         // Absolute clamps preserve legacy values above the normal 0–5 UI ceilings.
         Assert.AreEqual(18, profile.HysteresisCelsius);
         Assert.AreEqual(12, profile.DecreaseDelaySeconds);
-        Assert.AreEqual(40, profile.CpuPoints[0].TempC);
+        Assert.AreEqual(39, profile.CpuPoints[0].TempC);
+        Assert.AreEqual(0, profile.CpuPoints[0].TargetRpm);
+        Assert.AreEqual(0, profile.CpuPoints[0].BoostPercent);
         Assert.AreEqual(100, profile.CpuPoints[^1].TempC);
     }
 

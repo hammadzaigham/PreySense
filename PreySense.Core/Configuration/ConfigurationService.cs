@@ -400,6 +400,27 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException($"Tuning.{modeName}.GpuPowerCapWatts", $"GPU power cap for {modeName} must be between 5W and 999W.");
         }
 
+        private static void NormalizeFanMode(ModeFanCurveConfig? mode)
+        {
+            if (mode is null) return;
+            if (mode.CpuPoints is { Length: > 0 })
+            {
+                mode.CpuPoints = Mode.FanCurveProfile
+                    .NormalizeSoftwarePoints(mode.CpuPoints.Where(p => p is not null).Select(p => p.ToControlPoint()))
+                    .Select(p => new FanPointConfig(p))
+                    .ToArray();
+                mode.LeadInCpuBoostPercent = 0;
+            }
+            if (mode.GpuPoints is { Length: > 0 })
+            {
+                mode.GpuPoints = Mode.FanCurveProfile
+                    .NormalizeSoftwarePoints(mode.GpuPoints.Where(p => p is not null).Select(p => p.ToControlPoint()))
+                    .Select(p => new FanPointConfig(p))
+                    .ToArray();
+                mode.LeadInGpuBoostPercent = 0;
+            }
+        }
+
         private static void NormalizeModeTuning(ModeTuningConfig mode)
         {
             if (mode.CpuBoostMode is null && mode.CpuBoost is bool legacyBoost)
@@ -501,6 +522,11 @@ namespace PreySense.Core.Configuration
                 loaded.Tuning.AdapterPowerPresetVersion = 1;
             }
             loaded.Fans ??= new FanConfig();
+            NormalizeFanMode(loaded.Fans.Quiet);
+            NormalizeFanMode(loaded.Fans.Eco);
+            NormalizeFanMode(loaded.Fans.Balanced);
+            NormalizeFanMode(loaded.Fans.Performance);
+            NormalizeFanMode(loaded.Fans.Turbo);
             loaded.Lighting ??= new LightingConfig();
             loaded.Overlay ??= new OverlayConfig();
             loaded.Games ??= new GamesConfig();

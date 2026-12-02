@@ -1,0 +1,264 @@
+using System.Reflection;
+using System.Windows.Controls;
+using System.Windows.Input;
+using PreySense.Core.Configuration;
+using PreySense.Frontend.Controls;
+using PreySense.Frontend.Views;
+using PreySense.Mode;
+
+namespace PreySense.Tests;
+
+[TestClass]
+public sealed class FanZeroRpmAnchorTests
+{
+    [TestMethod]
+    [TestCategory("UI")]
+    public void WpfFanCurveControl_LocksAnchorAtZeroRpm_AllowsHorizontalMovement_AndBlocksDelete()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            var control = new WpfFanCurveControl
+            {
+                UseRpmMode = true,
+                RestrictBelowFactory = false,
+                LockFirstPointAtZero = true,
+                MinYValue = 0,
+                MaximumRpm = 6800,
+                Temperatures = [50, 65, 80],
+                Values = [0, 2200, 4500]
+            };
+
+            // Vertical movement on index 0 is blocked; RPM stays 0.
+            control.SetPointValue(0, 2400);
+            Assert.AreEqual(0, control.Values[0]);
+
+            // Horizontal movement on index 0 is allowed and clamped to [MinEditableCelsius, Temperatures[1] - 1].
+            WpfFanCurveControl.SetTemperature(control.Temperatures, 0, 42);
+            Assert.AreEqual(42, control.Temperatures[0]);
+            WpfFanCurveControl.SetTemperature(control.Temperatures, 0, 70);
+            Assert.AreEqual(64, control.Temperatures[0]);
+
+            // Vertical movement on index 1 succeeds without mutating anchor.
+            control.SetPointValue(1, 1800);
+            Assert.AreEqual(1800, control.Values[1]);
+            Assert.AreEqual(0, control.Values[0]);
+
+            // Delete key on anchor (index 0) is blocked; Delete key on index 1 raises PointRemoveRequested.
+            int removedIndex = -1;
+            control.PointRemoveRequested += (_, idx) => removedIndex = idx;
+
+            var keySource = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("test")
+            {
+                Width = 100,
+                Height = 100,
+                WindowStyle = 0
+            });
+            try
+            {
+                control.SelectedIndex = 0;
+                var deleteOnAnchor = new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.Delete)
+                {
+                    RoutedEvent = Keyboard.KeyDownEvent
+                };
+                control.RaiseEvent(deleteOnAnchor);
+                Assert.AreEqual(-1, removedIndex);
+
+                control.SelectedIndex = 1;
+                var deleteOnPoint1 = new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.Delete)
+                {
+                    RoutedEvent = Keyboard.KeyDownEvent
+                };
+                control.RaiseEvent(deleteOnPoint1);
+                Assert.AreEqual(1, removedIndex);
+            }
+            finally
+            {
+                keySource.Dispose();
+            }
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
+    public void FanCurveWindow_EnforcesZeroRpmAnchorReadOnly_NumericalEditing_DeletionAndCapacityGuards()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            EnsureFrontendResources();
+            var window = new FanCurveWindow();
+            try
+            {
+                // Redundant point count counters must not exist in Software or Firmware editors.
+                Assert.IsNull(window.FindName("SoftwarePointCount"));
+                Assert.IsNull(window.FindName("NativePointCount"));
+
+                var table = FactoryFanReference.GetTable(1, 0);
+                var profile = FanCurveProfile.CreateDefault(1, table);
+                profile.ControlMode = FanControlMode.Custom;
+                profile.CustomMethod = CustomFanControlMethod.Software;
+
+                SetField(window, "_profile", profile);
+                SetField(window, "_loading", true);
+                ((RadioButton)window.FindName("CustomOption")!).IsChecked = true;
+                SetField(window, "_loading", false);
+
+                var curve = (WpfFanCurveControl)window.FindName("Curve")!;
+                var rowTemp = (SettingValueRow)window.FindName("RowTemp")!;
+                var rowDuty = (SettingValueRow)window.FindName("RowDuty")!;
+                var removeButton = (Button)window.FindName("RemovePointButton")!;
+
+                InvokePrivate(window, "SyncCurve");
+
+                // Index 0 (anchor) is selected by default: Temp editable, Target RPM read-only at 0, Delete disabled.
+                Assert.AreEqual(0, curve.SelectedIndex);
+                Assert.IsTrue(rowTemp.IsValueEnabled);
+                Assert.IsFalse(rowDuty.IsValueEnabled);
+                Assert.AreEqual(0d, rowDuty.Value);
+                Assert.IsFalse(removeButton.IsEnabled);
+
+                // Numerical editing of activation temperature on anchor preserves 0 RPM.
+                rowTemp.Value = 45;
+                InvokePrivate(window, "StageField_Committed", rowTemp, EventArgs.Empty);
+                Assert.AreEqual(45, profile.CpuPoints[0].TempC);
+                Assert.AreEqual(0, profile.CpuPoints[0].TargetRpm ?? 0);
+                Assert.AreEqual(0, profile.CpuPoints[0].BoostPercent);
+
+                // Attempting to delete anchor index 0 does nothing.
+                int countBefore = profile.CpuPoints.Count;
+                InvokePrivate(window, "RemoveControlPoint", 0);
+                Assert.HasCount(countBefore, profile.CpuPoints);
+
+                // Selecting index 1 enables Target RPM editing and Delete button.
+                curve.SelectedIndex = 1;
+                Assert.IsTrue(rowDuty.IsValueEnabled);
+                Assert.IsTrue(removeButton.IsEnabled);
+
+                // Capacity guard: fill up to 10 points and verify 11th point is rejected.
+                while (profile.CpuPoints.Count < FanCurveProfile.MaxSoftwareControlPointsPerFan)
+                {
+                    int nextTemp = profile.CpuPoints[^1].TempC + 2;
+                    InvokePrivate(window, "AddControlPoint", nextTemp, 3500);
+                }
+                Assert.HasCount(FanCurveProfile.MaxSoftwareControlPointsPerFan, profile.CpuPoints);
+                InvokePrivate(window, "AddControlPoint", 110, 4000);
+                Assert.HasCount(FanCurveProfile.MaxSoftwareControlPointsPerFan, profile.CpuPoints);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [TestMethod]
+    public void Migration_PrependsZeroRpmAnchor_PreservingExistingCurveWithinTenPoints()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"PreySenseZeroRpmMig-{Guid.NewGuid():N}.json");
+        try
+        {
+            string sixLegacyPoints = string.Join(",", Enumerable.Range(0, 6)
+                .Select(i => $"{{\"TempC\":{56 + i * 6},\"BoostPercent\":{20 + i * 10},\"TargetRpm\":{1800 + i * 400}}}"));
+            string tenLegacyPoints = string.Join(",", Enumerable.Range(0, 10)
+                .Select(i => $"{{\"TempC\":{45 + i * 5},\"BoostPercent\":{15 + i * 8},\"TargetRpm\":{1600 + i * 350}}}"));
+
+            File.WriteAllText(path, $$"""
+                {
+                  "SchemaVersion": 3,
+                  "Fans": {
+                    "Balanced": {
+                      "ControlMode": 2,
+                      "CpuPoints": [{{sixLegacyPoints}}],
+                      "GpuPoints": [{{tenLegacyPoints}}]
+                    }
+                  }
+                }
+                """);
+
+            var cfg = new ConfigurationService(path).GetCurrent();
+
+            // 6-point legacy curve prepends 0 RPM anchor at 55°C and preserves all 6 points -> 7 points.
+            var cpu = cfg.Fans.Balanced.CpuPoints!;
+            Assert.HasCount(7, cpu);
+            Assert.AreEqual(55, cpu[0].TempC);
+            Assert.AreEqual(0, cpu[0].BoostPercent);
+            Assert.AreEqual(0, cpu[0].TargetRpm);
+            Assert.AreEqual(56, cpu[1].TempC);
+            Assert.AreEqual(1800, cpu[1].TargetRpm);
+            Assert.AreEqual(86, cpu[^1].TempC);
+
+            // 10-point legacy curve prepends 0 RPM anchor at 44°C and downsamples deterministically to 10 points.
+            var gpu = cfg.Fans.Balanced.GpuPoints!;
+            Assert.HasCount(10, gpu);
+            Assert.AreEqual(44, gpu[0].TempC);
+            Assert.AreEqual(0, gpu[0].BoostPercent);
+            Assert.AreEqual(0, gpu[0].TargetRpm);
+            Assert.AreEqual(90, gpu[^1].TempC);
+        }
+        finally
+        {
+            if (File.Exists(path)) File.Delete(path);
+        }
+    }
+
+    [TestMethod]
+    public void RuntimeEvaluation_LinearlyInterpolatesFromZeroRpmAnchor_WithoutVerticalJump()
+    {
+        var table = FactoryFanReference.GetTable(1, 0);
+        var profile = new FanCurveProfile
+        {
+            ControlMode = FanControlMode.Custom,
+            CustomMethod = CustomFanControlMethod.Software,
+            InterpolationMode = FanCurveInterpolationMode.Linear,
+            HysteresisCelsius = 0,
+            DecreaseDelaySeconds = 0,
+            CpuPoints =
+            [
+                new() { TempC = 45, BoostPercent = 0, TargetRpm = 0 },
+                new() { TempC = 65, TargetRpm = 2000 },
+                new() { TempC = 85, TargetRpm = 4000 }
+            ],
+            GpuPoints =
+            [
+                new() { TempC = 50, BoostPercent = 0, TargetRpm = 0 },
+                new() { TempC = 70, TargetRpm = 2400 }
+            ]
+        };
+
+        // Below and at anchor: 0 RPM (no vertical jump at activation temperature).
+        Assert.AreEqual(0, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, 35, gpu: false, table, absoluteOfMaxRpm: true));
+        Assert.AreEqual(0, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, 45, gpu: false, table, absoluteOfMaxRpm: true));
+
+        // Linear interpolation between 45°C (0 RPM) and 65°C (2000 RPM) -> 55°C = 1000 RPM.
+        Assert.AreEqual(1000, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, 55, gpu: false, table, absoluteOfMaxRpm: true));
+        Assert.AreEqual(2000, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, 65, gpu: false, table, absoluteOfMaxRpm: true));
+
+        // Runtime follower agrees with graph evaluator across full sweep.
+        var follower = new FanCurveFollower();
+        for (int t = 35; t <= 95; t++)
+        {
+            var (cpuBoost, _, _) = follower.EvaluateProfile(t, t, profile, table, nowMs: t, absoluteOfMaxRpm: true);
+            int expectedBoost = FanCurveFollower.EvaluateBoostAtTemperature(profile, t, gpu: false, table, absoluteOfMaxRpm: true);
+            Assert.AreEqual(expectedBoost, cpuBoost, $"CPU boost mismatch at {t}°C");
+        }
+    }
+
+    private static void EnsureFrontendResources()
+    {
+        var app = System.Windows.Application.Current;
+        if (app is null || app.Resources.MergedDictionaries.Count > 0)
+            return;
+        foreach (string name in new[] { "Colors", "Typography", "Spacing", "LucideIcons", "Controls" })
+        {
+            app.Resources.MergedDictionaries.Add(new System.Windows.ResourceDictionary
+            {
+                Source = new Uri($"pack://application:,,,/PreySense;component/Styles/{name}.xaml", UriKind.Absolute)
+            });
+        }
+    }
+
+    private static void SetField(object target, string name, object? value) =>
+        target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(target, value);
+
+    private static void InvokePrivate(object target, string name, params object?[] args) =>
+        target.GetType().GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(target, args);
+}

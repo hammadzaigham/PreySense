@@ -173,23 +173,35 @@ public sealed class FanCurveProfile
 
     public void SetPoints(bool gpu, IEnumerable<FanControlPoint> points)
     {
-        var normalized = NormalizePoints(points, MaxSoftwareControlPointsPerFan);
+        var normalized = NormalizeSoftwarePoints(points);
         if (gpu) GpuPoints = normalized;
         else CpuPoints = normalized;
     }
 
-    /// <summary>Starts each Software curve at the original thresholds and factory RPM targets.</summary>
+    /// <summary>Starts each Software curve with a 0 RPM activation anchor followed by the factory thresholds and RPM targets.</summary>
     public static List<FanControlPoint> CreateDefaultPoints(bool gpu, FactoryFanTable? factoryTable)
     {
         var temperatures = factoryTable?.GetEditableControlTemperatures(gpu);
         if (temperatures is not { Count: > 0 }) return CreateGenericPoints();
 
-        return temperatures
-            .Select(temperature => new FanControlPoint
+        var points = new List<FanControlPoint>(temperatures.Count + 1)
+        {
+            new()
+            {
+                TempC = Math.Max(1, temperatures[0] - 1),
+                BoostPercent = 0,
+                TargetRpm = 0
+            }
+        };
+        foreach (int temperature in temperatures)
+        {
+            points.Add(new FanControlPoint
             {
                 TempC = temperature,
                 TargetRpm = factoryTable!.GetSelectableRpmRange(temperature, gpu).FactoryRpm
-            }).ToList();
+            });
+        }
+        return NormalizeSoftwarePoints(points);
     }
 
     private static List<FanControlPoint> CreateGenericPoints() =>
@@ -268,17 +280,14 @@ public sealed class FanCurveProfile
             UnifiedNativePoints = NormalizePoints(UnifiedNativePoints, MaxFirmwareUserStages);
         Stages = NormalizeStages(Stages, mode);
         if (CpuPoints.Count == 0)
-        {
-            CpuPoints = ExtractPointsFromStages(Stages, gpu: false, out int cpuLead);
-            LeadInCpuBoostPercent = Math.Max(LeadInCpuBoostPercent, cpuLead);
-        }
-        else CpuPoints = NormalizePoints(CpuPoints, MaxSoftwareControlPointsPerFan);
+            CpuPoints = ExtractPointsFromStages(Stages, gpu: false, out _);
+        CpuPoints = NormalizeSoftwarePoints(CpuPoints);
+        LeadInCpuBoostPercent = 0;
+
         if (GpuPoints.Count == 0)
-        {
-            GpuPoints = ExtractPointsFromStages(Stages, gpu: true, out int gpuLead);
-            LeadInGpuBoostPercent = Math.Max(LeadInGpuBoostPercent, gpuLead);
-        }
-        else GpuPoints = NormalizePoints(GpuPoints, MaxSoftwareControlPointsPerFan);
+            GpuPoints = ExtractPointsFromStages(Stages, gpu: true, out _);
+        GpuPoints = NormalizeSoftwarePoints(GpuPoints);
+        LeadInGpuBoostPercent = 0;
     }
 
     public static List<FanControlPoint> ExtractPointsFromStages(FanStage[] stages, bool gpu) =>
@@ -303,6 +312,55 @@ public sealed class FanCurveProfile
     }
 
     /// <summary>
+    /// Normalizes Software point lists: cleans, sorts, deduplicates, ensures index 0 is a permanent
+    /// 0 RPM anchor (preserving existing points as closely as possible), and downsamples to 10 points.
+    /// </summary>
+    public static List<FanControlPoint> NormalizeSoftwarePoints(IEnumerable<FanControlPoint>? source)
+    {
+        var deduped = CleanAndDeduplicatePoints(source);
+        if (deduped.Count == 0)
+            return CreateGenericPoints();
+
+        EnsureSoftwareZeroRpmAnchor(deduped);
+
+        if (deduped.Count > MaxSoftwareControlPointsPerFan)
+        {
+            var indices = SelectDeterministicIndices(deduped.Count, MaxSoftwareControlPointsPerFan);
+            var reduced = new List<FanControlPoint>(MaxSoftwareControlPointsPerFan);
+            foreach (int idx in indices)
+                reduced.Add(deduped[idx]);
+            deduped = reduced;
+        }
+
+        return deduped;
+    }
+
+    private static void EnsureSoftwareZeroRpmAnchor(List<FanControlPoint> points)
+    {
+        if (points.Count == 0) return;
+        var first = points[0];
+        bool isZeroAnchor = first.BoostPercent == 0 && (first.TargetRpm is null || first.TargetRpm == 0);
+        if (isZeroAnchor)
+            return;
+
+        if (first.TempC > 1)
+        {
+            points.Insert(0, new FanControlPoint
+            {
+                TempC = first.TempC - 1,
+                BoostPercent = 0,
+                TargetRpm = first.TargetRpm.HasValue ? 0 : null
+            });
+        }
+        else
+        {
+            first.BoostPercent = 0;
+            if (first.TargetRpm.HasValue)
+                first.TargetRpm = 0;
+        }
+    }
+
+    /// <summary>
     /// Normalizes Software or Firmware point lists. Downsamples when <paramref name="maxCount"/> is exceeded
     /// (Software Custom and Firmware unified both use 10 editable points under product policy).
     /// </summary>
@@ -311,6 +369,22 @@ public sealed class FanCurveProfile
         if (maxCount <= 0)
             return CreateGenericPoints();
 
+        var deduped = CleanAndDeduplicatePoints(source);
+
+        if (deduped.Count > maxCount)
+        {
+            var indices = SelectDeterministicIndices(deduped.Count, maxCount);
+            var reduced = new List<FanControlPoint>(maxCount);
+            foreach (int idx in indices)
+                reduced.Add(deduped[idx]);
+            deduped = reduced;
+        }
+
+        return deduped.Count > 0 ? deduped : CreateGenericPoints();
+    }
+
+    private static List<FanControlPoint> CleanAndDeduplicatePoints(IEnumerable<FanControlPoint>? source)
+    {
         var list = (source ?? Enumerable.Empty<FanControlPoint>())
             .Where(p => p is not null)
             .Select(p => new FanControlPoint
@@ -334,16 +408,7 @@ public sealed class FanCurveProfile
             deduped.Add(pt);
         }
 
-        if (deduped.Count > maxCount)
-        {
-            var indices = SelectDeterministicIndices(deduped.Count, maxCount);
-            var reduced = new List<FanControlPoint>(maxCount);
-            foreach (int idx in indices)
-                reduced.Add(deduped[idx]);
-            deduped = reduced;
-        }
-
-        return deduped.Count > 0 ? deduped : CreateGenericPoints();
+        return deduped;
     }
 
     /// <summary>

@@ -63,7 +63,6 @@ public partial class FanCurveWindow
             _selectedNativeStage);
         NativeStageGraph.IsEnabled = canEdit;
         NativeSelectedStageText.Text = _selectedNativeStage > 0 ? LocalizationService.Format("Native_Stage_Row_Format", _selectedNativeStage) : string.Empty;
-        NativePointCount.Text = LocalizationService.Format("Firmware_Point_Count", count, NativePointCapacity);
 
         bool wasLoading = _loading;
         _loading = true;
@@ -298,9 +297,18 @@ public partial class FanCurveWindow
         }
     }
 
+    private void NativeGlobalHystSlider_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loading || _applying) return;
+        int hysteresis = (int)Math.Round(e.NewValue);
+        if (NativeGlobalHystText is not null)
+            NativeGlobalHystText.Text = $"{hysteresis}\u00B0C";
+    }
+
     private void NativeGlobalHystSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_loading || _applying || ActiveFactoryTable is null || _profile.NativeStages is not { } stages) return;
+        NativeGlobalHystSlider_DraftValueChanged(sender, e);
         int hysteresis = (int)Math.Round(e.NewValue);
         _profile.NativeHysteresisCelsius = hysteresis;
         for (int index = 1; index <= NativePointCountFor(stages); index++)

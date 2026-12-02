@@ -211,10 +211,44 @@ public static class ConfigurationMigrations
             fans["InterpolationMode"] = (int)Mode.FanCurveProfile.SoftwareInterpolationMode;
             modeObj.Remove("InterpolationMode");
 
-            // Product policy: Software and Firmware editable curves are both 10 points.
+            // Product policy: Software and Firmware editable curves are both 10 points,
+            // and Software curves start with a permanent 0 RPM anchor at index 0.
+            EnsureSoftwareZeroRpmAnchorInJson(modeObj, "CpuPoints");
+            EnsureSoftwareZeroRpmAnchorInJson(modeObj, "GpuPoints");
             ReducePointArrayIfNeeded(modeObj, "CpuPoints", Mode.FanCurveProfile.MaxSoftwareControlPointsPerFan);
             ReducePointArrayIfNeeded(modeObj, "GpuPoints", Mode.FanCurveProfile.MaxSoftwareControlPointsPerFan);
             ReducePointArrayIfNeeded(modeObj, "UnifiedNativePoints", Mode.FanCurveProfile.MaxFirmwareUserStages);
+        }
+    }
+
+    private static void EnsureSoftwareZeroRpmAnchorInJson(JsonObject modeObj, string key)
+    {
+        if (modeObj[key] is not JsonArray arr || arr.Count == 0 || arr[0] is not JsonObject first)
+            return;
+
+        int boost = TryGetInt(first, "BoostPercent") ?? 0;
+        int? targetRpm = TryGetInt(first, "TargetRpm");
+        bool isZeroAnchor = boost == 0 && (targetRpm is null || targetRpm == 0);
+        if (isZeroAnchor)
+            return;
+
+        int firstTemp = Math.Clamp(TryGetInt(first, "TempC") ?? 50, 1, Mode.FanStage.DisabledTripCelsius - 1);
+        if (firstTemp > 1)
+        {
+            var anchor = new JsonObject
+            {
+                ["TempC"] = firstTemp - 1,
+                ["BoostPercent"] = 0
+            };
+            if (targetRpm.HasValue)
+                anchor["TargetRpm"] = 0;
+            arr.Insert(0, anchor);
+        }
+        else
+        {
+            first["BoostPercent"] = 0;
+            if (targetRpm.HasValue)
+                first["TargetRpm"] = 0;
         }
     }
 

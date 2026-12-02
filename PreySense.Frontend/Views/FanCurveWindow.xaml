@@ -72,12 +72,9 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <controls:SettingValueRow x:Name="RowTemp" Grid.Column="0" Title="{loc:Translate Temp}" Minimum="40" Maximum="100" Unit="&#xB0;C" CommitOnTextChanged="False" ValueCommitted="StageField_Committed" Margin="0,0,8,0" AutomationProperties.AutomationId="Fans.RowTemp"/>
-                                <TextBlock x:Name="SoftwarePointCount" Grid.Column="1" VerticalAlignment="Center"
-                                           Margin="0,0,10,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                <Button x:Name="RemovePointButton" Grid.Column="2" Content="{loc:Translate Remove_Point}" Click="RemovePoint_Click"
+                                <Button x:Name="RemovePointButton" Grid.Column="1" Content="{loc:Translate Remove_Point}" Click="RemovePoint_Click"
                                         Style="{DynamicResource WindowFooterButtonStyle}" Height="28" Padding="10,0" Margin="0" VerticalAlignment="Center"
                                         IsEnabled="False" AutomationProperties.AutomationId="Fans.RemovePointButton"/>
                             </Grid>
@@ -156,7 +153,6 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock x:Name="NativeSelectedStageText" Grid.Column="0" VerticalAlignment="Center" FontWeight="SemiBold"/>
                                 <ToggleButton x:Name="NativeLinkedTargets" Grid.Column="1" IsChecked="True"
@@ -199,9 +195,7 @@
                                         </controls:ThemedIcon.Style>
                                     </controls:ThemedIcon>
                                 </ToggleButton>
-                                <TextBlock x:Name="NativePointCount" Grid.Column="2" VerticalAlignment="Center"
-                                           Margin="0,0,10,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                <Button x:Name="RemoveNativePointButton" Grid.Column="3" Click="RemoveNativePoint_Click"
+                                <Button x:Name="RemoveNativePointButton" Grid.Column="2" Click="RemoveNativePoint_Click"
                                         Content="{loc:Translate Remove_Point}" Style="{DynamicResource WindowFooterButtonStyle}"
                                         Height="28" Padding="10,0" Margin="0" VerticalAlignment="Center"
                                         AutomationProperties.AutomationId="Fans.RemoveNativePointButton"/>
@@ -213,6 +207,7 @@
                                 </Grid>
                                 <Slider x:Name="NativeGlobalHystSlider" Minimum="0" Maximum="5" SmallChange="1" LargeChange="1"
                                         TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                        services:SliderDebounce.DraftValueChanged="NativeGlobalHystSlider_DraftValueChanged"
                                         ValueChanged="NativeGlobalHystSlider_ValueChanged" AutomationProperties.Name="{loc:Translate Temperature_Hysteresis}" AutomationProperties.AutomationId="Fans.NativeGlobalHystSlider"/>
                             </StackPanel>
                             <Button x:Name="OpenNativeAdvancedButton" Click="OpenNativeAdvanced_Click"
@@ -255,6 +250,7 @@
                                     </Grid>
                                     <Slider x:Name="HysteresisSlider" Minimum="0" Maximum="5" SmallChange="1" LargeChange="1"
                                             TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                            services:SliderDebounce.DraftValueChanged="HysteresisSlider_DraftValueChanged"
                                             ValueChanged="HysteresisSlider_ValueChanged" AutomationProperties.AutomationId="Fans.HysteresisSlider"/>
                                 </StackPanel>
                                 <StackPanel Margin="{StaticResource StandardRowMargin}">
@@ -264,6 +260,7 @@
                                     </Grid>
                                     <Slider x:Name="DecreaseDelaySlider" Minimum="0" Maximum="5" SmallChange="1" LargeChange="1"
                                             TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                            services:SliderDebounce.DraftValueChanged="DecreaseDelaySlider_DraftValueChanged"
                                             ValueChanged="DecreaseDelaySlider_ValueChanged" AutomationProperties.AutomationId="Fans.DecreaseDelaySlider"/>
                                 </StackPanel>
                             </StackPanel>
