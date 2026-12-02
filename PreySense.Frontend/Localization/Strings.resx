@@ -1861,7 +1861,10 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Delay</value>
   </data>
   <data name="Native_Transition_Counter" xml:space="preserve">
-    <value>Transition Counter</value>
+    <value>Transition Delay</value>
+  </data>
+  <data name="Native_Transition_Delay_Tooltip" xml:space="preserve">
+    <value>Time a temperature threshold must remain satisfied before switching fan stages.</value>
   </data>
   <data name="UsbC_Contract_Details" xml:space="preserve">
     <value>{0} V · {1} A · Negotiated</value>

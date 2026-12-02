@@ -234,4 +234,33 @@ public class LocalizationTests
             LocalizationService.SetLanguage(previous, persist: false);
         }
     }
+
+    [TestMethod]
+    public void Native_Transition_Delay_Keys_Are_Localized_In_All_Six_Cultures()
+    {
+        string previous = LocalizationService.CurrentLanguage;
+        try
+        {
+            LocalizationService.SetLanguage("en-US", persist: false);
+            Assert.AreEqual("Transition Delay", LocalizationService.Get("Native_Transition_Counter"));
+            Assert.AreEqual(
+                "Time a temperature threshold must remain satisfied before switching fan stages.",
+                LocalizationService.Get("Native_Transition_Delay_Tooltip"));
+
+            foreach (string culture in Cultures)
+            {
+                LocalizationService.SetLanguage(culture, persist: false);
+                string label = LocalizationService.Get("Native_Transition_Counter");
+                string tooltip = LocalizationService.Get("Native_Transition_Delay_Tooltip");
+                Assert.IsFalse(string.IsNullOrWhiteSpace(label), $"{culture}: empty Native_Transition_Counter");
+                Assert.IsFalse(string.IsNullOrWhiteSpace(tooltip), $"{culture}: empty Native_Transition_Delay_Tooltip");
+                Assert.AreNotEqual("Transition Delay", label, $"{culture}: untranslated Native_Transition_Counter");
+                Assert.AreNotEqual("Native_Transition_Delay_Tooltip", tooltip, $"{culture}: missing Native_Transition_Delay_Tooltip");
+            }
+        }
+        finally
+        {
+            LocalizationService.SetLanguage(previous, persist: false);
+        }
+    }
 }

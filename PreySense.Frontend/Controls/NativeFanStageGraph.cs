@@ -5,7 +5,12 @@ using System.Windows.Media;
 
 namespace PreySense.Frontend.Controls;
 
-internal sealed record NativeFanPlotPoint(int Stage, int Temperature, int CpuRpm, int GpuRpm);
+internal sealed record NativeFanPlotPoint(int Stage, int Temperature, int CpuRpm, int GpuRpm, int? GpuTemperature = null)
+{
+    internal int CpuTemperature => Temperature;
+    internal int EffectiveGpuTemperature => GpuTemperature ?? Temperature;
+    internal int TemperatureFor(bool gpu) => gpu ? EffectiveGpuTemperature : Temperature;
+}
 
 public sealed class NativeFanStageGraph : FrameworkElement
 {
@@ -39,9 +44,8 @@ public sealed class NativeFanStageGraph : FrameworkElement
         _highTemperature = 110;
         foreach (var point in stages.Concat(factory))
         {
-            if (point.Temperature < 0) continue;
-            _lowTemperature = Math.Min(_lowTemperature, point.Temperature / 10 * 10);
-            _highTemperature = Math.Max(_highTemperature, (point.Temperature + 9) / 10 * 10);
+            ExpandTemperatureBounds(point.CpuTemperature);
+            ExpandTemperatureBounds(point.EffectiveGpuTemperature);
         }
         int maxRpm = Math.Max(1, maximumRpm);
         foreach (var point in stages.Concat(factory))
@@ -51,9 +55,25 @@ public sealed class NativeFanStageGraph : FrameworkElement
         InvalidateVisual();
     }
 
-    private Point Position(NativeFanPlotPoint point, bool gpu) =>
-        new(Plot.Left + ((point.Temperature < 0 ? _lowTemperature : point.Temperature) - _lowTemperature) * Plot.Width / (_highTemperature - _lowTemperature),
+    private void ExpandTemperatureBounds(int temperature)
+    {
+        if (temperature < 0) return;
+        _lowTemperature = Math.Min(_lowTemperature, temperature / 10 * 10);
+        _highTemperature = Math.Max(_highTemperature, (temperature + 9) / 10 * 10);
+    }
+
+    private bool IsPlottable(NativeFanPlotPoint point, bool gpu)
+    {
+        int temp = point.TemperatureFor(gpu);
+        return temp >= 0 && temp <= _highTemperature;
+    }
+
+    internal Point Position(NativeFanPlotPoint point, bool gpu)
+    {
+        int temp = point.TemperatureFor(gpu);
+        return new(Plot.Left + ((temp < 0 ? _lowTemperature : temp) - _lowTemperature) * Plot.Width / (_highTemperature - _lowTemperature),
             Plot.Bottom - (gpu ? point.GpuRpm : point.CpuRpm) * Plot.Height / MaximumRpm);
+    }
 
     protected override void OnRender(DrawingContext dc)
     {
@@ -93,21 +113,26 @@ public sealed class NativeFanStageGraph : FrameworkElement
         DrawCurve(_stages, GpuBrush, true, false);
         foreach (var point in _stages)
         {
-            if (point.Stage < 0 || point.Temperature > _highTemperature) continue;
+            if (point.Stage < 0) continue;
             bool isSelected = point.Stage == _selected;
             bool isHovered = point.Stage == _hoverStage;
             int radius = isSelected ? Radius + 1 : Radius;
-            var cpuPos = Position(point, false);
-            var gpuPos = Position(point, true);
-            if (isSelected || isHovered)
+            if (IsPlottable(point, false))
             {
-                dc.DrawEllipse(null, new Pen(CpuBrush, isSelected ? 1.5 : 1), cpuPos, radius + 2.5, radius + 2.5);
-                dc.DrawRectangle(null, new Pen(GpuBrush, isSelected ? 1.5 : 1),
-                    new Rect(gpuPos - new Vector(radius + 1.5, radius + 1.5), new Size((radius + 1.5) * 2, (radius + 1.5) * 2)));
+                var cpuPos = Position(point, false);
+                if (isSelected || isHovered)
+                    dc.DrawEllipse(null, new Pen(CpuBrush, isSelected ? 1.5 : 1), cpuPos, radius + 2.5, radius + 2.5);
+                dc.DrawEllipse(CpuBrush, null, cpuPos, radius, radius);
             }
-            dc.DrawEllipse(CpuBrush, null, cpuPos, radius, radius);
-            dc.DrawRectangle(GpuBrush, null, new Rect(gpuPos - new Vector(radius - 1, radius - 1),
-                new Size((radius - 1) * 2, (radius - 1) * 2)));
+            if (IsPlottable(point, true))
+            {
+                var gpuPos = Position(point, true);
+                if (isSelected || isHovered)
+                    dc.DrawRectangle(null, new Pen(GpuBrush, isSelected ? 1.5 : 1),
+                        new Rect(gpuPos - new Vector(radius + 1.5, radius + 1.5), new Size((radius + 1.5) * 2, (radius + 1.5) * 2)));
+                dc.DrawRectangle(GpuBrush, null, new Rect(gpuPos - new Vector(radius - 1, radius - 1),
+                    new Size((radius - 1) * 2, (radius - 1) * 2)));
+            }
         }
         dc.Pop();
 
@@ -124,6 +149,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
             var previous = Position(points[0], gpu);
             foreach (var point in points.Skip(1))
             {
+                if (!IsPlottable(point, gpu)) continue;
                 var current = Position(point, gpu);
                 var corner = new Point(current.X, previous.Y);
                 dc.DrawLine(pen, previous, corner);
@@ -135,23 +161,45 @@ public sealed class NativeFanStageGraph : FrameworkElement
         }
     }
 
+    internal bool BeginDragAt(Point mouse, bool shiftPressed)
+    {
+        var hit = (from point in _stages
+                   where point.Stage >= 0
+                   from gpu in new[] { false, true }
+                   where IsPlottable(point, gpu)
+                   let distance = (Position(point, gpu) - mouse).LengthSquared
+                   where distance <= 100
+                   orderby distance, gpu && point.CpuRpm == point.GpuRpm && point.CpuTemperature == point.EffectiveGpuTemperature && !shiftPressed
+                   select (Point: point, Gpu: gpu)).FirstOrDefault();
+        if (hit.Point is null) return false;
+        StageSelected?.Invoke(hit.Point.Stage);
+        _drag = (hit.Point, hit.Gpu || shiftPressed, mouse);
+        _dragged = false;
+        return true;
+    }
+
+    internal bool MoveDragTo(Point current)
+    {
+        if (_drag is not { } drag) return false;
+        var delta = current - drag.Origin;
+        if (!_dragged && Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance
+            && Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return false;
+        _dragged = true;
+        int temperature = drag.Point.TemperatureFor(drag.Gpu) + (int)Math.Round(delta.X * (_highTemperature - _lowTemperature) / Plot.Width);
+        int rpmDelta = (int)Math.Round(-delta.Y * MaximumRpm / Plot.Height);
+        StageDragged?.Invoke(drag.Point.Stage, temperature, drag.Gpu, drag.Point.CpuRpm, drag.Point.GpuRpm, rpmDelta);
+        return true;
+    }
+
+    internal void EndDrag() => _drag = null;
+
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonDown(e);
         var mouse = e.GetPosition(this);
-        var hit = (from point in _stages
-                   where point.Stage >= 0 && point.Temperature <= _highTemperature
-                   from gpu in new[] { false, true }
-                   let distance = (Position(point, gpu) - mouse).LengthSquared
-                   where distance <= 100
-                   orderby distance, gpu && point.CpuRpm == point.GpuRpm && !Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)
-                   select (Point: point, Gpu: gpu)).FirstOrDefault();
-        if (hit.Point is not null)
+        if (BeginDragAt(mouse, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift)))
         {
             Focus();
-            StageSelected?.Invoke(hit.Point.Stage);
-            _drag = (hit.Point, hit.Gpu || Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), mouse);
-            _dragged = false;
             CaptureMouse();
             e.Handled = true;
         }
@@ -170,12 +218,13 @@ public sealed class NativeFanStageGraph : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_drag is not { } drag || !IsMouseCaptured || !e.LeftButton.Equals(MouseButtonState.Pressed))
+        if (_drag is null || !IsMouseCaptured || !e.LeftButton.Equals(MouseButtonState.Pressed))
         {
             var mouse = e.GetPosition(this);
             var hover = (from point in _stages
-                         where point.Stage >= 0 && point.Temperature <= _highTemperature
+                         where point.Stage >= 0
                          from gpu in new[] { false, true }
+                         where IsPlottable(point, gpu)
                          let distance = (Position(point, gpu) - mouse).LengthSquared
                          where distance <= 120
                          orderby distance
@@ -188,14 +237,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
             }
             return;
         }
-        var current = e.GetPosition(this);
-        var delta = current - drag.Origin;
-        if (!_dragged && Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance
-            && Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return;
-        _dragged = true;
-        int temperature = drag.Point.Temperature + (int)Math.Round(delta.X * (_highTemperature - _lowTemperature) / Plot.Width);
-        int rpmDelta = (int)Math.Round(-delta.Y * MaximumRpm / Plot.Height);
-        StageDragged?.Invoke(drag.Point.Stage, temperature, drag.Gpu, drag.Point.CpuRpm, drag.Point.GpuRpm, rpmDelta);
+        MoveDragTo(e.GetPosition(this));
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
@@ -218,7 +260,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
 
     protected override void OnLostMouseCapture(MouseEventArgs e)
     {
-        _drag = null;
+        EndDrag();
         base.OnLostMouseCapture(e);
     }
 
@@ -230,9 +272,10 @@ public sealed class NativeFanStageGraph : FrameworkElement
         int index = Array.FindIndex(editable, p => p.Stage == _selected);
         if (e.Key == Key.Insert && CanAdd)
         {
+            bool gpu = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
             int temperature = editable.Length < 2 ? 60 : index < 0 || index == editable.Length - 1
-                ? (editable[0].Temperature + editable[1].Temperature) / 2
-                : (editable[index].Temperature + editable[index + 1].Temperature) / 2;
+                ? (editable[0].TemperatureFor(gpu) + editable[1].TemperatureFor(gpu)) / 2
+                : (editable[index].TemperatureFor(gpu) + editable[index + 1].TemperatureFor(gpu)) / 2;
             StageAdded?.Invoke(temperature);
         }
         else if (e.Key == Key.Delete && index >= 0)
@@ -242,7 +285,8 @@ public sealed class NativeFanStageGraph : FrameworkElement
         else if (e.Key is Key.Up or Key.Down && index >= 0)
         {
             var point = editable[index];
-            StageDragged?.Invoke(point.Stage, point.Temperature, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift),
+            bool gpu = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
+            StageDragged?.Invoke(point.Stage, point.TemperatureFor(gpu), gpu,
                 point.CpuRpm, point.GpuRpm, e.Key == Key.Up ? 50 : -50);
         }
         else return;

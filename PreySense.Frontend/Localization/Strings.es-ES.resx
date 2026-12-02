@@ -1849,7 +1849,10 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Retardo</value>
   </data>
   <data name="Native_Transition_Counter" xml:space="preserve">
-    <value>Contador de transición</value>
+    <value>Retardo de transición</value>
+  </data>
+  <data name="Native_Transition_Delay_Tooltip" xml:space="preserve">
+    <value>Tiempo que un umbral de temperatura debe mantenerse cumplido antes de cambiar de etapa del ventilador.</value>
   </data>
   <data name="UsbC_Contract_Details" xml:space="preserve">
     <value>{0} V · {1} A · Negociado</value>

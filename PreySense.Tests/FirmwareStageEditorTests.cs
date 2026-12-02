@@ -1,5 +1,14 @@
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using PreySense.Core.Configuration;
+using PreySense.Frontend.Controls;
+using PreySense.Frontend.Services;
+using PreySense.Frontend.ViewModels;
 using PreySense.Frontend.Views;
 using PreySense.Mode;
+using PreySense.Core.Services;
 
 namespace PreySense.Tests;
 
@@ -64,4 +73,395 @@ public class FirmwareStageEditorTests
         Assert.AreEqual((0, 50), FanCurveWindow.NativeTargetsAfterDelta(1800, 1850, true, true, -2000, 6800, 6400));
         Assert.AreEqual((1800, 2200), FanCurveWindow.NativeTargetsAfterDelta(1800, 1850, true, false, 350, 6800, 6400));
     }
+
+    [TestMethod]
+    [TestCategory("UI")]
+    public void FanCurveWindow_FirmwareMode_OmitsGlobalHysteresisSlider()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            EnsureFrontendResources();
+            var window = new FanCurveWindow();
+            try
+            {
+                Assert.IsNull(window.FindName("NativeCurveSettingsPanel"),
+                    "Firmware mode must not expose a global settings panel.");
+                Assert.IsNull(window.FindName("NativeGlobalHystSlider"),
+                    "Global Firmware Temperature Hysteresis slider must be removed.");
+                var softwarePanel = window.FindName("SoftwareCurveSettingsPanel") as StackPanel;
+                var softwareSlider = window.FindName("HysteresisSlider") as Slider;
+                var delaySlider = window.FindName("DecreaseDelaySlider") as Slider;
+                var linkedToggle = window.FindName("NativeLinkedTargets") as ToggleButton;
+
+                Assert.IsNotNull(softwarePanel);
+                Assert.IsNotNull(softwareSlider);
+                Assert.IsNotNull(delaySlider);
+                Assert.IsNotNull(linkedToggle);
+                Assert.IsTrue(linkedToggle.IsChecked == true,
+                    "Firmware linked-target editing preference should be enabled by default.");
+                Assert.IsTrue(IsLogicalDescendant(softwareSlider, softwarePanel));
+                Assert.IsTrue(IsLogicalDescendant(delaySlider, softwarePanel));
+                Assert.AreEqual(0d, softwareSlider.Minimum);
+                Assert.AreEqual(5d, softwareSlider.Maximum);
+                Assert.AreEqual(0d, delaySlider.Minimum);
+                Assert.AreEqual(5d, delaySlider.Maximum);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
+    public void NativeEcStageEditorWindow_TransitionDelaySlider_EncodesDecodesAndUpdatesDelayColumn()
+    {
+        Assert.AreEqual(0, NativeEcStageEditorWindow.DecodeDelaySeconds(0));
+        Assert.AreEqual(0, NativeEcStageEditorWindow.DecodeDelaySeconds(255));
+        Assert.AreEqual(1, NativeEcStageEditorWindow.DecodeDelaySeconds(1));
+        Assert.AreEqual(254, NativeEcStageEditorWindow.DecodeDelaySeconds(254));
+        Assert.AreEqual(0xFF, NativeEcStageEditorWindow.EncodeDelayCounter(0));
+        Assert.AreEqual(1, NativeEcStageEditorWindow.EncodeDelayCounter(1));
+        Assert.AreEqual(254, NativeEcStageEditorWindow.EncodeDelayCounter(254));
+
+        WpfTestApplication.Invoke(() =>
+        {
+            EnsureFrontendResources();
+            var factory = FactoryFanReference.GetTable(1);
+            var stages = FanCurveProfile.CreateDefaultNativeStages(factory);
+            stages[0].TransitionCounter = 255;
+            stages[1].TransitionCounter = 12;
+
+            var window = new NativeEcStageEditorWindow(stages, factory);
+            try
+            {
+                window.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+
+                var slider = window.FindName("NativeTransitionDelaySlider") as Slider;
+                var delayText = window.FindName("NativeTransitionDelayText") as TextBlock;
+                var stageList = window.FindName("NativeStageList") as ListBox;
+
+                Assert.IsNotNull(slider);
+                Assert.IsNotNull(delayText);
+                Assert.IsNotNull(stageList);
+
+                Assert.AreEqual(0d, slider.Minimum);
+                Assert.AreEqual(254d, slider.Maximum);
+                Assert.AreEqual(0d, slider.Value);
+                Assert.AreEqual(LocalizationService.Get("Off"), delayText.Text);
+                Assert.AreEqual(LocalizationService.Get("Off"), GetRowCounterText(stageList, 0));
+                Assert.AreEqual("12s", GetRowCounterText(stageList, 1));
+
+                slider.Value = 15;
+                Assert.AreEqual("15s", delayText.Text);
+                Assert.AreEqual("15s", GetRowCounterText(stageList, 0));
+
+                slider.RaiseEvent(new RoutedPropertyChangedEventArgs<double>(
+                    15d, 42d, SliderDebounce.DraftValueChangedEvent));
+                Assert.AreEqual("42s", delayText.Text);
+                Assert.AreEqual("42s", GetRowCounterText(stageList, 0));
+
+                var internalStages = (List<NativeEcStageConfig>)typeof(NativeEcStageEditorWindow)
+                    .GetField("_stages", BindingFlags.NonPublic | BindingFlags.Instance)!
+                    .GetValue(window)!;
+                Assert.AreEqual(15, internalStages[0].TransitionCounter,
+                    "Draft drag updates must refresh UI immediately without committing the stage value early.");
+
+                slider.Value = 0;
+                Assert.AreEqual(LocalizationService.Get("Off"), delayText.Text);
+                Assert.AreEqual(LocalizationService.Get("Off"), GetRowCounterText(stageList, 0));
+                Assert.AreEqual(255, internalStages[0].TransitionCounter);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
+    private static bool IsLogicalDescendant(DependencyObject child, DependencyObject ancestor)
+    {
+        for (DependencyObject? current = child; current is not null; current = LogicalTreeHelper.GetParent(current))
+        {
+            if (ReferenceEquals(current, ancestor))
+                return true;
+        }
+        return false;
+    }
+
+    private static T? FindLogicalAncestor<T>(DependencyObject child) where T : DependencyObject
+    {
+        for (DependencyObject? current = LogicalTreeHelper.GetParent(child); current is not null; current = LogicalTreeHelper.GetParent(current))
+        {
+            if (current is T match)
+                return match;
+        }
+        return null;
+    }
+
+    private static string? GetRowCounterText(ListBox stageList, int index)
+    {
+        var items = stageList.ItemsSource as Array;
+        Assert.IsNotNull(items);
+        object item = items.GetValue(index)!;
+        return item.GetType().GetProperty("CounterText")!.GetValue(item) as string;
+    }
+
+    [TestMethod]
+    public void NativePlot_PreservesDistinctCpuAndGpuTemperatures()
+    {
+        var factory = FactoryFanReference.GetTable(1);
+        var stages = FanCurveProfile.CreateDefaultNativeStages(factory);
+        stages[0].CpuRiseC = 58;
+        stages[0].GpuRiseC = 51;
+        stages[1].CpuRiseC = 68;
+        stages[1].GpuRiseC = FactoryFanReference.DisabledTransitionCelsius;
+
+        var points = FanCurveWindow.NativePlot(stages, factory);
+
+        Assert.AreEqual(-1, points[0].Stage);
+        Assert.AreEqual(1, points[1].Stage);
+        Assert.AreEqual(58, points[1].CpuTemperature);
+        Assert.AreEqual(51, points[1].EffectiveGpuTemperature);
+        Assert.AreEqual(2, points[2].Stage);
+        Assert.AreEqual(68, points[2].CpuTemperature);
+        Assert.AreEqual(-1, points[2].EffectiveGpuTemperature);
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
+    public void NativeFanStageGraph_MouseDrag_DistinguishesCpuGpuAndOverlappingPoints()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            EnsureFrontendResources();
+            var graph = new NativeFanStageGraph { Width = 480, Height = 260 };
+            graph.Measure(new Size(480, 260));
+            graph.Arrange(new Rect(0, 0, 480, 260));
+
+            NativeFanPlotPoint[] stages =
+            [
+                new(-1, -1, 1600, 1600),
+                new(1, 55, 2200, 2600, 48),
+                new(2, 75, 3600, 3600, 75)
+            ];
+            graph.Update(stages, stages, maximumRpm: 6800, selected: 1);
+
+            (int Stage, int Temp, bool Gpu, int CpuRpm, int GpuRpm, int Delta)? lastDrag = null;
+            graph.StageDragged += (s, t, g, c, gp, d) => lastDrag = (s, t, g, c, gp, d);
+
+            // Click and drag GPU point (at 48°C, 2600 RPM) without Shift
+            Point gpuPos = graph.Position(stages[1], gpu: true);
+            Assert.IsTrue(graph.BeginDragAt(gpuPos, shiftPressed: false));
+            Assert.IsTrue(graph.MoveDragTo(new Point(gpuPos.X + 20, gpuPos.Y - 30)));
+            graph.EndDrag();
+            Assert.IsNotNull(lastDrag);
+            Assert.AreEqual(1, lastDrag.Value.Stage);
+            Assert.IsTrue(lastDrag.Value.Gpu);
+            Assert.IsGreaterThan(48, lastDrag.Value.Temp);
+            Assert.IsLessThan(55, lastDrag.Value.Temp); // relative to GpuTemperature (48), not CpuTemperature (55)
+            Assert.IsGreaterThan(0, lastDrag.Value.Delta);
+
+            // Click and drag CPU point (at 55°C, 2200 RPM) without Shift
+            lastDrag = null;
+            Point cpuPos = graph.Position(stages[1], gpu: false);
+            Assert.IsTrue(graph.BeginDragAt(cpuPos, shiftPressed: false));
+            Assert.IsTrue(graph.MoveDragTo(new Point(cpuPos.X - 30, cpuPos.Y + 25)));
+            graph.EndDrag();
+            Assert.IsNotNull(lastDrag);
+            Assert.AreEqual(1, lastDrag.Value.Stage);
+            Assert.IsFalse(lastDrag.Value.Gpu);
+            Assert.IsLessThan(55, lastDrag.Value.Temp);
+            Assert.IsLessThan(0, lastDrag.Value.Delta);
+
+            // Overlapping stage 2 (75°C, 3600 RPM): without Shift selects CPU, with Shift selects GPU
+            Point overlapPos = graph.Position(stages[2], gpu: false);
+            lastDrag = null;
+            Assert.IsTrue(graph.BeginDragAt(overlapPos, shiftPressed: false));
+            Assert.IsTrue(graph.MoveDragTo(new Point(overlapPos.X + 20, overlapPos.Y - 20)));
+            graph.EndDrag();
+            Assert.IsNotNull(lastDrag);
+            Assert.IsFalse(lastDrag.Value.Gpu);
+
+            lastDrag = null;
+            Assert.IsTrue(graph.BeginDragAt(overlapPos, shiftPressed: true));
+            Assert.IsTrue(graph.MoveDragTo(new Point(overlapPos.X + 20, overlapPos.Y - 20)));
+            graph.EndDrag();
+            Assert.IsNotNull(lastDrag);
+            Assert.IsTrue(lastDrag.Value.Gpu);
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
+    [DoNotParallelize]
+    public void FanCurveWindow_FirmwareDrag_UpdatesCpuAndGpuCurves_LinkedAndUnlinked()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            EnsureFrontendResources();
+            var store = ConfigurationService.Instance;
+            var originalConfig = store.GetCurrent();
+            var hw = DispatchProxy.Create<IHardwareService, NoOpHardwareProxy>();
+            var vm = new MainViewModel(hw);
+            SetField(vm, "_fanReferenceResolution", FanReferenceResolver.BundledFallback);
+            var window = new FanCurveWindow { DataContext = vm };
+            try
+            {
+                var table = vm.TryGetFactoryFanTable(1) ?? FactoryFanReference.GetTable(1, 0);
+                var profile = FanCurveProfile.CreateDefault(1, table);
+                profile.ControlMode = FanControlMode.Custom;
+                profile.CustomMethod = CustomFanControlMethod.NativeEc;
+                var stages = profile.NativeStages!;
+                stages[0].CpuRiseC = 58;
+                stages[0].GpuRiseC = 50;
+                stages[1].CpuRiseC = 72;
+                stages[1].GpuRiseC = 66;
+                stages[1].CpuFallC = 55;
+                stages[1].GpuFallC = 47;
+                stages[1].CpuTargetRpm = 2200;
+                stages[1].GpuTargetRpm = 2000;
+
+                SetField(window, "_mode", (byte)1);
+                SetField(window, "_profile", profile);
+                var graph = (NativeFanStageGraph)window.FindName("NativeStageGraph")!;
+                var linkedToggle = (ToggleButton)window.FindName("NativeLinkedTargets")!;
+                var cpuTempRow = (SettingValueRow)window.FindName("NativeCpuTemperatureRow")!;
+                var gpuTempRow = (SettingValueRow)window.FindName("NativeGpuTemperatureRow")!;
+                var cpuRpmRow = (SettingValueRow)window.FindName("NativeCpuTargetRow")!;
+                var gpuRpmRow = (SettingValueRow)window.FindName("NativeGpuTargetRow")!;
+
+                graph.Measure(new Size(480, 260));
+                graph.Arrange(new Rect(0, 0, 480, 260));
+                InvokePrivate(window, "SyncNativeStageEditor", table);
+
+                // 1. Linked enabled: drag CPU point right & up
+                linkedToggle.IsChecked = true;
+                var plot1 = FanCurveWindow.NativePlot(stages, table)[1];
+                Point cpuStart = graph.Position(plot1, gpu: false);
+                Assert.IsTrue(graph.BeginDragAt(cpuStart, shiftPressed: false));
+                Assert.IsTrue(graph.MoveDragTo(new Point(cpuStart.X + 30, cpuStart.Y - 30)));
+                graph.EndDrag();
+
+                Assert.IsGreaterThan(58, stages[0].CpuRiseC);
+                Assert.AreEqual(stages[0].CpuRiseC - 3, stages[1].CpuFallC);
+                Assert.AreEqual(50, stages[0].GpuRiseC);
+                Assert.IsGreaterThan(2200, stages[1].CpuTargetRpm);
+                Assert.AreEqual(stages[1].CpuTargetRpm - 200, stages[1].GpuTargetRpm);
+                Assert.AreEqual((double)stages[0].CpuRiseC, cpuTempRow.Value);
+                Assert.AreEqual((double)stages[1].CpuTargetRpm, cpuRpmRow.Value);
+                Assert.AreEqual((double)stages[1].GpuTargetRpm, gpuRpmRow.Value);
+
+                // 2. Linked enabled: drag GPU point right & up
+                int prevCpuRise = stages[0].CpuRiseC;
+                int prevCpuRpm = stages[1].CpuTargetRpm;
+                int prevGpuRpm = stages[1].GpuTargetRpm;
+                var plotAfterCpu = FanCurveWindow.NativePlot(stages, table)[1];
+                Point gpuStart = graph.Position(plotAfterCpu, gpu: true);
+                Assert.IsTrue(graph.BeginDragAt(gpuStart, shiftPressed: false));
+                Assert.IsTrue(graph.MoveDragTo(new Point(gpuStart.X + 25, gpuStart.Y - 25)));
+                graph.EndDrag();
+
+                Assert.IsGreaterThan(50, stages[0].GpuRiseC);
+                Assert.AreEqual(stages[0].GpuRiseC - 3, stages[1].GpuFallC);
+                Assert.AreEqual(prevCpuRise, stages[0].CpuRiseC);
+                Assert.IsGreaterThan(prevGpuRpm, stages[1].GpuTargetRpm);
+                Assert.IsGreaterThan(prevCpuRpm, stages[1].CpuTargetRpm);
+                Assert.AreEqual(stages[1].CpuTargetRpm - 200, stages[1].GpuTargetRpm);
+                Assert.AreEqual((double)stages[0].GpuRiseC, gpuTempRow.Value);
+
+                // 3. Linked disabled: drag GPU point left & down -> only GPU changes
+                linkedToggle.IsChecked = false;
+                prevCpuRise = stages[0].CpuRiseC;
+                prevCpuRpm = stages[1].CpuTargetRpm;
+                int gpuRiseBeforeUnlinked = stages[0].GpuRiseC;
+                int gpuRpmBeforeUnlinked = stages[1].GpuTargetRpm;
+                var plotBeforeUnlinkedGpu = FanCurveWindow.NativePlot(stages, table)[1];
+                Point gpuUnlinkedStart = graph.Position(plotBeforeUnlinkedGpu, gpu: true);
+                Assert.IsTrue(graph.BeginDragAt(gpuUnlinkedStart, shiftPressed: false));
+                Assert.IsTrue(graph.MoveDragTo(new Point(gpuUnlinkedStart.X - 25, gpuUnlinkedStart.Y + 25)));
+                graph.EndDrag();
+
+                Assert.IsLessThan(gpuRiseBeforeUnlinked, stages[0].GpuRiseC);
+                Assert.IsLessThan(gpuRpmBeforeUnlinked, stages[1].GpuTargetRpm);
+                Assert.AreEqual(prevCpuRise, stages[0].CpuRiseC);
+                Assert.AreEqual(prevCpuRpm, stages[1].CpuTargetRpm);
+
+                // 4. Linked disabled: drag CPU point left & down -> only CPU changes
+                int prevGpuRise = stages[0].GpuRiseC;
+                prevGpuRpm = stages[1].GpuTargetRpm;
+                int cpuRiseBeforeUnlinked = stages[0].CpuRiseC;
+                int cpuRpmBeforeUnlinked = stages[1].CpuTargetRpm;
+                var plotBeforeUnlinkedCpu = FanCurveWindow.NativePlot(stages, table)[1];
+                Point cpuUnlinkedStart = graph.Position(plotBeforeUnlinkedCpu, gpu: false);
+                Assert.IsTrue(graph.BeginDragAt(cpuUnlinkedStart, shiftPressed: false));
+                Assert.IsTrue(graph.MoveDragTo(new Point(cpuUnlinkedStart.X - 25, cpuUnlinkedStart.Y + 25)));
+                graph.EndDrag();
+
+                Assert.IsLessThan(cpuRiseBeforeUnlinked, stages[0].CpuRiseC);
+                Assert.IsLessThan(cpuRpmBeforeUnlinked, stages[1].CpuTargetRpm);
+                Assert.AreEqual(prevGpuRise, stages[0].GpuRiseC);
+                Assert.AreEqual(prevGpuRpm, stages[1].GpuTargetRpm);
+
+                // 5. Stage ordering & hysteresis preserved when dragging past next stage
+                window.DragNativeStage(1, 95, gpu: false, stages[1].CpuTargetRpm, stages[1].GpuTargetRpm, 0);
+                Assert.AreEqual(stages[1].CpuRiseC - 1, stages[0].CpuRiseC);
+                Assert.IsLessThanOrEqualTo(stages[0].CpuRiseC, stages[1].CpuFallC);
+
+                window.DragNativeStage(1, 95, gpu: true, stages[1].CpuTargetRpm, stages[1].GpuTargetRpm, 0);
+                Assert.AreEqual(stages[1].GpuRiseC - 1, stages[0].GpuRiseC);
+                Assert.IsLessThanOrEqualTo(stages[0].GpuRiseC, stages[1].GpuFallC);
+
+                // 6. Protected/baseline stages (Stage == -1 or index >= stages.Count) cannot be dragged
+                var baselinePlot = FanCurveWindow.NativePlot(stages, table)[0];
+                Assert.AreEqual(-1, baselinePlot.Stage);
+                Assert.IsFalse(graph.BeginDragAt(graph.Position(baselinePlot, gpu: false), shiftPressed: false));
+                var protectedBefore = (stages[^1].CpuRiseC, stages[^1].GpuRiseC, stages[^1].CpuTargetRpm, stages[^1].GpuTargetRpm);
+                window.DragNativeStage(stages.Count, 99, gpu: false, stages[^1].CpuTargetRpm, stages[^1].GpuTargetRpm, 500);
+                Assert.AreEqual(protectedBefore, (stages[^1].CpuRiseC, stages[^1].GpuRiseC, stages[^1].CpuTargetRpm, stages[^1].GpuTargetRpm));
+            }
+            finally
+            {
+                window.Close();
+                vm.Dispose();
+                store.Update(cfg =>
+                {
+                    cfg.Fans = originalConfig.Fans;
+                    cfg.Session = originalConfig.Session;
+                });
+            }
+        });
+    }
+
+    public class NoOpHardwareProxy : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? method, object?[]? args) =>
+            method!.ReturnType == typeof(void)
+                ? null
+                : method.ReturnType.IsValueType
+                    ? Activator.CreateInstance(method.ReturnType)
+                    : null;
+    }
+
+    private static void EnsureFrontendResources()
+    {
+        var app = Application.Current;
+        if (app is null || app.Resources.MergedDictionaries.Count > 0)
+            return;
+        foreach (string name in new[] { "Colors", "Typography", "Spacing", "LucideIcons", "Controls" })
+        {
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary
+            {
+                Source = new Uri($"pack://application:,,,/PreySense;component/Styles/{name}.xaml", UriKind.Absolute)
+            });
+        }
+    }
+
+    private static void SetField(object target, string name, object? value) =>
+        target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(target, value);
+
+    private static void InvokePrivate(object target, string name, params object?[] args) =>
+        target.GetType().GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance,
+            args.Select(a => a!.GetType()).ToArray())!.Invoke(target, args);
 }

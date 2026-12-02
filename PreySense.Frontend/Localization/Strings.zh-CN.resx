@@ -1849,7 +1849,10 @@
     <value>延迟</value>
   </data>
   <data name="Native_Transition_Counter" xml:space="preserve">
-    <value>切换计数</value>
+    <value>切换延迟</value>
+  </data>
+  <data name="Native_Transition_Delay_Tooltip" xml:space="preserve">
+    <value>切换风扇档位前，温度阈值必须持续满足的时间。</value>
   </data>
   <data name="UsbC_Contract_Details" xml:space="preserve">
     <value>{0} V · {1} A · 已协商</value>

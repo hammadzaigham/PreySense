@@ -416,6 +416,7 @@ public static class Strings
     public static string Native_Temp_Filtering => Get(nameof(Native_Temp_Filtering));
     public static string Native_Transition_Counter => Get(nameof(Native_Transition_Counter));
     public static string Native_Transition_Delay => Get(nameof(Native_Transition_Delay));
+    public static string Native_Transition_Delay_Tooltip => Get(nameof(Native_Transition_Delay_Tooltip));
     public static string Native_Unified_Speed => Get(nameof(Native_Unified_Speed));
     public static string Neon => Get(nameof(Neon));
     public static string Neon_Pulse => Get(nameof(Neon_Pulse));

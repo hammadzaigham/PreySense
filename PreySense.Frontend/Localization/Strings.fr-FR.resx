@@ -1849,7 +1849,10 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Délai</value>
   </data>
   <data name="Native_Transition_Counter" xml:space="preserve">
-    <value>Compteur de transition</value>
+    <value>Délai de transition</value>
+  </data>
+  <data name="Native_Transition_Delay_Tooltip" xml:space="preserve">
+    <value>Durée pendant laquelle un seuil de température doit rester atteint avant de changer d'étape de ventilation.</value>
   </data>
   <data name="UsbC_Contract_Details" xml:space="preserve">
     <value>{0} V · {1} A · Négocié</value>

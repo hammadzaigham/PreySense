@@ -4,7 +4,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
         xmlns:loc="clr-namespace:PreySense.Frontend.Services"
-        Title="{loc:Translate Advanced_Stage_Editor}" Width="650" SizeToContent="Height"
+        Title="{loc:Translate Advanced_Stage_Editor}" Width="680" SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize" ShowInTaskbar="False"
         Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}">
@@ -28,7 +28,7 @@
                             <ColumnDefinition Width="56"/>
                             <ColumnDefinition Width="72"/>
                             <ColumnDefinition Width="72"/>
-                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="152"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="{loc:Translate Native_Stage_Header}" />
                         <TextBlock Grid.Column="1" Text="{loc:Translate Native_Cpu_Rise}" TextAlignment="Right" />
@@ -37,7 +37,7 @@
                         <TextBlock Grid.Column="4" Text="{loc:Translate Native_Gpu_Fall}" TextAlignment="Right" />
                         <TextBlock Grid.Column="5" Text="{loc:Translate Native_Cpu_Rpm}" TextAlignment="Right" />
                         <TextBlock Grid.Column="6" Text="{loc:Translate Native_Gpu_Rpm}" TextAlignment="Right" />
-                        <TextBlock Grid.Column="7" Text="{loc:Translate Native_Counter_Header}" TextAlignment="Right" />
+                        <TextBlock Grid.Column="7" Text="{loc:Translate Native_Transition_Counter}" TextAlignment="Right" />
                     </Grid>
                     <ListBox x:Name="NativeStageList"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -104,7 +104,7 @@
                                         <ColumnDefinition Width="56"/>
                                         <ColumnDefinition Width="72"/>
                                         <ColumnDefinition Width="72"/>
-                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="152"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
                                         <Ellipse Width="7" Height="7" Fill="{DynamicResource AccentBrush}" Margin="0,0,6,0" VerticalAlignment="Center">
@@ -148,10 +148,21 @@
                         <controls:SettingValueRow x:Name="NativeGpuRiseRow" Title="{loc:Translate Native_Gpu_Rise}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30" Margin="8,0,0,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuRiseRow"/>
                         <controls:SettingValueRow x:Name="NativeCpuFallRow" Title="{loc:Translate Native_Cpu_Fall}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30" Margin="0,0,8,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuFallRow"/>
                         <controls:SettingValueRow x:Name="NativeGpuFallRow" Title="{loc:Translate Native_Gpu_Fall}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30" Margin="8,0,0,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuFallRow"/>
-                        <controls:SettingValueRow x:Name="NativeCpuRpmRow" Title="{loc:Translate Native_Cpu_Rpm}" Minimum="0" Maximum="6800" Unit="RPM" UnitWidth="30" Margin="0,0,8,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuRpmRow"/>
-                        <controls:SettingValueRow x:Name="NativeGpuRpmRow" Title="{loc:Translate Native_Gpu_Rpm}" Minimum="0" Maximum="6400" Unit="RPM" UnitWidth="30" Margin="8,0,0,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuRpmRow"/>
-                        <controls:SettingValueRow x:Name="NativeTransitionCounterRow" Title="{loc:Translate Native_Transition_Counter}" Minimum="1" Maximum="255" Unit="" UnitWidth="30" Margin="0,0,8,0" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeTransitionCounterRow"/>
+                        <controls:SettingValueRow x:Name="NativeCpuRpmRow" Title="{loc:Translate Native_Cpu_Rpm}" Minimum="0" Maximum="6800" Unit="RPM" UnitWidth="30" Margin="0,0,8,0" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuRpmRow"/>
+                        <controls:SettingValueRow x:Name="NativeGpuRpmRow" Title="{loc:Translate Native_Gpu_Rpm}" Minimum="0" Maximum="6400" Unit="RPM" UnitWidth="30" Margin="8,0,0,0" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuRpmRow"/>
                     </UniformGrid>
+                    <StackPanel Margin="0,8,0,0" ToolTip="{loc:Translate Native_Transition_Delay_Tooltip}">
+                        <Grid Margin="0,0,0,4">
+                            <TextBlock Text="{loc:Translate Native_Transition_Counter}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
+                            <TextBlock x:Name="NativeTransitionDelayText" Text="{loc:Translate Off}" Style="{DynamicResource SettingValueStyle}"/>
+                        </Grid>
+                        <Slider x:Name="NativeTransitionDelaySlider" Minimum="0" Maximum="254" SmallChange="1" LargeChange="10"
+                                TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                loc:SliderDebounce.DraftValueChanged="NativeTransitionDelaySlider_DraftValueChanged"
+                                ValueChanged="NativeTransitionDelaySlider_ValueChanged"
+                                AutomationProperties.Name="{loc:Translate Native_Transition_Counter}"
+                                AutomationProperties.AutomationId="Fans.NativeTransitionDelaySlider"/>
+                    </StackPanel>
                 </StackPanel>
             </ScrollViewer>
             <Border Grid.Row="2" Style="{DynamicResource WindowFooterSurfaceStyle}">

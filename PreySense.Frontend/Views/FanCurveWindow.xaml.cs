@@ -55,7 +55,6 @@ public partial class FanCurveWindow : Window
         InitializeComponent();
         HysteresisSlider.Maximum = FanCurveProfile.MaxSoftwareHysteresisCelsius;
         DecreaseDelaySlider.Maximum = FanCurveProfile.MaxSoftwareDecreaseDelaySeconds;
-        NativeGlobalHystSlider.Maximum = FanCurveProfile.UiMaxHysteresisCelsius;
         NativeStageGraph.StageSelected += SelectNativeStage;
         NativeStageGraph.StageAdded += AddNativeStage;
         NativeStageGraph.StageRemoved += RemoveNativeStage;
@@ -74,7 +73,6 @@ public partial class FanCurveWindow : Window
             _fanTelemetry.SetVisible(IsVisible);
             if (IsVisible && IsLoaded && Vm != null && !_applying)
             {
-                _drafts.Clear();
                 _loading = true;
                 _mode = ResolveTargetMode(Vm.ActivePowerMode);
                 ProfileRow.SelectedItem = ProfileManager.ModeToProfileName(_mode);
@@ -104,20 +102,26 @@ public partial class FanCurveWindow : Window
         UpdateEditor();
         Loaded += async (_, _) =>
         {
-            if (Vm == null) return;
-            _loading = true;
-            // Unknown hardware mode still opens an explicitly labelled Balanced editor.
-            _mode = ResolveTargetMode(Vm.ActivePowerMode);
+            if (Vm is not { } vm) return;
+            SetApplying(true);
+            _mode = ResolveTargetMode(vm.ActivePowerMode);
             ProfileRow.SelectedItem = ProfileManager.ModeToProfileName(_mode);
-            _loading = false;
-            LoadProfile();
-
-            await Vm.EnsureFanCapabilitiesProbedAsync();
-            if (IsLoaded && Vm is { } vm)
+            try
             {
+                await vm.EnsureFanCapabilitiesProbedAsync();
+                if (!IsLoaded || !ReferenceEquals(Vm, vm)) return;
+
+                _loading = true;
+                // Unknown hardware mode still opens an explicitly labelled Balanced editor.
+                _mode = ResolveTargetMode(vm.ActivePowerMode);
+                ProfileRow.SelectedItem = ProfileManager.ModeToProfileName(_mode);
+                _loading = false;
+                LoadProfile();
                 CoolBoostSwitch.Visibility = vm.IsCoolBoostSupported ? Visibility.Visible : Visibility.Collapsed;
-                SyncCurve();
+                if (ActiveFactoryTable is null)
+                    ShowFactoryCurveUnavailable();
             }
+            finally { SetApplying(false); }
         };
         ProfileRow.AddHandler(ComboBox.SelectionChangedEvent, new SelectionChangedEventHandler(Profile_Changed));
     }
@@ -303,8 +307,11 @@ public partial class FanCurveWindow : Window
             {
                 _graphValues[i] = absolute
                     ? FanCurveFollower.GetAbsolutePointTarget(points[i], _gpu, table)
-                    : table.EstimateTargetRpmAtTemperature(_temperatureLabels[i], _graphBoosts[i], _gpu);
+                    : points[i].TargetRpm is int target
+                        ? Math.Clamp(target, table.GetSelectableRpmRange(_temperatureLabels[i], _gpu).FactoryRpm, table.MaxRpm(_gpu))
+                        : table.EstimateTargetRpmAtTemperature(_temperatureLabels[i], _graphBoosts[i], _gpu);
             }
+            if (_graphValues.Length > 0) _graphValues[0] = 0;
             _leadInValue = absolute ? FanCurveFollower.GetAbsoluteLeadIn(_profile, _gpu, table) : table.FactoryTargetRpm(0, _gpu);
         }
         else
@@ -595,7 +602,15 @@ public partial class FanCurveWindow : Window
 
     private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName is nameof(MainViewModel.ActivePowerMode) or nameof(MainViewModel.SupportedPowerModes) && IsLoaded && Vm is { } vm)
+        if (e.PropertyName is not (nameof(MainViewModel.ActivePowerMode) or nameof(MainViewModel.SupportedPowerModes)))
+            return;
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => OnVmPropertyChanged(sender, e));
+            return;
+        }
+
+        if (!_applying && IsLoaded && Vm is { } vm && ReferenceEquals(sender, vm))
         {
             byte targetMode = ResolveTargetMode(vm.ActivePowerMode);
             if (targetMode != _mode)
@@ -768,7 +783,11 @@ public partial class FanCurveWindow : Window
     private async void Reset_Click(object sender, RoutedEventArgs e)
     {
         if (_applying) return;
-        var factory = ActiveFactoryTable;
+        if (ActiveFactoryTable is not { } factory)
+        {
+            ShowFactoryCurveUnavailable();
+            return;
+        }
         // Reset restores Acer factory EC curves for the active power profile / cooling variant,
         // preserving the inactive backend's configuration independently.
         var defaultProfile = FanCurveProfile.CreateDefault(_mode, factory);
@@ -779,10 +798,10 @@ public partial class FanCurveWindow : Window
         {
             _firmwareTargetsLinked = true;
             updated.NativeStages = defaultProfile.NativeStages;
-            updated.NativeHysteresisCelsius = FanCurveProfile.DefaultHysteresisCelsius;
-            updated.NativeTransitionCounter = factory is not null && defaultProfile.NativeStages is { Count: > 0 } stages
-                ? stages[0].TransitionCounter
-                : defaultProfile.NativeTransitionCounter;
+            updated.UnifiedNativePoints = defaultProfile.UnifiedNativePoints;
+            updated.NativeLeadInPercent = defaultProfile.NativeLeadInPercent;
+            updated.NativeHysteresisCelsius = defaultProfile.NativeHysteresisCelsius;
+            updated.NativeTransitionCounter = defaultProfile.NativeTransitionCounter;
             updated.NativeFilterEnabled = defaultProfile.NativeFilterEnabled;
         }
         else
@@ -809,6 +828,12 @@ public partial class FanCurveWindow : Window
         }
         catch (Exception ex) { ReportFailure(ex); }
         finally { SetApplying(false); }
+    }
+
+    private void ShowFactoryCurveUnavailable()
+    {
+        OperationError.Text = LocalizationService.Get("Fan_Factory_Curve_Unavailable");
+        OperationError.Visibility = Visibility.Visible;
     }
 
     private void ReportFailure(Exception error)

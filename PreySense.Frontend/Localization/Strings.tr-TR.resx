@@ -1849,7 +1849,10 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>Gecikme</value>
   </data>
   <data name="Native_Transition_Counter" xml:space="preserve">
-    <value>Geçiş Sayacı</value>
+    <value>Geçiş Gecikmesi</value>
+  </data>
+  <data name="Native_Transition_Delay_Tooltip" xml:space="preserve">
+    <value>Fan aşamalarını değiştirmeden önce bir sıcaklık eşiğinin karşılanmış olarak kalması gereken süre.</value>
   </data>
   <data name="UsbC_Contract_Details" xml:space="preserve">
     <value>{0} V · {1} A · Anlaşılan</value>

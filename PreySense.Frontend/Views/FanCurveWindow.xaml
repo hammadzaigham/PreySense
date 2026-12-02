@@ -167,16 +167,6 @@
                                     </controls:ThemedIcon>
                                 </ToggleButton>
                             </Grid>
-                            <StackPanel Margin="0,0,0,6">
-                                <Grid Margin="0,0,0,4">
-                                    <TextBlock Text="{loc:Translate Temperature_Hysteresis}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
-                                    <TextBlock x:Name="NativeGlobalHystText" Text="3°C" Style="{DynamicResource SettingValueStyle}"/>
-                                </Grid>
-                                <Slider x:Name="NativeGlobalHystSlider" Minimum="0" Maximum="5" SmallChange="1" LargeChange="1"
-                                        TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                                        services:SliderDebounce.DraftValueChanged="NativeGlobalHystSlider_DraftValueChanged"
-                                        ValueChanged="NativeGlobalHystSlider_ValueChanged" AutomationProperties.Name="{loc:Translate Temperature_Hysteresis}" AutomationProperties.AutomationId="Fans.NativeGlobalHystSlider"/>
-                            </StackPanel>
                             <Button x:Name="OpenNativeAdvancedButton" Click="OpenNativeAdvanced_Click"
                                     Style="{DynamicResource WindowFooterButtonStyle}" Height="34" HorizontalAlignment="Stretch"
                                     AutomationProperties.AutomationId="Fans.OpenNativeAdvancedButton">

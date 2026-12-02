@@ -1849,7 +1849,10 @@
     <value>विलंब</value>
   </data>
   <data name="Native_Transition_Counter" xml:space="preserve">
-    <value>संक्रमण काउंटर</value>
+    <value>संक्रमण विलंब</value>
+  </data>
+  <data name="Native_Transition_Delay_Tooltip" xml:space="preserve">
+    <value>फ़ैन चरण बदलने से पहले तापमान सीमा को पूरा रहने का समय।</value>
   </data>
   <data name="UsbC_Contract_Details" xml:space="preserve">
     <value>{0} V · {1} A · अनुबंधित</value>

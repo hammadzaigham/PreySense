@@ -44,7 +44,13 @@ public partial class NativeEcStageEditorWindow : Window
         tempC >= FactoryFanReference.DisabledTransitionCelsius ? LocalizationService.Get("Off") : $"{tempC}°";
 
     private static string FmtCounter(int counter) =>
-        counter >= 0xFF ? LocalizationService.Get("Off") : $"{counter}s";
+        counter <= 0 || counter >= 0xFF ? LocalizationService.Get("Off") : $"{counter}s";
+
+    internal static int DecodeDelaySeconds(int counter) =>
+        counter <= 0 || counter >= 0xFF ? 0 : Math.Clamp(counter, 1, 254);
+
+    internal static int EncodeDelayCounter(int seconds) =>
+        seconds <= 0 ? 0xFF : Math.Clamp(seconds, 1, 254);
 
     private void RefreshStageList(int selected)
     {
@@ -82,8 +88,13 @@ public partial class NativeEcStageEditorWindow : Window
         NativeCpuRpmRow.Value = Math.Max(0, s.CpuTargetRpm);
         NativeGpuRpmRow.Maximum = maxGpu;
         NativeGpuRpmRow.Value = Math.Max(0, s.GpuTargetRpm);
-        NativeTransitionCounterRow.Value = Math.Clamp(s.TransitionCounter, 1, 255);
+        int delaySeconds = DecodeDelaySeconds(s.TransitionCounter);
+        NativeTransitionDelaySlider.Value = delaySeconds;
+        NativeTransitionDelayText.Text = FormatDelaySeconds(delaySeconds);
     }
+
+    private static string FormatDelaySeconds(int seconds) =>
+        seconds <= 0 ? LocalizationService.Get("Off") : $"{seconds}s";
 
     private void NativeStageList_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -105,9 +116,40 @@ public partial class NativeEcStageEditorWindow : Window
         s.GpuFallC = Math.Clamp((int)Math.Round(NativeGpuFallRow.Value), 0, 127);
         s.CpuTargetRpm = (int)Math.Round(NativeCpuRpmRow.Value);
         s.GpuTargetRpm = (int)Math.Round(NativeGpuRpmRow.Value);
-        s.TransitionCounter = Math.Clamp((int)Math.Round(NativeTransitionCounterRow.Value), 1, 255);
+        s.TransitionCounter = EncodeDelayCounter((int)Math.Round(NativeTransitionDelaySlider.Value));
         if (s.CpuRiseC != previousCpuRise) AlignStageFilter(idx);
         RefreshStageList(idx);
+    }
+
+    private void NativeTransitionDelaySlider_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loading) return;
+        int seconds = Math.Clamp((int)Math.Round(e.NewValue), 0, 254);
+        UpdateTransitionDelayPreview(seconds);
+    }
+
+    private void NativeTransitionDelaySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        int seconds = Math.Clamp((int)Math.Round(e.NewValue), 0, 254);
+        UpdateTransitionDelayPreview(seconds);
+        if (_loading || NativeStageList is null || NativeStageList.SelectedIndex < 0) return;
+        _stages[NativeStageList.SelectedIndex].TransitionCounter = EncodeDelayCounter(seconds);
+    }
+
+    private void UpdateTransitionDelayPreview(int seconds)
+    {
+        if (NativeTransitionDelayText is not null)
+            NativeTransitionDelayText.Text = FormatDelaySeconds(seconds);
+        if (_loading || NativeStageList is null || NativeStageList.SelectedIndex < 0) return;
+        int idx = NativeStageList.SelectedIndex;
+        if (NativeStageList.ItemsSource is NativeStageRowItem[] rows && idx < rows.Length)
+        {
+            rows[idx] = rows[idx] with { CounterText = FmtCounter(EncodeDelayCounter(seconds)) };
+            _loading = true;
+            NativeStageList.ItemsSource = rows.ToArray();
+            NativeStageList.SelectedIndex = idx;
+            _loading = false;
+        }
     }
 
     private void AlignStageFilter(int index)
@@ -128,7 +170,6 @@ public partial class NativeEcStageEditorWindow : Window
         NativeGpuFallRow.CommitText();
         NativeCpuRpmRow.CommitText();
         NativeGpuRpmRow.CommitText();
-        NativeTransitionCounterRow.CommitText();
         SavedStages = _stages.Select(s => s.Copy()).ToList();
         DialogResult = true;
     }
