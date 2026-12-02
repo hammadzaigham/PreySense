@@ -129,6 +129,34 @@ public class QuickGamingCardSyncTests
     }
 
     [TestMethod]
+    public void ArtworkDecodeBoundsTallCoverAtTheRequestedSize()
+    {
+        RunIsolatedSta(nameof(ArtworkDecodeBoundsTallCoverAtTheRequestedSize), () =>
+        {
+            const int width = 128;
+            const int height = 4096;
+            string file = Path.GetTempFileName();
+            try
+            {
+                var source = BitmapSource.Create(width, height, 96, 96, PixelFormats.Gray8, null,
+                    new byte[width * height], width);
+                var encoder = new PngBitmapEncoder();
+                encoder.Frames.Add(BitmapFrame.Create(source));
+                using (var output = File.Create(file))
+                    encoder.Save(output);
+
+                var decoded = ArtworkDecodeHelper.LoadFrozenBitmap(file, 165, requirePortrait: true) as BitmapSource;
+                Assert.IsNotNull(decoded);
+                Assert.IsTrue(decoded.IsFrozen);
+                Assert.IsLessThanOrEqualTo(495, decoded.PixelHeight);
+                Assert.IsLessThanOrEqualTo(165, decoded.PixelWidth);
+                Assert.AreEqual((double)width / height, (double)decoded.PixelWidth / decoded.PixelHeight, 0.003);
+            }
+            finally { File.Delete(file); }
+        });
+    }
+
+    [TestMethod]
     public void GameArtworkBitmapCache_ReusesFrozenImagesAndInvalidatesOnlyChangedPath()
     {
         RunIsolatedSta(nameof(GameArtworkBitmapCache_ReusesFrozenImagesAndInvalidatesOnlyChangedPath), () =>
@@ -187,14 +215,23 @@ public class QuickGamingCardSyncTests
                 var launcher = new QuickGamingWindow(vm) { ShowActivated = false };
                 try
                 {
+                    var openClock = Stopwatch.StartNew();
                     games.Show();
-                    launcher.Show();
                     games.UpdateLayout();
+                    double gamesOpenMilliseconds = openClock.Elapsed.TotalMilliseconds;
+                    openClock.Restart();
+                    launcher.Show();
                     launcher.UpdateLayout();
+                    double launcherOpenMilliseconds = openClock.Elapsed.TotalMilliseconds;
                     var firstGamesCard = VisibleCards(games).Single();
                     var firstLauncherCard = VisibleCards(launcher).Single();
                     Assert.AreSame(warmed.Value.Bitmap, (firstGamesCard.DataContext as GameCardItem)?.Artwork);
                     Assert.AreSame(warmed.Value.Bitmap, (firstLauncherCard.DataContext as GameCardItem)?.Artwork);
+                    if (Environment.GetEnvironmentVariable("PREYSENSE_ARTWORK_TIMING_OUTPUT") is { Length: > 0 } timingPath)
+                    {
+                        File.WriteAllText(timingPath, FormattableString.Invariant(
+                            $"Games Show+layout with warm artwork: {gamesOpenMilliseconds:F1} ms\nGame Launcher Show+layout with warm artwork: {launcherOpenMilliseconds:F1} ms\n"));
+                    }
                     double singleWidth = firstLauncherCard.ActualWidth;
                     Assert.AreEqual(165d, singleWidth, 4);
                     Assert.AreEqual(singleWidth, firstGamesCard.ActualWidth, 4);

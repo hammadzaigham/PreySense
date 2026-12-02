@@ -543,7 +543,7 @@ public class OverlayAppearanceTests
         type.GetField("_slotRows", flags)!.SetValue(overlay, new int?[] { 0, 0 });
         type.GetField("_slotCols", flags)!.SetValue(overlay, new int?[] { 0, 1 });
         type.GetMethod("ApplyColors", flags)!.Invoke(overlay,
-            [new OverlayConfig { BackgroundAlphaPercent = 0, TextAlphaPercent = 100 }]);
+            [new OverlayConfig { Theme = OverlayTheme.Dark, BackgroundAlphaPercent = 0, TextAlphaPercent = 100 }]);
         type.GetMethod("ConfigureGraphHistories", flags)!.Invoke(overlay,
             [new[] { new OverlaySlotConfig { ShowGraph = true }, new OverlaySlotConfig { ShowGraph = true } }]);
         var histories = (Dictionary<(string, bool), Queue<float>>)type.GetField("_graphHistories", flags)!.GetValue(overlay)!;

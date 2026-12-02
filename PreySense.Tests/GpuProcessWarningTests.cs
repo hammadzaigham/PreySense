@@ -111,8 +111,8 @@ public sealed class GpuProcessWarningTests
 
         Assert.IsNotNull(captured);
         Assert.IsTrue(captured.IsProcessDetectionAvailable);
-        Assert.Contains("Switching to iGPU Only disables the NVIDIA GPU", captured.Message);
-        Assert.Contains("Select Auto to re-enable it", captured.Message);
+        Assert.Contains("iGPU Only disables the NVIDIA GPU", captured.Message);
+        Assert.Contains("Select Auto to re-enable the GPU", captured.Message);
         CollectionAssert.AreEqual(new[] { "Blender", "Google Chrome" }, captured.WarningItems.ToArray());
 
         // 2. Empty active applications
@@ -122,7 +122,7 @@ public sealed class GpuProcessWarningTests
 
         Assert.IsNotNull(captured);
         Assert.IsTrue(captured.IsProcessDetectionAvailable);
-        Assert.Contains("Switching to iGPU Only disables the NVIDIA GPU", captured.Message);
+        Assert.Contains("iGPU Only disables the NVIDIA GPU", captured.Message);
         Assert.IsEmpty(captured.WarningItems);
 
         // 3. Unavailable process detection — retains generic warning without claiming 0 apps affected
@@ -132,7 +132,7 @@ public sealed class GpuProcessWarningTests
 
         Assert.IsNotNull(captured);
         Assert.IsFalse(captured.IsProcessDetectionAvailable);
-        Assert.Contains("Switching to iGPU Only disables the NVIDIA GPU", captured.Message);
+        Assert.Contains("iGPU Only disables the NVIDIA GPU", captured.Message);
         Assert.IsEmpty(captured.WarningItems);
         Assert.IsFalse(captured.Message.Contains("no applications", StringComparison.OrdinalIgnoreCase));
     }

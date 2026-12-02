@@ -148,7 +148,12 @@ public class BatteryPowerTelemetryTests
         var sources = new CountingTelemetrySources();
         long now = 10_000_000_000L;
         TelemetryCoordinator.ConfigureMetricSampler(
-            (metrics, fanOnly) => TelemetryCollector.Read(metrics, sources, fanOnly),
+            (metrics, fanOnly) => TelemetryCollector.Read(metrics, sources, fanOnly) with
+            {
+                // The coordinator uses the fixture clock to check freshness.
+                TimestampTicks = fanOnly ? 0 : now,
+                ThermalTimestampTicks = now
+            },
             () => now);
 
         try

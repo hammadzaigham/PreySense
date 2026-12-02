@@ -170,26 +170,38 @@ internal static class ArtworkDecodeHelper
                 return null;
 
             int naturalWidth = 0;
+            int naturalHeight = 0;
             if (decodeWidth > 0)
             {
                 var decoder = BitmapDecoder.Create(
                     stream,
                     BitmapCreateOptions.DelayCreation,
                     BitmapCacheOption.None);
-                if (decoder.Frames.Count > 0)
-                    naturalWidth = decoder.Frames[0].PixelWidth;
+                if (decoder.Frames.Count == 0)
+                    return null;
+
+                var frame = decoder.Frames[0];
+                naturalWidth = frame.PixelWidth;
+                naturalHeight = frame.PixelHeight;
                 stream.Position = 0;
             }
 
             var bitmap = new BitmapImage();
             bitmap.BeginInit();
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
-            // Only downscale images larger than the target decode width; never upscale smaller artwork.
-            if (decodeWidth > 0 && naturalWidth > decodeWidth)
+            if (requirePortrait && naturalWidth > 0 && naturalHeight <= naturalWidth)
+                return null;
+
+            // Limit decode height for unusually tall covers while preserving the source aspect ratio.
+            int heightLimit = (int)Math.Min((long)decodeWidth * 3, int.MaxValue);
+            if (decodeWidth > 0 && naturalHeight > heightLimit &&
+                (long)naturalHeight * decodeWidth > (long)naturalWidth * heightLimit)
+                bitmap.DecodePixelHeight = heightLimit;
+            else if (decodeWidth > 0 && naturalWidth > decodeWidth)
                 bitmap.DecodePixelWidth = decodeWidth;
             bitmap.StreamSource = stream;
             bitmap.EndInit();
-            if (requirePortrait && bitmap.PixelHeight <= bitmap.PixelWidth)
+            if (requirePortrait && naturalWidth == 0 && bitmap.PixelHeight <= bitmap.PixelWidth)
                 return null;
             bitmap.Freeze();
             return bitmap;

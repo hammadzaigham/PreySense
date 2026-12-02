@@ -100,6 +100,69 @@ public class ConfigurationJsonUsabilityTests
     }
 
     [TestMethod]
+    [DataRow(2, "v3.1.6")]
+    [DataRow(3, "v3.2.0")]
+    public void ReleasedConfigurationsRetainPreferencesAndUnrecognizedCapabilityData(int schema, string release)
+    {
+        File.WriteAllText(_path, JsonSerializer.Serialize(new
+        {
+            SchemaVersion = schema,
+            General = new { Language = "tr-TR", Theme = "Dark" },
+            Tuning = new { Balanced = new { TauSeconds = 0, CpuPl1Watts = 55, CpuPl2Watts = 80 } },
+            Fans = new
+            {
+                Balanced = new
+                {
+                    ControlMode = 2,
+                    Stages = new[]
+                    {
+                        new { CpuRiseC = 60, GpuRiseC = 65, CpuDutyPercent = 35, GpuDutyPercent = 48 }
+                    }
+                }
+            },
+            Lighting = new
+            {
+                ModeBrightness = 65,
+                Keyboard = new { Brightness = 45, BacklightTimeoutSeconds = 60, EffectTag = "MODE" }
+            },
+            Games = new
+            {
+                Profiles = new[]
+                {
+                    new { Id = "migration-fixture", DisplayName = "Fixture Game", ExecutablePath = @"C:\Gamesixture.exe",
+                        IsFavorite = true, Enabled = false, PowerMode = 4, FanMode = 2 }
+                }
+            },
+            HardwareProfiles = new { FixtureDevice = new { Capabilities = new[] { "FanTableRead" } } }
+        }));
+        using var service = new ConfigurationService(_path);
+        var config = service.GetCurrent();
+        Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, config.SchemaVersion, release);
+        Assert.AreEqual(ApplicationTheme.Dark, config.General.Theme, release);
+        Assert.AreEqual("tr-TR", config.General.Language, release);
+        Assert.AreEqual(0, config.Tuning.Balanced.TauSeconds, release);
+        Assert.AreEqual(55, config.Tuning.Balanced.CpuPl1Watts, release);
+        var fan = config.Fans.Balanced;
+        Assert.AreEqual((int)PreySense.Mode.FanControlMode.Custom, fan.ControlMode, release);
+        Assert.IsNotNull(fan.Stages, release);
+        Assert.IsTrue(fan.Stages.Any(stage => stage.CpuTempC == 60 && stage.CpuBoostPercent == 35), release);
+        Assert.IsTrue(fan.Stages.Any(stage => stage.GpuTempC == 65 && stage.GpuBoostPercent == 48), release);
+        Assert.AreEqual(65, config.Lighting.ModeBrightness, release);
+        Assert.AreEqual(45, config.Lighting.Keyboard.Brightness, release);
+        Assert.AreEqual(60, config.Lighting.Keyboard.BacklightTimeoutSeconds, release);
+        var game = config.Games.Profiles.Single();
+        Assert.AreEqual("Fixture Game", game.DisplayName, release);
+        Assert.IsTrue(game.IsFavorite, release);
+        Assert.IsFalse(game.Enabled, release);
+        Assert.AreEqual((byte)4, game.PowerMode, release);
+        Assert.IsTrue(game.ApplyFanOverride, release);
+        service.Save(config);
+        using var saved = JsonDocument.Parse(File.ReadAllText(_path));
+        Assert.AreEqual("FanTableRead", saved.RootElement.GetProperty("HardwareProfiles")
+            .GetProperty("FixtureDevice").GetProperty("Capabilities")[0].GetString(), release);
+    }
+
+    [TestMethod]
     public void SchemaVersion2_MigratesToCurrentWithoutLosingKnownFields()
     {
         File.WriteAllText(_path, """

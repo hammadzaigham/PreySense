@@ -33,6 +33,7 @@ public partial class DiagnosticsWindow : Window
     private HardwareDiagnosticsReport? _currentReport;
     private MainViewModel? _subscribedVm;
     private bool _isCollecting;
+    private bool _isGeneratingReport;
     private bool _refreshPending;
     private bool _isSyncingConfig;
 
@@ -162,7 +163,7 @@ public partial class DiagnosticsWindow : Window
 
         _isCollecting = true;
         _refreshPending = false;
-        BtnGenerateReport.IsEnabled = _currentReport is not null;
+        BtnGenerateReport.IsEnabled = !_isGeneratingReport && _currentReport is not null;
         TextLoading.Visibility = Visibility.Visible;
 
         _loadCts?.Cancel();
@@ -194,7 +195,7 @@ public partial class DiagnosticsWindow : Window
             if (IsLoaded)
             {
                 TextLoading.Visibility = Visibility.Collapsed;
-                BtnGenerateReport.IsEnabled = true;
+                BtnGenerateReport.IsEnabled = !_isGeneratingReport;
                 if (_refreshPending)
                 {
                     _refreshPending = false;
@@ -654,30 +655,33 @@ public partial class DiagnosticsWindow : Window
 
     private async void GenerateReportButton_Click(object sender, RoutedEventArgs e)
     {
+        if (_isGeneratingReport || (_isCollecting && _currentReport is null))
+            return;
+
+        _isGeneratingReport = true;
         BtnGenerateReport.IsEnabled = false;
         TextGenerateReport.Text = L("Generating_Report");
         try
         {
-            if (DataContext is MainViewModel vm)
-                await vm.EnsureFanCapabilitiesProbedAsync();
-            var freshReport = await _diagnosticsService.CollectAsync(BuildHardwareContext());
-            _currentReport = freshReport;
-            if (IsLoaded)
-                ApplyReport(freshReport);
+            // Export the same timestamped snapshot the user sees. Refresh is the explicit resampling action.
+            if (_currentReport is null)
+                await RefreshDiagnosticsAsync();
+            if (_currentReport is not { } report || !IsLoaded)
+                return;
 
             var dialog = new SaveFileDialog
             {
                 Title = L("Generate_Report"),
                 DefaultExt = ".md",
                 Filter = "Markdown Report (*.md)|*.md|All Files (*.*)|*.*",
-                FileName = $"PreySense-HardwareReport-{DateTime.Now:yyyy-MM-dd-HHmmss}.md",
+                FileName = $"PreySense-HardwareReport-{report.GeneratedAtUtc.ToLocalTime():yyyy-MM-dd-HHmmss}.md",
                 AddExtension = true
             };
 
             if (dialog.ShowDialog(this) != true || string.IsNullOrWhiteSpace(dialog.FileName))
                 return;
 
-            string markdown = HardwareDiagnosticsService.FormatMarkdownReport(freshReport);
+            string markdown = HardwareDiagnosticsService.FormatMarkdownReport(report);
             await File.WriteAllTextAsync(dialog.FileName, markdown, Encoding.UTF8);
 
             var resultDialog = new CustomModalDialog
@@ -704,6 +708,7 @@ public partial class DiagnosticsWindow : Window
         }
         finally
         {
+            _isGeneratingReport = false;
             if (IsLoaded)
             {
                 BtnGenerateReport.IsEnabled = true;
