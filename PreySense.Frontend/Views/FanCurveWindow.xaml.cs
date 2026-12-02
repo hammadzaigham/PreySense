@@ -279,12 +279,16 @@ public partial class FanCurveWindow : Window
             Curve.LeadInFactoryRpm = table.FactoryTargetRpm(0, _gpu);
             Curve.FactoryTemperatures = fTemps.ToArray();
             Curve.FactoryRpms = fRpms.ToArray();
+            var profileSnapshot = _profile;
+            bool isGpu = _gpu;
+            Curve.RpmEvaluator = t => FanCurveFollower.EvaluateTargetRpmAtTemperature(profileSnapshot, t, isGpu, table);
         }
         else
         {
             Curve.FactoryTemperatures = Array.Empty<int>();
             Curve.FactoryRpms = Array.Empty<int>();
             Curve.LeadInFactoryRpm = null;
+            Curve.RpmEvaluator = null;
         }
 
         Curve.Temperatures = _temperatureLabels;

@@ -615,9 +615,10 @@ public partial class MainViewModel
             }
             var resolved = GetFanReferenceResolution();
             if (resolved.HasVerifiedReference &&
-                !_liveEcTables.ContainsKey(mode) &&
+                _liveEcTables?.ContainsKey(mode) != true &&
                 _hw.TryReadLiveEcFanTable(mode, resolved.VariantBit, out var liveTable, out _) &&
-                liveTable is not null)
+                liveTable is not null &&
+                _liveEcTables is not null)
             {
                 _liveEcTables[mode] = liveTable;
             }

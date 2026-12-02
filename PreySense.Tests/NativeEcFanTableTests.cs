@@ -3,6 +3,7 @@ using PreySense.Mode;
 namespace PreySense.Tests;
 
 [TestClass]
+[DoNotParallelize]
 public class NativeEcFanTableTests
 {
     [TestMethod]
@@ -128,6 +129,137 @@ public class NativeEcFanTableTests
         }
         finally
         {
+            Assert.IsTrue(NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(backend, identity, 0, out string restoreDetail), restoreDetail);
+            byte[] restored = new byte[132];
+            Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, restored, out _));
+            CollectionAssert.AreEqual(origBytes, restored, "Expected exact 132-byte factory restoration.");
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("Hardware")]
+    public void Hardware_NativeEcFanTableController_TryCompileAndApply_VerifiesCompiledCurveAndRestore()
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable("PREYSENSE_RUN_HARDWARE_TESTS"), "1", StringComparison.Ordinal))
+            Assert.Inconclusive("Set PREYSENSE_RUN_HARDWARE_TESTS=1 to run physical hardware tests.");
+
+        var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
+        Assert.IsNotNull(backend);
+        Assert.IsTrue(backend.IsInitialized);
+
+        var probe = new PreySense.Core.Diagnostics.SystemHardwareDiagnosticsProbe();
+        string model = probe.ReadModel();
+        string ecVer = probe.ReadEcFirmwareVersion();
+        var identity = new FanReferenceIdentity(model, null, ecVer);
+        Assert.IsTrue(NativeEcFanTableController.IsSupportedHardware(backend, identity, out string detail), $"Model={model}, EC={ecVer}: {detail}");
+
+        Assert.IsTrue(backend.TryReadIteEcXramByte(NativeEcFanTableController.FanmAddress, out byte fanm, out detail), detail);
+        Assert.IsTrue(backend.TryReadIteEcXramByte(NativeEcFanTableController.FanStageAddress, out byte stage, out detail), detail);
+        Assert.IsTrue(backend.TryReadIteEcXramByte(0x0558, out byte ctmp, out detail), detail);
+        Assert.IsLessThan(11, (int)stage);
+
+        byte wmiMode = fanm switch { 0 => 5, 1 => 4, 2 => 1, 3 => 0, 4 => 6, _ => 1 };
+        var factory = FactoryFanReference.GetTable(wmiMode, 0);
+
+        byte[] origBytes = new byte[132];
+        Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, origBytes, out detail), detail);
+        PreySense.Core.Hardware.EcDiagnosticsReader.TryReadFanRpmsEram(backend, model, out int beforeCpu, out int beforeGpu);
+
+        int tripTemp = Math.Clamp((int)ctmp - 5, 35, 85);
+        var profile = new FanCurveProfile
+        {
+            ControlMode = FanControlMode.Custom,
+            InterpolationMode = FanCurveInterpolationMode.Stepped,
+            UseSlider = false,
+            HysteresisCelsius = 2,
+            DecreaseDelaySeconds = 1,
+            CpuPoints = [new FanControlPoint { TempC = tripTemp, BoostPercent = 45 }, new FanControlPoint { TempC = tripTemp + 15, BoostPercent = 65 }],
+            GpuPoints = [new FanControlPoint { TempC = tripTemp, BoostPercent = 45 }, new FanControlPoint { TempC = tripTemp + 15, BoostPercent = 65 }]
+        };
+
+        Assert.IsTrue(NativeEcFanTableController.TryCompile(profile, factory, out byte[] compiled));
+
+        try
+        {
+            Assert.IsTrue(NativeEcFanTableController.TryApplyNativeTable(backend, identity, fanm, compiled, out detail), detail);
+            Thread.Sleep(5000);
+            PreySense.Core.Hardware.EcDiagnosticsReader.TryReadFanRpmsEram(backend, model, out int afterCpu, out int afterGpu);
+            Assert.IsTrue(backend.TryReadIteEcXramByte(NativeEcFanTableController.FanStageAddress, out byte newStage, out _));
+            Console.WriteLine($"Compiled curve ({model}, EC {ecVer}, CTMP={ctmp}C, trip={tripTemp}C): stage {stage}->{newStage}, CPU {beforeCpu}->{afterCpu}, GPU {beforeGpu}->{afterGpu}");
+            Assert.IsGreaterThan(beforeCpu + 150, afterCpu, "Expected compiled curve to ramp CPU fan.");
+            Assert.IsGreaterThan(beforeGpu + 150, afterGpu, "Expected compiled curve to ramp GPU fan.");
+        }
+        finally
+        {
+            Assert.IsTrue(NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(backend, identity, 0, out string restoreDetail), restoreDetail);
+            byte[] restored = new byte[132];
+            Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, restored, out _));
+            CollectionAssert.AreEqual(origBytes, restored, "Expected exact 132-byte factory restoration.");
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("Hardware")]
+    public void Hardware_HybridDirectEcBoost_OnModifiedBaseline_VerifiesIndependentCpuGpuAndRestore()
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable("PREYSENSE_RUN_HARDWARE_TESTS"), "1", StringComparison.Ordinal))
+            Assert.Inconclusive("Set PREYSENSE_RUN_HARDWARE_TESTS=1 to run physical hardware tests.");
+
+        var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
+        Assert.IsNotNull(backend);
+        Assert.IsTrue(backend.IsInitialized);
+
+        using var wmi = new PreySense.Helpers.WmiController();
+        var probe = new PreySense.Core.Diagnostics.SystemHardwareDiagnosticsProbe();
+        string model = probe.ReadModel();
+        string ecVer = probe.ReadEcFirmwareVersion();
+        var identity = new FanReferenceIdentity(model, null, ecVer);
+        Assert.IsTrue(NativeEcFanTableController.IsSupportedHardware(backend, identity, out string detail), detail);
+
+        Assert.IsTrue(backend.TryReadIteEcXramByte(NativeEcFanTableController.FanmAddress, out byte fanm, out detail), detail);
+        byte[] origBytes = new byte[132];
+        Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, origBytes, out detail), detail);
+
+        byte wmiMode = fanm switch { 0 => 5, 1 => 4, 2 => 1, 3 => 0, 4 => 6, _ => 1 };
+        var factory = FactoryFanReference.GetTable(wmiMode, 0);
+
+        try
+        {
+            // 1. Apply a thermally safe modified baseline (+200 RPM on Stage 0..3) and keep Stage 11 max immutable.
+            byte[] hybridBase = (byte[])origBytes.Clone();
+            for (int s = 0; s <= 3; s++)
+            {
+                int off = s * 11;
+                int cRpm = Math.Min(factory.MaxCpuRpm, factory.Stages[s].CpuTargetRpm + 200);
+                int gRpm = Math.Min(factory.MaxGpuRpm, factory.Stages[s].GpuTargetRpm + 200);
+                hybridBase[off + 6] = (byte)(cRpm >> 8);
+                hybridBase[off + 7] = (byte)(cRpm & 0xFF);
+                hybridBase[off + 8] = (byte)(gRpm >> 8);
+                hybridBase[off + 9] = (byte)(gRpm & 0xFF);
+            }
+            Assert.IsTrue(NativeEcFanTableController.TryApplyNativeTable(backend, identity, fanm, hybridBase, out detail), detail);
+
+            // 2. Enter Custom boost mode once via WMI (atomically sets 0x0564 bits 4 & 5), then write 0x0549/0x054A directly via ERAM!
+            Assert.IsTrue(wmi.SetFanControl(2, 0, 0), "Expected WMI SetFanControl(2, 0, 0) to enable Custom boost.");
+            Assert.IsTrue(backend.TryReadIteEcXramByte(0x0564, out byte flags, out _));
+            Assert.AreEqual(0x30, flags & 0x30, "Expected 0x0564 bits 4 & 5 set.");
+
+            // Independent asymmetric direct ERAM boost writes: CPU=25%, GPU=10%
+            Assert.IsTrue(backend.WritePhysicalByte(0xFE800549, 25));
+            Assert.IsTrue(backend.WritePhysicalByte(0xFE80054A, 10));
+            Thread.Sleep(5000);
+
+            PreySense.Core.Hardware.EcDiagnosticsReader.TryReadFanRpmsEram(backend, model, out int cpuRpm, out int gpuRpm);
+            Assert.IsTrue(backend.TryReadIteEcXramByte(0x0549, out byte rbCpuBoost, out _));
+            Assert.IsTrue(backend.TryReadIteEcXramByte(0x054A, out byte rbGpuBoost, out _));
+            Console.WriteLine($"Hybrid Direct Boost (CPU=25%, GPU=10%): readback={rbCpuBoost}%/{rbGpuBoost}%, liveRPM CPU={cpuRpm}, GPU={gpuRpm}");
+            Assert.AreEqual(25, rbCpuBoost);
+            Assert.AreEqual(10, rbGpuBoost);
+            Assert.IsGreaterThan(gpuRpm + 250, cpuRpm, "Expected asymmetric CPU > GPU RPM from direct ERAM boost writes.");
+        }
+        finally
+        {
+            wmi.SetFanControl(0);
             Assert.IsTrue(NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(backend, identity, 0, out string restoreDetail), restoreDetail);
             byte[] restored = new byte[132];
             Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, restored, out _));

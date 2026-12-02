@@ -48,6 +48,10 @@ public class FanModeRuntimeTests
         Set(vm, "_runningFanProfile", new FanCurveProfile
         {
             ControlMode = mode,
+            LeadInCpuBoostPercent = 40,
+            LeadInGpuBoostPercent = 50,
+            CpuPoints = [new FanControlPoint { TempC = 100, BoostPercent = 40 }],
+            GpuPoints = [new FanControlPoint { TempC = 100, BoostPercent = 50 }],
             Stages = FixedDutyStages(40, 50)
         });
     }

@@ -215,22 +215,26 @@ public class KeyboardBrightnessTests
         {
             Assert.IsTrue(hid.TrySet(50, 5), "Expected AcerEcHidBacklight.TrySet(50, 5) to succeed.");
             Assert.IsTrue(backend.TryReadIteEcXramByte(0x0A0A, out byte cd0, out _));
-            Thread.Sleep(1500);
+            Thread.Sleep(6500);
             Assert.IsTrue(backend.TryReadIteEcXramByte(0x0A0A, out byte cd1, out _));
-            Console.WriteLine($"Idle without RGB writes: countdown {cd0} -> {cd1}");
+            Assert.IsTrue(backend.TryReadIteEcXramByte(0x0548, out byte kbblIdle, out _));
+            bool hasIdleHid = hid.TryGet(out var idleHid);
+            Console.WriteLine($"Idle 6.5s without RGB writes: countdown {cd0}->{cd1}, KBBL=0x{kbblIdle:X2}, HID=(ok={hasIdleHid}, en={idleHid.Enabled}, bri={idleHid.Brightness})");
 
+            // Re-arm 5s timeout and stream continuous 10Hz ENE RGB writes beyond full 5s duration (6.5s).
+            Assert.IsTrue(hid.TrySet(50, 5), "Expected AcerEcHidBacklight.TrySet(50, 5) to re-arm.");
             if (enek.IsAvailable)
             {
-                var c = System.Drawing.Color.FromArgb(0, 240, 255);
-                var zones = new[] { c, c, c, c };
-                for (int i = 0; i < 35; i++)
+                var zones = new[] { System.Drawing.Color.FromArgb(0, 240, 255), System.Drawing.Color.FromArgb(0, 240, 255), System.Drawing.Color.FromArgb(0, 240, 255), System.Drawing.Color.FromArgb(0, 240, 255) };
+                for (int i = 0; i < 65; i++)
                 {
                     enek.SetZoneColors(zones, 50);
                     Thread.Sleep(100);
                 }
                 Assert.IsTrue(backend.TryReadIteEcXramByte(0x0A0A, out byte cd2, out _));
-                Assert.IsTrue(backend.TryReadIteEcXramByte(0x0548, out byte kbbl, out _));
-                Console.WriteLine($"After 3.5s continuous ENE RGB writes: countdown={cd2}, KBBL=0x{kbbl:X2}");
+                Assert.IsTrue(backend.TryReadIteEcXramByte(0x0548, out byte kbblRgb, out _));
+                bool hasRgbHid = hid.TryGet(out var rgbHid);
+                Console.WriteLine($"After 6.5s continuous ENE RGB writes: countdown={cd2}, KBBL=0x{kbblRgb:X2}, HID=(ok={hasRgbHid}, en={rgbHid.Enabled}, bri={rgbHid.Brightness})");
             }
         }
         finally

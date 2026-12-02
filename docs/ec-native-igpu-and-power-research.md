@@ -99,3 +99,23 @@ Disassembly of `ZBJ-KQ EC 1.08` (`C:\Windows\Firmware\BIOS_V1.26.fd`, offset `0x
 - **Rise-before-fall precedence**: Rising (`cpu >= cpu_rise_c || gpu >= gpu_rise_c`) is evaluated before falling (`cpu <= cpu_fall_c && gpu <= gpu_fall_c`). Setting `cpu_fall_c == cpu_rise_c` (0°C hysteresis) is therefore safe (rise wins at `== rise_c`, fall triggers at `<= rise_c - 1`).
 - **Moving-average filter (`+10`)**: `filter_flag == 1` enables the 5-sample moving average (`B1:914E`, buffer `0x0380..0x038B`); any value `!= 1` clears `0x0380..0x038F` and evaluates raw `CTMP`/`GTMP`.
 - **Bounds caveat**: `B1:91D5` and `B1:9466` do not bounds-check `XRAM[0x0555]` if modified externally to `>= 12`.
+
+---
+
+## 4. Direct EC Boost (`0x0549` / `0x054A` / `0x0564`) & Hybrid Fan Control Architecture
+
+Disassembly of `ZBJ-KQ EC 1.08` (`B1:9466..9555` CPU, `B3:9285..9372` GPU) and controlled live validation on `Predator PHN16S-71`:
+
+- **Registers (`ERAM` MMIO `0xFE800500..0xFE8005FF`)**:
+  - `0x0549` (CPU boost `0..100%`), `0x054A` (GPU boost `0..100%`), `0x0564` bit 4 (`0x10`, CPU manual boost enable) and bit 5 (`0x20`, GPU manual boost enable).
+  - **Exact 8051 target RPM arithmetic**: `target_rpm = table_rpm + ((uint32)(max_rpm - table_rpm) * boost_pct) / 100`, where `table_rpm` is read from the **live XRAM table** `0x0800..0x0883` (`+6..7` CPU using stage `0x0555`, `+8..9` GPU using stage `0x054F`), and `max_rpm` is **Stage 11** (`0x087F..0x0880` CPU, `0x0881..0x0882` GPU). Result is stored 16-bit BE in `0x0753..0x0754`.
+  - **Safety caveats**: `B1:9466` / `B3:9285` do **not** clamp `0x0549`/`0x054A` to `0..100` (only WMI clamps), and `0x0564` shares background flags (`bits 0,1,2,6,7`). Enter Custom mode atomically via WMI `SetFanControl(2, 0, 0)` once, then write clamped `0..100` bytes directly to `0xFE800549`/`0xFE80054A` without continuous WMI overhead.
+- **Live `PHN16S-71` verification**:
+  - `TryCompile` + `TryApplyNativeTable` (`CTMP=94°C`, `trip=85°C`): `stage 6->2`, `CPU 3564->3920 RPM`, `GPU 3575->3941 RPM`, exact 132-byte factory restoration verified.
+  - Hybrid modified safe baseline (`+200 RPM` on Stages `0..3`) + direct ERAM boost (`0xFE800549=25%`, `0xFE80054A=10%`): readback `25%/10%`, asymmetric `CPU=3208 RPM` vs `GPU=2594 RPM`, exact 132-byte factory restoration verified.
+
+| Backend Architecture | Independent CPU/GPU | Linear & Stepped | Custom Hysteresis / Delay | Autonomous Baseline | WMI Overhead |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **Factory-Reference Software (WMI)** | Yes | Yes | Yes | Factory ROM | Continuous WMI |
+| **Native EC Stepped Table** | Limited (coupled stages) | Stepped only | Firmware 1 Hz / `0x0800` | Custom EC table | None after apply |
+| **Hybrid EC Baseline + Direct ERAM Boost** | Yes | Yes | Yes | Safe EC baseline (`0x0800`) | Once on mode enter; 0 during loop |

@@ -46,12 +46,21 @@ public class FanDefaultRequestTests
         foreach (var mode in new[] { config.Fans.Quiet, config.Fans.Eco, config.Fans.Balanced,
                      config.Fans.Performance, config.Fans.Turbo })
         {
-            Assert.IsNotNull(mode.Stages);
-            Assert.IsNotEmpty(mode.Stages);
-            foreach (var stage in mode.Stages)
+            Assert.AreEqual(0, mode.ManualCpuBoostPercent);
+            Assert.AreEqual(0, mode.ManualGpuBoostPercent);
+            Assert.AreEqual(0, mode.LeadInCpuBoostPercent);
+            Assert.AreEqual(0, mode.LeadInGpuBoostPercent);
+            if (mode.CpuPoints is { Length: > 0 })
+                foreach (var p in mode.CpuPoints) Assert.AreEqual(0, p.BoostPercent);
+            if (mode.GpuPoints is { Length: > 0 })
+                foreach (var p in mode.GpuPoints) Assert.AreEqual(0, p.BoostPercent);
+            if (mode.Stages is { Length: > 0 })
             {
-                Assert.AreEqual(0, stage.CpuBoostPercent);
-                Assert.AreEqual(0, stage.GpuBoostPercent);
+                foreach (var stage in mode.Stages)
+                {
+                    Assert.AreEqual(0, stage.CpuBoostPercent);
+                    Assert.AreEqual(0, stage.GpuBoostPercent);
+                }
             }
         }
     }

@@ -154,7 +154,7 @@ namespace PreySense.Tests
             string fanWindowCs = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml.cs"));
 
             // Reset creates default EC stages, updates draft, persists and applies
-            Assert.Contains("var defaultProfile = FanCurveProfile.CreateDefault(_mode);", fanWindowCs);
+            Assert.Contains("var defaultProfile = FanCurveProfile.CreateDefault(_mode, ActiveFactoryTable);", fanWindowCs);
             Assert.DoesNotContain("EnsureModeActiveAsync", fanWindowCs);
             Assert.DoesNotContain("SetModeAsync(", fanWindowCs);
             Assert.DoesNotContain("Apply_Click", fanWindowCs);

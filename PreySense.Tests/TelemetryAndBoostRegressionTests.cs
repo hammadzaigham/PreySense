@@ -62,6 +62,10 @@ public class TelemetryAndBoostRegressionTests
         Set(vm, "_runningFanProfile", new FanCurveProfile
         {
             ControlMode = FanControlMode.Custom,
+            LeadInCpuBoostPercent = 40,
+            LeadInGpuBoostPercent = 50,
+            CpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 40 }],
+            GpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 50 }],
             Stages = stages
         });
         Set(vm, "_fanFollower", new FanCurveFollower());

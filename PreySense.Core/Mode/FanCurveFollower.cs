@@ -31,6 +31,41 @@ public sealed class FanCurveFollower
         return (cpuBoost, gpuBoost, Math.Max(_cpuStage, _gpuStage));
     }
 
+    /// <summary>Evaluates boost percentage at a single steady temperature using the shared curve rules.</summary>
+    public static int EvaluateBoostAtTemperature(
+        FanCurveProfile profile,
+        int temperatureC,
+        bool gpu,
+        FactoryFanTable? factoryTable)
+    {
+        if (profile is null) return 0;
+        int temp = Math.Clamp(temperatureC, 0, 125);
+        var points = profile.GetPoints(gpu);
+        int leadIn = gpu ? profile.LeadInGpuBoostPercent : profile.LeadInCpuBoostPercent;
+        if (profile.InterpolationMode == FanCurveInterpolationMode.Stepped)
+        {
+            int stage = 0;
+            for (int i = 0; i < points.Count; i++)
+            {
+                if (temp >= points[i].TempC) stage = i + 1;
+                else break;
+            }
+            return PointBoostForStage(points, stage, leadIn);
+        }
+        return EvaluateSingleContinuousPoints(temp, temp, points, leadIn, gpu, factoryTable, out _);
+    }
+
+    /// <summary>Evaluates the target RPM at a single steady temperature using the shared curve rules and factory-headroom formula.</summary>
+    public static int EvaluateTargetRpmAtTemperature(
+        FanCurveProfile profile,
+        int temperatureC,
+        bool gpu,
+        FactoryFanTable factoryTable)
+    {
+        int boost = EvaluateBoostAtTemperature(profile, temperatureC, gpu, factoryTable);
+        return factoryTable.EstimateTargetRpmAtTemperature(temperatureC, boost, gpu);
+    }
+
     /// <summary>Evaluates dynamic independent CPU/GPU control point curves (linear or stepped) with configurable hysteresis and decrease delay.</summary>
     public (int CpuPercent, int GpuPercent, int Stage) EvaluateProfile(
         int cpuTemp,

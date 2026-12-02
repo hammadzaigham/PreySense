@@ -20,6 +20,8 @@ public sealed class WpfFanCurveControl : FrameworkElement
         new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
     public bool IsLinearCurve { get => (bool)GetValue(IsLinearCurveProperty); set => SetValue(IsLinearCurveProperty, value); }
 
+    public Func<int, int>? RpmEvaluator { get; set; }
+
     public static readonly DependencyProperty MaximumRpmProperty = DependencyProperty.Register(
         nameof(MaximumRpm), typeof(int), typeof(WpfFanCurveControl),
         new FrameworkPropertyMetadata(6400, FrameworkPropertyMetadataOptions.AffectsRender), value => (int)value > 0);
@@ -246,7 +248,30 @@ public sealed class WpfFanCurveControl : FrameworkElement
         int leadValue = LeadInDuty ?? Values[0];
         double leadY = ValueToY(leadValue);
 
-        if (IsLinearCurve)
+        if (UseRpmMode && RpmEvaluator is { } eval)
+        {
+            int prevT = MinCelsius;
+            int prevRpm = eval(prevT);
+            for (int t = MinCelsius + 1; t <= MaxCelsius; t++)
+            {
+                int rpm = eval(t);
+                if (IsLinearCurve)
+                {
+                    dc.DrawLine(line, new(CelsiusToX(prevT), ValueToY(prevRpm)), new(CelsiusToX(t), ValueToY(rpm)));
+                }
+                else
+                {
+                    double x0 = CelsiusToX(prevT), x1 = CelsiusToX(t);
+                    double y0 = ValueToY(prevRpm), y1 = ValueToY(rpm);
+                    dc.DrawLine(line, new(x0, y0), new(x1, y0));
+                    if (Math.Abs(y0 - y1) > 0.5)
+                        dc.DrawLine(line, new(x1, y0), new(x1, y1));
+                }
+                prevT = t;
+                prevRpm = rpm;
+            }
+        }
+        else if (IsLinearCurve)
         {
             dc.DrawLine(line, new(plot.Left, leadY), new(first.X, leadY));
             if (Math.Abs(leadY - first.Y) > 0.5)
