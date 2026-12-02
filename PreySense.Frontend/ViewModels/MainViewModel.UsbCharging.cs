@@ -9,10 +9,6 @@ public partial class MainViewModel
 {
     private int _usbChargingCutoffPercent;
     private bool _usbChargingBusy;
-    private string _usbChargingStatus = string.Empty;
-    public string UsbChargingStatus => string.IsNullOrEmpty(_usbChargingStatus)
-        ? string.Empty
-        : LocalizationService.Get(_usbChargingStatus);
     public bool CanChangeUsbCharging => !_usbChargingBusy;
     public int UsbChargingCutoffPercent => _usbChargingCutoffPercent;
 
@@ -33,8 +29,7 @@ public partial class MainViewModel
         }
         catch (Exception ex)
         {
-            SetUsbChargingStatus("USB_charging");
-            DiagnosticMessage = LocalizationService.Get("USB_charging") + " " + ex.Message;
+            DiagnosticMessage = LocalizationService.Get("USB_Power_Off_Charging") + ": " + ex.Message;
         }
         finally
         {
@@ -46,28 +41,8 @@ public partial class MainViewModel
 
     private void ApplyUsbChargingCutoff(int percent)
     {
-        try
-        {
-            _hw.SetUsbChargingLevel(percent);
-            if (_hw.GetUsbChargingLevel() != percent)
-                throw new InvalidOperationException("USB power-off charging readback failed.");
-            SetUsbChargingStatus(string.Empty);
-        }
-        catch
-        {
-            SetUsbChargingStatus("USB_charging");
-            throw;
-        }
-    }
-
-    private void SetUsbChargingStatus(string status)
-    {
-        if (!_dispatcher.CheckAccess())
-        {
-            _dispatcher.BeginInvoke(() => SetUsbChargingStatus(status));
-            return;
-        }
-        _usbChargingStatus = status;
-        OnPropertyChanged(nameof(UsbChargingStatus));
+        _hw.SetUsbChargingLevel(percent);
+        if (_hw.GetUsbChargingLevel() != percent)
+            throw new InvalidOperationException("USB power-off charging readback failed.");
     }
 }

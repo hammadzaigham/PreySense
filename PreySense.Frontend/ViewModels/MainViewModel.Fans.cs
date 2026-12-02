@@ -33,13 +33,11 @@ public partial class MainViewModel
     public FanReferenceResolution GetFanReferenceResolution() =>
         _fanReferenceResolution ?? FanReferenceResolver.Unsupported(_cachedFanIdentity);
 
-    internal FactoryFanTable? GetVerifiedLiveFanTable(byte mode) => _liveEcTables.GetValueOrDefault(mode);
+    internal FactoryFanTable? GetVerifiedLiveFanTable(byte mode) => _liveEcTables?.GetValueOrDefault(mode);
 
     public FactoryFanTable? TryGetFactoryFanTable(byte mode)
     {
-        if (_liveEcTables is not null && _liveEcTables.TryGetValue(mode, out var live))
-            return live;
-        return GetFanReferenceResolution().TryGetTable(mode);
+        return GetFanReferenceResolution().TryGetTable(mode) ?? GetVerifiedLiveFanTable(mode);
     }
 
     public PreySense.Core.Configuration.FanCalibrationConfig? GetValidFanCalibration(FanReferenceIdentity? identity = null)

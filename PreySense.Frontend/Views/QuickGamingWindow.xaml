@@ -61,7 +61,7 @@
                              AutomationProperties.Name="{loc:Translate Search_games}"
                              TextChanged="SearchChanged"/>
                     <Grid>
-                        <ListBox x:Name="GameRows" BorderThickness="0" Background="Transparent" Margin="-6,0,-6,-12"
+                        <ListBox x:Name="GameRows" BorderThickness="0" Background="Transparent" Margin="-6,0,-6,-12" MaxHeight="520"
                                  AutomationProperties.AutomationId="QuickGaming.Library"
                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
                                  ScrollViewer.CanContentScroll="True"
@@ -78,22 +78,10 @@
                             </ListBox.ItemContainerStyle>
                             <ListBox.ItemTemplate>
                                 <DataTemplate>
-                                    <ItemsControl ItemsSource="{Binding}" Margin="0,0,0,12" MaxWidth="531">
+                                    <ItemsControl ItemsSource="{Binding}" Margin="0,0,0,12" MaxWidth="531" HorizontalAlignment="Center">
                                         <ItemsControl.ItemsPanel>
                                             <ItemsPanelTemplate>
-                                                <UniformGrid Rows="1">
-                                                    <UniformGrid.Style>
-                                                        <Style TargetType="UniformGrid">
-                                                            <Setter Property="Columns" Value="3"/>
-                                                            <Style.Triggers>
-                                                                <DataTrigger Binding="{Binding Items.Count, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="1">
-                                                                    <Setter Property="Columns" Value="0"/>
-                                                                    <Setter Property="HorizontalAlignment" Value="Center"/>
-                                                                </DataTrigger>
-                                                            </Style.Triggers>
-                                                        </Style>
-                                                    </UniformGrid.Style>
-                                                </UniformGrid>
+                                                <UniformGrid Rows="1"/>
                                             </ItemsPanelTemplate>
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>

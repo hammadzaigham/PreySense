@@ -35,9 +35,9 @@ jobs:
           dotnet test PreySense.slnx -c Release --nologo
           if ($LASTEXITCODE -ne 0) { throw 'Release tests failed.' }
 
-      - name: Publish
+      - name: Publish and prepare release assets
         shell: pwsh
-        run: ./.github/publish.ps1
+        run: ./tools/Prepare-ReleaseAssets.ps1
 
       - name: Select reviewed release notes and verify executable version
         id: notes
@@ -60,5 +60,10 @@ jobs:
       - name: Create GitHub release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/PreySense.exe
+          files: |
+            dist/PreySense.exe
+            dist/PreySense.exe.sha256
+            dist/PreySense-EC-Probe.zip
+            dist/PreySense-EC-Probe.zip.sha256
+            dist/SHA256SUMS.txt
           body_path: release_notes.md

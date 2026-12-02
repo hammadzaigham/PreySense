@@ -91,7 +91,7 @@ internal static class GameArtworkBitmapCache
         await LocalSlots.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if (LoadLocal(resolver, profile, config, coverWidth, iconWidth) is { } local)
+            if (LoadLocal(resolver, profile, config, coverWidth, iconWidth) is { IsIcon: false } local)
                 return local;
         }
         finally { LocalSlots.Release(); }
@@ -100,7 +100,7 @@ internal static class GameArtworkBitmapCache
         try
         {
             token.ThrowIfCancellationRequested();
-            if (LoadLocal(resolver, profile, config, coverWidth, iconWidth) is { } raced)
+            if (LoadLocal(resolver, profile, config, coverWidth, iconWidth) is { IsIcon: false } raced)
                 return raced;
             string? path = await resolver.ResolveArtworkAsync(profile, config, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();

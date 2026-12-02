@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
@@ -15,6 +16,11 @@ namespace PreySense.Core.Games;
 public sealed class GameArtworkService : IDisposable
 {
     private static readonly object CacheWriteGate = new();
+    private static readonly SemaphoreSlim[] DiscoveryGates = Enumerable.Range(0, 64)
+        .Select(_ => new SemaphoreSlim(1)).ToArray();
+    private static readonly ConcurrentDictionary<(string Directory, string Game, bool HasKey), long> RetryAfter = new();
+    private const long RetryIntervalMs = 10 * 60 * 1000;
+
     private readonly string _cacheDirectory;
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
@@ -32,7 +38,7 @@ public sealed class GameArtworkService : IDisposable
     public string CacheDirectory => _cacheDirectory;
 
     private const string SteamGridDbPortraitFilter =
-        "dimensions=600x900,1200x1800&mimes=image/png,image/jpeg&types=static&nsfw=false&humor=false&epilepsy=false";
+        "mimes=image/png,image/jpeg,image/webp&types=static&nsfw=false&humor=false&epilepsy=false";
 
     private const string SteamGridDbIconFilter = "mimes=image/png,image/vnd.microsoft.icon&types=static&nsfw=false";
 
@@ -69,7 +75,44 @@ public sealed class GameArtworkService : IDisposable
         GameProfile profile,
         GamesConfig? config = null,
         CancellationToken cancellationToken = default,
-        bool refresh = false)
+        bool refresh = false,
+        Action? replacementFound = null)
+    {
+        if (profile is null)
+            return null;
+
+        string directory = Path.GetFullPath(_cacheDirectory).ToUpperInvariant();
+        var key = (directory, GetStableProfileId(profile), !string.IsNullOrWhiteSpace(config?.SteamGridDbApiKey));
+        var gate = DiscoveryGates[(uint)key.GetHashCode() % DiscoveryGates.Length];
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            string? local = FindLocalArtwork(profile, config);
+            if (config?.ArtworkCacheEnabled == false ||
+                !refresh && local is not null && !IsFallbackIconPath(local))
+                return local;
+
+            if (!refresh && RetryAfter.TryGetValue(key, out long retry) && retry > Environment.TickCount64)
+                return local;
+
+            string? result = await ResolveCoreAsync(profile, config, cancellationToken, refresh, replacementFound).ConfigureAwait(false);
+            if (RetryAfter.Count >= 512)
+                RetryAfter.Clear();
+            if (result is null || IsFallbackIconPath(result))
+                RetryAfter[key] = Environment.TickCount64 + RetryIntervalMs;
+            else
+                RetryAfter.TryRemove(key, out _);
+            return result ?? local;
+        }
+        finally { gate.Release(); }
+    }
+
+    private async Task<string?> ResolveCoreAsync(
+        GameProfile profile,
+        GamesConfig? config = null,
+        CancellationToken cancellationToken = default,
+        bool refresh = false,
+        Action? replacementFound = null)
     {
         if (profile == null)
             return null;
@@ -95,10 +138,8 @@ public sealed class GameArtworkService : IDisposable
             return steamCover;
 
         string? cachedIcon = FindCachedIcon(stableId);
-        if (!refresh && retainedCover is null && steamCover is null && cachedIcon is not null)
-            return cachedIcon;
 
-        // Keep an established high-resolution cover if the providers only offer smaller replacements.
+        // Keep an established cover if providers only offer smaller replacements.
         TryGetFileDimensions(BetterPortrait(retainedCover, steamCover), out int minimumWidth, out int minimumHeight);
 
         string? apiKey = config?.SteamGridDbApiKey?.Trim();
@@ -107,7 +148,10 @@ public sealed class GameArtworkService : IDisposable
             string? sgdbPath = await TryDownloadSteamGridDbArtworkAsync(profile, apiKey, stableId, cancellationToken,
                 minimumWidth: minimumWidth, minimumHeight: minimumHeight).ConfigureAwait(false);
             if (sgdbPath is not null)
+            {
+                replacementFound?.Invoke();
                 return sgdbPath;
+            }
         }
 
         if (steamCover is not null && IsHighResolutionCover(steamCover) && !refresh)
@@ -128,14 +172,17 @@ public sealed class GameArtworkService : IDisposable
             string? downloaded = await TryDownloadSteamCdnArtworkAsync(cdnAppId, stableId, cancellationToken,
                 minimumWidth, minimumHeight).ConfigureAwait(false);
             if (downloaded is not null)
+            {
+                replacementFound?.Invoke();
                 return downloaded;
+            }
         }
-
-        if (refresh)
-            return null;
 
         if (BetterPortrait(steamCover, retainedCover) is { } cover)
             return cover;
+
+        if (cachedIcon is not null && Path.GetFileName(cachedIcon).Contains("_sgdb_icon", StringComparison.OrdinalIgnoreCase))
+            return cachedIcon;
 
         if (!string.IsNullOrWhiteSpace(apiKey))
         {
@@ -145,13 +192,28 @@ public sealed class GameArtworkService : IDisposable
                 return icon;
         }
 
+        if (cachedIcon is not null && Path.GetFileName(cachedIcon).Contains("_steam_icon", StringComparison.OrdinalIgnoreCase))
+            return cachedIcon;
+
         if (appId is int iconAppId && FindLocalSteamIcon(steamPath, iconAppId) is { } steamIcon)
         {
             EnsureCacheDirectory();
             string target = Path.Combine(_cacheDirectory, $"{stableId}_steam_icon.jpg");
-            File.Copy(steamIcon, target, overwrite: true);
-            return target;
+            string temporaryPath = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            try
+            {
+                File.Copy(steamIcon, temporaryPath);
+                cancellationToken.ThrowIfCancellationRequested();
+                File.Move(temporaryPath, target, overwrite: true);
+                return target;
+            }
+            catch (IOException) { return steamIcon; }
+            catch (UnauthorizedAccessException) { return steamIcon; }
+            finally { TryDeleteFile(temporaryPath); }
         }
+
+        if (cachedIcon is not null)
+            return cachedIcon;
 
         // 6) Exe icon extraction (used by dark placeholder when portrait cover is unavailable)
         if (!string.IsNullOrWhiteSpace(profile.ExecutablePath) && File.Exists(profile.ExecutablePath))
@@ -164,7 +226,6 @@ public sealed class GameArtworkService : IDisposable
                 return icoPath;
             }
 
-            TryDeleteFile(icoPath);
         }
 
         // 7) null / placeholder
@@ -180,6 +241,13 @@ public sealed class GameArtworkService : IDisposable
         {
             _cachedSteamPath = null;
             _steamPathResolved = false;
+        }
+
+        string directory = Path.GetFullPath(_cacheDirectory).ToUpperInvariant();
+        foreach (var key in RetryAfter.Keys)
+        {
+            if (key.Directory == directory)
+                RetryAfter.TryRemove(key, out _);
         }
 
         if (!Directory.Exists(_cacheDirectory))
@@ -219,7 +287,70 @@ public sealed class GameArtworkService : IDisposable
                 return targetPath;
         }
 
+        foreach (string url in await ReadSteamPortraitUrlsAsync(steamAppId, cancellationToken).ConfigureAwait(false))
+        {
+            string targetPath = Path.Combine(_cacheDirectory, $"{stableId}.jpg");
+            if (await TryDownloadAndValidateImageAsync(url, targetPath, stableId, cancellationToken,
+                minimumWidth: minimumWidth, minimumHeight: minimumHeight).ConfigureAwait(false))
+                return targetPath;
+        }
+
         return null;
+    }
+
+    private async Task<List<string>> ReadSteamPortraitUrlsAsync(int appId, CancellationToken cancellationToken)
+    {
+        var urls = new List<string>(2);
+        try
+        {
+            string input = JsonSerializer.Serialize(new
+            {
+                ids = new[] { new { appid = appId } },
+                context = new { language = "english", country_code = "US" },
+                data_request = new { include_assets = true }
+            });
+            string url = "https://api.steampowered.com/IStoreBrowseService/GetItems/v1/?input_json="
+                + Uri.EscapeDataString(input);
+            using var response = await _httpClient.GetAsync(url, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                LogProviderFailure("Steam Store Assets", response.StatusCode);
+                return urls;
+            }
+
+            await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+            using var json = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (!json.RootElement.TryGetProperty("response", out var data) ||
+                !data.TryGetProperty("store_items", out var items) || items.ValueKind != JsonValueKind.Array)
+                return urls;
+
+            foreach (var item in items.EnumerateArray())
+            {
+                if (!item.TryGetProperty("appid", out var id) || !id.TryGetInt32(out int responseAppId) || responseAppId != appId ||
+                    !item.TryGetProperty("assets", out var assets) || assets.ValueKind != JsonValueKind.Object)
+                    continue;
+
+                foreach (var key in new[] { "library_capsule_2x", "library_capsule" })
+                {
+                    if (!assets.TryGetProperty(key, out var asset) || asset.ValueKind != JsonValueKind.String ||
+                        asset.GetString() is not { } relative) continue;
+                    // Steam metadata names the image revision. Keep the scheme, host and app directory fixed.
+                    string[] parts = relative.Split('/');
+                    if (parts.Length != 2 || parts[0].Length != 40 || !parts[0].All(char.IsAsciiHexDigit) ||
+                        !string.Equals(parts[1], key + ".jpg", StringComparison.Ordinal)) continue;
+                    urls.Add($"https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appId}/{relative}");
+                }
+                break;
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            AppLogger.Debug("Steam Store Assets request timed out.");
+        }
+        catch (HttpRequestException) { AppLogger.Debug("Steam Store Assets request failed on the network."); }
+        catch (JsonException) { AppLogger.Debug("Steam Store Assets returned invalid metadata."); }
+
+        return urls;
     }
 
     private async Task<int?> TryFindSteamAppIdAsync(
@@ -232,7 +363,10 @@ public sealed class GameArtworkService : IDisposable
             using var request = new HttpRequestMessage(HttpMethod.Get, searchUrl);
             using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
+            {
+                LogProviderFailure("Steam Store Search", response.StatusCode);
                 return null;
+            }
 
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
             using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -277,7 +411,9 @@ public sealed class GameArtworkService : IDisposable
         {
             throw;
         }
-        catch { }
+        catch (OperationCanceledException) { AppLogger.Debug("Steam Store Search timed out."); }
+        catch (HttpRequestException) { AppLogger.Debug("Steam Store Search failed on the network."); }
+        catch (JsonException) { AppLogger.Debug("Steam Store Search returned invalid metadata."); }
 
         return null;
     }
@@ -420,6 +556,7 @@ public sealed class GameArtworkService : IDisposable
                 string extension = Path.GetExtension(new Uri(candidate).AbsolutePath).ToLowerInvariant() switch
                 {
                     ".png" => ".png",
+                    ".webp" when !icon => ".webp",
                     ".ico" when icon => ".ico",
                     _ => ".jpg"
                 };
@@ -448,9 +585,9 @@ public sealed class GameArtworkService : IDisposable
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
-        catch (OperationCanceledException) { }
-        catch (HttpRequestException) { }
-        catch (JsonException) { }
+        catch (OperationCanceledException) { AppLogger.Debug("SteamGridDB artwork request timed out."); }
+        catch (HttpRequestException) { AppLogger.Debug("SteamGridDB artwork request failed on the network."); }
+        catch (JsonException) { AppLogger.Debug("SteamGridDB returned invalid artwork metadata."); }
 
         return null;
     }
@@ -469,7 +606,10 @@ public sealed class GameArtworkService : IDisposable
 
         using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
+        {
+            LogProviderFailure("SteamGridDB", response.StatusCode);
             return null;
+        }
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -517,7 +657,10 @@ public sealed class GameArtworkService : IDisposable
 
         using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccessStatusCode)
+        {
+            LogProviderFailure("SteamGridDB", response.StatusCode);
             return [];
+        }
 
         await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using var doc = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -630,7 +773,10 @@ public sealed class GameArtworkService : IDisposable
                 }
 
                 if (response is null || !response.IsSuccessStatusCode)
+                {
+                    if (response is not null) LogProviderFailure("Artwork CDN", response.StatusCode);
                     return false;
+                }
 
                 string? mediaType = response.Content.Headers.ContentType?.MediaType;
                 if (!string.IsNullOrWhiteSpace(mediaType) &&
@@ -642,10 +788,16 @@ public sealed class GameArtworkService : IDisposable
 
                 byte[] bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
                 if (!IsValidImageBytes(bytes))
+                {
+                    AppLogger.Debug("Artwork CDN returned an invalid image format.");
                     return false;
+                }
 
                 if (_imageDecodeValidator is not null && !_imageDecodeValidator(bytes))
+                {
+                    AppLogger.Debug("Artwork CDN image could not be decoded.");
                     return false;
+                }
 
                 int width = 0;
                 int height = 0;
@@ -667,7 +819,6 @@ public sealed class GameArtworkService : IDisposable
                         return false;
 
                     File.Move(temporaryPath, targetPath, overwrite: true);
-                    CleanupSiblingCacheFiles(stableId, targetPath);
                 }
                 return true;
             }
@@ -680,23 +831,24 @@ public sealed class GameArtworkService : IDisposable
         {
             throw;
         }
-        catch
+        catch (Exception ex)
         {
+            AppLogger.Debug(() => $"Artwork download or cache write failed ({ex.GetType().Name}).");
             return false;
         }
         finally { TryDeleteFile(temporaryPath); }
     }
 
-    private void CleanupSiblingCacheFiles(string stableId, string keepPath)
+    private static void LogProviderFailure(string provider, System.Net.HttpStatusCode status)
     {
-        string[] extensions = [".jpg", ".png", ".ico", ".bmp", ".webp"];
-        string fullKeep = Path.GetFullPath(keepPath);
-        foreach (string ext in extensions)
+        string reason = (int)status switch
         {
-            string candidate = Path.GetFullPath(Path.Combine(_cacheDirectory, $"{stableId}{ext}"));
-            if (!string.Equals(candidate, fullKeep, StringComparison.OrdinalIgnoreCase))
-                TryDeleteFile(candidate);
-        }
+            401 or 403 => "authentication rejected",
+            404 or 410 => "artwork not found",
+            429 => "rate limited",
+            _ => "HTTP request failed"
+        };
+        AppLogger.Debug(() => $"{provider}: {reason} (HTTP {(int)status}).");
     }
 
     private string? FindExistingCachedPortrait(string stableId)
@@ -712,8 +864,6 @@ public sealed class GameArtworkService : IDisposable
 
                 if (IsPortraitImageFile(candidate))
                     best = BetterPortrait(best, candidate);
-                else
-                    TryDeleteFile(candidate);
             }
             return best;
         }
@@ -777,7 +927,7 @@ public sealed class GameArtworkService : IDisposable
 
     private static readonly string[] IgnorableSearchSuffixes =
     [
-        "Single Player", "Singleplayer", "Single-Player",
+        "Single Player", "Singleplayer", "Single-Player", " SP", " MP",
         "Multiplayer", "Multi-Player", "Co-op",
         "Launcher", "Win64-Shipping", "Win64", "x64", "Game"
     ];
@@ -825,8 +975,8 @@ public sealed class GameArtworkService : IDisposable
         string? stored = profile.CachedArtworkPath;
         string stableId = GetStableProfileId(profile);
         string? savedCover = !IsFallbackIconPath(stored) && IsPortraitImageFile(stored) ? stored : null;
-        return BetterPortrait(BetterPortrait(savedCover, FindExistingCachedPortrait(stableId)), steamCover)
-            ?? FindCachedIcon(stableId);
+        return BetterPortrait(FindExistingCachedPortrait(stableId), savedCover) ?? steamCover
+            ?? FindCachedIcon(stableId) ?? (IsFallbackIconPath(stored) && IsValidImageFile(stored) ? stored : null);
     }
 
     public static bool IsPortraitImageFile(string? path) =>
@@ -839,7 +989,15 @@ public sealed class GameArtworkService : IDisposable
     {
         TryGetFileDimensions(first, out int firstWidth, out int firstHeight);
         TryGetFileDimensions(second, out int secondWidth, out int secondHeight);
-        return (long)firstWidth * firstHeight >= (long)secondWidth * secondHeight ? first : second;
+        long firstArea = (long)firstWidth * firstHeight;
+        long secondArea = (long)secondWidth * secondHeight;
+        if (firstArea == secondArea && first is not null && second is not null)
+        {
+            try { return File.GetLastWriteTimeUtc(second) > File.GetLastWriteTimeUtc(first) ? second : first; }
+            catch (IOException) { return first; }
+            catch (UnauthorizedAccessException) { return first; }
+        }
+        return firstArea >= secondArea ? first : second;
     }
 
     private bool IsInCache(string path) =>
@@ -887,7 +1045,7 @@ public sealed class GameArtworkService : IDisposable
         foreach (var (suffix, extension) in new[] { ("sgdb", ".png"), ("sgdb", ".ico"), ("sgdb", ".jpg"), ("steam", ".jpg"), ("exe", ".ico") })
         {
             string path = Path.Combine(_cacheDirectory, $"{stableId}_{suffix}_icon{extension}");
-            if (IsValidImageFile(path) && DateTime.UtcNow - File.GetLastWriteTimeUtc(path) < TimeSpan.FromDays(1))
+            if (IsValidImageFile(path))
                 return path;
         }
         return null;
@@ -901,7 +1059,7 @@ public sealed class GameArtworkService : IDisposable
 
         try
         {
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 64);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 64);
             return TryGetImageDimensions(fs, out width, out height);
         }
         catch
@@ -917,7 +1075,7 @@ public sealed class GameArtworkService : IDisposable
 
         try
         {
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 64);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 64);
             return TryGetImageDimensions(fs, out int width, out int height) && width > height;
         }
         catch
@@ -934,7 +1092,7 @@ public sealed class GameArtworkService : IDisposable
             return false;
 
         stream.Position = 0;
-        Span<byte> header = stackalloc byte[26];
+        Span<byte> header = stackalloc byte[30];
         int read = stream.Read(header);
         if (read < 8)
             return false;
@@ -947,6 +1105,30 @@ public sealed class GameArtworkService : IDisposable
                 return false;
             width = BinaryPrimitives.ReadInt32BigEndian(header[16..20]);
             height = BinaryPrimitives.ReadInt32BigEndian(header[20..24]);
+            return width > 0 && height > 0;
+        }
+
+        // WebP still-image dimensions (extended, lossless, and lossy RIFF chunks).
+        if (read >= 25 && header[..4].SequenceEqual("RIFF"u8) && header[8..12].SequenceEqual("WEBP"u8))
+        {
+            var chunk = header[12..16];
+            if (read >= 30 && chunk.SequenceEqual("VP8X"u8))
+            {
+                if ((header[20] & 2) != 0) return false; // Animated cover.
+                width = 1 + (header[24] | header[25] << 8 | header[26] << 16);
+                height = 1 + (header[27] | header[28] << 8 | header[29] << 16);
+            }
+            else if (chunk.SequenceEqual("VP8L"u8) && header[20] == 0x2f)
+            {
+                uint bits = BinaryPrimitives.ReadUInt32LittleEndian(header[21..25]);
+                width = 1 + (int)(bits & 0x3fff);
+                height = 1 + (int)((bits >> 14) & 0x3fff);
+            }
+            else if (read >= 30 && chunk.SequenceEqual("VP8 "u8) && header[23] == 0x9d && header[24] == 1 && header[25] == 0x2a)
+            {
+                width = BinaryPrimitives.ReadUInt16LittleEndian(header[26..28]) & 0x3fff;
+                height = BinaryPrimitives.ReadUInt16LittleEndian(header[28..30]) & 0x3fff;
+            }
             return width > 0 && height > 0;
         }
 
@@ -1003,7 +1185,7 @@ public sealed class GameArtworkService : IDisposable
 
         try
         {
-            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 64);
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, bufferSize: 64);
             Span<byte> header = stackalloc byte[16];
             int totalRead = 0;
             while (totalRead < header.Length)
@@ -1023,6 +1205,9 @@ public sealed class GameArtworkService : IDisposable
 
     internal static bool IsValidImageBytes(ReadOnlySpan<byte> bytes)
     {
+        if (bytes.Length >= 12 && bytes[..4].SequenceEqual("RIFF"u8) && bytes[8..12].SequenceEqual("WEBP"u8))
+            return true;
+
         if (bytes.Length < 8)
             return false;
 

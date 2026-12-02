@@ -9,14 +9,15 @@ body:
       value: |
         Use this form to submit hardware compatibility data or request support/calibration for an Acer Predator or Nitro laptop model, EC/WMI interface, HID lighting device, or fan/power limits.
 
-        Before submitting, please run the standalone hardware research collector:
-        - Guide & collected fields: [`tools/hardware-research/README.md`](https://github.com/hammadzaigham/PreySense/blob/main/tools/hardware-research/README.md)
-        - Collector script: [`tools/hardware-research/Collect-HardwareReport.ps1`](https://github.com/hammadzaigham/PreySense/blob/main/tools/hardware-research/Collect-HardwareReport.ps1)
+        Before submitting, please run the standalone Hardware Probe collector:
+        - Release asset: `PreySense-EC-Probe.zip` (preferred for end users)
+        - From source: [`tools/hardware-research/USER-GUIDE.md`](https://github.com/hammadzaigham/PreySense/blob/main/tools/hardware-research/USER-GUIDE.md) and [`Collect-HardwareReport.ps1`](https://github.com/hammadzaigham/PreySense/blob/main/tools/hardware-research/Collect-HardwareReport.ps1)
+        - Field reference: [`tools/hardware-research/README.md`](https://github.com/hammadzaigham/PreySense/blob/main/tools/hardware-research/README.md)
 
         ```powershell
-        pwsh -NoProfile -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1
+        powershell -NoProfile -ExecutionPolicy Bypass -File .\Collect-HardwareReport.ps1
         ```
-        *(Optionally add `-MeasureFans` if you want to measure max CPU/GPU fan RPMs; it saves and restores your current fan settings.)*
+        *(From a source checkout, run the script under `tools\hardware-research\`. Optionally add `-MeasureFans` to measure max CPU/GPU fan RPMs; it saves and restores your current fan settings.)*
 
   - type: dropdown
     id: request_type

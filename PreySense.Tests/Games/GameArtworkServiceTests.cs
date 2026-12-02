@@ -26,7 +26,7 @@ public class GameArtworkServiceTests
             using var service = new GameArtworkService(directory, http, () => null);
             var profile = new GameProfile { SteamAppId = 730, CachedArtworkPath = cached };
 
-            Assert.IsNull(await service.ResolveArtworkAsync(profile, new GamesConfig(), refresh: true));
+            Assert.AreEqual(cached, await service.ResolveArtworkAsync(profile, new GamesConfig(), refresh: true));
             Assert.IsGreaterThan(0, handler.RequestCount);
             CollectionAssert.AreEqual(ValidJpeg, await File.ReadAllBytesAsync(cached));
             Assert.AreEqual(cached, await service.ResolveArtworkAsync(profile, new GamesConfig()));
@@ -104,7 +104,7 @@ public class GameArtworkServiceTests
             Assert.IsNull(disabledResult);
             Assert.AreEqual(0, handler.RequestCount);
 
-            // Corrupt cached file is deleted and re-fetched when cache is enabled
+            // A successful download atomically replaces the corrupt cache file.
             string corruptFile = Path.Combine(cacheDir, "steam_730.jpg");
             File.WriteAllBytes(corruptFile, [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]);
 
@@ -306,7 +306,7 @@ public class GameArtworkServiceTests
 
                 if (url.Contains("steamgriddb.com/api/v2/grids/game/200", StringComparison.OrdinalIgnoreCase))
                 {
-                    StringAssert.Contains(url, "dimensions=600x900");
+                    Assert.DoesNotContain("dimensions=", url);
                     StringAssert.Contains(url, "mimes=image/png,image/jpeg");
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     {
@@ -351,7 +351,7 @@ public class GameArtworkServiceTests
     }
 
     [TestMethod]
-    public async Task Refresh_RemovesStaleSiblingExtensionOnSuccess()
+    public async Task Refresh_KeepsPreviousExtensionAvailableToOtherReaders()
     {
         string root = Directory.CreateTempSubdirectory("preysense-art-sibling-").FullName;
         try
@@ -385,7 +385,7 @@ public class GameArtworkServiceTests
             string? refreshed = await service.ResolveArtworkAsync(profile, new GamesConfig { SteamGridDbApiKey = "k" }, refresh: true);
             Assert.IsNotNull(refreshed);
             Assert.IsTrue(refreshed.EndsWith(".png", StringComparison.OrdinalIgnoreCase));
-            Assert.IsFalse(File.Exists(staleJpg), "Stale .jpg should be removed once .png replacement succeeds.");
+            CollectionAssert.AreEqual(ValidJpeg, await File.ReadAllBytesAsync(staleJpg));
         }
         finally { Directory.Delete(root, recursive: true); }
     }
@@ -451,7 +451,7 @@ public class GameArtworkServiceTests
             using var failHttp = new HttpClient(failPortraitHandler);
             using var failService = new GameArtworkService(root, failHttp, () => null);
             string? refreshedPortrait = await failService.ResolveArtworkAsync(profile, new GamesConfig(), refresh: true);
-            Assert.IsNull(refreshedPortrait, "Failed portrait refresh must return null so callers retain existing valid portrait artwork.");
+            Assert.AreEqual(portraitPath, refreshedPortrait);
             Assert.IsTrue(File.Exists(portraitPath));
             Assert.IsTrue(GameArtworkService.IsPortraitImageFile(portraitPath));
         }
@@ -673,7 +673,7 @@ public class GameArtworkServiceTests
             var profile = new GameProfile { SteamAppId = 730, CachedArtworkPath = existing };
 
             string? refreshed = await service.ResolveArtworkAsync(profile, new GamesConfig(), refresh: true);
-            Assert.IsNull(refreshed, "Undecodable download must be rejected.");
+            Assert.AreEqual(existing, refreshed, "An undecodable download must leave the existing artwork usable.");
             Assert.IsTrue(File.Exists(existing), "Valid existing cached artwork must remain intact.");
             CollectionAssert.AreEqual(validPortraitPng, await File.ReadAllBytesAsync(existing));
         }
@@ -868,7 +868,7 @@ public class GameArtworkServiceTests
             using var service = new GameArtworkService(root, http, () => null);
             var profile = new GameProfile { SteamAppId = 730, CachedArtworkPath = existing };
 
-            Assert.IsNull(await service.ResolveArtworkAsync(profile, new GamesConfig(), refresh: true));
+            Assert.AreEqual(existing, await service.ResolveArtworkAsync(profile, new GamesConfig(), refresh: true));
             CollectionAssert.AreEqual(highQuality, await File.ReadAllBytesAsync(existing));
         }
         finally { Directory.Delete(root, recursive: true); }
@@ -897,6 +897,94 @@ public class GameArtworkServiceTests
             int requestCount = handler.RequestCount;
             Assert.AreEqual(resolved, await service.ResolveArtworkAsync(profile, new GamesConfig()));
             Assert.AreEqual(requestCount, handler.RequestCount);
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public async Task OldCachedIconRemainsAvailableAndCanBeUpgradedByConcurrentCoverRequests()
+    {
+        string root = Directory.CreateTempSubdirectory("preysense-art-old-icon-").FullName;
+        try
+        {
+            string icon = Path.Combine(root, "steam_730_steam_icon.jpg");
+            await File.WriteAllBytesAsync(icon, CreatePngWithDimensions(64, 64));
+            File.SetLastWriteTimeUtc(icon, DateTime.UtcNow.AddYears(-1));
+            var handler = new StubHttpHandler(_ => new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new ByteArrayContent(CreatePngWithDimensions(480, 720))
+            });
+            using var http = new HttpClient(handler);
+            using var first = new GameArtworkService(root, http, () => null);
+            using var second = new GameArtworkService(root, http, () => null);
+            var profile = new GameProfile { SteamAppId = 730, CachedArtworkPath = icon };
+
+            Assert.AreEqual(icon, first.FindLocalArtwork(profile, new GamesConfig()));
+            var results = await Task.WhenAll(first.ResolveArtworkAsync(profile), second.ResolveArtworkAsync(profile));
+            Assert.AreEqual(1, handler.RequestCount);
+            Assert.AreEqual(results[0], results[1]);
+            Assert.IsTrue(GameArtworkService.IsPortraitImageFile(results[0]));
+            Assert.IsTrue(File.Exists(icon));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public void ExtendedWebpPortraitIsRecognizedWithoutRemovingTheCacheFile()
+    {
+        string root = Directory.CreateTempSubdirectory("preysense-art-webp-").FullName;
+        try
+        {
+            string path = Path.Combine(root, "steam_730.webp");
+            byte[] header = "RIFF0000WEBPVP8X00000000000000"u8.ToArray();
+            header[20] = 0;
+            header[24] = 0xdf;
+            header[25] = 1;
+            header[26] = 0;
+            header[27] = 0xcf;
+            header[28] = 2;
+            header[29] = 0;
+            File.WriteAllBytes(path, header);
+            using var service = new GameArtworkService(root, steamPathProvider: () => null);
+            Assert.AreEqual(path, service.FindLocalArtwork(new GameProfile { SteamAppId = 730 }, null));
+            Assert.IsTrue(File.Exists(path));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [TestMethod]
+    public async Task ManualCampaignProfile_UsesTitleSpecificHashedSteamPortrait()
+    {
+        string root = Directory.CreateTempSubdirectory("preysense-art-steam-assets-").FullName;
+        try
+        {
+            const string revision = "c71bc2cb60e440d1a0d2435d0c06c4d4a4050edf";
+            var handler = new StubHttpHandler(request =>
+            {
+                var url = request.RequestUri!;
+                if (url.AbsolutePath.Contains("storesearch"))
+                {
+                    Assert.DoesNotContain("4 SP", Uri.UnescapeDataString(url.Query));
+                    return new(HttpStatusCode.OK) { Content = new StringContent(
+                        """{"items":[{"id":4435490,"name":"Call of Duty: Modern Warfare 4","type":"app"}]}""") };
+                }
+                if (url.AbsolutePath.Contains("GetItems"))
+                    return new(HttpStatusCode.OK) { Content = new StringContent(
+                        """{"response":{"store_items":[{"appid":4435490,"assets":{"library_capsule_2x":"REV/library_capsule_2x.jpg"}}]}}"""
+                            .Replace("REV", revision)) };
+                if (url.AbsolutePath.EndsWith($"{revision}/library_capsule_2x.jpg", StringComparison.Ordinal))
+                    return new(HttpStatusCode.OK) { Content = new ByteArrayContent(ValidPng) };
+                return new(HttpStatusCode.NotFound);
+            });
+            using var http = new HttpClient(handler);
+            using var resolver = new GameArtworkService(root, http, () => null);
+            var profile = new GameProfile { DisplayName = "Call of Duty: Modern Warfare 4 SP", ExecutablePath = @"D:\Games\MW4\sp26-cod.exe" };
+
+            string? path = await resolver.ResolveArtworkAsync(profile);
+            Assert.IsTrue(GameArtworkService.IsPortraitImageFile(path));
+            int requests = handler.RequestCount;
+            Assert.AreEqual(path, await resolver.ResolveArtworkAsync(profile));
+            Assert.AreEqual(requests, handler.RequestCount);
         }
         finally { Directory.Delete(root, recursive: true); }
     }

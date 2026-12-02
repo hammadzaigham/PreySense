@@ -2,6 +2,8 @@
 
 Standalone PowerShell hardware research collector for Acer Nitro / Predator laptops. Runs independently of the PreySense desktop application using built-in Windows CIM/WMI, Registry, PnP, and Win32 APIs.
 
+**End users:** prefer the release asset `PreySense-EC-Probe.zip` and the short [USER-GUIDE.md](USER-GUIDE.md). This README is the field-level reference for maintainers and advanced contributors.
+
 ## Quick Start
 
 ```powershell

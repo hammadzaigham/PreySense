@@ -34,7 +34,7 @@
                         <StackPanel>
                             <controls:SettingSwitchRow Title="{loc:Translate Run_on_Startup}"
                                                       IsEnabled="{Binding CanChangeRunOnStartup}"
-                                                      IsChecked="{Binding IsRunOnStartupEnabled, Mode=TwoWay}" 
+                                                      IsChecked="{Binding IsRunOnStartupEnabled, Mode=TwoWay}"
                                                       Command="{Binding ToggleRunOnStartupCommand}"/>
 
                             <controls:SettingDropdownRow x:Name="LanguageSelector"
@@ -87,19 +87,6 @@
                                                        services:SliderDebounce.DraftValueChanged="UsbCharging_DraftValueChanged"
                                                        ValueChanged="UsbCharging_ValueChanged"
                                                        IsEnabled="{Binding CanChangeUsbCharging}" InputAutomationId="Settings.UsbChargingSlider"/>
-                            <TextBlock Text="{Binding UsbChargingStatus}" TextWrapping="Wrap" Margin="0,2,0,0"
-                                       FontSize="{DynamicResource FontSizeCaption}"
-                                       Foreground="{DynamicResource TextSecondaryBrush}">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding UsbChargingStatus}" Value="">
-                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
                         </StackPanel>
                     </Border>
 

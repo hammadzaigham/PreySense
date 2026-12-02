@@ -50,18 +50,28 @@ if (Test-Path -LiteralPath $outputPath) {
 
 New-Item -ItemType Directory -Path $outputPath -Force | Out-Null
 
-dotnet publish PreySense.Frontend\PreySense.Frontend.csproj `
-    -c $Configuration `
-    -r $Runtime `
-    --self-contained false `
-    -p:PublishSingleFile=true `
-    -p:IncludeNativeLibrariesForSelfExtract=true `
-    -p:DebugType=None `
-    -p:DebugSymbols=false `
-    -o $outputPath
+# A regular build or test restore can overwrite the RID-specific assets that WPF needs.
+$publishArtifacts = Join-Path ([System.IO.Path]::GetTempPath()) ("preysense-publish-" + [Guid]::NewGuid())
+try {
+    dotnet publish PreySense.Frontend\PreySense.Frontend.csproj `
+        -c $Configuration `
+        -r $Runtime `
+        --self-contained false `
+        --artifacts-path $publishArtifacts `
+        -p:PublishSingleFile=true `
+        -p:IncludeNativeLibrariesForSelfExtract=true `
+        -p:DebugType=None `
+        -p:DebugSymbols=false `
+        -o $outputPath
 
-if ($LASTEXITCODE -ne 0) {
-    throw "dotnet publish failed with exit code $LASTEXITCODE."
+    if ($LASTEXITCODE -ne 0) {
+        throw "dotnet publish failed with exit code $LASTEXITCODE."
+    }
+}
+finally {
+    if (Test-Path -LiteralPath $publishArtifacts) {
+        Remove-Item -LiteralPath $publishArtifacts -Recurse -Force -ErrorAction Continue
+    }
 }
 
 $publishedExe = Join-Path $outputPath "PreySense.Frontend.exe"

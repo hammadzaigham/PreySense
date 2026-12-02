@@ -21,7 +21,9 @@ public class StartupDiagnosticsTests
             Assert.Contains(path, report);
             Assert.Contains("SchemaVersion", report);
             Assert.Contains(AppLogger.LogPath, report);
-            Assert.Contains("Configuration SchemaVersion 999 is newer than this build (3). The file was not modified.", ReadDebugLog());
+            Assert.Contains(
+                $"Configuration SchemaVersion 999 is newer than this build ({PreySenseConfig.CurrentSchemaVersion}). The file was not modified.",
+                ReadDebugLog());
             Assert.AreEqual(original, File.ReadAllText(path));
         }
         finally { Directory.Delete(directory, true); }

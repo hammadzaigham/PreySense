@@ -457,44 +457,38 @@ public partial class GameConfigWindow : Window
             using var artwork = new GameArtworkService(imageDecodeValidator: ArtworkDecodeHelper.CanDecode);
             var result = await Task.Run(async () =>
             {
-                string? portraitPath = await artwork.ResolveArtworkAsync(profile, config, cancellation, refresh: true);
-                if (portraitPath is not null)
-                {
-                    GameArtworkBitmapCache.Invalidate(profile.CachedArtworkPath);
-                    GameArtworkBitmapCache.Invalidate(portraitPath);
-                }
-                var bitmap = portraitPath is not null ? GameArtworkBitmapCache.Load(portraitPath, cardDecodeWidth) : null;
-                bool clearStaleCache = !string.IsNullOrWhiteSpace(profile.CachedArtworkPath)
-                    && !GameArtworkService.IsFallbackIconPath(profile.CachedArtworkPath)
-                    && !GameArtworkService.IsPortraitImageFile(profile.CachedArtworkPath);
-                return (PortraitPath: portraitPath, Bitmap: bitmap, ClearStaleCache: clearStaleCache);
+                bool replacement = false;
+                string? path = await artwork.ResolveArtworkAsync(profile, config, cancellation, refresh: true,
+                    replacementFound: () => replacement = true);
+                bool isIcon = GameArtworkService.IsFallbackIconPath(path);
+                var bitmap = path is not null ? GameArtworkBitmapCache.Load(path, cardDecodeWidth, isIcon) : null;
+                return (Path: path, Bitmap: bitmap, IsIcon: isIcon, Replacement: replacement);
             }, cancellation);
             if (cancellation.IsCancellationRequested) return;
             if (result.Bitmap is null)
             {
-                if (result.ClearStaleCache && _draft.CachedArtworkPath == profile.CachedArtworkPath)
-                {
-                    _draft.CachedArtworkPath = null;
-                    if (_originalProfile.CachedArtworkPath == profile.CachedArtworkPath)
-                        _originalProfile.CachedArtworkPath = null;
-                    UpdateArtworkPreview();
-                }
-                ShowStatus(LocalizationService.Get("Artwork_Unavailable"));
+                bool hasArtwork = ArtworkPreviewCard.DataContext is GameCardItem { Artwork: not null }
+                    or GameCardItem { AppIcon: not null };
+                ShowStatus(LocalizationService.Get(hasArtwork ? "Artwork_NoReplacement" : "Artwork_Unavailable"));
                 return;
             }
-            _draft.CachedArtworkPath = result.PortraitPath;
-            _originalProfile.CachedArtworkPath = result.PortraitPath;
+            if (!result.Replacement)
+                ShowStatus(LocalizationService.Get("Artwork_NoReplacement"));
+            _draft.CachedArtworkPath = result.Path;
+            _originalProfile.CachedArtworkPath = result.Path;
             _draft.CachedLandscapeArtworkPath = null;
             _originalProfile.CachedLandscapeArtworkPath = null;
             UpdateArtworkPreview();
-            if (!GameArtworkService.IsPortraitImageFile(_draft.CustomArtworkPath))
+            if (!result.IsIcon && !GameArtworkService.IsPortraitImageFile(_draft.CustomArtworkPath))
                 ArtworkRefreshed?.Invoke(result.Bitmap);
         }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
         catch (Exception ex)
         {
             AppLogger.Error($"Game artwork refresh failed: {ex.GetType().Name}");
-            ShowStatus(LocalizationService.Get("Artwork_Unavailable"));
+            bool hasArtwork = ArtworkPreviewCard.DataContext is GameCardItem { Artwork: not null }
+                or GameCardItem { AppIcon: not null };
+            ShowStatus(LocalizationService.Get(hasArtwork ? "Artwork_NoReplacement" : "Artwork_Unavailable"));
         }
         finally
         {

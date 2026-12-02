@@ -43,7 +43,7 @@
                         <TextBlock Grid.Column="4" Text="{loc:Translate Native_Gpu_Rpm}" TextAlignment="Right" />
                     </Grid>
                     <ListBox x:Name="NativeStageList"
-                             MaxHeight="220"
+                             MaxHeight="220" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                              Margin="0,0,0,8"
                              Background="Transparent"
                              BorderBrush="{DynamicResource BorderSecondBrush}"

@@ -59,6 +59,7 @@ public partial class FanCurveWindow
             factory is null ? 1 : Math.Max(capabilities?.MaxCpuRpm ?? factory.MaxCpuRpm, capabilities?.MaxGpuRpm ?? factory.MaxGpuRpm),
             _selectedNativeStage);
         NativeStageGraph.IsEnabled = canEdit;
+        NativeSelectedStageText.Text = _selectedNativeStage > 0 ? LocalizationService.Format("Native_Stage_Row_Format", _selectedNativeStage) : string.Empty;
         NativePointCount.Text = LocalizationService.Format("Firmware_Point_Count", count, NativePointCapacity);
 
         bool wasLoading = _loading;

@@ -6,72 +6,126 @@ Take control of your laptop's performance, cooling, lighting, and gaming experie
 
 PreySense combines hardware tuning, automatic game profiles, an integrated game launcher, and a customizable performance overlay with a modern interface, nine application themes, and six supported languages.
 
-**[Download Latest Release](https://github.com/hammadzaigham/PreySense/releases/latest)** · [Release Notes](docs/releases/v3.2.0.md) · [Documentation](docs/README.md)
+**[Download Latest Release](https://github.com/hammadzaigham/PreySense/releases/latest)** · [Release Notes](docs/releases/v3.3.0.md) · [Documentation](docs/README.md)
 
 <p align="center">
-  <img src="pics/Dashboard.png" alt="PreySense dashboard with performance modes, GPU mode, display controls, and navigation" width="480">
+  <a href="https://ko-fi.com/hammadzaigham"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support Hammad Zaigham on Ko-fi"></a>
+</p>
+
+<p align="center">
+  <img src="pics/v3.3.0/Dashboard-Graphite.png" alt="PreySense dashboard in Graphite theme" width="480">
 </p>
 
 ---
 
+## Support development
+
+PreySense is free and open source. Optional support on **[Ko-fi](https://ko-fi.com/hammadzaigham)** helps fund continued hardware research, community model validation, and new features. Every contribution is appreciated — using and sharing PreySense already helps.
+
+---
+
 ## Features
+
+### True Fan Control
+
+- Auto, Max, and Custom fans with live temperatures and measured RPM
+- On verified hardware (**Predator PHN16S-71** EC **1.08**): absolute RPM Software and Firmware curves from **0** to each fan’s verified maximum, including below-factory and zero-RPM where supported
+- Software Custom: independent CPU/GPU curves with Direct EC Boost (WMI fallback)
+- Firmware Custom: autonomous EC fan table with Advanced Stage Editor
+- Factory defaults, dashed factory references, and Reset to factory targets
+- CoolBoost only when firmware exposes a genuine CoolBoost control
 
 ### Hardware control
 
 - Eco, Quiet, Balanced, Performance, and Turbo, with separate AC and battery preferences where supported
 - CPU boost, CPU power limits, and GPU power limits when the PreySense driver and GPU stack allow it
 - AC Adapter Power Limit presets on supported models
-- Fan Auto, Max, and RPM-based custom fan curves (with model-aware factory reference or boost-percentage fallback), CoolBoost on supported firmware, and live temperatures
-- Keyboard, logo, light bar, and mode key lighting when your hardware exposes them
+- Keyboard, logo, light bar, and mode key lighting when your hardware exposes them, with Mode palette sync
 - Battery charge limit and USB power-off charging cutoff on supported firmware
 - GPU mode and display refresh-rate controls, including automatic 60 Hz on battery
+- Hardware Diagnostics with sanitized Markdown export
 
 ### Gaming
 
 - Import from Steam, Epic Games, GOG, and Xbox, or add standalone games and scan folders
-- Automatic game profiles apply a performance mode and optional tuning while a game is managed, then restore your previous settings when the session ends
+- Portrait artwork library with caching, refresh, and fallbacks
+- Automatic game profiles apply a performance mode and optional tuning, then restore previous settings
 - Game Launcher and Game Tuning from `Predator Key + G`
-- Favorites, sorting, search, and high-quality game artwork
+- Per-game fan and performance overrides
 
 ### Monitoring and personalization
 
 - Native always-on-top overlay with selectable metrics, graphs, FPS, and appearance options
-- Nine application themes and six languages: English, Simplified Chinese, Hindi, Spanish, French, and Turkish
-- Portable single-file app with settings stored beside the executable and built-in update checks
+- Nine application themes (Graphite default for new installs) and six languages: English, Simplified Chinese, Hindi, Spanish, French, and Turkish
+- Portable single-file app with settings beside the executable and built-in update checks
 
 ---
 
 ## Screenshots
 
-<p align="center">
-  <img src="pics/Games.jpg" alt="Games library with artwork and favorites" width="720">
-</p>
-
-| Tuning | Fans | Lighting |
-| :---: | :---: | :---: |
-| <img src="pics/Tuning.png" alt="Performance tuning" width="260"> | <img src="pics/Fans.png" alt="Fan controls" width="260"> | <img src="pics/Lighting.png" alt="Lighting editor" width="260"> |
-
-### Overlay
-
-<p align="center">
-  <img src="pics/Overlay-Live.png" alt="Live performance overlay" width="438">
-</p>
-
-| Overlay | Overlay settings |
+| Fans (Software) | Fans (Firmware) |
 | :---: | :---: |
-| <img src="pics/Overlay.png" alt="Overlay metrics and layout controls" width="360"> | <img src="pics/Overlay-Settings.png" alt="Overlay appearance settings" width="360"> |
+| <img src="pics/v3.3.0/Fans-Software.png" alt="Software absolute RPM fan editor" width="260"> | <img src="pics/v3.3.0/Fans-Firmware.png" alt="Firmware absolute RPM fan editor" width="260"> |
 
-### Settings
+| Games | Lighting | Tuning |
+| :---: | :---: | :---: |
+| <img src="pics/v3.3.0/Games.png" alt="Games library with portrait artwork" width="260"> | <img src="pics/v3.3.0/Lighting-Mode.png" alt="Mode lighting" width="260"> | <img src="pics/Tuning.png" alt="Tuning" width="260"> |
 
-<p align="center">
-  <img src="pics/Settings.png" alt="Application settings" width="360">
-</p>
+### Overlay and settings
+
+| Overlay | Overlay settings | Settings |
+| :---: | :---: | :---: |
+| <img src="pics/Overlay.png" alt="Overlay metrics" width="260"> | <img src="pics/Overlay-Settings.png" alt="Overlay appearance" width="260"> | <img src="pics/Settings.png" alt="Application settings" width="260"> |
 
 ### Themes
 
-| Dark | Light | Glass | Predator |
+| Graphite | Light | Glass | Predator |
 | :---: | :---: | :---: | :---: |
-| <img src="pics/Dashboard.png" alt="Dark theme dashboard" width="200"> | <img src="pics/Theme-Light.png" alt="Light theme dashboard" width="200"> | <img src="pics/Theme-Glass.png" alt="Glass theme dashboard" width="200"> | <img src="pics/Theme-Predator.png" alt="Predator theme dashboard" width="200"> |
+| <img src="pics/v3.3.0/Dashboard-Graphite.png" alt="Graphite theme" width="200"> | <img src="pics/Theme-Light.png" alt="Light theme" width="200"> | <img src="pics/Theme-Glass.png" alt="Glass theme" width="200"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="200"> |
+
+---
+
+## Community hardware support
+
+PreySense is verified in depth on **Predator PHN16S-71**. Other Predator and Nitro laptops may already work for overlapping WMI, lighting, GPU mode, or key controls — and community reports are how support expands without owning every SKU.
+
+### How to contribute a diagnostic report
+
+1. Download **`PreySense-EC-Probe.zip`** from [Releases](https://github.com/hammadzaigham/PreySense/releases/latest) (or use [`tools/hardware-research/`](tools/hardware-research/) from source).
+2. Extract it to a permanent local folder.
+3. Prefer **Run as administrator** (optional, but richer Acer WMI / driver / live EC status).
+4. Collect a report:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Collect-HardwareReport.ps1
+```
+
+Optional: add `-MeasureFans` to temporarily measure Max fan RPMs (closes/restores fan mode; close PreySense and PredatorSense/NitroSense first). Optional: `-IncludeAcpiBinaries` for raw ACPI tables (licensing tables excluded).
+
+5. Review `PreySense-HardwareReport-*/SUMMARY.md` and the companion `.zip` for redaction.
+6. Open a [Hardware Support Request](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml), paste `SUMMARY.md`, and optionally attach the ZIP.
+
+### Privacy
+
+Automatically redacted: serial numbers, UUIDs, usernames and personal paths, MAC/IP addresses, monitor serials, battery unique IDs. Never collected: product keys, SPI flash dumps, credentials, TPM secrets. The collector does not upload data.
+
+### Model support classes
+
+| Class | Meaning |
+| --- | --- |
+| **Fully verified** | Absolute Software + Firmware fans and Direct EC paths validated on that model/EC (currently PHN16S-71 EC 1.08) |
+| **Partial / capability-gated** | Controls appear when probes succeed; Custom fans may use headroom % or WMI |
+| **Awaiting validation** | App runs; missing features stay hidden until reports map the interfaces |
+
+### Automatic fallbacks
+
+- Direct EC Boost → Acer WMI Boost when direct writes are unavailable
+- Absolute RPM editors → percentage / factory-headroom Custom fans when absolute EC tables are unverified
+- Firmware table Custom → Software Custom or Auto/Max
+- Firmware keyboard timeout → software timeout path when needed
+- Unsupported tiles stay visible but disabled with an explanation where applicable (for example GPU mode)
+
+Field-level probe documentation: [`tools/hardware-research/README.md`](tools/hardware-research/README.md).
 
 ---
 
@@ -133,24 +187,33 @@ Enable the overlay in **Overlay**, or toggle it with **Predator Key + R**. Choos
 - [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0)
 - Administrator privileges for driver and firmware-facing controls
 
-Verified primarily on the Acer Predator Helios Neo 16S (`PHN16S-71`). Other Predator laptops—and some Nitro models for overlapping controls—may work. Available options depend on the machine and firmware; PreySense only shows controls your hardware supports.
+Verified primarily on the Acer Predator Helios Neo 16S (`PHN16S-71`). Other Predator laptops—and some Nitro models for overlapping controls—may work. Available options depend on the machine and firmware; PreySense only enables controls your hardware supports. Absolute fan features require matching model/EC validation (see Community hardware support).
 
 ---
 
 ## Installation
 
 1. Download `PreySense.exe` from [Releases](https://github.com/hammadzaigham/PreySense/releases/latest).
-2. Keep it in a permanent local folder and run as administrator.
-3. Close official PredatorSense if it is running so the two apps do not compete for modes and fans.
-4. Optionally use the helpers in [`docs/scripts/`](docs/scripts/) to disable conflicting Acer OEM services.
+2. Optionally download `PreySense-EC-Probe.zip` for community hardware reports.
+3. Verify checksums via `SHA256SUMS.txt` or `PreySense.exe.sha256` when provided.
+4. Keep the app in a permanent local folder and run as administrator.
+5. Close official PredatorSense / NitroSense if running so the apps do not compete for modes and fans.
+6. Optionally use the helpers in [`docs/scripts/`](docs/scripts/) to disable conflicting Acer OEM services.
 
 Settings are saved as `preysense.json` next to the executable. Closing the window returns to the tray; quit from Settings for a full exit. The in-app updater can replace the portable executable while keeping your configuration.
+
+### Upgrade notes (v3.3.0)
+
+- Configuration migrates to **SchemaVersion 4** from public v3.1.6 / v3.2.0 automatically.
+- Saved themes, lighting, games, and fan profiles are preserved.
+- New installs default to the **Graphite** theme; existing explicit theme choices are kept.
+- Absolute fan UI appears only on verified hardware; other models keep compatible backends.
 
 ### Tuning
 
 Open **Tuning**, adjust CPU and GPU values when controls are available, then **Apply** for a live test or **Save** to keep them with the selected mode. Switching modes loads that mode’s saved profile.
 
-Details: [driver tuning](docs/driver_tuning.md) · [lighting](docs/lighting_devices.md) · [configuration](docs/configuration_json.md) · [performance](docs/performance.md)
+Details: [driver tuning](docs/driver_tuning.md) · [fan control](docs/fan_control.md) · [lighting](docs/lighting_devices.md) · [configuration](docs/configuration_json.md) · [performance](docs/performance.md)
 
 ---
 
@@ -164,6 +227,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .github\publish.ps1
 
 Output: `dist\PreySense.exe` (framework-dependent single-file publish for `win-x64`).
 
+To prepare release hashes and the EC probe ZIP locally (does not publish or tag):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\Prepare-ReleaseAssets.ps1
+```
+
 ---
 
 ## Contributing
@@ -172,22 +241,7 @@ Issues and pull requests are welcome. Keep user-facing strings localized across 
 
 Architecture and deeper references live under [`docs/`](docs/README.md).
 
-### Hardware Compatibility Contributions
-
-If you are running PreySense on another Acer Predator or Nitro model, you can help expand hardware support by collecting a redacted diagnostic report and submitting a [Hardware Support Request](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml).
-
-1. Run the standalone PowerShell collector as administrator (it does not modify hardware settings unless you opt into `-MeasureFans`, and it automatically redacts serial numbers, UUIDs, usernames, MAC/IP addresses, and personal paths):
-
-   ```powershell
-   pwsh -NoProfile -ExecutionPolicy Bypass -File .\tools\hardware-research\Collect-HardwareReport.ps1
-   ```
-
-   *(Optional)* Add `-MeasureFans` to temporarily spin fans to Max, measure stabilized CPU/GPU max RPMs, and restore your previous fan settings.
-
-2. Review the generated `PreySense-HardwareReport-*/SUMMARY.md` and `PreySense-HardwareReport-*.zip` to confirm redaction.
-3. Open a [Hardware Support Request](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml), paste `SUMMARY.md`, and optionally attach the ZIP archive.
-
-For details on every collected field and firmware inspection options, see [`tools/hardware-research/README.md`](tools/hardware-research/README.md) and [`tools/hardware-research/Collect-HardwareReport.ps1`](tools/hardware-research/Collect-HardwareReport.ps1).
+For unsupported Acer Predator / Nitro models, prefer the [Hardware Support Request](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml) workflow with a Hardware Probe report (see **Community hardware support** above).
 
 ## Acknowledgments
 

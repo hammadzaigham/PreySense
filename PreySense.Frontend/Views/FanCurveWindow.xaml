@@ -139,7 +139,7 @@
                                     <TextBlock Text="{loc:Translate Factory}" Foreground="{DynamicResource TextSecondaryBrush}"/>
                                 </StackPanel>
                             </DockPanel>
-                            <controls:NativeFanStageGraph x:Name="NativeStageGraph" Height="144" Margin="0,0,0,2"
+                            <controls:NativeFanStageGraph x:Name="NativeStageGraph" Height="160" Margin="0,0,0,2"
                                                           AutomationProperties.Name="{loc:Translate Fan_Method_NativeEc}"/>
                             <UniformGrid Columns="2">
                                 <controls:SettingValueRow x:Name="NativeCpuTemperatureRow" Title="{loc:Translate Native_Cpu_Rise}" Minimum="0" Maximum="127" Unit="°C"
@@ -157,8 +157,44 @@
                                         Height="28" Padding="10,0" Margin="0" AutomationProperties.AutomationId="Fans.RemoveNativePointButton"/>
                                 <TextBlock x:Name="NativePointCount" DockPanel.Dock="Right" VerticalAlignment="Center"
                                            Margin="8,0" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                <CheckBox x:Name="NativeLinkedTargets" IsChecked="True" Content="{loc:Translate Firmware_Link_Fans}"
-                                          VerticalAlignment="Center" AutomationProperties.AutomationId="Fans.LinkFirmwareFans"/>
+                                <TextBlock x:Name="NativeSelectedStageText" VerticalAlignment="Center" FontWeight="SemiBold"/>
+                                <ToggleButton x:Name="NativeLinkedTargets" DockPanel.Dock="Right" IsChecked="True"
+                                              Width="30" Height="28" Margin="8,0" HorizontalAlignment="Right"
+                                              ToolTip="{loc:Translate Firmware_Link_Fans}"
+                                              AutomationProperties.Name="{loc:Translate Firmware_Link_Fans}"
+                                              AutomationProperties.AutomationId="Fans.LinkFirmwareFans">
+                                    <ToggleButton.Template>
+                                        <ControlTemplate TargetType="ToggleButton">
+                                            <Border x:Name="LinkSurface" CornerRadius="6" BorderThickness="1"
+                                                    BorderBrush="Transparent" Background="{DynamicResource ElevatedCardBgBrush}">
+                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="LinkSurface" Property="Background" Value="{DynamicResource ButtonHoverBrush}"/>
+                                                </Trigger>
+                                                <Trigger Property="IsChecked" Value="True">
+                                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                                </Trigger>
+                                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                                    <Setter TargetName="LinkSurface" Property="BorderBrush" Value="{DynamicResource ControlFocusedBorderBrush}"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </ToggleButton.Template>
+                                    <controls:ThemedIcon Width="15" Height="15" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}">
+                                        <controls:ThemedIcon.Style>
+                                            <Style TargetType="controls:ThemedIcon">
+                                                <Setter Property="Data" Value="{StaticResource Lucide.Unlink}"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsChecked, ElementName=NativeLinkedTargets}" Value="True">
+                                                        <Setter Property="Data" Value="{StaticResource Lucide.Link}"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </controls:ThemedIcon.Style>
+                                    </controls:ThemedIcon>
+                                </ToggleButton>
                             </DockPanel>
                             <UniformGrid Columns="2">
                                 <StackPanel Margin="0,0,8,4">

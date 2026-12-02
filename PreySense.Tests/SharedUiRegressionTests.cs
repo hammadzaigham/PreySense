@@ -12,6 +12,32 @@ namespace PreySense.Tests;
 public class SharedUiRegressionTests
 {
     [TestMethod]
+    public void DashboardBatteryGeometryFollowsAcWhileStatusStillControlsThemeBrushes()
+    {
+        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+        var dashboard = System.Xml.Linq.XDocument.Load(Path.Combine(root, "PreySense.Frontend", "MainWindow.xaml"));
+        var defaultGeometry = dashboard.Descendants().Single(element =>
+            (string?)element.Attribute("Property") == "Data" &&
+            (string?)element.Attribute("Value") == "{StaticResource Lucide.Battery}");
+        var style = defaultGeometry.Parent!;
+        var triggers = style.Descendants().Where(element => element.Name.LocalName == "DataTrigger").ToArray();
+
+        var geometryTrigger = triggers.Single(trigger => trigger.Elements()
+            .Any(setter => (string?)setter.Attribute("Property") == "Data"));
+        Assert.AreEqual("{Binding IsAcConnected}", (string?)geometryTrigger.Attribute("Binding"));
+        Assert.AreEqual("True", (string?)geometryTrigger.Attribute("Value"));
+        Assert.AreEqual("{StaticResource Lucide.BatteryCharging}", (string?)geometryTrigger.Elements().Single().Attribute("Value"));
+
+        foreach (var status in new[] { "Charging", "DischargingOnAc", "Unavailable" })
+        {
+            var trigger = triggers.Single(element => (string?)element.Attribute("Value") == status);
+            Assert.AreEqual("{Binding BatteryPowerState}", (string?)trigger.Attribute("Binding"));
+            Assert.AreEqual("Foreground", (string?)trigger.Elements().Single().Attribute("Property"));
+            StringAssert.StartsWith((string?)trigger.Elements().Single().Attribute("Value") ?? "", "{DynamicResource ");
+        }
+    }
+
+    [TestMethod]
     public void HoverBrushPreservesHueAndSettlesOnAuthoritativeBrush() => OnSta(window =>
     {
         var border = new Border();

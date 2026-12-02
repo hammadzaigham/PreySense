@@ -61,7 +61,6 @@ namespace PreySense.Frontend.ViewModels
 
         public void RefreshLocalizedText()
         {
-            OnPropertyChanged(nameof(UsbChargingStatus));
             OnPropertyChanged(nameof(AdapterPowerLimitStatus));
             OnPropertyChanged(nameof(AdapterPowerLimitTitle));
             OnPropertyChanged(nameof(EcoOrQuietModeName));

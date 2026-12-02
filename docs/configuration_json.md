@@ -8,7 +8,7 @@ Files use `"SchemaVersion": 4`. Supported upgrade baseline is public **v3.1.6** 
 
 SchemaVersion **4** changes relative to public v3.2.0:
 
-- `Fans` per-mode profiles store independent `CpuPoints` and `GpuPoints` (up to 12 control points per fan with `TempC` and `BoostPercent`), `InterpolationMode` (`0` = Stepped for migrated custom curves, `1` = Linear piecewise interpolation for new/reset curves), `HysteresisCelsius` (`0–10`, default `3`), `DecreaseDelaySeconds` (`0–30`, default `0`), and `ManualCpuBoostPercent` / `ManualGpuBoostPercent` alongside legacy-compatible `Stages`.
+- `Fans` per-mode profiles store independent `CpuPoints` and `GpuPoints` (up to 12 control points per fan with `TempC`, `BoostPercent`, and optional `TargetRpm` for absolute Software curves), `InterpolationMode` (`0` = Stepped for migrated custom curves, `1` = Linear piecewise interpolation), `HysteresisCelsius` (`0–10`, default `3`), `DecreaseDelaySeconds` (`0–30`, default `0`), and `ManualCpuBoostPercent` / `ManualGpuBoostPercent` alongside legacy-compatible `Stages`.
 - `Fans.UseSlider` is stored once on `Fans` rather than duplicated per mode.
 - Unverified default `Fans.CpuMaxRpm` / `Fans.GpuMaxRpm` fields are removed; measured maximums are stored in `Fans.Calibration` with model, BIOS, and EC provenance.
 - `Fans.CoolBoostEnabled` persists CoolBoost state on supported hardware.

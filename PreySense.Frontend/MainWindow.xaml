@@ -289,12 +289,13 @@
                       <Setter Property="Data" Value="{StaticResource Lucide.Battery}"/>
                       <Setter Property="Foreground" Value="{DynamicResource IconForegroundBrush}"/>
                       <Style.Triggers>
-                        <DataTrigger Binding="{Binding BatteryPowerState}" Value="Charging">
+                        <DataTrigger Binding="{Binding IsAcConnected}" Value="True">
                           <Setter Property="Data" Value="{StaticResource Lucide.BatteryCharging}"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding BatteryPowerState}" Value="Charging">
                           <Setter Property="Foreground" Value="{DynamicResource SuccessTextBrush}"/>
                         </DataTrigger>
                         <DataTrigger Binding="{Binding BatteryPowerState}" Value="DischargingOnAc">
-                          <Setter Property="Data" Value="{StaticResource Lucide.BatteryWarning}"/>
                           <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
                         </DataTrigger>
                         <DataTrigger Binding="{Binding BatteryPowerState}" Value="Unavailable">
