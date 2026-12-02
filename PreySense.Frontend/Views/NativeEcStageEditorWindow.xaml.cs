@@ -1,0 +1,125 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using PreySense.Frontend.Services;
+using PreySense.Mode;
+
+namespace PreySense.Frontend.Views;
+
+public partial class NativeEcStageEditorWindow : Window
+{
+    private readonly FactoryFanTable? _factory;
+    private readonly Func<int?> _activeStageProvider;
+    private readonly List<NativeEcStageConfig> _stages;
+    private bool _loading;
+
+    public IReadOnlyList<NativeEcStageConfig>? SavedStages { get; private set; }
+
+    public NativeEcStageEditorWindow(
+        IEnumerable<NativeEcStageConfig> stages,
+        FactoryFanTable? factory,
+        Func<int?>? activeStageProvider = null)
+    {
+        InitializeComponent();
+        _factory = factory;
+        _activeStageProvider = activeStageProvider ?? (() => null);
+        _stages = stages.Select(s => s.Copy()).ToList();
+        Loaded += (_, _) => RefreshStageList(selected: 0);
+    }
+
+    private sealed record NativeStageRowItem(
+        string StageLabel,
+        string CpuThresholds,
+        string GpuThresholds,
+        string CpuRpmText,
+        string GpuRpmText,
+        bool IsActive);
+
+    private static string FmtEcTemp(int tempC) =>
+        tempC >= FactoryFanReference.DisabledTransitionCelsius ? LocalizationService.Get("Off") : $"{tempC}°";
+
+    private void RefreshStageList(int selected)
+    {
+        _loading = true;
+        selected = Math.Clamp(selected, 0, Math.Max(0, _stages.Count - 1));
+        int? activeStage = _activeStageProvider();
+        NativeStageList.ItemsSource = _stages.Select((s, idx) => new NativeStageRowItem(
+            LocalizationService.Format("Native_Stage_Row_Format", idx),
+            $"{FmtEcTemp(s.CpuRiseC)} / {FmtEcTemp(s.CpuFallC)}",
+            $"{FmtEcTemp(s.GpuRiseC)} / {FmtEcTemp(s.GpuFallC)}",
+            $"{s.CpuTargetRpm:N0} RPM",
+            $"{s.GpuTargetRpm:N0} RPM",
+            idx == activeStage)).ToArray();
+        NativeStageList.SelectedIndex = selected;
+        TextNativeActiveStage.Text = activeStage is int st
+            ? LocalizationService.Format("Native_Active_Stage", st)
+            : LocalizationService.Format("Native_Active_Stage", "—");
+        PopulateFields(selected);
+        _loading = false;
+    }
+
+    private void PopulateFields(int index)
+    {
+        if (index < 0 || index >= _stages.Count) return;
+        var s = _stages[index];
+        int maxCpu = _factory?.MaxCpuRpm ?? 6800;
+        int maxGpu = _factory?.MaxGpuRpm ?? 6400;
+        NativeCpuRiseRow.Value = Math.Clamp(s.CpuRiseC, 0, 127);
+        NativeCpuFallRow.Value = Math.Clamp(s.CpuFallC, 0, 127);
+        NativeGpuRiseRow.Value = Math.Clamp(s.GpuRiseC, 0, 127);
+        NativeGpuFallRow.Value = Math.Clamp(s.GpuFallC, 0, 127);
+        NativeCpuRpmRow.Maximum = maxCpu;
+        NativeCpuRpmRow.Value = Math.Clamp(s.CpuTargetRpm, 0, maxCpu);
+        NativeGpuRpmRow.Maximum = maxGpu;
+        NativeGpuRpmRow.Value = Math.Clamp(s.GpuTargetRpm, 0, maxGpu);
+    }
+
+    private void NativeStageList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || NativeStageList.SelectedIndex < 0) return;
+        _loading = true;
+        PopulateFields(NativeStageList.SelectedIndex);
+        _loading = false;
+    }
+
+    private void NativeStageField_Committed(object? sender, EventArgs e)
+    {
+        if (_loading || NativeStageList.SelectedIndex < 0) return;
+        int idx = NativeStageList.SelectedIndex;
+        var s = _stages[idx];
+        s.CpuRiseC = Math.Clamp((int)Math.Round(NativeCpuRiseRow.Value), 0, 127);
+        s.CpuFallC = Math.Clamp((int)Math.Round(NativeCpuFallRow.Value), 0, 127);
+        s.GpuRiseC = Math.Clamp((int)Math.Round(NativeGpuRiseRow.Value), 0, 127);
+        s.GpuFallC = Math.Clamp((int)Math.Round(NativeGpuFallRow.Value), 0, 127);
+        s.CpuTargetRpm = (int)Math.Round(NativeCpuRpmRow.Value);
+        s.GpuTargetRpm = (int)Math.Round(NativeGpuRpmRow.Value);
+        AlignStageFilter(idx);
+        RefreshStageList(idx);
+    }
+
+    private void AlignStageFilter(int index)
+    {
+        if (_factory is { } factory)
+        {
+            var stage = _stages[index];
+            stage.FilterEnabled = NativeEcFanTableController.ResolveFactoryAlignedFilter(
+                factory, index, stage.CpuRiseC);
+        }
+    }
+
+    private void Save_Click(object sender, RoutedEventArgs e)
+    {
+        NativeCpuRiseRow.CommitText();
+        NativeCpuFallRow.CommitText();
+        NativeGpuRiseRow.CommitText();
+        NativeGpuFallRow.CommitText();
+        NativeCpuRpmRow.CommitText();
+        NativeGpuRpmRow.CommitText();
+        for (int i = 0; i < _stages.Count; i++)
+            AlignStageFilter(i);
+        SavedStages = _stages.Select(s => s.Copy()).ToList();
+        DialogResult = true;
+    }
+}

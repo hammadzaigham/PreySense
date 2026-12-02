@@ -15,6 +15,12 @@ public sealed class WpfFanCurveControl : FrameworkElement
         new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
     public bool UseRpmMode { get => (bool)GetValue(UseRpmModeProperty); set => SetValue(UseRpmModeProperty, value); }
 
+    public static readonly DependencyProperty RestrictBelowFactoryProperty = DependencyProperty.Register(
+        nameof(RestrictBelowFactory), typeof(bool), typeof(WpfFanCurveControl),
+        new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
+    /// <summary>When true, shade and clamp below the factory reference (software headroom backends). Native absolute-% curves leave this false.</summary>
+    public bool RestrictBelowFactory { get => (bool)GetValue(RestrictBelowFactoryProperty); set => SetValue(RestrictBelowFactoryProperty, value); }
+
     public static readonly DependencyProperty IsLinearCurveProperty = DependencyProperty.Register(
         nameof(IsLinearCurve), typeof(bool), typeof(WpfFanCurveControl),
         new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
@@ -131,7 +137,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
 
     public int FactoryRpmAtTemperature(int celsius)
     {
-        if (!UseRpmMode) return 0;
+        if (!RestrictBelowFactory) return 0;
         int rpm = LeadInFactoryRpm ?? 0;
         for (int i = 0; i < FactoryTemperatures.Length && i < FactoryRpms.Length; i++)
         {
@@ -150,6 +156,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
     private Brush? _lastAccentBrush;
     private Color? _lastAccentColor;
     private Pen? _cachedFactoryPen;
+    private Pen? _cachedWideFactoryPen;
     private Brush? _lastFactoryBrush;
     private Color? _lastFactoryColor;
     private Brush? _cachedUnavailableBrush;
@@ -398,6 +405,8 @@ public sealed class WpfFanCurveControl : FrameworkElement
             mutedBrush.Freeze();
             _cachedFactoryPen = new Pen(mutedBrush, 1.5) { DashStyle = DashStyles.Dash };
             _cachedFactoryPen.Freeze();
+            _cachedWideFactoryPen = new Pen(mutedBrush, 5) { DashStyle = new DashStyle(new double[] { 1.4, 1.4 }, 0), DashCap = PenLineCap.Flat };
+            _cachedWideFactoryPen.Freeze();
 
             var shadeBrush = new SolidColorBrush(Color.FromArgb(24, mutedColor.R, mutedColor.G, mutedColor.B));
             shadeBrush.Freeze();
@@ -423,7 +432,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         if (curX < plot.Right)
             segments.Add((curX, plot.Right, curY));
 
-        if (_cachedUnavailableBrush is not null)
+        if (RestrictBelowFactory && _cachedUnavailableBrush is not null)
         {
             foreach (var seg in segments)
             {
@@ -433,7 +442,9 @@ public sealed class WpfFanCurveControl : FrameworkElement
             }
         }
 
-        var pen = _cachedFactoryPen!;
+        // In the unrestricted graph, the wider dashes remain visible
+        // around the solid custom stroke when both curves follow the same path.
+        var pen = !RestrictBelowFactory ? _cachedWideFactoryPen! : _cachedFactoryPen!;
         double prevY = ValueToY(leadRpm);
         for (int i = 0; i < segments.Count; i++)
         {
@@ -606,8 +617,10 @@ public sealed class WpfFanCurveControl : FrameworkElement
 
     private int EvaluateEffectiveValueAt(int tempC)
     {
-        int floor = UseRpmMode ? FactoryRpmAtTemperature(tempC) : 0;
+        int floor = RestrictBelowFactory ? FactoryRpmAtTemperature(tempC) : 0;
         int maxCap = MaxYValue;
+        if (UseRpmMode && !RestrictBelowFactory && RpmEvaluator is { } evaluate)
+            return Math.Clamp(evaluate(tempC), floor, maxCap);
         int count = PointCount;
         if (count == 0 || Temperatures.Length < count)
             return floor;

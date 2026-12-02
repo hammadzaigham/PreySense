@@ -341,10 +341,12 @@ public partial class MainViewModel
             ? FanControlBackend.FactoryReferenceHeadroom
             : FanControlBackend.PercentageBoost;
 
+        var caps = FanHardwareCapabilities.TryGetVerified(identity);
         var mechanisms = new System.Collections.Generic.List<string>();
         if (_hw.IsDirectEcBoostSupported) mechanisms.Add("Direct EC Boost (ERAM)");
-        if (_hw.IsNativeFanTableSupported) mechanisms.Add("Native EC Table");
-        if (resolved.HasVerifiedReference) mechanisms.Add("Factory-Reference Headroom");
+        if (_hw.IsNativeFanTableSupported) mechanisms.Add("Firmware Table");
+        if (caps?.HybridAbsoluteSoftwareSupported == true) mechanisms.Add("Hybrid Absolute Software");
+        if (resolved.HasVerifiedReference) mechanisms.Add("Factory Reference (display)");
         mechanisms.Add("Percentage Boost");
         if (_coolBoostSupported) mechanisms.Add("CoolBoost");
 
@@ -366,10 +368,15 @@ public partial class MainViewModel
         lock (_fanControlGate)
         {
             bool custom = _runningFanProfile?.ControlMode == FanControlMode.Custom;
-            bool isNativeActive = _nativeEcTableApplied && custom && _runningFanProfile?.CustomMethod == CustomFanControlMethod.NativeEc;
-            var activeBackend = isNativeActive ? FanControlBackend.NativeFanTable : backend;
-            string transport = isNativeActive ? "Native EC Table" : _hw.ActiveFanBoostTransport;
-            string restoreStatus = _nativeEcTableApplied ? "Modified live table active" : _lastNativeRestoreStatus;
+            bool isFirmwareActive = _nativeEcTableApplied && custom && _runningFanProfile?.CustomMethod == CustomFanControlMethod.NativeEc;
+            bool hybridActive = _hybridAbsoluteBaselineActive && custom && _runningFanProfile?.CustomMethod == CustomFanControlMethod.Software;
+            var activeBackend = isFirmwareActive ? FanControlBackend.NativeFanTable : backend;
+            string transport = isFirmwareActive
+                ? "Firmware Table"
+                : (hybridActive ? "Hybrid Absolute + " + _hw.ActiveFanBoostTransport : _hw.ActiveFanBoostTransport);
+            string restoreStatus = _nativeEcTableApplied
+                ? (_hybridAbsoluteBaselineActive ? "Hybrid absolute baseline active" : "Modified live table active")
+                : _lastNativeRestoreStatus;
             return new(_fanControllerState,
                 _runningFanProfile == null ? null : _runningFanProfileMode,
                 AppliedCpuFanPercent, AppliedGpuFanPercent,
@@ -385,8 +392,8 @@ public partial class MainViewModel
                 DetectedBiosVersion = identity.BiosVersion ?? "Unknown",
                 DetectedEcVersion = identity.EcVersion ?? "Unknown",
                 TableVariant = variantDesc,
-                FirmwareMaxCpuRpm = resolved.FirmwareMaxCpuRpm,
-                FirmwareMaxGpuRpm = resolved.FirmwareMaxGpuRpm,
+                FirmwareMaxCpuRpm = resolved.FirmwareMaxCpuRpm ?? caps?.MaxCpuRpm,
+                FirmwareMaxGpuRpm = resolved.FirmwareMaxGpuRpm ?? caps?.MaxGpuRpm,
                 MeasuredMaxCpuRpm = cal?.CpuMeasuredMaxRpm,
                 MeasuredMaxGpuRpm = cal?.GpuMeasuredMaxRpm,
                 CalibrationStatus = calStatus,
@@ -394,14 +401,27 @@ public partial class MainViewModel
                 CoolBoostSupported = _coolBoostSupported,
                 CoolBoostEnabled = _coolBoostSupported ? _coolBoostEnabled : null,
                 NativeFanTableSupported = _hw.IsNativeFanTableSupported,
+                ZeroRpmSupported = caps?.ZeroRpmSupported == true,
+                BelowFactorySupported = caps?.BelowFactorySupported == true,
+                AbsoluteRpmSupported = caps?.AbsoluteRpmSupported == true,
+                HybridAbsoluteSoftwareSupported = caps?.HybridAbsoluteSoftwareSupported == true && IsSoftwareHybridAbsoluteSupported,
+                MinContinuousCpuRpm = caps?.MinContinuousCpuRpm,
+                MinContinuousGpuRpm = caps?.MinContinuousGpuRpm,
+                SelectableMinCpuRpm = caps?.SelectableMinRpm(gpu: false) ?? 0,
+                SelectableMinGpuRpm = caps?.SelectableMinRpm(gpu: true) ?? 0,
                 ActiveBoostTransport = transport,
                 LiveTableMatchesFactory = _liveTableMatchesFactory,
-                NativeRestorationStatus = restoreStatus
+                NativeRestorationStatus = restoreStatus,
+                FirmwareCapabilityNotes = caps?.Notes ?? ""
             };
         }
     }
 
+    public FanHardwareCapabilities? GetVerifiedFanHardwareCapabilities() =>
+        FanHardwareCapabilities.TryGetVerified(_cachedFanIdentity ?? GetFanReferenceResolution().Identity);
+
     private bool _nativeEcTableApplied;
+    private bool _hybridAbsoluteBaselineActive;
     private byte _nativeEcTableMode = 0xFF;
     private bool _liveTableMatchesFactory = true;
     private string _lastNativeRestoreStatus = "Factory default";
@@ -414,14 +434,18 @@ public partial class MainViewModel
         {
             // Mode already switched in firmware; EC reloaded the new mode's ROM table.
             _nativeEcTableApplied = false;
+            _hybridAbsoluteBaselineActive = false;
             _nativeEcTableMode = 0xFF;
             _liveTableMatchesFactory = true;
             _lastNativeRestoreStatus = "Mode switched (EC reloaded ROM)";
             return true;
         }
+        // Leave Custom boost (Software hybrid) so FANM returns to Auto before factory table restore.
+        _ = _hw.SetFanMode(0, 0);
         if (_hw.TryRestoreNativeEcFactoryTable(mode, GetFanReferenceResolution().VariantBit, out string detail))
         {
             _nativeEcTableApplied = false;
+            _hybridAbsoluteBaselineActive = false;
             _nativeEcTableMode = 0xFF;
             _liveTableMatchesFactory = true;
             _lastNativeRestoreStatus = "Restored to factory";
@@ -536,6 +560,10 @@ public partial class MainViewModel
         get { lock (_fanControlGate) return !_fanOverrideActive ? null : _sentMaxFanMode ? 100 : _sentGpuFan; }
     }
     public bool IsNativeFanTableSupported => _hw.IsNativeFanTableSupported;
+    public bool IsDirectEcBoostSupported => _hw.IsDirectEcBoostSupported;
+    /// <summary>Software Custom can use a zero-RPM EC baseline + Direct EC Boost for absolute 0..Max RPM curves.</summary>
+    public bool IsSoftwareHybridAbsoluteSupported =>
+        _hw.IsDirectEcBoostSupported && _hw.IsNativeFanTableSupported;
 
     public FanCurveProfile LoadFanProfile(byte mode) =>
         FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
@@ -624,6 +652,7 @@ public partial class MainViewModel
                         return;
                     }
                     _nativeEcTableApplied = true;
+                    _hybridAbsoluteBaselineActive = false;
                     _nativeEcTableMode = mode;
                     _liveTableMatchesFactory = false;
                     _lastNativeRestoreStatus = "Modified live table active";
@@ -636,7 +665,47 @@ public partial class MainViewModel
                 }
                 return;
             }
-            if (!TryRestoreFactoryFanTableIfOwned(mode)) { FanWriteFailed(); return; }
+            bool softwareHybridAbsolute =
+                _runningFanProfile.ControlMode == FanControlMode.Custom &&
+                !_runningFanProfile.UseSlider &&
+                IsSoftwareHybridAbsoluteSupported;
+
+            if (softwareHybridAbsolute)
+            {
+                if (!_nativeEcTableApplied || !_hybridAbsoluteBaselineActive || _nativeEcTableMode != mode)
+                {
+                    var factoryForBaseline = TryGetFactoryFanTable(mode);
+                    if (factoryForBaseline is null)
+                    {
+                        FanWriteFailed();
+                        return;
+                    }
+                    // Ensure Auto FANM for table write, then Custom boost owns absolute RPM via Direct EC.
+                    if (!_hw.SetFanMode(0, 0))
+                    {
+                        FanWriteFailed();
+                        return;
+                    }
+                    byte[] hybrid = NativeEcFanTableController.BuildAbsoluteHybridBaseline(factoryForBaseline);
+                    if (!_hw.TryApplyNativeEcFanTable(mode, hybrid, out _))
+                    {
+                        FanWriteFailed();
+                        return;
+                    }
+                    _nativeEcTableApplied = true;
+                    _hybridAbsoluteBaselineActive = true;
+                    _nativeEcTableMode = mode;
+                    _liveTableMatchesFactory = false;
+                    _lastNativeRestoreStatus = "Hybrid absolute baseline active";
+                    _sentCpuFan = _sentGpuFan = null;
+                }
+            }
+            else if (!TryRestoreFactoryFanTableIfOwned(mode))
+            {
+                FanWriteFailed();
+                return;
+            }
+
             if (_runningFanProfile.ControlMode == FanControlMode.Custom && _runningFanProfile.UseSlider)
             {
                 int manualCpu = Math.Clamp(_runningFanProfile.ManualCpuBoostPercent, 0, 100);
@@ -671,7 +740,8 @@ public partial class MainViewModel
                 gpuTemp,
                 _runningFanProfile,
                 factoryTable,
-                Environment.TickCount64);
+                Environment.TickCount64,
+                absoluteOfMaxRpm: softwareHybridAbsolute);
             _fanControllerState = FanControllerState.Following;
             if (_sentCpuFan == cpu && _sentGpuFan == gpu) return;
             _fanOverrideActive = true;

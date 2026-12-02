@@ -118,102 +118,75 @@
                         </StackPanel>
 
                         <StackPanel x:Name="NativeEcEditor" Visibility="Collapsed">
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,4">
-                                <Line X1="0" Y1="6" X2="14" Y2="6" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.5" StrokeDashArray="3,2" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                <TextBlock Text="{loc:Translate Factory}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" Margin="0,0,12,0" VerticalAlignment="Center"/>
-                                <Line X1="0" Y1="6" X2="14" Y2="6" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                <TextBlock Text="{loc:Translate Custom}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
-                            </StackPanel>
-                            <controls:WpfFanCurveControl x:Name="NativeUnifiedCurve" Height="195" IsLinearCurve="False" UseRpmMode="False" Margin="0,0,0,6"/>
-                            <Grid Margin="0,0,0,4">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="Auto"/>
-                                </Grid.ColumnDefinitions>
-                                <controls:SettingValueRow x:Name="NativeUnifiedTempRow" Grid.Column="0" Title="{loc:Translate Temp}" Minimum="30" Maximum="105" Unit="&#xB0;C" ValueCommitted="NativeUnifiedField_Committed" Margin="0,0,8,0" AutomationProperties.AutomationId="Fans.NativeUnifiedTempRow"/>
-                                <Button x:Name="RemoveNativePointButton" Grid.Column="1" Content="{loc:Translate Remove_Point}" Click="RemoveNativePoint_Click"
-                                        Style="{DynamicResource WindowFooterButtonStyle}" Height="28" Padding="10,0" Margin="0" VerticalAlignment="Center"
-                                        IsEnabled="False" AutomationProperties.AutomationId="Fans.RemoveNativePointButton"/>
-                            </Grid>
-                            <controls:SettingValueRow x:Name="NativeUnifiedPercentRow" Title="{loc:Translate Native_Unified_Speed}" Minimum="0" Maximum="100" Unit="%" ValueCommitted="NativeUnifiedField_Committed" AutomationProperties.AutomationId="Fans.NativeUnifiedPercentRow"/>
-                            <UniformGrid Columns="2" Margin="0,2,0,8">
-                                <Border Background="{DynamicResource ElevatedCardBgBrush}" CornerRadius="6" Padding="8,5" Margin="0,0,4,0">
-                                    <StackPanel>
-                                        <TextBlock Text="{loc:Translate Native_Cpu_Target}" FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                        <TextBlock x:Name="TextNativeCpuTargetRpm" Text="—" Style="{StaticResource TelemetryValueTextStyle}"/>
-                                    </StackPanel>
-                                </Border>
-                                <Border Background="{DynamicResource ElevatedCardBgBrush}" CornerRadius="6" Padding="8,5" Margin="4,0,0,0">
-                                    <StackPanel>
-                                        <TextBlock Text="{loc:Translate Native_Gpu_Target}" FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}"/>
-                                        <TextBlock x:Name="TextNativeGpuTargetRpm" Text="—" Style="{StaticResource TelemetryValueTextStyle}"/>
-                                    </StackPanel>
-                                </Border>
-                            </UniformGrid>
-                            <StackPanel Margin="{StaticResource StandardRowMargin}">
-                                <Grid Margin="0,0,0,4">
-                                    <TextBlock Text="{loc:Translate Temperature_Hysteresis}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
-                                    <TextBlock x:Name="NativeGlobalHystText" Text="3°C" Style="{DynamicResource SettingValueStyle}"/>
-                                </Grid>
-                                <Slider x:Name="NativeGlobalHystSlider" Minimum="0" Maximum="10" SmallChange="1" LargeChange="2"
-                                        TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                                        ValueChanged="NativeGlobalHystSlider_ValueChanged" AutomationProperties.AutomationId="Fans.NativeGlobalHystSlider"/>
-                            </StackPanel>
-                            <controls:SettingSwitchRow x:Name="NativeGlobalImmediateSwitch" Title="{loc:Translate Native_Immediate_Transition}" InputAutomationId="Fans.NativeGlobalImmediateSwitch"/>
-                            <controls:SettingValueRow x:Name="NativeGlobalTransitionRow" Title="{loc:Translate Native_Transition_Delay}" Minimum="1" Maximum="254" Unit="s" ValueCommitted="NativeGlobalTransitionRow_Committed" AutomationProperties.AutomationId="Fans.NativeGlobalTransitionRow"/>
-                            <controls:SettingSwitchRow x:Name="NativeGlobalFilterSwitch" Title="{loc:Translate Native_Temp_Filtering}" InputAutomationId="Fans.NativeGlobalFilterSwitch"/>
-
-                            <Expander x:Name="ExpanderNativeAdvanced" Header="{loc:Translate Advanced_Settings}" IsExpanded="False" Margin="0,6,0,0" AutomationProperties.AutomationId="Fans.ExpanderNativeAdvanced">
-                                <StackPanel Margin="0,6,0,0">
-                                    <controls:WpfFanCurveControl x:Name="NativeCurvePreview" Height="180" IsLinearCurve="False" UseRpmMode="True" IsHitTestVisible="False" Margin="0,0,0,6"/>
-                                    <TextBlock x:Name="TextNativeActiveStage"
-                                               FontSize="{DynamicResource FontSizeCaption}"
-                                               Foreground="{DynamicResource AccentBrush}"
-                                               FontWeight="SemiBold"
-                                               Margin="0,0,0,2"/>
-                                    <TextBlock Text="{loc:Translate Native_Coupled_Note}"
-                                               FontSize="{DynamicResource FontSizeCaption}"
-                                               Foreground="{DynamicResource TextSecondaryBrush}"
-                                               TextWrapping="Wrap"
-                                               Margin="0,0,0,8"/>
-                                    <ListBox x:Name="NativeStageList"
-                                             MaxHeight="170"
-                                             Margin="0,0,0,8"
-                                             Background="Transparent"
-                                             BorderBrush="{DynamicResource BorderSecondBrush}"
-                                             BorderThickness="1"
-                                             SelectionChanged="NativeStageList_SelectionChanged"
-                                             AutomationProperties.AutomationId="Fans.NativeStageList">
-                                        <ListBox.ItemTemplate>
-                                            <DataTemplate>
-                                                <Grid Margin="2,2">
-                                                    <Grid.ColumnDefinitions>
-                                                        <ColumnDefinition Width="72"/>
-                                                        <ColumnDefinition Width="82"/>
-                                                        <ColumnDefinition Width="82"/>
-                                                        <ColumnDefinition Width="78"/>
-                                                        <ColumnDefinition Width="78"/>
-                                                    </Grid.ColumnDefinitions>
-                                                    <TextBlock Grid.Column="0" Text="{Binding StageLabel}" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                                    <TextBlock Grid.Column="1" Text="{Binding CpuThresholds}" VerticalAlignment="Center"/>
-                                                    <TextBlock Grid.Column="2" Text="{Binding GpuThresholds}" VerticalAlignment="Center"/>
-                                                    <TextBlock Grid.Column="3" Text="{Binding CpuRpmText}" TextAlignment="Right" VerticalAlignment="Center"/>
-                                                    <TextBlock Grid.Column="4" Text="{Binding GpuRpmText}" TextAlignment="Right" VerticalAlignment="Center"/>
-                                                </Grid>
-                                            </DataTemplate>
-                                        </ListBox.ItemTemplate>
-                                    </ListBox>
-                                    <controls:SettingValueRow x:Name="NativeCpuRiseRow" Title="{loc:Translate Native_Cpu_Rise}" Minimum="0" Maximum="127" Unit="°C" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuRiseRow"/>
-                                    <controls:SettingValueRow x:Name="NativeCpuFallRow" Title="{loc:Translate Native_Cpu_Fall}" Minimum="0" Maximum="127" Unit="°C" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuFallRow"/>
-                                    <controls:SettingValueRow x:Name="NativeGpuRiseRow" Title="{loc:Translate Native_Gpu_Rise}" Minimum="0" Maximum="127" Unit="°C" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuRiseRow"/>
-                                    <controls:SettingValueRow x:Name="NativeGpuFallRow" Title="{loc:Translate Native_Gpu_Fall}" Minimum="0" Maximum="127" Unit="°C" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuFallRow"/>
-                                    <controls:SettingValueRow x:Name="NativeCpuRpmRow" Title="{loc:Translate Native_Cpu_Rpm}" Minimum="0" Maximum="6800" Unit="RPM" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuRpmRow"/>
-                                    <controls:SettingValueRow x:Name="NativeGpuRpmRow" Title="{loc:Translate Native_Gpu_Rpm}" Minimum="0" Maximum="6400" Unit="RPM" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuRpmRow"/>
-                                    <controls:SettingSwitchRow x:Name="NativeImmediateSwitch" Title="{loc:Translate Native_Immediate_Transition}" InputAutomationId="Fans.NativeImmediateSwitch"/>
-                                    <controls:SettingValueRow x:Name="NativeTransitionRow" Title="{loc:Translate Native_Transition_Delay}" Minimum="1" Maximum="254" Unit="s" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeTransitionRow"/>
-                                    <controls:SettingSwitchRow x:Name="NativeFilterSwitch" Title="{loc:Translate Native_Temp_Filtering}" InputAutomationId="Fans.NativeFilterSwitch"/>
+                            <StackPanel.Resources>
+                                <Thickness x:Key="StandardRowMargin">0</Thickness>
+                            </StackPanel.Resources>
+                            <DockPanel Margin="0,0,0,4">
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                    <RadioButton x:Name="NativeCpuAxis" Content="CPU" IsChecked="True" GroupName="FirmwareAxis"
+                                                 Style="{StaticResource SegmentedTabRadioStyle}" Checked="NativeAxis_Changed"/>
+                                    <RadioButton x:Name="NativeGpuAxis" Content="GPU" GroupName="FirmwareAxis"
+                                                 Style="{StaticResource SegmentedTabRadioStyle}" Checked="NativeAxis_Changed"/>
                                 </StackPanel>
-                            </Expander>
+                                <TextBlock Text="{loc:Translate Firmware_Temperature_Reference}" VerticalAlignment="Center"
+                                           Style="{DynamicResource SettingLabelStyle}"/>
+                            </DockPanel>
+                            <controls:NativeFanStageGraph x:Name="NativeStageGraph" Height="150"
+                                                          AutomationProperties.Name="{loc:Translate Fan_Method_NativeEc}"/>
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock x:Name="NativePointCount" DockPanel.Dock="Right" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                <StackPanel Orientation="Horizontal">
+                                    <TextBlock Text="● CPU" Foreground="{DynamicResource AccentBrush}" Margin="0,0,12,0"/>
+                                    <TextBlock Text="■ GPU" Foreground="{DynamicResource WarningTextBrush}" Margin="0,0,12,0"/>
+                                    <TextBlock Text="{loc:Translate Factory}" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    <Line X2="14" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="2" StrokeDashArray="2,2" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <UniformGrid Columns="2">
+                                <controls:SettingValueRow x:Name="NativeCpuTemperatureRow" Title="{loc:Translate Native_Cpu_Rise}" Minimum="0" Maximum="127" Unit="°C"
+                                                         ValueCommitted="NativeStageField_Committed" Margin="0,0,12,4"/>
+                                <controls:SettingValueRow x:Name="NativeGpuTemperatureRow" Title="{loc:Translate Native_Gpu_Rise}" Minimum="0" Maximum="127" Unit="°C"
+                                                         ValueCommitted="NativeStageField_Committed" Margin="0,0,0,4"/>
+                                <controls:SettingValueRow x:Name="NativeCpuTargetRow" Title="{loc:Translate Native_Cpu_Rpm}" Minimum="0" Unit="RPM"
+                                                         ValueCommitted="NativeStageField_Committed" Margin="0,0,12,4"/>
+                                <controls:SettingValueRow x:Name="NativeGpuTargetRow" Title="{loc:Translate Native_Gpu_Rpm}" Minimum="0" Unit="RPM"
+                                                         ValueCommitted="NativeStageField_Committed" Margin="0,0,0,4"/>
+                            </UniformGrid>
+                            <DockPanel Margin="0,0,0,6">
+                                <Button x:Name="RemoveNativePointButton" DockPanel.Dock="Right" Click="RemoveNativePoint_Click"
+                                        Content="{loc:Translate Remove_Point}" Style="{DynamicResource WindowFooterButtonStyle}"
+                                        Height="28" Padding="10,0" Margin="0" AutomationProperties.AutomationId="Fans.RemoveNativePointButton"/>
+                                <CheckBox x:Name="NativeLinkedTargets" IsChecked="True" Content="{loc:Translate Firmware_Link_Fans}"
+                                          VerticalAlignment="Center" AutomationProperties.AutomationId="Fans.LinkFirmwareFans"/>
+                            </DockPanel>
+                            <UniformGrid Columns="2">
+                                <StackPanel Margin="0,0,8,4">
+                                    <Grid Margin="0,0,0,4">
+                                        <TextBlock Text="{loc:Translate Temperature_Hysteresis}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
+                                        <TextBlock x:Name="NativeGlobalHystText" Text="3°C" Style="{DynamicResource SettingValueStyle}"/>
+                                    </Grid>
+                                    <Slider x:Name="NativeGlobalHystSlider" Minimum="0" Maximum="10" SmallChange="1" LargeChange="2"
+                                            TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                            ValueChanged="NativeGlobalHystSlider_ValueChanged" AutomationProperties.Name="{loc:Translate Temperature_Hysteresis}" AutomationProperties.AutomationId="Fans.NativeGlobalHystSlider"/>
+                                </StackPanel>
+                                <StackPanel Margin="0,0,8,4">
+                                    <Grid Margin="0,0,0,4">
+                                        <TextBlock Text="{loc:Translate Native_Transition_Delay}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
+                                        <TextBlock x:Name="NativeTransitionDelayText" Text="{loc:Translate Off}" Style="{DynamicResource SettingValueStyle}"/>
+                                    </Grid>
+                                    <Slider x:Name="NativeTransitionDelaySlider" Minimum="0" Maximum="5" SmallChange="1" LargeChange="1"
+                                            TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                            ValueChanged="NativeTransitionDelaySlider_ValueChanged" AutomationProperties.Name="{loc:Translate Native_Transition_Delay}" AutomationProperties.AutomationId="Fans.NativeTransitionDelaySlider"/>
+                                </StackPanel>
+                            </UniformGrid>
+                            <Button x:Name="OpenNativeAdvancedButton" Click="OpenNativeAdvanced_Click" Margin="0,6,0,0"
+                                    Style="{DynamicResource WindowFooterButtonStyle}" Height="34" HorizontalAlignment="Stretch"
+                                    AutomationProperties.AutomationId="Fans.OpenNativeAdvancedButton">
+                                <DockPanel Margin="4,0">
+                                    <controls:ThemedIcon DockPanel.Dock="Right" Data="{StaticResource Lucide.ChevronRight}" Width="14" Height="14" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{loc:Translate Advanced_Stage_Editor}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </Button>
                         </StackPanel>
                     </StackPanel>
                 </Border>
@@ -256,7 +229,7 @@
                                         <TextBlock Text="{loc:Translate Fan_Speed_Decrease_Delay}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
                                         <TextBlock x:Name="DecreaseDelayValueText" Text="{loc:Translate Off}" Style="{DynamicResource SettingValueStyle}"/>
                                     </Grid>
-                                    <Slider x:Name="DecreaseDelaySlider" Minimum="0" Maximum="30" SmallChange="1" LargeChange="5"
+                                    <Slider x:Name="DecreaseDelaySlider" Minimum="0" Maximum="5" SmallChange="1" LargeChange="1"
                                             TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
                                             ValueChanged="DecreaseDelaySlider_ValueChanged" AutomationProperties.AutomationId="Fans.DecreaseDelaySlider"/>
                                 </StackPanel>

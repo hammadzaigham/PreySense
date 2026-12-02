@@ -53,14 +53,10 @@ public partial class FanCurveWindow : Window
     public FanCurveWindow()
     {
         InitializeComponent();
-        NativeFilterSwitch.InnerSwitch.Click += NativeFilterSwitch_Changed;
-        NativeImmediateSwitch.InnerSwitch.Click += NativeImmediateSwitch_Changed;
-        NativeGlobalImmediateSwitch.InnerSwitch.Click += NativeGlobalImmediateSwitch_Changed;
-        NativeGlobalFilterSwitch.InnerSwitch.Click += NativeGlobalFilterSwitch_Changed;
-        NativeUnifiedCurve.Edited += (_, _) => OnNativeUnifiedCurveEdited();
-        NativeUnifiedCurve.SelectionChanged += (_, _) => SyncNativeUnifiedSelection();
-        NativeUnifiedCurve.PointAddRequested += (_, pt) => AddNativeUnifiedPoint(pt.TempC, pt.Value);
-        NativeUnifiedCurve.PointRemoveRequested += (_, index) => RemoveNativeUnifiedPoint(index);
+        NativeStageGraph.StageSelected += SelectNativeStage;
+        NativeStageGraph.StageAdded += AddNativeStage;
+        NativeStageGraph.StageRemoved += RemoveNativeStage;
+        NativeStageGraph.StageDragged += DragNativeStage;
         _fanTelemetry.SnapshotAvailable += OnFanWindowSnapshot;
         DataContextChanged += (_, _) =>
         {
@@ -164,13 +160,11 @@ public partial class FanCurveWindow : Window
         bool isNative = nativeSupported && _profile.CustomMethod == CustomFanControlMethod.NativeEc;
         if (SoftwareMethodOption is not null) SoftwareMethodOption.IsChecked = !isNative;
         if (NativeEcMethodOption is not null) NativeEcMethodOption.IsChecked = isNative;
-        _profile.NativeStages ??= FanCurveProfile.CreateDefaultNativeStages(ActiveFactoryTable);
-        _profile.UnifiedNativePoints ??= FanCurveProfile.CreateDefaultUnifiedNativePoints(ActiveFactoryTable);
+        EnsureNativeAuthoritativeTable();
         Curve.SelectedIndex = _profile.GetPoints(_gpu).Count > 0 ? 0 : -1;
-        NativeUnifiedCurve.SelectedIndex = _profile.UnifiedNativePoints.Count > 0 ? 0 : -1;
+        _selectedNativeStage = 1;
         SyncManualSlider();
         SyncSoftwareCurveSettings();
-        SyncNativeUnifiedEditor();
         SyncNativeStageEditor();
         _loading = false;
         UpdateEditor();
@@ -190,8 +184,9 @@ public partial class FanCurveWindow : Window
         }
         if (DecreaseDelaySlider is not null)
         {
+            // Preserve saved values above the simple-editor ceiling until the user edits the slider.
             int delay = Math.Clamp(_profile.DecreaseDelaySeconds, 0, FanCurveProfile.MaxDecreaseDelaySeconds);
-            DecreaseDelaySlider.Value = delay;
+            DecreaseDelaySlider.Value = Math.Min(delay, FanCurveProfile.UiMaxDecreaseDelaySeconds);
             if (DecreaseDelayValueText is not null)
                 DecreaseDelayValueText.Text = delay == 0 ? LocalizationService.Get("Off") : $"{delay}s";
         }
@@ -199,6 +194,10 @@ public partial class FanCurveWindow : Window
 
     private FactoryFanTable? ActiveFactoryTable =>
         Vm?.TryGetFactoryFanTable(_mode);
+
+    private bool UseSoftwareHybridAbsolute =>
+        _profile.CustomMethod != CustomFanControlMethod.NativeEc
+        && Vm?.IsSoftwareHybridAbsoluteSupported == true;
 
     internal static (int[] StageIndices, int[] Temperatures, int[] BoostPercents, int LeadInBoost)
         BuildGraph(FanStage[] stages, bool gpu)
@@ -257,10 +256,15 @@ public partial class FanCurveWindow : Window
 
         if (ActiveFactoryTable is { } table)
         {
+            bool absolute = UseSoftwareHybridAbsolute;
             _graphValues = new int[points.Count];
             for (int i = 0; i < points.Count; i++)
-                _graphValues[i] = table.EstimateTargetRpmAtTemperature(_temperatureLabels[i], _graphBoosts[i], _gpu);
-            _leadInValue = table.FactoryTargetRpm(0, _gpu);
+            {
+                _graphValues[i] = absolute
+                    ? table.EstimateAbsoluteTargetRpm(_graphBoosts[i], _gpu)
+                    : table.EstimateTargetRpmAtTemperature(_temperatureLabels[i], _graphBoosts[i], _gpu);
+            }
+            _leadInValue = absolute ? 0 : table.FactoryTargetRpm(0, _gpu);
         }
         else
         {
@@ -275,7 +279,9 @@ public partial class FanCurveWindow : Window
         RebuildVisibleStages();
         var table = ActiveFactoryTable;
         bool useRpm = table is not null;
+        bool absolute = UseSoftwareHybridAbsolute;
         Curve.UseRpmMode = useRpm;
+        Curve.RestrictBelowFactory = useRpm && !absolute;
         Curve.IsLinearCurve = _profile.InterpolationMode == FanCurveInterpolationMode.Linear;
         if (CurveLegendRow is not null)
             CurveLegendRow.Visibility = useRpm ? Visibility.Visible : Visibility.Collapsed;
@@ -298,7 +304,8 @@ public partial class FanCurveWindow : Window
             Curve.FactoryRpms = fRpms.ToArray();
             var profileSnapshot = _profile;
             bool isGpu = _gpu;
-            Curve.RpmEvaluator = t => FanCurveFollower.EvaluateTargetRpmAtTemperature(profileSnapshot, t, isGpu, table);
+            bool absoluteSnapshot = absolute;
+            Curve.RpmEvaluator = t => FanCurveFollower.EvaluateTargetRpmAtTemperature(profileSnapshot, t, isGpu, table, absoluteSnapshot);
         }
         else
         {
@@ -336,8 +343,13 @@ public partial class FanCurveWindow : Window
         int[] boosts = new int[_graphValues.Length];
         if (ActiveFactoryTable is { } table)
         {
+            bool absolute = UseSoftwareHybridAbsolute;
             for (int i = 0; i < _graphValues.Length && i < _temperatureLabels.Length; i++)
-                boosts[i] = table.EstimateBoostPercentAtTemperature(_temperatureLabels[i], _graphValues[i], _gpu);
+            {
+                boosts[i] = absolute
+                    ? table.EstimateAbsoluteBoostPercent(_graphValues[i], _gpu)
+                    : table.EstimateBoostPercentAtTemperature(_temperatureLabels[i], _graphValues[i], _gpu);
+            }
         }
         else
         {
@@ -370,7 +382,9 @@ public partial class FanCurveWindow : Window
         }
 
         int boost = ActiveFactoryTable is { } table
-            ? table.EstimateBoostPercentAtTemperature(tempC, requestedValue, _gpu)
+            ? (UseSoftwareHybridAbsolute
+                ? table.EstimateAbsoluteBoostPercent(requestedValue, _gpu)
+                : table.EstimateBoostPercentAtTemperature(tempC, requestedValue, _gpu))
             : Math.Clamp(requestedValue, 0, 100);
 
         current.Add(new FanControlPoint { TempC = tempC, BoostPercent = boost });
@@ -426,11 +440,17 @@ public partial class FanCurveWindow : Window
                 RowTemp.Value = firstTemp;
                 if (table is not null)
                 {
+                    bool absolute = UseSoftwareHybridAbsolute;
                     var (fRpm, mRpm) = table.GetSelectableRpmRange(firstTemp, _gpu);
-                    int tRpm = _graphValues.Length > 0 ? _graphValues[0] : table.EstimateTargetRpmAtTemperature(firstTemp, points[0].BoostPercent, _gpu);
-                    RowDuty.Minimum = fRpm;
+                    int minRpm = absolute ? 0 : fRpm;
+                    int tRpm = _graphValues.Length > 0
+                        ? _graphValues[0]
+                        : (absolute
+                            ? table.EstimateAbsoluteTargetRpm(points[0].BoostPercent, _gpu)
+                            : table.EstimateTargetRpmAtTemperature(firstTemp, points[0].BoostPercent, _gpu));
+                    RowDuty.Minimum = minRpm;
                     RowDuty.Maximum = mRpm;
-                    RowDuty.Value = Math.Clamp(tRpm, fRpm, mRpm);
+                    RowDuty.Value = Math.Clamp(tRpm, minRpm, mRpm);
                 }
                 else
                 {
@@ -461,15 +481,19 @@ public partial class FanCurveWindow : Window
 
         if (table is not null)
         {
+            bool absolute = UseSoftwareHybridAbsolute;
             var (factoryRpm, maxRpm) = table.GetSelectableRpmRange(celsius, _gpu);
+            int minRpm = absolute ? 0 : factoryRpm;
             int targetRpm = visible < _graphValues.Length
                 ? _graphValues[visible]
-                : table.EstimateTargetRpmAtTemperature(celsius, point.BoostPercent, _gpu);
+                : (absolute
+                    ? table.EstimateAbsoluteTargetRpm(point.BoostPercent, _gpu)
+                    : table.EstimateTargetRpmAtTemperature(celsius, point.BoostPercent, _gpu));
             RowDuty.Title = LocalizationService.Get("Target_RPM");
             RowDuty.Unit = "RPM";
-            RowDuty.Minimum = factoryRpm;
+            RowDuty.Minimum = minRpm;
             RowDuty.Maximum = maxRpm;
-            RowDuty.Value = Math.Clamp(targetRpm, factoryRpm, maxRpm);
+            RowDuty.Value = Math.Clamp(targetRpm, minRpm, maxRpm);
         }
         else
         {
@@ -716,8 +740,6 @@ public partial class FanCurveWindow : Window
         SyncManualSlider();
         _loading = false;
         SyncCurve();
-        if (_profile.NativeStages is { } stages)
-            UpdateNativePreviewGraph(stages);
         Motion.PlayReveal(Curve);
     }
 
@@ -744,7 +766,7 @@ public partial class FanCurveWindow : Window
 
     private void DecreaseDelaySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        int delay = Math.Clamp((int)Math.Round(e.NewValue), 0, FanCurveProfile.MaxDecreaseDelaySeconds);
+        int delay = Math.Clamp((int)Math.Round(e.NewValue), 0, FanCurveProfile.UiMaxDecreaseDelaySeconds);
         if (DecreaseDelayValueText is not null)
             DecreaseDelayValueText.Text = delay == 0 ? LocalizationService.Get("Off") : $"{delay}s";
         if (_loading || _applying) return;
@@ -761,20 +783,9 @@ public partial class FanCurveWindow : Window
         defaultProfile.CustomMethod = _profile.CustomMethod;
         if (defaultProfile.CustomMethod == CustomFanControlMethod.NativeEc)
         {
-            defaultProfile.UnifiedNativePoints = FanCurveProfile.CreateDefaultUnifiedNativePoints(factory);
-            defaultProfile.NativeLeadInPercent = 0;
-            defaultProfile.NativeHysteresisCelsius = FanCurveProfile.DefaultHysteresisCelsius;
-            defaultProfile.NativeTransitionCounter = 0xFF;
-            defaultProfile.NativeFilterEnabled = true;
-            defaultProfile.NativeStages = factory is null
-                ? FanCurveProfile.CreateDefaultNativeStages(null)
-                : NativeEcFanTableController.CompileUnifiedCurve(
-                    defaultProfile.UnifiedNativePoints,
-                    defaultProfile.NativeLeadInPercent,
-                    defaultProfile.NativeHysteresisCelsius,
-                    defaultProfile.NativeTransitionCounter,
-                    defaultProfile.NativeFilterEnabled,
-                    factory);
+            defaultProfile.NativeStages = FanCurveProfile.CreateDefaultNativeStages(factory);
+            if (factory is not null && defaultProfile.NativeStages.Count > 0)
+                defaultProfile.NativeTransitionCounter = defaultProfile.NativeStages[0].TransitionCounter;
         }
         _drafts[_mode] = defaultProfile;
         LoadProfile();
@@ -828,16 +839,7 @@ public partial class FanCurveWindow : Window
         if (_applying) return;
         RowTemp.CommitText();
         RowDuty.CommitText();
-        NativeCpuRiseRow?.CommitText();
-        NativeCpuFallRow?.CommitText();
-        NativeGpuRiseRow?.CommitText();
-        NativeGpuFallRow?.CommitText();
-        NativeCpuRpmRow?.CommitText();
-        NativeGpuRpmRow?.CommitText();
-        NativeTransitionRow?.CommitText();
-        NativeUnifiedTempRow?.CommitText();
-        NativeUnifiedPercentRow?.CommitText();
-        NativeGlobalTransitionRow?.CommitText();
+        CommitNativeFields();
         SetApplying(true);
         try { await SaveAllAsync(); }
         catch (Exception ex) { ReportFailure(ex); }
@@ -852,335 +854,11 @@ public partial class FanCurveWindow : Window
             : CustomFanControlMethod.Software;
         if (_profile.CustomMethod == CustomFanControlMethod.NativeEc)
         {
-            _profile.UnifiedNativePoints ??= FanCurveProfile.CreateDefaultUnifiedNativePoints(ActiveFactoryTable);
-            if (_profile.NativeStages is null || _profile.NativeStages.Count == 0)
-                RecompileUnifiedToNativeStages();
-            else
-                SyncNativeStageEditor();
-            SyncNativeUnifiedEditor();
+            EnsureNativeAuthoritativeTable();
+            SyncNativeStageEditor();
         }
         SaveDraft();
         UpdateEditor();
-    }
-
-    private void SyncNativeUnifiedEditor()
-    {
-        if (NativeUnifiedCurve is null) return;
-        var pts = _profile.UnifiedNativePoints ??= FanCurveProfile.CreateDefaultUnifiedNativePoints(ActiveFactoryTable);
-        bool wasLoading = _loading;
-        _loading = true;
-        NativeUnifiedCurve.Temperatures = pts.Select(p => p.TempC).ToArray();
-        NativeUnifiedCurve.Values = pts.Select(p => p.BoostPercent).ToArray();
-        NativeUnifiedCurve.LeadInDuty = _profile.NativeLeadInPercent;
-        ApplyNativeFactoryReferenceOverlay();
-        if (NativeUnifiedCurve.SelectedIndex < 0 || NativeUnifiedCurve.SelectedIndex >= pts.Count)
-            NativeUnifiedCurve.SelectedIndex = pts.Count > 0 ? 0 : -1;
-        NativeUnifiedCurve.InvalidateVisual();
-
-        int hyst = Math.Clamp(_profile.NativeHysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
-        NativeGlobalHystSlider.Value = hyst;
-        NativeGlobalHystText.Text = $"{hyst}°C";
-        bool immediate = _profile.NativeTransitionCounter >= 0xFF;
-        NativeGlobalImmediateSwitch.IsChecked = immediate;
-        NativeGlobalTransitionRow.IsEnabled = !immediate;
-        NativeGlobalTransitionRow.Value = immediate ? 1 : Math.Clamp(_profile.NativeTransitionCounter, 1, 254);
-        NativeGlobalFilterSwitch.IsChecked = _profile.NativeFilterEnabled;
-        SyncNativeUnifiedSelection();
-        _loading = wasLoading;
-    }
-
-    private void ApplyNativeFactoryReferenceOverlay()
-    {
-        if (NativeUnifiedCurve is null) return;
-        var factory = ActiveFactoryTable;
-        if (factory is null || factory.MaxCpuRpm <= 0)
-        {
-            NativeUnifiedCurve.FactoryTemperatures = Array.Empty<int>();
-            NativeUnifiedCurve.FactoryRpms = Array.Empty<int>();
-            NativeUnifiedCurve.LeadInFactoryRpm = null;
-            return;
-        }
-
-        var fTemps = new List<int>();
-        var fPercents = new List<int>();
-        int leadPct = Math.Clamp((int)Math.Round(factory.Stages[0].CpuTargetRpm * 100.0 / factory.MaxCpuRpm), 0, 100);
-        for (int i = 0; i < factory.Stages.Count - 1; i++)
-        {
-            int rise = factory.Stages[i].CpuRiseC;
-            if (rise >= FactoryFanReference.DisabledTransitionCelsius) break;
-            int nextRpm = factory.Stages[i + 1].CpuTargetRpm;
-            int pct = Math.Clamp((int)Math.Round(nextRpm * 100.0 / factory.MaxCpuRpm), 0, 100);
-            fTemps.Add(Math.Clamp(rise, WpfFanCurveControl.MinCelsius, WpfFanCurveControl.MaxCelsius));
-            fPercents.Add(pct);
-        }
-        NativeUnifiedCurve.LeadInFactoryRpm = leadPct;
-        NativeUnifiedCurve.FactoryTemperatures = fTemps.ToArray();
-        NativeUnifiedCurve.FactoryRpms = fPercents.ToArray();
-    }
-
-    private void SyncNativeUnifiedSelection()
-    {
-        if (NativeUnifiedCurve is null || _profile.UnifiedNativePoints is not { } pts) return;
-        int idx = NativeUnifiedCurve.SelectedIndex;
-        bool hasSel = idx >= 0 && idx < pts.Count;
-        RemoveNativePointButton.IsEnabled = hasSel && pts.Count > 1;
-        bool wasLoading = _loading;
-        _loading = true;
-        if (hasSel)
-        {
-            var pt = pts[idx];
-            NativeUnifiedTempRow.IsEnabled = true;
-            NativeUnifiedPercentRow.IsEnabled = true;
-            NativeUnifiedTempRow.Value = pt.TempC;
-            NativeUnifiedPercentRow.Value = pt.BoostPercent;
-            UpdateNativeUnifiedRpmReadout(pt.BoostPercent);
-        }
-        else if (pts.Count > 0)
-        {
-            NativeUnifiedTempRow.IsEnabled = false;
-            NativeUnifiedPercentRow.IsEnabled = false;
-            NativeUnifiedTempRow.Value = pts[0].TempC;
-            NativeUnifiedPercentRow.Value = pts[0].BoostPercent;
-            UpdateNativeUnifiedRpmReadout(pts[0].BoostPercent);
-        }
-        _loading = wasLoading;
-    }
-
-    private void UpdateNativeUnifiedRpmReadout(int percent)
-    {
-        var factory = ActiveFactoryTable;
-        int maxCpu = factory?.MaxCpuRpm ?? 6800;
-        int maxGpu = factory?.MaxGpuRpm ?? 6400;
-        int cpuRpm = (int)Math.Round(maxCpu * (Math.Clamp(percent, 0, 100) / 100.0));
-        int gpuRpm = (int)Math.Round(maxGpu * (Math.Clamp(percent, 0, 100) / 100.0));
-        TextNativeCpuTargetRpm.Text = $"{cpuRpm:N0} RPM";
-        TextNativeGpuTargetRpm.Text = $"{gpuRpm:N0} RPM";
-    }
-
-    private void RecompileUnifiedToNativeStages()
-    {
-        var factory = ActiveFactoryTable;
-        if (factory is null || _profile.UnifiedNativePoints is null) return;
-        _profile.NativeStages = NativeEcFanTableController.CompileUnifiedCurve(
-            _profile.UnifiedNativePoints,
-            _profile.NativeLeadInPercent,
-            _profile.NativeHysteresisCelsius,
-            _profile.NativeTransitionCounter,
-            _profile.NativeFilterEnabled,
-            factory);
-        SyncNativeStageEditor();
-        SaveDraft();
-    }
-
-    private void OnNativeUnifiedCurveEdited()
-    {
-        if (_loading || _profile.UnifiedNativePoints is null) return;
-        int idx = NativeUnifiedCurve.SelectedIndex;
-        if (idx >= 0 && idx < _profile.UnifiedNativePoints.Count)
-        {
-            _profile.UnifiedNativePoints[idx].TempC = NativeUnifiedCurve.Temperatures[idx];
-            _profile.UnifiedNativePoints[idx].BoostPercent = NativeUnifiedCurve.Values[idx];
-        }
-        SyncNativeUnifiedSelection();
-        RecompileUnifiedToNativeStages();
-    }
-
-    private void AddNativeUnifiedPoint(int tempC, int percent)
-    {
-        if (_loading || _profile.UnifiedNativePoints is not { } pts || pts.Count >= 10) return;
-        pts.Add(new FanControlPoint { TempC = Math.Clamp(tempC, 30, 105), BoostPercent = Math.Clamp(percent, 0, 100) });
-        pts.Sort((a, b) => a.TempC.CompareTo(b.TempC));
-        NativeUnifiedCurve.SelectedIndex = pts.FindIndex(p => p.TempC == Math.Clamp(tempC, 30, 105));
-        SyncNativeUnifiedEditor();
-        RecompileUnifiedToNativeStages();
-    }
-
-    private void RemoveNativePoint_Click(object sender, RoutedEventArgs e) =>
-        RemoveNativeUnifiedPoint(NativeUnifiedCurve.SelectedIndex);
-
-    private void RemoveNativeUnifiedPoint(int index)
-    {
-        if (_loading || _profile.UnifiedNativePoints is not { } pts || pts.Count <= 1 || index < 0 || index >= pts.Count) return;
-        pts.RemoveAt(index);
-        NativeUnifiedCurve.SelectedIndex = Math.Min(index, pts.Count - 1);
-        SyncNativeUnifiedEditor();
-        RecompileUnifiedToNativeStages();
-    }
-
-    private void NativeUnifiedField_Committed(object? sender, EventArgs e)
-    {
-        if (_loading || _profile.UnifiedNativePoints is not { } pts) return;
-        int idx = NativeUnifiedCurve.SelectedIndex;
-        if (idx < 0 || idx >= pts.Count) return;
-        pts[idx].TempC = Math.Clamp((int)Math.Round(NativeUnifiedTempRow.Value), 30, 105);
-        pts[idx].BoostPercent = Math.Clamp((int)Math.Round(NativeUnifiedPercentRow.Value), 0, 100);
-        pts.Sort((a, b) => a.TempC.CompareTo(b.TempC));
-        SyncNativeUnifiedEditor();
-        RecompileUnifiedToNativeStages();
-    }
-
-    private void NativeGlobalHystSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        int hyst = Math.Clamp((int)Math.Round(e.NewValue), 0, FanCurveProfile.MaxHysteresisCelsius);
-        if (NativeGlobalHystText is not null) NativeGlobalHystText.Text = $"{hyst}°C";
-        if (_loading || _applying) return;
-        _profile.NativeHysteresisCelsius = hyst;
-        RecompileUnifiedToNativeStages();
-    }
-
-    private void NativeGlobalImmediateSwitch_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_loading || _applying) return;
-        bool immediate = NativeGlobalImmediateSwitch.IsChecked == true;
-        _profile.NativeTransitionCounter = immediate ? 0xFF : Math.Clamp((int)Math.Round(NativeGlobalTransitionRow.Value), 1, 254);
-        SyncNativeUnifiedEditor();
-        RecompileUnifiedToNativeStages();
-    }
-
-    private void NativeGlobalTransitionRow_Committed(object? sender, EventArgs e)
-    {
-        if (_loading || _applying) return;
-        _profile.NativeTransitionCounter = Math.Clamp((int)Math.Round(NativeGlobalTransitionRow.Value), 1, 254);
-        RecompileUnifiedToNativeStages();
-    }
-
-    private void NativeGlobalFilterSwitch_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_loading || _applying) return;
-        _profile.NativeFilterEnabled = NativeGlobalFilterSwitch.IsChecked == true;
-        RecompileUnifiedToNativeStages();
-    }
-
-    private sealed record NativeStageRowItem(
-        string StageLabel,
-        string CpuThresholds,
-        string GpuThresholds,
-        string CpuRpmText,
-        string GpuRpmText);
-
-    private static string FmtEcTemp(int tempC) =>
-        tempC >= FactoryFanReference.DisabledTransitionCelsius ? LocalizationService.Get("Off") : $"{tempC}°";
-
-    private void SyncNativeStageEditor()
-    {
-        if (NativeStageList is null) return;
-        var stages = _profile.NativeStages ??= FanCurveProfile.CreateDefaultNativeStages(ActiveFactoryTable);
-        int selected = Math.Clamp(NativeStageList.SelectedIndex, 0, Math.Max(0, stages.Count - 1));
-        bool wasLoading = _loading;
-        _loading = true;
-        NativeStageList.ItemsSource = stages.Select((s, idx) => new NativeStageRowItem(
-            LocalizationService.Format("Native_Stage_Row_Format", idx),
-            $"{FmtEcTemp(s.CpuRiseC)} / {FmtEcTemp(s.CpuFallC)}",
-            $"{FmtEcTemp(s.GpuRiseC)} / {FmtEcTemp(s.GpuFallC)}",
-            $"{s.CpuTargetRpm:N0} RPM",
-            $"{s.GpuTargetRpm:N0} RPM")).ToArray();
-        NativeStageList.SelectedIndex = selected;
-        if (TextNativeActiveStage is not null)
-        {
-            int? activeStage = Vm?.GetFanControlDiagnostics().CpuStage;
-            TextNativeActiveStage.Text = activeStage is int st
-                ? LocalizationService.Format("Native_Active_Stage", st)
-                : LocalizationService.Format("Native_Active_Stage", "—");
-        }
-        PopulateNativeStageFields(selected);
-        UpdateNativePreviewGraph(stages);
-        _loading = wasLoading;
-    }
-
-    private void PopulateNativeStageFields(int index)
-    {
-        var stages = _profile.NativeStages;
-        if (stages is null || index < 0 || index >= stages.Count) return;
-        var s = stages[index];
-        var factory = ActiveFactoryTable;
-        int maxCpu = factory?.MaxCpuRpm ?? 6800;
-        int maxGpu = factory?.MaxGpuRpm ?? 6400;
-        NativeCpuRiseRow.Value = Math.Clamp(s.CpuRiseC, 0, 127);
-        NativeCpuFallRow.Value = Math.Clamp(s.CpuFallC, 0, 127);
-        NativeGpuRiseRow.Value = Math.Clamp(s.GpuRiseC, 0, 127);
-        NativeGpuFallRow.Value = Math.Clamp(s.GpuFallC, 0, 127);
-        NativeCpuRpmRow.Maximum = maxCpu;
-        NativeCpuRpmRow.Value = Math.Clamp(s.CpuTargetRpm, 0, maxCpu);
-        NativeGpuRpmRow.Maximum = maxGpu;
-        NativeGpuRpmRow.Value = Math.Clamp(s.GpuTargetRpm, 0, maxGpu);
-        bool immediate = s.TransitionCounter >= 0xFF;
-        NativeImmediateSwitch.IsChecked = immediate;
-        NativeTransitionRow.IsEnabled = !immediate;
-        NativeTransitionRow.Value = immediate ? 1 : Math.Clamp(s.TransitionCounter, 1, 254);
-        NativeFilterSwitch.IsChecked = s.FilterEnabled;
-    }
-
-    private void UpdateNativePreviewGraph(IReadOnlyList<NativeEcStageConfig> stages)
-    {
-        if (NativeCurvePreview is null || stages.Count == 0) return;
-        var factory = ActiveFactoryTable;
-        NativeCurvePreview.MaximumRpm = _gpu ? (factory?.MaxGpuRpm ?? 6400) : (factory?.MaxCpuRpm ?? 6800);
-        var temps = new List<int>();
-        var rpms = new List<int>();
-        for (int i = 0; i < stages.Count - 1; i++)
-        {
-            int rise = _gpu ? stages[i].GpuRiseC : stages[i].CpuRiseC;
-            if (rise >= FactoryFanReference.DisabledTransitionCelsius) break;
-            temps.Add(Math.Clamp(rise, WpfFanCurveControl.MinCelsius, WpfFanCurveControl.MaxCelsius));
-            rpms.Add(_gpu ? stages[i + 1].GpuTargetRpm : stages[i + 1].CpuTargetRpm);
-        }
-        NativeCurvePreview.LeadInDuty = _gpu ? stages[0].GpuTargetRpm : stages[0].CpuTargetRpm;
-        NativeCurvePreview.Temperatures = temps.ToArray();
-        NativeCurvePreview.Values = rpms.ToArray();
-        NativeCurvePreview.SelectedIndex = Math.Clamp((NativeStageList?.SelectedIndex ?? 1) - 1, -1, temps.Count - 1);
-        NativeCurvePreview.InvalidateVisual();
-    }
-
-    private void NativeStageList_SelectionChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_loading || NativeStageList is null || NativeStageList.SelectedIndex < 0) return;
-        bool wasLoading = _loading;
-        _loading = true;
-        PopulateNativeStageFields(NativeStageList.SelectedIndex);
-        if (_profile.NativeStages is { } stages)
-            UpdateNativePreviewGraph(stages);
-        _loading = wasLoading;
-    }
-
-    private void NativeStageField_Committed(object? sender, EventArgs e)
-    {
-        if (_loading || _profile.NativeStages is null || NativeStageList is null) return;
-        int idx = NativeStageList.SelectedIndex;
-        if (idx < 0 || idx >= _profile.NativeStages.Count) return;
-        var s = _profile.NativeStages[idx];
-        s.CpuRiseC = Math.Clamp((int)Math.Round(NativeCpuRiseRow.Value), 0, 127);
-        s.CpuFallC = Math.Clamp((int)Math.Round(NativeCpuFallRow.Value), 0, 127);
-        s.GpuRiseC = Math.Clamp((int)Math.Round(NativeGpuRiseRow.Value), 0, 127);
-        s.GpuFallC = Math.Clamp((int)Math.Round(NativeGpuFallRow.Value), 0, 127);
-        s.CpuTargetRpm = (int)Math.Round(NativeCpuRpmRow.Value);
-        s.GpuTargetRpm = (int)Math.Round(NativeGpuRpmRow.Value);
-        s.TransitionCounter = NativeImmediateSwitch.IsChecked == true
-            ? 0xFF
-            : Math.Clamp((int)Math.Round(NativeTransitionRow.Value), 1, 254);
-        SyncNativeStageEditor();
-        SaveDraft();
-    }
-
-    private void NativeImmediateSwitch_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_loading || _profile.NativeStages is null || NativeStageList is null) return;
-        int idx = NativeStageList.SelectedIndex;
-        if (idx < 0 || idx >= _profile.NativeStages.Count) return;
-        bool immediate = NativeImmediateSwitch.IsChecked == true;
-        _profile.NativeStages[idx].TransitionCounter = immediate
-            ? 0xFF
-            : Math.Clamp((int)Math.Round(NativeTransitionRow.Value), 1, 254);
-        SyncNativeStageEditor();
-        SaveDraft();
-    }
-
-    private void NativeFilterSwitch_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_loading || _profile.NativeStages is null || NativeStageList is null) return;
-        int idx = NativeStageList.SelectedIndex;
-        if (idx < 0 || idx >= _profile.NativeStages.Count) return;
-        _profile.NativeStages[idx].FilterEnabled = NativeFilterSwitch.IsChecked == true;
-        SaveDraft();
     }
 
     private async void MeasureFanRpm_Click(object sender, RoutedEventArgs e)

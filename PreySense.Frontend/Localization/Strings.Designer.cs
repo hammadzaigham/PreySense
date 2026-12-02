@@ -37,6 +37,7 @@ public static class Strings
     public static string Additional_Executables => Get(nameof(Additional_Executables));
     public static string Advanced_Optimus => Get(nameof(Advanced_Optimus));
     public static string Advanced_Settings => Get(nameof(Advanced_Settings));
+    public static string Advanced_Stage_Editor => Get(nameof(Advanced_Stage_Editor));
     public static string Aggressive => Get(nameof(Aggressive));
     public static string Aggressive_At_Guaranteed => Get(nameof(Aggressive_At_Guaranteed));
     public static string Already_Added => Get(nameof(Already_Added));
@@ -291,6 +292,8 @@ public static class Strings
     public static string Fall => Get(nameof(Fall));
     public static string Fan_Control => Get(nameof(Fan_Control));
     public static string Fan_Method_NativeEc => Get(nameof(Fan_Method_NativeEc));
+    public static string Firmware_Temperature_Reference => Get(nameof(Firmware_Temperature_Reference));
+    public static string Firmware_Link_Fans => Get(nameof(Firmware_Link_Fans));
     public static string Fan_Method_Software => Get(nameof(Fan_Method_Software));
     public static string Fan_Mode => Get(nameof(Fan_Mode));
     public static string Fan_Settings => Get(nameof(Fan_Settings));
@@ -411,13 +414,17 @@ public static class Strings
     public static string Native_Cpu_Rise => Get(nameof(Native_Cpu_Rise));
     public static string Native_Cpu_Rpm => Get(nameof(Native_Cpu_Rpm));
     public static string Native_Cpu_Target => Get(nameof(Native_Cpu_Target));
+    public static string Native_Cpu_Threshold_Header => Get(nameof(Native_Cpu_Threshold_Header));
     public static string Native_Gpu_Fall => Get(nameof(Native_Gpu_Fall));
     public static string Native_Gpu_Rise => Get(nameof(Native_Gpu_Rise));
     public static string Native_Gpu_Rpm => Get(nameof(Native_Gpu_Rpm));
     public static string Native_Gpu_Target => Get(nameof(Native_Gpu_Target));
+    public static string Native_Gpu_Threshold_Header => Get(nameof(Native_Gpu_Threshold_Header));
     public static string Native_Immediate_Transition => Get(nameof(Native_Immediate_Transition));
+    public static string Native_Stage_Header => Get(nameof(Native_Stage_Header));
     public static string Native_Stage_Row_Format => Get(nameof(Native_Stage_Row_Format));
     public static string Native_Stage_Selector => Get(nameof(Native_Stage_Selector));
+    public static string Native_Target_Rpm_Summary => Get(nameof(Native_Target_Rpm_Summary));
     public static string Native_Temp_Filtering => Get(nameof(Native_Temp_Filtering));
     public static string Native_Transition_Delay => Get(nameof(Native_Transition_Delay));
     public static string Native_Unified_Speed => Get(nameof(Native_Unified_Speed));
@@ -563,6 +570,7 @@ public static class Strings
     public static string Temp => Get(nameof(Temp));
     public static string Temperature => Get(nameof(Temperature));
     public static string Temperature_Hysteresis => Get(nameof(Temperature_Hysteresis));
+    public static string Temperature_Smoothing => Get(nameof(Temperature_Smoothing));
     public static string Temporary_session_tuning => Get(nameof(Temporary_session_tuning));
     public static string Terminal => Get(nameof(Terminal));
     public static string Text_Opacity => Get(nameof(Text_Opacity));

@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <root>
   <resheader name="resmimetype">
     <value>text/microsoft-resx</value>
@@ -1840,7 +1840,7 @@ Selecciona Auto para volver a habilitar la GPU sin reiniciar.</value>
     <value>Software</value>
   </data>
   <data name="Fan_Method_NativeEc" xml:space="preserve">
-    <value>EC nativo</value>
+    <value>Firmware</value>
   </data>
   <data name="Native_Stage_Selector" xml:space="preserve">
     <value>Etapa EC</value>
@@ -1849,7 +1849,7 @@ Selecciona Auto para volver a habilitar la GPU sin reiniciar.</value>
     <value>Retardo de transición</value>
   </data>
   <data name="Native_Temp_Filtering" xml:space="preserve">
-    <value>Filtro de temp. (5 muestras)</value>
+    <value>Suavizado de temperatura</value>
   </data>
   <data name="Native_Cpu_Rise" xml:space="preserve">
     <value>CPU ↑</value>
@@ -1895,5 +1895,29 @@ Selecciona Auto para volver a habilitar la GPU sin reiniciar.</value>
   </data>
   <data name="Native_Gpu_Target" xml:space="preserve">
     <value>Objetivo GPU</value>
+  </data>
+  <data name="Advanced_Stage_Editor" xml:space="preserve">
+    <value>Editor avanzado de etapas</value>
+  </data>
+  <data name="Temperature_Smoothing" xml:space="preserve">
+    <value>Suavizado de temperatura</value>
+  </data>
+  <data name="Native_Target_Rpm_Summary" xml:space="preserve">
+    <value>CPU: {0} RPM · GPU: {1} RPM</value>
+  </data>
+  <data name="Native_Stage_Header" xml:space="preserve">
+    <value>Etapa</value>
+  </data>
+  <data name="Native_Cpu_Threshold_Header" xml:space="preserve">
+    <value>CPU ↑ / ↓</value>
+  </data>
+  <data name="Native_Gpu_Threshold_Header" xml:space="preserve">
+    <value>GPU ↑ / ↓</value>
+  </data>
+  <data name="Firmware_Link_Fans" xml:space="preserve">
+    <value>Vincular objetivos de CPU y GPU</value>
+  </data>
+  <data name="Firmware_Temperature_Reference" xml:space="preserve">
+    <value>Referencia de temperatura de fábrica</value>
   </data>
 </root>
