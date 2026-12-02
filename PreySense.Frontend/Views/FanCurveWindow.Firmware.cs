@@ -11,10 +11,12 @@ public partial class FanCurveWindow
     private const int DisabledTrigger = FactoryFanReference.DisabledTransitionCelsius;
     private static bool _firmwareTargetsLinked = true;
     private int _selectedNativeStage = 1;
-    private bool NativeGpuAxisSelected => NativeGpuAxis?.IsChecked == true;
 
-    private void EnsureNativeAuthoritativeTable() =>
-        _profile.NativeStages ??= FanCurveProfile.CreateDefaultNativeStages(ActiveFactoryTable);
+    private void EnsureNativeAuthoritativeTable()
+    {
+        if (_profile.NativeStages is null && ActiveFactoryTable is { } factory)
+            _profile.NativeStages = FanCurveProfile.CreateDefaultNativeStages(factory);
+    }
 
     private static int NativePointCountFor(IReadOnlyList<NativeEcStageConfig> stages)
     {
@@ -57,8 +59,8 @@ public partial class FanCurveWindow
         _selectedNativeStage = count == 0 ? 0 : Math.Clamp(_selectedNativeStage, 1, count);
         NativeStageGraph.CanAdd = canEdit && count < NativePointCapacity && count + 1 < stages!.Count;
         NativeStageGraph.Update(
-            canEdit ? NativePlot(stages!, factory!, NativeGpuAxisSelected) : [],
-            canEdit ? NativePlot(FanCurveProfile.CreateDefaultNativeStages(factory), factory!, NativeGpuAxisSelected) : [],
+            canEdit ? NativePlot(stages!, factory!, gpu: false) : [],
+            canEdit ? NativePlot(FanCurveProfile.CreateDefaultNativeStages(factory), factory!, gpu: false) : [],
             factory is null ? 1 : Math.Max(authorityMaxCpu, authorityMaxGpu),
             _selectedNativeStage);
         NativeStageGraph.IsEnabled = canEdit;
@@ -91,8 +93,6 @@ public partial class FanCurveWindow
         NativeGlobalHystText.Text = $"{hysteresis}\u00B0C";
         _loading = wasLoading;
     }
-
-    private void NativeAxis_Changed(object sender, RoutedEventArgs e) => SyncNativeStageEditor();
 
     private void NativeLinkedTargets_Changed(object sender, RoutedEventArgs e)
     {
@@ -188,7 +188,7 @@ public partial class FanCurveWindow
     {
         if (_applying || ActiveFactoryTable is not { } factory || _profile.NativeStages is not { } stages
             || index <= 0 || index >= stages.Count) return;
-        SetNativeTrigger(stages, index, NativeGpuAxisSelected, temperature);
+        SetNativeTrigger(stages, index, gpu: false, temperature);
         if (delta == 0)
         {
             stages[index].CpuTargetRpm = startCpu;
@@ -209,7 +209,7 @@ public partial class FanCurveWindow
     private void AddNativeStage(int temperature)
     {
         if (_applying || ActiveFactoryTable is not { } factory || _profile.NativeStages is not { } stages) return;
-        int inserted = InsertNativeStage(stages, factory, NativeGpuAxisSelected, temperature,
+        int inserted = InsertNativeStage(stages, factory, gpu: false, temperature,
             _profile.NativeHysteresisCelsius, _profile.NativeTransitionCounter);
         if (inserted < 0) return;
         _selectedNativeStage = inserted;

@@ -90,7 +90,6 @@
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
-                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Left" VerticalAlignment="Center">
                                     <Ellipse Width="6" Height="6" Fill="{DynamicResource AccentBrush}" Margin="0,0,4,0"/>
@@ -100,44 +99,7 @@
                                     <Line X1="0" Y1="6" X2="12" Y2="6" Stroke="{DynamicResource TextSecondaryBrush}" StrokeThickness="1.5" StrokeDashArray="3,2" VerticalAlignment="Center" Margin="0,0,5,0"/>
                                     <TextBlock Text="{loc:Translate Factory}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                                 </StackPanel>
-                                <Border Grid.Column="1" Background="{DynamicResource ElevatedCardBgBrush}" CornerRadius="6" Padding="2" VerticalAlignment="Center">
-                                    <UniformGrid Columns="2">
-                                        <UniformGrid.Resources>
-                                            <Style TargetType="RadioButton">
-                                                <Setter Property="Background" Value="Transparent"/>
-                                                <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-                                                <Setter Property="FontSize" Value="{StaticResource FontSizeControl}"/>
-                                                <Setter Property="FontWeight" Value="Medium"/>
-                                                <Setter Property="Height" Value="24"/>
-                                                <Setter Property="Padding" Value="10,0"/>
-                                                <Setter Property="Cursor" Value="Hand"/>
-                                                <Setter Property="Template">
-                                                    <Setter.Value>
-                                                        <ControlTemplate TargetType="RadioButton">
-                                                            <Border x:Name="Pill" Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}">
-                                                                <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                                            </Border>
-                                                            <ControlTemplate.Triggers>
-                                                                <Trigger Property="IsMouseOver" Value="True">
-                                                                    <Setter TargetName="Pill" Property="Background" Value="{DynamicResource ButtonHoverBrush}"/>
-                                                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-                                                                </Trigger>
-                                                                <Trigger Property="IsChecked" Value="True">
-                                                                    <Setter TargetName="Pill" Property="Background" Value="{DynamicResource CardBgBrush}"/>
-                                                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
-                                                                    <Setter Property="FontWeight" Value="SemiBold"/>
-                                                                </Trigger>
-                                                            </ControlTemplate.Triggers>
-                                                        </ControlTemplate>
-                                                    </Setter.Value>
-                                                </Setter>
-                                            </Style>
-                                        </UniformGrid.Resources>
-                                        <RadioButton x:Name="NativeCpuAxis" Content="CPU" IsChecked="True" GroupName="FirmwareAxis" Checked="NativeAxis_Changed"/>
-                                        <RadioButton x:Name="NativeGpuAxis" Content="GPU" GroupName="FirmwareAxis" Checked="NativeAxis_Changed"/>
-                                    </UniformGrid>
-                                </Border>
-                                <Button x:Name="RemoveNativePointButton" Grid.Column="2" Click="RemoveNativePoint_Click"
+                                <Button x:Name="RemoveNativePointButton" Grid.Column="1" Click="RemoveNativePoint_Click"
                                         Style="{DynamicResource WindowFooterButtonStyle}" Width="28" Height="28" Padding="0" Margin="8,0,0,0" VerticalAlignment="Center"
                                         ToolTip="{loc:Translate Remove_Point}"
                                         AutomationProperties.Name="{loc:Translate Remove_Point}"
