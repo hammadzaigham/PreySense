@@ -6,14 +6,14 @@ Take control of your laptop's performance, cooling, lighting, and gaming experie
 
 PreySense combines hardware tuning, automatic game profiles, an integrated game launcher, and a customizable performance overlay with a modern interface, nine application themes, and six supported languages.
 
-**[Download Latest Release](https://github.com/hammadzaigham/PreySense/releases/latest)** · [Release Notes](docs/releases/v3.3.5.md) · [Documentation](docs/README.md)
+**[Download Latest Release](https://github.com/hammadzaigham/PreySense/releases/latest)** · [Release Notes](docs/releases/v3.3.1.md) · [Documentation](docs/README.md)
 
 <p align="center">
   <a href="https://ko-fi.com/hammadzaigham"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support Hammad Zaigham on Ko-fi"></a>
 </p>
 
 <p align="center">
-  <img src="pics/v3.3.5/Dashboard-Graphite.png" alt="PreySense dashboard in Graphite theme" width="480">
+  <img src="pics/v3.3.1/Dashboard-Graphite.png" alt="PreySense dashboard in Graphite theme" width="480">
 </p>
 
 ---
@@ -67,15 +67,15 @@ PreySense is free and open source. Optional support on **[Ko-fi](https://ko-fi.c
 
 | Fans (Software) | Fans (Firmware) |
 | :---: | :---: |
-| <img src="pics/v3.3.5/Fans-Software.png" alt="Software absolute RPM fan editor" width="260"> | <img src="pics/v3.3.5/Fans-Firmware.png" alt="Firmware absolute RPM fan editor" width="260"> |
+| <img src="pics/v3.3.1/Fans-Software.png" alt="Software absolute RPM fan editor" width="260"> | <img src="pics/v3.3.1/Fans-Firmware.png" alt="Firmware absolute RPM fan editor" width="260"> |
 
 | Advanced Stage Editor | Fan Settings | Hardware Diagnostics |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.5/Fans-Advanced-Stage-Editor.png" alt="Firmware Advanced Stage Editor" width="260"> | <img src="pics/v3.3.5/Fans-Settings.png" alt="Expandable Fan Settings" width="260"> | <img src="pics/v3.3.5/Hardware-Diagnostics.png" alt="Hardware Diagnostics" width="260"> |
+| <img src="pics/v3.3.1/Fans-Advanced-Stage-Editor.png" alt="Firmware Advanced Stage Editor" width="260"> | <img src="pics/v3.3.1/Fans-Settings.png" alt="Expandable Fan Settings" width="260"> | <img src="pics/v3.3.1/Hardware-Diagnostics.png" alt="Hardware Diagnostics" width="260"> |
 
 | Games | Game Launcher | Game Configuration |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.0/Games.png" alt="Games library with portrait artwork" width="260"> | <img src="pics/v3.3.5/Game-Launcher.png" alt="Game Launcher with six visible portrait cards" width="260"> | <img src="pics/v3.3.5/Game-Configuration.png" alt="Game Configuration artwork section" width="260"> |
+| <img src="pics/v3.3.0/Games.png" alt="Games library with portrait artwork" width="260"> | <img src="pics/v3.3.1/Game-Launcher.png" alt="Game Launcher with six visible portrait cards" width="260"> | <img src="pics/v3.3.1/Game-Configuration.png" alt="Game Configuration artwork section" width="260"> |
 
 | Lighting | Tuning | Settings |
 | :---: | :---: | :---: |
@@ -91,7 +91,7 @@ PreySense is free and open source. Optional support on **[Ko-fi](https://ko-fi.c
 
 | Graphite | Light | Glass | Predator |
 | :---: | :---: | :---: | :---: |
-| <img src="pics/v3.3.5/Dashboard-Graphite.png" alt="Graphite theme" width="200"> | <img src="pics/Theme-Light.png" alt="Light theme" width="200"> | <img src="pics/Theme-Glass.png" alt="Glass theme" width="200"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="200"> |
+| <img src="pics/v3.3.1/Dashboard-Graphite.png" alt="Graphite theme" width="200"> | <img src="pics/Theme-Light.png" alt="Light theme" width="200"> | <img src="pics/Theme-Glass.png" alt="Glass theme" width="200"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="200"> |
 
 ---
 
@@ -221,7 +221,7 @@ Verified primarily on the Acer Predator Helios Neo 16S (`PHN16S-71`). Other Pred
 
 Settings are saved as `preysense.json` next to the executable. Closing the window returns to the tray; quit from Settings for a full exit. The in-app updater can replace the portable executable while keeping your configuration.
 
-### Upgrade notes (v3.3.5)
+### Upgrade notes (v3.3.1)
 
 - Configuration continues to use **SchemaVersion 4**, migrating automatically from public v3.1.6 / v3.2.0 / v3.3.0.
 - `Fans.CustomMethod` (`Software` vs `Firmware`), `Fans.HysteresisCelsius`, and `Fans.DecreaseDelaySeconds` are now global under `Fans` (Software curves migrate to `Linear` interpolation while preserving all curve points); legacy `UseSlider` is removed, and curves with more than 10 points are deterministically reduced to 10 points while preserving endpoints.
