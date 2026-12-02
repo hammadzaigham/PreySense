@@ -16,6 +16,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
     private IReadOnlyList<NativeFanPlotPoint> _factory = [];
     private (NativeFanPlotPoint Point, bool Gpu, Point Origin)? _drag;
     private int _selected = -1;
+    private int _hoverStage = -1;
     private bool _dragged;
     private Brush CpuBrush => (Brush)FindResource("AccentBrush");
     private Brush GpuBrush => (Brush)FindResource("WarningTextBrush");
@@ -64,11 +65,16 @@ public sealed class NativeFanStageGraph : FrameworkElement
                 new Typeface("Segoe UI"), 11, label, VisualTreeHelper.GetDpi(this).PixelsPerDip);
             dc.DrawText(formatted, new Point(centered ? x - formatted.Width / 2 : x, y));
         }
-        for (int i = 0; i <= 4; i++)
+        for (int i = 0; i <= 10; i++)
         {
-            double y = plot.Bottom - plot.Height * i / 4;
+            double y = plot.Bottom - plot.Height * i / 10;
+            int rpm = (int)Math.Round(MaximumRpm * (i / 10.0) / 50.0) * 50;
+            if (i == 0) rpm = 0;
+            if (i == 10) rpm = MaximumRpm;
             dc.DrawLine(grid, new Point(plot.Left, y), new Point(plot.Right, y));
-            DrawLabel((MaximumRpm * i / 4).ToString("N0"), 0, y - 7);
+            var formatted = new FormattedText(rpm.ToString("N0", CultureInfo.CurrentUICulture), CultureInfo.CurrentUICulture,
+                FlowDirection.LeftToRight, new Typeface("Segoe UI"), 10.5, label, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            dc.DrawText(formatted, new Point(Math.Max(0, plot.Left - formatted.Width - 6), y - formatted.Height / 2));
         }
         for (int temp = _lowTemperature; temp <= _highTemperature; temp += 10)
         {
@@ -85,9 +91,19 @@ public sealed class NativeFanStageGraph : FrameworkElement
         foreach (var point in _stages)
         {
             if (point.Stage < 0 || point.Temperature > _highTemperature) continue;
-            int radius = point.Stage == _selected ? Radius + 1 : Radius;
-            dc.DrawEllipse(CpuBrush, null, Position(point, false), radius, radius);
-            dc.DrawRectangle(GpuBrush, null, new Rect(Position(point, true) - new Vector(radius - 1, radius - 1),
+            bool isSelected = point.Stage == _selected;
+            bool isHovered = point.Stage == _hoverStage;
+            int radius = isSelected ? Radius + 1 : Radius;
+            var cpuPos = Position(point, false);
+            var gpuPos = Position(point, true);
+            if (isSelected || isHovered)
+            {
+                dc.DrawEllipse(null, new Pen(CpuBrush, isSelected ? 1.5 : 1), cpuPos, radius + 2.5, radius + 2.5);
+                dc.DrawRectangle(null, new Pen(GpuBrush, isSelected ? 1.5 : 1),
+                    new Rect(gpuPos - new Vector(radius + 1.5, radius + 1.5), new Size((radius + 1.5) * 2, (radius + 1.5) * 2)));
+            }
+            dc.DrawEllipse(CpuBrush, null, cpuPos, radius, radius);
+            dc.DrawRectangle(GpuBrush, null, new Rect(gpuPos - new Vector(radius - 1, radius - 1),
                 new Size((radius - 1) * 2, (radius - 1) * 2)));
         }
         dc.Pop();
@@ -151,7 +167,24 @@ public sealed class NativeFanStageGraph : FrameworkElement
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (_drag is not { } drag || !IsMouseCaptured || !e.LeftButton.Equals(MouseButtonState.Pressed)) return;
+        if (_drag is not { } drag || !IsMouseCaptured || !e.LeftButton.Equals(MouseButtonState.Pressed))
+        {
+            var mouse = e.GetPosition(this);
+            var hover = (from point in _stages
+                         where point.Stage >= 0 && point.Temperature <= _highTemperature
+                         from gpu in new[] { false, true }
+                         let distance = (Position(point, gpu) - mouse).LengthSquared
+                         where distance <= 120
+                         orderby distance
+                         select point.Stage).FirstOrDefault(-1);
+            Cursor = hover >= 0 ? Cursors.SizeAll : Cursors.Arrow;
+            if (hover != _hoverStage)
+            {
+                _hoverStage = hover;
+                InvalidateVisual();
+            }
+            return;
+        }
         var current = e.GetPosition(this);
         var delta = current - drag.Origin;
         if (!_dragged && Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance
@@ -168,6 +201,16 @@ public sealed class NativeFanStageGraph : FrameworkElement
         if (!IsMouseCaptured) return;
         ReleaseMouseCapture();
         e.Handled = true;
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_hoverStage != -1)
+        {
+            _hoverStage = -1;
+            InvalidateVisual();
+        }
     }
 
     protected override void OnLostMouseCapture(MouseEventArgs e)

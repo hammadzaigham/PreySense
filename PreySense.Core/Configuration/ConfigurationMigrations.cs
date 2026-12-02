@@ -135,27 +135,34 @@ public static class ConfigurationMigrations
 
     private static void NormalizeFans(JsonObject fans)
     {
+        fans.Remove("UseSlider");
         int legacyCpuMax = TryGetInt(fans, "CpuMaxRpm") is > 0 and var cm ? cm : 6400;
         int legacyGpuMax = TryGetInt(fans, "GpuMaxRpm") is > 0 and var gm ? gm : 6400;
         fans.Remove("CpuMaxRpm");
         fans.Remove("GpuMaxRpm");
 
-        bool hasGlobalSlider = fans["UseSlider"] is not null;
-        bool anyModeSlider = false;
-
-        foreach (string mode in new[] { "Quiet", "Eco", "Balanced", "Performance", "Turbo" })
+        // Prefer Balanced, then other modes when hoisting legacy per-mode fan settings to global Fans.
+        string[] modeOrder = ["Balanced", "Quiet", "Eco", "Performance", "Turbo"];
+        foreach (string mode in modeOrder)
         {
             if (fans[mode] is not JsonObject modeObj) continue;
 
-            if (!hasGlobalSlider && modeObj["UseSlider"] is JsonValue sliderVal &&
-                sliderVal.TryGetValue<bool>(out bool useSlider) && useSlider)
-            {
-                anyModeSlider = true;
-            }
             modeObj.Remove("UseSlider");
+            modeObj.Remove("ManualCpuDutyPercent");
+            modeObj.Remove("ManualGpuDutyPercent");
+            modeObj.Remove("ManualCpuBoostPercent");
+            modeObj.Remove("ManualGpuBoostPercent");
 
-            Rename(modeObj, "ManualCpuDutyPercent", "ManualCpuBoostPercent");
-            Rename(modeObj, "ManualGpuDutyPercent", "ManualGpuBoostPercent");
+            if (fans["CustomMethod"] is null && TryGetInt(modeObj, "CustomMethod") is int cmVal)
+                fans["CustomMethod"] = cmVal;
+            if (fans["HysteresisCelsius"] is null && TryGetInt(modeObj, "HysteresisCelsius") is int hystVal)
+                fans["HysteresisCelsius"] = Math.Clamp(hystVal, 0, Mode.FanCurveProfile.MaxHysteresisCelsius);
+            if (fans["DecreaseDelaySeconds"] is null && TryGetInt(modeObj, "DecreaseDelaySeconds") is int delayVal)
+                fans["DecreaseDelaySeconds"] = Math.Clamp(delayVal, 0, Mode.FanCurveProfile.MaxDecreaseDelaySeconds);
+
+            modeObj.Remove("CustomMethod");
+            modeObj.Remove("HysteresisCelsius");
+            modeObj.Remove("DecreaseDelaySeconds");
 
             bool hasCustomBoosts = false;
             if (modeObj["Stages"] is JsonArray stages)
@@ -205,15 +212,33 @@ public static class ConfigurationMigrations
                 }
             }
 
-            if (modeObj["InterpolationMode"] is null)
+            if (fans["InterpolationMode"] is null)
             {
-                bool isCustom = TryGetInt(modeObj, "ControlMode") == 2;
-                modeObj["InterpolationMode"] = (isCustom || hasCustomBoosts) ? 0 : 1;
+                if (TryGetInt(modeObj, "InterpolationMode") is int interpVal)
+                    fans["InterpolationMode"] = interpVal;
+                else if (TryGetInt(modeObj, "ControlMode") == 2 || hasCustomBoosts)
+                    fans["InterpolationMode"] = (int)Mode.FanCurveInterpolationMode.Stepped;
             }
-        }
+            modeObj.Remove("InterpolationMode");
 
-        if (!hasGlobalSlider && anyModeSlider)
-            fans["UseSlider"] = true;
+            ReducePointArrayIfNeeded(modeObj, "CpuPoints");
+            ReducePointArrayIfNeeded(modeObj, "GpuPoints");
+            ReducePointArrayIfNeeded(modeObj, "UnifiedNativePoints");
+        }
+    }
+
+    private static void ReducePointArrayIfNeeded(JsonObject modeObj, string key)
+    {
+        if (modeObj[key] is not JsonArray arr || arr.Count <= Mode.FanCurveProfile.MaxControlPointsPerFan)
+            return;
+        int[] indices = Mode.FanCurveProfile.SelectDeterministicIndices(arr.Count, Mode.FanCurveProfile.MaxControlPointsPerFan);
+        var reduced = new JsonArray();
+        foreach (int idx in indices)
+        {
+            if (arr[idx] is { } item)
+                reduced.Add(item.DeepClone());
+        }
+        modeObj[key] = reduced;
     }
 
     private static int? TryGetInt(JsonObject obj, string key) =>

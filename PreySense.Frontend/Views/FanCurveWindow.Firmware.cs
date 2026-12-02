@@ -7,7 +7,7 @@ namespace PreySense.Frontend.Views;
 
 public partial class FanCurveWindow
 {
-    private const int NativePointCapacity = FanCurveProfile.StageCount - 2;
+    private const int NativePointCapacity = FanCurveProfile.MaxControlPointsPerFan;
     private const int DisabledTrigger = FactoryFanReference.DisabledTransitionCelsius;
     private int _selectedNativeStage = 1;
     private bool NativeGpuAxisSelected => NativeGpuAxis?.IsChecked == true;
@@ -46,7 +46,7 @@ public partial class FanCurveWindow
 
     private void SyncNativeStageEditor(FactoryFanTable? factory)
     {
-        if (NativeStageGraph is null || NativeTransitionDelaySlider is null) return;
+        if (NativeStageGraph is null || NativeGlobalHystSlider is null) return;
         var stages = _profile.NativeStages;
         var capabilities = VerifiedFanCapabilities;
         bool canEdit = factory is not null && stages is { Count: > 0 };
@@ -82,9 +82,6 @@ public partial class FanCurveWindow
         int hysteresis = Math.Clamp(_profile.NativeHysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
         NativeGlobalHystSlider.Value = hysteresis;
         NativeGlobalHystText.Text = $"{hysteresis}\u00B0C";
-        int seconds = _profile.NativeTransitionCounter == 0xFF ? 0 : _profile.NativeTransitionCounter;
-        NativeTransitionDelaySlider.Value = Math.Clamp(seconds, 0, FanCurveProfile.UiMaxNativeTransitionSeconds);
-        NativeTransitionDelayText.Text = seconds == 0 ? LocalizationService.Get("Off") : $"{seconds}s";
         _loading = wasLoading;
     }
 
@@ -292,17 +289,6 @@ public partial class FanCurveWindow
             if (before.CpuRiseC < DisabledTrigger) stages[index].CpuFallC = Math.Max(0, before.CpuRiseC - hysteresis);
             if (before.GpuRiseC < DisabledTrigger) stages[index].GpuFallC = Math.Max(0, before.GpuRiseC - hysteresis);
         }
-        FinishNativeStageEdit();
-    }
-
-    private void NativeTransitionDelaySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (_loading || _applying || ActiveFactoryTable is null || _profile.NativeStages is not { } stages) return;
-        int seconds = (int)Math.Round(e.NewValue);
-        _profile.NativeTransitionCounter = seconds == 0 ? 0xFF : seconds;
-        int activeCount = NativePointCountFor(stages);
-        for (int index = 0; index <= activeCount; index++)
-            stages[index].TransitionCounter = _profile.NativeTransitionCounter;
         FinishNativeStageEdit();
     }
 }

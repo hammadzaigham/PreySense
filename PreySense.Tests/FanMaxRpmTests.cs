@@ -35,7 +35,7 @@ public class FanMaxRpmTests
 
         var custom = new FanConfig
         {
-            UseSlider = true,
+            CustomMethod = (int)CustomFanControlMethod.NativeEc,
             CoolBoostEnabled = true,
             Calibration = new FanCalibrationConfig
             {
@@ -46,7 +46,7 @@ public class FanMaxRpmTests
             }
         };
         var restored = JsonSerializer.Deserialize<FanConfig>(JsonSerializer.Serialize(custom))!;
-        Assert.IsTrue(restored.UseSlider);
+        Assert.AreEqual((int)CustomFanControlMethod.NativeEc, restored.CustomMethod);
         Assert.IsTrue(restored.CoolBoostEnabled);
         Assert.IsNotNull(restored.Calibration);
         Assert.AreEqual(4850, restored.Calibration.CpuMeasuredMaxRpm);

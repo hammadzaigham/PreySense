@@ -23,12 +23,11 @@ public class GameFanInheritanceTests
         var store = ConfigurationService.Instance;
         var original = store.GetCurrent();
         var cfg = original.Clone();
-        cfg.Fans.UseSlider = false;
+        cfg.Fans.InterpolationMode = (int)FanCurveInterpolationMode.Linear;
+        cfg.Fans.HysteresisCelsius = 4;
+        cfg.Fans.DecreaseDelaySeconds = 10;
         cfg.Fans.Balanced.ControlMode = (int)FanControlMode.Auto;
         cfg.Fans.Turbo.ControlMode = (int)FanControlMode.Custom;
-        cfg.Fans.Turbo.InterpolationMode = (int)FanCurveInterpolationMode.Linear;
-        cfg.Fans.Turbo.HysteresisCelsius = 4;
-        cfg.Fans.Turbo.DecreaseDelaySeconds = 10;
         cfg.Fans.Turbo.CpuPoints = [new FanPointConfig { TempC = 55, BoostPercent = 35 }, new FanPointConfig { TempC = 80, BoostPercent = 75 }];
         cfg.Fans.Turbo.GpuPoints = [new FanPointConfig { TempC = 52, BoostPercent = 30 }, new FanPointConfig { TempC = 78, BoostPercent = 70 }];
         cfg.Tuning.GpuBasePowerWatts = 85;
@@ -51,7 +50,6 @@ public class GameFanInheritanceTests
         Set("_exclusiveGameSession", new GameSessionCoordinator());
         Set("_fanControlGate", new object());
         Set("_fanFollower", new FanCurveFollower());
-        Set("_fanPreferencesLoaded", true);
         Set("_quickTuningEdits", new MainViewModel.QuickTuningChange());
         Set("_isHardwareTuningEnabled", true);
         Set("_pendingHardwareMode", (byte)0xFF);

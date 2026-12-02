@@ -142,8 +142,8 @@ namespace PreySense.Tests
             Assert.Contains("WpfFanCurveControl", fanWindowXaml);
 
             Assert.Contains("CustomContent.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
-            Assert.Contains("CurveEditor.Visibility = isCustom && !isNative && !useSlider ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
-            Assert.Contains("CurveEditor.IsEnabled = isCustom && !isNative && !useSlider && !_applying;", fanWindowCs);
+            Assert.Contains("CurveEditor.Visibility = isCustom && !isNative ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
+            Assert.Contains("CurveEditor.IsEnabled = isCustom && !isNative && !_applying;", fanWindowCs);
             Assert.Contains("FooterPanel.Visibility = showFooter ? Visibility.Visible : Visibility.Collapsed;", fanWindowCs);
         }
 
@@ -155,7 +155,7 @@ namespace PreySense.Tests
 
             // Reset loads Acer factory curves for the active mode/variant, updates the draft, persists and applies.
             Assert.Contains("var defaultProfile = FanCurveProfile.CreateDefault(_mode, factory);", fanWindowCs);
-            Assert.Contains("defaultProfile.CustomMethod = _profile.CustomMethod;", fanWindowCs);
+            Assert.Contains("updated.CustomMethod = _profile.CustomMethod;", fanWindowCs);
             Assert.Contains("CreateDefault(_mode, factory)", fanWindowCs);
             Assert.DoesNotContain("CompileUnifiedCurve(", fanWindowCs);
             Assert.DoesNotContain("EnsureModeActiveAsync", fanWindowCs);

@@ -32,7 +32,6 @@ public class GameTuningTests
         Set("_exclusiveGameSession", new GameSessionCoordinator());
         Set("_fanControlGate", new object());
         Set("_fanFollower", new FanCurveFollower());
-        Set("_fanPreferencesLoaded", true);
         Set("_quickTuningEdits", new MainViewModel.QuickTuningChange());
         Set("_isHardwareTuningEnabled", true);
         Set("_pendingHardwareMode", (byte)0xFF);

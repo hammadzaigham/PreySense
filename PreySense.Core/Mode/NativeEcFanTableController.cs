@@ -27,7 +27,7 @@ public static class NativeEcFanTableController
     /// </summary>
     public static bool CanRepresentNatively(FanCurveProfile? profile, FactoryFanTable? immutableFactory = null)
     {
-        if (profile is null || profile.ControlMode != FanControlMode.Custom || profile.UseSlider)
+        if (profile is null || profile.ControlMode != FanControlMode.Custom)
             return false;
 
         if (profile.InterpolationMode != FanCurveInterpolationMode.Stepped)

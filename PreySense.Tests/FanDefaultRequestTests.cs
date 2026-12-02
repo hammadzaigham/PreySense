@@ -46,8 +46,6 @@ public class FanDefaultRequestTests
         foreach (var mode in new[] { config.Fans.Quiet, config.Fans.Eco, config.Fans.Balanced,
                      config.Fans.Performance, config.Fans.Turbo })
         {
-            Assert.AreEqual(0, mode.ManualCpuBoostPercent);
-            Assert.AreEqual(0, mode.ManualGpuBoostPercent);
             Assert.AreEqual(0, mode.LeadInCpuBoostPercent);
             Assert.AreEqual(0, mode.LeadInGpuBoostPercent);
             if (mode.CpuPoints is { Length: > 0 })

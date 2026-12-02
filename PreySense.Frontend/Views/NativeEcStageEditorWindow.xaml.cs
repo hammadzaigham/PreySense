@@ -31,14 +31,20 @@ public partial class NativeEcStageEditorWindow : Window
 
     private sealed record NativeStageRowItem(
         string StageLabel,
-        string CpuThresholds,
-        string GpuThresholds,
+        string CpuRiseText,
+        string CpuFallText,
+        string GpuRiseText,
+        string GpuFallText,
         string CpuRpmText,
         string GpuRpmText,
+        string CounterText,
         bool IsActive);
 
     private static string FmtEcTemp(int tempC) =>
         tempC >= FactoryFanReference.DisabledTransitionCelsius ? LocalizationService.Get("Off") : $"{tempC}°";
+
+    private static string FmtCounter(int counter) =>
+        counter >= 0xFF ? LocalizationService.Get("Off") : $"{counter}s";
 
     private void RefreshStageList(int selected)
     {
@@ -47,10 +53,13 @@ public partial class NativeEcStageEditorWindow : Window
         int? activeStage = _activeStageProvider();
         NativeStageList.ItemsSource = _stages.Select((s, idx) => new NativeStageRowItem(
             LocalizationService.Format("Native_Stage_Row_Format", idx),
-            $"{FmtEcTemp(s.CpuRiseC)} / {FmtEcTemp(s.CpuFallC)}",
-            $"{FmtEcTemp(s.GpuRiseC)} / {FmtEcTemp(s.GpuFallC)}",
-            $"{s.CpuTargetRpm:N0} RPM",
-            $"{s.GpuTargetRpm:N0} RPM",
+            FmtEcTemp(s.CpuRiseC),
+            FmtEcTemp(s.CpuFallC),
+            FmtEcTemp(s.GpuRiseC),
+            FmtEcTemp(s.GpuFallC),
+            $"{s.CpuTargetRpm:N0}",
+            $"{s.GpuTargetRpm:N0}",
+            FmtCounter(s.TransitionCounter),
             idx == activeStage)).ToArray();
         NativeStageList.SelectedIndex = selected;
         TextNativeActiveStage.Text = activeStage is int st
@@ -74,6 +83,7 @@ public partial class NativeEcStageEditorWindow : Window
         NativeCpuRpmRow.Value = Math.Clamp(s.CpuTargetRpm, 0, maxCpu);
         NativeGpuRpmRow.Maximum = maxGpu;
         NativeGpuRpmRow.Value = Math.Clamp(s.GpuTargetRpm, 0, maxGpu);
+        NativeTransitionCounterRow.Value = Math.Clamp(s.TransitionCounter, 1, 255);
     }
 
     private void NativeStageList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -96,6 +106,7 @@ public partial class NativeEcStageEditorWindow : Window
         s.GpuFallC = Math.Clamp((int)Math.Round(NativeGpuFallRow.Value), 0, 127);
         s.CpuTargetRpm = (int)Math.Round(NativeCpuRpmRow.Value);
         s.GpuTargetRpm = (int)Math.Round(NativeGpuRpmRow.Value);
+        s.TransitionCounter = Math.Clamp((int)Math.Round(NativeTransitionCounterRow.Value), 1, 255);
         if (s.CpuRiseC != previousCpuRise) AlignStageFilter(idx);
         RefreshStageList(idx);
     }
@@ -118,6 +129,7 @@ public partial class NativeEcStageEditorWindow : Window
         NativeGpuFallRow.CommitText();
         NativeCpuRpmRow.CommitText();
         NativeGpuRpmRow.CommitText();
+        NativeTransitionCounterRow.CommitText();
         SavedStages = _stages.Select(s => s.Copy()).ToList();
         DialogResult = true;
     }

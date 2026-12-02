@@ -92,6 +92,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
     public event EventHandler<int>? PointRemoveRequested;
 
     private bool _editingPoint, _dragging;
+    private int _hoverIndex = -1;
     private Point _dragOrigin;
     private int _dragStartValue;
     private int _dragStartCelsius;
@@ -112,7 +113,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
 
     private int MaxYValue => UseRpmMode ? Math.Max(1000, MaximumRpm) : 100;
 
-    private Rect Plot => new(UseRpmMode ? 42 : 32, 14, Math.Max(1, ActualWidth - (UseRpmMode ? 58 : 48)), Math.Max(1, ActualHeight - 42));
+    private Rect Plot => new(UseRpmMode ? 44 : 32, 14, Math.Max(1, ActualWidth - (UseRpmMode ? 60 : 48)), Math.Max(1, ActualHeight - 42));
     private int PointCount => Values.Length;
 
     private double CelsiusToX(int celsius)
@@ -165,7 +166,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
     private double _lastLabelDpi = double.NaN;
     private int _lastLabelMaxY = -1;
     private bool _lastLabelRpmMode;
-    private readonly FormattedText?[] _cachedYLabels = new FormattedText?[6];
+    private readonly FormattedText?[] _cachedYLabels = new FormattedText?[11];
     private readonly Dictionary<int, FormattedText> _cachedTempLabels = new();
 
     protected override void OnRender(DrawingContext dc)
@@ -200,7 +201,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         var thin = _cachedGridPen;
         if (UseRpmMode)
         {
-            const int intervals = 4;
+            const int intervals = 10;
             for (int idx = 0; idx <= intervals; idx++)
             {
                 int rpm = (int)Math.Round(maxY * (idx / (double)intervals) / 50.0) * 50;
@@ -209,7 +210,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
                 double y = ValueToY(rpm);
                 dc.DrawLine(thin, new(plot.Left, y), new(plot.Right, y));
                 var label = _cachedYLabels[idx] ??= CreateLabel(rpm.ToString("N0", CultureInfo.CurrentUICulture), dpi);
-                dc.DrawText(label, new(0, y - 7));
+                dc.DrawText(label, new(Math.Max(0, plot.Left - label.Width - 6), y - label.Height / 2));
             }
         }
         else
@@ -219,21 +220,26 @@ public sealed class WpfFanCurveControl : FrameworkElement
                 double y = plot.Bottom - plot.Height * percent / 100.0;
                 dc.DrawLine(thin, new(plot.Left, y), new(plot.Right, y));
                 var label = _cachedYLabels[idx] ??= CreateLabel(percent + "%", dpi);
-                dc.DrawText(label, new(0, y - 7));
+                dc.DrawText(label, new(Math.Max(0, plot.Left - label.Width - 6), y - label.Height / 2));
             }
         }
 
+        double lastLabelX = double.NegativeInfinity;
         for (int i = 0; i < Temperatures.Length; i++)
         {
             int temp = Temperatures[i];
             double x = CelsiusToX(temp);
             dc.DrawLine(thin, new(x, plot.Top), new(x, plot.Bottom));
-            if (!_cachedTempLabels.TryGetValue(temp, out var label))
+            if (x - lastLabelX >= 22 || i == SelectedIndex || i == Temperatures.Length - 1)
             {
-                label = CreateLabel(temp + "°", dpi);
-                _cachedTempLabels[temp] = label;
+                if (!_cachedTempLabels.TryGetValue(temp, out var label))
+                {
+                    label = CreateLabel(temp + "°", dpi);
+                    _cachedTempLabels[temp] = label;
+                }
+                dc.DrawText(label, new(x - label.Width / 2, plot.Bottom + 7));
+                lastLabelX = x;
             }
-            dc.DrawText(label, new(x - 10, plot.Bottom + 7));
         }
 
         if (FactoryRpms.Length > 0)
@@ -371,7 +377,36 @@ public sealed class WpfFanCurveControl : FrameworkElement
             }
         }
         for (int i = 0; i < PointCount; i++)
-            dc.DrawEllipse(i == SelectedIndex ? Accent : Surface, line, At(i, Values[i]), i == SelectedIndex ? 5 : 3, i == SelectedIndex ? 5 : 3);
+        {
+            var pt = At(i, Values[i]);
+            bool isSelected = i == SelectedIndex;
+            bool isHovered = i == _hoverIndex;
+            if (isSelected || isHovered)
+            {
+                var ringPen = new Pen(Accent, isSelected ? 1.5 : 1);
+                if (Accent.IsFrozen) ringPen.Freeze();
+                dc.DrawEllipse(null, ringPen, pt, isSelected ? 8 : 6.5, isSelected ? 8 : 6.5);
+            }
+            double r = isSelected ? 5 : (isHovered ? 4 : 3.5);
+            dc.DrawEllipse(isSelected ? Accent : Surface, line, pt, r, r);
+        }
+
+        int badgeIndex = _dragging || SelectedIndex >= 0 ? SelectedIndex : _hoverIndex;
+        if (badgeIndex >= 0 && badgeIndex < PointCount && badgeIndex < Temperatures.Length)
+        {
+            var pt = At(badgeIndex, Values[badgeIndex]);
+            string readout = UseRpmMode
+                ? $"{Temperatures[badgeIndex]}°C · {Values[badgeIndex]:N0} RPM"
+                : $"{Temperatures[badgeIndex]}°C · {Values[badgeIndex]}%";
+            var text = new FormattedText(readout, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                _cachedTypeface ?? new Typeface("Segoe UI"), 10.5,
+                TryFindResource("TextPrimaryBrush") as Brush ?? TextBrush, dpi);
+            double bx = Math.Clamp(pt.X - text.Width / 2 - 6, plot.Left + 2, Math.Max(plot.Left + 2, plot.Right - text.Width - 14));
+            double by = pt.Y - text.Height - 16 >= plot.Top ? pt.Y - text.Height - 14 : Math.Min(plot.Bottom - text.Height - 6, pt.Y + 12);
+            var bg = TryFindResource("ElevatedCardBgBrush") as Brush ?? Surface;
+            dc.DrawRoundedRectangle(bg, thin, new Rect(bx, by, text.Width + 12, text.Height + 4), 4, 4);
+            dc.DrawText(text, new Point(bx + 6, by + 2));
+        }
     }
 
     private void DrawSteppedFactorySegment(DrawingContext dc, Pen pen, int t0, int t1, int v0, int v1)
@@ -463,7 +498,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
     {
         if (PointCount == 0) return -1;
         int hit = -1;
-        double distance = 12 * 12;
+        double distance = 14 * 14;
         for (int i = 0; i < PointCount; i++)
         {
             Vector delta = p - At(i, Values[i]);
@@ -643,7 +678,26 @@ public sealed class WpfFanCurveControl : FrameworkElement
         base.OnMouseMove(e);
         if (!IsEnabled) { Cursor = Cursors.Arrow; return; }
         if (IsMouseCaptured) DragPoint(e.GetPosition(this));
-        else Cursor = HitPoint(e.GetPosition(this)) >= 0 ? Cursors.SizeAll : Cursors.Arrow;
+        else
+        {
+            int hit = HitPoint(e.GetPosition(this));
+            Cursor = hit >= 0 ? Cursors.SizeAll : Cursors.Arrow;
+            if (hit != _hoverIndex)
+            {
+                _hoverIndex = hit;
+                InvalidateVisual();
+            }
+        }
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_hoverIndex != -1)
+        {
+            _hoverIndex = -1;
+            InvalidateVisual();
+        }
     }
 
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)

@@ -116,7 +116,6 @@ public partial class FanCurveWindow : Window
             {
                 CoolBoostSwitch.Visibility = vm.IsCoolBoostSupported ? Visibility.Visible : Visibility.Collapsed;
                 SyncCurve();
-                UpdateManualSliderLabels(Math.Clamp((int)Math.Round(ManualDutySlider?.Value ?? 0), 0, 100));
             }
         };
         ProfileRow.AddHandler(ComboBox.SelectionChangedEvent, new SelectionChangedEventHandler(Profile_Changed));
@@ -145,14 +144,54 @@ public partial class FanCurveWindow : Window
     {
         _profile.ControlMode = MaxOption.IsChecked == true ? FanControlMode.Max
             : CustomOption.IsChecked == true ? FanControlMode.Custom : FanControlMode.Auto;
-        _profile.UseSlider = Vm?.FanCustomUseSlider ?? _profile.UseSlider;
         _drafts[_mode] = _profile;
+    }
+
+    private void ApplyGlobalFanSettingsToDrafts()
+    {
+        foreach (var draft in _drafts.Values)
+        {
+            draft.CustomMethod = _profile.CustomMethod;
+            draft.InterpolationMode = _profile.InterpolationMode;
+            draft.HysteresisCelsius = _profile.HysteresisCelsius;
+            draft.DecreaseDelaySeconds = _profile.DecreaseDelaySeconds;
+        }
+        if (_profile.ControlMode != FanControlMode.Custom)
+        {
+            var method = _profile.CustomMethod;
+            var interp = _profile.InterpolationMode;
+            int hyst = _profile.HysteresisCelsius;
+            int delay = _profile.DecreaseDelaySeconds;
+            _ = System.Threading.Tasks.Task.Run(() =>
+            {
+                try
+                {
+                    PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg =>
+                    {
+                        cfg.Fans.CustomMethod = (int)method;
+                        cfg.Fans.InterpolationMode = (int)interp;
+                        cfg.Fans.HysteresisCelsius = hyst;
+                        cfg.Fans.DecreaseDelaySeconds = delay;
+                    });
+                }
+                catch (Exception ex) { AppLogger.Log($"Global fan preferences save failed: {ex.Message}"); }
+            });
+        }
     }
 
     private void LoadProfile()
     {
         _loading = true;
-        _profile = _drafts.TryGetValue(_mode, out var draft) ? draft : Vm?.LoadFanProfile(_mode) ?? FanCurveProfile.CreateDefault(_mode, ActiveFactoryTable);
+        bool fromDraft = _drafts.TryGetValue(_mode, out var draft);
+        var previousGlobal = _drafts.Count > 0 ? _profile : null;
+        _profile = fromDraft ? draft! : Vm?.LoadFanProfile(_mode) ?? FanCurveProfile.CreateDefault(_mode, ActiveFactoryTable);
+        if (!fromDraft && previousGlobal is not null)
+        {
+            _profile.CustomMethod = previousGlobal.CustomMethod;
+            _profile.InterpolationMode = previousGlobal.InterpolationMode;
+            _profile.HysteresisCelsius = previousGlobal.HysteresisCelsius;
+            _profile.DecreaseDelaySeconds = previousGlobal.DecreaseDelaySeconds;
+        }
         AutoOption.IsChecked = _profile.ControlMode == FanControlMode.Auto;
         MaxOption.IsChecked = _profile.ControlMode == FanControlMode.Max;
         CustomOption.IsChecked = _profile.ControlMode == FanControlMode.Custom;
@@ -163,7 +202,6 @@ public partial class FanCurveWindow : Window
         EnsureNativeAuthoritativeTable();
         Curve.SelectedIndex = _profile.GetPoints(_gpu).Count > 0 ? 0 : -1;
         _selectedNativeStage = 1;
-        SyncManualSlider();
         SyncSoftwareCurveSettings();
         SyncNativeStageEditor();
         _loading = false;
@@ -173,8 +211,10 @@ public partial class FanCurveWindow : Window
 
     private void SyncSoftwareCurveSettings()
     {
-        if (InterpolationCombo is not null)
-            InterpolationCombo.SelectedIndex = _profile.InterpolationMode == FanCurveInterpolationMode.Stepped ? 1 : 0;
+        if (LinearInterpolationOption is not null)
+            LinearInterpolationOption.IsChecked = _profile.InterpolationMode == FanCurveInterpolationMode.Linear;
+        if (SteppedInterpolationOption is not null)
+            SteppedInterpolationOption.IsChecked = _profile.InterpolationMode == FanCurveInterpolationMode.Stepped;
         if (HysteresisSlider is not null)
         {
             int hyst = Math.Clamp(_profile.HysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
@@ -512,11 +552,7 @@ public partial class FanCurveWindow : Window
 
     private void OnVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
-        if (e.PropertyName == nameof(MainViewModel.FanCustomUseSlider))
-        {
-            UpdateEditor();
-        }
-        else if (e.PropertyName is nameof(MainViewModel.ActivePowerMode) or nameof(MainViewModel.SupportedPowerModes) && IsLoaded && Vm is { } vm)
+        if (e.PropertyName is nameof(MainViewModel.ActivePowerMode) or nameof(MainViewModel.SupportedPowerModes) && IsLoaded && Vm is { } vm)
         {
             byte targetMode = ResolveTargetMode(vm.ActivePowerMode);
             if (targetMode != _mode)
@@ -614,105 +650,37 @@ public partial class FanCurveWindow : Window
         if (CurveEditor == null) return;
         bool isCustom = CustomOption.IsChecked == true;
         bool nativeSupported = Vm?.IsNativeFanTableSupported == true;
-        bool isNative = isCustom && nativeSupported && _profile.CustomMethod == CustomFanControlMethod.NativeEc;
-        bool useSlider = !isNative && (Vm?.FanCustomUseSlider ?? _profile.UseSlider);
+        bool isNative = nativeSupported && _profile.CustomMethod == CustomFanControlMethod.NativeEc;
         if (CustomContent != null)
             CustomContent.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
-        if (CustomMethodTabs != null)
-            CustomMethodTabs.Visibility = isCustom && nativeSupported ? Visibility.Visible : Visibility.Collapsed;
+        if (CustomMethodRow != null)
+            CustomMethodRow.Visibility = nativeSupported ? Visibility.Visible : Visibility.Collapsed;
         if (FanTabs != null)
             FanTabs.Visibility = isCustom && !isNative ? Visibility.Visible : Visibility.Collapsed;
-        if (CustomFanModeRow != null)
-            CustomFanModeRow.Visibility = isNative ? Visibility.Collapsed : Visibility.Visible;
-        if (SliderEditor != null)
-        {
-            SliderEditor.Visibility = isCustom && !isNative && useSlider ? Visibility.Visible : Visibility.Collapsed;
-            SliderEditor.IsEnabled = isCustom && !isNative && useSlider && !_applying;
-        }
-        CurveEditor.Visibility = isCustom && !isNative && !useSlider ? Visibility.Visible : Visibility.Collapsed;
-        CurveEditor.IsEnabled = isCustom && !isNative && !useSlider && !_applying;
+        CurveEditor.Visibility = isCustom && !isNative ? Visibility.Visible : Visibility.Collapsed;
+        CurveEditor.IsEnabled = isCustom && !isNative && !_applying;
         if (NativeEcEditor != null)
         {
-            NativeEcEditor.Visibility = isNative ? Visibility.Visible : Visibility.Collapsed;
-            NativeEcEditor.IsEnabled = isNative && !_applying;
+            NativeEcEditor.Visibility = isCustom && isNative ? Visibility.Visible : Visibility.Collapsed;
+            NativeEcEditor.IsEnabled = isCustom && isNative && !_applying;
         }
         if (SoftwareCurveSettingsPanel != null)
         {
-            SoftwareCurveSettingsPanel.Visibility = isCustom && !isNative && !useSlider ? Visibility.Visible : Visibility.Collapsed;
-            SoftwareCurveSettingsPanel.IsEnabled = isCustom && !isNative && !useSlider && !_applying;
+            SoftwareCurveSettingsPanel.Visibility = !isNative ? Visibility.Visible : Visibility.Collapsed;
+            SoftwareCurveSettingsPanel.IsEnabled = !isNative && !_applying;
         }
         if (RemovePointButton != null)
-            RemovePointButton.IsEnabled = isCustom && !isNative && !useSlider && !_applying && Curve.SelectedIndex >= 0 && _profile.GetPoints(_gpu).Count > 1;
+            RemovePointButton.IsEnabled = isCustom && !isNative && !_applying && Curve.SelectedIndex >= 0 && _profile.GetPoints(_gpu).Count > 1;
         if (MeasureFanRpmGrid != null)
         {
             bool hasVerified = Vm?.GetFanReferenceResolution().HasVerifiedReference == true;
             MeasureFanRpmGrid.Visibility = hasVerified ? Visibility.Collapsed : Visibility.Visible;
         }
-        bool showFooter = isCustom && (isNative || !useSlider);
+        bool showFooter = isCustom;
         if (FooterSurface != null)
             FooterSurface.Visibility = showFooter ? Visibility.Visible : Visibility.Collapsed;
         if (FooterPanel != null)
             FooterPanel.Visibility = showFooter ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    private void SyncManualSlider()
-    {
-        if (ManualDutySlider == null) return;
-        int boost = Math.Clamp(_gpu ? _profile.ManualGpuBoostPercent : _profile.ManualCpuBoostPercent, 0, 100);
-        ManualDutySlider.Value = boost;
-        UpdateManualSliderLabels(boost);
-    }
-
-    private void UpdateManualSliderLabels(int boost)
-    {
-        if (ManualSliderPercentText != null)
-            ManualSliderPercentText.Text = $"{boost}%";
-        if (ManualEstimatedRpmRow != null && ManualEstimatedRpmReading != null)
-        {
-            var resolved = Vm?.GetFanReferenceResolution();
-            if (resolved?.HasVerifiedReference == true)
-            {
-                ManualEstimatedRpmRow.Visibility = Visibility.Visible;
-                var est = resolved.EstimateRange(_mode, boost, _gpu);
-                ManualEstimatedRpmReading.Text = est.MinimumRpm == est.MaximumRpm
-                    ? $"{est.MinimumRpm:N0}"
-                    : $"{est.MinimumRpm:N0}–{est.MaximumRpm:N0}";
-            }
-            else
-            {
-                ManualEstimatedRpmRow.Visibility = Visibility.Collapsed;
-                ManualEstimatedRpmReading.Text = "—";
-            }
-        }
-    }
-
-    private void ManualSlider_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        int boost = Math.Clamp((int)Math.Round(e.NewValue), 0, 100);
-        UpdateManualSliderLabels(boost);
-    }
-
-    private async void ManualSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        int boost = Math.Clamp((int)Math.Round(e.NewValue), 0, 100);
-        UpdateManualSliderLabels(boost);
-        if (_loading || _applying || CustomOption.IsChecked != true || Vm?.FanCustomUseSlider != true) return;
-        if (_gpu) _profile.ManualGpuBoostPercent = boost;
-        else _profile.ManualCpuBoostPercent = boost;
-        SaveDraft();
-        byte mode = _mode;
-        var draft = _profile;
-        var snapshot = draft.Copy();
-        try
-        {
-            await Vm.ApplyManualFanDutyAsync(mode, snapshot);
-            if (_drafts.TryGetValue(mode, out var current) && ReferenceEquals(current, draft)
-                && current.ControlMode == snapshot.ControlMode && current.UseSlider == snapshot.UseSlider
-                && current.ManualCpuBoostPercent == snapshot.ManualCpuBoostPercent
-                && current.ManualGpuBoostPercent == snapshot.ManualGpuBoostPercent)
-                _drafts.Remove(mode);
-        }
-        catch (Exception ex) { ReportFailure(ex); }
     }
 
     private async void Profile_Changed(object sender, SelectionChangedEventArgs e)
@@ -737,21 +705,19 @@ public partial class FanCurveWindow : Window
         if (Curve == null) return;
         _gpu = FanTabs.SelectedIndex == 1;
         Curve.SelectedIndex = _profile.GetPoints(_gpu).Count > 0 ? 0 : -1;
-        _loading = true;
-        SyncManualSlider();
-        _loading = false;
         SyncCurve();
         Motion.PlayReveal(Curve);
     }
 
-    private void InterpolationCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    private void Interpolation_Changed(object sender, RoutedEventArgs e)
     {
-        if (_loading || _applying || InterpolationCombo is null) return;
-        _profile.InterpolationMode = InterpolationCombo.SelectedIndex == 1
+        if (_loading || _applying || Curve is null) return;
+        _profile.InterpolationMode = SteppedInterpolationOption?.IsChecked == true
             ? FanCurveInterpolationMode.Stepped
             : FanCurveInterpolationMode.Linear;
         Curve.IsLinearCurve = _profile.InterpolationMode == FanCurveInterpolationMode.Linear;
         Curve.InvalidateVisual();
+        ApplyGlobalFanSettingsToDrafts();
         SaveDraft();
     }
 
@@ -762,6 +728,7 @@ public partial class FanCurveWindow : Window
             HysteresisValueText.Text = $"{hyst}°C";
         if (_loading || _applying) return;
         _profile.HysteresisCelsius = hyst;
+        ApplyGlobalFanSettingsToDrafts();
         SaveDraft();
     }
 
@@ -772,6 +739,7 @@ public partial class FanCurveWindow : Window
             DecreaseDelayValueText.Text = delay == 0 ? LocalizationService.Get("Off") : $"{delay}s";
         if (_loading || _applying) return;
         _profile.DecreaseDelaySeconds = delay;
+        ApplyGlobalFanSettingsToDrafts();
         SaveDraft();
     }
 
@@ -779,23 +747,37 @@ public partial class FanCurveWindow : Window
     {
         if (_applying) return;
         var factory = ActiveFactoryTable;
-        // Reset restores Acer factory EC curves for the active power profile / cooling variant.
+        // Reset restores Acer factory EC curves for the active power profile / cooling variant,
+        // preserving the inactive backend's configuration independently.
         var defaultProfile = FanCurveProfile.CreateDefault(_mode, factory);
-        defaultProfile.ControlMode = _profile.ControlMode;
-        defaultProfile.CustomMethod = _profile.CustomMethod;
-        if (defaultProfile.CustomMethod == CustomFanControlMethod.NativeEc &&
-            factory is not null &&
-            defaultProfile.NativeStages is { Count: > 0 } stages)
+        var updated = _profile.Copy();
+        updated.ControlMode = _profile.ControlMode;
+        updated.CustomMethod = _profile.CustomMethod;
+        if (updated.CustomMethod == CustomFanControlMethod.NativeEc)
         {
-            defaultProfile.NativeTransitionCounter = stages[0].TransitionCounter;
-            defaultProfile.NativeHysteresisCelsius = FanCurveProfile.DefaultHysteresisCelsius;
+            updated.NativeStages = defaultProfile.NativeStages;
+            updated.NativeHysteresisCelsius = FanCurveProfile.DefaultHysteresisCelsius;
+            updated.NativeTransitionCounter = factory is not null && defaultProfile.NativeStages is { Count: > 0 } stages
+                ? stages[0].TransitionCounter
+                : defaultProfile.NativeTransitionCounter;
+            updated.NativeFilterEnabled = defaultProfile.NativeFilterEnabled;
         }
-        _drafts[_mode] = defaultProfile;
+        else
+        {
+            updated.CpuPoints = defaultProfile.CpuPoints;
+            updated.GpuPoints = defaultProfile.GpuPoints;
+            updated.LeadInCpuBoostPercent = defaultProfile.LeadInCpuBoostPercent;
+            updated.LeadInGpuBoostPercent = defaultProfile.LeadInGpuBoostPercent;
+            updated.InterpolationMode = defaultProfile.InterpolationMode;
+            updated.HysteresisCelsius = defaultProfile.HysteresisCelsius;
+            updated.DecreaseDelaySeconds = defaultProfile.DecreaseDelaySeconds;
+        }
+        _drafts[_mode] = updated;
         LoadProfile();
         SetApplying(true);
         try
         {
-            var snapshot = defaultProfile.Copy();
+            var snapshot = updated.Copy();
             if (Vm is { } vm)
             {
                 await System.Threading.Tasks.Task.Run(() => vm.SaveFanProfile(_mode, snapshot));
@@ -860,6 +842,11 @@ public partial class FanCurveWindow : Window
             EnsureNativeAuthoritativeTable();
             SyncNativeStageEditor();
         }
+        else
+        {
+            SyncCurve();
+        }
+        ApplyGlobalFanSettingsToDrafts();
         SaveDraft();
         UpdateEditor();
     }

@@ -23,11 +23,6 @@
             <StackPanel Grid.Row="1" Margin="{StaticResource WindowContentMargin}">
                 <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
                     <StackPanel>
-                        <controls:SettingSwitchRow Title="{loc:Translate Custom_Fan_Control}"
-                                                   IsChecked="{Binding FanCustomUseCurve, Mode=TwoWay}"
-                                                   OnText="{loc:Translate Curve}"
-                                                   OffText="{loc:Translate Slider}"
-                                                   SwitchWidth="110"/>
                         <controls:SettingSwitchRow x:Name="CoolBoostSwitch"
                                                    Title="{loc:Translate CoolBoost}"
                                                    IsChecked="{Binding CoolBoostEnabled, Mode=TwoWay}"

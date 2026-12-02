@@ -54,36 +54,11 @@
                 <!-- Custom Fan Editor Card -->
                 <Border x:Name="CustomContent" Style="{StaticResource OriginalSectionPanelStyle}">
                     <StackPanel>
-                        <UniformGrid x:Name="CustomMethodTabs" Columns="2" Margin="{StaticResource StandardSectionMargin}" Visibility="Collapsed">
-                            <RadioButton x:Name="SoftwareMethodOption" Content="{loc:Translate Fan_Method_Software}" GroupName="CustomFanMethod" Style="{StaticResource SegmentedTabRadioStyle}" Checked="CustomMethod_Changed" AutomationProperties.AutomationId="Fans.SoftwareMethodOption"/>
-                            <RadioButton x:Name="NativeEcMethodOption" Content="{loc:Translate Fan_Method_NativeEc}" GroupName="CustomFanMethod" Style="{StaticResource SegmentedTabRadioStyle}" Checked="CustomMethod_Changed" AutomationProperties.AutomationId="Fans.NativeEcMethodOption"/>
-                        </UniformGrid>
                         <controls:LabeledTabSwitcher x:Name="FanTabs" Margin="{StaticResource StandardSectionMargin}"
                             LeftText="{loc:Translate CPU_Fan}" RightText="{loc:Translate GPU_Fan}"
                             LeftIcon="{StaticResource Lucide.Cpu}"
                             RightIcon="{StaticResource Lucide.CircuitBoard}"
                             SelectionChanged="FanTab_Changed" AutomationProperties.AutomationId="Fans.FanTabs"/>
-
-                        <StackPanel x:Name="SliderEditor" Visibility="Collapsed" Margin="0,4,0,4">
-                            <Grid Margin="{StaticResource StandardRowMargin}">
-                                <TextBlock Text="{loc:Translate Fan_Speed}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
-                                <TextBlock x:Name="ManualSliderPercentText" Text="0%" Style="{DynamicResource SettingValueStyle}"/>
-                            </Grid>
-                            <Slider x:Name="ManualDutySlider" Minimum="0" Maximum="100" SmallChange="1" LargeChange="5"
-                                    TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                                    services:SliderDebounce.DraftValueChanged="ManualSlider_DraftValueChanged"
-                                    ValueChanged="ManualSlider_ValueChanged" AutomationProperties.AutomationId="Fans.ManualDutySlider"/>
-                            <Grid Margin="{StaticResource StandardRowMargin}" x:Name="ManualEstimatedRpmRow">
-                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <TextBlock Text="{loc:Translate Estimated_RPM}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
-                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                                    <TextBox x:Name="ManualEstimatedRpmReading" Text="—" IsReadOnly="True" IsReadOnlyCaretVisible="False"
-                                             Focusable="False" IsTabStop="False" MinWidth="110"
-                                             Style="{DynamicResource CompactValueTextBoxStyle}" AutomationProperties.AutomationId="Fans.ManualEstimatedRpmReading"/>
-                                    <TextBlock Text="RPM" Margin="6,0,0,0" VerticalAlignment="Center" FontWeight="SemiBold"/>
-                                </StackPanel>
-                            </Grid>
-                        </StackPanel>
 
                         <StackPanel x:Name="CurveEditor">
                             <StackPanel x:Name="CurveLegendRow" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,0,4" Visibility="Collapsed">
@@ -92,18 +67,18 @@
                                 <Line X1="0" Y1="6" X2="14" Y2="6" Stroke="{DynamicResource AccentBrush}" StrokeThickness="2" VerticalAlignment="Center" Margin="0,0,5,0"/>
                                 <TextBlock Text="{loc:Translate Custom}" FontSize="{StaticResource FontSizeCaption}" Foreground="{DynamicResource TextSecondaryBrush}" VerticalAlignment="Center"/>
                             </StackPanel>
-                            <controls:WpfFanCurveControl x:Name="Curve" Height="230"/>
+                            <controls:WpfFanCurveControl x:Name="Curve" Height="360"/>
                             <Grid Margin="0,6,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <controls:SettingValueRow x:Name="RowTemp" Grid.Column="0" Title="{loc:Translate Temp}" Minimum="40" Maximum="100" Unit="&#xB0;C" ValueCommitted="StageField_Committed" Margin="0,0,8,0" AutomationProperties.AutomationId="Fans.RowTemp"/>
+                                <controls:SettingValueRow x:Name="RowTemp" Grid.Column="0" Title="{loc:Translate Temp}" Minimum="40" Maximum="100" Unit="&#xB0;C" CommitOnTextChanged="False" ValueCommitted="StageField_Committed" Margin="0,0,8,0" AutomationProperties.AutomationId="Fans.RowTemp"/>
                                 <Button x:Name="RemovePointButton" Grid.Column="1" Content="{loc:Translate Remove_Point}" Click="RemovePoint_Click"
                                         Style="{DynamicResource WindowFooterButtonStyle}" Height="28" Padding="10,0" Margin="0" VerticalAlignment="Center"
                                         IsEnabled="False" AutomationProperties.AutomationId="Fans.RemovePointButton"/>
                             </Grid>
-                            <controls:SettingValueRow x:Name="RowDuty" Title="{loc:Translate Target_RPM}" Minimum="0" Maximum="100" Unit="%" ValueCommitted="StageField_Committed" AutomationProperties.AutomationId="Fans.RowDuty"/>
+                            <controls:SettingValueRow x:Name="RowDuty" Title="{loc:Translate Target_RPM}" Minimum="0" Maximum="100" Unit="%" CommitOnTextChanged="False" ValueCommitted="StageField_Committed" AutomationProperties.AutomationId="Fans.RowDuty"/>
                             <Grid x:Name="EstimatedRpmRow" Margin="{DynamicResource StandardRowMargin}"
                                   IsEnabled="{Binding IsEnabled, ElementName=RowDuty}">
                                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -139,17 +114,17 @@
                                     <TextBlock Text="{loc:Translate Factory}" Foreground="{DynamicResource TextSecondaryBrush}"/>
                                 </StackPanel>
                             </DockPanel>
-                            <controls:NativeFanStageGraph x:Name="NativeStageGraph" Height="160" Margin="0,0,0,2"
+                            <controls:NativeFanStageGraph x:Name="NativeStageGraph" Height="260" Margin="0,0,0,4"
                                                           AutomationProperties.Name="{loc:Translate Fan_Method_NativeEc}"/>
                             <UniformGrid Columns="2">
                                 <controls:SettingValueRow x:Name="NativeCpuTemperatureRow" Title="{loc:Translate Native_Cpu_Rise}" Minimum="0" Maximum="127" Unit="°C"
-                                                         ValueCommitted="NativeStageField_Committed" Margin="0,0,12,4"/>
+                                                         CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" Margin="0,0,12,4"/>
                                 <controls:SettingValueRow x:Name="NativeGpuTemperatureRow" Title="{loc:Translate Native_Gpu_Rise}" Minimum="0" Maximum="127" Unit="°C"
-                                                         ValueCommitted="NativeStageField_Committed" Margin="0,0,0,4"/>
+                                                         CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" Margin="0,0,0,4"/>
                                 <controls:SettingValueRow x:Name="NativeCpuTargetRow" Title="{loc:Translate Native_Cpu_Rpm}" Minimum="0" Unit="RPM"
-                                                         ValueCommitted="NativeStageField_Committed" Margin="0,0,12,4"/>
+                                                         CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" Margin="0,0,12,4"/>
                                 <controls:SettingValueRow x:Name="NativeGpuTargetRow" Title="{loc:Translate Native_Gpu_Rpm}" Minimum="0" Unit="RPM"
-                                                         ValueCommitted="NativeStageField_Committed" Margin="0,0,0,4"/>
+                                                         CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" Margin="0,0,0,4"/>
                             </UniformGrid>
                             <DockPanel Margin="0,0,0,6">
                                 <Button x:Name="RemoveNativePointButton" DockPanel.Dock="Right" Click="RemoveNativePoint_Click"
@@ -196,26 +171,15 @@
                                     </controls:ThemedIcon>
                                 </ToggleButton>
                             </DockPanel>
-                            <UniformGrid Columns="2">
-                                <StackPanel Margin="0,0,8,4">
-                                    <Grid Margin="0,0,0,4">
-                                        <TextBlock Text="{loc:Translate Temperature_Hysteresis}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
-                                        <TextBlock x:Name="NativeGlobalHystText" Text="3°C" Style="{DynamicResource SettingValueStyle}"/>
-                                    </Grid>
-                                    <Slider x:Name="NativeGlobalHystSlider" Minimum="0" Maximum="10" SmallChange="1" LargeChange="2"
-                                            TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                                            ValueChanged="NativeGlobalHystSlider_ValueChanged" AutomationProperties.Name="{loc:Translate Temperature_Hysteresis}" AutomationProperties.AutomationId="Fans.NativeGlobalHystSlider"/>
-                                </StackPanel>
-                                <StackPanel Margin="0,0,8,4">
-                                    <Grid Margin="0,0,0,4">
-                                        <TextBlock Text="{loc:Translate Native_Transition_Delay}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
-                                        <TextBlock x:Name="NativeTransitionDelayText" Text="{loc:Translate Off}" Style="{DynamicResource SettingValueStyle}"/>
-                                    </Grid>
-                                    <Slider x:Name="NativeTransitionDelaySlider" Minimum="0" Maximum="5" SmallChange="1" LargeChange="1"
-                                            TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
-                                            ValueChanged="NativeTransitionDelaySlider_ValueChanged" AutomationProperties.Name="{loc:Translate Native_Transition_Delay}" AutomationProperties.AutomationId="Fans.NativeTransitionDelaySlider"/>
-                                </StackPanel>
-                            </UniformGrid>
+                            <StackPanel Margin="0,0,0,6">
+                                <Grid Margin="0,0,0,4">
+                                    <TextBlock Text="{loc:Translate Temperature_Hysteresis}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
+                                    <TextBlock x:Name="NativeGlobalHystText" Text="3°C" Style="{DynamicResource SettingValueStyle}"/>
+                                </Grid>
+                                <Slider x:Name="NativeGlobalHystSlider" Minimum="0" Maximum="10" SmallChange="1" LargeChange="2"
+                                        TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"
+                                        ValueChanged="NativeGlobalHystSlider_ValueChanged" AutomationProperties.Name="{loc:Translate Temperature_Hysteresis}" AutomationProperties.AutomationId="Fans.NativeGlobalHystSlider"/>
+                            </StackPanel>
                             <Button x:Name="OpenNativeAdvancedButton" Click="OpenNativeAdvanced_Click"
                                     Style="{DynamicResource WindowFooterButtonStyle}" Height="34" HorizontalAlignment="Stretch"
                                     AutomationProperties.AutomationId="Fans.OpenNativeAdvancedButton">
@@ -233,12 +197,21 @@
                     <Expander Header="{loc:Translate Fan_Settings}" IsExpanded="False"
                               AutomationProperties.AutomationId="Fans.ExpanderSettings">
                         <StackPanel>
-                            <controls:SettingSwitchRow x:Name="CustomFanModeRow"
-                                                       Title="{loc:Translate Custom_Fan_Control}"
-                                                       IsChecked="{Binding FanCustomUseCurve, Mode=TwoWay}"
-                                                       OnText="{loc:Translate Curve}"
-                                                       OffText="{loc:Translate Slider}"
-                                                       SwitchWidth="110"/>
+                            <Grid x:Name="CustomMethodRow" Margin="{StaticResource StandardRowMargin}" Visibility="Collapsed">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{loc:Translate Custom_Fan_Control}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
+                                <UniformGrid Grid.Column="1" Columns="2" MinWidth="180">
+                                    <RadioButton x:Name="SoftwareMethodOption" Content="{loc:Translate Fan_Method_Software}" GroupName="CustomFanMethod"
+                                                 MinHeight="30" Height="30" Style="{StaticResource SegmentedTabRadioStyle}"
+                                                 Checked="CustomMethod_Changed" AutomationProperties.AutomationId="Fans.SoftwareMethodOption"/>
+                                    <RadioButton x:Name="NativeEcMethodOption" Content="{loc:Translate Fan_Method_NativeEc}" GroupName="CustomFanMethod"
+                                                 MinHeight="30" Height="30" Style="{StaticResource SegmentedTabRadioStyle}"
+                                                 Checked="CustomMethod_Changed" AutomationProperties.AutomationId="Fans.NativeEcMethodOption"/>
+                                </UniformGrid>
+                            </Grid>
                             <StackPanel x:Name="SoftwareCurveSettingsPanel" Visibility="Collapsed">
                                 <Grid Margin="{StaticResource StandardRowMargin}">
                                     <Grid.ColumnDefinitions>
@@ -246,11 +219,14 @@
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <TextBlock Text="{loc:Translate Curve_Interpolation}" Style="{DynamicResource SettingLabelStyle}" VerticalAlignment="Center"/>
-                                    <ComboBox x:Name="InterpolationCombo" Grid.Column="1" MinWidth="130" Height="30" SelectedIndex="0"
-                                              SelectionChanged="InterpolationCombo_SelectionChanged" AutomationProperties.AutomationId="Fans.InterpolationCombo">
-                                        <ComboBoxItem Content="{loc:Translate Linear}"/>
-                                        <ComboBoxItem Content="{loc:Translate Stepped}"/>
-                                    </ComboBox>
+                                    <UniformGrid Grid.Column="1" Columns="2" MinWidth="180">
+                                        <RadioButton x:Name="LinearInterpolationOption" Content="{loc:Translate Linear}" GroupName="CurveInterpolation"
+                                                     MinHeight="30" Height="30" Style="{StaticResource SegmentedTabRadioStyle}"
+                                                     Checked="Interpolation_Changed" AutomationProperties.AutomationId="Fans.LinearInterpolationOption"/>
+                                        <RadioButton x:Name="SteppedInterpolationOption" Content="{loc:Translate Stepped}" GroupName="CurveInterpolation"
+                                                     MinHeight="30" Height="30" Style="{StaticResource SegmentedTabRadioStyle}"
+                                                     Checked="Interpolation_Changed" AutomationProperties.AutomationId="Fans.SteppedInterpolationOption"/>
+                                    </UniformGrid>
                                 </Grid>
                                 <StackPanel Margin="{StaticResource StandardRowMargin}">
                                     <Grid Margin="0,0,0,4">

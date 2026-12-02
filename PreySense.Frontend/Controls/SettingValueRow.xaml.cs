@@ -36,6 +36,16 @@ namespace PreySense.Frontend.Controls
             set => SetValue(IsValueEnabledProperty, value);
         }
 
+        public static readonly DependencyProperty CommitOnTextChangedProperty =
+            DependencyProperty.Register(nameof(CommitOnTextChanged), typeof(bool), typeof(SettingValueRow),
+                new PropertyMetadata(true));
+
+        public bool CommitOnTextChanged
+        {
+            get => (bool)GetValue(CommitOnTextChangedProperty);
+            set => SetValue(CommitOnTextChangedProperty, value);
+        }
+
         public event EventHandler? ValueCommitted;
 
         public static readonly DependencyProperty TitleProperty =
@@ -219,7 +229,7 @@ namespace PreySense.Frontend.Controls
 
         private void OnTextChanged(object sender, TextChangedEventArgs e)
         {
-            if (_syncingText)
+            if (_syncingText || !CommitOnTextChanged)
                 return;
             if (!TryParse(InnerValueBox.Text, out double parsed))
                 return;

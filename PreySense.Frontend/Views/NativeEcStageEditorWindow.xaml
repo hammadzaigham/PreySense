@@ -4,7 +4,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
         xmlns:loc="clr-namespace:PreySense.Frontend.Services"
-        Title="{loc:Translate Advanced_Stage_Editor}" Width="560" SizeToContent="Height"
+        Title="{loc:Translate Advanced_Stage_Editor}" Width="650" SizeToContent="Height"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize" ShowInTaskbar="False"
         Foreground="{DynamicResource TextPrimaryBrush}" FontFamily="{DynamicResource AppFontFamily}">
@@ -28,67 +28,127 @@
                                Foreground="{DynamicResource TextSecondaryBrush}"
                                TextWrapping="Wrap"
                                Margin="0,0,0,8"/>
-                    <Grid Margin="12,0,0,4" TextElement.Foreground="{DynamicResource TextSecondaryBrush}" TextElement.FontSize="{DynamicResource FontSizeCaption}">
+                    <Grid Margin="10,0,10,4" TextElement.Foreground="{DynamicResource TextSecondaryBrush}" TextElement.FontSize="{DynamicResource FontSizeCaption}">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="72"/>
-                            <ColumnDefinition Width="105"/>
-                            <ColumnDefinition Width="105"/>
                             <ColumnDefinition Width="90"/>
-                            <ColumnDefinition Width="90"/>
+                            <ColumnDefinition Width="64"/>
+                            <ColumnDefinition Width="64"/>
+                            <ColumnDefinition Width="64"/>
+                            <ColumnDefinition Width="64"/>
+                            <ColumnDefinition Width="82"/>
+                            <ColumnDefinition Width="82"/>
+                            <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <TextBlock Grid.Column="0" Text="{loc:Translate Native_Stage_Header}" />
-                        <TextBlock Grid.Column="1" Text="{loc:Translate Native_Cpu_Threshold_Header}" />
-                        <TextBlock Grid.Column="2" Text="{loc:Translate Native_Gpu_Threshold_Header}" />
-                        <TextBlock Grid.Column="3" Text="{loc:Translate Native_Cpu_Rpm}" TextAlignment="Right" />
-                        <TextBlock Grid.Column="4" Text="{loc:Translate Native_Gpu_Rpm}" TextAlignment="Right" />
+                        <TextBlock Grid.Column="1" Text="{loc:Translate Native_Cpu_Rise}" TextAlignment="Right" />
+                        <TextBlock Grid.Column="2" Text="{loc:Translate Native_Cpu_Fall}" TextAlignment="Right" />
+                        <TextBlock Grid.Column="3" Text="{loc:Translate Native_Gpu_Rise}" TextAlignment="Right" />
+                        <TextBlock Grid.Column="4" Text="{loc:Translate Native_Gpu_Fall}" TextAlignment="Right" />
+                        <TextBlock Grid.Column="5" Text="{loc:Translate Native_Cpu_Rpm}" TextAlignment="Right" />
+                        <TextBlock Grid.Column="6" Text="{loc:Translate Native_Gpu_Rpm}" TextAlignment="Right" />
+                        <TextBlock Grid.Column="7" Text="{loc:Translate Native_Counter_Header}" TextAlignment="Right" />
                     </Grid>
                     <ListBox x:Name="NativeStageList"
-                             MaxHeight="220" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-                             Margin="0,0,0,8"
-                             Background="Transparent"
-                             BorderBrush="{DynamicResource BorderSecondBrush}"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             Margin="0,0,0,10"
+                             Padding="2"
+                             Background="{DynamicResource ElevatedCardBgBrush}"
+                             BorderBrush="{DynamicResource BorderSubtleBrush}"
                              BorderThickness="1"
                              SelectionChanged="NativeStageList_SelectionChanged"
                              AutomationProperties.AutomationId="Fans.NativeStageList">
+                        <ListBox.ItemContainerStyle>
+                            <Style TargetType="ListBoxItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                <Setter Property="Padding" Value="8,5"/>
+                                <Setter Property="Margin" Value="0,1"/>
+                                <Setter Property="Background" Value="Transparent"/>
+                                <Setter Property="BorderBrush" Value="Transparent"/>
+                                <Setter Property="BorderThickness" Value="1"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="RowBorder"
+                                                    Background="{TemplateBinding Background}"
+                                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                                    CornerRadius="6"
+                                                    Padding="{TemplateBinding Padding}">
+                                                <ContentPresenter/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource ButtonHoverBrush}"/>
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="RowBorder" Property="Background" Value="{DynamicResource CardBgBrush}"/>
+                                                    <Setter TargetName="RowBorder" Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
+                            </Style>
+                        </ListBox.ItemContainerStyle>
                         <ListBox.ItemTemplate>
                             <DataTemplate>
-                                <Grid Margin="2,2">
+                                <Grid>
                                     <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="72"/>
-                                        <ColumnDefinition Width="105"/>
-                                        <ColumnDefinition Width="105"/>
                                         <ColumnDefinition Width="90"/>
-                                        <ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="64"/>
+                                        <ColumnDefinition Width="64"/>
+                                        <ColumnDefinition Width="64"/>
+                                        <ColumnDefinition Width="64"/>
+                                        <ColumnDefinition Width="82"/>
+                                        <ColumnDefinition Width="82"/>
+                                        <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <Border Width="3" Height="14" Margin="-7,0,0,0" CornerRadius="1.5" HorizontalAlignment="Left"
-                                            Background="{DynamicResource AccentBrush}">
-                                        <Border.Style>
-                                            <Style TargetType="Border">
-                                                <Setter Property="Visibility" Value="Collapsed"/>
-                                                <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding IsActive}" Value="True">
-                                                        <Setter Property="Visibility" Value="Visible"/>
-                                                    </DataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </Border.Style>
-                                    </Border>
-                                    <TextBlock Grid.Column="0" Text="{Binding StageLabel}" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="1" Text="{Binding CpuThresholds}" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="2" Text="{Binding GpuThresholds}" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="3" Text="{Binding CpuRpmText}" TextAlignment="Right" VerticalAlignment="Center"/>
-                                    <TextBlock Grid.Column="4" Text="{Binding GpuRpmText}" TextAlignment="Right" VerticalAlignment="Center"/>
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Ellipse Width="7" Height="7" Fill="{DynamicResource AccentBrush}" Margin="0,0,6,0" VerticalAlignment="Center">
+                                            <Ellipse.Style>
+                                                <Style TargetType="Ellipse">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Ellipse.Style>
+                                        </Ellipse>
+                                        <TextBlock Text="{Binding StageLabel}" FontWeight="SemiBold" VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsActive}" Value="True">
+                                                            <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
+                                                            <Setter Property="FontWeight" Value="Bold"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="{Binding CpuRiseText}" TextAlignment="Right" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding CpuFallText}" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding GpuRiseText}" TextAlignment="Right" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="4" Text="{Binding GpuFallText}" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    <TextBlock Grid.Column="5" Text="{Binding CpuRpmText}" TextAlignment="Right" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="6" Text="{Binding GpuRpmText}" TextAlignment="Right" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="7" Text="{Binding CounterText}" TextAlignment="Right" VerticalAlignment="Center" Foreground="{DynamicResource TextSecondaryBrush}"/>
                                 </Grid>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
                     <UniformGrid Columns="2">
-                        <controls:SettingValueRow x:Name="NativeCpuRiseRow" Title="{loc:Translate Native_Cpu_Rise}" Minimum="0" Maximum="127" Unit="°C" Margin="0,0,8,4" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuRiseRow"/>
-                        <controls:SettingValueRow x:Name="NativeGpuRiseRow" Title="{loc:Translate Native_Gpu_Rise}" Minimum="0" Maximum="127" Unit="°C" Margin="0,0,8,4" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuRiseRow"/>
-                        <controls:SettingValueRow x:Name="NativeCpuFallRow" Title="{loc:Translate Native_Cpu_Fall}" Minimum="0" Maximum="127" Unit="°C" Margin="0,0,8,4" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuFallRow"/>
-                        <controls:SettingValueRow x:Name="NativeGpuFallRow" Title="{loc:Translate Native_Gpu_Fall}" Minimum="0" Maximum="127" Unit="°C" Margin="0,0,8,4" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuFallRow"/>
-                        <controls:SettingValueRow x:Name="NativeCpuRpmRow" Title="{loc:Translate Native_Cpu_Rpm}" Minimum="0" Maximum="6800" Unit="RPM" Margin="0,0,8,4" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuRpmRow"/>
-                        <controls:SettingValueRow x:Name="NativeGpuRpmRow" Title="{loc:Translate Native_Gpu_Rpm}" Minimum="0" Maximum="6400" Unit="RPM" Margin="0,0,8,4" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuRpmRow"/>
+                        <controls:SettingValueRow x:Name="NativeCpuRiseRow" Title="{loc:Translate Native_Cpu_Rise}" Minimum="0" Maximum="127" Unit="°C" Margin="0,0,8,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuRiseRow"/>
+                        <controls:SettingValueRow x:Name="NativeGpuRiseRow" Title="{loc:Translate Native_Gpu_Rise}" Minimum="0" Maximum="127" Unit="°C" Margin="8,0,0,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuRiseRow"/>
+                        <controls:SettingValueRow x:Name="NativeCpuFallRow" Title="{loc:Translate Native_Cpu_Fall}" Minimum="0" Maximum="127" Unit="°C" Margin="0,0,8,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuFallRow"/>
+                        <controls:SettingValueRow x:Name="NativeGpuFallRow" Title="{loc:Translate Native_Gpu_Fall}" Minimum="0" Maximum="127" Unit="°C" Margin="8,0,0,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuFallRow"/>
+                        <controls:SettingValueRow x:Name="NativeCpuRpmRow" Title="{loc:Translate Native_Cpu_Rpm}" Minimum="0" Maximum="6800" Unit="RPM" Margin="0,0,8,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuRpmRow"/>
+                        <controls:SettingValueRow x:Name="NativeGpuRpmRow" Title="{loc:Translate Native_Gpu_Rpm}" Minimum="0" Maximum="6400" Unit="RPM" Margin="8,0,0,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuRpmRow"/>
+                        <controls:SettingValueRow x:Name="NativeTransitionCounterRow" Title="{loc:Translate Native_Transition_Counter}" Minimum="1" Maximum="255" Unit="" Margin="0,0,8,0" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeTransitionCounterRow"/>
                     </UniformGrid>
                 </StackPanel>
             </ScrollViewer>

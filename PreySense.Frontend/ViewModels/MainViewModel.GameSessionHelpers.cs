@@ -42,12 +42,6 @@ public partial class MainViewModel
         {
             var profile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
             profile.ControlMode = fanMode;
-            profile.UseSlider = snapshot?.FanCustomUseSlider ?? FanCustomUseSlider;
-            if (snapshot is not null)
-            {
-                profile.ManualCpuBoostPercent = snapshot.ManualCpuFanBoostPercent;
-                profile.ManualGpuBoostPercent = snapshot.ManualGpuFanBoostPercent;
-            }
 
             lock (_fanControlGate)
             {

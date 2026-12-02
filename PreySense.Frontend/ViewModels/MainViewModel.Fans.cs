@@ -467,60 +467,13 @@ public partial class MainViewModel
             {
                 return !_fanWriteFailed
                     && _runningFanProfile?.ControlMode == FanControlMode.Custom
-                    && !_runningFanProfile.UseSlider
                     && !(_runningFanProfile.CustomMethod == CustomFanControlMethod.NativeEc && _hw.IsNativeFanTableSupported);
             }
         }
     }
 
-    private bool _fanPreferencesLoaded;
-    private bool _fanCustomUseSlider;
-
     private void LoadFanPreferences(PreySense.Core.Configuration.PreySenseConfig? initialConfig = null)
     {
-        try
-        {
-            var fans = (initialConfig ?? PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent()).Fans;
-            _fanCustomUseSlider = fans.UseSlider;
-        }
-        catch { }
-        _fanPreferencesLoaded = true;
-    }
-
-    private void EnsureFanPreferencesLoaded()
-    {
-        if (!_fanPreferencesLoaded)
-            LoadFanPreferences();
-    }
-
-    public bool FanCustomUseSlider
-    {
-        get
-        {
-            EnsureFanPreferencesLoaded();
-            return _fanCustomUseSlider;
-        }
-        set
-        {
-            EnsureFanPreferencesLoaded();
-            if (_fanCustomUseSlider == value) return;
-            _fanCustomUseSlider = value;
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(FanCustomUseCurve));
-            _ = Task.Run(() =>
-            {
-                try { PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.Fans.UseSlider = value); }
-                catch (Exception ex) { AppLogger.Log($"Fan slider preference save failed: {ex.Message}"); }
-            });
-            if (_runningFanProfile?.ControlMode == FanControlMode.Custom)
-                _ = ApplyFanProfileAsync();
-        }
-    }
-
-    public bool FanCustomUseCurve
-    {
-        get => !FanCustomUseSlider;
-        set => FanCustomUseSlider = !value;
     }
 
     private void UpdateFanDemand()
@@ -603,7 +556,6 @@ public partial class MainViewModel
             {
                 ResetFanFollower();
                 _runningFanProfile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
-                _runningFanProfile.UseSlider = FanCustomUseSlider;
                 _runningFanProfileMode = mode;
                 _hw.InvalidateFanTargets();
                 _fanModeSettlesAt = Environment.TickCount64 + 3000;
@@ -671,7 +623,6 @@ public partial class MainViewModel
             }
             bool softwareHybridAbsolute =
                 _runningFanProfile.ControlMode == FanControlMode.Custom &&
-                !_runningFanProfile.UseSlider &&
                 IsSoftwareHybridAbsoluteSupported;
 
             if (softwareHybridAbsolute)
@@ -707,23 +658,6 @@ public partial class MainViewModel
             else if (!TryRestoreFactoryFanTableIfOwned(mode))
             {
                 FanWriteFailed();
-                return;
-            }
-
-            if (_runningFanProfile.ControlMode == FanControlMode.Custom && _runningFanProfile.UseSlider)
-            {
-                int manualCpu = Math.Clamp(_runningFanProfile.ManualCpuBoostPercent, 0, 100);
-                int manualGpu = Math.Clamp(_runningFanProfile.ManualGpuBoostPercent, 0, 100);
-                _fanControllerState = FanControllerState.ManualDuty;
-                if (_sentCpuFan == manualCpu && _sentGpuFan == manualGpu) return;
-                _fanOverrideActive = true;
-                if (_hw.SetFanSpeeds((byte)manualCpu, (byte)manualGpu))
-                {
-                    _sentCpuFan = manualCpu; _sentGpuFan = manualGpu;
-                    _fanOverrideActive = true;
-                    _autoFanModeApplied = _sentMaxFanMode = false;
-                }
-                else FanWriteFailed();
                 return;
             }
             bool valid = FanCurveProfile.ValidTemperatures(telemetry.CpuTemp, telemetry.GpuTemp);
@@ -789,7 +723,6 @@ public partial class MainViewModel
                 _liveEcTables[mode] = liveTable;
             }
             var profile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
-            profile.UseSlider = FanCustomUseSlider;
             var (gameActive, applyOverride, overrideMode) = GetActiveGameFanOverride();
             if (gameActive && applyOverride)
                 profile.ControlMode = overrideMode;
@@ -838,46 +771,5 @@ public partial class MainViewModel
                 throw new InvalidOperationException("Fan settings could not be applied.");
         }
         DiagnosticMessage = "Fan settings saved; following the selected mode.";
-    }
-
-    public async Task ApplyManualFanDutyAsync(byte mode, FanCurveProfile snapshot)
-    {
-        int cpu = Math.Clamp(snapshot.ManualCpuBoostPercent, 0, 100);
-        int gpu = Math.Clamp(snapshot.ManualGpuBoostPercent, 0, 100);
-        if (!await TryEnterModeSwitchGateAsync()) return;
-        try
-        {
-            bool applied = await Task.Run(() =>
-            {
-                FanCurveStorage.Save(mode, snapshot);
-                if (mode != ActivePowerMode || !_hw.TryGetPowerMode(out byte actual) || actual != mode)
-                    return false;
-
-                lock (_fanControlGate)
-                {
-                    _runningFanProfile = snapshot.Copy();
-                    _runningFanProfileMode = mode;
-                    _fanOverrideActive = true;
-                    _fanControllerState = FanControllerState.ManualDuty;
-                    if (_sentCpuFan != cpu || _sentGpuFan != gpu || _fanWriteFailed)
-                    {
-                        if (!_hw.SetFanSpeeds((byte)cpu, (byte)gpu))
-                        {
-                            FanWriteFailed();
-                            throw new InvalidOperationException("Could not apply manual fan speeds.");
-                        }
-
-                        _sentCpuFan = cpu;
-                        _sentGpuFan = gpu;
-                        _autoFanModeApplied = _sentMaxFanMode = _fanWriteFailed = false;
-                    }
-                    UpdateFanDemand();
-                    return true;
-                }
-            });
-            string name = ProfileManager.ModeToProfileName(mode);
-            DiagnosticMessage = applied ? $"{name} fan speed set ({cpu}% / {gpu}%)." : $"{name} fan speeds saved.";
-        }
-        finally { ExitModeSwitchGate(); }
     }
 }

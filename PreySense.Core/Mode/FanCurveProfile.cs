@@ -49,7 +49,7 @@ public sealed class FanControlPoint
 public sealed class FanCurveProfile
 {
     public const int StageCount = 12;
-    public const int MaxControlPointsPerFan = 12;
+    public const int MaxControlPointsPerFan = 10;
     public const int DefaultHysteresisCelsius = 3;
     public const int MaxHysteresisCelsius = 10;
     public const int DefaultDecreaseDelaySeconds = 0;
@@ -67,9 +67,6 @@ public sealed class FanCurveProfile
     public FanCurveInterpolationMode InterpolationMode { get; set; } = FanCurveInterpolationMode.Linear;
     public int HysteresisCelsius { get; set; } = DefaultHysteresisCelsius;
     public int DecreaseDelaySeconds { get; set; } = DefaultDecreaseDelaySeconds;
-    public bool UseSlider { get; set; }
-    public int ManualCpuBoostPercent { get; set; } = 0;
-    public int ManualGpuBoostPercent { get; set; } = 0;
     public int LeadInCpuBoostPercent { get; set; } = 0;
     public int LeadInGpuBoostPercent { get; set; } = 0;
     public List<FanControlPoint> CpuPoints { get; set; } = CreateGenericPoints();
@@ -213,9 +210,6 @@ public sealed class FanCurveProfile
         InterpolationMode = InterpolationMode,
         HysteresisCelsius = HysteresisCelsius,
         DecreaseDelaySeconds = DecreaseDelaySeconds,
-        UseSlider = UseSlider,
-        ManualCpuBoostPercent = ManualCpuBoostPercent,
-        ManualGpuBoostPercent = ManualGpuBoostPercent,
         LeadInCpuBoostPercent = LeadInCpuBoostPercent,
         LeadInGpuBoostPercent = LeadInGpuBoostPercent,
         CpuPoints = CpuPoints.Select(p => p.Copy()).ToList(),
@@ -237,10 +231,12 @@ public sealed class FanCurveProfile
         if (!Enum.IsDefined(InterpolationMode)) InterpolationMode = FanCurveInterpolationMode.Linear;
         HysteresisCelsius = Math.Clamp(HysteresisCelsius, 0, MaxHysteresisCelsius);
         DecreaseDelaySeconds = Math.Clamp(DecreaseDelaySeconds, 0, MaxDecreaseDelaySeconds);
-        ManualCpuBoostPercent = Math.Clamp(ManualCpuBoostPercent, 0, 100);
-        ManualGpuBoostPercent = Math.Clamp(ManualGpuBoostPercent, 0, 100);
         LeadInCpuBoostPercent = Math.Clamp(LeadInCpuBoostPercent, 0, 100);
         LeadInGpuBoostPercent = Math.Clamp(LeadInGpuBoostPercent, 0, 100);
+        if (NativeStages is { Count: > MaxControlPointsPerFan + 1 })
+            NativeStages = NativeStages.Take(MaxControlPointsPerFan + 1).ToList();
+        if (UnifiedNativePoints is { Count: > MaxControlPointsPerFan })
+            UnifiedNativePoints = NormalizePoints(UnifiedNativePoints);
         Stages = NormalizeStages(Stages, mode);
         if (CpuPoints.Count == 0)
         {
@@ -290,11 +286,9 @@ public sealed class FanCurveProfile
             .OrderBy(p => p.TempC)
             .ToList();
 
-        var deduped = new List<FanControlPoint>(MaxControlPointsPerFan);
+        var deduped = new List<FanControlPoint>(list.Count);
         foreach (var pt in list)
         {
-            if (deduped.Count >= MaxControlPointsPerFan)
-                break;
             if (deduped.Count > 0 && pt.TempC <= deduped[^1].TempC)
             {
                 int next = deduped[^1].TempC + 1;
@@ -304,7 +298,39 @@ public sealed class FanCurveProfile
             deduped.Add(pt);
         }
 
+        if (deduped.Count > MaxControlPointsPerFan)
+        {
+            var indices = SelectDeterministicIndices(deduped.Count, MaxControlPointsPerFan);
+            var reduced = new List<FanControlPoint>(MaxControlPointsPerFan);
+            foreach (int idx in indices)
+                reduced.Add(deduped[idx]);
+            deduped = reduced;
+        }
+
         return deduped.Count > 0 ? deduped : CreateGenericPoints();
+    }
+
+    /// <summary>
+    /// Deterministically selects <paramref name="maxCount"/> indices from [0, <paramref name="count"/>),
+    /// always preserving the first (0) and last (<paramref name="count"/> - 1) endpoints.
+    /// </summary>
+    public static int[] SelectDeterministicIndices(int count, int maxCount)
+    {
+        if (count <= 0 || maxCount <= 0) return Array.Empty<int>();
+        if (count <= maxCount) return Enumerable.Range(0, count).ToArray();
+        if (maxCount == 1) return [count - 1];
+
+        var result = new int[maxCount];
+        result[0] = 0;
+        result[maxCount - 1] = count - 1;
+        for (int i = 1; i < maxCount - 1; i++)
+        {
+            int ideal = (int)Math.Round(i * (count - 1) / (double)(maxCount - 1), MidpointRounding.AwayFromZero);
+            int minAllowed = result[i - 1] + 1;
+            int maxAllowed = (count - 1) - (maxCount - 1 - i);
+            result[i] = Math.Clamp(ideal, minAllowed, maxAllowed);
+        }
+        return result;
     }
 
     private void SyncStagesFromPoints()
@@ -470,18 +496,13 @@ public static class FanCurveStorage
             var cfg = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent();
             var fanMode = GetModeFanConfig(cfg, mode);
             profile.ControlMode = (FanControlMode)Math.Clamp(fanMode.ControlMode, 0, 2);
-            profile.CustomMethod = Enum.IsDefined((CustomFanControlMethod)fanMode.CustomMethod)
-                ? (CustomFanControlMethod)fanMode.CustomMethod
+            profile.CustomMethod = Enum.IsDefined((CustomFanControlMethod)cfg.Fans.CustomMethod)
+                ? (CustomFanControlMethod)cfg.Fans.CustomMethod
                 : CustomFanControlMethod.Software;
-            bool hasSavedCurve = fanMode.CpuPoints is { Length: > 0 } || fanMode.GpuPoints is { Length: > 0 } || fanMode.Stages is { Length: > 0 };
-            if (hasSavedCurve) profile.InterpolationMode = Enum.IsDefined((FanCurveInterpolationMode)fanMode.InterpolationMode)
-                ? (FanCurveInterpolationMode)fanMode.InterpolationMode
-                : FanCurveInterpolationMode.Linear;
-            profile.HysteresisCelsius = Math.Clamp(fanMode.HysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
-            profile.DecreaseDelaySeconds = Math.Clamp(fanMode.DecreaseDelaySeconds, 0, FanCurveProfile.MaxDecreaseDelaySeconds);
-            profile.UseSlider = cfg.Fans.UseSlider;
-            profile.ManualCpuBoostPercent = fanMode.ManualCpuBoostPercent;
-            profile.ManualGpuBoostPercent = fanMode.ManualGpuBoostPercent;
+            if (cfg.Fans.InterpolationMode is int interp && Enum.IsDefined((FanCurveInterpolationMode)interp))
+                profile.InterpolationMode = (FanCurveInterpolationMode)interp;
+            profile.HysteresisCelsius = Math.Clamp(cfg.Fans.HysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
+            profile.DecreaseDelaySeconds = Math.Clamp(cfg.Fans.DecreaseDelaySeconds, 0, FanCurveProfile.MaxDecreaseDelaySeconds);
             profile.LeadInCpuBoostPercent = fanMode.LeadInCpuBoostPercent;
             profile.LeadInGpuBoostPercent = fanMode.LeadInGpuBoostPercent;
             if (fanMode.Stages is { Length: > 0 } stages)
@@ -544,13 +565,11 @@ public static class FanCurveStorage
         PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg =>
         {
             var fanMode = GetModeFanConfig(cfg, mode);
+            cfg.Fans.CustomMethod = (int)saved.CustomMethod;
+            cfg.Fans.InterpolationMode = (int)saved.InterpolationMode;
+            cfg.Fans.HysteresisCelsius = saved.HysteresisCelsius;
+            cfg.Fans.DecreaseDelaySeconds = saved.DecreaseDelaySeconds;
             fanMode.ControlMode = (int)saved.ControlMode;
-            fanMode.CustomMethod = (int)saved.CustomMethod;
-            fanMode.InterpolationMode = (int)saved.InterpolationMode;
-            fanMode.HysteresisCelsius = saved.HysteresisCelsius;
-            fanMode.DecreaseDelaySeconds = saved.DecreaseDelaySeconds;
-            fanMode.ManualCpuBoostPercent = saved.ManualCpuBoostPercent;
-            fanMode.ManualGpuBoostPercent = saved.ManualGpuBoostPercent;
             fanMode.LeadInCpuBoostPercent = saved.LeadInCpuBoostPercent;
             fanMode.LeadInGpuBoostPercent = saved.LeadInGpuBoostPercent;
             fanMode.CpuPoints = saved.CpuPoints.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();

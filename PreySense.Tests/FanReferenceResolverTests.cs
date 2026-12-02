@@ -144,8 +144,6 @@ public class FanReferenceResolverTests
 
             var cfg = new PreySense.Core.Configuration.ConfigurationService(path).GetCurrent();
             Assert.AreEqual(4, cfg.SchemaVersion);
-            Assert.AreEqual(35, cfg.Fans.Balanced.ManualCpuBoostPercent);
-            Assert.AreEqual(45, cfg.Fans.Balanced.ManualGpuBoostPercent);
             Assert.AreEqual(30, cfg.Fans.Balanced.Stages![0].CpuBoostPercent);
             Assert.AreEqual(40, cfg.Fans.Balanced.Stages![0].GpuBoostPercent);
             Assert.AreEqual(70, cfg.Fans.Balanced.Stages![1].CpuBoostPercent);
@@ -153,11 +151,13 @@ public class FanReferenceResolverTests
 
             using var saved = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
             var fansJson = saved.RootElement.GetProperty("Fans");
+            Assert.IsFalse(fansJson.TryGetProperty("UseSlider", out _));
             Assert.IsFalse(fansJson.TryGetProperty("CpuMaxRpm", out _));
             Assert.IsFalse(fansJson.TryGetProperty("GpuMaxRpm", out _));
             var balancedJson = fansJson.GetProperty("Balanced");
             Assert.IsFalse(balancedJson.TryGetProperty("UseSlider", out _));
             Assert.IsFalse(balancedJson.TryGetProperty("ManualCpuDutyPercent", out _));
+            Assert.IsFalse(balancedJson.TryGetProperty("ManualCpuBoostPercent", out _));
             Assert.IsFalse(balancedJson.GetProperty("Stages")[0].TryGetProperty("CpuDutyPercent", out _));
         }
         finally { if (File.Exists(path)) File.Delete(path); }
@@ -313,7 +313,7 @@ public class FanReferenceResolverTests
                 """);
 
             var cfg = new PreySense.Core.Configuration.ConfigurationService(path).GetCurrent();
-            Assert.AreEqual((int)FanCurveInterpolationMode.Stepped, cfg.Fans.Balanced.InterpolationMode);
+            Assert.AreEqual((int)FanCurveInterpolationMode.Stepped, cfg.Fans.InterpolationMode);
         }
         finally { if (File.Exists(path)) File.Delete(path); }
     }
@@ -388,5 +388,62 @@ public class FanReferenceResolverTests
             Console.WriteLine($"RESTORE: ok={restored}, exactMatch={original.SequenceEqual(post)}");
             CollectionAssert.AreEqual(original, post, "Original factory fan table must be restored byte-for-byte.");
         }
+    }
+
+    [TestMethod]
+    public void UnifiedCurvePointLimitIsTen_AndNormalizeReducesDeterministicallyPreservingEndpoints()
+    {
+        Assert.AreEqual(10, FanCurveProfile.MaxControlPointsPerFan);
+        var points = Enumerable.Range(0, 12)
+            .Select(i => new FanControlPoint { TempC = 40 + i * 5, TargetRpm = 1500 + i * 400 })
+            .ToList();
+        var profile = new FanCurveProfile { CpuPoints = points, GpuPoints = points.Select(p => p.Copy()).ToList() };
+        profile.Normalize(1);
+
+        Assert.HasCount(10, profile.CpuPoints);
+        Assert.HasCount(10, profile.GpuPoints);
+        Assert.AreEqual(40, profile.CpuPoints[0].TempC);
+        Assert.AreEqual(1500, profile.CpuPoints[0].TargetRpm);
+        Assert.AreEqual(95, profile.CpuPoints[^1].TempC);
+        Assert.AreEqual(5900, profile.CpuPoints[^1].TargetRpm);
+    }
+
+    [TestMethod]
+    public void SchemaV3_To_V4_Migration_HoistsGlobalFanSettings_AndReducesOverTenPoints()
+    {
+        string path = Path.Combine(Path.GetTempPath(), $"PreySenseFanGlobalMig-{Guid.NewGuid():N}.json");
+        try
+        {
+            string twelvePoints = string.Join(",", Enumerable.Range(0, 12)
+                .Select(i => $"{{\"TempC\":{40 + i * 5},\"BoostPercent\":{i * 8}}}"));
+            File.WriteAllText(path, $$"""
+                {
+                  "SchemaVersion": 3,
+                  "Fans": {
+                    "UseSlider": true,
+                    "Balanced": {
+                      "ControlMode": 2,
+                      "CustomMethod": 1,
+                      "InterpolationMode": 0,
+                      "HysteresisCelsius": 6,
+                      "DecreaseDelaySeconds": 4,
+                      "CpuPoints": [{{twelvePoints}}],
+                      "GpuPoints": [{{twelvePoints}}]
+                    }
+                  }
+                }
+                """);
+
+            var cfg = new PreySense.Core.Configuration.ConfigurationService(path).GetCurrent();
+            Assert.AreEqual(1, cfg.Fans.CustomMethod);
+            Assert.AreEqual(0, cfg.Fans.InterpolationMode);
+            Assert.AreEqual(6, cfg.Fans.HysteresisCelsius);
+            Assert.AreEqual(4, cfg.Fans.DecreaseDelaySeconds);
+            Assert.IsNotNull(cfg.Fans.Balanced.CpuPoints);
+            Assert.HasCount(10, cfg.Fans.Balanced.CpuPoints);
+            Assert.AreEqual(40, cfg.Fans.Balanced.CpuPoints[0].TempC);
+            Assert.AreEqual(95, cfg.Fans.Balanced.CpuPoints[^1].TempC);
+        }
+        finally { if (File.Exists(path)) File.Delete(path); }
     }
 }

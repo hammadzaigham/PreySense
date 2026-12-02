@@ -8,30 +8,43 @@ namespace PreySense.Core.Configuration
     public sealed class FanConfig
     {
         [JsonPropertyOrder(1)]
-        public bool UseSlider { get; set; }
+        public int CustomMethod { get; set; } = (int)CustomFanControlMethod.Software;
 
         [JsonPropertyOrder(2)]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public bool? CoolBoostEnabled { get; set; }
+        public int? InterpolationMode { get; set; }
 
         [JsonPropertyOrder(3)]
+        public int HysteresisCelsius { get; set; } = FanCurveProfile.DefaultHysteresisCelsius;
+
+        [JsonPropertyOrder(4)]
+        public int DecreaseDelaySeconds { get; set; } = FanCurveProfile.DefaultDecreaseDelaySeconds;
+
+        [JsonPropertyOrder(5)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public bool? CoolBoostEnabled { get; set; }
+
+        [JsonPropertyOrder(6)]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public FanCalibrationConfig? Calibration { get; set; }
 
-        [JsonPropertyOrder(4)]
-        public ModeFanCurveConfig Quiet { get; set; } = ModeFanCurveConfig.CreateDefaultQuiet();
-        [JsonPropertyOrder(5)]
-        public ModeFanCurveConfig Eco { get; set; } = ModeFanCurveConfig.CreateDefaultEco();
-        [JsonPropertyOrder(6)]
-        public ModeFanCurveConfig Balanced { get; set; } = ModeFanCurveConfig.CreateDefaultBalanced();
         [JsonPropertyOrder(7)]
-        public ModeFanCurveConfig Performance { get; set; } = ModeFanCurveConfig.CreateDefaultPerformance();
+        public ModeFanCurveConfig Quiet { get; set; } = ModeFanCurveConfig.CreateDefaultQuiet();
         [JsonPropertyOrder(8)]
+        public ModeFanCurveConfig Eco { get; set; } = ModeFanCurveConfig.CreateDefaultEco();
+        [JsonPropertyOrder(9)]
+        public ModeFanCurveConfig Balanced { get; set; } = ModeFanCurveConfig.CreateDefaultBalanced();
+        [JsonPropertyOrder(10)]
+        public ModeFanCurveConfig Performance { get; set; } = ModeFanCurveConfig.CreateDefaultPerformance();
+        [JsonPropertyOrder(11)]
         public ModeFanCurveConfig Turbo { get; set; } = ModeFanCurveConfig.CreateDefaultTurbo();
 
         public FanConfig Clone() => new()
         {
-            UseSlider = UseSlider,
+            CustomMethod = CustomMethod,
+            InterpolationMode = InterpolationMode,
+            HysteresisCelsius = HysteresisCelsius,
+            DecreaseDelaySeconds = DecreaseDelaySeconds,
             CoolBoostEnabled = CoolBoostEnabled,
             Calibration = Calibration?.Clone(),
             Quiet = Quiet?.Clone()!,
@@ -137,22 +150,6 @@ namespace PreySense.Core.Configuration
         /// <summary>Fan control mode: 0 = Auto, 1 = Max, 2 = Custom.</summary>
         public int ControlMode { get; set; } = 0;
 
-        /// <summary>Custom fan control method: 0 = Software (Direct EC Boost / WMI), 1 = Native EC.</summary>
-        public int CustomMethod { get; set; } = (int)CustomFanControlMethod.Software;
-
-        /// <summary>Custom curve evaluation: 0 = Stepped (legacy), 1 = Linear (continuous).</summary>
-        public int InterpolationMode { get; set; } = (int)FanCurveInterpolationMode.Linear;
-
-        /// <summary>Cooling hysteresis in °C applied when reducing custom fan requests (0–10°C).</summary>
-        public int HysteresisCelsius { get; set; } = FanCurveProfile.DefaultHysteresisCelsius;
-
-        /// <summary>Delay in seconds before applying decreased custom fan requests (0–30s; 0 = Off).</summary>
-        public int DecreaseDelaySeconds { get; set; } = FanCurveProfile.DefaultDecreaseDelaySeconds;
-
-        public int ManualCpuBoostPercent { get; set; } = 0;
-
-        public int ManualGpuBoostPercent { get; set; } = 0;
-
         public int LeadInCpuBoostPercent { get; set; } = 0;
 
         public int LeadInGpuBoostPercent { get; set; } = 0;
@@ -204,21 +201,12 @@ namespace PreySense.Core.Configuration
 
         private static ModeFanCurveConfig CreateEmptyModeDefault() => new()
         {
-            ControlMode = (int)FanControlMode.Auto,
-            InterpolationMode = (int)FanCurveInterpolationMode.Linear,
-            HysteresisCelsius = FanCurveProfile.DefaultHysteresisCelsius,
-            DecreaseDelaySeconds = FanCurveProfile.DefaultDecreaseDelaySeconds
+            ControlMode = (int)FanControlMode.Auto
         };
 
         public ModeFanCurveConfig Clone() => new()
         {
             ControlMode = ControlMode,
-            CustomMethod = CustomMethod,
-            InterpolationMode = InterpolationMode,
-            HysteresisCelsius = HysteresisCelsius,
-            DecreaseDelaySeconds = DecreaseDelaySeconds,
-            ManualCpuBoostPercent = ManualCpuBoostPercent,
-            ManualGpuBoostPercent = ManualGpuBoostPercent,
             LeadInCpuBoostPercent = LeadInCpuBoostPercent,
             LeadInGpuBoostPercent = LeadInGpuBoostPercent,
             CpuPoints = CpuPoints?.Select(p => p?.Clone()!).ToArray(),

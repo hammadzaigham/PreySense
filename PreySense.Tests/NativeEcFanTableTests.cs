@@ -13,7 +13,6 @@ public class NativeEcFanTableTests
         {
             ControlMode = FanControlMode.Custom,
             InterpolationMode = FanCurveInterpolationMode.Stepped,
-            UseSlider = false,
             CpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 20 }, new FanControlPoint { TempC = 75, BoostPercent = 60 }],
             GpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 20 }, new FanControlPoint { TempC = 75, BoostPercent = 60 }]
         };
@@ -23,7 +22,6 @@ public class NativeEcFanTableTests
         {
             ControlMode = FanControlMode.Custom,
             InterpolationMode = FanCurveInterpolationMode.Linear,
-            UseSlider = false,
             CpuPoints = steppedMatched.CpuPoints,
             GpuPoints = steppedMatched.GpuPoints
         };
@@ -33,7 +31,6 @@ public class NativeEcFanTableTests
         {
             ControlMode = FanControlMode.Custom,
             InterpolationMode = FanCurveInterpolationMode.Stepped,
-            UseSlider = false,
             CpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 20 }, new FanControlPoint { TempC = 75, BoostPercent = 60 }],
             GpuPoints = [new FanControlPoint { TempC = 55, BoostPercent = 25 }, new FanControlPoint { TempC = 80, BoostPercent = 65 }]
         };
@@ -43,7 +40,6 @@ public class NativeEcFanTableTests
         {
             ControlMode = FanControlMode.Custom,
             InterpolationMode = FanCurveInterpolationMode.Stepped,
-            UseSlider = false,
             CpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 60 }, new FanControlPoint { TempC = 75, BoostPercent = 20 }],
             GpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 60 }, new FanControlPoint { TempC = 75, BoostPercent = 20 }]
         };
@@ -58,7 +54,6 @@ public class NativeEcFanTableTests
         {
             ControlMode = FanControlMode.Custom,
             InterpolationMode = FanCurveInterpolationMode.Stepped,
-            UseSlider = false,
             HysteresisCelsius = 0,
             DecreaseDelaySeconds = 5,
             CpuPoints = [new FanControlPoint { TempC = 70, BoostPercent = 0 }, new FanControlPoint { TempC = 74, BoostPercent = 20 }],
@@ -189,7 +184,6 @@ public class NativeEcFanTableTests
         {
             ControlMode = FanControlMode.Custom,
             InterpolationMode = FanCurveInterpolationMode.Stepped,
-            UseSlider = false,
             HysteresisCelsius = 2,
             DecreaseDelaySeconds = 1,
             CpuPoints = [new FanControlPoint { TempC = tripTemp, BoostPercent = 45 }, new FanControlPoint { TempC = tripTemp + 15, BoostPercent = 65 }],
