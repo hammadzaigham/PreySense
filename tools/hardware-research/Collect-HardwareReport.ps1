@@ -219,66 +219,80 @@ function Invoke-AcerWmiMethod {
     }
 
     try {
-        $mc = [System.Management.ManagementClass]::new("root\wmi:$ClassName")
-        $searcher = [System.Management.ManagementObjectSearcher]::new('root\wmi', "SELECT * FROM $ClassName")
-        $instances = $searcher.Get()
+        $mc = $null
+        $searcher = $null
         $instance = $null
-        foreach ($item in $instances) {
-            $instance = $item
-            break
-        }
-        if ($null -eq $instance) {
-            $result.error = "No WMI instances found for $ClassName"
-            return [PSCustomObject]$result
-        }
-
-        $inParams = $mc.GetMethodParameters($MethodName)
-        $inPropName = $null
-        $inPropType = $null
-        foreach ($p in $inParams.Properties) {
-            if (-not $p.Name.StartsWith('__')) {
-                $inPropName = $p.Name
-                $inPropType = $p.Type
+        $inParams = $null
+        $outParams = $null
+        try {
+            $mc = [System.Management.ManagementClass]::new("root\wmi:$ClassName")
+            $searcher = [System.Management.ManagementObjectSearcher]::new('root\wmi', "SELECT * FROM $ClassName")
+            $instances = $searcher.Get()
+            foreach ($item in $instances) {
+                $instance = $item
                 break
             }
-        }
-        if (-not $inPropName) {
-            $result.error = "Could not discover input parameter for $ClassName.$MethodName"
-            return [PSCustomObject]$result
-        }
-
-        switch ($inPropType) {
-            'UInt32' { $inParams[$inPropName] = [uint32]($InputValue -band 0xFFFFFFFF) }
-            'UInt16' { $inParams[$inPropName] = [uint16]($InputValue -band 0xFFFF) }
-            'SInt32' { $inParams[$inPropName] = [int32]$InputValue }
-            'SInt64' { $inParams[$inPropName] = [int64]$InputValue }
-            default  { $inParams[$inPropName] = [uint64]$InputValue }
-        }
-
-        $outParams = $instance.InvokeMethod($MethodName, $inParams, $null)
-        $outPropName = $null
-        foreach ($p in $outParams.Properties) {
-            if ($p.Name -ne 'ReturnValue' -and -not $p.Name.StartsWith('__')) {
-                $outPropName = $p.Name
-                break
+            if ($null -eq $instance) {
+                $result.error = "No WMI instances found for $ClassName"
+                return [PSCustomObject]$result
             }
-        }
-        if (-not $outPropName) {
-            $outPropName = 'ReturnValue'
-        }
 
-        $rawVal = [uint64]$outParams[$outPropName]
-        $statusByte = [byte]($rawVal -band 0xFF)
-        $result.outputU64 = $rawVal
-        $result.outputHex = ('0x{0:X}' -f $rawVal)
-        $result.statusByte = $statusByte
-        $result.ok = ($statusByte -eq 0)
+            $inParams = $mc.GetMethodParameters($MethodName)
+            if ($null -ne $inParams -and $null -ne $inParams.Properties) {
+                $inPropName = $null
+                $inPropType = $null
+                foreach ($p in $inParams.Properties) {
+                    if (-not $p.Name.StartsWith('__')) {
+                        $inPropName = $p.Name
+                        $inPropType = $p.Type
+                        break
+                    }
+                }
+                if (-not $inPropName) {
+                    $result.error = "Could not discover input parameter for $ClassName.$MethodName"
+                    return [PSCustomObject]$result
+                }
 
-        $outParams.Dispose()
-        $inParams.Dispose()
-        $instance.Dispose()
-        $searcher.Dispose()
-        $mc.Dispose()
+                switch ($inPropType) {
+                    'UInt32' { $inParams[$inPropName] = [uint32]($InputValue -band 0xFFFFFFFF) }
+                    'UInt16' { $inParams[$inPropName] = [uint16]($InputValue -band 0xFFFF) }
+                    'SInt32' { $inParams[$inPropName] = [int32]$InputValue }
+                    'SInt64' { $inParams[$inPropName] = [int64]$InputValue }
+                    default  { $inParams[$inPropName] = [uint64]$InputValue }
+                }
+            }
+
+            $outParams = $instance.InvokeMethod($MethodName, $inParams, $null)
+            if ($null -eq $outParams -or $null -eq $outParams.Properties) {
+                $result.error = "WMI method $ClassName.$MethodName returned null output"
+                return [PSCustomObject]$result
+            }
+
+            $outPropName = $null
+            foreach ($p in $outParams.Properties) {
+                if ($p.Name -ne 'ReturnValue' -and -not $p.Name.StartsWith('__')) {
+                    $outPropName = $p.Name
+                    break
+                }
+            }
+            if (-not $outPropName) {
+                $outPropName = 'ReturnValue'
+            }
+
+            $rawVal = [uint64]$outParams[$outPropName]
+            $statusByte = [byte]($rawVal -band 0xFF)
+            $result.outputU64 = $rawVal
+            $result.outputHex = ('0x{0:X}' -f $rawVal)
+            $result.statusByte = $statusByte
+            $result.ok = ($statusByte -eq 0)
+        }
+        finally {
+            if ($null -ne $outParams) { $outParams.Dispose() }
+            if ($null -ne $inParams) { $inParams.Dispose() }
+            if ($null -ne $instance) { $instance.Dispose() }
+            if ($null -ne $searcher) { $searcher.Dispose() }
+            if ($null -ne $mc) { $mc.Dispose() }
+        }
     }
     catch {
         $result.error = $_.Exception.Message
@@ -457,7 +471,7 @@ try {
         }
     })
 
-    $hidEc = @(Get-SafeCim -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE 'HID\\%VID_048D%' OR PNPDeviceID LIKE 'HID\\%1025174B%' OR PNPDeviceID LIKE 'HID\\%VID_04F2%'")
+    $hidEc = @(Get-SafeCim -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE 'HID\\%VID_048D%' OR PNPDeviceID LIKE 'HID\\%1025174B%' OR PNPDeviceID LIKE 'HID\\%VID_04F2%' OR PNPDeviceID LIKE 'HID\\%VID_0D62%' OR PNPDeviceID LIKE 'HID\\%VID_05AF%' OR PNPDeviceID LIKE 'HID\\%ENEK%'")
     $EcDiscovery.hidEcInterfaces = @($hidEc | ForEach-Object {
         [ordered]@{
             name       = $_.Name
@@ -1245,7 +1259,7 @@ $KeyboardLighting = [ordered]@{
 }
 
 try {
-    $kbHids = @(Get-SafeCim -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE 'HID\\%VID_048D%' OR PNPDeviceID LIKE 'HID\\%1025174B%' OR PNPDeviceID LIKE 'HID\\%VID_04F2%' OR PNPDeviceID LIKE 'HID\\%VID_0B05%'")
+    $kbHids = @(Get-SafeCim -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE 'HID\\%VID_048D%' OR PNPDeviceID LIKE 'HID\\%1025174B%' OR PNPDeviceID LIKE 'HID\\%VID_04F2%' OR PNPDeviceID LIKE 'HID\\%VID_0B05%' OR PNPDeviceID LIKE 'HID\\%VID_0D62%' OR PNPDeviceID LIKE 'HID\\%VID_05AF%' OR PNPDeviceID LIKE 'HID\\%ENEK%'")
     $KeyboardLighting.hidDevices = @($kbHids | ForEach-Object {
         [ordered]@{
             name       = $_.Name
