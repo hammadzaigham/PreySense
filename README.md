@@ -6,11 +6,7 @@ Take control of your laptop's performance, cooling, lighting, and gaming experie
 
 PreySense combines hardware tuning, automatic game profiles, an integrated game launcher, and a customizable performance overlay with a modern interface, nine application themes, and six supported languages.
 
-**[Download Latest Release](https://github.com/hammadzaigham/PreySense/releases/latest)** · [Release Notes](docs/releases/v3.3.2.md) · [Documentation](docs/README.md)
-
-<p align="center">
-  <a href="https://ko-fi.com/hammadzaigham"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support Hammad Zaigham on Ko-fi"></a>
-</p>
+**[Download Latest Release](https://github.com/hammadzaigham/PreySense/releases/latest)** · [Release Notes](docs/releases/v3.3.3.md) · [Documentation](docs/README.md)
 
 <p align="center">
   <img src="pics/v3.3.1/Dashboard-Graphite.png" alt="PreySense dashboard in Graphite theme" width="480">
@@ -18,9 +14,9 @@ PreySense combines hardware tuning, automatic game profiles, an integrated game 
 
 ---
 
-## Support development
+## Project status
 
-PreySense is free and open source. Optional support on **[Ko-fi](https://ko-fi.com/hammadzaigham)** helps fund continued hardware research, community model validation, and new features. Every contribution is appreciated — using and sharing PreySense already helps.
+PreySense is a personal open-source project developed and tested primarily on the Predator Helios Neo 16S AI (PHN16S-71). As of v3.3.3, development focuses on reproducible bugs, practical improvements, community contributions, and compatibility backed by actionable hardware diagnostics. The source is public and you're welcome to build it, contribute fixes, or extend hardware support. Updates are made as time and evidence allow, with no guaranteed release schedule or coverage for every Acer model.
 
 ---
 
@@ -30,10 +26,11 @@ PreySense is free and open source. Optional support on **[Ko-fi](https://ko-fi.c
 
 - **Auto, Max, and Custom** fan modes with live temperatures and measured RPM
 - Global **Software** vs **Firmware** custom control method in expandable **Fan Settings**, preserving both configurations independently when switching
-- Unified **10-point** curve limit across Software (up to 10 points per fan) and Firmware (up to 10 user-editable stages plus internal Stage 0 lead-in and immutable Stage 11 max-speed protection)
+- Up to **10 shared cooling points** in Software or **10 editable stages** in Firmware, with an internal Stage 0 lead-in and immutable Stage 11 max-speed protection for Firmware
 - On verified hardware (**Predator PHN16S-71** EC **1.08**): absolute RPM Software and Firmware curves from **0** to each fan’s verified maximum, including below-factory and zero-RPM where supported
-- **Software Custom**: independent linear CPU/GPU curves with Direct EC Boost (WMI fallback), global temperature hysteresis (`0–5 °C`), and decrease delay (`0–5 s`)
-- **Firmware Custom**: shared stepped graph showing both CPU and GPU absolute-RPM curves and dashed factory references, inline **Linked** RPM editing, double-click stage insertion, and **Advanced Stage Editor** for per-stage rise/fall thresholds, RPM targets, and transition counters
+- **Software Custom**: separate CPU and GPU temperature graphs with a shared cooling level, linear interpolation, global temperature hysteresis (`0–5 °C`), and decrease delay (`0–5 s`)
+- **Firmware Custom**: separate stepped CPU and GPU temperature graphs for one shared EC stage table, with factory references and an **Advanced Stage Editor** for individual rising and falling thresholds, RPM targets, and shared transition delay
+- **Acer WMI Custom**: CPU and GPU boost sliders on supported systems without verified EC fan control
 - Factory defaults, dashed factory references, and **Reset** to Acer factory targets
 - **CoolBoost** only when firmware exposes a genuine CoolBoost control
 
@@ -143,7 +140,7 @@ PreySense detects your laptop model, BIOS/EC version, WMI classes, and EC/Super 
 
 - Direct EC Boost → Acer WMI Boost when direct writes are unavailable
 - Direct EC `CTMP`/`GTMP`/RPM snapshots → Acer WMI sensors when direct EC readback is unavailable
-- Absolute RPM editors → percentage / factory-headroom Custom fans when absolute EC tables are unverified
+- EC curve editors → Acer WMI boost sliders where supported, or Auto/Max
 - Firmware table Custom → Software Custom or Auto/Max
 - Firmware keyboard timeout → software timeout path when needed
 - Unsupported tiles stay visible but disabled with an explanation where applicable (for example GPU mode or AC-only Performance/Turbo modes)
@@ -166,7 +163,7 @@ Field-level probe documentation: [`tools/hardware-research/README.md`](tools/har
 
 On supported per-key keyboards, the lighting editor supports click, Ctrl-click, Shift-click, and drag selection. Fn brightness keys can adjust keyboard backlight while PreySense is handling them.
 
-> **Key compatibility:** Predator Key shortcuts (`scanCode 0x75`), `1025174B` Mode-key reporting, and Chicony `0x04F2` Mode-key reporting are **locally verified** on physical Predator hardware (`PHN16S-71` / `PHN16-71`). On Acer Nitro models, NitroSense keys emitting either the `0x75` (`E0 75`) keyboard scan code or vendor HID `UsagePage 0x0088` / `Usage 0x0001` (`81 FF`) reports are **upstream-supported (physically unverified on Nitro hardware)** and deduplicated across both paths.
+> **Key compatibility:** Predator Key shortcuts (`scanCode 0x75`) and Mode-key HID support depend on the laptop's controller. Acer Nitro support recognizes the `0x75` (`E0 75`) scan code and vendor HID `UsagePage 0x0088` / `Usage 0x0001` (`81 FF`) reports, and deduplicates events across both paths. Nitro behavior still needs physical confirmation.
 
 ### Game Launcher controller
 
@@ -243,19 +240,28 @@ Details: [driver tuning](docs/driver_tuning.md) · [fan control](docs/fan_contro
 
 ## Build from source
 
-Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
+Use x64 Windows with PowerShell and the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0). The first build restores packages from NuGet. The application build embeds the driver binary checked into the repository.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .github\publish.ps1
 ```
 
-Output: `dist\PreySense.exe` (framework-dependent single-file publish for `win-x64`).
+Output: `dist\PreySense.exe` (framework-dependent single-file publish for `win-x64`). Running it requires the x64 .NET 10 Desktop Runtime.
 
-To prepare release hashes and the EC probe ZIP locally (does not publish or tag):
+Run the Release suite and the hardware research tool tests. The Python tests use the standard library.
+
+```powershell
+dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --blame-hang-timeout 15s
+python -m unittest discover -s tools/hardware-research -p "test_*.py"
+```
+
+Build and package both release assets locally:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\Prepare-ReleaseAssets.ps1
 ```
+
+The script produces `dist\PreySense.exe` and `dist\PreySense-EC-Probe.zip`. GitHub Releases calculates SHA-256 digests when assets are uploaded.
 
 ---
 
