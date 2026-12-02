@@ -162,7 +162,7 @@
                                                        IsChecked="{Binding CoolBoostEnabled, Mode=TwoWay}"
                                                        Visibility="Collapsed"
                                                        AutomationProperties.AutomationId="Fans.CoolBoostSwitch"/>
-                            <Grid Margin="{StaticResource StandardRowMargin}">
+                            <Grid x:Name="MeasureFanRpmGrid" Margin="{StaticResource StandardRowMargin}">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>

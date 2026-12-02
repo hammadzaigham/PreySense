@@ -29,6 +29,7 @@ public partial class DiagnosticsWindow : Window
 
     private readonly HardwareDiagnosticsService _diagnosticsService = new();
     private CancellationTokenSource? _loadCts;
+    private CancellationTokenSource? _calibrationCts;
     private HardwareDiagnosticsReport? _currentReport;
     private MainViewModel? _subscribedVm;
     private bool _isCollecting;
@@ -83,6 +84,9 @@ public partial class DiagnosticsWindow : Window
         Closed += (_, _) =>
         {
             UnsubscribeVm();
+            _calibrationCts?.Cancel();
+            _calibrationCts?.Dispose();
+            _calibrationCts = null;
             _loadCts?.Cancel();
             _loadCts?.Dispose();
             _loadCts = null;
@@ -452,6 +456,13 @@ public partial class DiagnosticsWindow : Window
             if (!string.IsNullOrWhiteSpace(fans.VerifiedTemperaturesSummary))
                 fanRows.Add(new(LocalizationService.Get("Diag_Label_VerifiedTemps"), fans.VerifiedTemperaturesSummary));
             FansThermalRowsList.ItemsSource = fanRows;
+
+            bool liveVerified = string.Equals(fans.LiveTableSourceStatus, "Live EC XRAM", StringComparison.Ordinal);
+            bool hasDiscrepancy =
+                (fans.MeasuredMaxCpuRpm is int mc && fans.FactoryMaxCpuRpm is int fc && Math.Abs(mc - fc) > FanReferenceResolver.VariantInferenceToleranceRpm)
+                || (fans.MeasuredMaxGpuRpm is int mg && fans.FactoryMaxGpuRpm is int fg && Math.Abs(mg - fg) > FanReferenceResolver.VariantInferenceToleranceRpm);
+            bool showCalibration = !fans.FactoryMaxCpuRpm.HasValue || !liveVerified || hasDiscrepancy;
+            FansCalibrationPanel.Visibility = showCalibration && DataContext is MainViewModel ? Visibility.Visible : Visibility.Collapsed;
         }
 
         if (report.BatteryAc is { } bat)
@@ -698,6 +709,34 @@ public partial class DiagnosticsWindow : Window
                 BtnGenerateReport.IsEnabled = true;
                 TextGenerateReport.Text = L("Generate_Report");
             }
+        }
+    }
+
+    private async void MeasureFanRpmButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm)
+            return;
+
+        if (_calibrationCts is { } existing)
+        {
+            existing.Cancel();
+            return;
+        }
+
+        _calibrationCts = new CancellationTokenSource();
+        BtnMeasureFanRpm.Content = L("Cancel");
+        try
+        {
+            await vm.MeasureFanMaxRpmAsync(_calibrationCts.Token);
+            if (IsLoaded)
+                await RefreshDiagnosticsAsync();
+        }
+        finally
+        {
+            _calibrationCts?.Dispose();
+            _calibrationCts = null;
+            if (IsLoaded)
+                BtnMeasureFanRpm.Content = L("Measure_Fan_RPM");
         }
     }
 }

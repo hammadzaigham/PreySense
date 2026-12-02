@@ -195,4 +195,50 @@ public class KeyboardBrightnessTests
         wmi.RestoreHardwareTimeout();
         CollectionAssert.AreEqual(new[] { 0, 30 }, sentTimeouts);
     }
+
+    [TestMethod]
+    [TestCategory("Hardware")]
+    public void Hardware_ContinuousEnekRgbWrites_VerifyEcCountdownBehavior()
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable("PREYSENSE_RUN_HARDWARE_TESTS"), "1", StringComparison.Ordinal))
+            Assert.Inconclusive("Set PREYSENSE_RUN_HARDWARE_TESTS=1 to run physical hardware tests.");
+
+        var backend = CpuDriverRuntime.Backend;
+        Assert.IsNotNull(backend);
+        Assert.IsTrue(backend.IsInitialized);
+
+        var hid = new AcerEcHidBacklight();
+        bool hasOrig = hid.TryGet(out var origStatus);
+        var enek = new EnekRgbClient();
+
+        try
+        {
+            Assert.IsTrue(hid.TrySet(50, 5), "Expected AcerEcHidBacklight.TrySet(50, 5) to succeed.");
+            Assert.IsTrue(backend.TryReadIteEcXramByte(0x0A0A, out byte cd0, out _));
+            Thread.Sleep(1500);
+            Assert.IsTrue(backend.TryReadIteEcXramByte(0x0A0A, out byte cd1, out _));
+            Console.WriteLine($"Idle without RGB writes: countdown {cd0} -> {cd1}");
+
+            if (enek.IsAvailable)
+            {
+                var c = System.Drawing.Color.FromArgb(0, 240, 255);
+                var zones = new[] { c, c, c, c };
+                for (int i = 0; i < 35; i++)
+                {
+                    enek.SetZoneColors(zones, 50);
+                    Thread.Sleep(100);
+                }
+                Assert.IsTrue(backend.TryReadIteEcXramByte(0x0A0A, out byte cd2, out _));
+                Assert.IsTrue(backend.TryReadIteEcXramByte(0x0548, out byte kbbl, out _));
+                Console.WriteLine($"After 3.5s continuous ENE RGB writes: countdown={cd2}, KBBL=0x{kbbl:X2}");
+            }
+        }
+        finally
+        {
+            if (hasOrig)
+                hid.TrySet(origStatus.Brightness, origStatus.TimeoutSeconds);
+            else
+                hid.TrySet(100, 30);
+        }
+    }
 }

@@ -307,19 +307,37 @@ public sealed class WpfFanCurveControl : FrameworkElement
         }
         else
         {
-            dc.DrawLine(line, new(plot.Left, leadY), new(first.X, leadY));
-            if (Math.Abs(leadY - first.Y) > 0.5)
-                dc.DrawLine(line, new(first.X, leadY), first);
-            for (int i = 1; i < PointCount; i++)
+            if (UseRpmMode)
             {
-                Point previous = At(i - 1, Values[i - 1]);
-                Point next = At(i, Values[i]);
-                dc.DrawLine(line, previous, new(next.X, previous.Y));
-                if (Math.Abs(previous.Y - next.Y) > 0.5)
-                    dc.DrawLine(line, new(next.X, previous.Y), next);
+                int tFirst = Temperatures.Length > 0 ? Temperatures[0] : MinCelsius;
+                if (tFirst > MinCelsius)
+                    DrawSteppedFactorySegment(dc, line, MinCelsius, tFirst, leadValue, Values[0]);
+                for (int i = 1; i < PointCount; i++)
+                {
+                    int t0 = i - 1 < Temperatures.Length ? Temperatures[i - 1] : MinCelsius;
+                    int t1 = i < Temperatures.Length ? Temperatures[i] : MaxCelsius;
+                    DrawSteppedFactorySegment(dc, line, t0, t1, Values[i - 1], Values[i]);
+                }
+                int tLast = PointCount - 1 < Temperatures.Length ? Temperatures[PointCount - 1] : MaxCelsius;
+                if (tLast < MaxCelsius)
+                    DrawSteppedFactorySegment(dc, line, tLast, MaxCelsius, Values[PointCount - 1], Values[PointCount - 1]);
             }
-            if (last.X < plot.Right)
-                dc.DrawLine(line, last, new(plot.Right, last.Y));
+            else
+            {
+                dc.DrawLine(line, new(plot.Left, leadY), new(first.X, leadY));
+                if (Math.Abs(leadY - first.Y) > 0.5)
+                    dc.DrawLine(line, new(first.X, leadY), first);
+                for (int i = 1; i < PointCount; i++)
+                {
+                    Point previous = At(i - 1, Values[i - 1]);
+                    Point next = At(i, Values[i]);
+                    dc.DrawLine(line, previous, new(next.X, previous.Y));
+                    if (Math.Abs(previous.Y - next.Y) > 0.5)
+                        dc.DrawLine(line, new(next.X, previous.Y), next);
+                }
+                if (last.X < plot.Right)
+                    dc.DrawLine(line, last, new(plot.Right, last.Y));
+            }
         }
         for (int i = 0; i < PointCount; i++)
             dc.DrawEllipse(i == SelectedIndex ? Accent : Surface, line, At(i, Values[i]), i == SelectedIndex ? 5 : 3, i == SelectedIndex ? 5 : 3);
@@ -331,7 +349,9 @@ public sealed class WpfFanCurveControl : FrameworkElement
         double prevY = ValueToY(Math.Max(v0, FactoryRpmAtTemperature(t0)));
         for (int t = t0 + 1; t <= t1; t++)
         {
-            int rpm = t == t1 ? Math.Max(v1, FactoryRpmAtTemperature(t)) : FactoryRpmAtTemperature(t);
+            int rpm = t == t1
+                ? Math.Max(v1, FactoryRpmAtTemperature(t))
+                : Math.Max(v0, FactoryRpmAtTemperature(t));
             double x = CelsiusToX(t);
             double y = ValueToY(rpm);
             dc.DrawLine(pen, new(prevX, prevY), new(x, prevY));

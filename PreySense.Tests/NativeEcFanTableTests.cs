@@ -83,4 +83,55 @@ public class NativeEcFanTableTests
             factoryBytes[(11 * 11)..],
             compiled[(11 * 11)..]);
     }
+
+    [TestMethod]
+    [TestCategory("Hardware")]
+    public void Hardware_NativeEcFanTableController_FullCompileApplyRestore_VerifiesCpuGpuAndRestore()
+    {
+        if (!string.Equals(Environment.GetEnvironmentVariable("PREYSENSE_RUN_HARDWARE_TESTS"), "1", StringComparison.Ordinal))
+            Assert.Inconclusive("Set PREYSENSE_RUN_HARDWARE_TESTS=1 to run physical hardware tests.");
+
+        var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
+        Assert.IsNotNull(backend);
+        Assert.IsTrue(backend.IsInitialized);
+
+        var identity = new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08");
+        Assert.IsTrue(NativeEcFanTableController.IsSupportedHardware(backend, identity, out string detail), detail);
+        Assert.IsTrue(backend.TryReadIteEcXramByte(NativeEcFanTableController.FanmAddress, out byte fanm, out detail), detail);
+        Assert.IsTrue(backend.TryReadIteEcXramByte(NativeEcFanTableController.FanStageAddress, out byte stage, out detail), detail);
+        Assert.IsLessThan(11, (int)stage);
+
+        byte wmiMode = fanm switch { 0 => 5, 1 => 4, 2 => 1, 3 => 0, 4 => 6, _ => 1 };
+        var factory = FactoryFanReference.GetTable(wmiMode, 0);
+
+        byte[] origBytes = new byte[132];
+        Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, origBytes, out detail), detail);
+        PreySense.Core.Hardware.EcDiagnosticsReader.TryReadFanRpmsEram(backend, "Predator PHN16S-71", out int beforeCpu, out int beforeGpu);
+
+        try
+        {
+            byte[] modified = (byte[])origBytes.Clone();
+            int off = stage * 11;
+            int newCpu = Math.Min(factory.MaxCpuRpm, factory.Stages[stage].CpuTargetRpm + 400);
+            int newGpu = Math.Min(factory.MaxGpuRpm, factory.Stages[stage].GpuTargetRpm + 400);
+            modified[off + 6] = (byte)(newCpu >> 8);
+            modified[off + 7] = (byte)(newCpu & 0xFF);
+            modified[off + 8] = (byte)(newGpu >> 8);
+            modified[off + 9] = (byte)(newGpu & 0xFF);
+
+            Assert.IsTrue(NativeEcFanTableController.TryApplyNativeTable(backend, identity, fanm, modified, out detail), detail);
+            Thread.Sleep(5000);
+            PreySense.Core.Hardware.EcDiagnosticsReader.TryReadFanRpmsEram(backend, "Predator PHN16S-71", out int afterCpu, out int afterGpu);
+            Console.WriteLine($"FANM=0x{fanm:X2}, stage={stage}: CPU {beforeCpu}->{afterCpu} (target {newCpu}), GPU {beforeGpu}->{afterGpu} (target {newGpu})");
+            Assert.IsGreaterThan(beforeCpu + 100, afterCpu, "Expected CPU fan RPM to ramp up.");
+            Assert.IsGreaterThan(beforeGpu + 100, afterGpu, "Expected GPU fan RPM to ramp up.");
+        }
+        finally
+        {
+            Assert.IsTrue(NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(backend, identity, 0, out string restoreDetail), restoreDetail);
+            byte[] restored = new byte[132];
+            Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, restored, out _));
+            CollectionAssert.AreEqual(origBytes, restored, "Expected exact 132-byte factory restoration.");
+        }
+    }
 }

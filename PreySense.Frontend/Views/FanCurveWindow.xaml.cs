@@ -152,7 +152,7 @@ public partial class FanCurveWindow : Window
         AutoOption.IsChecked = _profile.ControlMode == FanControlMode.Auto;
         MaxOption.IsChecked = _profile.ControlMode == FanControlMode.Max;
         CustomOption.IsChecked = _profile.ControlMode == FanControlMode.Custom;
-        Curve.SelectedIndex = -1;
+        Curve.SelectedIndex = _profile.GetPoints(_gpu).Count > 0 ? 0 : -1;
         SyncManualSlider();
         SyncSoftwareCurveSettings();
         _loading = false;
@@ -291,7 +291,9 @@ public partial class FanCurveWindow : Window
         Curve.Values = _graphValues;
         Curve.BoostValues = _graphBoosts;
         Curve.LeadInDuty = _leadInValue;
-        Curve.SelectedIndex = previousIndex >= 0 && previousIndex < _temperatureLabels.Length ? previousIndex : -1;
+        Curve.SelectedIndex = previousIndex >= 0 && previousIndex < _temperatureLabels.Length
+            ? previousIndex
+            : (_temperatureLabels.Length > 0 ? 0 : -1);
         Curve.InvalidateVisual();
         SyncSelectedStage();
     }
@@ -387,6 +389,7 @@ public partial class FanCurveWindow : Window
 
         if (!hasSelection)
         {
+            _loading = true;
             RowTemp.IsEnabled = false;
             RowDuty.IsEnabled = false;
             RowTemp.Title = Services.LocalizationService.Get("Temp");
@@ -394,7 +397,29 @@ public partial class FanCurveWindow : Window
                 ? LocalizationService.Get("Target_RPM")
                 : LocalizationService.Format("N_0_Fan_Boost", _gpu ? "GPU" : "CPU");
             RowDuty.Unit = table is not null ? "RPM" : "%";
+            if (points.Count > 0)
+            {
+                int firstTemp = _temperatureLabels.Length > 0 ? _temperatureLabels[0] : points[0].TempC;
+                RowTemp.Minimum = firstTemp;
+                RowTemp.Maximum = firstTemp;
+                RowTemp.Value = firstTemp;
+                if (table is not null)
+                {
+                    var (fRpm, mRpm) = table.GetSelectableRpmRange(firstTemp, _gpu);
+                    int tRpm = _graphValues.Length > 0 ? _graphValues[0] : table.EstimateTargetRpmAtTemperature(firstTemp, points[0].BoostPercent, _gpu);
+                    RowDuty.Minimum = fRpm;
+                    RowDuty.Maximum = mRpm;
+                    RowDuty.Value = Math.Clamp(tRpm, fRpm, mRpm);
+                }
+                else
+                {
+                    RowDuty.Minimum = 0;
+                    RowDuty.Maximum = 100;
+                    RowDuty.Value = points[0].BoostPercent;
+                }
+            }
             UpdateRpmEstimate();
+            _loading = false;
             return;
         }
 
@@ -559,6 +584,11 @@ public partial class FanCurveWindow : Window
         }
         if (RemovePointButton != null)
             RemovePointButton.IsEnabled = isCustom && !useSlider && !_applying && Curve.SelectedIndex >= 0 && _profile.GetPoints(_gpu).Count > 1;
+        if (MeasureFanRpmGrid != null)
+        {
+            bool hasVerified = Vm?.GetFanReferenceResolution().HasVerifiedReference == true;
+            MeasureFanRpmGrid.Visibility = hasVerified ? Visibility.Collapsed : Visibility.Visible;
+        }
         bool showFooter = isCustom && !useSlider;
         if (FooterSurface != null)
             FooterSurface.Visibility = showFooter ? Visibility.Visible : Visibility.Collapsed;
@@ -646,8 +676,8 @@ public partial class FanCurveWindow : Window
     private void FanTab_Changed(object sender, RoutedEventArgs e)
     {
         if (Curve == null) return;
-        Curve.SelectedIndex = -1;
         _gpu = FanTabs.SelectedIndex == 1;
+        Curve.SelectedIndex = _profile.GetPoints(_gpu).Count > 0 ? 0 : -1;
         _loading = true;
         SyncManualSlider();
         _loading = false;
