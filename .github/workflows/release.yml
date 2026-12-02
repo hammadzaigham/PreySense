@@ -66,8 +66,5 @@ jobs:
         with:
           files: |
             dist/PreySense.exe
-            dist/PreySense.exe.sha256
             dist/PreySense-EC-Probe.zip
-            dist/PreySense-EC-Probe.zip.sha256
-            dist/SHA256SUMS.txt
           body_path: release_notes.md

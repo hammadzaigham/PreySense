@@ -216,7 +216,7 @@ Verified primarily on the Acer Predator Helios Neo 16S (`PHN16S-71`). Other Pred
 
 1. Download `PreySense.exe` from [Releases](https://github.com/hammadzaigham/PreySense/releases/latest).
 2. Optionally download `PreySense-EC-Probe.zip` for community hardware reports.
-3. Verify checksums via `SHA256SUMS.txt` or `PreySense.exe.sha256` when provided.
+3. Verify the SHA-256 digest shown on the GitHub release page if desired.
 4. Keep the app in a permanent local folder and run as administrator.
 5. Close official PredatorSense / NitroSense if running so the apps do not compete for modes and fans.
 6. Optionally use the helpers in [`docs/scripts/`](docs/scripts/) to disable conflicting Acer OEM services.

@@ -1,10 +1,9 @@
 <#
 .SYNOPSIS
-    Builds portable PreySense.exe, packages PreySense-EC-Probe.zip, and writes SHA256SUMS.
+    Builds portable PreySense.exe and packages PreySense-EC-Probe.zip under dist/.
 .DESCRIPTION
     Prepares local release assets under dist/ without creating a git tag or GitHub release.
-    Follows existing naming: PreySense.exe + PreySense.exe.sha256, plus PreySense-EC-Probe.zip
-    and SHA256SUMS.txt for multi-asset verification.
+    GitHub Releases provides native SHA-256 digests for uploaded assets.
 #>
 [CmdletBinding()]
 param(
@@ -39,24 +38,15 @@ $probeZip = Join-Path $outputPath 'PreySense-EC-Probe.zip'
 if (Test-Path -LiteralPath $probeZip) { Remove-Item -LiteralPath $probeZip -Force }
 Compress-Archive -Path (Join-Path $staging '*') -DestinationPath $probeZip -Force
 
-function Write-Sha256File([string]$Path) {
-    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $Path).Hash.ToLowerInvariant()
-    $name = Split-Path -Leaf $Path
-    $sidecar = "$Path.sha256"
-    Set-Content -LiteralPath $sidecar -Value "$hash  $name" -Encoding ascii
-    return [pscustomobject]@{ Name = $name; Hash = $hash }
+foreach ($stale in @("$exe.sha256", "$probeZip.sha256", (Join-Path $outputPath 'SHA256SUMS.txt'))) {
+    if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale -Force }
 }
-
-$entries = @(
-    (Write-Sha256File $exe)
-    (Write-Sha256File $probeZip)
-)
-
-$sumPath = Join-Path $outputPath 'SHA256SUMS.txt'
-$entries | ForEach-Object { "$($_.Hash)  $($_.Name)" } | Set-Content -LiteralPath $sumPath -Encoding ascii
 
 Write-Host ''
 Write-Host 'Prepared assets:' -ForegroundColor Green
-Get-ChildItem -LiteralPath $outputPath -File | Sort-Object Name | Format-Table Name, Length -AutoSize
-Write-Host "SHA256SUMS: $sumPath"
+@($exe, $probeZip) | ForEach-Object {
+    $item = Get-Item -LiteralPath $_
+    $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $_).Hash.ToLowerInvariant()
+    [pscustomobject]@{ Name = $item.Name; Length = $item.Length; Sha256 = $hash }
+} | Format-Table Name, Length, Sha256 -AutoSize
 Write-Host 'Do not tag or publish until explicitly authorized.' -ForegroundColor Yellow
