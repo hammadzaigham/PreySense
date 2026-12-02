@@ -183,7 +183,7 @@ if (-not (Test-IsAdministrator)) {
     return
 }
 
-$ScriptVersion = '1.1.0'
+$ScriptVersion = '1.1.1'
 $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $ReportName = "PreySense-HardwareReport-$Timestamp"
 
@@ -222,6 +222,16 @@ function Get-SafeCim {
         $params['Filter'] = $Filter
     }
     return @(Get-CimInstance @params)
+}
+
+function Read-AcerGamingSensor {
+    param([byte]$SensorId, [object]$Unavailable = $null)
+
+    $inputValue = 0x01 -bor ([uint64]$SensorId -shl 8)
+    $probe = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingSysInfo' -InputValue $inputValue
+    if (-not $probe.ok) { return $Unavailable }
+
+    return [int](($probe.outputU64 -shr 8) -band 0xFFFF)
 }
 
 function Invoke-AcerWmiMethod {
@@ -741,12 +751,7 @@ try {
             @{ key = 'gpuFanRpm'; id = 0x06 },
             @{ key = 'gpuTempC'; id = 0x0A }
         )) {
-            $sRes = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingSysInfo' -InputValue $sensor.id
-            $AcerWmiReport.gamingFunction.sensors[$sensor.key] = if ($sRes.ok) {
-                [int](($sRes.outputU64 -shr 8) -band 0xFFFF)
-            } else {
-                $null
-            }
+            $AcerWmiReport.gamingFunction.sensors[$sensor.key] = Read-AcerGamingSensor -SensorId $sensor.id
         }
 
         if ($AcerWmiReport.gamingFunction.methods -contains 'GetGamingFanTable') {
@@ -875,10 +880,8 @@ if ($MeasureFans) {
 
                 while ($sw.Elapsed.TotalSeconds -lt $FanSampleTimeoutSeconds) {
                     Start-Sleep -Seconds 1
-                    $cRes = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingSysInfo' -InputValue 0x02
-                    $gRes = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingSysInfo' -InputValue 0x06
-                    $cRpm = if ($cRes.ok) { [int](($cRes.outputU64 -shr 8) -band 0xFFFF) } else { -1 }
-                    $gRpm = if ($gRes.ok) { [int](($gRes.outputU64 -shr 8) -band 0xFFFF) } else { -1 }
+                    $cRpm = Read-AcerGamingSensor -SensorId 0x02 -Unavailable -1
+                    $gRpm = Read-AcerGamingSensor -SensorId 0x06 -Unavailable -1
 
                     $samples.Add([ordered]@{
                         elapsedSec = [math]::Round($sw.Elapsed.TotalSeconds, 1)

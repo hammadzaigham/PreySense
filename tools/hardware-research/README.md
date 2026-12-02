@@ -62,7 +62,7 @@ Normalized capability matrix using the 5-state taxonomy (`supported`, `unsupport
 | `gamingFunction.supportedModesMask` / `supportedModes` | `AcerGamingFunction.GetGamingMiscSetting(0x000A)` | Decode firmware-supported operating modes (`Balanced`, `Performance`, `Turbo`, `Quiet`, `Eco`). |
 | `gamingFunction.currentMode` | `AcerGamingFunction.GetGamingMiscSetting(0x000B)` | Read active operating mode byte. |
 | `gamingFunction.gpuMuxMode` | `AcerGamingFunction.GetGamingMiscSetting(0x0002)` | Read hardware GPU MUX mode (`Optimus`, `Discrete`, `Automatic/DDS`). |
-| `gamingFunction.sensors` | `AcerGamingFunction.GetGamingSysInfo` (`0x01`, `0x02`, `0x06`, `0x0A`) | Read CPU/GPU temperatures and fan RPMs. |
+| `gamingFunction.sensors` | `AcerGamingFunction.GetGamingSysInfo` (`0x0101`, `0x0201`, `0x0601`, `0x0A01`) | Read CPU/GPU temperatures and fan RPMs. |
 | `gamingFunction.fanTableReadProbe` | `AcerGamingFunction.GetGamingFanTable(0x0001)` | Read-only probe of native fan table method if exposed. |
 | `apgeAction` | `APGeAction.GetFunction` (`0x0007`, `0x0207`, `0x0004`) | Probe CoolBoost kind/state and USB off-line charging state. |
 | `batteryControl` | `root\wmi:BatteryControl` | Verify presence of `SetBatteryHealthControl`. |
