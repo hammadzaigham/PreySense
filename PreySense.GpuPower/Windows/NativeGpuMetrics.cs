@@ -97,15 +97,20 @@ public static class NativeGpuMetrics {
      }) : null;
      decimal? max = limits?.Maximum;
      decimal? minimum = limits?.Minimum;
-     decimal? temp=linked?Read(()=>nvmlDeviceGetTemperature(gpu,0,out uint v)==0?(decimal?)v:null):null;
-     decimal? clock=linked?Read(()=>nvmlDeviceGetClockInfo(gpu,0,out uint v)==0?(decimal?)v:null):null;
+     decimal? temp = null;
+     decimal? clock = null;
      decimal? voltage=null;decimal? usage=null;uint? voltageRaw=null;int? voltageStatus=null;
      if(nv is not null){
       // Match PreySense: one GET per sample. A successful zero is unavailable, not 0 V.
       try{var sample=GPUApi.GetCurrentVoltage(nv.Handle);voltageRaw=sample.ValueInMicroVolt;voltageStatus=0;voltage=TelemetryValues.VoltsFromMicrovolts(voltageRaw,voltageStatus);}catch{}
-      var current=Read(()=>{var c=GPUApi.GetAllClockFrequencies(nv.Handle,new ClockFrequenciesV2(ClockType.CurrentClock)).GraphicsClock;return c.IsPresent?(decimal?)Math.Round(c.Frequency/1000m):null;});clock=current??clock;
+      clock=Read(()=>{var c=GPUApi.GetAllClockFrequencies(nv.Handle,new ClockFrequenciesV2(ClockType.CurrentClock)).GraphicsClock;return c.IsPresent?(decimal?)Math.Round(c.Frequency/1000m):null;});
       usage=Read(()=>(decimal?)GPUApi.GetUsages(nv.Handle).GPU?.Percentage);
-      temp=Read(()=>(decimal?)GPUApi.GetThermalSettings(nv.Handle).Sensors?.FirstOrDefault(s=>s.Target==ThermalSettingsTarget.GPU)?.CurrentTemperature)??temp;
+      temp=Read(()=>(decimal?)GPUApi.GetThermalSettings(nv.Handle).Sensors?.FirstOrDefault(s=>s.Target==ThermalSettingsTarget.GPU)?.CurrentTemperature);
+     }
+     if (linked)
+     {
+         temp ??= Read(() => nvmlDeviceGetTemperature(gpu, 0, out uint celsius) == 0 ? (decimal?)celsius : null);
+         clock ??= Read(() => nvmlDeviceGetClockInfo(gpu, 0, out uint megahertz) == 0 ? (decimal?)megahertz : null);
      }
      ulong? reasons=linked?Read(()=>nvmlDeviceGetCurrentClocksThrottleReasons(gpu,out ulong v)==0?(ulong?)v:null):null;
      var extras=new Dictionary<string,decimal?>{{"GpuUsagePercent",usage},{"VoltageRawMicrovolts",voltageRaw},{"VoltageApiStatus",voltageStatus}};
