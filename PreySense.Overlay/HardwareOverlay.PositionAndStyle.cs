@@ -169,13 +169,10 @@ namespace PreySense.Overlay
             });
         }
 
-        private readonly SolidBrush _labelBrush = new(Color.White);
-        private readonly SolidBrush _accentBrush = new(Color.White);
         private readonly SolidBrush _outlineBrush = new(Color.Black);
         private readonly Pen _outlinePen = new(Color.Black, 2);
         private readonly SolidBrush _cpuGraphBrush = new(Color.FromArgb(0x00, 0xAE, 0xC7));
         private readonly SolidBrush _gpuGraphBrush = new(Color.FromArgb(0xA7, 0x8B, 0xFA));
-        private bool _themedColors;
         private bool _outlineText;
 
         internal void RefreshAppearance()
@@ -192,15 +189,11 @@ namespace PreySense.Overlay
             _showBackgroundShading = config.Theme != OverlayTheme.Minimal && config.ShowBackgroundShading;
             var palette = ThemePalettes.Overlay(config.Theme,
                 config.Theme == OverlayTheme.MatchApplication ? ConfigurationService.Instance.GetCurrent().General : null);
-            _themedColors = palette is not null;
-            _outlineText = _themedColors && _bgAlpha < 210;
+            _outlineText = palette is not null && _bgAlpha < 210;
             Color background = ColorTranslator.FromHtml(palette?.Background ?? config.BackgroundColorHex);
-            _cpuBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(palette?.Text ?? config.CpuTextColorHex));
-            _gpuBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(palette?.Text ?? config.GpuTextColorHex));
+            _textBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(palette?.Text ?? config.CpuTextColorHex));
             if (palette is not null)
             {
-                _labelBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(palette.Label));
-                _accentBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(palette.Accent));
                 _outlineBrush.Color = Color.FromArgb(textAlpha, ColorTranslator.FromHtml(palette.Outline));
                 _outlinePen.Color = _outlineBrush.Color;
             }

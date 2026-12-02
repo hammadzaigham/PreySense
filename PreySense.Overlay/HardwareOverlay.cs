@@ -39,8 +39,6 @@ namespace PreySense.Overlay
         private const int MarginFromEdge = 10;
         private const int BaseInnerPadX = 3;
         private const int BaseInnerPadY = 2;
-        private static readonly Color DefaultGpuColor = Color.White;
-        private static readonly Color DefaultCpuColor = Color.White;
         private static readonly Color OverlayTopGlowColor = Color.FromArgb(8, 255, 255, 255);
         private static readonly Color OverlayBottomGlowColor = Color.FromArgb(20, 0, 0, 0);
 
@@ -51,8 +49,7 @@ namespace PreySense.Overlay
         private int _bgAlpha = 100;
 
         private SolidBrush _bgBrush = new(Color.FromArgb(100, 0, 0, 0));
-        private SolidBrush _gpuBrush = new(DefaultGpuColor);
-        private SolidBrush _cpuBrush = new(DefaultCpuColor);
+        private readonly SolidBrush _textBrush = new(Color.White);
         private readonly GraphicsPath _clipPath = new();
 
         private float _lastScale = 0f;
@@ -394,9 +391,9 @@ namespace PreySense.Overlay
             if (disposing)
             {
                 StopOverlay();
-                _bgBrush.Dispose(); _cpuBrush.Dispose(); _gpuBrush.Dispose(); _dragBgBrush.Dispose();
+                _bgBrush.Dispose(); _textBrush.Dispose(); _dragBgBrush.Dispose();
                 _cpuGraphBrush.Dispose(); _gpuGraphBrush.Dispose();
-                _labelBrush.Dispose(); _accentBrush.Dispose(); _outlineBrush.Dispose(); _outlinePen.Dispose();
+                _outlineBrush.Dispose(); _outlinePen.Dispose();
                 _clipPath.Dispose();
                 DisposeGraphResources();
             }

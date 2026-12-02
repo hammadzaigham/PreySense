@@ -8,7 +8,7 @@ namespace PreySense.Overlay
 {
     public partial class HardwareOverlay
     {
-        private void DrawOverlayText(Graphics graphics, string text, Font font, Brush brush, PointF origin, StringFormat format)
+        private void DrawOverlayText(Graphics graphics, string text, Font font, PointF origin, StringFormat format)
         {
             if (_outlineText)
             {
@@ -17,7 +17,7 @@ namespace PreySense.Overlay
                 graphics.DrawString(text, font, _outlineBrush, new PointF(origin.X, origin.Y - 1), format);
                 graphics.DrawString(text, font, _outlineBrush, new PointF(origin.X, origin.Y + 1), format);
             }
-            graphics.DrawString(text, font, brush, origin, format);
+            graphics.DrawString(text, font, _textBrush, origin, format);
         }
 
         protected override void PerformPaint(PaintEventArgs e)
@@ -70,7 +70,7 @@ namespace PreySense.Overlay
                     float dy = panel.Top + (panel.Height - bounds.Height) / 2f - bounds.Top;
                     g.TranslateTransform(dx, dy);
                     if (_outlineText) g.DrawPath(_outlinePen, _cachedFpsGlyphs!);
-                    g.FillPath(_themedColors ? _cpuBrush : _gpuBrush, _cachedFpsGlyphs!);
+                    g.FillPath(_textBrush, _cachedFpsGlyphs!);
                     g.TranslateTransform(-dx, -dy);
                 }
 
@@ -102,7 +102,7 @@ namespace PreySense.Overlay
                         if (header is null) continue;
                         float headerW = g.MeasureString(header, font, 1000, sf).Width;
                         float headerX = colXOffsets[c] + (layout.ValueWidths[c] - headerW) / 2f;
-                        DrawOverlayText(g, header, font, _themedColors ? _labelBrush : hasCpu ? _cpuBrush : _gpuBrush, new PointF(headerX, textY), sf);
+                        DrawOverlayText(g, header, font, new PointF(headerX, textY), sf);
                     }
                 }
 
@@ -111,14 +111,12 @@ namespace PreySense.Overlay
                     for (int r = 0; r < rowCount; r++)
                     {
                         string? metricLabel = null;
-                        bool metricIsGpu = false;
                         foreach (var cell in layout.Cells)
                         {
                             if (cell.Row != r) continue;
                             var (m, isGpu) = ResolveSlotMetric(cell.Slot);
                             if (m == "None") continue;
                             metricLabel = DescriptiveLabel(m, isGpu);
-                            metricIsGpu = isGpu;
                             break;
                         }
                         if (string.IsNullOrEmpty(metricLabel)) continue;
@@ -128,7 +126,7 @@ namespace PreySense.Overlay
                         int padsX = S(sc, BasePadX) + S(sc, BaseInnerPadX);
                         float labelContentW = Math.Max(labelW, columnsStartX - leftX - 2 * padsX - S(sc, 6));
                         float labelX = leftX + (labelContentW - labelW) / 2f;
-                        DrawOverlayText(g, metricLabel, font, _themedColors ? _labelBrush : metricIsGpu ? _gpuBrush : _cpuBrush, new PointF(labelX, bandTextY), sf);
+                        DrawOverlayText(g, metricLabel, font, new PointF(labelX, bandTextY), sf);
                     }
                 }
                 else if (layout.ShowHeaders && !layout.VerticalLayout)
@@ -146,9 +144,9 @@ namespace PreySense.Overlay
                         }
                         int bandTextY = textY + layout.RowOffsets[r];
                         if (hasCpu && !hasGpu)
-                            DrawOverlayText(g, "CPU", font, _themedColors ? _labelBrush : _cpuBrush, new PointF(leftX, bandTextY), sf);
+                            DrawOverlayText(g, "CPU", font, new PointF(leftX, bandTextY), sf);
                         else if (hasGpu && !hasCpu)
-                            DrawOverlayText(g, "GPU", font, _themedColors ? _labelBrush : _gpuBrush, new PointF(leftX, bandTextY), sf);
+                            DrawOverlayText(g, "GPU", font, new PointF(leftX, bandTextY), sf);
                     }
                 }
 
@@ -159,10 +157,6 @@ namespace PreySense.Overlay
                     int bandOffsetY = layout.RowOffsets[cell.Row];
                     int bandTextY = textY + bandOffsetY;
                     int cellX = colXOffsets[cell.Col];
-                    var (_, isGpu) = ResolveSlotMetric(cell.Slot);
-                    var brush = layout.VerticalLayout && HasGraph(cell)
-                        ? (isGpu ? _gpuGraphBrush : _cpuGraphBrush)
-                        : (isGpu ? _gpuBrush : _cpuBrush);
                     var metricText = _cachedCellTexts[i];
                     float drawX = cellX;
                     if (layout.VerticalLayout)
@@ -170,7 +164,7 @@ namespace PreySense.Overlay
                         float valueW = _cachedCellValueWidths[i];
                         drawX = cellX + (layout.ValueWidths[cell.Col] - valueW) / 2f;
                     }
-                    DrawMetric(g, metricText, brush, new PointF(drawX, bandTextY), _cachedCellUnitOffsets[i]);
+                    DrawMetric(g, metricText, new PointF(drawX, bandTextY), _cachedCellUnitOffsets[i]);
                     if (!layout.VerticalLayout && HasGraph(cell))
                     {
                         int graphX = cellX + layout.ValueWidths[cell.Col] + layout.EntryGap;
@@ -340,14 +334,14 @@ namespace PreySense.Overlay
             return unitOffset + g.MeasureString(text.Unit, unitFont, 1000, format).Width;
         }
 
-        private void DrawMetric(Graphics g, (string Value, string Unit) text, Brush brush, PointF origin, float unitOffset)
+        private void DrawMetric(Graphics g, (string Value, string Unit) text, PointF origin, float unitOffset)
         {
             var format = StringFormat.GenericTypographic;
-            DrawOverlayText(g, text.Value, _font!, brush, origin, format);
+            DrawOverlayText(g, text.Value, _font!, origin, format);
             if (text.Unit.Length == 0) return;
 
             var unitFont = text.Unit == "RPM" ? _rpmFont! : _unitFont!;
-            DrawOverlayText(g, text.Unit, unitFont, brush, new PointF(origin.X + unitOffset, origin.Y), format);
+            DrawOverlayText(g, text.Unit, unitFont, new PointF(origin.X + unitOffset, origin.Y), format);
         }
 
         private static readonly object MeasureLock = new();
