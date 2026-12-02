@@ -161,7 +161,7 @@ Modeless, owned by Games, with General / Launch & Detection / Performance tabs. 
 
 | Tab | Content |
 |---|---|
-| General | Display Name; Artwork (larger landscape preview, Automatic/Custom status, source or filename, Browse/Refresh/Reset actions; no empty path field); Install Directory |
+| General | Display Name; Artwork (2:3 `PortraitGameCard` preview with artwork-source tooltip, Browse/Refresh/Reset actions, and inline status only while refreshing or on failure; no redundant heading or persistent provider label); Install Directory |
 | Launch & Detection | Primary Executable; optional manually added Additional Executables; Launch Target, Arguments, Working Directory and Run as Administrator |
 | Performance | Enable Game Profile; performance mode; collapsible CPU Boost, CPU Power Limits (PL1/PL2 numeric and Tau slider), GPU Power Limit, and Fan Control (`Auto`/`Max`/`Custom` when enabled, inheriting mode fan settings when disabled) overrides |
 
