@@ -44,7 +44,10 @@ public partial class MainViewModel
             if (!supported || GpuBasePowerWatts.HasValue) return;
             using var lease = await HardwareOperationGate.EnterGpuBaselineCaptureAsync();
             if (_disposed) return;
-            int? baseline = await Task.Run(ReadGpuBaseline);
+            int? baseline = await Task.Run(() =>
+                PreySense.Helpers.DeviceHelper.GetDisplayDevicePowerState("VEN_10DE") == 1
+                    ? ReadGpuBaseline()
+                    : null);
             if (_disposed || baseline is not int watts) return;
             TuningStore.Update(cfg =>
             {

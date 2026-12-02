@@ -92,7 +92,7 @@ namespace PreySense.Frontend.Services
 
             // NVIDIA remains preferred for GPU °C; overlay EC GTMP only when NVAPI had no reading
             // and the coherent Direct EC snapshot already gated on VGAF.
-            if ((requested & TelemetryMetrics.Gpu) != 0 && snapshot.GpuTemp is null)
+            if ((requested & TelemetryMetrics.GpuTemperature) != 0 && snapshot.GpuTemp is null)
             {
                 var gtmp = PreySense.Core.Hardware.EcThermalTelemetrySelection.PreferGpuTemperature(
                     null, GetCycleEcThermal());
