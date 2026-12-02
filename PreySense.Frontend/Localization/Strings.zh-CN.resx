@@ -1726,7 +1726,7 @@
     <value>变体 {0}（假定）</value>
   </data>
   <data name="Diag_NativeFanControl" xml:space="preserve">
-    <value>原生风扇控制</value>
+    <value>固件风扇控制</value>
   </data>
   <data name="Diag_CurrentRpm" xml:space="preserve">
     <value>当前 CPU / GPU 转速</value>
@@ -1840,7 +1840,7 @@
     <value>软件控制</value>
   </data>
   <data name="Fan_Method_NativeEc" xml:space="preserve">
-    <value>Firmware</value>
+    <value>固件</value>
   </data>
   <data name="Native_Stage_Selector" xml:space="preserve">
     <value>EC 阶段</value>
@@ -1918,6 +1918,9 @@
     <value>关联 CPU 与 GPU 目标</value>
   </data>
   <data name="Firmware_Temperature_Reference" xml:space="preserve">
-    <value>出厂温度参考</value>
+    <value>温度参考</value>
+  </data>
+  <data name="Firmware_Point_Count" xml:space="preserve">
+    <value>{0}/{1} 个点</value>
   </data>
 </root>

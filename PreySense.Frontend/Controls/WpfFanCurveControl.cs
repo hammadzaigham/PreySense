@@ -18,7 +18,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
     public static readonly DependencyProperty RestrictBelowFactoryProperty = DependencyProperty.Register(
         nameof(RestrictBelowFactory), typeof(bool), typeof(WpfFanCurveControl),
         new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
-    /// <summary>When true, shade and clamp below the factory reference (software headroom backends). Native absolute-% curves leave this false.</summary>
+    /// <summary>When true, shade and clamp below the factory reference (software headroom backends).</summary>
     public bool RestrictBelowFactory { get => (bool)GetValue(RestrictBelowFactoryProperty); set => SetValue(RestrictBelowFactoryProperty, value); }
 
     public static readonly DependencyProperty IsLinearCurveProperty = DependencyProperty.Register(
@@ -156,7 +156,6 @@ public sealed class WpfFanCurveControl : FrameworkElement
     private Brush? _lastAccentBrush;
     private Color? _lastAccentColor;
     private Pen? _cachedFactoryPen;
-    private Pen? _cachedWideFactoryPen;
     private Brush? _lastFactoryBrush;
     private Color? _lastFactoryColor;
     private Brush? _cachedUnavailableBrush;
@@ -405,8 +404,6 @@ public sealed class WpfFanCurveControl : FrameworkElement
             mutedBrush.Freeze();
             _cachedFactoryPen = new Pen(mutedBrush, 1.5) { DashStyle = DashStyles.Dash };
             _cachedFactoryPen.Freeze();
-            _cachedWideFactoryPen = new Pen(mutedBrush, 5) { DashStyle = new DashStyle(new double[] { 1.4, 1.4 }, 0), DashCap = PenLineCap.Flat };
-            _cachedWideFactoryPen.Freeze();
 
             var shadeBrush = new SolidColorBrush(Color.FromArgb(24, mutedColor.R, mutedColor.G, mutedColor.B));
             shadeBrush.Freeze();
@@ -442,9 +439,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
             }
         }
 
-        // In the unrestricted graph, the wider dashes remain visible
-        // around the solid custom stroke when both curves follow the same path.
-        var pen = !RestrictBelowFactory ? _cachedWideFactoryPen! : _cachedFactoryPen!;
+        var pen = _cachedFactoryPen!;
         double prevY = ValueToY(leadRpm);
         for (int i = 0; i < segments.Count; i++)
         {
@@ -619,8 +614,6 @@ public sealed class WpfFanCurveControl : FrameworkElement
     {
         int floor = RestrictBelowFactory ? FactoryRpmAtTemperature(tempC) : 0;
         int maxCap = MaxYValue;
-        if (UseRpmMode && !RestrictBelowFactory && RpmEvaluator is { } evaluate)
-            return Math.Clamp(evaluate(tempC), floor, maxCap);
         int count = PointCount;
         if (count == 0 || Temperatures.Length < count)
             return floor;

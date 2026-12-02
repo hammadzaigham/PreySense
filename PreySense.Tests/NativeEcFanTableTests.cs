@@ -351,6 +351,44 @@ public class NativeEcFanTableTests
     }
 
     [TestMethod]
+    public void BuildAbsoluteHybridBaseline_ZerosWritableStagesAndPreservesFactoryMaxSlot()
+    {
+        var factory = FactoryFanReference.GetTable(1, 0);
+        byte[] baseline = NativeEcFanTableController.BuildAbsoluteHybridBaseline(factory);
+        Assert.HasCount(132, baseline);
+        for (int s = 0; s <= 10; s++)
+        {
+            int off = s * 11;
+            Assert.AreEqual(0, (baseline[off + 6] << 8) | baseline[off + 7]);
+            Assert.AreEqual(0, (baseline[off + 8] << 8) | baseline[off + 9]);
+            Assert.AreEqual(factory.Stages[s].CpuRiseC, baseline[off + 2]);
+            Assert.AreEqual(factory.Stages[s].FilterFlagRaw, baseline[off + 10]);
+        }
+        byte[] factoryBytes = NativeEcFanTableController.EncodeFactoryTable(factory);
+        CollectionAssert.AreEqual(factoryBytes[(11 * 11)..], baseline[(11 * 11)..]);
+        Assert.AreEqual(3400, factory.EstimateAbsoluteTargetRpm(50, gpu: false));
+        Assert.AreEqual(50, factory.EstimateAbsoluteBoostPercent(3400, gpu: false));
+    }
+
+    [TestMethod]
+    public void FanHardwareCapabilities_Phn16s71_ExposesVerifiedAbsoluteAndZeroRpmLimits()
+    {
+        var caps = FanHardwareCapabilities.Phn16s71Ec108;
+        Assert.IsTrue(caps.ZeroRpmSupported);
+        Assert.IsTrue(caps.BelowFactorySupported);
+        Assert.IsTrue(caps.AbsoluteRpmSupported);
+        Assert.AreEqual(0, caps.SelectableMinRpm(gpu: false));
+        Assert.AreEqual(6800, caps.SelectableMaxRpm(gpu: false));
+        Assert.AreEqual(6400, caps.SelectableMaxRpm(gpu: true));
+        Assert.AreEqual(1980, caps.MinContinuousCpuRpm);
+        Assert.AreEqual(1330, caps.MinContinuousGpuRpm);
+
+        var matched = FanHardwareCapabilities.TryGetVerified(new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08"));
+        Assert.IsNotNull(matched);
+        Assert.IsNull(FanHardwareCapabilities.TryGetVerified(new FanReferenceIdentity("Other", null, "1.08")));
+    }
+
+    [TestMethod]
     public void CompileUnifiedCurve_UsesAbsolutePercentTargetsAndDistributesAcrossStages()
     {
         var factory = FactoryFanReference.GetTable(1, 0); // Balanced v0: Max=6800/6400
@@ -362,7 +400,7 @@ public class NativeEcFanTableTests
         };
 
         var stages = NativeEcFanTableController.CompileUnifiedCurve(
-            unifiedPoints, leadInPercent: 0, hysteresisCelsius: 3, transitionCounter: 0xFF, filterEnabled: true, factory);
+            unifiedPoints, leadInPercent: 0, hysteresisCelsius: 3, transitionCounter: 0xFF, factory);
         Assert.HasCount(11, stages);
         Assert.AreEqual(0, stages[0].CpuTargetRpm);
         Assert.AreEqual(0, stages[0].GpuTargetRpm);
@@ -374,8 +412,12 @@ public class NativeEcFanTableTests
         Assert.AreEqual(0, stages[0].CpuFallC);
         Assert.AreEqual(Math.Max(0, stages[0].CpuRiseC - 3), stages[1].CpuFallC);
         Assert.AreEqual(Math.Max(0, stages[0].GpuRiseC - 3), stages[1].GpuFallC);
+        // Active cooling stages enable Acer's filter; unused Stage 10 keeps factory flag (Balanced v0: 0).
+        Assert.IsTrue(stages.Where(s => s.CpuRiseC < FactoryFanReference.DisabledTransitionCelsius).All(s => s.FilterEnabled));
+        Assert.IsFalse(stages[10].FilterEnabled);
         Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(stages, factory, out byte[] encoded));
         Assert.HasCount(132, encoded);
+        Assert.AreEqual(0, encoded[11 * 11 + 10], "Stage 11 max-speed filter flag must remain factory 0.");
     }
 
     [TestMethod]

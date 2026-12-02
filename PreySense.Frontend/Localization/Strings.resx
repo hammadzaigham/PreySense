@@ -1726,7 +1726,7 @@ Select Auto to re-enable the GPU without restarting.</value>
     <value>Variant {0} (assumed)</value>
   </data>
   <data name="Diag_NativeFanControl" xml:space="preserve">
-    <value>Native Fan Control</value>
+    <value>Firmware Fan Control</value>
   </data>
   <data name="Diag_CurrentRpm" xml:space="preserve">
     <value>Current CPU / GPU RPM</value>
@@ -1918,6 +1918,9 @@ Select Auto to re-enable the GPU without restarting.</value>
     <value>Link CPU and GPU targets</value>
   </data>
   <data name="Firmware_Temperature_Reference" xml:space="preserve">
-    <value>Factory temperature reference</value>
+    <value>Temperature reference</value>
+  </data>
+  <data name="Firmware_Point_Count" xml:space="preserve">
+    <value>{0}/{1} points</value>
   </data>
 </root>

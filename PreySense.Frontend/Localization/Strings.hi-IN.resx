@@ -1726,7 +1726,7 @@
     <value>वेरिएंट {0} (मान लिया गया)</value>
   </data>
   <data name="Diag_NativeFanControl" xml:space="preserve">
-    <value>नेटिव पंखा नियंत्रण</value>
+    <value>फ़र्मवेयर पंखा नियंत्रण</value>
   </data>
   <data name="Diag_CurrentRpm" xml:space="preserve">
     <value>मौजूदा CPU / GPU RPM</value>
@@ -1840,7 +1840,7 @@
     <value>सॉफ़्टवेयर</value>
   </data>
   <data name="Fan_Method_NativeEc" xml:space="preserve">
-    <value>Firmware</value>
+    <value>फ़र्मवेयर</value>
   </data>
   <data name="Native_Stage_Selector" xml:space="preserve">
     <value>EC चरण</value>
@@ -1918,6 +1918,9 @@
     <value>CPU और GPU लक्ष्य लिंक करें</value>
   </data>
   <data name="Firmware_Temperature_Reference" xml:space="preserve">
-    <value>फ़ैक्टरी तापमान संदर्भ</value>
+    <value>तापमान संदर्भ</value>
+  </data>
+  <data name="Firmware_Point_Count" xml:space="preserve">
+    <value>{0}/{1} बिंदु</value>
   </data>
 </root>

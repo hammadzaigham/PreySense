@@ -89,13 +89,14 @@ public partial class NativeEcStageEditorWindow : Window
         if (_loading || NativeStageList.SelectedIndex < 0) return;
         int idx = NativeStageList.SelectedIndex;
         var s = _stages[idx];
+        int previousCpuRise = s.CpuRiseC;
         s.CpuRiseC = Math.Clamp((int)Math.Round(NativeCpuRiseRow.Value), 0, 127);
         s.CpuFallC = Math.Clamp((int)Math.Round(NativeCpuFallRow.Value), 0, 127);
         s.GpuRiseC = Math.Clamp((int)Math.Round(NativeGpuRiseRow.Value), 0, 127);
         s.GpuFallC = Math.Clamp((int)Math.Round(NativeGpuFallRow.Value), 0, 127);
         s.CpuTargetRpm = (int)Math.Round(NativeCpuRpmRow.Value);
         s.GpuTargetRpm = (int)Math.Round(NativeGpuRpmRow.Value);
-        AlignStageFilter(idx);
+        if (s.CpuRiseC != previousCpuRise) AlignStageFilter(idx);
         RefreshStageList(idx);
     }
 
@@ -117,8 +118,6 @@ public partial class NativeEcStageEditorWindow : Window
         NativeGpuFallRow.CommitText();
         NativeCpuRpmRow.CommitText();
         NativeGpuRpmRow.CommitText();
-        for (int i = 0; i < _stages.Count; i++)
-            AlignStageFilter(i);
         SavedStages = _stages.Select(s => s.Copy()).ToList();
         DialogResult = true;
     }

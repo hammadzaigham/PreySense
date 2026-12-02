@@ -127,9 +127,10 @@ Disassembly of `ZBJ-KQ EC 1.08` (`B1:9466..9555` CPU, `B3:9285..9372` GPU) and c
 | Direct EC RPM telemetry | **Physically verified** | ERAM MMIO path; ~0.95 ms vs WMI ~12 ms |
 | Direct EC Boost (`0x0549`/`0x054A`) | **Physically verified** | Production path with WMI fallback + call counters |
 | Native table write + restore | **Physically verified** | Coherent 132-byte readback + Stage 11 immutable |
-| Unified absolute-% Native editor | **Implemented** | Offline encode/simulator tests green; interactive UI pending smoke |
-| Below-factory / zero-RPM lead-in | **Implemented / experimental** | Allowed in Native encode; continuous zero-RPM stability not fully characterized |
-| Minimum stable RPM / fan restart | **Research open** | Needs controlled dwell tests after stop |
+| Unified absolute Firmware editor | **Implemented** | User-facing **Firmware** mode; Advanced Stage Editor; factory-aligned temperature filtering (no UI toggle) |
+| Below-factory / zero-RPM lead-in | **Physically verified** | Zero-RPM stop ~2.2 s; restart ~6.4 s; startup ~465 RPM. Continuous tracking accurate from ~1.3–2.0k RPM upward; sub-~1.5k non-zero targets may undershoot. Selectable range remains `0..Max` (no PreySense factory floor) |
+| Minimum stable RPM / fan restart | **Physically verified** | Live binary search (full-table override): CPU ≈ 1980 RPM, GPU ≈ 1330 RPM continuous; zero-RPM supported as a discrete stop. Documented for guidance, not as UI clamps |
+| Hybrid absolute Software baseline | **Physically verified** | Zero baseline stages 0..10 + Direct EC Boost for full user absolute RPM (below-factory + zero). Stage 11 max immutable. Direct EC ~0.03 ms vs WMI ~33 ms (~1100×). Caps in `FanHardwareCapabilities` |
 | PSYS PL1–PL4 / platform power | **Research open** | See §2 hybrid-power / PECI notes |
 | ACTP charger input current | **Partially verified** | `0x0361` updates immediately; electrical limit mapping incomplete |
 | Keyboard brightness / timeout sync | **Implemented** | Fn/resume paths improved; software-timeout necessity still under review |

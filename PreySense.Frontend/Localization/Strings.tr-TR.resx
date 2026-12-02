@@ -1726,7 +1726,7 @@ Yeniden başlatmadan GPU'yu tekrar etkinleştirmek için Auto'yu seçin.</value>
     <value>Varyant {0} (varsayılan)</value>
   </data>
   <data name="Diag_NativeFanControl" xml:space="preserve">
-    <value>Yerel fan denetimi</value>
+    <value>Donanım yazılımı fan denetimi</value>
   </data>
   <data name="Diag_CurrentRpm" xml:space="preserve">
     <value>Güncel CPU / GPU devri</value>
@@ -1840,7 +1840,7 @@ Yeniden başlatmadan GPU'yu tekrar etkinleştirmek için Auto'yu seçin.</value>
     <value>Yazılım</value>
   </data>
   <data name="Fan_Method_NativeEc" xml:space="preserve">
-    <value>Firmware</value>
+    <value>Donanım yazılımı</value>
   </data>
   <data name="Native_Stage_Selector" xml:space="preserve">
     <value>EC Aşaması</value>
@@ -1918,6 +1918,9 @@ Yeniden başlatmadan GPU'yu tekrar etkinleştirmek için Auto'yu seçin.</value>
     <value>CPU ve GPU hedeflerini bağla</value>
   </data>
   <data name="Firmware_Temperature_Reference" xml:space="preserve">
-    <value>Fabrika sıcaklık referansı</value>
+    <value>Sıcaklık referansı</value>
+  </data>
+  <data name="Firmware_Point_Count" xml:space="preserve">
+    <value>{0}/{1} nokta</value>
   </data>
 </root>

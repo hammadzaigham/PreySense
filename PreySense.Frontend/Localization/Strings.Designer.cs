@@ -292,8 +292,6 @@ public static class Strings
     public static string Fall => Get(nameof(Fall));
     public static string Fan_Control => Get(nameof(Fan_Control));
     public static string Fan_Method_NativeEc => Get(nameof(Fan_Method_NativeEc));
-    public static string Firmware_Temperature_Reference => Get(nameof(Firmware_Temperature_Reference));
-    public static string Firmware_Link_Fans => Get(nameof(Firmware_Link_Fans));
     public static string Fan_Method_Software => Get(nameof(Fan_Method_Software));
     public static string Fan_Mode => Get(nameof(Fan_Mode));
     public static string Fan_Settings => Get(nameof(Fan_Settings));
@@ -303,6 +301,9 @@ public static class Strings
     public static string Favorites => Get(nameof(Favorites));
     public static string Fire_Ember => Get(nameof(Fire_Ember));
     public static string Fire_Ice => Get(nameof(Fire_Ice));
+    public static string Firmware_Link_Fans => Get(nameof(Firmware_Link_Fans));
+    public static string Firmware_Point_Count => Get(nameof(Firmware_Point_Count));
+    public static string Firmware_Temperature_Reference => Get(nameof(Firmware_Temperature_Reference));
     public static string French => Get(nameof(French));
     public static string GPU_Fan => Get(nameof(GPU_Fan));
     public static string GPU_Mode => Get(nameof(GPU_Mode));

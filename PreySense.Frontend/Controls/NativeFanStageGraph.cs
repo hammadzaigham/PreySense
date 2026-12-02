@@ -9,8 +9,8 @@ internal sealed record NativeFanPlotPoint(int Stage, int Temperature, int CpuRpm
 
 public sealed class NativeFanStageGraph : FrameworkElement
 {
-    private const int LowTemperature = 30;
-    private const int HighTemperature = 110;
+    private const int LowTemperature = 0;
+    private const int HighTemperature = 130;
     private const int Radius = 4;
     private IReadOnlyList<NativeFanPlotPoint> _stages = [];
     private IReadOnlyList<NativeFanPlotPoint> _factory = [];
@@ -40,7 +40,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
     }
 
     private Point Position(NativeFanPlotPoint point, bool gpu) =>
-        new(Plot.Left + (point.Temperature - LowTemperature) * Plot.Width / (HighTemperature - LowTemperature),
+        new(Plot.Left + ((point.Temperature < 0 ? LowTemperature : point.Temperature) - LowTemperature) * Plot.Width / (HighTemperature - LowTemperature),
             Plot.Bottom - (gpu ? point.GpuRpm : point.CpuRpm) * Plot.Height / MaximumRpm);
 
     protected override void OnRender(DrawingContext dc)
@@ -62,7 +62,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
             dc.DrawLine(grid, new Point(plot.Left, y), new Point(plot.Right, y));
             DrawLabel((MaximumRpm * i / 4).ToString("N0"), 0, y - 7);
         }
-        for (int temp = LowTemperature; temp <= HighTemperature; temp += 10)
+        for (int temp = LowTemperature; temp <= HighTemperature; temp += 20)
         {
             double x = Position(new(0, temp, 0, 0), false).X;
             dc.DrawLine(grid, new Point(x, plot.Top), new Point(x, plot.Bottom));
@@ -87,7 +87,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
         void DrawCurve(IReadOnlyList<NativeFanPlotPoint> points, Brush brush, bool gpu, bool factory)
         {
             if (points.Count == 0) return;
-            var pen = new Pen(brush, factory ? 4.5 : 2);
+            var pen = new Pen(brush, factory ? (gpu ? 5.5 : 7) : (gpu ? 1.5 : 3));
             if (factory)
             {
                 pen.DashCap = PenLineCap.Flat;

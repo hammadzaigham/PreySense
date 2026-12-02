@@ -1726,7 +1726,7 @@ Selecciona Auto para volver a habilitar la GPU sin reiniciar.</value>
     <value>Variante {0} (supuesta)</value>
   </data>
   <data name="Diag_NativeFanControl" xml:space="preserve">
-    <value>Control nativo de ventiladores</value>
+    <value>Control de ventiladores por firmware</value>
   </data>
   <data name="Diag_CurrentRpm" xml:space="preserve">
     <value>RPM actuales de CPU / GPU</value>
@@ -1918,6 +1918,9 @@ Selecciona Auto para volver a habilitar la GPU sin reiniciar.</value>
     <value>Vincular objetivos de CPU y GPU</value>
   </data>
   <data name="Firmware_Temperature_Reference" xml:space="preserve">
-    <value>Referencia de temperatura de fábrica</value>
+    <value>Referencia de temperatura</value>
+  </data>
+  <data name="Firmware_Point_Count" xml:space="preserve">
+    <value>{0}/{1} puntos</value>
   </data>
 </root>

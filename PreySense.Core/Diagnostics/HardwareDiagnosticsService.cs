@@ -793,7 +793,7 @@ public sealed class HardwareDiagnosticsService
             sb.AppendLine($"| Active Stage / Current RPM | {(fans.ActiveFanStage is int st ? st.ToString(CultureInfo.InvariantCulture) : "—")} ({FmtRpm(fans.CurrentCpuRpm)} / {FmtRpm(fans.CurrentGpuRpm)}) |");
             sb.AppendLine($"| Factory Stage Target RPM | {FmtRpm(fans.StageTargetCpuRpm)} / {FmtRpm(fans.StageTargetGpuRpm)} |");
             sb.AppendLine($"| Requested RPM (estimated) | {FmtRpm(fans.RequestedCpuRpm)} / {FmtRpm(fans.RequestedGpuRpm)} |");
-            sb.AppendLine($"| CoolBoost / Live Table / Native Fan Control | {EscapeMarkdownCell(fans.CoolBoostStatus ?? "—")} / {EscapeMarkdownCell(fans.LiveTableSourceStatus ?? "—")} / {EscapeMarkdownCell(fans.NativeFanControlStatus ?? "—")} |");
+            sb.AppendLine($"| CoolBoost / Live Table / Firmware Fan Control | {EscapeMarkdownCell(fans.CoolBoostStatus ?? "—")} / {EscapeMarkdownCell(fans.LiveTableSourceStatus ?? "—")} / {EscapeMarkdownCell(fans.NativeFanControlStatus ?? "—")} |");
             sb.AppendLine($"| Verified Temperatures | {EscapeMarkdownCell(fans.VerifiedTemperaturesSummary ?? "—")} |");
             sb.AppendLine();
         }
