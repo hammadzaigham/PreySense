@@ -697,6 +697,20 @@ public class PreySenseDriverBackendTests
     }
 
     [TestMethod]
+    [DataRow(1, "00ff0f003700000006d6010a2f013a3206d606d6020a332b3d35076c076c030a362f403807d00802040a3933433b08ca08ca050a3c36463e099209c406053f3949410a8c0a8c0705423c4c440bea0bea08ff453f4f470d160d4809ff7f42524a0ed80ed80aff7f7f7f4d1162119400000000000000000000000000000000000000000000")]
+    [DataRow(5, "00ff0f003a00000006d6010a37013d3506d606d6020a3c324038076c076c030a4037433b07d00802040a443b463e08ca08ca050a483f494109f609f606057f434c440a8c0abe07057f7f4f470bea0bea08ff7f7f7f4a0d160d4809ff7f7f7f7f0d160d480aff7f7f7f7f0d160d4800000000000000000000000000000000000000000000")]
+    public void TryDecodeLiveXramTable_RejectsPhn1671CommunitySnapshots(int wmiMode, string rawHex)
+    {
+        // Issues #91 and #93. Only the fan-table bytes are included.
+        byte[] raw = Convert.FromHexString(rawHex);
+        Assert.HasCount(132, raw);
+        Assert.IsFalse(PreySense.Mode.FactoryFanReference.TryDecodeLiveXramTable(
+            raw, (byte)wmiMode, 0, out var table, out string? error));
+        Assert.IsNull(table);
+        StringAssert.Contains(error, "Stage 1 index mismatch");
+    }
+
+    [TestMethod]
     [TestCategory("Hardware")]
     public void Hardware_ReadLiveEcFanTable_MatchesBundledReference()
     {

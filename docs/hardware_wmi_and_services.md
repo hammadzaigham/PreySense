@@ -130,7 +130,7 @@ Working features below are scoped to the recorded device and source. Community r
 
 ### PHN16-71 archive analysis
 
-The original i5 report failed in the collector's WMI output parser. The updated i5 and i9 reports both show `GetGamingFanTable(0x0001)` returning firmware status `0x01`. Both machines returned stable EC XRAM reads with different table contents, and the updated collectors could not decode either table with the current known layout. A stable read and shared EC chip ID do not establish factory provenance or safe write compatibility. The i9 archive was captured while PreySense was active.
+The original i5 report failed in the collector's WMI output parser. The updated i5 and i9 reports both show `GetGamingFanTable(0x0001)` returning firmware status `0x01`. Both machines returned stable EC XRAM reads with different table contents. The snapshots contain sequential stage markers ten bytes apart. The production decoder expects eleven bytes per stage and rejects both sanitized test fixtures at the second stage. Confirm the field meanings and factory provenance with automatic-mode captures before using this layout as a reference. The i9 archive was captured while PreySense was active.
 
 Both updated archives report no matched HID lighting device. The i9 owner's working lighting confirms the collector's HID result alone cannot determine lighting support. The i5 per-key controller and i9 lighting backend still need to be identified. `BatteryStaticData` failure does not invalidate the separate charge-limit WMI interface.
 
