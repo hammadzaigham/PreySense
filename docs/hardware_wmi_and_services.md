@@ -172,6 +172,8 @@ CPU temperature previously evaluated the package MSR fallback before selecting t
 | GPU usage, clocks and power | Native NVIDIA sensor reader after passive Windows power-state check | Compare requested metric combinations and test wakeups on hybrid systems. |
 | Battery power and temperature | Windows battery reader and model-qualified EC temperature | Measure tag revalidation cost and verify invalidation across resume. |
 
+On the PHN16S-71, the opt-in `Hardware_MeasureWindowsGpuPowerStateReadLatency` test measured 64 read pairs through the production Windows power-state cache. Uncached reads averaged 0.1160 ms with a P95 of 0.0554 ms. Cache hits averaged 0.0002 ms with a P95 of 0.0002 ms. All pairs returned matching known states. This measures query cost in one desktop session. Measuring device wakeups requires observing a sleep transition independently.
+
 ### PHN16-71 write validation
 
 Before testing an experimental backend, capture the selected WMI mode, FANM slot, complete live table and fan-mode state together in OEM Auto. Repeat for each named mode and verify both fan RPMs under a bounded load. For software absolute RPM, establish an independently reversible target mechanism and compare its readback with the tachometers. For native tables, first verify ownership transfer, the reload triggered by a mode change, and byte-for-byte OEM restoration on the target firmware. A matching XRAM read does not establish the write transport or its behavior on a partial update. Keep Max and emergency control available and use OEM Auto as the abort state. For ACTP, compare the raw code and actual adapter input behavior on barrel and USB-C separately before assigning wattage or enabling presets. These checks require the PHN16-71 itself.
