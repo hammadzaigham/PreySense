@@ -445,6 +445,23 @@ try {
                             }
                         }
                     }
+                    if ($sc -eq 'Software') {
+                        # Guarantee factory-derived defaults for the published Software screenshot.
+                        $root = [System.Windows.Automation.AutomationElement]::FromHandle($fansHwnd)
+                        $btnCond = New-Object System.Windows.Automation.AndCondition(
+                            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)),
+                            (New-Object System.Windows.Automation.PropertyCondition([System.Windows.Automation.AutomationElement]::NameProperty, 'Reset')))
+                        $resetBtn = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $btnCond)
+                        if (-not $resetBtn -or -not $resetBtn.Current.IsEnabled) {
+                            throw 'BLOCKED: Reset button unavailable while capturing default Software curve.'
+                        }
+                        $inv = $null
+                        if (-not $resetBtn.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$inv)) {
+                            throw 'BLOCKED: Reset button is not invokable.'
+                        }
+                        $inv.Invoke()
+                        Start-Sleep -Milliseconds 700
+                    }
                     Wait-FansTelemetryReady $fansHwnd
                     Start-Sleep -Milliseconds 200
                     $capArgs = @{ Hwnd = [long]$fansWin.Hwnd; ProcessId = $activePid; OutputPath = $outPath; Retries = 4 }
