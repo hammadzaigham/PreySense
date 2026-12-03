@@ -9,3 +9,11 @@ This build is for issue #91 and the Predator PHN16-71 with BIOS V1.20 and ZGRJ E
 5. Run one test per performance mode if the first succeeds. Switch modes only between runs. Use `-MeasureFans` separately for OEM Max. The collector records WMI status, RPM samples, and Auto restoration under `fans.json` → `compassBoostValidation`. Share only relevant, redacted entries on issue #91.
 
 Build both local components with `pwsh -NoProfile -File tools/Prepare-ReleaseAssets.ps1 -Experimental -Output dist/experimental-phn16-71`.
+
+## Direct EC validation
+
+The experimental executable also has a separate, explicit opt-in test for BIOS V1.20 / EC 1.05 and ITE 0x5570. Use a fresh writable folder, AC power, OEM Auto fans, and Performance mode. Exit all fan controllers and leave the machine idle. Run `.\PreySense-Experimental.exe --validate-compass-ec --consent` from PowerShell after reviewing the procedure.
+
+The test waits for no workload and skips the write unless CPU stage 5 is already active with the exact coherent factory table and valid telemetry. It changes the low byte at XRAM 0x0839 from 0x92 to 0xC4, which requests 2,500 RPM in place of 2,450 RPM. It checks the complete table, samples RPM and temperature for up to four seconds under normal call timing, and checks complete restoration after reverting the byte. Leave the mode unchanged and let the process exit normally. If sampling aborts or exact restoration cannot be verified, check OEM Auto and restore the factory table through the normal mode selection or a restart, then collect a fresh readback before using the machine under load.
+
+Share the generated `compass-ec-*.json` with the maintainer after reviewing it. It includes coherent table snapshots, write status, temperature and tachometer samples, and the restoration outcome. The command is specific to this diagnostic build and stage.

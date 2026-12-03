@@ -57,6 +57,30 @@ namespace PreySense.Frontend
                     File.Exists(Path.Combine(AppContext.BaseDirectory, "PreySense.exe")))
                     throw new InvalidOperationException("Extract PreySense Experimental into a separate folder from your stable installation.");
 
+                if (Services.ExperimentalBuild.IsEnabled && e.Args.Length > 0 &&
+                    e.Args[0] == "--validate-compass-ec")
+                {
+                    ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    if (e.Args.Length != 2 || e.Args[1] != "--consent")
+                        throw new InvalidOperationException("Read the tester guide and pass --consent to start the direct EC validation.");
+                    using var mutex = new Mutex(true, SingleInstanceMutexName, out bool ownsMutex);
+                    if (!ownsMutex)
+                        throw new InvalidOperationException("Exit the other PreySense instance before the test.");
+                    try
+                    {
+                        string report = Path.Combine(AppContext.BaseDirectory, $"compass-ec-{Guid.NewGuid():N}.json");
+                        int result = Core.Diagnostics.CompassFanValidation.Run(report);
+                        MessageBox.Show($"Diagnostic results saved to {report}", "PreySense Experimental");
+                        Shutdown(result);
+                    }
+                    finally
+                    {
+                        Core.Hardware.CpuDriverRuntime.Dispose();
+                        mutex.ReleaseMutex();
+                    }
+                    return;
+                }
+
                 if (Services.TuningCommand.IsCliInvocation(e.Args))
                 {
                     ShutdownMode = ShutdownMode.OnExplicitShutdown;

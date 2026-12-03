@@ -18,6 +18,13 @@ public partial class WmiController
 
     private bool? _wmiFanBoostSupported;
 
+    internal bool BothFansReadBackAuto()
+    {
+        var cpu = SendCommand("GetGamingFanBehavior", 1);
+        var gpu = SendCommand("GetGamingFanBehavior", 8);
+        return cpu.success && gpu.success && ((cpu.output >> 8) & 3) == 1 && ((gpu.output >> 14) & 3) == 1;
+    }
+
     public bool IsWmiFanBoostSupported
     {
         get

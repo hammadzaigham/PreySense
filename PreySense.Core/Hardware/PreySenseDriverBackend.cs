@@ -325,7 +325,8 @@ public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryB
         }
     }
 
-    internal bool TryWriteIteEcXramBytes(ushort startAddress, ReadOnlySpan<byte> data, out string detail)
+    internal bool TryWriteIteEcXramBytes(ushort startAddress, ReadOnlySpan<byte> data, out string detail,
+        ushort? requiredChipId = null)
     {
         if (data.IsEmpty)
             throw new ArgumentException("Data must be non-empty.", nameof(data));
@@ -339,6 +340,11 @@ public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryB
             if (!TryDetectIteEcChipUnsafe(out ushort foundChipId, out ushort foundIndex, out ushort foundData))
             {
                 detail = "No supported ITE EC2I Super I/O chip detected at 0x2E/0x2F or 0x4E/0x4F.";
+                return false;
+            }
+            if (requiredChipId is ushort expectedChipId && foundChipId != expectedChipId)
+            {
+                detail = $"ITE chip mismatch before write (expected 0x{expectedChipId:X4}, got 0x{foundChipId:X4}).";
                 return false;
             }
 
