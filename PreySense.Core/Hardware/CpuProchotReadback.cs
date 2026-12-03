@@ -1,50 +1,56 @@
 namespace PreySense.Core.Hardware;
 
 /// <summary>
-/// Read-only Intel TCC/PROCHOT activation temperature from MSR 0x1A2 / 0xCE.
-/// Restores the verified decode formerly in <c>CpuProchotController.Read</c> without write/UI surface.
-/// Not every CPU encodes a programmable offset; unsupported models return null.
+/// Read-only Intel TCC activation temperature from MSR 0x1A2.
+/// Uses model-specific field masks from <see cref="IntelTccTempMasks"/> (Linux intel_tcc.c /
+/// Intel SDM — not a universal bits 29:24 assumption). PROCHOT tuning writes are not offered.
+/// BIOS-locked registers remain readable (lock only blocks writes).
 /// </summary>
 public static class CpuProchotReadback
 {
     public const uint TemperatureTargetMsr = 0x1A2;
-    public const uint PlatformInfoMsr = 0xCE;
-    public const ulong OffsetMask = 0x3FUL << 24;
     public const ulong LockBit = 1UL << 31;
 
-    public readonly record struct Snapshot(int OffsetCelsius, int TjMaxCelsius, bool Locked)
+    public readonly record struct Snapshot(
+        int OffsetCelsius,
+        int TjMaxCelsius,
+        bool Locked,
+        uint TccOffsetMask)
     {
-        /// <summary>Configured PROCHOT/TCC activation temperature (TjMax − offset).</summary>
+        /// <summary>Effective TCC activation temperature (TjMax − offset), °C.</summary>
         public int ActivationTemperatureCelsius => TjMaxCelsius - OffsetCelsius;
     }
 
     /// <summary>
-    /// True when IA32_PLATFORM_INFO reports programmable TCC activation offset support (bit 30).
+    /// Decodes TjMax and TCC offset using <paramref name="masks"/>.
+    /// When <see cref="IntelTccTempMasks.TccOffset"/> is 0, offset is treated as 0 (activation = TjMax).
+    /// Locked (bit 31) does not block decode.
     /// </summary>
-    public static bool SupportsProgrammableOffset(ICpuDriverBackend backend)
-    {
-        if (!backend.IsInitialized) return false;
-        return backend.ReadMsr(PlatformInfoMsr, out ulong platform) && (platform & (1UL << 30)) != 0;
-    }
-
-    /// <summary>
-    /// Decodes a verified activation temperature from a raw MSR 0x1A2 value when the encoding is valid.
-    /// Bit 30 of 0x1A2 must be clear (same gate as the historical controller).
-    /// </summary>
-    public static Snapshot? TryDecode(ulong temperatureTargetRaw)
+    public static Snapshot? TryDecode(ulong temperatureTargetRaw, IntelTccTempMasks masks)
     {
         int tjMax = (int)((temperatureTargetRaw >> 16) & 0xFF);
-        int offset = (int)((temperatureTargetRaw & OffsetMask) >> 24);
         if (tjMax is < 40 or > 125) return null;
-        if (offset >= tjMax) return null;
-        if ((temperatureTargetRaw & (1UL << 30)) != 0) return null;
-        return new Snapshot(offset, tjMax, (temperatureTargetRaw & LockBit) != 0);
+
+        int offset = masks.SupportsTccOffset
+            ? (int)((temperatureTargetRaw >> 24) & masks.TccOffset)
+            : 0;
+        if (offset < 0 || offset >= tjMax) return null;
+
+        return new Snapshot(
+            offset,
+            tjMax,
+            (temperatureTargetRaw & LockBit) != 0,
+            masks.TccOffset);
     }
 
-    public static Snapshot? Read(ICpuDriverBackend backend)
+    public static Snapshot? TryDecode(ulong temperatureTargetRaw) =>
+        TryDecode(temperatureTargetRaw, IntelTccTempMasks.ResolveForCurrentCpu());
+
+    /// <summary>Read-only MSR 0x1A2 snapshot for the current CPU. Never writes.</summary>
+    public static Snapshot? Read(ICpuDriverBackend backend, IntelTccTempMasks? masks = null)
     {
-        if (!SupportsProgrammableOffset(backend)) return null;
+        if (!backend.IsInitialized) return null;
         if (!backend.ReadMsr(TemperatureTargetMsr, out ulong raw)) return null;
-        return TryDecode(raw);
+        return TryDecode(raw, masks ?? IntelTccTempMasks.ResolveForCurrentCpu());
     }
 }

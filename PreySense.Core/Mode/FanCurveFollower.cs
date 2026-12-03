@@ -34,10 +34,10 @@ public sealed class SoftwareCpuTempFilter
     public const double RisingLoadedTauSeconds = 1.75;
     public const double FallingTauSeconds = 4.5;
 
-    /// <summary>Local PHN16S-71 research breakpoint for quiet rising tau; not a universal OEM threshold.</summary>
+    /// <summary>Universal Software rising-tau quiet RAPL breakpoint (calibrated on PHN16S-71; not a per-CPU optimum).</summary>
     public const float QuietPackagePowerWatts = 18f;
 
-    /// <summary>Local PHN16S-71 research breakpoint for loaded rising tau; not a universal OEM threshold.</summary>
+    /// <summary>Universal Software rising-tau loaded RAPL breakpoint (calibrated on PHN16S-71; not a per-CPU optimum).</summary>
     public const float LoadedPackagePowerWatts = 35f;
 
     private readonly int _defaultImmediateRawTempC;

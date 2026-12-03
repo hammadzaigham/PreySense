@@ -46,7 +46,7 @@ public sealed class CpuTelemetryReader : IDisposable
     // Reference clock discovery
     private double? _referenceClockMhz;
     private ulong? _cachedTemperatureTargetRaw;
-    private bool? _programmableTccOffsetSupported;
+    private IntelTccTempMasks? _tccTempMasks;
 
     // Per-processor state for APERF/MPERF/TSC tracking
     private sealed class ProcessorFrequencyState
@@ -241,18 +241,16 @@ public sealed class CpuTelemetryReader : IDisposable
 
             ulong throttleReasons = DecodePackageThrottleReasons(thermalRaw);
 
-            // Refresh 0x1A2 each cycle so tuning / OEM mode / AC / resume offset changes are visible.
+            // Refresh 0x1A2 each cycle so OEM/BIOS offset changes after mode/AC/resume are visible.
             if (!_backend.ReadMsr(MSR_TEMPERATURE_TARGET, out ulong readTargetRaw))
                 return (null, throttleReasons, TryGetCachedTjMaxCelsiusUnlocked(), TryGetCachedEffectiveThermalLimitUnlocked());
             _cachedTemperatureTargetRaw = readTargetRaw;
-            _programmableTccOffsetSupported ??= CpuProchotReadback.SupportsProgrammableOffset(_backend);
+            var masks = _tccTempMasks ??= IntelTccTempMasks.ResolveForCurrentCpu();
 
             int? tjMax = IntelCpuTemperature.DecodeTjMaxCelsius(readTargetRaw);
-            int? effectiveLimit = null;
-            if (_programmableTccOffsetSupported == true)
-                effectiveLimit = CpuProchotReadback.TryDecode(readTargetRaw)?.ActivationTemperatureCelsius;
-
-            int? pkgTemp = IntelCpuTemperature.DecodePackageTemperature(readTargetRaw, thermalRaw);
+            // Read-only activation temperature (TjMax − TCC offset). Works when BIOS-locked; never writes.
+            int? effectiveLimit = CpuProchotReadback.TryDecode(readTargetRaw, masks)?.ActivationTemperatureCelsius;
+            int? pkgTemp = IntelCpuTemperature.DecodePackageTemperature(readTargetRaw, thermalRaw, masks);
             return (pkgTemp, throttleReasons, tjMax, effectiveLimit);
         }
     }
@@ -270,20 +268,20 @@ public sealed class CpuTelemetryReader : IDisposable
             return TryGetCachedTjMaxCelsiusUnlocked();
     }
 
-    /// <summary>Cached verified PROCHOT/TCC activation temperature when programmable offset is supported.</summary>
+    /// <summary>Cached verified TCC activation temperature (TjMax − offset) from the last 0x1A2 read.</summary>
     public int? TryGetCachedEffectiveThermalLimitCelsius()
     {
         lock (_syncLock)
             return TryGetCachedEffectiveThermalLimitUnlocked();
     }
 
-    /// <summary>Forces the next package thermal read to re-check Platform Info / 0x1A2 freshness.</summary>
+    /// <summary>Forces the next package thermal read to refresh 0x1A2 / TCC mask resolution.</summary>
     public void InvalidateTemperatureTargetCache()
     {
         lock (_syncLock)
         {
             _cachedTemperatureTargetRaw = null;
-            _programmableTccOffsetSupported = null;
+            _tccTempMasks = null;
         }
     }
 
@@ -294,9 +292,10 @@ public sealed class CpuTelemetryReader : IDisposable
 
     private int? TryGetCachedEffectiveThermalLimitUnlocked()
     {
-        if (_programmableTccOffsetSupported != true || _cachedTemperatureTargetRaw is not ulong raw)
+        if (_cachedTemperatureTargetRaw is not ulong raw)
             return null;
-        return CpuProchotReadback.TryDecode(raw)?.ActivationTemperatureCelsius;
+        var masks = _tccTempMasks ?? IntelTccTempMasks.ResolveForCurrentCpu();
+        return CpuProchotReadback.TryDecode(raw, masks)?.ActivationTemperatureCelsius;
     }
 
     /// <summary>Extracts live (non-sticky) package throttle status bits from IA32_PACKAGE_THERM_STATUS (0x1B1).</summary>
@@ -572,7 +571,7 @@ public sealed class CpuTelemetryReader : IDisposable
         {
             _raplInitialized = false;
             _cachedTemperatureTargetRaw = null;
-            _programmableTccOffsetSupported = null;
+            _tccTempMasks = null;
             _lastEnergyTimestamp = 0;
             Array.Clear(_perProcessorState, 0, _perProcessorState.Length);
             _currentProcessorState.LastTimestamp = 0;

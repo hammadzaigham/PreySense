@@ -23,19 +23,24 @@ modes are unchanged. Per-core `0x19C` sampling remains diagnostics-only.
 | Falling edge | 4.5 s | Longer hold for stable demand |
 | Missing/invalid RAPL | **3.0 s** | Always conservative when power is unavailable |
 
-The 18 W and 35 W breakpoints are **local PHN16S-71 research constants** from
-live captures under `.artifacts/dev/thermal-demand/`. They are not claimed optima
-for every supported Acer processor and are not PL1/PL2 configuration values.
+The 18 W and 35 W RAPL breakpoints are **universal application defaults** for the
+shared Software algorithm, **calibrated on PHN16S-71** live captures under
+`.artifacts/dev/thermal-demand/`. They are not physically validated optima for
+every Intel processor and are not PL1/PL2 configuration values. There are no
+per-SKU thermal-limit tables and no PL1 normalization.
 
 ### Effective thermal limit (≠ TjMax)
 
-`EffectiveThermalLimitC` is the verified PROCHOT/TCC **activation** temperature
-from the existing MSR `0x1A2` / `0xCE` readback (`CpuProchotReadback`), not TjMax
-alone. On PHN16S-71 with TjMax 105°C and configured PROCHOT 97°C, the immediate
+`EffectiveThermalLimitC` is the read-only TCC **activation** temperature
+(`TjMax − TCC_OFFSET`) from MSR `0x1A2` via `CpuProchotReadback`. Field widths
+follow model-specific masks from Linux `intel_tcc.c` / Intel SDM (TCC offset and
+package digital-readout masks are **not** assumed to be universal bits 29:24 /
+22:16). PROCHOT tuning writes are not offered; BIOS-locked registers remain
+readable. On PHN16S-71 with TjMax 105°C and TCC activation 97°C, the immediate
 threshold is `min(95, 97 − 5) = 92°C`.
 
-Unsupported encodings or CPUs without programmable TCC offset leave the effective
-limit unset; the immediate ceiling stays at 95°C. The temperature-target MSR is
+When the model mask reports no TCC offset field, activation equals TjMax and the
+immediate ceiling remains `min(95, TjMax − 5)`. The temperature-target MSR is
 refreshed each FanController telemetry cycle and invalidated on tuning apply,
 OEM power-mode changes, AC/DC transitions, and resume.
 

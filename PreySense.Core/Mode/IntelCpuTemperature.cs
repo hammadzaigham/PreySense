@@ -1,4 +1,5 @@
 using System.Runtime.Intrinsics.X86;
+using PreySense.Core.Hardware;
 
 namespace PreySense.Mode;
 
@@ -18,12 +19,19 @@ public static class IntelCpuTemperature
         return (X86Base.CpuId(6, 0).Eax & (1 << 6)) != 0;
     }
 
-    public static int? DecodePackageTemperature(ulong target, ulong thermalStatus)
+    public static int? DecodePackageTemperature(ulong target, ulong thermalStatus) =>
+        DecodePackageTemperature(target, thermalStatus, IntelTccTempMasks.ResolveForCurrentCpu());
+
+    /// <summary>
+    /// Package °C from MSR 0x1B1 using a model-specific digital-readout mask
+    /// (<see cref="IntelTccTempMasks.PkgDigitalReadout"/> — SDM bits 22:16 on older CPUs, 23:16 on recent).
+    /// </summary>
+    public static int? DecodePackageTemperature(ulong target, ulong thermalStatus, IntelTccTempMasks masks)
     {
         if ((thermalStatus & (1UL << 31)) == 0) return null;
         int? tjMax = DecodeTjMaxCelsius(target);
         if (tjMax is not int limit) return null;
-        int distance = (int)((thermalStatus >> 16) & 0x7F);
+        int distance = (int)((thermalStatus >> 16) & masks.PkgDigitalReadout);
         int temperature = limit - distance;
         return temperature is > 0 and <= 125 ? temperature : null;
     }
