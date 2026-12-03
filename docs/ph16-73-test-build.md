@@ -3,7 +3,7 @@
 This guide is for issue #94 on the **Predator PH16-73** (`Emira_ARX`, BIOS `V1.53`, ZPC EC `1.05`, ITE `0x5570`). It covers:
 
 1. Read-only HID RGB descriptor diagnostics and `EnekRgbClient` fix verification.
-2. An opt-in, bounded, self-restoring single-byte native EC fan-table write validation for Turbo mode (`FANM = 0`).
+2. An opt-in, bounded, self-restoring two-phase native EC fan-table write & physical RPM response validation for Turbo mode (`FANM = 0`).
 
 Extract the experimental test build into a **separate writable folder** from your stable PreySense installation. Exit stable PreySense from the tray before testing.
 
@@ -37,7 +37,7 @@ What to check in the console output / JSON:
 Production live EC fan-table writes remain disabled on PH16-73 until hardware writeback, measurable physical RPM response, and exact 132-byte restoration are verified. This single diagnostic command automatically executes two bounded phases on Turbo (`FANM = 0`, 11×11 = 121-byte table + 11 trailing padding bytes = 132-byte snapshot at XRAM `0x0800..0x0883`):
 
 1. **Phase 1 — Write Acceptance (`+50 RPM`, 1 byte)**: Establishes a 2 s baseline, writes a single low byte on the active cooling stage (Stages 1–6), verifies immediate 132-byte readback, samples for 4 s to confirm mutation persistence, restores the exact 132-byte baseline, and samples 2 s post-restore.
-2. **Phase 2 — Physical RPM Response (`+500..+1,000 RPM`, preferring `+1,000 RPM`, 2-byte big-endian u16)**: Runs automatically **only if Phase 1 passes completely and restores exact 132 bytes** and the active stage has `>= 500 RPM` headroom before the next stage (Stages 2–6: `+600`, `+750`, `+1,000`, `+600`, `+500` RPM). Establishes a 4 s baseline, writes the 2-byte big-endian CPU target RPM, verifies immediate 132-byte readback, samples for 8 s to measure physical tachometer response and persistence, restores the exact 132-byte baseline, and samples 6 s post-restore.
+2. **Phase 2 — Physical RPM Response (`+500..+1,000 RPM`, preferring `+1,000 RPM`, 2-byte big-endian u16)**: Runs automatically **only if Phase 1 passes completely and restores exact 132 bytes** and the active stage has `>= 500 RPM` headroom before the next stage (Stages 2–6: `+600`, `+750`, `+1,000`, `+600`, `+500` RPM). Establishes an 8 s baseline, writes the 2-byte big-endian CPU target RPM as two deterministic single-byte steps (low byte first, verifying coherent 132-byte readback and permitted intermediate RPM bounds after each byte), samples for 15 s to measure physical tachometer response and persistence, restores in strict reverse byte order (verifying exact 132-byte readback after each byte), and samples 10 s post-restore.
 
 If any prerequisite, readback, persistence, or restoration check fails in Phase 1, Phase 2 is immediately aborted.
 
@@ -67,7 +67,7 @@ powershell -ExecutionPolicy Bypass -File .\Run-PH16-73-FanWrite-Validation.ps1
 ### Recovery Behavior
 
 - **Before writing in each phase**, PreySense flushes a recovery journal (`zpc-fan-<id>.recovery.json`) with the complete 132-byte baseline and exact byte mutation to disk.
-- During normal completion or abort, the `finally` block reverts the mutation and verifies an exact 132-byte readback match against the factory baseline, deleting the journal only when all phases are verified restored.
+- During normal completion, per-byte failure, or abort, the `finally` block recognizes the baseline, any deterministic intermediate single-byte state, or the complete mutation, reverts applied bytes in strict reverse order, and verifies an exact 132-byte readback match after each restored byte, deleting the journal only when all phases are verified restored.
 - If the process is interrupted (crash/power loss) and a `zpc-fan-*.recovery.json` file remains, put the machine back in **Turbo + OEM Auto** on AC and run:
 
 ```powershell

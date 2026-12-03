@@ -25,16 +25,16 @@ public class FanCurveRestrictionRemovalTests
 
         profile.Normalize();
 
-        Assert.HasCount(points.Count + 1, profile.CpuPoints);
-        Assert.HasCount(points.Count + 1, profile.GpuPoints);
+        Assert.HasCount(points.Count, profile.CpuPoints);
+        Assert.HasCount(points.Count, profile.GpuPoints);
         Assert.AreEqual(FanCurveProfile.SoftwareInterpolationMode, profile.InterpolationMode);
         Assert.AreEqual(FanCurveInterpolationMode.Linear, profile.InterpolationMode);
         // Absolute clamps preserve legacy values above the normal 0–5 UI ceilings.
         Assert.AreEqual(18, profile.HysteresisCelsius);
         Assert.AreEqual(12, profile.DecreaseDelaySeconds);
-        Assert.AreEqual(39, profile.CpuPoints[0].TempC);
-        Assert.AreEqual(0, profile.CpuPoints[0].TargetRpm);
-        Assert.AreEqual(0, profile.CpuPoints[0].BoostPercent);
+        Assert.AreEqual(40, profile.CpuPoints[0].TempC);
+        Assert.AreEqual(1600, profile.CpuPoints[0].TargetRpm);
+        Assert.AreEqual(10, profile.CpuPoints[0].BoostPercent);
         Assert.AreEqual(100, profile.CpuPoints[^1].TempC);
     }
 

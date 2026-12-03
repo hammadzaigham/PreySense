@@ -411,12 +411,11 @@ public class FanReferenceResolverTests
         };
         profile.Normalize(1);
 
-        Assert.HasCount(13, profile.CpuPoints);
-        Assert.HasCount(13, profile.GpuPoints);
+        Assert.HasCount(12, profile.CpuPoints);
+        Assert.HasCount(12, profile.GpuPoints);
         Assert.AreEqual(FanCurveInterpolationMode.Linear, profile.InterpolationMode);
-        Assert.AreEqual(39, profile.CpuPoints[0].TempC);
-        Assert.AreEqual(0, profile.CpuPoints[0].TargetRpm);
-        Assert.AreEqual(0, profile.CpuPoints[0].BoostPercent);
+        Assert.AreEqual(40, profile.CpuPoints[0].TempC);
+        Assert.AreEqual(1500, profile.CpuPoints[0].TargetRpm);
         Assert.AreEqual(95, profile.CpuPoints[^1].TempC);
         Assert.AreEqual(5900, profile.CpuPoints[^1].TargetRpm);
     }

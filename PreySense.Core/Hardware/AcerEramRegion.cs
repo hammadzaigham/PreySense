@@ -26,6 +26,7 @@ public static class AcerEramRegion
     public static void Reset()
     {
         lock (Gate) _resolvedBase = null;
+        EcDiagnosticsReader.ResetVerifiedEramCache();
     }
 
     public static void SetBase(ulong baseAddress)

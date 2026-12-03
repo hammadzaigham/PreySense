@@ -22,6 +22,9 @@ public sealed class NativeFanStageGraph : FrameworkElement
     private IReadOnlyList<NativeFanPlotPoint> _stages = [];
     private IReadOnlyList<NativeFanPlotPoint> _factory = [];
     private (NativeFanPlotPoint Point, bool Gpu, Point Origin)? _drag;
+    private Point _lastDragPosition;
+    internal bool? GridSnapOverride { get; set; }
+    private bool IsGridSnapActive => GridSnapOverride ?? (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
     private int _selected = -1;
     private int? _activeStage;
     private int _hoverStage = -1;
@@ -191,6 +194,20 @@ public sealed class NativeFanStageGraph : FrameworkElement
         }
     }
 
+    internal int[] GetVisibleRpmGridTicks() => WpfFanCurveControl.ComputeRpmGridTicks(MaximumRpm);
+
+    internal int[] GetVisibleTemperatureGridTicks()
+    {
+        int step = WpfFanCurveControl.TemperatureGridStepCelsius;
+        int count = (HighTemperature - _lowTemperature) / step + 1;
+        var ticks = new int[count];
+        for (int i = 0; i < count; i++)
+            ticks[i] = _lowTemperature + i * step;
+        return ticks;
+    }
+
+    private int _dragStartLowTemperature = 30;
+
     internal bool BeginDragAt(Point mouse)
     {
         var hit = (from point in _stages
@@ -204,6 +221,8 @@ public sealed class NativeFanStageGraph : FrameworkElement
         if (hit.Point is null) return false;
         StageSelected?.Invoke(hit.Point.Stage);
         _drag = (hit.Point, hit.Gpu, mouse);
+        _lastDragPosition = mouse;
+        _dragStartLowTemperature = _lowTemperature;
         _dragged = false;
         return true;
     }
@@ -213,29 +232,57 @@ public sealed class NativeFanStageGraph : FrameworkElement
             ? $"{LocalizationService.Get("Fan_LeadIn_Label")} · {rpm:N0} RPM"
             : $"{point.TemperatureFor(gpu)}°C · {rpm:N0} RPM";
 
-    internal bool MoveDragTo(Point current)
+    internal bool MoveDragTo(Point current, bool? snapOverride = null)
     {
         if (_drag is not { } drag) return false;
+        _lastDragPosition = current;
         var delta = current - drag.Origin;
+        bool snap = snapOverride ?? IsGridSnapActive;
+        int baseRpm = drag.Gpu ? drag.Point.GpuRpm : drag.Point.CpuRpm;
+
         if (drag.Point.IsLeadIn)
         {
             if (!_dragged && Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return false;
             _dragged = true;
             int leadInRpmDelta = (int)Math.Round(-delta.Y * MaximumRpm / Plot.Height);
+            if (snap)
+            {
+                int snappedRpm = WpfFanCurveControl.SnapToNearestTick(
+                    Math.Clamp(baseRpm + leadInRpmDelta, 0, MaximumRpm),
+                    GetVisibleRpmGridTicks());
+                leadInRpmDelta = snappedRpm - baseRpm;
+            }
             StageDragged?.Invoke(drag.Point.Stage, -1, drag.Gpu, drag.Point.CpuRpm, drag.Point.GpuRpm, leadInRpmDelta);
             return true;
         }
         if (!_dragged && Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance
             && Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return false;
         _dragged = true;
+        int dragSpan = Math.Max(1, HighTemperature - _dragStartLowTemperature);
         int temperature = Math.Clamp(drag.Point.TemperatureFor(drag.Gpu)
-            + (int)Math.Round(delta.X * (HighTemperature - _lowTemperature) / Plot.Width), 0, HighTemperature);
+            + (int)Math.Round(delta.X * dragSpan / Plot.Width), 0, HighTemperature);
         int rpmDelta = (int)Math.Round(-delta.Y * MaximumRpm / Plot.Height);
+        if (snap)
+        {
+            temperature = Math.Clamp(WpfFanCurveControl.SnapTemperatureToGrid(temperature), 0, HighTemperature);
+            int snappedRpm = WpfFanCurveControl.SnapToNearestTick(
+                Math.Clamp(baseRpm + rpmDelta, 0, MaximumRpm),
+                GetVisibleRpmGridTicks());
+            rpmDelta = snappedRpm - baseRpm;
+        }
         StageDragged?.Invoke(drag.Point.Stage, temperature, drag.Gpu, drag.Point.CpuRpm, drag.Point.GpuRpm, rpmDelta);
         return true;
     }
 
     internal void EndDrag() => _drag = null;
+
+    internal int ResolveInsertTemperature(double x, bool? snapOverride = null)
+    {
+        int temp = MouseTemperature(x);
+        if (snapOverride ?? IsGridSnapActive)
+            temp = Math.Clamp(WpfFanCurveControl.SnapToNearestTick(temp, GetVisibleTemperatureGridTicks()), _lowTemperature, HighTemperature);
+        return temp;
+    }
 
     protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
     {
@@ -261,7 +308,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
         else if (CanAdd && e.ClickCount == 2 && Plot.Contains(mouse))
         {
             Focus();
-            StageAdded?.Invoke(MouseTemperature(mouse.X));
+            StageAdded?.Invoke(ResolveInsertTemperature(mouse.X));
             e.Handled = true;
         }
     }
@@ -324,6 +371,11 @@ public sealed class NativeFanStageGraph : FrameworkElement
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (_drag is not null && _dragged && e.Key is Key.LeftShift or Key.RightShift)
+        {
+            MoveDragTo(_lastDragPosition);
+            return;
+        }
         var editable = _stages.Where(p => p.Stage >= 0 && IsPlottable(p, IsGpu)).ToArray();
         if (editable.Length == 0 && e.Key != Key.Insert) return;
         int index = Array.FindIndex(editable, p => p.Stage == _selected);
@@ -350,5 +402,12 @@ public sealed class NativeFanStageGraph : FrameworkElement
         }
         else return;
         e.Handled = true;
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        if (_drag is not null && _dragged && e.Key is Key.LeftShift or Key.RightShift)
+            MoveDragTo(_lastDragPosition);
     }
 }

@@ -250,8 +250,21 @@ public static class EcDiagnosticsReader
         return false;
     }
 
+    private sealed record VerifiedEramCacheEntry(ulong EramBase, string Evidence, string? ModelHint);
+
+    private static readonly object VerifiedEramCacheGate = new();
+    private static System.Runtime.CompilerServices.ConditionalWeakTable<IPhysicalMemoryByteAccess, VerifiedEramCacheEntry> _verifiedEramCache = new();
+
+    internal static void ResetVerifiedEramCache()
+    {
+        lock (VerifiedEramCacheGate)
+            _verifiedEramCache = new();
+    }
+
     /// <summary>
     /// Resolve the ERAM SystemMemory base used for Predator Quanta field layout (ACTP, fans, PL*).
+    /// Positive verified results are cached per memory backend (reset with <see cref="AcerEramRegion.Reset"/>)
+    /// to avoid re-reading the 8-byte ERM4 "Predator" signature on every telemetry tick.
     /// </summary>
     public static bool TryResolveVerifiedPredatorEramBase(
         IPhysicalMemoryByteAccess memory,
@@ -259,11 +272,24 @@ public static class EcDiagnosticsReader
         out ulong eramBase,
         out string evidence)
     {
+        lock (VerifiedEramCacheGate)
+        {
+            if (_verifiedEramCache.TryGetValue(memory, out var cached) &&
+                (cached.ModelHint is null || string.Equals(cached.ModelHint, model, StringComparison.OrdinalIgnoreCase)))
+            {
+                eramBase = cached.EramBase;
+                evidence = cached.Evidence;
+                return true;
+            }
+        }
+
         if (AcerEramRegion.TryResolve(memory, out ulong resolved, out string discEvidence) &&
             AcerErm4Table.HasPredatorSignature(memory, resolved - 0x100UL))
         {
             eramBase = resolved;
             evidence = $"{discEvidence}; Predator ERM4 signature verified at 0x{resolved - 0x100UL:X8}";
+            lock (VerifiedEramCacheGate)
+                _verifiedEramCache.AddOrUpdate(memory, new VerifiedEramCacheEntry(eramBase, evidence, ModelHint: null));
             return true;
         }
 
@@ -273,6 +299,8 @@ public static class EcDiagnosticsReader
         {
             eramBase = Phn16s71EramBase;
             evidence = "PHN16S-71 model hint + catalog ERAM 0xFE800500 with Predator signature";
+            lock (VerifiedEramCacheGate)
+                _verifiedEramCache.AddOrUpdate(memory, new VerifiedEramCacheEntry(eramBase, evidence, ModelHint: model));
             return true;
         }
 
@@ -281,6 +309,8 @@ public static class EcDiagnosticsReader
         {
             eramBase = roProfile.EramBaseAddress;
             evidence = $"{roProfile.ModelId} read-only diagnostic hint + catalog ERAM 0x{roProfile.EramBaseAddress:X8} with Predator signature";
+            lock (VerifiedEramCacheGate)
+                _verifiedEramCache.AddOrUpdate(memory, new VerifiedEramCacheEntry(eramBase, evidence, ModelHint: model));
             return true;
         }
 

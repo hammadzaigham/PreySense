@@ -196,7 +196,7 @@ public sealed class FanCurveProfile
             {
                 CpuTempC = cpuTemp,
                 GpuTempC = gpuTemp,
-                CoolingPercent = i == 0 ? 0 : Math.Max(
+                CoolingPercent = Math.Max(
                     FanCurveFollower.EvaluateBoostAtTemperature(this, cpuTemp, false, factory, absoluteOfMaxRpm),
                     FanCurveFollower.EvaluateBoostAtTemperature(this, gpuTemp, true, factory, absoluteOfMaxRpm))
             });
@@ -336,8 +336,7 @@ public sealed class FanCurveProfile
 
     private static bool HasValidSoftwareCoolingPoints(IReadOnlyList<SoftwareCoolingPoint>? points)
     {
-        if (points is not { Count: > 0 } ||
-            points[0] is not { CoolingPercent: 0 })
+        if (points is not { Count: > 0 })
             return false;
 
         int previousCpu = 0;
@@ -377,43 +376,13 @@ public sealed class FanCurveProfile
     }
 
     /// <summary>
-    /// Normalizes Software point lists: cleans, sorts, deduplicates, ensures index 0 is a permanent
-    /// 0 RPM anchor (preserving existing points as closely as possible).
+    /// Normalizes Software point lists: cleans, sorts, and deduplicates while preserving
+    /// every point's configured RPM/boost (including optional 0 RPM or nonzero first-point values).
     /// </summary>
     public static List<FanControlPoint> NormalizeSoftwarePoints(IEnumerable<FanControlPoint>? source)
     {
         var deduped = CleanAndDeduplicatePoints(source);
-        if (deduped.Count == 0)
-            return CreateGenericPoints();
-
-        EnsureSoftwareZeroRpmAnchor(deduped);
-
-        return deduped;
-    }
-
-    private static void EnsureSoftwareZeroRpmAnchor(List<FanControlPoint> points)
-    {
-        if (points.Count == 0) return;
-        var first = points[0];
-        bool isZeroAnchor = first.BoostPercent == 0 && (first.TargetRpm is null || first.TargetRpm == 0);
-        if (isZeroAnchor)
-            return;
-
-        if (first.TempC > 1)
-        {
-            points.Insert(0, new FanControlPoint
-            {
-                TempC = first.TempC - 1,
-                BoostPercent = 0,
-                TargetRpm = first.TargetRpm.HasValue ? 0 : null
-            });
-        }
-        else
-        {
-            first.BoostPercent = 0;
-            if (first.TargetRpm.HasValue)
-                first.TargetRpm = 0;
-        }
+        return deduped.Count > 0 ? deduped : CreateGenericPoints();
     }
 
     /// <summary>
