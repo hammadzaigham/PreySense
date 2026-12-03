@@ -230,15 +230,39 @@ public class NativeLeadInAndStagePermissionsTests
                 Assert.IsTrue(cpuRise.IsEnabled && cpuFall.IsEnabled && gpuRise.IsEnabled && gpuFall.IsEnabled);
                 Assert.IsTrue(cpuRpm.IsEnabled && gpuRpm.IsEnabled && delay.IsEnabled);
 
-                // Stage 11 (Terminal): all fields protected/disabled.
+                // Stage 11 (Terminal on live-validated Neo16S): structural thresholds & delay protected;
+                // CPU/GPU RPM ceiling words (0x087F..0x0882) editable within [MinSafeCustomCeilingRpm..factory.MaxRpm].
                 stageList.SelectedIndex = 11;
                 Assert.IsFalse(cpuRise.IsEnabled || cpuFall.IsEnabled || gpuRise.IsEnabled || gpuFall.IsEnabled);
-                Assert.IsFalse(cpuRpm.IsEnabled || gpuRpm.IsEnabled || delay.IsEnabled);
+                Assert.IsFalse(delay.IsEnabled);
+                Assert.IsTrue(cpuRpm.IsEnabled && cpuRpm.IsValueEnabled);
+                Assert.IsTrue(gpuRpm.IsEnabled && gpuRpm.IsValueEnabled);
+                Assert.AreEqual(NativeEcFanTableController.MinSafeCustomCeilingRpm, cpuRpm.Minimum);
+                Assert.AreEqual(factory.MaxCpuRpm, cpuRpm.Maximum);
 
-                int originalTerminalRpm = internalStages[11].CpuTargetRpm;
-                cpuRpm.Value = 1234;
+                int originalTerminalRise = internalStages[11].CpuRiseC;
+                cpuRise.Value = 80;
+                InvokePrivate(window, "NativeStageField_Committed", cpuRise, EventArgs.Empty);
+                Assert.AreEqual(originalTerminalRise, internalStages[11].CpuRiseC, "Protected Stage 11 structural rise threshold must not mutate on commit.");
+
+                cpuRpm.Value = 4500;
                 InvokePrivate(window, "NativeStageField_Committed", cpuRpm, EventArgs.Empty);
-                Assert.AreEqual(originalTerminalRpm, internalStages[11].CpuTargetRpm, "Protected terminal Stage 11 RPM must not mutate on commit.");
+                Assert.AreEqual(4500, internalStages[11].CpuTargetRpm, "Validated Stage 11 CPU Custom ceiling must update on commit.");
+
+                // Verify TryEncodeNativeStages encodes ONLY bytes 127..130 and rejects unsafe ceilings.
+                byte[] factoryBytes = NativeEcFanTableController.EncodeFactoryTable(factory);
+                Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(
+                    FanCurveProfile.CreateDefaultNativeStages(factory), factory, out byte[] customCeilTable, out string? err,
+                    customCpuCeilingRpm: 4500, customGpuCeilingRpm: 4600), err);
+                CollectionAssert.AreEqual(factoryBytes[121..127], customCeilTable[121..127], "Stage 11 structural prefix must remain verbatim.");
+                Assert.AreEqual(factoryBytes[131], customCeilTable[131], "Stage 11 filter byte must remain verbatim.");
+                Assert.AreEqual(4500, (customCeilTable[127] << 8) | customCeilTable[128]);
+                Assert.AreEqual(4600, (customCeilTable[129] << 8) | customCeilTable[130]);
+
+                Assert.IsFalse(NativeEcFanTableController.TryEncodeNativeStages(
+                    FanCurveProfile.CreateDefaultNativeStages(factory), factory, out _, out _, customCpuCeilingRpm: 1500));
+                Assert.IsFalse(NativeEcFanTableController.TryEncodeNativeStages(
+                    FanCurveProfile.CreateDefaultNativeStages(factory), factory, out _, out _, customCpuCeilingRpm: factory.MaxCpuRpm + 100));
             }
             finally
             {
@@ -301,22 +325,55 @@ public class NativeLeadInAndStagePermissionsTests
         });
     }
 
+    [TestMethod]
+    public void MainViewModel_ProbeFanCapabilities_ReadsPh1673VariantWithoutEnablingProductionWrites()
+    {
+        var ph1673 = new FanReferenceIdentity("Predator PH16-73", "V1.53", "1.05");
+        var initial = FanReferenceResolver.Resolve(ph1673);
+        Assert.IsTrue(initial.SupportsDirectEcVariantSelector);
+        Assert.IsTrue(initial.HasReadOnlyPreview);
+        Assert.IsFalse(initial.HasVerifiedReference);
+
+        var compass = FanReferenceResolver.Resolve(new FanReferenceIdentity("Predator PHN16-71", "V1.20", "1.05"));
+        Assert.IsFalse(compass.SupportsDirectEcVariantSelector);
+        Assert.IsTrue(compass.HasReadOnlyPreview);
+        Assert.IsFalse(compass.HasVerifiedReference);
+        Assert.IsNotNull(compass.TryGetReadOnlyPreview(0x01));
+
+        var hw = new MockHardwareService
+        {
+            FanReferenceIdentity = ph1673,
+            DirectEcFanTableVariant = 1,
+            DirectEcFanTableDetail = "EC XRAM[0x054E].0 = 1 (mock PH16-73)"
+        };
+        using var vm = new MainViewModel(hw);
+        vm.EnsureFanCapabilitiesProbedAsync().GetAwaiter().GetResult();
+
+        var resolved = vm.GetFanReferenceResolution();
+        Assert.AreEqual(1, resolved.VariantBit);
+        Assert.AreEqual(FanVariantSource.DirectEcXramSelector, resolved.VariantSource);
+        Assert.IsTrue(resolved.HasReadOnlyPreview);
+        Assert.IsFalse(resolved.HasVerifiedReference, "PH16-73 must not gain production write eligibility from variant discovery.");
+        Assert.IsFalse(vm.GetFanControlDiagnostics().RpmEditorAvailable);
+
+        var turboPreview = resolved.TryGetReadOnlyPreview(0x05);
+        Assert.IsNotNull(turboPreview);
+        Assert.IsTrue(turboPreview.IsModeMappingVerified);
+        Assert.AreEqual(1, turboPreview.VariantBit);
+    }
+
     private static void EnsureFrontendResources()
     {
-        var resources = Application.Current.Resources;
-        if (resources.Contains("AccentBrush")) return;
-        foreach (string path in new[]
+        var app = Application.Current;
+        if (app is null || app.Resources.MergedDictionaries.Count > 0)
+            return;
+        foreach (string name in new[] { "Colors", "Typography", "Spacing", "LucideIcons", "Controls" })
         {
-            "Themes/Colors.xaml",
-            "Themes/Typography.xaml",
-            "Themes/Spacing.xaml",
-            "Themes/LucideIcons.xaml",
-            "Themes/Controls.xaml"
-        })
-            resources.MergedDictionaries.Add(new ResourceDictionary
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary
             {
-                Source = new Uri($"pack://application:,,,/PreySense.Frontend;component/{path}", UriKind.Absolute)
+                Source = new Uri($"pack://application:,,,/PreySense;component/Styles/{name}.xaml", UriKind.Absolute)
             });
+        }
     }
 
     private static void SetField(object target, string name, object? value) =>

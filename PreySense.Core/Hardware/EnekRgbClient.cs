@@ -32,6 +32,13 @@ namespace PreySense
             bool HasReportA4,
             IReadOnlySet<byte>? AdvertisedTargets);
 
+        internal sealed record EnekTargetSelection(
+            EnekCollectionCandidate? Keyboard,
+            EnekCollectionCandidate? CoverLogo)
+        {
+            public bool HasAny => Keyboard is not null || CoverLogo is not null;
+        }
+
         // ENEK5130 hardware effect IDs (confirmed reverse-engineered)
         private const byte EffectStatic = 0x02;
         private const byte EffectBreathing = 0x04;
@@ -47,8 +54,11 @@ namespace PreySense
         private readonly object _lock = PreySense.Rgb.AcerLightingTransportGate.Sync;
         private readonly byte[] _featureBuffer = new byte[ExpectedReportLength];
         private readonly Func<byte, byte, byte, byte, byte, bool> _sendStaticZone;
-        private SafeFileHandle? _deviceHandle;
-        private IReadOnlySet<byte>? _advertisedTargets;
+        private SafeFileHandle? _keyboardHandle;
+        private SafeFileHandle? _logoHandle;
+        private bool _handlesShared;
+        private IReadOnlySet<byte>? _keyboardTargets;
+        private IReadOnlySet<byte>? _logoTargets;
         private bool _isDisposed;
         private long _nextEnumerateTicks;
         private bool _forceEnumerate;
@@ -63,6 +73,30 @@ namespace PreySense
                 {
                     if (_isDisposed) return false;
                     return EnsureDeviceOpen();
+                }
+            }
+        }
+
+        public bool IsKeyboardAvailable
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    if (_isDisposed) return false;
+                    return EnsureDeviceOpen() && HasValidHandle(_keyboardHandle);
+                }
+            }
+        }
+
+        public bool IsLogoAvailable
+        {
+            get
+            {
+                lock (_lock)
+                {
+                    if (_isDisposed) return false;
+                    return EnsureDeviceOpen() && HasValidHandle(_logoHandle);
                 }
             }
         }
@@ -85,10 +119,41 @@ namespace PreySense
 
         #region Device Connection Management
 
+        private static bool HasValidHandle(SafeFileHandle? handle) =>
+            handle is not null && !handle.IsInvalid && !handle.IsClosed;
+
+        private static SafeFileHandle? OpenHidPath(string path, out int lastError)
+        {
+            var handle = CreateFile(
+                path,
+                0xC0000000, // GENERIC_READ | GENERIC_WRITE
+                3,          // FILE_SHARE_READ | FILE_SHARE_WRITE
+                IntPtr.Zero,
+                3,          // OPEN_EXISTING
+                0,
+                IntPtr.Zero);
+
+            if (handle.IsInvalid)
+            {
+                handle.Dispose();
+                handle = CreateFile(path, 0x40000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); // GENERIC_WRITE
+            }
+
+            if (!handle.IsInvalid)
+            {
+                lastError = 0;
+                return handle;
+            }
+
+            lastError = Marshal.GetLastWin32Error();
+            handle.Dispose();
+            return null;
+        }
+
         private bool EnsureDeviceOpen()
         {
             if (_isDisposed) return false;
-            if (_deviceHandle != null && !_deviceHandle.IsInvalid)
+            if (HasValidHandle(_keyboardHandle) || HasValidHandle(_logoHandle))
                 return true;
 
             long now = Stopwatch.GetTimestamp();
@@ -98,9 +163,8 @@ namespace PreySense
 
             try
             {
-                var matched = FindCompatibleEnekDevice();
-                string? path = matched?.Path;
-                if (string.IsNullOrEmpty(path))
+                EnekTargetSelection selection = FindCompatibleEnekDevices();
+                if (!selection.HasAny)
                 {
                     _nextEnumerateTicks = now + EnumerateBackoffTicks;
                     if (!_loggedMissing)
@@ -111,36 +175,42 @@ namespace PreySense
                     return false;
                 }
 
-                var handle = CreateFile(
-                    path,
-                    0xC0000000, // GENERIC_READ | GENERIC_WRITE
-                    3,          // FILE_SHARE_READ | FILE_SHARE_WRITE
-                    IntPtr.Zero,
-                    3,          // OPEN_EXISTING
-                    0,
-                    IntPtr.Zero);
+                SafeFileHandle? kbHandle = null;
+                SafeFileHandle? logoHandle = null;
+                bool shared = false;
+                int lastError = 0;
 
-                if (handle.IsInvalid)
+                if (selection.Keyboard is not null &&
+                    selection.CoverLogo is not null &&
+                    string.Equals(selection.Keyboard.Path, selection.CoverLogo.Path, StringComparison.OrdinalIgnoreCase))
                 {
-                    // Fall back to write-only access if read access is contested
-                    handle.Dispose();
-                    handle = CreateFile(path, 0x40000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); // GENERIC_WRITE
+                    kbHandle = OpenHidPath(selection.Keyboard.Path, out lastError);
+                    logoHandle = kbHandle;
+                    shared = kbHandle is not null;
+                }
+                else
+                {
+                    if (selection.Keyboard is not null)
+                        kbHandle = OpenHidPath(selection.Keyboard.Path, out lastError);
+                    if (selection.CoverLogo is not null)
+                        logoHandle = OpenHidPath(selection.CoverLogo.Path, out lastError);
                 }
 
-                if (!handle.IsInvalid)
+                if (HasValidHandle(kbHandle) || HasValidHandle(logoHandle))
                 {
-                    _deviceHandle = handle;
-                    _advertisedTargets = matched?.AdvertisedTargets;
+                    _keyboardHandle = kbHandle;
+                    _logoHandle = logoHandle;
+                    _handlesShared = shared;
+                    _keyboardTargets = selection.Keyboard?.AdvertisedTargets;
+                    _logoTargets = selection.CoverLogo?.AdvertisedTargets;
                     _loggedMissing = false;
                     _nextEnumerateTicks = 0;
-                    AppLogger.Log($"EnekRgbClient: connected to ENEK5130 HID lighting collection (UsagePage=0x{ExpectedUsagePage:X4}, FeatLen={ExpectedReportLength}).");
+                    AppLogger.Log($"EnekRgbClient: connected to ENEK5130 HID lighting collection(s) (UsagePage=0x{ExpectedUsagePage:X4}, FeatLen={ExpectedReportLength}, Keyboard={HasValidHandle(kbHandle)}, Logo={HasValidHandle(logoHandle)}, Shared={shared}).");
                     return true;
                 }
 
-                int err = Marshal.GetLastWin32Error();
-                handle.Dispose();
                 _nextEnumerateTicks = now + EnumerateBackoffTicks;
-                AppLogger.Log($"EnekRgbClient: failed to open ENEK5130 handle (Win32 error {err}).");
+                AppLogger.Log($"EnekRgbClient: failed to open ENEK5130 handle (Win32 error {lastError}).");
             }
             catch (Exception ex)
             {
@@ -155,11 +225,22 @@ namespace PreySense
         {
             try
             {
-                _deviceHandle?.Dispose();
+                _keyboardHandle?.Dispose();
             }
             catch { }
-            _deviceHandle = null;
-            _advertisedTargets = null;
+            if (!_handlesShared)
+            {
+                try
+                {
+                    _logoHandle?.Dispose();
+                }
+                catch { }
+            }
+            _keyboardHandle = null;
+            _logoHandle = null;
+            _handlesShared = false;
+            _keyboardTargets = null;
+            _logoTargets = null;
             _forceEnumerate = true;
             _nextEnumerateTicks = 0;
         }
@@ -177,7 +258,7 @@ namespace PreySense
 
             lock (_lock)
             {
-                if (!EnsureDeviceOpen() || _deviceHandle == null) return false;
+                if (!EnsureDeviceOpen() || !HasValidHandle(_keyboardHandle)) return false;
 
                 byte b = Math.Clamp(brightness, (byte)0, (byte)100);
 
@@ -217,7 +298,7 @@ namespace PreySense
         {
             lock (_lock)
             {
-                if (!EnsureDeviceOpen() || _deviceHandle == null) return false;
+                if (!EnsureDeviceOpen() || !HasValidHandle(_keyboardHandle)) return false;
 
                 byte b = Math.Clamp(brightness, (byte)0, (byte)100);
                 if (b == 0 || mode == 0)
@@ -258,21 +339,21 @@ namespace PreySense
         {
             lock (_lock)
             {
-                if (!EnsureDeviceOpen() || _deviceHandle == null) return false;
+                if (!EnsureDeviceOpen() || !HasValidHandle(_keyboardHandle)) return false;
                 return SendFeatureReport(TargetKeyboard, EffectStatic, 0, 0, 0, 0, 0, 0, 0x0F);
             }
         }
 
         /// <summary>
         /// Lid cover logo on ENEK5130 target 0x83. Keyboard is 0x21 on the same
-        /// HID device; 1025174B report 0xA0 is the shared EC channel and must not
-        /// be used for logo writes.
+        /// HID device (or a separate compatible FF5A/0xA4 collection); 1025174B report 0xA0
+        /// is the shared EC channel and must not be used for logo writes.
         /// </summary>
         public bool SetLogoLighting(int mode, Color color, byte brightness, byte speed)
         {
             lock (_lock)
             {
-                if (!EnsureDeviceOpen() || _deviceHandle == null) return false;
+                if (!EnsureDeviceOpen() || !HasValidHandle(_logoHandle)) return false;
 
                 byte b = Math.Clamp(brightness, (byte)0, (byte)100);
                 if (b == 0 || mode == 0)
@@ -296,13 +377,12 @@ namespace PreySense
 
         private bool SendFeatureReport(byte target, byte effect, byte brightness, byte speed, byte direction, byte r, byte g, byte b, byte zoneMask)
         {
-            if (_deviceHandle == null || _deviceHandle.IsInvalid)
-            {
-                if (!EnsureDeviceOpen() || _deviceHandle == null || _deviceHandle.IsInvalid)
-                    return false;
-            }
+            if (!EnsureDeviceOpen())
+                return false;
 
-            if (!IsTargetSupported(_advertisedTargets, target))
+            SafeFileHandle? handle = target == TargetCoverLogo ? _logoHandle : _keyboardHandle;
+            IReadOnlySet<byte>? targets = target == TargetCoverLogo ? _logoTargets : _keyboardTargets;
+            if (!HasValidHandle(handle) || !IsTargetSupported(targets, target))
                 return false;
 
             byte[] packet = _featureBuffer;
@@ -320,7 +400,7 @@ namespace PreySense
 
             try
             {
-                bool success = HidD_SetFeature(_deviceHandle, packet, packet.Length);
+                bool success = HidD_SetFeature(handle!, packet, packet.Length);
                 if (!success)
                 {
                     int err = Marshal.GetLastWin32Error();
@@ -400,6 +480,15 @@ namespace PreySense
 
         internal static EnekCollectionCandidate? SelectCompatibleCollection(IEnumerable<EnekCollectionCandidate> candidates)
         {
+            var selected = SelectTargetCollections(candidates);
+            return selected.Keyboard ?? selected.CoverLogo;
+        }
+
+        internal static EnekTargetSelection SelectTargetCollections(IEnumerable<EnekCollectionCandidate> candidates)
+        {
+            EnekCollectionCandidate? keyboard = null;
+            EnekCollectionCandidate? logo = null;
+
             foreach (var candidate in candidates)
             {
                 if (candidate.UsagePage != ExpectedUsagePage)
@@ -408,17 +497,54 @@ namespace PreySense
                     continue;
                 if (!candidate.HasReportA4)
                     continue;
-                if (candidate.AdvertisedTargets is { Count: > 0 } &&
-                    !candidate.AdvertisedTargets.Contains(TargetKeyboard) &&
-                    !candidate.AdvertisedTargets.Contains(TargetCoverLogo))
+
+                bool supportsKeyboard = IsTargetSupported(candidate.AdvertisedTargets, TargetKeyboard);
+                bool supportsLogo = IsTargetSupported(candidate.AdvertisedTargets, TargetCoverLogo);
+                if (!supportsKeyboard && !supportsLogo)
                     continue;
 
-                return candidate;
+                if (keyboard is null && supportsKeyboard)
+                    keyboard = candidate;
+                if (logo is null && supportsLogo)
+                    logo = candidate;
+
+                if (keyboard is not null && logo is not null)
+                    break;
             }
-            return null;
+
+            return new EnekTargetSelection(keyboard, logo);
         }
 
-        private static EnekCollectionCandidate? FindCompatibleEnekDevice()
+        internal static void DetectFeatureReports(
+            ReadOnlySpan<byte> valueCaps,
+            int valueCapsCount,
+            ReadOnlySpan<byte> buttonCaps,
+            int buttonCapsCount,
+            out bool hasA1,
+            out bool hasA4)
+        {
+            hasA1 = false;
+            hasA4 = false;
+            ScanFeatureCapEntries(valueCaps, valueCapsCount, ref hasA1, ref hasA4);
+            ScanFeatureCapEntries(buttonCaps, buttonCapsCount, ref hasA1, ref hasA4);
+        }
+
+        private static void ScanFeatureCapEntries(ReadOnlySpan<byte> capBytes, int count, ref bool hasA1, ref bool hasA4)
+        {
+            const int capSize = 72;
+            int maxEntries = Math.Min(count, capBytes.Length / capSize);
+            for (int i = 0; i < maxEntries; i++)
+            {
+                int offset = i * capSize;
+                if (BitConverter.ToUInt16(capBytes.Slice(offset, 2)) != ExpectedUsagePage)
+                    continue;
+                byte reportId = capBytes[offset + 2];
+                if (reportId == AttributeReportId) hasA1 = true;
+                else if (reportId == ReportId) hasA4 = true;
+            }
+        }
+
+        private static EnekTargetSelection FindCompatibleEnekDevices()
         {
             var candidates = new List<EnekCollectionCandidate>();
             foreach (string path in EnumerateAllHidPaths())
@@ -440,27 +566,30 @@ namespace PreySense
 
                         ushort usagePage = BitConverter.ToUInt16(caps, 2);
                         int featureLength = BitConverter.ToUInt16(caps, 8);
+                        ushort buttonCapsCount = BitConverter.ToUInt16(caps, 58);
                         ushort valueCapsCount = BitConverter.ToUInt16(caps, 60);
 
-                        bool hasA1 = false;
-                        bool hasA4 = false;
+                        byte[] valueCaps = Array.Empty<byte>();
+                        int readValueCaps = 0;
                         if (valueCapsCount is > 0 and <= 256)
                         {
                             ushort count = valueCapsCount;
-                            var valueCaps = new byte[count * 72];
+                            valueCaps = new byte[count * 72];
                             if (HidP_GetValueCaps(2, valueCaps, ref count, pp) >= 0)
-                            {
-                                for (int i = 0; i < count; i++)
-                                {
-                                    int offset = i * 72;
-                                    if (BitConverter.ToUInt16(valueCaps, offset) != ExpectedUsagePage)
-                                        continue;
-                                    byte reportId = valueCaps[offset + 2];
-                                    if (reportId == AttributeReportId) hasA1 = true;
-                                    else if (reportId == ReportId) hasA4 = true;
-                                }
-                            }
+                                readValueCaps = count;
                         }
+
+                        byte[] buttonCaps = Array.Empty<byte>();
+                        int readButtonCaps = 0;
+                        if (buttonCapsCount is > 0 and <= 256)
+                        {
+                            ushort count = buttonCapsCount;
+                            buttonCaps = new byte[count * 72];
+                            if (HidP_GetButtonCaps(2, buttonCaps, ref count, pp) >= 0)
+                                readButtonCaps = count;
+                        }
+
+                        DetectFeatureReports(valueCaps, readValueCaps, buttonCaps, readButtonCaps, out bool hasA1, out bool hasA4);
 
                         IReadOnlySet<byte>? advertisedTargets = null;
                         if (usagePage == ExpectedUsagePage && featureLength >= 2 && featureLength <= 4096 && hasA1)
@@ -486,7 +615,7 @@ namespace PreySense
                 }
             }
 
-            return SelectCompatibleCollection(candidates);
+            return SelectTargetCollections(candidates);
         }
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Auto)]
@@ -511,6 +640,9 @@ namespace PreySense
 
         [DllImport("hid.dll", SetLastError = true)]
         private static extern int HidP_GetValueCaps(int ReportType, [Out] byte[] ValueCaps, ref ushort ValueCapsLength, IntPtr PreparsedData);
+
+        [DllImport("hid.dll", SetLastError = true)]
+        private static extern int HidP_GetButtonCaps(int ReportType, [Out] byte[] ButtonCaps, ref ushort ButtonCapsLength, IntPtr PreparsedData);
 
         [DllImport("hid.dll", SetLastError = true)]
         private static extern void HidD_GetHidGuid(out Guid HidGuid);

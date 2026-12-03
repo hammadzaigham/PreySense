@@ -21,6 +21,12 @@ public static class NativeEcFanTableController
     internal const int WritableStageCount = 11; // Stage 11 supplies the factory Custom ceiling.
     public const int EditablePointCapacity = WritableStageCount - 1;
     public const int WritableStageBytes = WritableStageCount * RecordSize;
+    /// <summary>Safe hardware floor for live-validated Stage 11 Custom/Max RPM boost ceiling overrides.</summary>
+    public const int MinSafeCustomCeilingRpm = 2000;
+    /// <summary>Byte offset of Stage 11 CPU/GPU RPM ceiling words (0x087F..0x0882, 4 bytes) inside the 132-byte table.</summary>
+    public const int TerminalRpmCeilingOffset = (StageCount - 1) * RecordSize + 6; // 127
+    public const int TerminalRpmCeilingLength = 4;
+    public const ushort TerminalRpmCeilingAddress = (ushort)(TableBaseAddress + TerminalRpmCeilingOffset); // 0x087F
 
     /// <summary>
     /// Returns true only when the profile can be represented faithfully by the EC's coupled 12-stage
@@ -180,7 +186,9 @@ public static class NativeEcFanTableController
         IReadOnlyList<NativeEcStageConfig>? stages,
         FactoryFanTable? immutableFactory,
         out byte[] table132,
-        out string? failureReason)
+        out string? failureReason,
+        int? customCpuCeilingRpm = null,
+        int? customGpuCeilingRpm = null)
     {
         table132 = Array.Empty<byte>();
         failureReason = null;
@@ -198,6 +206,30 @@ public static class NativeEcFanTableController
         table132 = EncodeFactoryTable(immutableFactory);
         int maxCpu = immutableFactory.MaxCpuRpm;
         int maxGpu = immutableFactory.MaxGpuRpm;
+
+        if (customCpuCeilingRpm is int cpuCeiling)
+        {
+            if (cpuCeiling < MinSafeCustomCeilingRpm || cpuCeiling > maxCpu)
+            {
+                table132 = Array.Empty<byte>();
+                failureReason = $"Custom CPU ceiling ({cpuCeiling} RPM) must be within {MinSafeCustomCeilingRpm}–{maxCpu} RPM.";
+                return false;
+            }
+            table132[TerminalRpmCeilingOffset] = (byte)(cpuCeiling >> 8);
+            table132[TerminalRpmCeilingOffset + 1] = (byte)(cpuCeiling & 0xFF);
+        }
+
+        if (customGpuCeilingRpm is int gpuCeiling)
+        {
+            if (gpuCeiling < MinSafeCustomCeilingRpm || gpuCeiling > maxGpu)
+            {
+                table132 = Array.Empty<byte>();
+                failureReason = $"Custom GPU ceiling ({gpuCeiling} RPM) must be within {MinSafeCustomCeilingRpm}–{maxGpu} RPM.";
+                return false;
+            }
+            table132[TerminalRpmCeilingOffset + 2] = (byte)(gpuCeiling >> 8);
+            table132[TerminalRpmCeilingOffset + 3] = (byte)(gpuCeiling & 0xFF);
+        }
         bool trailingDisabled = false;
         int lastReachableCpuRpm = 0;
         int lastReachableGpuRpm = 0;
@@ -534,6 +566,19 @@ public static class NativeEcFanTableController
             return false;
         }
 
+        // Write ONLY the 4 live-validated Stage 11 RPM ceiling bytes (0x087F..0x0882) when changed;
+        // Stage 11 structural fields (0x0879..0x087E and 0x0883) are never written.
+        ReadOnlySpan<byte> desiredCeiling = compiled132.Slice(TerminalRpmCeilingOffset, TerminalRpmCeilingLength);
+        if (!desiredCeiling.SequenceEqual(beforeBytes.AsSpan(TerminalRpmCeilingOffset, TerminalRpmCeilingLength)))
+        {
+            if (!backend.TryWriteIteEcXramBytes(TerminalRpmCeilingAddress, desiredCeiling, out detail))
+            {
+                bool rbOk = TryVerifiedRollback(backend, beforeBytes);
+                detail = $"EC Stage 11 ceiling write failed ({detail}); rollback {(rbOk ? "verified" : "FAILED")}.";
+                return false;
+            }
+        }
+
         byte[] rb1 = new byte[TableSizeBytes];
         byte[] rb2 = new byte[TableSizeBytes];
         if (!backend.TryReadIteEcXramBytes(TableBaseAddress, rb1, out detail) ||
@@ -561,9 +606,12 @@ public static class NativeEcFanTableController
     {
         if (!backend.TryWriteIteEcXramBytes(TableBaseAddress, beforeBytes.AsSpan(0, WritableStageBytes), out _))
             return false;
+        if (!backend.TryWriteIteEcXramBytes(TerminalRpmCeilingAddress, beforeBytes.AsSpan(TerminalRpmCeilingOffset, TerminalRpmCeilingLength), out _))
+            return false;
         byte[] rb = new byte[TableSizeBytes];
         return backend.TryReadIteEcXramBytes(TableBaseAddress, rb, out _)
-            && rb.AsSpan(0, WritableStageBytes).SequenceEqual(beforeBytes.AsSpan(0, WritableStageBytes));
+            && rb.AsSpan(0, WritableStageBytes).SequenceEqual(beforeBytes.AsSpan(0, WritableStageBytes))
+            && rb.AsSpan(TerminalRpmCeilingOffset, TerminalRpmCeilingLength).SequenceEqual(beforeBytes.AsSpan(TerminalRpmCeilingOffset, TerminalRpmCeilingLength));
     }
 
     public static bool TryRestoreFactoryTableForActiveMode(
@@ -626,13 +674,16 @@ public static class NativeEcFanTableController
         byte[] factoryBytes = EncodeFactoryTable(immutableFactory);
         if (!backend!.TryWriteIteEcXramBytes(TableBaseAddress, factoryBytes.AsSpan(0, WritableStageBytes), out detail))
             return false;
+        if (!backend.TryWriteIteEcXramBytes(TerminalRpmCeilingAddress, factoryBytes.AsSpan(TerminalRpmCeilingOffset, TerminalRpmCeilingLength), out detail))
+            return false;
 
         byte[] rb = new byte[TableSizeBytes];
         if (!backend.TryReadIteEcXramBytes(TableBaseAddress, rb, out detail))
             return false;
 
-        // Stage 11 max-speed protection is intentionally immutable and may differ by cooling variant.
-        if (!rb.AsSpan(0, WritableStageBytes).SequenceEqual(factoryBytes.AsSpan(0, WritableStageBytes)))
+        // Verify stages 0..10 and the 4 Stage 11 RPM ceiling bytes match factory; Stage 11 structural bytes are never touched.
+        if (!rb.AsSpan(0, WritableStageBytes).SequenceEqual(factoryBytes.AsSpan(0, WritableStageBytes)) ||
+            !rb.AsSpan(TerminalRpmCeilingOffset, TerminalRpmCeilingLength).SequenceEqual(factoryBytes.AsSpan(TerminalRpmCeilingOffset, TerminalRpmCeilingLength)))
         {
             detail = "Factory EC fan-table restoration readback mismatch.";
             return false;

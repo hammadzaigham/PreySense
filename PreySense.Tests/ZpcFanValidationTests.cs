@@ -14,8 +14,15 @@ public sealed class ZpcFanValidationTests
     private static readonly FanReferenceIdentity Ph1673Identity =
         new("Predator PH16-73", "V1.53", "1.05");
 
-    private static byte[] GetTurboBaseline(int variantBit = 0) =>
-        ZpcFanTableCompiler.EncodeTable(ZpcFanReference.GetFactoryTable(ZpcFanProbeTransaction.TurboFanmSlot, variantBit));
+    private static byte[] GetTurboBaseline132(int variantBit = 0, byte[]? padding11 = null)
+    {
+        byte[] snap = ZpcFanTableCompiler.EncodeTable(
+            ZpcFanReference.GetFactoryTable(ZpcFanProbeTransaction.TurboFanmSlot, variantBit),
+            padToSnapshot132: true);
+        if (padding11 is not null)
+            padding11.CopyTo(snap, ZpcFanProbeTransaction.TableSizeBytes);
+        return snap;
+    }
 
     [TestMethod]
     public void TryPlanTurboCpuProbe_PlansSafeSingleByteLowByteProbesForStages1To6_BothVariants()
@@ -30,9 +37,11 @@ public sealed class ZpcFanValidationTests
             (6, 0x0849, 0x7C, 0xAE, 5500, 5550, 6000),
         };
 
+        byte[] customPadding = [0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0x0B];
+
         for (int variant = 0; variant <= 1; variant++)
         {
-            byte[] baseline = GetTurboBaseline(variant);
+            byte[] baseline = GetTurboBaseline132(variant, customPadding);
             foreach (var item in expectedTargets)
             {
                 bool ok = ZpcFanProbeTransaction.TryPlanTurboCpuProbe(
@@ -53,46 +62,45 @@ public sealed class ZpcFanValidationTests
                 Assert.AreEqual(item.PropRpm, plan.ProposedCpuRpm);
                 Assert.AreEqual(item.NextRpm, plan.NextStageCpuRpm);
                 Assert.IsLessThan(plan.NextStageCpuRpm, plan.ProposedCpuRpm);
+                Assert.HasCount(ZpcFanProbeTransaction.SnapshotSizeBytes, plan.Baseline132);
+                Assert.HasCount(ZpcFanProbeTransaction.SnapshotSizeBytes, plan.Expected132);
 
-                // Verify single-byte diff only and Stage 10 terminal ceiling untouched.
+                // Verify single-byte diff only, Stage 10 terminal ceiling untouched, and 11 padding bytes preserved verbatim.
                 int diffCount = 0;
-                for (int i = 0; i < ZpcFanProbeTransaction.TableSizeBytes; i++)
+                for (int i = 0; i < ZpcFanProbeTransaction.SnapshotSizeBytes; i++)
                 {
-                    if (plan.Baseline121[i] != plan.Expected121[i])
+                    if (plan.Baseline132[i] != plan.Expected132[i])
                         diffCount++;
                 }
                 Assert.AreEqual(1, diffCount);
-                CollectionAssert.AreEqual(plan.Baseline121[110..121], plan.Expected121[110..121]);
+                CollectionAssert.AreEqual(plan.Baseline132[110..121], plan.Expected132[110..121]);
+                CollectionAssert.AreEqual(customPadding, plan.Expected132[121..132]);
             }
         }
     }
 
     [TestMethod]
-    public void TryPlanTurboCpuProbe_Accepts132ByteZeroPaddedSnapshot()
+    public void TryPlanTurboCpuProbe_RequiresComplete132ByteSnapshot_Rejects121ByteTruncatedSnapshot()
     {
-        byte[] padded132 = ZpcFanTableCompiler.EncodeTable(
+        byte[] truncated121 = ZpcFanTableCompiler.EncodeTable(
             ZpcFanReference.GetFactoryTable(ZpcFanProbeTransaction.TurboFanmSlot, variantBit: 0),
-            padToSnapshot132: true);
+            padToSnapshot132: false);
 
-        bool ok = ZpcFanProbeTransaction.TryPlanTurboCpuProbe(
-            padded132,
+        Assert.IsFalse(ZpcFanProbeTransaction.TryPlanTurboCpuProbe(
+            truncated121,
             ZpcFanProbeTransaction.TurboWmiMode,
             ZpcFanProbeTransaction.TurboFanmSlot,
             variantBit: 0,
             activeStage: 2,
-            out ZpcFanProbeTransaction.ProbePlan? plan,
-            out string error);
-
-        Assert.IsTrue(ok, error);
-        Assert.IsNotNull(plan);
-        Assert.HasCount(121, plan.Baseline121);
-        Assert.AreEqual((ushort)0x081D, plan.Address);
+            out _,
+            out string error));
+        StringAssert.Contains(error, "132-byte");
     }
 
     [TestMethod]
     public void TryPlanTurboCpuProbe_RejectsStage0_Stages7To9_Stage10_WrongMode_AndModifiedBaseline()
     {
-        byte[] baseline = GetTurboBaseline(0);
+        byte[] baseline = GetTurboBaseline132(0);
 
         // Stage 0 (lead-in), Stages 7..9 (at 6000 RPM ceiling), and Stage 10 (terminal ceiling) must be rejected.
         foreach (int disallowedStage in new[] { -1, 0, 7, 8, 9, 10, 11 })
@@ -129,10 +137,10 @@ public sealed class ZpcFanValidationTests
     }
 
     [TestMethod]
-    public void Run_HappyPath_WritesSingleByte_VerifiesReadback_Samples_AndRestoresExact121Bytes()
+    public void Run_HappyPath_WritesSingleByte_VerifiesReadback_Persistence_RpmResponse_AndRestoresExact132Bytes()
     {
-        byte[] ecTable = GetTurboBaseline(variantBit: 1);
-        byte[] originalStage10 = ecTable[110..121].ToArray();
+        byte[] ecTable = GetTurboBaseline132(variantBit: 1);
+        byte[] originalStage10AndPadding = ecTable[110..132].ToArray();
         var writtenBytes = new List<(ushort Address, byte Value)>();
 
         ZpcFanProbeTransaction.Snapshot Read() =>
@@ -155,27 +163,85 @@ public sealed class ZpcFanValidationTests
         bool Sample(ZpcFanProbeTransaction.ProbePlan plan)
         {
             Assert.AreEqual(plan.ProposedByte, ecTable[plan.TableOffset]);
-            CollectionAssert.AreEqual(originalStage10, ecTable[110..121]);
+            CollectionAssert.AreEqual(originalStage10AndPadding, ecTable[110..132]);
             return true;
         }
 
-        ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.Run(Read, WriteProposed, WriteRestore, Sample);
+        ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.Run(
+            Read,
+            WriteProposed,
+            WriteRestore,
+            Sample,
+            completed => ZpcFanProbeTransaction.EvaluateRpmResponse([2500, 2505], [2545, 2555, 2550], completed));
 
+        Assert.IsTrue(result.WriteAttempted, result.Detail);
         Assert.IsTrue(result.WriteVerified, result.Detail);
+        Assert.IsTrue(result.MutationPersisted, result.Detail);
         Assert.IsTrue(result.SamplingCompleted, result.Detail);
+        Assert.IsTrue(result.MeasurableRpmResponse, result.Detail);
         Assert.IsTrue(result.Restored, result.Detail);
         Assert.IsNotNull(result.Plan);
+        Assert.IsNotNull(result.RpmResponse);
+        Assert.AreEqual(48, result.RpmResponse.DeltaMedianCpuRpm);
         Assert.HasCount(2, writtenBytes);
         Assert.AreEqual(((ushort)0x081D, (byte)0xF6), writtenBytes[0]);
         Assert.AreEqual(((ushort)0x081D, (byte)0xC4), writtenBytes[1]);
-        CollectionAssert.AreEqual(GetTurboBaseline(1), ecTable);
-        CollectionAssert.AreEqual(originalStage10, ecTable[110..121]);
+        CollectionAssert.AreEqual(GetTurboBaseline132(1), ecTable);
+        CollectionAssert.AreEqual(originalStage10AndPadding, ecTable[110..132]);
+    }
+
+    [TestMethod]
+    public void Run_EcRevertsDuringSampling_DistinguishesVerifiedReadbackFromMutationPersistence()
+    {
+        byte[] ecTable = GetTurboBaseline132(0);
+
+        ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.Run(
+            () => new(0x05, 0, 0, 2, ecTable.ToArray()),
+            plan => { ecTable[plan.TableOffset] = plan.ProposedByte; return true; },
+            plan => { ecTable[plan.TableOffset] = plan.OriginalByte; return true; },
+            plan =>
+            {
+                // Simulate EC firmware silently reverting the byte during the 4s sampling window.
+                ecTable[plan.TableOffset] = plan.OriginalByte;
+                return true;
+            },
+            completed => ZpcFanProbeTransaction.EvaluateRpmResponse([2500], [2500, 2505], completed));
+
+        Assert.IsTrue(result.WriteAttempted);
+        Assert.IsTrue(result.WriteVerified);
+        Assert.IsTrue(result.SamplingCompleted);
+        Assert.IsFalse(result.MutationPersisted);
+        Assert.IsFalse(result.MeasurableRpmResponse);
+        Assert.IsTrue(result.Restored);
+    }
+
+    [TestMethod]
+    public void Run_PaddingByteDriftAfterWrite_FailsWriteVerification()
+    {
+        byte[] ecTable = GetTurboBaseline132(0);
+
+        ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.Run(
+            () => new(0x05, 0, 0, 2, ecTable.ToArray()),
+            plan =>
+            {
+                ecTable[plan.TableOffset] = plan.ProposedByte;
+                ecTable[125] = 0xAA; // drift in 11-byte trailing padding region
+                return true;
+            },
+            plan => { ecTable[plan.TableOffset] = plan.OriginalByte; return true; },
+            _ => true);
+
+        Assert.IsTrue(result.WriteAttempted);
+        Assert.IsFalse(result.WriteVerified);
+        Assert.IsFalse(result.MutationPersisted);
+        Assert.IsFalse(result.SamplingCompleted);
+        Assert.IsFalse(result.Restored);
     }
 
     [TestMethod]
     public void Run_WrongBaseline_RejectsWithoutWriting()
     {
-        byte[] modified = GetTurboBaseline(0);
+        byte[] modified = GetTurboBaseline132(0);
         modified[5] ^= 0x01;
         int writeCount = 0;
 
@@ -185,7 +251,9 @@ public sealed class ZpcFanValidationTests
             _ => { writeCount++; return true; },
             _ => true);
 
+        Assert.IsFalse(result.WriteAttempted);
         Assert.IsFalse(result.WriteVerified);
+        Assert.IsFalse(result.MutationPersisted);
         Assert.IsFalse(result.SamplingCompleted);
         Assert.IsFalse(result.Restored);
         Assert.AreEqual(0, writeCount);
@@ -194,36 +262,39 @@ public sealed class ZpcFanValidationTests
     [TestMethod]
     public void Run_ThermalAbortDuringSampling_RollsBackAndRestoresExactBaseline()
     {
-        byte[] ecTable = GetTurboBaseline(0);
+        byte[] ecTable = GetTurboBaseline132(0);
         int restoreWrites = 0;
 
-        Assert.IsTrue(ZpcFanProbeTransaction.IsThermalSafe(cpuTempC: 72, gpuTempC: 65));
-        Assert.IsTrue(ZpcFanProbeTransaction.IsThermalSafe(cpuTempC: 72, gpuTempC: null)); // dGPU asleep
-        Assert.IsFalse(ZpcFanProbeTransaction.IsThermalSafe(cpuTempC: 90, gpuTempC: 65));
-        Assert.IsFalse(ZpcFanProbeTransaction.IsThermalSafe(cpuTempC: 72, gpuTempC: 90));
-        Assert.IsFalse(ZpcFanProbeTransaction.IsThermalSafe(cpuTempC: null, gpuTempC: 50));
+        Assert.IsTrue(ZpcFanProbeTransaction.IsThermalSafe(cpuTempC: 72, gpuTempC: 65, dgpuActive: true));
+        Assert.IsTrue(ZpcFanProbeTransaction.IsThermalSafe(cpuTempC: 72, gpuTempC: null, dgpuActive: false)); // dGPU confirmed asleep
+        Assert.IsFalse(ZpcFanProbeTransaction.IsThermalSafe(cpuTempC: 72, gpuTempC: null, dgpuActive: true)); // dGPU awake -> missing temp forbidden
+        Assert.IsFalse(ZpcFanProbeTransaction.IsThermalSafe(cpuTempC: 72, gpuTempC: null, dgpuActive: null)); // dGPU state unknown -> missing temp forbidden
+        Assert.IsFalse(ZpcFanProbeTransaction.IsThermalSafe(cpuTempC: 90, gpuTempC: 65, dgpuActive: true));
+        Assert.IsFalse(ZpcFanProbeTransaction.IsThermalSafe(cpuTempC: 72, gpuTempC: 90, dgpuActive: true));
+        Assert.IsFalse(ZpcFanProbeTransaction.IsThermalSafe(cpuTempC: null, gpuTempC: 50, dgpuActive: true));
 
         ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.Run(
             () => new(0x05, 0, 0, 3, ecTable.ToArray()),
             plan => { ecTable[plan.TableOffset] = plan.ProposedByte; return true; },
             plan => { restoreWrites++; ecTable[plan.TableOffset] = plan.OriginalByte; return true; },
-            _ => ZpcFanProbeTransaction.IsThermalSafe(cpuTempC: 91, gpuTempC: 70)); // thermal abort!
+            _ => ZpcFanProbeTransaction.IsThermalSafe(cpuTempC: 91, gpuTempC: 70, dgpuActive: true)); // thermal abort!
 
+        Assert.IsTrue(result.WriteAttempted);
         Assert.IsTrue(result.WriteVerified);
+        Assert.IsFalse(result.MutationPersisted);
         Assert.IsFalse(result.SamplingCompleted);
+        Assert.IsNull(result.MeasurableRpmResponse);
         Assert.IsTrue(result.Restored);
         Assert.AreEqual(1, restoreWrites);
-        CollectionAssert.AreEqual(GetTurboBaseline(0), ecTable);
+        CollectionAssert.AreEqual(GetTurboBaseline132(0), ecTable);
     }
 
     [TestMethod]
     public void Run_WriteMismatch_TriggersRollbackVerificationAndProtectsBaseline()
     {
-        byte[] ecTable = GetTurboBaseline(0);
+        byte[] ecTable = GetTurboBaseline132(0);
         int restoreWrites = 0;
 
-        // Simulate a write that modifies the table to the proposed byte, but reports write failure (or readback mismatch).
-        // When write returns false, WriteVerified is false, and finally block still detects the mutated byte and restores it!
         ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.Run(
             () => new(0x05, 0, 0, 2, ecTable.ToArray()),
             plan =>
@@ -239,17 +310,19 @@ public sealed class ZpcFanValidationTests
             },
             _ => true);
 
+        Assert.IsTrue(result.WriteAttempted);
         Assert.IsFalse(result.WriteVerified);
+        Assert.IsFalse(result.MutationPersisted);
         Assert.IsFalse(result.SamplingCompleted);
         Assert.IsTrue(result.Restored);
         Assert.AreEqual(1, restoreWrites);
-        CollectionAssert.AreEqual(GetTurboBaseline(0), ecTable);
+        CollectionAssert.AreEqual(GetTurboBaseline132(0), ecTable);
     }
 
     [TestMethod]
     public void Run_ExceptionDuringSampling_StillRestoresExactBaseline()
     {
-        byte[] ecTable = GetTurboBaseline(0);
+        byte[] ecTable = GetTurboBaseline132(0);
 
         ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.Run(
             () => new(0x05, 0, 0, 4, ecTable.ToArray()),
@@ -257,17 +330,19 @@ public sealed class ZpcFanValidationTests
             plan => { ecTable[plan.TableOffset] = plan.OriginalByte; return true; },
             _ => throw new IOException("Simulated telemetry glitch"));
 
+        Assert.IsTrue(result.WriteAttempted);
         Assert.IsTrue(result.WriteVerified);
+        Assert.IsFalse(result.MutationPersisted);
         Assert.IsFalse(result.SamplingCompleted);
         Assert.IsTrue(result.Restored);
         StringAssert.Contains(result.Detail, "Probe interrupted");
-        CollectionAssert.AreEqual(GetTurboBaseline(0), ecTable);
+        CollectionAssert.AreEqual(GetTurboBaseline132(0), ecTable);
     }
 
     [TestMethod]
     public void JournalRecovery_ParsesValidJournal_RestoresInterruptedMutation_AndRejectsTamperedJournals()
     {
-        byte[] baseline = GetTurboBaseline(0);
+        byte[] baseline = GetTurboBaseline132(0);
         Assert.IsTrue(ZpcFanProbeTransaction.TryPlanTurboCpuProbe(
             baseline, 0x05, 0, 0, activeStage: 2, out ZpcFanProbeTransaction.ProbePlan? expectedPlan, out string error), error);
         Assert.IsNotNull(expectedPlan);
@@ -282,7 +357,7 @@ public sealed class ZpcFanValidationTests
             Address: expectedPlan.Address,
             OriginalByte: expectedPlan.OriginalByte,
             ProposedByte: expectedPlan.ProposedByte,
-            BaselineHex: Convert.ToHexStringLower(expectedPlan.Baseline121),
+            BaselineHex: Convert.ToHexStringLower(expectedPlan.Baseline132),
             CreatedUtc: DateTime.UtcNow.ToString("O"));
 
         using (var ms = new MemoryStream(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(validJournal))))
@@ -291,7 +366,7 @@ public sealed class ZpcFanValidationTests
             Assert.IsNotNull(parsedPlan);
 
             // 1. Interrupted state (exact single-byte mutation present) -> Restore reverts it.
-            byte[] interruptedTable = parsedPlan.Expected121.ToArray();
+            byte[] interruptedTable = parsedPlan.Expected132.ToArray();
             int restoreWrites = 0;
             bool recovered = ZpcFanProbeTransaction.Restore(
                 () => new(0x05, 0, 0, 2, interruptedTable.ToArray()),
@@ -356,6 +431,9 @@ public sealed class ZpcFanValidationTests
         Assert.AreEqual(2, exitCode);
 
         Assert.IsTrue(ZpcFanValidation.TryHandleCliArgs([ZpcFanValidation.RecoverFlag], out exitCode));
+        Assert.AreEqual(2, exitCode);
+
+        Assert.IsTrue(ZpcFanValidation.TryHandleCliArgs([ZpcFanValidation.DiagnoseActpFlag, "extra-arg"], out exitCode));
         Assert.AreEqual(2, exitCode);
     }
 }

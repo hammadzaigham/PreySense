@@ -19,6 +19,7 @@ public static class ZpcFanValidation
 {
     public const string ValidateFlag = "--validate-zpc-fan-write";
     public const string RecoverFlag = "--recover-zpc-fan-write";
+    public const string DiagnoseActpFlag = "--diagnose-zpc-actp";
     public const string ConfirmFlag = "--confirm-experimental-write";
     public const ushort ExpectedChipId = 0x5570;
 
@@ -46,8 +47,8 @@ public static class ZpcFanValidation
         string CreatedUtc);
 
     /// <summary>
-    /// Handles PH16-73 experimental validation CLI flags. Returns <see langword="false"/> if the arguments
-    /// are unrelated so the host application can continue normal startup.
+    /// Handles PH16-73 experimental validation and read-only adapter diagnostic CLI flags.
+    /// Returns <see langword="false"/> if the arguments are unrelated so the host application can continue normal startup.
     /// </summary>
     public static bool TryHandleCliArgs(string[]? args, out int exitCode, string? baseDirectory = null)
     {
@@ -57,8 +58,31 @@ public static class ZpcFanValidation
 
         bool isValidate = args[0].Equals(ValidateFlag, StringComparison.OrdinalIgnoreCase);
         bool isRecover = args[0].Equals(RecoverFlag, StringComparison.OrdinalIgnoreCase);
-        if (!isValidate && !isRecover)
+        bool isDiagnoseActp = args[0].Equals(DiagnoseActpFlag, StringComparison.OrdinalIgnoreCase);
+        if (!isValidate && !isRecover && !isDiagnoseActp)
             return false;
+
+        string rootDir = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
+
+        if (isDiagnoseActp)
+        {
+            if (args.Length != 1)
+            {
+                exitCode = 2;
+                return true;
+            }
+
+            string actpReportPath = Path.Combine(rootDir, $"zpc-actp-{Guid.NewGuid():N}.json");
+            try
+            {
+                exitCode = RunReadOnlyActpDiagnostic(actpReportPath);
+                return true;
+            }
+            finally
+            {
+                CpuDriverRuntime.Dispose();
+            }
+        }
 
         if (args.Length < 2 || !args[1].Equals(ConfirmFlag, StringComparison.OrdinalIgnoreCase))
         {
@@ -66,7 +90,6 @@ public static class ZpcFanValidation
             return true;
         }
 
-        string rootDir = string.IsNullOrWhiteSpace(baseDirectory) ? AppContext.BaseDirectory : baseDirectory;
         string reportPath = Path.Combine(rootDir, $"zpc-fan-{Guid.NewGuid():N}.json");
 
         using var mutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool ownsMutex);
@@ -105,6 +128,103 @@ public static class ZpcFanValidation
             CpuDriverRuntime.Dispose();
             mutex.ReleaseMutex();
         }
+    }
+
+    /// <summary>
+    /// Runs a strictly read-only PH16-73 (ZPC EC) ACTP &amp; adapter power diagnostic capture and writes a sanitized JSON report.
+    /// Never writes to EC ERAM/XRAM or changes adapter limits.
+    /// </summary>
+    public static int RunReadOnlyActpDiagnostic(string reportPath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(reportPath);
+
+        var probe = new SystemHardwareDiagnosticsProbe();
+        string model = SanitizeText(probe.ReadModel());
+        var signature = new FanReferenceIdentity(
+            model,
+            SanitizeText(probe.ReadBiosVersion()),
+            SanitizeText(probe.ReadEcFirmwareVersion()));
+
+        PreySenseDriverBackend? backend = CpuDriverRuntime.Backend;
+        bool hasReadOnlyProfile = AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile(model, out var readOnlyProfile);
+        bool probed = false;
+        ReadOnlyActpDiagnosticSnapshot? snapshot = null;
+        string detail;
+
+        if (backend is null)
+        {
+            detail = CpuDriverRuntime.Status;
+        }
+        else if (!hasReadOnlyProfile || readOnlyProfile is null)
+        {
+            detail = $"Model '{model}' does not match the read-only Predator PH16-73 ZPC ACTP diagnostic profile.";
+        }
+        else
+        {
+            probed = EcDiagnosticsReader.TryReadZpcActpDiagnostic(backend, model, out var captured);
+            if (probed)
+            {
+                snapshot = captured;
+                detail = captured.Status;
+            }
+            else
+            {
+                detail = "Could not verify Predator ERM4 signature or read ZPC ACTP diagnostic registers.";
+            }
+        }
+
+        var payload = new
+        {
+            workflow = "zpc-actp-readonly-diagnostic",
+            timestampUtc = DateTime.UtcNow.ToString("O"),
+            signature,
+            isWritable = false,
+            writableProfileMatched = AdapterPowerLimitService.TryGetProfile(model, out _),
+            readOnlyProfile = readOnlyProfile is null ? null : new
+            {
+                readOnlyProfile.ModelId,
+                readOnlyProfile.PlatformName,
+                readOnlyProfile.RegisterName,
+                eramBase = $"0x{readOnlyProfile.EramBaseAddress:X8}",
+                liveActpAddress = $"0x{readOnlyProfile.ActpPhysicalAddress:X8}",
+                bootPolicyAddress = $"0x{readOnlyProfile.BootPolicyWattageXramAddress:X4}",
+                chargerStagingAddress = $"0x{readOnlyProfile.ChargerInputCurrentXramAddress:X4}",
+                readOnlyProfile.Notes
+            },
+            probed,
+            detail,
+            snapshot = snapshot is null ? null : new
+            {
+                snapshot.ModelId,
+                snapshot.PlatformName,
+                liveActpAddress = $"0x{snapshot.ActpPhysicalAddress:X8}",
+                rawActpCode = snapshot.RawActpCode.HasValue ? $"0x{snapshot.RawActpCode.Value:X2}" : null,
+                bootPolicyAdapterWatts = snapshot.BootPolicyAdapterWatts,
+                chargerInputCurrentRegister = snapshot.ChargerInputCurrentRegister,
+                powerInlet = snapshot.PowerInlet is { } inlet ? new
+                {
+                    inlet.Supported,
+                    inletKind = inlet.Inlet.ToString(),
+                    rawSourceCode = inlet.RawSourceCode.HasValue ? $"0x{inlet.RawSourceCode.Value:X2}" : null,
+                    rawSourceMirror = inlet.RawSourceMirror.HasValue ? $"0x{inlet.RawSourceMirror.Value:X2}" : null,
+                    inlet.SourceMirrorMatches,
+                    inlet.Port0Attached,
+                    inlet.Port1Attached,
+                    pdContractWatts = inlet.Contract.NegotiatedWatts
+                } : null,
+                snapshot.IsWritable,
+                snapshot.Status
+            }
+        };
+
+        using (var reportStream = new FileStream(reportPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
+        using (var writer = new StreamWriter(reportStream))
+        {
+            writer.WriteLine(JsonSerializer.Serialize(payload, JsonOptions));
+            writer.Flush();
+        }
+
+        return probed ? 0 : 1;
     }
 
     /// <summary>Executes the bounded PH16-73 Turbo single-byte EC write validation and emits a sanitized JSON report.</summary>
@@ -234,11 +354,15 @@ public static class ZpcFanValidation
             },
             result = new
             {
+                result.WriteAttempted,
                 result.WriteVerified,
+                result.MutationPersisted,
                 result.SamplingCompleted,
+                result.MeasurableRpmResponse,
                 result.Restored,
                 result.Detail
             },
+            rpmResponse = result.RpmResponse,
             samples,
             writes,
             snapshots,
@@ -259,7 +383,7 @@ public static class ZpcFanValidation
         }
 
         bool succeeded = result.Restored &&
-            (recoverFromJournalPath is not null || (result.WriteVerified && result.SamplingCompleted));
+            (recoverFromJournalPath is not null || (result.WriteVerified && result.MutationPersisted && result.SamplingCompleted));
         return succeeded ? 0 : 1;
     }
 
@@ -273,15 +397,18 @@ public static class ZpcFanValidation
         List<string> failures)
     {
         if (!ZpcFanReference.Matches(signature))
-            return new(false, false, false, "Requires Predator PH16-73 with BIOS V1.53 and ZPC EC 1.05.");
+            return new(false, false, false, false, null, false, "Requires Predator PH16-73 with BIOS V1.53 and ZPC EC 1.05.");
 
         if (OtherControllersRunning())
-            return new(false, false, false, "Another fan-control application is running (exit PreySense, PredatorSense, and NitroSense first).");
+            return new(false, false, false, false, null, false, "Another fan-control application is running (exit PreySense, PredatorSense, and NitroSense first).");
 
         using var wmi = new WmiController();
         PreySenseDriverBackend? backend = CpuDriverRuntime.Backend;
         if (backend is null)
-            return new(false, false, false, CpuDriverRuntime.Status);
+            return new(false, false, false, false, null, false, CpuDriverRuntime.Status);
+
+        var baselineCpuRpms = new List<int>();
+        var modifiedCpuRpms = new List<int>();
 
         bool Fail(string reason)
         {
@@ -322,8 +449,8 @@ public static class ZpcFanValidation
             if (!ReadSelectorState(out byte wmiMode, out byte fanm, out int variantBit, out byte stageBefore))
                 return null;
 
-            var first = new byte[ZpcFanProbeTransaction.TableSizeBytes];
-            var second = new byte[ZpcFanProbeTransaction.TableSizeBytes];
+            var first = new byte[ZpcFanProbeTransaction.SnapshotSizeBytes];
+            var second = new byte[ZpcFanProbeTransaction.SnapshotSizeBytes];
             if (!backend.TryReadIteEcXramBytes(ZpcFanProbeTransaction.TableBaseAddress, first, out string detail) ||
                 !backend.TryReadIteEcXramBytes(ZpcFanProbeTransaction.TableBaseAddress, second, out detail))
             {
@@ -337,7 +464,7 @@ public static class ZpcFanValidation
             if (wmiAfter != wmiMode || fanmAfter != fanm || variantAfter != variantBit ||
                 stageAfter != stageBefore || !first.AsSpan().SequenceEqual(second))
             {
-                Fail($"121-byte EC snapshot changed during dual-read (stage {stageBefore}->{stageAfter}, variant {variantBit}->{variantAfter}).");
+                Fail($"132-byte EC snapshot changed during dual-read (stage {stageBefore}->{stageAfter}, variant {variantBit}->{variantAfter}).");
                 return null;
             }
 
@@ -347,7 +474,8 @@ public static class ZpcFanValidation
                 fanm,
                 variantBit,
                 stage = stageBefore,
-                table121Hex = Convert.ToHexStringLower(first)
+                snapshot132Hex = Convert.ToHexStringLower(first),
+                padding11Hex = Convert.ToHexStringLower(first.AsSpan(ZpcFanProbeTransaction.TableSizeBytes))
             });
 
             return new ZpcFanProbeTransaction.Snapshot(wmiMode, fanm, variantBit, stageBefore, first);
@@ -361,6 +489,7 @@ public static class ZpcFanValidation
             int? gpuTemp = SelectTemperature(wmi.GpuTemp, thermal.GpuTempC);
             int? cpuRpm = thermal.CpuRpm;
             int? gpuRpm = thermal.GpuRpm;
+            bool? dgpuActive = thermal.DgpuActive;
 
             samples.Add(new
             {
@@ -371,28 +500,33 @@ public static class ZpcFanValidation
                 cpuRpm,
                 gpuRpm,
                 ecStage = thermal.FanStage,
-                dgpuActive = thermal.DgpuActive
+                dgpuActive
             });
 
             if (!onAc)
                 return Fail($"{phase}: AC power did not verify.");
 
-            if (!ZpcFanProbeTransaction.IsThermalSafe(cpuTemp, gpuTemp))
-                return Fail($"{phase}: temperature missing or reached >= {ZpcFanProbeTransaction.MaxSafeTemperatureCelsius} °C safety ceiling (CPU={cpuTemp?.ToString() ?? "null"}, GPU={gpuTemp?.ToString() ?? "null"}).");
+            if (!ZpcFanProbeTransaction.IsThermalSafe(cpuTemp, gpuTemp, dgpuActive))
+                return Fail($"{phase}: temperature missing (with dGPU not confirmed asleep) or reached >= {ZpcFanProbeTransaction.MaxSafeTemperatureCelsius} °C safety ceiling (CPU={cpuTemp?.ToString() ?? "null"}, GPU={gpuTemp?.ToString() ?? "null"}, dgpuActive={dgpuActive?.ToString() ?? "null"}).");
 
             if (cpuRpm is null or <= 0 or >= 10000 || (gpuRpm is not null && (gpuRpm < 0 || gpuRpm >= 10000)))
                 return Fail($"{phase}: tachometer reading missing or out of range (CPU={cpuRpm?.ToString() ?? "null"}, GPU={gpuRpm?.ToString() ?? "null"}).");
+
+            if (phase is "baseline" or "prewrite")
+                baselineCpuRpms.Add(cpuRpm.Value);
+            else if (phase == "modified")
+                modifiedCpuRpms.Add(cpuRpm.Value);
 
             return true;
         }
 
         if (!wmi.BothFansReadBackAuto() || (recoverFromJournalPath is null && !Sample("baseline")))
-            return new(false, false, false, "Both fans must be in OEM Auto on AC power with valid telemetry below 90 °C.");
+            return new(false, false, false, false, null, false, "Both fans must be in OEM Auto on AC power with valid telemetry below 90 °C.");
 
         bool WriteByte(ZpcFanProbeTransaction.ProbePlan plan, bool applying)
         {
             byte value = applying ? plan.ProposedByte : plan.OriginalByte;
-            byte[] expectedBefore = applying ? plan.Baseline121 : plan.Expected121;
+            byte[] expectedBefore = applying ? plan.Baseline132 : plan.Expected132;
 
             if (applying)
             {
@@ -411,7 +545,7 @@ public static class ZpcFanValidation
                 fresh.Fanm == plan.Fanm &&
                 fresh.VariantBit == plan.VariantBit &&
                 (!applying || fresh.ActiveStage == plan.StageIndex) &&
-                fresh.Table121.AsSpan().SequenceEqual(expectedBefore);
+                fresh.Snapshot132.AsSpan().SequenceEqual(expectedBefore);
 
             bool success = preconditionsOk &&
                 backend.TryWriteIteEcXramBytes(plan.Address, [value], out detail, requiredChipId: ExpectedChipId);
@@ -437,7 +571,7 @@ public static class ZpcFanValidation
             if (!TryParseJournal(stream, signature, out ZpcFanProbeTransaction.ProbePlan? journalPlan, out string parseError) ||
                 journalPlan is null)
             {
-                return new(false, false, false, parseError);
+                return new(false, false, false, false, null, false, parseError);
             }
 
             bool restored = ZpcFanProbeTransaction.Restore(
@@ -446,12 +580,15 @@ public static class ZpcFanValidation
                 journalPlan);
 
             return new(
+                WriteAttempted: false,
                 WriteVerified: false,
+                MutationPersisted: false,
                 SamplingCompleted: false,
+                MeasurableRpmResponse: null,
                 Restored: restored,
                 Detail: restored
-                    ? "Factory 121-byte PH16-73 table verified."
-                    : "Current 121-byte table did not qualify for journal recovery or exact restoration did not verify.",
+                    ? "Factory 132-byte PH16-73 snapshot (121-byte table + 11 padding bytes) verified."
+                    : "Current 132-byte snapshot did not qualify for journal recovery or exact restoration did not verify.",
                 Plan: journalPlan);
         }
 
@@ -480,7 +617,8 @@ public static class ZpcFanValidation
             ReadCoherent,
             p => WriteByte(p, applying: true),
             p => WriteByte(p, applying: false),
-            ObserveWhileSafe);
+            ObserveWhileSafe,
+            completed => ZpcFanProbeTransaction.EvaluateRpmResponse(baselineCpuRpms, modifiedCpuRpms, completed));
     }
 
     private static void PersistRecoveryJournal(
@@ -498,7 +636,7 @@ public static class ZpcFanValidation
             Address: plan.Address,
             OriginalByte: plan.OriginalByte,
             ProposedByte: plan.ProposedByte,
-            BaselineHex: Convert.ToHexStringLower(plan.Baseline121),
+            BaselineHex: Convert.ToHexStringLower(plan.Baseline132),
             CreatedUtc: DateTime.UtcNow.ToString("O"));
 
         using var stream = new FileStream(journalPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);

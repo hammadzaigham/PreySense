@@ -130,16 +130,14 @@ public partial class FanCurveWindow : Window
 
     internal bool UpdateReadOnlyReference(FanReferenceResolution? resolution)
     {
-        bool isCompass = CompassFanReference.Matches(resolution?.Identity);
-        bool hasReadOnlyPreview = resolution is { HasReadOnlyPreview: true };
-        bool supported = isCompass || hasReadOnlyPreview;
+        bool supported = resolution is { HasReadOnlyPreview: true };
         _readOnlyReferenceResolution = supported ? resolution : null;
         CompassReferenceCard.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
-        if (!supported)
+        if (!supported || resolution is null)
             return false;
 
         int defaultIndex = ProfileManager.SourceProfileIndex(0x01);
-        if (!isCompass && resolution is { HasReadOnlyPreview: true })
+        if (resolution.TryGetReadOnlyPreview(0x01) is not { IsModeMappingVerified: true })
         {
             for (int i = 0; i < ProfileManager.SourceProfileNames.Length; i++)
             {
@@ -171,50 +169,40 @@ public partial class FanCurveWindow : Window
 
     private void RefreshCompassReferenceCurve()
     {
-        if (CompassReferenceCurve is null || CompassTableRow?.SelectedIndex is not >= 0)
+        if (CompassReferenceCurve is null || CompassTableRow?.SelectedIndex is not >= 0 || _readOnlyReferenceResolution is null)
             return;
 
         byte mode = ProfileManager.SourceProfileMode(CompassTableRow.SelectedIndex);
         bool gpu = CompassFanTabs.SelectedIndex == 1;
 
-        if (_readOnlyReferenceResolution is { HasReadOnlyPreview: true } resolution &&
-            !CompassFanReference.Matches(resolution.Identity))
+        var preview = _readOnlyReferenceResolution.TryGetReadOnlyPreview(mode);
+        if (preview is { IsModeMappingVerified: true })
         {
-            var preview = resolution.TryGetReadOnlyPreview(mode);
-            if (preview is { IsModeMappingVerified: true })
-            {
-                int[] temperatures = gpu ? preview.GpuTemperatures : preview.CpuTemperatures;
-                int[] targets = gpu ? preview.GpuTargets : preview.CpuTargets;
-                int leadIn = gpu ? preview.GpuLeadInRpm : preview.CpuLeadInRpm;
-                int maxRpm = targets.Prepend(leadIn)
-                    .Concat([preview.TerminalCpuRpm ?? 0, preview.TerminalGpuRpm ?? 0])
-                    .Max();
-                CompassReferenceCurve.FactoryTemperatures = temperatures;
-                CompassReferenceCurve.FactoryRpms = targets;
-                CompassReferenceCurve.LeadInFactoryRpm = leadIn;
-                CompassReferenceCurve.MaximumRpm = Math.Max(1, maxRpm);
-                CompassReferenceCurve.Visibility = Visibility.Visible;
-                CompassReferenceNote.Text = $"{preview.StatusLabel} {LocalizationService.Get("Fan_Compass_Projection")}";
-            }
-            else
-            {
-                CompassReferenceCurve.FactoryTemperatures = Array.Empty<int>();
-                CompassReferenceCurve.FactoryRpms = Array.Empty<int>();
-                CompassReferenceCurve.LeadInFactoryRpm = null;
-                CompassReferenceCurve.MaximumRpm = Math.Max(1, Math.Max(preview?.TerminalCpuRpm ?? 6000, preview?.TerminalGpuRpm ?? 6100));
-                CompassReferenceCurve.Visibility = Visibility.Collapsed;
-                CompassReferenceNote.Text = preview?.StatusLabel ?? LocalizationService.Get("Fan_Factory_Curve_Unavailable");
-            }
-            return;
+            int[] temperatures = gpu ? preview.GpuTemperatures : preview.CpuTemperatures;
+            int[] targets = gpu ? preview.GpuTargets : preview.CpuTargets;
+            int leadIn = gpu ? preview.GpuLeadInRpm : preview.CpuLeadInRpm;
+            int maxRpm = targets.Prepend(leadIn)
+                .Concat([preview.TerminalCpuRpm ?? 0, preview.TerminalGpuRpm ?? 0])
+                .Max();
+            CompassReferenceCurve.FactoryTemperatures = temperatures;
+            CompassReferenceCurve.FactoryRpms = targets;
+            CompassReferenceCurve.LeadInFactoryRpm = leadIn;
+            CompassReferenceCurve.MaximumRpm = Math.Max(1, maxRpm);
+            CompassReferenceCurve.Visibility = Visibility.Visible;
+            string projectionNote = LocalizationService.Get("Fan_Compass_Projection");
+            CompassReferenceNote.Text = string.IsNullOrWhiteSpace(preview.StatusLabel)
+                ? projectionNote
+                : $"{preview.StatusLabel} {projectionNote}";
         }
-
-        var (compassTemps, compassTargets, compassLeadIn) = CompassFanReference.GetRisingCurveForMode(mode, gpu);
-        CompassReferenceCurve.FactoryTemperatures = compassTemps;
-        CompassReferenceCurve.FactoryRpms = compassTargets;
-        CompassReferenceCurve.LeadInFactoryRpm = compassLeadIn;
-        CompassReferenceCurve.MaximumRpm = compassTargets.Prepend(compassLeadIn).Max();
-        CompassReferenceCurve.Visibility = Visibility.Visible;
-        CompassReferenceNote.Text = LocalizationService.Get("Fan_Compass_Projection");
+        else
+        {
+            CompassReferenceCurve.FactoryTemperatures = Array.Empty<int>();
+            CompassReferenceCurve.FactoryRpms = Array.Empty<int>();
+            CompassReferenceCurve.LeadInFactoryRpm = null;
+            CompassReferenceCurve.MaximumRpm = Math.Max(1, Math.Max(preview?.TerminalCpuRpm ?? 6000, preview?.TerminalGpuRpm ?? 6100));
+            CompassReferenceCurve.Visibility = Visibility.Collapsed;
+            CompassReferenceNote.Text = preview?.StatusLabel ?? LocalizationService.Get("Fan_Factory_Curve_Unavailable");
+        }
     }
 
     private void OnFanWindowSnapshot(TelemetrySnapshot snapshot)
@@ -768,7 +756,13 @@ public partial class FanCurveWindow : Window
             if (vm.IsNativeFanTableSupported && profile.ControlMode == FanControlMode.Custom &&
                 profile.CustomMethod == CustomFanControlMethod.NativeEc &&
                 vm.TryGetFactoryFanTable(mode) is { } factory &&
-                !NativeEcFanTableController.TryEncodeNativeStages(profile.NativeStages, factory, out _, out string? validationError))
+                !NativeEcFanTableController.TryEncodeNativeStages(
+                    profile.NativeStages,
+                    factory,
+                    out _,
+                    out string? validationError,
+                    profile.NativeCustomCpuCeilingRpm,
+                    profile.NativeCustomGpuCeilingRpm))
             {
                 throw new InvalidOperationException($"Firmware fan table validation failed: {validationError}");
             }

@@ -178,6 +178,12 @@ namespace PreySense.Core.Configuration
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public NativeEcStageConfig[]? NativeStages { get; set; }
 
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? NativeCustomCpuCeilingRpm { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public int? NativeCustomGpuCeilingRpm { get; set; }
+
         private FanStageConfig[]? _stages;
 
         /// <summary>Legacy stage array retained solely for deserializing and migrating pre-point configurations.</summary>
@@ -229,6 +235,8 @@ namespace PreySense.Core.Configuration
             NativeTransitionCounter = NativeTransitionCounter,
             NativeFilterEnabled = NativeFilterEnabled,
             NativeStages = NativeStages?.Select(s => s?.Copy()!).ToArray(),
+            NativeCustomCpuCeilingRpm = NativeCustomCpuCeilingRpm,
+            NativeCustomGpuCeilingRpm = NativeCustomGpuCeilingRpm,
             _stages = _stages?.Select(s => s?.Clone()!).ToArray()
         };
     }

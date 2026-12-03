@@ -57,6 +57,7 @@ public sealed class FanReferenceResolution
         FanReferenceIdentity? identity = null,
         string? variantDetail = null,
         bool hasReadOnlyPreview = false,
+        bool supportsDirectEcVariantSelector = false,
         NativeFanTableLayout? layout = null,
         Func<byte, FactoryFanPreviewCurve?>? previewProvider = null)
     {
@@ -67,12 +68,18 @@ public sealed class FanReferenceResolution
         Identity = identity;
         VariantDetail = variantDetail;
         HasReadOnlyPreview = hasReadOnlyPreview;
+        SupportsDirectEcVariantSelector = supportsDirectEcVariantSelector;
         Layout = layout;
         _previewProvider = previewProvider;
     }
 
     public bool HasVerifiedReference { get; }
     public bool HasReadOnlyPreview { get; }
+    /// <summary>
+    /// True when the resolved identity has a verified read-only EC XRAM variant selector (e.g. XRAM[0x054E].0
+    /// on PHN16S-71 EC 1.08 or PH16-73 ZPC EC 1.05), independent of production write eligibility.
+    /// </summary>
+    public bool SupportsDirectEcVariantSelector { get; }
     public NativeFanTableLayout? Layout { get; }
     public string ReferenceSource { get; }
     public int VariantBit { get; }
@@ -152,6 +159,7 @@ public static class FanReferenceResolver
             referenceSource: $"{FactoryFanReference.Model} (ZBJ-KQ EC {FactoryFanReference.EcVersion})",
             variantBit: 0,
             variantSource: FanVariantSource.AssumedDefaultVariant0,
+            supportsDirectEcVariantSelector: true,
             layout: NativeFanTableLayout.Neo16S);
 
     public static FanReferenceResolution Unsupported(
@@ -199,6 +207,7 @@ public static class FanReferenceResolver
                     variantSource: FanVariantSource.DirectEcXramSelector,
                     identity: identity,
                     variantDetail: directEcDetail,
+                    supportsDirectEcVariantSelector: true,
                     layout: NativeFanTableLayout.Neo16S);
             }
 
@@ -209,6 +218,7 @@ public static class FanReferenceResolver
                 variantBit: variantBit,
                 variantSource: variantSource,
                 identity: identity,
+                supportsDirectEcVariantSelector: true,
                 layout: NativeFanTableLayout.Neo16S);
         }
 
@@ -216,9 +226,44 @@ public static class FanReferenceResolver
             return ResolvePh1673Preview(identity, directEcVariantBit, directEcDetail);
 
         if (CompassFanReference.Matches(identity))
-            return Unsupported(identity, "Predator PHN16-71 (ZGRJ EC 1.05 — read-only preview, percentage boost only)", NativeFanTableLayout.Compass);
+            return ResolveCompassPreview(identity);
 
         return Unsupported(identity);
+    }
+
+    private static FanReferenceResolution ResolveCompassPreview(FanReferenceIdentity identity) =>
+        new(
+            hasVerifiedReference: false,
+            referenceSource: "Predator PHN16-71 (ZGRJ EC 1.05 — read-only preview, percentage boost only)",
+            variantBit: 0,
+            variantSource: FanVariantSource.None,
+            identity: identity,
+            hasReadOnlyPreview: true,
+            supportsDirectEcVariantSelector: false,
+            layout: NativeFanTableLayout.Compass,
+            previewProvider: BuildCompassPreviewCurve);
+
+    private static FactoryFanPreviewCurve BuildCompassPreviewCurve(byte wmiMode)
+    {
+        var cpu = CompassFanReference.GetRisingCurveForMode(wmiMode, gpu: false);
+        var gpu = CompassFanReference.GetRisingCurveForMode(wmiMode, gpu: true);
+        int terminalCpu = cpu.Targets.Prepend(cpu.LeadIn).Max();
+        int terminalGpu = gpu.Targets.Prepend(gpu.LeadIn).Max();
+        return new FactoryFanPreviewCurve(
+            WmiMode: wmiMode,
+            ModeName: FormatWmiModeName(wmiMode),
+            IsModeMappingVerified: true,
+            StatusLabel: string.Empty,
+            VariantBit: 0,
+            CpuLeadInRpm: cpu.LeadIn,
+            GpuLeadInRpm: gpu.LeadIn,
+            CpuTemperatures: cpu.Temperatures,
+            CpuTargets: cpu.Targets,
+            GpuTemperatures: gpu.Temperatures,
+            GpuTargets: gpu.Targets,
+            TerminalCpuRpm: terminalCpu,
+            TerminalGpuRpm: terminalGpu,
+            ZpcTable: null);
     }
 
     private static FanReferenceResolution ResolvePh1673Preview(
@@ -243,6 +288,7 @@ public static class FanReferenceResolver
             identity: identity,
             variantDetail: variantDetail,
             hasReadOnlyPreview: true,
+            supportsDirectEcVariantSelector: true,
             layout: NativeFanTableLayout.Emira,
             previewProvider: mode => BuildPh1673PreviewCurve(mode, variantBit));
     }

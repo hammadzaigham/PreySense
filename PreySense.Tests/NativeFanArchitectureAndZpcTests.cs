@@ -60,11 +60,11 @@ public sealed class NativeFanArchitectureAndZpcTests
             Assert.IsFalse(normal.IsTerminalCustomCeiling);
         }
 
-        // Stage 11: protected Custom boost ceiling.
+        // Stage 11: live-validated adjustable Custom boost ceiling RPM; structural thresholds & filter remain protected.
         var s11 = layout.GetStagePermissions(11);
         Assert.AreEqual(NativeStageRole.Terminal, s11.Role);
-        Assert.AreEqual(NativeFieldAccess.Protected, s11.CpuTargetRpm);
-        Assert.AreEqual(NativeFieldAccess.Protected, s11.GpuTargetRpm);
+        Assert.AreEqual(NativeFieldAccess.Editable, s11.CpuTargetRpm);
+        Assert.AreEqual(NativeFieldAccess.Editable, s11.GpuTargetRpm);
         Assert.AreEqual(NativeFieldAccess.Protected, s11.CpuRise);
         Assert.AreEqual(NativeFieldAccess.Protected, s11.FilterFlag);
         Assert.IsTrue(s11.IsTerminalCustomCeiling);

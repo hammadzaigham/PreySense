@@ -65,7 +65,7 @@ public partial class MainViewModel
             var calibration = GetValidFanCalibration(identity);
             int? directVariant = null;
             string? directDetail = null;
-            if (FanReferenceResolver.Resolve(identity).HasVerifiedReference &&
+            if (FanReferenceResolver.Resolve(identity).SupportsDirectEcVariantSelector &&
                 _hw.TryReadEcFanTableVariant(out int ecBit, out string? ecDetail))
             {
                 directVariant = ecBit;
@@ -459,7 +459,13 @@ public partial class MainViewModel
                         FanWriteFailed("Firmware fan reference table is unavailable for the active mode.");
                         return;
                     }
-                    if (!NativeEcFanTableController.TryEncodeNativeStages(_runningFanProfile.NativeStages, factory, out byte[] table132, out string? encodeError))
+                    if (!NativeEcFanTableController.TryEncodeNativeStages(
+                        _runningFanProfile.NativeStages,
+                        factory,
+                        out byte[] table132,
+                        out string? encodeError,
+                        _runningFanProfile.NativeCustomCpuCeilingRpm,
+                        _runningFanProfile.NativeCustomGpuCeilingRpm))
                     {
                         FanWriteFailed($"Firmware fan table validation failed: {encodeError}");
                         return;
