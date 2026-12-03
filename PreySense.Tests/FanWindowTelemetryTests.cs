@@ -28,7 +28,7 @@ public class FanWindowTelemetryTests
             TelemetryCoordinator.SetDemand(TelemetryDemand.FanController, true);
             readouts.SetVisible(true);
             readouts.SetVisible(true);
-            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower | TelemetryMetrics.CpuFanRpm | TelemetryMetrics.GpuFanRpm,
+            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower | TelemetryMetrics.CpuThrottleReasons | TelemetryMetrics.CpuFanRpm | TelemetryMetrics.GpuFanRpm,
                 TelemetryCoordinator.RequestedMetrics);
             Assert.IsTrue(TelemetryCoordinator.HasUiDemand);
             TelemetryCoordinator.Poll();
@@ -38,7 +38,7 @@ public class FanWindowTelemetryTests
             Assert.AreEqual(TelemetryMetrics.None, requested & TelemetryMetrics.DisplayAdapter);
             readouts.SetVisible(false);
             Assert.AreEqual(TelemetryDemand.FanController, TelemetryCoordinator.ActiveDemand);
-            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower, TelemetryCoordinator.RequestedMetrics);
+            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower | TelemetryMetrics.CpuThrottleReasons, TelemetryCoordinator.RequestedMetrics);
             Assert.IsFalse(TelemetryCoordinator.HasUiDemand);
             now += Stopwatch.Frequency * 2;
             TelemetryCoordinator.Poll();

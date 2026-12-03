@@ -3,18 +3,34 @@ using System.Collections.Generic;
 namespace PreySense.Mode;
 
 /// <summary>
+/// Optional live package thermal hints for Software demand smoothing only.
+/// Never alters user RPM targets — only how quickly the curve sees package temperature.
+/// </summary>
+public readonly record struct SoftwareCpuThermalHints(
+    bool ActiveThermalStatus = false,
+    int? EffectiveThermalLimitC = null);
+
+/// <summary>
 /// Software-only CPU thermal-demand filter. Smooths the shared package temperature with a
 /// power-aware asymmetric EMA so brief boost spikes do not dominate fan demand, while RAPL
-/// package power shortens the rise time under sustained heat. Displayed package temperature
-/// is never altered here.
+/// package power shortens the rise time under sustained heat. Near verified TCC / active
+/// thermal status, smoothing accelerates or bypasses so the user's curve receives the raw
+/// package temperature promptly — without imposing RPM floors or overriding curve targets.
+/// Displayed package temperature is never altered here.
 /// </summary>
 public sealed class SoftwareCpuTempFilter
 {
     /// <summary>Fallback rise time constant when package power is unavailable.</summary>
     public const double DefaultTimeConstantSeconds = 3.0;
 
-    /// <summary>Hard raw override reserved for near-critical package temperatures.</summary>
-    public const int DefaultSafetyOverrideTempC = 95;
+    /// <summary>
+    /// Default immediate raw-tracking ceiling. Retained when TjMax is unknown or higher;
+    /// lowered only when a verified nearer effective TCC requires it.
+    /// </summary>
+    public const int DefaultImmediateRawTempC = 95;
+
+    /// <summary>Backward-compatible alias for <see cref="DefaultImmediateRawTempC"/>.</summary>
+    public const int DefaultSafetyOverrideTempC = DefaultImmediateRawTempC;
 
     /// <summary>Elevated band where missing power still uses the default (not quiet) rise tau.</summary>
     public const int ElevatedTempC = 85;
@@ -22,23 +38,25 @@ public sealed class SoftwareCpuTempFilter
     public const double RisingQuietTauSeconds = 5.5;
     public const double RisingLoadedTauSeconds = 1.75;
     public const double FallingTauSeconds = 4.5;
+    public const double AcceleratedRiseTauSeconds = 0.75;
+
     /// <summary>Local PHN16S-71 research breakpoint for quiet rising tau; not a universal OEM threshold.</summary>
     public const float QuietPackagePowerWatts = 18f;
 
     /// <summary>Local PHN16S-71 research breakpoint for loaded rising tau; not a universal OEM threshold.</summary>
     public const float LoadedPackagePowerWatts = 35f;
 
-    private readonly int _safetyOverrideTempC;
+    private readonly int _defaultImmediateRawTempC;
     private double? _smoothedTempC;
     private long _lastTimestampMs;
 
     public SoftwareCpuTempFilter(
         double timeConstantSeconds = DefaultTimeConstantSeconds,
-        int safetyOverrideTempC = DefaultSafetyOverrideTempC)
+        int safetyOverrideTempC = DefaultImmediateRawTempC)
     {
         // timeConstantSeconds retained for call-site compatibility; production uses adaptive taus.
         _ = timeConstantSeconds;
-        _safetyOverrideTempC = safetyOverrideTempC > 0 ? safetyOverrideTempC : DefaultSafetyOverrideTempC;
+        _defaultImmediateRawTempC = safetyOverrideTempC > 0 ? safetyOverrideTempC : DefaultImmediateRawTempC;
     }
 
     public void Reset()
@@ -48,12 +66,32 @@ public sealed class SoftwareCpuTempFilter
     }
 
     public int Update(int? rawCpuTempC, long nowMs) =>
-        Update(rawCpuTempC, packagePowerWatts: null, nowMs);
+        Update(rawCpuTempC, packagePowerWatts: null, nowMs, hints: default);
 
-    public int Update(int? rawCpuTempC, float? packagePowerWatts, long nowMs)
+    public int Update(int? rawCpuTempC, float? packagePowerWatts, long nowMs) =>
+        Update(rawCpuTempC, packagePowerWatts, nowMs, hints: default);
+
+    public int Update(
+        int? rawCpuTempC,
+        float? packagePowerWatts,
+        long nowMs,
+        SoftwareCpuThermalHints hints)
     {
         if (rawCpuTempC is not int raw || raw <= 0 || raw > 125)
             return _smoothedTempC.HasValue ? (int)Math.Round(_smoothedTempC.Value) : 0;
+
+        int immediateRawTempC = IntelCpuTemperature.ResolveImmediateRawTempC(
+            hints.EffectiveThermalLimitC, _defaultImmediateRawTempC);
+        int accelerateTempC = IntelCpuTemperature.ResolveAccelerateTempC(
+            immediateRawTempC, hints.EffectiveThermalLimitC);
+
+        // Active thermal / PROCHOT / critical status: deliver raw package °C to the curve immediately.
+        if (hints.ActiveThermalStatus || raw >= immediateRawTempC)
+        {
+            _smoothedTempC = raw;
+            _lastTimestampMs = nowMs;
+            return raw;
+        }
 
         if (!_smoothedTempC.HasValue || _lastTimestampMs <= 0 || nowMs <= _lastTimestampMs)
         {
@@ -63,23 +101,26 @@ public sealed class SoftwareCpuTempFilter
         }
 
         double dtSec = Math.Clamp((nowMs - _lastTimestampMs) / 1000.0, 0.0, 30.0);
-        double tau = ResolveTau(raw, _smoothedTempC.Value, packagePowerWatts);
+        double tau = ResolveTau(raw, _smoothedTempC.Value, packagePowerWatts, accelerateTempC);
         double alpha = 1.0 - Math.Exp(-dtSec / tau);
         _smoothedTempC = _smoothedTempC.Value + alpha * (raw - _smoothedTempC.Value);
         _lastTimestampMs = nowMs;
 
-        int smoothed = (int)Math.Round(_smoothedTempC.Value);
-        return raw >= _safetyOverrideTempC ? Math.Max(smoothed, raw) : smoothed;
+        return (int)Math.Round(_smoothedTempC.Value);
     }
 
-    private double ResolveTau(int rawTempC, double smoothedTempC, float? packagePowerWatts)
+    private double ResolveTau(
+        int rawTempC,
+        double smoothedTempC,
+        float? packagePowerWatts,
+        int accelerateTempC)
     {
-        if (rawTempC >= _safetyOverrideTempC)
-            return Math.Min(RisingLoadedTauSeconds, 0.75);
-
         bool rising = rawTempC > smoothedTempC;
         if (!rising)
             return FallingTauSeconds;
+
+        if (rawTempC >= accelerateTempC)
+            return AcceleratedRiseTauSeconds;
 
         if (packagePowerWatts is float power)
         {

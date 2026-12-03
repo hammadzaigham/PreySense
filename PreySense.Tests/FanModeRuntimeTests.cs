@@ -158,6 +158,35 @@ public class FanModeRuntimeTests
     }
 
     [TestMethod]
+    public void PersistentCpuTemperatureLoss_RestoresAutoAndResumesWhenTelemetryReturns()
+    {
+        var hardware = new RecordingFans();
+        var vm = Create(hardware);
+        Select(vm, FanControlMode.Custom);
+        var sample = hardware.GetCurrentTelemetry();
+        Run(vm, "ProcessFanCurves", sample);
+        Assert.AreEqual(FanControllerState.Following, vm.GetFanControlDiagnostics().State);
+        CollectionAssert.AreEqual(new[] { "curve:40/50" }, hardware.Calls.ToArray());
+
+        // Age the last-valid reading past the 3 s Software grace window.
+        Set(vm, "_lastValidSoftwareCpuTempMs", Environment.TickCount64 - 5_000);
+        Run(vm, "ProcessFanCurves", sample with { CpuTemp = -1, GpuTemp = -1 });
+        Assert.AreEqual(FanControllerState.FirmwareAuto, vm.GetFanControlDiagnostics().State);
+        CollectionAssert.AreEqual(new[] { "curve:40/50", "mode:0" }, hardware.Calls.ToArray());
+        Assert.IsTrue((bool)typeof(MainViewModel)
+            .GetField("_softwareAwaitingTelemetryRecovery", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(vm)!);
+
+        hardware.Calls.Clear();
+        Run(vm, "ProcessFanCurves", sample);
+        Assert.AreEqual(FanControllerState.Following, vm.GetFanControlDiagnostics().State);
+        CollectionAssert.AreEqual(new[] { "curve:40/50" }, hardware.Calls.ToArray());
+        Assert.IsFalse((bool)typeof(MainViewModel)
+            .GetField("_softwareAwaitingTelemetryRecovery", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(vm)!);
+    }
+
+    [TestMethod]
     public void DiagnosticsAreCachedAndReportAutoWithoutSoftwareStages()
     {
         var hardware = new RecordingFans();
@@ -342,7 +371,7 @@ public class FanModeRuntimeTests
             Assert.AreEqual(0, samples);
             Select(vm, FanControlMode.Custom);
             Run(vm, "UpdateFanDemand");
-            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower, TelemetryCoordinator.RequestedMetrics);
+            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower | TelemetryMetrics.CpuThrottleReasons, TelemetryCoordinator.RequestedMetrics);
             TelemetryCoordinator.Poll();
             Assert.AreEqual(1, samples);
             CollectionAssert.AreEqual(new[] { "curve:40/50" }, hardware.Calls);
@@ -370,7 +399,7 @@ public class FanModeRuntimeTests
             draft.ControlMode = FanControlMode.Auto;
             vm.SaveFanProfile(1, draft);
             Assert.AreEqual(FanControlMode.Auto, vm.LoadFanProfile(1).ControlMode);
-            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower, TelemetryCoordinator.RequestedMetrics);
+            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower | TelemetryMetrics.CpuThrottleReasons, TelemetryCoordinator.RequestedMetrics);
             TelemetryCoordinator.ConfigureSampler(() => TelemetrySnapshot.Empty with
             {
                 CpuTemp = 78, IsValid = true, IsFanOnly = true
@@ -421,7 +450,7 @@ public class FanModeRuntimeTests
         {
             Select(vm, FanControlMode.Custom);
             Run(vm, "UpdateFanDemand");
-            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower, TelemetryCoordinator.RequestedMetrics);
+            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower | TelemetryMetrics.CpuThrottleReasons, TelemetryCoordinator.RequestedMetrics);
             await Assert.ThrowsAsync<InvalidOperationException>(() => vm.ApplyFanProfileAsync());
             Assert.AreEqual(TelemetryMetrics.None, TelemetryCoordinator.RequestedMetrics);
         }

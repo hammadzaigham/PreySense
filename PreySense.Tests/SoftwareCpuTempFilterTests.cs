@@ -1,3 +1,4 @@
+using PreySense.Core.Hardware;
 using PreySense.Mode;
 
 namespace PreySense.Tests;
@@ -33,11 +34,63 @@ public class SoftwareCpuTempFilterTests
     }
 
     [TestMethod]
-    public void CriticalPackageTemperature_AppliesImmediateHardOverride()
+    public void CriticalPackageTemperature_AppliesImmediateRawTracking()
     {
         var filter = new SoftwareCpuTempFilter();
         filter.Update(70, packagePowerWatts: 20f, nowMs: 1000);
         Assert.AreEqual(96, filter.Update(96, packagePowerWatts: 20f, nowMs: 1200));
+    }
+
+    [TestMethod]
+    public void ActiveThermalStatus_BypassesSmoothingWithoutRaisingDemandArtificially()
+    {
+        var filter = new SoftwareCpuTempFilter();
+        filter.Update(70, packagePowerWatts: 20f, nowMs: 1000);
+        int tracked = filter.Update(
+            82,
+            packagePowerWatts: 20f,
+            nowMs: 1200,
+            new SoftwareCpuThermalHints(ActiveThermalStatus: true));
+        Assert.AreEqual(82, tracked, "Active thermal status must deliver raw package °C to the user curve.");
+    }
+
+    [TestMethod]
+    public void LowerVerifiedTjMax_LowersImmediateRawCeilingWithoutRaisingAbove95()
+    {
+        Assert.AreEqual(90, IntelCpuTemperature.ResolveImmediateRawTempC(95));
+        Assert.AreEqual(95, IntelCpuTemperature.ResolveImmediateRawTempC(105),
+            "Higher TjMax must not raise the Software immediate ceiling above 95°C.");
+        Assert.AreEqual(95, IntelCpuTemperature.ResolveImmediateRawTempC(null));
+
+        var filter = new SoftwareCpuTempFilter();
+        filter.Update(70, packagePowerWatts: 18f, nowMs: 1000);
+        int immediate = filter.Update(
+            91,
+            packagePowerWatts: 18f,
+            nowMs: 1200,
+            new SoftwareCpuThermalHints(EffectiveThermalLimitC: 95));
+        Assert.AreEqual(91, immediate);
+    }
+
+    [TestMethod]
+    public void AccelerateBand_TracksFasterThanQuietPowerWithoutForcingRaw()
+    {
+        // Default accelerate ceiling is 88°C; a 70→85 rise stays on quiet tau without TjMax hints.
+        var quiet = new SoftwareCpuTempFilter();
+        quiet.Update(70, packagePowerWatts: 12f, nowMs: 1000);
+        int quietRise = quiet.Update(85, packagePowerWatts: 12f, nowMs: 2000);
+
+        // TjMax 95 → accelerate at 83°C, immediate at 90°C.
+        var accelerated = new SoftwareCpuTempFilter();
+        accelerated.Update(70, packagePowerWatts: 12f, nowMs: 1000);
+        int accelRise = accelerated.Update(
+            85,
+            packagePowerWatts: 12f,
+            nowMs: 2000,
+            new SoftwareCpuThermalHints(EffectiveThermalLimitC: 95));
+
+        Assert.IsGreaterThan(quietRise, accelRise, "Near-TCC accelerate band must track faster than quiet power.");
+        Assert.IsLessThan(85, accelRise, "Accelerate band must not jump to raw below the immediate ceiling.");
     }
 
     [TestMethod]
@@ -59,5 +112,15 @@ public class SoftwareCpuTempFilterTests
         filter.Update(80, packagePowerWatts: 50f, nowMs: 2000);
         int falling = filter.Update(60, packagePowerWatts: 20f, nowMs: 3000);
         Assert.IsGreaterThan(60, falling, "Falling edge should retain heat briefly for stable fan demand.");
+    }
+
+    [TestMethod]
+    public void ActiveThermalStatusMask_ExcludesPowerLimitOnlyEvents()
+    {
+        Assert.IsTrue(CpuTelemetryReader.HasActiveThermalStatus(CpuTelemetryReader.ThermStatusThermalBit));
+        Assert.IsTrue(CpuTelemetryReader.HasActiveThermalStatus(CpuTelemetryReader.ThermStatusProchotBit));
+        Assert.IsFalse(CpuTelemetryReader.HasActiveThermalStatus(CpuTelemetryReader.ThermStatusPowerLimitBit));
+        Assert.IsFalse(CpuTelemetryReader.HasActiveThermalStatus(0UL));
+        Assert.IsFalse(CpuTelemetryReader.HasActiveThermalStatus(null));
     }
 }

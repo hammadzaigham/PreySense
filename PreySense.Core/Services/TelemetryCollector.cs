@@ -21,6 +21,8 @@ public interface ITelemetrySources
     }
     (int? Pl1Watts, int? Pl2Watts) ReadCpuPowerLimits() => default;
     ulong? ReadCpuThrottleReasons() => null;
+    /// <summary>Cached package TjMax (°C) from MSR 0x1A2 when package thermal has been read this cycle.</summary>
+    int? ReadCpuPackageTjMaxCelsius() => null;
     (int? Percent, int? UsedMb) ReadRamUsage();
     int? ReadRamSpeed();
     string? ReadDisplayGpuName() => null;
@@ -43,6 +45,10 @@ public static class TelemetryCollector
         var cpuPower = Wants(TelemetryMetrics.CpuPower) ? sources.ReadCpuPower() : null;
         var cpuLimits = Wants(TelemetryMetrics.CpuPowerLimit) ? sources.ReadCpuPowerLimits() : default;
         var cpuThrottle = Wants(TelemetryMetrics.CpuThrottleReasons) ? sources.ReadCpuThrottleReasons() : null;
+        // TjMax shares the package thermal cycle with CPU temperature / throttle reasons (no extra MSR once cached).
+        int? cpuTjMax = Wants(TelemetryMetrics.CpuTemperature | TelemetryMetrics.CpuThrottleReasons)
+            ? sources.ReadCpuPackageTjMaxCelsius()
+            : null;
         var clocks = Wants(TelemetryMetrics.CpuClock | TelemetryMetrics.CpuEffectiveClock)
             ? sources.ReadCpuClockSnapshot(metrics) : default;
         var ram = Wants(TelemetryMetrics.RamUsage) ? sources.ReadRamUsage() : default;
@@ -76,6 +82,7 @@ public static class TelemetryCollector
             VramUsedMb = (int?)gpu.VramUsedMb, VramTotalMb = (int?)gpu.VramTotalMb,
             VramSpeedMhz = gpu.MemoryClockMhz, GpuThrottleReasons = gpu.ThrottleReasons, GpuInUse = gpu.InUse,
             CpuThrottleReasons = cpuThrottle,
+            CpuTjMaxCelsius = cpuTjMax,
             BatteryPower = batteryPower,
             BatteryTemperatureC = batteryTempC,
             HybridPowerThrottled = hybridThrottle,

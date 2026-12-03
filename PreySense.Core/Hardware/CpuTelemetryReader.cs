@@ -210,29 +210,38 @@ public sealed class CpuTelemetryReader : IDisposable
     }
 
     /// <summary>
+    /// Live thermal / PROCHOT / critical bits used to bypass Software demand smoothing.
+    /// Power-limit and programmable threshold bits are excluded so PL1/PL2 events do not
+    /// force raw tracking.
+    /// </summary>
+    public const ulong ActiveThermalStatusMask =
+        ThermStatusThermalBit | ThermStatusProchotBit | ThermStatusCriticalBit;
+
+    /// <summary>
     /// Reads both CPU package temperature (°C) and live throttle reason bits from a single
     /// MSR 0x1B1 (IA32_PACKAGE_THERM_STATUS) read using cached MSR 0x1A2 (TJMax).
     /// </summary>
-    public (int? TemperatureC, ulong? ThrottleReasons) ReadPackageThermalStatus()
+    public (int? TemperatureC, ulong? ThrottleReasons, int? TjMaxC) ReadPackageThermalStatus()
     {
         lock (_syncLock)
         {
-            if (!_backend.IsInitialized) return (null, null);
+            if (!_backend.IsInitialized) return (null, null, null);
 
             if (!_backend.ReadMsr(MSR_PACKAGE_THERM_STAT, out ulong thermalRaw))
-                return (null, null);
+                return (null, null, TryGetCachedTjMaxCelsiusUnlocked());
 
             ulong throttleReasons = DecodePackageThrottleReasons(thermalRaw);
 
             if (!_cachedTemperatureTargetRaw.HasValue)
             {
                 if (!_backend.ReadMsr(MSR_TEMPERATURE_TARGET, out ulong readTargetRaw))
-                    return (null, throttleReasons);
+                    return (null, throttleReasons, null);
                 _cachedTemperatureTargetRaw = readTargetRaw;
             }
 
+            int? tjMax = IntelCpuTemperature.DecodeTjMaxCelsius(_cachedTemperatureTargetRaw.Value);
             int? pkgTemp = IntelCpuTemperature.DecodePackageTemperature(_cachedTemperatureTargetRaw.Value, thermalRaw);
-            return (pkgTemp, throttleReasons);
+            return (pkgTemp, throttleReasons, tjMax);
         }
     }
 
@@ -242,9 +251,25 @@ public sealed class CpuTelemetryReader : IDisposable
     /// </summary>
     public int? ReadPackageTemperature() => ReadPackageThermalStatus().TemperatureC;
 
+    /// <summary>Cached TjMax from MSR 0x1A2 when a prior package thermal read populated it.</summary>
+    public int? TryGetCachedTjMaxCelsius()
+    {
+        lock (_syncLock)
+            return TryGetCachedTjMaxCelsiusUnlocked();
+    }
+
+    private int? TryGetCachedTjMaxCelsiusUnlocked() =>
+        _cachedTemperatureTargetRaw is ulong raw
+            ? IntelCpuTemperature.DecodeTjMaxCelsius(raw)
+            : null;
+
     /// <summary>Extracts live (non-sticky) package throttle status bits from IA32_PACKAGE_THERM_STATUS (0x1B1).</summary>
     public static ulong DecodePackageThrottleReasons(ulong packageThermStatusRaw) =>
         packageThermStatusRaw & ActiveThrottleStatusMask;
+
+    /// <summary>True when live thermal, PROCHOT, or critical status is asserted on the package.</summary>
+    public static bool HasActiveThermalStatus(ulong? throttleReasons) =>
+        throttleReasons is ulong reasons && (reasons & ActiveThermalStatusMask) != 0;
 
     /// <summary>Reads live CPU package throttle reason bits via MSR 0x1B1 (IA32_PACKAGE_THERM_STATUS).</summary>
     public ulong? ReadPackageThrottleReasons()

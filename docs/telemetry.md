@@ -57,8 +57,9 @@ Before accessing the NVIDIA client, the sampler checks Windows-maintained device
 power data. An asleep adapter is not queried through NVAPI/NVML. Software Custom
 fans exclude confirmed-asleep GPU temperature from shared demand (both fans follow
 the CPU position); genuine missing GPU readings keep the conservative CPU
-substitution. Custom fan demand requests package temperature plus RAPL package
-power for Software smoothing, without RPM, GPU usage, clock, or memory reads.
+substitution.     Custom fan demand requests package temperature, RAPL package power, and
+package throttle-status bits for Software smoothing (TCC-aware smoothing
+bypass only), without RPM, GPU usage, clock, or memory reads.
 Explicit overlay selections can still request these readings, sharing the same
 cycle.
 

@@ -65,7 +65,7 @@ namespace PreySense.Frontend.Services
 
         private PreySense.Core.Hardware.EcThermalTelemetry? _cycleEcThermal;
         private bool _cycleEcThermalResolved;
-        private (int? TemperatureC, ulong? ThrottleReasons) _cyclePackageThermal;
+        private (int? TemperatureC, ulong? ThrottleReasons, int? TjMaxC) _cyclePackageThermal;
         private bool _cyclePackageThermalResolved;
         private PreySense.Core.Hardware.EcPowerInletTelemetry? _latestPowerInlet;
 
@@ -124,7 +124,7 @@ namespace PreySense.Frontend.Services
             return _cycleEcThermal;
         }
 
-        private (int? TemperatureC, ulong? ThrottleReasons) GetCyclePackageThermal()
+        private (int? TemperatureC, ulong? ThrottleReasons, int? TjMaxC) GetCyclePackageThermal()
         {
             if (_cyclePackageThermalResolved)
                 return _cyclePackageThermal;
@@ -149,6 +149,7 @@ namespace PreySense.Frontend.Services
         float? ITelemetrySources.ReadCpuVoltage() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadCoreVoltageVid();
         float? ITelemetrySources.ReadCpuPower() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackagePowerWatts();
         ulong? ITelemetrySources.ReadCpuThrottleReasons() => GetCyclePackageThermal().ThrottleReasons;
+        int? ITelemetrySources.ReadCpuPackageTjMaxCelsius() => GetCyclePackageThermal().TjMaxC;
         int? ITelemetrySources.ReadRamSpeed() => _memorySpeed.Value;
         string? ITelemetrySources.ReadDisplayGpuName() => DisplayManager.GetPrimaryDisplayGpuName();
         BatteryPowerReading? ITelemetrySources.ReadBatteryPower() => _batteryPowerReader.Read();

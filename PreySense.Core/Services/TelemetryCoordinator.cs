@@ -65,6 +65,7 @@ public readonly record struct TelemetrySnapshot(
     int? FrameProcessId = null,
     string? DisplayGpuName = null,
     ulong? CpuThrottleReasons = null,
+    int? CpuTjMaxCelsius = null,
     BatteryPowerReading? BatteryPower = null,
     double? BatteryTemperatureC = null,
     bool? HybridPowerThrottled = null,
@@ -163,6 +164,7 @@ public readonly record struct TelemetrySnapshot(
                 FrameProcessId = null,
                 DisplayGpuName = null,
                 CpuThrottleReasons = null,
+                CpuTjMaxCelsius = null,
                 BatteryPower = null,
                 TimestampTicks = 0
             };
@@ -181,7 +183,9 @@ public readonly record struct TelemetrySnapshot(
         IsAcConnected: IsAcConnected,
         BatteryDischargeRateMw: BatteryPower?.RateMilliwatts ?? 0,
         CpuPkgPowerWatts: CpuPkgPowerWatts,
-        PowerSource: PowerSource
+        PowerSource: PowerSource,
+        CpuThrottleReasons: CpuThrottleReasons,
+        CpuTjMaxCelsius: CpuTjMaxCelsius
     );
 }
 
@@ -258,7 +262,9 @@ public static class TelemetryCoordinator
                 if (demand.HasFlag(TelemetryDemand.FanWindow))
                     metrics |= TelemetryMetrics.Temperatures | TelemetryMetrics.CpuFanRpm | TelemetryMetrics.GpuFanRpm;
                 if (demand.HasFlag(TelemetryDemand.FanController))
-                    metrics |= TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower;
+                    metrics |= TelemetryMetrics.Temperatures
+                        | TelemetryMetrics.CpuPower
+                        | TelemetryMetrics.CpuThrottleReasons;
                 return metrics;
             }
         }

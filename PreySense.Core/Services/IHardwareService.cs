@@ -35,7 +35,9 @@ namespace PreySense.Core.Services
         bool IsAcConnected,
         int BatteryDischargeRateMw,
         float? CpuPkgPowerWatts = null,
-        PowerSourceKind PowerSource = PowerSourceKind.Ac
+        PowerSourceKind PowerSource = PowerSourceKind.Ac,
+        ulong? CpuThrottleReasons = null,
+        int? CpuTjMaxCelsius = null
     );
 
     /// <summary>

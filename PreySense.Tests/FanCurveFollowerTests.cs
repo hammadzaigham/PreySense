@@ -13,9 +13,10 @@ public class FanCurveFollowerTests
         var filter = new SoftwareCpuTempFilter();
 
         Assert.AreEqual(40, filter.Update(40, 1000));
-        Assert.AreEqual(59, filter.Update(70, 4000));
-        Assert.AreEqual(59, filter.Update(null, 4100));
-        Assert.AreEqual(90, filter.Update(90, 4200));
+        // No RAPL sample below the elevated band uses the quiet 5.5 s rise tau.
+        Assert.AreEqual(53, filter.Update(70, 4000));
+        Assert.AreEqual(53, filter.Update(null, 4100));
+        Assert.AreEqual(96, filter.Update(96, 4200), "Immediate raw tracking at the default 95°C ceiling.");
 
         filter.Reset();
         Assert.AreEqual(48, filter.Update(48, 4300));
@@ -143,6 +144,36 @@ public class FanCurveFollowerTests
         Assert.AreEqual(
             SoftwareGpuThermalPolicy.FallbackToCpuTemperature,
             SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: null, nvidiaDisplayInD0: null));
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.FallbackToCpuTemperature,
+            SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: 0, nvidiaDisplayInD0: null),
+            "Non-positive GPU temperature with unknown power state must not be treated as asleep.");
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.UseMeasuredTemperature,
+            SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: 55, nvidiaDisplayInD0: null),
+            "Measured GPU temperature remains usable when sleep cannot be confirmed.");
+    }
+
+    [TestMethod]
+    public void DecodeDisplayDevicePowerState_NullSafeSleepContract()
+    {
+        // Confirmed D0 / non-D0 vs unavailable: Software must map only non-D0 to ExcludeAsleep.
+        var d0 = new byte[56];
+        BitConverter.GetBytes(d0.Length).CopyTo(d0, 0);
+        BitConverter.GetBytes(1).CopyTo(d0, 4);
+        var d3 = new byte[56];
+        BitConverter.GetBytes(d3.Length).CopyTo(d3, 0);
+        BitConverter.GetBytes(3).CopyTo(d3, 4);
+
+        Assert.AreEqual(1, PreySense.Helpers.DeviceHelper.DecodeDisplayDevicePowerState(d0));
+        Assert.AreEqual(3, PreySense.Helpers.DeviceHelper.DecodeDisplayDevicePowerState(d3));
+        Assert.IsNull(PreySense.Helpers.DeviceHelper.DecodeDisplayDevicePowerState(ReadOnlySpan<byte>.Empty));
+
+        bool? AsD0(int? state) => state is int s ? s == 1 : null;
+        Assert.AreEqual(SoftwareGpuThermalPolicy.ExcludeAsleep,
+            SoftwareGpuThermalPolicyResolver.Resolve(null, AsD0(3)));
+        Assert.AreEqual(SoftwareGpuThermalPolicy.FallbackToCpuTemperature,
+            SoftwareGpuThermalPolicyResolver.Resolve(null, AsD0(null)));
     }
 
     [TestMethod]

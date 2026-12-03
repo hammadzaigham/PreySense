@@ -90,7 +90,8 @@ public class SoftwareCpuThermalDemandResearchTests
         TestContext.WriteLine(score.Summary);
         Assert.IsGreaterThan(20, samples.Count, "Expected a useful multi-workload trace.");
         Assert.IsTrue(samples.Any(s => s.PackageC is > 0), "Package temperature samples required.");
-        Assert.IsLessThanOrEqualTo(score.ProductionScore, score.LegacyScore,
+        // MSTest IsLessThanOrEqualTo(upperBound, value) asserts value <= upperBound (lower score wins).
+        Assert.IsLessThanOrEqualTo(score.LegacyScore, score.ProductionScore,
             "Production power-aware filter must not score worse than legacy 3s EMA + 85°C snap on this capture.");
     }
 

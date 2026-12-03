@@ -1,6 +1,7 @@
 using System;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
+using PreySense.Core.Hardware;
 using PreySense.Core.Services;
 using PreySense.Helpers;
 using PreySense.Mode;
@@ -19,6 +20,11 @@ public partial class MainViewModel
     private bool _sentMaxFanMode, _fanOverrideActive, _autoFanModeApplied, _fanWriteFailed;
     private bool _fanSnapshotsSubscribed;
     private FanControllerState _fanControllerState;
+    /// <summary>Matches TelemetryCoordinator thermal staleness (3 s) for last-valid Software demand.</summary>
+    private const int SoftwareCpuTempGraceMilliseconds = 3000;
+    private int? _lastValidSoftwareCpuTempC;
+    private long _lastValidSoftwareCpuTempMs;
+    private bool _softwareAwaitingTelemetryRecovery;
 
     private FanReferenceResolution? _fanReferenceResolution;
     private FanReferenceIdentity? _cachedFanIdentity;
@@ -439,6 +445,9 @@ public partial class MainViewModel
     {
         _fanFollower.Reset();
         _softwareCpuTempFilter.Reset();
+        _lastValidSoftwareCpuTempC = null;
+        _lastValidSoftwareCpuTempMs = 0;
+        _softwareAwaitingTelemetryRecovery = false;
         _runningFanProfile = null;
         _nativeEcProfileApplied = false;
         _runningFanProfileMode = 0xFF;
@@ -577,17 +586,13 @@ public partial class MainViewModel
 
             if (IsNativeTableSoftwareSupported && GetVerifiedFanHardwareCapabilities() is { } zgrjCaps)
             {
-                bool zgrjValid = FanCurveProfile.ValidTemperatures(telemetry.CpuTemp, telemetry.GpuTemp);
-                if (!zgrjValid)
-                {
-                    _fanControllerState = FanControllerState.WaitingForCpuTemperature;
+                long zgrjNowMs = Environment.TickCount64;
+                if (!TryResolveSoftwareCpuTemperature(telemetry, zgrjNowMs, out int zgrjCpuTemp, out bool zgrjGrace))
                     return;
-                }
                 int zgrjGpuTemp = telemetry.GpuTemp is > 0 and <= 125 ? telemetry.GpuTemp : 0;
                 var zgrjGpuPolicy = ResolveSoftwareGpuThermalPolicy(telemetry.GpuTemp);
-                long zgrjNowMs = Environment.TickCount64;
                 int zgrjFilteredCpuTemp = _softwareCpuTempFilter.Update(
-                    telemetry.CpuTemp, telemetry.CpuPkgPowerWatts, zgrjNowMs);
+                    zgrjCpuTemp, telemetry.CpuPkgPowerWatts, zgrjNowMs, BuildSoftwareCpuThermalHints(telemetry));
                 var zgrjResult = GetZgrjSoftwareController().ApplyCurveTick(
                     mode,
                     zgrjFilteredCpuTemp,
@@ -603,7 +608,9 @@ public partial class MainViewModel
                     return;
                 }
                 _lastFanWriteError = null;
-                _fanControllerState = FanControllerState.Following;
+                _fanControllerState = zgrjGrace
+                    ? FanControllerState.WaitingForCpuTemperature
+                    : FanControllerState.Following;
                 _fanOverrideActive = false;
                 _autoFanModeApplied = true;
                 _sentMaxFanMode = false;
@@ -657,18 +664,14 @@ public partial class MainViewModel
                 FanWriteFailed();
                 return;
             }
-            bool valid = FanCurveProfile.ValidTemperatures(telemetry.CpuTemp, telemetry.GpuTemp);
-            if (!valid)
-            {
-                _fanControllerState = FanControllerState.WaitingForCpuTemperature;
+            long nowMs = Environment.TickCount64;
+            if (!TryResolveSoftwareCpuTemperature(telemetry, nowMs, out int softwareCpuTemp, out bool usedTempGrace))
                 return;
-            }
             int gpuTemp = telemetry.GpuTemp is > 0 and <= 125 ? telemetry.GpuTemp : 0;
             var gpuThermalPolicy = ResolveSoftwareGpuThermalPolicy(telemetry.GpuTemp);
             var factoryTable = TryGetFactoryFanTable(_runningFanProfileMode);
-            long nowMs = Environment.TickCount64;
             int filteredCpuTemp = _softwareCpuTempFilter.Update(
-                telemetry.CpuTemp, telemetry.CpuPkgPowerWatts, nowMs);
+                softwareCpuTemp, telemetry.CpuPkgPowerWatts, nowMs, BuildSoftwareCpuThermalHints(telemetry));
             var (cpu, gpu, _) = _fanFollower.EvaluateProfile(
                 filteredCpuTemp,
                 gpuTemp,
@@ -677,7 +680,9 @@ public partial class MainViewModel
                 nowMs,
                 absoluteOfMaxRpm: softwareHybridAbsolute,
                 gpuThermalPolicy: gpuThermalPolicy);
-            _fanControllerState = FanControllerState.Following;
+            _fanControllerState = usedTempGrace
+                ? FanControllerState.WaitingForCpuTemperature
+                : FanControllerState.Following;
             if (_sentCpuFan == cpu && _sentGpuFan == gpu) return;
             _fanOverrideActive = true;
             if (_hw.SetFanSpeeds((byte)cpu, (byte)gpu))
@@ -786,5 +791,71 @@ public partial class MainViewModel
         int? powerState = DeviceHelper.GetDisplayDevicePowerState("VEN_10DE");
         bool? nvidiaDisplayInD0 = powerState is int state ? state == 1 : null;
         return SoftwareGpuThermalPolicyResolver.Resolve(gpuTempC, nvidiaDisplayInD0);
+    }
+
+    private static SoftwareCpuThermalHints BuildSoftwareCpuThermalHints(HardwareTelemetry telemetry) =>
+        new(
+            ActiveThermalStatus: CpuTelemetryReader.HasActiveThermalStatus(telemetry.CpuThrottleReasons),
+            EffectiveThermalLimitC: telemetry.CpuTjMaxCelsius);
+
+    /// <summary>
+    /// Resolves the package temperature for Software demand. Uses a bounded last-valid grace
+    /// window on temporary loss, then restores factory Auto until reliable telemetry returns.
+    /// </summary>
+    private bool TryResolveSoftwareCpuTemperature(
+        HardwareTelemetry telemetry,
+        long nowMs,
+        out int cpuTempC,
+        out bool usedLastValidGrace)
+    {
+        usedLastValidGrace = false;
+        if (FanCurveProfile.ValidTemperatures(telemetry.CpuTemp, telemetry.GpuTemp))
+        {
+            _lastValidSoftwareCpuTempC = telemetry.CpuTemp;
+            _lastValidSoftwareCpuTempMs = nowMs;
+            if (_softwareAwaitingTelemetryRecovery)
+            {
+                _softwareCpuTempFilter.Reset();
+                _fanFollower.Reset();
+                _softwareAwaitingTelemetryRecovery = false;
+                AppLogger.Log("Software fans: CPU temperature restored; resuming Software control.");
+            }
+
+            cpuTempC = telemetry.CpuTemp;
+            return true;
+        }
+
+        if (_lastValidSoftwareCpuTempC is int lastValid
+            && _lastValidSoftwareCpuTempMs > 0
+            && nowMs - _lastValidSoftwareCpuTempMs <= SoftwareCpuTempGraceMilliseconds)
+        {
+            cpuTempC = lastValid;
+            usedLastValidGrace = true;
+            return true;
+        }
+
+        RelinquishSoftwareFansForMissingCpuTemperature();
+        cpuTempC = 0;
+        return false;
+    }
+
+    private void RelinquishSoftwareFansForMissingCpuTemperature()
+    {
+        if (_softwareAwaitingTelemetryRecovery)
+        {
+            if (_fanControllerState != FanControllerState.WriteFailed)
+                _fanControllerState = FanControllerState.FirmwareAuto;
+            return;
+        }
+
+        AppLogger.Log("Software fans: CPU temperature unavailable past grace; restoring Auto.");
+        ReleaseCustomFans();
+        _softwareCpuTempFilter.Reset();
+        _lastValidSoftwareCpuTempC = null;
+        _lastValidSoftwareCpuTempMs = 0;
+        _softwareAwaitingTelemetryRecovery = true;
+        if (_fanControllerState != FanControllerState.WriteFailed)
+            _fanControllerState = FanControllerState.FirmwareAuto;
+        UpdateFanDemand();
     }
 }
