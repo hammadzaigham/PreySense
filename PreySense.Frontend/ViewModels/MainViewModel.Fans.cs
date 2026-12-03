@@ -918,6 +918,9 @@ public partial class MainViewModel
             return true;
         }
 
+        // Invalid CPU: drop mid-recovery progress so a later single tick cannot reclaim alone.
+        _softwareRecoveryValidSamples = 0;
+
         if (_lastValidSoftwareCpuTempC is int lastValid
             && _lastValidSoftwareCpuTempMs > 0
             && nowMs - _lastValidSoftwareCpuTempMs <= SoftwareCpuTempGraceMilliseconds)
@@ -957,19 +960,23 @@ public partial class MainViewModel
         if (!_softwareAwaitingTelemetryRecovery)
             return true;
 
-        if (!_softwareAutoRestoreConfirmed)
-            RelinquishSoftwareFansForMissingTelemetry("retry Auto restoration", nowMs);
-
         if (usedCpuGrace || gpuPolicyBeforeGrace == SoftwareGpuThermalPolicy.ActiveSensorFailed)
         {
             _softwareRecoveryValidSamples = 0;
+            if (!_softwareAutoRestoreConfirmed)
+                RelinquishSoftwareFansForMissingTelemetry("retry Auto restoration", nowMs);
             return false;
         }
 
         _softwareRecoveryValidSamples++;
         if (_softwareRecoveryValidSamples < SoftwareRecoveryRequiredSamples)
+        {
+            if (!_softwareAutoRestoreConfirmed)
+                RelinquishSoftwareFansForMissingTelemetry("retry Auto restoration", nowMs);
             return false;
+        }
 
+        // Reclaim this tick — do not write Auto immediately before resuming Software control.
         _softwareCpuTempFilter.Reset();
         _fanFollower.Reset();
         _softwareAwaitingTelemetryRecovery = false;

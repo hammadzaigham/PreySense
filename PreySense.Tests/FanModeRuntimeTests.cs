@@ -280,6 +280,42 @@ public class FanModeRuntimeTests
     }
 
     [TestMethod]
+    public void RecoverySampleCount_ResetsWhenCpuGoesInvalidPastGrace()
+    {
+        var hardware = new RecordingFans();
+        var vm = Create(hardware);
+        Select(vm, FanControlMode.Custom);
+        var sample = hardware.GetCurrentTelemetry();
+        Run(vm, "ProcessFanCurves", sample);
+
+        Set(vm, "_lastValidSoftwareCpuTempMs", Environment.TickCount64 - 5_000);
+        Run(vm, "ProcessFanCurves", sample with { CpuTemp = -1, GpuTemp = -1 });
+        Assert.AreEqual(FanControllerState.FirmwareAuto, vm.GetFanControlDiagnostics().State);
+
+        // Two valid recovery ticks, then a past-grace invalid stall that never reaches TryAdvance.
+        Run(vm, "ProcessFanCurves", sample);
+        Run(vm, "ProcessFanCurves", sample);
+        Assert.AreEqual(2, (int)typeof(MainViewModel)
+            .GetField("_softwareRecoveryValidSamples", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(vm)!);
+
+        Set(vm, "_lastValidSoftwareCpuTempMs", Environment.TickCount64 - 5_000);
+        Run(vm, "ProcessFanCurves", sample with { CpuTemp = -1, GpuTemp = -1 });
+        Assert.AreEqual(0, (int)typeof(MainViewModel)
+            .GetField("_softwareRecoveryValidSamples", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(vm)!);
+
+        // A single valid tick after the stall must not reclaim alone.
+        hardware.Calls.Clear();
+        Run(vm, "ProcessFanCurves", sample);
+        Assert.AreEqual(FanControllerState.FirmwareAuto, vm.GetFanControlDiagnostics().State);
+        Assert.AreEqual(1, (int)typeof(MainViewModel)
+            .GetField("_softwareRecoveryValidSamples", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(vm)!);
+        Assert.HasCount(0, hardware.Calls);
+    }
+
+    [TestMethod]
     public void DiagnosticsAreCachedAndReportAutoWithoutSoftwareStages()
     {
         var hardware = new RecordingFans();
