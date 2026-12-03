@@ -42,6 +42,12 @@ public class CompassFanCaptureTests
         var stages = CompassFanReference.DecodeTable(capture.AsSpan(0, 110));
         var bundled = CompassFanReference.Tables[CompassFanReference.FactorySlotForMode((byte)mode)];
         CollectionAssert.AreEqual(bundled.ToArray(), stages.ToArray());
+        CollectionAssert.AreEqual(capture[..110], CompassFanTableCompiler.Compile(bundled));
+        Assert.IsTrue(CompassFanTableCompiler.MatchesFactorySnapshot(capture, (byte)mode));
+        Assert.IsFalse(CompassFanTableCompiler.MatchesFactorySnapshot(capture, mode == 4 ? (byte)5 : (byte)4));
+        byte[] paddedDifferently = capture.ToArray();
+        paddedDifferently[^1] = 1;
+        Assert.IsFalse(CompassFanTableCompiler.MatchesFactorySnapshot(paddedDifferently, (byte)mode));
         Assert.AreEqual(cpuMax, stages.Max(stage => stage.CpuTargetRpm));
         Assert.AreEqual(gpuMax, stages.Max(stage => stage.GpuTargetRpm));
         if (mode != 0x04) return;
@@ -55,6 +61,7 @@ public class CompassFanCaptureTests
         VerifyTransaction(capture, address);
         capture[address - 0x0800] = proposed;
         Assert.IsFalse(CompassFanReference.TryPlanPerformanceCpuProbe(capture, (byte)mode, 5, out _, out _, out _));
+        Assert.IsFalse(CompassFanTableCompiler.MatchesFactorySnapshot(capture, (byte)mode));
     }
 
     private static void VerifyTransaction(byte[] baseline, ushort address)

@@ -34,6 +34,53 @@ public class CompassFanReferenceTests
     }
 
     [TestMethod]
+    public void NormalCoolingCanAdvanceCpuWhileRetreatingGpuUsingIndependentCounters()
+    {
+        var performance = CompassFanReference.Tables[CompassFanReference.FactorySlotForMode(0x04)];
+        var cpu = new CompassFanTransition.FanState(1, 10, 0);
+        var gpu = new CompassFanTransition.FanState(7, 0, 5);
+
+        Assert.AreEqual(new CompassFanTransition.CoolingTargets(2, 6, 1900, 2700),
+            CompassFanTransition.Evaluate(performance, cpu, gpu, 55, 64));
+        Assert.AreEqual(new CompassFanTransition.CoolingTargets(1, 6, 1750, 2700),
+            CompassFanTransition.Evaluate(performance, cpu with { RiseCount = 9 }, gpu, 55, 64));
+        Assert.AreEqual(new CompassFanTransition.CoolingTargets(2, 7, 1900, 3050),
+            CompassFanTransition.Evaluate(performance, cpu, gpu with { FallCount = 4 }, 55, 64));
+    }
+
+    [TestMethod]
+    public void OfflineCompilerPreservesBothFanTargetsWithoutTreatingFactoryCeilingAsEncodingLimit()
+    {
+        var table = CompassFanReference.Tables[CompassFanReference.FactorySlotForMode(0x04)].ToArray();
+        table[5] = table[5] with { CpuTargetRpm = 5000, GpuTargetRpm = 4800 };
+        byte[] encoded = CompassFanTableCompiler.Compile(table);
+
+        CollectionAssert.AreEqual(new byte[] { 0x13, 0x88, 0x12, 0xC0 }, encoded[56..60]);
+        CollectionAssert.AreEqual(table, CompassFanReference.DecodeTable(encoded).ToArray());
+    }
+
+    [TestMethod]
+    public void OfflineCompilerRejectsValuesThatCannotBeRepresented()
+    {
+        var table = CompassFanReference.Tables[0].ToArray();
+        var baseline = table[5];
+        Assert.Throws<ArgumentException>(() => CompassFanTableCompiler.Compile(table[..^1]));
+        foreach (var invalid in new[]
+        {
+            baseline with { Index = 4 },
+            baseline with { TransitionCounter = 256 },
+            baseline with { CpuRise = 128 },
+            baseline with { GpuFall = -1 },
+            baseline with { CpuTargetRpm = -1 },
+            baseline with { GpuTargetRpm = 65536 },
+        })
+        {
+            table[5] = invalid;
+            Assert.Throws<ArgumentException>(() => CompassFanTableCompiler.Compile(table));
+        }
+    }
+
+    [TestMethod]
     [DataRow("Predator PHN16-71", "V1.20", "1.05", true)]
     [DataRow("PHN16-71", "1.20", "1.5", true)]
     [DataRow("Predator PHN16S-71", "V1.20", "1.05", false)]

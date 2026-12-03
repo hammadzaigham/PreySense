@@ -39,18 +39,8 @@ public static class CompassFanReference
         original = proposed = 0;
         const int stage = 5;
         const int lowByteOffset = stage * RecordSize + 7;
-        if (mode != 0x04 || cpuStage != stage || baseline.Length != 132 ||
-            baseline[TableSizeBytes..].IndexOfAnyExcept((byte)0) >= 0)
+        if (mode != 0x04 || cpuStage != stage || !CompassFanTableCompiler.MatchesFactorySnapshot(baseline, mode))
             return false;
-        try
-        {
-            if (!DecodeTable(baseline[..TableSizeBytes]).SequenceEqual(Tables[FactorySlotForMode(mode)]))
-                return false;
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
 
         address = 0x0800 + lowByteOffset;
         original = baseline[lowByteOffset];
