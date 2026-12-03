@@ -9,3 +9,18 @@ Codex and Cursor share [PreySense-Diagnostics](https://github.com/hammadzaigham/
 5. Post the package link with `gh issue comment <issue> -R hammadzaigham/PreySense --body-file <file>`. Include the hardware and firmware prerequisites, exact command, expected outputs, what the tester should return after reviewing it, and the distinction between verified behavior and the hypothesis being tested. For a write probe, include safe skip and recovery instructions. Record the comment URL and public download URL.
 
 Diagnostic tags and assets belong in the diagnostics repository. Stable PreySense releases, tags, assets, and updater metadata stay separate. Keep issues open until the reporter confirms resolution.
+
+## GitHub Comment & Release Notes Authoring Precaution
+
+PowerShell double-quoted here-strings (`@" ... "@`) interpret backticks (`` ` ``) as escape sequences (turning `` `n ``, `` `f ``, `` `b ``, `` `t ``, and inline code spans into control characters and malformed Markdown).
+
+To prevent corrupted comments or release notes:
+
+1. **Always author GitHub comments and release notes using either**:
+   - A literal UTF-8 Markdown file written directly (e.g., via file write tools, passed to `gh issue comment --body-file`, `gh release create --notes-file`, or `gh api --method PATCH ... -F body=@<file>`), **or**
+   - A **single-quoted** PowerShell here-string (`@' ... '@`) written with UTF-8 encoding.
+   - Never use double-quoted PowerShell here-strings (`@" ... "@`) for Markdown containing backticks or code fences.
+2. **Always verify the published text through the GitHub API immediately after posting or editing**:
+   - Fetch the live body via `gh api repos/<owner>/<repo>/issues/comments/<id> --jq .body` (or `releases/tags/<tag>`).
+   - Confirm zero unexpected ASCII control characters (`[\x00-\x08\x0B\x0C\x0E-\x1F]`) and intact inline code spans, links, and fenced code blocks.
+   - If formatting issues are found, **edit the existing comment/release in place** rather than creating duplicate comments or re-uploading unchanged ZIP assets.
