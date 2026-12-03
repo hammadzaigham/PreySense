@@ -1,10 +1,18 @@
 <#
 .SYNOPSIS
     Captures high-resolution PNG screenshot of PreySense windows using native GDI and PrintWindow.
+.PARAMETER Hwnd
+    Exact HWND to capture.
 .PARAMETER WindowTitle
     Filter for specific window (default: 'PreySense', or '*' for all).
+.PARAMETER ProcessId
+    Optional PID to scope window discovery.
 .PARAMETER OutputPath
     Custom path to save the screenshot.
+.PARAMETER Retries
+    Bounded PrintWindow retries when waiting for surface render (default: 3).
+.PARAMETER AllowForegroundFallback
+    If PrintWindow returns a uniform image after retries, temporarily raise/focus the target window for CopyFromScreen and restore focus/topmost afterward.
 .PARAMETER Open
     Open the image in default image viewer after capturing.
 #>
@@ -12,112 +20,183 @@
 param(
     [long]$Hwnd = 0,
     [string]$WindowTitle = "PreySense",
+    [uint32]$ProcessId = 0,
     [string]$OutputPath,
+    [ValidateRange(1, 10)][int]$Retries = 3,
+    [switch]$AllowForegroundFallback,
     [switch]$Open
 )
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\Init-Tools.ps1"
+[PreySense.TestTools.WindowHelper]::EnsureDpiAware()
 
-$capturesDir = "$PSScriptRoot\..\.artifacts\dev\captures"
-if (-not (Test-Path $capturesDir)) {
+$capturesDir = [IO.Path]::GetFullPath("$PSScriptRoot\..\.artifacts\dev\captures")
+if (-not (Test-Path -LiteralPath $capturesDir)) {
     New-Item -ItemType Directory -Path $capturesDir -Force | Out-Null
+}
+
+function Test-BitmapHasVisiblePixels([System.Drawing.Bitmap]$image) {
+    if ($image.Width -le 0 -or $image.Height -le 0) { return $false }
+    $first = $image.GetPixel(0, 0).ToArgb()
+    $stepY = [Math]::Max(1, [int]($image.Height / 40))
+    $stepX = [Math]::Max(1, [int]($image.Width / 40))
+    for ($y = 0; $y -lt $image.Height; $y += $stepY) {
+        for ($x = 0; $x -lt $image.Width; $x += $stepX) {
+            if ($image.GetPixel($x, $y).ToArgb() -ne $first) { return $true }
+        }
+    }
+    return $false
 }
 
 $wins = [System.Collections.Generic.List[PreySense.TestTools.WindowInfo]]::new()
 if ($Hwnd -ne 0) {
     $info = [PreySense.TestTools.WindowHelper]::GetWindowInfo([IntPtr]$Hwnd)
-    if ($info) {
+    if ($info -and ($ProcessId -eq 0 -or $info.ProcessId -eq $ProcessId)) {
         $wins.Add($info)
     }
 } else {
-    $found = [PreySense.TestTools.WindowHelper]::FindPreySenseWindows($WindowTitle)
-    if ($found.Count -eq 0 -and $WindowTitle -ne "*") {
-        $found = [PreySense.TestTools.WindowHelper]::FindPreySenseWindows("*")
+    $found = if ($ProcessId -ne 0) {
+        [PreySense.TestTools.WindowHelper]::FindWindows($ProcessId, $WindowTitle)
+    } else {
+        [PreySense.TestTools.WindowHelper]::FindPreySenseWindows($WindowTitle)
     }
-    foreach ($w in $found) { $wins.Add($w) }
+    foreach ($w in $found) {
+        if ($w.IsVisible -and -not $w.IsMinimized -and -not $w.IsOffScreen -and $w.Width -gt 50 -and $w.Height -gt 50) {
+            $wins.Add($w)
+        }
+    }
 }
 
 if ($wins.Count -eq 0) {
-    Write-Warning "No capture-ready PreySense windows found. Launch it with: .\test_tools\Restart-PreySense.ps1"
-    return
+    $scope = if ($Hwnd -ne 0) { "HWND $Hwnd" } else { "title '$WindowTitle'" }
+    throw "No capture-ready PreySense windows found for $scope."
+}
+
+if ($OutputPath -and $wins.Count -gt 1) {
+    throw "OutputPath '$OutputPath' cannot be used when $($wins.Count) windows matched. Narrow by -Hwnd or -ProcessId."
 }
 
 $results = [System.Collections.Generic.List[PSCustomObject]]::new()
+$seenPaths = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 
 foreach ($w in $wins) {
+    if ($w.IsHung) {
+        throw "Target window '$($w.Title)' (HWND $($w.HWnd)) is unresponsive."
+    }
+
     $cleanTitle = if ($w.Title) { ($w.Title -replace '[^a-zA-Z0-9_\-]', '_') } else { "PreySense_Window" }
-    $timestamp = (Get-Date).ToString("yyyyMMdd_HHmmss")
-    $targetFile = if ($OutputPath) { $OutputPath } else { "$capturesDir\${cleanTitle}_${timestamp}.png" }
-    $latestFile = "$capturesDir\latest.png"
+    $timestamp = (Get-Date).ToString("yyyyMMdd_HHmmss_fff")
+    $targetFile = if ($OutputPath) {
+        [IO.Path]::GetFullPath($OutputPath)
+    } else {
+        Join-Path $capturesDir "${cleanTitle}_${timestamp}_$($w.HWnd.ToInt64()).png"
+    }
+    if (-not $seenPaths.Add($targetFile)) {
+        throw "Duplicate capture output path detected: '$targetFile'."
+    }
+    $targetDir = Split-Path -Parent $targetFile
+    if (-not (Test-Path -LiteralPath $targetDir)) {
+        New-Item -ItemType Directory -Path $targetDir -Force | Out-Null
+    }
+    $latestFile = Join-Path $capturesDir "latest.png"
 
     Write-Host "[*] Capturing HWND $($w.HWnd) ('$($w.Title)')..." -ForegroundColor Gray
     $capWidth = 0
     $capHeight = 0
     $shadow = New-Object 'PreySense.TestTools.WindowHelper+ShadowInsets'
-    $hBmp = [PreySense.TestTools.WindowHelper]::CaptureHBitmap($w.HWnd, [ref]$capWidth, [ref]$capHeight, [ref]$shadow)
+    $capturedOk = $false
+    $captureMethod = 'PrintWindow'
 
-    if ($hBmp -ne [IntPtr]::Zero) {
+    for ($attempt = 1; $attempt -le $Retries; $attempt++) {
+        $hBmp = [PreySense.TestTools.WindowHelper]::CaptureHBitmap($w.HWnd, [ref]$capWidth, [ref]$capHeight, [ref]$shadow)
+        if ($hBmp -eq [IntPtr]::Zero) {
+            if ($attempt -lt $Retries) { Start-Sleep -Milliseconds 150 }
+            continue
+        }
+
         try {
             $bmp = [System.Drawing.Image]::FromHbitmap($hBmp)
             try {
-                function HasVisiblePixels([System.Drawing.Bitmap]$image) {
-                    $first = $image.GetPixel(0, 0).ToArgb()
-                    for ($y = 0; $y -lt $image.Height; $y += 3) {
-                        for ($x = 0; $x -lt $image.Width; $x += 3) {
-                            if ($image.GetPixel($x, $y).ToArgb() -ne $first) { return $true }
+                if (Test-BitmapHasVisiblePixels $bmp) {
+                    $bmp.Save($targetFile, [System.Drawing.Imaging.ImageFormat]::Png)
+                    $capturedOk = $true
+                    break
+                }
+
+                if ($attempt -eq $Retries -and $AllowForegroundFallback) {
+                    $prevFg = [PreySense.TestTools.WindowHelper]::GetForegroundWindow()
+                    $wasTopmost = [PreySense.TestTools.WindowHelper]::IsTopmost($w.HWnd)
+                    try {
+                        if (-not $wasTopmost) {
+                            [void][PreySense.TestTools.WindowHelper]::SetTestTopmost($w.HWnd, $true)
+                        }
+                        [void][PreySense.TestTools.WindowHelper]::FocusWindow($w.HWnd)
+                        Start-Sleep -Milliseconds 120
+                        $refreshed = [PreySense.TestTools.WindowHelper]::GetWindowInfo($w.HWnd)
+                        if (-not $refreshed -or -not $refreshed.IsVisible -or $refreshed.IsMinimized -or $refreshed.IsOffScreen -or
+                            [PreySense.TestTools.WindowHelper]::GetForegroundWindow() -ne $w.HWnd) {
+                            throw 'Foreground fallback failed: target window could not become visible and foreground.'
+                        }
+                        $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+                        try {
+                            $graphics.CopyFromScreen($refreshed.Left + $shadow.Left, $refreshed.Top + $shadow.Top, 0, 0, $bmp.Size)
+                        } finally {
+                            $graphics.Dispose()
+                        }
+                        if ([PreySense.TestTools.WindowHelper]::GetForegroundWindow() -ne $w.HWnd -or -not (Test-BitmapHasVisiblePixels $bmp)) {
+                            throw 'Foreground capture did not produce usable window pixels.'
+                        }
+                        $bmp.Save($targetFile, [System.Drawing.Imaging.ImageFormat]::Png)
+                        $captureMethod = 'ForegroundScreen'
+                        $capturedOk = $true
+                        break
+                    } finally {
+                        if (-not $wasTopmost) {
+                            [void][PreySense.TestTools.WindowHelper]::SetTestTopmost($w.HWnd, $false)
+                        }
+                        if ($prevFg -ne [IntPtr]::Zero -and $prevFg -ne $w.HWnd) {
+                            [void][PreySense.TestTools.WindowHelper]::SetForegroundWindow($prevFg)
                         }
                     }
-                    return $false
                 }
-                $captureMethod = 'PrintWindow'
-                if (!(HasVisiblePixels $bmp)) {
-                    # Never capture an unrelated foreground window that might contain secrets.
-                    if (!$w.IsVisible -or $w.IsMinimized -or $w.IsOffScreen -or
-                        [PreySense.TestTools.WindowHelper]::GetForegroundWindow() -ne $w.HWnd) {
-                        throw 'PrintWindow returned a uniform image. Screen capture requires the target window to be visible and foreground.'
-                    }
-                    $graphics = [System.Drawing.Graphics]::FromImage($bmp)
-                    try {
-                        $graphics.CopyFromScreen($w.Left + $shadow.Left, $w.Top + $shadow.Top, 0, 0, $bmp.Size)
-                    } finally { $graphics.Dispose() }
-                    if ([PreySense.TestTools.WindowHelper]::GetForegroundWindow() -ne $w.HWnd -or !(HasVisiblePixels $bmp)) {
-                        throw 'Foreground capture did not produce usable window pixels.'
-                    }
-                    $captureMethod = 'ForegroundScreen'
-                }
-                $bmp.Save($targetFile, [System.Drawing.Imaging.ImageFormat]::Png)
-            } finally { $bmp.Dispose() }
-            Copy-Item -Path $targetFile -Destination $latestFile -Force
+            } finally {
+                $bmp.Dispose()
+            }
         } finally {
             [PreySense.TestTools.WindowHelper]::DeleteObject($hBmp) | Out-Null
         }
 
-        $fileUri = (Resolve-Path $targetFile).Path -replace '\\', '/'
-        Write-Host "[OK] Screenshot saved successfully!" -ForegroundColor Green
-        Write-Host "     Path: file:///$fileUri" -ForegroundColor White
-        Write-Host "     Size: ${capWidth}x${capHeight} (shadow L$($shadow.Left) T$($shadow.Top) R$($shadow.Right) B$($shadow.Bottom) cropped)" -ForegroundColor White
-
-        if ($Open) {
-            Invoke-Item $targetFile
+        if (-not $capturedOk -and $attempt -lt $Retries) {
+            Start-Sleep -Milliseconds 150
         }
-
-        $results.Add([PSCustomObject]@{
-            HWnd         = $w.HWnd
-            Title        = $w.Title
-            FilePath     = $targetFile
-            FileUri      = "file:///$fileUri"
-            Width        = $capWidth
-            Height       = $capHeight
-            Method       = $captureMethod
-            ShadowLeft   = $shadow.Left
-            ShadowTop    = $shadow.Top
-            ShadowRight  = $shadow.Right
-            ShadowBottom = $shadow.Bottom
-        })
-    } else {
-        Write-Error "Failed to capture window '$($w.Title)' (HWND $($w.HWnd))."
     }
+
+    if (-not $capturedOk) {
+        throw "PrintWindow returned a uniform/blank image for '$($w.Title)' (HWND $($w.HWnd)) after $Retries attempt(s).$(if (-not $AllowForegroundFallback) { ' Re-run with -AllowForegroundFallback if needed.' })"
+    }
+
+    Copy-Item -Path $targetFile -Destination $latestFile -Force
+    $fileUri = (Resolve-Path -LiteralPath $targetFile).Path -replace '\\', '/'
+    Write-Host "[OK] Screenshot saved ($captureMethod): file:///$fileUri (${capWidth}x${capHeight})" -ForegroundColor Green
+
+    if ($Open) {
+        Invoke-Item $targetFile
+    }
+
+    $results.Add([PSCustomObject]@{
+        HWnd         = $w.HWnd
+        Title        = $w.Title
+        FilePath     = $targetFile
+        FileUri      = "file:///$fileUri"
+        Width        = $capWidth
+        Height       = $capHeight
+        Method       = $captureMethod
+        ShadowLeft   = $shadow.Left
+        ShadowTop    = $shadow.Top
+        ShadowRight  = $shadow.Right
+        ShadowBottom = $shadow.Bottom
+    })
 }
 
 return $results
