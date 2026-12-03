@@ -132,10 +132,10 @@ namespace PreySense.Frontend.Services
 
         private (int? Temperature, ulong? ThrottleReasons) ReadCpuThermal(bool temperature, bool throttleReasons)
         {
-            int? ecTemp = temperature ? GetCycleEcThermal()?.CpuTempC : null;
+            // Read package temperature and throttling together. Query EC only when the package temperature is unavailable.
             var package = PreySense.Core.Hardware.CpuDriverRuntime.Telemetry
-                ?.ReadPackageThermal(temperature && !ecTemp.HasValue, throttleReasons) ?? default;
-            return (ecTemp ?? package.Temperature, package.ThrottleReasons);
+                ?.ReadPackageThermal(temperature, throttleReasons) ?? default;
+            return (package.Temperature ?? (temperature ? GetCycleEcThermal()?.CpuTempC : null), package.ThrottleReasons);
         }
 
         float? ITelemetrySources.ReadCpuVoltage() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadCoreVoltageVid();
