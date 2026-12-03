@@ -13,7 +13,10 @@ public static class CompassFanValidation
     private const byte PerformanceSlot = 2;
     private const byte CpuStage = 5;
 
-    public static int Run(string reportPath)
+    private sealed record RecoveryJournal(FanReferenceIdentity Signature, byte Mode, ushort Chip,
+        ushort Address, byte Original, byte Proposed, string Baseline);
+
+    public static int Run(string reportPath, string? recoverFrom = null)
     {
         var samples = new List<object>();
         var writes = new List<object>();
@@ -29,7 +32,7 @@ public static class CompassFanValidation
         report.Flush();
         if (result.Restored && File.Exists(journalPath))
             File.Delete(journalPath);
-        return result.WriteVerified && result.SamplingCompleted && result.Restored ? 0 : 1;
+        return result.Restored && (recoverFrom is not null || result.WriteVerified && result.SamplingCompleted) ? 0 : 1;
 
         CompassFanProbeTransaction.Result Execute()
         {
@@ -87,18 +90,21 @@ public static class CompassFanValidation
             bool Sample(string phase)
             {
                 bool ac = wmi.TryGetPowerStatus(out bool onAc, out _) && onAc;
-                int cpu = wmi.CpuTemp, gpu = wmi.GpuTemp;
-                bool tach = EcDiagnosticsReader.TryReadFanRpmsEram(backend, signature.Model, out int cpuRpm, out int gpuRpm);
-                samples.Add(new { phase, ac, cpu, gpu, cpuRpm, gpuRpm, tach });
+                EcDiagnosticsReader.TryReadThermalTelemetryEram(backend, signature.Model, out var thermal);
+                int wmiCpu = wmi.CpuTemp, wmiGpu = wmi.GpuTemp;
+                int? cpu = SelectTemperature(wmiCpu, thermal.CpuTempC);
+                int? gpu = SelectTemperature(wmiGpu, thermal.GpuTempC);
+                int? cpuRpm = thermal.CpuRpm, gpuRpm = thermal.GpuRpm;
+                samples.Add(new { phase, ac, cpu, gpu, wmiCpu, wmiGpu, thermal, cpuRpm, gpuRpm });
                 if (!ac) return Fail($"{phase}: AC power did not verify.");
-                if (cpu is <= 0 or >= 75 || gpu is <= 0 or >= 75)
+                if (cpu is null or >= 75 || gpu is null or >= 75)
                     return Fail($"{phase}: missing or out-of-range temperature.");
-                if (!tach || cpuRpm is <= 0 or >= 10000 || gpuRpm is < 0 or >= 10000)
+                if (cpuRpm is null or <= 0 or >= 10000 || gpuRpm is null or < 0 or >= 10000)
                     return Fail($"{phase}: missing or out-of-range tachometer reading.");
                 return true;
             }
 
-            if (!wmi.BothFansReadBackAuto() || !Sample("baseline"))
+            if (!wmi.BothFansReadBackAuto() || (recoverFrom is null && !Sample("baseline")))
                 return new(false, false, false, "Both fans must be in OEM Auto on AC with valid, cool telemetry.");
 
             bool Write(ushort address, byte value, byte[] expectedTable)
@@ -118,6 +124,7 @@ public static class CompassFanValidation
                 }
                 string detail = "Probe write preconditions failed.";
                 bool success = address == 0x0839 && (value is 0x92 or 0xC4) &&
+                    !OtherControllersRunning() && wmi.BothFansReadBackAuto() &&
                     (!applying || (Sample("prewrite") && wmi.BothFansReadBackAuto())) &&
                     ReadCoherent() is { } fresh && (!applying || fresh.CpuStage == CpuStage) &&
                     fresh.Table.AsSpan().SequenceEqual(expectedTable) &&
@@ -131,6 +138,7 @@ public static class CompassFanValidation
                 var timer = Stopwatch.StartNew();
                 while (timer.Elapsed < TimeSpan.FromSeconds(4))
                 {
+                    if (OtherControllersRunning()) return Fail("Another fan-control application started during sampling.");
                     if (!ReadState(out byte stage)) return false;
                     if (stage != CpuStage) return Fail($"CPU stage changed to {stage} while sampling.");
                     if (!wmi.BothFansReadBackAuto()) return Fail("OEM Auto ownership changed while sampling.");
@@ -140,8 +148,40 @@ public static class CompassFanValidation
                 return true;
             }
 
-            return CompassFanProbeTransaction.Run(ReadCoherent, Write, Observe);
+            if (recoverFrom is null)
+                return CompassFanProbeTransaction.Run(ReadCoherent, Write, Observe);
+
+            try
+            {
+                using var journalStream = File.OpenRead(recoverFrom);
+                if (journalStream.Length > 4096)
+                    return new(false, false, false, "Recovery journal exceeds the expected size.");
+                var journal = JsonSerializer.Deserialize<RecoveryJournal>(journalStream,
+                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                if (journal is null || journal.Signature != signature || journal.Mode != Performance || journal.Chip != Chip)
+                    return new(false, false, false, "Recovery journal hardware identity or mode does not match.");
+                byte[] baseline = Convert.FromHexString(journal.Baseline);
+                if (!CompassFanReference.TryPlanPerformanceCpuProbe(baseline, Performance, CpuStage,
+                    out ushort address, out byte original, out byte proposed) ||
+                    journal.Address != address || journal.Original != original || journal.Proposed != proposed)
+                    return new(false, false, false, "Recovery journal does not describe the known factory mutation.");
+                bool restored = CompassFanProbeTransaction.Restore(ReadCoherent, Write, baseline,
+                    Performance, address, original, proposed);
+                return new(false, false, restored, restored ? "Factory table verified."
+                    : "Current table did not qualify for recovery or exact restoration did not verify.");
+            }
+            catch (Exception ex) when (ex is IOException or JsonException or ArgumentException or FormatException)
+            {
+                return new(false, false, false, $"Could not read the recovery journal: {ex.Message}");
+            }
         }
+    }
+
+    internal static int? SelectTemperature(int wmi, int? ec)
+    {
+        int? validWmi = wmi is > 0 and <= 125 ? wmi : null;
+        int? validEc = ec is > 0 and <= 125 ? ec : null;
+        return validWmi.HasValue && validEc.HasValue ? Math.Max(validWmi.Value, validEc.Value) : validWmi ?? validEc;
     }
 
     private static bool OtherControllersRunning()

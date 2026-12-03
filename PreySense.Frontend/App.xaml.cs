@@ -58,10 +58,11 @@ namespace PreySense.Frontend
                     throw new InvalidOperationException("Extract PreySense Experimental into a separate folder from your stable installation.");
 
                 if (Services.ExperimentalBuild.IsEnabled && e.Args.Length > 0 &&
-                    e.Args[0] == "--validate-compass-ec")
+                    e.Args[0] is "--validate-compass-ec" or "--recover-compass-ec")
                 {
                     ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                    if (e.Args.Length != 2 || e.Args[1] != "--consent")
+                    bool recovery = e.Args[0] == "--recover-compass-ec";
+                    if (e.Args.Length != (recovery ? 3 : 2) || e.Args[1] != "--consent")
                         throw new InvalidOperationException("Read the tester guide and pass --consent to start the direct EC validation.");
                     using var mutex = new Mutex(true, SingleInstanceMutexName, out bool ownsMutex);
                     if (!ownsMutex)
@@ -69,7 +70,7 @@ namespace PreySense.Frontend
                     try
                     {
                         string report = Path.Combine(AppContext.BaseDirectory, $"compass-ec-{Guid.NewGuid():N}.json");
-                        int result = Core.Diagnostics.CompassFanValidation.Run(report);
+                        int result = Core.Diagnostics.CompassFanValidation.Run(report, recovery ? e.Args[2] : null);
                         MessageBox.Show($"Diagnostic results saved to {report}", "PreySense Experimental");
                         Shutdown(result);
                     }

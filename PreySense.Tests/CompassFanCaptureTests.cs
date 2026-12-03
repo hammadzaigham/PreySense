@@ -6,6 +6,17 @@ namespace PreySense.Tests;
 public class CompassFanCaptureTests
 {
     [TestMethod]
+    [DataRow(0, 65, 65)]
+    [DataRow(68, 79, 79)]
+    [DataRow(79, 68, 79)]
+    [DataRow(0, 0, -1)]
+    public void ThermalGateUsesTheHottestValidProvider(int wmi, int ec, int expected)
+    {
+        int? selected = PreySense.Core.Diagnostics.CompassFanValidation.SelectTemperature(wmi, ec);
+        Assert.AreEqual(expected, selected ?? -1);
+    }
+
+    [TestMethod]
     public void MeasuredOemMaxInPerformanceExceedsTerminalFactoryTargets()
     {
         var stages = CompassFanReference.Tables[CompassFanReference.FactorySlotForMode(0x04)];

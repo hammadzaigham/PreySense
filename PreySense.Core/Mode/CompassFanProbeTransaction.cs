@@ -41,14 +41,7 @@ internal static class CompassFanProbeTransaction
         {
             try
             {
-                Snapshot? current = readCoherent();
-                if (Matches(current, baseline))
-                    restored = true;
-                else if (Matches(current, expected))
-                {
-                    writeByte(address, original, expected);
-                    restored = Matches(readCoherent(), baseline);
-                }
+                restored = Restore(readCoherent, writeByte, baseline, initial.Mode, address, original, proposed);
             }
             catch (Exception)
             {
@@ -58,5 +51,19 @@ internal static class CompassFanProbeTransaction
         }
 
         return new(verified, sampled, restored, restored ? detail : detail + " Exact restoration could not be verified.");
+    }
+
+    internal static bool Restore(Func<Snapshot?> readCoherent, Func<ushort, byte, byte[], bool> writeByte,
+        byte[] baseline, byte mode, ushort address, byte original, byte proposed)
+    {
+        Snapshot? current = readCoherent();
+        if (current is null || current.Mode != mode) return false;
+        if (current.Table.AsSpan().SequenceEqual(baseline)) return true;
+        byte[] expected = baseline.ToArray();
+        expected[address - 0x0800] = proposed;
+        if (!current.Table.AsSpan().SequenceEqual(expected)) return false;
+        writeByte(address, original, expected);
+        return readCoherent() is { } restored && restored.Mode == mode &&
+            restored.Table.AsSpan().SequenceEqual(baseline);
     }
 }
