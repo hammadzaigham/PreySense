@@ -217,7 +217,7 @@ namespace PreySense.Frontend.Controls
             double snapped = Math.Round(raw / step, MidpointRounding.AwayFromZero) * step;
             double next = Math.Clamp(snapped, Minimum, Maximum);
             if (Math.Abs(next - oldValue) <= 0.0001) return;
-            SetCurrentValue(ValueProperty, next);
+            SetSliderValueFromCode(next);
             var args = new RoutedPropertyChangedEventArgs<double>(oldValue, next, System.Windows.Controls.Primitives.RangeBase.ValueChangedEvent);
             DraftValueChanged?.Invoke(this, args);
             ValueChanged?.Invoke(this, args);
@@ -277,13 +277,23 @@ namespace PreySense.Frontend.Controls
             set => SetValue(SliderSnapStepProperty, value);
         }
 
+        protected virtual bool IsNumericValueEmpty => false;
+
+        protected virtual bool CanClearNumericInput => false;
+
+        protected virtual void OnNumericInputCleared() { }
+
+        protected void RefreshNumericInputText() => SyncNumericInputText(Value);
+
         private void SyncNumericInputText() => SyncNumericInputText(Value);
 
         private void SyncNumericInputText(double value)
         {
             if (!AllowNumericInput || NumericInputBox == null || NumericInputBox.IsKeyboardFocusWithin)
                 return;
-            NumericInputBox.Text = Math.Round(value).ToString("0", System.Globalization.CultureInfo.CurrentCulture);
+            NumericInputBox.Text = IsNumericValueEmpty
+                ? string.Empty
+                : Math.Round(value).ToString("0", System.Globalization.CultureInfo.CurrentCulture);
         }
 
         /// <summary>
@@ -313,9 +323,18 @@ namespace PreySense.Frontend.Controls
         private void CommitNumericInput()
         {
             if (!AllowNumericInput || NumericInputBox == null) return;
-            if (!int.TryParse(NumericInputBox.Text.Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.CurrentCulture, out int parsed))
+            string trimmed = NumericInputBox.Text.Trim();
+            if (string.IsNullOrEmpty(trimmed) && CanClearNumericInput)
             {
-                NumericInputBox.Text = Math.Round(Value).ToString("0", System.Globalization.CultureInfo.CurrentCulture);
+                NumericInputBox.Text = string.Empty;
+                OnNumericInputCleared();
+                return;
+            }
+            if (!int.TryParse(trimmed, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.CurrentCulture, out int parsed))
+            {
+                NumericInputBox.Text = IsNumericValueEmpty
+                    ? string.Empty
+                    : Math.Round(Value).ToString("0", System.Globalization.CultureInfo.CurrentCulture);
                 return;
             }
             int min = (int)Math.Ceiling(Minimum);
@@ -323,8 +342,9 @@ namespace PreySense.Frontend.Controls
             int clamped = Math.Clamp(parsed, min, max);
             NumericInputBox.Text = clamped.ToString("0", System.Globalization.CultureInfo.CurrentCulture);
             double oldValue = Value;
-            if (Math.Abs(clamped - oldValue) <= 0.0001) return;
-            SetCurrentValue(ValueProperty, (double)clamped);
+            bool wasEmpty = IsNumericValueEmpty;
+            if (!wasEmpty && Math.Abs(clamped - oldValue) <= 0.0001) return;
+            SetSliderValueFromCode(clamped);
             var args = new RoutedPropertyChangedEventArgs<double>(oldValue, clamped, System.Windows.Controls.Primitives.RangeBase.ValueChangedEvent);
             DraftValueChanged?.Invoke(this, args);
             ValueChanged?.Invoke(this, args);
@@ -341,7 +361,9 @@ namespace PreySense.Frontend.Controls
             else if (e.Key == System.Windows.Input.Key.Escape)
             {
                 if (NumericInputBox != null)
-                    NumericInputBox.Text = Math.Round(Value).ToString("0", System.Globalization.CultureInfo.CurrentCulture);
+                    NumericInputBox.Text = IsNumericValueEmpty
+                        ? string.Empty
+                        : Math.Round(Value).ToString("0", System.Globalization.CultureInfo.CurrentCulture);
                 System.Windows.Input.Keyboard.ClearFocus();
                 e.Handled = true;
             }
@@ -353,7 +375,7 @@ namespace PreySense.Frontend.Controls
         private double ApplySliderSnap(double raw)
         {
             if (SliderSnapStep <= 0 || InnerSlider == null) return raw;
-            if (!InnerSlider.IsMouseCaptureWithin && !InnerSlider.IsKeyboardFocusWithin) return raw;
+            if (!InnerSlider.IsMouseCaptureWithin) return raw;
             double snapped = Math.Round(raw / SliderSnapStep, MidpointRounding.AwayFromZero) * SliderSnapStep;
             return Math.Clamp(snapped, Minimum, Maximum);
         }

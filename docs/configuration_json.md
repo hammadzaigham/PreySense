@@ -23,7 +23,7 @@ Other current settings:
 - Unreleased `CustomTheme` objects are discarded. Unsupported overlay theme values fall back to `"MatchApplication"`.
 - Built-in theme selections are preserved as written. Dark is not remapped to Charcoal. Charcoal remains an ordinary selectable theme.
 - Expanded application and overlay theme catalogs, game favorites/store metadata, and related fields are part of the current format rather than historical migration steps.
-- CPU PL1/PL2 sliders use 5–250 W in 1 W steps and extend to show saved values up to 300 W.
+- CPU PL1/PL2 sliders use a 5–250 W configurable range with 5 W drag increments and 1 W keyboard/manual entry; previously saved power requests above 250 W are normalized to 250 W on load while factory calibration readings remain unchanged.
 
 Do not use a newer `preysense.json` with an older PreySense executable that does not understand the current schema.
 
@@ -81,8 +81,8 @@ The five user profiles are `Quiet`, `Eco`, `Balanced`, `Performance` and `Turbo`
 | Profile field | Meaning |
 | --- | --- |
 | `ApplyCpuLimits` | Whether this profile's CPU limits should be applied. |
-| `CpuPl1Watts` | Sustained CPU power selection (5–300 W). |
-| `CpuPl2Watts` | Burst CPU power selection (5–300 W, at least PL1). |
+| `CpuPl1Watts` | Sustained CPU power selection (5–250 W). |
+| `CpuPl2Watts` | Burst CPU power selection (5–250 W, independent of PL1). |
 | `CpuTurboTimeLimitSeconds` | Turbo time-window selection; **449 means Infinite**, not literal seconds. |
 | `CpuBoostMode` | Windows PERFBOOSTMODE, 0–6. |
 | `CpuBoost` | Retained legacy on/off field; `CpuBoostMode` takes priority. |

@@ -59,7 +59,7 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
     private void CaptureStaticCpu()
     {
         var staticLimits = new CpuPowerLimitController(backend).ReadMsrPowerLimits();
-        if (!staticLimits.Success || staticLimits.Pl1Watts < 5 || staticLimits.Pl2Watts < staticLimits.Pl1Watts)
+        if (!staticLimits.Success || staticLimits.Pl1Watts < 5 || staticLimits.Pl2Watts < 5)
             throw new InvalidOperationException("Could not read factory CPU power limits.");
         StaticCpuPl1Watts = staticLimits.Pl1Watts;
         StaticCpuPl2Watts = staticLimits.Pl2Watts;
@@ -121,7 +121,7 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
                     throw new InvalidOperationException($"Could not read CPU limits for {name}.");
                 int pl1 = (int)(pl1Mw / 1000U);
                 int pl2 = (int)(pl2Mw / 1000U);
-                if (pl1 < 5 || pl2 < pl1 || pl2 > 300)
+                if (pl1 < 5 || pl2 < 5)
                     throw new InvalidOperationException($"{name} CPU limits are invalid (PL1={pl1}W, PL2={pl2}W).");
                 int tau = (int)Math.Round(CpuPowerLimitController.DecodeTau(tauEncoded, units));
                 tau = CpuPowerLimitConfiguration.SnapTauSelection(Math.Clamp(tau, 0, CpuPowerLimitConfiguration.InfiniteTauSliderValue));

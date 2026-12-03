@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Threading;
 using PreySense.Core.Configuration;
+using PreySense.Core.Driver;
 using PreySense.Core.Hardware;
 using PreySense.Gpu;
 
@@ -23,8 +24,8 @@ internal static class TuningCommandExecution
         {
             Console.WriteLine(Usage);
             Console.WriteLine("Options:");
-            Console.WriteLine("  --pl1 W                   CPU sustained power limit (5..300 W)");
-            Console.WriteLine("  --pl2 W                   CPU burst power limit (5..300 W, >= PL1)");
+            Console.WriteLine("  --pl1 W                   CPU sustained power limit (5..250 W)");
+            Console.WriteLine("  --pl2 W                   CPU burst power limit (5..250 W)");
             Console.WriteLine("  --tau SECONDS             CPU turbo time limit (0..449 s)");
             Console.WriteLine("  --gpu-power-limit W       GPU runtime power limit");
             Console.WriteLine("  --clear-gpu-power-limit   Clear any active GPU runtime power limit");
@@ -116,8 +117,9 @@ internal static class TuningCommandExecution
             throw new InvalidOperationException("Could not read the current CPU limits.");
         int pl1 = command.Pl1Watts ?? current.Pl1Watts;
         int pl2 = command.Pl2Watts ?? current.Pl2Watts;
-        if (pl1 is < 5 or > 300 || pl2 < pl1 || pl2 > 300)
-            throw new InvalidOperationException("CPU limits must satisfy 5 W ≤ PL1 ≤ PL2 ≤ 300 W.");
+        if (pl1 is < CpuPowerLimitConfiguration.MinPowerLimitWatts or > CpuPowerLimitConfiguration.MaxPowerLimitWatts
+            || pl2 is < CpuPowerLimitConfiguration.MinPowerLimitWatts or > CpuPowerLimitConfiguration.MaxPowerLimitWatts)
+            throw new InvalidOperationException("CPU limits must be between 5 W and 250 W.");
 
         double tau;
         if (command.TauSeconds is int seconds)

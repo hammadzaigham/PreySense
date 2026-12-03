@@ -23,40 +23,77 @@ public class SettingSliderRowResponsivenessTests
     }
 
     [TestMethod]
-    public void CpuPowerSliderPreservesLegacyWattsAndCommitsOnlyAfterDraft()
+    public void CpuPowerSliderUses5To250W_5WDrag_1WKeyboardAndManualEntry()
         => OnSta(() =>
     {
-        var row = new CpuPowerLimitSliderRow();
+        var row = new CpuPowerLimitSliderRow { AllowEmpty = true };
         row.Measure(new Size(420, 100));
         row.Arrange(new Rect(0, 0, 420, 100));
         row.UpdateLayout();
         var inner = (Slider)row.FindName("InnerSlider")!;
+        var numeric = (TextBox)row.FindName("NumericInputBox")!;
         int commits = 0;
         row.WattsCommitted += (_, _) => commits++;
 
         Assert.IsNull(row.Watts);
+        Assert.AreEqual(string.Empty, numeric.Text);
         Assert.AreEqual(5d, inner.Minimum);
         Assert.AreEqual(250d, inner.Maximum);
         Assert.AreEqual(1d, inner.SmallChange);
-        row.Watts = 292;
-        Assert.AreEqual(292d, inner.Maximum);
-        Assert.AreEqual(292d, inner.Value);
-        Assert.AreEqual("292 W", row.ValueText);
+        Assert.AreEqual(5d, inner.LargeChange);
+        Assert.AreEqual(5d, row.SliderSnapStep);
+        Assert.IsTrue(row.AllowNumericInput);
+        Assert.IsTrue(row.ShowStepper);
+        Assert.AreEqual("W", row.Unit);
 
-        inner.RaiseEvent(new RoutedPropertyChangedEventArgs<double>(292, 291, SliderDebounce.DraftValueChangedEvent));
-        Assert.AreEqual("291 W", row.ValueText);
-        Assert.AreEqual(291, row.Watts);
+        // Values above 250 W clamp to 250 W (no expandable 300 W ceiling).
+        row.Watts = 292;
+        Assert.AreEqual(250d, inner.Maximum);
+        Assert.AreEqual(250d, inner.Value);
+        Assert.AreEqual(250, row.Watts);
+        Assert.AreEqual("250", numeric.Text);
+
+        // 1 W draft + committed update.
+        inner.RaiseEvent(new RoutedPropertyChangedEventArgs<double>(250, 249, SliderDebounce.DraftValueChangedEvent));
+        Assert.AreEqual("249", numeric.Text);
+        Assert.AreEqual(249, row.Watts);
         Assert.AreEqual(0, commits);
-        SliderDebounce.QueueChange(inner, 292, 291);
+        SliderDebounce.QueueChange(inner, 250, 249);
         SliderDebounce.Flush(inner);
         Assert.AreEqual(1, commits);
 
-        SliderDebounce.QueueChange(inner, 291, 280);
+        // Arbitrary 1 W manual numeric entry commits cleanly.
+        numeric.Text = "137";
+        numeric.RaiseEvent(new System.Windows.Input.KeyEventArgs(
+            System.Windows.Input.Keyboard.PrimaryDevice,
+            new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("test")),
+            0,
+            System.Windows.Input.Key.Enter)
+        { RoutedEvent = UIElement.KeyDownEvent });
+        Assert.AreEqual(137, row.Watts);
+        Assert.AreEqual(137d, inner.Value);
+        Assert.AreEqual(2, commits);
+
+        // Clearing numeric box preserves nullable/inherited state when AllowEmpty = true.
+        numeric.Text = "";
+        numeric.RaiseEvent(new System.Windows.Input.KeyEventArgs(
+            System.Windows.Input.Keyboard.PrimaryDevice,
+            new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("test")),
+            0,
+            System.Windows.Input.Key.Enter)
+        { RoutedEvent = UIElement.KeyDownEvent });
+        Assert.IsNull(row.Watts);
+        Assert.AreEqual(string.Empty, numeric.Text);
+        Assert.AreEqual(3, commits);
+
+        // Switching profiles cancels stale queued slider edits.
+        SliderDebounce.QueueChange(inner, 137, 180);
         row.Watts = 120;
         SliderDebounce.Flush(inner);
-        Assert.AreEqual(1, commits, "Switching profiles must cancel stale slider edits.");
+        Assert.AreEqual(3, commits, "Switching profiles must cancel stale slider edits.");
         Assert.AreEqual(250d, inner.Maximum);
         Assert.AreEqual(120d, inner.Value);
+        Assert.AreEqual("120", numeric.Text);
     });
 
     [TestMethod]

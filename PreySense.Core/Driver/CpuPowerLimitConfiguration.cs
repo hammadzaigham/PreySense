@@ -113,25 +113,22 @@ namespace PreySense.Core.Driver
         public const int FactoryTurboPl1 = 85;
         public const int FactoryTurboPl2 = 140;
 
-        public const int MaxPowerLimitWatts = 300;
+        public const int MaxPowerLimitWatts = 250;
         public const int MinPowerLimitWatts = 5;
 
-        /// <summary>Clamps PL1 within PreySense's supported configuration envelope.</summary>
+        /// <summary>Clamps PL1 within PreySense's supported configuration envelope (5–250 W).</summary>
         public static int ClampPl1Watts(int pl1Watts) =>
             Math.Clamp(pl1Watts, MinPowerLimitWatts, MaxPowerLimitWatts);
 
-        /// <summary>Clamps PL2 to the envelope only (low-level). Prefer <see cref="ClampPl2ForConfiguration"/> for app policy.</summary>
+        /// <summary>Clamps PL2 independently within PreySense's supported configuration envelope (5–250 W).</summary>
         public static int ClampPl2Watts(int pl2Watts) =>
             Math.Clamp(pl2Watts, MinPowerLimitWatts, MaxPowerLimitWatts);
 
         /// <summary>
-        /// Normal application policy: PL2 is at least PL1 after both are clamped to the envelope.
-        /// Low-level RAPL registers remain independently writable; this is configuration policy only.
+        /// Clamps PL2 within PreySense's supported configuration envelope (5–250 W).
+        /// PL1 and PL2 are configured independently where hardware supports independent limits.
         /// </summary>
-        public static int ClampPl2ForConfiguration(int pl1Watts, int pl2Watts)
-        {
-            int pl1 = ClampPl1Watts(pl1Watts);
-            return Math.Clamp(pl2Watts, pl1, MaxPowerLimitWatts);
-        }
+        public static int ClampPl2ForConfiguration(int pl1Watts, int pl2Watts) =>
+            ClampPl2Watts(pl2Watts);
     }
 }

@@ -40,8 +40,6 @@ public partial class FanCurveWindow
             int gpuTemp = gpuTrigger < DisabledTrigger ? gpuTrigger : -1;
             if (index < stages.Count)
                 points.Add(new(index, cpuTemp, stages[index].CpuTargetRpm, stages[index].GpuTargetRpm, gpuTemp));
-            else if (index < factory.Stages.Count)
-                points.Add(new(-1, cpuTemp, factory.Stages[index].CpuTargetRpm, factory.Stages[index].GpuTargetRpm, gpuTemp));
         }
         return points;
     }
@@ -113,8 +111,13 @@ public partial class FanCurveWindow
     private (int Cpu, int Gpu) NativeMaximumTargets(FactoryFanTable factory)
     {
         var authority = VerifiedFanAuthority;
-        return (authority.SelectableMaxCpuRpm > 0 ? Math.Min(authority.SelectableMaxCpuRpm, factory.MaxCpuRpm) : factory.MaxCpuRpm,
-            authority.SelectableMaxGpuRpm > 0 ? Math.Min(authority.SelectableMaxGpuRpm, factory.MaxGpuRpm) : factory.MaxGpuRpm);
+        int maxCpu = authority.SelectableMaxCpuRpm > 0 ? Math.Min(authority.SelectableMaxCpuRpm, factory.MaxCpuRpm) : factory.MaxCpuRpm;
+        int maxGpu = authority.SelectableMaxGpuRpm > 0 ? Math.Min(authority.SelectableMaxGpuRpm, factory.MaxGpuRpm) : factory.MaxGpuRpm;
+        if (_profile.NativeCustomCpuCeilingRpm is int cpuCeiling)
+            maxCpu = Math.Clamp(cpuCeiling, 0, maxCpu);
+        if (_profile.NativeCustomGpuCeilingRpm is int gpuCeiling)
+            maxGpu = Math.Clamp(gpuCeiling, 0, maxGpu);
+        return (maxCpu, maxGpu);
     }
 
     private static int NativeLevelForTarget(int rpm, int maximum) =>

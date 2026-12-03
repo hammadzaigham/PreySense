@@ -383,16 +383,13 @@ namespace PreySense.Frontend.Views
             RowGpuPowerCap.ValueText = $"{watts} W";
         }
 
-        private (int pl1, int pl2) ReadClampedLimits(bool preferPl2)
+        private (int pl1, int pl2) ReadClampedLimits()
         {
             if (DataContext is not MainViewModel vm)
                 return (10, 10);
 
             int pl1 = vm.LimitPl1ToPlatform(RowPl1.Watts ?? Draft.CpuPl1Watts ?? 10);
-            int pl2 = RowPl2.Watts ?? Draft.CpuPl2Watts ?? pl1;
-            if (preferPl2 && pl2 < pl1)
-                pl1 = vm.LimitPl1ToPlatform(pl2);
-            pl2 = vm.LimitPl2(pl1, pl2);
+            int pl2 = vm.LimitPl2(pl1, RowPl2.Watts ?? Draft.CpuPl2Watts ?? pl1);
             return (pl1, pl2);
         }
 
@@ -424,7 +421,7 @@ namespace PreySense.Frontend.Views
             Draft.CpuPl1Watts = RowPl1.Watts;
             Draft.CpuPl2Watts = RowPl2.Watts;
             if (!Draft.CpuPl1Watts.HasValue || !Draft.CpuPl2Watts.HasValue) return;
-            var (pl1, pl2) = ReadClampedLimits(preferPl2: ReferenceEquals(sender, RowPl2));
+            var (pl1, pl2) = ReadClampedLimits();
             WriteClampedLimitsToEditor(pl1, pl2);
             StoreModeLimits(pl1, pl2);
             Draft.CpuPl1Watts = pl1;
@@ -606,7 +603,7 @@ namespace PreySense.Frontend.Views
 
         private (int Pl1, int Pl2, int Tau) StoreEditorSettings(MainViewModel vm, bool updateActiveValues)
         {
-            var (pl1, pl2) = ReadClampedLimits(preferPl2: false);
+            var (pl1, pl2) = ReadClampedLimits();
             int tau = ReadTauSeconds();
             WriteClampedLimitsToEditor(pl1, pl2);
             StoreModeLimits(pl1, pl2);

@@ -35,8 +35,9 @@ public partial class MainViewModel
         factory ??= new();
         var saved = ProfileForMode(tuning, game.PowerMode);
         if (applyCpu && (
-            game.CpuPl1Watts is not (>= 5 and <= 300) || game.CpuPl2Watts is not (>= 5 and <= 300) ||
-            game.CpuPl2Watts < game.CpuPl1Watts || game.TauSeconds is not (>= 0 and <= 449)))
+            game.CpuPl1Watts is not (>= CpuPowerLimitConfiguration.MinPowerLimitWatts and <= CpuPowerLimitConfiguration.MaxPowerLimitWatts) ||
+            game.CpuPl2Watts is not (>= CpuPowerLimitConfiguration.MinPowerLimitWatts and <= CpuPowerLimitConfiguration.MaxPowerLimitWatts) ||
+            game.TauSeconds is not (>= 0 and <= 449)))
         { status = LocalizationService.Get("CPU_limits_are_out_of_range"); return false; }
         if (applyBoost && game.CpuBoostMode is < 0 or > 6)
         { status = LocalizationService.Get("Choose_a_CPU_boost_option"); return false; }
@@ -46,7 +47,7 @@ public partial class MainViewModel
         int pl1 = (saved.ApplyCpuLimits ? saved.CpuPl1Watts ?? factory.CpuPl1Watts : factory.CpuPl1Watts) ?? 0;
         int pl2 = (saved.ApplyCpuLimits ? saved.CpuPl2Watts ?? factory.CpuPl2Watts : factory.CpuPl2Watts) ?? 0;
         int tau = (saved.ApplyCpuLimits ? saved.TauSeconds ?? factory.TauSeconds : factory.TauSeconds) ?? 0;
-        if (restoreCpu && (pl1 is < 5 or > 300 || pl2 < pl1 || pl2 > 300 || tau is < 0 or > 449))
+        if (restoreCpu && (pl1 is < 5 or > 1000 || pl2 is < 5 or > 1000 || tau is < 0 or > 449))
         { status = LocalizationService.Get("The_saved_CPU_profile_cannot_be_restored"); return false; }
         plan = new(new(game.PowerMode, game.CpuPl1Watts ?? 0, game.CpuPl2Watts ?? 0, game.TauSeconds ?? 0,
                 ApplyCpuLimits: applyCpu,

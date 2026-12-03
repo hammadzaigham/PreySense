@@ -807,7 +807,7 @@ public class SettingsWindowInitializationTests
             {
                 cpuLimits.IsChecked = true;
                 pl1.Watts = 100;
-                pl2.Watts = 275;
+                pl2.Watts = 240;
                 CaptureQuickGaming(window, "GameConfiguration-CpuLimits");
             }
             finally

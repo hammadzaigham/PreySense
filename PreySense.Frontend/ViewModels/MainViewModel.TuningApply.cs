@@ -89,8 +89,11 @@ public partial class MainViewModel
             return new(false, "Invalid power mode.");
         if (!request.ApplyCpuLimits)
             return new(false, "Turn on CPU limits, GPU limits, or CPU boost first.");
+        int maxCpuWatts = request.RestoreMsrToStaticFloor ? 1000 : CpuPowerLimitConfiguration.MaxPowerLimitWatts;
         if (request.ApplyCpuLimits &&
-            (request.Pl1 is < 5 or > 300 || request.Pl2 < request.Pl1 || request.Pl2 > 300 || request.Tau is < 0 or > 449))
+            (request.Pl1 < CpuPowerLimitConfiguration.MinPowerLimitWatts || request.Pl1 > maxCpuWatts
+                || request.Pl2 < CpuPowerLimitConfiguration.MinPowerLimitWatts || request.Pl2 > maxCpuWatts
+                || request.Tau is < 0 or > 449))
             return new(false, "CPU limits are out of range.");
         if (DriverTuningExecutor is not null) return DriverTuningExecutor(request);
         var backend = CpuDriverRuntime.Backend;

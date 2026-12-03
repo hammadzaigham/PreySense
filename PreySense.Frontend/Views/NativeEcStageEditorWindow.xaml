@@ -16,15 +16,15 @@
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <controls:WindowTitleBar Grid.Row="0" Title="{loc:Translate Advanced_Stage_Editor}"/>
-            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ScrollViewer x:Name="EditorScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="{StaticResource WindowContentMargin}">
-                    <Grid Margin="12,0,12,6" TextElement.Foreground="{DynamicResource TextSecondaryBrush}" TextElement.FontSize="{DynamicResource FontSizeCaption}">
+                    <Grid Margin="12,0,12,4" TextElement.Foreground="{DynamicResource TextSecondaryBrush}" TextElement.FontSize="{DynamicResource FontSizeCaption}">
                         <Grid.Resources>
                             <Style x:Key="FanTableGroupHeader" TargetType="Border">
                                 <Setter Property="Background" Value="{DynamicResource ElevatedCardBgBrush}"/>
                                 <Setter Property="CornerRadius" Value="4"/>
-                                <Setter Property="Padding" Value="0,3"/>
-                                <Setter Property="Margin" Value="4,0,4,4"/>
+                                <Setter Property="Padding" Value="0,2"/>
+                                <Setter Property="Margin" Value="4,0,4,2"/>
                             </Style>
                             <Style x:Key="FanTableColumnHeader" TargetType="TextBlock">
                                 <Setter Property="TextAlignment" Value="Right"/>
@@ -64,7 +64,7 @@
                     <ListBox x:Name="NativeStageList"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                              ScrollViewer.VerticalScrollBarVisibility="Disabled"
-                             Margin="0,0,0,8"
+                             Margin="0,0,0,6"
                              Padding="2"
                              Background="{DynamicResource ElevatedCardBgBrush}"
                              BorderBrush="{DynamicResource BorderSubtleBrush}"
@@ -74,8 +74,8 @@
                         <ListBox.ItemContainerStyle>
                             <Style TargetType="ListBoxItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                                <Setter Property="Padding" Value="8,4"/>
-                                <Setter Property="Margin" Value="0,1"/>
+                                <Setter Property="Padding" Value="8,2.5"/>
+                                <Setter Property="Margin" Value="0,0.5"/>
                                 <Setter Property="Background" Value="Transparent"/>
                                 <Setter Property="BorderBrush" Value="Transparent"/>
                                 <Setter Property="BorderThickness" Value="1"/>
@@ -167,19 +167,19 @@
                     <TextBlock x:Name="NativeStageRoleNote"
                                Style="{StaticResource OriginalStatusTextStyle}"
                                TextWrapping="Wrap"
-                               Margin="2,0,2,8"
+                               Margin="2,0,2,4"
                                Visibility="Collapsed"
                                AutomationProperties.AutomationId="Fans.NativeStageRoleNote"/>
                     <UniformGrid Columns="2">
-                        <controls:SettingValueRow x:Name="NativeCpuRiseRow" Title="{loc:Translate Native_Cpu_Rise}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30" Margin="0,0,8,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuRiseRow"/>
-                        <controls:SettingValueRow x:Name="NativeGpuRiseRow" Title="{loc:Translate Native_Gpu_Rise}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30" Margin="8,0,0,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuRiseRow"/>
-                        <controls:SettingValueRow x:Name="NativeCpuFallRow" Title="{loc:Translate Native_Cpu_Fall}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30" Margin="0,0,8,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuFallRow"/>
-                        <controls:SettingValueRow x:Name="NativeGpuFallRow" Title="{loc:Translate Native_Gpu_Fall}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30" Margin="8,0,0,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuFallRow"/>
+                        <controls:SettingValueRow x:Name="NativeCpuRiseRow" Title="{loc:Translate Native_Cpu_Rise}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30" Margin="0,0,8,0" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuRiseRow"/>
+                        <controls:SettingValueRow x:Name="NativeGpuRiseRow" Title="{loc:Translate Native_Gpu_Rise}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30" Margin="8,0,0,0" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuRiseRow"/>
+                        <controls:SettingValueRow x:Name="NativeCpuFallRow" Title="{loc:Translate Native_Cpu_Fall}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30" Margin="0,0,8,0" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuFallRow"/>
+                        <controls:SettingValueRow x:Name="NativeGpuFallRow" Title="{loc:Translate Native_Gpu_Fall}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30" Margin="8,0,0,0" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuFallRow"/>
                         <controls:SettingValueRow x:Name="NativeCpuRpmRow" Title="{loc:Translate Native_Cpu_Rpm}" Minimum="0" Maximum="6800" Unit="RPM" UnitWidth="30" Margin="0,0,8,0" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuRpmRow"/>
                         <controls:SettingValueRow x:Name="NativeGpuRpmRow" Title="{loc:Translate Native_Gpu_Rpm}" Minimum="0" Maximum="6400" Unit="RPM" UnitWidth="30" Margin="8,0,0,0" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuRpmRow"/>
                     </UniformGrid>
-                    <StackPanel Margin="0,8,0,0" ToolTip="{loc:Translate Native_Transition_Delay_Tooltip}">
-                        <Grid Margin="0,0,0,4">
+                    <StackPanel Margin="0,4,0,0" ToolTip="{loc:Translate Native_Transition_Delay_Tooltip}">
+                        <Grid Margin="0,0,0,2">
                             <TextBlock Text="{loc:Translate Native_Transition_Delay}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
                             <TextBlock x:Name="NativeTransitionDelayText" Text="{loc:Translate Off}" Style="{DynamicResource SettingValueStyle}"/>
                         </Grid>

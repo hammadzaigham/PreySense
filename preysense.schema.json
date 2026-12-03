@@ -54,8 +54,8 @@
               "PowerMode": { "type": "integer", "enum": [0, 1, 4, 5, 6], "default": 5 },
               "Enabled": { "type": "boolean", "default": true },
               "ApplyCpuLimits": { "type": "boolean", "default": false },
-              "CpuPl1Watts": { "type": ["integer", "null"], "minimum": 5, "maximum": 300 },
-              "CpuPl2Watts": { "type": ["integer", "null"], "minimum": 5, "maximum": 300 },
+              "CpuPl1Watts": { "type": ["integer", "null"], "minimum": 5, "maximum": 250 },
+              "CpuPl2Watts": { "type": ["integer", "null"], "minimum": 5, "maximum": 250 },
               "TauSeconds": { "type": ["integer", "null"], "minimum": 0, "maximum": 449 },
               "ApplyGpuLimits": { "type": "boolean", "default": false },
               "GpuPowerCapWatts": { "type": ["integer", "null"], "minimum": 5, "maximum": 999 },
@@ -628,7 +628,7 @@
             "null"
           ],
           "minimum": 5,
-          "maximum": 300,
+          "maximum": 250,
           "title": "CPU PL1 Watts",
           "description": "CPU sustained power limit (PL1), in watts. Null means no user value has been saved."
         },
@@ -638,9 +638,9 @@
             "null"
           ],
           "minimum": 5,
-          "maximum": 300,
+          "maximum": 250,
           "title": "CPU PL2 Watts",
-          "description": "CPU short-burst power limit (PL2), in watts; must be at least PL1. Null means no user value has been saved."
+          "description": "CPU short-burst power limit (PL2), in watts. Independent of PL1; null means no user value has been saved."
         },
         "CpuTurboTimeLimitSeconds": {
           "type": [

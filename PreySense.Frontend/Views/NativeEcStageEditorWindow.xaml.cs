@@ -37,31 +37,51 @@ public partial class NativeEcStageEditorWindow : Window
         _layout = layout ?? NativeFanTableLayout.Neo16S;
         _activeStageProvider = activeStageProvider ?? (() => null);
         _stages = stages.Select(s => s.Copy()).ToList();
-        _editableStageCount = _stages.Count;
-        // Include the hardware terminal record (e.g., Stage 11 Custom boost ceiling)
-        // even when _profile.NativeStages stores only the writable cooling stages (0..10).
-        if (factory is not null && _stages.Count < factory.Stages.Count)
+        // Include all hardware stages from the supplied factory table (e.g., Stage 11 Custom boost
+        // ceiling on PHN16S-71) whether the caller passed only writable stages (0..10) or all 12.
+        if (factory is not null)
         {
+            if (_stages.Count > factory.Stages.Count)
+                _stages.RemoveRange(factory.Stages.Count, _stages.Count - factory.Stages.Count);
+
             for (int i = _stages.Count; i < factory.Stages.Count; i++)
             {
                 var fs = factory.Stages[i];
-                bool isTerminal = i == factory.Stages.Count - 1;
                 _stages.Add(new NativeEcStageConfig
                 {
                     CpuRiseC = fs.CpuRiseC,
                     CpuFallC = fs.CpuFallC,
                     GpuRiseC = fs.GpuRiseC,
                     GpuFallC = fs.GpuFallC,
-                    CpuTargetRpm = isTerminal && customCpuCeilingRpm is int cCeil
-                        ? Math.Clamp(cCeil, NativeEcFanTableController.MinSafeCustomCeilingRpm, factory.MaxCpuRpm)
-                        : fs.CpuTargetRpm,
-                    GpuTargetRpm = isTerminal && customGpuCeilingRpm is int gCeil
-                        ? Math.Clamp(gCeil, NativeEcFanTableController.MinSafeCustomCeilingRpm, factory.MaxGpuRpm)
-                        : fs.GpuTargetRpm,
+                    CpuTargetRpm = fs.CpuTargetRpm,
+                    GpuTargetRpm = fs.GpuTargetRpm,
                     TransitionCounter = fs.TransitionCounterRaw,
                     FilterEnabled = fs.FilterFlagRaw != 0
                 });
             }
+
+            bool hasTerminalCeilingStage = factory.Stages.Count > 1 && _layout.HasTerminalCustomCeiling;
+            if (hasTerminalCeilingStage)
+            {
+                var terminal = _stages[^1];
+                terminal.CpuTargetRpm = Math.Clamp(
+                    customCpuCeilingRpm ?? terminal.CpuTargetRpm,
+                    NativeEcFanTableController.MinSafeCustomCeilingRpm,
+                    factory.MaxCpuRpm);
+                terminal.GpuTargetRpm = Math.Clamp(
+                    customGpuCeilingRpm ?? terminal.GpuTargetRpm,
+                    NativeEcFanTableController.MinSafeCustomCeilingRpm,
+                    factory.MaxGpuRpm);
+                _editableStageCount = factory.Stages.Count - 1;
+            }
+            else
+            {
+                _editableStageCount = _stages.Count;
+            }
+        }
+        else
+        {
+            _editableStageCount = _stages.Count;
         }
         if (activeStageProvider is not null)
         {
@@ -148,6 +168,30 @@ public partial class NativeEcStageEditorWindow : Window
         row.IsValueEnabled = editable;
     }
 
+    private (int MaxCpu, int MaxGpu) GetNormalStageCeilings()
+    {
+        int baseMaxCpu = _factory?.MaxCpuRpm ?? 6800;
+        int baseMaxGpu = _factory?.MaxGpuRpm ?? 6400;
+        if (_layout.HasTerminalCustomCeiling && _stages.Count > _editableStageCount)
+        {
+            var terminal = _stages[_editableStageCount];
+            return (Math.Clamp(terminal.CpuTargetRpm, 0, baseMaxCpu),
+                Math.Clamp(terminal.GpuTargetRpm, 0, baseMaxGpu));
+        }
+        return (baseMaxCpu, baseMaxGpu);
+    }
+
+    private void ClampNormalStagesToTerminalCeiling()
+    {
+        if (!_layout.HasTerminalCustomCeiling || _stages.Count <= _editableStageCount) return;
+        var (maxCpu, maxGpu) = GetNormalStageCeilings();
+        for (int i = 0; i < _editableStageCount; i++)
+        {
+            if (_stages[i].CpuTargetRpm > maxCpu) _stages[i].CpuTargetRpm = maxCpu;
+            if (_stages[i].GpuTargetRpm > maxGpu) _stages[i].GpuTargetRpm = maxGpu;
+        }
+    }
+
     private void PopulateFields(int index)
     {
         if (index < 0 || index >= _stages.Count) return;
@@ -155,21 +199,25 @@ public partial class NativeEcStageEditorWindow : Window
         var permissions = GetPermissions(index);
         int baseMaxCpu = _factory?.MaxCpuRpm ?? 6800;
         int baseMaxGpu = _factory?.MaxGpuRpm ?? 6400;
-        int maxCpu = Math.Max(baseMaxCpu, s.CpuTargetRpm);
-        int maxGpu = Math.Max(baseMaxGpu, s.GpuTargetRpm);
-        int minRpm = permissions.IsTerminalCustomCeiling && IsEditable(permissions.CpuTargetRpm)
+        var (normalMaxCpu, normalMaxGpu) = GetNormalStageCeilings();
+        int maxCpu = permissions.IsTerminalCustomCeiling ? baseMaxCpu : normalMaxCpu;
+        int maxGpu = permissions.IsTerminalCustomCeiling ? baseMaxGpu : normalMaxGpu;
+        int minCpuRpm = permissions.IsTerminalCustomCeiling && IsEditable(permissions.CpuTargetRpm)
+            ? NativeEcFanTableController.MinSafeCustomCeilingRpm
+            : 0;
+        int minGpuRpm = permissions.IsTerminalCustomCeiling && IsEditable(permissions.GpuTargetRpm)
             ? NativeEcFanTableController.MinSafeCustomCeilingRpm
             : 0;
         NativeCpuRiseRow.Value = Math.Clamp(s.CpuRiseC, 0, 127);
         NativeCpuFallRow.Value = Math.Clamp(s.CpuFallC, 0, 127);
         NativeGpuRiseRow.Value = Math.Clamp(s.GpuRiseC, 0, 127);
         NativeGpuFallRow.Value = Math.Clamp(s.GpuFallC, 0, 127);
-        NativeCpuRpmRow.Minimum = minRpm;
+        NativeCpuRpmRow.Minimum = minCpuRpm;
         NativeCpuRpmRow.Maximum = maxCpu;
-        NativeCpuRpmRow.Value = Math.Clamp(s.CpuTargetRpm, minRpm, maxCpu);
-        NativeGpuRpmRow.Minimum = minRpm;
+        NativeCpuRpmRow.Value = Math.Clamp(s.CpuTargetRpm, minCpuRpm, maxCpu);
+        NativeGpuRpmRow.Minimum = minGpuRpm;
         NativeGpuRpmRow.Maximum = maxGpu;
-        NativeGpuRpmRow.Value = Math.Clamp(s.GpuTargetRpm, minRpm, maxGpu);
+        NativeGpuRpmRow.Value = Math.Clamp(s.GpuTargetRpm, minGpuRpm, maxGpu);
         int delaySeconds = DecodeDelaySeconds(s.TransitionCounter);
         NativeTransitionDelaySlider.Value = delaySeconds;
         NativeTransitionDelayText.Text = FormatDelaySeconds(delaySeconds);
@@ -226,10 +274,23 @@ public partial class NativeEcStageEditorWindow : Window
             s.GpuRiseC = Math.Clamp((int)Math.Round(NativeGpuRiseRow.Value), 0, 127);
         if (IsEditable(permissions.GpuFall))
             s.GpuFallC = Math.Clamp((int)Math.Round(NativeGpuFallRow.Value), 0, 127);
+        var (normalMaxCpu, normalMaxGpu) = GetNormalStageCeilings();
         if (IsEditable(permissions.CpuTargetRpm))
-            s.CpuTargetRpm = (int)Math.Round(NativeCpuRpmRow.Value);
+        {
+            int rpm = (int)Math.Round(NativeCpuRpmRow.Value);
+            s.CpuTargetRpm = permissions.IsTerminalCustomCeiling && _factory is not null
+                ? Math.Clamp(rpm, NativeEcFanTableController.MinSafeCustomCeilingRpm, _factory.MaxCpuRpm)
+                : Math.Clamp(rpm, 0, normalMaxCpu);
+        }
         if (IsEditable(permissions.GpuTargetRpm))
-            s.GpuTargetRpm = (int)Math.Round(NativeGpuRpmRow.Value);
+        {
+            int rpm = (int)Math.Round(NativeGpuRpmRow.Value);
+            s.GpuTargetRpm = permissions.IsTerminalCustomCeiling && _factory is not null
+                ? Math.Clamp(rpm, NativeEcFanTableController.MinSafeCustomCeilingRpm, _factory.MaxGpuRpm)
+                : Math.Clamp(rpm, 0, normalMaxGpu);
+        }
+        if (permissions.IsTerminalCustomCeiling)
+            ClampNormalStagesToTerminalCeiling();
         if (IsEditable(permissions.TransitionCounter))
             s.TransitionCounter = EncodeDelayCounter((int)Math.Round(NativeTransitionDelaySlider.Value));
         if (s.CpuRiseC != previousCpuRise) AlignStageFilter(idx);
@@ -238,7 +299,8 @@ public partial class NativeEcStageEditorWindow : Window
 
     private void NativeTransitionDelaySlider_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_loading) return;
+        if (_loading || NativeStageList is null || NativeStageList.SelectedIndex < 0) return;
+        if (!IsEditable(GetPermissions(NativeStageList.SelectedIndex).TransitionCounter)) return;
         int seconds = Math.Clamp((int)Math.Round(e.NewValue), 0, 254);
         UpdateTransitionDelayPreview(seconds);
     }
@@ -246,10 +308,14 @@ public partial class NativeEcStageEditorWindow : Window
     private void NativeTransitionDelaySlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         int seconds = Math.Clamp((int)Math.Round(e.NewValue), 0, 254);
-        UpdateTransitionDelayPreview(seconds);
-        if (_loading || NativeStageList is null || NativeStageList.SelectedIndex < 0) return;
+        if (_loading || NativeStageList is null || NativeStageList.SelectedIndex < 0)
+        {
+            UpdateTransitionDelayPreview(seconds);
+            return;
+        }
         int idx = NativeStageList.SelectedIndex;
         if (!IsEditable(GetPermissions(idx).TransitionCounter)) return;
+        UpdateTransitionDelayPreview(seconds);
         _stages[idx].TransitionCounter = EncodeDelayCounter(seconds);
     }
 
@@ -279,7 +345,7 @@ public partial class NativeEcStageEditorWindow : Window
         }
     }
 
-    private void Save_Click(object sender, RoutedEventArgs e)
+    internal void CommitAndSave()
     {
         NativeCpuRiseRow.CommitText();
         NativeCpuFallRow.CommitText();
@@ -298,6 +364,11 @@ public partial class NativeEcStageEditorWindow : Window
                 ? Math.Clamp(terminal.GpuTargetRpm, NativeEcFanTableController.MinSafeCustomCeilingRpm, _factory.MaxGpuRpm)
                 : null;
         }
+    }
+
+    private void Save_Click(object sender, RoutedEventArgs e)
+    {
+        CommitAndSave();
         DialogResult = true;
     }
 }

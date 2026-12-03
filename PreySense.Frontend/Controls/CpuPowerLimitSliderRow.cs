@@ -5,13 +5,21 @@ namespace PreySense.Frontend.Controls;
 
 public sealed class CpuPowerLimitSliderRow : SettingSliderRow
 {
-    private const int PreferredMaximumWatts = 250;
     private bool _loading;
     private int? _watts;
 
     public CpuPowerLimitSliderRow()
     {
-        SmallChange = LargeChange = TickFrequency = SliderSnapStep = 1;
+        Minimum = CpuPowerLimitConfiguration.MinPowerLimitWatts;
+        Maximum = CpuPowerLimitConfiguration.MaxPowerLimitWatts;
+        SmallChange = 1;
+        LargeChange = 5;
+        TickFrequency = 5;
+        SliderSnapStep = 5;
+        StepIncrement = 1;
+        ShowStepper = true;
+        AllowNumericInput = true;
+        Unit = "W";
         IsSnapToTickEnabled = true;
         Watts = null;
         DraftValueChanged += (_, e) => UpdateDraft(e.NewValue);
@@ -27,10 +35,22 @@ public sealed class CpuPowerLimitSliderRow : SettingSliderRow
 
     public bool AllowEmpty { get; set; }
 
+    protected override bool IsNumericValueEmpty => !_watts.HasValue;
+
+    protected override bool CanClearNumericInput => AllowEmpty;
+
+    protected override void OnNumericInputCleared()
+    {
+        if (!AllowEmpty || !_watts.HasValue) return;
+        Watts = null;
+        WattsCommitted?.Invoke(this, System.EventArgs.Empty);
+    }
+
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
         if (e.Handled || e.Key != Key.Delete || !AllowEmpty || !_watts.HasValue) return;
+        if (e.OriginalSource is System.Windows.Controls.TextBox) return;
         Watts = null;
         WattsCommitted?.Invoke(this, System.EventArgs.Empty);
         e.Handled = true;
@@ -44,12 +64,13 @@ public sealed class CpuPowerLimitSliderRow : SettingSliderRow
             _loading = true;
             try
             {
-                _watts = value;
+                int? clamped = value is int raw ? CpuPowerLimitConfiguration.ClampPl1Watts(raw) : null;
+                _watts = clamped;
                 Minimum = CpuPowerLimitConfiguration.MinPowerLimitWatts;
-                Maximum = System.Math.Clamp(value ?? PreferredMaximumWatts,
-                    PreferredMaximumWatts, CpuPowerLimitConfiguration.MaxPowerLimitWatts);
-                SetSliderValueFromCode(value ?? Minimum);
-                ValueText = value is int watts ? $"{watts} W" : "—";
+                Maximum = CpuPowerLimitConfiguration.MaxPowerLimitWatts;
+                SetSliderValueFromCode(clamped ?? Minimum);
+                ValueText = clamped is int watts ? $"{watts} W" : "—";
+                RefreshNumericInputText();
             }
             finally { _loading = false; }
         }
@@ -58,7 +79,8 @@ public sealed class CpuPowerLimitSliderRow : SettingSliderRow
     private void UpdateDraft(double value)
     {
         if (_loading) return;
-        _watts = (int)System.Math.Round(value);
+        _watts = CpuPowerLimitConfiguration.ClampPl1Watts((int)System.Math.Round(value));
         ValueText = $"{_watts} W";
+        RefreshNumericInputText();
     }
 }

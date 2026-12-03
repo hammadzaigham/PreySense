@@ -50,15 +50,14 @@ namespace PreySense.Core.Configuration
         public bool HasFactoryGpuProfiles => Erm4GpuProfilesSupported != false && HasFactoryDefaults && FactoryDefaults.Values.All(p => p.GpuWatts is > 0);
 
         private static bool HasValidFactoryCpu(ModeTuningConfig profile) =>
-            profile.CpuPl1Watts is >= 5 and <= 300
-            && profile.CpuPl2Watts is >= 5 and <= 300 && profile.CpuPl2Watts >= profile.CpuPl1Watts
+            profile.CpuPl1Watts is >= 5 and <= 1000
+            && profile.CpuPl2Watts is >= 5 and <= 1000
             && profile.TauSeconds is >= 0 and <= 449;
 
         [JsonIgnore]
         public bool HasFactoryStaticCpuLimits =>
-            FactoryStaticCpuPl1Watts is >= 5 and <= 300
-            && FactoryStaticCpuPl2Watts is >= 5 and <= 300
-            && FactoryStaticCpuPl2Watts >= FactoryStaticCpuPl1Watts;
+            FactoryStaticCpuPl1Watts is >= 5 and <= 1000
+            && FactoryStaticCpuPl2Watts is >= 5 and <= 1000;
 
         [JsonPropertyOrder(2)]
         public ModeTuningConfig Quiet { get; set; } = new();

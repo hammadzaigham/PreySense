@@ -264,7 +264,7 @@ namespace PreySense.Core.Configuration
                 if (!config.Tuning.HasFactoryDefaults)
                     throw new ArgumentException("Factory defaults are incomplete for one or more modes.");
                 foreach (var entry in config.Tuning.FactoryDefaults)
-                    ValidateModeTuning("FactoryDefaults." + entry.Key, entry.Value);
+                    ValidateModeTuning("FactoryDefaults." + entry.Key, entry.Value, allowMeasuredLimits: true);
             }
             if (config.Tuning.FactoryStaticCpuPl1Watts is not null || config.Tuning.FactoryStaticCpuPl2Watts is not null)
             {
@@ -352,12 +352,10 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException(nameof(profile.FanMode));
             if (profile.PowerMode is not (0 or 1 or 4 or 5 or 6))
                 throw new ArgumentOutOfRangeException(nameof(profile.PowerMode), "Game PowerMode must be 0, 1, 4, 5, or 6.");
-            if (profile.CpuPl1Watts is < 5 or > 300)
+            if (profile.CpuPl1Watts is < Driver.CpuPowerLimitConfiguration.MinPowerLimitWatts or > Driver.CpuPowerLimitConfiguration.MaxPowerLimitWatts)
                 throw new ArgumentOutOfRangeException(nameof(profile.CpuPl1Watts));
-            if (profile.CpuPl2Watts is < 5 or > 300)
+            if (profile.CpuPl2Watts is < Driver.CpuPowerLimitConfiguration.MinPowerLimitWatts or > Driver.CpuPowerLimitConfiguration.MaxPowerLimitWatts)
                 throw new ArgumentOutOfRangeException(nameof(profile.CpuPl2Watts));
-            if (profile.CpuPl1Watts.HasValue && profile.CpuPl2Watts.HasValue && profile.CpuPl2Watts < profile.CpuPl1Watts)
-                throw new ArgumentOutOfRangeException(nameof(profile.CpuPl2Watts), "PL2 must be greater than or equal to PL1.");
             if (profile.TauSeconds is < 0 or > 449)
                 throw new ArgumentOutOfRangeException(nameof(profile.TauSeconds));
             if (profile.CpuBoostMode is < 0 or > 6)
@@ -380,16 +378,15 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException(name, $"{name} must be 0, 1, 4, 5, or 6.");
         }
 
-        private static void ValidateModeTuning(string modeName, ModeTuningConfig mode)
+        private static void ValidateModeTuning(string modeName, ModeTuningConfig mode, bool allowMeasuredLimits = false)
         {
             NormalizeModeTuning(mode);
 
-            if (mode.CpuPl1Watts is < 5 or > 300)
-                throw new ArgumentOutOfRangeException($"Tuning.{modeName}.CpuPl1Watts", $"PL1 for {modeName} must be between 5W and 300W.");
-            if (mode.CpuPl2Watts is < 5 or > 300)
-                throw new ArgumentOutOfRangeException($"Tuning.{modeName}.CpuPl2Watts", $"PL2 for {modeName} must be between 5W and 300W.");
-            if (mode.CpuPl1Watts.HasValue && mode.CpuPl2Watts.HasValue && mode.CpuPl2Watts < mode.CpuPl1Watts)
-                throw new ArgumentOutOfRangeException($"Tuning.{modeName}.CpuPl2Watts", $"PL2 for {modeName} must be greater than or equal to PL1.");
+            int maxWatts = allowMeasuredLimits ? 1000 : Driver.CpuPowerLimitConfiguration.MaxPowerLimitWatts;
+            if (mode.CpuPl1Watts is < Driver.CpuPowerLimitConfiguration.MinPowerLimitWatts || mode.CpuPl1Watts > maxWatts)
+                throw new ArgumentOutOfRangeException($"Tuning.{modeName}.CpuPl1Watts", $"PL1 for {modeName} must be between {Driver.CpuPowerLimitConfiguration.MinPowerLimitWatts}W and {maxWatts}W.");
+            if (mode.CpuPl2Watts is < Driver.CpuPowerLimitConfiguration.MinPowerLimitWatts || mode.CpuPl2Watts > maxWatts)
+                throw new ArgumentOutOfRangeException($"Tuning.{modeName}.CpuPl2Watts", $"PL2 for {modeName} must be between {Driver.CpuPowerLimitConfiguration.MinPowerLimitWatts}W and {maxWatts}W.");
             if (mode.TauSeconds is < 0 or > 449)
                 throw new ArgumentOutOfRangeException($"Tuning.{modeName}.TauSeconds", $"Tau for {modeName} must be between 0s and 449s.");
             if (mode.CpuBoostMode is < 0 or > 6)
@@ -419,6 +416,15 @@ namespace PreySense.Core.Configuration
                     .ToArray();
                 mode.LeadInGpuBoostPercent = 0;
             }
+        }
+
+        private static void NormalizeLoadedModeCpuLimits(ModeTuningConfig? mode)
+        {
+            if (mode is null) return;
+            if (mode.CpuPl1Watts > Driver.CpuPowerLimitConfiguration.MaxPowerLimitWatts)
+                mode.CpuPl1Watts = Driver.CpuPowerLimitConfiguration.MaxPowerLimitWatts;
+            if (mode.CpuPl2Watts > Driver.CpuPowerLimitConfiguration.MaxPowerLimitWatts)
+                mode.CpuPl2Watts = Driver.CpuPowerLimitConfiguration.MaxPowerLimitWatts;
         }
 
         private static void NormalizeModeTuning(ModeTuningConfig mode)
@@ -538,6 +544,10 @@ namespace PreySense.Core.Configuration
                     if (string.IsNullOrWhiteSpace(profile.Id))
                         profile.Id = Guid.NewGuid().ToString("D");
                     Games.GogLibraryImporter.RecoverLegacyStoreIdentity(profile);
+                    if (profile.CpuPl1Watts > Driver.CpuPowerLimitConfiguration.MaxPowerLimitWatts)
+                        profile.CpuPl1Watts = Driver.CpuPowerLimitConfiguration.MaxPowerLimitWatts;
+                    if (profile.CpuPl2Watts > Driver.CpuPowerLimitConfiguration.MaxPowerLimitWatts)
+                        profile.CpuPl2Watts = Driver.CpuPowerLimitConfiguration.MaxPowerLimitWatts;
                 }
             }
 
@@ -552,6 +562,11 @@ namespace PreySense.Core.Configuration
             loaded.Lighting.Devices ??= new();
             loaded.Overlay.Slots ??= OverlayConfig.CreateDefaultSlots();
 
+            NormalizeLoadedModeCpuLimits(loaded.Tuning.Quiet);
+            NormalizeLoadedModeCpuLimits(loaded.Tuning.Eco);
+            NormalizeLoadedModeCpuLimits(loaded.Tuning.Balanced);
+            NormalizeLoadedModeCpuLimits(loaded.Tuning.Performance);
+            NormalizeLoadedModeCpuLimits(loaded.Tuning.Turbo);
             NormalizeModeTuning(loaded.Tuning.Quiet);
             NormalizeModeTuning(loaded.Tuning.Eco);
             NormalizeModeTuning(loaded.Tuning.Balanced);

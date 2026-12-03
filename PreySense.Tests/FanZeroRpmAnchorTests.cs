@@ -3,7 +3,9 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using PreySense.Core.Configuration;
+using PreySense.Core.Services;
 using PreySense.Frontend.Controls;
+using PreySense.Frontend.ViewModels;
 using PreySense.Frontend.Views;
 using PreySense.Mode;
 
@@ -22,22 +24,28 @@ public sealed class FanZeroRpmAnchorTests
 
     [TestMethod]
     [TestCategory("UI")]
-    public void FirstPoint_AcceptsAnySupportedRpm_AndOptionalZeroRpm_WhenUnlocked()
+    public void FirstPoint_AcceptsAnySupportedRpm_AndOptionalZeroRpm_WithoutLockProperty()
     {
+        // LockFirstPointAtZero is obsolete and must remain removed.
+        Assert.IsNull(typeof(WpfFanCurveControl).GetProperty("LockFirstPointAtZero"));
+
         WpfTestApplication.Invoke(() =>
         {
             var graph = new WpfFanCurveControl
             {
+                Width = 500,
+                Height = 360,
                 UseRpmMode = true,
                 RestrictBelowFactory = false,
                 MinYValue = 0,
                 MaximumRpm = 6800,
                 Temperatures = [50, 75],
-                Values = [2000, 4500]
+                Values = [0, 4500]
             };
+            graph.Measure(new Size(500, 360));
+            graph.Arrange(new Rect(0, 0, 500, 360));
 
-            // Default LockFirstPointAtZero is false: first point accepts any RPM in [0..MaxRpm].
-            Assert.IsFalse(graph.LockFirstPointAtZero);
+            // First point accepts any RPM in [0..MaxRpm].
             graph.SetPointValue(0, 3200);
             Assert.AreEqual(3200, graph.Values[0]);
 
@@ -45,36 +53,16 @@ public sealed class FanZeroRpmAnchorTests
             graph.SetPointValue(0, 0);
             Assert.AreEqual(0, graph.Values[0]);
 
+            // Vertical drag upward from 0 RPM moves point 0 above 0 RPM.
+            Point origin = graph.At(0, graph.Values[0]);
+            Assert.IsTrue(graph.BeginPointEdit(origin));
+            graph.DragPoint(new Point(origin.X, origin.Y - 120), snapOverride: false);
+            graph.EndPointEdit();
+            Assert.IsGreaterThan(0, graph.Values[0]);
+
             // Values clamp to hardware range.
             graph.SetPointValue(0, 9000);
             Assert.AreEqual(6800, graph.Values[0]);
-        });
-    }
-
-    [TestMethod]
-    [TestCategory("UI")]
-    public void WpfFanCurveControl_LocksAnchorAtZeroRpm_OnlyWhenExplicitlyEnabled()
-    {
-        WpfTestApplication.Invoke(() =>
-        {
-            var control = new WpfFanCurveControl
-            {
-                UseRpmMode = true,
-                RestrictBelowFactory = false,
-                LockFirstPointAtZero = true,
-                MinYValue = 0,
-                MaximumRpm = 6800,
-                Temperatures = [50, 65, 80],
-                Values = [0, 2200, 4500]
-            };
-
-            control.SetPointValue(0, 2400);
-            Assert.AreEqual(0, control.Values[0]);
-
-            WpfFanCurveControl.SetTemperature(control.Temperatures, 0, 42);
-            Assert.AreEqual(42, control.Temperatures[0]);
-            WpfFanCurveControl.SetTemperature(control.Temperatures, 0, 70);
-            Assert.AreEqual(64, control.Temperatures[0]);
         });
     }
 
@@ -105,7 +93,6 @@ public sealed class FanZeroRpmAnchorTests
                 InvokePrivate(window, "SyncCurve");
 
                 Assert.AreEqual(0, curve.SelectedIndex);
-                Assert.IsFalse(curve.LockFirstPointAtZero);
 
                 // Editing index 0 updates BOTH temperature AND cooling level (OnCurveEdited no longer excludes index 0).
                 curve.Temperatures[0] = 45;
@@ -129,10 +116,128 @@ public sealed class FanZeroRpmAnchorTests
                 InvokePrivate(window, "RemoveControlPoint", 0);
                 Assert.HasCount(countBeforeRemove - 1, points);
                 Assert.AreEqual(45, points[0].CpuTempC);
+
+                // Deleting down to a single point succeeds, but deleting the last remaining point is blocked.
+                while (points.Count > 1)
+                    InvokePrivate(window, "RemoveControlPoint", 0);
+                Assert.HasCount(1, points);
+                int lastTemp = points[0].CpuTempC;
+                InvokePrivate(window, "RemoveControlPoint", 0);
+                Assert.HasCount(1, points);
+                Assert.AreEqual(lastTemp, points[0].CpuTempC);
             }
             finally
             {
                 window.Close();
+            }
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
+    [DoNotParallelize]
+    public void FanCurveWindow_MouseDragPoint0Vertically_UpdatesCpuAndGpuAboveZero_AndPersistsAcrossTabsAndSaveReload()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            EnsureFrontendResources();
+            var store = ConfigurationService.Instance;
+            var originalConfig = store.GetCurrent();
+            var hw = DispatchProxy.Create<IHardwareService, NoOpHardwareProxy>();
+            var vm = new MainViewModel(hw);
+            SetField(vm, "_fanReferenceResolution", FanReferenceResolver.BundledFallback);
+            var window = new FanCurveWindow { DataContext = vm };
+            try
+            {
+                var table = vm.TryGetFactoryFanTable(1) ?? FactoryFanReference.GetTable(1, 0);
+                var profile = FanCurveProfile.CreateDefault(1, table);
+                profile.ControlMode = FanControlMode.Custom;
+                profile.CustomMethod = CustomFanControlMethod.Software;
+
+                SetField(window, "_mode", (byte)1);
+                SetField(window, "_profile", profile);
+                SetField(window, "_loading", true);
+                ((RadioButton)window.FindName("CustomOption")!).IsChecked = true;
+                SetField(window, "_loading", false);
+
+                var curve = (WpfFanCurveControl)window.FindName("Curve")!;
+                var fanTabs = (LabeledTabSwitcher)window.FindName("FanTabs")!;
+                curve.Width = 500;
+                curve.Height = 360;
+                curve.Measure(new Size(500, 360));
+                curve.Arrange(new Rect(0, 0, 500, 360));
+
+                InvokePrivate(window, "SyncCurve");
+                Assert.IsTrue(curve.UseRpmMode, "Factory reference table should enable RPM mode.");
+                Assert.AreEqual(0, curve.Values[0], "Default first point starts at 0 RPM.");
+                int initialCpuTemp = curve.Temperatures[0];
+
+                // 1. Drag point 0 vertically upward on the CPU graph (BeginPointEdit -> incremental DragPoint -> EndPointEdit).
+                Point cpuOrigin = curve.At(0, curve.Values[0]);
+                Assert.IsTrue(curve.BeginPointEdit(cpuOrigin), "Hit testing must capture point 0 at 0 RPM on CPU graph.");
+                curve.DragPoint(new Point(cpuOrigin.X, cpuOrigin.Y - 40), snapOverride: false);
+                curve.DragPoint(new Point(cpuOrigin.X, cpuOrigin.Y - 110), snapOverride: false);
+                curve.EndPointEdit();
+
+                Assert.IsNotNull(profile.SoftwareCoolingPoints);
+                int cpuDraggedRpm = curve.Values[0];
+                int cpuDraggedPercent = profile.SoftwareCoolingPoints[0].CoolingPercent;
+                Assert.IsGreaterThan(0, cpuDraggedRpm, "Dragging CPU point 0 vertically upward must raise RPM above 0.");
+                Assert.IsGreaterThan(0, cpuDraggedPercent, "Dragging CPU point 0 vertically upward must raise CoolingPercent above 0.");
+                Assert.AreEqual(initialCpuTemp, profile.SoftwareCoolingPoints[0].CpuTempC);
+                Assert.AreEqual(cpuDraggedRpm, curve.LeadInDuty, "CPU lead-in must match point 0's configured RPM.");
+
+                // 2. Switch to GPU tab: nonzero first-point RPM must be preserved.
+                fanTabs.SelectedIndex = 1;
+                InvokePrivate(window, "FanTab_Changed", fanTabs, new RoutedEventArgs());
+                int gpuInitialAfterSwitch = curve.Values[0];
+                int initialGpuTemp = curve.Temperatures[0];
+                Assert.IsGreaterThan(0, gpuInitialAfterSwitch, "Switching to GPU view must preserve nonzero first-point RPM.");
+                Assert.AreEqual(gpuInitialAfterSwitch, curve.LeadInDuty);
+
+                // 3. Drag point 0 vertically upward further on the GPU graph.
+                Point gpuOrigin = curve.At(0, curve.Values[0]);
+                Assert.IsTrue(curve.BeginPointEdit(gpuOrigin), "Hit testing must capture point 0 on GPU graph.");
+                curve.DragPoint(new Point(gpuOrigin.X, gpuOrigin.Y - 80), snapOverride: false);
+                curve.EndPointEdit();
+
+                int gpuDraggedRpm = curve.Values[0];
+                int gpuDraggedPercent = profile.SoftwareCoolingPoints[0].CoolingPercent;
+                Assert.IsGreaterThan(gpuInitialAfterSwitch, gpuDraggedRpm, "Dragging GPU point 0 upward must raise RPM further.");
+                Assert.IsGreaterThan(cpuDraggedPercent, gpuDraggedPercent, "Dragging GPU point 0 upward must raise CoolingPercent.");
+                Assert.AreEqual(initialGpuTemp, profile.SoftwareCoolingPoints[0].GpuTempC);
+                Assert.AreEqual(gpuDraggedRpm, curve.LeadInDuty);
+
+                // 4. Switch back to CPU tab: updated nonzero RPM must be preserved.
+                fanTabs.SelectedIndex = 0;
+                InvokePrivate(window, "FanTab_Changed", fanTabs, new RoutedEventArgs());
+                Assert.IsGreaterThan(cpuDraggedRpm, curve.Values[0], "Switching back to CPU view must preserve updated GPU drag.");
+                Assert.AreEqual(curve.Values[0], curve.LeadInDuty);
+
+                // 5. Save and reload through FanCurveStorage: nonzero first point survives persistence.
+                FanCurveStorage.Save(1, profile);
+                var reloaded = FanCurveStorage.Load(1, table);
+                Assert.IsNotNull(reloaded.SoftwareCoolingPoints);
+                Assert.AreEqual(gpuDraggedPercent, reloaded.SoftwareCoolingPoints[0].CoolingPercent);
+                Assert.AreEqual(initialCpuTemp, reloaded.SoftwareCoolingPoints[0].CpuTempC);
+                Assert.AreEqual(initialGpuTemp, reloaded.SoftwareCoolingPoints[0].GpuTempC);
+
+                // 6. FanCurveFollower below first temperature point uses point 0's configured demand instead of 0.
+                var follower = new FanCurveFollower();
+                var (cpuBelow, gpuBelow, _) = follower.EvaluateProfile(
+                    initialCpuTemp - 15, initialGpuTemp - 15, reloaded, table, nowMs: 1000, absoluteOfMaxRpm: true);
+                Assert.AreEqual(gpuDraggedPercent, cpuBelow);
+                Assert.AreEqual(gpuDraggedPercent, gpuBelow);
+            }
+            finally
+            {
+                window.Close();
+                vm.Dispose();
+                store.Update(cfg =>
+                {
+                    cfg.Fans = originalConfig.Fans;
+                    cfg.Session = originalConfig.Session;
+                });
             }
         });
     }
@@ -458,4 +563,20 @@ public sealed class FanZeroRpmAnchorTests
 
     private static void InvokePrivate(object target, string name, params object?[] args) =>
         target.GetType().GetMethod(name, BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(target, args);
+
+    private class NoOpHardwareProxy : DispatchProxy
+    {
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
+        {
+            if (targetMethod is null || targetMethod.ReturnType == typeof(void)) return null;
+            if (targetMethod.ReturnType == typeof(Task)) return Task.CompletedTask;
+            if (targetMethod.ReturnType.IsGenericType && targetMethod.ReturnType.GetGenericTypeDefinition() == typeof(Task<>))
+            {
+                var arg = targetMethod.ReturnType.GetGenericArguments()[0];
+                return typeof(Task).GetMethod(nameof(Task.FromResult))!.MakeGenericMethod(arg)
+                    .Invoke(null, [arg.IsValueType ? Activator.CreateInstance(arg) : null]);
+            }
+            return targetMethod.ReturnType.IsValueType ? Activator.CreateInstance(targetMethod.ReturnType) : null;
+        }
+    }
 }

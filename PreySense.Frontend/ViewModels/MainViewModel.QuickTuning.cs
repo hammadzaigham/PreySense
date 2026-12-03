@@ -1,3 +1,4 @@
+using PreySense.Core.Driver;
 using PreySense.Core.Games;
 using PreySense.Frontend.Services;
 using PreySense.Mode;
@@ -266,8 +267,11 @@ public partial class MainViewModel
                     ? ((saved.ApplyCpuLimits ? saved.TauSeconds : null) ?? factory?.TauSeconds ?? current.CpuTauSeconds)
                     : current.CpuTauSeconds;
 
+                int maxCpuWatts = disablingCpu ? 1000 : CpuPowerLimitConfiguration.MaxPowerLimitWatts;
                 if ((disablingCpu || applyingCpu) &&
-                    (!CanQuickTuneCpuLimits || pl1 is < 5 or > 300 || pl2 < pl1 || pl2 > 300))
+                    (!CanQuickTuneCpuLimits
+                        || pl1 < CpuPowerLimitConfiguration.MinPowerLimitWatts || pl1 > maxCpuWatts
+                        || pl2 < CpuPowerLimitConfiguration.MinPowerLimitWatts || pl2 > maxCpuWatts))
                     return LocalizationService.Get("CPU_limits_are_out_of_range");
 
                 bool disablingGpu = change.ApplyGpuLimits == false;

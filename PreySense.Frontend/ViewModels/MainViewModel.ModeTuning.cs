@@ -118,9 +118,8 @@ public partial class MainViewModel
     public int EffectivePlatformPl1Limit => CpuPowerLimitConfiguration.MaxPowerLimitWatts;
 
     public int LimitPl1ToPlatform(int pl1Watts) =>
-        Math.Clamp(pl1Watts, 5, EffectivePlatformPl1Limit);
+        CpuPowerLimitConfiguration.ClampPl1Watts(pl1Watts);
 
     public int LimitPl2(int pl1Watts, int pl2Watts) =>
-        Math.Clamp(pl2Watts, LimitPl1ToPlatform(pl1Watts),
-            CpuPowerLimitConfiguration.MaxPowerLimitWatts);
+        CpuPowerLimitConfiguration.ClampPl2Watts(pl2Watts);
 }

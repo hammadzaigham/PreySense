@@ -99,7 +99,7 @@ public class TuningCalibrationTests
     [TestMethod]
     public async Task InvalidStaticLimits_DoNotCommitAProfileCapture()
     {
-        _vm.CaptureTuningDefaults = () => new(Defaults(), 200, 80);
+        _vm.CaptureTuningDefaults = () => new(Defaults(), 0, 80);
         await _vm.CaptureMissingFactoryDefaultsAsync();
         Assert.IsEmpty(_store.Reload().Tuning.FactoryDefaults);
         Assert.IsFalse(_vm.IsBusy);

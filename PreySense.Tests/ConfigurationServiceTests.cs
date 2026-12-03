@@ -185,9 +185,9 @@ namespace PreySense.Tests
             catch (ArgumentOutOfRangeException ex)
             {
                 caughtPl1 = true;
-                Assert.Contains("PL1 for Performance must be between 5W and 300W", ex.Message, ex.Message);
+                Assert.Contains("PL1 for Performance must be between 5W and 250W", ex.Message, ex.Message);
             }
-            Assert.IsTrue(caughtPl1, "Expected ArgumentOutOfRangeException for PL1 > 300W");
+            Assert.IsTrue(caughtPl1, "Expected ArgumentOutOfRangeException for PL1 > 250W");
 
             config.Tuning.Performance.CpuPl1Watts = 70;
 
