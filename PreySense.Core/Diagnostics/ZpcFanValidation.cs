@@ -12,8 +12,8 @@ using PreySense.Mode;
 namespace PreySense.Core.Diagnostics;
 
 /// <summary>
-/// Executable, bounded, self-restoring native EC write validation workflow for
-/// Predator PH16-73 (Emira_ARX, BIOS V1.53, ZPC EC 1.05, ITE 0x5570).
+/// Executable, bounded, self-restoring two-phase native EC write &amp; physical RPM response validation workflow
+/// (plus strictly read-only ACTP adapter diagnostics) for Predator PH16-73 (Emira_ARX, BIOS V1.53, ZPC EC 1.05, ITE 0x5570).
 /// </summary>
 public static class ZpcFanValidation
 {
@@ -25,8 +25,16 @@ public static class ZpcFanValidation
 
     private const string SingleInstanceMutexName = "PreySenseApp_Unique_System_Mutex_999";
     private const int MaxJournalBytes = 4096;
-    private static readonly TimeSpan SampleDuration = TimeSpan.FromSeconds(4);
+
+    // Phase 1 (+50 RPM write-acceptance) and Phase 2 (+500..+1,000 RPM response) sampling windows.
     private static readonly TimeSpan SampleInterval = TimeSpan.FromMilliseconds(250);
+    private static readonly TimeSpan Phase1BaselineDuration = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan Phase1ModifiedDuration = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan Phase1RestoredDuration = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan Phase2BaselineDuration = TimeSpan.FromSeconds(4);
+    private static readonly TimeSpan Phase2ModifiedDuration = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan Phase2RestoredDuration = TimeSpan.FromSeconds(6);
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         WriteIndented = true,
@@ -44,7 +52,10 @@ public static class ZpcFanValidation
         byte OriginalByte,
         byte ProposedByte,
         string BaselineHex,
-        string CreatedUtc);
+        string CreatedUtc,
+        string? PhaseName = null,
+        string? OriginalBytesHex = null,
+        string? ProposedBytesHex = null);
 
     /// <summary>
     /// Handles PH16-73 experimental validation and read-only adapter diagnostic CLI flags.
@@ -227,14 +238,14 @@ public static class ZpcFanValidation
         return probed ? 0 : 1;
     }
 
-    /// <summary>Executes the bounded PH16-73 Turbo single-byte EC write validation and emits a sanitized JSON report.</summary>
+    /// <summary>Executes the automated two-phase PH16-73 Turbo EC write &amp; RPM response validation and emits one consolidated JSON report.</summary>
     public static int Run(string reportPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reportPath);
         return ExecuteCore(reportPath, recoverFromJournalPath: null);
     }
 
-    /// <summary>Recovers an interrupted PH16-73 validation run from its persisted recovery journal.</summary>
+    /// <summary>Recovers an interrupted PH16-73 validation run (Phase 1 or Phase 2) from its persisted recovery journal.</summary>
     public static int RecoverPendingJournal(string journalPath, string reportPath)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(journalPath);
@@ -276,29 +287,39 @@ public static class ZpcFanValidation
             }
 
             byte[] baseline = Convert.FromHexString(journal.BaselineHex);
-            if (!ZpcFanProbeTransaction.TryPlanTurboCpuProbe(
-                    baseline,
-                    journal.WmiMode,
-                    journal.Fanm,
-                    journal.VariantBit,
-                    journal.StageIndex,
-                    out ZpcFanProbeTransaction.ProbePlan? verifiedPlan,
-                    out string planError) ||
-                verifiedPlan is null)
+            bool isPhase2 = string.Equals(journal.PhaseName, "phase2-rpm-response", StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrWhiteSpace(journal.ProposedBytesHex) && journal.ProposedBytesHex.Length == 4);
+
+            bool planned = isPhase2
+                ? ZpcFanProbeTransaction.TryPlanTurboCpuResponseProbe(
+                    baseline, journal.WmiMode, journal.Fanm, journal.VariantBit, journal.StageIndex,
+                    out plan, out string planError)
+                : ZpcFanProbeTransaction.TryPlanTurboCpuProbe(
+                    baseline, journal.WmiMode, journal.Fanm, journal.VariantBit, journal.StageIndex,
+                    out plan, out planError);
+
+            if (!planned || plan is null)
             {
                 failureReason = $"Recovery journal baseline did not verify: {planError}";
                 return false;
             }
 
-            if (journal.Address != verifiedPlan.Address ||
-                journal.OriginalByte != verifiedPlan.OriginalByte ||
-                journal.ProposedByte != verifiedPlan.ProposedByte)
+            byte[] journalOrig = !string.IsNullOrWhiteSpace(journal.OriginalBytesHex)
+                ? Convert.FromHexString(journal.OriginalBytesHex)
+                : [journal.OriginalByte];
+            byte[] journalProp = !string.IsNullOrWhiteSpace(journal.ProposedBytesHex)
+                ? Convert.FromHexString(journal.ProposedBytesHex)
+                : [journal.ProposedByte];
+
+            if (journal.Address != plan.Address ||
+                !journalOrig.AsSpan().SequenceEqual(plan.OriginalBytes) ||
+                !journalProp.AsSpan().SequenceEqual(plan.ProposedBytes))
             {
                 failureReason = "Recovery journal address or byte values do not match the deterministic PH16-73 factory probe plan.";
+                plan = null;
                 return false;
             }
 
-            plan = verifiedPlan;
             return true;
         }
         catch (Exception ex) when (ex is IOException or JsonException or ArgumentException or FormatException)
@@ -308,11 +329,58 @@ public static class ZpcFanValidation
         }
     }
 
+    private sealed class PhaseTelemetryCollector
+    {
+        public List<object> Samples { get; } = [];
+        public List<object> Writes { get; } = [];
+        public List<object> Snapshots { get; } = [];
+        public List<int> BaselineCpuRpms { get; } = [];
+        public List<int> ModifiedCpuRpms { get; } = [];
+        public List<int> RestoredCpuRpms { get; } = [];
+    }
+
+    private static object? FormatPlan(ZpcFanProbeTransaction.ProbePlan? plan) => plan is null ? null : new
+    {
+        plan.PhaseName,
+        wmiMode = $"0x{plan.WmiMode:X2}",
+        fanm = plan.Fanm,
+        variantBit = plan.VariantBit,
+        stageIndex = plan.StageIndex,
+        address = $"0x{plan.Address:X4}",
+        tableOffset = plan.TableOffset,
+        byteLength = plan.ByteLength,
+        originalBytesHex = Convert.ToHexStringLower(plan.OriginalBytes),
+        proposedBytesHex = Convert.ToHexStringLower(plan.ProposedBytes),
+        originalCpuRpm = plan.OriginalCpuRpm,
+        proposedCpuRpm = plan.ProposedCpuRpm,
+        deltaCpuRpm = plan.DeltaCpuRpm,
+        nextStageCpuRpm = plan.NextStageCpuRpm
+    };
+
+    private static object FormatPhaseReport(ZpcFanProbeTransaction.Result result, PhaseTelemetryCollector telemetry) => new
+    {
+        plan = FormatPlan(result.Plan),
+        result = new
+        {
+            result.WriteAttempted,
+            result.WriteVerified,
+            result.MutationPersisted,
+            result.SamplingCompleted,
+            result.MeasurableRpmResponse,
+            result.Restored,
+            result.PhaseSucceeded,
+            result.Detail
+        },
+        rpmResponse = result.RpmResponse,
+        samples = telemetry.Samples,
+        writes = telemetry.Writes,
+        snapshots = telemetry.Snapshots
+    };
+
     private static int ExecuteCore(string reportPath, string? recoverFromJournalPath)
     {
-        var samples = new List<object>();
-        var writes = new List<object>();
-        var snapshots = new List<object>();
+        var phase1Telemetry = new PhaseTelemetryCollector();
+        var phase2Telemetry = new PhaseTelemetryCollector();
         var failures = new List<string>();
 
         string journalPath = recoverFromJournalPath ?? Path.ChangeExtension(reportPath, ".recovery.json");
@@ -322,93 +390,99 @@ public static class ZpcFanValidation
             SanitizeText(probe.ReadBiosVersion()),
             SanitizeText(probe.ReadEcFirmwareVersion()));
 
-        ZpcFanProbeTransaction.Result result = ExecuteTransaction(
-            signature,
-            journalPath,
-            recoverFromJournalPath,
-            samples,
-            writes,
-            snapshots,
-            failures);
+        if (recoverFromJournalPath is not null)
+        {
+            ZpcFanProbeTransaction.Result recoveryResult = ExecuteRecovery(
+                signature, recoverFromJournalPath, phase1Telemetry, failures);
+
+            var recoveryPayload = new
+            {
+                workflow = "zpc-fan-journal-recovery",
+                timestampUtc = DateTime.UtcNow.ToString("O"),
+                signature,
+                expectedChipId = $"0x{ExpectedChipId:X4}",
+                thermalCeilingCelsius = ZpcFanProbeTransaction.MaxSafeTemperatureCelsius,
+                recovery = FormatPhaseReport(recoveryResult, phase1Telemetry),
+                failures
+            };
+
+            WriteJsonReport(reportPath, recoveryPayload);
+            if (recoveryResult.Restored && File.Exists(journalPath))
+                TryDeleteFile(journalPath);
+            return recoveryResult.Restored ? 0 : 1;
+        }
+
+        ZpcFanProbeTransaction.TwoPhaseResult twoPhase = ExecuteTwoPhase(
+            signature, journalPath, phase1Telemetry, phase2Telemetry, failures);
 
         var reportPayload = new
         {
-            workflow = recoverFromJournalPath is null ? "zpc-fan-write-validation" : "zpc-fan-journal-recovery",
+            workflow = "zpc-fan-two-phase-validation",
             timestampUtc = DateTime.UtcNow.ToString("O"),
             signature,
             expectedChipId = $"0x{ExpectedChipId:X4}",
             thermalCeilingCelsius = ZpcFanProbeTransaction.MaxSafeTemperatureCelsius,
-            plan = result.Plan is null ? null : new
+            overall = new
             {
-                wmiMode = $"0x{result.Plan.WmiMode:X2}",
-                fanm = result.Plan.Fanm,
-                variantBit = result.Plan.VariantBit,
-                stageIndex = result.Plan.StageIndex,
-                address = $"0x{result.Plan.Address:X4}",
-                tableOffset = result.Plan.TableOffset,
-                originalByte = $"0x{result.Plan.OriginalByte:X2}",
-                proposedByte = $"0x{result.Plan.ProposedByte:X2}",
-                originalCpuRpm = result.Plan.OriginalCpuRpm,
-                proposedCpuRpm = result.Plan.ProposedCpuRpm,
-                nextStageCpuRpm = result.Plan.NextStageCpuRpm
+                phase1Passed = twoPhase.Phase1WriteVerification.PhaseSucceeded,
+                twoPhase.Phase2Attempted,
+                phase2Passed = twoPhase.Phase2RpmResponse?.PhaseSucceeded ?? false,
+                twoPhase.Phase2SkippedReason,
+                twoPhase.AllRestored,
+                measurableRpmResponse = twoPhase.Phase2RpmResponse?.MeasurableRpmResponse
+                    ?? twoPhase.Phase1WriteVerification.MeasurableRpmResponse,
+                twoPhase.Detail
             },
-            result = new
-            {
-                result.WriteAttempted,
-                result.WriteVerified,
-                result.MutationPersisted,
-                result.SamplingCompleted,
-                result.MeasurableRpmResponse,
-                result.Restored,
-                result.Detail
-            },
-            rpmResponse = result.RpmResponse,
-            samples,
-            writes,
-            snapshots,
+            phase1WriteVerification = FormatPhaseReport(twoPhase.Phase1WriteVerification, phase1Telemetry),
+            phase2RpmResponse = twoPhase.Phase2RpmResponse is not null
+                ? FormatPhaseReport(twoPhase.Phase2RpmResponse, phase2Telemetry)
+                : new
+                {
+                    attempted = false,
+                    skippedReason = twoPhase.Phase2SkippedReason
+                },
             failures
         };
 
-        using (var reportStream = new FileStream(reportPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
-        using (var writer = new StreamWriter(reportStream))
-        {
-            writer.WriteLine(JsonSerializer.Serialize(reportPayload, JsonOptions));
-            writer.Flush();
-        }
+        WriteJsonReport(reportPath, reportPayload);
+        if (twoPhase.AllRestored && File.Exists(journalPath))
+            TryDeleteFile(journalPath);
 
-        if (result.Restored && File.Exists(journalPath))
-        {
-            try { File.Delete(journalPath); }
-            catch (IOException) { /* Report already records verified restoration. */ }
-        }
-
-        bool succeeded = result.Restored &&
-            (recoverFromJournalPath is not null || (result.WriteVerified && result.MutationPersisted && result.SamplingCompleted));
+        bool succeeded = twoPhase.AllRestored && twoPhase.Phase1WriteVerification.PhaseSucceeded &&
+            (!twoPhase.Phase2Attempted || (twoPhase.Phase2RpmResponse?.PhaseSucceeded ?? false));
         return succeeded ? 0 : 1;
     }
 
-    private static ZpcFanProbeTransaction.Result ExecuteTransaction(
+    private static ZpcFanProbeTransaction.TwoPhaseResult ExecuteTwoPhase(
         FanReferenceIdentity signature,
         string journalPath,
-        string? recoverFromJournalPath,
-        List<object> samples,
-        List<object> writes,
-        List<object> snapshots,
+        PhaseTelemetryCollector phase1Telemetry,
+        PhaseTelemetryCollector phase2Telemetry,
         List<string> failures)
     {
         if (!ZpcFanReference.Matches(signature))
-            return new(false, false, false, false, null, false, "Requires Predator PH16-73 with BIOS V1.53 and ZPC EC 1.05.");
+        {
+            var denied = new ZpcFanProbeTransaction.Result(false, false, false, false, null, false,
+                "Requires Predator PH16-73 with BIOS V1.53 and ZPC EC 1.05.");
+            return new(denied, false, denied.Detail, null, true, denied.Detail);
+        }
 
         if (OtherControllersRunning())
-            return new(false, false, false, false, null, false, "Another fan-control application is running (exit PreySense, PredatorSense, and NitroSense first).");
+        {
+            var busy = new ZpcFanProbeTransaction.Result(false, false, false, false, null, false,
+                "Another fan-control application is running (exit PreySense, PredatorSense, and NitroSense first).");
+            return new(busy, false, busy.Detail, null, true, busy.Detail);
+        }
 
         using var wmi = new WmiController();
         PreySenseDriverBackend? backend = CpuDriverRuntime.Backend;
         if (backend is null)
-            return new(false, false, false, false, null, false, CpuDriverRuntime.Status);
+        {
+            var noBackend = new ZpcFanProbeTransaction.Result(false, false, false, false, null, false, CpuDriverRuntime.Status);
+            return new(noBackend, false, CpuDriverRuntime.Status, null, true, CpuDriverRuntime.Status);
+        }
 
-        var baselineCpuRpms = new List<int>();
-        var modifiedCpuRpms = new List<int>();
+        PhaseTelemetryCollector activeCollector = phase1Telemetry;
 
         bool Fail(string reason)
         {
@@ -468,7 +542,7 @@ public static class ZpcFanValidation
                 return null;
             }
 
-            snapshots.Add(new
+            activeCollector.Snapshots.Add(new
             {
                 wmiMode = $"0x{wmiMode:X2}",
                 fanm,
@@ -481,7 +555,7 @@ public static class ZpcFanValidation
             return new ZpcFanProbeTransaction.Snapshot(wmiMode, fanm, variantBit, stageBefore, first);
         }
 
-        bool Sample(string phase)
+        bool SampleOnce(PhaseTelemetryCollector collector, string phase, bool enforceSafety = true)
         {
             bool onAc = wmi.TryGetPowerStatus(out bool acState, out _) && acState;
             EcDiagnosticsReader.TryReadThermalTelemetryEram(backend, signature.Model, out var thermal);
@@ -491,9 +565,10 @@ public static class ZpcFanValidation
             int? gpuRpm = thermal.GpuRpm;
             bool? dgpuActive = thermal.DgpuActive;
 
-            samples.Add(new
+            collector.Samples.Add(new
             {
                 phase,
+                timestampUtc = DateTime.UtcNow.ToString("O"),
                 onAc,
                 cpuTempC = cpuTemp,
                 gpuTempC = gpuTemp,
@@ -503,43 +578,88 @@ public static class ZpcFanValidation
                 dgpuActive
             });
 
-            if (!onAc)
-                return Fail($"{phase}: AC power did not verify.");
+            if (enforceSafety)
+            {
+                if (!onAc)
+                    return Fail($"{phase}: AC power did not verify.");
 
-            if (!ZpcFanProbeTransaction.IsThermalSafe(cpuTemp, gpuTemp, dgpuActive))
-                return Fail($"{phase}: temperature missing (with dGPU not confirmed asleep) or reached >= {ZpcFanProbeTransaction.MaxSafeTemperatureCelsius} °C safety ceiling (CPU={cpuTemp?.ToString() ?? "null"}, GPU={gpuTemp?.ToString() ?? "null"}, dgpuActive={dgpuActive?.ToString() ?? "null"}).");
+                if (!ZpcFanProbeTransaction.IsThermalSafe(cpuTemp, gpuTemp, dgpuActive))
+                    return Fail($"{phase}: temperature missing (with dGPU not confirmed asleep) or reached >= {ZpcFanProbeTransaction.MaxSafeTemperatureCelsius} °C safety ceiling (CPU={cpuTemp?.ToString() ?? "null"}, GPU={gpuTemp?.ToString() ?? "null"}, dgpuActive={dgpuActive?.ToString() ?? "null"}).");
 
-            if (cpuRpm is null or <= 0 or >= 10000 || (gpuRpm is not null && (gpuRpm < 0 || gpuRpm >= 10000)))
-                return Fail($"{phase}: tachometer reading missing or out of range (CPU={cpuRpm?.ToString() ?? "null"}, GPU={gpuRpm?.ToString() ?? "null"}).");
+                if (cpuRpm is null or <= 0 or >= 10000 || (gpuRpm is not null && (gpuRpm < 0 || gpuRpm >= 10000)))
+                    return Fail($"{phase}: tachometer reading missing or out of range (CPU={cpuRpm?.ToString() ?? "null"}, GPU={gpuRpm?.ToString() ?? "null"}).");
+            }
 
-            if (phase is "baseline" or "prewrite")
-                baselineCpuRpms.Add(cpuRpm.Value);
-            else if (phase == "modified")
-                modifiedCpuRpms.Add(cpuRpm.Value);
+            if (cpuRpm is > 0 and < 10000)
+            {
+                if (phase is "baseline" or "prewrite")
+                    collector.BaselineCpuRpms.Add(cpuRpm.Value);
+                else if (phase == "modified")
+                    collector.ModifiedCpuRpms.Add(cpuRpm.Value);
+                else if (phase == "restored")
+                    collector.RestoredCpuRpms.Add(cpuRpm.Value);
+            }
 
             return true;
         }
 
-        if (!wmi.BothFansReadBackAuto() || (recoverFromJournalPath is null && !Sample("baseline")))
-            return new(false, false, false, false, null, false, "Both fans must be in OEM Auto on AC power with valid telemetry below 90 °C.");
-
-        bool WriteByte(ZpcFanProbeTransaction.ProbePlan plan, bool applying)
+        bool SampleWindow(PhaseTelemetryCollector collector, string phase, TimeSpan duration, ZpcFanProbeTransaction.ProbePlan? plan = null, bool enforceSafety = true)
         {
-            byte value = applying ? plan.ProposedByte : plan.OriginalByte;
+            var timer = Stopwatch.StartNew();
+            do
+            {
+                if (enforceSafety)
+                {
+                    if (OtherControllersRunning())
+                        return Fail("Another fan-control application started during sampling.");
+                    if (!wmi.BothFansReadBackAuto())
+                        return Fail("OEM Auto fan ownership changed during sampling.");
+                    if (plan is not null)
+                    {
+                        if (!ReadSelectorState(out byte mode, out byte fanm, out int variantBit, out byte stage))
+                            return false;
+                        if (mode != plan.WmiMode || fanm != plan.Fanm || variantBit != plan.VariantBit || stage != plan.StageIndex)
+                            return Fail($"EC state changed during {phase} sampling (stage {plan.StageIndex}->{stage}, variant {plan.VariantBit}->{variantBit}).");
+                    }
+                }
+
+                if (!SampleOnce(collector, phase, enforceSafety))
+                    return false;
+
+                if (timer.Elapsed >= duration)
+                    break;
+                Thread.Sleep(SampleInterval);
+            }
+            while (timer.Elapsed < duration);
+
+            return true;
+        }
+
+        if (!wmi.BothFansReadBackAuto() || !SampleWindow(phase1Telemetry, "baseline", Phase1BaselineDuration))
+        {
+            var preFail = new ZpcFanProbeTransaction.Result(false, false, false, false, null, false,
+                "Both fans must be in OEM Auto on AC power with valid telemetry below 90 °C.");
+            return new(preFail, false, preFail.Detail, null, true, preFail.Detail);
+        }
+
+        bool WriteBytes(ZpcFanProbeTransaction.ProbePlan plan, bool applying)
+        {
+            PhaseTelemetryCollector collector = plan.PhaseName == "phase2-rpm-response" ? phase2Telemetry : phase1Telemetry;
+            activeCollector = collector;
+
+            byte[] bytes = applying ? plan.ProposedBytes : plan.OriginalBytes;
             byte[] expectedBefore = applying ? plan.Baseline132 : plan.Expected132;
 
             if (applying)
-            {
                 PersistRecoveryJournal(journalPath, signature, plan);
-            }
 
             string detail = "Pre-write safety checks failed.";
             bool preconditionsOk =
                 plan.TableOffset >= ZpcFanProbeTransaction.RecordSize &&
-                plan.TableOffset < ZpcFanTableCompiler.WritableStageBytes &&
+                plan.TableOffset + bytes.Length <= ZpcFanTableCompiler.WritableStageBytes &&
                 !OtherControllersRunning() &&
                 wmi.BothFansReadBackAuto() &&
-                (!applying || (Sample("prewrite") && wmi.BothFansReadBackAuto())) &&
+                (!applying || (SampleOnce(collector, "prewrite") && wmi.BothFansReadBackAuto())) &&
                 ReadCoherent() is { } fresh &&
                 fresh.WmiMode == plan.WmiMode &&
                 fresh.Fanm == plan.Fanm &&
@@ -548,77 +668,152 @@ public static class ZpcFanValidation
                 fresh.Snapshot132.AsSpan().SequenceEqual(expectedBefore);
 
             bool success = preconditionsOk &&
-                backend.TryWriteIteEcXramBytes(plan.Address, [value], out detail, requiredChipId: ExpectedChipId);
+                backend.TryWriteIteEcXramBytes(plan.Address, bytes, out detail, requiredChipId: ExpectedChipId);
 
-            writes.Add(new
+            collector.Writes.Add(new
             {
                 action = applying ? "apply" : "restore",
+                plan.PhaseName,
                 address = $"0x{plan.Address:X4}",
-                value = $"0x{value:X2}",
+                bytesHex = Convert.ToHexStringLower(bytes),
                 success,
                 detail
             });
 
             if (!success)
-                Fail($"EC write ({(applying ? "apply" : "restore")}) at 0x{plan.Address:X4} failed: {detail}");
+                Fail($"EC write ({plan.PhaseName} {(applying ? "apply" : "restore")}) at 0x{plan.Address:X4} failed: {detail}");
 
             return success;
         }
 
-        if (recoverFromJournalPath is not null)
-        {
-            using FileStream stream = File.OpenRead(recoverFromJournalPath);
-            if (!TryParseJournal(stream, signature, out ZpcFanProbeTransaction.ProbePlan? journalPlan, out string parseError) ||
-                journalPlan is null)
+        return ZpcFanProbeTransaction.RunTwoPhase(
+            readCoherent: ReadCoherent,
+            writeProposed: p => WriteBytes(p, applying: true),
+            writeRestore: p => WriteBytes(p, applying: false),
+            sampleWhileSafe: p =>
             {
-                return new(false, false, false, false, null, false, parseError);
-            }
+                bool isPhase2 = p.PhaseName == "phase2-rpm-response";
+                PhaseTelemetryCollector collector = isPhase2 ? phase2Telemetry : phase1Telemetry;
+                activeCollector = collector;
+                return SampleWindow(collector, "modified", isPhase2 ? Phase2ModifiedDuration : Phase1ModifiedDuration, p);
+            },
+            evaluateRpmResponse: (p, completed) =>
+            {
+                bool isPhase2 = p.PhaseName == "phase2-rpm-response";
+                PhaseTelemetryCollector collector = isPhase2 ? phase2Telemetry : phase1Telemetry;
+                int threshold = isPhase2
+                    ? ZpcFanProbeTransaction.ResponseProbeMeasurableRpmThreshold
+                    : ZpcFanProbeTransaction.SmallProbeMeasurableRpmThreshold;
+                return ZpcFanProbeTransaction.EvaluateRpmResponse(
+                    collector.BaselineCpuRpms, collector.ModifiedCpuRpms, completed, collector.RestoredCpuRpms, threshold);
+            },
+            sampleAfterRestore: p =>
+            {
+                bool isPhase2 = p.PhaseName == "phase2-rpm-response";
+                PhaseTelemetryCollector collector = isPhase2 ? phase2Telemetry : phase1Telemetry;
+                activeCollector = collector;
+                SampleWindow(collector, "restored", isPhase2 ? Phase2RestoredDuration : Phase1RestoredDuration, enforceSafety: false);
+            },
+            samplePrePhase2Baseline: () =>
+            {
+                activeCollector = phase2Telemetry;
+                return SampleWindow(phase2Telemetry, "baseline", Phase2BaselineDuration);
+            });
+    }
 
-            bool restored = ZpcFanProbeTransaction.Restore(
-                ReadCoherent,
-                p => WriteByte(p, applying: false),
-                journalPlan);
+    private static ZpcFanProbeTransaction.Result ExecuteRecovery(
+        FanReferenceIdentity signature,
+        string recoverFromJournalPath,
+        PhaseTelemetryCollector collector,
+        List<string> failures)
+    {
+        if (!ZpcFanReference.Matches(signature))
+            return new(false, false, false, false, null, false, "Requires Predator PH16-73 with BIOS V1.53 and ZPC EC 1.05.");
 
-            return new(
-                WriteAttempted: false,
-                WriteVerified: false,
-                MutationPersisted: false,
-                SamplingCompleted: false,
-                MeasurableRpmResponse: null,
-                Restored: restored,
-                Detail: restored
-                    ? "Factory 132-byte PH16-73 snapshot (121-byte table + 11 padding bytes) verified."
-                    : "Current 132-byte snapshot did not qualify for journal recovery or exact restoration did not verify.",
-                Plan: journalPlan);
+        if (OtherControllersRunning())
+            return new(false, false, false, false, null, false, "Another fan-control application is running (exit PreySense, PredatorSense, and NitroSense first).");
+
+        using var wmi = new WmiController();
+        PreySenseDriverBackend? backend = CpuDriverRuntime.Backend;
+        if (backend is null)
+            return new(false, false, false, false, null, false, CpuDriverRuntime.Status);
+
+        using FileStream stream = File.OpenRead(recoverFromJournalPath);
+        if (!TryParseJournal(stream, signature, out ZpcFanProbeTransaction.ProbePlan? journalPlan, out string parseError) ||
+            journalPlan is null)
+        {
+            return new(false, false, false, false, null, false, parseError);
         }
 
-        bool ObserveWhileSafe(ZpcFanProbeTransaction.ProbePlan plan)
+        bool Fail(string reason)
         {
-            var timer = Stopwatch.StartNew();
-            while (timer.Elapsed < SampleDuration)
-            {
-                if (OtherControllersRunning())
-                    return Fail("Another fan-control application started during sampling.");
-                if (!ReadSelectorState(out byte mode, out byte fanm, out int variantBit, out byte stage))
-                    return false;
-                if (mode != plan.WmiMode || fanm != plan.Fanm || variantBit != plan.VariantBit || stage != plan.StageIndex)
-                    return Fail($"EC state changed during sampling (stage {plan.StageIndex}->{stage}, variant {plan.VariantBit}->{variantBit}).");
-                if (!wmi.BothFansReadBackAuto())
-                    return Fail("OEM Auto fan ownership changed during sampling.");
-                if (!Sample("modified"))
-                    return false;
-                Thread.Sleep(SampleInterval);
-            }
-
-            return true;
+            failures.Add(reason);
+            return false;
         }
 
-        return ZpcFanProbeTransaction.Run(
-            ReadCoherent,
-            p => WriteByte(p, applying: true),
-            p => WriteByte(p, applying: false),
-            ObserveWhileSafe,
-            completed => ZpcFanProbeTransaction.EvaluateRpmResponse(baselineCpuRpms, modifiedCpuRpms, completed));
+        ZpcFanProbeTransaction.Snapshot? ReadCoherent()
+        {
+            if (!wmi.TryGetPowerProfileWmi(out byte wmiMode) || wmiMode != ZpcFanProbeTransaction.TurboWmiMode)
+            {
+                Fail($"Turbo mode did not verify (read 0x{wmiMode:X2}).");
+                return null;
+            }
+            if (!backend.TryReadIteEcChipId(out ushort chipId, out _, out _) || chipId != ExpectedChipId)
+            {
+                Fail($"Expected ITE EC chip 0x{ExpectedChipId:X4} (read 0x{chipId:X4}).");
+                return null;
+            }
+            if (!backend.TryReadIteEcXramByte(ZpcFanProbeTransaction.FanmAddress, out byte fanm, out string detail) ||
+                fanm != ZpcFanProbeTransaction.TurboFanmSlot ||
+                !backend.TryReadIteEcXramByte(ZpcFanProbeTransaction.VariantSelectorAddress, out byte variantByte, out detail) ||
+                !backend.TryReadIteEcXramByte(ZpcFanProbeTransaction.FanStageAddress, out byte stage, out detail))
+            {
+                Fail(detail);
+                return null;
+            }
+
+            var first = new byte[ZpcFanProbeTransaction.SnapshotSizeBytes];
+            var second = new byte[ZpcFanProbeTransaction.SnapshotSizeBytes];
+            if (!backend.TryReadIteEcXramBytes(ZpcFanProbeTransaction.TableBaseAddress, first, out detail) ||
+                !backend.TryReadIteEcXramBytes(ZpcFanProbeTransaction.TableBaseAddress, second, out detail) ||
+                !first.AsSpan().SequenceEqual(second))
+            {
+                Fail(detail);
+                return null;
+            }
+
+            collector.Snapshots.Add(new { wmiMode = $"0x{wmiMode:X2}", fanm, variantBit = variantByte & 0x01, stage, snapshot132Hex = Convert.ToHexStringLower(first) });
+            return new ZpcFanProbeTransaction.Snapshot(wmiMode, fanm, variantByte & 0x01, stage, first);
+        }
+
+        bool WriteRestore(ZpcFanProbeTransaction.ProbePlan plan)
+        {
+            bool ok = !OtherControllersRunning() &&
+                wmi.BothFansReadBackAuto() &&
+                backend.TryWriteIteEcXramBytes(plan.Address, plan.OriginalBytes, out string detail, requiredChipId: ExpectedChipId);
+            collector.Writes.Add(new
+            {
+                action = "restore",
+                plan.PhaseName,
+                address = $"0x{plan.Address:X4}",
+                bytesHex = Convert.ToHexStringLower(plan.OriginalBytes),
+                success = ok
+            });
+            return ok;
+        }
+
+        bool restored = ZpcFanProbeTransaction.Restore(ReadCoherent, WriteRestore, journalPlan);
+        return new(
+            WriteAttempted: false,
+            WriteVerified: false,
+            MutationPersisted: false,
+            SamplingCompleted: false,
+            MeasurableRpmResponse: null,
+            Restored: restored,
+            Detail: restored
+                ? "Factory 132-byte PH16-73 snapshot (121-byte table + 11 padding bytes) verified."
+                : "Current 132-byte snapshot did not qualify for journal recovery or exact restoration did not verify.",
+            Plan: journalPlan);
     }
 
     private static void PersistRecoveryJournal(
@@ -637,11 +832,28 @@ public static class ZpcFanValidation
             OriginalByte: plan.OriginalByte,
             ProposedByte: plan.ProposedByte,
             BaselineHex: Convert.ToHexStringLower(plan.Baseline132),
-            CreatedUtc: DateTime.UtcNow.ToString("O"));
+            CreatedUtc: DateTime.UtcNow.ToString("O"),
+            PhaseName: plan.PhaseName,
+            OriginalBytesHex: Convert.ToHexStringLower(plan.OriginalBytes),
+            ProposedBytesHex: Convert.ToHexStringLower(plan.ProposedBytes));
 
-        using var stream = new FileStream(journalPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        using var stream = new FileStream(journalPath, FileMode.Create, FileAccess.Write, FileShare.None);
         JsonSerializer.Serialize(stream, journal, JsonOptions);
         stream.Flush(flushToDisk: true);
+    }
+
+    private static void WriteJsonReport(string reportPath, object payload)
+    {
+        using var reportStream = new FileStream(reportPath, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
+        using var writer = new StreamWriter(reportStream);
+        writer.WriteLine(JsonSerializer.Serialize(payload, JsonOptions));
+        writer.Flush();
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try { File.Delete(path); }
+        catch (IOException) { }
     }
 
     internal static int? SelectTemperature(int wmiTempC, int? ecTempC)
@@ -678,7 +890,7 @@ public static class ZpcFanValidation
         }
         finally
         {
-            foreach (Process process in processes)
+            foreach (var process in processes)
                 process.Dispose();
         }
     }

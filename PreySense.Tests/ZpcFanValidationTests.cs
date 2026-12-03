@@ -436,4 +436,192 @@ public sealed class ZpcFanValidationTests
         Assert.IsTrue(ZpcFanValidation.TryHandleCliArgs([ZpcFanValidation.DiagnoseActpFlag, "extra-arg"], out exitCode));
         Assert.AreEqual(2, exitCode);
     }
+
+    [TestMethod]
+    public void TryPlanTurboCpuResponseProbe_Plans500To1000RpmForStages2To6_Prefers1000OnStage4_AndRejectsStage1()
+    {
+        var expected = new (int Stage, ushort Address, int OrigRpm, int PropRpm, int DeltaRpm)[]
+        {
+            (2, 0x081C, 2500, 3100, 600),
+            (3, 0x0827, 3100, 3850, 750),
+            (4, 0x0832, 3850, 4850, 1000),
+            (5, 0x083D, 4900, 5500, 600),
+            (6, 0x0848, 5500, 6000, 500),
+        };
+
+        byte[] customPadding = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xAA, 0xBB];
+        for (int variant = 0; variant <= 1; variant++)
+        {
+            byte[] baseline = GetTurboBaseline132(variant, customPadding);
+
+            // Stage 1 has only +400 RPM headroom before Stage 2 (2500 RPM) -> below +500..+1,000 RPM threshold.
+            Assert.IsFalse(ZpcFanProbeTransaction.TryPlanTurboCpuResponseProbe(
+                baseline, 0x05, 0, variant, activeStage: 1, out _, out string stage1Err));
+            StringAssert.Contains(stage1Err, "+400 RPM");
+
+            foreach (var item in expected)
+            {
+                Assert.IsTrue(ZpcFanProbeTransaction.TryPlanTurboCpuResponseProbe(
+                    baseline, 0x05, 0, variant, item.Stage, out var plan, out string err), err);
+                Assert.IsNotNull(plan);
+                Assert.AreEqual("phase2-rpm-response", plan.PhaseName);
+                Assert.AreEqual(2, plan.ByteLength);
+                Assert.AreEqual(item.Address, plan.Address);
+                Assert.AreEqual(item.OrigRpm, plan.OriginalCpuRpm);
+                Assert.AreEqual(item.PropRpm, plan.ProposedCpuRpm);
+                Assert.AreEqual(item.DeltaRpm, plan.DeltaCpuRpm);
+                Assert.IsLessThanOrEqualTo(plan.NextStageCpuRpm, plan.ProposedCpuRpm);
+                CollectionAssert.AreEqual(baseline[110..121], plan.Expected132[110..121]);
+                CollectionAssert.AreEqual(customPadding, plan.Expected132[121..132]);
+            }
+        }
+    }
+
+    [TestMethod]
+    public void RunTwoPhase_HappyPath_RunsPhase1ThenAutomaticallyRunsPhase2AndRestoresExact132Bytes()
+    {
+        byte[] ecTable = GetTurboBaseline132(variantBit: 0);
+        byte[] baselineCopy = ecTable.ToArray();
+        var writtenPhases = new List<(string Phase, ushort Address, int ByteCount, bool Applying)>();
+        int postRestoreCallbacks = 0;
+
+        ZpcFanProbeTransaction.Snapshot Read() =>
+            new(0x05, 0, 0, ActiveStage: 4, ecTable.ToArray());
+
+        bool WriteProposed(ZpcFanProbeTransaction.ProbePlan plan)
+        {
+            writtenPhases.Add((plan.PhaseName, plan.Address, plan.ByteLength, true));
+            plan.ProposedBytes.CopyTo(ecTable, plan.TableOffset);
+            return true;
+        }
+
+        bool WriteRestore(ZpcFanProbeTransaction.ProbePlan plan)
+        {
+            writtenPhases.Add((plan.PhaseName, plan.Address, plan.ByteLength, false));
+            plan.OriginalBytes.CopyTo(ecTable, plan.TableOffset);
+            return true;
+        }
+
+        var twoPhase = ZpcFanProbeTransaction.RunTwoPhase(
+            Read,
+            WriteProposed,
+            WriteRestore,
+            sampleWhileSafe: _ => true,
+            evaluateRpmResponse: (plan, completed) => plan.PhaseName == "phase2-rpm-response"
+                ? ZpcFanProbeTransaction.EvaluateRpmResponse([3850, 3860], [4720, 4810, 4830], completed, [3870, 3855], ZpcFanProbeTransaction.ResponseProbeMeasurableRpmThreshold)
+                : ZpcFanProbeTransaction.EvaluateRpmResponse([3850], [3860], completed, [3850], ZpcFanProbeTransaction.SmallProbeMeasurableRpmThreshold),
+            sampleAfterRestore: _ => postRestoreCallbacks++,
+            samplePrePhase2Baseline: () => true);
+
+        Assert.IsTrue(twoPhase.Phase1WriteVerification.PhaseSucceeded, twoPhase.Detail);
+        Assert.IsTrue(twoPhase.Phase2Attempted, twoPhase.Detail);
+        Assert.IsNotNull(twoPhase.Phase2RpmResponse);
+        Assert.IsTrue(twoPhase.Phase2RpmResponse.PhaseSucceeded, twoPhase.Detail);
+        Assert.IsTrue(twoPhase.Phase2RpmResponse.MeasurableRpmResponse, twoPhase.Detail);
+        Assert.AreEqual(1000, twoPhase.Phase2RpmResponse.Plan!.DeltaCpuRpm);
+        Assert.IsTrue(twoPhase.AllRestored);
+        Assert.AreEqual(2, postRestoreCallbacks);
+        Assert.HasCount(4, writtenPhases);
+        Assert.AreEqual(("phase1-write-verification", (ushort)0x0833, 1, true), writtenPhases[0]);
+        Assert.AreEqual(("phase1-write-verification", (ushort)0x0833, 1, false), writtenPhases[1]);
+        Assert.AreEqual(("phase2-rpm-response", (ushort)0x0832, 2, true), writtenPhases[2]);
+        Assert.AreEqual(("phase2-rpm-response", (ushort)0x0832, 2, false), writtenPhases[3]);
+        CollectionAssert.AreEqual(baselineCopy, ecTable);
+    }
+
+    [TestMethod]
+    public void RunTwoPhase_Phase1EcRevert_AbortsPhase2Immediately()
+    {
+        byte[] ecTable = GetTurboBaseline132(0);
+        int phase2Writes = 0;
+
+        var twoPhase = ZpcFanProbeTransaction.RunTwoPhase(
+            () => new(0x05, 0, 0, ActiveStage: 4, ecTable.ToArray()),
+            plan =>
+            {
+                if (plan.PhaseName == "phase2-rpm-response") phase2Writes++;
+                plan.ProposedBytes.CopyTo(ecTable, plan.TableOffset);
+                return true;
+            },
+            plan =>
+            {
+                plan.OriginalBytes.CopyTo(ecTable, plan.TableOffset);
+                return true;
+            },
+            plan =>
+            {
+                // EC reverts Phase 1 byte during sampling -> Phase 1 MutationPersisted = false -> Phase 2 must abort!
+                plan.OriginalBytes.CopyTo(ecTable, plan.TableOffset);
+                return true;
+            });
+
+        Assert.IsTrue(twoPhase.Phase1WriteVerification.WriteVerified);
+        Assert.IsFalse(twoPhase.Phase1WriteVerification.MutationPersisted);
+        Assert.IsFalse(twoPhase.Phase1WriteVerification.PhaseSucceeded);
+        Assert.IsFalse(twoPhase.Phase2Attempted);
+        Assert.IsNull(twoPhase.Phase2RpmResponse);
+        Assert.AreEqual(0, phase2Writes);
+        Assert.IsTrue(twoPhase.AllRestored);
+    }
+
+    [TestMethod]
+    public void RunTwoPhase_Stage1Active_CompletesPhase1AndSkipsPhase2Cleanly()
+    {
+        byte[] ecTable = GetTurboBaseline132(0);
+
+        var twoPhase = ZpcFanProbeTransaction.RunTwoPhase(
+            () => new(0x05, 0, 0, ActiveStage: 1, ecTable.ToArray()),
+            plan => { plan.ProposedBytes.CopyTo(ecTable, plan.TableOffset); return true; },
+            plan => { plan.OriginalBytes.CopyTo(ecTable, plan.TableOffset); return true; },
+            _ => true);
+
+        Assert.IsTrue(twoPhase.Phase1WriteVerification.PhaseSucceeded);
+        Assert.IsFalse(twoPhase.Phase2Attempted);
+        Assert.IsNull(twoPhase.Phase2RpmResponse);
+        Assert.IsNotNull(twoPhase.Phase2SkippedReason);
+        StringAssert.Contains(twoPhase.Phase2SkippedReason, "+400 RPM");
+        Assert.IsTrue(twoPhase.AllRestored);
+    }
+
+    [TestMethod]
+    public void JournalRecovery_RecoversInterruptedPhase2TwoByteMutation()
+    {
+        byte[] baseline = GetTurboBaseline132(0);
+        Assert.IsTrue(ZpcFanProbeTransaction.TryPlanTurboCpuResponseProbe(
+            baseline, 0x05, 0, 0, activeStage: 4, out var plan, out string err), err);
+        Assert.IsNotNull(plan);
+
+        var journal = new ZpcFanValidation.RecoveryJournal(
+            Signature: Ph1673Identity,
+            WmiMode: plan.WmiMode,
+            Fanm: plan.Fanm,
+            VariantBit: plan.VariantBit,
+            StageIndex: plan.StageIndex,
+            ChipId: ZpcFanValidation.ExpectedChipId,
+            Address: plan.Address,
+            OriginalByte: plan.OriginalByte,
+            ProposedByte: plan.ProposedByte,
+            BaselineHex: Convert.ToHexStringLower(plan.Baseline132),
+            CreatedUtc: DateTime.UtcNow.ToString("O"),
+            PhaseName: plan.PhaseName,
+            OriginalBytesHex: Convert.ToHexStringLower(plan.OriginalBytes),
+            ProposedBytesHex: Convert.ToHexStringLower(plan.ProposedBytes));
+
+        using var ms = new MemoryStream(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(journal)));
+        Assert.IsTrue(ZpcFanValidation.TryParseJournal(ms, Ph1673Identity, out var parsed, out string parseError), parseError);
+        Assert.IsNotNull(parsed);
+        Assert.AreEqual(2, parsed.ByteLength);
+        Assert.AreEqual((ushort)0x0832, parsed.Address);
+
+        byte[] interrupted = parsed.Expected132.ToArray();
+        int writes = 0;
+        bool recovered = ZpcFanProbeTransaction.Restore(
+            () => new(0x05, 0, 0, 4, interrupted.ToArray()),
+            p => { writes++; p.OriginalBytes.CopyTo(interrupted, p.TableOffset); return true; },
+            parsed);
+
+        Assert.IsTrue(recovered);
+        Assert.AreEqual(1, writes);
+        CollectionAssert.AreEqual(baseline, interrupted);
+    }
 }

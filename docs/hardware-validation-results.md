@@ -196,10 +196,13 @@ Built locally into `dist/experimental-validation/` (git-ignored):
 - **PH16-73 read-only preview & variant discovery**:
   - `FanReferenceResolution.SupportsDirectEcVariantSelector` enables identity-qualified `XRAM[0x054E].0` reads in `MainViewModel.ProbeFanCapabilities()` for both PHN16S-71 and PH16-73 without granting PH16-73 `HasVerifiedReference` or production write eligibility.
   - Both PHN16-71 (Compass) and PH16-73 (ZPC) now flow uniformly through the layout-neutral `resolution.TryGetReadOnlyPreview(mode)` in `FanCurveWindow`.
-- **PH16-73 native write probe (`ZpcFanProbeTransaction.cs` / `ZpcFanValidation.cs`)**:
-  - Verifies the complete **132-byte snapshot** (121-byte 11×11 table + 11 trailing padding bytes) across preflight, immediate readback, sampling persistence, recovery journal, and exact restoration.
+- **PH16-73 two-phase native write & RPM response probe (`ZpcFanProbeTransaction.cs` / `ZpcFanValidation.cs`)**:
+  - Single automated command (`--validate-zpc-fan-write --confirm-experimental-write`) emits one consolidated JSON report (`zpc-fan-*.json`):
+    - **Phase 1**: 2 s baseline → `+50 RPM` 1-byte write acceptance → immediate 132-byte readback → 4 s modified sampling → exact 132-byte restore → 2 s restored sampling.
+    - **Phase 2** (runs automatically only if Phase 1 passes & restores completely): 4 s baseline → `+500..+1,000 RPM` (preferring `+1,000 RPM` on Stage 4; `+600/+750/+1,000/+600/+500` on Stages 2–6) 2-byte big-endian u16 write → immediate 132-byte readback → 8 s modified sampling → exact 132-byte restore → 6 s restored sampling.
+  - Verifies the complete **132-byte snapshot** (121-byte 11×11 table + 11 trailing padding bytes) across preflight, immediate readback, sampling persistence, recovery journal (Phase 1 or Phase 2), and exact restoration.
   - Permits missing GPU temperature **only** when `dgpuActive == false` (confirmed asleep).
-  - Explicitly distinguishes `WriteAttempted`, `WriteVerified`, `MutationPersisted`, `SamplingCompleted`, `MeasurableRpmResponse` (`RpmResponseSummary`), and `Restored`.
+  - Explicitly distinguishes `WriteAttempted`, `WriteVerified`, `MutationPersisted`, `SamplingCompleted`, `MeasurableRpmResponse` (`RpmResponseSummary` with baseline/modified/restored medians & peaks), and `Restored`.
   - Includes strictly read-only `--diagnose-zpc-actp` CLI capture (`0xFE80056D`, `0x012E`, `0x05DE`, EUBC inlet, `isWritable: false`).
 - **Live PHN16S-71 Stage 11 Custom Boost Ceiling Validation (`Hardware_Phn16s71_Stage11CustomCeilingValidation`)**:
   - Wrote ONLY Stage 11 RPM ceiling words (`0x087F..0x0882`) from `6,800/6,400` to `4,500/4,500` while keeping structural bytes `0x0879..0x087E` (`0B-FF-7F-7F-7F-7F`) and `0x0883` (`00`) verbatim.
