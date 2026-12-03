@@ -78,7 +78,8 @@ public static class FactoryFanReference
         byte wmiMode,
         int variantBit,
         out FactoryFanTable? table,
-        out string? error)
+        out string? error,
+        bool allowCustomTerminalCeiling = false)
     {
         table = null;
         error = null;
@@ -125,7 +126,7 @@ public static class FactoryFanReference
                 Convert.ToHexString(raw132.Slice(p, 11)).ToLowerInvariant());
         }
 
-        if (stages[11].CpuTargetRpm <= 0 || stages[11].GpuTargetRpm <= 0)
+        if (!allowCustomTerminalCeiling && (stages[11].CpuTargetRpm <= 0 || stages[11].GpuTargetRpm <= 0))
         {
             error = "Terminal max-RPM slot is zero.";
             return false;
@@ -138,7 +139,7 @@ public static class FactoryFanReference
         {
             var s = stages[i];
             if (s.CpuTargetRpm < prevCpuRpm || s.GpuTargetRpm < prevGpuRpm ||
-                s.CpuTargetRpm > stages[11].CpuTargetRpm || s.GpuTargetRpm > stages[11].GpuTargetRpm)
+                (!allowCustomTerminalCeiling && (s.CpuTargetRpm > stages[11].CpuTargetRpm || s.GpuTargetRpm > stages[11].GpuTargetRpm)))
             {
                 error = $"Stage {i} RPM ordering inconsistent ({s.CpuTargetRpm}/{s.GpuTargetRpm} vs max {stages[11].CpuTargetRpm}/{stages[11].GpuTargetRpm}).";
                 return false;

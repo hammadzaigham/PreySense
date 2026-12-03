@@ -230,6 +230,17 @@ Executed live on **Predator PHN16S-71** (`ZBJ-KQ EC 1.08`, ITE `0x5570`) via `Li
    - **Critical firmware finding**: On PHN16S-71, OEM Max (`SetFanBehavior(1)`) reads the same Stage 11 RPM slot (`0x087F..0x0882`) — leaving Stage 11 at `2,000 RPM` caps OEM Max at `1,990 / 1,987 RPM`. PreySense's `MainViewModel.ApplyFanProfileInternal` restores the exact factory 132-byte table (`TryRestoreFactoryFanTableIfOwned`) **before** entering `FanControlMode.Max`; verified live that OEM Max after factory Stage 11 restore ramps cleanly past `3,058 / 3,098 RPM` within 4 s toward full `6,800/6,400 RPM`.
    - Fixed `FanCurveWindow.Reset_Click` to clear `NativeCustomCpuCeilingRpm` and `NativeCustomGpuCeilingRpm` back to `null` on Reset.
    - Exact 132-byte factory restoration verified (`ok=True, exact132=True`).
+4. **Stage 11 Complete `0 .. factory.MaxRpm` Range & Independent Zero-Ceiling Validation (`Hardware_Stage11ZeroAndSub2000CeilingValidation`, external IETS GT600 pad at 1,000 RPM)**:
+   - **Zero ceiling (`0 / 0 RPM`, 8 s)**: Persisted `(0/0)` in `0x087F..0x0882`. Both fans spun straight down to **CPU `0 RPM` / GPU `0 RPM`** within 3 s (`33/44 RPM` brief windmilling from external pad airflow at `t=7s`, confirming PWM=0% fan stop). `0x0000` is unambiguously interpreted as **fan stop**, not a sentinel or invalid firmware value.
+   - **Independent zero ceilings**:
+     - `CPU=0 / GPU=2,500 RPM` (6 s): persisted `(0/2500)`, CPU remained **`0 RPM`** while GPU independently spun up (`0 → 600 → 1,142 → 1,509 → 1,888 RPM`).
+     - `CPU=2,500 / GPU=0 RPM` (6 s): persisted `(2500/0)`, GPU spun down to **`0 RPM`** in 2 s and stayed stopped while CPU independently spun up (`0 → 697 → 1,032 → 1,363 → 1,680 RPM`).
+   - **Sub-2,000 RPM ceilings**:
+     - `1,000 / 1,000 RPM` (6 s): persisted `(1000/1000)`, both fans locked smoothly onto **`1,003 / 984 RPM`**.
+     - `1,500 / 1,500 RPM` (6 s): persisted `(1500/1500)`, both fans locked rock-solid onto **`1,521 / 1,489 RPM`**.
+   - **Emergency thermal protection & normal-stage compatibility**: Normal Auto stages `0..10` retain their independent stage RPM targets (`0..factory.MaxRpm`), and hardware/EC thermal protection (CPU TjMax/PROCHOT, critical shutdown, and factory Auto stage restoration on exit/profile change) remains untouched.
+   - **Exact factory restoration & OEM Max**: Restoring the exact 132-byte factory table (`6,800/6,400`) via `TryApplyNativeTable` succeeded (`ok=True, exact132=True`) and OEM Max immediately ramped from `1,500 RPM` past `2,576 / 2,675 RPM` within 4 s.
+   - **Production range update**: Lowered `NativeEcFanTableController.MinSafeCustomCeilingRpm` from `2000` to `0` (`0 .. factory.MaxRpm` across editor, encoder, and `FanCurveProfile`) and added `allowCustomTerminalCeiling: true` in `FactoryFanReference.TryDecodeLiveXramTable` for custom compiled/live table validation while keeping strict factory-table decoding unchanged by default.
 
 
 

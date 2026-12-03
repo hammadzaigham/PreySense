@@ -259,8 +259,21 @@ public class NativeLeadInAndStagePermissionsTests
                 Assert.AreEqual(4500, (customCeilTable[127] << 8) | customCeilTable[128]);
                 Assert.AreEqual(4600, (customCeilTable[129] << 8) | customCeilTable[130]);
 
+                // Verify 0 RPM (fan stop), independent zero ceilings, and sub-2000 RPM ceilings encode cleanly while preserving normal stages.
+                Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(
+                    FanCurveProfile.CreateDefaultNativeStages(factory), factory, out byte[] zeroCeilTable, out string? zeroErr,
+                    customCpuCeilingRpm: 0, customGpuCeilingRpm: 0), zeroErr);
+                Assert.AreEqual(0, (zeroCeilTable[127] << 8) | zeroCeilTable[128]);
+                Assert.AreEqual(0, (zeroCeilTable[129] << 8) | zeroCeilTable[130]);
+
+                Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(
+                    FanCurveProfile.CreateDefaultNativeStages(factory), factory, out byte[] indepCeilTable, out string? indepErr,
+                    customCpuCeilingRpm: 0, customGpuCeilingRpm: 1500), indepErr);
+                Assert.AreEqual(0, (indepCeilTable[127] << 8) | indepCeilTable[128]);
+                Assert.AreEqual(1500, (indepCeilTable[129] << 8) | indepCeilTable[130]);
+
                 Assert.IsFalse(NativeEcFanTableController.TryEncodeNativeStages(
-                    FanCurveProfile.CreateDefaultNativeStages(factory), factory, out _, out _, customCpuCeilingRpm: 1500));
+                    FanCurveProfile.CreateDefaultNativeStages(factory), factory, out _, out _, customCpuCeilingRpm: -100));
                 Assert.IsFalse(NativeEcFanTableController.TryEncodeNativeStages(
                     FanCurveProfile.CreateDefaultNativeStages(factory), factory, out _, out _, customCpuCeilingRpm: factory.MaxCpuRpm + 100));
             }

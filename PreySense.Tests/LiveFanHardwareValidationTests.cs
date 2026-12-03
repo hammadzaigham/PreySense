@@ -207,4 +207,86 @@ public sealed class LiveFanHardwareValidationTests
             Assert.IsTrue(restored && exact, $"Failed exact 132-byte restoration: {rErr}");
         }
     }
+
+    [TestMethod]
+    [TestCategory("Hardware")]
+    public void Hardware_Stage11ZeroAndSub2000CeilingValidation()
+    {
+        if (!ShouldRun())
+            Assert.Inconclusive("Set PREYSENSE_RUN_HARDWARE_TESTS=1 to run live hardware validation.");
+
+        var backend = CpuDriverRuntime.Backend;
+        Assert.IsNotNull(backend, $"Driver unavailable: {CpuDriverRuntime.Status}");
+        using var wmi = new WmiController();
+        var identity = wmi.GetSystemIdentity();
+        string model = identity.Model ?? "";
+        Assert.Contains("PHN16S-71", model, $"Expected PHN16S-71, found '{model}'.");
+
+        Assert.IsTrue(wmi.TryGetPowerProfileWmi(out byte wmiMode), "Could not read WMI power mode.");
+        Assert.IsTrue(backend.TryReadIteEcXramByte(0x0554, out byte activeFanm, out string fanmErr), fanmErr);
+        byte mode = activeFanm switch { 0 => 0, 1 => 1, 2 => 4, 3 => 5, _ => wmiMode };
+        var factory = FactoryFanReference.GetTable(mode, 0);
+        byte[] origTable = NativeEcFanTableController.EncodeFactoryTable(factory);
+        var defaultStages = FanCurveProfile.CreateDefaultNativeStages(factory);
+        ushort factoryCpu = BinaryPrimitives.ReadUInt16BigEndian(origTable.AsSpan(127, 2));
+        ushort factoryGpu = BinaryPrimitives.ReadUInt16BigEndian(origTable.AsSpan(129, 2));
+        Console.WriteLine($"STAGE11_ZERO_BASELINE: WMI=0x{wmiMode:X2}, FANM={activeFanm}, FactorySt11=({factoryCpu}/{factoryGpu})");
+
+        void RunCase(string label, ushort cpuCeil, ushort gpuCeil, int durationSec)
+        {
+            EcDiagnosticsReader.TryReadThermalTelemetryEram(backend, model, out var pre);
+            Assert.IsTrue(pre.CpuTempC is > 0 and < MaxSafeTempC, $"Abort {label}: pre CPU temp={pre.CpuTempC}C");
+
+            Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(
+                defaultStages, factory, out byte[] customTable, out string? encErr,
+                customCpuCeilingRpm: cpuCeil, customGpuCeilingRpm: gpuCeil), encErr);
+            Assert.IsTrue(NativeEcFanTableController.TryApplyNativeTable(backend, identity, activeFanm, customTable, out string err), err);
+            Assert.IsTrue(wmi.SetFanControlWmi(2, 100, 100), $"SetFanControlWmi failed for {label}");
+
+            for (int sec = 1; sec <= durationSec; sec++)
+            {
+                Thread.Sleep(1000);
+                EcDiagnosticsReader.TryReadThermalTelemetryEram(backend, model, out var t);
+                byte[] cur = ReadTable132(backend);
+                ushort pCpu = BinaryPrimitives.ReadUInt16BigEndian(cur.AsSpan(127, 2));
+                ushort pGpu = BinaryPrimitives.ReadUInt16BigEndian(cur.AsSpan(129, 2));
+                backend.TryReadIteEcXramByte(0x0564, out byte flag0564, out _);
+                Console.WriteLine($"  [{label} t={sec}s] persisted=({pCpu}/{pGpu}) live=({t.CpuRpm}/{t.GpuRpm} RPM) temp=({t.CpuTempC}/{t.GpuTempC} C) flag0564=0x{flag0564:X2}");
+                if (t.CpuTempC >= MaxSafeTempC || (t.GpuTempC.HasValue && t.GpuTempC.Value >= MaxSafeTempC))
+                    Assert.Fail($"Thermal abort during {label} at t={sec}s: CPU={t.CpuTempC}C GPU={t.GpuTempC}C");
+            }
+        }
+
+        try
+        {
+            // 1. Both CPU & GPU Stage 11 = 0 RPM (8s to observe full spin-down or sentinel behavior)
+            RunCase("BOTH_0", 0, 0, 8);
+
+            // 2. Independent CPU = 0, GPU = 2500
+            RunCase("CPU0_GPU2500", 0, 2500, 6);
+
+            // 3. Independent CPU = 2500, GPU = 0
+            RunCase("CPU2500_GPU0", 2500, 0, 6);
+
+            // 4. Sub-2000 RPM targets: 1000/1000 and 1500/1500
+            RunCase("BOTH_1000", 1000, 1000, 6);
+            RunCase("BOTH_1500", 1500, 1500, 6);
+
+            // 5. Exact factory restore + OEM Max check
+            Assert.IsTrue(NativeEcFanTableController.TryApplyNativeTable(backend, identity, activeFanm, origTable, out string rMaxErr), rMaxErr);
+            Assert.IsTrue(wmi.SetFanBehavior(1), "Could not enter OEM Max.");
+            Thread.Sleep(5000);
+            EcDiagnosticsReader.TryReadThermalTelemetryEram(backend, model, out var maxT);
+            Console.WriteLine($"  [OEM_MAX_AFTER_RESTORE t=5s] live=({maxT.CpuRpm}/{maxT.GpuRpm} RPM) temp=({maxT.CpuTempC}/{maxT.GpuTempC} C)");
+            Assert.IsTrue(maxT.CpuRpm > 2400 && maxT.GpuRpm > 2400, $"OEM Max did not ramp after factory restore: CPU={maxT.CpuRpm}, GPU={maxT.GpuRpm}");
+        }
+        finally
+        {
+            wmi.SetFanBehavior(0);
+            bool restored = NativeEcFanTableController.TryApplyNativeTable(backend, identity, activeFanm, origTable, out string rErr);
+            bool exact = ReadTable132(backend).AsSpan().SequenceEqual(origTable);
+            Console.WriteLine($"STAGE11_ZERO_FINAL_RESTORE: ok={restored}, exact132={exact}, detail={rErr}");
+            Assert.IsTrue(restored && exact, $"Failed exact 132-byte restoration: {rErr}");
+        }
+    }
 }
