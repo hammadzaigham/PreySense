@@ -144,6 +144,74 @@ ConvertTo-Json -InputObject $results -Depth 12 -Compress
         self.assertEqual(reports["badSignature"]["wmi"]["lightbarProbe"]["status"], "supported")
         self.assertFalse(reports["badSignature"]["wmi"]["lightbarInterfaceDetected"])
 
+    def test_compass_boost_requires_auto_and_restores_after_abort(self):
+        script = r"""
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path (Get-Location) 'Collect-HardwareReport.ps1'), [ref]$null, [ref]$null)
+$node = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Invoke-CompassBoostValidation'
+}, $true)
+. ([scriptblock]::Create($node.Extent.Text))
+function Get-Process {}
+function Get-CimInstance { @{ PowerOnline = $true } }
+function Start-Sleep {}
+function Read-AcerGamingSensor {
+    param($SensorId)
+    if ($SensorId -in 2, 6) { return 2000 }
+    if ($case -eq 'hot' -and $script:behavior -eq 3) { return 76 }
+    return 52
+}
+function Invoke-AcerWmiMethod {
+    param($ClassName, $MethodName, $InputValue)
+    $output = 0
+    $ok = $true
+    switch ($MethodName) {
+        'GetGamingFanBehavior' {
+            $output = if ($InputValue -eq 1) { $script:behavior -shl 8 } else { $script:behavior -shl 14 }
+        }
+        'GetGamingMiscSetting' { $output = 4 -shl 8 }
+        'GetGamingFanSpeed' { $output = if ($case -eq 'mismatch') { 9 -shl 8 } else { 10 -shl 8 } }
+        'SetGamingFanBehavior' {
+            $script:writes += $InputValue
+            if ($InputValue -eq 0xC30009) { $script:behavior = 3 }
+            elseif ($case -eq 'restoreFailure') { $ok = $false }
+            else { $script:behavior = 1 }
+        }
+        'SetGamingFanSpeed' {
+            $script:writes += $InputValue
+            if ($case -eq 'partialFailure' -and $InputValue -eq 0x0A04) { $ok = $false }
+        }
+        default { throw "Unexpected WMI operation: $MethodName" }
+    }
+    @{ ok = $ok; outputU64 = $output }
+}
+$identity = @{ computerSystem = @{model='Predator PHN16-71'}; bios = @{smbiosBiosVersion='V1.20'}; ecVersion='1.05' }
+$gaming = @{ methods = @('SetGamingFanBehavior', 'GetGamingFanBehavior', 'SetGamingFanSpeed', 'GetGamingFanSpeed') }
+$reports = [ordered]@{}
+foreach ($case in 'success', 'notAuto', 'hot', 'mismatch', 'partialFailure', 'restoreFailure') {
+    $script:behavior = if ($case -eq 'notAuto') { 2 } else { 1 }
+    $script:writes = @()
+    $report = Invoke-CompassBoostValidation -Identity $identity -Gaming $gaming
+    $reports[$case] = @{ status = $report.status; commands = $script:writes; restored = $report.restoration }
+}
+ConvertTo-Json -InputObject $reports -Compress -Depth 7
+"""
+        reports = json.loads(self.run_collector_fixture(script).stdout.splitlines()[-1])
+        self.assertEqual(reports["notAuto"]["status"], "skipped")
+        self.assertEqual(reports["notAuto"]["commands"], [])
+        self.assertEqual(reports["success"]["status"], "sampled")
+        self.assertEqual(reports["success"]["commands"], [0xC30009, 0x0A01, 0x0A04, 0x410009])
+        for case in ("hot", "mismatch", "partialFailure"):
+            self.assertEqual(reports[case]["status"], "failed")
+            self.assertEqual(reports[case]["commands"][-1], 0x410009)
+            self.assertTrue(reports[case]["restored"]["verified"])
+        self.assertEqual(reports["restoreFailure"]["status"], "restore_failed")
+        self.assertFalse(reports["restoreFailure"]["restored"]["verified"])
+
     def run_collector_fixture(self, script):
         result = subprocess.run(
             [POWERSHELL, "-NoProfile", "-Command", script],

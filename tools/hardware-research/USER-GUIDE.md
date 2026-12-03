@@ -59,6 +59,12 @@ If a maintainer already has your report and only needs the mode-to-table mapping
 
 Label each excerpt with the selected mode, BIOS and EC versions, and AC or battery state. A usable excerpt has `tableCoherent: true`, a nonempty `stableWmiMode`, and `raw0800Hex`. If coherence fails, repeat after the system settles. These captures establish table selection and do not require any custom fan table or adapter power writes.
 
+### PHN16-71 experimental WMI fan test
+
+Use only on a PHN16-71 with BIOS V1.20 / EC 1.05. Connect AC, leave the system idle with both fans in Auto, and exit fan-control applications. Run `pwsh -NoProfile -File .\Collect-HardwareReport.ps1 -ValidateCompassBoost`. Keep the performance mode unchanged until the run ends.
+
+The optional test issues one 10% Custom request per fan through Acer WMI. It reports the starting mode, command responses, percentage readback, RPM and temperature samples, and verified Auto restoration in `fans.json` under `compassBoostValidation`. Run Max measurement separately. If Auto restoration fails, use the OEM utility to restore Auto and confirm the starting performance mode before loading the system.
+
 ### PHN16-71 adapter power follow-up
 
 If a maintainer asks for adapter evidence, export Diagnostics from the PreySense desktop app and share only the relevant rows under **Battery & AC Adapter**. Include **Active Power Inlet**, **USB-C Negotiated Contract**, **EC ACTP Class / Fw Barrel Label**, and **Charger InputCurrent staging**. Keep unavailable entries as shown. Label each sample with the BIOS and EC versions, the connector in use, and the adapter's rated wattage. Sample the normal barrel adapter and USB-C separately if both connections are already supported on your machine. Leave power presets at their existing settings.

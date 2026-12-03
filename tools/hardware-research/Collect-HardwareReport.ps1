@@ -23,6 +23,10 @@
     attempts to restore Auto, the saved operating mode, and CoolBoost.
     Never runs by default.
 
+.PARAMETER ValidateCompassBoost
+    PHN16-71 BIOS V1.20 / EC 1.05 only. Separately opt in to a short,
+    conservative OEM WMI Custom percentage test with readback and Auto restoration.
+
 .PARAMETER FanSampleTimeoutSeconds
     Maximum seconds to sample fan RPMs when -MeasureFans is specified.
     Defaults to 20 seconds.
@@ -35,6 +39,8 @@ param(
 
     [Parameter()]
     [switch]$MeasureFans,
+    [Parameter()]
+    [switch]$ValidateCompassBoost,
 
     [switch]$AcquireOfficialFirmware,
 
@@ -50,6 +56,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Continue'
+if ($MeasureFans -and $ValidateCompassBoost) { throw 'Run the Max and Compass boost validations separately.' }
 
 #region Redaction & Logging Helpers
 
@@ -187,6 +194,7 @@ if (-not (Test-IsAdministrator)) {
     if ($MeasureFans) {
         $arguments += " -MeasureFans -FanSampleTimeoutSeconds $FanSampleTimeoutSeconds"
     }
+    if ($ValidateCompassBoost) { $arguments += ' -ValidateCompassBoost' }
     if ($AcquireOfficialFirmware) { $arguments += " -AcquireOfficialFirmware" }
     if ($IncludeComparisonFirmware) { $arguments += " -IncludeComparisonFirmware" }
     try {
@@ -251,6 +259,126 @@ function Read-AcerGamingSensor {
     if (-not $probe.ok) { return $Unavailable }
 
     return [int](($probe.outputU64 -shr 8) -band 0xFFFF)
+}
+
+function Invoke-CompassBoostValidation {
+    param($Identity, $Gaming)
+
+    $result = [ordered]@{ status = 'skipped'; detail = $null; startingMode = $null; before = $null; after = $null;
+        writes = @(); readback = $null; samples = @(); restoration = $null }
+    if ($Identity.computerSystem.model -notmatch '^(Predator\s+)?PHN16-71$' -or
+        $Identity.bios.smbiosBiosVersion -notmatch '^V?1\.20$' -or $Identity.ecVersion -notmatch '^1\.(05|5)$') {
+        $result.detail = 'Requires PHN16-71 BIOS V1.20 / EC 1.05.'
+        return $result
+    }
+    if (Get-Process -Name 'PreySense*', 'PredatorSense*', 'NitroSense*' -ErrorAction SilentlyContinue) {
+        $result.detail = 'Exit other fan controllers before running this test.'
+        return $result
+    }
+    foreach ($method in 'SetGamingFanBehavior', 'GetGamingFanBehavior', 'SetGamingFanSpeed', 'GetGamingFanSpeed') {
+        if ($Gaming.methods -notcontains $method) {
+            $result.detail = "Required Acer WMI method is missing: $method."
+            return $result
+        }
+    }
+    function Test-CompassAcPower {
+        @(Get-CimInstance -Namespace 'root\wmi' -ClassName 'BatteryStatus' -ErrorAction SilentlyContinue |
+            Where-Object { $_.PowerOnline }).Count -gt 0
+    }
+    if (-not (Test-CompassAcPower)) {
+        $result.detail = 'AC power could not be confirmed.'
+        return $result
+    }
+
+    function Read-CompassFanState {
+        $cpu = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingFanBehavior' -InputValue 1
+        $gpu = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingFanBehavior' -InputValue 8
+        $mode = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingMiscSetting' -InputValue 0x0B
+        [ordered]@{
+            cpuBehavior = if ($cpu.ok) { ($cpu.outputU64 -shr 8) -band 3 }
+            gpuBehavior = if ($gpu.ok) { ($gpu.outputU64 -shr 14) -band 3 }
+            mode = if ($mode.ok) { ($mode.outputU64 -shr 8) -band 0xFF }
+        }
+    }
+    function Read-CompassFanSample {
+        [ordered]@{
+            cpuRpm = Read-AcerGamingSensor -SensorId 0x02
+            gpuRpm = Read-AcerGamingSensor -SensorId 0x06
+            cpuC = Read-AcerGamingSensor -SensorId 0x01
+            gpuC = Read-AcerGamingSensor -SensorId 0x0A
+        }
+    }
+    function Test-CompassFanSample($sample) {
+        $sample.cpuC -gt 0 -and $sample.cpuC -lt 75 -and $sample.gpuC -gt 0 -and $sample.gpuC -lt 75 -and
+            $null -ne $sample.cpuRpm -and $sample.cpuRpm -le 10000 -and
+            $null -ne $sample.gpuRpm -and $sample.gpuRpm -le 10000
+    }
+    $result.before = Read-CompassFanState
+    $result.startingMode = $result.before.mode
+    $baseline = Read-CompassFanSample
+    $result.samples += [ordered]@{ phase = 'auto'; values = $baseline }
+    if ($result.before.cpuBehavior -ne 1 -or $result.before.gpuBehavior -ne 1 -or
+        $result.startingMode -notin 0, 1, 4, 5, 6 -or -not (Test-CompassFanSample $baseline)) {
+        $result.detail = 'Both fans must read back Auto, with a known performance mode and valid cool telemetry.'
+        return $result
+    }
+
+    try {
+        foreach ($command in @(
+            @{ method = 'SetGamingFanBehavior'; value = 0xC30009 },
+            @{ method = 'SetGamingFanSpeed'; value = 0x0A01 },
+            @{ method = 'SetGamingFanSpeed'; value = 0x0A04 })) {
+            $response = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName $command.method -InputValue $command.value
+            $result.writes += $response
+            if (-not $response.ok) { throw "$($command.method) failed; see the recorded WMI result." }
+        }
+        $result.readback = [ordered]@{
+            state = Read-CompassFanState
+            cpu = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingFanSpeed' -InputValue 1
+            gpu = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingFanSpeed' -InputValue 4
+        }
+        if ($result.readback.state.cpuBehavior -ne 3 -or $result.readback.state.gpuBehavior -ne 3 -or
+            $result.readback.state.mode -ne $result.startingMode -or
+            -not $result.readback.cpu.ok -or (($result.readback.cpu.outputU64 -shr 8) -band 0xFF) -ne 10 -or
+            -not $result.readback.gpu.ok -or (($result.readback.gpu.outputU64 -shr 8) -band 0xFF) -ne 10) {
+            throw 'Custom behavior or requested percentages did not verify.'
+        }
+        for ($i = 0; $i -lt 5; $i++) {
+            $sample = Read-CompassFanSample
+            $result.samples += [ordered]@{ phase = 'custom'; values = $sample }
+            $state = Read-CompassFanState
+            if (-not (Test-CompassFanSample $sample) -or -not (Test-CompassAcPower) -or $state.mode -ne $result.startingMode -or
+                $state.cpuBehavior -ne 3 -or $state.gpuBehavior -ne 3 -or
+                ($baseline.cpuRpm -gt 500 -and $sample.cpuRpm -lt $baseline.cpuRpm - 500) -or
+                ($baseline.gpuRpm -gt 500 -and $sample.gpuRpm -lt $baseline.gpuRpm - 500)) {
+                throw 'Telemetry, temperatures, RPM, AC power, or fan ownership left the test envelope.'
+            }
+            if ($i -lt 4) { Start-Sleep -Seconds 1 }
+        }
+        $result.status = 'sampled'
+        $result.detail = '10% OEM Custom request verified. Compare tachometer samples with the Auto baseline.'
+    }
+    catch {
+        $result.status = 'failed'
+        $result.detail = $_.Exception.Message
+    }
+    finally {
+        $result.restoration = [ordered]@{ attempts = @(); verified = $false }
+        for ($attempt = 0; $attempt -lt 2; $attempt++) {
+            $restore = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'SetGamingFanBehavior' -InputValue 0x410009
+            $result.restoration.attempts += $restore
+            $result.after = Read-CompassFanState
+            if ($result.after.cpuBehavior -eq 1 -and $result.after.gpuBehavior -eq 1) {
+                $result.restoration.verified = $result.after.mode -eq $result.startingMode
+                break
+            }
+        }
+        if (-not $result.restoration.verified) {
+            $result.status = 'restore_failed'
+            Write-Warning 'Auto restoration was not verified. Use the OEM utility to select Auto and check both fans.'
+        }
+    }
+    return $result
 }
 
 function Invoke-AcerWmiMethod {
@@ -861,6 +989,22 @@ $FansReport = [ordered]@{
         status   = 'unverified'
         note     = 'Run with -MeasureFans to temporarily set Max fan mode, sample stabilized RPMs, and restore original settings.'
         samples  = @()
+    }
+}
+
+if ($ValidateCompassBoost) {
+    $ownsControllerMutex = $false
+    $controllerMutex = [System.Threading.Mutex]::new($true, 'PreySenseApp_Unique_System_Mutex_999', [ref]$ownsControllerMutex)
+    try {
+        $FansReport['compassBoostValidation'] = if ($ownsControllerMutex) {
+            Invoke-CompassBoostValidation -Identity $SystemInfo -Gaming $AcerWmiReport.gamingFunction
+        } else {
+            [ordered]@{ status = 'skipped'; detail = 'The PreySense controller is active.' }
+        }
+    }
+    finally {
+        if ($ownsControllerMutex) { $controllerMutex.ReleaseMutex() }
+        $controllerMutex.Dispose()
     }
 }
 
@@ -1925,7 +2069,7 @@ $capRows
 - ``hardware.json`` - System identity, EC discovery, keyboard lighting, battery, PCI IDs
 - ``capabilities.json`` - Normalized capability matrix (``supported``, ``unsupported``, ``unavailable``, ``unverified``, ``failed``)
 - ``acer-wmi.json`` - ``root\wmi`` Acer classes, methods, and safe read-only probes
-- ``fans.json`` - Fan modes, CoolBoost, native fan table probe, and optional ``-MeasureFans`` RPM samples
+- ``fans.json`` - Fan modes, CoolBoost, native fan table probe, optional ``-MeasureFans`` RPM samples, and optional ``-ValidateCompassBoost`` write/readback/restoration results
 - ``cpu.json`` - CPU topology, Intel host bridge PCI IDs, thermal services, and ``PreySenseDriver`` status
 - ``gpu.json`` - GPU adapters, NVPCF, ``nvidia-smi`` power/vBIOS, and MUX/DDS status
 - ``display.json`` - Monitor EDID metadata (serials redacted) and supported display modes
