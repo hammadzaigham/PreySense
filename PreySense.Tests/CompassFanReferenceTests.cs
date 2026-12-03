@@ -49,6 +49,36 @@ public class CompassFanReferenceTests
     }
 
     [TestMethod]
+    public void TickReplaySeparatesCountersAndResetsOnInterruptionAndStageChange()
+    {
+        var table = CompassFanReference.Tables[CompassFanReference.FactorySlotForMode(4)];
+        var state = new CompassFanTransition.CoolingState(new(1, 8, 0), new(7, 0, 4));
+        var first = CompassFanTransition.AdvanceTick(table, state, 55, 64);
+        Assert.AreEqual(new CompassFanTransition.CoolingState(new(1, 9, 0), new(6, 0, 0)), first.State);
+        Assert.AreEqual(new CompassFanTransition.CoolingTargets(1, 6, 1750, 2700), first.Targets);
+
+        var second = CompassFanTransition.AdvanceTick(table, first.State, 55, 64);
+        Assert.AreEqual(new CompassFanTransition.FanState(2, 0, 0), second.State.Cpu);
+
+        var interrupted = CompassFanTransition.AdvanceTick(table, first.State, 30, 55);
+        Assert.AreEqual(new CompassFanTransition.FanState(1, 0, 0), interrupted.State.Cpu);
+        var resumed = CompassFanTransition.AdvanceTick(table, interrupted.State, 55, 64);
+        Assert.AreEqual(new CompassFanTransition.FanState(1, 1, 0), resumed.State.Cpu);
+    }
+
+    [TestMethod]
+    public void TickReplayClampsStageAndSaturatesCounter()
+    {
+        var table = CompassFanReference.Tables[CompassFanReference.FactorySlotForMode(4)];
+        var state = new CompassFanTransition.CoolingState(new(10, 254, 0), new(0, 0, 0));
+        var first = CompassFanTransition.AdvanceTick(table, state, 127, 78);
+        Assert.AreEqual(new CompassFanTransition.FanState(10, 255, 0), first.State.Cpu);
+        Assert.AreEqual(new CompassFanTransition.FanState(1, 0, 0), first.State.Gpu);
+        Assert.AreEqual(first.State.Cpu,
+            CompassFanTransition.AdvanceTick(table, first.State, 127, 78).State.Cpu);
+    }
+
+    [TestMethod]
     public void OfflineCompilerPreservesBothFanTargetsWithoutTreatingFactoryCeilingAsEncodingLimit()
     {
         var table = CompassFanReference.Tables[CompassFanReference.FactorySlotForMode(0x04)].ToArray();
