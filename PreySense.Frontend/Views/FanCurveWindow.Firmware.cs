@@ -7,7 +7,6 @@ namespace PreySense.Frontend.Views;
 
 public partial class FanCurveWindow
 {
-    private const int NativePointCapacity = FanCurveProfile.MaxFirmwareUserStages;
     private const int DisabledTrigger = FactoryFanReference.DisabledTransitionCelsius;
     private int _selectedNativeStage = 1;
 
@@ -17,10 +16,10 @@ public partial class FanCurveWindow
             _profile.NativeStages = FanCurveProfile.CreateDefaultNativeStages(factory);
     }
 
-    private static int NativePointCountFor(IReadOnlyList<NativeEcStageConfig> stages)
+    private static int NativePointCountFor(IReadOnlyList<NativeEcStageConfig> stages, FactoryFanTable factory)
     {
         int count = 0;
-        while (count < Math.Min(NativePointCapacity, stages.Count - 1) &&
+        while (count < Math.Min(stages.Count - 1, factory.EditablePointCapacity) &&
                (stages[count].CpuRiseC < DisabledTrigger || stages[count].GpuRiseC < DisabledTrigger))
             count++;
         return count;
@@ -65,9 +64,9 @@ public partial class FanCurveWindow
         int authorityMaxCpu = authority.SelectableMaxCpuRpm > 0 ? authority.SelectableMaxCpuRpm : factory?.MaxCpuRpm ?? 0;
         int authorityMaxGpu = authority.SelectableMaxGpuRpm > 0 ? authority.SelectableMaxGpuRpm : factory?.MaxGpuRpm ?? 0;
         bool canEdit = factory is not null && stages is { Count: > 0 };
-        int count = canEdit ? NativePointCountFor(stages!) : 0;
+        int count = canEdit ? NativePointCountFor(stages!, factory!) : 0;
         _selectedNativeStage = count == 0 ? 0 : Math.Clamp(_selectedNativeStage, 1, count);
-        NativeStageGraph.CanAdd = canEdit && count < NativePointCapacity && count + 1 < stages!.Count;
+        NativeStageGraph.CanAdd = canEdit && count < factory!.EditablePointCapacity && count + 1 < stages!.Count;
         NativeStageGraph.Update(
             canEdit ? NativePlot(stages!, factory!) : [],
             canEdit ? NativePlot(FanCurveProfile.CreateDefaultNativeStages(factory), factory!) : [],
@@ -173,8 +172,8 @@ public partial class FanCurveWindow
         int temperature, int hysteresis, int counter)
     {
         if (temperature is < 0 or > WpfFanCurveControl.MaxEditableCelsius) return -1;
-        int count = NativePointCountFor(stages);
-        if (count >= NativePointCapacity || count >= stages.Count - 1) return -1;
+        int count = NativePointCountFor(stages, factory);
+        if (count >= Math.Min(stages.Count - 1, factory.EditablePointCapacity)) return -1;
         // Reuse a disabled slot only. Advanced edits may occupy otherwise unreachable slots.
         int spare = stages.FindIndex(count + 1, stage => stage.CpuRiseC >= DisabledTrigger && stage.GpuRiseC >= DisabledTrigger);
         if (spare < 0) return -1;
@@ -216,7 +215,8 @@ public partial class FanCurveWindow
 
     private void RemoveNativeStage(int index)
     {
-        if (_applying || _profile.NativeStages is not { } stages || index <= 0 || index > NativePointCountFor(stages)) return;
+        if (_applying || ActiveFactoryTable is not { } factory || _profile.NativeStages is not { } stages
+            || index <= 0 || index > NativePointCountFor(stages, factory)) return;
         var removed = stages[index];
         stages[index - 1].CpuRiseC = removed.CpuRiseC;
         stages[index - 1].GpuRiseC = removed.GpuRiseC;

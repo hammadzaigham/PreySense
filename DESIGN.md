@@ -115,7 +115,7 @@ Application windows are non-resizable unless explicitly designed otherwise. Use 
 
 Fans exposes Software and Firmware curves when verified EC control supports them. The CPU and GPU tabs edit one cooling profile, with dashed factory references and a selected-point readout. Double-click to add a point and right-click or press Delete to remove an editable point. The Software anchor and Firmware maximum stage are protected. The Advanced Stage Editor sits below the Firmware graph and edits the same table. On WMI-only systems, Custom offers CPU and GPU boost sliders in percent. Software curve settings apply only to the EC curve editor.
 
-For PHN16-71 BIOS V1.20 / ZGRJ EC 1.05, Fans offers a separate read-only factory reference expander. Its FANM slot and CPU/GPU selectors never change the active performance mode or the editable percentage curve.
+For PHN16-71 BIOS V1.20 / ZGRJ EC 1.05, Fans offers a separate read-only factory reference expander. Its performance mode and CPU/GPU selectors change only the preview.
 
 ### Window lifecycle and placement
 

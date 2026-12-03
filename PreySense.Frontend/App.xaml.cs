@@ -53,6 +53,10 @@ namespace PreySense.Frontend
 
             try
             {
+                if (Services.ExperimentalBuild.IsEnabled &&
+                    File.Exists(Path.Combine(AppContext.BaseDirectory, "PreySense.exe")))
+                    throw new InvalidOperationException("Extract PreySense Experimental into a separate folder from your stable installation.");
+
                 if (Services.TuningCommand.IsCliInvocation(e.Args))
                 {
                     ShutdownMode = ShutdownMode.OnExplicitShutdown;

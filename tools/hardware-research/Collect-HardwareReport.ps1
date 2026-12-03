@@ -202,7 +202,7 @@ if (-not (Test-IsAdministrator)) {
     return
 }
 
-$ScriptVersion = '1.2.0'
+$ScriptVersion = '1.3.0'
 $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $ReportName = "PreySense-HardwareReport-$Timestamp"
 
@@ -650,6 +650,7 @@ catch {
 #region 4. Acer WMI Discovery & Safe Read-Only Queries
 
 Write-CollectorLog -Level 'INFO' -Message 'Discovering Acer WMI classes and running safe read-only queries...'
+$gamingCls = $null
 $AcerWmiReport = [ordered]@{
     namespace       = 'root\wmi'
     discoveredClasses = @()
@@ -1306,29 +1307,197 @@ catch {
 
 #region 9. Keyboard Lighting & Battery
 
-Write-CollectorLog -Level 'INFO' -Message 'Collecting keyboard lighting and battery capabilities...'
-$KeyboardLighting = [ordered]@{
-    status     = 'unverified'
-    hidDevices = @()
+function Read-AcerSmbiosLighting {
+    param([byte[]]$Bytes)
+    for ($position = 0; $position + 4 -le $Bytes.Length;) {
+        $length = [int]$Bytes[$position + 1]
+        $end = $position + $length
+        if ($length -lt 4 -or $end -gt $Bytes.Length) { throw 'Invalid SMBIOS structure length.' }
+        if ($Bytes[$position] -eq 172) {
+            if ($length -lt 6) { throw 'Truncated Acer SMBIOS type 172.' }
+            $entries = @{}
+            for ($offset = $position + 6; $offset + 3 -le $end; $offset += 3) {
+                $entries[[int]$Bytes[$offset]] = [int]$Bytes[$offset + 1] -bor ([int]$Bytes[$offset + 2] -shl 8)
+            }
+            $zones = $entries[8]
+            $rgb = $entries[10] -eq 2
+            return [ordered]@{
+                major = [int]$Bytes[$position + 4]
+                minor = [int]$Bytes[$position + 5]
+                keyboardZoneDeclaration = $zones
+                rgbKeyboardDeclared = $rgb
+                keyboardZoneCount = if ($rgb -and $zones -in 1, 3, 4) { $zones } else { $null }
+                lightbarsDeclared = $entries[23] -eq 1
+            }
+        }
+        if ($Bytes[$position] -eq 127) { break }
+        $position = $end
+        while ($position + 1 -lt $Bytes.Length -and ($Bytes[$position] -ne 0 -or $Bytes[$position + 1] -ne 0)) { $position++ }
+        if ($position + 1 -ge $Bytes.Length) { throw 'Unterminated SMBIOS string area.' }
+        $position += 2
+    }
 }
 
-try {
-    $kbHids = @(Get-SafeCim -ClassName 'Win32_PnPEntity' -Filter "PNPDeviceID LIKE 'HID\\%VID_048D%' OR PNPDeviceID LIKE 'HID\\%1025174B%' OR PNPDeviceID LIKE 'HID\\%VID_04F2%' OR PNPDeviceID LIKE 'HID\\%VID_0B05%' OR PNPDeviceID LIKE 'HID\\%VID_0D62%' OR PNPDeviceID LIKE 'HID\\%VID_05AF%' OR PNPDeviceID LIKE 'HID\\%ENEK%'")
-    $KeyboardLighting.hidDevices = @($kbHids | ForEach-Object {
-        [ordered]@{
-            name       = $_.Name
-            status     = $_.Status
-            service    = $_.Service
-            hardwareId = @($_.HardwareID | Select-Object -First 4)
+function Get-AcerWmiLighting {
+    param($GamingClass)
+    $report = [ordered]@{
+        keyboardStatus = 'unverified'
+        smbiosStatus = 'unavailable'
+        smbiosError = $null
+        smbios = $null
+        methods = [ordered]@{}
+        lightbarProbe = [ordered]@{ status = 'unverified'; firmwareStatus = $null; ledCounts = $null; error = $null }
+        lightbarInterfaceDetected = $false
+        instanceError = $null
+    }
+    try {
+        $tables = @(Get-CimInstance -Namespace 'root\wmi' -ClassName 'MSSmBios_RawSMBiosTables' -ErrorAction Stop)
+        if ($tables.Count) { $report.smbiosStatus = 'notDetected' }
+        foreach ($row in $tables) {
+            if (-not $row.SMBiosData) { continue }
+            $report.smbios = Read-AcerSmbiosLighting -Bytes $row.SMBiosData
+            if ($report.smbios) {
+                $report.smbiosStatus = 'detected'
+                break
+            }
         }
-    })
-    $Capabilities.Add((New-ProbeResult -Name 'KeyboardLighting' -Status $KeyboardLighting.status -Detail "HID candidates: $($KeyboardLighting.hidDevices.Count); lighting controls were not exercised" -Source 'Win32_PnPEntity (HID)'))
+    }
+    catch {
+        $report.smbiosStatus = 'failed'
+        $report.smbiosError = $_.Exception.Message
+    }
+
+    $signatures = [ordered]@{
+        SetGamingKBBacklight = @{ gmInput = 'UInt8Array'; gmOutput = 'UInt32' }
+        SetGamingRgbKb = @{ gmInput = 'UInt64'; gmOutput = 'UInt32' }
+        SetGamingLED = @{ gmInput = 'UInt8Array'; gmOutput = 'UInt32' }
+        GetGamingLED = @{ gmInput = 'UInt32'; gmOutput = 'UInt8Array'; gmReturn = 'UInt8' }
+    }
+    foreach ($name in $signatures.Keys) {
+        $method = if ($GamingClass) { $GamingClass.CimClassMethods[$name] }
+        $parameters = [ordered]@{}
+        if ($method) {
+            foreach ($parameter in $method.Parameters) {
+                $direction = if ($parameter.Name -eq 'gmInput') { 'In' } else { 'Out' }
+                $qualifier = $parameter.Qualifiers[$direction]
+                $parameters[$parameter.Name] = [ordered]@{
+                    type = [string]$parameter.CimType
+                    directionMatches = ($null -ne $qualifier -and $qualifier.Value -eq $true)
+                }
+            }
+        }
+        $matchesSignature = [bool]$method
+        foreach ($parameterName in $signatures[$name].Keys) {
+            $parameter = $parameters[$parameterName]
+            if (-not $parameter -or -not $parameter.directionMatches -or
+                $parameter.type -ne $signatures[$name][$parameterName]) { $matchesSignature = $false }
+        }
+        $report.methods[$name] = [ordered]@{
+            present = [bool]$method
+            signatureMatches = $matchesSignature
+            parameters = $parameters
+        }
+    }
+
+    if ($report.smbiosStatus -eq 'failed') { $report.keyboardStatus = 'failed' }
+    if (-not $GamingClass -or -not $report.smbios) { return $report }
+    $declaredKeyboard = $report.smbios.keyboardZoneCount
+    $declaredBars = $report.smbios.lightbarsDeclared
+    if (-not ($declaredKeyboard -or $declaredBars)) { return $report }
+    $settersMatch = $report.methods.SetGamingKBBacklight.signatureMatches -and
+        $report.methods.SetGamingRgbKb.signatureMatches -and $report.methods.SetGamingLED.signatureMatches
+    try {
+        $instance = Get-CimInstance -Namespace 'root\wmi' -ClassName 'AcerGamingFunction' -ErrorAction Stop |
+            Select-Object -First 1
+    }
+    catch {
+        $report.keyboardStatus = 'failed'
+        $report.instanceError = $_.Exception.Message
+        return $report
+    }
+    if (-not $instance) {
+        $report.keyboardStatus = 'unavailable'
+        return $report
+    }
+    if ($declaredKeyboard -and $settersMatch) { $report.keyboardStatus = 'supported' }
+
+    # Same read-only query and version-dependent masks as AcerEcLightingProtocol.
+    $major = $report.smbios.major
+    $minor = $report.smbios.minor
+    $extended = $major -gt 2 -or ($major -eq 2 -and $minor -ge 91)
+    if (-not ($declaredBars -and $report.methods.GetGamingLED.signatureMatches -and
+        ($extended -or ($major -eq 2 -and $minor -ge 86)))) { return $report }
+    $probe = $report.lightbarProbe
+    try {
+        $result = Invoke-CimMethod -InputObject $instance -MethodName 'GetGamingLED' -Arguments @{ gmInput = [uint32]0x10 } -ErrorAction Stop
+        $probe.firmwareStatus = $result.gmReturn
+        if ($null -eq $result.gmReturn -or $result.gmReturn -ne 0) { throw 'GetGamingLED did not return a successful firmware status.' }
+        $width = if ($extended) { 2 } else { 1 }
+        if ($result.gmOutput.Count -lt (5 + 4 * $width)) { throw 'Truncated GetGamingLED capability response.' }
+        $counts = [ordered]@{}
+        $offset = 5
+        foreach ($side in 'front', 'left', 'right', 'rear') {
+            $mask = [int]$result.gmOutput[$offset]
+            if ($extended) { $mask = $mask -bor ([int]$result.gmOutput[$offset + 1] -shl 8) }
+            $counts[$side] = 0
+            for ($i = 0; $i -lt 4 * $width; $i++) {
+                if ((($mask -shr (2 * $i)) -band 3) -ne 3) { $counts[$side]++ }
+            }
+            $offset += $width
+        }
+        $probe.ledCounts = $counts
+        $probe.status = 'supported'
+        $report.lightbarInterfaceDetected = $settersMatch -and [bool]($counts.Values | Where-Object { $_ -gt 0 })
+    }
+    catch {
+        $probe.status = 'failed'
+        $probe.error = $_.Exception.Message
+    }
+    return $report
 }
-catch {
-    $KeyboardLighting.status = 'failed'
-    Write-CollectorLog -Level 'ERROR' -Message "Keyboard lighting collection failed: $($_.Exception.Message)"
-    $Capabilities.Add((New-ProbeResult -Name 'KeyboardLighting' -Status 'failed' -Detail 'HID enumeration failed' -Source 'Win32_PnPEntity' -Error $_.Exception.Message))
+
+function Get-KeyboardLighting {
+    param($GamingClass)
+    $report = [ordered]@{
+        status = 'unverified'
+        hidDevices = @()
+        hidStatus = 'notDetected'
+        hidError = $null
+        wmi = Get-AcerWmiLighting -GamingClass $GamingClass
+        controlVerified = $false
+    }
+    try {
+        $kbHids = @(Get-CimInstance -ClassName 'Win32_PnPEntity' -ErrorAction Stop -Filter "PNPDeviceID LIKE 'HID\\%VID_048D%' OR PNPDeviceID LIKE 'HID\\%1025174B%' OR PNPDeviceID LIKE 'HID\\%VID_04F2%' OR PNPDeviceID LIKE 'HID\\%VID_0B05%' OR PNPDeviceID LIKE 'HID\\%VID_0D62%' OR PNPDeviceID LIKE 'HID\\%VID_05AF%' OR PNPDeviceID LIKE 'HID\\%ENEK%'")
+        $report.hidDevices = @($kbHids | ForEach-Object {
+            [ordered]@{
+                name       = $_.Name
+                status     = $_.Status
+                service    = $_.Service
+                hardwareId = @($_.HardwareID | Select-Object -First 4)
+            }
+        })
+        if ($report.hidDevices.Count) { $report.hidStatus = 'candidatesDetected' }
+    }
+    catch {
+        $report.hidStatus = 'failed'
+        $report.hidError = $_.Exception.Message
+    }
+    if ($report.wmi.keyboardStatus -eq 'supported') { $report.status = 'supported' }
+    elseif ($report.wmi.keyboardStatus -eq 'failed' -and $report.hidStatus -ne 'candidatesDetected') { $report.status = 'failed' }
+    elseif ($report.hidStatus -eq 'failed') { $report.status = 'failed' }
+    return $report
 }
+
+Write-CollectorLog -Level 'INFO' -Message 'Collecting keyboard lighting and battery capabilities...'
+$KeyboardLighting = Get-KeyboardLighting -GamingClass $gamingCls
+$LightingWmi = $KeyboardLighting.wmi
+$zones = if ($LightingWmi.smbios -and $LightingWmi.smbios.keyboardZoneCount) { $LightingWmi.smbios.keyboardZoneCount } else { 'unknown' }
+$lightingError = @($KeyboardLighting.hidError, $LightingWmi.smbiosError, $LightingWmi.instanceError) | Where-Object { $_ }
+$Capabilities.Add((New-ProbeResult -Name 'KeyboardLighting' -Status $KeyboardLighting.status -Detail "Acer WMI keyboard: $($LightingWmi.keyboardStatus); declared zones: $zones; HID candidates: $($KeyboardLighting.hidDevices.Count) ($($KeyboardLighting.hidStatus)); lighting writes not tested" -Source 'Acer SMBIOS type 172, AcerGamingFunction, Win32_PnPEntity' -Error ($lightingError -join '; ')))
+$lightbarCounts = if ($LightingWmi.lightbarProbe.ledCounts) {
+    ($LightingWmi.lightbarProbe.ledCounts.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value)" }) -join ', '
+} else { 'unknown' }
+$Capabilities.Add((New-ProbeResult -Name 'AcerWmiLightbars' -Status $LightingWmi.lightbarProbe.status -Detail "Read-only LED counts: $lightbarCounts; declared WMI interface detected: $($LightingWmi.lightbarInterfaceDetected); lighting writes not tested" -Source 'AcerGamingFunction:GetGamingLED' -Error $LightingWmi.lightbarProbe.error))
 
 $BatteryReport = [ordered]@{
     status          = 'unavailable'
@@ -1652,10 +1821,14 @@ public static class PreySenseEcProbe
 
         $decodedObj = $null
         if ($okEc -and $coherent -and $table132 -and $table132.Length -eq 132) {
+            $isCompass = $SystemInfo.computerSystem.model -match '^(Predator\s+)?PHN16-71$' -and
+                $SystemInfo.bios.smbiosBiosVersion -match '^V?1\.20$' -and $SystemInfo.ecVersion -match '^1\.(05|5)$' -and $chipId -eq 0x5570
+            $recordSize = if ($isCompass) { 10 } else { 11 }
+            $stageCount = if ($isCompass) { 11 } else { 12 }
             $stages = New-Object System.Collections.Generic.List[object]
-            $validStages = $true
-            for ($i = 0; $i -lt 12; $i++) {
-                $p = $i * 11
+            $validStages = -not $isCompass -or @($table132[110..131] | Where-Object { $_ -ne 0 }).Count -eq 0
+            for ($i = 0; $validStages -and $i -lt $stageCount; $i++) {
+                $p = $i * $recordSize
                 if ($table132[$p] -ne $i) { $validStages = $false; break }
                 $cpuRpm = ([int]$table132[$p + 6] * 256) + [int]$table132[$p + 7]
                 $gpuRpm = ([int]$table132[$p + 8] * 256) + [int]$table132[$p + 9]
@@ -1671,8 +1844,11 @@ public static class PreySenseEcProbe
             }
             if ($validStages) {
                 $decodedObj = [ordered]@{
-                    maxCpuRpm = $stages[11].cpuTargetRpm
-                    maxGpuRpm = $stages[11].gpuTargetRpm
+                    recordSizeBytes = $recordSize
+                    terminalCpuTargetRpm = $stages[$stageCount - 1].cpuTargetRpm
+                    terminalGpuTargetRpm = $stages[$stageCount - 1].gpuTargetRpm
+                    maxCpuRpm = if (-not $isCompass) { $stages[11].cpuTargetRpm } else { $null }
+                    maxGpuRpm = if (-not $isCompass) { $stages[11].gpuTargetRpm } else { $null }
                     stages    = $stages.ToArray()
                 }
             }
@@ -1736,6 +1912,9 @@ $cpuNames
 
 ## GPUs
 $gpuNames
+
+## Lighting discovery
+The lighting capability rows distinguish Acer SMBIOS/WMI discovery from HID candidates. The probe does not exercise lighting writes.
 
 ## Capability Matrix
 | Capability | Status | Detail |

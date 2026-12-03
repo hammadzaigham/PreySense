@@ -299,6 +299,28 @@ public class NativeEcFanTableTests
     }
 
     [TestMethod]
+    public void Phn16S71AllowsTargetsAboveFactoryCurveAndPreservesTerminalRecord()
+    {
+        var factory = FactoryFanReference.GetTable(5, 0);
+        var stages = FanCurveProfile.CreateDefaultNativeStages(factory);
+        const int customRpm = 6000;
+        Assert.IsGreaterThan(stages.Max(stage => stage.CpuTargetRpm), customRpm);
+        Assert.IsGreaterThan(stages.Max(stage => stage.GpuTargetRpm), customRpm);
+        foreach (var stage in stages.Skip(4))
+        {
+            stage.CpuTargetRpm = customRpm;
+            stage.GpuTargetRpm = customRpm;
+        }
+
+        Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(stages, factory, out byte[] encoded));
+        int offset = 4 * NativeEcFanTableController.RecordSize;
+        Assert.AreEqual(customRpm, (encoded[offset + 6] << 8) | encoded[offset + 7]);
+        Assert.AreEqual(customRpm, (encoded[offset + 8] << 8) | encoded[offset + 9]);
+        int terminal = NativeEcFanTableController.WritableStageBytes;
+        CollectionAssert.AreEqual(NativeEcFanTableController.EncodeFactoryTable(factory)[terminal..], encoded[terminal..]);
+    }
+
+    [TestMethod]
     public void TryEncodeNativeStages_PreservesMaxSlotAndEncodesAllEditableFields()
     {
         var factory = FactoryFanReference.GetTable(1, 0);

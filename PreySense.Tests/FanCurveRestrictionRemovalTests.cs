@@ -6,13 +6,11 @@ namespace PreySense.Tests;
 public class FanCurveRestrictionRemovalTests
 {
     [TestMethod]
-    public void SoftwareNormalize_EnforcesTenPoints_AndLinearInterpolation()
+    public void SoftwareNormalize_PreservesAllPoints_AndLinearInterpolation()
     {
         var points = new List<FanControlPoint>();
         for (int t = 40; t <= 100; t += 2)
             points.Add(new FanControlPoint { TempC = t, BoostPercent = t - 30, TargetRpm = t * 40 });
-
-        Assert.IsGreaterThan(FanCurveProfile.MaxSoftwareControlPointsPerFan, points.Count);
 
         var profile = new FanCurveProfile
         {
@@ -27,8 +25,8 @@ public class FanCurveRestrictionRemovalTests
 
         profile.Normalize();
 
-        Assert.HasCount(FanCurveProfile.MaxSoftwareControlPointsPerFan, profile.CpuPoints);
-        Assert.HasCount(FanCurveProfile.MaxSoftwareControlPointsPerFan, profile.GpuPoints);
+        Assert.HasCount(points.Count + 1, profile.CpuPoints);
+        Assert.HasCount(points.Count + 1, profile.GpuPoints);
         Assert.AreEqual(FanCurveProfile.SoftwareInterpolationMode, profile.InterpolationMode);
         Assert.AreEqual(FanCurveInterpolationMode.Linear, profile.InterpolationMode);
         // Absolute clamps preserve legacy values above the normal 0–5 UI ceilings.
@@ -41,7 +39,7 @@ public class FanCurveRestrictionRemovalTests
     }
 
     [TestMethod]
-    public void SoftwareFollower_UsesLinearAcrossNormalizedTenPoints()
+    public void SoftwareFollower_UsesLinearAcrossMoreThanTenPoints()
     {
         var profile = new FanCurveProfile
         {
@@ -56,11 +54,11 @@ public class FanCurveRestrictionRemovalTests
             ]
         };
         profile.Normalize();
-        Assert.HasCount(10, profile.CpuPoints);
+        Assert.HasCount(15, profile.CpuPoints);
         Assert.AreEqual(FanCurveInterpolationMode.Linear, profile.InterpolationMode);
 
         int mid = FanCurveFollower.EvaluateBoostAtTemperature(profile, profile.CpuPoints[5].TempC, gpu: false, factoryTable: null);
-        Assert.IsGreaterThanOrEqualTo(0, mid);
+        Assert.AreEqual(30, mid);
     }
 
     [TestMethod]

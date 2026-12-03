@@ -5,13 +5,31 @@ namespace PreySense.Mode;
 
 /// <summary>
 /// Display-only reference from the hash-verified ZGRJ EC 1.05 image in the Acer V1.20 capsule.
-/// Table numbers identify FANM slots. These records are never passed to a fan control backend.
+/// Mode mapping is based on coherent issue #91 captures. These records are display-only.
 /// </summary>
 public static class CompassFanReference
 {
     public const string EcSha256 = "266dca8621ac14f85efab40c01d38165237ae10f641f19df802d1510f9812c95";
+    public const int RecordSize = 10;
+    public const int StageCount = 11;
+    public const int TableSizeBytes = RecordSize * StageCount;
 
     public static IReadOnlyList<IReadOnlyList<CompassFanStage>> Tables { get; } = LoadTables();
+
+    // Quiet and Eco match both duplicate slots. The selected slot supplies the curve,
+    // independent of which selector value the firmware uses at runtime.
+    internal static int FactorySlotForMode(byte mode) => mode switch
+    {
+        0x00 => 1,
+        0x01 => 0,
+        0x04 => 2,
+        0x05 => 3,
+        0x06 => 4,
+        _ => throw new ArgumentOutOfRangeException(nameof(mode))
+    };
+
+    public static (int[] Temperatures, int[] Targets, int LeadIn) GetRisingCurveForMode(byte mode, bool gpu) =>
+        GetRisingCurve(FactorySlotForMode(mode), gpu);
 
     public static bool Matches(FanReferenceIdentity? identity) =>
         identity?.Model?.Trim() is { } model &&
@@ -23,15 +41,13 @@ public static class CompassFanReference
 
     public static IReadOnlyList<CompassFanStage> DecodeTable(ReadOnlySpan<byte> source)
     {
-        const int recordSize = 10;
-        const int recordCount = 11;
-        if (source.Length != recordSize * recordCount)
+        if (source.Length != TableSizeBytes)
             throw new ArgumentException("Expected eleven 10-byte ZGRJ stages.", nameof(source));
 
-        var stages = new CompassFanStage[recordCount];
+        var stages = new CompassFanStage[StageCount];
         for (int index = 0; index < stages.Length; index++)
         {
-            var row = source.Slice(index * recordSize, recordSize);
+            var row = source.Slice(index * RecordSize, RecordSize);
             if (row[0] != index || row[2] > 127 || row[3] > 127 || row[4] > 127 || row[5] > 127)
                 throw new ArgumentException($"Invalid ZGRJ stage {index}.", nameof(source));
 

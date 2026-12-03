@@ -28,6 +28,11 @@
     <NeutralLanguage>en-US</NeutralLanguage>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(PreySenseExperimental)' == 'true'">
+    <DefineConstants>$(DefineConstants);PREYSENSE_EXPERIMENTAL</DefineConstants>
+    <Product>PreySense Experimental</Product>
+  </PropertyGroup>
+
   <!-- Regenerate strongly typed Strings.Designer.cs from Strings.resx (no NuGet). -->
   <Target Name="GenerateLocalizationDesigner" BeforeTargets="BeforeCompile" Inputs="Localization\Strings.resx" Outputs="Localization\Strings.Designer.cs">
     <Exec Command="dotnet run --project &quot;$(MSBuildThisFileDirectory)..\tools\localization\GenerateDesigner\GenerateDesigner.csproj&quot; -c Release --no-launch-profile -- &quot;$(MSBuildThisFileDirectory)Localization&quot;"

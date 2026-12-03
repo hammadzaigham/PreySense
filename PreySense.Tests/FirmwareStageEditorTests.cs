@@ -94,11 +94,14 @@ public class FirmwareStageEditorTests
                 Assert.IsTrue(window.UpdateCompassReference(new("Predator PHN16-71", "V1.20", "1.05")));
                 Assert.AreEqual(Visibility.Visible, card.Visibility);
                 Assert.AreEqual(5, table.Items.Count);
+                CollectionAssert.AreEqual(
+                    ProfileManager.SourceProfileNames.Select(LocalizationService.Get).ToArray(),
+                    table.Items.Cast<string>().ToArray());
                 Assert.AreEqual(15, preview.FactoryTemperatures[0]);
                 Assert.IsFalse(preview.IsHitTestVisible);
                 Assert.IsFalse(editor.UseRpmMode);
 
-                table.ComboBox.SelectedIndex = 2;
+                table.ComboBox.SelectedIndex = ProfileManager.SourceProfileIndex(0x04);
                 sensor.SelectedIndex = 1;
                 Assert.AreEqual(82, preview.FactoryTemperatures[^1]);
                 Assert.AreEqual(4500, preview.FactoryRpms[^1]);

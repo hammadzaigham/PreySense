@@ -18,7 +18,8 @@ public static class NativeEcFanTableController
     public const int StageCount = 12;
     public const int RecordSize = 11;
     public const int TableSizeBytes = StageCount * RecordSize; // 132 bytes
-    public const int WritableStageBytes = 11 * RecordSize;     // Stages 0..10 (121 bytes); Stage 11 max slot stays immutable.
+    public const int EditablePointCapacity = StageCount - 2;
+    public const int WritableStageBytes = (StageCount - 1) * RecordSize;     // Stages 0..10 (121 bytes); Stage 11 max slot stays immutable.
 
     /// <summary>
     /// Returns true only when the profile can be represented faithfully by the EC's coupled 12-stage
@@ -30,12 +31,15 @@ public static class NativeEcFanTableController
         if (profile is null || profile.ControlMode != FanControlMode.Custom)
             return false;
 
+        if (immutableFactory is not null && immutableFactory.Stages.Count != StageCount)
+            return false;
+
         if (profile.InterpolationMode != FanCurveInterpolationMode.Stepped)
             return false;
 
         var cpu = profile.CpuPoints?.OrderBy(p => p.TempC).ToList() ?? [];
         var gpu = profile.GpuPoints?.OrderBy(p => p.TempC).ToList() ?? [];
-        if (cpu.Count == 0 || cpu.Count > 10)
+        if (cpu.Count == 0 || cpu.Count > (immutableFactory?.EditablePointCapacity ?? EditablePointCapacity))
             return false;
 
         // Do not silently modify non-monotonic user curves; fall back to software.
@@ -61,7 +65,7 @@ public static class NativeEcFanTableController
         if (immutableFactory is not null)
         {
             var mergedTemps = CollectMergedStageTemperatures(cpu, immutableFactory);
-            if (mergedTemps.Count > 10)
+            if (mergedTemps.Count > immutableFactory.EditablePointCapacity)
                 return false;
         }
 
@@ -108,7 +112,7 @@ public static class NativeEcFanTableController
         table132 = EncodeFactoryTable(immutableFactory);
         var cpu = profile.CpuPoints.OrderBy(p => p.TempC).ToList();
         var mergedTemps = CollectMergedStageTemperatures(cpu, immutableFactory);
-        if (mergedTemps.Count == 0 || mergedTemps.Count > 10)
+        if (mergedTemps.Count == 0 || mergedTemps.Count > immutableFactory.EditablePointCapacity)
             return false;
 
         int hysteresis = Math.Clamp(profile.HysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
@@ -153,7 +157,7 @@ public static class NativeEcFanTableController
         }
 
         // Pad remaining stages (mergedTemps.Count + 1 .. 10) with disabled transition sentinel 127.
-        for (int stage = mergedTemps.Count + 1; stage <= 10; stage++)
+        for (int stage = mergedTemps.Count + 1; stage < StageCount - 1; stage++)
         {
             WriteStage(table132, stage, 0xFF,
                 FactoryFanReference.DisabledTransitionCelsius, FactoryFanReference.DisabledTransitionCelsius,
@@ -179,9 +183,9 @@ public static class NativeEcFanTableController
     {
         table132 = Array.Empty<byte>();
         failureReason = null;
-        if (stages is null || stages.Count == 0 || stages.Count > 11)
+        if (stages is null || stages.Count == 0 || stages.Count > StageCount - 1)
         {
-            failureReason = "Firmware fan table must contain between 1 and 11 stages.";
+            failureReason = $"Firmware fan table must contain between 1 and {StageCount - 1} stages.";
             return false;
         }
         if (immutableFactory is null || immutableFactory.Stages.Count != StageCount)
@@ -197,7 +201,7 @@ public static class NativeEcFanTableController
         int lastReachableCpuRpm = 0;
         int lastReachableGpuRpm = 0;
 
-        for (int stage = 0; stage <= 10; stage++)
+        for (int stage = 0; stage < StageCount - 1; stage++)
         {
             var s = stage < stages.Count ? stages[stage] : stages[^1];
             if (s.CpuRiseC is < 0 or > FactoryFanReference.DisabledTransitionCelsius ||
@@ -290,11 +294,12 @@ public static class NativeEcFanTableController
             pts.Add((90, 100));
         }
 
-        // Always preserve explicit user breakpoints, and distribute remaining slots (up to 10) across intervals.
-        var expanded = new List<(int TempC, int Pct)>(10);
-        if (pts.Count >= 10)
+        // Keep explicit breakpoints and distribute remaining slots across intervals.
+        int capacity = immutableFactory.EditablePointCapacity;
+        var expanded = new List<(int TempC, int Pct)>(capacity);
+        if (pts.Count >= capacity)
         {
-            for (int i = 0; i < 10; i++)
+            for (int i = 0; i < capacity; i++)
                 expanded.Add(pts[i]);
         }
         else if (pts.Count == 1)
@@ -304,15 +309,15 @@ public static class NativeEcFanTableController
         else
         {
             var temps = new SortedSet<int>(pts.Select(p => p.TempC));
-            int extraSlots = 10 - temps.Count;
+            int extraSlots = capacity - temps.Count;
             if (extraSlots > 0)
             {
                 int intervals = pts.Count - 1;
-                for (int i = 0; i < intervals && temps.Count < 10; i++)
+                for (int i = 0; i < intervals && temps.Count < capacity; i++)
                 {
                     int t0 = pts[i].TempC, t1 = pts[i + 1].TempC;
                     int perInterval = Math.Max(1, extraSlots / intervals + (i < extraSlots % intervals ? 1 : 0));
-                    for (int k = 1; k <= perInterval && temps.Count < 10; k++)
+                    for (int k = 1; k <= perInterval && temps.Count < capacity; k++)
                     {
                         int mid = (int)Math.Round(t0 + (t1 - t0) * (k / (double)(perInterval + 1)));
                         if (mid > t0 && mid < t1)
@@ -320,7 +325,7 @@ public static class NativeEcFanTableController
                     }
                 }
             }
-            foreach (int t in temps.Take(10))
+            foreach (int t in temps.Take(capacity))
             {
                 int pct = InterpolatePercent(pts, t);
                 if (expanded.Count > 0 && pct < expanded[^1].Pct)
@@ -346,11 +351,11 @@ public static class NativeEcFanTableController
         int counter = Math.Clamp(transitionCounter, 1, 0xFF);
         int leadPct = Math.Clamp(leadInPercent, 0, 100);
 
-        var result = new List<NativeEcStageConfig>(11);
+        var result = new List<NativeEcStageConfig>(immutableFactory.Stages.Count - 1);
         int lastPct = leadPct;
         int prevCpuRise = 0;
         int prevGpuRise = 0;
-        for (int stage = 0; stage <= 10; stage++)
+        for (int stage = 0; stage < immutableFactory.Stages.Count - 1; stage++)
         {
             int pct = stage == 0
                 ? leadPct
@@ -433,7 +438,7 @@ public static class NativeEcFanTableController
                 pts[^1].BoostPercent = Math.Max(pts[^1].BoostPercent, pct);
             else
                 pts.Add(new FanControlPoint { TempC = Math.Clamp(rise, 30, 105), BoostPercent = pct });
-            if (pts.Count >= 10) break;
+            if (pts.Count >= immutableFactory.EditablePointCapacity) break;
         }
         if (pts.Count == 0)
             pts = FanCurveProfile.CreateDefaultUnifiedNativePoints(immutableFactory);
@@ -653,7 +658,7 @@ public static class NativeEcFanTableController
     {
         ArgumentNullException.ThrowIfNull(immutableFactory);
         byte[] table = EncodeFactoryTable(immutableFactory);
-        for (int stage = 0; stage <= 10; stage++)
+        for (int stage = 0; stage < StageCount - 1; stage++)
         {
             int off = stage * RecordSize;
             table[off + 6] = 0;
@@ -668,7 +673,7 @@ public static class NativeEcFanTableController
     {
         var temps = new SortedSet<int>(cpu.Select(p => p.TempC));
         int minCustomTemp = cpu[0].TempC;
-        foreach (var s in factory.Stages.Skip(1).Take(10))
+        foreach (var s in factory.Stages.Skip(1).Take(factory.EditablePointCapacity))
         {
             if (s.CpuRiseC < FactoryFanReference.DisabledTransitionCelsius && s.CpuRiseC >= minCustomTemp)
                 temps.Add(s.CpuRiseC);

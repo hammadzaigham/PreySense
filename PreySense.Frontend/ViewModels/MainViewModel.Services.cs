@@ -18,14 +18,14 @@ namespace PreySense.Frontend.ViewModels
         private int _startupPreferenceRevision;
         private int _startupPreferenceReads;
         private bool _startupPreferenceWriteInProgress;
-        public bool CanChangeRunOnStartup => _startupPreferenceReads == 0 && !_startupPreferenceWriteInProgress;
+        public bool CanChangeRunOnStartup => !ExperimentalBuild.IsEnabled && _startupPreferenceReads == 0 && !_startupPreferenceWriteInProgress;
 
         private Task? _startupPreferenceRefresh;
         internal Func<bool>? StartupPreferenceReader { get; set; }
 
         internal Task RefreshStartupPreferenceAsync()
         {
-            if (_disposed) return Task.CompletedTask;
+            if (_disposed || ExperimentalBuild.IsEnabled) return Task.CompletedTask;
             // Opening Settings during initial discovery shares the active query.
             if (_startupPreferenceRefresh is { IsCompleted: false }) return _startupPreferenceRefresh;
             return _startupPreferenceRefresh = RefreshStartupPreferenceCoreAsync();
@@ -53,7 +53,7 @@ namespace PreySense.Frontend.ViewModels
         [RelayCommand]
         public async Task ToggleRunOnStartupAsync()
         {
-            if (_disposed) return;
+            if (_disposed || ExperimentalBuild.IsEnabled) return;
             _startupPreferenceRevision++;
             _startupPreferenceWriteInProgress = true;
             OnPropertyChanged(nameof(CanChangeRunOnStartup));

@@ -97,7 +97,7 @@
                 <Border x:Name="CompassReferenceCard" Style="{StaticResource OriginalSectionPanelStyle}" Visibility="Collapsed">
                     <Expander Header="{loc:Translate Fan_Compass_Reference}" AutomationProperties.AutomationId="Fans.FactoryReference">
                         <StackPanel>
-                            <controls:SettingDropdownRow x:Name="CompassTableRow" Title="{loc:Translate Fan_Compass_Slot}"
+                            <controls:SettingDropdownRow x:Name="CompassTableRow" Title="{loc:Translate Performance_Mode}"
                                 InputAutomationId="Fans.FactoryReference.Table" Margin="{StaticResource StandardRowMargin}"/>
                             <controls:LabeledTabSwitcher x:Name="CompassFanTabs" LeftText="{loc:Translate CPU_Fan}"
                                 RightText="{loc:Translate GPU_Fan}" LeftIcon="{StaticResource Lucide.Cpu}"

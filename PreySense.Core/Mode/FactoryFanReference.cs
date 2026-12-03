@@ -198,6 +198,8 @@ public sealed class FactoryFanTable
     public int EcImageOffset { get; }
     public IReadOnlyList<FactoryFanStage> Stages { get; }
 
+    public int EditablePointCapacity => Math.Max(0, Stages.Count - 2);
+
     public int MaxCpuRpm => Stages[^1].CpuTargetRpm;
     public int MaxGpuRpm => Stages[^1].GpuTargetRpm;
     public int MaxRpm(bool gpu) => gpu ? MaxGpuRpm : MaxCpuRpm;

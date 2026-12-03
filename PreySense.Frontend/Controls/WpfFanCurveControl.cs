@@ -704,7 +704,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         base.OnMouseLeftButtonDown(e);
         if (!IsEnabled) return;
         Point pos = e.GetPosition(this);
-        if (e.ClickCount == 2 && HitPoint(pos) < 0 && PointCount < PreySense.Mode.FanCurveProfile.MaxSoftwareControlPointsPerFan)
+        if (e.ClickCount == 2 && HitPoint(pos) < 0)
         {
             int tempC = XToCelsius(pos.X);
             if (LockFirstPointAtZero && Temperatures.Length > 0 && tempC <= Temperatures[0])

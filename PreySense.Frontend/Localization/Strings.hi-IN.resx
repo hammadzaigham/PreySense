@@ -1927,9 +1927,6 @@
   <data name="Fan_Compass_Reference" xml:space="preserve">
     <value>फ़ैक्टरी पंखा कर्व (केवल पढ़ने के लिए)</value>
   </data>
-  <data name="Fan_Compass_Slot" xml:space="preserve">
-    <value>फ़र्मवेयर तालिका (FANM)</value>
-  </data>
   <data name="Fan_Compass_Projection" xml:space="preserve">
     <value>दूसरे सेंसर को ठंडा मानकर चुने गए सेंसर का तापमान बढ़ने पर लक्ष्य। असल पंखा गति दोनों सेंसरों और मौजूदा चरण पर निर्भर करती है।</value>
   </data>

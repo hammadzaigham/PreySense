@@ -61,8 +61,6 @@ public sealed class FanCurveProfile
     public const int StageCount = 12;
 
     // --- Normal application configuration limits (Software Custom) ---
-    /// <summary>Software Custom editable points per fan (product configuration limit).</summary>
-    public const int MaxSoftwareControlPointsPerFan = 10;
     /// <summary>Normal Software hysteresis range ceiling (0–5°C). Saved values above this remain effective until edited.</summary>
     public const int MaxSoftwareHysteresisCelsius = 5;
     /// <summary>Normal Software decrease-delay ceiling (0–5 s). Saved values above this remain effective until edited.</summary>
@@ -72,13 +70,11 @@ public sealed class FanCurveProfile
 
     // --- Firmware / Native EC limits ---
     /// <summary>Firmware EC user stages 1..10 (Stage 0 lead-in + immutable Stage 11). Fixed 132-byte XRAM table.</summary>
-    public const int MaxFirmwareUserStages = 10;
+    public const int MaxFirmwareUserStages = NativeEcFanTableController.EditablePointCapacity;
     /// <summary>EC FanTempCtrl 1 Hz transition counter full range (<c>0xFF</c> = immediate).</summary>
     public const int MaxNativeTransitionCounter = 0xFF;
 
     // --- Shared aliases / absolute encoding ceilings (not silent UI rewrite triggers) ---
-    /// <summary>Shared editable-point alias used by Software and Firmware configuration (both 10).</summary>
-    public const int MaxControlPointsPerFan = MaxSoftwareControlPointsPerFan;
     public const int DefaultHysteresisCelsius = 3;
     /// <summary>Absolute hysteresis encoding ceiling (<c>0..126</c>). Prefer <see cref="MaxSoftwareHysteresisCelsius"/> for normal UI.</summary>
     public const int MaxHysteresisCelsius = FanStage.DisabledTripCelsius - 1;
@@ -120,7 +116,7 @@ public sealed class FanCurveProfile
         if (factory is not null && factory.MaxCpuRpm > 0)
         {
             var pts = new List<FanControlPoint>();
-            for (int i = 0; i < factory.Stages.Count - 1; i++)
+            for (int i = 0; i < factory.EditablePointCapacity; i++)
             {
                 int rise = factory.Stages[i].CpuRiseC;
                 if (rise >= FactoryFanReference.DisabledTransitionCelsius) break;
@@ -141,10 +137,11 @@ public sealed class FanCurveProfile
 
     public static List<NativeEcStageConfig> CreateDefaultNativeStages(FactoryFanTable? factory)
     {
-        var list = new List<NativeEcStageConfig>(StageCount - 1);
+        int editableStages = Math.Max(0, (factory?.Stages.Count ?? 0) - 1);
+        var list = new List<NativeEcStageConfig>(editableStages);
         if (factory is not null)
         {
-            for (int i = 0; i < StageCount - 1 && i < factory.Stages.Count; i++)
+            for (int i = 0; i < editableStages; i++)
             {
                 var s = factory.Stages[i];
                 list.Add(new NativeEcStageConfig
@@ -182,7 +179,7 @@ public sealed class FanCurveProfile
 
         var cpu = CpuPoints.Count > 0 ? CpuPoints : CreateGenericPoints();
         var gpu = GpuPoints.Count > 0 ? GpuPoints : CreateGenericPoints();
-        int count = Math.Min(MaxSoftwareControlPointsPerFan, Math.Max(cpu.Count, gpu.Count));
+        int count = Math.Min(FanStage.DisabledTripCelsius - 1, Math.Max(cpu.Count, gpu.Count));
         var draft = new List<SoftwareCoolingPoint>(count);
         for (int i = 0; i < count; i++)
         {
@@ -210,7 +207,7 @@ public sealed class FanCurveProfile
         return Math.Clamp(value, minimum, maximum);
     }
 
-    /// <summary>Approximates the factory steps within the Software point budget.</summary>
+    /// <summary>Approximates the factory steps with samples before and at each threshold.</summary>
     public static List<FanControlPoint> CreateDefaultPoints(bool gpu, FactoryFanTable? factoryTable)
     {
         if (factoryTable is null) return CreateGenericPoints();
@@ -231,43 +228,7 @@ public sealed class FanCurveProfile
         var points = samples.Where(sample => sample.Key >= anchor)
             .Select(sample => new FanControlPoint { TempC = sample.Key, TargetRpm = sample.Value }).ToArray();
 
-        // Preserve the anchor, first active target and final reachable factory target. Spend the
-        // remaining points where retaining a factory sample most reduces the interpolation error.
-        var retained = new SortedSet<int> { 0, points.Length - 1 };
-        int activation = Array.FindIndex(points, point => point.TargetRpm > 0);
-        if (activation >= 0) retained.Add(activation);
-        if (thresholds.Count < MaxSoftwareControlPointsPerFan)
-        {
-            for (int i = 0; i < points.Length; i++)
-                if (thresholds.Contains(points[i].TempC))
-                    retained.Add(i);
-        }
-        while (retained.Count < MaxSoftwareControlPointsPerFan)
-        {
-            int best = -1;
-            double bestError = 0;
-            int left = 0;
-            foreach (int right in retained)
-            {
-                for (int i = left + 1; i < right; i++)
-                {
-                    double fraction = (points[i].TempC - points[left].TempC) /
-                        (double)(points[right].TempC - points[left].TempC);
-                    double expected = points[left].TargetRpm!.Value +
-                        fraction * (points[right].TargetRpm!.Value - points[left].TargetRpm!.Value);
-                    double error = Math.Abs(points[i].TargetRpm!.Value - expected);
-                    if (error > bestError)
-                    {
-                        best = i;
-                        bestError = error;
-                    }
-                }
-                left = right;
-            }
-            if (best < 0) break;
-            retained.Add(best);
-        }
-        return retained.Select(index => points[index]).ToList();
+        return points.ToList();
     }
 
     private static List<FanControlPoint> CreateGenericPoints() =>
@@ -363,7 +324,7 @@ public sealed class FanCurveProfile
 
     private static bool HasValidSoftwareCoolingPoints(IReadOnlyList<SoftwareCoolingPoint>? points)
     {
-        if (points is not { Count: > 0 and <= MaxSoftwareControlPointsPerFan } ||
+        if (points is not { Count: > 0 } ||
             points[0] is not { CoolingPercent: 0 })
             return false;
 
@@ -388,8 +349,8 @@ public sealed class FanCurveProfile
     public static List<FanControlPoint> ExtractPointsFromStages(FanStage[] stages, bool gpu, out int leadInBoostPercent)
     {
         leadInBoostPercent = stages.Length > 0 ? Math.Clamp(stages[0].BoostPercent(gpu), 0, 100) : 0;
-        var points = new List<FanControlPoint>(MaxSoftwareControlPointsPerFan);
-        for (int i = 0; i < stages.Length - 1 && points.Count < MaxSoftwareControlPointsPerFan; i++)
+        var points = new List<FanControlPoint>(Math.Max(0, stages.Length - 1));
+        for (int i = 0; i < stages.Length - 1; i++)
         {
             int rise = stages[i].RiseCelsius(gpu);
             if (rise >= FanStage.DisabledTripCelsius)
@@ -400,12 +361,12 @@ public sealed class FanCurveProfile
                 BoostPercent = Math.Clamp(stages[i + 1].BoostPercent(gpu), 0, 100)
             });
         }
-        return points.Count > 0 ? NormalizePoints(points, MaxSoftwareControlPointsPerFan) : CreateGenericPoints();
+        return points.Count > 0 ? CleanAndDeduplicatePoints(points) : CreateGenericPoints();
     }
 
     /// <summary>
     /// Normalizes Software point lists: cleans, sorts, deduplicates, ensures index 0 is a permanent
-    /// 0 RPM anchor (preserving existing points as closely as possible), and downsamples to 10 points.
+    /// 0 RPM anchor (preserving existing points as closely as possible).
     /// </summary>
     public static List<FanControlPoint> NormalizeSoftwarePoints(IEnumerable<FanControlPoint>? source)
     {
@@ -414,15 +375,6 @@ public sealed class FanCurveProfile
             return CreateGenericPoints();
 
         EnsureSoftwareZeroRpmAnchor(deduped);
-
-        if (deduped.Count > MaxSoftwareControlPointsPerFan)
-        {
-            var indices = SelectDeterministicIndices(deduped.Count, MaxSoftwareControlPointsPerFan);
-            var reduced = new List<FanControlPoint>(MaxSoftwareControlPointsPerFan);
-            foreach (int idx in indices)
-                reduced.Add(deduped[idx]);
-            deduped = reduced;
-        }
 
         return deduped;
     }
@@ -453,8 +405,7 @@ public sealed class FanCurveProfile
     }
 
     /// <summary>
-    /// Normalizes Software or Firmware point lists. Downsamples when <paramref name="maxCount"/> is exceeded
-    /// (Software Custom and Firmware unified both use 10 editable points under product policy).
+    /// Normalizes Firmware point lists and downsamples to the target table capacity.
     /// </summary>
     public static List<FanControlPoint> NormalizePoints(IEnumerable<FanControlPoint>? source, int maxCount)
     {

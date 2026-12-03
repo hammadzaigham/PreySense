@@ -130,8 +130,8 @@ public partial class FanCurveWindow : Window
         CompassReferenceCard.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
         if (supported && CompassTableRow.ItemsSource is null)
         {
-            CompassTableRow.ItemsSource = Enumerable.Range(0, CompassFanReference.Tables.Count).ToArray();
-            CompassTableRow.SelectedIndex = 0;
+            CompassTableRow.ItemsSource = ProfileManager.SourceProfileNames.Select(LocalizationService.Get).ToArray();
+            CompassTableRow.SelectedIndex = ProfileManager.SourceProfileIndex(0x01);
         }
         return supported;
     }
@@ -141,8 +141,9 @@ public partial class FanCurveWindow : Window
         if (CompassReferenceCurve is null || CompassTableRow?.SelectedIndex is not >= 0)
             return;
 
-        var (temperatures, targets, leadIn) = CompassFanReference.GetRisingCurve(
-            CompassTableRow.SelectedIndex, gpu: CompassFanTabs.SelectedIndex == 1);
+        byte mode = ProfileManager.SourceProfileMode(CompassTableRow.SelectedIndex);
+        var (temperatures, targets, leadIn) = CompassFanReference.GetRisingCurveForMode(
+            mode, gpu: CompassFanTabs.SelectedIndex == 1);
         CompassReferenceCurve.FactoryTemperatures = temperatures;
         CompassReferenceCurve.FactoryRpms = targets;
         CompassReferenceCurve.LeadInFactoryRpm = leadIn;
@@ -407,7 +408,7 @@ public partial class FanCurveWindow : Window
     private void AddControlPoint(int requestedTempC, int requestedValue)
     {
         if (_loading || _applying || CustomOption.IsChecked != true ||
-            _softwarePoints.Count == 0 || _softwarePoints.Count >= FanCurveProfile.MaxSoftwareControlPointsPerFan)
+            _softwarePoints.Count == 0)
             return;
         int temperature = Math.Clamp(requestedTempC, WpfFanCurveControl.MinEditableCelsius, WpfFanCurveControl.MaxEditableCelsius);
         int index = _softwarePoints.FindIndex(point => SoftwareTemperature(point, _gpu) >= temperature);

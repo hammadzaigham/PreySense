@@ -1,7 +1,8 @@
 param(
     [string]$Configuration = "Release",
     [string]$Runtime = "win-x64",
-    [string]$Output = "dist"
+    [string]$Output = "dist",
+    [switch]$Experimental
 )
 
 $ErrorActionPreference = "Stop"
@@ -62,6 +63,7 @@ try {
         -p:IncludeNativeLibrariesForSelfExtract=true `
         -p:DebugType=None `
         -p:DebugSymbols=false `
+        -p:PreySenseExperimental=$($Experimental.IsPresent.ToString().ToLowerInvariant()) `
         -o $outputPath
 
     if ($LASTEXITCODE -ne 0) {

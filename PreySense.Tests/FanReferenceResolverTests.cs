@@ -398,7 +398,7 @@ public class FanReferenceResolverTests
     }
 
     [TestMethod]
-    public void SoftwareNormalize_CapsAtTenPoints_AndForcesLinear()
+    public void SoftwareNormalize_PreservesPointsAndForcesLinear()
     {
         var points = Enumerable.Range(0, 12)
             .Select(i => new FanControlPoint { TempC = 40 + i * 5, TargetRpm = 1500 + i * 400 })
@@ -411,8 +411,8 @@ public class FanReferenceResolverTests
         };
         profile.Normalize(1);
 
-        Assert.HasCount(10, profile.CpuPoints);
-        Assert.HasCount(10, profile.GpuPoints);
+        Assert.HasCount(13, profile.CpuPoints);
+        Assert.HasCount(13, profile.GpuPoints);
         Assert.AreEqual(FanCurveInterpolationMode.Linear, profile.InterpolationMode);
         Assert.AreEqual(39, profile.CpuPoints[0].TempC);
         Assert.AreEqual(0, profile.CpuPoints[0].TargetRpm);
@@ -422,7 +422,7 @@ public class FanReferenceResolverTests
     }
 
     [TestMethod]
-    public void SchemaV3_To_V4_Migration_HoistsGlobalFanSettings_ForcesLinear_AndCapsPointsAtTen()
+    public void SchemaV3_To_V4_Migration_HoistsGlobalFanSettingsAndCapsOnlyFirmwarePoints()
     {
         string path = Path.Combine(Path.GetTempPath(), $"PreySenseFanGlobalMig-{Guid.NewGuid():N}.json");
         try
@@ -454,7 +454,7 @@ public class FanReferenceResolverTests
             Assert.AreEqual(6, cfg.Fans.HysteresisCelsius);
             Assert.AreEqual(4, cfg.Fans.DecreaseDelaySeconds);
             Assert.IsNotNull(cfg.Fans.Balanced.CpuPoints);
-            Assert.HasCount(10, cfg.Fans.Balanced.CpuPoints);
+            Assert.HasCount(12, cfg.Fans.Balanced.CpuPoints);
             Assert.AreEqual(40, cfg.Fans.Balanced.CpuPoints[0].TempC);
             Assert.AreEqual(95, cfg.Fans.Balanced.CpuPoints[^1].TempC);
             Assert.IsNotNull(cfg.Fans.Balanced.UnifiedNativePoints);

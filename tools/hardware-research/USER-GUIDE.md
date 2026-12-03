@@ -37,6 +37,8 @@ Each run creates:
 
 Review the archive before sharing. Default collection includes ACPI binaries exposed by Windows (excluding MSDM and SLIC licensing tables).
 
+The lighting section reports Acer WMI declarations and HID candidates separately. A keyboard can expose RGB zones through Acer WMI even when the probe finds no matching HID device. A supported WMI result confirms that the interface was found. To report whether a particular zone responds, note what you observed separately. The probe never changes lighting.
+
 ## Privacy
 
 Automatically redacted: serial numbers, UUIDs, Windows usernames and personal paths, MAC/IP addresses, monitor serials, and battery unique IDs.

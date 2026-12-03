@@ -1927,9 +1927,6 @@
   <data name="Fan_Compass_Reference" xml:space="preserve">
     <value>出厂风扇曲线（只读）</value>
   </data>
-  <data name="Fan_Compass_Slot" xml:space="preserve">
-    <value>固件表（FANM）</value>
-  </data>
   <data name="Fan_Compass_Projection" xml:space="preserve">
     <value>另一传感器保持低温时，所选传感器升温对应的目标转速。实际转速取决于两个传感器与当前档位。</value>
   </data>

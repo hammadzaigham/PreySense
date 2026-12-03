@@ -47,7 +47,13 @@ Human-readable overview of system identity, CPU/GPU summary, capability matrix, 
 | `ecDiscovery.acpiEcDevices` | `Win32_PnPEntity` (`PNP0C09`, `ITE`, `ENE`, `1025174B`) | Identify ACPI Embedded Controller node and vendor EC devices. |
 | `ecDiscovery.hidEcInterfaces` | `Win32_PnPEntity` (`VID_048D`, `1025174B`, `VID_04F2`) | Identify EC HID / ENEK5130 / Chicony keyboard & backlight channels. |
 | `ecDiscovery.dsdtEcMarkers` | ASCII scan of extracted `DSDT` | Detect ACPI EC/WMI/NVPCF tokens (`PNP0C09`, `WMID`, `APGE`, `NVPCF`, etc.). |
-| `keyboardLighting` | `Win32_PnPEntity` (`HID\*`) | Identify RGB keyboard/logo HID controllers (`0x048D`, `1025174B`, `0x04F2`, `0x0B05`). |
+| `keyboardLighting` | Acer SMBIOS type 172, `AcerGamingFunction`, `Win32_PnPEntity` (`HID\*`) | Report firmware RGB declarations, keyboard zone count, WMI lighting method signatures, read-only lightbar counts and separate HID candidates. |
+
+### Lighting evidence
+
+`hardware.json` keeps HID candidates and enumeration status under `keyboardLighting.hidDevices` and `hidStatus`. Zero HID matches does not rule out Acer WMI lighting. The `wmi` section reports the OEM SMBIOS revision and declarations, matched method parameters, any read errors, and the firmware status and per-side LED counts from `GetGamingLED(0x10)` on eligible firmware. The raw SMBIOS table is not exported. Lightbar counts can be available even when a required setter signature is missing. `lightbarInterfaceDetected` distinguishes those cases.
+
+`capabilities.json` and `SUMMARY.md` report the Acer WMI keyboard interface and HID candidate count separately. A supported WMI keyboard result means the firmware declaration, method signatures, and an Acer WMI instance were found. A HID candidate alone leaves keyboard control unverified. Standard collection never sends a lighting write, and `controlVerified` stays false.
 | `battery` | `Win32_Battery`, `root\wmi:Battery*`, `root\wmi:BatteryControl` | Design capacity, full-charge capacity, cycle count, chemistry, and Acer 80% charge-limit WMI support (`serialNumber`/`uniqueId` redacted). |
 | `powerInput` | `Win32_PnPEntity` | USB-C connector manager, UCSI and ACPI adapter interfaces and hardware IDs. Negotiated voltage and current are available in in-app Hardware Diagnostics on supported models. |
 | `pciDevices` | `Win32_PnPEntity` (`PCI\*`) | Full PCI vendor, device, subsystem, and revision IDs for chipset, bridges, and controllers. |

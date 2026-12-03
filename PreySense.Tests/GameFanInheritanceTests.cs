@@ -34,7 +34,13 @@ public class GameFanInheritanceTests
         cfg.Fans.Turbo.SoftwareCoolingPoints =
         [
             new SoftwareCoolingPoint { CpuTempC = 55, GpuTempC = 52, CoolingPercent = 0 },
-            new SoftwareCoolingPoint { CpuTempC = 80, GpuTempC = 78, CoolingPercent = 75 }
+            new SoftwareCoolingPoint { CpuTempC = 80, GpuTempC = 78, CoolingPercent = 75 },
+            .. Enumerable.Range(1, 12).Select(offset => new SoftwareCoolingPoint
+            {
+                CpuTempC = 80 + offset,
+                GpuTempC = 78 + offset,
+                CoolingPercent = 75 + offset * 2
+            })
         ];
         cfg.Tuning.GpuBasePowerWatts = 85;
         foreach (string mode in new[] { "Eco", "Quiet", "Balanced", "Performance", "Turbo" })
@@ -211,6 +217,7 @@ public class GameFanInheritanceTests
             Assert.IsNotNull(profile);
             Assert.AreEqual(method, profile.CustomMethod);
             Assert.IsNotNull(profile.SoftwareCoolingPoints);
+            Assert.HasCount(14, profile.SoftwareCoolingPoints);
             var point = profile.SoftwareCoolingPoints[1];
             Assert.AreEqual(80, point.CpuTempC);
             Assert.AreEqual(78, point.GpuTempC);

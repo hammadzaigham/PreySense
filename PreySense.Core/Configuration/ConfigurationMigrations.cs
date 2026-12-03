@@ -315,12 +315,9 @@ public static class ConfigurationMigrations
             fans["InterpolationMode"] = (int)Mode.FanCurveProfile.SoftwareInterpolationMode;
             modeObj.Remove("InterpolationMode");
 
-            // Product policy: Software and Firmware editable curves are both 10 points,
-            // and Software curves start with a permanent 0 RPM anchor at index 0.
+            // Software curves start with a permanent 0 RPM anchor at index 0.
             EnsureSoftwareZeroRpmAnchorInJson(modeObj, "CpuPoints");
             EnsureSoftwareZeroRpmAnchorInJson(modeObj, "GpuPoints");
-            ReducePointArrayIfNeeded(modeObj, "CpuPoints", Mode.FanCurveProfile.MaxSoftwareControlPointsPerFan);
-            ReducePointArrayIfNeeded(modeObj, "GpuPoints", Mode.FanCurveProfile.MaxSoftwareControlPointsPerFan);
             ReducePointArrayIfNeeded(modeObj, "UnifiedNativePoints", Mode.FanCurveProfile.MaxFirmwareUserStages);
         }
     }

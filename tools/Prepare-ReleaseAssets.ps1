@@ -8,7 +8,8 @@
 [CmdletBinding()]
 param(
     [string]$Configuration = 'Release',
-    [string]$Output = 'dist'
+    [string]$Output = 'dist',
+    [switch]$Experimental
 )
 
 $ErrorActionPreference = 'Stop'
@@ -17,10 +18,13 @@ Set-Location $root
 
 Write-Host '=== PreySense release asset preparation (no publish/tag) ===' -ForegroundColor Cyan
 
-& (Join-Path $root '.github\publish.ps1') -Configuration $Configuration -Output $Output
+$outputPath = if ([IO.Path]::IsPathRooted($Output)) { $Output } else { Join-Path $root $Output }
+if ($Experimental -and (Split-Path -Leaf ([IO.Path]::GetFullPath($outputPath).TrimEnd('\', '/'))) -notlike 'experimental-*') {
+    throw 'Choose a dedicated output directory such as dist/experimental-phn16-71.'
+}
+& (Join-Path $root '.github\publish.ps1') -Configuration $Configuration -Output $Output -Experimental:$Experimental
 if ($LASTEXITCODE -ne 0) { throw "publish.ps1 failed with exit code $LASTEXITCODE." }
 
-$outputPath = if ([IO.Path]::IsPathRooted($Output)) { $Output } else { Join-Path $root $Output }
 $exe = Join-Path $outputPath 'PreySense.exe'
 if (-not (Test-Path -LiteralPath $exe)) { throw "Missing $exe" }
 
@@ -48,6 +52,15 @@ $stagedFiles += Join-Path $staging 'README.md'
 $probeZip = Join-Path $outputPath 'PreySense-EC-Probe.zip'
 if (Test-Path -LiteralPath $probeZip) { Remove-Item -LiteralPath $probeZip -Force }
 Compress-Archive -LiteralPath $stagedFiles -DestinationPath $probeZip -Force
+
+if ($Experimental) {
+    $experimentalExe = Join-Path $outputPath 'PreySense-Experimental.exe'
+    $experimentalProbe = Join-Path $outputPath 'PreySense-EC-Probe-Experimental.zip'
+    Move-Item -LiteralPath $exe -Destination $experimentalExe
+    Move-Item -LiteralPath $probeZip -Destination $experimentalProbe
+    $exe = $experimentalExe
+    $probeZip = $experimentalProbe
+}
 
 foreach ($stale in @("$exe.sha256", "$probeZip.sha256", (Join-Path $outputPath 'SHA256SUMS.txt'))) {
     if (Test-Path -LiteralPath $stale) { Remove-Item -LiteralPath $stale -Force }

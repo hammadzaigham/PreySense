@@ -153,14 +153,16 @@ public sealed class FanZeroRpmAnchorTests
 
                 curve.SelectedIndex = 1;
 
-                for (int i = countBefore; i < FanCurveProfile.MaxSoftwareControlPointsPerFan; i++)
-                {
-                    int nextTemp = points[^1].CpuTempC + 1;
-                    InvokePrivate(window, "AddControlPoint", nextTemp, 75);
-                }
-                Assert.HasCount(FanCurveProfile.MaxSoftwareControlPointsPerFan, points);
+                for (int temperature = points[0].CpuTempC + 1; temperature <= 100; temperature++)
+                    InvokePrivate(window, "AddControlPoint", temperature, 75);
+
+                Assert.IsGreaterThan(10, points.Count);
+                Assert.AreEqual(points.Count, points.Select(p => p.CpuTempC).Distinct().Count());
+                Assert.AreEqual(points.Count, points.Select(p => p.GpuTempC).Distinct().Count());
+                int expandedCount = points.Count;
+                InvokePrivate(window, "AddControlPoint", points[1].CpuTempC, 80);
                 InvokePrivate(window, "AddControlPoint", 110, 80);
-                Assert.HasCount(FanCurveProfile.MaxSoftwareControlPointsPerFan, points);
+                Assert.HasCount(expandedCount, points);
             }
             finally
             {
@@ -170,7 +172,7 @@ public sealed class FanZeroRpmAnchorTests
     }
 
     [TestMethod]
-    public void Migration_PrependsZeroRpmAnchor_PreservingExistingCurveWithinTenPoints()
+    public void Migration_PrependsZeroRpmAnchor_AndPreservesExistingCurve()
     {
         string path = Path.Combine(Path.GetTempPath(), $"PreySenseZeroRpmMig-{Guid.NewGuid():N}.json");
         try
@@ -205,9 +207,9 @@ public sealed class FanZeroRpmAnchorTests
             Assert.AreEqual(1800, cpu[1].TargetRpm);
             Assert.AreEqual(86, cpu[^1].TempC);
 
-            // 10-point legacy curve prepends 0 RPM anchor at 44°C and downsamples deterministically to 10 points.
+            // The anchor is added without discarding any legacy points.
             var gpu = cfg.Fans.Balanced.GpuPoints!;
-            Assert.HasCount(10, gpu);
+            Assert.HasCount(11, gpu);
             Assert.AreEqual(44, gpu[0].TempC);
             Assert.AreEqual(0, gpu[0].BoostPercent);
             Assert.AreEqual(0, gpu[0].TargetRpm);

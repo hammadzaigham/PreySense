@@ -9,6 +9,34 @@ namespace PreySense.Tests;
 public class FanCurveStorageTests
 {
     [TestMethod]
+    [DoNotParallelize]
+    public void UnifiedSoftwareCurveKeepsAllPointsAcrossReloadAndProfileSwitch()
+    {
+        var service = ConfigurationService.Instance;
+        var original = service.GetCurrent().Fans.Clone();
+        try
+        {
+            var profile = FanCurveProfile.CreateDefault(1);
+            profile.ControlMode = FanControlMode.Custom;
+            profile.SoftwareCoolingPoints = Enumerable.Range(0, 24).Select(index => new SoftwareCoolingPoint
+            {
+                CpuTempC = 52 + index * 2,
+                GpuTempC = 47 + index * 2,
+                CoolingPercent = index * 4
+            }).ToList();
+            FanCurveStorage.Save(1, profile);
+            _ = FanCurveStorage.Load(4);
+            service.Reload();
+            var restored = FanCurveStorage.Load(1);
+            Assert.IsNotNull(restored.SoftwareCoolingPoints);
+            CollectionAssert.AreEqual(
+                profile.SoftwareCoolingPoints.Select(point => (point.CpuTempC, point.GpuTempC, point.CoolingPercent)).ToArray(),
+                restored.SoftwareCoolingPoints.Select(point => (point.CpuTempC, point.GpuTempC, point.CoolingPercent)).ToArray());
+        }
+        finally { service.Update(config => config.Fans = original); }
+    }
+
+    [TestMethod]
     [DataRow((byte)0, 7)]
     [DataRow((byte)1, 7)]
     [DataRow((byte)4, 7)]

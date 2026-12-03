@@ -45,7 +45,7 @@ public sealed record UpdateReleaseInfo(
 public static class UpdateCheckService
 {
     public static string CurrentVersion => typeof(UpdateCheckService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
-    public static string DisplayVersion => "v" + CurrentVersion;
+    public static string DisplayVersion => "v" + CurrentVersion + (ExperimentalBuild.IsEnabled ? " (Experimental)" : "");
 
     internal const string LatestReleaseApi = "https://api.github.com/repos/hammadzaigham/PreySense/releases/latest";
     internal const string ReleasesUrl = "https://github.com/hammadzaigham/PreySense/releases";
@@ -154,6 +154,7 @@ public static class UpdateCheckService
 
     public static void StartAutoCheckScheduler(CancellationToken appLifetimeToken, TimeSpan? initialDelay = null)
     {
+        if (ExperimentalBuild.IsEnabled) return;
         lock (ScheduleGate)
         {
             _appLifetimeToken = appLifetimeToken;
@@ -264,7 +265,9 @@ public static class UpdateCheckService
     }
 
     public static Task<UpdateState> CheckNowAsync(bool userInitiated = true, CancellationToken cancellationToken = default) =>
-        JoinOrStart(() => RunCheckCoreAsync(userInitiated, cancellationToken));
+        ExperimentalBuild.IsEnabled
+            ? Task.FromResult(Fail("Updates are disabled in this experimental build."))
+            : JoinOrStart(() => RunCheckCoreAsync(userInitiated, cancellationToken));
 
     private static Task<UpdateState> JoinOrStart(Func<Task<UpdateState>> operation)
     {
