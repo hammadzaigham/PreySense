@@ -199,7 +199,7 @@ Built locally into `dist/experimental-validation/` (git-ignored):
 - **PH16-73 two-phase native write & RPM response probe (`ZpcFanProbeTransaction.cs` / `ZpcFanValidation.cs`)**:
   - Single automated command (`--validate-zpc-fan-write --confirm-experimental-write`) emits one consolidated JSON report (`zpc-fan-*.json`):
     - **Phase 1**: 2 s baseline → `+50 RPM` 1-byte write acceptance → immediate 132-byte readback → 4 s modified sampling → exact 132-byte restore → 2 s restored sampling.
-    - **Phase 2** (runs automatically only if Phase 1 passes & restores completely): 4 s baseline → `+500..+1,000 RPM` (preferring `+1,000 RPM` on Stage 4; `+600/+750/+1,000/+600/+500` on Stages 2–6) 2-byte big-endian u16 write → immediate 132-byte readback → 8 s modified sampling → exact 132-byte restore → 6 s restored sampling.
+    - **Phase 2** (runs automatically only if Phase 1 passes & restores completely): 8 s baseline → `+500..+1,000 RPM` (preferring `+1,000 RPM` on Stage 4; `+600/+750/+1,000/+600/+500` on Stages 2–6) 2-byte big-endian u16 write as two deterministic single-byte steps (per-byte 132-byte readback & intermediate RPM bounds verification) → 15 s modified sampling → strict reverse-order exact 132-byte restore → 10 s restored sampling.
   - Verifies the complete **132-byte snapshot** (121-byte 11×11 table + 11 trailing padding bytes) across preflight, immediate readback, sampling persistence, recovery journal (Phase 1 or Phase 2), and exact restoration.
   - Permits missing GPU temperature **only** when `dgpuActive == false` (confirmed asleep).
   - Explicitly distinguishes `WriteAttempted`, `WriteVerified`, `MutationPersisted`, `SamplingCompleted`, `MeasurableRpmResponse` (`RpmResponseSummary` with baseline/modified/restored medians & peaks), and `Restored`.
@@ -208,7 +208,29 @@ Built locally into `dist/experimental-validation/` (git-ignored):
   - Wrote ONLY Stage 11 RPM ceiling words (`0x087F..0x0882`) from `6,800/6,400` to `4,500/4,500` while keeping structural bytes `0x0879..0x087E` (`0B-FF-7F-7F-7F-7F`) and `0x0883` (`00`) verbatim.
   - Verified exact readback (`0BFF7F7F7F7F1194119400`), persistence across 6 s of WMI Custom 100% (`PeakEC=(3558,3654)` vs `5875/5940` at factory ceiling), and exact `6,800/6,400` restoration.
   - Exposed Stage 11 CPU/GPU RPM ceiling controls in `NativeEcStageEditorWindow` for live-validated `Neo16S` (bounded to `[2,000 .. factory.MaxRpm]`, persisted via optional `NativeCustomCpuCeilingRpm`/`NativeCustomGpuCeilingRpm`, restored by `TryRestoreFactoryTable`) while keeping Stage 11 structural thresholds & delay strictly protected.
-- **Final Release Test Suite**: **1,287 passed, 0 failed, 0 skipped** (`dotnet test -c Release --filter "TestCategory!=Hardware" --blame-hang-timeout 15s`).
+- **Final Release Test Suite**: **1,303 passed, 0 failed, 0 skipped** (`dotnet test -c Release --filter "TestCategory!=Hardware" --blame-hang-timeout 15s`).
+
+---
+
+## Final PHN16S-71 Live Fan-Control, Stage 11 Ceiling & Direct ERAM Transport Validation (`2026-12-03`)
+
+Executed live on **Predator PHN16S-71** (`ZBJ-KQ EC 1.08`, ITE `0x5570`) via `LiveFanHardwareValidationTests` and `FanHotPathLatencyTests` (`PREYSENSE_RUN_HARDWARE_TESTS=1`), with exact 132-byte factory restoration verified after every test:
+
+1. **Direct ERAM `0x0564` Parity & Latency (`Hardware_DirectEram0x0564_MatchesEc2iAndMeasuresLatency`)**:
+   - **50/50 exact byte parity** across `0x0564`, `0x0549`, and `0x054A` (`ERAM 0xFE800564 == EC2I 0x0564`).
+   - **ERAM MMIO (1 IOCTL)**: **18.5 µs avg / 19.0 µs P95** vs **EC2I SIO (12 IOCTLs)**: **240.6 µs avg / 249.5 µs P95** (**13.0× faster avg, 13.1× faster P95**).
+2. **End-to-End Software Nonzero First Point + Direct ERAM Boost + Takeover Recovery (`Hardware_EndToEnd_SoftwareFirstPoint_DirectEramBoost_AndTakeoverRecovery`)**:
+   - Applied `BuildAbsoluteHybridBaseline` (factory Stage 11 `6,800/6,400 RPM` preserved) and a Software curve with nonzero first point `70 °C → 2,400 / 2,200 RPM` while idle at `53–61 °C` (below the first point).
+   - `DirectEcFanBoostController` selected `Direct EC Boost (ERAM)`, suppressed unchanged repeat calls (`0` extra writes), and drove live fans to **CPU `2,385–2,393 RPM` / GPU `2,200–2,207 RPM`** (within ±15 RPM of target).
+   - Forced external OEM Auto takeover (`SetFanBehavior(0)` clearing `0xFE800564` bits 4/5): detected immediately on the next call, invalidated cache, re-entered Custom via WMI, and re-applied via ERAM.
+   - Optional `0 RPM` (`0%/0%`): live fans decelerated cleanly to **CPU `0 RPM` / GPU `0 RPM`**.
+   - Exact 132-byte factory restoration verified (`ok=True, exact132=True`).
+3. **Stage 11 Custom Ceiling Range (`2,000 .. factory.MaxRpm`) & OEM Max Independence (`Hardware_Stage11CeilingSweep_AndOemMaxIndependence`)**:
+   - Live-validated **3,000 / 3,000 RPM** (`persisted=3000/3000`, live **CPU `3,003 RPM` / GPU `3,024 RPM`** at `57 °C`) and **2,000 / 2,000 RPM** (`persisted=2000/2000`, live **CPU `1,994 RPM` / GPU `1,969 RPM`** at `64 °C`), confirming `MinSafeCustomCeilingRpm = 2,000 RPM` (matching verified `MinContinuousCpuRpm = 1,980 RPM`) is physically usable without fan stall or thermal issues.
+   - **Critical firmware finding**: On PHN16S-71, OEM Max (`SetFanBehavior(1)`) reads the same Stage 11 RPM slot (`0x087F..0x0882`) — leaving Stage 11 at `2,000 RPM` caps OEM Max at `1,990 / 1,987 RPM`. PreySense's `MainViewModel.ApplyFanProfileInternal` restores the exact factory 132-byte table (`TryRestoreFactoryFanTableIfOwned`) **before** entering `FanControlMode.Max`; verified live that OEM Max after factory Stage 11 restore ramps cleanly past `3,058 / 3,098 RPM` within 4 s toward full `6,800/6,400 RPM`.
+   - Fixed `FanCurveWindow.Reset_Click` to clear `NativeCustomCpuCeilingRpm` and `NativeCustomGpuCeilingRpm` back to `null` on Reset.
+   - Exact 132-byte factory restoration verified (`ok=True, exact132=True`).
+
 
 
 

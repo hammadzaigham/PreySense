@@ -695,6 +695,8 @@ public partial class FanCurveWindow : Window
             updated.NativeHysteresisCelsius = defaultProfile.NativeHysteresisCelsius;
             updated.NativeTransitionCounter = defaultProfile.NativeTransitionCounter;
             updated.NativeFilterEnabled = defaultProfile.NativeFilterEnabled;
+            updated.NativeCustomCpuCeilingRpm = null;
+            updated.NativeCustomGpuCeilingRpm = null;
         }
         else
         {
