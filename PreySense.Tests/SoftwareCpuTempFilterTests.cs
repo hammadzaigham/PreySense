@@ -7,14 +7,12 @@ namespace PreySense.Tests;
 public class SoftwareCpuTempFilterTests
 {
     [TestMethod]
-    public void BriefHighTempSpikeWithoutLoadPower_DoesNotSnapThroughUnconditional85Override()
+    public void BriefHighTempSpikeWithoutLoadPower_UsesConservativeThreeSecondRise()
     {
         var filter = new SoftwareCpuTempFilter();
-        Assert.AreEqual(60, filter.Update(60, packagePowerWatts: 12f, nowMs: 1000));
-
-        // Brief package spike that formerly defeated the 3s EMA via the unconditional 85°C snap.
-        int spiked = filter.Update(88, packagePowerWatts: 14f, nowMs: 1250);
-        Assert.IsLessThan(88, spiked, "Quiet package power must not snap Software demand to the raw spike.");
+        Assert.AreEqual(60, filter.Update(60, packagePowerWatts: null, nowMs: 1000));
+        int spiked = filter.Update(88, packagePowerWatts: null, nowMs: 1250);
+        Assert.IsLessThan(88, spiked);
         Assert.IsLessThanOrEqualTo(70, spiked);
     }
 
@@ -34,73 +32,65 @@ public class SoftwareCpuTempFilterTests
     }
 
     [TestMethod]
-    public void CriticalPackageTemperature_AppliesImmediateRawTracking()
+    public void EffectiveLimit97_ImmediateThresholdIs92()
     {
-        var filter = new SoftwareCpuTempFilter();
-        filter.Update(70, packagePowerWatts: 20f, nowMs: 1000);
-        Assert.AreEqual(96, filter.Update(96, packagePowerWatts: 20f, nowMs: 1200));
-    }
-
-    [TestMethod]
-    public void ActiveThermalStatus_BypassesSmoothingWithoutRaisingDemandArtificially()
-    {
-        var filter = new SoftwareCpuTempFilter();
-        filter.Update(70, packagePowerWatts: 20f, nowMs: 1000);
-        int tracked = filter.Update(
-            82,
-            packagePowerWatts: 20f,
-            nowMs: 1200,
-            new SoftwareCpuThermalHints(ActiveThermalStatus: true));
-        Assert.AreEqual(82, tracked, "Active thermal status must deliver raw package °C to the user curve.");
-    }
-
-    [TestMethod]
-    public void LowerVerifiedTjMax_LowersImmediateRawCeilingWithoutRaisingAbove95()
-    {
-        Assert.AreEqual(90, IntelCpuTemperature.ResolveImmediateRawTempC(95));
+        Assert.AreEqual(92, IntelCpuTemperature.ResolveImmediateRawTempC(97));
         Assert.AreEqual(95, IntelCpuTemperature.ResolveImmediateRawTempC(105),
-            "Higher TjMax must not raise the Software immediate ceiling above 95°C.");
+            "Higher limits must not raise the Software immediate ceiling above 95°C.");
         Assert.AreEqual(95, IntelCpuTemperature.ResolveImmediateRawTempC(null));
 
         var filter = new SoftwareCpuTempFilter();
         filter.Update(70, packagePowerWatts: 18f, nowMs: 1000);
-        int immediate = filter.Update(
-            91,
-            packagePowerWatts: 18f,
-            nowMs: 1200,
-            new SoftwareCpuThermalHints(EffectiveThermalLimitC: 95));
-        Assert.AreEqual(91, immediate);
+        Assert.AreEqual(92, filter.Update(
+            92, 18f, 1200, new SoftwareCpuThermalHints(EffectiveThermalLimitC: 97)));
     }
 
     [TestMethod]
-    public void AccelerateBand_TracksFasterThanQuietPowerWithoutForcingRaw()
-    {
-        // Default accelerate ceiling is 88°C; a 70→85 rise stays on quiet tau without TjMax hints.
-        var quiet = new SoftwareCpuTempFilter();
-        quiet.Update(70, packagePowerWatts: 12f, nowMs: 1000);
-        int quietRise = quiet.Update(85, packagePowerWatts: 12f, nowMs: 2000);
-
-        // TjMax 95 → accelerate at 83°C, immediate at 90°C.
-        var accelerated = new SoftwareCpuTempFilter();
-        accelerated.Update(70, packagePowerWatts: 12f, nowMs: 1000);
-        int accelRise = accelerated.Update(
-            85,
-            packagePowerWatts: 12f,
-            nowMs: 2000,
-            new SoftwareCpuThermalHints(EffectiveThermalLimitC: 95));
-
-        Assert.IsGreaterThan(quietRise, accelRise, "Near-TCC accelerate band must track faster than quiet power.");
-        Assert.IsLessThan(85, accelRise, "Accelerate band must not jump to raw below the immediate ceiling.");
-    }
-
-    [TestMethod]
-    public void MissingPackagePower_UsesModerateRiseWithout85Snap()
+    public void ImmediateBypass_TracksUpwardButDecaysOnFall()
     {
         var filter = new SoftwareCpuTempFilter();
-        filter.Update(60, packagePowerWatts: null, nowMs: 1000);
-        int spiked = filter.Update(90, packagePowerWatts: null, nowMs: 1200);
-        Assert.IsLessThan(90, spiked);
-        Assert.AreNotEqual(90, spiked);
+        filter.Update(70, 20f, 1000);
+        Assert.AreEqual(96, filter.Update(96, 20f, 1200));
+        Assert.IsGreaterThan(90.0, filter.SmoothedTempC!.Value);
+
+        // Falling while still above the default 95°C ceiling must not snap EMA to raw.
+        int falling = filter.Update(90, 20f, 2200);
+        Assert.IsGreaterThan(90, falling);
+        Assert.IsLessThan(96, falling);
+    }
+
+    [TestMethod]
+    public void InternalThermalStatus_BypassesRisingSmoothing_ExternalProchotDoesNot()
+    {
+        var filter = new SoftwareCpuTempFilter();
+        filter.Update(70, 20f, 1000);
+        Assert.AreEqual(82, filter.Update(
+            82, 20f, 1200, new SoftwareCpuThermalHints(ActiveThermalStatus: true)));
+
+        Assert.IsTrue(CpuTelemetryReader.HasActiveThermalStatus(CpuTelemetryReader.ThermStatusThermalBit));
+        Assert.IsTrue(CpuTelemetryReader.HasActiveThermalStatus(CpuTelemetryReader.ThermStatusCriticalBit));
+        Assert.IsFalse(CpuTelemetryReader.HasActiveThermalStatus(CpuTelemetryReader.ThermStatusProchotBit),
+            "External PROCHOT must not force Software smoothing bypass.");
+        Assert.IsFalse(CpuTelemetryReader.HasActiveThermalStatus(CpuTelemetryReader.ThermStatusPowerLimitBit));
+    }
+
+    [TestMethod]
+    public void InvalidPackagePower_UsesThreeSecondRiseNotQuietTau()
+    {
+        var withPower = new SoftwareCpuTempFilter();
+        withPower.Update(60, 12f, 1000);
+        int quiet = withPower.Update(80, 12f, 2000);
+
+        var missing = new SoftwareCpuTempFilter();
+        missing.Update(60, null, 1000);
+        int conservative = missing.Update(80, null, 2000);
+
+        var zero = new SoftwareCpuTempFilter();
+        zero.Update(60, 0f, 1000);
+        int zeroTracked = zero.Update(80, 0f, 2000);
+
+        Assert.IsGreaterThan(quiet, conservative, "Missing RAPL must not use the quiet 5.5 s rise.");
+        Assert.AreEqual(conservative, zeroTracked);
     }
 
     [TestMethod]
@@ -108,19 +98,16 @@ public class SoftwareCpuTempFilterTests
     {
         var filter = new SoftwareCpuTempFilter();
         filter.Update(80, packagePowerWatts: 50f, nowMs: 1000);
-        // Force smoothed near 80.
         filter.Update(80, packagePowerWatts: 50f, nowMs: 2000);
         int falling = filter.Update(60, packagePowerWatts: 20f, nowMs: 3000);
         Assert.IsGreaterThan(60, falling, "Falling edge should retain heat briefly for stable fan demand.");
     }
 
     [TestMethod]
-    public void ActiveThermalStatusMask_ExcludesPowerLimitOnlyEvents()
+    public void NoAccelerationBandConstant()
     {
-        Assert.IsTrue(CpuTelemetryReader.HasActiveThermalStatus(CpuTelemetryReader.ThermStatusThermalBit));
-        Assert.IsTrue(CpuTelemetryReader.HasActiveThermalStatus(CpuTelemetryReader.ThermStatusProchotBit));
-        Assert.IsFalse(CpuTelemetryReader.HasActiveThermalStatus(CpuTelemetryReader.ThermStatusPowerLimitBit));
-        Assert.IsFalse(CpuTelemetryReader.HasActiveThermalStatus(0UL));
-        Assert.IsFalse(CpuTelemetryReader.HasActiveThermalStatus(null));
+        Assert.IsNull(
+            typeof(SoftwareCpuTempFilter).GetField("AcceleratedRiseTauSeconds"),
+            "The 0.75 s near-TCC acceleration band must be removed.");
     }
 }

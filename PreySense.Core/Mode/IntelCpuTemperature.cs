@@ -5,15 +5,10 @@ namespace PreySense.Mode;
 public static class IntelCpuTemperature
 {
     /// <summary>
-    /// Degrees below verified TjMax (effective TCC without a qualified TCC Offset decode)
-    /// where Software demand switches to immediate raw package temperature.
+    /// Degrees below a verified effective thermal limit (PROCHOT/TCC activation) where Software
+    /// demand switches to immediate upward raw package tracking.
     /// </summary>
     public const int ImmediateRawOffsetFromLimitC = 5;
-
-    /// <summary>
-    /// Degrees below verified TjMax where rise smoothing accelerates toward the loaded tau.
-    /// </summary>
-    public const int AccelerateOffsetFromLimitC = 12;
 
     public static bool IsSupportedCpu()
     {
@@ -33,7 +28,7 @@ public static class IntelCpuTemperature
         return temperature is > 0 and <= 125 ? temperature : null;
     }
 
-    /// <summary>Decodes MSR 0x1A2 bits 23:16 (TjMax). Does not apply model-specific TCC Offset.</summary>
+    /// <summary>Decodes MSR 0x1A2 bits 23:16 (TjMax). Distinct from effective PROCHOT/TCC activation.</summary>
     public static int? DecodeTjMaxCelsius(ulong temperatureTarget)
     {
         int tjMax = (int)((temperatureTarget >> 16) & 0xFF);
@@ -41,9 +36,8 @@ public static class IntelCpuTemperature
     }
 
     /// <summary>
-    /// Immediate raw-tracking ceiling for Software smoothing. Keeps the 95°C default and only
-    /// lowers it when a verified TjMax implies a nearer effective TCC (never raises above 95°C
-    /// merely because TjMax is higher).
+    /// Immediate upward raw-tracking ceiling. Keeps the 95°C default and only lowers it when a
+    /// verified effective thermal limit (not TjMax alone) requires it.
     /// </summary>
     public static int ResolveImmediateRawTempC(
         int? effectiveThermalLimitC,
@@ -52,16 +46,5 @@ public static class IntelCpuTemperature
         if (effectiveThermalLimitC is int limit && limit is >= 50 and <= 125)
             return Math.Min(defaultCeilingC, limit - ImmediateRawOffsetFromLimitC);
         return defaultCeilingC;
-    }
-
-    /// <summary>Temperature at which rise tau accelerates; always strictly below the immediate raw ceiling.</summary>
-    public static int ResolveAccelerateTempC(int immediateRawTempC, int? effectiveThermalLimitC)
-    {
-        int upper = Math.Max(1, immediateRawTempC - 1);
-        if (effectiveThermalLimitC is int limit && limit is >= 50 and <= 125)
-            return Math.Clamp(limit - AccelerateOffsetFromLimitC, 50, upper);
-
-        int fromDefault = immediateRawTempC - (AccelerateOffsetFromLimitC - ImmediateRawOffsetFromLimitC);
-        return Math.Clamp(fromDefault, SoftwareCpuTempFilter.ElevatedTempC, upper);
     }
 }

@@ -23,6 +23,8 @@ public interface ITelemetrySources
     ulong? ReadCpuThrottleReasons() => null;
     /// <summary>Cached package TjMax (°C) from MSR 0x1A2 when package thermal has been read this cycle.</summary>
     int? ReadCpuPackageTjMaxCelsius() => null;
+    /// <summary>Verified PROCHOT/TCC activation (°C) when programmable offset is supported; distinct from TjMax.</summary>
+    int? ReadCpuEffectiveThermalLimitCelsius() => null;
     (int? Percent, int? UsedMb) ReadRamUsage();
     int? ReadRamSpeed();
     string? ReadDisplayGpuName() => null;
@@ -45,9 +47,12 @@ public static class TelemetryCollector
         var cpuPower = Wants(TelemetryMetrics.CpuPower) ? sources.ReadCpuPower() : null;
         var cpuLimits = Wants(TelemetryMetrics.CpuPowerLimit) ? sources.ReadCpuPowerLimits() : default;
         var cpuThrottle = Wants(TelemetryMetrics.CpuThrottleReasons) ? sources.ReadCpuThrottleReasons() : null;
-        // TjMax shares the package thermal cycle with CPU temperature / throttle reasons (no extra MSR once cached).
+        // TjMax / effective thermal limit share the package thermal cycle with CPU temperature / throttle reasons.
         int? cpuTjMax = Wants(TelemetryMetrics.CpuTemperature | TelemetryMetrics.CpuThrottleReasons)
             ? sources.ReadCpuPackageTjMaxCelsius()
+            : null;
+        int? cpuEffectiveLimit = Wants(TelemetryMetrics.CpuTemperature | TelemetryMetrics.CpuThrottleReasons)
+            ? sources.ReadCpuEffectiveThermalLimitCelsius()
             : null;
         var clocks = Wants(TelemetryMetrics.CpuClock | TelemetryMetrics.CpuEffectiveClock)
             ? sources.ReadCpuClockSnapshot(metrics) : default;
@@ -83,6 +88,8 @@ public static class TelemetryCollector
             VramSpeedMhz = gpu.MemoryClockMhz, GpuThrottleReasons = gpu.ThrottleReasons, GpuInUse = gpu.InUse,
             CpuThrottleReasons = cpuThrottle,
             CpuTjMaxCelsius = cpuTjMax,
+            CpuEffectiveThermalLimitC = cpuEffectiveLimit,
+            GpuSensorSupply = gpu.SensorSupply,
             BatteryPower = batteryPower,
             BatteryTemperatureC = batteryTempC,
             HybridPowerThrottled = hybridThrottle,

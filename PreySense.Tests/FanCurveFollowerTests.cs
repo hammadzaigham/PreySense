@@ -13,9 +13,9 @@ public class FanCurveFollowerTests
         var filter = new SoftwareCpuTempFilter();
 
         Assert.AreEqual(40, filter.Update(40, 1000));
-        // No RAPL sample below the elevated band uses the quiet 5.5 s rise tau.
-        Assert.AreEqual(53, filter.Update(70, 4000));
-        Assert.AreEqual(53, filter.Update(null, 4100));
+        // Missing RAPL always uses the conservative 3 s rise.
+        Assert.AreEqual(59, filter.Update(70, 4000));
+        Assert.AreEqual(59, filter.Update(null, 4100));
         Assert.AreEqual(96, filter.Update(96, 4200), "Immediate raw tracking at the default 95°C ceiling.");
 
         filter.Reset();
@@ -152,6 +152,15 @@ public class FanCurveFollowerTests
             SoftwareGpuThermalPolicy.UseMeasuredTemperature,
             SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: 55, nvidiaDisplayInD0: null),
             "Measured GPU temperature remains usable when sleep cannot be confirmed.");
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.ExcludeAsleep,
+            SoftwareGpuThermalPolicyResolver.Resolve(
+                null, nvidiaDisplayInD0: true, PreySense.Gpu.GpuSensorSupply.IdleSuppressed),
+            "Intentional idle D0 suppression must not be treated as a sensor failure.");
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.ActiveSensorFailed,
+            SoftwareGpuThermalPolicyResolver.Resolve(
+                null, nvidiaDisplayInD0: true, PreySense.Gpu.GpuSensorSupply.ActiveMissingTemperature));
     }
 
     [TestMethod]

@@ -1,3 +1,5 @@
+using PreySense.Gpu;
+
 namespace PreySense.Mode;
 
 /// <summary>
@@ -10,41 +12,55 @@ public enum SoftwareGpuThermalPolicy
     UseMeasuredTemperature = 0,
 
     /// <summary>
-    /// dGPU is confirmed asleep. Exclude GPU temperature from demand entirely;
+    /// dGPU is confirmed asleep or intentionally idle-suppressed. Exclude GPU temperature from demand;
     /// both fans follow the CPU position on the paired curves.
     /// </summary>
     ExcludeAsleep = 1,
 
     /// <summary>
-    /// GPU temperature is missing or failed while sleep is not confirmed.
+    /// GPU temperature is missing while sleep/idle-suppression is not confirmed.
     /// Conservatively substitute the CPU temperature for the GPU channel.
     /// </summary>
-    FallbackToCpuTemperature = 2
+    FallbackToCpuTemperature = 2,
+
+    /// <summary>
+    /// Active dGPU temperature failed. Software may keep a short grace window, then restore Auto.
+    /// </summary>
+    ActiveSensorFailed = 3
 }
 
 /// <summary>Pure resolution of <see cref="SoftwareGpuThermalPolicy"/> from telemetry and passive power state.</summary>
 public static class SoftwareGpuThermalPolicyResolver
 {
     /// <summary>
-    /// Resolves Software GPU thermal handling.
-    /// <paramref name="nvidiaDisplayInD0"/> comes from passive Windows CM_POWER_DATA
-    /// (<c>DeviceHelper.GetDisplayDevicePowerState</c>): <c>false</c> means confirmed not D0 (asleep),
-    /// <c>true</c> means D0, and <c>null</c> means the adapter/power state is unavailable.
+    /// Resolves Software GPU thermal handling from NvidiaGpuControl sensor supply plus optional
+    /// passive Windows CM_POWER_DATA (<paramref name="nvidiaDisplayInD0"/>).
     /// </summary>
-    public static SoftwareGpuThermalPolicy Resolve(int? gpuTemperatureC, bool? nvidiaDisplayInD0)
+    public static SoftwareGpuThermalPolicy Resolve(
+        int? gpuTemperatureC,
+        bool? nvidiaDisplayInD0,
+        GpuSensorSupply sensorSupply = GpuSensorSupply.Unknown)
     {
-        // Only confirmed non-D0 counts as asleep. A null power state must not be treated as sleep
-        // (never use a raw `powerState != 1` check that collapses unknown into asleep).
-        if (nvidiaDisplayInD0 == false)
+        if (sensorSupply == GpuSensorSupply.ConfirmedAsleep || nvidiaDisplayInD0 == false)
             return SoftwareGpuThermalPolicy.ExcludeAsleep;
 
-        if (gpuTemperatureC is > 0 and <= 125)
+        if (sensorSupply == GpuSensorSupply.IdleSuppressed)
+            return SoftwareGpuThermalPolicy.ExcludeAsleep;
+
+        if (gpuTemperatureC is > 0 and <= 125 || sensorSupply == GpuSensorSupply.Measured)
             return SoftwareGpuThermalPolicy.UseMeasuredTemperature;
 
+        if (sensorSupply == GpuSensorSupply.ActiveMissingTemperature)
+            return SoftwareGpuThermalPolicy.ActiveSensorFailed;
+
+        // Unknown power/API state with missing temperature: conservative CPU fallback, not sleep.
         return SoftwareGpuThermalPolicy.FallbackToCpuTemperature;
     }
 
     /// <summary>Convenience overload for non-nullable telemetry values such as <c>HardwareTelemetry.GpuTemp</c>.</summary>
-    public static SoftwareGpuThermalPolicy Resolve(int gpuTemperatureC, bool? nvidiaDisplayInD0) =>
-        Resolve(gpuTemperatureC > 0 ? gpuTemperatureC : null, nvidiaDisplayInD0);
+    public static SoftwareGpuThermalPolicy Resolve(
+        int gpuTemperatureC,
+        bool? nvidiaDisplayInD0,
+        GpuSensorSupply sensorSupply = GpuSensorSupply.Unknown) =>
+        Resolve(gpuTemperatureC > 0 ? gpuTemperatureC : null, nvidiaDisplayInD0, sensorSupply);
 }

@@ -117,6 +117,7 @@ namespace PreySense.Frontend.ViewModels
                 ApplyAutoRefreshForPower(onAc);
                 if (onAc)
                     _ = Task.Run(ApplyPersistedAdapterPowerLimit);
+                InvalidateSoftwareCpuThermalLimitCache();
             }
 
             _lastAcState = onAc;
@@ -289,6 +290,7 @@ namespace PreySense.Frontend.ViewModels
                 return;
             }
             NotifyConfirmedPowerMode(mode);
+            InvalidateSoftwareCpuThermalLimitCache();
             await ApplyCpuBoostForModeAsync(mode);
             await Task.Run(RestoreFanMode);
             QueuePersistSessionSettings();

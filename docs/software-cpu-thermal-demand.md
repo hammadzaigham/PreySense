@@ -4,9 +4,16 @@ Software Custom fan control smooths the shared Intel package temperature before
 evaluating the user's curve. Displayed package temperature, Auto, and Firmware
 modes are unchanged. Per-core `0x19C` sampling remains diagnostics-only.
 
-## Algorithm (production)
+## Two-zone algorithm (production)
 
-`SoftwareCpuTempFilter` applies a power-aware asymmetric EMA:
+`SoftwareCpuTempFilter` uses a **two-zone** design (no intermediate acceleration band):
+
+| Zone | Condition | Behavior |
+| --- | --- | --- |
+| Normal | Below immediate threshold, no internal thermal/critical status | Power-aware asymmetric EMA |
+| Immediate | Raw ≥ `min(95°C, effectiveLimit − 5°C)`, or MSR `0x1B1` bit 0 / bit 4 | Track upward raw immediately; fall with 4.5 s EMA (no snap-down) |
+
+### Normal-zone EMA
 
 | Condition | Rise τ | Notes |
 | --- | --- | --- |
@@ -14,68 +21,75 @@ modes are unchanged. Per-core `0x19C` sampling remains diagnostics-only.
 | Package power ≥ 35 W | 1.75 s | Loaded |
 | 18–35 W | linear lerp | Between quiet and loaded |
 | Falling edge | 4.5 s | Longer hold for stable demand |
-| No RAPL sample | 5.5 s quiet / 3.0 s if ≥ 85 °C | No unconditional 85 °C snap |
-| Near TCC accelerate band | 0.75 s | Verified limit − 12 °C (capped by immediate ceiling) |
-| Immediate raw / active thermal | raw package °C | Default ≥ 95 °C, or verified limit − 5 °C if lower; live thermal/PROCHOT/critical status |
+| Missing/invalid RAPL | **3.0 s** | Always conservative when power is unavailable |
 
 The 18 W and 35 W breakpoints are **local PHN16S-71 research constants** from
-live package-power distributions during idle / browse-sim / ST / MT /
-gaming-proxy / cooldown captures under `.artifacts/dev/thermal-demand/`. They
-are not claimed optima for every supported Acer processor and are not PL1/PL2
-configuration values.
+live captures under `.artifacts/dev/thermal-demand/`. They are not claimed optima
+for every supported Acer processor and are not PL1/PL2 configuration values.
+
+### Effective thermal limit (≠ TjMax)
+
+`EffectiveThermalLimitC` is the verified PROCHOT/TCC **activation** temperature
+from the existing MSR `0x1A2` / `0xCE` readback (`CpuProchotReadback`), not TjMax
+alone. On PHN16S-71 with TjMax 105°C and configured PROCHOT 97°C, the immediate
+threshold is `min(95, 97 − 5) = 92°C`.
+
+Unsupported encodings or CPUs without programmable TCC offset leave the effective
+limit unset; the immediate ceiling stays at 95°C. The temperature-target MSR is
+refreshed each FanController telemetry cycle and invalidated on tuning apply,
+OEM power-mode changes, AC/DC transitions, and resume.
+
+### Smoothing-bypass status mask
+
+Only live **internal** package thermal status (bit 0) and **critical** (bit 4)
+bypass rising smoothing. External PROCHOT (bit 2), power-limit bits, and sticky
+historical flags remain in diagnostic throttle reporting only.
 
 Smoothing never imposes RPM floors, mandatory cooling presets, or overrides of
 user-selected curve targets. Hardware-enforced EC/CPU thermal protection is
-unchanged. Active thermal status and TCC-aware thresholds only accelerate or
-bypass smoothing so the curve receives package temperature promptly.
+unchanged.
 
-## Sleeping dGPU
+## Sleeping / idle dGPU
 
-Confirmed non-D0 NVIDIA display power (`DeviceHelper.GetDisplayDevicePowerState`)
-excludes GPU temperature from Software demand (CPU-only shared position). A null
-power state is never treated as asleep; missing GPU temperature while D0/unknown
-keeps CPU→GPU fallback.
+| State | Demand |
+| --- | --- |
+| Confirmed non-D0 | CPU-only shared position |
+| Idle D0 sensor suppression (`NvidiaGpuControl`, no user client) | CPU-only (not a sensor failure) |
+| Missing GPU °C while D0/unknown | Conservative CPU→GPU fallback |
+| Active GPU missing temperature | 5 s grace (recheck passive power), then Auto if unresolved |
 
 ## Missing CPU temperature
 
-Software keeps the last valid package reading for a 3 s grace window (aligned
-with telemetry thermal staleness). After grace, Software relinquishes ownership
-and restores factory Auto. Normal Software control resumes only when valid
-package temperature returns and ownership can be re-established.
+Software keeps the last valid package reading for a 3 s grace window without
+**reducing** cooling demand; healthy GPU telemetry may still raise demand. After
+grace, Software restores factory Auto only when table/Auto handoff is confirmed.
+Reclaim requires **three consecutive** fresh valid control samples; EMA and
+follower state reset from fresh telemetry.
 
-## Replay scoring (research harness)
+## Trace replay scoring (not closed-loop)
 
-`SoftwareCpuThermalDemandResearchTests` scores candidates on recorded traces:
+`SoftwareCpuThermalDemandResearchTests` scores filter candidates on recorded
+package/power traces:
 
 \[
 \mathrm{score} = 2 \sum_{\text{light}} \max(0, \Delta\mathrm{ctrl}) + \sum_{\text{heavy},\ P \ge 35\,\mathrm{W}} \max(0, T_{\mathrm{raw}} - T_{\mathrm{ctrl}})
 \]
 
-- Light workloads (`idle`, `browse-sim`, `cooldown`): penalize upward controller
-  movement during small raw rises (spike chase).
-- Heavy workloads (`single-thread`, `multi-thread`, `gaming-proxy`) at
-  ≥ 35 W: penalize lag behind raw package temperature.
-- Lower score wins. Production asymmetric filter beat legacy `EMA3 + raw≥85`
-  snap on the PHN16S-71 capture set.
+Lower score wins. Example PHN16S-71 capture
+`software-cpu-demand-20261203-231943.csv`: legacy EMA3+85 **269** vs production
+**170**. That result measures **smoothing trace replay only** — it is not
+closed-loop tachometer validation.
 
-## Physical validation (PHN16S-71)
+## Closed-loop physical validation
 
-Live multi-workload capture on Predator PHN16S-71 (BIOS V1.28),
-`.artifacts/dev/thermal-demand/software-cpu-demand-20261203-231943.csv`
-(229 samples; package 48–97 °C; RAPL ≈ 8–158 W):
+Closed-loop A/B compares Software ownership under identical curves / power limits
+/ cooling-pad settings and comparable start temperatures, recording tachometer
+RPM churn, fan ramp events, steady-state package temperature, package power,
+sustained performance, and thermal-throttling duration. Synthetic loads are used;
+per-core research and unsafe temperature forcing are out of scope.
 
-| Candidate | Score |
-| --- | ---: |
-| legacy `EMA3 + raw≥85` (v3.3.4.3 Software smoothing) | 269 |
-| adaptive power (symmetric research) | 225 |
-| asymmetric adaptive (research) | 198 |
-| **production** (power-aware asymmetric + TCC/active bypass) | **170** |
-
-Winner: production. Lower is better under the replay formula above. This compares
-smoothing candidates on the same live package/power/RPM trace; it does not change
-user curve targets. Sleeping-dGPU exclusion and the 3 s CPU-temp grace → Auto
-restore are covered by automated regression tests; hardware-enforced EC/CPU
-thermal protection remains outside Software smoothing.
+See `.artifacts/dev/thermal-demand/physical-closed-loop-*.md` for session
+results. Keep closed-loop reports distinct from the 170 vs 269 replay scores.
 
 ## References
 

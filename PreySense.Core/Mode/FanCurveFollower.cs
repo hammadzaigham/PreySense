@@ -4,6 +4,7 @@ namespace PreySense.Mode;
 
 /// <summary>
 /// Optional live package thermal hints for Software demand smoothing only.
+/// <see cref="EffectiveThermalLimitC"/> is verified PROCHOT/TCC activation (°C), not TjMax.
 /// Never alters user RPM targets — only how quickly the curve sees package temperature.
 /// </summary>
 public readonly record struct SoftwareCpuThermalHints(
@@ -11,34 +12,27 @@ public readonly record struct SoftwareCpuThermalHints(
     int? EffectiveThermalLimitC = null);
 
 /// <summary>
-/// Software-only CPU thermal-demand filter. Smooths the shared package temperature with a
-/// power-aware asymmetric EMA so brief boost spikes do not dominate fan demand, while RAPL
-/// package power shortens the rise time under sustained heat. Near verified TCC / active
-/// thermal status, smoothing accelerates or bypasses so the user's curve receives the raw
-/// package temperature promptly — without imposing RPM floors or overriding curve targets.
+/// Software-only CPU thermal-demand filter. Two-zone design: power-aware asymmetric EMA for
+/// normal demand, and immediate upward raw tracking near a verified thermal limit or when
+/// live internal package thermal/critical status is asserted. No intermediate acceleration band.
 /// Displayed package temperature is never altered here.
 /// </summary>
 public sealed class SoftwareCpuTempFilter
 {
-    /// <summary>Fallback rise time constant when package power is unavailable.</summary>
+    /// <summary>Conservative rising time constant when package power is unavailable or invalid.</summary>
     public const double DefaultTimeConstantSeconds = 3.0;
 
     /// <summary>
-    /// Default immediate raw-tracking ceiling. Retained when TjMax is unknown or higher;
-    /// lowered only when a verified nearer effective TCC requires it.
+    /// Default immediate upward raw-tracking ceiling when no verified effective thermal limit is available.
     /// </summary>
     public const int DefaultImmediateRawTempC = 95;
 
     /// <summary>Backward-compatible alias for <see cref="DefaultImmediateRawTempC"/>.</summary>
     public const int DefaultSafetyOverrideTempC = DefaultImmediateRawTempC;
 
-    /// <summary>Elevated band where missing power still uses the default (not quiet) rise tau.</summary>
-    public const int ElevatedTempC = 85;
-
     public const double RisingQuietTauSeconds = 5.5;
     public const double RisingLoadedTauSeconds = 1.75;
     public const double FallingTauSeconds = 4.5;
-    public const double AcceleratedRiseTauSeconds = 0.75;
 
     /// <summary>Local PHN16S-71 research breakpoint for quiet rising tau; not a universal OEM threshold.</summary>
     public const float QuietPackagePowerWatts = 18f;
@@ -58,6 +52,9 @@ public sealed class SoftwareCpuTempFilter
         _ = timeConstantSeconds;
         _defaultImmediateRawTempC = safetyOverrideTempC > 0 ? safetyOverrideTempC : DefaultImmediateRawTempC;
     }
+
+    /// <summary>Current internal EMA state (°C), if seeded.</summary>
+    public double? SmoothedTempC => _smoothedTempC;
 
     public void Reset()
     {
@@ -82,16 +79,7 @@ public sealed class SoftwareCpuTempFilter
 
         int immediateRawTempC = IntelCpuTemperature.ResolveImmediateRawTempC(
             hints.EffectiveThermalLimitC, _defaultImmediateRawTempC);
-        int accelerateTempC = IntelCpuTemperature.ResolveAccelerateTempC(
-            immediateRawTempC, hints.EffectiveThermalLimitC);
-
-        // Active thermal / PROCHOT / critical status: deliver raw package °C to the curve immediately.
-        if (hints.ActiveThermalStatus || raw >= immediateRawTempC)
-        {
-            _smoothedTempC = raw;
-            _lastTimestampMs = nowMs;
-            return raw;
-        }
+        bool immediateZone = hints.ActiveThermalStatus || raw >= immediateRawTempC;
 
         if (!_smoothedTempC.HasValue || _lastTimestampMs <= 0 || nowMs <= _lastTimestampMs)
         {
@@ -100,8 +88,18 @@ public sealed class SoftwareCpuTempFilter
             return raw;
         }
 
+        bool rising = raw > _smoothedTempC.Value;
+
+        // Immediate zone: track upward raw instantly; never snap the EMA down — fall with 4.5 s.
+        if (immediateZone && rising)
+        {
+            _smoothedTempC = raw;
+            _lastTimestampMs = nowMs;
+            return raw;
+        }
+
         double dtSec = Math.Clamp((nowMs - _lastTimestampMs) / 1000.0, 0.0, 30.0);
-        double tau = ResolveTau(raw, _smoothedTempC.Value, packagePowerWatts, accelerateTempC);
+        double tau = rising ? ResolveRisingTau(packagePowerWatts) : FallingTauSeconds;
         double alpha = 1.0 - Math.Exp(-dtSec / tau);
         _smoothedTempC = _smoothedTempC.Value + alpha * (raw - _smoothedTempC.Value);
         _lastTimestampMs = nowMs;
@@ -109,20 +107,9 @@ public sealed class SoftwareCpuTempFilter
         return (int)Math.Round(_smoothedTempC.Value);
     }
 
-    private double ResolveTau(
-        int rawTempC,
-        double smoothedTempC,
-        float? packagePowerWatts,
-        int accelerateTempC)
+    private static double ResolveRisingTau(float? packagePowerWatts)
     {
-        bool rising = rawTempC > smoothedTempC;
-        if (!rising)
-            return FallingTauSeconds;
-
-        if (rawTempC >= accelerateTempC)
-            return AcceleratedRiseTauSeconds;
-
-        if (packagePowerWatts is float power)
+        if (packagePowerWatts is float power && float.IsFinite(power) && power > 0f)
         {
             double t = Math.Clamp(
                 (power - QuietPackagePowerWatts) / (LoadedPackagePowerWatts - QuietPackagePowerWatts),
@@ -131,8 +118,8 @@ public sealed class SoftwareCpuTempFilter
             return RisingQuietTauSeconds + (RisingLoadedTauSeconds - RisingQuietTauSeconds) * t;
         }
 
-        // No RAPL sample: keep a moderate rise, never the old unconditional 85°C snap.
-        return rawTempC >= ElevatedTempC ? DefaultTimeConstantSeconds : RisingQuietTauSeconds;
+        // Missing/invalid RAPL: always the conservative 3 s rise (never quiet 5.5 s).
+        return DefaultTimeConstantSeconds;
     }
 }
 

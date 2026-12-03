@@ -272,6 +272,7 @@ public partial class MainViewModel
                     }
                 }));
             }
+            InvalidateSoftwareCpuThermalLimitCache();
             DiagnosticMessage = boostOk
                 ? (persist ? "Applied and saved." : "Applied and read back successfully.")
                 : "Applied, but CPU boost failed.";

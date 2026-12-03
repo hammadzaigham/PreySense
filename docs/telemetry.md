@@ -58,8 +58,11 @@ power data. An asleep adapter is not queried through NVAPI/NVML. Software Custom
 fans exclude confirmed-asleep GPU temperature from shared demand (both fans follow
 the CPU position); genuine missing GPU readings keep the conservative CPU
 substitution.     Custom fan demand requests package temperature, RAPL package power, and
-package throttle-status bits for Software smoothing (TCC-aware smoothing
-bypass only), without RPM, GPU usage, clock, or memory reads.
+package throttle-status bits for Software smoothing (two-zone immediate
+bypass using verified PROCHOT activation and internal thermal/critical bits
+only), without RPM, GPU usage, clock, or memory reads. Nvidia idle D0 sensor
+suppression is reported separately from confirmed sleep and active sensor
+failure.
 Explicit overlay selections can still request these readings, sharing the same
 cycle.
 

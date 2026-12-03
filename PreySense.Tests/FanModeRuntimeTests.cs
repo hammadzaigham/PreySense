@@ -178,6 +178,10 @@ public class FanModeRuntimeTests
             .GetValue(vm)!);
 
         hardware.Calls.Clear();
+        // Three consecutive fresh valid samples are required before reclaiming Software control.
+        Run(vm, "ProcessFanCurves", sample);
+        Run(vm, "ProcessFanCurves", sample);
+        Assert.AreEqual(FanControllerState.FirmwareAuto, vm.GetFanControlDiagnostics().State);
         Run(vm, "ProcessFanCurves", sample);
         Assert.AreEqual(FanControllerState.Following, vm.GetFanControlDiagnostics().State);
         CollectionAssert.AreEqual(new[] { "curve:40/50" }, hardware.Calls.ToArray());

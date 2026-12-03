@@ -66,6 +66,8 @@ public readonly record struct TelemetrySnapshot(
     string? DisplayGpuName = null,
     ulong? CpuThrottleReasons = null,
     int? CpuTjMaxCelsius = null,
+    int? CpuEffectiveThermalLimitC = null,
+    PreySense.Gpu.GpuSensorSupply GpuSensorSupply = PreySense.Gpu.GpuSensorSupply.Unknown,
     BatteryPowerReading? BatteryPower = null,
     double? BatteryTemperatureC = null,
     bool? HybridPowerThrottled = null,
@@ -165,6 +167,8 @@ public readonly record struct TelemetrySnapshot(
                 DisplayGpuName = null,
                 CpuThrottleReasons = null,
                 CpuTjMaxCelsius = null,
+                CpuEffectiveThermalLimitC = null,
+                GpuSensorSupply = PreySense.Gpu.GpuSensorSupply.Unknown,
                 BatteryPower = null,
                 TimestampTicks = 0
             };
@@ -185,7 +189,9 @@ public readonly record struct TelemetrySnapshot(
         CpuPkgPowerWatts: CpuPkgPowerWatts,
         PowerSource: PowerSource,
         CpuThrottleReasons: CpuThrottleReasons,
-        CpuTjMaxCelsius: CpuTjMaxCelsius
+        CpuTjMaxCelsius: CpuTjMaxCelsius,
+        CpuEffectiveThermalLimitC: CpuEffectiveThermalLimitC,
+        GpuSensorSupply: GpuSensorSupply
     );
 }
 
