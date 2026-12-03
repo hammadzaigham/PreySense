@@ -151,6 +151,29 @@ public class ZgrjSoftwareFanControllerTests
     }
 
     [TestMethod]
+    public void ApplyCurveTickWritesSeparateRpmTargetsAtSharedCurvePosition()
+    {
+        var transport = new FakeZgrjTransport();
+        var controller = new ZgrjSoftwareFanController(transport);
+        var caps = FanHardwareCapabilities.Phn1671Ec105;
+        var profile = CreateLinearAbsoluteProfile();
+        profile.SoftwareCoolingPoints =
+        [
+            new() { CpuTempC = 40, GpuTempC = 30, CpuTargetRpm = 2600, GpuTargetRpm = 2500 },
+            new() { CpuTempC = 80, GpuTempC = 70, CpuTargetRpm = 4600, GpuTargetRpm = 5500 }
+        ];
+
+        var result = controller.ApplyCurveTick(1, 45, 50, profile, new FanCurveFollower(), caps, nowMs: 1000);
+
+        Assert.IsTrue(result.Succeeded);
+        Assert.IsTrue(result.WroteHardware);
+        Assert.AreEqual(3600, result.CpuTargetRpm);
+        Assert.AreEqual(4000, result.GpuTargetRpm);
+        Assert.IsTrue(transport.LastAppliedStages!.All(stage =>
+            stage.CpuTargetRpm == 3600 && stage.GpuTargetRpm == 4000));
+    }
+
+    [TestMethod]
     public void ApplyCurveTickCoalescesUnchangedTargetsAndTracksOwnershipTransitions()
     {
         var transport = new FakeZgrjTransport();

@@ -64,6 +64,36 @@ public class FanCurveStorageTests
 
     [TestMethod]
     [DoNotParallelize]
+    public void SeparateSoftwareRpmTargetsRoundTripThroughStorage()
+    {
+        var service = ConfigurationService.Instance;
+        var original = service.GetCurrent().Fans.Clone();
+        var table = FactoryFanReference.GetTable(1);
+        try
+        {
+            var profile = FanCurveProfile.CreateDefault(1, table);
+            profile.SoftwareCoolingPoints =
+            [
+                new() { CpuTempC = 40, GpuTempC = 35, CpuTargetRpm = 0, GpuTargetRpm = 0 },
+                new() { CpuTempC = 70, GpuTempC = 65, CpuTargetRpm = 3300, GpuTargetRpm = 4100 }
+            ];
+
+            FanCurveStorage.Save(1, profile);
+            var restored = FanCurveStorage.Load(1, table);
+
+            Assert.IsNotNull(restored.SoftwareCoolingPoints);
+            Assert.HasCount(2, restored.SoftwareCoolingPoints);
+            Assert.AreEqual(3300, restored.SoftwareCoolingPoints[1].CpuTargetRpm);
+            Assert.AreEqual(4100, restored.SoftwareCoolingPoints[1].GpuTargetRpm);
+        }
+        finally
+        {
+            service.Update(config => config.Fans = original);
+        }
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
     public void FactoryDefaultsRoundTripThroughStorageAndControllerForEveryModeAndVariant()
     {
         var service = ConfigurationService.Instance;

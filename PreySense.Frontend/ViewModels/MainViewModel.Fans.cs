@@ -462,7 +462,7 @@ public partial class MainViewModel
             if (_runningFanProfileMode != mode || _runningFanProfile == null)
             {
                 ResetFanFollower();
-                _runningFanProfile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode), GetVerifiedFanHardwareCapabilities());
+                _runningFanProfile = LoadFanProfile(mode);
                 _runningFanProfileMode = mode;
                 _hw.InvalidateFanTargets();
             }
@@ -583,16 +583,16 @@ public partial class MainViewModel
                     return;
                 }
                 int zgrjGpuTemp = telemetry.GpuTemp is > 0 and <= 125 ? telemetry.GpuTemp : 0;
-                long nowMs = Environment.TickCount64;
-                int filteredCpuTemp = _softwareCpuTempFilter.Update(telemetry.CpuTemp, nowMs);
+                long zgrjNowMs = Environment.TickCount64;
+                int zgrjFilteredCpuTemp = _softwareCpuTempFilter.Update(telemetry.CpuTemp, zgrjNowMs);
                 var zgrjResult = GetZgrjSoftwareController().ApplyCurveTick(
                     mode,
-                    filteredCpuTemp,
+                    zgrjFilteredCpuTemp,
                     zgrjGpuTemp,
                     _runningFanProfile,
                     _fanFollower,
                     zgrjCaps,
-                    nowMs);
+                    zgrjNowMs);
                 if (!zgrjResult.Succeeded)
                 {
                     FanWriteFailed(zgrjResult.Detail);
@@ -709,7 +709,7 @@ public partial class MainViewModel
                 return;
             }
             _zgrjSoftwareController?.OnModeChanged(mode);
-            var profile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode), GetVerifiedFanHardwareCapabilities());
+            var profile = LoadFanProfile(mode);
             var (gameActive, applyOverride, overrideMode) = GetActiveGameFanOverride();
             if (gameActive && applyOverride)
                 profile.ControlMode = overrideMode;

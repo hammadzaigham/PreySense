@@ -44,7 +44,7 @@ public partial class MainViewModel
 
         await Task.Run(() =>
         {
-            var profile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
+            var profile = LoadFanProfile(mode);
             profile.ControlMode = fanMode;
 
             lock (_fanControlGate)

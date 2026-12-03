@@ -52,6 +52,10 @@ public sealed class SoftwareCoolingPoint
     public int GpuTempC { get; set; }
     public int CoolingPercent { get; set; }
 
+    public int? CpuTargetRpm { get; set; }
+    public int? GpuTargetRpm { get; set; }
+
+    public int? TargetRpm(bool gpu) => gpu ? GpuTargetRpm : CpuTargetRpm;
     public int Temperature(bool gpu) => gpu ? GpuTempC : CpuTempC;
     public SoftwareCoolingPoint Copy() => (SoftwareCoolingPoint)MemberwiseClone();
 }
@@ -190,7 +194,11 @@ public sealed class FanCurveProfile
             {
                 CpuTempC = cpuTemp,
                 GpuTempC = gpuTemp,
-                CoolingPercent = Math.Max(
+                CpuTargetRpm = absoluteOfMaxRpm && factory is not null
+                    ? FanCurveFollower.EvaluateTargetRpmAtTemperature(this, cpuTemp, false, factory, true) : null,
+                GpuTargetRpm = absoluteOfMaxRpm && factory is not null
+                    ? FanCurveFollower.EvaluateTargetRpmAtTemperature(this, gpuTemp, true, factory, true) : null,
+                CoolingPercent = absoluteOfMaxRpm && factory is not null ? 0 : Math.Max(
                     FanCurveFollower.EvaluateBoostAtTemperature(this, cpuTemp, false, factory, absoluteOfMaxRpm),
                     FanCurveFollower.EvaluateBoostAtTemperature(this, gpuTemp, true, factory, absoluteOfMaxRpm))
             });
@@ -358,6 +366,7 @@ public sealed class FanCurveProfile
             points[0] is not { CoolingPercent: 0 })
             return false;
 
+        bool absolute = points[0]?.CpuTargetRpm is not null;
         int previousCpu = 0;
         int previousGpu = 0;
         foreach (var point in points)
@@ -365,7 +374,10 @@ public sealed class FanCurveProfile
             if (point is null ||
                 point.CpuTempC <= previousCpu || point.CpuTempC >= FanStage.DisabledTripCelsius ||
                 point.GpuTempC <= previousGpu || point.GpuTempC >= FanStage.DisabledTripCelsius ||
-                point.CoolingPercent is < 0 or > 100)
+                point.CoolingPercent is < 0 or > 100 ||
+                (absolute ? point.CpuTargetRpm is not (>= 0 and <= ushort.MaxValue) ||
+                            point.GpuTargetRpm is not (>= 0 and <= ushort.MaxValue)
+                          : point.CpuTargetRpm.HasValue || point.GpuTargetRpm.HasValue))
                 return false;
             previousCpu = point.CpuTempC;
             previousGpu = point.GpuTempC;

@@ -24,6 +24,7 @@ public class TelemetryAndBoostRegressionTests
         Set(vm, "_fanControlGate", new object());
         Set(vm, "_displaySettingsDebounceLock", new object());
         Set(vm, "_fanFollower", new FanCurveFollower());
+        Set(vm, "_softwareCpuTempFilter", new SoftwareCpuTempFilter());
         Set(vm, "_runningFanProfileMode", (byte)1);
         Set(vm, "_runningFanProfile", new FanCurveProfile { ControlMode = FanControlMode.Auto });
         Set(vm, "_autoFanModeApplied", true);
@@ -69,6 +70,7 @@ public class TelemetryAndBoostRegressionTests
             Stages = stages
         });
         Set(vm, "_fanFollower", new FanCurveFollower());
+        Set(vm, "_softwareCpuTempFilter", new SoftwareCpuTempFilter());
         Set(vm, "_fanOverrideActive", true);
         Set(vm, "_fanSnapshotsSubscribed", true);
         await RunOnSensorThread(() => { TelemetryCoordinator.Poll(); TelemetryCoordinator.Poll(); });

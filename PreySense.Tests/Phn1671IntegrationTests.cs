@@ -398,8 +398,8 @@ public class Phn1671IntegrationTests
 
             var draft = zgrjDefault.CreateSoftwareCoolingDraft(zgrjTable, absoluteOfMaxRpm: true);
             Assert.IsNotEmpty(draft);
-            int minPercent = (int)Math.Round(1750 * 100.0 / 6436, MidpointRounding.AwayFromZero);
-            Assert.IsGreaterThanOrEqualTo(minPercent, draft[0].CoolingPercent);
+            Assert.IsTrue(draft[0].CpuTargetRpm is >= 1750 and <= 6436);
+            Assert.IsTrue(draft[0].GpuTargetRpm is >= 1750 and <= 6100);
         }
     }
 }

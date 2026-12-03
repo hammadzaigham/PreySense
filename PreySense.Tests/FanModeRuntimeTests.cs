@@ -54,6 +54,7 @@ public class FanModeRuntimeTests
         Set(vm, "_dispatcher", System.Windows.Threading.Dispatcher.CurrentDispatcher);
         Set(vm, "_fanControlGate", new object());
         Set(vm, "_fanFollower", new FanCurveFollower());
+        Set(vm, "_softwareCpuTempFilter", new SoftwareCpuTempFilter());
         return vm;
     }
     private static FanStage[] FixedDutyStages(int cpuPercent, int gpuPercent)
