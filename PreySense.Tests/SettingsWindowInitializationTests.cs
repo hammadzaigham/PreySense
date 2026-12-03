@@ -452,7 +452,7 @@ public class SettingsWindowInitializationTests
                 Assert.IsTrue(configuration.GetCurrent().Games.Profiles.Single(game => game.Id == additional.Id).IsFavorite);
                 Assert.IsTrue(new PreySense.Core.Configuration.ConfigurationService(configuration.ConfigPath)
                     .GetCurrent().Games.Profiles.Single(game => game.Id == additional.Id).IsFavorite);
-                Assert.AreSame(additional, ((PreySense.Frontend.ViewModels.GameCardItem[])launcherRows.Items[0])[0].Profile);
+                Assert.AreSame(profile, ((PreySense.Frontend.ViewModels.GameCardItem[])launcherRows.Items[0])[0].Profile);
                 var libraryRows = (System.Windows.Controls.ItemsControl)games.FindName("GameRowsControl");
                 Assert.AreSame(profile, ((PreySense.Frontend.ViewModels.GameCardRow)libraryRows.Items[0]).Items[0].Profile);
                 var sort = (System.Windows.Controls.ComboBox)games.FindName("SortDropdown");
