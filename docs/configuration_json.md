@@ -8,21 +8,22 @@ Files use `"SchemaVersion": 4`. Minimum supported upgrade baseline is public **v
 
 SchemaVersion **4** format details:
 
-- `Fans` stores global `CustomMethod` (`0` = Software, `1` = NativeEc / Firmware), `InterpolationMode` (`1` = Linear; legacy Software `0` = Stepped configurations migrate to Linear while preserving all curve points), `HysteresisCelsius` (UI `0–5`, default `3`; saved values up to `126` preserved), and `DecreaseDelaySeconds` (UI `0–5`, default `0`; saved values up to `30` preserved). Migrating earlier v3.3.0 / v4 files lifts those per-mode settings to `Fans` and removes the per-mode duplicates.
+- `Fans` stores global `CustomMethod` (`0` = Software, `1` = NativeEc / Firmware), `InterpolationMode` (`1` = Linear for Software), `HysteresisCelsius` (UI `0–5`, default `3`; saved values up to `126` preserved), and `DecreaseDelaySeconds` (UI `0–5`, default `0`; saved values up to `30` preserved).
 - WMI-only Custom profiles store explicitly saved `WmiCpuBoostPercent` and `WmiGpuBoostPercent`. Older curve-only profiles use Auto on WMI-only systems until boost values are saved. Stored curves remain available on verified EC hardware.
 - Each mode can store `SoftwareCoolingPoints` with independent `CpuTempC` and `GpuTempC` thresholds and a shared `CoolingPercent`. Existing Software profiles keep their independent point arrays and runtime behavior until explicitly edited in the unified editor. Firmware continues to persist the native stage records, including advanced asymmetric RPM targets.
 - `Fans` per-mode profiles (`Quiet`, `Eco`, `Balanced`, `Performance`, `Turbo`) store `ControlMode` (`0` = Auto, `1` = Max, `2` = Custom). Software `SoftwareCoolingPoints` stores paired, strictly increasing CPU and GPU temperatures and a shared cooling percentage. Legacy Software `CpuPoints` and `GpuPoints` store `TempC`, `BoostPercent`, and optional `TargetRpm`. Software preserves all distinct valid temperatures, including profiles with more than ten points.
-- Firmware `UnifiedNativePoints` and `NativeStages` are bounded by the verified table layout. PHN16S-71 has ten editable graph points plus the Stage 0 lead-in and immutable Stage 11 maximum-speed protection. The Advanced Stage Editor includes the lead-in settings.
+- Software’s first point can use a nonzero RPM target. Firmware `UnifiedNativePoints` and `NativeStages` are bounded by the verified layout. On qualified PHN16S-71 firmware, `NativeCustomCpuCeilingRpm` and `NativeCustomGpuCeilingRpm` independently accept 0 RPM through the detected factory ceiling. Normal targets must fit these ceilings. Null means factory, and the terminal record’s structural fields stay protected.
 - `Fans.UseSlider` and Slider mode (`ManualCpuBoostPercent` / `ManualGpuBoostPercent`) are removed.
 - Unverified default `Fans.CpuMaxRpm` / `Fans.GpuMaxRpm` fields are removed; measured maximums are stored in `Fans.Calibration` with model, BIOS, and EC provenance.
 - `Fans.CoolBoostEnabled` persists CoolBoost state on supported hardware.
 
-SchemaVersion **3** changes relative to public v3.1.6:
+Other current settings:
 
 - SteamGridDB API keys are sealed with Windows DPAPI into `Games.SteamGridDbApiKeyProtected` (never written as plaintext).
 - Unreleased `CustomTheme` objects are discarded. Unsupported overlay theme values fall back to `"MatchApplication"`.
 - Built-in theme selections are preserved as written. Dark is not remapped to Charcoal. Charcoal remains an ordinary selectable theme.
 - Expanded application and overlay theme catalogs, game favorites/store metadata, and related fields are part of the current format rather than historical migration steps.
+- CPU PL1/PL2 sliders use 5–250 W in 1 W steps and extend to show saved values up to 300 W.
 
 Do not use a newer `preysense.json` with an older PreySense executable that does not understand the current schema.
 

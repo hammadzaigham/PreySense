@@ -257,6 +257,6 @@ Executed live on **Predator PHN16S-71** (`ZBJ-KQ EC 1.08`, ITE `0x5570`) via `Li
 
 ### Integrated Stage 11 policy
 
-The Stage 11 CPU/GPU overrides are used only by Firmware Custom on the supported PHN16S-71 layout. Auto and Max restore the factory table. Software Hybrid uses the factory Stage 11 values for absolute RPM conversion. The only physical override point in this pass was 4,500 RPM under OEM Custom 100%, so the editor uses 4,500 RPM as a conservative policy floor. It is not a measured minimum. The previous 2,000 RPM floor had no physical justification.
+The Stage 11 CPU/GPU overrides are used only by Firmware Custom on the supported PHN16S-71 layout. Auto and Max restore a table owned by PreySense, and Max verifies an unowned table without writing. Software Hybrid uses the factory Stage 11 values for absolute RPM conversion. The later full-range sweep above supersedes the interim 4,500 RPM floor and qualified both channels down to 0 RPM.
 
 The firmware boost arithmetic uses an unsigned difference between the terminal ceiling and the current normal-stage target. A normal target above a configured ceiling can therefore underflow that difference. The compiler rejects the conflicting curve; it does not clamp normal cooling targets or promise a global thermal cap. The terminal structural bytes are never written. Apply, rollback and factory restore require full table readback, and rollback refuses to write a snapshot after the firmware changes mode. The override does not change emergency thermal arbitration.

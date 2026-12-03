@@ -77,7 +77,7 @@ The screenshots below are from earlier builds; current controls and layouts may 
 
 | Games | Game Launcher | Game Tuning |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Games.png" alt="Game library" width="260"> | <img src="pics/v3.3.0/Game-Launcher.png" alt="Game Launcher displaying six games with cover artwork" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="Per-game tuning" width="260"> |
+| <img src="pics/v3.3.0/Games.png" alt="Game library showing a game cover" width="260"> | <img src="pics/v3.3.0/Game-Launcher.png" alt="Game Launcher displaying six games with cover artwork" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="Per-game tuning from an earlier build" width="260"> |
 
 | Lighting | Hardware tuning | Hardware Diagnostics |
 | :---: | :---: | :---: |
@@ -88,7 +88,7 @@ The screenshots below are from earlier builds; current controls and layouts may 
 
 | Fan Settings | Game Configuration | Application Settings |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Fans-Settings.png" alt="Fan Settings" width="260"> | <img src="pics/v3.3.1/Game-Configuration.png" alt="Game Configuration" width="260"> | <img src="pics/v3.3.0/Settings.png" alt="Application Settings" width="260"> |
+| <img src="pics/v3.3.1/Fans-Settings.png" alt="Fan Settings" width="260"> | <img src="pics/v3.3.0/Game-Configuration.png" alt="Game Configuration with Steam artwork" width="260"> | <img src="pics/v3.3.0/Settings.png" alt="Application Settings" width="260"> |
 
 | Performance overlay | Overlay settings |
 | :---: | :---: |
