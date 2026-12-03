@@ -139,6 +139,8 @@ The official Insyde 1.0.53.0 capsule was extracted from Microsoft Update Catalog
 
 The RGB failure is a real feature request rejection. ENEK5130 collections 1–3 advertise FF59:0001 and collection 4 advertises FF5A:0001. The 1025174B backlight and mode-key collections are separate. The archive lacks feature report lengths and IDs, so first-match ENE selection is an unresolved candidate rather than a confirmed fix. [PH16-73 diagnostics](https://github.com/hammadzaigham/PreySense/issues/94)
 
+The ZPC table loader at EC image offset 0x10F7C selects a slot using FANM and adds five for ESID bit 0 before copying a 121-byte table to XRAM. The CPU Custom branch at 0x113B1–0x11403 uses the stage-10 CPU RPM word at XRAM 0x0874 as its percentage-boost ceiling. That supports protecting the terminal record even though the OEM Max route remains unverified.
+
 ### PHN16-71 archive analysis
 
 The original i5 report failed in the collector's WMI output parser. The updated i5 and i9 reports both show `GetGamingFanTable(0x0001)` returning firmware status `0x01`. All three live captures contain 11 indexed 10-byte records and 22 zero bytes of trailing XRAM padding. The 110 record bytes match the BIOS 1.13 EC extract from #93 exactly. The i9 capture has FANM 0 and matches at EC offset `0x1017C`. The two i5 captures have FANM 2 and match at `0x10258`. Both matches occur once in the extracted bytes. The extract SHA-256 is `266dca8621ac14f85efab40c01d38165237ae10f641f19df802d1510f9812c95`.
