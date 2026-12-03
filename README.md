@@ -15,7 +15,7 @@ Performance tuning, cooling, lighting, game profiles, and hardware monitoring in
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4)
 [![License](https://img.shields.io/github/license/hammadzaigham/PreySense)](LICENSE)
 
-<img src="pics/v3.3.1/Dashboard-Graphite.png" alt="PreySense dashboard in Graphite theme" width="450">
+<img src="pics/v3.3.4/Dashboard-Graphite.png" alt="PreySense dashboard in Graphite theme" width="450">
 
 </div>
 
@@ -73,30 +73,30 @@ The screenshots below are from earlier builds; current controls and layouts may 
 
 | Software fan control | Firmware fan control | Advanced Stage Editor |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Fans-Software.png" alt="Software fan curve editor" width="260"> | <img src="pics/v3.3.1/Fans-Firmware.png" alt="Firmware fan curve editor" width="260"> | <img src="pics/v3.3.1/Fans-Advanced-Stage-Editor.png" alt="Advanced firmware stage editor" width="260"> |
+| <img src="pics/v3.3.4/Fans-Software.png" alt="Software fan curve editor" width="260"> | <img src="pics/v3.3.1/Fans-Firmware.png" alt="Firmware fan curve editor" width="260"> | <img src="pics/v3.3.1/Fans-Advanced-Stage-Editor.png" alt="Advanced firmware stage editor" width="260"> |
 
 | Games | Game Launcher | Game Tuning |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.0/Games.png" alt="Game library showing a game cover" width="260"> | <img src="pics/v3.3.0/Game-Launcher.png" alt="Game Launcher displaying six games with cover artwork" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="Per-game tuning from an earlier build" width="260"> |
+| <img src="pics/v3.3.4/Games.png" alt="Game library showing a game cover" width="260"> | <img src="pics/v3.3.0/Game-Launcher.png" alt="Game Launcher displaying six games with cover artwork" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="Per-game tuning from an earlier build" width="260"> |
 
 | Lighting | Hardware tuning | Hardware Diagnostics |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Lighting-Mode.png" alt="Lighting and mode palette settings" width="260"> | <img src="pics/v3.3.1/Tuning-UsbC.png" alt="Tuning with USB-C power reporting" width="260"> | <img src="pics/v3.3.1/Hardware-Diagnostics.png" alt="Hardware Diagnostics" width="260"> |
+| <img src="pics/v3.3.4/Lighting.png" alt="Lighting and mode palette settings" width="260"> | <img src="pics/v3.3.4/Tuning.png" alt="Hardware tuning" width="260"> | <img src="pics/v3.3.1/Hardware-Diagnostics.png" alt="Hardware Diagnostics" width="260"> |
 
 <details>
 <summary>More screenshots: settings, overlay and themes</summary>
 
 | Fan Settings | Game Configuration | Application Settings |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Fans-Settings.png" alt="Fan Settings" width="260"> | <img src="pics/v3.3.0/Game-Configuration.png" alt="Game Configuration with Steam artwork" width="260"> | <img src="pics/v3.3.0/Settings.png" alt="Application Settings" width="260"> |
+| <img src="pics/v3.3.1/Fans-Settings.png" alt="Fan Settings" width="260"> | <img src="pics/v3.3.0/Game-Configuration.png" alt="Game Configuration with Steam artwork" width="260"> | <img src="pics/v3.3.4/Settings.png" alt="Application Settings" width="260"> |
 
 | Performance overlay | Overlay settings |
 | :---: | :---: |
-| <img src="pics/Overlay.png" alt="Performance overlay" width="300"> | <img src="pics/Overlay-Settings.png" alt="Overlay settings" width="300"> |
+| <img src="pics/Overlay.png" alt="Performance overlay" width="300"> | <img src="pics/v3.3.4/Overlay-Settings.png" alt="Overlay settings" width="300"> |
 
 | Graphite | Light | Glass | Predator |
 | :---: | :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Dashboard-Graphite.png" alt="Graphite theme" width="200"> | <img src="pics/Theme-Light.png" alt="Light theme" width="200"> | <img src="pics/Theme-Glass.png" alt="Glass theme" width="200"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="200"> |
+| <img src="pics/v3.3.4/Dashboard-Graphite.png" alt="Graphite theme" width="200"> | <img src="pics/v3.3.4/Dashboard-Light.png" alt="Light theme" width="200"> | <img src="pics/v3.3.4/Dashboard-Glass.png" alt="Glass theme" width="200"> | <img src="pics/v3.3.4/Dashboard-Predator.png" alt="Predator theme" width="200"> |
 
 </details>
 
