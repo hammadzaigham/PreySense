@@ -350,6 +350,29 @@ public class NativeEcFanTableTests
     }
 
     [TestMethod]
+    public void LeadInEditPreservesEveryOtherRecord()
+    {
+        var factory = FactoryFanReference.GetTable(5);
+        var stages = FanCurveProfile.CreateDefaultNativeStages(factory);
+        var leadIn = stages[0];
+        leadIn.CpuRiseC = 54;
+        leadIn.GpuRiseC = 51;
+        leadIn.CpuTargetRpm = 1500;
+        leadIn.GpuTargetRpm = 1550;
+        leadIn.TransitionCounter = 4;
+
+        Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(stages, factory, out byte[] encoded));
+        Assert.AreEqual(54, encoded[2]);
+        Assert.AreEqual(51, encoded[4]);
+        Assert.AreEqual(1500, (encoded[6] << 8) | encoded[7]);
+        Assert.AreEqual(1550, (encoded[8] << 8) | encoded[9]);
+        Assert.AreEqual(4, encoded[1]);
+        int nextRecord = NativeEcFanTableController.RecordSize;
+        byte[] original = NativeEcFanTableController.EncodeFactoryTable(factory);
+        CollectionAssert.AreEqual(original[nextRecord..], encoded[nextRecord..]);
+    }
+
+    [TestMethod]
     public void TryEncodeNativeStages_RoundTripsAllTenBundledFactoryTablesByteForByte()
     {
         foreach (byte mode in new byte[] { 0, 1, 4, 5, 6 })

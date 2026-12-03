@@ -21,3 +21,16 @@ Evidence: [PHN16S-71 boost arithmetic and live checks](ec-native-igpu-and-power-
 - The command handler at `0x1202C` forwards an eight-bit byte from XRAM `0x0A07` to the CPU output helper. No independently reversible host command for a 16-bit absolute RPM target has been established. In particular, the PHN16S-71 direct boost fields are unsuitable as a register map for this firmware.
 
 The opt-in EC Probe test exercises the existing OEM percentage contract, with before/after fan-behavior readback, bounded sampling and verified return to Auto. Its result distinguishes WMI acceptance, request readback, measured RPM and recovery. The Linux driver's Acer WMI implementation independently documents the percentage payload and behavior readback masks. [Acer WMI reference](https://github.com/torvalds/linux/blob/master/drivers/platform/x86/acer-wmi.c)
+
+## Stage fields and editor coverage
+
+| Stage | Role and field permissions |
+| --- | --- |
+| PHN16S-71 stage 0 | Lead-in RPM applies before the first rise. The Advanced Stage Editor already exposes its RPM targets, thresholds and delay. A fall from stage 0 cannot select a lower stage. The graph starts with the first transition and draws the lead-in as its initial level. |
+| PHN16S-71 stages 1–10 | Normal cooling stages. The writer includes their RPM targets, thresholds and transition counters. The editor derives the filter field from factory behavior. |
+| PHN16S-71 stage 11 | Supplies the verified Software Custom boost ceiling. An outbound rise cannot select a higher stage. Independent safety of modifying the other fields remains unverified. The existing writer protects the full record. |
+| PHN16-71 stage 0 | Initial normal cooling record. It carries outgoing rise and counter fields. The 10-byte format has no dedicated per-stage filter byte. |
+| PHN16-71 stages 1–9 | Normal cooling with separate CPU and GPU stage indexes. The current record governs outgoing transitions. The 127 °C threshold is a literal comparison in the traced firmware and lies outside the graph temperature domain. |
+| PHN16-71 stage 10 | Highest normal stage. Performance has a 77 °C GPU falling threshold, so editing this record can affect retreat. Whether any field can be written safely depends on ownership, exact reload and emergency behavior. |
+
+A stage with no meaningful outgoing transition can still have fields worth exposing in the Advanced Stage Editor. Graph point counts alone cannot describe those permissions.
