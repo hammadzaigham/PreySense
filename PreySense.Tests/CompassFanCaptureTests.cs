@@ -59,7 +59,7 @@ public class CompassFanCaptureTests
 
     private static void VerifyTransaction(byte[] baseline, ushort address)
     {
-        foreach (string scenario in new[] { "success", "thermal-abort", "partial-write", "mode-changed", "restore-failed", "oem-reload" })
+        foreach (string scenario in new[] { "success", "thermal-abort", "blocked", "no-mutation", "partial-write", "mode-changed", "restore-failed", "oem-reload" })
         {
             byte[] live = baseline.ToArray();
             byte mode = 4;
@@ -70,23 +70,27 @@ public class CompassFanCaptureTests
                 {
                     Assert.AreEqual(address, target);
                     CollectionAssert.AreEqual(live, expectedTable, scenario);
+                    if (scenario == "blocked") return null;
                     writes++;
+                    if (scenario == "no-mutation") return false;
                     if (scenario == "restore-failed" && writes == 2) return false;
                     live[target - 0x0800] = value;
                     return scenario != "partial-write" || writes != 1;
                 },
-                () =>
+                expected =>
                 {
+                    CollectionAssert.AreEqual(live, expected, scenario);
                     if (scenario == "mode-changed") mode = 5;
                     if (scenario == "oem-reload") baseline.CopyTo(live, 0);
                     return scenario is "success" or "oem-reload";
                 });
 
-            bool restored = scenario is not ("mode-changed" or "restore-failed");
+            bool restored = scenario is not ("mode-changed" or "restore-failed" or "blocked");
             Assert.AreEqual(restored, result.Restored, scenario);
-            Assert.AreEqual(scenario != "partial-write", result.WriteVerified, scenario);
+            Assert.AreEqual(scenario is not ("blocked" or "no-mutation"), result.WriteVerified, scenario);
             Assert.AreEqual(scenario == "success", result.SamplingCompleted, scenario);
-            Assert.AreEqual(scenario is "mode-changed" or "oem-reload" ? 1 : 2, writes, scenario);
+            Assert.AreEqual(scenario == "blocked" ? 0 :
+                scenario is "mode-changed" or "oem-reload" or "no-mutation" ? 1 : 2, writes, scenario);
             if (restored) CollectionAssert.AreEqual(baseline, live, scenario);
         }
     }

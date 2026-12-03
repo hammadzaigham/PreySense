@@ -6,8 +6,8 @@ internal static class CompassFanProbeTransaction
     internal sealed record Snapshot(byte Mode, int CpuStage, byte[] Table);
     internal sealed record Result(bool WriteVerified, bool SamplingCompleted, bool Restored, string Detail);
 
-    internal static Result Run(Func<Snapshot?> readCoherent, Func<ushort, byte, byte[], bool> writeByte,
-        Func<bool> sampleWhileSafe)
+    internal static Result Run(Func<Snapshot?> readCoherent, Func<ushort, byte, byte[], bool?> writeByte,
+        Func<byte[], bool> sampleWhileSafe)
     {
         Snapshot? initial = readCoherent();
         if (initial is null || !CompassFanReference.TryPlanPerformanceCpuProbe(
@@ -25,13 +25,23 @@ internal static class CompassFanProbeTransaction
             return new(false, false, false, "The mode, stage, or table changed before the write.");
 
         bool verified = false, sampled = false, restored = false;
+        bool restorationNeeded = true;
         string detail;
         try
         {
-            verified = writeByte(address, proposed, baseline) && Matches(readCoherent(), expected);
-            sampled = verified && sampleWhileSafe() && Matches(readCoherent(), expected);
+            // Null indicates that fresh preconditions blocked the hardware call.
+            bool? transportReportedSuccess = writeByte(address, proposed, baseline);
+            if (transportReportedSuccess is null)
+            {
+                restorationNeeded = false;
+                return new(false, false, false, "Final preflight blocked the write.");
+            }
+            verified = Matches(readCoherent(), expected);
+            sampled = verified && sampleWhileSafe(expected) && Matches(readCoherent(), expected);
             detail = sampled ? "Write verified and sampling completed."
                 : verified ? "Sampling aborted." : "Write did not verify.";
+            if (transportReportedSuccess == false && verified)
+                detail += " The transport reported failure despite matching readback.";
         }
         catch (Exception ex)
         {
@@ -41,7 +51,8 @@ internal static class CompassFanProbeTransaction
         {
             try
             {
-                restored = Restore(readCoherent, writeByte, baseline, initial.Mode, address, original, proposed);
+                restored = restorationNeeded &&
+                    Restore(readCoherent, writeByte, baseline, initial.Mode, address, original, proposed);
             }
             catch (Exception)
             {
@@ -53,7 +64,7 @@ internal static class CompassFanProbeTransaction
         return new(verified, sampled, restored, restored ? detail : detail + " Exact restoration could not be verified.");
     }
 
-    internal static bool Restore(Func<Snapshot?> readCoherent, Func<ushort, byte, byte[], bool> writeByte,
+    internal static bool Restore(Func<Snapshot?> readCoherent, Func<ushort, byte, byte[], bool?> writeByte,
         byte[] baseline, byte mode, ushort address, byte original, byte proposed)
     {
         Snapshot? current = readCoherent();

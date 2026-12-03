@@ -22,15 +22,38 @@ public static class CompassFanValidation
         var writes = new List<object>();
         var snapshots = new List<object>();
         var failures = new List<string>();
+        bool writeAttempted = false;
+        int? prewriteCpuRpm = null;
+        var modifiedCpuRpms = new List<int>();
         string journalPath = Path.ChangeExtension(reportPath, ".recovery.json");
         using var report = new StreamWriter(new FileStream(reportPath, FileMode.CreateNew, FileAccess.Write));
         var identity = new SystemHardwareDiagnosticsProbe();
         var signature = new FanReferenceIdentity(identity.ReadModel(), identity.ReadBiosVersion(), identity.ReadEcFirmwareVersion());
-        var result = Execute();
-        report.WriteLine(JsonSerializer.Serialize(new { signature, result, samples, writes, snapshots, failures },
+        CompassFanProbeTransaction.Result result;
+        try
+        {
+            result = Execute();
+        }
+        catch (Exception ex)
+        {
+            result = new(false, false, false, $"Diagnostic could not complete: {ex.Message}");
+        }
+        bool mutationAttempted = recoverFrom is null && writeAttempted;
+        string writeOutcome = recoverFrom is not null ? "recovery"
+            : result.WriteVerified ? "readback-verified"
+            : mutationAttempted ? "attempted-unverified" : "not-attempted";
+        string rpmResponse = result.SamplingCompleted && prewriteCpuRpm is int baselineRpm &&
+            modifiedCpuRpms.Count >= 2 && modifiedCpuRpms[^1] >= baselineRpm + 50 &&
+            modifiedCpuRpms[^2] >= baselineRpm + 50
+                ? "rise-observed" : "inconclusive";
+        report.WriteLine(JsonSerializer.Serialize(new
+        {
+            signature, writeOutcome, writeAttempted, mutationPersisted = result.SamplingCompleted,
+            rpmResponse, result, samples, writes, snapshots, failures
+        },
             new JsonSerializerOptions { WriteIndented = true }));
         report.Flush();
-        if (result.Restored && File.Exists(journalPath))
+        if ((result.Restored || !writeAttempted) && File.Exists(journalPath))
             File.Delete(journalPath);
         return result.Restored && (recoverFrom is not null || result.WriteVerified && result.SamplingCompleted) ? 0 : 1;
 
@@ -101,13 +124,15 @@ public static class CompassFanValidation
                     return Fail($"{phase}: missing or out-of-range temperature.");
                 if (cpuRpm is null or <= 0 or >= 10000 || gpuRpm is null or < 0 or >= 10000)
                     return Fail($"{phase}: missing or out-of-range tachometer reading.");
+                if (phase == "prewrite") prewriteCpuRpm = cpuRpm;
+                if (phase == "modified") modifiedCpuRpms.Add(cpuRpm.Value);
                 return true;
             }
 
             if (!wmi.BothFansReadBackAuto() || (recoverFrom is null && !Sample("baseline")))
                 return new(false, false, false, "Both fans must be in OEM Auto on AC with valid, cool telemetry.");
 
-            bool Write(ushort address, byte value, byte[] expectedTable)
+            bool? Write(ushort address, byte value, byte[] expectedTable)
             {
                 bool applying = value == 0xC4;
                 if (applying)
@@ -123,24 +148,30 @@ public static class CompassFanValidation
                     journal.Flush(flushToDisk: true);
                 }
                 string detail = "Probe write preconditions failed.";
-                bool success = address == 0x0839 && (value is 0x92 or 0xC4) &&
+                bool attempted = address == 0x0839 && (value is 0x92 or 0xC4) &&
                     !OtherControllersRunning() && wmi.BothFansReadBackAuto() &&
                     (!applying || (Sample("prewrite") && wmi.BothFansReadBackAuto())) &&
                     ReadCoherent() is { } fresh && (!applying || fresh.CpuStage == CpuStage) &&
-                    fresh.Table.AsSpan().SequenceEqual(expectedTable) &&
-                    backend.TryWriteIteEcXramBytes(address, [value], out detail, requiredChipId: Chip);
-                writes.Add(new { address, value, success, detail });
-                return success;
+                    fresh.Table.AsSpan().SequenceEqual(expectedTable) && !OtherControllersRunning();
+                bool success = false;
+                if (attempted)
+                {
+                    writeAttempted = true;
+                    success = backend.TryWriteIteEcXramBytes(address, [value], out detail, requiredChipId: Chip);
+                }
+                writes.Add(new { address, value, attempted, success, detail });
+                return attempted ? success : null;
             }
 
-            bool Observe()
+            bool Observe(byte[] expectedTable)
             {
                 var timer = Stopwatch.StartNew();
                 while (timer.Elapsed < TimeSpan.FromSeconds(4))
                 {
                     if (OtherControllersRunning()) return Fail("Another fan-control application started during sampling.");
-                    if (!ReadState(out byte stage)) return false;
-                    if (stage != CpuStage) return Fail($"CPU stage changed to {stage} while sampling.");
+                    if (ReadCoherent() is not { } current || current.CpuStage != CpuStage ||
+                        !current.Table.AsSpan().SequenceEqual(expectedTable))
+                        return Fail("The expected mode, CPU stage, or modified table did not persist.");
                     if (!wmi.BothFansReadBackAuto()) return Fail("OEM Auto ownership changed while sampling.");
                     if (!Sample("modified")) return false;
                     Thread.Sleep(250);
