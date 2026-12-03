@@ -193,12 +193,10 @@
                                                                InputAutomationId="QuickGaming.CpuLimitsSwitch"/>
                                     <StackPanel services:Motion.Reveal="True"
                                                 Visibility="{Binding IsChecked, ElementName=CpuLimitsSwitch, Converter={StaticResource BoolToVis}}">
-                                        <controls:SettingValueRow x:Name="Pl1Row" Title="{loc:Translate Sustained_Long_Power_PL1}"
-                                                                  Unit="W" Minimum="5" Maximum="300" StepIncrement="5" ShowStepper="True"
-                                                                  AutomationProperties.AutomationId="QuickGaming.Pl1"/>
-                                        <controls:SettingValueRow x:Name="Pl2Row" Title="{loc:Translate Burst_Peak_Power_PL2}"
-                                                                  Unit="W" Minimum="5" Maximum="300" StepIncrement="5" ShowStepper="True"
-                                                                  AutomationProperties.AutomationId="QuickGaming.Pl2"/>
+                                        <controls:CpuPowerLimitSliderRow x:Name="Pl1Row" Title="{loc:Translate Sustained_Long_Power_PL1}"
+                                                                         InputAutomationId="QuickGaming.Pl1"/>
+                                        <controls:CpuPowerLimitSliderRow x:Name="Pl2Row" Title="{loc:Translate Burst_Peak_Power_PL2}"
+                                                                         InputAutomationId="QuickGaming.Pl2"/>
                                     </StackPanel>
                                 </StackPanel>
                                 <StackPanel x:Name="GpuLimitsSection">

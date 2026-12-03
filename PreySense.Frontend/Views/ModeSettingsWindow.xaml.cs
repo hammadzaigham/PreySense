@@ -241,10 +241,8 @@ namespace PreySense.Frontend.Views
                 }
             }
 
-            int pl1 = Draft.CpuPl1Watts ?? 0;
-            int pl2 = Draft.CpuPl2Watts ?? 0;
-            int limitedPl1 = vm.LimitPl1ToPlatform(pl1);
-            WriteClampedLimitsToEditor(limitedPl1, vm.LimitPl2(limitedPl1, pl2));
+            RowPl1.Watts = Draft.CpuPl1Watts;
+            RowPl2.Watts = Draft.CpuPl2Watts;
 
             if (SliderTau != null)
             {
@@ -263,8 +261,6 @@ namespace PreySense.Frontend.Views
 
             LoadGpuPowerRows(vm);
 
-            if (!Draft.CpuPl1Watts.HasValue) RowPl1.Value = double.NaN;
-            if (!Draft.CpuPl2Watts.HasValue) RowPl2.Value = double.NaN;
             if (!Draft.TauSeconds.HasValue && LabelTau is not null) LabelTau.Text = string.Empty;
             if (SwitchApplyCpuLimits != null)
                 SwitchApplyCpuLimits.IsChecked = Draft.ApplyCpuLimits;
@@ -392,10 +388,8 @@ namespace PreySense.Frontend.Views
             if (DataContext is not MainViewModel vm)
                 return (10, 10);
 
-            double rawPl1 = RowPl1 is { } r1 && double.IsFinite(r1.Value) ? r1.Value : (Draft.CpuPl1Watts ?? 10);
-            int pl1 = vm.LimitPl1ToPlatform((int)Math.Round(rawPl1));
-            double rawPl2 = RowPl2 is { } r2 && double.IsFinite(r2.Value) ? r2.Value : (Draft.CpuPl2Watts ?? pl1);
-            int pl2 = (int)Math.Round(rawPl2);
+            int pl1 = vm.LimitPl1ToPlatform(RowPl1.Watts ?? Draft.CpuPl1Watts ?? 10);
+            int pl2 = RowPl2.Watts ?? Draft.CpuPl2Watts ?? pl1;
             if (preferPl2 && pl2 < pl1)
                 pl1 = vm.LimitPl1ToPlatform(pl2);
             pl2 = vm.LimitPl2(pl1, pl2);
@@ -406,8 +400,8 @@ namespace PreySense.Frontend.Views
         {
             bool wasUpdating = _isUpdatingUi;
             _isUpdatingUi = true;
-            if (RowPl1 != null) RowPl1.Value = pl1;
-            if (RowPl2 != null) RowPl2.Value = pl2;
+            if (RowPl1 != null) RowPl1.Watts = pl1;
+            if (RowPl2 != null) RowPl2.Watts = pl2;
             _isUpdatingUi = wasUpdating;
         }
 
@@ -424,28 +418,17 @@ namespace PreySense.Frontend.Views
             }
         }
 
-        private void RowPl1_LostFocus(object sender, RoutedEventArgs e)
+        private void CpuLimitsCommitted(object sender, EventArgs e)
         {
             if (_isUpdatingUi || DataContext is not MainViewModel vm || !vm.IsHardwareTuningEnabled) return;
-            Draft.CpuPl1Watts = double.IsFinite(RowPl1.Value) ? (int)RowPl1.Value : null;
-            Draft.CpuPl2Watts = double.IsFinite(RowPl2.Value) ? (int)RowPl2.Value : null;
+            Draft.CpuPl1Watts = RowPl1.Watts;
+            Draft.CpuPl2Watts = RowPl2.Watts;
             if (!Draft.CpuPl1Watts.HasValue || !Draft.CpuPl2Watts.HasValue) return;
-            var (pl1, pl2) = ReadClampedLimits(preferPl2: false);
+            var (pl1, pl2) = ReadClampedLimits(preferPl2: ReferenceEquals(sender, RowPl2));
             WriteClampedLimitsToEditor(pl1, pl2);
             StoreModeLimits(pl1, pl2);
-            Draft.CpuPl1Watts = pl1; Draft.CpuPl2Watts = pl2;
-        }
-
-        private void RowPl2_LostFocus(object sender, RoutedEventArgs e)
-        {
-            if (_isUpdatingUi || DataContext is not MainViewModel vm || !vm.IsHardwareTuningEnabled) return;
-            Draft.CpuPl1Watts = double.IsFinite(RowPl1.Value) ? (int)RowPl1.Value : null;
-            Draft.CpuPl2Watts = double.IsFinite(RowPl2.Value) ? (int)RowPl2.Value : null;
-            if (!Draft.CpuPl1Watts.HasValue || !Draft.CpuPl2Watts.HasValue) return;
-            var (pl1, pl2) = ReadClampedLimits(preferPl2: true);
-            WriteClampedLimitsToEditor(pl1, pl2);
-            StoreModeLimits(pl1, pl2);
-            Draft.CpuPl1Watts = pl1; Draft.CpuPl2Watts = pl2;
+            Draft.CpuPl1Watts = pl1;
+            Draft.CpuPl2Watts = pl2;
         }
 
         private void SliderTau_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -557,13 +540,12 @@ namespace PreySense.Frontend.Views
                 return;
             }
             SetVerificationText(string.Empty);
-            RowPl1.CommitText(notify: false); RowPl2.CommitText(notify: false);
             bool applyCpuLimits = SwitchApplyCpuLimits?.IsChecked == true;
             bool applyCpuBoost = SwitchApplyCpuBoost?.IsChecked == true;
             Draft.ApplyCpuBoost = SwitchApplyCpuBoost?.IsChecked == true;
             Draft.ApplyCpuLimits = SwitchApplyCpuLimits?.IsChecked == true;
-            Draft.CpuPl1Watts = double.IsFinite(RowPl1.Value) ? (int)RowPl1.Value : null;
-            Draft.CpuPl2Watts = double.IsFinite(RowPl2.Value) ? (int)RowPl2.Value : null;
+            Draft.CpuPl1Watts = RowPl1.Watts;
+            Draft.CpuPl2Watts = RowPl2.Watts;
             Draft.TauSeconds = ReadTauSeconds();
 
             byte selectedMode = ModeIndexToByte(_selectedModeIndex);

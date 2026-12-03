@@ -56,6 +56,17 @@ namespace PreySense.Frontend.Controls
 
         private bool _updatingSliderFromCode;
 
+        protected void SetSliderValueFromCode(double value)
+        {
+            _updatingSliderFromCode = true;
+            try { SetCurrentValue(ValueProperty, value); }
+            finally
+            {
+                Services.SliderDebounce.Cancel(InnerSlider);
+                _updatingSliderFromCode = false;
+            }
+        }
+
         private static void OnValueChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
         {
             var row = (SettingSliderRow)d;

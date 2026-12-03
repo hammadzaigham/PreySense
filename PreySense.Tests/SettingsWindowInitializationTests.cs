@@ -621,7 +621,9 @@ public class SettingsWindowInitializationTests
             Assert.IsFalse(gpuLimitsSwitch.IsChecked);
             Assert.IsFalse(gpuRow.IsVisible);
             Assert.IsFalse(boostRow.IsVisible);
-            Assert.AreEqual(65d, ((SettingValueRow)window.FindName("Pl1Row")).Value);
+            var pl1 = (CpuPowerLimitSliderRow)window.FindName("Pl1Row");
+            Assert.AreEqual(65, pl1.Watts);
+            Assert.AreEqual(250d, pl1.Maximum);
             cpuBoostSwitch.IsChecked = true;
             gpuLimitsSwitch.IsChecked = true;
             window.UpdateLayout();
@@ -795,6 +797,24 @@ public class SettingsWindowInitializationTests
         var fanCustom = (System.Windows.Controls.RadioButton)window.FindName("FanCustomOption");
         ((System.Windows.Controls.RadioButton)window.FindName("TabPerformanceRadio")).IsChecked = true;
         window.UpdateLayout();
+        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PREYSENSE_QUICK_GAMING_CAPTURES")))
+        {
+            var cpuLimits = (SettingSwitchRow)window.FindName("CpuLimitsSwitch");
+            var pl1 = (CpuPowerLimitSliderRow)window.FindName("Pl1Row");
+            var pl2 = (CpuPowerLimitSliderRow)window.FindName("Pl2Row");
+            var original = (cpuLimits.IsChecked, pl1.Watts, pl2.Watts);
+            try
+            {
+                cpuLimits.IsChecked = true;
+                pl1.Watts = 100;
+                pl2.Watts = 275;
+                CaptureQuickGaming(window, "GameConfiguration-CpuLimits");
+            }
+            finally
+            {
+                (cpuLimits.IsChecked, pl1.Watts, pl2.Watts) = original;
+            }
+        }
         Assert.IsTrue(enabled.IsVisible);
         fanCustom.IsChecked = true;
         enabled.IsChecked = false;

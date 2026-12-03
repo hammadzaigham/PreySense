@@ -105,27 +105,11 @@
 
                                     <StackPanel x:Name="CpuLimitsPanel" Margin="0,6,0,0" services:Motion.Reveal="True"
                                                 Visibility="{Binding IsChecked, ElementName=SwitchApplyCpuLimits, Converter={StaticResource BoolToVis}}">
-                                        <controls:SettingValueRow x:Name="RowPl1"
-                                                                  Title="{loc:Translate Sustained_Long_Power_PL1}"
-                                                                  AllowEmpty="True"
-                                                                  Minimum="5"
-                                                                  Maximum="300"
-                                                                  StepIncrement="5"
-                                                                  ShowStepper="True"
-                                                                  Unit="W"
-                                                                  ValueAutomationId="ModePl1Value"
-                                                                  LostFocus="RowPl1_LostFocus" AutomationProperties.AutomationId="Tuning.RowPl1"/>
+                                        <controls:CpuPowerLimitSliderRow x:Name="RowPl1" Title="{loc:Translate Sustained_Long_Power_PL1}"
+                                                                         AllowEmpty="True" InputAutomationId="ModePl1Value" WattsCommitted="CpuLimitsCommitted"/>
 
-                                        <controls:SettingValueRow x:Name="RowPl2"
-                                                                  Title="{loc:Translate Burst_Peak_Power_PL2}"
-                                                                  AllowEmpty="True"
-                                                                  Minimum="5"
-                                                                  Maximum="300"
-                                                                  StepIncrement="5"
-                                                                  ShowStepper="True"
-                                                                  Unit="W"
-                                                                  ValueAutomationId="ModePl2Value"
-                                                                  LostFocus="RowPl2_LostFocus" AutomationProperties.AutomationId="Tuning.RowPl2"/>
+                                        <controls:CpuPowerLimitSliderRow x:Name="RowPl2" Title="{loc:Translate Burst_Peak_Power_PL2}"
+                                                                         AllowEmpty="True" InputAutomationId="ModePl2Value" WattsCommitted="CpuLimitsCommitted"/>
 
                                         <!-- Tau Duration Slider -->
                                         <Grid Margin="{StaticResource StandardRowMargin}">

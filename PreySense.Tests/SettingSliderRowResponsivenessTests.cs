@@ -23,6 +23,43 @@ public class SettingSliderRowResponsivenessTests
     }
 
     [TestMethod]
+    public void CpuPowerSliderPreservesLegacyWattsAndCommitsOnlyAfterDraft()
+        => OnSta(() =>
+    {
+        var row = new CpuPowerLimitSliderRow();
+        row.Measure(new Size(420, 100));
+        row.Arrange(new Rect(0, 0, 420, 100));
+        row.UpdateLayout();
+        var inner = (Slider)row.FindName("InnerSlider")!;
+        int commits = 0;
+        row.WattsCommitted += (_, _) => commits++;
+
+        Assert.IsNull(row.Watts);
+        Assert.AreEqual(5d, inner.Minimum);
+        Assert.AreEqual(250d, inner.Maximum);
+        Assert.AreEqual(1d, inner.SmallChange);
+        row.Watts = 292;
+        Assert.AreEqual(292d, inner.Maximum);
+        Assert.AreEqual(292d, inner.Value);
+        Assert.AreEqual("292 W", row.ValueText);
+
+        inner.RaiseEvent(new RoutedPropertyChangedEventArgs<double>(292, 291, SliderDebounce.DraftValueChangedEvent));
+        Assert.AreEqual("291 W", row.ValueText);
+        Assert.AreEqual(291, row.Watts);
+        Assert.AreEqual(0, commits);
+        SliderDebounce.QueueChange(inner, 292, 291);
+        SliderDebounce.Flush(inner);
+        Assert.AreEqual(1, commits);
+
+        SliderDebounce.QueueChange(inner, 291, 280);
+        row.Watts = 120;
+        SliderDebounce.Flush(inner);
+        Assert.AreEqual(1, commits, "Switching profiles must cancel stale slider edits.");
+        Assert.AreEqual(250d, inner.Maximum);
+        Assert.AreEqual(120d, inner.Value);
+    });
+
+    [TestMethod]
     public void DraftUpdatesNumericInputBeforeCommittedValueChanged() => OnSta(() =>
     {
         var row = new SettingSliderRow

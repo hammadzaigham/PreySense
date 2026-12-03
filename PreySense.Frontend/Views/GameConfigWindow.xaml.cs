@@ -119,8 +119,8 @@ public partial class GameConfigWindow : Window
             CpuBoostDropdown.SelectedIndex = Math.Clamp(_draft.CpuBoostMode ?? 1, 0, Math.Max(0, _viewModel.GameCpuBoostNames.Count - 1));
 
             CpuLimitsSwitch.IsChecked = _draft.ApplyCpuLimits;
-            Pl1Row.Value = _draft.CpuPl1Watts ?? double.NaN;
-            Pl2Row.Value = _draft.CpuPl2Watts ?? double.NaN;
+            Pl1Row.Watts = _draft.CpuPl1Watts;
+            Pl2Row.Watts = _draft.CpuPl2Watts;
 
             TauSlider.Maximum = CpuPowerLimitConfiguration.TauSliderMaximum;
             TauSlider.Value = CpuPowerLimitConfiguration.TauStepIndex(_draft.TauSeconds ?? 0);
@@ -194,8 +194,6 @@ public partial class GameConfigWindow : Window
 
     internal void CommitControlsToDraft()
     {
-        Pl1Row.CommitText();
-        Pl2Row.CommitText();
 
         _draft.Enabled = EnabledSwitch.IsChecked == true;
         _draft.DisplayName = DisplayNameBox.Text?.Trim() ?? string.Empty;
@@ -225,8 +223,8 @@ public partial class GameConfigWindow : Window
         _draft.CpuBoostMode = CpuBoostDropdown.SelectedIndex >= 0 ? CpuBoostDropdown.SelectedIndex : 1;
 
         _draft.ApplyCpuLimits = CpuLimitsSwitch.IsChecked == true;
-        _draft.CpuPl1Watts = double.IsFinite(Pl1Row.Value) ? (int)Math.Round(Pl1Row.Value) : null;
-        _draft.CpuPl2Watts = double.IsFinite(Pl2Row.Value) ? (int)Math.Round(Pl2Row.Value) : null;
+        _draft.CpuPl1Watts = Pl1Row.Watts;
+        _draft.CpuPl2Watts = Pl2Row.Watts;
         _draft.TauSeconds = CpuPowerLimitConfiguration.TauSecondsForIndex((int)Math.Round(TauSlider.Value));
 
         _draft.ApplyGpuLimits = GpuLimitsSwitch.IsChecked == true;

@@ -309,7 +309,11 @@ public class GameTuningTests
         Assert.Contains("Name=\"CpuBoostSwitch\"", source);
         Assert.Contains("Name=\"CpuBoostDropdown\"", source);
         Assert.DoesNotContain("Name=\"GameBoost\"", source);
-        Assert.AreEqual(2, document.Descendants().Count(e => e.Name.LocalName == "SettingValueRow"));
+        foreach (string view in new[] { "GameConfigWindow.xaml", "ModeSettingsWindow.xaml", "QuickGamingWindow.xaml" })
+        {
+            var xaml = XDocument.Load(Path.Combine(root, "PreySense.Frontend", "Views", view));
+            Assert.AreEqual(2, xaml.Descendants().Count(e => e.Name.LocalName == "CpuPowerLimitSliderRow"), view);
+        }
         var sliders = document.Descendants().Where(e => e.Name.LocalName == "Slider").ToArray();
         CollectionAssert.AreEqual(new[] { "11" }, sliders.Select(e => (string)e.Attribute("Maximum")!).ToArray());
         var cap = document.Descendants().Single(e => e.Name.LocalName == "SettingSliderRow" && e.Attributes().Any(a => a.Name.LocalName == "Name" && a.Value == "GpuPowerSlider"));

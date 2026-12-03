@@ -59,8 +59,8 @@ public partial class QuickGamingWindow : Window
             Launcher.Visibility = Visibility.Collapsed;
             Tuning.Visibility = Visibility.Visible;
             ActiveTitle.Text = new GameCardItem(profile!).DisplayName;
-            Pl1Row.ValueCommitted += CpuLimitsChanged;
-            Pl2Row.ValueCommitted += CpuLimitsChanged;
+            Pl1Row.WattsCommitted += CpuLimitsChanged;
+            Pl2Row.WattsCommitted += CpuLimitsChanged;
             _viewModel.QuickTuningSessionChanged += SessionChanged;
             _viewModel.PropertyChanged += OnTuningVmPropertyChanged;
             RefreshTuning();
@@ -502,8 +502,8 @@ public partial class QuickGamingWindow : Window
                 state.CpuPl1Watts >= Pl1Row.Minimum && state.CpuPl2Watts >= Pl2Row.Minimum;
             CpuLimitsSection.Visibility = VisibilityFor(canCpuLimits);
             CpuLimitsSwitch.IsChecked = state.ApplyCpuLimits;
-            Pl1Row.Value = state.CpuPl1Watts;
-            Pl2Row.Value = state.CpuPl2Watts;
+            Pl1Row.Watts = state.CpuPl1Watts;
+            Pl2Row.Watts = state.CpuPl2Watts;
 
             var availability = _viewModel.GetGpuPowerLimitAvailability(state.PowerMode, state.GpuPowerLimitWatts.HasValue);
             var range = _viewModel.GetQuickTuningGpuRange();
@@ -580,8 +580,8 @@ public partial class QuickGamingWindow : Window
     {
         if (_refreshing || _busy || _closed || !_isTuning)
             return;
-        int pl1 = (int)Pl1Row.Value;
-        int pl2 = (int)Pl2Row.Value;
+        int? pl1 = Pl1Row.Watts;
+        int? pl2 = Pl2Row.Watts;
         await Apply(new(ApplyCpuLimits: true, CpuPl1Watts: pl1, CpuPl2Watts: pl2));
     }
 

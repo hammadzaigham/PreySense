@@ -107,6 +107,11 @@ public static class SliderDebounce
     {
         if (States.TryGetValue(slider, out var state)) state.Flush();
     }
+
+    internal static void Cancel(Slider slider)
+    {
+        if (States.TryGetValue(slider, out var state)) state.Cancel();
+    }
     private static void FlushPending()
     {
         foreach (var state in _pending?.ToArray() ?? []) state.Flush();

@@ -280,12 +280,10 @@
                                                                    Icon="{StaticResource Lucide.Cpu}" InputAutomationId="GameConfiguration.CpuLimitsSwitch"/>
                                         <StackPanel services:Motion.Reveal="True"
                                                     Visibility="{Binding IsChecked, ElementName=CpuLimitsSwitch, Converter={StaticResource BoolToVis}}">
-                                            <controls:SettingValueRow x:Name="Pl1Row" Title="{loc:Translate Sustained_Long_Power_PL1}"
-                                                                      AllowEmpty="True" Unit="W" Minimum="5" Maximum="300"
-                                                                      StepIncrement="5" ShowStepper="True" AutomationProperties.AutomationId="GameConfiguration.Pl1Row"/>
-                                            <controls:SettingValueRow x:Name="Pl2Row" Title="{loc:Translate Burst_Peak_Power_PL2}"
-                                                                      AllowEmpty="True" Unit="W" Minimum="5" Maximum="300"
-                                                                      StepIncrement="5" ShowStepper="True" AutomationProperties.AutomationId="GameConfiguration.Pl2Row"/>
+                                            <controls:CpuPowerLimitSliderRow x:Name="Pl1Row" Title="{loc:Translate Sustained_Long_Power_PL1}"
+                                                                         AllowEmpty="True" InputAutomationId="GameConfiguration.Pl1Row"/>
+                                            <controls:CpuPowerLimitSliderRow x:Name="Pl2Row" Title="{loc:Translate Burst_Peak_Power_PL2}"
+                                                                         AllowEmpty="True" InputAutomationId="GameConfiguration.Pl2Row"/>
                                             <StackPanel Margin="{StaticResource StandardRowMargin}">
                                                 <Grid Margin="0,4,0,0">
                                                     <TextBlock Text="{loc:Translate Turbo_Time_Limit_Tau}" Style="{DynamicResource SettingLabelStyle}"/>
