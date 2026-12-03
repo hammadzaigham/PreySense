@@ -23,6 +23,17 @@ public class CompassFanReferenceTests
     }
 
     [TestMethod]
+    [DataRow(78, 10)]
+    [DataRow(77, 9)]
+    public void PerformanceTerminalStageCanBeReachedAndRetreatedFrom(int gpuFallTemperature, int expectedStage)
+    {
+        var performance = CompassFanReference.Tables[CompassFanReference.FactorySlotForMode(0x04)];
+        Assert.AreEqual(10, CompassFanTransition.EvaluateStage(performance[9], 65, 82, 0, 0));
+        Assert.AreEqual(expectedStage, CompassFanTransition.EvaluateStage(
+            performance[10], 65, (byte)gpuFallTemperature, 0, 0));
+    }
+
+    [TestMethod]
     [DataRow("Predator PHN16-71", "V1.20", "1.05", true)]
     [DataRow("PHN16-71", "1.20", "1.5", true)]
     [DataRow("Predator PHN16S-71", "V1.20", "1.05", false)]
