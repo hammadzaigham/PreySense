@@ -59,10 +59,11 @@ PowerShell helpers that launch PreySense on the interactive desktop (`WinSta0\De
 - `-Build`: Force `dotnet build` before launching.
 - `-AllowForegroundFallback`: Allow temporary `Topmost`/foreground fallback only if `PrintWindow` returns a uniform/blank image (restores `Topmost` and previous foreground window immediately).
 
-### Capture behavior & DPI
+### Capture behavior, DPI & limitations
 
-- `PreySenseNative.cs` enables Per-Monitor V2 DPI awareness (`SetProcessDpiAwarenessContext`) so `GetWindowRect`, `DwmGetWindowAttribute`, `PrintWindow`, and `CopyFromScreen` match physical pixels at any Windows display scaling.
-- `Capture-Window.ps1` prioritizes `PrintWindow` (`PW_RENDERFULLCONTENT`) with bounded retries and pixel-variance verification, never saving a uniform/blank image as a pass and never falling back to unrelated HWNDs when a specific window is requested.
+- **Selected capture method (background `PrintWindow`)**: `Capture-Window.ps1` uses `PrintWindow` (`PW_RENDERFULLCONTENT`) with Per-Monitor V2 DPI awareness (`SetProcessDpiAwarenessContext`), bounded retries, and pixel-variance verification. It captures real application HWNDs without stealing keyboard focus, moving the mouse, or switching the foreground app, and never falls back to unrelated HWNDs or saves a uniform/blank image as a pass.
+- **Interactive desktop bridge**: When invoked from a non-`Default` desktop (e.g., an agent background shell), `ProcessManagement.ps1` (`Invoke-OnInteractiveDesktopIfNeeded`) transparently bridges execution onto `WinSta0\Default` (`CREATE_NO_WINDOW`) so UI Automation and `PrintWindow` see the live WPF surfaces.
+- **Glass / DWM backdrop limitation**: Background `PrintWindow` renders all normal WPF themes (`Graphite`, `Dark`, `Light`, `Predator`, etc.) and `Glass` window surfaces cleanly without leaking desktop contents, though live DWM desktop-backdrop blur behind `Glass` is composited only on-screen (pass `-AllowForegroundFallback` if a `Glass` capture specifically requires live DWM backdrop compositing). Virtual display drivers or separate `CreateDesktop` sessions are unnecessary for normal captures.
 
 ## Temporary output
 
