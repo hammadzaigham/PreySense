@@ -52,53 +52,7 @@ public class FanDefaultRequestTests
                 foreach (var p in mode.CpuPoints) Assert.AreEqual(0, p.BoostPercent);
             if (mode.GpuPoints is { Length: > 0 })
                 foreach (var p in mode.GpuPoints) Assert.AreEqual(0, p.BoostPercent);
-            if (mode.Stages is { Length: > 0 })
-            {
-                foreach (var stage in mode.Stages)
-                {
-                    Assert.AreEqual(0, stage.CpuBoostPercent);
-                    Assert.AreEqual(0, stage.GpuBoostPercent);
-                }
-            }
         }
-    }
-
-    [TestMethod]
-    public void LoadingExistingCustomStagesKeepsSavedPercentagesAndTerminalPlateau()
-    {
-        const string saved = """
-            {"ControlMode":2,"Stages":[
-              {"CpuTempC":60,"GpuTempC":55,"CpuBoostPercent":23,"GpuBoostPercent":41},
-              {"CpuTempC":127,"GpuTempC":127,"CpuBoostPercent":67,"GpuBoostPercent":89}]}
-            """;
-        var stored = JsonSerializer.Deserialize<ModeFanCurveConfig>(saved)!;
-        var restored = new FanCurveProfile
-        {
-            ControlMode = (FanControlMode)stored.ControlMode,
-            Stages = stored.Stages!.Select(stage => stage.ToFanStage()).ToArray()
-        };
-        restored.Normalize(5);
-        Assert.AreEqual(FanControlMode.Custom, restored.ControlMode);
-        Assert.AreEqual(23, restored.Stages[0].CpuBoostPercent);
-        Assert.AreEqual(41, restored.Stages[0].GpuBoostPercent);
-        Assert.AreEqual(67, restored.Stages[1].CpuBoostPercent);
-        Assert.AreEqual(89, restored.Stages[1].GpuBoostPercent);
-        foreach (var stage in restored.Stages.Skip(1))
-        {
-            Assert.AreEqual(67, stage.CpuBoostPercent);
-            Assert.AreEqual(89, stage.GpuBoostPercent);
-            Assert.IsFalse(stage.HasActiveRise(false));
-            Assert.IsFalse(stage.HasActiveRise(true));
-        }
-        var roundTrip = JsonSerializer.Deserialize<ModeFanCurveConfig>(
-            JsonSerializer.Serialize(new ModeFanCurveConfig
-            {
-                ControlMode = 2,
-                Stages = restored.Stages.Select(stage => new FanStageConfig(stage)).ToArray()
-            }))!;
-        Assert.HasCount(2, roundTrip.Stages!);
-        Assert.AreEqual(67, roundTrip.Stages![1].CpuBoostPercent);
-        Assert.AreEqual(89, roundTrip.Stages[1].GpuBoostPercent);
     }
 
     [TestMethod]

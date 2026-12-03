@@ -31,9 +31,7 @@ namespace PreySense.Core.Configuration
                 return Enum.IsDefined((OverlayTheme)numeric) ? (OverlayTheme)numeric : OverlayTheme.Dark;
 
             string? raw = reader.GetString();
-            if (string.IsNullOrWhiteSpace(raw) ||
-                raw.Equals("Custom", StringComparison.OrdinalIgnoreCase) ||
-                raw.Equals("AMOLED", StringComparison.OrdinalIgnoreCase))
+            if (string.IsNullOrWhiteSpace(raw))
                 return OverlayTheme.Dark;
             return Enum.TryParse<OverlayTheme>(raw, ignoreCase: true, out var parsed) ? parsed : OverlayTheme.Dark;
         }

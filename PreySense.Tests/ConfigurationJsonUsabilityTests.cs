@@ -24,9 +24,8 @@ public class ConfigurationJsonUsabilityTests
     public void CanonicalNames_PreserveNullAndZeroWithoutInventingValues()
     {
         File.WriteAllText(_path, """
-            {"SchemaVersion":3,"Tuning":{"Balanced":{
+            {"SchemaVersion":4,"Tuning":{"Balanced":{
               "CpuTurboTimeLimitSeconds":null,"GpuPowerCapWatts":140,
-              "GpuRuntimeLimitWatts":120,"GpuDeltaWatts":20,
               "GpuNominalPowerWatts":null}},
              "Overlay":{"BackgroundOpacityPercent":0,"TextOpacityPercent":0}}
             """);
@@ -44,15 +43,13 @@ public class ConfigurationJsonUsabilityTests
         Assert.AreEqual(140, profile.GetProperty("GpuPowerCapWatts").GetInt32());
         Assert.AreEqual(JsonValueKind.Null, profile.GetProperty("GpuNominalPowerWatts").ValueKind);
         Assert.IsFalse(profile.TryGetProperty("TauSeconds", out _));
-        Assert.IsFalse(profile.TryGetProperty("GpuRuntimeLimitWatts", out _));
-        Assert.IsFalse(profile.TryGetProperty("GpuDeltaWatts", out _));
     }
 
     [TestMethod]
     public void Save_UsesStableGroupedLayoutAndPreservesExtraTuningFields()
     {
         File.WriteAllText(_path, """
-            {"SchemaVersion":3,"ExtraRoot":{"Keep":true},"Tuning":{"ExtraTuning":[1,2],
+            {"SchemaVersion":4,"ExtraRoot":{"Keep":true},"Tuning":{"ExtraTuning":[1,2],
               "Balanced":{"ExtraProfile":"keep","GpuPowerCapWatts":120},
               "FactoryDefaults":{
                 "Turbo":{"CpuPl1Watts":85,"CpuPl2Watts":140,"CpuTurboTimeLimitSeconds":56},
@@ -90,115 +87,102 @@ public class ConfigurationJsonUsabilityTests
     }
 
     [TestMethod]
+    [DataRow("{\"SchemaVersion\":1,\"General\":{\"Theme\":\"Dark\"}}")]
+    [DataRow("{\"SchemaVersion\":2,\"General\":{\"Theme\":\"Dark\"}}")]
+    [DataRow("{\"SchemaVersion\":3,\"General\":{\"Theme\":\"Dark\"}}")]
     [DataRow("{\"SchemaVersion\":999,\"FutureSection\":{\"Important\":true}}")]
-    [DataRow("{\"Tuning\":{\"TauSeconds\":56}}")]
+    [DataRow("{\"Tuning\":{\"CpuTurboTimeLimitSeconds\":56}}")]
     public void UnsupportedOrMissingVersion_IsRejectedWithoutChangingTheFile(string json)
     {
         File.WriteAllText(_path, json);
-        Assert.Throws<InvalidOperationException>(() => new ConfigurationService(_path));
+        var ex = Assert.Throws<InvalidOperationException>(() => new ConfigurationService(_path));
         Assert.AreEqual(json, File.ReadAllText(_path));
+        if (json.Contains("\"SchemaVersion\":1") || json.Contains("\"SchemaVersion\":2") || json.Contains("\"SchemaVersion\":3"))
+            Assert.Contains("v3.3.3", ex.Message);
     }
 
     [TestMethod]
-    [DataRow(2, "v3.1.6")]
-    [DataRow(3, "v3.2.0")]
-    public void ReleasedConfigurationsRetainPreferencesAndUnrecognizedCapabilityData(int schema, string release)
+    public void PublicV333Configuration_RetainsAllPreferencesCurvesLightingGamesAndCredentials()
     {
+        string protectedKey = DpapiStringProtector.ProtectToBase64("v333-secret-key");
         File.WriteAllText(_path, JsonSerializer.Serialize(new
         {
-            SchemaVersion = schema,
-            General = new { Language = "tr-TR", Theme = "Dark" },
-            Tuning = new { Balanced = new { TauSeconds = 0, CpuPl1Watts = 55, CpuPl2Watts = 80 } },
+            SchemaVersion = 4,
+            General = new { Language = "tr-TR", Theme = "Dark", HardwareTuningEnabled = true },
+            Tuning = new
+            {
+                AdapterPowerPresetVersion = 1,
+                Balanced = new { CpuTurboTimeLimitSeconds = 0, CpuPl1Watts = 55, CpuPl2Watts = 80, CpuBoostMode = 2, ApplyCpuLimits = true }
+            },
             Fans = new
             {
+                CustomMethod = 0,
+                InterpolationMode = 1,
+                HysteresisCelsius = 3,
+                DecreaseDelaySeconds = 2,
+                CoolBoostEnabled = true,
                 Balanced = new
                 {
                     ControlMode = 2,
-                    Stages = new[]
-                    {
-                        new { CpuRiseC = 60, GpuRiseC = 65, CpuDutyPercent = 35, GpuDutyPercent = 48 }
-                    }
+                    CpuPoints = new[] { new { TempC = 50, BoostPercent = 30 }, new { TempC = 80, BoostPercent = 75 } },
+                    GpuPoints = new[] { new { TempC = 55, BoostPercent = 35 }, new { TempC = 85, BoostPercent = 80 } }
                 }
             },
             Lighting = new
             {
                 ModeBrightness = 65,
+                PowerModeColors = new Dictionary<string, string> { ["05"] = "#AA11BB" },
                 Keyboard = new { Brightness = 45, BacklightTimeoutSeconds = 60, EffectTag = "MODE" }
             },
             Games = new
             {
+                SteamGridDbApiKeyProtected = protectedKey,
                 Profiles = new[]
                 {
-                    new { Id = "migration-fixture", DisplayName = "Fixture Game", ExecutablePath = @"C:\Gamesixture.exe",
-                        IsFavorite = true, Enabled = false, PowerMode = 4, FanMode = 2 }
+                    new
+                    {
+                        Id = "v333-fixture",
+                        DisplayName = "Fixture Game",
+                        ExecutablePath = @"C:\Games\fixture.exe",
+                        IsFavorite = true,
+                        Enabled = false,
+                        PowerMode = 4,
+                        ApplyFanOverride = true,
+                        FanMode = 2
+                    }
                 }
             },
             HardwareProfiles = new { FixtureDevice = new { Capabilities = new[] { "FanTableRead" } } }
         }));
         using var service = new ConfigurationService(_path);
         var config = service.GetCurrent();
-        Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, config.SchemaVersion, release);
-        Assert.AreEqual(ApplicationTheme.Dark, config.General.Theme, release);
-        Assert.AreEqual("tr-TR", config.General.Language, release);
-        Assert.AreEqual(0, config.Tuning.Balanced.TauSeconds, release);
-        Assert.AreEqual(55, config.Tuning.Balanced.CpuPl1Watts, release);
+        Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, config.SchemaVersion);
+        Assert.AreEqual(ApplicationTheme.Dark, config.General.Theme);
+        Assert.AreEqual("tr-TR", config.General.Language);
+        Assert.AreEqual(0, config.Tuning.Balanced.TauSeconds);
+        Assert.AreEqual(55, config.Tuning.Balanced.CpuPl1Watts);
+        Assert.AreEqual(2, config.Tuning.Balanced.CpuBoostMode);
         var fan = config.Fans.Balanced;
-        Assert.AreEqual((int)PreySense.Mode.FanControlMode.Custom, fan.ControlMode, release);
-        Assert.IsNotNull(fan.Stages, release);
-        Assert.IsTrue(fan.Stages.Any(stage => stage.CpuTempC == 60 && stage.CpuBoostPercent == 35), release);
-        Assert.IsTrue(fan.Stages.Any(stage => stage.GpuTempC == 65 && stage.GpuBoostPercent == 48), release);
-        Assert.AreEqual(65, config.Lighting.ModeBrightness, release);
-        Assert.AreEqual(45, config.Lighting.Keyboard.Brightness, release);
-        Assert.AreEqual(60, config.Lighting.Keyboard.BacklightTimeoutSeconds, release);
+        Assert.AreEqual((int)PreySense.Mode.FanControlMode.Custom, fan.ControlMode);
+        Assert.IsNotNull(fan.CpuPoints);
+        Assert.IsNotNull(fan.GpuPoints);
+        Assert.AreEqual(30, fan.CpuPoints[0].BoostPercent);
+        Assert.AreEqual(80, fan.GpuPoints[1].BoostPercent);
+        Assert.AreEqual(65, config.Lighting.ModeBrightness);
+        Assert.AreEqual("#AA11BB", config.Lighting.PowerModeColors["05"]);
+        Assert.AreEqual(45, config.Lighting.Keyboard.Brightness);
+        Assert.AreEqual(60, config.Lighting.Keyboard.BacklightTimeoutSeconds);
+        Assert.AreEqual("v333-secret-key", config.Games.SteamGridDbApiKey);
         var game = config.Games.Profiles.Single();
-        Assert.AreEqual("Fixture Game", game.DisplayName, release);
-        Assert.IsTrue(game.IsFavorite, release);
-        Assert.IsFalse(game.Enabled, release);
-        Assert.AreEqual((byte)4, game.PowerMode, release);
-        Assert.IsTrue(game.ApplyFanOverride, release);
+        Assert.AreEqual("Fixture Game", game.DisplayName);
+        Assert.IsTrue(game.IsFavorite);
+        Assert.IsFalse(game.Enabled);
+        Assert.AreEqual((byte)4, game.PowerMode);
+        Assert.IsTrue(game.ApplyFanOverride);
         service.Save(config);
         using var saved = JsonDocument.Parse(File.ReadAllText(_path));
         Assert.AreEqual("FanTableRead", saved.RootElement.GetProperty("HardwareProfiles")
-            .GetProperty("FixtureDevice").GetProperty("Capabilities")[0].GetString(), release);
-    }
-
-    [TestMethod]
-    public void SchemaVersion2_MigratesToCurrentWithoutLosingKnownFields()
-    {
-        File.WriteAllText(_path, """
-            {"SchemaVersion":2,"General":{"Language":"fr-FR","Theme":"Graphite"},
-             "Games":{"SteamGridDbApiKey":"legacy-key","Profiles":[]}}
-            """);
-        var service = new ConfigurationService(_path);
-        var config = service.GetCurrent();
-        Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, config.SchemaVersion);
-        Assert.AreEqual("fr-FR", config.General.Language);
-        Assert.AreEqual(ApplicationTheme.Graphite, config.General.Theme);
-        Assert.AreEqual("legacy-key", config.Games.SteamGridDbApiKey);
-        using var saved = JsonDocument.Parse(File.ReadAllText(_path));
-        Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, saved.RootElement.GetProperty("SchemaVersion").GetInt32());
-        Assert.AreEqual(JsonValueKind.Null, saved.RootElement.GetProperty("Games").GetProperty("SteamGridDbApiKey").ValueKind);
-        Assert.IsFalse(string.IsNullOrWhiteSpace(
-            saved.RootElement.GetProperty("Games").GetProperty("SteamGridDbApiKeyProtected").GetString()));
-        Assert.AreEqual("Graphite", saved.RootElement.GetProperty("General").GetProperty("Theme").GetString());
-    }
-
-    [TestMethod]
-    public void SchemaVersion2_To3_KeepsDarkThemeAndDropsCustomThemePayload()
-    {
-        File.WriteAllText(_path, """
-            {"SchemaVersion":2,"General":{"Theme":"Dark","CustomTheme":{"Background":"#111111"}},
-             "Overlay":{"Theme":"Custom","CustomTheme":{"Background":"#222222"},"ScalePercent":120}}
-            """);
-        var config = new ConfigurationService(_path).GetCurrent();
-        Assert.AreEqual(ApplicationTheme.Dark, config.General.Theme);
-        Assert.AreEqual(OverlayTheme.Dark, config.Overlay.Theme);
-        Assert.AreEqual(120, config.Overlay.ScalePercent);
-        using var saved = JsonDocument.Parse(File.ReadAllText(_path));
-        Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, saved.RootElement.GetProperty("SchemaVersion").GetInt32());
-        Assert.AreEqual("Dark", saved.RootElement.GetProperty("General").GetProperty("Theme").GetString());
-        Assert.IsFalse(saved.RootElement.GetProperty("General").TryGetProperty("CustomTheme", out _));
-        Assert.IsFalse(saved.RootElement.GetProperty("Overlay").TryGetProperty("CustomTheme", out _));
+            .GetProperty("FixtureDevice").GetProperty("Capabilities")[0].GetString());
     }
 
     [TestMethod]
@@ -232,7 +216,7 @@ public class ConfigurationJsonUsabilityTests
     public void RetiredAutoCheckUpdates_IsIgnoredOnLoadAndOmittedOnSave()
     {
         File.WriteAllText(_path, """
-            {"SchemaVersion":3,"General":{"Language":"en-US","AutoCheckUpdates":false}}
+            {"SchemaVersion":4,"General":{"Language":"en-US","AutoCheckUpdates":false}}
             """);
         var service = new ConfigurationService(_path);
         var config = service.GetCurrent();

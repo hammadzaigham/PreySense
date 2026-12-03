@@ -5,25 +5,11 @@ using System.Text.Json.Serialization;
 
 namespace PreySense.Core.Configuration
 {
-    public sealed class TuningConfig : IJsonOnDeserialized
+    public sealed class TuningConfig
     {
         /// <summary>Preserves unrecognized settings when a newer file is edited by this build.</summary>
         [JsonExtensionData]
         public Dictionary<string, System.Text.Json.JsonElement>? AdditionalSettings { get; set; }
-
-        void IJsonOnDeserialized.OnDeserialized()
-        {
-            if (AdditionalSettings is null) return;
-            foreach (string key in AdditionalSettings.Keys.ToArray())
-            {
-                if (key.Equals("ApplyProchotOffset", StringComparison.OrdinalIgnoreCase)
-                    || key.Equals("ProchotOffsetCelsius", StringComparison.OrdinalIgnoreCase)
-                    || key.Equals("FactoryProchotOffsetCelsius", StringComparison.OrdinalIgnoreCase)
-                    || key.Equals("FactoryProchotOffsetLocked", StringComparison.OrdinalIgnoreCase)
-                    || key.Equals("FactoryTjMaxCelsius", StringComparison.OrdinalIgnoreCase))
-                    AdditionalSettings.Remove(key);
-            }
-        }
 
         /// <summary>Hardware default power limit in Watts detected via NVML or factory calibration.</summary>
         [JsonPropertyOrder(8)]
@@ -107,24 +93,11 @@ namespace PreySense.Core.Configuration
         };
     }
 
-    public sealed class ModeTuningConfig : IJsonOnDeserialized
+    public sealed class ModeTuningConfig
     {
         /// <summary>Preserves unrecognized settings when a newer file is edited by this build.</summary>
         [JsonExtensionData]
         public Dictionary<string, System.Text.Json.JsonElement>? AdditionalSettings { get; set; }
-
-        void IJsonOnDeserialized.OnDeserialized()
-        {
-            if (AdditionalSettings is null) return;
-            foreach (string key in AdditionalSettings.Keys.ToArray())
-            {
-                if (key.Equals("GpuRuntimeLimitWatts", StringComparison.OrdinalIgnoreCase)
-                    || key.Equals("GpuDeltaWatts", StringComparison.OrdinalIgnoreCase)
-                    || key.Equals("GpuDynamicBoostWatts", StringComparison.OrdinalIgnoreCase)
-                    || key.Equals("PlatformPowerOffsetWatts", StringComparison.OrdinalIgnoreCase))
-                    AdditionalSettings.Remove(key);
-            }
-        }
 
         public ModeTuningConfig Clone()
         {

@@ -87,40 +87,6 @@ namespace PreySense.Core.Configuration
         public FanCalibrationConfig Clone() => (FanCalibrationConfig)MemberwiseClone();
     }
 
-    /// <summary>Persisted fan stage: separate CPU/GPU trip °C and boost percentages.</summary>
-    public sealed class FanStageConfig
-    {
-        public int? CpuTempC { get; set; }
-        public int? GpuTempC { get; set; }
-        public int? CpuBoostPercent { get; set; }
-        public int? GpuBoostPercent { get; set; }
-
-        public FanStageConfig() { }
-
-        public FanStageConfig Clone() => (FanStageConfig)MemberwiseClone();
-
-        public FanStageConfig(FanStage stage)
-        {
-            CpuTempC = stage.CpuRiseC;
-            GpuTempC = stage.GpuRiseC;
-            CpuBoostPercent = stage.CpuBoostPercent;
-            GpuBoostPercent = stage.GpuBoostPercent;
-        }
-
-        public FanStage ToFanStage()
-        {
-            var stage = new FanStage
-            {
-                CpuRiseC = CpuTempC ?? FanStage.DisabledTripCelsius,
-                GpuRiseC = GpuTempC ?? FanStage.DisabledTripCelsius,
-                CpuBoostPercent = Math.Clamp(CpuBoostPercent ?? 0, 0, 100),
-                GpuBoostPercent = Math.Clamp(GpuBoostPercent ?? 0, 0, 100)
-            };
-            stage.Normalize();
-            return stage;
-        }
-    }
-
     /// <summary>Persisted dynamic control point for one fan.</summary>
     public sealed class FanPointConfig
     {
@@ -184,30 +150,6 @@ namespace PreySense.Core.Configuration
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public int? NativeCustomGpuCeilingRpm { get; set; }
 
-        private FanStageConfig[]? _stages;
-
-        /// <summary>Legacy stage array retained solely for deserializing and migrating pre-point configurations.</summary>
-        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        public FanStageConfig[]? Stages
-        {
-            get => _stages;
-            set
-            {
-                if (value is not { Length: > 0 }) { _stages = value; return; }
-                int count = Math.Min(value.Length, FanCurveProfile.StageCount);
-                for (int i = 0; i < count - 1; i++)
-                {
-                    var stage = value[i]?.ToFanStage();
-                    if (stage is not null && !stage.HasActiveRise(false) && !stage.HasActiveRise(true))
-                    {
-                        count = i + 1;
-                        break;
-                    }
-                }
-                _stages = value.Length == count ? value : value[..count];
-            }
-        }
-
         public static ModeFanCurveConfig CreateDefaultQuiet() => CreateEmptyModeDefault();
         public static ModeFanCurveConfig CreateDefaultEco() => CreateEmptyModeDefault();
         public static ModeFanCurveConfig CreateDefaultBalanced() => CreateEmptyModeDefault();
@@ -236,8 +178,7 @@ namespace PreySense.Core.Configuration
             NativeFilterEnabled = NativeFilterEnabled,
             NativeStages = NativeStages?.Select(s => s?.Copy()!).ToArray(),
             NativeCustomCpuCeilingRpm = NativeCustomCpuCeilingRpm,
-            NativeCustomGpuCeilingRpm = NativeCustomGpuCeilingRpm,
-            _stages = _stages?.Select(s => s?.Clone()!).ToArray()
+            NativeCustomGpuCeilingRpm = NativeCustomGpuCeilingRpm
         };
     }
 }

@@ -150,7 +150,7 @@ public sealed class FanZeroRpmAnchorTests
 
             File.WriteAllText(path, $$"""
                 {
-                  "SchemaVersion": 3,
+                  "SchemaVersion": 4,
                   "Fans": {
                     "Balanced": {
                       "ControlMode": 2,

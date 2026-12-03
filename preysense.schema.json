@@ -1,7 +1,7 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "PreySense Settings",
-  "description": "Readable PreySense schema version 4 settings. Public v3.1.6 (SchemaVersion 2), v3.2.0 (SchemaVersion 3), and SchemaVersion 1 files are normalized on load. Unsupported future versions and files without a version are rejected without modifying the file. SteamGridDB credentials are DPAPI-protected Base64 values in Games.SteamGridDbApiKeyProtected. Custom themes are not supported.",
+  "description": "Readable PreySense schema version 4 settings. Minimum supported upgrade baseline is public v3.3.3 (SchemaVersion 4). Older schemas (1, 2, 3), future versions, and files without a version are rejected without modifying the file; users on earlier releases should upgrade through v3.3.3 first. SteamGridDB credentials are DPAPI-protected Base64 values in Games.SteamGridDbApiKeyProtected. Custom themes are not supported.",
   "type": "object",
   "required": [
     "SchemaVersion",
@@ -19,7 +19,7 @@
       "type": "integer",
       "const": 4,
       "title": "Settings Format Version",
-      "description": "Must be 4. Public v3.1.6 (SchemaVersion 2), v3.2.0 (SchemaVersion 3), and SchemaVersion 1 files are normalized on load. Future versions and files without a version are rejected without modifying the file. Decrypted API keys are never written to this document."
+      "description": "Must be 4. Minimum supported upgrade baseline is public v3.3.3 (SchemaVersion 4). Older schemas (1, 2, 3), future versions, and files without a version are rejected without modifying the file. Decrypted API keys are never written to this document."
     },
     "Games": {
       "type": "object",

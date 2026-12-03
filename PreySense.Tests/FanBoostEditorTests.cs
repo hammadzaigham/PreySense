@@ -18,9 +18,8 @@ public class FanBoostEditorTests
         FanCurveWindow.ApplyGraphDuties(stages, [1, 2, 3], values, gpu: false);
         foreach (var stage in stages.Skip(1))
         {
-            var saved = new FanStageConfig(stage);
-            Assert.AreEqual(40, saved.CpuBoostPercent);
-            Assert.AreEqual(0, saved.GpuBoostPercent);
+            Assert.AreEqual(40, stage.CpuBoostPercent);
+            Assert.AreEqual(0, stage.GpuBoostPercent);
         }
         Assert.AreEqual(0, stages[0].CpuBoostPercent);
     }

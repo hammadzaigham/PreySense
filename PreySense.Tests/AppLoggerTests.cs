@@ -77,15 +77,11 @@ public class AppLoggerTests
     }
 
     [TestMethod]
-    public void SingleLogFile_AppendsAcrossRestarts_ConsolidatesLegacyLogs_AndTruncatesOnClear()
+    public void SingleLogFile_AppendsAcrossRestarts_AndTruncatesOnClear()
     {
         string dir = CreateTempDir();
         try
         {
-            string legacyDir = Path.Combine(dir, "logs");
-            Directory.CreateDirectory(legacyDir);
-            File.WriteAllText(Path.Combine(legacyDir, "preysense.1.log"), "legacy-archived-entry\n");
-            File.WriteAllText(Path.Combine(legacyDir, "preysense.log"), "legacy-current-entry\n");
             string unrelatedFile = Path.Combine(dir, "preysense.json");
             File.WriteAllText(unrelatedFile, "{}");
 
@@ -97,7 +93,6 @@ public class AppLoggerTests
 
             string activePath = Path.Combine(dir, RollingFileLogger.DefaultLogFileName);
             Assert.IsTrue(File.Exists(activePath));
-            Assert.IsFalse(Directory.Exists(legacyDir), "Legacy logs subdirectory should be removed after consolidation.");
             long sizeAfterSession1 = new FileInfo(activePath).Length;
 
             using (var logger2 = new RollingFileLogger(dir, rateLimitWindow: TimeSpan.Zero))
@@ -106,8 +101,6 @@ public class AppLoggerTests
                 logger2.Flush(TimeSpan.FromSeconds(2));
 
                 string afterReuse = ReadLogText(activePath);
-                Assert.IsTrue(afterReuse.Contains("legacy-archived-entry", StringComparison.Ordinal));
-                Assert.IsTrue(afterReuse.Contains("legacy-current-entry", StringComparison.Ordinal));
                 Assert.IsTrue(afterReuse.Contains("session-1-entry", StringComparison.Ordinal));
                 Assert.IsTrue(afterReuse.Contains("session-2-entry", StringComparison.Ordinal));
                 Assert.IsGreaterThan(sizeAfterSession1, new FileInfo(activePath).Length);

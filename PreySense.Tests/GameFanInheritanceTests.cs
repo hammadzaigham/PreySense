@@ -234,29 +234,6 @@ public class GameFanInheritanceTests
         finally { Cleanup(vm, original); }
     }
 
-    [TestMethod]
-    public void Schema4Migration_GameProfileFanOverride_PreservesMaxCustomAndClearsDefaultAuto()
-    {
-        var root = JsonNode.Parse("""
-        {
-          "SchemaVersion": 3,
-          "Games": {
-            "Profiles": [
-              { "DisplayName": "DefaultAuto", "FanMode": 0 },
-              { "DisplayName": "ExplicitMax", "FanMode": 1 },
-              { "DisplayName": "ExplicitCustom", "FanMode": 2 }
-            ]
-          }
-        }
-        """)!.AsObject();
-
-        ConfigurationMigrations.MigrateToCurrent(root, 3, PreySenseConfig.CurrentSchemaVersion);
-        var profiles = root["Games"]!["Profiles"]!.AsArray();
-        Assert.IsFalse(profiles[0]!["ApplyFanOverride"]!.GetValue<bool>());
-        Assert.IsTrue(profiles[1]!["ApplyFanOverride"]!.GetValue<bool>());
-        Assert.IsTrue(profiles[2]!["ApplyFanOverride"]!.GetValue<bool>());
-    }
-
     private sealed class FailingFanHardware : MockHardwareService, IHardwareService
     {
         public bool FailFanWrites { get; set; }

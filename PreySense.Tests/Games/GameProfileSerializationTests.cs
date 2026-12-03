@@ -16,7 +16,7 @@ public class GameProfileSerializationTests
             string configPath = Path.Combine(dir, "preysense.json");
             const string legacyJson = """
             {
-              "SchemaVersion": 2,
+              "SchemaVersion": 4,
               "Games": {
                 "Enabled": false,
                 "ShowPerformanceModeControl": false,
@@ -74,7 +74,7 @@ public class GameProfileSerializationTests
         {
             string configPath = Path.Combine(dir, "preysense.json");
             File.WriteAllText(configPath, """
-                {"SchemaVersion":2,"Games":{"EnableGameBarIpc":false,"Profiles":[]}}
+                {"SchemaVersion":4,"Games":{"EnableGameBarIpc":false,"Profiles":[]}}
                 """);
             var cfg = new ConfigurationService(configPath).GetCurrent();
             Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, cfg.SchemaVersion);
@@ -169,7 +169,7 @@ public class GameProfileSerializationTests
             string configPath = Path.Combine(dir, "preysense.json");
             File.WriteAllText(configPath, """
             {
-              "SchemaVersion": 2,
+              "SchemaVersion": 4,
               "Games": {
                 "Profiles": [
                   {

@@ -143,23 +143,4 @@ public class EventAndSimpleFanTests
         Assert.AreEqual(72, stages[2].CpuRiseC);
         Assert.AreEqual(FanStage.DisabledTripCelsius, stages[3].CpuRiseC);
     }
-
-    [TestMethod]
-    public void FanStageConfigKeepsCpuAndGpuTempsAndBoostsSeparate()
-    {
-        var runtime = FanCurveProfile.DefaultStages(1)[1];
-        runtime.CpuBoostPercent = 25;
-        runtime.GpuBoostPercent = 45;
-        var stored = new PreySense.Core.Configuration.FanStageConfig(runtime);
-        Assert.AreEqual(runtime.CpuRiseC, stored.CpuTempC);
-        Assert.AreEqual(runtime.GpuRiseC, stored.GpuTempC);
-        Assert.AreEqual(25, stored.CpuBoostPercent);
-        Assert.AreEqual(45, stored.GpuBoostPercent);
-
-        var restored = stored.ToFanStage();
-        Assert.AreEqual(runtime.CpuRiseC, restored.CpuRiseC);
-        Assert.AreEqual(runtime.GpuRiseC, restored.GpuRiseC);
-        Assert.AreEqual(25, restored.CpuBoostPercent);
-        Assert.AreEqual(45, restored.GpuBoostPercent);
-    }
 }

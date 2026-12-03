@@ -65,7 +65,6 @@ namespace PreySense
         private int _minimumLevel = (int)LogLevel.Information;
         private int _disposed;
         private bool _fileSinkDisabled;
-        private bool _legacyLogsConsolidated;
 
         public RollingFileLogger(
             string primaryDirectory,
@@ -394,7 +393,6 @@ namespace PreySense
                     string dir = ActiveDirectory;
                     Directory.CreateDirectory(dir);
                     string path = Path.Combine(dir, DefaultLogFileName);
-                    ConsolidateLegacyLogsOnce(dir, path);
 
                     if (File.Exists(path))
                     {
@@ -507,76 +505,6 @@ namespace PreySense
             {
                 _currentFileBytes = 0;
             }
-        }
-
-        private void ConsolidateLegacyLogsOnce(string dir, string activeLogPath)
-        {
-            if (_legacyLogsConsolidated)
-                return;
-            _legacyLogsConsolidated = true;
-
-            try
-            {
-                var sources = new List<string>();
-                string legacyDir = Path.Combine(dir, "logs");
-                if (Directory.Exists(legacyDir))
-                {
-                    // Collect archived preysense.<n>.log from oldest to newest, then preysense.log.
-                    var numbered = new List<(int Index, string Path)>();
-                    foreach (string file in Directory.EnumerateFiles(legacyDir, "preysense.*.log"))
-                    {
-                        string stem = Path.GetFileNameWithoutExtension(file);
-                        if (stem.Length > "preysense.".Length && int.TryParse(stem.AsSpan("preysense.".Length), out int idx))
-                            numbered.Add((idx, file));
-                    }
-                    numbered.Sort((a, b) => b.Index.CompareTo(a.Index));
-                    foreach (var item in numbered)
-                        sources.Add(item.Path);
-
-                    string legacyCurrent = Path.Combine(legacyDir, DefaultLogFileName);
-                    if (File.Exists(legacyCurrent))
-                        sources.Add(legacyCurrent);
-                }
-
-                // Also consolidate any rotated preysense.<n>.log or debug.log directly in dir.
-                var rootNumbered = new List<(int Index, string Path)>();
-                foreach (string file in Directory.EnumerateFiles(dir, "preysense.*.log"))
-                {
-                    string stem = Path.GetFileNameWithoutExtension(file);
-                    if (stem.Length > "preysense.".Length && int.TryParse(stem.AsSpan("preysense.".Length), out int idx))
-                        rootNumbered.Add((idx, file));
-                }
-                rootNumbered.Sort((a, b) => b.Index.CompareTo(a.Index));
-                foreach (var item in rootNumbered)
-                    sources.Add(item.Path);
-
-                string legacyDebug = Path.Combine(dir, "debug.log");
-                if (File.Exists(legacyDebug))
-                    sources.Add(legacyDebug);
-
-                if (sources.Count == 0)
-                    return;
-
-                using (var target = new FileStream(activeLogPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite))
-                {
-                    foreach (string src in sources)
-                    {
-                        try
-                        {
-                            using (var input = new FileStream(src, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
-                                input.CopyTo(target);
-                            File.Delete(src);
-                        }
-                        catch { }
-                    }
-                }
-
-                if (Directory.Exists(legacyDir) && !Directory.EnumerateFileSystemEntries(legacyDir).Any())
-                {
-                    try { Directory.Delete(legacyDir); } catch { }
-                }
-            }
-            catch { }
         }
 
         private static void TruncateLogFileInDirectory(string directory)

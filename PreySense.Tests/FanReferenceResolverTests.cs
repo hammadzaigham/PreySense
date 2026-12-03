@@ -116,54 +116,6 @@ public class FanReferenceResolverTests
     }
 
     [TestMethod]
-    public void SchemaV3_To_V4_Migration_PreservesNumericBoostRequestsExactly()
-    {
-        string path = Path.Combine(Path.GetTempPath(), $"PreySenseFanMig-{Guid.NewGuid():N}.json");
-        try
-        {
-            File.WriteAllText(path, """
-                {
-                  "SchemaVersion": 3,
-                  "Fans": {
-                    "UseSlider": false,
-                    "CpuMaxRpm": 6400,
-                    "GpuMaxRpm": 6400,
-                    "Balanced": {
-                      "ControlMode": 2,
-                      "UseSlider": true,
-                      "ManualCpuDutyPercent": 35,
-                      "ManualGpuDutyPercent": 45,
-                      "Stages": [
-                        { "CpuTempC": 60, "GpuTempC": 55, "CpuDutyPercent": 30, "GpuDutyPercent": 40 },
-                        { "CpuTempC": 127, "GpuTempC": 127, "CpuDutyPercent": 70, "GpuDutyPercent": 80 }
-                      ]
-                    }
-                  }
-                }
-                """);
-
-            var cfg = new PreySense.Core.Configuration.ConfigurationService(path).GetCurrent();
-            Assert.AreEqual(4, cfg.SchemaVersion);
-            Assert.AreEqual(30, cfg.Fans.Balanced.Stages![0].CpuBoostPercent);
-            Assert.AreEqual(40, cfg.Fans.Balanced.Stages![0].GpuBoostPercent);
-            Assert.AreEqual(70, cfg.Fans.Balanced.Stages![1].CpuBoostPercent);
-            Assert.AreEqual(80, cfg.Fans.Balanced.Stages![1].GpuBoostPercent);
-
-            using var saved = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
-            var fansJson = saved.RootElement.GetProperty("Fans");
-            Assert.IsFalse(fansJson.TryGetProperty("UseSlider", out _));
-            Assert.IsFalse(fansJson.TryGetProperty("CpuMaxRpm", out _));
-            Assert.IsFalse(fansJson.TryGetProperty("GpuMaxRpm", out _));
-            var balancedJson = fansJson.GetProperty("Balanced");
-            Assert.IsFalse(balancedJson.TryGetProperty("UseSlider", out _));
-            Assert.IsFalse(balancedJson.TryGetProperty("ManualCpuDutyPercent", out _));
-            Assert.IsFalse(balancedJson.TryGetProperty("ManualCpuBoostPercent", out _));
-            Assert.IsFalse(balancedJson.GetProperty("Stages")[0].TryGetProperty("CpuDutyPercent", out _));
-        }
-        finally { if (File.Exists(path)) File.Delete(path); }
-    }
-
-    [TestMethod]
     public void WpfFanCurveControl_ClampsDraggedPointsToFactoryReferenceAndMonotonicOrder()
     {
         WpfTestApplication.Invoke(() =>
@@ -292,33 +244,6 @@ public class FanReferenceResolverTests
     }
 
     [TestMethod]
-    public void MigratedCustomCurve_ForcesLinearInterpolationMode()
-    {
-        string path = Path.Combine(Path.GetTempPath(), $"PreySenseFanStepped-{Guid.NewGuid():N}.json");
-        try
-        {
-            File.WriteAllText(path, """
-                {
-                  "SchemaVersion": 3,
-                  "Fans": {
-                    "Balanced": {
-                      "ControlMode": 2,
-                      "Stages": [
-                        { "CpuTempC": 60, "GpuTempC": 60, "CpuDutyPercent": 30, "GpuDutyPercent": 30 },
-                        { "CpuTempC": 127, "GpuTempC": 127, "CpuDutyPercent": 70, "GpuDutyPercent": 70 }
-                      ]
-                    }
-                  }
-                }
-                """);
-
-            var cfg = new PreySense.Core.Configuration.ConfigurationService(path).GetCurrent();
-            Assert.AreEqual((int)FanCurveInterpolationMode.Linear, cfg.Fans.InterpolationMode);
-        }
-        finally { if (File.Exists(path)) File.Delete(path); }
-    }
-
-    [TestMethod]
     public void HardwareResearchCollector_UsesVerifiedWmiConstantsAndModeMapping()
     {
         string repoRoot = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
@@ -418,47 +343,5 @@ public class FanReferenceResolverTests
         Assert.AreEqual(1500, profile.CpuPoints[0].TargetRpm);
         Assert.AreEqual(95, profile.CpuPoints[^1].TempC);
         Assert.AreEqual(5900, profile.CpuPoints[^1].TargetRpm);
-    }
-
-    [TestMethod]
-    public void SchemaV3_To_V4_Migration_HoistsGlobalFanSettingsAndCapsOnlyFirmwarePoints()
-    {
-        string path = Path.Combine(Path.GetTempPath(), $"PreySenseFanGlobalMig-{Guid.NewGuid():N}.json");
-        try
-        {
-            string twelvePoints = string.Join(",", Enumerable.Range(0, 12)
-                .Select(i => $"{{\"TempC\":{40 + i * 5},\"BoostPercent\":{i * 8}}}"));
-            File.WriteAllText(path, $$"""
-                {
-                  "SchemaVersion": 3,
-                  "Fans": {
-                    "UseSlider": true,
-                    "Balanced": {
-                      "ControlMode": 2,
-                      "CustomMethod": 1,
-                      "InterpolationMode": 0,
-                      "HysteresisCelsius": 6,
-                      "DecreaseDelaySeconds": 4,
-                      "CpuPoints": [{{twelvePoints}}],
-                      "GpuPoints": [{{twelvePoints}}],
-                      "UnifiedNativePoints": [{{twelvePoints}}]
-                    }
-                  }
-                }
-                """);
-
-            var cfg = new PreySense.Core.Configuration.ConfigurationService(path).GetCurrent();
-            Assert.AreEqual(1, cfg.Fans.CustomMethod);
-            Assert.AreEqual((int)FanCurveInterpolationMode.Linear, cfg.Fans.InterpolationMode);
-            Assert.AreEqual(6, cfg.Fans.HysteresisCelsius);
-            Assert.AreEqual(4, cfg.Fans.DecreaseDelaySeconds);
-            Assert.IsNotNull(cfg.Fans.Balanced.CpuPoints);
-            Assert.HasCount(12, cfg.Fans.Balanced.CpuPoints);
-            Assert.AreEqual(40, cfg.Fans.Balanced.CpuPoints[0].TempC);
-            Assert.AreEqual(95, cfg.Fans.Balanced.CpuPoints[^1].TempC);
-            Assert.IsNotNull(cfg.Fans.Balanced.UnifiedNativePoints);
-            Assert.HasCount(10, cfg.Fans.Balanced.UnifiedNativePoints);
-        }
-        finally { if (File.Exists(path)) File.Delete(path); }
     }
 }

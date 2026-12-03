@@ -194,7 +194,7 @@ namespace PreySense.Tests
         {
             // Minimal valid JSON containing only SchemaVersion and General
             string minimalJson = @"{
-                ""SchemaVersion"": 2,
+                ""SchemaVersion"": 4,
                 ""General"": {
                     ""Language"": ""zh-CN""
                 }

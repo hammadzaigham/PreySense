@@ -91,7 +91,7 @@ public class ConfigurationPersistenceHardeningTests
     public void OrphanTempFiles_AreRemovedOnConstruct()
     {
         File.WriteAllText(Path.Combine(_dir, ConfigurationService.ConfigFileName + ".deadbeef.tmp"), "{}");
-        File.WriteAllText(_path, """{"SchemaVersion":3}""");
+        File.WriteAllText(_path, """{"SchemaVersion":4}""");
         _ = new ConfigurationService(_path);
         Assert.IsEmpty(Directory.GetFiles(_dir, ConfigurationService.ConfigFileName + ".*.tmp"));
     }
