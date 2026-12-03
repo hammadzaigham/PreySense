@@ -35,14 +35,22 @@ per-SKU thermal-limit tables and no PL1 normalization.
 (`TjMax − TCC_OFFSET`) from MSR `0x1A2` via `CpuProchotReadback`. Field widths
 follow model-specific masks from Linux `intel_tcc.c` / Intel SDM (TCC offset and
 package digital-readout masks are **not** assumed to be universal bits 29:24 /
-22:16). PROCHOT tuning writes are not offered; BIOS-locked registers remain
-readable. On PHN16S-71 with TjMax 105°C and TCC activation 97°C, the immediate
-threshold is `min(95, 97 − 5) = 92°C`.
+22:16). Raptor Lake uses the Tiger Lake `0x3F` offset group; Meteor/Arrow/Lunar/
+Panther Lake fall through to Linux’s default `0x7F` / `0xFF` masks. PROCHOT
+tuning writes are not offered; BIOS lock (`0x1A2` bit 31) and MSR `0xCE`
+programmability do **not** gate reads — a locked BIOS offset is still subtracted.
+Activation outside 50–125 °C is rejected so a misdecoded unknown model cannot
+drive a bogus immediate threshold.
+
+On PHN16S-71 with TjMax 105°C and TCC activation 97°C, the immediate threshold
+is `min(95, 97 − 5) = 92°C`.
 
 When the model mask reports no TCC offset field, activation equals TjMax and the
-immediate ceiling remains `min(95, TjMax − 5)`. The temperature-target MSR is
-refreshed each FanController telemetry cycle and invalidated on tuning apply,
-OEM power-mode changes, AC/DC transitions, and resume.
+immediate ceiling remains `min(95, TjMax − 5)`. Each successful package-thermal
+cycle re-reads `0x1A2` once (no `0xCE`). A last-good cache is used only when that
+read misses; `InvalidateTemperatureTargetCache` clears it on tuning apply, OEM
+power-mode changes, AC/DC transitions, and resume so a stale activation is not
+reused across those events.
 
 ### Smoothing-bypass status mask
 
@@ -87,14 +95,21 @@ closed-loop tachometer validation.
 
 ## Closed-loop physical validation
 
-Closed-loop A/B compares Software ownership under identical curves / power limits
-/ cooling-pad settings and comparable start temperatures, recording tachometer
-RPM churn, fan ramp events, steady-state package temperature, package power,
-sustained performance, and thermal-throttling duration. Synthetic loads are used;
-per-core research and unsafe temperature forcing are out of scope.
+Closed-loop evidence is recorded under `.artifacts/dev/thermal-demand/` and must
+stay distinct from the 170 vs 269 replay scores.
 
-See `.artifacts/dev/thermal-demand/physical-closed-loop-*.md` for session
-results. Keep closed-loop reports distinct from the 170 vs 269 replay scores.
+**Covered on PHN16S-71 (2026-12-03 session):** synthetic multi-thread load under
+firmware Auto with tach correlation; production vs v3.3.4.3-style demand on the
+same live samples — heavy-load temp lag **30 vs 68**, controller churn matched,
+CPU tach churn 0, steady package ~62 °C / ~39 W, internal thermal/critical 0 ms.
+Quiet-desktop tach observation during that capture showed no mild Auto tach
+churn under the production demand path.
+
+**Not yet covered:** dual-binary Software-owned A/B against a published
+v3.3.4.3 portable (quiet browsing / 1T bursts with sleeping dGPU, and sustained
+gaming under Software table ownership). Keep that gap explicit until a portable
+is available; do not treat the Auto-correlated heavy-load lag number as proof of
+both goals.
 
 ## References
 

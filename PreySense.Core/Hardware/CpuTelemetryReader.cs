@@ -241,14 +241,15 @@ public sealed class CpuTelemetryReader : IDisposable
 
             ulong throttleReasons = DecodePackageThrottleReasons(thermalRaw);
 
-            // Refresh 0x1A2 each cycle so OEM/BIOS offset changes after mode/AC/resume are visible.
+            // One 0x1A2 read per successful package cycle (no 0xCE). On miss, keep last-good cache.
+            // InvalidateTemperatureTargetCache() clears that last-good value after mode/AC/resume/tuning.
             if (!_backend.ReadMsr(MSR_TEMPERATURE_TARGET, out ulong readTargetRaw))
                 return (null, throttleReasons, TryGetCachedTjMaxCelsiusUnlocked(), TryGetCachedEffectiveThermalLimitUnlocked());
             _cachedTemperatureTargetRaw = readTargetRaw;
             var masks = _tccTempMasks ??= IntelTccTempMasks.ResolveForCurrentCpu();
 
             int? tjMax = IntelCpuTemperature.DecodeTjMaxCelsius(readTargetRaw);
-            // Read-only activation temperature (TjMax − TCC offset). Works when BIOS-locked; never writes.
+            // Read-only activation (TjMax − TCC offset). BIOS lock / 0xCE programmability do not gate reads.
             int? effectiveLimit = CpuProchotReadback.TryDecode(readTargetRaw, masks)?.ActivationTemperatureCelsius;
             int? pkgTemp = IntelCpuTemperature.DecodePackageTemperature(readTargetRaw, thermalRaw, masks);
             return (pkgTemp, throttleReasons, tjMax, effectiveLimit);

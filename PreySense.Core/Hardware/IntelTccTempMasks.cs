@@ -52,10 +52,11 @@ public readonly record struct IntelTccTempMasks(uint TccOffset, uint DigitalRead
             // Ivy Bridge-X / Haswell-X / Broadwell-X/D / Skylake-X
             0x3E or 0x3F or 0x56 or 0x4F or 0x55 => HaswellX,
 
-            // Broadwell client through Comet/Cannon/Ice/Rocket Lake; Silvermont/Airmont/Tremont; Xeon Phi
+            // Broadwell client through Comet/Cannon/Ice/Rocket Lake; Lakefield; Silvermont/Airmont/Tremont; Xeon Phi
             0x3D or 0x47
                 or 0x4E or 0x5E or 0x8E or 0x9E or 0xA5 or 0xA6 or 0x66
                 or 0x6A or 0x6C or 0x7D or 0x7E or 0x9D or 0xA7
+                or 0x8A
                 or 0x37 or 0x4A or 0x4D or 0x5A or 0x5D or 0x4C or 0x75
                 or 0x86 or 0x96 or 0x9C
                 or 0x57 or 0x85
@@ -73,7 +74,8 @@ public readonly record struct IntelTccTempMasks(uint TccOffset, uint DigitalRead
             // Sapphire / Emerald Rapids
             0x8F or 0xCF => SapphireRapids,
 
-            // Unlisted (Meteor Lake, Arrow Lake, Lunar Lake, …): Linux default recent masks
+            // Unlisted modern client (Meteor/Arrow/Lunar/Panther Lake, …): Linux default
+            // tcc_offset=0x7F (bits 30:24), digital_readout/pkg=0xFF — not in intel_tcc_cpu_ids.
             _ => Default
         };
     }

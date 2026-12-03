@@ -11,6 +11,13 @@ public static class CpuProchotReadback
     public const uint TemperatureTargetMsr = 0x1A2;
     public const ulong LockBit = 1UL << 31;
 
+    /// <summary>
+    /// Accepted TjMax / activation window. Rejects misdecoded future-model widths that would
+    /// otherwise yield absurd effective limits (for example &lt; 50 °C).
+    /// </summary>
+    public const int MinThermalCelsius = 50;
+    public const int MaxThermalCelsius = 125;
+
     public readonly record struct Snapshot(
         int OffsetCelsius,
         int TjMaxCelsius,
@@ -24,17 +31,21 @@ public static class CpuProchotReadback
     /// <summary>
     /// Decodes TjMax and TCC offset using <paramref name="masks"/>.
     /// When <see cref="IntelTccTempMasks.TccOffset"/> is 0, offset is treated as 0 (activation = TjMax).
-    /// Locked (bit 31) does not block decode.
+    /// Locked (bit 31) does not block decode. MSR 0xCE programmability is irrelevant for reads.
     /// </summary>
     public static Snapshot? TryDecode(ulong temperatureTargetRaw, IntelTccTempMasks masks)
     {
         int tjMax = (int)((temperatureTargetRaw >> 16) & 0xFF);
-        if (tjMax is < 40 or > 125) return null;
+        if (tjMax is < MinThermalCelsius or > MaxThermalCelsius) return null;
 
+        // Offset field starts at bit 24; masks are at most 0x7F so BIOS lock (bit 31) is never included.
         int offset = masks.SupportsTccOffset
             ? (int)((temperatureTargetRaw >> 24) & masks.TccOffset)
             : 0;
         if (offset < 0 || offset >= tjMax) return null;
+
+        int activation = tjMax - offset;
+        if (activation is < MinThermalCelsius or > MaxThermalCelsius) return null;
 
         return new Snapshot(
             offset,
