@@ -137,7 +137,7 @@ public sealed class FanCurveProfile
 
     public static List<NativeEcStageConfig> CreateDefaultNativeStages(FactoryFanTable? factory)
     {
-        int editableStages = Math.Max(0, (factory?.Stages.Count ?? 0) - 1);
+        int editableStages = factory is null ? 0 : Math.Min(factory.Stages.Count, factory.Layout.WritableRecordCount);
         var list = new List<NativeEcStageConfig>(editableStages);
         if (factory is not null)
         {

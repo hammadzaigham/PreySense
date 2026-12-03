@@ -396,6 +396,7 @@ public partial class MainWindow
         }
         if (!window.IsVisible) window.Show();
         if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+        if (App.IsCaptureSession) return;
         IntPtr hwnd = new WindowInteropHelper(window).EnsureHandle();
         ShowWindow(hwnd, SwRestore);
         window.Activate();
@@ -408,6 +409,7 @@ public partial class MainWindow
     private static void RequestForegroundFromHotkey(Window window)
     {
         RequestForeground(window);
+        if (App.IsCaptureSession) return;
         IntPtr hwnd = new WindowInteropHelper(window).Handle;
         if (hwnd == IntPtr.Zero) return;
         IntPtr fg = GetForegroundWindow();

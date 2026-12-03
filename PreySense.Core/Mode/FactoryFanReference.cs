@@ -171,6 +171,33 @@ public static class FactoryFanReference
         table = new FactoryFanTable(modeName, wmiMode, variantBit, 0, 0x0800, Array.AsReadOnly(stages));
         return true;
     }
+
+    public static FactoryFanTable CreateCompassTable(byte wmiMode, IReadOnlyList<CompassFanStage>? overrideStages = null)
+    {
+        int slot = CompassFanReference.FactorySlotForMode(wmiMode);
+        var compassStages = overrideStages ?? CompassFanReference.Tables[slot];
+        var stages = compassStages.Select(s => new FactoryFanStage(
+            s.Index,
+            s.TransitionCounter,
+            s.CpuRise,
+            s.CpuFall,
+            s.GpuRise,
+            s.GpuFall,
+            s.CpuTargetRpm,
+            s.GpuTargetRpm,
+            FilterFlagRaw: 0,
+            RawHex: string.Empty)).ToArray();
+        string modeName = wmiMode switch
+        {
+            5 => "Turbo",
+            4 => "Performance",
+            1 => "Balanced",
+            0 => "Quiet",
+            6 => "Eco",
+            _ => "Balanced"
+        };
+        return new FactoryFanTable(modeName, wmiMode, 0, slot, 0x0800, Array.AsReadOnly(stages));
+    }
 }
 
 /// <summary>Original EC row; rising thresholds leave this row for the next stage.</summary>
@@ -198,8 +225,13 @@ public sealed class FactoryFanTable
     public int EcImageOffset { get; }
     public IReadOnlyList<FactoryFanStage> Stages { get; }
 
-    public int EditablePointCapacity => Stages.Count == NativeFanTableLayout.Neo16S.RecordCount
-        ? NativeFanTableLayout.Neo16S.EditableGraphBoundaries : 0;
+    public NativeFanTableLayout Layout => Stages.Count == NativeFanTableLayout.Compass.RecordCount
+        ? NativeFanTableLayout.Compass
+        : Stages.Count == NativeFanTableLayout.Emira.RecordCount
+            ? NativeFanTableLayout.Emira
+            : NativeFanTableLayout.Neo16S;
+
+    public int EditablePointCapacity => Layout.EditableGraphBoundaries;
 
     public int MaxCpuRpm => Stages[^1].CpuTargetRpm;
     public int MaxGpuRpm => Stages[^1].GpuTargetRpm;

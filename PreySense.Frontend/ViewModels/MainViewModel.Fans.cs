@@ -90,10 +90,24 @@ public partial class MainViewModel
                 _hw.TryReadLiveEcFanTable(activeMode, resolved.VariantBit, out var liveTable, out string? liveDetail) &&
                 liveTable is not null)
             {
-                var factoryRef = FactoryFanReference.GetTable(activeMode, resolved.VariantBit);
-                byte[] liveBytes = NativeEcFanTableController.EncodeFactoryTable(liveTable);
-                byte[] factoryBytes = NativeEcFanTableController.EncodeFactoryTable(factoryRef);
-                bool matchesFactory = liveBytes.AsSpan().SequenceEqual(factoryBytes);
+                var factoryRef = resolved.GetTable(activeMode);
+                bool matchesFactory;
+                if (resolved.IsCompass)
+                {
+                    byte[] liveBytes = CompassFanTableCompiler.Compile(
+                        liveTable.Stages.Select(s => new CompassFanStage(
+                            s.Index, s.TransitionCounterRaw, s.CpuRiseC, s.CpuFallC, s.GpuRiseC, s.GpuFallC,
+                            s.CpuTargetRpm, s.GpuTargetRpm)).ToArray());
+                    byte[] factoryBytes = CompassFanTableCompiler.Compile(
+                        CompassFanReference.Tables[CompassFanReference.FactorySlotForMode(activeMode)]);
+                    matchesFactory = liveBytes.AsSpan().SequenceEqual(factoryBytes);
+                }
+                else
+                {
+                    byte[] liveBytes = NativeEcFanTableController.EncodeFactoryTable(liveTable);
+                    byte[] factoryBytes = NativeEcFanTableController.EncodeFactoryTable(factoryRef);
+                    matchesFactory = liveBytes.AsSpan().SequenceEqual(factoryBytes);
+                }
                 _liveTableMatchesFactory = matchesFactory;
                 if (matchesFactory)
                 {
@@ -276,9 +290,42 @@ public partial class MainViewModel
     private byte _nativeEcTableMode = 0xFF;
     private bool _liveTableMatchesFactory = true;
     private string _lastNativeRestoreStatus = "Factory default";
+    private ZgrjSoftwareFanController? _zgrjSoftwareController;
+
+    private ZgrjSoftwareFanController GetZgrjSoftwareController() =>
+        _zgrjSoftwareController ??= new ZgrjSoftwareFanController(new HardwareZgrjTransport(_hw));
+
+    private sealed class HardwareZgrjTransport(IHardwareService hw) : IZgrjFanTableTransport
+    {
+        public bool EnsureAutoFanMode() => hw.SetFanMode(0, 0);
+
+        public bool TryApplyStageTargets(byte wmiMode, System.Collections.Generic.IReadOnlyList<CompassFanStage> stages, out string detail)
+        {
+            byte[] table110 = CompassFanTableCompiler.Compile(stages);
+            return hw.TryApplyNativeEcFanTable(wmiMode, table110, out detail);
+        }
+
+        public bool TryRestoreFactoryTable(byte wmiMode, out string detail) =>
+            hw.TryRestoreNativeEcFactoryTable(wmiMode, 0, out detail);
+    }
 
     private bool TryRestoreFactoryFanTableIfOwned(byte mode)
     {
+        if (_zgrjSoftwareController is { IsTableOwned: true } zgrj)
+        {
+            if (!zgrj.TryReleaseToAutoOrMax(mode, out string zgrjDetail))
+            {
+                _lastNativeRestoreStatus = $"Restore failed: {zgrjDetail}";
+                AppLogger.Error($"ZGRJ Software Custom restoration failed: {zgrjDetail}");
+                return false;
+            }
+            _nativeEcTableApplied = _nativeEcProfileApplied = false;
+            _hybridAbsoluteBaselineActive = false;
+            _nativeEcTableMode = 0xFF;
+            _liveTableMatchesFactory = true;
+            _lastNativeRestoreStatus = "Restored to factory";
+            return true;
+        }
         if (!_nativeEcTableApplied)
             return true;
         if (_nativeEcTableMode != 0xFF && _nativeEcTableMode != mode)
@@ -373,6 +420,11 @@ public partial class MainViewModel
         _hw.IsDirectEcBoostSupported && _hw.IsNativeFanTableSupported
         && GetVerifiedFanHardwareCapabilities() is { AbsoluteRpmSupported: true, HybridAbsoluteSoftwareSupported: true };
 
+    /// <summary>Software Custom regulates absolute RPM via closed-loop ZGRJ native table writes in Auto mode.</summary>
+    public bool IsNativeTableSoftwareSupported =>
+        _hw.IsNativeFanTableSupported
+        && GetVerifiedFanHardwareCapabilities() is { AbsoluteRpmSupported: true, NativeTableSoftwareSupported: true };
+
     public FanCurveProfile LoadFanProfile(byte mode) =>
         FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
     public void SaveFanProfile(byte mode, FanCurveProfile profile)
@@ -453,13 +505,19 @@ public partial class MainViewModel
             {
                 if (!_nativeEcProfileApplied || _nativeEcTableMode != mode)
                 {
+                    _zgrjSoftwareController?.OnEnteredFirmwareCustom();
                     var factory = TryGetFactoryFanTable(mode);
                     if (factory is null)
                     {
                         FanWriteFailed("Firmware fan reference table is unavailable for the active mode.");
                         return;
                     }
-                    if (!NativeEcFanTableController.TryEncodeNativeStages(_runningFanProfile.NativeStages, factory, out byte[] table132, out string? encodeError))
+                    byte[] tableBytes;
+                    string? encodeError;
+                    bool encoded = factory.Layout.RecordCount == CompassFanReference.StageCount
+                        ? CompassFanTableCompiler.TryCompileFromNativeStages(_runningFanProfile.NativeStages, out tableBytes, out encodeError)
+                        : NativeEcFanTableController.TryEncodeNativeStages(_runningFanProfile.NativeStages, factory, out tableBytes, out encodeError);
+                    if (!encoded)
                     {
                         FanWriteFailed($"Firmware fan table validation failed: {encodeError}");
                         return;
@@ -469,7 +527,7 @@ public partial class MainViewModel
                         FanWriteFailed("EC communication failed: could not switch fan control to Auto before applying firmware table.");
                         return;
                     }
-                    if (!_hw.TryApplyNativeEcFanTable(mode, table132, out string applyDetail))
+                    if (!_hw.TryApplyNativeEcFanTable(mode, tableBytes, out string applyDetail))
                     {
                         FanWriteFailed($"Firmware fan table apply failed: {applyDetail}");
                         return;
@@ -510,6 +568,44 @@ public partial class MainViewModel
                 _sentGpuFan = gpuBoost;
                 _autoFanModeApplied = _sentMaxFanMode = false;
                 _fanControllerState = FanControllerState.Following;
+                return;
+            }
+
+            if (IsNativeTableSoftwareSupported && GetVerifiedFanHardwareCapabilities() is { } zgrjCaps)
+            {
+                bool zgrjValid = FanCurveProfile.ValidTemperatures(telemetry.CpuTemp, telemetry.GpuTemp);
+                if (!zgrjValid)
+                {
+                    _fanControllerState = FanControllerState.WaitingForCpuTemperature;
+                    return;
+                }
+                int zgrjGpuTemp = telemetry.GpuTemp is > 0 and <= 125 ? telemetry.GpuTemp : 0;
+                var zgrjResult = GetZgrjSoftwareController().ApplyCurveTick(
+                    mode,
+                    telemetry.CpuTemp,
+                    zgrjGpuTemp,
+                    _runningFanProfile,
+                    _fanFollower,
+                    zgrjCaps,
+                    Environment.TickCount64);
+                if (!zgrjResult.Succeeded)
+                {
+                    FanWriteFailed(zgrjResult.Detail);
+                    return;
+                }
+                _lastFanWriteError = null;
+                _fanControllerState = FanControllerState.Following;
+                _fanOverrideActive = false;
+                _autoFanModeApplied = true;
+                _sentMaxFanMode = false;
+                _sentCpuFan = _sentGpuFan = null;
+                if (zgrjResult.WroteHardware)
+                {
+                    _nativeEcTableApplied = true;
+                    _nativeEcTableMode = mode;
+                    _liveTableMatchesFactory = false;
+                    _lastNativeRestoreStatus = "Software closed-loop table active";
+                }
                 return;
             }
 
@@ -605,6 +701,7 @@ public partial class MainViewModel
                 UpdateFanDemand();
                 return;
             }
+            _zgrjSoftwareController?.OnModeChanged(mode);
             var profile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
             var (gameActive, applyOverride, overrideMode) = GetActiveGameFanOverride();
             if (gameActive && applyOverride)
@@ -630,6 +727,16 @@ public partial class MainViewModel
     {
         lock (_fanControlGate)
         {
+            if (_zgrjSoftwareController is { IsTableOwned: true } zgrj && _nativeEcTableMode != 0xFF)
+            {
+                try { _ = zgrj.OnShutdown(_nativeEcTableMode, out _); }
+                catch (Exception ex) { AppLogger.Log($"Could not restore ZGRJ factory fan table on release: {ex.Message}"); }
+            }
+            else if (_nativeEcTableApplied && _nativeEcTableMode != 0xFF)
+            {
+                try { _ = TryRestoreFactoryFanTableIfOwned(_nativeEcTableMode); }
+                catch (Exception ex) { AppLogger.Log($"Could not restore native EC fan table on release: {ex.Message}"); }
+            }
             if (!_fanOverrideActive) return;
             try
             {

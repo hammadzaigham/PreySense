@@ -274,6 +274,10 @@ public partial class FanCurveWindow : Window
         _profile.CustomMethod != CustomFanControlMethod.NativeEc
         && Vm?.IsSoftwareHybridAbsoluteSupported == true;
 
+    private bool UseAbsoluteSoftwareRpm =>
+        _profile.CustomMethod != CustomFanControlMethod.NativeEc
+        && (Vm?.IsSoftwareHybridAbsoluteSupported == true || Vm?.IsNativeTableSoftwareSupported == true);
+
     internal static (int[] StageIndices, int[] Temperatures, int[] BoostPercents, int LeadInBoost)
         BuildGraph(FanStage[] stages, bool gpu)
     {
@@ -325,31 +329,46 @@ public partial class FanCurveWindow : Window
         else point.CpuTempC = temperature;
     }
 
-    private int SoftwareGraphTarget(FactoryFanTable? table, int temperature, int cooling, bool gpu) =>
-        table is null ? cooling : UseSoftwareHybridAbsolute
-            ? table.EstimateAbsoluteTargetRpm(cooling, gpu)
-            : table.EstimateTargetRpmAtTemperature(temperature, cooling, gpu);
+    private int SoftwareGraphTarget(FactoryFanTable? table, int temperature, int cooling, bool gpu)
+    {
+        if (table is null) return cooling;
+        if (!UseAbsoluteSoftwareRpm)
+            return table.EstimateTargetRpmAtTemperature(temperature, cooling, gpu);
+        var authority = VerifiedFanAuthority;
+        int maxRpm = authority.SelectableMaxRpm(gpu) > 0 ? authority.SelectableMaxRpm(gpu) : table.MaxRpm(gpu);
+        int minRpm = authority.SelectableMinRpm(gpu);
+        return Math.Clamp((int)Math.Round(maxRpm * cooling / 100.0, MidpointRounding.AwayFromZero), minRpm, maxRpm);
+    }
 
-    private int SoftwareLevelFromGraph(FactoryFanTable? table, int temperature, int target) =>
-        table is null ? Math.Clamp(target, 0, 100) : UseSoftwareHybridAbsolute
-            ? NativeLevelForTarget(target, table.MaxRpm(_gpu))
-            : table.EstimateBoostPercentAtTemperature(temperature, target, _gpu);
+    private int SoftwareLevelFromGraph(FactoryFanTable? table, int temperature, int target)
+    {
+        if (table is null) return Math.Clamp(target, 0, 100);
+        if (!UseAbsoluteSoftwareRpm)
+            return table.EstimateBoostPercentAtTemperature(temperature, target, _gpu);
+        var authority = VerifiedFanAuthority;
+        int maxRpm = authority.SelectableMaxRpm(_gpu) > 0 ? authority.SelectableMaxRpm(_gpu) : table.MaxRpm(_gpu);
+        return NativeLevelForTarget(target, maxRpm);
+    }
 
     private void SyncCurve()
     {
         int previousIndex = Curve.SelectedIndex;
         var table = ActiveFactoryTable;
-        _softwarePoints = _profile.SoftwareCoolingPoints ?? _profile.CreateSoftwareCoolingDraft(table, UseSoftwareHybridAbsolute);
+        _softwarePoints = _profile.SoftwareCoolingPoints ?? _profile.CreateSoftwareCoolingDraft(table, UseAbsoluteSoftwareRpm);
         _temperatureLabels = _softwarePoints.Select(point => SoftwareTemperature(point, _gpu)).ToArray();
         _graphValues = _softwarePoints.Select((point, index) =>
             SoftwareGraphTarget(table, _temperatureLabels[index], point.CoolingPercent, _gpu)).ToArray();
         Curve.UseRpmMode = table is not null;
         Curve.RestrictBelowFactory = false;
-        Curve.MinYValue = 0;
+        var authority = VerifiedFanAuthority;
+        int minRpm = UseAbsoluteSoftwareRpm ? authority.SelectableMinRpm(_gpu) : 0;
+        Curve.MinYValue = minRpm;
         Curve.IsLinearCurve = true;
         if (table is not null)
         {
-            int maxRpm = table.MaxRpm(_gpu);
+            int maxRpm = UseAbsoluteSoftwareRpm && authority.SelectableMaxRpm(_gpu) > 0
+                ? authority.SelectableMaxRpm(_gpu)
+                : table.MaxRpm(_gpu);
             var factoryTemperatures = new List<int>();
             var factoryTargets = new List<int>();
             for (int i = 1; i <= table.LastNormalStageIndex(); i++)
@@ -372,16 +391,16 @@ public partial class FanCurveWindow : Window
             Curve.LeadInFactoryRpm = null;
             Curve.MaxEditableYValue = 0;
         }
-        Curve.RpmEvaluator = table is not null && !UseSoftwareHybridAbsolute
+        Curve.RpmEvaluator = table is not null && !UseAbsoluteSoftwareRpm
             ? temperature => table.EstimateTargetRpmAtTemperature(temperature,
                 FanCurveFollower.EvaluateCoolingDemandAtTemperature(_softwarePoints, temperature, _gpu), _gpu)
             : null;
         Curve.Temperatures = _temperatureLabels;
         Curve.Values = _graphValues;
         Curve.BoostValues = _softwarePoints.Select(point => point.CoolingPercent).ToArray();
-        Curve.LeadInDuty = table is not null && !UseSoftwareHybridAbsolute
+        Curve.LeadInDuty = table is not null && !UseAbsoluteSoftwareRpm
             ? table.FactoryTargetRpm(0, _gpu)
-            : 0;
+            : minRpm;
         Curve.SelectedIndex = previousIndex >= 0 && previousIndex < _softwarePoints.Count
             ? previousIndex : (_softwarePoints.Count > 0 ? 0 : -1);
         Curve.InvalidateVisual();
@@ -700,10 +719,14 @@ public partial class FanCurveWindow : Window
         {
             if (vm.IsNativeFanTableSupported && profile.ControlMode == FanControlMode.Custom &&
                 profile.CustomMethod == CustomFanControlMethod.NativeEc &&
-                vm.TryGetFactoryFanTable(mode) is { } factory &&
-                !NativeEcFanTableController.TryEncodeNativeStages(profile.NativeStages, factory, out _, out string? validationError))
+                vm.TryGetFactoryFanTable(mode) is { } factory)
             {
-                throw new InvalidOperationException($"Firmware fan table validation failed: {validationError}");
+                string? validationError;
+                bool valid = factory.Layout.RecordCount == CompassFanReference.StageCount
+                    ? CompassFanTableCompiler.TryCompileFromNativeStages(profile.NativeStages, out _, out validationError)
+                    : NativeEcFanTableController.TryEncodeNativeStages(profile.NativeStages, factory, out _, out validationError);
+                if (!valid)
+                    throw new InvalidOperationException($"Firmware fan table validation failed: {validationError}");
             }
         }
         await System.Threading.Tasks.Task.Run(() =>

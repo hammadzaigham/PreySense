@@ -12,6 +12,7 @@ namespace PreySense.Frontend.Views;
 public partial class NativeEcStageEditorWindow : Window
 {
     private readonly FactoryFanTable? _factory;
+    private readonly FanControlAuthority? _authority;
     private readonly Func<int?> _activeStageProvider;
     private readonly List<NativeEcStageConfig> _stages;
     private readonly DispatcherTimer? _activeStageTimer;
@@ -23,10 +24,12 @@ public partial class NativeEcStageEditorWindow : Window
     public NativeEcStageEditorWindow(
         IEnumerable<NativeEcStageConfig> stages,
         FactoryFanTable? factory,
-        Func<int?>? activeStageProvider = null)
+        Func<int?>? activeStageProvider = null,
+        FanControlAuthority? authority = null)
     {
         InitializeComponent();
         _factory = factory;
+        _authority = authority;
         _activeStageProvider = activeStageProvider ?? (() => null);
         _stages = stages.Select(s => s.Copy()).ToList();
         if (activeStageProvider is not null)
@@ -103,8 +106,8 @@ public partial class NativeEcStageEditorWindow : Window
     {
         if (index < 0 || index >= _stages.Count) return;
         var s = _stages[index];
-        int baseMaxCpu = _factory?.MaxCpuRpm ?? 6800;
-        int baseMaxGpu = _factory?.MaxGpuRpm ?? 6400;
+        int baseMaxCpu = _authority is { SelectableMaxCpuRpm: > 0 } authCpu ? authCpu.SelectableMaxCpuRpm : _factory?.MaxCpuRpm ?? 6800;
+        int baseMaxGpu = _authority is { SelectableMaxGpuRpm: > 0 } authGpu ? authGpu.SelectableMaxGpuRpm : _factory?.MaxGpuRpm ?? 6400;
         int maxCpu = Math.Max(baseMaxCpu, s.CpuTargetRpm);
         int maxGpu = Math.Max(baseMaxGpu, s.GpuTargetRpm);
         NativeCpuRiseRow.Value = Math.Clamp(s.CpuRiseC, 0, 127);
@@ -181,7 +184,7 @@ public partial class NativeEcStageEditorWindow : Window
 
     private void AlignStageFilter(int index)
     {
-        if (_factory is { } factory)
+        if (_factory is { } factory && factory.Layout.HasStageFilter)
         {
             var stage = _stages[index];
             stage.FilterEnabled = NativeEcFanTableController.ResolveFactoryAlignedFilter(

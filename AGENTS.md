@@ -7,6 +7,7 @@
 - Use relevant skills and subagents selectively.
 - Preserve other agents' work and coordinate shared-file ownership.
 - Remove obsolete code and development-only compatibility. Base migration requirements on publicly released versions.
+- **Experimental Hardware Support Policy**: Deliver feature-complete support wherever verified firmware semantics support it; qualify hardware by verified hardware + EC firmware-family semantics rather than brittle single BIOS-version string gates (while keeping unqualified hardware read-only/safely gated); and require comprehensive integrated regression testing before shipping.
 - Commit with the repository owner's configured Git identity; never add automated AI-agent branding or co-author trailers (`Co-authored-by`, `Made-with`, etc.) in owner-directed commits.
 
 ## Architecture
@@ -74,10 +75,12 @@
 - Batch edits. Run `--filter` targeted tests during development and `dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --blame-hang-timeout 15s` after integration; do not repeat full audits or benchmarks for unrelated edits.
 - **Test Categories & Isolation**: Use `[TestCategory("UI")]` for WPF window/control tests, `[TestCategory("Hardware")]` for opt-in physical hardware tests, and `[DoNotParallelize]` for tests mutating process-wide singletons (`ConfigurationService.Instance`, `UpdateCheckService`).
 - **WPF Test Lifecycle**: Use `WpfTestApplication.Invoke` for lightweight WPF element tests and isolate full `PreySense.Frontend.App` resource tests in child `dotnet vstest` processes. Guard production UI/modal/dispatcher calls with `Application.Current is App` and `ReferenceEquals(_dispatcher, app.Dispatcher)`, and always dispose `MainViewModel` and close windows in `finally`.
+- Use `.\test_tools\Run.ps1 -SmokeTest` for lightweight, non-disruptive default smoke verification (without repeated visible window flashing or capturing every window); use `-Full` only when full interactive/visible-window navigation and lifecycle verification is required.
+- Use the unified screenshot runner (`.\test_tools\Capture-Screenshots.ps1`) for application screenshots, keeping non-disruptive defaults (background `PrintWindow` (`PW_RENDERFULLCONTENT`) with `PREYSENSE_CAPTURE_SESSION=1` and a `WinSta0\Default` desktop bridge without stealing focus, moving the mouse, or disrupting the user's desktop; optional `-AllowForegroundFallback` only if live DWM Glass backdrop blur is required). Do not rediscover UI navigation, write temporary capture scripts or manually manipulate the desktop when an existing capture scenario is available. If a scenario fails, fix the reusable tooling rather than creating a one-off workaround.
+- Use the shared process-management helper in `test_tools/` for builds, screenshots, and smoke tests: never modify or delete anything under `D:\Applications\PreySense`, automatically detect and gracefully close running PreySense instances when needed (waiting for shutdown and hardware restoration; force-kill only as a last resort), reuse an existing instance when appropriate or launch the dev executable, and freely modify/reset dev configurations without restoring the previous app session (hardware restoration remains required).
 - Use test_tools/UiAutomation.ps1 for elevated runtime verification.
 - Distinguish fixture, automated and live hardware results.
 - Never claim unperformed tests passed.
-- Preserve production configuration when publishing validation builds.
 
 ## Release
 

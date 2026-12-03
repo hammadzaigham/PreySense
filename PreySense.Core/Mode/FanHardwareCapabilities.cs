@@ -111,10 +111,14 @@ public sealed record FanHardwareCapabilities
     public int SelectableMinRpm(bool gpu) =>
         ZeroRpmSupported ? 0 : (gpu ? MinContinuousGpuRpm : MinContinuousCpuRpm) ?? 0;
 
-    public FanHardwareCapabilities ForFactoryTable(FactoryFanTable table) =>
-        MaxCpuRpm == table.MaxCpuRpm && MaxGpuRpm == table.MaxGpuRpm
+    public FanHardwareCapabilities ForFactoryTable(FactoryFanTable table)
+    {
+        if (!table.Layout.HasTerminalCustomCeiling)
+            return this;
+        return MaxCpuRpm == table.MaxCpuRpm && MaxGpuRpm == table.MaxGpuRpm
             ? this
             : this with { MaxCpuRpm = table.MaxCpuRpm, MaxGpuRpm = table.MaxGpuRpm };
+    }
 
     public int SelectableMaxRpm(bool gpu) => gpu ? MaxGpuRpm : MaxCpuRpm;
 }

@@ -18,9 +18,13 @@ namespace PreySense.Frontend
         private static CancellationTokenSource? _startupBackgroundCts;
         private static volatile bool _exiting;
         private static bool _ownsSingleInstanceMutex;
+        private IDisposable? _captureAutoHideScope;
         private bool _startupCompleted;
         private bool _gpuPowerDiagnosticOnly;
         private const string SingleInstanceMutexName = "PreySenseApp_Unique_System_Mutex_999";
+
+        internal static bool IsCaptureSession { get; } =
+            string.Equals(Environment.GetEnvironmentVariable("PREYSENSE_CAPTURE_SESSION"), "1", StringComparison.Ordinal);
 
         public App()
         {
@@ -142,6 +146,8 @@ namespace PreySense.Frontend
         {
             base.OnStartup(e);
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            if (IsCaptureSession)
+                _captureAutoHideScope ??= Services.AutoHideScope.Enter();
             Deactivated += (_, _) =>
             {
                 if (MainWindow is MainWindow mainWindow) mainWindow.QueueAutoHide();
@@ -274,6 +280,8 @@ namespace PreySense.Frontend
                 try { _showAppThread?.Join(250); } catch { }
                 _startupBackgroundCts?.Dispose();
                 _startupBackgroundCts = null;
+                _captureAutoHideScope?.Dispose();
+                _captureAutoHideScope = null;
                 _showAppEvent?.Dispose();
                 if (_ownsSingleInstanceMutex) _singleInstanceMutex?.ReleaseMutex();
                 _singleInstanceMutex?.Dispose();

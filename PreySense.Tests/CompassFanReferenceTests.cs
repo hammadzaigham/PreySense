@@ -137,7 +137,7 @@ public class CompassFanReferenceTests
     {
         var identity = new FanReferenceIdentity(model, bios, ec);
         Assert.AreEqual(expected, CompassFanReference.Matches(identity));
-        Assert.IsFalse(FanReferenceResolver.Resolve(identity).HasVerifiedReference);
+        Assert.AreEqual(expected, FanReferenceResolver.Resolve(identity).HasVerifiedReference);
         if (expected)
         {
             var caps = FanHardwareCapabilities.TryGetVerified(identity);

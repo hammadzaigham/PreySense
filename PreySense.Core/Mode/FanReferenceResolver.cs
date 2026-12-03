@@ -32,7 +32,8 @@ public sealed class FanReferenceResolution
         int variantBit,
         FanVariantSource variantSource,
         FanReferenceIdentity? identity = null,
-        string? variantDetail = null)
+        string? variantDetail = null,
+        bool isCompass = false)
     {
         HasVerifiedReference = hasVerifiedReference;
         ReferenceSource = referenceSource;
@@ -40,24 +41,36 @@ public sealed class FanReferenceResolution
         VariantSource = variantSource;
         Identity = identity;
         VariantDetail = variantDetail;
+        IsCompass = isCompass;
     }
 
     public bool HasVerifiedReference { get; }
     public string ReferenceSource { get; }
     public int VariantBit { get; }
     public FanVariantSource VariantSource { get; }
-    public bool IsVariantAssumed => HasVerifiedReference && VariantSource == FanVariantSource.AssumedDefaultVariant0;
+    public bool IsVariantAssumed => HasVerifiedReference && !IsCompass && VariantSource == FanVariantSource.AssumedDefaultVariant0;
     public FanReferenceIdentity? Identity { get; }
     public string? VariantDetail { get; }
+    public bool IsCompass { get; }
 
-    public int? FirmwareMaxCpuRpm => HasVerifiedReference ? FactoryFanReference.GetTable(1, VariantBit).MaxCpuRpm : null;
-    public int? FirmwareMaxGpuRpm => HasVerifiedReference ? FactoryFanReference.GetTable(1, VariantBit).MaxGpuRpm : null;
+    public int? FirmwareMaxCpuRpm => !HasVerifiedReference
+        ? null
+        : IsCompass
+            ? FanHardwareCapabilities.Phn1671Ec105.MaxCpuRpm
+            : FactoryFanReference.GetTable(1, VariantBit).MaxCpuRpm;
+    public int? FirmwareMaxGpuRpm => !HasVerifiedReference
+        ? null
+        : IsCompass
+            ? FanHardwareCapabilities.Phn1671Ec105.MaxGpuRpm
+            : FactoryFanReference.GetTable(1, VariantBit).MaxGpuRpm;
 
     public FactoryFanTable? TryGetTable(byte mode) =>
-        HasVerifiedReference ? FactoryFanReference.GetTable(mode, VariantBit) : null;
+        !HasVerifiedReference ? null : GetTable(mode, VariantBit);
 
     public FactoryFanTable GetTable(byte mode, int? variantBit = null) =>
-        FactoryFanReference.GetTable(mode, variantBit ?? VariantBit);
+        IsCompass
+            ? FactoryFanReference.CreateCompassTable(mode)
+            : FactoryFanReference.GetTable(mode, variantBit ?? VariantBit);
 
     /// <summary>Unknown state: range across every reachable normal factory stage.</summary>
     public FanRpmEstimate EstimateRange(byte mode, int percent, bool gpu = false, int? variantBit = null)
@@ -129,6 +142,17 @@ public static class FanReferenceResolver
         int? directEcVariantBit = null,
         string? directEcDetail = null)
     {
+        if (CompassFanReference.Matches(identity))
+        {
+            return new(
+                hasVerifiedReference: true,
+                referenceSource: $"Predator PHN16-71 (ZGRJ EC {identity!.EcVersion!.Trim()})",
+                variantBit: 0,
+                variantSource: FanVariantSource.None,
+                identity: identity,
+                isCompass: true);
+        }
+
         if (identity is null || string.IsNullOrWhiteSpace(identity.Model) ||
             !identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase))
         {
