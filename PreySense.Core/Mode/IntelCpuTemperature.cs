@@ -51,7 +51,9 @@ public static class IntelCpuTemperature
         int? effectiveThermalLimitC,
         int defaultCeilingC = SoftwareCpuTempFilter.DefaultImmediateRawTempC)
     {
-        if (effectiveThermalLimitC is int limit && limit is >= 50 and <= 125)
+        // Lower bound 70 °C: a misdecoded 0x7F offset (e.g. bit 30 under Default) must not
+        // push immediate raw tracking into everyday temperatures.
+        if (effectiveThermalLimitC is int limit && limit is >= 70 and <= 125)
             return Math.Min(defaultCeilingC, limit - ImmediateRawOffsetFromLimitC);
         return defaultCeilingC;
     }

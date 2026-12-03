@@ -256,12 +256,15 @@ namespace PreySense.Gpu
             bool Wants(TelemetryMetrics metric) => (requested & metric) != 0;
             if (!Wants(TelemetryMetrics.Gpu)) return default;
             int? displayPower = PreySense.Helpers.DeviceHelper.GetDisplayDevicePowerState("VEN_10DE");
+            // DEVICE_POWER_STATE: 1=D0, 2..4=D1..D3. 0 (Unspecified) is normalized to null by DeviceHelper.
             if (displayPower != 1)
             {
                 NvmlHelper.Shutdown();
                 return new Metrics(
                     false, null, null, null, null, null, null, null, null,
-                    SensorSupply: displayPower is int ? GpuSensorSupply.ConfirmedAsleep : GpuSensorSupply.Unknown);
+                    SensorSupply: displayPower is >= 2 and <= 4
+                        ? GpuSensorSupply.ConfirmedAsleep
+                        : GpuSensorSupply.Unknown);
             }
             if (!Wants(TelemetryMetrics.GpuUsage | TelemetryMetrics.GpuActiveClock | TelemetryMetrics.GpuPower | TelemetryMetrics.GpuMemory | TelemetryMetrics.GpuMemoryClock | TelemetryMetrics.GpuThrottleReasons | TelemetryMetrics.GpuPowerLimit))
                 NvmlHelper.Shutdown();

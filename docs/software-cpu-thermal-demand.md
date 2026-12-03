@@ -69,15 +69,21 @@ unchanged.
 | Confirmed non-D0 | CPU-only shared position |
 | Idle D0 sensor suppression (`NvidiaGpuControl`, no user client) | CPU-only (not a sensor failure) |
 | Missing GPU °C while D0/unknown | Conservative CPU→GPU fallback |
-| Active GPU missing temperature | 5 s grace (recheck passive power), then Auto if unresolved |
+| Active GPU missing temperature | 5 s grace (recheck passive power D1–D3 only), then Auto if unresolved |
+
+Passive `CM_POWER_DATA` value `0` (PowerDeviceUnspecified) is treated as unknown,
+never as confirmed sleep. Only states `2..4` (D1–D3) map to asleep.
 
 ## Missing CPU temperature
 
 Software keeps the last valid package reading for a 3 s grace window without
-**reducing** cooling demand; healthy GPU telemetry may still raise demand. After
-grace, Software restores factory Auto only when table/Auto handoff is confirmed.
-Reclaim requires **three consecutive** fresh valid control samples; EMA and
-follower state reset from fresh telemetry.
+**reducing** cooling demand (EMA fall frozen; demand floor on standard and ZGRJ
+paths); healthy GPU telemetry may still raise demand. After grace, Software
+restores factory Auto only when table/Auto handoff is confirmed; failed handoffs
+retry on a 4 s backoff while remaining `WriteFailed`. Reclaim requires **three
+consecutive** fresh samples with valid CPU **and** non-`ActiveSensorFailed` GPU
+policy (checked before grace conversion) so a persistent GPU fault cannot flap
+Auto ↔ Software. EMA and follower state reset from fresh telemetry.
 
 ## Trace replay scoring (not closed-loop)
 

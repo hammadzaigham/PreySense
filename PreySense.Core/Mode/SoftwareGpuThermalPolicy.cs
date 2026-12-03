@@ -47,7 +47,7 @@ public static class SoftwareGpuThermalPolicyResolver
         if (sensorSupply == GpuSensorSupply.IdleSuppressed)
             return SoftwareGpuThermalPolicy.ExcludeAsleep;
 
-        if (gpuTemperatureC is > 0 and <= 125 || sensorSupply == GpuSensorSupply.Measured)
+        if (gpuTemperatureC is > 0 and <= 125)
             return SoftwareGpuThermalPolicy.UseMeasuredTemperature;
 
         if (sensorSupply == GpuSensorSupply.ActiveMissingTemperature)

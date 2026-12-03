@@ -72,7 +72,8 @@ public sealed class SoftwareCpuTempFilter
         int? rawCpuTempC,
         float? packagePowerWatts,
         long nowMs,
-        SoftwareCpuThermalHints hints)
+        SoftwareCpuThermalHints hints,
+        bool freezeFalling = false)
     {
         if (rawCpuTempC is not int raw || raw <= 0 || raw > 125)
             return _smoothedTempC.HasValue ? (int)Math.Round(_smoothedTempC.Value) : 0;
@@ -81,11 +82,19 @@ public sealed class SoftwareCpuTempFilter
             hints.EffectiveThermalLimitC, _defaultImmediateRawTempC);
         bool immediateZone = hints.ActiveThermalStatus || raw >= immediateRawTempC;
 
-        if (!_smoothedTempC.HasValue || _lastTimestampMs <= 0 || nowMs <= _lastTimestampMs)
+        if (!_smoothedTempC.HasValue || _lastTimestampMs <= 0)
         {
             _smoothedTempC = raw;
             _lastTimestampMs = nowMs;
             return raw;
+        }
+
+        // Duplicate / non-advancing timestamps must not reseeds the EMA to raw.
+        if (nowMs <= _lastTimestampMs)
+        {
+            if (immediateZone && raw > _smoothedTempC.Value)
+                _smoothedTempC = raw;
+            return (int)Math.Round(_smoothedTempC.Value);
         }
 
         bool rising = raw > _smoothedTempC.Value;
@@ -96,6 +105,13 @@ public sealed class SoftwareCpuTempFilter
             _smoothedTempC = raw;
             _lastTimestampMs = nowMs;
             return raw;
+        }
+
+        // CPU last-valid grace: hold smoothed demand (no falling decay); still allow rises.
+        if (freezeFalling && !rising)
+        {
+            _lastTimestampMs = nowMs;
+            return (int)Math.Round(_smoothedTempC.Value);
         }
 
         double dtSec = Math.Clamp((nowMs - _lastTimestampMs) / 1000.0, 0.0, 30.0);
