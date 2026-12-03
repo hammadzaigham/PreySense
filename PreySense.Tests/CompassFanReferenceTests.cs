@@ -6,6 +6,19 @@ namespace PreySense.Tests;
 public class CompassFanReferenceTests
 {
     [TestMethod]
+    [DataRow(0, 0, 43, 61)]
+    [DataRow(17, 43, 43, 61)]
+    [DataRow(24, 61, 60, 61)]
+    [DataRow(50, 127, 127, 127)]
+    [DataRow(100, 255, 254, 254)]
+    public void OemCustomEntryAndUpdatesUseDifferentOutputArithmetic(int percent, int entry, int cpu, int gpu)
+    {
+        Assert.AreEqual(entry, (int)CompassFanOemOutput.EnterCustom(percent));
+        Assert.AreEqual(cpu, (int)CompassFanOemOutput.UpdateCustom(percent, gpu: false));
+        Assert.AreEqual(gpu, (int)CompassFanOemOutput.UpdateCustom(percent, gpu: true));
+    }
+
+    [TestMethod]
     [DataRow(0, 15, 20, 0, 0, 1)]
     [DataRow(0, 10, 58, 0, 0, 1)]
     [DataRow(1, 55, 30, 9, 0, 1)]
@@ -123,6 +136,20 @@ public class CompassFanReferenceTests
         Assert.AreEqual(expected, CompassFanReference.Matches(identity));
         Assert.IsFalse(FanReferenceResolver.Resolve(identity).HasVerifiedReference);
         Assert.IsNull(FanHardwareCapabilities.TryGetVerified(identity));
+        Assert.AreEqual(FanControlAuthority.None, FanControlAuthority.Resolve(identity));
+    }
+
+    [TestMethod]
+    public void OfflineCompassLayoutHasNoWritableBoundariesOrTerminalCeiling()
+    {
+        var layout = NativeFanTableLayout.Compass;
+        Assert.AreEqual(110, layout.RecordCount * layout.RecordSize);
+        Assert.IsTrue(layout.IndependentStages);
+        Assert.IsFalse(layout.HasStageFilter);
+        Assert.IsFalse(layout.HasTerminalCustomCeiling);
+        Assert.AreEqual(0, layout.EditableGraphBoundaries);
+        Assert.AreEqual(10, NativeFanTableLayout.Neo16S.EditableGraphBoundaries);
+        Assert.AreEqual(0, NativeFanTableLayout.Emira.EditableGraphBoundaries);
     }
 
     [TestMethod]

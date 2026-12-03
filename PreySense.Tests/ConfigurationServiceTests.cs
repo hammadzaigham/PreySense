@@ -33,6 +33,41 @@ namespace PreySense.Tests
         }
 
         [TestMethod]
+        public void SeparatePortableFoldersKeepGameFanOverridesIsolated()
+        {
+            var experimentalDirectory = Path.Combine(_testDir, "experimental");
+            Directory.CreateDirectory(experimentalDirectory);
+            var experimentalConfig = Path.Combine(experimentalDirectory, ConfigurationService.ConfigFileName);
+            using var stable = new ConfigurationService(_testConfigPath);
+            using var experimental = new ConfigurationService(experimentalConfig);
+            var stableConfig = stable.GetCurrent();
+            stableConfig.Games.Profiles.Add(new()
+            {
+                DisplayName = "Stable game",
+                ExecutablePath = @"C:\Games\Stable\game.exe",
+                ApplyFanOverride = true,
+                FanMode = Mode.FanControlMode.Custom,
+            });
+            stable.Save(stableConfig);
+            var original = File.ReadAllBytes(_testConfigPath);
+
+            var experimentalConfigDraft = experimental.GetCurrent();
+            Assert.HasCount(0, experimentalConfigDraft.Games.Profiles);
+            experimentalConfigDraft.Games.Profiles.Add(new()
+            {
+                DisplayName = "Experimental game",
+                ExecutablePath = @"C:\Games\Experimental\game.exe",
+                ApplyFanOverride = true,
+                FanMode = Mode.FanControlMode.Max,
+            });
+            experimental.Save(experimentalConfigDraft);
+
+            CollectionAssert.AreEqual(original, File.ReadAllBytes(_testConfigPath));
+            Assert.AreEqual(Mode.FanControlMode.Custom, stable.Reload().Games.Profiles.Single().FanMode);
+            Assert.AreEqual(Mode.FanControlMode.Max, experimental.Reload().Games.Profiles.Single().FanMode);
+        }
+
+        [TestMethod]
         public void RemovedOverlayMetrics_AreClearedWithoutLegacyRemap()
         {
             var service = new ConfigurationService(_testConfigPath);
