@@ -20,7 +20,7 @@ SchemaVersion **4** changes relative to public v3.2.0 / v3.3.0:
 SchemaVersion **3** changes relative to public v3.1.6:
 
 - SteamGridDB API keys are sealed with Windows DPAPI into `Games.SteamGridDbApiKeyProtected` (never written as plaintext).
-- Unreleased `CustomTheme` objects are discarded. Overlay themes `"Custom"` and `"AMOLED"` become `"Dark"` (true-black).
+- Unreleased `CustomTheme` objects are discarded. Unsupported overlay theme values fall back to `"MatchApplication"`.
 - Built-in theme selections are preserved as written. Dark is not remapped to Charcoal. Charcoal remains an ordinary selectable theme.
 - Expanded application and overlay theme catalogs, game favorites/store metadata, and related fields are part of the current format rather than historical migration steps.
 

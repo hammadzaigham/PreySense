@@ -27,15 +27,17 @@ namespace PreySense.Core.Configuration
     {
         public override OverlayTheme Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
-            if (reader.TokenType == JsonTokenType.Number && reader.TryGetInt32(out int numeric))
-                return Enum.IsDefined((OverlayTheme)numeric) ? (OverlayTheme)numeric : OverlayTheme.Dark;
+            if (reader.TokenType == JsonTokenType.Number &&
+                reader.TryGetInt32(out int numeric) && Enum.IsDefined((OverlayTheme)numeric))
+                return (OverlayTheme)numeric;
 
-            string? raw = reader.GetString();
-            if (string.IsNullOrWhiteSpace(raw) ||
-                raw.Equals("Custom", StringComparison.OrdinalIgnoreCase) ||
-                raw.Equals("AMOLED", StringComparison.OrdinalIgnoreCase))
-                return OverlayTheme.Dark;
-            return Enum.TryParse<OverlayTheme>(raw, ignoreCase: true, out var parsed) ? parsed : OverlayTheme.Dark;
+            if (reader.TokenType == JsonTokenType.String &&
+                reader.GetString() is { } raw && !raw.Contains(',') &&
+                Enum.TryParse<OverlayTheme>(raw, ignoreCase: true, out var parsed) && Enum.IsDefined(parsed))
+                return parsed;
+
+            reader.Skip();
+            return OverlayTheme.MatchApplication;
         }
 
         public override void Write(Utf8JsonWriter writer, OverlayTheme value, JsonSerializerOptions options) =>
@@ -93,7 +95,7 @@ namespace PreySense.Core.Configuration
         public int TextAlphaPercent { get; set; } = 100;
 
         // Advanced appearance settings are intentionally JSON-only.
-        // Defaults match OverlayTheme.Dark (ApplyTheme) so a fresh config is consistent.
+        // Match Application supplies its palette at render time.
         public string BackgroundColorHex { get; set; } = "#000000";
         public string CpuTextColorHex { get; set; } = "#F5F5F7";
         public string GpuTextColorHex { get; set; } = "#F5F5F7";

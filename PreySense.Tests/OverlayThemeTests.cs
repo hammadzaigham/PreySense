@@ -23,6 +23,31 @@ public class OverlayThemeTests
     }
 
     [TestMethod]
+    [DataRow("\"unknown\"")]
+    [DataRow("\"99\"")]
+    [DataRow("\"Dark, Light\"")]
+    [DataRow("99")]
+    [DataRow("2147483648")]
+    [DataRow("null")]
+    [DataRow("{}")]
+    public void UnsupportedTheme_FallsBackWithoutDroppingOtherSettings(string theme)
+    {
+        var overlay = JsonSerializer.Deserialize<OverlayConfig>($"{{\"Theme\":{theme},\"ScalePercent\":125}}")!;
+        Assert.AreEqual(OverlayTheme.MatchApplication, overlay.Theme);
+        Assert.AreEqual(125, overlay.ScalePercent);
+    }
+
+    [TestMethod]
+    public void SupportedThemes_RoundTripByNameAndNumericValue()
+    {
+        foreach (var theme in Enum.GetValues<OverlayTheme>())
+        {
+            Assert.AreEqual(theme, JsonSerializer.Deserialize<OverlayTheme>(JsonSerializer.Serialize(theme)));
+            Assert.AreEqual(theme, JsonSerializer.Deserialize<OverlayTheme>(((int)theme).ToString()));
+        }
+    }
+
+    [TestMethod]
     public void Minimal_IsTransparentWithoutChangingSavedOpacity()
     {
         var overlay = new OverlayConfig { BackgroundAlphaPercent = 63, TextAlphaPercent = 78 };

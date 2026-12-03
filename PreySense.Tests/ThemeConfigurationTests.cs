@@ -16,8 +16,8 @@ public class ThemeConfigurationTests
         var amoledOverlay = JsonSerializer.Deserialize<OverlayConfig>("""{"Theme":"AMOLED"}""")!;
         Assert.AreEqual(ApplicationTheme.Dark, amoled.Theme);
         Assert.AreEqual(ApplicationTheme.Dark, customApp.Theme);
-        Assert.AreEqual(OverlayTheme.Dark, customOverlay.Theme);
-        Assert.AreEqual(OverlayTheme.Dark, amoledOverlay.Theme);
+        Assert.AreEqual(OverlayTheme.MatchApplication, customOverlay.Theme);
+        Assert.AreEqual(OverlayTheme.MatchApplication, amoledOverlay.Theme);
         Assert.AreEqual("#000000", ThemePalettes.Overlay(OverlayTheme.Dark)!.Background);
         Assert.IsNull(typeof(GeneralConfig).GetProperty("CustomTheme"));
         Assert.IsNull(typeof(OverlayConfig).GetProperty("CustomTheme"));
@@ -91,13 +91,18 @@ public class ThemeConfigurationTests
             File.WriteAllText(path, JsonSerializer.Serialize(new
             {
                 SchemaVersion = PreySenseConfig.CurrentSchemaVersion,
-                General = new { Theme = "Dark" }
+                General = new { Theme = "Dark" },
+                Overlay = new { Theme = "Light" }
             }));
             using var service = new ConfigurationService(path);
             Assert.AreEqual(ApplicationTheme.Dark, service.GetCurrent().General.Theme);
-            Assert.AreEqual(ApplicationTheme.Graphite, service.ResetToDefaults().General.Theme);
+            Assert.AreEqual(OverlayTheme.Light, service.GetCurrent().Overlay.Theme);
+            var reset = service.ResetToDefaults();
+            Assert.AreEqual(ApplicationTheme.Graphite, reset.General.Theme);
+            Assert.AreEqual(OverlayTheme.MatchApplication, reset.Overlay.Theme);
             using var readBack = new ConfigurationService(path);
             Assert.AreEqual(ApplicationTheme.Graphite, readBack.GetCurrent().General.Theme);
+            Assert.AreEqual(OverlayTheme.MatchApplication, readBack.GetCurrent().Overlay.Theme);
         }
         finally { File.Delete(path); }
     }

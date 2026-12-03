@@ -63,14 +63,6 @@ public static class ConfigurationMigrations
         {
             Rename(overlay, "BackgroundAlphaPercent", "BackgroundOpacityPercent");
             Rename(overlay, "TextAlphaPercent", "TextOpacityPercent");
-            if (overlay["Theme"] is JsonValue overlayTheme &&
-                overlayTheme.TryGetValue(out string? theme) &&
-                (string.Equals(theme, "Custom", StringComparison.OrdinalIgnoreCase) ||
-                 string.Equals(theme, "AMOLED", StringComparison.OrdinalIgnoreCase)))
-            {
-                overlay["Theme"] = "Dark";
-            }
-
             overlay.Remove("CustomTheme");
         }
 

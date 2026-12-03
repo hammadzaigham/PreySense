@@ -192,7 +192,7 @@ public class ConfigurationJsonUsabilityTests
             """);
         var config = new ConfigurationService(_path).GetCurrent();
         Assert.AreEqual(ApplicationTheme.Dark, config.General.Theme);
-        Assert.AreEqual(OverlayTheme.Dark, config.Overlay.Theme);
+        Assert.AreEqual(OverlayTheme.MatchApplication, config.Overlay.Theme);
         Assert.AreEqual(120, config.Overlay.ScalePercent);
         using var saved = JsonDocument.Parse(File.ReadAllText(_path));
         Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, saved.RootElement.GetProperty("SchemaVersion").GetInt32());
