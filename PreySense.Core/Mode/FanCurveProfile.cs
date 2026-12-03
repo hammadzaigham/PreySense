@@ -190,8 +190,8 @@ public sealed class FanCurveProfile
         for (int i = 0; i < count; i++)
         {
             int upper = FanStage.DisabledTripCelsius - count + i;
-            int cpuTemp = SampleTemperature(cpu, i, count, i == 0 ? 1 : draft[^1].CpuTempC + 1, upper);
-            int gpuTemp = SampleTemperature(gpu, i, count, i == 0 ? 1 : draft[^1].GpuTempC + 1, upper);
+            int cpuTemp = SampleTemperature(cpu, i, count, i == 0 ? 0 : draft[^1].CpuTempC + 1, upper);
+            int gpuTemp = SampleTemperature(gpu, i, count, i == 0 ? 0 : draft[^1].GpuTempC + 1, upper);
             draft.Add(new SoftwareCoolingPoint
             {
                 CpuTempC = cpuTemp,
@@ -339,8 +339,8 @@ public sealed class FanCurveProfile
         if (points is not { Count: > 0 })
             return false;
 
-        int previousCpu = 0;
-        int previousGpu = 0;
+        int previousCpu = -1;
+        int previousGpu = -1;
         foreach (var point in points)
         {
             if (point is null ||
@@ -413,7 +413,7 @@ public sealed class FanCurveProfile
             .Where(p => p is not null)
             .Select(p => new FanControlPoint
             {
-                TempC = Math.Clamp(p.TempC, 1, FanStage.DisabledTripCelsius - 1),
+                TempC = Math.Clamp(p.TempC, 0, FanStage.DisabledTripCelsius - 1),
                 BoostPercent = Math.Clamp(p.BoostPercent, 0, 100),
                 TargetRpm = p.TargetRpm is int rpm ? Math.Clamp(rpm, 0, ushort.MaxValue) : null
             })

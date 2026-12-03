@@ -742,7 +742,7 @@
     "FanPoint": {
       "type": "object",
       "properties": {
-        "TempC": { "type": "integer", "minimum": 1, "maximum": 126 },
+        "TempC": { "type": "integer", "minimum": 0, "maximum": 126 },
         "BoostPercent": { "type": "integer", "minimum": 0, "maximum": 100 },
         "TargetRpm": { "type": ["integer", "null"], "minimum": 0, "maximum": 65535 }
       }

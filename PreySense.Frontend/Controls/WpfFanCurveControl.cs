@@ -120,7 +120,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
 
     public const int MinCelsius = 0;
     public const int MaxCelsius = 100;
-    public const int MinEditableCelsius = 1;
+    public const int MinEditableCelsius = MinCelsius;
     public const int MaxEditableCelsius = MaxCelsius;
     internal const int TemperatureGridStepCelsius = 10;
 

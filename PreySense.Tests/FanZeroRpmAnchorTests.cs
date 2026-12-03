@@ -15,6 +15,24 @@ namespace PreySense.Tests;
 public sealed class FanZeroRpmAnchorTests
 {
     [TestMethod]
+    public void SoftwareZeroDegreePointSurvivesNormalization()
+    {
+        var profile = new FanCurveProfile
+        {
+            SoftwareCoolingPoints =
+            [
+                new() { CpuTempC = 0, GpuTempC = 0, CoolingPercent = 30 },
+                new() { CpuTempC = 60, GpuTempC = 65, CoolingPercent = 60 },
+            ]
+        };
+        profile.Normalize();
+        Assert.IsNotNull(profile.SoftwareCoolingPoints);
+        Assert.AreEqual(0, profile.SoftwareCoolingPoints[0].CpuTempC);
+        Assert.AreEqual(0, profile.SoftwareCoolingPoints[0].GpuTempC);
+        Assert.AreEqual(30, profile.SoftwareCoolingPoints[0].CoolingPercent);
+    }
+
+    [TestMethod]
     public void GraphEditsCapAt100WithoutRewritingSavedHotterPoints()
     {
         int[] temperatures = [55, 85, 115, 120];
