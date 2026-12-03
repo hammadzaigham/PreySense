@@ -15,7 +15,7 @@ Performance tuning, cooling, lighting, game profiles, and hardware monitoring in
 ![.NET](https://img.shields.io/badge/.NET-10-512BD4)
 [![License](https://img.shields.io/github/license/hammadzaigham/PreySense)](LICENSE)
 
-<img src="pics/v3.3.4/Dashboard-Graphite.png" alt="PreySense dashboard in Graphite theme" width="450">
+<img src="pics/v3.3.1/Dashboard-Graphite.png" alt="PreySense dashboard in Graphite theme" width="450">
 
 </div>
 
@@ -32,8 +32,6 @@ No installer is required. Settings are stored in `preysense.json` beside the exe
 
 The built-in updater preserves your configuration when replacing the executable. GitHub displays the SHA-256 digest of each release asset for optional integrity verification.
 
-**Upgrading to v3.3.4:** v3.3.3 is the minimum supported upgrade baseline (SchemaVersion 4). If you use an older version, first install and run [v3.3.3](https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.3) to migrate your settings. Back up `preysense.json` before upgrading.
-
 > This README describes the current source tree. Check the [latest release notes](https://github.com/hammadzaigham/PreySense/releases/latest) for the features included in the downloadable build.
 
 ## Features
@@ -41,15 +39,15 @@ The built-in updater preserves your configuration when replacing the executable.
 ### Cooling
 
 - **Auto, Max and Custom** fan control, with live CPU/GPU temperatures and RPM readings.
-- **Software curves:** linear interpolation, CPU and GPU temperature views of a shared cooling profile, additional distinct temperature points without an artificial ten-point limit, configurable hysteresis and fan speed decrease delay.
-- **Firmware curves:** stepped cooling controlled by the embedded controller (EC), without requiring a software curve follower. The Advanced Stage Editor exposes individual temperature thresholds, RPM targets and transition delays, including independently editable Stage 11 ceilings on verified PHN16S-71 firmware.
+- **Software curves:** linear interpolation, CPU and GPU temperature views of a shared cooling profile, up to ten cooling points, configurable hysteresis and fan speed decrease delay.
+- **Firmware curves:** stepped cooling controlled by the embedded controller (EC), without requiring a software curve follower. The Advanced Stage Editor exposes individual temperature thresholds, RPM targets and transition delays.
 - **Absolute RPM control** on verified EC hardware, including below-factory speeds and zero-RPM operation where supported. Factory references and Reset are available.
 - **WMI fallback:** simple CPU/GPU boost sliders on compatible systems without verified EC curve control. CoolBoost is available only when supported by firmware.
 
 ### Performance and hardware
 
 - Five performance modes: Eco, Quiet, Balanced, Performance and Turbo, with availability determined by the power source and hardware.
-- CPU boost and CPU/GPU power tuning, including precise PL1/PL2 sliders; AC adapter power presets on supported firmware.
+- CPU boost and CPU/GPU power tuning; AC adapter power presets on supported firmware.
 - GPU mode switching, display refresh rate and automatic 60 Hz on battery, where supported.
 - Battery charge limit and USB power-off charging controls.
 - Hardware Diagnostics with EC/WMI readback and sanitized Markdown export.
@@ -63,7 +61,7 @@ The built-in updater preserves your configuration when replacing the executable.
 ### Gaming and monitoring
 
 - Import games from Steam, Epic Games, GOG and Xbox; scan folders or add standalone games.
-- A controller-friendly Game Launcher, portrait artwork, favorites, search and recently played ordering.
+- A controller-friendly Game Launcher, portrait artwork, favorites and search.
 - Automatic game profiles with performance, power and fan overrides, followed by restoration of previous settings when the session ends.
 - A customizable, native always-on-top performance overlay with selectable metrics, graphs and FPS.
 
@@ -73,30 +71,30 @@ The screenshots below are from earlier builds; current controls and layouts may 
 
 | Software fan control | Firmware fan control | Advanced Stage Editor |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.4/Fans-Software.png" alt="Software fan curve editor" width="260"> | <img src="pics/v3.3.1/Fans-Firmware.png" alt="Firmware fan curve editor" width="260"> | <img src="pics/v3.3.1/Fans-Advanced-Stage-Editor.png" alt="Advanced firmware stage editor" width="260"> |
+| <img src="pics/v3.3.4/Fans-Software.png" alt="Software fan curve editor" width="260"> | <img src="pics/v3.3.4/Fans-Firmware.png" alt="Firmware fan curve editor" width="260"> | <img src="pics/v3.3.4/Fans-Advanced-Stage-Editor.png" alt="Advanced firmware stage editor" width="260"> |
 
 | Games | Game Launcher | Game Tuning |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.4.1/Games.png" alt="Game library displaying three rows of game covers" width="260"> | <img src="pics/v3.3.0/Game-Launcher.png" alt="Game Launcher displaying six games with cover artwork" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="Per-game tuning from an earlier build" width="260"> |
+| <img src="pics/v3.3.1/Games.png" alt="Game library" width="260"> | <img src="pics/v3.3.1/Game-Launcher.png" alt="Game Launcher" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="Per-game tuning" width="260"> |
 
 | Lighting | Hardware tuning | Hardware Diagnostics |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.4/Lighting.png" alt="Lighting and mode palette settings" width="260"> | <img src="pics/v3.3.4/Tuning.png" alt="Hardware tuning" width="260"> | <img src="pics/v3.3.1/Hardware-Diagnostics.png" alt="Hardware Diagnostics" width="260"> |
+| <img src="pics/v3.3.1/Lighting-Mode.png" alt="Lighting and mode palette settings" width="260"> | <img src="pics/v3.3.1/Tuning-UsbC.png" alt="Tuning with USB-C power reporting" width="260"> | <img src="pics/v3.3.1/Hardware-Diagnostics.png" alt="Hardware Diagnostics" width="260"> |
 
 <details>
 <summary>More screenshots: settings, overlay and themes</summary>
 
 | Fan Settings | Game Configuration | Application Settings |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Fans-Settings.png" alt="Fan Settings" width="260"> | <img src="pics/v3.3.0/Game-Configuration.png" alt="Game Configuration with Steam artwork" width="260"> | <img src="pics/v3.3.4/Settings.png" alt="Application Settings" width="260"> |
+| <img src="pics/v3.3.1/Fans-Settings.png" alt="Fan Settings" width="260"> | <img src="pics/v3.3.1/Game-Configuration.png" alt="Game Configuration" width="260"> | <img src="pics/v3.3.0/Settings.png" alt="Application Settings" width="260"> |
 
 | Performance overlay | Overlay settings |
 | :---: | :---: |
-| <img src="pics/Overlay.png" alt="Performance overlay" width="300"> | <img src="pics/v3.3.4/Overlay-Settings.png" alt="Overlay settings" width="300"> |
+| <img src="pics/Overlay.png" alt="Performance overlay" width="300"> | <img src="pics/Overlay-Settings.png" alt="Overlay settings" width="300"> |
 
 | Graphite | Light | Glass | Predator |
 | :---: | :---: | :---: | :---: |
-| <img src="pics/v3.3.4/Dashboard-Graphite.png" alt="Graphite theme" width="200"> | <img src="pics/v3.3.4/Dashboard-Light.png" alt="Light theme" width="200"> | <img src="pics/v3.3.4/Dashboard-Glass.png" alt="Glass theme" width="200"> | <img src="pics/v3.3.4/Dashboard-Predator.png" alt="Predator theme" width="200"> |
+| <img src="pics/v3.3.1/Dashboard-Graphite.png" alt="Graphite theme" width="200"> | <img src="pics/Theme-Light.png" alt="Light theme" width="200"> | <img src="pics/Theme-Glass.png" alt="Glass theme" width="200"> | <img src="pics/Theme-Predator.png" alt="Predator theme" width="200"> |
 
 </details>
 
@@ -108,7 +106,6 @@ PreySense detects the laptop model, BIOS and EC versions, hardware interfaces an
 | --- | --- |
 | **PHN16S-71 — ZBJ-KQ EC 1.08** | Primary development platform; absolute Software and Firmware fan control and direct EC paths verified on matching hardware. |
 | **PHN16-71 — BIOS V1.20 / ZGRJ EC 1.05** | Experimental support: read-only factory curves for Eco, Quiet, Balanced, Performance and Turbo, plus compatible WMI controls. Direct tachometer support still needs live comparison with WMI. Absolute RPM control and native firmware writes await hardware validation. |
-| **PH16-73 — BIOS V1.53 / ZPC EC 1.05** | Read-only factory fan previews and improved EC and lighting diagnostics. Native firmware writes remain subject to hardware validation. |
 | **Other Predator and Nitro models** | Capability-based support for compatible WMI, lighting, power and display interfaces. Full support is not assumed. |
 
 See the [community compatibility matrix](docs/hardware_wmi_and_services.md#community-compatibility-matrix) for detailed model reports and limitations.
@@ -127,7 +124,7 @@ Firmware writes, adapter presets and other low-level controls stay gated until t
 
 ## Project status
 
-PreySense started as a personal project to replace PredatorSense on my own laptop. The project is in **maintenance-focused development**.
+PreySense started as a personal project to replace PredatorSense on my own laptop. With v3.3.3, the project is transitioning from active feature development to **maintenance-focused development**.
 
 Future work will prioritize issues that affect everyday use, straightforward reproducible fixes, and community contributions. Expanding support to hardware I do not own requires actionable diagnostic captures and, where necessary, testing by someone with that exact model. There is no guaranteed release schedule or commitment to support every Predator or Nitro laptop.
 
@@ -139,9 +136,9 @@ Before reporting a problem, check [existing issues](https://github.com/hammadzai
 
 For a software bug, include the exact laptop model, PreySense version, BIOS/EC version, steps to reproduce, expected and actual behavior, and relevant logs. For missing hardware functionality, include a diagnostic report rather than just a model name or feature request.
 
-### PreySense Probe
+### Hardware Probe
 
-1. Download [PreySense-Probe.zip](https://github.com/hammadzaigham/PreySense-Diagnostics/releases/latest/download/PreySense-Probe.zip) from PreySense-Diagnostics and extract it to a local folder. The [v3.3.4 collector archive](https://github.com/hammadzaigham/PreySense/releases/download/v3.3.4/PreySense-EC-Probe.zip) remains available.
+1. Download [PreySense-EC-Probe.zip](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense-EC-Probe.zip) and extract it to a local folder.
 2. Open PowerShell in that folder and approve the Administrator elevation prompt when requested.
 3. Run:
 
@@ -154,7 +151,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Collect-HardwareReport.ps1
 
 The default collector is read-only, includes available ACPI binaries (excluding licensing tables), and does not upload your data. It redacts identifiers such as serial numbers, UUIDs, usernames and personal paths. Review reports before sharing.
 
-See the [PreySense Probe user guide](tools/hardware-research/USER-GUIDE.md) for optional measurements, targeted PHN16-71 follow-up captures and official firmware collection. Maintainers can consult the [field-level toolkit reference](tools/hardware-research/README.md).
+See the [Hardware Probe user guide](tools/hardware-research/USER-GUIDE.md) for optional measurements, targeted PHN16-71 follow-up captures and official firmware collection. Maintainers can consult the [field-level toolkit reference](tools/hardware-research/README.md).
 
 ## Everyday use
 
@@ -204,7 +201,7 @@ To prepare both release assets locally:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\Prepare-ReleaseAssets.ps1
 ```
 
-This produces `dist\PreySense.exe` without publishing a release. The publish scripts clean their output directory. Keep your personal configuration and installed copy outside that directory or back them up first. Use [the separate PreySense Probe packaging procedure](docs/diagnostic-distribution.md#preysense-probe) for diagnostic updates.
+This produces `dist\PreySense.exe` and `dist\PreySense-EC-Probe.zip` without publishing a release. The publish scripts clean their output directory; keep your personal configuration and installed copy outside that directory or back them up first.
 
 Pull requests are welcome. Follow [AGENTS.md](AGENTS.md) and [DESIGN.md](DESIGN.md), keep user-facing strings localized across all six languages, and preserve model-specific capability checks and hardware safety protections.
 
