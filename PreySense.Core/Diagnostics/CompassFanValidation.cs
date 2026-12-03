@@ -11,10 +11,10 @@ public static class CompassFanValidation
     private const ushort Chip = 0x5570;
     private const byte Performance = 4;
     private const byte PerformanceSlot = 2;
-    private const byte CpuStage = 5;
+    private const int CpuStage = CompassFanReference.ResponseProbeStage;
 
     private sealed record RecoveryJournal(FanReferenceIdentity Signature, byte Mode, ushort Chip,
-        ushort Address, byte Original, byte Proposed, string Baseline);
+        ushort Address, byte Original, byte Proposed, string Baseline, bool ResponseProbe = false);
 
     public static int Run(string reportPath, string? recoverFrom = null)
     {
@@ -23,8 +23,11 @@ public static class CompassFanValidation
         var snapshots = new List<object>();
         var failures = new List<string>();
         bool writeAttempted = false;
-        int? prewriteCpuRpm = null;
-        var modifiedCpuRpms = new List<int>();
+        var baselineRpms = new List<int>();
+        var modifiedRpms = new List<int>();
+        var restoredRpms = new List<int>();
+        var timer = Stopwatch.StartNew();
+        bool restoredSamplingCompleted = false;
         string journalPath = Path.ChangeExtension(reportPath, ".recovery.json");
         using var report = new StreamWriter(new FileStream(reportPath, FileMode.CreateNew, FileAccess.Write));
         var identity = new SystemHardwareDiagnosticsProbe();
@@ -42,14 +45,17 @@ public static class CompassFanValidation
         string writeOutcome = recoverFrom is not null ? "recovery"
             : result.WriteVerified ? "readback-verified"
             : mutationAttempted ? "attempted-unverified" : "not-attempted";
-        string rpmResponse = result.SamplingCompleted && prewriteCpuRpm is int baselineRpm &&
-            modifiedCpuRpms.Count >= 2 && modifiedCpuRpms[^1] >= baselineRpm + 50 &&
-            modifiedCpuRpms[^2] >= baselineRpm + 50
+        var baselineRpm = CompassFanRpmWindow.Summarize(baselineRpms);
+        var modifiedRpm = CompassFanRpmWindow.Summarize(modifiedRpms);
+        var restoredRpm = CompassFanRpmWindow.Summarize(restoredRpms);
+        string rpmResponse = result.SamplingCompleted && restoredSamplingCompleted &&
+            CompassFanRpmWindow.HasRepeatableRise(baselineRpm, modifiedRpm, restoredRpm)
                 ? "rise-observed" : "inconclusive";
         report.WriteLine(JsonSerializer.Serialize(new
         {
             signature, writeOutcome, writeAttempted, mutationPersisted = result.SamplingCompleted,
-            rpmResponse, result, samples, writes, snapshots, failures
+            rpmResponse, baselineRpm, modifiedRpm, restoredRpm, restoredSamplingCompleted,
+            result, samples, writes, snapshots, failures
         },
             new JsonSerializerOptions { WriteIndented = true }));
         report.Flush();
@@ -110,7 +116,7 @@ public static class CompassFanValidation
                 return new(Performance, stage, first);
             }
 
-            bool Sample(string phase)
+            bool Sample(string phase, List<int>? rpmSamples = null)
             {
                 bool ac = wmi.TryGetPowerStatus(out bool onAc, out _) && onAc;
                 EcDiagnosticsReader.TryReadThermalTelemetryEram(backend, signature.Model, out var thermal);
@@ -118,14 +124,13 @@ public static class CompassFanValidation
                 int? cpu = SelectTemperature(wmiCpu, thermal.CpuTempC);
                 int? gpu = SelectTemperature(wmiGpu, thermal.GpuTempC);
                 int? cpuRpm = thermal.CpuRpm, gpuRpm = thermal.GpuRpm;
-                samples.Add(new { phase, ac, cpu, gpu, wmiCpu, wmiGpu, thermal, cpuRpm, gpuRpm });
+                samples.Add(new { phase, elapsedMs = timer.ElapsedMilliseconds, ac, cpu, gpu, wmiCpu, wmiGpu, thermal, cpuRpm, gpuRpm });
                 if (!ac) return Fail($"{phase}: AC power did not verify.");
                 if (cpu is null or >= 75 || gpu is null or >= 75)
                     return Fail($"{phase}: missing or out-of-range temperature.");
                 if (cpuRpm is null or <= 0 or >= 10000 || gpuRpm is null or < 0 or >= 10000)
                     return Fail($"{phase}: missing or out-of-range tachometer reading.");
-                if (phase == "prewrite") prewriteCpuRpm = cpuRpm;
-                if (phase == "modified") modifiedCpuRpms.Add(cpuRpm.Value);
+                rpmSamples?.Add(cpuRpm.Value);
                 return true;
             }
 
@@ -134,8 +139,12 @@ public static class CompassFanValidation
 
             bool? Write(ushort address, byte value, byte[] expectedTable)
             {
-                bool applying = value == 0xC4;
-                if (applying)
+                const ushort highAddress = CompassFanReference.ResponseProbeAddress;
+                const byte highTarget = CompassFanReference.ResponseProbeTargetRpm >> 8;
+                const byte lowTarget = CompassFanReference.ResponseProbeTargetRpm & 0xFF;
+                bool startsResponseProbe = address == highAddress && value == highTarget;
+                bool applying = startsResponseProbe || (address == highAddress + 1 && value == lowTarget);
+                if (startsResponseProbe)
                 {
                     // Keep exact recovery evidence even if the process exits before finally can run.
                     using var journal = new FileStream(journalPath, FileMode.CreateNew, FileAccess.Write);
@@ -143,12 +152,15 @@ public static class CompassFanValidation
                     {
                         signature, mode = Performance, chip = Chip, address,
                         original = expectedTable[address - 0x0800], proposed = value,
-                        baseline = Convert.ToHexString(expectedTable)
+                        baseline = Convert.ToHexString(expectedTable), responseProbe = true
                     });
                     journal.Flush(flushToDisk: true);
                 }
                 string detail = "Probe write preconditions failed.";
-                bool attempted = address == 0x0839 && (value is 0x92 or 0xC4) &&
+                bool knownWrite = applying || (address == highAddress && value == 0x0E) ||
+                    (address == highAddress + 1 && value == 0xD8) ||
+                    (address == 0x0839 && value == 0x92);
+                bool attempted = knownWrite &&
                     !OtherControllersRunning() && wmi.BothFansReadBackAuto() &&
                     (!applying || (Sample("prewrite") && wmi.BothFansReadBackAuto())) &&
                     ReadCoherent() is { } fresh && (!applying || fresh.CpuStage == CpuStage) &&
@@ -163,24 +175,40 @@ public static class CompassFanValidation
                 return attempted ? success : null;
             }
 
-            bool Observe(byte[] expectedTable)
+            bool Observe(string phase, byte[] expectedTable, List<int> rpmSamples, TimeSpan duration)
             {
-                var timer = Stopwatch.StartNew();
-                while (timer.Elapsed < TimeSpan.FromSeconds(4))
+                var window = Stopwatch.StartNew();
+                while (window.Elapsed < duration)
                 {
                     if (OtherControllersRunning()) return Fail("Another fan-control application started during sampling.");
                     if (ReadCoherent() is not { } current || current.CpuStage != CpuStage ||
                         !current.Table.AsSpan().SequenceEqual(expectedTable))
-                        return Fail("The expected mode, CPU stage, or modified table did not persist.");
+                        return Fail($"{phase}: the expected mode, CPU stage, or table did not persist.");
                     if (!wmi.BothFansReadBackAuto()) return Fail("OEM Auto ownership changed while sampling.");
-                    if (!Sample("modified")) return false;
+                    if (!Sample(phase, rpmSamples)) return false;
                     Thread.Sleep(250);
                 }
                 return true;
             }
 
             if (recoverFrom is null)
-                return CompassFanProbeTransaction.Run(ReadCoherent, Write, Observe);
+            {
+                var factory = ReadCoherent();
+                if (factory is null || !CompassFanReference.TryPlanResponseProbe(factory.Table, factory.Mode, factory.CpuStage))
+                    return new(false, false, false, "Performance CPU stage 9 with the exact factory table is required.");
+                if (!Observe("baseline", factory.Table, baselineRpms, TimeSpan.FromSeconds(8)) ||
+                    CompassFanRpmWindow.Summarize(baselineRpms) is not { IsStable: true })
+                    return new(false, false, false, "CPU tachometer did not stabilize in the baseline window.");
+
+                var transaction = CompassFanProbeTransaction.RunResponseProbe(ReadCoherent, Write,
+                    expected => Observe("modified", expected, modifiedRpms, TimeSpan.FromSeconds(15)));
+                if (transaction.Restored)
+                {
+                    try { restoredSamplingCompleted = Observe("restored", factory.Table, restoredRpms, TimeSpan.FromSeconds(10)); }
+                    catch (Exception ex) { Fail($"Restored sampling interrupted: {ex.Message}"); }
+                }
+                return transaction;
+            }
 
             try
             {
@@ -192,12 +220,24 @@ public static class CompassFanValidation
                 if (journal is null || journal.Signature != signature || journal.Mode != Performance || journal.Chip != Chip)
                     return new(false, false, false, "Recovery journal hardware identity or mode does not match.");
                 byte[] baseline = Convert.FromHexString(journal.Baseline);
-                if (!CompassFanReference.TryPlanPerformanceCpuProbe(baseline, Performance, CpuStage,
-                    out ushort address, out byte original, out byte proposed) ||
-                    journal.Address != address || journal.Original != original || journal.Proposed != proposed)
-                    return new(false, false, false, "Recovery journal does not describe the known factory mutation.");
-                bool restored = CompassFanProbeTransaction.Restore(ReadCoherent, Write, baseline,
-                    Performance, address, original, proposed);
+                bool restored;
+                if (journal.ResponseProbe)
+                {
+                    if (!CompassFanReference.TryPlanResponseProbe(baseline, Performance, CpuStage) ||
+                        journal.Address != CompassFanReference.ResponseProbeAddress || journal.Original != 0x0E ||
+                        journal.Proposed != (CompassFanReference.ResponseProbeTargetRpm >> 8))
+                        return new(false, false, false, "Recovery journal does not match the response probe.");
+                    restored = CompassFanProbeTransaction.RestoreResponseProbe(ReadCoherent, Write, baseline, Performance);
+                }
+                else
+                {
+                    if (!CompassFanReference.TryPlanPerformanceCpuProbe(baseline, Performance, 5,
+                            out ushort address, out byte original, out byte proposed) ||
+                        journal.Address != address || journal.Original != original || journal.Proposed != proposed)
+                        return new(false, false, false, "Recovery journal does not match the original validation probe.");
+                    restored = CompassFanProbeTransaction.Restore(ReadCoherent, Write, baseline,
+                        Performance, address, original, proposed);
+                }
                 return new(false, false, restored, restored ? "Factory table verified."
                     : "Current table did not qualify for recovery or exact restoration did not verify.");
             }

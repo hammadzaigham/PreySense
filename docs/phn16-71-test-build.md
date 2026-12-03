@@ -1,9 +1,9 @@
 # PHN16-71 direct EC validation for issue #91
 
-This experimental package is for PHN16-71 with BIOS V1.20, ZGRJ EC 1.05 and ITE 0x5570. It tests a single 50 RPM increase in Performance CPU stage 5 (2,450 to 2,500 RPM). The complete table must match the captured factory baseline. The probe records recovery data before attempting the write and checks the complete table during sampling and after restoration. Stable v3.3.3 can remain installed.
+This experimental package is for PHN16-71 with BIOS V1.20, ZGRJ EC 1.05 and ITE 0x5570. It tests a 550 RPM increase in Performance CPU stage 9 (3,800 to 4,350 RPM). The complete table must match the captured factory baseline. The probe records recovery data before attempting the write and checks the complete table during sampling and after restoration. Stable v3.3.3 can remain installed.
 
 1. Extract to a new writable folder. Plug in AC, choose Performance and set both fans to OEM Auto. Exit stable PreySense via its tray icon and close PredatorSense and any other controller. Leave them closed until the probe exits. PreySense uses its normal single-instance mutex. Third-party process checks are best effort and cannot guarantee exclusive access.
-2. If the laptop is cold, use it normally until warm, then close the workload and run the probe promptly. Stage 5 must already be active. Do not use a stress test or switch modes during the probe. If stage 5 or both temperatures cannot be verified below 75 °C, the probe skips the write. Leave the power source unchanged.
+2. Use normal activity to bring the laptop to Performance CPU stage 9. Keep it in that stage long enough for the baseline, modified, and restored windows. Do not use a stress test, switch modes, or disconnect AC. The probe skips the write unless stage 9, a stable baseline RPM, and both temperatures below 75 °C are verified.
 3. In PowerShell opened in the extracted folder, run the command below and accept Windows elevation if prompted. Wait for the results dialog.
 
 ~~~
@@ -14,8 +14,10 @@ Share the resulting compass-ec-*.json report after reviewing it. No repeat OEM W
 
 - **Write outcome** reports whether a hardware write was attempted and whether the complete table matched the expected mutation afterward.
 - **Mutation persistence** reports whether the changed table and CPU stage matched throughout the recorded sampling window.
-- **RPM response** reports an observed rise when the final two CPU RPM samples are each at least 50 RPM above prewrite RPM. Otherwise the result is inconclusive. Normal tachometer variation can mask a 50 RPM target change.
+- **RPM response** reports an observed rise when the final five RPM samples are stable in each window, the restored median is within 75 RPM of the baseline median, and the modified samples clear both baseline and restored ranges by at least 150 RPM. Otherwise the result is inconclusive.
 - **Restoration** is verified only when the complete factory table reads back in the starting mode. A blocked preflight needs no restoration if no write was attempted.
+
+The probe samples baseline for 8 seconds before writing, the modified table for 15 seconds before rollback, and the restored table for 10 seconds after rollback. Stage 9 uses a factory target of 3,800 RPM, below stage 10's 4,450 RPM. The high byte is changed first, producing 4,312 RPM, then the low byte produces 4,350 RPM. Rollback takes the reverse path. All three states are checked against the complete 132-byte snapshot. These are requested RPM values. The tachometer response is reported independently.
 
 ## Interrupted test or unresolved restoration
 

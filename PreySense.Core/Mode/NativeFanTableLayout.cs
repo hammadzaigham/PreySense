@@ -286,7 +286,7 @@ public sealed record NativeFanTableLayout
             FilterFlag: NativeFieldAccess.Unavailable,
             IsTerminalCustomCeiling: false,
             IsReachableInNormalCooling: true,
-            Notes: "Stages 1..9 independent CPU/GPU cooling stages; 10-byte layout has no filter flag; live writes gated."),
+            Notes: "Stages 1..9 use independent CPU/GPU cooling states. The stage 5 diagnostic write and restore were physically verified; production writes remain gated."),
         terminalPermissions: new NativeStageFieldPermissions(
             Role: NativeStageRole.Terminal,
             CpuRise: NativeFieldAccess.Protected,

@@ -13,6 +13,9 @@ public static class CompassFanReference
     public const int RecordSize = 10;
     public const int StageCount = 11;
     public const int TableSizeBytes = RecordSize * StageCount;
+    internal const int ResponseProbeStage = 9;
+    internal const ushort ResponseProbeAddress = 0x0860;
+    internal const int ResponseProbeTargetRpm = 4350;
 
     public static IReadOnlyList<IReadOnlyList<CompassFanStage>> Tables { get; } = LoadTables();
 
@@ -46,6 +49,21 @@ public static class CompassFanReference
         original = baseline[lowByteOffset];
         proposed = 0xC4; // 2450 (0x0992) to 2500 (0x09C4) RPM.
         return true;
+    }
+
+    internal static bool TryPlanResponseProbe(ReadOnlySpan<byte> baseline, byte mode, int cpuStage)
+    {
+        if (mode != 0x04 || cpuStage != ResponseProbeStage ||
+            !CompassFanTableCompiler.MatchesFactorySnapshot(baseline, mode))
+            return false;
+
+        var stages = Tables[FactorySlotForMode(mode)];
+        int original = stages[ResponseProbeStage].CpuTargetRpm;
+        int intermediate = (ResponseProbeTargetRpm & 0xFF00) | (original & 0xFF);
+        return original == 3800 && ResponseProbeTargetRpm - original is >= 500 and <= 1000 &&
+            original > stages[ResponseProbeStage - 1].CpuTargetRpm &&
+            intermediate >= original && intermediate <= ResponseProbeTargetRpm &&
+            ResponseProbeTargetRpm < stages[ResponseProbeStage + 1].CpuTargetRpm;
     }
 
     public static bool Matches(FanReferenceIdentity? identity) =>

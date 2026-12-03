@@ -64,6 +64,84 @@ internal static class CompassFanProbeTransaction
         return new(verified, sampled, restored, restored ? detail : detail + " Exact restoration could not be verified.");
     }
 
+    internal static Result RunResponseProbe(Func<Snapshot?> readCoherent, Func<ushort, byte, byte[], bool?> writeByte,
+        Func<byte[], bool> sampleWhileSafe)
+    {
+        var initial = readCoherent();
+        if (initial is null || !CompassFanReference.TryPlanResponseProbe(initial.Table, initial.Mode, initial.CpuStage))
+            return new(false, false, false, "A coherent factory baseline in Performance CPU stage 9 is required.");
+
+        byte[] baseline = initial.Table.ToArray();
+        var (intermediate, modified) = ResponseTables(baseline);
+        const ushort address = CompassFanReference.ResponseProbeAddress;
+        const int offset = address - 0x0800;
+        bool attempted = true, verified = false, sampled = false, restored = false;
+        string detail;
+        try
+        {
+            if (writeByte(address, intermediate[offset], baseline) is null)
+            {
+                attempted = false;
+                return new(false, false, false, "Final preflight blocked the write.");
+            }
+            if (MatchesTable(readCoherent(), initial.Mode, intermediate, requireResponseStage: true))
+            {
+                if (writeByte(address + 1, modified[offset + 1], intermediate) is not null)
+                    verified = MatchesTable(readCoherent(), initial.Mode, modified, requireResponseStage: true);
+            }
+            sampled = verified && sampleWhileSafe(modified) &&
+                MatchesTable(readCoherent(), initial.Mode, modified, requireResponseStage: true);
+            detail = sampled ? "Both target bytes verified throughout sampling."
+                : verified ? "Target readback verified; sampling aborted."
+                : "The complete target word did not verify.";
+        }
+        catch (Exception ex)
+        {
+            detail = $"Probe interrupted: {ex.Message}";
+        }
+        finally
+        {
+            try
+            {
+                restored = attempted && RestoreResponseProbe(readCoherent, writeByte, baseline, initial.Mode);
+            }
+            catch (Exception) { restored = false; }
+        }
+        return new(verified, sampled, restored, restored ? detail : detail + " Exact restoration could not be verified.");
+    }
+
+    internal static bool RestoreResponseProbe(Func<Snapshot?> readCoherent, Func<ushort, byte, byte[], bool?> writeByte,
+        byte[] baseline, byte mode)
+    {
+        const ushort address = CompassFanReference.ResponseProbeAddress;
+        const int offset = address - 0x0800;
+        var (intermediate, modified) = ResponseTables(baseline);
+        var current = readCoherent();
+        if (MatchesTable(current, mode, baseline)) return true;
+        if (MatchesTable(current, mode, modified))
+        {
+            writeByte(address + 1, baseline[offset + 1], modified);
+            current = readCoherent();
+        }
+        if (!MatchesTable(current, mode, intermediate)) return MatchesTable(current, mode, baseline);
+        writeByte(address, baseline[offset], intermediate);
+        return MatchesTable(readCoherent(), mode, baseline);
+    }
+
+    internal static (byte[] Intermediate, byte[] Modified) ResponseTables(byte[] baseline)
+    {
+        const int offset = CompassFanReference.ResponseProbeAddress - 0x0800;
+        var intermediate = baseline.ToArray();
+        intermediate[offset] = CompassFanReference.ResponseProbeTargetRpm >> 8;
+        var modified = intermediate.ToArray();
+        modified[offset + 1] = CompassFanReference.ResponseProbeTargetRpm & 0xFF;
+        return (intermediate, modified);
+    }
+
+    private static bool MatchesTable(Snapshot? current, byte mode, byte[] table, bool requireResponseStage = false) =>
+        current is not null && current.Mode == mode && current.Table.AsSpan().SequenceEqual(table) &&
+        (!requireResponseStage || current.CpuStage == CompassFanReference.ResponseProbeStage);
+
     internal static bool Restore(Func<Snapshot?> readCoherent, Func<ushort, byte, byte[], bool?> writeByte,
         byte[] baseline, byte mode, ushort address, byte original, byte proposed)
     {

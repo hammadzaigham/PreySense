@@ -59,9 +59,66 @@ public class CompassFanCaptureTests
         Assert.AreEqual((byte)0xC4, proposed);
         Assert.IsFalse(CompassFanReference.TryPlanPerformanceCpuProbe(capture, (byte)mode, 10, out _, out _, out _));
         VerifyTransaction(capture, address);
+        VerifyResponseProbe(capture);
         capture[address - 0x0800] = proposed;
         Assert.IsFalse(CompassFanReference.TryPlanPerformanceCpuProbe(capture, (byte)mode, 5, out _, out _, out _));
         Assert.IsFalse(CompassFanTableCompiler.MatchesFactorySnapshot(capture, (byte)mode));
+    }
+
+    private static void VerifyResponseProbe(byte[] baseline)
+    {
+        Assert.IsFalse(CompassFanReference.TryPlanResponseProbe(baseline, 4, 5));
+        Assert.IsFalse(CompassFanReference.TryPlanResponseProbe(baseline, 5, 9));
+        Assert.IsTrue(CompassFanReference.TryPlanResponseProbe(baseline, 4, 9));
+        foreach (string scenario in new[] { "success", "blocked-low-byte", "mode-changed", "foreign-mutation" })
+        {
+            byte[] live = baseline.ToArray();
+            byte mode = 4;
+            var requestedTargets = new List<int>();
+            var result = CompassFanProbeTransaction.RunResponseProbe(
+                () => new(mode, 9, live.ToArray()),
+                (address, value, expected) =>
+                {
+                    CollectionAssert.AreEqual(live, expected, scenario);
+                    if (scenario == "blocked-low-byte" && requestedTargets.Count == 1 && address == 0x0861)
+                        return null;
+                    live[address - 0x0800] = value;
+                    requestedTargets.Add((live[0x60] << 8) | live[0x61]);
+                    return true;
+                },
+                expected =>
+                {
+                    CollectionAssert.AreEqual(live, expected, scenario);
+                    if (scenario == "mode-changed") mode = 5;
+                    if (scenario == "foreign-mutation") live[0]++;
+                    return scenario == "success";
+                });
+            Assert.AreEqual(scenario != "blocked-low-byte", result.WriteVerified, scenario);
+            Assert.AreEqual(scenario == "success", result.SamplingCompleted, scenario);
+            Assert.AreEqual(scenario is "success" or "blocked-low-byte", result.Restored, scenario);
+            int[] expectedTargets = scenario switch
+            {
+                "success" => [4312, 4350, 4312, 3800],
+                "blocked-low-byte" => [4312, 3800],
+                _ => [4312, 4350],
+            };
+            CollectionAssert.AreEqual(expectedTargets, requestedTargets);
+            if (result.Restored) CollectionAssert.AreEqual(baseline, live, scenario);
+        }
+    }
+
+    [TestMethod]
+    public void PhysicalRiseRequiresStableSeparatedWindowsAndReturnToBaseline()
+    {
+        var baseline = CompassFanRpmWindow.Summarize([4250, 3820, 3800, 3790, 3810, 3801]);
+        var response = CompassFanRpmWindow.Summarize([4000, 4300, 4295, 4335, 4320, 4310]);
+        var restored = CompassFanRpmWindow.Summarize([4140, 3799, 3801, 3818, 3788, 3810]);
+        Assert.IsTrue(CompassFanRpmWindow.HasRepeatableRise(baseline, response, restored));
+        Assert.IsFalse(CompassFanRpmWindow.HasRepeatableRise(baseline, response, response));
+        Assert.IsFalse(CompassFanRpmWindow.HasRepeatableRise(baseline, baseline, restored));
+        Assert.IsFalse(CompassFanRpmWindow.HasRepeatableRise(baseline, response, null));
+        Assert.IsFalse(CompassFanRpmWindow.HasRepeatableRise(
+            CompassFanRpmWindow.Summarize([3650, 3810, 3800, 3800, 3820]), response, restored));
     }
 
     private static void VerifyTransaction(byte[] baseline, ushort address)
