@@ -259,7 +259,7 @@ namespace PreySense.Gpu
                 NvmlHelper.Shutdown();
                 return default;
             }
-            if (!Wants(TelemetryMetrics.GpuPower | TelemetryMetrics.GpuMemory | TelemetryMetrics.GpuMemoryClock | TelemetryMetrics.GpuThrottleReasons | TelemetryMetrics.GpuPowerLimit))
+            if (!Wants(TelemetryMetrics.GpuUsage | TelemetryMetrics.GpuActiveClock | TelemetryMetrics.GpuPower | TelemetryMetrics.GpuMemory | TelemetryMetrics.GpuMemoryClock | TelemetryMetrics.GpuThrottleReasons | TelemetryMetrics.GpuPowerLimit))
                 NvmlHelper.Shutdown();
             var state = GetGpuState(out var performanceState);
             if (state == GpuState.Off && TryRateLimitedRefresh())
@@ -310,9 +310,14 @@ namespace PreySense.Gpu
 
         private int? GetGpuUse(bool stateChecked)
         {
+            if (!IsValid) return null;
+            if (!stateChecked && GetGpuState() != GpuState.Active) return null;
+
+            if (NvmlHelper.GetGpuUtilization() is int nvmlUsage)
+                return nvmlUsage;
+
             var internalGpu = Volatile.Read(ref _internalGpu);
             if (internalGpu is null) return null;
-            if (!stateChecked && GetGpuState() != GpuState.Active) return null;
 
             try
             {
@@ -345,11 +350,17 @@ namespace PreySense.Gpu
             return NvmlHelper.GetMemoryInfo();
         }
 
-        /// <summary>NVAPI current graphics clock in kHz.</summary>
+        /// <summary>Current graphics clock in MHz (prefers NVML; falls back to NVAPI).</summary>
         private int? GetGpuActiveClock(bool stateChecked)
         {
+            if (!IsValid) return null;
+            if (!stateChecked && GetGpuState() != GpuState.Active) return null;
+
+            if (NvmlHelper.GetGpuGraphicsClock() is int nvmlClock)
+                return nvmlClock;
+
             var gpu = Volatile.Read(ref _internalGpu);
-            if (gpu is null || (!stateChecked && GetGpuState() != GpuState.Active)) return null;
+            if (gpu is null) return null;
             try
             {
                 // NV_GPU_CLOCK_FREQUENCIES_V2 (0x20108), type 0 (CurrentClock).

@@ -19,9 +19,14 @@ namespace PreySense.Gpu
         [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetCurrentClocksThrottleReasons(IntPtr device, out ulong clocksThrottleReasons);
         [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetEnforcedPowerLimit(IntPtr device, out uint limitMilliWatts);
         [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetVbiosVersion(IntPtr device, byte[] version, uint length);
+        [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetUtilizationRates(IntPtr device, out nvmlUtilization_t utilization);
+        [DllImport(NvmlDll, CallingConvention = CallingConvention.Cdecl)] static extern int nvmlDeviceGetTemperature(IntPtr device, int sensorType, out uint temp);
 
         [StructLayout(LayoutKind.Sequential)]
         struct nvmlMemory_t { public ulong total; public ulong free; public ulong used; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct nvmlUtilization_t { public uint gpu; public uint memory; }
 
         const int NVML_SUCCESS = 0;
 
@@ -167,6 +172,48 @@ namespace PreySense.Gpu
                     if (!TryGetDeviceLocked(gpuIndex, out IntPtr device)) return null;
                     if (nvmlDeviceGetClockInfo(device, 2, out uint clockMHz) != NVML_SUCCESS) return null; // 2 = NVML_CLOCK_MEM
                     return (int)clockMHz;
+                }
+                catch { return null; }
+            }
+        }
+
+        public static int? GetGpuGraphicsClock(uint gpuIndex = 0)
+        {
+            lock (_lock)
+            {
+                try
+                {
+                    if (!TryGetDeviceLocked(gpuIndex, out IntPtr device)) return null;
+                    if (nvmlDeviceGetClockInfo(device, 0, out uint clockMHz) != NVML_SUCCESS) return null; // 0 = NVML_CLOCK_GRAPHICS
+                    return (int)clockMHz;
+                }
+                catch { return null; }
+            }
+        }
+
+        public static int? GetGpuUtilization(uint gpuIndex = 0)
+        {
+            lock (_lock)
+            {
+                try
+                {
+                    if (!TryGetDeviceLocked(gpuIndex, out IntPtr device)) return null;
+                    if (nvmlDeviceGetUtilizationRates(device, out var util) != NVML_SUCCESS) return null;
+                    return (int)util.gpu;
+                }
+                catch { return null; }
+            }
+        }
+
+        public static int? GetGpuTemperature(uint gpuIndex = 0)
+        {
+            lock (_lock)
+            {
+                try
+                {
+                    if (!TryGetDeviceLocked(gpuIndex, out IntPtr device)) return null;
+                    if (nvmlDeviceGetTemperature(device, 0, out uint temp) != NVML_SUCCESS) return null; // 0 = NVML_TEMPERATURE_GPU
+                    return (int)temp;
                 }
                 catch { return null; }
             }
