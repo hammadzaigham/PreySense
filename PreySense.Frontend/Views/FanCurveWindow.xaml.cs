@@ -434,9 +434,7 @@ public partial class FanCurveWindow : Window
         Curve.Temperatures = _temperatureLabels;
         Curve.Values = _graphValues;
         Curve.BoostValues = _softwarePoints.Select(point => point.CoolingPercent).ToArray();
-        Curve.LeadInDuty = table is not null && !UseSoftwareHybridAbsolute
-            ? table.FactoryTargetRpm(0, _gpu)
-            : 0;
+        Curve.LeadInDuty = _graphValues.Length > 0 ? _graphValues[0] : (int?)null;
         Curve.SelectedIndex = previousIndex >= 0 && previousIndex < _softwarePoints.Count
             ? previousIndex : (_softwarePoints.Count > 0 ? 0 : -1);
         Curve.InvalidateVisual();
@@ -452,7 +450,7 @@ public partial class FanCurveWindow : Window
         int temperature = _temperatureLabels[index];
         var table = ActiveFactoryTable;
         int previousTarget = SoftwareGraphTarget(table, previousTemperature, point.CoolingPercent, _gpu);
-        int nextLevel = index > 0 && _graphValues[index] != previousTarget
+        int nextLevel = _graphValues[index] != previousTarget
             ? SoftwareLevelFromGraph(table, temperature, _graphValues[index]) : point.CoolingPercent;
         if (temperature == previousTemperature && nextLevel == point.CoolingPercent) return;
         SetSoftwareTemperature(point, _gpu, temperature);
@@ -467,18 +465,19 @@ public partial class FanCurveWindow : Window
             return;
         int temperature = Math.Clamp(requestedTempC, WpfFanCurveControl.MinEditableCelsius, WpfFanCurveControl.MaxEditableCelsius);
         int index = _softwarePoints.FindIndex(point => SoftwareTemperature(point, _gpu) >= temperature);
-        if (index == 0 || index >= 0 && SoftwareTemperature(_softwarePoints[index], _gpu) == temperature) return;
+        if (index >= 0 && SoftwareTemperature(_softwarePoints[index], _gpu) == temperature) return;
         if (index < 0) index = _softwarePoints.Count;
-        var before = _softwarePoints[index - 1];
+        var before = index > 0 ? _softwarePoints[index - 1] : null;
         var after = index < _softwarePoints.Count ? _softwarePoints[index] : null;
-        int otherLeft = SoftwareTemperature(before, !_gpu);
+        int otherLeft = before is null ? WpfFanCurveControl.MinEditableCelsius - 1 : SoftwareTemperature(before, !_gpu);
         int otherRight = after is null ? WpfFanCurveControl.MaxEditableCelsius + 1 : SoftwareTemperature(after, !_gpu);
+        int otherMinimum = Math.Max(WpfFanCurveControl.MinEditableCelsius, otherLeft + 1);
         int otherMaximum = Math.Min(WpfFanCurveControl.MaxEditableCelsius, otherRight - 1);
-        if (otherMaximum <= otherLeft) return;
-        int left = SoftwareTemperature(before, _gpu);
+        if (otherMaximum < otherMinimum) return;
+        int left = before is null ? WpfFanCurveControl.MinEditableCelsius : SoftwareTemperature(before, _gpu);
         int right = after is null ? WpfFanCurveControl.MaxEditableCelsius + 1 : SoftwareTemperature(after, _gpu);
-        int other = Math.Clamp(Interpolate(otherLeft, otherRight, (temperature - left) / (double)(right - left)),
-            otherLeft + 1, otherMaximum);
+        double frac = right == left ? 0.0 : (temperature - left) / (double)(right - left);
+        int other = Math.Clamp(Interpolate(otherMinimum, otherRight, frac), otherMinimum, otherMaximum);
         _softwarePoints.Insert(index, new SoftwareCoolingPoint
         {
             CpuTempC = _gpu ? other : temperature,
@@ -491,7 +490,7 @@ public partial class FanCurveWindow : Window
 
     private void RemoveControlPoint(int index)
     {
-        if (_loading || _applying || CustomOption.IsChecked != true || index <= 0 || index >= _softwarePoints.Count) return;
+        if (_loading || _applying || CustomOption.IsChecked != true || _softwarePoints.Count <= 1 || index < 0 || index >= _softwarePoints.Count) return;
         _softwarePoints.RemoveAt(index);
         FinishSoftwareEdit();
         Curve.SelectedIndex = Math.Min(index, _softwarePoints.Count - 1);

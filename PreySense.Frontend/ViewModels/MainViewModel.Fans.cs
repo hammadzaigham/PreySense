@@ -21,6 +21,10 @@ public partial class MainViewModel
 
     private FanReferenceResolution? _fanReferenceResolution;
     private FanReferenceIdentity? _cachedFanIdentity;
+    private FanReferenceResolution? _cachedHotPathResolution;
+    private byte _cachedHotPathMode = 0xFF;
+    private FactoryFanTable? _cachedHotPathFactoryTable;
+    private bool _cachedHotPathHybridCapable;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<byte, FactoryFanTable> _liveEcTables = new();
     private Task? _fanCapabilitiesProbe;
     private bool _fanCapabilitiesProbed;
@@ -411,9 +415,15 @@ public partial class MainViewModel
                 _runningFanProfileMode = mode;
                 _hw.InvalidateFanTargets();
             }
-            bool useSliders = _runningFanProfile.ControlMode == FanControlMode.Custom && SupportsFanBoostSliders
-                && _runningFanProfile.WmiCpuBoostPercent.HasValue && _runningFanProfile.WmiGpuBoostPercent.HasValue;
-            bool unavailableCurve = _runningFanProfile.ControlMode == FanControlMode.Custom && !SupportsFanCurves && !useSliders;
+            bool directEcSupported = _hw.IsDirectEcBoostSupported;
+            bool nativeTableSupported = _hw.IsNativeFanTableSupported;
+            bool supportsCurves = nativeTableSupported || directEcSupported;
+            bool useSliders = _runningFanProfile.ControlMode == FanControlMode.Custom
+                && !supportsCurves
+                && _runningFanProfile.WmiCpuBoostPercent.HasValue
+                && _runningFanProfile.WmiGpuBoostPercent.HasValue
+                && _hw.IsWmiFanBoostSupported;
+            bool unavailableCurve = _runningFanProfile.ControlMode == FanControlMode.Custom && !supportsCurves && !useSliders;
             if (_runningFanProfile.ControlMode == FanControlMode.Auto || unavailableCurve)
             {
                 if (!TryRestoreFactoryFanTableIfOwned(mode)) { FanWriteFailed(); return; }
@@ -449,7 +459,7 @@ public partial class MainViewModel
             }
             if (_runningFanProfile.ControlMode == FanControlMode.Custom &&
                 _runningFanProfile.CustomMethod == CustomFanControlMethod.NativeEc &&
-                _hw.IsNativeFanTableSupported)
+                nativeTableSupported)
             {
                 if (!_nativeEcProfileApplied || _nativeEcTableMode != mode)
                 {
@@ -519,15 +529,26 @@ public partial class MainViewModel
                 return;
             }
 
+            var currentResolution = _fanReferenceResolution;
+            if (!ReferenceEquals(_cachedHotPathResolution, currentResolution) || _cachedHotPathMode != _runningFanProfileMode)
+            {
+                _cachedHotPathResolution = currentResolution;
+                _cachedHotPathMode = _runningFanProfileMode;
+                _cachedHotPathFactoryTable = TryGetFactoryFanTable(_runningFanProfileMode);
+                _cachedHotPathHybridCapable = GetVerifiedFanHardwareCapabilities() is { AbsoluteRpmSupported: true, HybridAbsoluteSoftwareSupported: true };
+            }
+
             bool softwareHybridAbsolute =
-                _runningFanProfile.ControlMode == FanControlMode.Custom &&
-                IsSoftwareHybridAbsoluteSupported;
+                _runningFanProfile.ControlMode == FanControlMode.Custom
+                && directEcSupported
+                && nativeTableSupported
+                && _cachedHotPathHybridCapable;
 
             if (softwareHybridAbsolute)
             {
                 if (!_nativeEcTableApplied || !_hybridAbsoluteBaselineActive || _nativeEcTableMode != mode)
                 {
-                    var factoryForBaseline = TryGetFactoryFanTable(mode);
+                    var factoryForBaseline = _cachedHotPathFactoryTable;
                     if (factoryForBaseline is null)
                     {
                         FanWriteFailed();
@@ -565,7 +586,7 @@ public partial class MainViewModel
                 return;
             }
             int gpuTemp = telemetry.GpuTemp is > 0 and <= 125 ? telemetry.GpuTemp : 0;
-            var factoryTable = TryGetFactoryFanTable(_runningFanProfileMode);
+            var factoryTable = _cachedHotPathFactoryTable;
             var (cpu, gpu, _) = _fanFollower.EvaluateProfile(
                 telemetry.CpuTemp,
                 gpuTemp,

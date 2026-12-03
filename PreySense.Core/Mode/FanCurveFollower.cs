@@ -101,9 +101,11 @@ public sealed class FanCurveFollower
     private static int EvaluateAbsoluteRpm(FanCurveProfile profile, int temperature, bool gpu, FactoryFanTable factory, int? heldStage = null)
     {
         var points = profile.GetPoints(gpu);
-        int stage = heldStage ?? FollowPoints(temperature, points, -1, 0);
-        if (stage <= 0 || points.Count == 0)
+        if (points.Count == 0)
             return GetAbsoluteLeadIn(profile, gpu, factory);
+        int stage = heldStage ?? FollowPoints(temperature, points, -1, 0);
+        if (stage <= 0)
+            return GetAbsolutePointTarget(points[0], gpu, factory);
         var left = points[Math.Min(stage, points.Count) - 1];
         int rpm = GetAbsolutePointTarget(left, gpu, factory);
         if (profile.InterpolationMode == FanCurveInterpolationMode.Stepped || stage >= points.Count || heldStage is not null && temperature < left.TempC)
@@ -194,7 +196,8 @@ public sealed class FanCurveFollower
         IReadOnlyList<SoftwareCoolingPoint> points, int temperature, bool gpu, out int stage)
     {
         stage = 0;
-        if (points.Count == 0 || temperature < points[0].Temperature(gpu)) return 0;
+        if (points.Count == 0) return 0;
+        if (temperature < points[0].Temperature(gpu)) return points[0].CoolingPercent;
 
         stage = 1;
         for (int i = 1; i < points.Count; i++)
@@ -301,7 +304,7 @@ public sealed class FanCurveFollower
         out int nearestStage)
     {
         int leadInBoost = Math.Clamp(leadInBoostPercent, 0, 100);
-        if (points.Count == 0 || effectiveTemp < points[0].TempC)
+        if (points.Count == 0)
         {
             nearestStage = 0;
             if (factoryTable is null || leadInBoost == 0)
@@ -309,6 +312,20 @@ public sealed class FanCurveFollower
             int leadInRpm = factoryTable.EstimateCustomTargetRpm(0, leadInBoost, gpu);
             int floor = factoryTable.GetSelectableRpmRange(actualTemp, gpu).FactoryRpm;
             return factoryTable.EstimateBoostPercentAtTemperature(actualTemp, Math.Max(leadInRpm, floor), gpu);
+        }
+
+        if (effectiveTemp < points[0].TempC)
+        {
+            nearestStage = 0;
+            int firstBoost = Math.Clamp(points[0].BoostPercent, 0, 100);
+            if (factoryTable is null)
+                return firstBoost;
+            if (firstBoost == 0 && points[0].TargetRpm is null)
+                return 0;
+            int firstRpm = points[0].TargetRpm ??
+                factoryTable.EstimateTargetRpmAtTemperature(points[0].TempC, firstBoost, gpu);
+            int floor = factoryTable.GetSelectableRpmRange(actualTemp, gpu).FactoryRpm;
+            return factoryTable.EstimateBoostPercentAtTemperature(actualTemp, Math.Max(firstRpm, floor), gpu);
         }
 
         nearestStage = 0;
@@ -374,7 +391,8 @@ public sealed class FanCurveFollower
 
     private static int PointBoostForStage(IReadOnlyList<FanControlPoint> points, int stage, int leadInBoostPercent)
     {
-        if (points.Count == 0 || stage <= 0) return Math.Clamp(leadInBoostPercent, 0, 100);
+        if (points.Count == 0) return Math.Clamp(leadInBoostPercent, 0, 100);
+        if (stage <= 0) return Math.Clamp(points[0].BoostPercent, 0, 100);
         int idx = Math.Min(stage - 1, points.Count - 1);
         return Math.Clamp(points[idx].BoostPercent, 0, 100);
     }

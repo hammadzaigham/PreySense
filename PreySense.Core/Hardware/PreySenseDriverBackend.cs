@@ -42,6 +42,9 @@ public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryB
     private bool _initialized;
     private bool _disposed;
     private ulong? _cachedMchbar;
+    private ushort _cachedIteChipId;
+    private ushort _cachedIteIndexPort;
+    private ushort _cachedIteDataPort;
 
     public bool IsInitialized => _initialized && !_disposed && _deviceOps.IsOpen;
 
@@ -383,26 +386,86 @@ public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryB
 
     private bool TryDetectIteEcChipUnsafe(out ushort chipId, out ushort indexPort, out ushort dataPort)
     {
-        foreach (var (idxPort, datPort) in new (ushort, ushort)[] { (0x2E, 0x2F), (0x4E, 0x4F) })
+        if (TryProbeIteSuperIoPairUnsafe(0x2E, 0x2F, out chipId))
         {
-            if (!TryReadSuperIoByte(idxPort, datPort, 0x20, out byte idHigh) ||
-                !TryReadSuperIoByte(idxPort, datPort, 0x21, out byte idLow))
-                continue;
+            indexPort = 0x2E;
+            dataPort = 0x2F;
+            _cachedIteChipId = chipId;
+            _cachedIteIndexPort = indexPort;
+            _cachedIteDataPort = dataPort;
+            return true;
+        }
 
-            ushort id = (ushort)((idHigh << 8) | idLow);
-            if (id is not (0xFFFF or 0x0000) && (idHigh is 0x55 or 0x85 or 0x89 or 0x82))
-            {
-                chipId = id;
-                indexPort = idxPort;
-                dataPort = datPort;
-                return true;
-            }
+        if (TryProbeIteSuperIoPairUnsafe(0x4E, 0x4F, out chipId))
+        {
+            indexPort = 0x4E;
+            dataPort = 0x4F;
+            _cachedIteChipId = chipId;
+            _cachedIteIndexPort = indexPort;
+            _cachedIteDataPort = dataPort;
+            return true;
         }
 
         chipId = 0;
         indexPort = 0;
         dataPort = 0;
         return false;
+    }
+
+    private bool TryGetOrDetectIteEcChipUnsafe(out ushort chipId, out ushort indexPort, out ushort dataPort)
+    {
+        if (_cachedIteChipId != 0 && _cachedIteIndexPort != 0 && _cachedIteDataPort != 0)
+        {
+            chipId = _cachedIteChipId;
+            indexPort = _cachedIteIndexPort;
+            dataPort = _cachedIteDataPort;
+            return true;
+        }
+
+        return TryDetectIteEcChipUnsafe(out chipId, out indexPort, out dataPort);
+    }
+
+    private bool TryProbeIteSuperIoPairUnsafe(ushort idxPort, ushort datPort, out ushort chipId)
+    {
+        chipId = 0;
+        if (!TryReadSuperIoByte(idxPort, datPort, 0x20, out byte idHigh) ||
+            !TryReadSuperIoByte(idxPort, datPort, 0x21, out byte idLow))
+            return false;
+
+        ushort id = (ushort)((idHigh << 8) | idLow);
+        if (id is not (0xFFFF or 0x0000) && (idHigh is 0x55 or 0x85 or 0x89 or 0x82))
+        {
+            chipId = id;
+            return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Allocation-free single-byte EC2I XRAM read for hot-path fallback.
+    /// Reuses the cached Super I/O chip ports once detected on this backend instance.
+    /// </summary>
+    internal bool TryReadIteEcXramByteFast(ushort xramAddress, out byte value)
+    {
+        lock (_lock)
+        {
+            value = 0;
+            if (_disposed || !IsInitialized)
+                return false;
+
+            if (!TryGetOrDetectIteEcChipUnsafe(out _, out ushort foundIndex, out ushort foundData))
+                return false;
+
+            byte hi = (byte)(xramAddress >> 8);
+            byte lo = (byte)(xramAddress & 0xFF);
+            return WriteSuperIoByte(foundIndex, foundData, 0x2E, 0x11)
+                && WriteSuperIoByte(foundIndex, foundData, 0x2F, hi)
+                && WriteSuperIoByte(foundIndex, foundData, 0x2E, 0x10)
+                && WriteSuperIoByte(foundIndex, foundData, 0x2F, lo)
+                && WriteSuperIoByte(foundIndex, foundData, 0x2E, 0x12)
+                && TryReadSuperIoByte(foundIndex, foundData, 0x2F, out value);
+        }
     }
 
     /// <summary>
@@ -412,8 +475,8 @@ public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryB
     /// </summary>
     public bool TryReadIteEcXramByte(ushort xramAddress, out byte value, out string detail)
     {
-        byte[] single = new byte[1];
-        bool ok = TryReadIteEcXramBytes(xramAddress, single, out detail);
+        Span<byte> single = stackalloc byte[1];
+        bool ok = TryReadIteEcXramBytesCore(xramAddress, single, out detail);
         value = single[0];
         if (ok)
             detail = $"{detail} XRAM[0x{xramAddress:X4}]=0x{value:X2}";
@@ -429,18 +492,19 @@ public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryB
         if (buffer is null || buffer.Length == 0)
             throw new ArgumentException("Buffer must be non-empty.", nameof(buffer));
 
+        return TryReadIteEcXramBytesCore(startAddress, buffer, out detail);
+    }
+
+    private bool TryReadIteEcXramBytesCore(ushort startAddress, Span<byte> buffer, out string detail)
+    {
         lock (_lock)
         {
-            Array.Clear(buffer);
+            buffer.Clear();
             detail = "Driver not initialized.";
             if (_disposed || !IsInitialized)
                 return false;
 
-            ushort foundIndex = 0;
-            ushort foundData = 0;
-            ushort foundChipId = 0;
-
-            if (!TryDetectIteEcChipUnsafe(out foundChipId, out foundIndex, out foundData))
+            if (!TryGetOrDetectIteEcChipUnsafe(out ushort foundChipId, out ushort foundIndex, out ushort foundData))
             {
                 detail = "No supported ITE EC2I Super I/O chip detected at 0x2E/0x2F or 0x4E/0x4F.";
                 return false;
@@ -670,6 +734,9 @@ public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryB
             {
                 _initialized = false;
                 _cachedMchbar = null;
+                _cachedIteChipId = 0;
+                _cachedIteIndexPort = 0;
+                _cachedIteDataPort = 0;
 
                 // Close the open device handle before stopping the driver service so WDM unload can proceed cleanly.
                 _deviceOps.CloseDevice();

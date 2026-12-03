@@ -31,9 +31,9 @@ public static class ZpcFanValidation
     private static readonly TimeSpan Phase1BaselineDuration = TimeSpan.FromSeconds(2);
     private static readonly TimeSpan Phase1ModifiedDuration = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan Phase1RestoredDuration = TimeSpan.FromSeconds(2);
-    private static readonly TimeSpan Phase2BaselineDuration = TimeSpan.FromSeconds(4);
-    private static readonly TimeSpan Phase2ModifiedDuration = TimeSpan.FromSeconds(8);
-    private static readonly TimeSpan Phase2RestoredDuration = TimeSpan.FromSeconds(6);
+    private static readonly TimeSpan Phase2BaselineDuration = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan Phase2ModifiedDuration = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan Phase2RestoredDuration = TimeSpan.FromSeconds(10);
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -354,7 +354,16 @@ public static class ZpcFanValidation
         originalCpuRpm = plan.OriginalCpuRpm,
         proposedCpuRpm = plan.ProposedCpuRpm,
         deltaCpuRpm = plan.DeltaCpuRpm,
-        nextStageCpuRpm = plan.NextStageCpuRpm
+        nextStageCpuRpm = plan.NextStageCpuRpm,
+        steps = plan.Steps.Select(s => new
+        {
+            s.StepIndex,
+            address = $"0x{s.Address:X4}",
+            s.TableOffset,
+            originalByteHex = $"{s.OriginalByte:x2}",
+            proposedByteHex = $"{s.ProposedByte:x2}",
+            s.ResultingCpuRpm
+        })
     };
 
     private static object FormatPhaseReport(ZpcFanProbeTransaction.Result result, PhaseTelemetryCollector telemetry) => new
@@ -642,21 +651,24 @@ public static class ZpcFanValidation
             return new(preFail, false, preFail.Detail, null, true, preFail.Detail);
         }
 
-        bool WriteBytes(ZpcFanProbeTransaction.ProbePlan plan, bool applying)
+        bool WriteStep(
+            ZpcFanProbeTransaction.ProbePlan plan,
+            ZpcFanProbeTransaction.ByteWriteStep step,
+            byte[] expectedBefore132,
+            bool applying)
         {
             PhaseTelemetryCollector collector = plan.PhaseName == "phase2-rpm-response" ? phase2Telemetry : phase1Telemetry;
             activeCollector = collector;
 
-            byte[] bytes = applying ? plan.ProposedBytes : plan.OriginalBytes;
-            byte[] expectedBefore = applying ? plan.Baseline132 : plan.Expected132;
+            byte value = applying ? step.ProposedByte : step.OriginalByte;
 
-            if (applying)
+            if (applying && step.StepIndex == 0)
                 PersistRecoveryJournal(journalPath, signature, plan);
 
             string detail = "Pre-write safety checks failed.";
             bool preconditionsOk =
-                plan.TableOffset >= ZpcFanProbeTransaction.RecordSize &&
-                plan.TableOffset + bytes.Length <= ZpcFanTableCompiler.WritableStageBytes &&
+                step.TableOffset >= ZpcFanProbeTransaction.RecordSize &&
+                step.TableOffset < ZpcFanTableCompiler.WritableStageBytes &&
                 !OtherControllersRunning() &&
                 wmi.BothFansReadBackAuto() &&
                 (!applying || (SampleOnce(collector, "prewrite") && wmi.BothFansReadBackAuto())) &&
@@ -665,31 +677,32 @@ public static class ZpcFanValidation
                 fresh.Fanm == plan.Fanm &&
                 fresh.VariantBit == plan.VariantBit &&
                 (!applying || fresh.ActiveStage == plan.StageIndex) &&
-                fresh.Snapshot132.AsSpan().SequenceEqual(expectedBefore);
+                fresh.Snapshot132.AsSpan().SequenceEqual(expectedBefore132);
 
             bool success = preconditionsOk &&
-                backend.TryWriteIteEcXramBytes(plan.Address, bytes, out detail, requiredChipId: ExpectedChipId);
+                backend.TryWriteIteEcXramBytes(step.Address, [value], out detail, requiredChipId: ExpectedChipId);
 
             collector.Writes.Add(new
             {
                 action = applying ? "apply" : "restore",
                 plan.PhaseName,
-                address = $"0x{plan.Address:X4}",
-                bytesHex = Convert.ToHexStringLower(bytes),
+                stepIndex = step.StepIndex,
+                address = $"0x{step.Address:X4}",
+                byteHex = $"{value:x2}",
+                resultingCpuRpm = applying ? step.ResultingCpuRpm : (step.StepIndex == 0 ? plan.OriginalCpuRpm : plan.Steps[step.StepIndex - 1].ResultingCpuRpm),
                 success,
                 detail
             });
 
             if (!success)
-                Fail($"EC write ({plan.PhaseName} {(applying ? "apply" : "restore")}) at 0x{plan.Address:X4} failed: {detail}");
+                Fail($"EC write ({plan.PhaseName} {(applying ? "apply" : "restore")} step {step.StepIndex + 1}/{plan.Steps.Count}) at 0x{step.Address:X4} failed: {detail}");
 
             return success;
         }
 
         return ZpcFanProbeTransaction.RunTwoPhase(
             readCoherent: ReadCoherent,
-            writeProposed: p => WriteBytes(p, applying: true),
-            writeRestore: p => WriteBytes(p, applying: false),
+            writeStep: WriteStep,
             sampleWhileSafe: p =>
             {
                 bool isPhase2 = p.PhaseName == "phase2-rpm-response";
@@ -786,23 +799,42 @@ public static class ZpcFanValidation
             return new ZpcFanProbeTransaction.Snapshot(wmiMode, fanm, variantByte & 0x01, stage, first);
         }
 
-        bool WriteRestore(ZpcFanProbeTransaction.ProbePlan plan)
+        bool WriteRestoreStep(
+            ZpcFanProbeTransaction.ProbePlan plan,
+            ZpcFanProbeTransaction.ByteWriteStep step,
+            byte[] expectedBefore132,
+            bool applying)
         {
-            bool ok = !OtherControllersRunning() &&
+            if (applying)
+                return false;
+
+            string detail = "Pre-restore safety checks failed.";
+            bool ok =
+                step.TableOffset >= ZpcFanProbeTransaction.RecordSize &&
+                step.TableOffset < ZpcFanTableCompiler.WritableStageBytes &&
+                !OtherControllersRunning() &&
                 wmi.BothFansReadBackAuto() &&
-                backend.TryWriteIteEcXramBytes(plan.Address, plan.OriginalBytes, out string detail, requiredChipId: ExpectedChipId);
+                ReadCoherent() is { } fresh &&
+                fresh.WmiMode == plan.WmiMode &&
+                fresh.Fanm == plan.Fanm &&
+                fresh.VariantBit == plan.VariantBit &&
+                fresh.Snapshot132.AsSpan().SequenceEqual(expectedBefore132) &&
+                backend.TryWriteIteEcXramBytes(step.Address, [step.OriginalByte], out detail, requiredChipId: ExpectedChipId);
+
             collector.Writes.Add(new
             {
                 action = "restore",
                 plan.PhaseName,
-                address = $"0x{plan.Address:X4}",
-                bytesHex = Convert.ToHexStringLower(plan.OriginalBytes),
-                success = ok
+                stepIndex = step.StepIndex,
+                address = $"0x{step.Address:X4}",
+                byteHex = $"{step.OriginalByte:x2}",
+                success = ok,
+                detail
             });
             return ok;
         }
 
-        bool restored = ZpcFanProbeTransaction.Restore(ReadCoherent, WriteRestore, journalPlan);
+        bool restored = ZpcFanProbeTransaction.Restore(ReadCoherent, WriteRestoreStep, journalPlan);
         return new(
             WriteAttempted: false,
             WriteVerified: false,

@@ -5,7 +5,7 @@ using PreySense.Mode;
 
 namespace PreySense.Helpers;
 
-public partial class WmiController
+public partial class WmiController : IDirectEcFanBoostWmiAdapter
 {
     private FanReferenceIdentity? _cachedSystemIdentity;
     private bool? _cachedCoolBoostSupported;
@@ -109,6 +109,9 @@ public partial class WmiController
             _lastSetGpuSpeed = EcFanPolicy.ClampDuty(gpuSpeed);
         }
     }
+
+    bool IDirectEcFanBoostWmiAdapter.SetFanControlCustom(byte cpuSpeed, byte gpuSpeed) =>
+        SetFanControl(2, cpuSpeed, gpuSpeed);
 
     public bool SetFanControlWmi(int mode, int cpuSpeed = 50, int gpuSpeed = 50)
     {

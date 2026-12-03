@@ -38,8 +38,8 @@ public sealed class WpfFanCurveControl : FrameworkElement
 
     public static readonly DependencyProperty LockFirstPointAtZeroProperty = DependencyProperty.Register(
         nameof(LockFirstPointAtZero), typeof(bool), typeof(WpfFanCurveControl),
-        new FrameworkPropertyMetadata(true, FrameworkPropertyMetadataOptions.AffectsRender));
-    /// <summary>When true, index 0 is a permanent zero-demand anchor (horizontal drag only, no delete).</summary>
+        new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+    /// <summary>When true, index 0 is locked at zero demand (horizontal drag only, no delete). Defaults to false so the first point accepts any RPM in hardware bounds.</summary>
     public bool LockFirstPointAtZero { get => (bool)GetValue(LockFirstPointAtZeroProperty); set => SetValue(LockFirstPointAtZeroProperty, value); }
 
     public Func<int, int>? RpmEvaluator { get; set; }
@@ -128,6 +128,9 @@ public sealed class WpfFanCurveControl : FrameworkElement
     public const int MaxCelsius = 100;
     public const int MinEditableCelsius = 1;
     public const int MaxEditableCelsius = MaxCelsius;
+    internal const int TemperatureGridStepCelsius = 10;
+
+    internal int CurrentPlotMinCelsius => PlotMinCelsius;
 
     private int PlotMinCelsius
     {
@@ -135,9 +138,9 @@ public sealed class WpfFanCurveControl : FrameworkElement
         {
             int min = MinCelsius;
             foreach (int t in Temperatures)
-                if (t >= MinEditableCelsius && t < min) min = Math.Max(MinEditableCelsius, (t / 10) * 10);
+                if (t >= MinEditableCelsius && t < min) min = Math.Max(0, (t / TemperatureGridStepCelsius) * TemperatureGridStepCelsius);
             foreach (int t in FactoryTemperatures)
-                if (t >= MinEditableCelsius && t < min) min = Math.Max(MinEditableCelsius, (t / 10) * 10);
+                if (t >= MinEditableCelsius && t < min) min = Math.Max(0, (t / TemperatureGridStepCelsius) * TemperatureGridStepCelsius);
             return min;
         }
     }
@@ -233,35 +236,20 @@ public sealed class WpfFanCurveControl : FrameworkElement
         }
 
         var thin = _cachedGridPen;
-        if (UseRpmMode)
+        int[] yTicks = GetVisibleValueGridTicks();
+        for (int idx = 0; idx < yTicks.Length; idx++)
         {
-            const int intervals = 10;
-            for (int idx = 0; idx <= intervals; idx++)
-            {
-                int rpm = (int)Math.Round(maxY * (idx / (double)intervals) / 50.0) * 50;
-                if (idx == 0) rpm = 0;
-                if (idx == intervals) rpm = maxY;
-                double y = ValueToY(rpm);
-                dc.DrawLine(thin, new(plot.Left, y), new(plot.Right, y));
-                var label = _cachedYLabels[idx] ??= CreateLabel(rpm.ToString("N0", CultureInfo.CurrentUICulture), dpi);
-                dc.DrawText(label, new(Math.Max(0, plot.Left - label.Width - 6), y - label.Height / 2));
-            }
-        }
-        else
-        {
-            for (int idx = 0, percent = 0; percent <= 100; percent += 20, idx++)
-            {
-                double y = plot.Bottom - plot.Height * percent / 100.0;
-                dc.DrawLine(thin, new(plot.Left, y), new(plot.Right, y));
-                var label = _cachedYLabels[idx] ??= CreateLabel(percent + "%", dpi);
-                dc.DrawText(label, new(Math.Max(0, plot.Left - label.Width - 6), y - label.Height / 2));
-            }
+            int tick = yTicks[idx];
+            double y = UseRpmMode ? ValueToY(tick) : plot.Bottom - plot.Height * tick / 100.0;
+            dc.DrawLine(thin, new(plot.Left, y), new(plot.Right, y));
+            var label = _cachedYLabels[idx] ??= CreateLabel(
+                UseRpmMode ? tick.ToString("N0", CultureInfo.CurrentUICulture) : tick + "%", dpi);
+            dc.DrawText(label, new(Math.Max(0, plot.Left - label.Width - 6), y - label.Height / 2));
         }
 
         int minC = PlotMinCelsius;
         int maxC = MaxCelsius;
-        int firstTick = ((minC + 9) / 10) * 10;
-        for (int temp = firstTick; temp <= maxC; temp += 10)
+        foreach (int temp in GetVisibleTemperatureGridTicks())
         {
             double x = CelsiusToX(temp);
             dc.DrawLine(thin, new(x, plot.Top), new(x, plot.Bottom));
@@ -631,7 +619,66 @@ public sealed class WpfFanCurveControl : FrameworkElement
         return (int)Math.Round(minC + Math.Clamp(t, 0, 1) * (maxC - minC));
     }
 
-    private bool BeginPointEdit(Point p)
+    internal bool? GridSnapOverride { get; set; }
+    private Point _lastDragPosition;
+    private int _dragStartPlotMinCelsius = MinCelsius;
+    private bool IsGridSnapActive => GridSnapOverride ?? (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+
+    internal int[] GetVisibleTemperatureGridTicks()
+    {
+        int minC = PlotMinCelsius;
+        int maxC = MaxCelsius;
+        int firstTick = ((minC + TemperatureGridStepCelsius - 1) / TemperatureGridStepCelsius) * TemperatureGridStepCelsius;
+        if (firstTick > maxC) return Array.Empty<int>();
+        int count = (maxC - firstTick) / TemperatureGridStepCelsius + 1;
+        var ticks = new int[count];
+        for (int i = 0; i < count; i++)
+            ticks[i] = firstTick + i * TemperatureGridStepCelsius;
+        return ticks;
+    }
+
+    internal static int SnapTemperatureToGrid(int temperature) =>
+        (int)Math.Round(temperature / (double)TemperatureGridStepCelsius, MidpointRounding.AwayFromZero) * TemperatureGridStepCelsius;
+
+    internal int[] GetVisibleValueGridTicks()
+    {
+        if (UseRpmMode)
+            return ComputeRpmGridTicks(MaxYValue);
+        return [0, 20, 40, 60, 80, 100];
+    }
+
+    internal static int[] ComputeRpmGridTicks(int maxRpm)
+    {
+        const int intervals = 10;
+        var ticks = new int[intervals + 1];
+        for (int idx = 0; idx <= intervals; idx++)
+        {
+            int rpm = (int)Math.Round(maxRpm * (idx / (double)intervals) / 50.0) * 50;
+            if (idx == 0) rpm = 0;
+            if (idx == intervals) rpm = maxRpm;
+            ticks[idx] = rpm;
+        }
+        return ticks;
+    }
+
+    internal static int SnapToNearestTick(int value, int[] ticks)
+    {
+        if (ticks is null || ticks.Length == 0) return value;
+        int best = ticks[0];
+        int bestDist = Math.Abs(value - best);
+        for (int i = 1; i < ticks.Length; i++)
+        {
+            int dist = Math.Abs(value - ticks[i]);
+            if (dist < bestDist)
+            {
+                best = ticks[i];
+                bestDist = dist;
+            }
+        }
+        return best;
+    }
+
+    internal bool BeginPointEdit(Point p)
     {
         int hit = HitPoint(p);
         if (hit < 0)
@@ -641,17 +688,20 @@ public sealed class WpfFanCurveControl : FrameworkElement
         }
         SelectedIndex = hit;
         _dragOrigin = p;
+        _lastDragPosition = p;
         _dragStartValue = Values[hit];
         _dragStartValues = (int[])Values.Clone();
         _dragStartCelsius = hit < Temperatures.Length ? Temperatures[hit] : MinCelsius;
+        _dragStartPlotMinCelsius = PlotMinCelsius;
         _editingPoint = true;
         _dragging = false;
         return true;
     }
 
-    private void DragPoint(Point p)
+    internal void DragPoint(Point p, bool? snapOverride = null)
     {
         if (!_editingPoint || PointCount == 0 || SelectedIndex < 0) return;
+        _lastDragPosition = p;
         double deltaX = p.X - _dragOrigin.X;
         double deltaY = _dragOrigin.Y - p.Y;
         if (!_dragging
@@ -659,13 +709,24 @@ public sealed class WpfFanCurveControl : FrameworkElement
             && Math.Abs(deltaY) < SystemParameters.MinimumVerticalDragDistance)
             return;
         _dragging = true;
+        bool snap = snapOverride ?? IsGridSnapActive;
         int previousValue = Values[SelectedIndex];
         int previousCelsius = SelectedIndex < Temperatures.Length ? Temperatures[SelectedIndex] : MinCelsius;
         if (_dragStartValues.Length == Values.Length)
             Array.Copy(_dragStartValues, Values, Values.Length);
         if (SelectedIndex < Temperatures.Length)
-            SetTemperature(Temperatures, SelectedIndex, XToCelsius(CelsiusToX(_dragStartCelsius) + deltaX));
+        {
+            // Freeze the temperature span from drag start so dynamic axis expansion/contraction
+            // never causes jumping, oscillation, or sensitivity shifts during an active drag.
+            int dragSpan = Math.Max(1, MaxCelsius - _dragStartPlotMinCelsius);
+            int nextTemp = _dragStartCelsius + (int)Math.Round(deltaX * dragSpan / Plot.Width);
+            if (snap)
+                nextTemp = SnapTemperatureToGrid(nextTemp);
+            SetTemperature(Temperatures, SelectedIndex, nextTemp);
+        }
         int nextValue = _dragStartValue + (int)Math.Round(deltaY / Plot.Height * MaxYValue);
+        if (snap)
+            nextValue = SnapToNearestTick(nextValue, GetVisibleValueGridTicks());
         SetPointValue(SelectedIndex, nextValue);
         if (Values[SelectedIndex] == previousValue
             && (SelectedIndex >= Temperatures.Length || Temperatures[SelectedIndex] == previousCelsius))
@@ -706,13 +767,12 @@ public sealed class WpfFanCurveControl : FrameworkElement
         Point pos = e.GetPosition(this);
         if (e.ClickCount == 2 && HitPoint(pos) < 0)
         {
-            int tempC = XToCelsius(pos.X);
+            var (tempC, value) = ResolveInsertCoordinates(pos);
             if (LockFirstPointAtZero && Temperatures.Length > 0 && tempC <= Temperatures[0])
             {
                 e.Handled = true;
                 return;
             }
-            int value = EvaluateEffectiveValueAt(tempC);
             PointAddRequested?.Invoke(this, (tempC, value));
             Focus();
             e.Handled = true;
@@ -720,6 +780,21 @@ public sealed class WpfFanCurveControl : FrameworkElement
         }
         if (!BeginPointEdit(pos)) return;
         Focus(); CaptureMouse(); e.Handled = true;
+    }
+
+    internal (int TempC, int Value) ResolveInsertCoordinates(Point pos, bool? snapOverride = null)
+    {
+        bool snap = snapOverride ?? IsGridSnapActive;
+        int tempC = XToCelsius(pos.X);
+        if (snap)
+            tempC = SnapToNearestTick(tempC, GetVisibleTemperatureGridTicks());
+        int value = EvaluateEffectiveValueAt(tempC);
+        if (snap)
+        {
+            int floor = RestrictBelowFactory ? FactoryRpmAtTemperature(tempC) : Math.Max(0, MinYValue);
+            value = Math.Clamp(SnapToNearestTick(value, GetVisibleValueGridTicks()), floor, EditableMaxYValue);
+        }
+        return (tempC, value);
     }
 
     private int EvaluateEffectiveValueAt(int tempC)
@@ -793,6 +868,11 @@ public sealed class WpfFanCurveControl : FrameworkElement
     {
         base.OnKeyDown(e);
         if (!IsEnabled) return;
+        if (_editingPoint && _dragging && e.Key is Key.LeftShift or Key.RightShift)
+        {
+            DragPoint(_lastDragPosition);
+            return;
+        }
         if (e.Key == Key.Escape)
         {
             if (_editingPoint) { EndPointEdit(cancel: true); e.Handled = true; return; }
@@ -817,5 +897,12 @@ public sealed class WpfFanCurveControl : FrameworkElement
         }
         else return;
         e.Handled = true;
+    }
+
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        base.OnKeyUp(e);
+        if (IsEnabled && _editingPoint && _dragging && e.Key is Key.LeftShift or Key.RightShift)
+            DragPoint(_lastDragPosition);
     }
 }

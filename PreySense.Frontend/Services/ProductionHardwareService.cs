@@ -16,6 +16,7 @@ namespace PreySense.Frontend.Services
     public sealed class ProductionHardwareService : IHardwareService, ITelemetrySources, IExtendedLightingHardware, IDisposable
     {
         private readonly WmiController _wmi;
+        private readonly DirectEcFanBoostController _directEcFanBoost;
         private readonly BatteryPowerReader _batteryPowerReader = new();
         private readonly Lazy<CustomLightingEffectsEngine> _lightingEngine;
         private readonly Lazy<int?> _memorySpeed = new(ReadMemorySpeed);
@@ -47,6 +48,9 @@ namespace PreySense.Frontend.Services
         public ProductionHardwareService()
         {
             _wmi = new WmiController();
+            _directEcFanBoost = new DirectEcFanBoostController(
+                () => PreySense.Core.Hardware.CpuDriverRuntime.Backend,
+                _wmi);
             _lightingEngine = new Lazy<CustomLightingEffectsEngine>(() =>
             {
                 var engine = new CustomLightingEffectsEngine(_wmi);
@@ -143,17 +147,10 @@ namespace PreySense.Frontend.Services
         private string GetSystemModelCached()
         {
             if (_cachedSystemModel is not null) return _cachedSystemModel;
-            try
-            {
-                using var searcher = new System.Management.ManagementObjectSearcher("SELECT Model FROM Win32_ComputerSystem");
-                foreach (var obj in searcher.Get())
-                {
-                    _cachedSystemModel = obj["Model"]?.ToString() ?? string.Empty;
-                    break;
-                }
-            }
-            catch { }
-            return _cachedSystemModel ??= string.Empty;
+            string? identityModel = _wmi.GetSystemIdentity().Model;
+            if (!string.IsNullOrWhiteSpace(identityModel))
+                return _cachedSystemModel = identityModel;
+            return _cachedSystemModel = string.Empty;
         }
         NvidiaGpuControl.Metrics ITelemetrySources.ReadGpu(TelemetryMetrics metrics)
         {
@@ -276,34 +273,9 @@ namespace PreySense.Frontend.Services
             return _wmi.SetFanControl(cpuMode);
         }
 
-        private readonly object _directEcGate = new();
-        private PreySense.Core.Hardware.PreySenseDriverBackend? _cachedDirectEcBackend;
-        private bool? _cachedDirectEcSupport;
         private string _activeFanBoostTransport = "WMI Boost";
 
-        public bool IsDirectEcBoostSupported
-        {
-            get
-            {
-                var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
-                if (backend is null || !backend.IsInitialized)
-                {
-                    _cachedDirectEcSupport = null;
-                    _cachedDirectEcBackend = null;
-                    return false;
-                }
-                lock (_directEcGate)
-                {
-                    if (_cachedDirectEcSupport.HasValue && ReferenceEquals(_cachedDirectEcBackend, backend))
-                        return _cachedDirectEcSupport.Value;
-                    bool supported = PreySense.Mode.NativeEcFanTableController.IsSupportedHardware(
-                        backend, _wmi.GetSystemIdentity(), out _);
-                    _cachedDirectEcBackend = backend;
-                    _cachedDirectEcSupport = supported;
-                    return supported;
-                }
-            }
-        }
+        public bool IsDirectEcBoostSupported => _directEcFanBoost.IsDirectEcBoostSupported;
 
         public string ActiveFanBoostTransport => _activeFanBoostTransport;
         public long WmiFanSpeedCallCount => _wmi.WmiFanSpeedCallCount;
@@ -320,35 +292,9 @@ namespace PreySense.Frontend.Services
 
         public bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage)
         {
-            byte cpu = (byte)Math.Clamp((int)cpuPercentage, 0, 100);
-            byte gpu = (byte)Math.Clamp((int)gpuPercentage, 0, 100);
-            if (IsDirectEcBoostSupported)
-            {
-                var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
-                lock (_directEcGate)
-                {
-                    bool entered = _wmi.EnsureCustomFanBehavior();
-                    if (entered
-                        && backend is not null
-                        && backend.TryReadIteEcXramByte(0x0564, out byte flags, out _)
-                        && (flags & 0x30) == 0x30)
-                    {
-                        bool hasCached = _wmi.TryGetLastCustomSpeeds(out int lastCpu, out int lastGpu);
-                        bool cpuOk = (hasCached && lastCpu == cpu) || backend.WritePhysicalByte(0xFE800549, cpu);
-                        bool gpuOk = (hasCached && lastGpu == gpu) || backend.WritePhysicalByte(0xFE80054A, gpu);
-                        if (cpuOk && gpuOk)
-                        {
-                            _wmi.NoteDirectFanSpeeds(cpu, gpu);
-                            _activeFanBoostTransport = "Direct EC Boost (ERAM)";
-                            return true;
-                        }
-                    }
-                    // Direct EC path failed or firmware exited Custom bits; invalidate cached WMI state before fallback.
-                    _wmi.InvalidateFanTargets();
-                }
-            }
-            _activeFanBoostTransport = "WMI Boost";
-            return _wmi.SetFanControl(2, cpu, gpu);
+            bool ok = _directEcFanBoost.SetFanSpeeds(cpuPercentage, gpuPercentage);
+            _activeFanBoostTransport = _directEcFanBoost.ActiveTransport;
+            return ok;
         }
 
         public void InvalidateFanTargets() => _wmi.InvalidateFanTargets();

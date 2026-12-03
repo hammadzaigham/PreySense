@@ -146,17 +146,12 @@ public sealed class ZpcFanValidationTests
         ZpcFanProbeTransaction.Snapshot Read() =>
             new(ZpcFanProbeTransaction.TurboWmiMode, ZpcFanProbeTransaction.TurboFanmSlot, 1, ActiveStage: 2, ecTable.ToArray());
 
-        bool WriteProposed(ZpcFanProbeTransaction.ProbePlan plan)
+        bool WriteStep(ZpcFanProbeTransaction.ProbePlan plan, ZpcFanProbeTransaction.ByteWriteStep step, byte[] expectedBefore132, bool applying)
         {
-            writtenBytes.Add((plan.Address, plan.ProposedByte));
-            ecTable[plan.TableOffset] = plan.ProposedByte;
-            return true;
-        }
-
-        bool WriteRestore(ZpcFanProbeTransaction.ProbePlan plan)
-        {
-            writtenBytes.Add((plan.Address, plan.OriginalByte));
-            ecTable[plan.TableOffset] = plan.OriginalByte;
+            CollectionAssert.AreEqual(expectedBefore132, ecTable);
+            byte value = applying ? step.ProposedByte : step.OriginalByte;
+            writtenBytes.Add((step.Address, value));
+            ecTable[step.TableOffset] = value;
             return true;
         }
 
@@ -169,8 +164,7 @@ public sealed class ZpcFanValidationTests
 
         ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.Run(
             Read,
-            WriteProposed,
-            WriteRestore,
+            WriteStep,
             Sample,
             completed => ZpcFanProbeTransaction.EvaluateRpmResponse([2500, 2505], [2545, 2555, 2550], completed));
 
@@ -197,8 +191,7 @@ public sealed class ZpcFanValidationTests
 
         ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.Run(
             () => new(0x05, 0, 0, 2, ecTable.ToArray()),
-            plan => { ecTable[plan.TableOffset] = plan.ProposedByte; return true; },
-            plan => { ecTable[plan.TableOffset] = plan.OriginalByte; return true; },
+            (_, step, _, applying) => { ecTable[step.TableOffset] = applying ? step.ProposedByte : step.OriginalByte; return true; },
             plan =>
             {
                 // Simulate EC firmware silently reverting the byte during the 4s sampling window.
@@ -222,13 +215,12 @@ public sealed class ZpcFanValidationTests
 
         ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.Run(
             () => new(0x05, 0, 0, 2, ecTable.ToArray()),
-            plan =>
+            (_, step, _, applying) =>
             {
-                ecTable[plan.TableOffset] = plan.ProposedByte;
-                ecTable[125] = 0xAA; // drift in 11-byte trailing padding region
+                ecTable[step.TableOffset] = applying ? step.ProposedByte : step.OriginalByte;
+                if (applying) ecTable[125] = 0xAA; // drift in 11-byte trailing padding region
                 return true;
             },
-            plan => { ecTable[plan.TableOffset] = plan.OriginalByte; return true; },
             _ => true);
 
         Assert.IsTrue(result.WriteAttempted);
@@ -247,8 +239,7 @@ public sealed class ZpcFanValidationTests
 
         ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.Run(
             () => new(0x05, 0, 0, 2, modified.ToArray()),
-            _ => { writeCount++; return true; },
-            _ => { writeCount++; return true; },
+            (_, _, _, _) => { writeCount++; return true; },
             _ => true);
 
         Assert.IsFalse(result.WriteAttempted);
@@ -275,8 +266,12 @@ public sealed class ZpcFanValidationTests
 
         ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.Run(
             () => new(0x05, 0, 0, 3, ecTable.ToArray()),
-            plan => { ecTable[plan.TableOffset] = plan.ProposedByte; return true; },
-            plan => { restoreWrites++; ecTable[plan.TableOffset] = plan.OriginalByte; return true; },
+            (_, step, _, applying) =>
+            {
+                if (!applying) restoreWrites++;
+                ecTable[step.TableOffset] = applying ? step.ProposedByte : step.OriginalByte;
+                return true;
+            },
             _ => ZpcFanProbeTransaction.IsThermalSafe(cpuTempC: 91, gpuTempC: 70, dgpuActive: true)); // thermal abort!
 
         Assert.IsTrue(result.WriteAttempted);
@@ -297,15 +292,16 @@ public sealed class ZpcFanValidationTests
 
         ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.Run(
             () => new(0x05, 0, 0, 2, ecTable.ToArray()),
-            plan =>
+            (_, step, _, applying) =>
             {
-                ecTable[plan.TableOffset] = plan.ProposedByte;
-                return false; // simulated driver error after byte landed
-            },
-            plan =>
-            {
+                if (applying)
+                {
+                    ecTable[step.TableOffset] = step.ProposedByte;
+                    return false; // simulated driver error after byte landed
+                }
+
                 restoreWrites++;
-                ecTable[plan.TableOffset] = plan.OriginalByte;
+                ecTable[step.TableOffset] = step.OriginalByte;
                 return true;
             },
             _ => true);
@@ -326,8 +322,7 @@ public sealed class ZpcFanValidationTests
 
         ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.Run(
             () => new(0x05, 0, 0, 4, ecTable.ToArray()),
-            plan => { ecTable[plan.TableOffset] = plan.ProposedByte; return true; },
-            plan => { ecTable[plan.TableOffset] = plan.OriginalByte; return true; },
+            (_, step, _, applying) => { ecTable[step.TableOffset] = applying ? step.ProposedByte : step.OriginalByte; return true; },
             _ => throw new IOException("Simulated telemetry glitch"));
 
         Assert.IsTrue(result.WriteAttempted);
@@ -370,7 +365,13 @@ public sealed class ZpcFanValidationTests
             int restoreWrites = 0;
             bool recovered = ZpcFanProbeTransaction.Restore(
                 () => new(0x05, 0, 0, 2, interruptedTable.ToArray()),
-                p => { restoreWrites++; interruptedTable[p.TableOffset] = p.OriginalByte; return true; },
+                (_, step, _, applying) =>
+                {
+                    Assert.IsFalse(applying);
+                    restoreWrites++;
+                    interruptedTable[step.TableOffset] = step.OriginalByte;
+                    return true;
+                },
                 parsedPlan);
             Assert.IsTrue(recovered);
             Assert.AreEqual(1, restoreWrites);
@@ -380,7 +381,7 @@ public sealed class ZpcFanValidationTests
             int noopWrites = 0;
             bool alreadyClean = ZpcFanProbeTransaction.Restore(
                 () => new(0x05, 0, 0, 2, baseline.ToArray()),
-                _ => { noopWrites++; return true; },
+                (_, _, _, _) => { noopWrites++; return true; },
                 parsedPlan);
             Assert.IsTrue(alreadyClean);
             Assert.AreEqual(0, noopWrites);
@@ -391,7 +392,7 @@ public sealed class ZpcFanValidationTests
             int refusedWrites = 0;
             bool refused = ZpcFanProbeTransaction.Restore(
                 () => new(0x05, 0, 0, 2, unknownTable.ToArray()),
-                _ => { refusedWrites++; return true; },
+                (_, _, _, _) => { refusedWrites++; return true; },
                 parsedPlan);
             Assert.IsFalse(refused);
             Assert.AreEqual(0, refusedWrites);
@@ -471,6 +472,22 @@ public sealed class ZpcFanValidationTests
                 Assert.AreEqual(item.PropRpm, plan.ProposedCpuRpm);
                 Assert.AreEqual(item.DeltaRpm, plan.DeltaCpuRpm);
                 Assert.IsLessThanOrEqualTo(plan.NextStageCpuRpm, plan.ProposedCpuRpm);
+                Assert.HasCount(2, plan.Steps);
+
+                // Every deterministic intermediate step must stay within [prevStage .. min(nextStage, ceiling)] and preserve Stage 10 + padding.
+                var factory = ZpcFanReference.GetFactoryTable(0, variant);
+                int minBound = factory.Stages[item.Stage - 1].CpuTargetRpm;
+                int maxBound = Math.Min(factory.Stages[item.Stage + 1].CpuTargetRpm, factory.CpuCustomCeilingRpm);
+                foreach (var step in plan.Steps)
+                {
+                    Assert.IsGreaterThanOrEqualTo(minBound, step.ResultingCpuRpm,
+                        $"Stage {item.Stage} step {step.StepIndex} intermediate RPM {step.ResultingCpuRpm} fell below Stage {item.Stage - 1} ({minBound}).");
+                    Assert.IsLessThanOrEqualTo(maxBound, step.ResultingCpuRpm,
+                        $"Stage {item.Stage} step {step.StepIndex} intermediate RPM {step.ResultingCpuRpm} exceeded max bound ({maxBound}).");
+                    CollectionAssert.AreEqual(baseline[110..121], step.ExpectedAfter132[110..121]);
+                    CollectionAssert.AreEqual(customPadding, step.ExpectedAfter132[121..132]);
+                }
+
                 CollectionAssert.AreEqual(baseline[110..121], plan.Expected132[110..121]);
                 CollectionAssert.AreEqual(customPadding, plan.Expected132[121..132]);
             }
@@ -478,34 +495,28 @@ public sealed class ZpcFanValidationTests
     }
 
     [TestMethod]
-    public void RunTwoPhase_HappyPath_RunsPhase1ThenAutomaticallyRunsPhase2AndRestoresExact132Bytes()
+    public void RunTwoPhase_HappyPath_RunsPhase1ThenAutomaticallyRunsPhase2WithReverseOrderRestore()
     {
         byte[] ecTable = GetTurboBaseline132(variantBit: 0);
         byte[] baselineCopy = ecTable.ToArray();
-        var writtenPhases = new List<(string Phase, ushort Address, int ByteCount, bool Applying)>();
+        var writtenSteps = new List<(string Phase, ushort Address, byte Value, bool Applying)>();
         int postRestoreCallbacks = 0;
 
         ZpcFanProbeTransaction.Snapshot Read() =>
             new(0x05, 0, 0, ActiveStage: 4, ecTable.ToArray());
 
-        bool WriteProposed(ZpcFanProbeTransaction.ProbePlan plan)
+        bool WriteStep(ZpcFanProbeTransaction.ProbePlan plan, ZpcFanProbeTransaction.ByteWriteStep step, byte[] expectedBefore132, bool applying)
         {
-            writtenPhases.Add((plan.PhaseName, plan.Address, plan.ByteLength, true));
-            plan.ProposedBytes.CopyTo(ecTable, plan.TableOffset);
-            return true;
-        }
-
-        bool WriteRestore(ZpcFanProbeTransaction.ProbePlan plan)
-        {
-            writtenPhases.Add((plan.PhaseName, plan.Address, plan.ByteLength, false));
-            plan.OriginalBytes.CopyTo(ecTable, plan.TableOffset);
+            CollectionAssert.AreEqual(expectedBefore132, ecTable);
+            byte value = applying ? step.ProposedByte : step.OriginalByte;
+            writtenSteps.Add((plan.PhaseName, step.Address, value, applying));
+            ecTable[step.TableOffset] = value;
             return true;
         }
 
         var twoPhase = ZpcFanProbeTransaction.RunTwoPhase(
             Read,
-            WriteProposed,
-            WriteRestore,
+            WriteStep,
             sampleWhileSafe: _ => true,
             evaluateRpmResponse: (plan, completed) => plan.PhaseName == "phase2-rpm-response"
                 ? ZpcFanProbeTransaction.EvaluateRpmResponse([3850, 3860], [4720, 4810, 4830], completed, [3870, 3855], ZpcFanProbeTransaction.ResponseProbeMeasurableRpmThreshold)
@@ -521,11 +532,94 @@ public sealed class ZpcFanValidationTests
         Assert.AreEqual(1000, twoPhase.Phase2RpmResponse.Plan!.DeltaCpuRpm);
         Assert.IsTrue(twoPhase.AllRestored);
         Assert.AreEqual(2, postRestoreCallbacks);
-        Assert.HasCount(4, writtenPhases);
-        Assert.AreEqual(("phase1-write-verification", (ushort)0x0833, 1, true), writtenPhases[0]);
-        Assert.AreEqual(("phase1-write-verification", (ushort)0x0833, 1, false), writtenPhases[1]);
-        Assert.AreEqual(("phase2-rpm-response", (ushort)0x0832, 2, true), writtenPhases[2]);
-        Assert.AreEqual(("phase2-rpm-response", (ushort)0x0832, 2, false), writtenPhases[3]);
+
+        // Phase 1: 1 apply + 1 restore; Phase 2: 2 sequential single-byte applies + 2 reverse-order restores.
+        Assert.HasCount(6, writtenSteps);
+        Assert.AreEqual(("phase1-write-verification", (ushort)0x0833, (byte)0x3C, true), writtenSteps[0]);
+        Assert.AreEqual(("phase1-write-verification", (ushort)0x0833, (byte)0x0A, false), writtenSteps[1]);
+        // Stage 4 (3850=0x0F0A -> 4850=0x12F2): apply low (0x0833=0xF2) then high (0x0832=0x12),
+        // restore in strict reverse order: high (0x0832=0x0F) then low (0x0833=0x0A)!
+        Assert.AreEqual(("phase2-rpm-response", (ushort)0x0833, (byte)0xF2, true), writtenSteps[2]);
+        Assert.AreEqual(("phase2-rpm-response", (ushort)0x0832, (byte)0x12, true), writtenSteps[3]);
+        Assert.AreEqual(("phase2-rpm-response", (ushort)0x0832, (byte)0x0F, false), writtenSteps[4]);
+        Assert.AreEqual(("phase2-rpm-response", (ushort)0x0833, (byte)0x0A, false), writtenSteps[5]);
+        CollectionAssert.AreEqual(baselineCopy, ecTable);
+    }
+
+    [TestMethod]
+    public void RunPhase2_FailureAfterFirstByte_RecoversIntermediateStateToExactBaseline()
+    {
+        byte[] ecTable = GetTurboBaseline132(variantBit: 0);
+        byte[] baselineCopy = ecTable.ToArray();
+        var log = new List<(int StepIndex, ushort Address, byte Value, bool Applying)>();
+
+        // Stage 2 (2500=0x09C4 -> 3100=0x0C1C): Step 0 writes low byte 0x1C (intermediate 2332 RPM);
+        // Step 1 (high byte 0x0C) fails before mutating EC!
+        ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.RunPlanned(
+            () => new(0x05, 0, 0, ActiveStage: 2, ecTable.ToArray()),
+            ZpcFanProbeTransaction.TryPlanTurboCpuResponseProbe,
+            (plan, step, expectedBefore132, applying) =>
+            {
+                CollectionAssert.AreEqual(expectedBefore132, ecTable);
+                byte value = applying ? step.ProposedByte : step.OriginalByte;
+                log.Add((step.StepIndex, step.Address, value, applying));
+
+                if (applying && step.StepIndex == 1)
+                    return false; // simulated driver failure on 2nd byte!
+
+                ecTable[step.TableOffset] = value;
+                return true;
+            },
+            _ => true);
+
+        Assert.IsTrue(result.WriteAttempted);
+        Assert.IsFalse(result.WriteVerified);
+        Assert.IsFalse(result.SamplingCompleted);
+        Assert.IsTrue(result.Restored, result.Detail);
+        Assert.HasCount(3, log);
+        Assert.AreEqual((0, (ushort)0x081D, (byte)0x1C, true), log[0]);  // Step 0 applied
+        Assert.AreEqual((1, (ushort)0x081C, (byte)0x0C, true), log[1]);  // Step 1 failed
+        Assert.AreEqual((0, (ushort)0x081D, (byte)0xC4, false), log[2]); // Step 0 reverted from intermediate state!
+        CollectionAssert.AreEqual(baselineCopy, ecTable);
+    }
+
+    [TestMethod]
+    public void RunPhase2_ExceptionAfterSecondByteLands_RecoversInStrictReverseOrder()
+    {
+        byte[] ecTable = GetTurboBaseline132(variantBit: 1);
+        byte[] baselineCopy = ecTable.ToArray();
+        var restoreOrder = new List<(int StepIndex, ushort Address, byte Value)>();
+
+        // Stage 6 (5500=0x157C -> 6000=0x1770): Step 0 writes low byte 0x70 (intermediate 5488 RPM),
+        // Step 1 writes high byte 0x17 (final 6000 RPM) and then throws before returning!
+        ZpcFanProbeTransaction.Result result = ZpcFanProbeTransaction.RunPlanned(
+            () => new(0x05, 0, 1, ActiveStage: 6, ecTable.ToArray()),
+            ZpcFanProbeTransaction.TryPlanTurboCpuResponseProbe,
+            (plan, step, expectedBefore132, applying) =>
+            {
+                CollectionAssert.AreEqual(expectedBefore132, ecTable);
+                if (applying)
+                {
+                    ecTable[step.TableOffset] = step.ProposedByte;
+                    if (step.StepIndex == 1)
+                        throw new IOException("Simulated interruption right after byte 2 landed");
+                    return true;
+                }
+
+                restoreOrder.Add((step.StepIndex, step.Address, step.OriginalByte));
+                ecTable[step.TableOffset] = step.OriginalByte;
+                return true;
+            },
+            _ => true);
+
+        Assert.IsTrue(result.WriteAttempted);
+        Assert.IsFalse(result.WriteVerified);
+        Assert.IsTrue(result.Restored, result.Detail);
+        StringAssert.Contains(result.Detail, "Probe interrupted");
+        // Reverse order: Step 1 (high byte 0x0848 -> 0x15, intermediate 5488 RPM) FIRST, then Step 0 (low byte 0x0849 -> 0x7C, 5500 RPM) SECOND!
+        Assert.HasCount(2, restoreOrder);
+        Assert.AreEqual((1, (ushort)0x0848, (byte)0x15), restoreOrder[0]);
+        Assert.AreEqual((0, (ushort)0x0849, (byte)0x7C), restoreOrder[1]);
         CollectionAssert.AreEqual(baselineCopy, ecTable);
     }
 
@@ -537,15 +631,10 @@ public sealed class ZpcFanValidationTests
 
         var twoPhase = ZpcFanProbeTransaction.RunTwoPhase(
             () => new(0x05, 0, 0, ActiveStage: 4, ecTable.ToArray()),
-            plan =>
+            (plan, step, _, applying) =>
             {
-                if (plan.PhaseName == "phase2-rpm-response") phase2Writes++;
-                plan.ProposedBytes.CopyTo(ecTable, plan.TableOffset);
-                return true;
-            },
-            plan =>
-            {
-                plan.OriginalBytes.CopyTo(ecTable, plan.TableOffset);
+                if (applying && plan.PhaseName == "phase2-rpm-response") phase2Writes++;
+                ecTable[step.TableOffset] = applying ? step.ProposedByte : step.OriginalByte;
                 return true;
             },
             plan =>
@@ -571,8 +660,7 @@ public sealed class ZpcFanValidationTests
 
         var twoPhase = ZpcFanProbeTransaction.RunTwoPhase(
             () => new(0x05, 0, 0, ActiveStage: 1, ecTable.ToArray()),
-            plan => { plan.ProposedBytes.CopyTo(ecTable, plan.TableOffset); return true; },
-            plan => { plan.OriginalBytes.CopyTo(ecTable, plan.TableOffset); return true; },
+            (_, step, _, applying) => { ecTable[step.TableOffset] = applying ? step.ProposedByte : step.OriginalByte; return true; },
             _ => true);
 
         Assert.IsTrue(twoPhase.Phase1WriteVerification.PhaseSucceeded);
@@ -584,7 +672,7 @@ public sealed class ZpcFanValidationTests
     }
 
     [TestMethod]
-    public void JournalRecovery_RecoversInterruptedPhase2TwoByteMutation()
+    public void JournalRecovery_RecoversPhase2FromIntermediateAndCompleteStatesInReverseOrder()
     {
         byte[] baseline = GetTurboBaseline132(0);
         Assert.IsTrue(ZpcFanProbeTransaction.TryPlanTurboCpuResponseProbe(
@@ -611,17 +699,42 @@ public sealed class ZpcFanValidationTests
         Assert.IsTrue(ZpcFanValidation.TryParseJournal(ms, Ph1673Identity, out var parsed, out string parseError), parseError);
         Assert.IsNotNull(parsed);
         Assert.AreEqual(2, parsed.ByteLength);
-        Assert.AreEqual((ushort)0x0832, parsed.Address);
+        Assert.HasCount(2, parsed.Steps);
 
-        byte[] interrupted = parsed.Expected132.ToArray();
-        int writes = 0;
-        bool recovered = ZpcFanProbeTransaction.Restore(
-            () => new(0x05, 0, 0, 4, interrupted.ToArray()),
-            p => { writes++; p.OriginalBytes.CopyTo(interrupted, p.TableOffset); return true; },
+        // 1. Intermediate state (only Step 0 written, interrupted before Step 1) -> restores with 1 write.
+        byte[] intermediate = parsed.Steps[0].ExpectedAfter132.ToArray();
+        var intermediateWrites = new List<ushort>();
+        bool recoveredIntermediate = ZpcFanProbeTransaction.Restore(
+            () => new(0x05, 0, 0, 4, intermediate.ToArray()),
+            (_, step, expectedBefore, applying) =>
+            {
+                Assert.IsFalse(applying);
+                CollectionAssert.AreEqual(expectedBefore, intermediate);
+                intermediateWrites.Add(step.Address);
+                intermediate[step.TableOffset] = step.OriginalByte;
+                return true;
+            },
             parsed);
+        Assert.IsTrue(recoveredIntermediate);
+        CollectionAssert.AreEqual(new ushort[] { parsed.Steps[0].Address }, intermediateWrites);
+        CollectionAssert.AreEqual(baseline, intermediate);
 
-        Assert.IsTrue(recovered);
-        Assert.AreEqual(1, writes);
-        CollectionAssert.AreEqual(baseline, interrupted);
+        // 2. Complete 2-byte mutation -> restores in strict reverse order (Step 1, then Step 0).
+        byte[] complete = parsed.Expected132.ToArray();
+        var completeWrites = new List<ushort>();
+        bool recoveredComplete = ZpcFanProbeTransaction.Restore(
+            () => new(0x05, 0, 0, 4, complete.ToArray()),
+            (_, step, expectedBefore, applying) =>
+            {
+                Assert.IsFalse(applying);
+                CollectionAssert.AreEqual(expectedBefore, complete);
+                completeWrites.Add(step.Address);
+                complete[step.TableOffset] = step.OriginalByte;
+                return true;
+            },
+            parsed);
+        Assert.IsTrue(recoveredComplete);
+        CollectionAssert.AreEqual(new ushort[] { parsed.Steps[1].Address, parsed.Steps[0].Address }, completeWrites);
+        CollectionAssert.AreEqual(baseline, complete);
     }
 }
