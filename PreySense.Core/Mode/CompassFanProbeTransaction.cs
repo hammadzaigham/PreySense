@@ -6,7 +6,7 @@ internal static class CompassFanProbeTransaction
     internal sealed record Snapshot(byte Mode, int CpuStage, byte[] Table);
     internal sealed record Result(bool WriteVerified, bool SamplingCompleted, bool Restored, string Detail);
 
-    internal static Result Run(Func<Snapshot?> readCoherent, Func<ushort, byte, bool> writeByte,
+    internal static Result Run(Func<Snapshot?> readCoherent, Func<ushort, byte, byte[], bool> writeByte,
         Func<bool> sampleWhileSafe)
     {
         Snapshot? initial = readCoherent();
@@ -28,7 +28,7 @@ internal static class CompassFanProbeTransaction
         string detail;
         try
         {
-            verified = writeByte(address, proposed) && Matches(readCoherent(), expected);
+            verified = writeByte(address, proposed, baseline) && Matches(readCoherent(), expected);
             sampled = verified && sampleWhileSafe();
             detail = sampled ? "Write verified and sampling completed."
                 : verified ? "Sampling aborted." : "Write did not verify.";
@@ -46,7 +46,7 @@ internal static class CompassFanProbeTransaction
                     restored = true;
                 else if (Matches(current, expected))
                 {
-                    writeByte(address, original);
+                    writeByte(address, original, expected);
                     restored = Matches(readCoherent(), baseline);
                 }
             }

@@ -55,9 +55,10 @@ public class CompassFanCaptureTests
             int writes = 0;
             var result = CompassFanProbeTransaction.Run(
                 () => new(mode, 5, live.ToArray()),
-                (target, value) =>
+                (target, value, expectedTable) =>
                 {
                     Assert.AreEqual(address, target);
+                    CollectionAssert.AreEqual(live, expectedTable, scenario);
                     writes++;
                     if (scenario == "restore-failed" && writes == 2) return false;
                     live[target - 0x0800] = value;

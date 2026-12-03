@@ -73,13 +73,14 @@ public static class CompassFanValidation
             if (!wmi.BothFansReadBackAuto() || !Sample("baseline"))
                 return new(false, false, false, "Both fans must be in OEM Auto on AC with valid, cool telemetry.");
 
-            bool Write(ushort address, byte value)
+            bool Write(ushort address, byte value, byte[] expectedTable)
             {
                 bool applying = value == 0xC4;
                 string detail = "Probe write preconditions failed.";
                 bool success = address == 0x0839 && (value is 0x92 or 0xC4) &&
                     (!applying || (Sample("prewrite") && wmi.BothFansReadBackAuto())) &&
-                    ReadState(out byte stage) && (!applying || stage == CpuStage) &&
+                    ReadCoherent() is { } fresh && (!applying || fresh.CpuStage == CpuStage) &&
+                    fresh.Table.AsSpan().SequenceEqual(expectedTable) &&
                     backend.TryWriteIteEcXramBytes(address, [value], out detail, requiredChipId: Chip);
                 writes.Add(new { address, value, success, detail });
                 return success;
