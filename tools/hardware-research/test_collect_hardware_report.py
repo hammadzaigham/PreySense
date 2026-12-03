@@ -244,6 +244,232 @@ ConvertTo-Json -InputObject @{valid=$valid; wrongChip=$wrongChip; badPadding=$ba
         self.assertIsNone(table["maxCpuRpm"])
         self.assertIsNone(table["maxGpuRpm"])
 
+    def test_hid_descriptor_reporting_and_read_only_safety(self):
+        script = r"""
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path (Get-Location) 'Collect-HardwareReport.ps1'), [ref]$null, [ref]$null)
+$descriptorAst = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'Get-HidLightingDescriptors'
+}, $true)
+if (-not $descriptorAst) { throw 'Get-HidLightingDescriptors not found' }
+$descriptorText = $descriptorAst.Extent.Text
+foreach ($forbidden in 'HidD_SetFeature', 'HidD_SetOutputReport', 'WriteFile') {
+    if ($descriptorText -match $forbidden) {
+        throw "Forbidden write API found in Get-HidLightingDescriptors: $forbidden"
+    }
+}
+# Compile the embedded C# probe class without enumerating live hardware by extracting its Add-Type block
+$csharpMatch = [regex]::Match($descriptorText, "(?s)Add-Type -TypeDefinition @'\r?\n(.*?)\r?\n'@")
+if (-not $csharpMatch.Success) { throw 'Embedded C# probe source not found' }
+if (-not ('PreySenseHidLightingProbe' -as [type])) {
+    Add-Type -TypeDefinition $csharpMatch.Groups[1].Value -Language CSharp -ErrorAction Stop
+}
+$sanitizedPath = [PreySenseHidLightingProbe]::SanitizePath(
+    '\\?\hid#enek5130&col03#5&3a9e8b12&0&0002#{4d1e55b2-f16f-11cf-88cb-001111000030}')
+
+foreach ($name in 'Read-AcerSmbiosLighting', 'Get-AcerWmiLighting', 'Get-KeyboardLighting') {
+    $node = $ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+    }, $true)
+    . ([scriptblock]::Create($node.Extent.Text))
+}
+
+$class = @{CimClassMethods = @{}}
+foreach ($name in 'SetGamingKBBacklight', 'SetGamingRgbKb', 'SetGamingLED', 'GetGamingLED') {
+    $inputType = if ($name -eq 'SetGamingRgbKb') {'UInt64'} elseif ($name -eq 'GetGamingLED') {'UInt32'} else {'UInt8Array'}
+    $outputType = if ($name -eq 'GetGamingLED') {'UInt8Array'} else {'UInt32'}
+    $class.CimClassMethods[$name] = @{ Parameters = @(
+        @{ Name = 'gmInput'; CimType = $inputType; Qualifiers = @{ In = @{ Value = $true } } }
+        @{ Name = 'gmOutput'; CimType = $outputType; Qualifiers = @{ Out = @{ Value = $true } } }
+        @{ Name = 'gmReturn'; CimType = 'UInt8'; Qualifiers = @{ Out = @{ Value = $true } } }
+    )}
+}
+
+function Get-CimInstance {
+    param($Namespace, $ClassName, $ErrorAction, $Filter)
+    switch ($ClassName) {
+        'MSSmBios_RawSMBiosTables' {
+            if ($case -in 'wmiZeroHid', 'descriptorFailureWithWmi') {
+                @{ SMBiosData = [byte[]](0, 4, 0, 0, 65, 0, 0, 172, 15, 0, 0, 2, 89, 8, 4, 0, 10, 2, 0, 23, 1, 0, 0, 0) }
+            }
+        }
+        'Win32_PnPEntity' {
+            if ($case -eq 'descriptorFailureWithPnp') {
+                @{ Name = 'Acer Lighting HID'; Status = 'OK'; Service = 'HidUsb'; HardwareID = @('HID\1025174B&Col02') }
+            }
+        }
+        'AcerGamingFunction' { @{ Instance = 1 } }
+        default { throw "Unexpected query $ClassName" }
+    }
+}
+function Invoke-CimMethod {
+    param($InputObject, $MethodName, $Arguments, $ErrorAction)
+    if ($MethodName -ne 'GetGamingLED' -or $Arguments.gmInput -ne 0x10) { throw 'Unexpected lighting write' }
+    @{ gmReturn = 0; gmOutput = [byte[]](0, 0, 0, 0, 0, 0xFC, 0xF0, 0xC0, 255) }
+}
+function Get-HidLightingDescriptors {
+    if ($case -in 'descriptorFailureWithWmi', 'descriptorFailureWithPnp', 'descriptorFailureOnly') {
+        throw 'SetupDi enumeration failed'
+    }
+    if ($case -eq 'descriptorOnly') {
+        return @(
+            [ordered]@{
+                enumerationIndex        = 4
+                sanitizedPath           = $sanitizedPath
+                openSucceeded           = $true
+                openWin32Error          = 0
+                vendorId                = '0x048D'
+                productId               = '0x667B'
+                versionNumber           = '0x0001'
+                usagePage               = '0xFF5A'
+                usage                   = '0x0001'
+                inputReportByteLength   = 0
+                outputReportByteLength  = 0
+                featureReportByteLength = 65
+                featureValueCapsCount   = 4
+                featureButtonCapsCount  = 0
+                featureReportIds        = @('0xA1', '0xA2', '0xA3', '0xA4')
+                hasReportA1             = $true
+                hasReportA2             = $true
+                hasReportA3             = $true
+                hasReportA4             = $true
+                readOnlyReportA1Hex     = 'A1-02-01-02'
+                advertisedTargets       = @('0x01', '0x02')
+                reportA1Win32Error      = 0
+            }
+        )
+    }
+    return @()
+}
+
+$results = [ordered]@{ sanitizedPath = $sanitizedPath; cases = [ordered]@{} }
+foreach ($case in 'descriptorOnly', 'wmiZeroHid', 'noWmiZeroHid', 'descriptorFailureWithWmi', 'descriptorFailureWithPnp', 'descriptorFailureOnly') {
+    $metadata = if ($case -in 'wmiZeroHid', 'descriptorFailureWithWmi') { $class } else { $null }
+    $results.cases[$case] = Get-KeyboardLighting -GamingClass $metadata
+}
+ConvertTo-Json -InputObject $results -Depth 12 -Compress
+"""
+        payload = json.loads(self.run_collector_fixture(script).stdout)
+        self.assertEqual(
+            payload["sanitizedPath"],
+            r"\\?\hid#enek5130&col03#<INSTANCE_REDACTED>#{4d1e55b2-f16f-11cf-88cb-001111000030}",
+        )
+        cases = payload["cases"]
+
+        # Descriptor-only candidate detected cleanly without marking verified
+        desc_only = cases["descriptorOnly"]
+        self.assertEqual(desc_only["status"], "unverified")
+        self.assertEqual(desc_only["hidStatus"], "candidatesDetected")
+        self.assertEqual(desc_only["hidDescriptorStatus"], "candidatesDetected")
+        self.assertFalse(desc_only["controlVerified"])
+        self.assertEqual(len(desc_only["hidDescriptors"]), 1)
+        desc = desc_only["hidDescriptors"][0]
+        self.assertEqual(desc["usagePage"], "0xFF5A")
+        self.assertEqual(desc["featureReportByteLength"], 65)
+        self.assertEqual(desc["featureReportIds"], ["0xA1", "0xA2", "0xA3", "0xA4"])
+        self.assertTrue(desc["hasReportA1"] and desc["hasReportA4"])
+        self.assertEqual(desc["advertisedTargets"], ["0x01", "0x02"])
+
+        # Zero HID candidates must never mark RGB unsupported when WMI/SMBIOS exists or when unverified
+        wmi_zero = cases["wmiZeroHid"]
+        self.assertEqual(wmi_zero["status"], "supported")
+        self.assertEqual(wmi_zero["hidStatus"], "notDetected")
+        self.assertEqual(wmi_zero["hidDescriptorStatus"], "notDetected")
+        self.assertEqual(wmi_zero["wmi"]["smbios"]["keyboardZoneCount"], 4)
+        self.assertFalse(wmi_zero["controlVerified"])
+
+        no_wmi_zero = cases["noWmiZeroHid"]
+        self.assertEqual(no_wmi_zero["status"], "unverified")
+        self.assertNotEqual(no_wmi_zero["status"], "unsupported")
+        self.assertEqual(no_wmi_zero["hidStatus"], "notDetected")
+        self.assertFalse(no_wmi_zero["controlVerified"])
+
+        # Descriptor failure preserves independent WMI / PnP discovery
+        self.assertEqual(cases["descriptorFailureWithWmi"]["status"], "supported")
+        self.assertEqual(cases["descriptorFailureWithWmi"]["hidDescriptorStatus"], "failed")
+        self.assertIn("SetupDi enumeration failed", cases["descriptorFailureWithWmi"]["hidDescriptorError"])
+
+        self.assertEqual(cases["descriptorFailureWithPnp"]["status"], "unverified")
+        self.assertEqual(cases["descriptorFailureWithPnp"]["hidStatus"], "candidatesDetected")
+        self.assertEqual(cases["descriptorFailureWithPnp"]["hidDescriptorStatus"], "failed")
+
+        self.assertEqual(cases["descriptorFailureOnly"]["status"], "failed")
+        self.assertEqual(cases["descriptorFailureOnly"]["hidStatus"], "failed")
+
+    def test_redaction_protects_instance_ids_serials_hosts_and_paths(self):
+        script = r"""
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path (Get-Location) 'Collect-HardwareReport.ps1'), [ref]$null, [ref]$null)
+foreach ($name in 'Add-SensitiveLiteral', 'Protect-RedactedText') {
+    $fn = $ast.Find({
+        param($node)
+        $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name
+    }, $true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+$script:SensitiveLiterals = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+Add-SensitiveLiteral -Value 'NHQTESTSERIAL99'
+Add-SensitiveLiteral -Value 'PREDATOR-HOST01'
+Add-SensitiveLiteral -Value 'Default string'
+
+$samples = [ordered]@{
+    hidInterfaceRaw  = Protect-RedactedText '\\?\hid#enek5130&col03#5&3a9e8b12&0&0002#{4d1e55b2-f16f-11cf-88cb-001111000030}'
+    hidInterfaceJson = Protect-RedactedText '"\\\\?\\hid#1025174b&col02#4&9f8e7d6c&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}"'
+    pnpInstanceRaw   = Protect-RedactedText 'HID\VID_048D&PID_667B&MI_00&COL02\8&1A2B3C4D&0&0001'
+    pnpInstanceJson  = Protect-RedactedText '"USB\\VID_048D&PID_667B\\SN987654321"'
+    hardwareIdKept   = Protect-RedactedText 'HID\VID_048D&PID_667B&MI_00&COL02'
+    acpiRegPathKept  = Protect-RedactedText 'HKLM\HARDWARE\ACPI\DSDT\ACRSYS'
+    userPathPlain    = Protect-RedactedText 'C:\Users\alice\Desktop\PreySense-report.zip'
+    userPathJson     = Protect-RedactedText '"C:\\Users\\alice\\Desktop\\PreySense-report.zip"'
+    userPathSlash    = Protect-RedactedText 'C:/Users/alice/report.zip'
+    hostAndSerial    = Protect-RedactedText 'Host PREDATOR-HOST01 serial NHQTESTSERIAL99 share \\FILESRV01\logs ip 10.0.0.42 mac AA:BB:CC:DD:EE:FF oem Default string'
+}
+ConvertTo-Json -InputObject $samples -Compress
+"""
+        redacted = json.loads(self.run_collector_fixture(script).stdout)
+        self.assertEqual(
+            redacted["hidInterfaceRaw"],
+            r"\\?\hid#enek5130&col03#<INSTANCE_REDACTED>#{<REDACTED_UUID>}",
+        )
+        self.assertNotIn("5&3a9e8b12", redacted["hidInterfaceRaw"])
+        self.assertIn("enek5130&col03", redacted["hidInterfaceRaw"])
+
+        self.assertNotIn("4&9f8e7d6c", redacted["hidInterfaceJson"])
+        self.assertIn("1025174b&col02", redacted["hidInterfaceJson"])
+        self.assertIn("<INSTANCE_REDACTED>", redacted["hidInterfaceJson"])
+
+        self.assertEqual(
+            redacted["pnpInstanceRaw"],
+            r"HID\VID_048D&PID_667B&MI_00&COL02\<INSTANCE_REDACTED>",
+        )
+        self.assertEqual(
+            redacted["pnpInstanceJson"],
+            r'"USB\\VID_048D&PID_667B\\<INSTANCE_REDACTED>"',
+        )
+        self.assertEqual(redacted["hardwareIdKept"], r"HID\VID_048D&PID_667B&MI_00&COL02")
+        self.assertEqual(redacted["acpiRegPathKept"], r"HKLM\HARDWARE\ACPI\DSDT\ACRSYS")
+        self.assertEqual(redacted["userPathPlain"], r"C:\Users\<REDACTED>\Desktop\PreySense-report.zip")
+        self.assertEqual(redacted["userPathJson"], r'"C:\\Users\\<REDACTED>\\Desktop\\PreySense-report.zip"')
+        self.assertEqual(redacted["userPathSlash"], "C:/Users/<REDACTED>/report.zip")
+
+        host_line = redacted["hostAndSerial"]
+        self.assertNotIn("PREDATOR-HOST01", host_line)
+        self.assertNotIn("NHQTESTSERIAL99", host_line)
+        self.assertNotIn("FILESRV01", host_line)
+        self.assertNotIn("10.0.0.42", host_line)
+        self.assertNotIn("AA:BB:CC:DD:EE:FF", host_line)
+        self.assertIn("<REDACTED_HOST>", host_line)
+        self.assertIn("<REDACTED_IP>", host_line)
+        self.assertIn("<REDACTED_MAC>", host_line)
+        self.assertIn("Default string", host_line)
+
     def run_collector_fixture(self, script):
         result = subprocess.run(
             [POWERSHELL, "-NoProfile", "-Command", script],

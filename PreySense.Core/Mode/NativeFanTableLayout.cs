@@ -1,17 +1,377 @@
+using System;
+
 namespace PreySense.Mode;
 
-/// <summary>Wire layout and editor permissions established for a specific EC family.</summary>
-internal readonly record struct NativeFanTableLayout(
-    int RecordCount, int RecordSize, bool? IndependentStages, bool HasStageFilter,
-    bool HasTerminalCustomCeiling, int WritableRecordCount, bool LeadInTargetEditable)
+/// <summary>Stage coupling behavior between CPU and GPU sensors in an EC fan table.</summary>
+public enum NativeStageCoupling
 {
-    internal static NativeFanTableLayout Neo16S => new(NativeEcFanTableController.StageCount,
-        NativeEcFanTableController.RecordSize, false, true, true, NativeEcFanTableController.WritableStageCount, true);
-    internal static NativeFanTableLayout Compass => new(CompassFanReference.StageCount,
-        CompassFanReference.RecordSize, true, false, false, 0, false);
-    internal static NativeFanTableLayout Emira => new(ZpcFanReference.StageCount,
-        ZpcFanReference.RecordSize, null, true, true, 0, false);
+    Unknown = 0,
+    CoupledCpuGpu = 1,
+    IndependentCpuGpu = 2
+}
 
-    // Each graph boundary leads into a writable destination record. Lead-in is a level, not a boundary.
-    internal int EditableGraphBoundaries => Math.Max(0, WritableRecordCount - 1);
+/// <summary>Functional role of a fan-table record within an EC layout.</summary>
+public enum NativeStageRole
+{
+    LeadIn = 0,
+    Normal = 1,
+    Terminal = 2
+}
+
+/// <summary>Field-level access policy for an EC fan-table record.</summary>
+public enum NativeFieldAccess
+{
+    /// <summary>The field does not exist in this EC wire format.</summary>
+    Unavailable = 0,
+    /// <summary>The field must remain immutable/protected.</summary>
+    Protected = 1,
+    /// <summary>The field is constrained by firmware semantics or offline-only compilation.</summary>
+    Constrained = 2,
+    /// <summary>The field is live-editable in verified production workflows.</summary>
+    Editable = 3
+}
+
+/// <summary>Write capability state for an EC fan-table family.</summary>
+public enum NativeWriteCapability
+{
+    /// <summary>Read-only factory reference/preview; no offline compiler or live writer.</summary>
+    OfflineReadOnly = 0,
+    /// <summary>Offline compilation and validation supported; live hardware writes remain strictly gated.</summary>
+    OfflineCompilableOnly = 1,
+    /// <summary>Production-verified live EC XRAM write and rollback support.</summary>
+    ProductionVerifiedWritable = 2
+}
+
+/// <summary>Restoration capability state for an EC fan-table family.</summary>
+public enum NativeRestorationCapability
+{
+    Unverified = 0,
+    VerifiedXramAndModeRestore = 1
+}
+
+/// <summary>Control methods verified for an EC fan-table family.</summary>
+[Flags]
+public enum NativeFanControlMethods
+{
+    None = 0,
+    WmiPercentageBoost = 1 << 0,
+    DirectEcBoost = 1 << 1,
+    NativeEcFanTable = 1 << 2,
+    OfflineTableCompilation = 1 << 3
+}
+
+/// <summary>Per-role field-level permissions for an EC fan-table stage.</summary>
+public sealed record NativeStageFieldPermissions(
+    NativeStageRole Role,
+    NativeFieldAccess CpuRise,
+    NativeFieldAccess CpuFall,
+    NativeFieldAccess GpuRise,
+    NativeFieldAccess GpuFall,
+    NativeFieldAccess CpuTargetRpm,
+    NativeFieldAccess GpuTargetRpm,
+    NativeFieldAccess TransitionCounter,
+    NativeFieldAccess FilterFlag,
+    bool IsTerminalCustomCeiling = false,
+    bool IsReachableInNormalCooling = true,
+    string Notes = "");
+
+/// <summary>
+/// Model-specific EC fan-table wire layout, stage-role permissions, and capability descriptor.
+/// </summary>
+public sealed record NativeFanTableLayout
+{
+    public const int StandardSnapshotLength = 132;
+
+    public NativeFanTableLayout(
+        string layoutId,
+        string modelFamily,
+        int recordCount,
+        int recordSize,
+        int snapshotLength,
+        bool bigEndianRpm,
+        NativeStageCoupling stageCoupling,
+        bool hasFilterFlag,
+        bool hasTerminalCustomCeiling,
+        int writableRecordCount,
+        bool leadInTargetEditable,
+        string customCeilingSource,
+        NativeFanControlMethods supportedControlMethods,
+        NativeWriteCapability writeCapability,
+        NativeRestorationCapability restorationCapability,
+        NativeStageFieldPermissions leadInPermissions,
+        NativeStageFieldPermissions normalPermissions,
+        NativeStageFieldPermissions terminalPermissions)
+    {
+        LayoutId = layoutId;
+        ModelFamily = modelFamily;
+        RecordCount = recordCount;
+        RecordSize = recordSize;
+        SnapshotLength = snapshotLength;
+        BigEndianRpm = bigEndianRpm;
+        StageCoupling = stageCoupling;
+        HasFilterFlag = hasFilterFlag;
+        HasTerminalCustomCeiling = hasTerminalCustomCeiling;
+        WritableRecordCount = writableRecordCount;
+        LeadInTargetEditable = leadInTargetEditable;
+        CustomCeilingSource = customCeilingSource;
+        SupportedControlMethods = supportedControlMethods;
+        WriteCapability = writeCapability;
+        RestorationCapability = restorationCapability;
+        LeadInPermissions = leadInPermissions;
+        NormalPermissions = normalPermissions;
+        TerminalPermissions = terminalPermissions;
+    }
+
+    public string LayoutId { get; }
+    public string ModelFamily { get; }
+    public int RecordCount { get; }
+    public int RecordSize { get; }
+    public int TableSizeBytes => RecordCount * RecordSize;
+    public int SnapshotLength { get; }
+    public int SnapshotPaddingBytes => Math.Max(0, SnapshotLength - TableSizeBytes);
+    public bool BigEndianRpm { get; }
+    public NativeStageCoupling StageCoupling { get; }
+    public bool CoupledCpuGpuStages => StageCoupling == NativeStageCoupling.CoupledCpuGpu;
+    public bool IndependentCpuGpuStages => StageCoupling == NativeStageCoupling.IndependentCpuGpu;
+
+    /// <summary>Backward-compatible nullable view: false = coupled, true = independent, null = unverified.</summary>
+    public bool? IndependentStages => StageCoupling switch
+    {
+        NativeStageCoupling.CoupledCpuGpu => false,
+        NativeStageCoupling.IndependentCpuGpu => true,
+        _ => null
+    };
+
+    public bool HasFilterFlag { get; }
+    /// <summary>Backward-compatible alias for <see cref="HasFilterFlag"/>.</summary>
+    public bool HasStageFilter => HasFilterFlag;
+    public bool HasTerminalCustomCeiling { get; }
+    public int WritableRecordCount { get; }
+    public bool LeadInTargetEditable { get; }
+    public string CustomCeilingSource { get; }
+    public NativeFanControlMethods SupportedControlMethods { get; }
+    public NativeWriteCapability WriteCapability { get; }
+    public NativeRestorationCapability RestorationCapability { get; }
+    public bool IsLiveWriteSupported => WriteCapability == NativeWriteCapability.ProductionVerifiedWritable;
+    public bool IsOfflineCompilationSupported =>
+        WriteCapability is NativeWriteCapability.ProductionVerifiedWritable or NativeWriteCapability.OfflineCompilableOnly;
+
+    public NativeStageFieldPermissions LeadInPermissions { get; }
+    public NativeStageFieldPermissions NormalPermissions { get; }
+    public NativeStageFieldPermissions TerminalPermissions { get; }
+
+    /// <summary>
+    /// Each graph boundary leads into a writable destination record. Lead-in is a level, not a boundary.
+    /// </summary>
+    public int EditableGraphBoundaries => Math.Max(0, WritableRecordCount - 1);
+
+    public NativeStageRole GetStageRole(int stageIndex)
+    {
+        if (stageIndex < 0 || stageIndex >= RecordCount)
+            throw new ArgumentOutOfRangeException(nameof(stageIndex), $"Stage index must be within 0..{RecordCount - 1}.");
+        if (stageIndex == 0)
+            return NativeStageRole.LeadIn;
+        if (stageIndex == RecordCount - 1)
+            return NativeStageRole.Terminal;
+        return NativeStageRole.Normal;
+    }
+
+    public NativeStageFieldPermissions GetStagePermissions(int stageIndex) => GetStageRole(stageIndex) switch
+    {
+        NativeStageRole.LeadIn => LeadInPermissions,
+        NativeStageRole.Normal => NormalPermissions,
+        _ => TerminalPermissions
+    };
+
+    /// <summary>Predator PHN16S-71 (ZBJ-KQ EC 1.08): 12x11-byte coupled table, production-verified writable.</summary>
+    public static NativeFanTableLayout Neo16S { get; } = new(
+        layoutId: "PHN16S-71-ZBJ-KQ",
+        modelFamily: "Predator PHN16S-71 (ZBJ-KQ EC 1.08)",
+        recordCount: NativeEcFanTableController.StageCount,
+        recordSize: NativeEcFanTableController.RecordSize,
+        snapshotLength: StandardSnapshotLength,
+        bigEndianRpm: true,
+        stageCoupling: NativeStageCoupling.CoupledCpuGpu,
+        hasFilterFlag: true,
+        hasTerminalCustomCeiling: true,
+        writableRecordCount: NativeEcFanTableController.WritableStageCount,
+        leadInTargetEditable: true,
+        customCeilingSource: "Stage 11 terminal RPM words (XRAM 0x087F..0x0882; variant 0: 6800/6400 RPM, variant 1: 4850/4900 RPM).",
+        supportedControlMethods:
+            NativeFanControlMethods.WmiPercentageBoost |
+            NativeFanControlMethods.DirectEcBoost |
+            NativeFanControlMethods.NativeEcFanTable |
+            NativeFanControlMethods.OfflineTableCompilation,
+        writeCapability: NativeWriteCapability.ProductionVerifiedWritable,
+        restorationCapability: NativeRestorationCapability.VerifiedXramAndModeRestore,
+        leadInPermissions: new NativeStageFieldPermissions(
+            Role: NativeStageRole.LeadIn,
+            CpuRise: NativeFieldAccess.Editable,
+            CpuFall: NativeFieldAccess.Constrained,
+            GpuRise: NativeFieldAccess.Editable,
+            GpuFall: NativeFieldAccess.Constrained,
+            CpuTargetRpm: NativeFieldAccess.Editable,
+            GpuTargetRpm: NativeFieldAccess.Editable,
+            TransitionCounter: NativeFieldAccess.Editable,
+            FilterFlag: NativeFieldAccess.Constrained,
+            IsTerminalCustomCeiling: false,
+            IsReachableInNormalCooling: true,
+            Notes: "Stage 0 lead-in RPM, rise thresholds, and delay are editable; fall cannot select a lower stage."),
+        normalPermissions: new NativeStageFieldPermissions(
+            Role: NativeStageRole.Normal,
+            CpuRise: NativeFieldAccess.Editable,
+            CpuFall: NativeFieldAccess.Editable,
+            GpuRise: NativeFieldAccess.Editable,
+            GpuFall: NativeFieldAccess.Editable,
+            CpuTargetRpm: NativeFieldAccess.Editable,
+            GpuTargetRpm: NativeFieldAccess.Editable,
+            TransitionCounter: NativeFieldAccess.Editable,
+            FilterFlag: NativeFieldAccess.Constrained,
+            IsTerminalCustomCeiling: false,
+            IsReachableInNormalCooling: true,
+            Notes: "Stages 1..10 normal coupled cooling stages; filter flag follows factory alignment."),
+        terminalPermissions: new NativeStageFieldPermissions(
+            Role: NativeStageRole.Terminal,
+            CpuRise: NativeFieldAccess.Protected,
+            CpuFall: NativeFieldAccess.Protected,
+            GpuRise: NativeFieldAccess.Protected,
+            GpuFall: NativeFieldAccess.Protected,
+            CpuTargetRpm: NativeFieldAccess.Protected,
+            GpuTargetRpm: NativeFieldAccess.Protected,
+            TransitionCounter: NativeFieldAccess.Protected,
+            FilterFlag: NativeFieldAccess.Protected,
+            IsTerminalCustomCeiling: true,
+            IsReachableInNormalCooling: false,
+            Notes: "Stage 11 supplies the verified Custom boost ceiling and remains fully protected."));
+
+    /// <summary>Predator PHN16-71 (ZGRJ EC 1.05): 11x10-byte independent table, read-only / live writes gated.</summary>
+    public static NativeFanTableLayout Compass { get; } = new(
+        layoutId: "PHN16-71-ZGRJ",
+        modelFamily: "Predator PHN16-71 (ZGRJ EC 1.05)",
+        recordCount: CompassFanReference.StageCount,
+        recordSize: CompassFanReference.RecordSize,
+        snapshotLength: StandardSnapshotLength,
+        bigEndianRpm: true,
+        stageCoupling: NativeStageCoupling.IndependentCpuGpu,
+        hasFilterFlag: false,
+        hasTerminalCustomCeiling: false,
+        writableRecordCount: 0,
+        leadInTargetEditable: false,
+        customCeilingSource: "Unverified (Stage 10 is reachable in normal cooling and varies by mode; OEM Max ceiling unresolved).",
+        supportedControlMethods: NativeFanControlMethods.WmiPercentageBoost,
+        writeCapability: NativeWriteCapability.OfflineReadOnly,
+        restorationCapability: NativeRestorationCapability.Unverified,
+        leadInPermissions: new NativeStageFieldPermissions(
+            Role: NativeStageRole.LeadIn,
+            CpuRise: NativeFieldAccess.Protected,
+            CpuFall: NativeFieldAccess.Protected,
+            GpuRise: NativeFieldAccess.Protected,
+            GpuFall: NativeFieldAccess.Protected,
+            CpuTargetRpm: NativeFieldAccess.Protected,
+            GpuTargetRpm: NativeFieldAccess.Protected,
+            TransitionCounter: NativeFieldAccess.Protected,
+            FilterFlag: NativeFieldAccess.Unavailable,
+            IsTerminalCustomCeiling: false,
+            IsReachableInNormalCooling: true,
+            Notes: "Stage 0 initial normal cooling record; 10-byte layout has no filter flag; live writes gated."),
+        normalPermissions: new NativeStageFieldPermissions(
+            Role: NativeStageRole.Normal,
+            CpuRise: NativeFieldAccess.Protected,
+            CpuFall: NativeFieldAccess.Protected,
+            GpuRise: NativeFieldAccess.Protected,
+            GpuFall: NativeFieldAccess.Protected,
+            CpuTargetRpm: NativeFieldAccess.Protected,
+            GpuTargetRpm: NativeFieldAccess.Protected,
+            TransitionCounter: NativeFieldAccess.Protected,
+            FilterFlag: NativeFieldAccess.Unavailable,
+            IsTerminalCustomCeiling: false,
+            IsReachableInNormalCooling: true,
+            Notes: "Stages 1..9 independent CPU/GPU cooling stages; 10-byte layout has no filter flag; live writes gated."),
+        terminalPermissions: new NativeStageFieldPermissions(
+            Role: NativeStageRole.Terminal,
+            CpuRise: NativeFieldAccess.Protected,
+            CpuFall: NativeFieldAccess.Protected,
+            GpuRise: NativeFieldAccess.Protected,
+            GpuFall: NativeFieldAccess.Protected,
+            CpuTargetRpm: NativeFieldAccess.Protected,
+            GpuTargetRpm: NativeFieldAccess.Protected,
+            TransitionCounter: NativeFieldAccess.Protected,
+            FilterFlag: NativeFieldAccess.Unavailable,
+            IsTerminalCustomCeiling: false,
+            IsReachableInNormalCooling: true,
+            Notes: "Stage 10 is the highest normal cooling stage (Performance carries a meaningful 77 °C GPU fall threshold); not a Custom boost ceiling; live writes gated."));
+
+    /// <summary>Predator PH16-73 (ZPC EC 1.05): 11x11-byte table, offline-compilable only / live writes gated.</summary>
+    public static NativeFanTableLayout Emira { get; } = new(
+        layoutId: "PH16-73-ZPC",
+        modelFamily: "Predator PH16-73 (ZPC EC 1.05)",
+        recordCount: ZpcFanReference.StageCount,
+        recordSize: ZpcFanReference.RecordSize,
+        snapshotLength: StandardSnapshotLength,
+        bigEndianRpm: true,
+        stageCoupling: NativeStageCoupling.Unknown,
+        hasFilterFlag: true,
+        hasTerminalCustomCeiling: true,
+        writableRecordCount: 0,
+        leadInTargetEditable: false,
+        customCeilingSource: "Stage 10 terminal RPM words (XRAM 0x0874 CPU / 0x0876 GPU; 6000/6100 RPM across all ROM slots).",
+        supportedControlMethods:
+            NativeFanControlMethods.WmiPercentageBoost |
+            NativeFanControlMethods.OfflineTableCompilation,
+        writeCapability: NativeWriteCapability.OfflineCompilableOnly,
+        restorationCapability: NativeRestorationCapability.Unverified,
+        leadInPermissions: new NativeStageFieldPermissions(
+            Role: NativeStageRole.LeadIn,
+            CpuRise: NativeFieldAccess.Constrained,
+            CpuFall: NativeFieldAccess.Protected,
+            GpuRise: NativeFieldAccess.Constrained,
+            GpuFall: NativeFieldAccess.Protected,
+            CpuTargetRpm: NativeFieldAccess.Constrained,
+            GpuTargetRpm: NativeFieldAccess.Constrained,
+            TransitionCounter: NativeFieldAccess.Constrained,
+            FilterFlag: NativeFieldAccess.Constrained,
+            IsTerminalCustomCeiling: false,
+            IsReachableInNormalCooling: true,
+            Notes: "Stage 0 lead-in is offline-compilable only; live EC writes remain strictly gated."),
+        normalPermissions: new NativeStageFieldPermissions(
+            Role: NativeStageRole.Normal,
+            CpuRise: NativeFieldAccess.Constrained,
+            CpuFall: NativeFieldAccess.Constrained,
+            GpuRise: NativeFieldAccess.Constrained,
+            GpuFall: NativeFieldAccess.Constrained,
+            CpuTargetRpm: NativeFieldAccess.Constrained,
+            GpuTargetRpm: NativeFieldAccess.Constrained,
+            TransitionCounter: NativeFieldAccess.Constrained,
+            FilterFlag: NativeFieldAccess.Constrained,
+            IsTerminalCustomCeiling: false,
+            IsReachableInNormalCooling: true,
+            Notes: "Stages 1..9 are offline-compilable only; live EC writes and stage coupling remain unverified/gated."),
+        terminalPermissions: new NativeStageFieldPermissions(
+            Role: NativeStageRole.Terminal,
+            CpuRise: NativeFieldAccess.Protected,
+            CpuFall: NativeFieldAccess.Protected,
+            GpuRise: NativeFieldAccess.Protected,
+            GpuFall: NativeFieldAccess.Protected,
+            CpuTargetRpm: NativeFieldAccess.Protected,
+            GpuTargetRpm: NativeFieldAccess.Protected,
+            TransitionCounter: NativeFieldAccess.Protected,
+            FilterFlag: NativeFieldAccess.Protected,
+            IsTerminalCustomCeiling: true,
+            IsReachableInNormalCooling: false,
+            Notes: "Stage 10 supplies the verified Custom boost ceiling (6000/6100 RPM at XRAM 0x0874/0x0876) and must remain protected."));
+
+    public static IReadOnlyList<NativeFanTableLayout> AllLayouts { get; } = [Neo16S, Compass, Emira];
+
+    public static NativeFanTableLayout? TryGetForIdentity(FanReferenceIdentity? identity)
+    {
+        if (identity is null)
+            return null;
+        if (FanReferenceResolver.MatchesPhn16s71(identity))
+            return Neo16S;
+        if (CompassFanReference.Matches(identity))
+            return Compass;
+        if (ZpcFanReference.Matches(identity))
+            return Emira;
+        return null;
+    }
 }

@@ -23,16 +23,42 @@ public sealed record FanRpmEstimate(int MinimumRpm, int MaximumRpm, string Descr
     public bool IsApproximate => true;
 }
 
+/// <summary>
+/// Read-only factory reference preview for a specific WMI performance mode.
+/// Unverified mode mappings return empty curves with <see cref="IsModeMappingVerified"/> = <see langword="false"/>
+/// and an explicit <see cref="StatusLabel"/> instead of guessing from ROM slot order.
+/// </summary>
+public sealed record FactoryFanPreviewCurve(
+    byte WmiMode,
+    string ModeName,
+    bool IsModeMappingVerified,
+    string StatusLabel,
+    int VariantBit,
+    int CpuLeadInRpm,
+    int GpuLeadInRpm,
+    int[] CpuTemperatures,
+    int[] CpuTargets,
+    int[] GpuTemperatures,
+    int[] GpuTargets,
+    int? TerminalCpuRpm,
+    int? TerminalGpuRpm,
+    ZpcFanTable? ZpcTable = null);
+
 /// <summary>Hardware-aware factory fan reference resolution.</summary>
 public sealed class FanReferenceResolution
 {
+    private readonly Func<byte, FactoryFanPreviewCurve?>? _previewProvider;
+
     internal FanReferenceResolution(
         bool hasVerifiedReference,
         string referenceSource,
         int variantBit,
         FanVariantSource variantSource,
         FanReferenceIdentity? identity = null,
-        string? variantDetail = null)
+        string? variantDetail = null,
+        bool hasReadOnlyPreview = false,
+        NativeFanTableLayout? layout = null,
+        Func<byte, FactoryFanPreviewCurve?>? previewProvider = null)
     {
         HasVerifiedReference = hasVerifiedReference;
         ReferenceSource = referenceSource;
@@ -40,13 +66,19 @@ public sealed class FanReferenceResolution
         VariantSource = variantSource;
         Identity = identity;
         VariantDetail = variantDetail;
+        HasReadOnlyPreview = hasReadOnlyPreview;
+        Layout = layout;
+        _previewProvider = previewProvider;
     }
 
     public bool HasVerifiedReference { get; }
+    public bool HasReadOnlyPreview { get; }
+    public NativeFanTableLayout? Layout { get; }
     public string ReferenceSource { get; }
     public int VariantBit { get; }
     public FanVariantSource VariantSource { get; }
-    public bool IsVariantAssumed => HasVerifiedReference && VariantSource == FanVariantSource.AssumedDefaultVariant0;
+    public bool IsVariantAssumed =>
+        (HasVerifiedReference || HasReadOnlyPreview) && VariantSource == FanVariantSource.AssumedDefaultVariant0;
     public FanReferenceIdentity? Identity { get; }
     public string? VariantDetail { get; }
 
@@ -58,6 +90,13 @@ public sealed class FanReferenceResolution
 
     public FactoryFanTable GetTable(byte mode, int? variantBit = null) =>
         FactoryFanReference.GetTable(mode, variantBit ?? VariantBit);
+
+    /// <summary>
+    /// Resolves a read-only factory preview for <paramref name="wmiMode"/> on preview-capable models
+    /// (e.g., PH16-73 ZPC EC 1.05). Returns <see langword="null"/> when no read-only preview provider applies.
+    /// </summary>
+    public FactoryFanPreviewCurve? TryGetReadOnlyPreview(byte wmiMode) =>
+        HasReadOnlyPreview ? _previewProvider?.Invoke(wmiMode) : null;
 
     /// <summary>Unknown state: range across every reachable normal factory stage.</summary>
     public FanRpmEstimate EstimateRange(byte mode, int percent, bool gpu = false, int? variantBit = null)
@@ -112,15 +151,26 @@ public static class FanReferenceResolver
             hasVerifiedReference: true,
             referenceSource: $"{FactoryFanReference.Model} (ZBJ-KQ EC {FactoryFanReference.EcVersion})",
             variantBit: 0,
-            variantSource: FanVariantSource.AssumedDefaultVariant0);
+            variantSource: FanVariantSource.AssumedDefaultVariant0,
+            layout: NativeFanTableLayout.Neo16S);
 
-    public static FanReferenceResolution Unsupported(FanReferenceIdentity? identity = null, string? reason = null) =>
+    public static FanReferenceResolution Unsupported(
+        FanReferenceIdentity? identity = null,
+        string? reason = null,
+        NativeFanTableLayout? layout = null) =>
         new(
             hasVerifiedReference: false,
             referenceSource: reason ?? "Unavailable (percentage boost only)",
             variantBit: 0,
             variantSource: FanVariantSource.None,
-            identity: identity);
+            identity: identity,
+            layout: layout);
+
+    internal static bool MatchesPhn16s71(FanReferenceIdentity? identity) =>
+        identity is not null &&
+        !string.IsNullOrWhiteSpace(identity.Model) &&
+        identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
+        IsPhn16s71VerifiedEc(identity.EcVersion);
 
     public static FanReferenceResolution Resolve(
         FanReferenceIdentity? identity,
@@ -129,37 +179,125 @@ public static class FanReferenceResolver
         int? directEcVariantBit = null,
         string? directEcDetail = null)
     {
-        if (identity is null || string.IsNullOrWhiteSpace(identity.Model) ||
-            !identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase))
-        {
+        if (identity is null || string.IsNullOrWhiteSpace(identity.Model))
             return Unsupported(identity);
-        }
 
-        if (!IsPhn16s71VerifiedEc(identity.EcVersion))
+        if (identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase))
         {
-            string ecLabel = string.IsNullOrWhiteSpace(identity.EcVersion) ? "unknown" : identity.EcVersion.Trim();
-            return Unsupported(identity, $"Unverified EC version '{ecLabel}' (percentage boost only)");
-        }
+            if (!IsPhn16s71VerifiedEc(identity.EcVersion))
+            {
+                string ecLabel = string.IsNullOrWhiteSpace(identity.EcVersion) ? "unknown" : identity.EcVersion.Trim();
+                return Unsupported(identity, $"Unverified EC version '{ecLabel}' (percentage boost only)");
+            }
 
-        if (directEcVariantBit is 0 or 1)
-        {
+            if (directEcVariantBit is 0 or 1)
+            {
+                return new(
+                    hasVerifiedReference: true,
+                    referenceSource: $"{FactoryFanReference.Model} (ZBJ-KQ EC {FactoryFanReference.EcVersion})",
+                    variantBit: directEcVariantBit.Value,
+                    variantSource: FanVariantSource.DirectEcXramSelector,
+                    identity: identity,
+                    variantDetail: directEcDetail,
+                    layout: NativeFanTableLayout.Neo16S);
+            }
+
+            var (variantBit, variantSource) = InferPhn16s71Variant(measuredCpuMaxRpm, measuredGpuMaxRpm);
             return new(
                 hasVerifiedReference: true,
                 referenceSource: $"{FactoryFanReference.Model} (ZBJ-KQ EC {FactoryFanReference.EcVersion})",
-                variantBit: directEcVariantBit.Value,
-                variantSource: FanVariantSource.DirectEcXramSelector,
+                variantBit: variantBit,
+                variantSource: variantSource,
                 identity: identity,
-                variantDetail: directEcDetail);
+                layout: NativeFanTableLayout.Neo16S);
         }
 
-        var (variantBit, variantSource) = InferPhn16s71Variant(measuredCpuMaxRpm, measuredGpuMaxRpm);
-        return new(
-            hasVerifiedReference: true,
-            referenceSource: $"{FactoryFanReference.Model} (ZBJ-KQ EC {FactoryFanReference.EcVersion})",
+        if (ZpcFanReference.Matches(identity))
+            return ResolvePh1673Preview(identity, directEcVariantBit, directEcDetail);
+
+        if (CompassFanReference.Matches(identity))
+            return Unsupported(identity, "Predator PHN16-71 (ZGRJ EC 1.05 — read-only preview, percentage boost only)", NativeFanTableLayout.Compass);
+
+        return Unsupported(identity);
+    }
+
+    private static FanReferenceResolution ResolvePh1673Preview(
+        FanReferenceIdentity identity,
+        int? directEcVariantBit,
+        string? directEcDetail)
+    {
+        bool hasDirectVariant = directEcVariantBit is 0 or 1;
+        int variantBit = hasDirectVariant ? directEcVariantBit!.Value : 0;
+        var variantSource = hasDirectVariant
+            ? FanVariantSource.DirectEcXramSelector
+            : FanVariantSource.AssumedDefaultVariant0;
+        string variantDetail = hasDirectVariant
+            ? (directEcDetail ?? $"EC XRAM[0x{ZpcFanReference.VariantSelectorAddress:X4}].0 = {variantBit}")
+            : $"Assumed variant 0 (both ZPC cooling variants share {ZpcFanReference.VerifiedTerminalCpuRpm}/{ZpcFanReference.VerifiedTerminalGpuRpm} RPM terminal ceilings; XRAM[0x{ZpcFanReference.VariantSelectorAddress:X4}].0 selects variant on FANM 1).";
+
+        return new FanReferenceResolution(
+            hasVerifiedReference: false,
+            referenceSource: "Predator PH16-73 (ZPC EC 1.05 — read-only preview, percentage boost only)",
             variantBit: variantBit,
             variantSource: variantSource,
-            identity: identity);
+            identity: identity,
+            variantDetail: variantDetail,
+            hasReadOnlyPreview: true,
+            layout: NativeFanTableLayout.Emira,
+            previewProvider: mode => BuildPh1673PreviewCurve(mode, variantBit));
     }
+
+    private static FactoryFanPreviewCurve BuildPh1673PreviewCurve(byte wmiMode, int variantBit)
+    {
+        string modeName = FormatWmiModeName(wmiMode);
+        if (ZpcFanReference.TryGetVerifiedFactoryTable(wmiMode, variantBit, out var zpcTable, out byte fanm) &&
+            zpcTable is not null)
+        {
+            var cpu = zpcTable.GetRisingCurve(gpu: false);
+            var gpu = zpcTable.GetRisingCurve(gpu: true);
+            return new FactoryFanPreviewCurve(
+                WmiMode: wmiMode,
+                ModeName: modeName,
+                IsModeMappingVerified: true,
+                StatusLabel: $"Verified {modeName} factory preview (PH16-73 ZPC EC 1.05, FANM {fanm}, variant {variantBit}).",
+                VariantBit: variantBit,
+                CpuLeadInRpm: cpu.LeadIn,
+                GpuLeadInRpm: gpu.LeadIn,
+                CpuTemperatures: cpu.Temperatures,
+                CpuTargets: cpu.Targets,
+                GpuTemperatures: gpu.Temperatures,
+                GpuTargets: gpu.Targets,
+                TerminalCpuRpm: zpcTable.CpuCustomCeilingRpm,
+                TerminalGpuRpm: zpcTable.GpuCustomCeilingRpm,
+                ZpcTable: zpcTable);
+        }
+
+        return new FactoryFanPreviewCurve(
+            WmiMode: wmiMode,
+            ModeName: modeName,
+            IsModeMappingVerified: false,
+            StatusLabel: $"Unverified mode mapping on PH16-73 (ZPC EC 1.05): WMI mode '{modeName}' (0x{wmiMode:X2}) is not yet mapped to a verified ROM slot.",
+            VariantBit: variantBit,
+            CpuLeadInRpm: 0,
+            GpuLeadInRpm: 0,
+            CpuTemperatures: Array.Empty<int>(),
+            CpuTargets: Array.Empty<int>(),
+            GpuTemperatures: Array.Empty<int>(),
+            GpuTargets: Array.Empty<int>(),
+            TerminalCpuRpm: ZpcFanReference.VerifiedTerminalCpuRpm,
+            TerminalGpuRpm: ZpcFanReference.VerifiedTerminalGpuRpm,
+            ZpcTable: null);
+    }
+
+    private static string FormatWmiModeName(byte wmiMode) => wmiMode switch
+    {
+        0x00 => "Quiet",
+        0x01 => "Balanced",
+        0x04 => "Performance",
+        0x05 => "Turbo",
+        0x06 => "Eco",
+        _ => $"Mode 0x{wmiMode:X2}"
+    };
 
     public static (int VariantBit, FanVariantSource Source) InferPhn16s71Variant(
         int? measuredCpuMaxRpm,

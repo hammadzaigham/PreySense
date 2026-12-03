@@ -85,12 +85,19 @@ function Protect-RedactedText {
 
     $result = $Text
 
-    # Redact Windows user profile paths (e.g. C:\Users\alice\... -> C:\Users\<REDACTED>\...)
-    $result = [regex]::Replace($result, '(?i)([A-Z]:\\Users\\)([^\\/:*?"<>|\r\n]+)', '$1<REDACTED>')
+    # Redact Windows user profile paths (plain and JSON-escaped, e.g. C:\Users\alice\... -> C:\Users\<REDACTED>\...)
+    $result = [regex]::Replace($result, '(?i)([A-Z]:\\{1,2}Users\\{1,2})([^\\/:*?"<>|\r\n]+)', '$1<REDACTED>')
     $result = [regex]::Replace($result, '(?i)([A-Z]:/Users/)([^/:*?"<>|\r\n]+)', '$1<REDACTED>')
 
-    # Redact UNC hostnames
-    $result = [regex]::Replace($result, '\\\\([A-Za-z0-9._-]+)\\', '\\<REDACTED_HOST>\')
+    # Redact raw Windows device interface instance segments (e.g. \\?\hid#enek5130&col03#5&...#{guid})
+    $result = [regex]::Replace($result, '(?i)((?:\\\\|\\\\\\\\)\?\\{1,2}[A-Za-z0-9_]+#[^#\r\n]+#)([^#\r\n]+)(#)', '$1<INSTANCE_REDACTED>$3')
+
+    # Redact 3-segment PnP device instance IDs (preserving 2-segment HardwareIDs and registry paths)
+    $result = [regex]::Replace($result, '(?i)(?<![\\A-Za-z0-9_])((?:HID|USB|ACPI|PCI|DISPLAY|SWD|HDAUDIO|BTH|BTHENUM)\\{1,2}[^\\"\s\r\n]+\\{1,2})([^\\"\s\r\n,;)\]]+)', '$1<INSTANCE_REDACTED>')
+
+    # Redact UNC hostnames (JSON-escaped and plain, without matching JSON-escaped local paths)
+    $result = [regex]::Replace($result, '(?<=^|[\s"''(\[=])\\\\\\\\([A-Za-z0-9._-]+)\\\\', '\\\\<REDACTED_HOST>\\')
+    $result = [regex]::Replace($result, '(?<=^|[\s"''(\[=])\\\\([A-Za-z0-9._-]+)\\(?!\\)', '\\<REDACTED_HOST>\')
 
     # Redact IPv4 addresses (excluding version-like 0.0.0.0 / 127.0.0.1 is still safe to redact)
     $result = [regex]::Replace($result, '\b(?:(?:25[0-5]|2[0-4]\d|1?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|1?\d\d?)\b', '<REDACTED_IP>')
@@ -1639,15 +1646,360 @@ function Get-AcerWmiLighting {
     return $report
 }
 
+function Get-HidLightingDescriptors {
+    param(
+        [string[]]$Filter = @('ENEK5130', '1025174B', 'VID_048D', 'VID_04F2', 'VID_0B05', 'VID_0D62', 'VID_05AF', 'ENEK', 'PID_667B', 'PID_0117', 'PID_BA51')
+    )
+    if (-not ('PreySenseHidLightingProbe' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+public sealed class PreySenseHidFeatureField
+{
+    public string ReportId { get; set; }
+    public string UsagePage { get; set; }
+    public string Usage { get; set; }
+    public bool IsRange { get; set; }
+    public int BitSize { get; set; }
+    public int ReportCount { get; set; }
+}
+
+public sealed class PreySenseHidCollectionInfo
+{
+    public int EnumerationIndex { get; set; }
+    public string SanitizedPath { get; set; }
+    public bool OpenSucceeded { get; set; }
+    public int OpenWin32Error { get; set; }
+    public string VendorId { get; set; }
+    public string ProductId { get; set; }
+    public string VersionNumber { get; set; }
+    public string UsagePage { get; set; }
+    public string Usage { get; set; }
+    public int InputReportByteLength { get; set; }
+    public int OutputReportByteLength { get; set; }
+    public int FeatureReportByteLength { get; set; }
+    public int FeatureValueCapsCount { get; set; }
+    public int FeatureButtonCapsCount { get; set; }
+    public List<string> FeatureReportIds { get; set; }
+    public List<PreySenseHidFeatureField> FeatureFields { get; set; }
+    public bool HasReportA1 { get; set; }
+    public bool HasReportA2 { get; set; }
+    public bool HasReportA3 { get; set; }
+    public bool HasReportA4 { get; set; }
+    public string ReadOnlyReportA1Hex { get; set; }
+    public List<string> AdvertisedTargets { get; set; }
+    public int ReportA1Win32Error { get; set; }
+}
+
+public static class PreySenseHidLightingProbe
+{
+    [StructLayout(LayoutKind.Sequential)]
+    private struct SP_DEVICE_INTERFACE_DATA
+    {
+        public uint cbSize;
+        public Guid InterfaceClassGuid;
+        public uint Flags;
+        public IntPtr Reserved;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HIDD_ATTRIBUTES
+    {
+        public uint Size;
+        public ushort VendorID;
+        public ushort ProductID;
+        public ushort VersionNumber;
+    }
+
+    [DllImport("hid.dll", SetLastError = true)]
+    private static extern void HidD_GetHidGuid(out Guid hidGuid);
+
+    [DllImport("hid.dll", SetLastError = true)]
+    private static extern bool HidD_GetAttributes(SafeFileHandle handle, ref HIDD_ATTRIBUTES attrs);
+
+    [DllImport("hid.dll", SetLastError = true)]
+    private static extern bool HidD_GetPreparsedData(SafeFileHandle handle, out IntPtr data);
+
+    [DllImport("hid.dll", SetLastError = true)]
+    private static extern bool HidD_FreePreparsedData(IntPtr data);
+
+    [DllImport("hid.dll", SetLastError = true)]
+    private static extern int HidP_GetCaps(IntPtr data, [Out] byte[] caps);
+
+    [DllImport("hid.dll", SetLastError = true)]
+    private static extern int HidP_GetValueCaps(int reportType, [Out] byte[] valueCaps, ref ushort valueCapsLength, IntPtr data);
+
+    [DllImport("hid.dll", SetLastError = true)]
+    private static extern bool HidD_GetFeature(SafeFileHandle handle, [In, Out] byte[] report, int length);
+
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Auto)]
+    private static extern IntPtr SetupDiGetClassDevs(ref Guid classGuid, IntPtr enumerator, IntPtr hwndParent, uint flags);
+
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Auto)]
+    private static extern bool SetupDiEnumDeviceInterfaces(IntPtr devInfo, IntPtr devInfoData, ref Guid guid, uint index, ref SP_DEVICE_INTERFACE_DATA data);
+
+    [DllImport("setupapi.dll", SetLastError = true, CharSet = CharSet.Auto)]
+    private static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr devInfo, ref SP_DEVICE_INTERFACE_DATA data, IntPtr detail, uint size, out uint reqSize, IntPtr devInfoData);
+
+    [DllImport("setupapi.dll", SetLastError = true)]
+    private static extern bool SetupDiDestroyDeviceInfoList(IntPtr devInfo);
+
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Auto)]
+    private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr sec, uint disp, uint flags, IntPtr tmpl);
+
+    public static string SanitizePath(string rawPath)
+    {
+        if (string.IsNullOrEmpty(rawPath)) return "";
+        string[] parts = rawPath.Split('#');
+        if (parts.Length >= 4)
+        {
+            parts[2] = "<INSTANCE_REDACTED>";
+            return string.Join("#", parts);
+        }
+        return rawPath;
+    }
+
+    private static bool MatchesAnyFilter(string path, string[] filters)
+    {
+        if (filters == null || filters.Length == 0) return false;
+        foreach (string f in filters)
+        {
+            if (!string.IsNullOrEmpty(f) && path.IndexOf(f, StringComparison.OrdinalIgnoreCase) >= 0)
+                return true;
+        }
+        return false;
+    }
+
+    public static List<PreySenseHidCollectionInfo> Enumerate(string[] filters)
+    {
+        var results = new List<PreySenseHidCollectionInfo>();
+        Guid hidGuid;
+        HidD_GetHidGuid(out hidGuid);
+        IntPtr hDevInfo = SetupDiGetClassDevs(ref hidGuid, IntPtr.Zero, IntPtr.Zero, 0x12);
+        if (hDevInfo == (IntPtr)(-1)) return results;
+
+        try
+        {
+            var did = new SP_DEVICE_INTERFACE_DATA();
+            did.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVICE_INTERFACE_DATA));
+            uint index = 0;
+            while (SetupDiEnumDeviceInterfaces(hDevInfo, IntPtr.Zero, ref hidGuid, index, ref did))
+            {
+                int currentIdx = (int)index;
+                index++;
+
+                uint reqSize = 0;
+                SetupDiGetDeviceInterfaceDetail(hDevInfo, ref did, IntPtr.Zero, 0, out reqSize, IntPtr.Zero);
+                if (reqSize <= 4) continue;
+
+                IntPtr pDetail = Marshal.AllocHGlobal((int)reqSize);
+                try
+                {
+                    Marshal.WriteInt32(pDetail, IntPtr.Size == 8 ? 8 : 6);
+                    if (!SetupDiGetDeviceInterfaceDetail(hDevInfo, ref did, pDetail, reqSize, out reqSize, IntPtr.Zero))
+                        continue;
+
+                    IntPtr pPath = new IntPtr(pDetail.ToInt64() + 4);
+                    string path = Marshal.PtrToStringAuto(pPath) ?? "";
+                    bool filterMatch = MatchesAnyFilter(path, filters);
+
+                    var item = new PreySenseHidCollectionInfo();
+                    item.EnumerationIndex = currentIdx;
+                    item.SanitizedPath = SanitizePath(path);
+                    item.FeatureReportIds = new List<string>();
+                    item.FeatureFields = new List<PreySenseHidFeatureField>();
+                    item.AdvertisedTargets = new List<string>();
+
+                    using (SafeFileHandle handle = CreateFile(path, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero))
+                    {
+                        if (handle.IsInvalid)
+                        {
+                            item.OpenSucceeded = false;
+                            item.OpenWin32Error = Marshal.GetLastWin32Error();
+                            if (filterMatch) results.Add(item);
+                            continue;
+                        }
+
+                        item.OpenSucceeded = true;
+
+                        var attrs = new HIDD_ATTRIBUTES();
+                        attrs.Size = (uint)Marshal.SizeOf(typeof(HIDD_ATTRIBUTES));
+                        if (HidD_GetAttributes(handle, ref attrs))
+                        {
+                            item.VendorId = string.Format("0x{0:X4}", attrs.VendorID);
+                            item.ProductId = string.Format("0x{0:X4}", attrs.ProductID);
+                            item.VersionNumber = string.Format("0x{0:X4}", attrs.VersionNumber);
+                        }
+
+                        bool isVendorLightingPage = false;
+                        IntPtr pp;
+                        if (HidD_GetPreparsedData(handle, out pp))
+                        {
+                            try
+                            {
+                                byte[] caps = new byte[64];
+                                if (HidP_GetCaps(pp, caps) >= 0)
+                                {
+                                    ushort usage = BitConverter.ToUInt16(caps, 0);
+                                    ushort usagePage = BitConverter.ToUInt16(caps, 2);
+                                    item.Usage = string.Format("0x{0:X4}", usage);
+                                    item.UsagePage = string.Format("0x{0:X4}", usagePage);
+                                    item.InputReportByteLength = BitConverter.ToUInt16(caps, 4);
+                                    item.OutputReportByteLength = BitConverter.ToUInt16(caps, 6);
+                                    item.FeatureReportByteLength = BitConverter.ToUInt16(caps, 8);
+                                    item.FeatureButtonCapsCount = BitConverter.ToUInt16(caps, 58);
+                                    item.FeatureValueCapsCount = BitConverter.ToUInt16(caps, 60);
+
+                                    if (usagePage == 0xFF5A || usagePage == 0xFF01 || usagePage == 0xFF02)
+                                        isVendorLightingPage = true;
+
+                                    if (!filterMatch && !isVendorLightingPage)
+                                        continue;
+
+                                    if (item.FeatureValueCapsCount > 0 && item.FeatureValueCapsCount <= 256)
+                                    {
+                                        ushort count = (ushort)item.FeatureValueCapsCount;
+                                        byte[] vc = new byte[count * 72];
+                                        if (HidP_GetValueCaps(2, vc, ref count, pp) >= 0)
+                                        {
+                                            var reportIds = new HashSet<byte>();
+                                            for (int i = 0; i < count; i++)
+                                            {
+                                                int o = i * 72;
+                                                ushort fieldUp = BitConverter.ToUInt16(vc, o);
+                                                byte rid = vc[o + 2];
+                                                bool isRange = vc[o + 12] != 0;
+                                                ushort bitSize = BitConverter.ToUInt16(vc, o + 18);
+                                                ushort rptCount = BitConverter.ToUInt16(vc, o + 20);
+                                                ushort usageMin = BitConverter.ToUInt16(vc, o + 56);
+                                                ushort usageMax = BitConverter.ToUInt16(vc, o + 58);
+
+                                                reportIds.Add(rid);
+                                                if (rid == 0xA1) item.HasReportA1 = true;
+                                                if (rid == 0xA2) item.HasReportA2 = true;
+                                                if (rid == 0xA3) item.HasReportA3 = true;
+                                                if (rid == 0xA4) item.HasReportA4 = true;
+
+                                                var fi = new PreySenseHidFeatureField();
+                                                fi.ReportId = string.Format("0x{0:X2}", rid);
+                                                fi.UsagePage = string.Format("0x{0:X4}", fieldUp);
+                                                fi.IsRange = isRange;
+                                                fi.Usage = isRange
+                                                    ? string.Format("0x{0:X4}..0x{1:X4}", usageMin, usageMax)
+                                                    : string.Format("0x{0:X4}", usageMin);
+                                                fi.BitSize = bitSize;
+                                                fi.ReportCount = rptCount;
+                                                item.FeatureFields.Add(fi);
+                                            }
+                                            var sorted = new List<byte>(reportIds);
+                                            sorted.Sort();
+                                            foreach (byte r in sorted)
+                                                item.FeatureReportIds.Add(string.Format("0x{0:X2}", r));
+                                        }
+                                    }
+
+                                    // Strictly read-only GetFeature(0xA1) query on UsagePage 0xFF5A collections
+                                    if (usagePage == 0xFF5A && item.FeatureReportByteLength >= 2 && item.FeatureReportByteLength <= 4096)
+                                    {
+                                        byte[] buf = new byte[item.FeatureReportByteLength];
+                                        buf[0] = 0xA1;
+                                        if (HidD_GetFeature(handle, buf, buf.Length))
+                                        {
+                                            item.ReadOnlyReportA1Hex = BitConverter.ToString(buf);
+                                            if (buf[0] == 0xA1 && buf[1] <= buf.Length - 2)
+                                            {
+                                                for (int t = 0; t < buf[1]; t++)
+                                                    item.AdvertisedTargets.Add(string.Format("0x{0:X2}", buf[2 + t]));
+                                            }
+                                        }
+                                        else
+                                        {
+                                            item.ReportA1Win32Error = Marshal.GetLastWin32Error();
+                                        }
+                                    }
+                                }
+                            }
+                            finally
+                            {
+                                HidD_FreePreparsedData(pp);
+                            }
+                        }
+
+                        if (filterMatch || isVendorLightingPage)
+                            results.Add(item);
+                    }
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(pDetail);
+                }
+            }
+        }
+        finally
+        {
+            SetupDiDestroyDeviceInfoList(hDevInfo);
+        }
+
+        return results;
+    }
+}
+'@ -Language CSharp -ErrorAction Stop
+    }
+
+    $raw = [PreySenseHidLightingProbe]::Enumerate($Filter)
+    return @($raw | ForEach-Object {
+        [ordered]@{
+            enumerationIndex        = $_.EnumerationIndex
+            sanitizedPath           = $_.SanitizedPath
+            openSucceeded           = $_.OpenSucceeded
+            openWin32Error          = $_.OpenWin32Error
+            vendorId                = $_.VendorId
+            productId               = $_.ProductId
+            versionNumber           = $_.VersionNumber
+            usagePage               = $_.UsagePage
+            usage                   = $_.Usage
+            inputReportByteLength   = $_.InputReportByteLength
+            outputReportByteLength  = $_.OutputReportByteLength
+            featureReportByteLength = $_.FeatureReportByteLength
+            featureValueCapsCount   = $_.FeatureValueCapsCount
+            featureButtonCapsCount  = $_.FeatureButtonCapsCount
+            featureReportIds        = @($_.FeatureReportIds)
+            featureFields           = @($_.FeatureFields | ForEach-Object {
+                [ordered]@{
+                    reportId    = $_.ReportId
+                    usagePage   = $_.UsagePage
+                    usage       = $_.Usage
+                    isRange     = $_.IsRange
+                    bitSize     = $_.BitSize
+                    reportCount = $_.ReportCount
+                }
+            })
+            hasReportA1             = $_.HasReportA1
+            hasReportA2             = $_.HasReportA2
+            hasReportA3             = $_.HasReportA3
+            hasReportA4             = $_.HasReportA4
+            readOnlyReportA1Hex     = $_.ReadOnlyReportA1Hex
+            advertisedTargets       = @($_.AdvertisedTargets)
+            reportA1Win32Error      = $_.ReportA1Win32Error
+        }
+    })
+}
+
 function Get-KeyboardLighting {
     param($GamingClass)
     $report = [ordered]@{
-        status = 'unverified'
-        hidDevices = @()
-        hidStatus = 'notDetected'
-        hidError = $null
-        wmi = Get-AcerWmiLighting -GamingClass $GamingClass
-        controlVerified = $false
+        status              = 'unverified'
+        hidDevices          = @()
+        hidDescriptors      = @()
+        hidDescriptorStatus = 'notDetected'
+        hidDescriptorError  = $null
+        hidStatus           = 'notDetected'
+        hidError            = $null
+        wmi                 = Get-AcerWmiLighting -GamingClass $GamingClass
+        controlVerified     = $false
     }
     try {
         $kbHids = @(Get-CimInstance -ClassName 'Win32_PnPEntity' -ErrorAction Stop -Filter "PNPDeviceID LIKE 'HID\\%VID_048D%' OR PNPDeviceID LIKE 'HID\\%1025174B%' OR PNPDeviceID LIKE 'HID\\%VID_04F2%' OR PNPDeviceID LIKE 'HID\\%VID_0B05%' OR PNPDeviceID LIKE 'HID\\%VID_0D62%' OR PNPDeviceID LIKE 'HID\\%VID_05AF%' OR PNPDeviceID LIKE 'HID\\%ENEK%'")
@@ -1659,12 +2011,32 @@ function Get-KeyboardLighting {
                 hardwareId = @($_.HardwareID | Select-Object -First 4)
             }
         })
-        if ($report.hidDevices.Count) { $report.hidStatus = 'candidatesDetected' }
     }
     catch {
-        $report.hidStatus = 'failed'
         $report.hidError = $_.Exception.Message
     }
+
+    if (Get-Command -Name 'Get-HidLightingDescriptors' -ErrorAction SilentlyContinue) {
+        try {
+            $report.hidDescriptors = @(Get-HidLightingDescriptors)
+            if ($report.hidDescriptors.Count) { $report.hidDescriptorStatus = 'candidatesDetected' }
+        }
+        catch {
+            $report.hidDescriptorStatus = 'failed'
+            $report.hidDescriptorError = $_.Exception.Message
+        }
+    }
+    else {
+        $report.hidDescriptorStatus = 'unavailable'
+    }
+
+    if ($report.hidDevices.Count -or $report.hidDescriptors.Count) {
+        $report.hidStatus = 'candidatesDetected'
+    }
+    elseif ($report.hidError -or $report.hidDescriptorStatus -eq 'failed') {
+        $report.hidStatus = 'failed'
+    }
+
     if ($report.wmi.keyboardStatus -eq 'supported') { $report.status = 'supported' }
     elseif ($report.wmi.keyboardStatus -eq 'failed' -and $report.hidStatus -ne 'candidatesDetected') { $report.status = 'failed' }
     elseif ($report.hidStatus -eq 'failed') { $report.status = 'failed' }
@@ -1675,8 +2047,9 @@ Write-CollectorLog -Level 'INFO' -Message 'Collecting keyboard lighting and batt
 $KeyboardLighting = Get-KeyboardLighting -GamingClass $gamingCls
 $LightingWmi = $KeyboardLighting.wmi
 $zones = if ($LightingWmi.smbios -and $LightingWmi.smbios.keyboardZoneCount) { $LightingWmi.smbios.keyboardZoneCount } else { 'unknown' }
-$lightingError = @($KeyboardLighting.hidError, $LightingWmi.smbiosError, $LightingWmi.instanceError) | Where-Object { $_ }
-$Capabilities.Add((New-ProbeResult -Name 'KeyboardLighting' -Status $KeyboardLighting.status -Detail "Acer WMI keyboard: $($LightingWmi.keyboardStatus); declared zones: $zones; HID candidates: $($KeyboardLighting.hidDevices.Count) ($($KeyboardLighting.hidStatus)); lighting writes not tested" -Source 'Acer SMBIOS type 172, AcerGamingFunction, Win32_PnPEntity' -Error ($lightingError -join '; ')))
+$ff5aDescriptorCount = @($KeyboardLighting.hidDescriptors | Where-Object { $_.usagePage -eq '0xFF5A' }).Count
+$lightingError = @($KeyboardLighting.hidError, $KeyboardLighting.hidDescriptorError, $LightingWmi.smbiosError, $LightingWmi.instanceError) | Where-Object { $_ }
+$Capabilities.Add((New-ProbeResult -Name 'KeyboardLighting' -Status $KeyboardLighting.status -Detail "Acer WMI keyboard: $($LightingWmi.keyboardStatus); declared zones: $zones; HID PnP candidates: $($KeyboardLighting.hidDevices.Count); HID descriptors: $($KeyboardLighting.hidDescriptors.Count) (0xFF5A: $ff5aDescriptorCount, $($KeyboardLighting.hidDescriptorStatus)); HID status: $($KeyboardLighting.hidStatus); lighting writes not tested" -Source 'Acer SMBIOS type 172, AcerGamingFunction, Win32_PnPEntity, SetupDi/HID' -Error ($lightingError -join '; ')))
 $lightbarCounts = if ($LightingWmi.lightbarProbe.ledCounts) {
     ($LightingWmi.lightbarProbe.ledCounts.GetEnumerator() | ForEach-Object { "$($_.Key): $($_.Value)" }) -join ', '
 } else { 'unknown' }
@@ -2064,7 +2437,7 @@ $cpuNames
 $gpuNames
 
 ## Lighting discovery
-The lighting capability rows distinguish Acer SMBIOS/WMI discovery from HID candidates. The probe does not exercise lighting writes.
+The lighting capability rows distinguish Acer SMBIOS/WMI discovery from HID PnP candidates and read-only HID descriptor inspection (``UsagePage``, report byte lengths, Feature Report IDs, and read-only ``GetFeature(0xA1)`` targets on ``0xFF5A``). The probe does not exercise lighting writes.
 
 ## Capability Matrix
 | Capability | Status | Detail |

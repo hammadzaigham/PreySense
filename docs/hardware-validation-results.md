@@ -1,0 +1,155 @@
+# PreySense Hardware Validation & Compatibility Handoff
+
+Branch: `experimental/hardware-validation` (rebased/fast-forwarded from `experimental/hardware-support` @ `4c95cda6`)
+Scope: Physical hardware validation on Predator PHN16S-71, PH16-73 RGB/EC/ACTP compatibility, generalized native fan-control architecture, Firmware fan stage editing (lead-in & field-level permissions), EC Probe RGB/HID diagnostics, and desktop regression verification.
+Codex boundary preserved: `CompassFanValidation.cs`, `CompassFanProbeTransaction.cs`, and `docs/phn16-71-test-build.md` remain Codex-owned and untouched.
+
+---
+
+## Status Summary by Priority
+
+| Priority | Scope | Status | Primary Files |
+| --- | --- | --- | --- |
+| **A1** | Firmware graph Lead-in (Stage 0) editing & sync | In progress | `NativeFanStageGraph.cs`, `FanCurveWindow.Firmware.cs`, `NativeEcStageEditorWindow.xaml.cs` |
+| **A2** | Terminal stage field-by-field classification (3 EC families) | Completed (documented below) | `docs/hardware-validation-results.md`, `NativeFanTableLayout.cs` |
+| **A3** | Field-level permissions in editor, compiler & writer | In progress | `NativeFanTableLayout.cs`, `NativeEcStageEditorWindow.xaml.cs` |
+| **A4** | PHN16S-71 live lead-in & above-factory target validation | Completed (measured below) | `Phn16s71HardwareValidationTests.cs` |
+| **B2** | Max / Custom / Software / Native / Emergency path matrix | Completed (documented below) | `docs/hardware-validation-results.md` |
+| **B3** | PHN16S-71 live OEM Max vs Software Custom 100% & mode sweep | Completed (measured below) | `Phn16s71HardwareValidationTests.cs` |
+| **C** | Generalized `NativeFanTableLayout` architecture | Completed (54/54 targeted tests pass) | `NativeFanTableLayout.cs`, `NativeEcFanTableController.cs` |
+| **D1 / D2** | PH16-73 factory previews & offline 11×11 compiler | Completed (offline-only, writes gated) | `ZpcFanReference.cs`, `FanReferenceResolver.cs`, `ZpcFanTableCompiler.cs`, `NativeFanArchitectureAndZpcTests.cs` |
+| **D3** | PH16-73 (ZPC) ACTP / adapter power research | Completed — blocked on live Emira_ARX evidence | `docs/hardware-validation-results.md` |
+| **E** | PH16-73 RGB (`EnekRgbClient` Win32 error 1) & read-only HID tool | Completed (4/4 unit tests + live PHN16S-71 pass) | `EnekRgbClient.cs`, `EnekRgbSelectionTests.cs`, `tools/LightingDiagnostics/Inspect-HidLightingDescriptors.ps1` |
+| **F** | EC Probe RGB & HID descriptor reporting validation | Completed (7/7 collector tests pass, 0 pwsh errors) | `tools/hardware-research/Collect-HardwareReport.ps1`, `test_collect_hardware_report.py` |
+| **G** | Full physical regression & desktop visual check | Pending | `Phn16s71HardwareValidationTests.cs`, screenshots |
+
+---
+
+## Priority E — PH16-73 RGB Investigation (`EnekRgbClient: HidD_SetFeature failed with Win32 error 1`)
+
+### Root Cause (Measured Evidence)
+
+Issue [#94](https://github.com/hammadzaigham/PreySense/issues/94) (Acer Predator PH16-73, BIOS V1.53 / EC 1.05) reported:
+- `[ERR] EnekRgbClient: HidD_SetFeature failed with Win32 error 1.`
+- `hardware.json` lists **four** top-level HID collections under `ACPI\ENEK5130`: `HID\*ENEK5130&Col01`, `Col02`, `Col03`, `Col04`, plus USB `PID_667B` (Sunrex per-key keyboard).
+- `PreySense-HardwareReport-2026-12-03-005639.md` confirms `AcerHidLightingDevice.Discover()` succeeded on `UsagePage 0xFF5A` and discovered `Sunrex USB keyboard (667B), Mode Key` — proving the `0xFF5A` collection on PH16-73 advertises `Mode Key (0x65)` only, **not** Keyboard (`0x21`) or Cover Logo (`0x83`).
+
+Live read-only HID descriptor inspection on our **Predator PHN16S-71 (BIOS V1.28)** via `tools/LightingDiagnostics/Inspect-HidLightingDescriptors.ps1` measured:
+- `ACPI\ENEK5130` exposes **1** top-level HID collection:
+  - `VID=0x0CF2`, `PID=0x5130`, `Ver=0x0001`
+  - `UsagePage=0xFF5A`, `Usage=0x0001`
+  - `InputReportByteLength=0`, `OutputReportByteLength=0`, `FeatureReportByteLength=11`
+  - `FeatureValueCapsCount=17`, Feature Report IDs: `0xA1`, `0xA2`, `0xA3`, `0xA4`
+  - Read-only `HidD_GetFeature(0xA1)`: `A1-03-65-21-83-00-00-00-00-00-00` → Advertised targets: `0x65` (Mode Key), `0x21` (Keyboard), `0x83` (Cover Logo).
+
+### Why `EnekRgbClient` Failed on PH16-73
+
+1. **Unvalidated first-match selection**: `EnekRgbClient.FindEnekDevicePath()` previously used `EnumerateAllHidPaths().FirstOrDefault(p => p.Contains("ENEK5130"))`, which only worked on PHN16S-71 because `ENEK5130` has a single collection. On multi-collection devices (`Col01`–`Col04`), selecting `Col01` without verifying `UsagePage == 0xFF5A`, `FeatureReportByteLength == 11`, and Feature Report ID `0xA4` causes `HidD_SetFeature` to fail with Win32 error 1 (`ERROR_INVALID_FUNCTION`).
+2. **Unadvertised target writes**: Even on the `0xFF5A` collection, PH16-73 advertises Mode Key (`0x65`) only (its keyboard is Sunrex USB `PID_667B`). `WmiController` probed `EnekRgbClient.IsAvailable` before `OemLighting.ApplyKeyboardFallback(...)`, attempting an `0xA4` write to target `0x21`.
+
+### Implemented Fix & Diagnostic Utility
+
+- **`PreySense.Core/Hardware/EnekRgbClient.cs`**: Replaced blind first-match path selection with descriptor-validated collection selection (`FindCompatibleEnekDevice` / `SelectCompatibleCollection`):
+  - Requires `UsagePage == 0xFF5A`, `FeatureReportByteLength == 11`, and Feature Report ID `0xA4` in `HidP_GetValueCaps`.
+  - Reads Feature Report `0xA1` (read-only) when present and requires at least one supported ENEK target (`0x21` Keyboard or `0x83` Cover Logo) before claiming availability; preserves backward compatibility if `0xA1` is not advertised/readable.
+  - Guards `SendFeatureReport(target, ...)` against unadvertised targets so `WmiController` cleanly falls through to `OemLighting` (e.g., Sunrex USB keyboard) with zero Win32 error 1 spam.
+- **`tools/LightingDiagnostics/Inspect-HidLightingDescriptors.ps1`**: Zero-dependency, strictly read-only PowerShell diagnostic script (works on stock Windows PowerShell 5.1+ without .NET SDK) that captures HID collection UsagePage/Usage, report lengths, Feature Report IDs/field widths, and read-only `GetFeature(0xA1)` targets with instance-path redaction. Can be shared directly with the PH16-73 reporter if further descriptor verification is needed.
+- **`PreySense.Tests/EnekRgbSelectionTests.cs`**: Unit tests covering PHN16S-71 single-collection, PH16-73 multi-collection Mode-Key-only, multi-collection `FF5A` on `Col03`, and legacy `FF5A` without `0xA1`.
+
+---
+
+## Priority A2 — Terminal Stage Field-by-Field Classification
+
+| Family | Stages × Size | Terminal Record | XRAM Range | Verified Terminal RPM |
+| --- | --- | --- | --- | --- |
+| PHN16S-71 (ZBJ-KQ 1.08) | 12 × 11 B | Stage 11 | `0x0879`–`0x0883` | v0: 6,800 / 6,400; v1: 4,850 / 4,900 |
+| PHN16-71 (ZGRJ 1.05) | 11 × 10 B | Stage 10 | `0x0864`–`0x086D` | Mode-dependent (Perf: 4,450/4,500; Turbo: 6,050/6,100) |
+| PH16-73 (ZPC 1.05) | 11 × 11 B | Stage 10 | `0x086E`–`0x0878` | All 10 ROM slots + live Turbo: 6,000 / 6,100 |
+
+### Per-Field Classification
+
+| Field | PHN16S-71 (Stage 11) | PHN16-71 (Stage 10) | PH16-73 (Stage 10) |
+| --- | --- | --- | --- |
+| Stage index `[0]` | **Reserved** (`0x0B`; structural identity) | **Reserved** (`0x0A`; structural identity) | **Reserved** (`0x0A`; structural identity) |
+| Transition counter `[1]` | **Requires validation** (kept intact; emergency/exit interaction unverified) | **Requires validation** (`0xFF` in Turbo; emergency interaction unresolved) | **Requires validation** (`0xFF` factory; Max/emergency unverified) |
+| CPU rise `[2]` | **Constrained** (`127°C`; no stage >11 exists) | **Constrained** (`127°C`; stage index capped at 10) | **Constrained** (`127°C`; no stage >10 exists) |
+| CPU fall `[3]` | **Constrained** (`127°C` factory) | **Constrained** (participates in normal retreat; model-specific) | **Constrained** (`127°C` factory) |
+| GPU rise `[4]` | **Constrained** (`127°C`; no stage >11 exists) | **Constrained** (`127°C`; stage index capped at 10) | **Constrained** (`127°C`; no stage >10 exists) |
+| GPU fall `[5]` | **Constrained** (`127°C` factory) | **Constrained / Active** (Perf mode has `77°C` GPU fall; editing affects normal retreat) | **Constrained** (`127°C` factory) |
+| CPU target RPM `[6..7]` | **Protected Boost Ceiling** (`0x087F`–`0x0880`; supplies Software/WMI Custom ceiling) | **Reserved / Requires validation** (varies by mode; `WritableRecordCount=0` until verified) | **Protected Boost Ceiling** (`0x0874`–`0x0875`; traced Custom boost ceiling in EC `0x113B1`–`0x11403`) |
+| GPU target RPM `[8..9]` | **Protected Boost Ceiling** (`0x0881`–`0x0882`; supplies Software/WMI Custom ceiling) | **Reserved / Requires validation** (varies by mode; `WritableRecordCount=0` until verified) | **Protected Boost Ceiling** (`0x0876`–`0x0877`; traced Custom boost ceiling in EC `0x2127F`) |
+| Filter flag `[10]` | **Reserved** (`0x00` factory) | **Functionally irrelevant** (absent in 10-byte record) | **Reserved** (`0x00` factory) |
+
+---
+
+## Priority B2 — Max, Custom, Software, Native & Emergency Execution Paths
+
+### Verified Firmware vs Unresolved Matrix
+
+| Path | PHN16S-71 (ZBJ-KQ 1.08) | PHN16-71 (ZGRJ 1.05) | PH16-73 (ZPC 1.05) |
+| --- | --- | --- | --- |
+| **OEM Auto** | Verified: FANM + ROM loader (`B1:9023`) | Verified: FANM → ROM slot (`0x103B4`) | Verified: FANM + ESID ROM loader (`0x10F7C`) |
+| **OEM Custom (WMI %)** | Verified: `table_rpm + (stage11 - table_rpm) × % / 100` | Partial: WMI `0x10/0x11` confirmed; ceiling arithmetic unverified | Partial: WMI Custom supported; EC boost branches traced offline (`0x113B1`, `0x2127F`) |
+| **Software Custom** | Verified: hybrid 0-RPM baseline + ERAM `0x0549`/`0x054A` | Unverified (WMI % only) | Unverified (offline 11×11 compiler only; live hybrid unverified) |
+| **Native Firmware Custom** | Verified: stages 0–10 writable (`0x0800..0x0878`), Stage 11 preserved | Unverified (Codex owns bounded single-byte `0x0839` probe) | Unverified (live writes gated) |
+| **OEM Max** | Live comparison measured below (Priority B3) | Stabilized 6,417 / 6,023 RPM (peaks 6,436 / 6,039), exceeding Performance terminal 4,450 / 4,500 | Peaks 5,940 / 6,091 RPM (issue #94), matching terminal 6,000 / 6,100 within tolerance |
+| **Emergency / Full PWM** | Direct PWM register path unresolved | Traced: `0x0563` bit 4 forces `0xFF` duty at `0x1808`/`0x1807`; link to WMI Max unresolved | Unresolved |
+
+---
+
+## Priority D3 — PH16-73 (ZPC EC 1.05) ACTP / Adapter Power Research
+
+### Verified Static Evidence
+- **ACPI DSDT**: 8-bit `ACTP` at ERAM offset `0x6D` (`0xFE80056D`, Quanta Predator layout).
+- **ZPC EC 1.05 firmware**: Live `ACTP` initialized to `0x09` at image `0xAA51`; lookup table at `0x175CA`; dispatch at `0x17825`.
+- **Issue #94 Diagnostics**: Boot/policy barrel label `0x012E` reports `330 W (0x09)`, charger `InputCurrent` staging `0x05DE = 8064` (firmware table units, not proven wall amps).
+
+### Why Writable ACTP Remains Gated (Blockers)
+An independently verified writable ACTP profile for PH16-73 **cannot** be enabled yet without live Emira_ARX verification:
+1. No live `0xFE80056D` read/write/readback/restore trace on Emira_ARX (EC 1.05).
+2. Unverified mapping of `ACTP` codes `0x07`–`0x0A` in ZPC `0x175CA`/`0x17825` to actual wattage presets and `0x05DE`/`0x05A4` response.
+3. No USB-C active-inlet capture on PH16-73 confirming ACTP gating when PD is the active source.
+
+---
+
+## Priority B3 & A4 — Live PHN16S-71 Hardware Measurements
+
+Executed `Phn16s71HardwareValidationTests.Hardware_Phn16s71_ComprehensiveFanAndRgbValidation` on physical **Predator PHN16S-71 (BIOS V1.28, ZBJ-KQ EC 1.08, ITE IT5570, `0x054E=0x30` variant 0)** on AC power, with background `PreySense.exe` stopped during the run.
+
+### Measured Performance Mode Sweep (OEM Auto, 3 s settle per mode)
+
+| Mode (WMI) | `FANM` (`0x0554`) | Active Stage | CTMP / GTMP | EC RPM (CPU / GPU) | WMI RPM (CPU / GPU)* | 132 B Factory Match | Stage 0 (CPU/GPU) | Stage 11 Terminal (CPU/GPU) |
+| --- | :---: | :---: | :---: | ---: | ---: | :---: | :---: | :---: |
+| Eco (`0x06`) | `0x04` | 4 | 66 / 53 °C | 3,363 / 3,348 | 3,400 / 3,300 | Exact (132/132 B) | 0 / 0 | 6,800 / 6,400 (`0B-FF-7F-7F-7F-7F-1A-90-19-00-00`) |
+| Quiet (`0x00`) | `0x03` | 2 | 66 / 53 °C | 3,106 / 3,093 | 3,100 / 3,100 | Exact (132/132 B) | 0 / 0 | 6,800 / 6,400 (`0B-FF-7F-7F-7F-7F-1A-90-19-00-00`) |
+| Balanced (`0x01`) | `0x02` | 2 | 87 / 53 °C | 2,848 / 2,760 | 2,800 / 2,800 | Exact (132/132 B) | 0 / 0 | 6,800 / 6,400 (`0B-FF-7F-7F-7F-7F-1A-90-19-00-00`) |
+| Performance (`0x04`) | `0x01` | 6 | 88 / 53 °C | 3,049 / 2,994 | 3,000 / 3,000 | Exact (132/132 B) | 0 / 0 | 6,800 / 6,400 (`0B-FF-7F-7F-7F-7F-1A-90-19-00-00`) |
+| Turbo (`0x05`) | `0x00` | 6 | 81 / 53 °C | 3,297 / 3,272 | 3,300 / 3,300 | Exact (132/132 B) | 0 / 0 | 6,800 / 6,400 (`0B-FF-7F-7F-7F-7F-1A-90-19-00-00`) |
+
+\*During this first run, `WmiController` still applied `RoundToNearest100` (max absolute delta vs EC tachometers was 49 CPU / 48 GPU RPM — exact ±50 RPM rounding quantization). `RoundToNearest100` has since been removed from `WmiController.cs` per maintainer instruction so WMI reports unrounded RPM.
+
+### Measured OEM Auto vs OEM Max vs Software Custom 100% (7 s window)
+
+| Mode | State | `0x0549` / `0x054A` | `0x0563` | `0x0564` | Peak EC RPM (CPU / GPU) | Final EC RPM (CPU / GPU) | 132 B Table Unchanged | Stage 11 Unchanged |
+| --- | --- | :---: | :---: | :---: | ---: | ---: | :---: | :---: |
+| Balanced | Auto (before) | `0 / 0` | `0x24` | `0x41` | — | 3,102 / 3,075 | Baseline | Baseline |
+| Balanced | **OEM Max** | **`100 / 100`** | `0x24` | **`0x71`** | 4,677 / 4,728 | 4,677 / 4,728 | **True** | **True** |
+| Balanced | Auto (after Max) | `0 / 0` | `0x24` | `0x41` | — | 4,578 / 4,627 | **True** | **True** |
+| Balanced | **Custom 100%** | **`100 / 100`** | `0x24` | **`0x71`** | 5,875 / 5,940 | 5,875 / 5,940 | **True** | **True** |
+| Turbo | Auto (before) | `0 / 0` | `0x24` | `0x41` | — | 5,557 / 5,629 | Baseline | Baseline |
+| Turbo | **OEM Max** | **`100 / 100`** | `0x24` | **`0x71`** | 6,213 / 6,379 | 6,160 / 6,360 | **True** | **True** |
+| Turbo | Auto (after Max) | `0 / 0` | `0x24` | `0x41` | — | 5,989 / 6,231 | **True** | **True** |
+| Turbo | **Custom 100%** | **`100 / 100`** | `0x24` | **`0x71`** | 6,160 / 6,398 | 6,160 / 6,379 | **True** | **True** |
+
+### Measured Findings vs Inferred Firmware Behavior
+
+- **Measured (verified)**:
+  - Terminal Stage 11 (`0x0879`–`0x0883`) is **identical across all 5 performance modes** on PHN16S-71 variant 0 (`6,800 / 6,400 RPM`).
+  - Neither OEM Max nor Software Custom 100% modifies the active 132-byte EC table or Stage 11.
+  - On PHN16S-71, **OEM Max and WMI Custom 100% write the exact same EC boost state**: `0x0549 = 100`, `0x054A = 100`, `0x0564 = 0x71` (setting bits 4 and 5 over Auto's `0x41`), while `0x0563` remains `0x24`. Returning to Auto clears `0x0564` back to `0x41` and `0x0549`/`0x054A` back to `0`.
+  - When already near speed (Turbo), OEM Max (`6,213 / 6,379` peak, `6,160 / 6,360` final) and Custom 100% (`6,160 / 6,398` peak, `6,160 / 6,379` final) converge to the same physical fan equilibrium.
+  - Native Stage 0 Lead-in edit (`2,800 / 2,600 RPM`) + Stage 10 above-factory Balanced target (`5,200 / 5,000 RPM`) applied cleanly with Stage 11 byte-identical, and `TryRestoreFactoryTable` achieved an exact 132/132-byte factory restoration.
+  - Descriptor-validated `EnekRgbClient` succeeded on live PHN16S-71 for Static, Dynamic (Breathing), and Cover Logo (`0x83`) with `AcerEcHidBacklight` intact (`100%`, `30s`).
+- **Inferred (not directly probed via raw PWM register)**:
+  - Physical fan equilibrium (~6,160 CPU / ~6,380 GPU RPM) under `6,800 / 6,400` RPM targets reflects physical fan/aerodynamic ceiling at full duty under closed-loop RPM control, rather than a lower firmware request target.
+
