@@ -30,6 +30,21 @@ public readonly record struct AdapterPowerLimitApplyResult(
     string Status);
 
 /// <summary>
+/// Read-only EC ACTP diagnostic descriptor for platforms whose ERAM/XRAM layout is partially
+/// documented for telemetry/diagnostics, but whose ACTP code-to-wattage table and write/restore
+/// semantics are not yet verified for live writes.
+/// </summary>
+public sealed record ReadOnlyActpDiagnosticProfile(
+    string ModelId,
+    string PlatformName,
+    string RegisterName,
+    ulong EramBaseAddress,
+    ulong ActpPhysicalAddress,
+    ushort BootPolicyWattageXramAddress,
+    ushort ChargerInputCurrentXramAddress,
+    string Notes);
+
+/// <summary>
 /// Whether the barrel ACTP/ProjectHook preset may be written right now.
 /// USB-C negotiated contracts must not drive barrel preset writes.
 /// </summary>
@@ -133,6 +148,22 @@ public sealed class AdapterPowerLimitService
         new("ANV16-61", "Nitro Compal ProjectHook", "ProjectHook (0x04)", CompalProjectHookPhysicalAddress, Preset135WWatts, "135 W", false, CompalProjectHookPresets)
     ];
 
+    public static IReadOnlyList<ReadOnlyActpDiagnosticProfile> ReadOnlyDiagnosticProfiles { get; } =
+    [
+        // Predator PH16-73 (Emira_ARX, BIOS V1.53 / ZPC EC 1.05): ERAM ACTP 0xFE80056D initialized to 0x09,
+        // boot policy 0x012E, charger staging 0x05DE, and EUBC inlet are readable, but ACTP code-to-wattage
+        // lookup (0x175CA / 0x17825) and live write/restore behavior remain unverified.
+        new(
+            ModelId: "PH16-73",
+            PlatformName: "Predator ZPC EC (Emira_ARX)",
+            RegisterName: "ACTP (0x6D)",
+            EramBaseAddress: EcDiagnosticsReader.Phn16s71EramBase,
+            ActpPhysicalAddress: ActpPhysicalAddress,
+            BootPolicyWattageXramAddress: 0x012E,
+            ChargerInputCurrentXramAddress: 0x05DE,
+            Notes: "Read-only diagnostics only: live ERAM 0xFE80056D raw code, XRAM 0x012E boot policy, XRAM 0x05DE charger staging, and EUBC inlet are readable; ACTP code-to-wattage mapping and write/restore semantics remain unverified.")
+    ];
+
     private readonly Func<IPhysicalMemoryByteAccess?> _memoryProvider;
     private readonly Func<string> _productNameProvider;
 
@@ -200,6 +231,29 @@ public sealed class AdapterPowerLimitService
 
         return false;
     }
+
+    public static bool TryGetReadOnlyDiagnosticProfile(string? productName, out ReadOnlyActpDiagnosticProfile profile)
+    {
+        string name = productName ?? AcerModel.ProductName;
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            foreach (var candidate in ReadOnlyDiagnosticProfiles)
+            {
+                if (MatchesModelToken(name, candidate.ModelId))
+                {
+                    profile = candidate;
+                    return true;
+                }
+            }
+        }
+
+        profile = null!;
+        return false;
+    }
+
+    public static bool HasVerifiedQuantaActpDecode(string? productName) =>
+        TryGetProfile(productName, out var profile) &&
+        profile.PlatformName.Contains("Quanta ACTP", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsSupportedHardware(string? productName = null) =>
         TryGetProfile(productName, out _);
@@ -388,16 +442,33 @@ public sealed class AdapterPowerLimitService
     }
 
     /// <summary>
-    /// Barrel ACTP writes are blocked while verified EUBC reports USB-C as the active inlet.
-    /// The user's configured barrel preference remains in <c>preysense.json</c> and can reapply when barrel returns.
+    /// Barrel ACTP writes require a verified writable profile and are blocked while verified EUBC
+    /// reports USB-C as the active inlet. The user's configured barrel preference remains in
+    /// <c>preysense.json</c> and can reapply when barrel returns.
     /// </summary>
     public BarrelAdapterPresetApplicability GetBarrelPresetApplicability()
     {
         var memory = _memoryProvider();
         string model = _productNameProvider();
-        if (memory is null ||
-            !EcDiagnosticsReader.TryReadPowerInletTelemetry(memory, model, out var inlet) ||
-            !inlet.Supported)
+        EcPowerInletTelemetry inlet = default;
+        bool hasInlet = memory is not null &&
+            EcDiagnosticsReader.TryReadPowerInletTelemetry(memory, model, out inlet) &&
+            inlet.Supported;
+
+        if (!TryGetProfile(model, out _))
+        {
+            PowerInletKind observedInlet = hasInlet ? inlet.Inlet : PowerInletKind.Unknown;
+            if (TryGetReadOnlyDiagnosticProfile(model, out var roProfile))
+            {
+                return new(false, observedInlet,
+                    $"Read-only {roProfile.PlatformName} ACTP diagnostics only; no verified writable ACTP profile.");
+            }
+
+            return new(false, observedInlet,
+                "No verified writable ACTP / ProjectHook profile for this model.");
+        }
+
+        if (!hasInlet)
         {
             return new(true, PowerInletKind.Unknown,
                 "EC USB-C inlet telemetry unavailable; barrel ACTP writes follow existing capability checks only.");

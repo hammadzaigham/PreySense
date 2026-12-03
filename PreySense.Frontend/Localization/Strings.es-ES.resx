@@ -1939,4 +1939,13 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="GPU_Fan_Boost" xml:space="preserve">
     <value>Refuerzo del ventilador GPU</value>
   </data>
+  <data name="Fan_LeadIn_Label" xml:space="preserve">
+    <value>Inicial</value>
+  </data>
+  <data name="Native_Stage_LeadIn_Note" xml:space="preserve">
+    <value>Etapa inicial activa por debajo del primer umbral de subida. Los umbrales de bajada no se aplican a la etapa 0.</value>
+  </data>
+  <data name="Native_Stage_Terminal_Note" xml:space="preserve">
+    <value>Registro terminal de firmware (límite de impulso personalizado). Protegido para preservar los límites y la seguridad del hardware.</value>
+  </data>
 </root>

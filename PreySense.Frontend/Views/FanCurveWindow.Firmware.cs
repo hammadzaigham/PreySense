@@ -30,7 +30,7 @@ public partial class FanCurveWindow
     internal static List<NativeFanPlotPoint> NativePlot(
         IReadOnlyList<NativeEcStageConfig> stages, FactoryFanTable factory)
     {
-        List<NativeFanPlotPoint> points = [new(-1, -1, stages[0].CpuTargetRpm, stages[0].GpuTargetRpm)];
+        List<NativeFanPlotPoint> points = [new(0, -1, stages[0].CpuTargetRpm, stages[0].GpuTargetRpm)];
         for (int index = 1; index <= stages.Count; index++)
         {
             int cpuTrigger = Trigger(stages[index - 1], false);
@@ -65,7 +65,7 @@ public partial class FanCurveWindow
         int authorityMaxGpu = authority.SelectableMaxGpuRpm > 0 ? authority.SelectableMaxGpuRpm : factory?.MaxGpuRpm ?? 0;
         bool canEdit = factory is not null && stages is { Count: > 0 };
         int count = canEdit ? NativePointCountFor(stages!, factory!) : 0;
-        _selectedNativeStage = count == 0 ? 0 : Math.Clamp(_selectedNativeStage, 1, count);
+        _selectedNativeStage = count == 0 ? 0 : Math.Clamp(_selectedNativeStage, 0, count);
         NativeStageGraph.CanAdd = canEdit && count < factory!.EditablePointCapacity && count + 1 < stages!.Count;
         NativeStageGraph.Update(
             canEdit ? NativePlot(stages!, factory!) : [],
@@ -142,7 +142,23 @@ public partial class FanCurveWindow
     internal void DragNativeStage(int index, int temperature, bool gpu, int startCpu, int startGpu, int delta)
     {
         if (_applying || ActiveFactoryTable is not { } factory || _profile.NativeStages is not { } stages
-            || index <= 0 || index >= stages.Count) return;
+            || index < 0 || index >= stages.Count) return;
+        if (index == 0)
+        {
+            if (delta == 0)
+            {
+                stages[0].CpuTargetRpm = startCpu;
+                stages[0].GpuTargetRpm = startGpu;
+            }
+            else
+            {
+                var (maxCpu, maxGpu) = NativeMaximumTargets(factory);
+                int level = NativeLevelForTarget((gpu ? startGpu : startCpu) + delta, gpu ? maxGpu : maxCpu);
+                ApplyNativeCoolingLevel(factory, stages[0], stages[0], level);
+            }
+            FinishNativeStageEdit();
+            return;
+        }
         SetNativeTrigger(stages, index, gpu, temperature);
         if (delta == 0)
         {
@@ -238,7 +254,8 @@ public partial class FanCurveWindow
     {
         if (_loading || _applying || ActiveFactoryTable is not { } factory) return;
         EnsureNativeAuthoritativeTable();
-        var editor = new NativeEcStageEditorWindow(_profile.NativeStages!, factory, () => Vm?.GetFanControlDiagnostics().CpuStage)
+        var layout = Vm?.GetFanReferenceResolution().Layout ?? NativeFanTableLayout.Neo16S;
+        var editor = new NativeEcStageEditorWindow(_profile.NativeStages!, factory, () => Vm?.GetFanControlDiagnostics().CpuStage, layout)
         {
             Owner = this,
             DataContext = DataContext

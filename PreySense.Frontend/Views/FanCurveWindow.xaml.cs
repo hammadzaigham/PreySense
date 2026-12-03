@@ -44,6 +44,7 @@ public partial class FanCurveWindow : Window
     private byte _mode = 1;
     private bool _gpu, _loading, _applying;
     private FanCurveProfile _profile = new();
+    private FanReferenceResolution? _readOnlyReferenceResolution;
     private MainViewModel? _subscribedVm;
     private MainViewModel? Vm => DataContext as MainViewModel;
 
@@ -115,7 +116,7 @@ public partial class FanCurveWindow : Window
                 _loading = false;
                 LoadProfile();
                 CoolBoostSwitch.Visibility = vm.IsCoolBoostSupported ? Visibility.Visible : Visibility.Collapsed;
-                bool hasCompassPreview = UpdateCompassReference(vm.GetFanReferenceResolution().Identity);
+                bool hasCompassPreview = UpdateReadOnlyReference(vm.GetFanReferenceResolution());
                 if (ActiveFactoryTable is null && !hasCompassPreview)
                     ShowFactoryCurveUnavailable();
             }
@@ -124,30 +125,96 @@ public partial class FanCurveWindow : Window
         ProfileRow.AddHandler(ComboBox.SelectionChangedEvent, new SelectionChangedEventHandler(Profile_Changed));
     }
 
-    internal bool UpdateCompassReference(FanReferenceIdentity? identity)
+    internal bool UpdateCompassReference(FanReferenceIdentity? identity) =>
+        UpdateReadOnlyReference(identity is null ? null : FanReferenceResolver.Resolve(identity));
+
+    internal bool UpdateReadOnlyReference(FanReferenceResolution? resolution)
     {
-        bool supported = CompassFanReference.Matches(identity);
+        bool isCompass = CompassFanReference.Matches(resolution?.Identity);
+        bool hasReadOnlyPreview = resolution is { HasReadOnlyPreview: true };
+        bool supported = isCompass || hasReadOnlyPreview;
+        _readOnlyReferenceResolution = supported ? resolution : null;
         CompassReferenceCard.Visibility = supported ? Visibility.Visible : Visibility.Collapsed;
-        if (supported && CompassTableRow.ItemsSource is null)
+        if (!supported)
+            return false;
+
+        int defaultIndex = ProfileManager.SourceProfileIndex(0x01);
+        if (!isCompass && resolution is { HasReadOnlyPreview: true })
+        {
+            for (int i = 0; i < ProfileManager.SourceProfileNames.Length; i++)
+            {
+                byte mode = ProfileManager.SourceProfileMode(i);
+                if (resolution.TryGetReadOnlyPreview(mode) is { IsModeMappingVerified: true })
+                {
+                    defaultIndex = i;
+                    break;
+                }
+            }
+        }
+
+        if (CompassTableRow.ItemsSource is null)
         {
             CompassTableRow.ItemsSource = ProfileManager.SourceProfileNames.Select(LocalizationService.Get).ToArray();
-            CompassTableRow.SelectedIndex = ProfileManager.SourceProfileIndex(0x01);
+            CompassTableRow.SelectedIndex = defaultIndex;
         }
-        return supported;
+        else if (CompassTableRow.SelectedIndex != defaultIndex)
+        {
+            CompassTableRow.SelectedIndex = defaultIndex;
+        }
+
+        RefreshCompassReferenceCurve();
+        return true;
     }
 
-    private void CompassReference_Changed(object sender, RoutedEventArgs e)
+    private void CompassReference_Changed(object sender, RoutedEventArgs e) =>
+        RefreshCompassReferenceCurve();
+
+    private void RefreshCompassReferenceCurve()
     {
         if (CompassReferenceCurve is null || CompassTableRow?.SelectedIndex is not >= 0)
             return;
 
         byte mode = ProfileManager.SourceProfileMode(CompassTableRow.SelectedIndex);
-        var (temperatures, targets, leadIn) = CompassFanReference.GetRisingCurveForMode(
-            mode, gpu: CompassFanTabs.SelectedIndex == 1);
-        CompassReferenceCurve.FactoryTemperatures = temperatures;
-        CompassReferenceCurve.FactoryRpms = targets;
-        CompassReferenceCurve.LeadInFactoryRpm = leadIn;
-        CompassReferenceCurve.MaximumRpm = targets.Prepend(leadIn).Max();
+        bool gpu = CompassFanTabs.SelectedIndex == 1;
+
+        if (_readOnlyReferenceResolution is { HasReadOnlyPreview: true } resolution &&
+            !CompassFanReference.Matches(resolution.Identity))
+        {
+            var preview = resolution.TryGetReadOnlyPreview(mode);
+            if (preview is { IsModeMappingVerified: true })
+            {
+                int[] temperatures = gpu ? preview.GpuTemperatures : preview.CpuTemperatures;
+                int[] targets = gpu ? preview.GpuTargets : preview.CpuTargets;
+                int leadIn = gpu ? preview.GpuLeadInRpm : preview.CpuLeadInRpm;
+                int maxRpm = targets.Prepend(leadIn)
+                    .Concat([preview.TerminalCpuRpm ?? 0, preview.TerminalGpuRpm ?? 0])
+                    .Max();
+                CompassReferenceCurve.FactoryTemperatures = temperatures;
+                CompassReferenceCurve.FactoryRpms = targets;
+                CompassReferenceCurve.LeadInFactoryRpm = leadIn;
+                CompassReferenceCurve.MaximumRpm = Math.Max(1, maxRpm);
+                CompassReferenceCurve.Visibility = Visibility.Visible;
+                CompassReferenceNote.Text = $"{preview.StatusLabel} {LocalizationService.Get("Fan_Compass_Projection")}";
+            }
+            else
+            {
+                CompassReferenceCurve.FactoryTemperatures = Array.Empty<int>();
+                CompassReferenceCurve.FactoryRpms = Array.Empty<int>();
+                CompassReferenceCurve.LeadInFactoryRpm = null;
+                CompassReferenceCurve.MaximumRpm = Math.Max(1, Math.Max(preview?.TerminalCpuRpm ?? 6000, preview?.TerminalGpuRpm ?? 6100));
+                CompassReferenceCurve.Visibility = Visibility.Collapsed;
+                CompassReferenceNote.Text = preview?.StatusLabel ?? LocalizationService.Get("Fan_Factory_Curve_Unavailable");
+            }
+            return;
+        }
+
+        var (compassTemps, compassTargets, compassLeadIn) = CompassFanReference.GetRisingCurveForMode(mode, gpu);
+        CompassReferenceCurve.FactoryTemperatures = compassTemps;
+        CompassReferenceCurve.FactoryRpms = compassTargets;
+        CompassReferenceCurve.LeadInFactoryRpm = compassLeadIn;
+        CompassReferenceCurve.MaximumRpm = compassTargets.Prepend(compassLeadIn).Max();
+        CompassReferenceCurve.Visibility = Visibility.Visible;
+        CompassReferenceNote.Text = LocalizationService.Get("Fan_Compass_Projection");
     }
 
     private void OnFanWindowSnapshot(TelemetrySnapshot snapshot)

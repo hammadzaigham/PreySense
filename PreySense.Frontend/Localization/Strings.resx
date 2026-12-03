@@ -1935,4 +1935,13 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="GPU_Fan_Boost" xml:space="preserve">
     <value>GPU Fan Boost</value>
   </data>
+  <data name="Fan_LeadIn_Label" xml:space="preserve">
+    <value>Initial</value>
+  </data>
+  <data name="Native_Stage_LeadIn_Note" xml:space="preserve">
+    <value>Lead-in stage active below the first rise threshold. Fall thresholds do not apply to Stage 0.</value>
+  </data>
+  <data name="Native_Stage_Terminal_Note" xml:space="preserve">
+    <value>Terminal firmware record (Custom boost ceiling). Protected to preserve hardware fan ceilings and emergency behavior.</value>
+  </data>
 </root>

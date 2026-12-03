@@ -10,18 +10,18 @@ Codex boundary preserved: `CompassFanValidation.cs`, `CompassFanProbeTransaction
 
 | Priority | Scope | Status | Primary Files |
 | --- | --- | --- | --- |
-| **A1** | Firmware graph Lead-in (Stage 0) editing & sync | In progress | `NativeFanStageGraph.cs`, `FanCurveWindow.Firmware.cs`, `NativeEcStageEditorWindow.xaml.cs` |
+| **A1** | Firmware graph Lead-in (Stage 0) editing & sync | Completed (live + desktop verified) | `NativeFanStageGraph.cs`, `FanCurveWindow.Firmware.cs`, `NativeEcStageEditorWindow.xaml.cs`, `NativeLeadInAndStagePermissionsTests.cs` |
 | **A2** | Terminal stage field-by-field classification (3 EC families) | Completed (documented below) | `docs/hardware-validation-results.md`, `NativeFanTableLayout.cs` |
-| **A3** | Field-level permissions in editor, compiler & writer | In progress | `NativeFanTableLayout.cs`, `NativeEcStageEditorWindow.xaml.cs` |
+| **A3** | Field-level permissions in editor, compiler & writer | Completed (12-row UI + 6-lang RESX verified) | `NativeFanTableLayout.cs`, `NativeEcStageEditorWindow.xaml`, `NativeEcStageEditorWindow.xaml.cs`, `Strings*.resx` |
 | **A4** | PHN16S-71 live lead-in & above-factory target validation | Completed (measured below) | `Phn16s71HardwareValidationTests.cs` |
 | **B2** | Max / Custom / Software / Native / Emergency path matrix | Completed (documented below) | `docs/hardware-validation-results.md` |
-| **B3** | PHN16S-71 live OEM Max vs Software Custom 100% & mode sweep | Completed (measured below) | `Phn16s71HardwareValidationTests.cs` |
-| **C** | Generalized `NativeFanTableLayout` architecture | Completed (54/54 targeted tests pass) | `NativeFanTableLayout.cs`, `NativeEcFanTableController.cs` |
-| **D1 / D2** | PH16-73 factory previews & offline 11×11 compiler | Completed (offline-only, writes gated) | `ZpcFanReference.cs`, `FanReferenceResolver.cs`, `ZpcFanTableCompiler.cs`, `NativeFanArchitectureAndZpcTests.cs` |
-| **D3** | PH16-73 (ZPC) ACTP / adapter power research | Completed — blocked on live Emira_ARX evidence | `docs/hardware-validation-results.md` |
+| **B3** | PHN16S-71 live OEM Max, WMI Custom 100%, Hybrid Software Custom 100% & unrounded WMI sweep | Completed (measured below; `Delta=0`) | `Phn16s71HardwareValidationTests.cs`, `WmiController.cs` |
+| **C** | Generalized `NativeFanTableLayout` architecture | Completed | `NativeFanTableLayout.cs`, `NativeEcFanTableController.cs` |
+| **D1 / D2** | PH16-73 factory previews, offline 11×11 compiler & bounded validation workflow | Completed (live writes gated behind `--validate-zpc-fan-write --confirm-experimental-write`) | `ZpcFanReference.cs`, `FanReferenceResolver.cs`, `ZpcFanTableCompiler.cs`, `ZpcFanProbeTransaction.cs`, `ZpcFanValidation.cs`, `docs/ph16-73-test-build.md`, `ZpcFanValidationTests.cs` |
+| **D3** | PH16-73 (ZPC) ACTP / adapter power diagnostics & read-only gating | Completed (read-only profile + unverified decode/write gating) | `AdapterPowerLimitService.cs`, `EcDiagnosticsReader.cs`, `HardwareDiagnosticsService.cs`, `ZpcActpDiagnosticsTests.cs` |
 | **E** | PH16-73 RGB (`EnekRgbClient` Win32 error 1) & read-only HID tool | Completed (4/4 unit tests + live PHN16S-71 pass) | `EnekRgbClient.cs`, `EnekRgbSelectionTests.cs`, `tools/LightingDiagnostics/Inspect-HidLightingDescriptors.ps1` |
-| **F** | EC Probe RGB & HID descriptor reporting validation | Completed (7/7 collector tests pass, 0 pwsh errors) | `tools/hardware-research/Collect-HardwareReport.ps1`, `test_collect_hardware_report.py` |
-| **G** | Full physical regression & desktop visual check | Pending | `Phn16s71HardwareValidationTests.cs`, screenshots |
+| **F** | EC Probe RGB & HID descriptor reporting validation | Completed (15/15 Python tests pass, 0 pwsh errors) | `tools/hardware-research/Collect-HardwareReport.ps1`, `test_collect_hardware_report.py` |
+| **G** | Full physical regression, Release test suite & desktop visual check | Completed (1,281/1,281 Release tests + live PHN16S-71 + screenshots) | `Phn16s71HardwareValidationTests.cs`, `dist/experimental-validation/` |
 
 ---
 
@@ -152,4 +152,43 @@ Executed `Phn16s71HardwareValidationTests.Hardware_Phn16s71_ComprehensiveFanAndR
   - Descriptor-validated `EnekRgbClient` succeeded on live PHN16S-71 for Static, Dynamic (Breathing), and Cover Logo (`0x83`) with `AcerEcHidBacklight` intact (`100%`, `30s`).
 - **Inferred (not directly probed via raw PWM register)**:
   - Physical fan equilibrium (~6,160 CPU / ~6,380 GPU RPM) under `6,800 / 6,400` RPM targets reflects physical fan/aerodynamic ceiling at full duty under closed-loop RPM control, rather than a lower firmware request target.
+
+### Post-Removal of WMI 100 RPM Rounding & Hybrid Software Custom 100% Re-Run
+
+After removing `RoundToNearest100` from `PreySense.Core/Hardware/WmiController.cs` and adding explicit **Hybrid Software Custom 100%** validation (`BuildAbsoluteHybridBaseline` + `SetFanControl(2, 0, 0)` + direct EC `0x0549=100, 0x054A=100` + exact 132-byte factory table restore), a second full physical PHN16S-71 hardware validation run confirmed:
+- **Unrounded WMI RPM vs Direct EC Tachometers**: `UNROUNDED_RPM_DELTA_SUMMARY: MaxAbsCpuDelta=0 MaxAbsGpuDelta=0` across all 5 performance modes and Max/Custom transitions.
+- **OEM Max vs OEM WMI Custom 100% vs Hybrid Software Custom 100% (Balanced)**:
+  - OEM Max: `0x0549=100, 0x054A=100, 0x0564=0x71`, 132 B table unchanged, Stage 11 unchanged.
+  - Auto after Max: `0x0564=0x41` (`0x0549/0x054A` retained as inert `100` until overwritten by the next mode/Auto reset), 132 B table unchanged.
+  - OEM WMI Custom 100%: `0x0549=100, 0x054A=100, 0x0564=0x71`, 132 B table unchanged, Stage 11 unchanged.
+  - Hybrid Software Custom 100%: `BuildAbsoluteHybridBaseline` written with Stage 11 byte-identical (`6,800 / 6,400`), `0x0549=100, 0x054A=100`, peak EC `4,802 / 5,085 RPM` during 7 s ramp window, exact 132/132-byte factory baseline restored afterward.
+- **Live EnekRgbClient**: Static, Dynamic (Breathing), Cover Logo (`0x83`), and `AcerEcHidBacklight` (`100%`, `30s`) all passed; `FINAL_RESTORE` confirmed exact Balanced factory baseline and `0x0549=0, 0x054A=0`.
+
+---
+
+## Priority G — Automated Suite, Desktop Visual Verification & Local Experimental Package
+
+### Automated Test Results
+- **Full Release Unit & UI Suite**: `dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --filter "TestCategory!=Hardware" --blame-hang-timeout 15s` → **1,281 passed, 0 failed, 0 skipped**.
+- **Collector & Firmware Python Suite**: `python -m unittest discover -s tools/hardware-research -p "test_*.py"` → **15 passed, 0 failed**.
+- **Live Hardware Validation**: `Phn16s71HardwareValidationTests.Hardware_Phn16s71_ComprehensiveFanAndRgbValidation` → **1 passed, 0 failed**.
+
+### Desktop Visual Verification (`PreySense-Experimental.exe`)
+- Verified `PreySense • Fans` on live PHN16S-71:
+  - Telemetry pills display unrounded live RPM (`CPU: 78°C · 2007 RPM`, `GPU: 40°C · 2005 RPM`).
+  - Firmware Fan Graph renders the Lead-In Stage 0 diamond handle cleanly on `Plot.Left` (`30°`, `0 RPM`) with no invented temperature coordinate and continuous shelf into Stage 1 (`56°C · 1,800 RPM`).
+- Verified `PreySense • Advanced Stage Editor`:
+  - Renders all 12 hardware rows (`Stage 0`–`Stage 11`) without clipping.
+  - Selecting `Stage 11` displays `Off / Off / 6,800 / Off / Off / 6,400 / Off`, disables all 6 numeric inputs + Transition Delay slider, and shows `NativeStageRoleNote` (`"Terminal firmware record (Custom boost ceiling). Protected to preserve hardware fan ceilings and emergency behavior."`).
+
+### Local Experimental Validation Artifacts (Not Published)
+Built locally into `dist/experimental-validation/` (git-ignored):
+- `PreySense-Experimental.exe` — SHA256 `a68fcebab30c6e0d74d7ba4e28cf24d002c3b4820c6b3c97a80606355a0b14b4`
+- `PreySense-EC-Probe-Experimental.zip` — SHA256 `2d960b5a964f6810c0d6e9de5fe84ebb4d878de8dad3eddec0ed0a78864dab5c`
+
+### Codex Handoff & Integration Notes
+- Codex-owned files (`PreySense.Core/Diagnostics/CompassFanValidation.cs`, `PreySense.Core/Mode/CompassFanProbeTransaction.cs`, `docs/phn16-71-test-build.md`) were **not modified**.
+- Shared file `PreySense.Frontend/App.xaml.cs` received only a 4-line ZPC validation CLI hook (`ZpcFanValidation.TryRunCli(e.Args)`) placed immediately after Codex's `CompassFanValidation.TryRunCli(e.Args)`.
+- PH16-73 read-only ACTP diagnostics (`AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile`, `EcDiagnosticsReader.TryReadZpcActpDiagnostic`, `HardwareDiagnosticsService`) eliminate unverified wattage decoding (`ACTP 0x09`) and false `Barrel ACTP Preset Writable: Yes` reporting while keeping PH16-73 ACTP writes strictly disabled until live Emira_ARX evidence is gathered.
+
 

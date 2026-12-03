@@ -106,7 +106,7 @@
                             <controls:WpfFanCurveControl x:Name="CompassReferenceCurve" Height="200" UseRpmMode="True"
                                 Focusable="False" IsHitTestVisible="False"
                                 AutomationProperties.Name="{loc:Translate Fan_Compass_Reference}"/>
-                            <TextBlock Text="{loc:Translate Fan_Compass_Projection}" TextWrapping="Wrap"
+                            <TextBlock x:Name="CompassReferenceNote" Text="{loc:Translate Fan_Compass_Projection}" TextWrapping="Wrap"
                                 Style="{StaticResource OriginalStatusTextStyle}" Margin="0,8,0,0"/>
                         </StackPanel>
                     </Expander>

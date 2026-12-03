@@ -275,6 +275,7 @@ public static class Strings
     public static string Fan_Compass_Reference => Get(nameof(Fan_Compass_Reference));
     public static string Fan_Control => Get(nameof(Fan_Control));
     public static string Fan_Factory_Curve_Unavailable => Get(nameof(Fan_Factory_Curve_Unavailable));
+    public static string Fan_LeadIn_Label => Get(nameof(Fan_LeadIn_Label));
     public static string Fan_Method_NativeEc => Get(nameof(Fan_Method_NativeEc));
     public static string Fan_Method_Software => Get(nameof(Fan_Method_Software));
     public static string Fan_Mode => Get(nameof(Fan_Mode));
@@ -413,8 +414,10 @@ public static class Strings
     public static string Native_Immediate_Transition => Get(nameof(Native_Immediate_Transition));
     public static string Native_Rising_Temperature => Get(nameof(Native_Rising_Temperature));
     public static string Native_Stage_Header => Get(nameof(Native_Stage_Header));
+    public static string Native_Stage_LeadIn_Note => Get(nameof(Native_Stage_LeadIn_Note));
     public static string Native_Stage_Row_Format => Get(nameof(Native_Stage_Row_Format));
     public static string Native_Stage_Selector => Get(nameof(Native_Stage_Selector));
+    public static string Native_Stage_Terminal_Note => Get(nameof(Native_Stage_Terminal_Note));
     public static string Native_Target_Rpm_Summary => Get(nameof(Native_Target_Rpm_Summary));
     public static string Native_Temp_Filtering => Get(nameof(Native_Temp_Filtering));
     public static string Native_Transition_Counter => Get(nameof(Native_Transition_Counter));
