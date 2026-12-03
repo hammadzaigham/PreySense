@@ -68,6 +68,17 @@
                                  ScrollViewer.CanContentScroll="True"
                                  VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
                                  VirtualizingPanel.ScrollUnit="Item" KeyboardNavigation.DirectionalNavigation="Contained">
+                            <ListBox.Template>
+                                <ControlTemplate TargetType="ListBox">
+                                    <Border Background="{TemplateBinding Background}" CornerRadius="6" Padding="2">
+                                        <ScrollViewer Focusable="False" CanContentScroll="True"
+                                                      Padding="{TemplateBinding Padding}"
+                                                      Style="{StaticResource GameGridScrollViewerStyle}">
+                                            <ItemsPresenter SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
+                                        </ScrollViewer>
+                                    </Border>
+                                </ControlTemplate>
+                            </ListBox.Template>
                             <ListBox.ItemsPanel>
                                 <ItemsPanelTemplate>
                                     <VirtualizingStackPanel Margin="0,6,0,0"/>

@@ -673,6 +673,9 @@ public class QuickGamingCardSyncTests
                 Assert.AreEqual(expectedViewport, libraryViewport.ActualHeight, 2,
                     "Library viewport must size to a whole number of portrait rows.");
                 double expectedGamesHeight = gamesWin.ActualHeight;
+                string[] covers = Environment.GetEnvironmentVariable("PREYSENSE_GAME_CARD_COVER_DIRECTORY") is { } coversDirectory
+                    ? Directory.GetFiles(coversDirectory, "*.jpg", SearchOption.AllDirectories)
+                    : [];
 
                 foreach (int count in new[] { 0, 1, 6, 12, 15, 16, 23 })
                 {
@@ -683,7 +686,8 @@ public class QuickGamingCardSyncTests
                         {
                             Id = $"g-win-{i}",
                             DisplayName = $"Game {i}",
-                            ExecutablePath = $@"C:\Games\game{i}.exe"
+                            ExecutablePath = $@"C:\Games\game{i}.exe",
+                            CustomArtworkPath = covers.Length > 0 ? covers[(i - 1) % covers.Length] : null
                         });
                     }
                     gamesWin.UpdateLayout();
@@ -699,6 +703,12 @@ public class QuickGamingCardSyncTests
                         $"GamesWindow scrollbar mismatch at {count} games (fittedRows={fittedRows}, capacity={capacity}).");
 
                     AssertCompleteGameRows(gamesScroll, rowsControl, Math.Min(count, capacity));
+                    if (count == 23 && Environment.GetEnvironmentVariable("PREYSENSE_GAME_CARD_CAPTURE_DIRECTORY") is { Length: > 0 })
+                    {
+                        if (covers.Length > 0)
+                            foreach (var card in VisibleCards(gamesWin)) WaitForArtwork(card);
+                        Capture(gamesWin, "Games-Scrollbar");
+                    }
                 }
 
                 var settings = (FrameworkElement)gamesWin.FindName("LibrarySettingsPanel");

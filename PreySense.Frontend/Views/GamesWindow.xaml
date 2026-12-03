@@ -162,13 +162,13 @@
                     <ItemsControl.Template>
                         <ControlTemplate TargetType="ItemsControl">
                             <ScrollViewer x:Name="LibraryScrollViewer" Focusable="False" CanContentScroll="True"
+                                          Style="{StaticResource GameGridScrollViewerStyle}"
                                           ClipToBounds="True"
                                           VirtualizingPanel.IsVirtualizing="True"
                                           VirtualizingPanel.VirtualizationMode="Recycling"
                                           VirtualizingPanel.ScrollUnit="Item"
                                           HorizontalScrollBarVisibility="Disabled"
-                                          VerticalScrollBarVisibility="Auto"
-                                          Padding="0,0,4,0">
+                                          VerticalScrollBarVisibility="Auto">
                                 <ItemsPresenter Margin="0,0,0,0"/>
                             </ScrollViewer>
                         </ControlTemplate>

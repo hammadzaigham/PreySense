@@ -77,7 +77,7 @@ The screenshots below are from earlier builds; current controls and layouts may 
 
 | Games | Game Launcher | Game Tuning |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.4/Games.png" alt="Game library showing a game cover" width="260"> | <img src="pics/v3.3.0/Game-Launcher.png" alt="Game Launcher displaying six games with cover artwork" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="Per-game tuning from an earlier build" width="260"> |
+| <img src="pics/v3.3.4.1/Games.png" alt="Game library displaying three rows of game covers" width="260"> | <img src="pics/v3.3.0/Game-Launcher.png" alt="Game Launcher displaying six games with cover artwork" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="Per-game tuning from an earlier build" width="260"> |
 
 | Lighting | Hardware tuning | Hardware Diagnostics |
 | :---: | :---: | :---: |
