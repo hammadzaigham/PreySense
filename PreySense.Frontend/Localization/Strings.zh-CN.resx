@@ -1948,4 +1948,7 @@
   <data name="Native_Stage_Terminal_Note" xml:space="preserve">
     <value>终端固件记录（自定义加速上限）。受保护以保留硬件风扇上限与应急保护行为。</value>
   </data>
+  <data name="Native_Stage_Editable_Terminal_Note" xml:space="preserve">
+    <value>仅适用于固件自定义模式。常规阶段的目标转速不得超过这些值。最高转速模式和软件模式使用出厂限值。</value>
+  </data>
 </root>

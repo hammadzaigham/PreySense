@@ -5,6 +5,7 @@ This build is for compatibility testing alongside stable v3.3.3. Extract it into
 ## Implemented
 
 - Native fan layouts now describe record size, stage roles, and field permissions separately for each researched firmware family. The firmware editor supports a lead-in level on verified hardware. Unrounded Acer WMI tachometer readings are available to the app.
+- PHN16S-71 Firmware Custom supports separate Stage 11 RPM overrides. The editor uses 4,500 RPM as a conservative policy floor and rejects normal-stage targets above an override. Factory Reset clears both overrides. Max and Software Hybrid retain factory ceilings.
 - PCF Bank 5 discovery runs independently of legacy NVIDIA queries. The read-only GPU capability command reports adapter binding, PCF availability, and NVML constraints separately.
 - ENEK HID discovery checks the lighting collection and feature reports. The collector includes descriptor and RGB capability diagnostics.
 

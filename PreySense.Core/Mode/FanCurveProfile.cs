@@ -315,9 +315,9 @@ public sealed class FanCurveProfile
         if (NativeStages is { Count: > MaxFirmwareUserStages + 1 })
             NativeStages = NativeStages.Take(MaxFirmwareUserStages + 1).ToList();
         if (NativeCustomCpuCeilingRpm is int cpuCeil)
-            NativeCustomCpuCeilingRpm = Math.Clamp(cpuCeil, NativeEcFanTableController.MinSafeCustomCeilingRpm, ushort.MaxValue);
+            NativeCustomCpuCeilingRpm = Math.Clamp(cpuCeil, NativeEcFanTableController.MinimumExperimentalCeilingRpm, ushort.MaxValue);
         if (NativeCustomGpuCeilingRpm is int gpuCeil)
-            NativeCustomGpuCeilingRpm = Math.Clamp(gpuCeil, NativeEcFanTableController.MinSafeCustomCeilingRpm, ushort.MaxValue);
+            NativeCustomGpuCeilingRpm = Math.Clamp(gpuCeil, NativeEcFanTableController.MinimumExperimentalCeilingRpm, ushort.MaxValue);
         if (UnifiedNativePoints is { Count: > MaxFirmwareUserStages })
             UnifiedNativePoints = NormalizePoints(UnifiedNativePoints, MaxFirmwareUserStages);
         Stages = NormalizeStages(Stages, mode);

@@ -1948,4 +1948,7 @@
   <data name="Native_Stage_Terminal_Note" xml:space="preserve">
     <value>टर्मिनल फ़र्मवेयर रिकॉर्ड (कस्टम बूस्ट सीमा)। हार्डवेयर फैन सीमा और सुरक्षा बनाए रखने के लिए संरक्षित।</value>
   </data>
+  <data name="Native_Stage_Editable_Terminal_Note" xml:space="preserve">
+    <value>केवल फ़र्मवेयर कस्टम मोड के लिए। सामान्य चरणों के लक्ष्य इन मानों से अधिक नहीं हो सकते। अधिकतम और सॉफ़्टवेयर फ़ैक्टरी सीमाओं का उपयोग करते हैं।</value>
+  </data>
 </root>

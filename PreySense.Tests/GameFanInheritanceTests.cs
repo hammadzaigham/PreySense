@@ -189,6 +189,8 @@ public class GameFanInheritanceTests
         {
             var config = ConfigurationService.Instance.GetCurrent().Clone();
             config.Fans.CustomMethod = (int)method;
+            config.Fans.Turbo.NativeCustomCpuCeilingRpm = 4500;
+            config.Fans.Turbo.NativeCustomGpuCeilingRpm = 4600;
             ConfigurationService.Instance.Save(config);
             var game = new GameProfile
             {
@@ -216,6 +218,8 @@ public class GameFanInheritanceTests
             var profile = GetRunningFanProfile(vm);
             Assert.IsNotNull(profile);
             Assert.AreEqual(method, profile.CustomMethod);
+            Assert.AreEqual(4500, profile.NativeCustomCpuCeilingRpm);
+            Assert.AreEqual(4600, profile.NativeCustomGpuCeilingRpm);
             Assert.IsNotNull(profile.SoftwareCoolingPoints);
             Assert.HasCount(14, profile.SoftwareCoolingPoints);
             var point = profile.SoftwareCoolingPoints[1];

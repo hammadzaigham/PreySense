@@ -119,14 +119,48 @@ public class FanModeRuntimeTests
         factory.CustomMethod = CustomFanControlMethod.NativeEc;
 
         var edited = factory.Copy();
+        edited.NativeCustomCpuCeilingRpm = 4500;
+        edited.NativeCustomGpuCeilingRpm = 4600;
         var firstStage = edited.NativeStages![0];
         firstStage.TransitionCounter = firstStage.TransitionCounter == 5 ? 6 : 5;
         Run(vm, "ApplyRunningFanProfile", (byte)1, edited);
         Assert.HasCount(1, hardware.NativeTables);
+        Assert.AreEqual(4500, (hardware.NativeTables[0][127] << 8) | hardware.NativeTables[0][128]);
 
         Run(vm, "ApplyRunningFanProfile", (byte)1, factory);
         Assert.HasCount(2, hardware.NativeTables);
         CollectionAssert.AreEqual(NativeEcFanTableController.EncodeFactoryTable(table), hardware.NativeTables[1]);
+    }
+
+    [TestMethod]
+    public void ConfiguredFirmwareCeilingDoesNotFollowTheProfileIntoMaxOrSoftware()
+    {
+        var hardware = new RecordingFans { NativeFanTableSupported = true };
+        var vm = Create(hardware);
+        var reference = FanReferenceResolver.Resolve(new("Predator PHN16S-71", "V1.28", "1.08"));
+        Set(vm, "_fanReferenceResolution", reference);
+        var table = reference.TryGetTable(1)!;
+        var edited = FanCurveProfile.CreateDefault(1, table);
+        edited.ControlMode = FanControlMode.Custom;
+        edited.CustomMethod = CustomFanControlMethod.NativeEc;
+        edited.NativeCustomCpuCeilingRpm = 4500;
+        edited.NativeCustomGpuCeilingRpm = 4600;
+        Run(vm, "ApplyRunningFanProfile", (byte)1, edited);
+        Assert.HasCount(1, hardware.NativeTables);
+
+        var max = edited.Copy();
+        max.ControlMode = FanControlMode.Max;
+        Run(vm, "ApplyRunningFanProfile", (byte)1, max);
+        CollectionAssert.AreEqual(new byte[] { 1 }, hardware.RestoredModes);
+        Assert.AreEqual("mode:1", hardware.Calls[^1]);
+        Assert.HasCount(1, hardware.NativeTables);
+
+        var software = edited.Copy();
+        software.CustomMethod = CustomFanControlMethod.Software;
+        Run(vm, "ApplyRunningFanProfile", (byte)1, software);
+        Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
+        Assert.HasCount(2, hardware.NativeTables);
+        CollectionAssert.AreEqual(NativeEcFanTableController.BuildAbsoluteHybridBaseline(table), hardware.NativeTables[^1]);
     }
 
     [TestMethod]
@@ -435,6 +469,15 @@ public class FanModeRuntimeTests
         public bool SetWmiFanBoost(byte cpu, byte gpu) { Calls.Add($"wmi:{cpu}/{gpu}"); return !FailWmiBoost; }
         public List<string> Calls { get; } = new();
         public List<byte[]> NativeTables { get; } = new();
+        public List<byte> RestoredModes { get; } = new();
+
+        public bool TryRestoreNativeEcFactoryTable(byte wmiMode, int variantBit, out string detail)
+        {
+            RestoredModes.Add(wmiMode);
+            detail = string.Empty;
+            return true;
+        }
+
 
         public bool TryApplyNativeEcFanTable(byte mode, ReadOnlySpan<byte> table, out string detail)
         {

@@ -413,6 +413,7 @@ public static class Strings
     public static string Native_Gpu_Threshold_Header => Get(nameof(Native_Gpu_Threshold_Header));
     public static string Native_Immediate_Transition => Get(nameof(Native_Immediate_Transition));
     public static string Native_Rising_Temperature => Get(nameof(Native_Rising_Temperature));
+    public static string Native_Stage_Editable_Terminal_Note => Get(nameof(Native_Stage_Editable_Terminal_Note));
     public static string Native_Stage_Header => Get(nameof(Native_Stage_Header));
     public static string Native_Stage_LeadIn_Note => Get(nameof(Native_Stage_LeadIn_Note));
     public static string Native_Stage_Row_Format => Get(nameof(Native_Stage_Row_Format));

@@ -53,10 +53,10 @@ public partial class NativeEcStageEditorWindow : Window
                     GpuRiseC = fs.GpuRiseC,
                     GpuFallC = fs.GpuFallC,
                     CpuTargetRpm = isTerminal && customCpuCeilingRpm is int cCeil
-                        ? Math.Clamp(cCeil, NativeEcFanTableController.MinSafeCustomCeilingRpm, factory.MaxCpuRpm)
+                        ? Math.Clamp(cCeil, NativeEcFanTableController.MinimumExperimentalCeilingRpm, factory.MaxCpuRpm)
                         : fs.CpuTargetRpm,
                     GpuTargetRpm = isTerminal && customGpuCeilingRpm is int gCeil
-                        ? Math.Clamp(gCeil, NativeEcFanTableController.MinSafeCustomCeilingRpm, factory.MaxGpuRpm)
+                        ? Math.Clamp(gCeil, NativeEcFanTableController.MinimumExperimentalCeilingRpm, factory.MaxGpuRpm)
                         : fs.GpuTargetRpm,
                     TransitionCounter = fs.TransitionCounterRaw,
                     FilterEnabled = fs.FilterFlagRaw != 0
@@ -158,7 +158,7 @@ public partial class NativeEcStageEditorWindow : Window
         int maxCpu = Math.Max(baseMaxCpu, s.CpuTargetRpm);
         int maxGpu = Math.Max(baseMaxGpu, s.GpuTargetRpm);
         int minRpm = permissions.IsTerminalCustomCeiling && IsEditable(permissions.CpuTargetRpm)
-            ? NativeEcFanTableController.MinSafeCustomCeilingRpm
+            ? NativeEcFanTableController.MinimumExperimentalCeilingRpm
             : 0;
         NativeCpuRiseRow.Value = Math.Clamp(s.CpuRiseC, 0, 127);
         NativeCpuFallRow.Value = Math.Clamp(s.CpuFallC, 0, 127);
@@ -190,6 +190,8 @@ public partial class NativeEcStageEditorWindow : Window
             string? note = role switch
             {
                 NativeStageRole.LeadIn => LocalizationService.Get("Native_Stage_LeadIn_Note"),
+                NativeStageRole.Terminal when IsEditable(permissions.CpuTargetRpm) =>
+                    LocalizationService.Get("Native_Stage_Editable_Terminal_Note"),
                 NativeStageRole.Terminal => LocalizationService.Get("Native_Stage_Terminal_Note"),
                 _ => null
             };
@@ -290,10 +292,10 @@ public partial class NativeEcStageEditorWindow : Window
         {
             var terminal = _stages[^1];
             SavedCustomCpuCeilingRpm = terminal.CpuTargetRpm != _factory.MaxCpuRpm
-                ? Math.Clamp(terminal.CpuTargetRpm, NativeEcFanTableController.MinSafeCustomCeilingRpm, _factory.MaxCpuRpm)
+                ? Math.Clamp(terminal.CpuTargetRpm, NativeEcFanTableController.MinimumExperimentalCeilingRpm, _factory.MaxCpuRpm)
                 : null;
             SavedCustomGpuCeilingRpm = terminal.GpuTargetRpm != _factory.MaxGpuRpm
-                ? Math.Clamp(terminal.GpuTargetRpm, NativeEcFanTableController.MinSafeCustomCeilingRpm, _factory.MaxGpuRpm)
+                ? Math.Clamp(terminal.GpuTargetRpm, NativeEcFanTableController.MinimumExperimentalCeilingRpm, _factory.MaxGpuRpm)
                 : null;
         }
         DialogResult = true;

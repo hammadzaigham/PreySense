@@ -1948,4 +1948,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Native_Stage_Terminal_Note" xml:space="preserve">
     <value>Son donanım yazılımı kaydı (Özel hız artırma tavanı). Donanım fan tavanlarını ve güvenlik davranışını korumak için kilitlidir.</value>
   </data>
+  <data name="Native_Stage_Editable_Terminal_Note" xml:space="preserve">
+    <value>Yalnızca ürün yazılımının Özel modu için. Normal kademe hedefleri bu değerleri aşamaz. Maksimum ve Yazılım fabrika sınırlarını kullanır.</value>
+  </data>
 </root>

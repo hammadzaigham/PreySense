@@ -242,7 +242,7 @@ public sealed record NativeFanTableLayout
             FilterFlag: NativeFieldAccess.Protected,
             IsTerminalCustomCeiling: true,
             IsReachableInNormalCooling: false,
-            Notes: "Stage 11 structural thresholds remain protected; CPU/GPU RPM ceiling words (0x087F..0x0882) are live-validated adjustable Custom/Max boost ceilings within safe hardware bounds."));
+            Notes: "Stage 11 structural thresholds remain protected; CPU/GPU RPM ceiling words (0x087F..0x0882) may be overridden in Firmware Custom; Software Hybrid and Max retain factory ceilings."));
 
     /// <summary>Predator PHN16-71 (ZGRJ EC 1.05): 11x10-byte independent table, read-only / live writes gated.</summary>
     public static NativeFanTableLayout Compass { get; } = new(

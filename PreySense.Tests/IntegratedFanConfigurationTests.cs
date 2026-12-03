@@ -37,12 +37,19 @@ public class IntegratedFanConfigurationTests
                 .Select(i => new FanPointConfig(new FanControlPoint { TempC = 40 + i, BoostPercent = i * 5 }))
                 .ToArray();
             config.Fans.Performance.CpuPoints = points;
+            Assert.IsNull(config.Fans.Balanced.NativeCustomCpuCeilingRpm);
+            Assert.IsNull(config.Fans.Balanced.NativeCustomGpuCeilingRpm);
+            config.Fans.Balanced.NativeCustomCpuCeilingRpm = 4500;
+            config.Fans.Balanced.NativeCustomGpuCeilingRpm = 4600;
             service.Save(config);
 
             var reloaded = service.Reload();
             Assert.AreEqual(4, reloaded.SchemaVersion);
             CollectionAssert.AreEqual(points.Select(p => p.TempC).ToArray(),
                 reloaded.Fans.Performance.CpuPoints!.Select(p => p.TempC).ToArray());
+            Assert.AreEqual(4500, reloaded.Fans.Balanced.NativeCustomCpuCeilingRpm);
+            Assert.AreEqual(4600, reloaded.Fans.Balanced.NativeCustomGpuCeilingRpm);
+            Assert.IsNull(reloaded.Fans.Performance.NativeCustomCpuCeilingRpm);
             var leadIn = reloaded.Fans.Balanced.NativeStages!.Single();
             Assert.AreEqual((1750, 1650, 58, 50),
                 (leadIn.CpuTargetRpm, leadIn.GpuTargetRpm, leadIn.CpuRiseC, leadIn.GpuRiseC));

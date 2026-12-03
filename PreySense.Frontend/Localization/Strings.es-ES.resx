@@ -1948,4 +1948,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Native_Stage_Terminal_Note" xml:space="preserve">
     <value>Registro terminal de firmware (límite de impulso personalizado). Protegido para preservar los límites y la seguridad del hardware.</value>
   </data>
+  <data name="Native_Stage_Editable_Terminal_Note" xml:space="preserve">
+    <value>Solo para el modo Personalizado de firmware. Los objetivos de las etapas normales no pueden superar estos valores. Máximo y Software usan los límites de fábrica.</value>
+  </data>
 </root>

@@ -12,6 +12,7 @@ public class ExperimentalDiagnosticRoutingTests
     [DataRow("--recover-compass-ec")]
     [DataRow(ZpcFanValidation.ValidateFlag)]
     [DataRow(ZpcFanValidation.RecoverFlag)]
+    [DataRow(ZpcFanValidation.DiagnoseActpFlag)]
     public void ExperimentalDiagnosticsBypassNormalStartup(string command)
     {
         Assert.IsTrue(ExperimentalBuild.IsDiagnosticCommand(command));

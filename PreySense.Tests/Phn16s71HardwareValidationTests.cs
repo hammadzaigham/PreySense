@@ -399,6 +399,9 @@ public class Phn16s71HardwareValidationTests
     [TestCategory("Hardware")]
     public void Hardware_Phn16s71_Stage11CustomCeilingValidation()
     {
+        if (!string.Equals(Environment.GetEnvironmentVariable("PREYSENSE_RUN_HARDWARE_TESTS"), "1", StringComparison.Ordinal))
+            Assert.Inconclusive("Set PREYSENSE_RUN_HARDWARE_TESTS=1 to run physical hardware tests.");
+
         var probe = new SystemHardwareDiagnosticsProbe();
         string model = probe.ReadModel() ?? string.Empty;
         if (!model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase))
@@ -421,8 +424,11 @@ public class Phn16s71HardwareValidationTests
 
         Assert.IsTrue(backend.TryReadIteEcXramByte(0x054E, out byte variantRaw, out string vDetail), vDetail);
         int variantBit = variantRaw & 0x01;
+        Assert.IsTrue(wmi.BothFansReadBackAuto(), "Start the Stage 11 test in OEM Auto.");
         var initialSnap = CaptureSnapshotChecked(backend, wmi, model, "ST11_INITIAL");
         byte initialWmiMode = FanmToWmiMode(initialSnap.Fanm);
+        CollectionAssert.AreEqual(NativeEcFanTableController.EncodeFactoryTable(FactoryFanReference.GetTable(initialWmiMode, variantBit)),
+            initialSnap.Table132, "Start with the exact factory table for the original mode.");
         var balFactory = FactoryFanReference.GetTable(0x01, variantBit);
         byte[] balFactoryBytes = NativeEcFanTableController.EncodeFactoryTable(balFactory);
         Exception? testFailure = null;
@@ -446,6 +452,9 @@ public class Phn16s71HardwareValidationTests
             Assert.IsTrue(wrote, $"Stage 11 RPM ceiling write failed: {writeDetail}");
 
             var afterWrite = CaptureSnapshotChecked(backend, wmi, model, "ST11_AFTER_WRITE");
+            var expected = baseline.Table132.ToArray();
+            payload.CopyTo(expected, NativeEcFanTableController.TerminalRpmCeilingOffset);
+            CollectionAssert.AreEqual(expected, afterWrite.Table132, "Write must alter only the four RPM bytes.");
             var modSt11 = DecodeStage(afterWrite.Table132, 11);
             Log($"ST11_READBACK: Stage11=({modSt11.CpuRpm}/{modSt11.GpuRpm}) Raw={Convert.ToHexString(afterWrite.Table132.AsSpan(121, 11))}");
             Assert.AreEqual(testCeiling, modSt11.CpuRpm, "Stage 11 CPU ceiling did not read back 4500 RPM.");
@@ -480,15 +489,16 @@ public class Phn16s71HardwareValidationTests
             try
             {
                 bool autoOk = wmi.SetFanControl(0);
-                byte[] factorySt11Rpm = balFactoryBytes[127..131]; // 0x087F..0x0882
-                bool restoreSt11Ok = backend.TryWriteIteEcXramBytes(0x087F, factorySt11Rpm, out string st11Detail, requiredChipId: 0x5570);
+                bool restoreSt11Ok = NativeEcFanTableController.TryRestoreFactoryTable(backend,
+                    new FanReferenceIdentity(model, probe.ReadBiosVersion(), probe.ReadEcFirmwareVersion()),
+                    balFactory, out string st11Detail);
                 bool b1Ok = backend.WritePhysicalByte(0xFE800549, 0);
                 bool b2Ok = backend.WritePhysicalByte(0xFE80054A, 0);
                 bool modeOk = wmi.SetPowerMode(initialWmiMode);
                 Thread.Sleep(1500);
                 var finalSnap = CaptureSnapshotChecked(backend, wmi, model, "ST11_FINAL_RESTORE");
                 var restoredSt11 = DecodeStage(finalSnap.Table132, 11);
-                bool exactSt11 = restoredSt11.CpuRpm == balFactory.MaxCpuRpm && restoredSt11.GpuRpm == balFactory.MaxGpuRpm;
+                bool exactSt11 = finalSnap.Fanm == initialSnap.Fanm && finalSnap.Table132.AsSpan().SequenceEqual(initialSnap.Table132);
                 Log($"ST11_FINAL_RESTORE: Auto={autoOk} RestoreSt11={restoreSt11Ok} ('{st11Detail}') Stage11=({restoredSt11.CpuRpm}/{restoredSt11.GpuRpm}) ExactSt11={exactSt11}");
                 if (!autoOk || !restoreSt11Ok || !b1Ok || !b2Ok || !modeOk || !exactSt11)
                     restoreFailure = new InvalidOperationException($"Stage 11 restore incomplete (auto={autoOk}, st11={restoreSt11Ok}, exact={exactSt11}).");

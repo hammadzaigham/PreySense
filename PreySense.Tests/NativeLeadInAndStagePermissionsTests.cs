@@ -231,13 +231,13 @@ public class NativeLeadInAndStagePermissionsTests
                 Assert.IsTrue(cpuRpm.IsEnabled && gpuRpm.IsEnabled && delay.IsEnabled);
 
                 // Stage 11 (Terminal on live-validated Neo16S): structural thresholds & delay protected;
-                // CPU/GPU RPM ceiling words (0x087F..0x0882) editable within [MinSafeCustomCeilingRpm..factory.MaxRpm].
+                // CPU/GPU RPM ceiling words (0x087F..0x0882) editable within [MinimumExperimentalCeilingRpm..factory.MaxRpm].
                 stageList.SelectedIndex = 11;
                 Assert.IsFalse(cpuRise.IsEnabled || cpuFall.IsEnabled || gpuRise.IsEnabled || gpuFall.IsEnabled);
                 Assert.IsFalse(delay.IsEnabled);
                 Assert.IsTrue(cpuRpm.IsEnabled && cpuRpm.IsValueEnabled);
                 Assert.IsTrue(gpuRpm.IsEnabled && gpuRpm.IsValueEnabled);
-                Assert.AreEqual(NativeEcFanTableController.MinSafeCustomCeilingRpm, cpuRpm.Minimum);
+                Assert.AreEqual(NativeEcFanTableController.MinimumExperimentalCeilingRpm, cpuRpm.Minimum);
                 Assert.AreEqual(factory.MaxCpuRpm, cpuRpm.Maximum);
 
                 int originalTerminalRise = internalStages[11].CpuRiseC;
@@ -259,8 +259,18 @@ public class NativeLeadInAndStagePermissionsTests
                 Assert.AreEqual(4500, (customCeilTable[127] << 8) | customCeilTable[128]);
                 Assert.AreEqual(4600, (customCeilTable[129] << 8) | customCeilTable[130]);
 
+                Assert.IsTrue(NativeEcFanTableController.MatchesTerminalStructure(customCeilTable, factoryBytes));
+                customCeilTable[131] ^= 1;
+                Assert.IsFalse(NativeEcFanTableController.MatchesTerminalStructure(customCeilTable, factoryBytes));
+
+                var aboveCeiling = FanCurveProfile.CreateDefaultNativeStages(factory);
+                aboveCeiling[0].CpuTargetRpm = 4600;
                 Assert.IsFalse(NativeEcFanTableController.TryEncodeNativeStages(
-                    FanCurveProfile.CreateDefaultNativeStages(factory), factory, out _, out _, customCpuCeilingRpm: 1500));
+                    aboveCeiling, factory, out _, out var ceilingError, customCpuCeilingRpm: 4500));
+                StringAssert.Contains(ceilingError!, "configured");
+
+                Assert.IsFalse(NativeEcFanTableController.TryEncodeNativeStages(
+                    FanCurveProfile.CreateDefaultNativeStages(factory), factory, out _, out _, customCpuCeilingRpm: 2000));
                 Assert.IsFalse(NativeEcFanTableController.TryEncodeNativeStages(
                     FanCurveProfile.CreateDefaultNativeStages(factory), factory, out _, out _, customCpuCeilingRpm: factory.MaxCpuRpm + 100));
             }
