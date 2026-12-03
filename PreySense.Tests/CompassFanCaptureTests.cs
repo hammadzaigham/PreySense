@@ -41,7 +41,40 @@ public class CompassFanCaptureTests
         Assert.AreEqual((byte)0x92, original);
         Assert.AreEqual((byte)0xC4, proposed);
         Assert.IsFalse(CompassFanReference.TryPlanPerformanceCpuProbe(capture, (byte)mode, 10, out _, out _, out _));
+        VerifyTransaction(capture, address);
         capture[address - 0x0800] = proposed;
         Assert.IsFalse(CompassFanReference.TryPlanPerformanceCpuProbe(capture, (byte)mode, 5, out _, out _, out _));
+    }
+
+    private static void VerifyTransaction(byte[] baseline, ushort address)
+    {
+        foreach (string scenario in new[] { "success", "thermal-abort", "partial-write", "mode-changed", "restore-failed" })
+        {
+            byte[] live = baseline.ToArray();
+            byte mode = 4;
+            int writes = 0;
+            var result = CompassFanProbeTransaction.Run(
+                () => new(mode, 5, live.ToArray()),
+                (target, value) =>
+                {
+                    Assert.AreEqual(address, target);
+                    writes++;
+                    if (scenario == "restore-failed" && writes == 2) return false;
+                    live[target - 0x0800] = value;
+                    return scenario != "partial-write" || writes != 1;
+                },
+                () =>
+                {
+                    if (scenario == "mode-changed") mode = 5;
+                    return scenario == "success";
+                });
+
+            bool restored = scenario is not ("mode-changed" or "restore-failed");
+            Assert.AreEqual(restored, result.Restored, scenario);
+            Assert.AreEqual(scenario != "partial-write", result.WriteVerified, scenario);
+            Assert.AreEqual(scenario == "success", result.SamplingCompleted, scenario);
+            Assert.AreEqual(scenario == "mode-changed" ? 1 : 2, writes, scenario);
+            if (restored) CollectionAssert.AreEqual(baseline, live, scenario);
+        }
     }
 }
