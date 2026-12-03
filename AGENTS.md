@@ -2,6 +2,9 @@
 
 ## Engineering
 
+- Maintenance-focused development: prioritize reproducible bugs, verified hardware compatibility, reliability and useful simplification. Do not reopen completed audits or add speculative features, configuration layers, telemetry or UI controls without a concrete need.
+- Inspect the latest public release and current branch/worktree before editing; use isolated worktrees for concurrent agents. Assign one owner per shared file and one release owner. Use a single agent by default; delegate only independent, bounded tasks and integrate their results before validation.
+
 - Follow reference-driven-development for substantial changes. Consult docs/engineering-references.md before researching again.
 - Prefer simple native implementations, existing services and proven upstream techniques.
 - Use relevant skills and subagents selectively.
@@ -27,6 +30,9 @@
 - **Optimization**: Prevent regressions during normal development, prefer simple maintainable solutions, and optimize demonstrated bottlenecks with before/after measurement for substantial changes.
 
 ## Configuration
+
+- SchemaVersion 4 / public v3.3.3 is the minimum supported upgrade baseline. Reject missing, older and future schemas without modifying their files; preserve current valid settings and required same-schema normalization. Do not reintroduce historical migrations or remove real hardware fallbacks and recovery paths.
+- User PL1 and PL2 requests are independently configurable from 5–250 W; normalize saved requests above 250 W, preserve nullable inheritance, and never clamp measured hardware or captured factory calibration to the user-input envelope. Factory Reset restores verified factory state. Unknown overlay themes use Match Application.
 
 - Use ConfigurationService and one preysense.json beside the executable.
 - Preserve atomic persistence, coalesced writes and DPAPI-protected credentials.
@@ -54,6 +60,13 @@
 - **Window Closing and Dismissal**: Use the existing top-right `X` (`WindowTitleBar`) as the single close/dismiss control on dialogs, popups, and secondary windows, with consistent appearance, hover state, tooltip, and accessible name. Do not add standalone `Close` buttons in footers or action bars on existing or new windows/dialogs; preserve meaningful functional action buttons (`Save`, `Apply`, `Cancel`, `Discard`, `Later`, `Retry`, `OK`).
 - **Slider Implementation Rules**: Reuse existing `SettingSliderRow` and `SliderDebounce` infrastructure—use `SliderDebounce.DraftValueChanged` for immediate UI synchronization and committed `ValueChanged` for hardware application and persistence without duplicating debounce logic per window. Verify draft updates, commit behavior, rapid adjustments, and final-value application with regression tests whenever creating or modifying sliders.
 
+## Cooling contracts
+
+- Software curves accept every valid distinct temperature point; the first point is not anchored to zero and uses its configured demand below its temperature. Keep linear interpolation, shared cooling demand, hysteresis and decrease delay. Zero is optional; retain valid saved independent legacy curves supported by the current schema.
+- On verified PHN16S-71 EC 1.08, Firmware has Stage 0 lead-in, normal Stages 1–10, and terminal Stage 11. Stage 0 is a non-deletable vertical-only graph handle at the left edge; its temperature fields follow existing firmware permissions. Normal enabled stages are editable points. Stage 11 is not a graph point: display all 12 records in the Advanced Stage Editor and allow independent 0-to-factory CPU/GPU ceilings only on qualified firmware. Keep structural terminal fields protected and normal targets within their ceiling; graph axis remains factory-based. Respect model-specific layouts.
+- Keep Software Hybrid's factory terminal record and OEM Max's exact factory verification/restoration and ownership checks. Do not overwrite unowned tables, bypass EC safeguards, or implement raw PWM overrides. Live evidence confirms both fans already reach full PWM on the primary model. Preserve verified transports, thermal safeguards, safe write ordering, rollback, and restoration.
+- Do not add calibration menus, redundant graphs, overlays or additional feedback loops without evidence of a user need.
+
 ## Localization
 
 - Use RESX and LocalizationService exclusively.
@@ -79,8 +92,18 @@
 - Never claim unperformed tests passed.
 - Preserve production configuration when publishing validation builds.
 
+## Development artifacts and screenshots
+
+- Put transient captures, test builds, reports and benchmarks in ignored `.artifacts/dev/` subdirectories. Keep real research evidence, published pictures and release assets separate. Use the reviewed cleanup tool when available, dry-run first; never clean tracked or uncommitted work, personal configuration, active worktrees or published assets indiscriminately.
+- For documentation use genuine application-window PNG captures from the current build, not generated UI mockups. Prefer sanitized real hardware readings and the maintainer's existing games/artwork; add only isolated demo game entries or mock values for states that cannot be captured safely. Never expose credentials, usernames, paths, identifiers or private settings. Use a disposable copy of the configuration, no actual launches from dummy paths, and restore the original running state.
+- The Graphite dashboard hero should show the genuine green battery charging bar and charging status when available (USB-C inlet/contract when actually connected). Capture a full Games library with real cover artwork and six complete covers in the Launcher, plus representative current feature windows. Stage and visually inspect every PNG before updating README links; preserve historical images and release tags.
+
 ## Release
 
 - Use the preysense-release-writing skill.
 - Describe changes relative to the last public release, not intermediate development work.
+- Require a descriptive first heading `# PreySense v{version} - {Key Improvements}`; use it as the GitHub release name, without duplicating it in the body. Use reviewed Markdown and verify image links and literal formatting.
+- Prefer publishing the exact locally tested production artifacts via the verified local publisher once integrated; keep independent CI separate and the manual build-and-draft path available. Until the new workflow is merged, follow the actual checked-in release workflow. Never create a tag while a competing tag-triggered publication path is active.
+- Verify exact source/version, production identity, checksums, automated results and hardware-preserving packaged smoke evidence before publication. Distinguish source-equivalent CI rebuilds from identical bytes. Upload and verify draft assets before publication with the new publisher. Preserve updater asset names; never overwrite a published release asset or move a stable tag.
+- Community diagnostics belong in PreySense-Diagnostics; follow docs/diagnostic-distribution.md, preserve existing packages and avoid duplicate comments. Unverified hardware stays gated.
 - Do not publish without explicit authorization.

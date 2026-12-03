@@ -2,19 +2,13 @@
 
 ## Published
 
-- **v3.3.0** is published on GitHub.
+- [v3.3.4 — Advanced Fan Control, CPU Tuning & Performance Improvements](https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.4) is the current published baseline. The release tag and assets remain immutable.
 
-## Next releases
+## Maintenance priorities
 
-| Version | Focus |
-| --- | --- |
-| **v3.3.1** | UI/UX refinement and reliability: taller fan graphs with Software 0 RPM anchor, global Custom Control Method (Software/Firmware; remove Slider), consolidated Mode lighting palette, overlay metric cleanup, clearer iGPU Only dialog, power-mode availability (battery Eco/Quiet/Balanced; AC all five), artwork/launcher polish, and read-only USB-C power inlet/contract telemetry + barrel ACTP gating. |
-| **v3.4.0** | Further EC integration: reduce hot WMI telemetry, ACTP charger-current / wall-meter diagnostics, verified platform-power research, broader firmware-family support from community probes. |
+- Reproducible bugs, practical usability improvements, evidence-based hardware compatibility and community contributions.
+- Keep current fan and power controls simple; do not reopen completed performance or firmware audits without a concrete issue.
+- Continue model-specific community validation using the existing diagnostic packages. Keep unverified write capabilities gated.
+- Integrate the verified local release workflow and keep screenshots/documentation current. Do not assign a new release version or schedule without maintainer direction.
 
-## Cursor ownership (post-v3.3.0)
-
-- **Landed for v3.3.1 complement:** Direct EC CTMP/RPM via `EcThermalTelemetrySelection` (WMI fan fallback only for missing channels; GTMP overlay when NVIDIA absent); complete fan-control authority contract; power-mode policy Battery=`Eco/Quiet/Balanced`, AC=all five including Eco; Hardware Diagnostics charger `0x05DE` non-electrical labeling; **read-only USB-C power inlet/contract** (`EcPowerInletTelemetry`, ACTP blocked while USB-C active).
-- **Antigravity owns WPF** for remaining fan-graph / localization polish and USB-C UI wiring; contracts in `artifacts/antigravity-fan-authority-contract.md` and `artifacts/antigravity-usbc-power-contract.md`.
-- **Continue research (pre-v3.4.0):** long-path `XRAM[0x0757]` descriptor routing (`0x01`→MSR `0x65C`); host MSR `0x65C` still does not follow EC staging; ACTP wall-meter deferred; USB-C Port0 / dual-attach live sessions; remaining hot WMI is fan-RPM fallback only; firmware-family expansion. See `docs/usbc-pd-v340-architecture.md` §9–§11 and `artifacts/ec-research/2026-12-01-usbc-vs-barrel-comparison.md`.
-
-**ACTP caveat:** live `0x05DE` matches firmware table values, but naive `raw×19.5V` watt conversion is **not** proven electrical input power until charger sense scaling is verified.
+For existing research, use [engineering references](../engineering-references.md), [fan maximum evidence](../fan-maximum-evidence.md), [telemetry provider benchmarks](../telemetry-provider-benchmarks-elevated.md) and [diagnostic distribution](../diagnostic-distribution.md). Historical investigations are evidence, not an active task queue.

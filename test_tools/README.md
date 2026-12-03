@@ -16,7 +16,7 @@ PowerShell helpers that launch PreySense on the interactive desktop (`WinSta0\De
 .\test_tools\Run.ps1 -SmokeTest
 ```
 
-`-SmokeTest` closes running instances, rebuilds, launches, and captures the main window plus the scripted subwindows. Use `-NoBuild` only against an already compiled binary.
+`-SmokeTest` closes running instances, rebuilds, launches, and captures the main window plus the scripted subwindows. Use `-NoBuild` only against an already compiled binary. Do not use a force-stop-based smoke script to validate a running production installation: gracefully release hardware ownership, preserve the user’s configuration and hardware state, test the exact packaged binary, and restore the original state. Use opt-in hardware tests only with the correct identity and safeguards.
 
 ## Window map (`-Open`)
 
@@ -51,3 +51,7 @@ Run `./test_tools/Test-PreySenseNavigation.ps1 -OutputDirectory <directory>` for
 
 Capture tries PrintWindow first. If the image is uniform, screen capture is allowed only when the target HWND is visible, on-screen, and foreground. The tool reports unavailable pixels instead of saving a black image as a successful capture.
 
+
+## Public screenshots and development outputs
+
+Use ignored `.artifacts/dev/` for temporary output; pass explicit output paths to capture tools until all local tooling changes are integrated. Publish only reviewed PNGs under `pics/<version>/`. Capture actual WPF windows with `UiAutomation.ps1 -Capture` or `Capture-Window.ps1`; confirm the window, content, source version and visible pixels. Do not use whole-desktop screenshots or edited/mock UI images. Prefer actual sanitized hardware readings and existing game artwork. If necessary seed a disposable configuration with display-only game entries and valid cached/provider artwork; never launch dummy executables or modify the real library. Remove secrets and identifying fields before capture, especially in Settings, Game Configuration and Hardware Diagnostics. Capture the Graphite dashboard while genuinely charging, full Games grid, six-cover Launcher, fan editors including Stage 11, tuning, lighting, overlay and settings; use representative alternate themes. Restore original settings and hardware state afterward. Keep historical PNGs unchanged.
