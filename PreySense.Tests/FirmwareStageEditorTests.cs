@@ -50,6 +50,12 @@ public class FirmwareStageEditorTests
                 Assert.AreEqual(level, graph.Values[1]);
 
                 RenderEditor((FrameworkElement)window.FindName("CurveEditor"), "software");
+                graph.UseRpmMode = true;
+                graph.RenderAbsoluteRpm = true;
+                graph.MaximumRpm = 6400;
+                graph.Temperatures = [20, 47, 80];
+                graph.Values = [1100, 1165, 4200];
+                RenderEditor((FrameworkElement)window.FindName("CurveEditor"), "software-absolute");
             }
             finally { window.Close(); }
         });

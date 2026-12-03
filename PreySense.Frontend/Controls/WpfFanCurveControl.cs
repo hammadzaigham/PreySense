@@ -119,6 +119,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
     }
 
     public const int MinCelsius = 0;
+    internal bool RenderAbsoluteRpm { get; set; }
     public const int MaxCelsius = 100;
     public const int MinEditableCelsius = MinCelsius;
     public const int MaxEditableCelsius = MaxCelsius;
@@ -253,7 +254,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         {
             _lastAccentBrush = Accent;
             _lastAccentColor = accentColor;
-            _cachedAccentPen = new Pen(Accent, 2);
+            _cachedAccentPen = new Pen(Accent, 2) { LineJoin = PenLineJoin.Round };
             if (Accent.IsFrozen) _cachedAccentPen.Freeze();
         }
         var line = _cachedAccentPen;
@@ -263,7 +264,20 @@ public sealed class WpfFanCurveControl : FrameworkElement
         int leadValue = LeadInDuty ?? Values[0];
         double leadY = ValueToY(leadValue);
 
-        if (UseRpmMode && RpmEvaluator is { } eval)
+        if (UseRpmMode && RenderAbsoluteRpm)
+        {
+            var geometry = new StreamGeometry();
+            using (var path = geometry.Open())
+            {
+                path.BeginFigure(new Point(plot.Left, first.Y), isFilled: false, isClosed: false);
+                for (int i = 0; i < PointCount; i++)
+                    path.LineTo(At(i, Values[i]), isStroked: true, isSmoothJoin: false);
+                path.LineTo(new Point(plot.Right, last.Y), isStroked: true, isSmoothJoin: false);
+            }
+            geometry.Freeze();
+            dc.DrawGeometry(null, line, geometry);
+        }
+        else if (UseRpmMode && RpmEvaluator is { } eval)
         {
             int prevT = MinCelsius;
             int prevRpm = eval(prevT);

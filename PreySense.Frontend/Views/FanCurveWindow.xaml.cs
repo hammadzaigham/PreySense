@@ -401,6 +401,7 @@ public partial class FanCurveWindow : Window
         _graphValues = _softwarePoints.Select((point, index) =>
             SoftwareGraphTarget(table, _temperatureLabels[index], point.CoolingPercent, gpu, absolute)).ToArray();
         Curve.UseRpmMode = table is not null;
+        Curve.RenderAbsoluteRpm = absolute;
         Curve.RestrictBelowFactory = false;
         Curve.MinYValue = 0;
         Curve.IsLinearCurve = true;

@@ -177,7 +177,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
         void DrawCurve(IReadOnlyList<NativeFanPlotPoint> points, Brush brush, bool gpu, bool factory)
         {
             if (points.Count == 0) return;
-            var pen = new Pen(brush, factory ? 1.5 : 2.5);
+            var pen = new Pen(brush, factory ? 1.5 : 2.5) { LineJoin = PenLineJoin.Round };
             if (factory)
             {
                 pen.DashCap = PenLineCap.Flat;
@@ -185,17 +185,37 @@ public sealed class NativeFanStageGraph : FrameworkElement
                 dc.PushOpacity(.55);
             }
             var previous = Position(points[0], gpu);
-            foreach (var point in points.Skip(1))
+            var geometry = new StreamGeometry();
+            using (var path = geometry.Open())
             {
-                if (!IsPlottable(point, gpu)) continue;
-                var current = Position(point, gpu);
-                var corner = new Point(current.X, previous.Y);
-                dc.DrawLine(pen, previous, corner);
-                dc.DrawLine(pen, corner, current);
-                previous = current;
+                path.BeginFigure(previous, isFilled: false, isClosed: false);
+                foreach (var point in points.Skip(1))
+                {
+                    if (!IsPlottable(point, gpu)) continue;
+                    var current = Position(point, gpu);
+                    var corner = new Point(current.X, previous.Y);
+                    if (factory)
+                    {
+                        dc.DrawLine(pen, previous, corner);
+                        dc.DrawLine(pen, corner, current);
+                    }
+                    else
+                    {
+                        path.LineTo(corner, true, false);
+                        path.LineTo(current, true, false);
+                    }
+                    previous = current;
+                }
+                var end = new Point(plot.Right, previous.Y);
+                if (factory) dc.DrawLine(pen, previous, end);
+                else path.LineTo(end, true, false);
             }
-            dc.DrawLine(pen, previous, new Point(plot.Right, previous.Y));
             if (factory) dc.Pop();
+            else
+            {
+                geometry.Freeze();
+                dc.DrawGeometry(null, pen, geometry);
+            }
         }
     }
 
