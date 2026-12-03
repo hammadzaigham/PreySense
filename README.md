@@ -71,7 +71,7 @@ The screenshots below are from earlier builds; current controls and layouts may 
 
 | Software fan control | Firmware fan control | Advanced Stage Editor |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.4/Fans-Software.png" alt="Software fan curve editor" width="260"> | <img src="pics/v3.3.4/Fans-Firmware.png" alt="Firmware fan curve editor" width="260"> | <img src="pics/v3.3.4/Fans-Advanced-Stage-Editor.png" alt="Advanced firmware stage editor" width="260"> |
+| <img src="pics/v3.3.4.2/Fans-Software.png" alt="Software fan curve editor" width="260"> | <img src="pics/v3.3.4.2/Fans-Firmware.png" alt="Firmware fan curve editor" width="260"> | <img src="pics/v3.3.4.2/Fans-Advanced-Stage-Editor.png" alt="Advanced firmware stage editor" width="260"> |
 
 | Games | Game Launcher | Game Tuning |
 | :---: | :---: | :---: |

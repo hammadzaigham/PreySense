@@ -1,72 +1,79 @@
 # PreySense UI test tools
 
-PowerShell helpers that launch PreySense on the interactive desktop (`WinSta0\Default`) so WPF windows are visible and capturable.
+PowerShell helpers that launch PreySense on the interactive desktop (`WinSta0\Default`) so WPF windows are visible and capturable without disturbing user configuration or running instances.
 
-## Runner
+## Quick start (non-disruptive defaults)
 
 ```powershell
-.\test_tools\Run.ps1 -Restart
-.\test_tools\Run.ps1 -Monitor
-.\test_tools\Run.ps1 -Capture
-.\test_tools\Run.ps1 -Inspect
-.\test_tools\Run.ps1 -Open Lighting
-.\test_tools\Run.ps1 -Open Metrics
-.\test_tools\Run.ps1 -Open Advanced
-.\test_tools\Run.ps1 -Open Settings
+# Lightweight, non-disruptive smoke test (reuses existing dev build/process, no window flashing)
 .\test_tools\Run.ps1 -SmokeTest
+
+# Full interactive navigation, reuse, and close/reopen lifecycle suite
+.\test_tools\Run.ps1 -SmokeTest -Full
+
+# Unified screenshot runner (captures Fans-Firmware.png, Fans-Software.png, Fans-Advanced-Stage-Editor.png)
+.\test_tools\Capture-Screenshots.ps1 -Scenario Fans
 ```
 
-`-SmokeTest` closes running instances, rebuilds, launches, and captures the main window plus the scripted subwindows. Use `-NoBuild` only against an already compiled binary. Do not use a force-stop-based smoke script to validate a running production installation: gracefully release hardware ownership, preserve the user’s configuration and hardware state, test the exact packaged binary, and restore the original state. Use opt-in hardware tests only with the correct identity and safeguards.
+- `Run.ps1 -SmokeTest` checks startup/init, window construction, UI Automation readiness, and crash logs without flashing every subwindow or stealing keyboard focus.
+- `Run.ps1 -SmokeTest -Full` runs `Test-PreySenseNavigation.ps1` across all active windows to verify HWND reuse and close/reopen lifecycle.
+- Shared process management (`ProcessManagement.ps1`) automatically detects and gracefully closes conflicting PreySense instances (waiting for shutdown and hardware restoration, force-killing only as a last resort) and reuses an existing dev instance when appropriate. It never modifies or deletes anything under `D:\Applications\PreySense`.
+
+## Unified screenshot runner (`Capture-Screenshots.ps1`)
+
+`Capture-Screenshots.ps1` runs an isolated development configuration (`SchemaVersion = 4`) with `PREYSENSE_CAPTURE_SESSION=1` (suppressing auto-hide, focus-loss dismissal, tray auto-hide, and entrance/exit animations) and leaves hardware cleanly restored on exit. Development configurations may be freely modified or reset without backing up or restarting the original PreySense instance.
+
+```powershell
+.\test_tools\Capture-Screenshots.ps1 -Scenario Fans
+.\test_tools\Capture-Screenshots.ps1 -Scenario Dashboard -Theme Graphite
+.\test_tools\Capture-Screenshots.ps1 -Scenario Firmware,Software,AdvancedStageEditor -OutputDir .artifacts\dev\captures
+.\test_tools\Capture-Screenshots.ps1 -Scenario All -ExecutablePath .\PreySense.Frontend\bin\Release\net10.0-windows\PreySense.exe
+```
+
+### Supported `-Scenario` values
+
+| Scenario | Output file | Description |
+| :--- | :--- | :--- |
+| `Fans` | `Fans-Firmware.png`, `Fans-Software.png`, `Fans-Advanced-Stage-Editor.png` | Captures all three Fan documentation views in Balanced mode |
+| `Firmware` | `Fans-Firmware.png` | Balanced mode, Custom + Native EC / Firmware curve |
+| `Software` | `Fans-Software.png` | Balanced mode, Custom + Software curve |
+| `AdvancedStageEditor` | `Fans-Advanced-Stage-Editor.png` | Native EC Stage Editor with original factory values |
+| `FanSettings` | `Fans-Settings.png` | Fans window with `Fans.ExpanderSettings` expanded |
+| `Dashboard` | `Dashboard.png` | Main Dashboard window |
+| `Tuning` | `Tuning.png` | Mode CPU/GPU power tuning |
+| `Lighting` | `Lighting.png` | Keyboard / cover / device lighting |
+| `Games` | `Games.png` | Per-game library (seeded with `test_tools\fixtures\DevGame.exe`) |
+| `GameConfig` | `Game-Configuration.png` | Per-game configuration for seeded fixture |
+| `GameLauncher` | `Game-Launcher.png` | QuickGaming overlay (reports `BLOCKED` if hotkey is not active) |
+| `OverlaySettings` | `Overlay-Settings.png` | Performance overlay settings |
+| `AppSettings` | `Settings.png` | Application settings |
+| `All` | All capturable scenarios above | Runs the full capture suite |
+
+### Parameters
+
+- `-Scenario <string[]>`: Scenario name(s) or alias (`Fans`, `All`). Default: `Fans`.
+- `-Theme <string>`: Built-in theme (`Graphite`, `Dark`, `Light`, `Glass`, `Predator`, etc.). Default: `Graphite`.
+- `-ExecutablePath <string>`: Explicit `PreySense.exe` path. Reuses existing builds by default without rebuilding.
+- `-OutputDir <string>`: Output directory. Default: `.artifacts\dev\captures\`.
+- `-Config <Release|Debug>`: Build configuration to discover or build. Default: `Release`.
+- `-Build`: Force `dotnet build` before launching.
+- `-AllowForegroundFallback`: Allow temporary `Topmost`/foreground fallback only if `PrintWindow` returns a uniform/blank image (restores `Topmost` and previous foreground window immediately).
+
+### Capture behavior, DPI & limitations
+
+- **Selected capture method (background `PrintWindow`)**: `Capture-Window.ps1` uses `PrintWindow` (`PW_RENDERFULLCONTENT`) with Per-Monitor V2 DPI awareness (`SetProcessDpiAwarenessContext`), bounded retries, and pixel-variance verification. It captures real application HWNDs without stealing keyboard focus, moving the mouse, or switching the foreground app, and never falls back to unrelated HWNDs or saves a uniform/blank image as a pass.
+- **Interactive desktop bridge**: When invoked from a non-`Default` desktop (e.g., an agent background shell), `ProcessManagement.ps1` (`Invoke-OnInteractiveDesktopIfNeeded`) transparently bridges execution onto `WinSta0\Default` (`CREATE_NO_WINDOW`) so UI Automation and `PrintWindow` see the live WPF surfaces.
+- **Glass / DWM backdrop limitation**: Background `PrintWindow` renders all normal WPF themes (`Graphite`, `Dark`, `Light`, `Predator`, etc.) and `Glass` window surfaces cleanly without leaking desktop contents, though live DWM desktop-backdrop blur behind `Glass` is composited only on-screen (pass `-AllowForegroundFallback` if a `Glass` capture specifically requires live DWM backdrop compositing). Virtual display drivers or separate `CreateDesktop` sessions are unnecessary for normal captures.
 
 ## Temporary output
 
-Use the ignored `.artifacts/dev/` directory for disposable output. Runtime captures and smoke reports default to `captures/`, and benchmark reports default to `benchmarks/` within that directory. Scripts still accept explicit output paths.
+Use the ignored `.artifacts/dev/` directory for disposable output. Runtime captures, capture reports (`capture-report.json`), and smoke reports (`smoke_test_report.md`, `smoke_test_report.json`) default to `.artifacts/dev/captures/`.
 
-For a one-off build or test run from the repository root:
+## Other helpers
 
-```powershell
-dotnet build PreySense.slnx -c Release --artifacts-path .artifacts/dev/build
-dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --results-directory .artifacts/dev/test-results
-```
-
-The test command keeps the standard project build layout for tests that resolve fixtures relative to their assemblies. Keep release assets, personal configuration, and hardware research outside the disposable development directory.
-
-After active builds finish, review older disposable outputs with `./tools/Clean-DevelopmentArtifacts.ps1`. It defaults to a dry run. Add `-Execute` after reviewing the list to remove eligible files. The script leaves linked worktrees, release output, and personal settings alone.
-
-## Window map (`-Open`)
-
-| Name | Automation id | Window |
-| :--- | :--- | :--- |
-| Lighting / Keyboard | `BtnNavLighting` | Keyboard / cover lighting |
-| Metrics | `BtnNavMetrics` | Overlay column editor |
-| Advanced / Tuning | `BtnNavMode` | Mode CPU/GPU limits |
-| Settings | `BtnSettings` | Platform settings |
-| Fans | `BtnNavFans` | Fan curve editor |
-| Games | `BtnNavGames` | Per-game profiles |
-
-## Scripts
-
-- `Restart-PreySense.ps1` — close, build, spawn on the interactive desktop
-- `Monitor-Window.ps1` — process health and HWNDs
-- `Capture-Window.ps1` — GDI/`PrintWindow` PNG under `.artifacts/dev/captures`. Auto-crops the window drop shadow: DWM frame bounds when present, otherwise the near-black WPF `DropShadowEffect` fringe (measured **10px** per side on PreySense).
+- `Restart-PreySense.ps1` — stop, optionally build, launch on `WinSta0\Default` (supports `-ExecutablePath`, `-ReuseExisting`, `-CaptureSession`)
+- `Monitor-Window.ps1` — process health, HWNDs, and crash logs
+- `Capture-Window.ps1` — DPI-aware `PrintWindow` PNG capture with shadow cropping
 - `Inspect-UiTree.ps1` — UI Automation dump (`-Sliders`, `-Switches`, `-Buttons`)
-- `Open-Subwindow.ps1` — click a footer/title-bar button, capture, optional inspect
-- `Test-UiWorkflow.ps1` — smoke suite → `smoke_test_report.md`
-## Native UI Automation
-
-Use `./test_tools/UiAutomation.ps1 -ListWindows` to list visible HWND-backed windows as JSON. Use `-Window Settings -DumpTree` to enumerate controls and supported patterns, `-Inspect Settings.Theme` to read state, `-Invoke BtnSettings` to open Settings, `-Select Settings.Theme -Option Dark` to choose a localized option, or `-Capture Settings -OutputPath <path>` to capture a window. Use development settings and mock hardware for mutations.
-
-Add `-AlwaysOnTop` to a single-window inspection, capture, invocation, or selection command to keep that target and its owned dialogs above unrelated windows while the command runs. The command restores the original Topmost states on exit, errors, and PowerShell cancellation. Run navigation focus-loss and auto-hide scenarios without this flag.
-
-If UI Automation can see the native window but returns no controls, check the target and automation shell's integrity levels, and confirm the application was built with the expected identifiers. The toolkit runs with the caller's permissions. It omits password values from JSON. Capture Settings only with development credentials.
-
-Use `./test_tools/UiAutomation.ps1 -Diagnostic` for visible and hidden HWNDs, owner handles, bounds, responsiveness, desktop access, and integrity SIDs. Use `-OpenWindow Lighting` to invoke Dashboard navigation and wait for the visible Lighting HWND. Use `-OpenWindow GameConfiguration -NavigationId Games.Configure.<profile-id>` with a seeded game in a development profile. `-ProcessId` scopes checks to a chosen process or fixture.
-
-Run `./test_tools/Test-PreySenseNavigation.ps1 -OutputDirectory <directory>` for a read-only report. Add `-DevelopmentProfile` only after starting an isolated build or fixture with mock hardware and development credentials. The smoke test writes JSON and PNGs, checks reuse and close/reopen, and uses a process watchdog for stalled UI Automation calls. Exit codes are 0 for all passed, 1 for a failure, and 2 for blocked coverage. Dialogs without a safe route are reported as blocked.
-
-Capture tries PrintWindow first. If the image is uniform, screen capture is allowed only when the target HWND is visible, on-screen, and foreground. The tool reports unavailable pixels instead of saving a black image as a successful capture.
-
-
-## Public screenshots and development outputs
-
-Use ignored `.artifacts/dev/` for temporary output; pass explicit output paths to capture tools until all local tooling changes are integrated. Publish only reviewed PNGs under `pics/<version>/`. Capture actual WPF windows with `UiAutomation.ps1 -Capture` or `Capture-Window.ps1`; confirm the window, content, source version and visible pixels. Do not use whole-desktop screenshots or edited/mock UI images. Prefer actual sanitized hardware readings and existing game artwork. If necessary seed a disposable configuration with display-only game entries and valid cached/provider artwork; never launch dummy executables or modify the real library. Remove secrets and identifying fields before capture, especially in Settings, Game Configuration and Hardware Diagnostics. Capture the Graphite dashboard while genuinely charging, full Games grid, six-cover Launcher, fan editors including Stage 11, tuning, lighting, overlay and settings; use representative alternate themes. Restore original settings and hardware state afterward. Keep historical PNGs unchanged.
+- `UiAutomation.ps1` — low-level UIA navigation, inspection, selection, and `-Diagnostic`
+- `Test-PreySenseNavigation.ps1` — full visible-window navigation, reuse, and close/reopen report

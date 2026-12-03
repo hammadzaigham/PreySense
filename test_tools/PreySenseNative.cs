@@ -35,8 +35,84 @@ namespace PreySense.TestTools
         [DllImport("user32.dll")] public static extern bool IsHungAppWindow(IntPtr window);
         [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr window, uint command);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+        [DllImport("user32.dll")] private static extern bool SetProcessDPIAware();
         [DllImport("user32.dll")] private static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
         [DllImport("user32.dll")] private static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
+        [DllImport("user32.dll")] private static extern IntPtr GetThreadDesktop(uint threadId);
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+        [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool GetUserObjectInformation(IntPtr hObj, int nIndex, StringBuilder pvInfo, int nLength, out int lpnLengthNeeded);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetExitCodeProcess(IntPtr hProcess, out uint lpExitCode);
+
+        public static string GetCurrentDesktopName()
+        {
+            IntPtr hDesk = GetThreadDesktop(GetCurrentThreadId());
+            if (hDesk == IntPtr.Zero) return string.Empty;
+            var sb = new StringBuilder(256);
+            int needed;
+            if (!GetUserObjectInformation(hDesk, 2 /* UOI_NAME */, sb, sb.Capacity * 2, out needed))
+                return string.Empty;
+            return sb.ToString();
+        }
+
+        public static int RunOnInteractiveDesktopAndWait(string exePath, string args, string workingDir, int timeoutMs)
+        {
+            var si = new STARTUPINFO();
+            si.cb = Marshal.SizeOf(si);
+            si.lpDesktop = @"WinSta0\Default";
+            var pi = new PROCESS_INFORMATION();
+            string cmd = "\"" + exePath + "\" " + (args ?? string.Empty);
+            const uint CREATE_NO_WINDOW = 0x08000000;
+            bool ok = CreateProcess(null, cmd, IntPtr.Zero, IntPtr.Zero, false, CREATE_NO_WINDOW, IntPtr.Zero,
+                string.IsNullOrEmpty(workingDir) ? null : workingDir, ref si, out pi);
+            if (!ok)
+            {
+                int err = Marshal.GetLastWin32Error();
+                throw new System.ComponentModel.Win32Exception(err);
+            }
+            try
+            {
+                if (pi.hThread != IntPtr.Zero) CloseHandle(pi.hThread);
+                uint waitResult = WaitForSingleObject(pi.hProcess, timeoutMs <= 0 ? 0xFFFFFFFF : (uint)timeoutMs);
+                if (waitResult != 0)
+                {
+                    throw new TimeoutException("Interactive desktop worker timed out.");
+                }
+                uint exitCode;
+                if (!GetExitCodeProcess(pi.hProcess, out exitCode)) return -1;
+                return unchecked((int)exitCode);
+            }
+            finally
+            {
+                if (pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);
+            }
+        }
+
+        private static int _dpiInitialized;
+
+        public static void EnsureDpiAware()
+        {
+            if (System.Threading.Interlocked.Exchange(ref _dpiInitialized, 1) != 0) return;
+            try
+            {
+                // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2 (-4), fallback PER_MONITOR_AWARE (-3)
+                if (!SetProcessDpiAwarenessContext(new IntPtr(-4)))
+                {
+                    if (!SetProcessDpiAwarenessContext(new IntPtr(-3)))
+                    {
+                        SetProcessDPIAware();
+                    }
+                }
+            }
+            catch
+            {
+                try { SetProcessDPIAware(); } catch { }
+            }
+        }
         [DllImport("kernel32.dll", SetLastError = true)] private static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
         [DllImport("advapi32.dll")] private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
         [DllImport("advapi32.dll")] private static extern bool GetTokenInformation(IntPtr token, int type, IntPtr buffer, int length, out int required);
@@ -340,6 +416,7 @@ namespace PreySense.TestTools
 
         public static List<WindowInfo> FindWindows(uint pid, string titleFilter)
         {
+            EnsureDpiAware();
             var results = new List<WindowInfo>();
             var seen = new HashSet<IntPtr>();
 
@@ -470,6 +547,7 @@ namespace PreySense.TestTools
         /// </summary>
         public static IntPtr CaptureHBitmap(IntPtr hWnd, out int width, out int height, out ShadowInsets shadow)
         {
+            EnsureDpiAware();
             width = 0;
             height = 0;
             shadow = new ShadowInsets();
@@ -485,7 +563,12 @@ namespace PreySense.TestTools
             IntPtr hFull = CreateCompatibleBitmap(hdcScreen, fullW, fullH);
             IntPtr hOldFull = SelectObject(hdcFull, hFull);
 
-            PrintWindow(hWnd, hdcFull, 2); // PW_RENDERFULLCONTENT
+            // PW_RENDERFULLCONTENT (2) captures WPF/DWM content without requiring foreground.
+            // Fall back to flags=0 if the window rejects PW_RENDERFULLCONTENT.
+            if (!PrintWindow(hWnd, hdcFull, 2))
+            {
+                PrintWindow(hWnd, hdcFull, 0);
+            }
 
             TryGetDwmShadowInsets(hWnd, out shadow);
             if (!shadow.HasShadow)

@@ -20,22 +20,31 @@ param(
     [Parameter(ParameterSetName = 'Select')]
     [Parameter(ParameterSetName = 'Capture')]
     [switch]$AlwaysOnTop,
+    [Parameter(ParameterSetName = 'Capture')]
+    [switch]$AllowForegroundFallback,
     [string]$Window = '*',
     [uint32]$ProcessId = 0
 )
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\Init-Tools.ps1"
+. "$PSScriptRoot\ProcessManagement.ps1"
+[PreySense.TestTools.WindowHelper]::EnsureDpiAware()
+
+$deskCode = Invoke-OnInteractiveDesktopIfNeeded -ScriptPath $PSCommandPath -BoundParameters $PSBoundParameters
+if ($null -ne $deskCode) { exit $deskCode }
 
 $navigation = @{
     Dashboard = @($null, $null)
     Settings = @('Dashboard', 'BtnSettings')
     Tuning = @('Dashboard', 'BtnNavMode')
     Fans = @('Dashboard', 'BtnNavFans')
+    AdvancedStageEditor = @('Fans', 'Fans.OpenNativeAdvancedButton')
     Lighting = @('Dashboard', 'BtnNavLighting')
     Overlay = @('Dashboard', 'BtnNavMetrics')
     Games = @('Dashboard', 'BtnNavGames')
     QuickGaming = @($null, $null)
+    GameLauncher = @($null, $null)
     Update = @('Settings', 'BtnCheckUpdates')
     GameConfiguration = @('Games', $null)
     GameDiscovery = @('Games', 'Games.ImportToolbar')
@@ -75,7 +84,12 @@ function Get-WindowRecords {
 
 function Find-Destination($name, $records) {
     if (!$name) { return }
-    $exact = @($records | Where-Object Id -eq "$name.Window")
+    $aliasIds = @{
+        AdvancedStageEditor = 'Fans.NativeAdvancedWindow'
+        GameLauncher = 'QuickGaming.Window'
+    }
+    $targetId = if ($aliasIds.ContainsKey($name)) { $aliasIds[$name] } else { "$name.Window" }
+    $exact = @($records | Where-Object Id -eq $targetId)
     if ($exact.Count) { return $exact }
     # Compatibility with older English builds. Other languages require the compiled ID.
     $titles = @{
@@ -186,7 +200,27 @@ if ($OpenWindow -or $CloseWindow) {
     }
     $parent = @(Find-Destination $source $records | Where-Object { Is-UsableWindow $_ })
     if ($source -and $parent.Count -ne 1 -and $source -ne 'Dashboard') {
-        # Parent feature windows (Settings/Games) may also need an explicit reopen path later.
+        $parentNav = $navigation[$source]
+        if ($parentNav -and $parentNav[0] -eq 'Dashboard' -and $parentNav[1]) {
+            $null = Restore-Dashboard $TimeoutSeconds
+            $records = @(Get-WindowRecords)
+            $dash = @(Find-Destination 'Dashboard' $records | Where-Object { Is-UsableWindow $_ })
+            if ($dash.Count -eq 1) {
+                $dashRoot = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$dash[0].Hwnd)
+                $parentCond = [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty, $parentNav[1])
+                $parentBtn = $dashRoot.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $parentCond)
+                if ($parentBtn -and $parentBtn.Current.IsEnabled) {
+                    $parentBtn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke()
+                    $parentWait = [Diagnostics.Stopwatch]::StartNew()
+                    while ($parentWait.Elapsed.TotalSeconds -lt $TimeoutSeconds) {
+                        Start-Sleep -Milliseconds 100
+                        $records = @(Get-WindowRecords)
+                        $parent = @(Find-Destination $source $records | Where-Object { Is-UsableWindow $_ })
+                        if ($parent.Count -eq 1) { break }
+                    }
+                }
+            }
+        }
     }
     if (!$id -or $parent.Count -ne 1) {
         throw "BLOCKED: Cannot navigate to '$name'. Source '$source' must be visible and responsive, and a navigation ID is required. Windows: $($records | ConvertTo-Json -Compress -Depth 4)"
@@ -228,8 +262,12 @@ if ($OpenWindow -or $CloseWindow) {
         $targets = @(Find-Destination $name $records | Where-Object ProcessId -eq $parent[0].ProcessId)
         if ($targets.Count -gt 1) { throw "Duplicate '$name' HWNDs: $($targets.Hwnd -join ', ')." }
         if ($targets.Count -eq 1 -and (Is-UsableWindow $targets[0]) -and (!$Repeat -or $clock.ElapsedMilliseconds -ge 350)) {
-            $targets[0] | ConvertTo-Json -Depth 4
-            return
+            $destRoot = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr]$targets[0].Hwnd)
+            $hasChild = $destRoot -and $null -ne $destRoot.FindFirst([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            if ($hasChild) {
+                $targets[0] | ConvertTo-Json -Depth 4
+                return
+            }
         }
         Start-Sleep -Milliseconds 100
     } while ($clock.Elapsed.TotalSeconds -lt $TimeoutSeconds)
@@ -307,8 +345,13 @@ try {
 
     if ($Capture) {
         if ($elements.Count -ne 1) { throw 'Specify one window by its AutomationId or unique title.' }
-        $captureArgs = @{ Hwnd = $elements[0].Current.NativeWindowHandle }
+        $captureArgs = @{
+            Hwnd = $elements[0].Current.NativeWindowHandle
+            ProcessId = [uint32]$elements[0].Current.ProcessId
+            Retries = 3
+        }
         if ($OutputPath) { $captureArgs.OutputPath = $OutputPath }
+        if ($AllowForegroundFallback -or $AlwaysOnTop) { $captureArgs.AllowForegroundFallback = $true }
         & "$PSScriptRoot\Capture-Window.ps1" @captureArgs
         return
     }
