@@ -39,9 +39,10 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
         try
         {
             using var native = new WindowsRawRmSession(new(gpu.Binding.Physical!.Bdf, gpu.Binding.Physical.DriverBinding ?? ""));
-            f7 = native.Read(0xF7);
-            f8 = native.Read(0xF8);
-            fe = native.Read(0xFE);
+            // The PCF path verifies Bank 5 directly. Legacy RM readouts are supplemental.
+            f7 = TryReadSupplemental(native, 0xF7);
+            f8 = TryReadSupplemental(native, 0xF8);
+            fe = TryReadSupplemental(native, 0xFE);
             bool elevated = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
                 .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
             var pcf = native.TryReadPcfTelemetrySummary();
@@ -54,8 +55,10 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
                     : null;
             bank6OverrideMw = pcf.Bank6OverrideMw is > 0 and < uint.MaxValue ? pcf.Bank6OverrideMw : null;
             bank7OverrideMw = pcf.Bank7OverrideMw is > 0 and < uint.MaxValue ? pcf.Bank7OverrideMw : null;
-            bool canWrite = authorizedExperiment && elevated;
-            string qualDetails = !elevated
+            bool canWrite = pcfRuntimeMw.HasValue && authorizedExperiment && elevated;
+            string qualDetails = !pcfRuntimeMw.HasValue
+                ? "PCF V2 Bank 5 Runtime readback unavailable: " + pcf.Details
+                : !elevated
                 ? "Administrator elevation is required to apply or clear."
                 : !authorizedExperiment
                     ? "Write access is disabled on this read-only session."
@@ -74,6 +77,12 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
             UnoverriddenBaselineMw: unoverriddenBaselineMw,
             Bank6OverrideMw: bank6OverrideMw,
             Bank7OverrideMw: bank7OverrideMw);
+    }
+
+    private static uint? TryReadSupplemental(WindowsRawRmSession session, byte selector)
+    {
+        try { return session.Read(selector); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { return null; }
     }
 
     public async Task<NativeGpuPowerLimits> GetNativeGpuPowerLimitsAsync(string? identity, CancellationToken token)
