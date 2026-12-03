@@ -139,9 +139,9 @@ Before reporting a problem, check [existing issues](https://github.com/hammadzai
 
 For a software bug, include the exact laptop model, PreySense version, BIOS/EC version, steps to reproduce, expected and actual behavior, and relevant logs. For missing hardware functionality, include a diagnostic report rather than just a model name or feature request.
 
-### Hardware Probe
+### PreySense Probe
 
-1. Download [PreySense-EC-Probe.zip](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense-EC-Probe.zip) and extract it to a local folder.
+1. Download [PreySense-Probe.zip](https://github.com/hammadzaigham/PreySense-Diagnostics/releases/latest/download/PreySense-Probe.zip) from PreySense-Diagnostics and extract it to a local folder. The [v3.3.4 collector archive](https://github.com/hammadzaigham/PreySense/releases/download/v3.3.4/PreySense-EC-Probe.zip) remains available.
 2. Open PowerShell in that folder and approve the Administrator elevation prompt when requested.
 3. Run:
 
@@ -154,7 +154,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Collect-HardwareReport.ps1
 
 The default collector is read-only, includes available ACPI binaries (excluding licensing tables), and does not upload your data. It redacts identifiers such as serial numbers, UUIDs, usernames and personal paths. Review reports before sharing.
 
-See the [Hardware Probe user guide](tools/hardware-research/USER-GUIDE.md) for optional measurements, targeted PHN16-71 follow-up captures and official firmware collection. Maintainers can consult the [field-level toolkit reference](tools/hardware-research/README.md).
+See the [PreySense Probe user guide](tools/hardware-research/USER-GUIDE.md) for optional measurements, targeted PHN16-71 follow-up captures and official firmware collection. Maintainers can consult the [field-level toolkit reference](tools/hardware-research/README.md).
 
 ## Everyday use
 
@@ -204,7 +204,7 @@ To prepare both release assets locally:
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\Prepare-ReleaseAssets.ps1
 ```
 
-This produces `dist\PreySense.exe` and `dist\PreySense-EC-Probe.zip` without publishing a release. The publish scripts clean their output directory; keep your personal configuration and installed copy outside that directory or back them up first.
+This produces `dist\PreySense.exe` without publishing a release. The publish scripts clean their output directory. Keep your personal configuration and installed copy outside that directory or back them up first. Use [the separate PreySense Probe packaging procedure](docs/diagnostic-distribution.md#preysense-probe) for diagnostic updates.
 
 Pull requests are welcome. Follow [AGENTS.md](AGENTS.md) and [DESIGN.md](DESIGN.md), keep user-facing strings localized across all six languages, and preserve model-specific capability checks and hardware safety protections.
 

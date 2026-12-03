@@ -40,7 +40,8 @@ internal static class TuningCommandExecution
         {
             var version = typeof(TuningCommandExecution).Assembly
                 .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
-                ?? typeof(TuningCommandExecution).Assembly.GetName().Version?.ToString()
+                ?? (typeof(TuningCommandExecution).Assembly.GetName().Version is { } assemblyVersion
+                    ? PreySense.Core.ReleaseVersion.Format(assemblyVersion) : null)
                 ?? "unknown";
             Console.WriteLine($"PreySense {version}");
             return 0;

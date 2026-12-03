@@ -1066,7 +1066,7 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
             return (info, "unknown");
         }
 
-        string fallback = assembly.GetName().Version?.ToString(3) ?? "unknown";
+        string fallback = assembly.GetName().Version is { } version ? ReleaseVersion.Format(version) : "unknown";
         return (fallback, "unknown");
     }
 

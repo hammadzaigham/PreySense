@@ -486,6 +486,53 @@ public sealed class FanZeroRpmAnchorTests
 
     [TestMethod]
     [TestCategory("UI")]
+    public void SoftwareRpmInsertionUsesTheRenderedLeadInForAbsoluteAndFactoryBoost()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            var table = FactoryFanReference.GetTable(1);
+            var control = new WpfFanCurveControl
+            {
+                Width = 462,
+                Height = 238,
+                UseRpmMode = true,
+                MaximumRpm = table.MaxCpuRpm,
+                Temperatures = [90, 95],
+                Values = [3000, 5000]
+            };
+            control.Measure(new Size(462, 238));
+            control.Arrange(new Rect(0, 0, 462, 238));
+            var profile = new FanCurveProfile
+            {
+                SoftwareCoolingPoints =
+                [
+                    new() { CpuTempC = 90, GpuTempC = 90, CoolingPercent = 25 },
+                    new() { CpuTempC = 95, GpuTempC = 95, CoolingPercent = 70 }
+                ]
+            };
+            int transition = table.Stages[0].CpuRiseC;
+            Assert.IsTrue(transition > 0 && transition < 90);
+            var first = new Point(46, 100);
+            var later = new Point(46 + 4 * transition, 100);
+
+            control.RpmEvaluator = temperature => FanCurveFollower.EvaluateTargetRpmAtTemperature(
+                profile, temperature, gpu: false, table, absoluteOfMaxRpm: true);
+            var absoluteLeadIn = control.ResolveInsertCoordinates(first, snapOverride: false);
+            Assert.AreEqual((0, table.EstimateAbsoluteTargetRpm(25)), absoluteLeadIn);
+            Assert.AreEqual((transition, absoluteLeadIn.Value), control.ResolveInsertCoordinates(later, snapOverride: false));
+
+            control.RpmEvaluator = temperature => FanCurveFollower.EvaluateTargetRpmAtTemperature(
+                profile, temperature, gpu: false, table);
+            var boostLeadIn = control.ResolveInsertCoordinates(first, snapOverride: false);
+            Assert.AreEqual((0, table.EstimateTargetRpmAtTemperature(0, 25)), boostLeadIn);
+            var nextEstimate = control.ResolveInsertCoordinates(later, snapOverride: false);
+            Assert.AreEqual((transition, table.EstimateTargetRpmAtTemperature(transition, 25)), nextEstimate);
+            Assert.IsTrue(nextEstimate.Value > boostLeadIn.Value);
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
     public void NativeFanStageGraph_ShiftSnapsGridIntersection_AndLeadInSnapsRpmOnly()
     {
         WpfTestApplication.Invoke(() =>

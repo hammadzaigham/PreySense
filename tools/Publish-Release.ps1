@@ -1,6 +1,6 @@
 [CmdletBinding(DefaultParameterSetName = 'Preview')]
 param(
-    [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+$')][string]$Version,
+    [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+(?:\.[1-9]\d*)?$')][string]$Version,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{40}$')][string]$SourceCommit,
     [Parameter(Mandatory)][string]$ArtifactDirectory,
     [Parameter(ParameterSetName = 'Publish', Mandatory)][switch]$Publish,
@@ -23,15 +23,16 @@ $evidence = Get-Content -LiteralPath (Join-Path $directory 'release-evidence.jso
 if ($evidence.sourceCommit -ne $SourceCommit -or $evidence.version -ne $Version) {
     throw 'Release evidence must identify the requested version and full source SHA.'
 }
-$assets = foreach ($name in @('PreySense.exe', 'PreySense-EC-Probe.zip')) {
+$assets = @(foreach ($name in @('PreySense.exe')) {
     $file = Get-Item -LiteralPath (Join-Path $directory $name)
     if ($file.PSIsContainer) { throw "Expected an asset file: $name" }
     $digest = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($digest -ne $evidence.sha256.$name) { throw "Evidence hash does not match $name." }
     [pscustomobject]@{ Name = $name; Path = $file.FullName; Size = $file.Length; Digest = "sha256:$digest" }
-}
+})
 $exe = [Diagnostics.FileVersionInfo]::GetVersionInfo($assets[0].Path)
-if ($exe.ProductName -cne 'PreySense' -or $exe.FileVersion -ne "$Version.0" -or
+$expectedFileVersion = if (([version]$Version).Revision -lt 0) { "$Version.0" } else { $Version }
+if ($exe.ProductName -cne 'PreySense' -or $exe.FileVersion -ne $expectedFileVersion -or
     $exe.ProductVersion -ne "$Version+$SourceCommit") {
     throw 'Executable metadata must identify a production build of this version and exact source commit.'
 }

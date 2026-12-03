@@ -57,7 +57,7 @@ public class UpdateCheckServiceTests
         Assert.IsNull(error);
         Assert.IsFalse(upToDate);
         Assert.IsNotNull(info);
-        Assert.AreEqual(new Version(3, 2, 0), info.Version);
+        Assert.AreEqual(new Version(3, 2, 0, 0), info.Version);
         Assert.AreEqual("PreySense.exe", info.AssetName);
         Assert.AreEqual("abcd", info.ExpectedSha256);
 
@@ -71,6 +71,36 @@ public class UpdateCheckServiceTests
         Assert.IsNull(pre);
         Assert.IsNull(preErr);
         Assert.IsTrue(preUpToDate);
+    }
+
+    [TestMethod]
+    [DataRow("3.3.4", "v3.3.4.0", false)]
+    [DataRow("3.3.4.0", "v3.3.4", false)]
+    [DataRow("3.3.4", "v3.3.4.1", true)]
+    [DataRow("3.3.4.1", "v3.3.4.1", false)]
+    [DataRow("3.3.4.1", "v3.3.5", true)]
+    public void ParseRelease_OrdersRegularVersionsAndHotfixes(string installed, string tag, bool updateExpected)
+    {
+        string json = $$"""
+            {"tag_name":"{{tag}}","assets":[{"name":"PreySense.exe",
+            "browser_download_url":"https://github.com/hammadzaigham/PreySense/releases/download/{{tag}}/PreySense.exe"}]}
+            """;
+        var release = UpdateCheckService.ParseRelease(json, installed, out bool upToDate, out string? error);
+        Assert.IsNull(error);
+        Assert.AreEqual(updateExpected, release is not null);
+        Assert.AreEqual(!updateExpected, upToDate);
+    }
+
+    [TestMethod]
+    public void InstalledVersion_DoesNotReofferItsOwnRelease()
+    {
+        var version = typeof(UpdateCheckService).Assembly.GetName().Version!;
+        string tagVersion = version.Revision == 0 ? version.ToString(3) : version.ToString();
+        var release = UpdateCheckService.ParseRelease(
+            $$"""{"tag_name":"v{{tagVersion}}"}""", UpdateCheckService.CurrentVersion, out bool upToDate, out string? error);
+        Assert.IsNull(release);
+        Assert.IsNull(error);
+        Assert.IsTrue(upToDate);
     }
 
     [TestMethod]
@@ -664,7 +694,7 @@ public class UpdateCheckServiceTests
             var explicitState = await UpdateCheckService.CheckNowAsync(userInitiated: true);
             Assert.AreEqual(UpdateState.UpdateAvailable, explicitState);
             Assert.IsNotNull(UpdateCheckService.AvailableRelease);
-            Assert.AreEqual(new Version(3, 2, 0), UpdateCheckService.AvailableRelease.Version);
+            Assert.AreEqual(new Version(3, 2, 0, 0), UpdateCheckService.AvailableRelease.Version);
         }
         finally
         {

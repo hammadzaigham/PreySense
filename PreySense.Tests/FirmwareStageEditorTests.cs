@@ -402,6 +402,47 @@ public class FirmwareStageEditorTests
 
     [TestMethod]
     [TestCategory("UI")]
+    public void NativeFanStageGraph_ZeroTemperatureOverlapSupportsEitherDrag()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            EnsureFrontendResources();
+            var graph = new NativeFanStageGraph { Width = 480, Height = 260 };
+            graph.Measure(new Size(480, 260));
+            graph.Arrange(new Rect(0, 0, 480, 260));
+            NativeFanPlotPoint[] stages = [new(0, -1, 1200, 1500), new(1, 0, 1200, 1500)];
+            graph.Update(stages, [], maximumRpm: 6800, selected: 0);
+
+            (int Stage, int Temperature, int Delta) lastDrag = default;
+            graph.StageDragged += (stage, temperature, _, _, _, delta) => lastDrag = (stage, temperature, delta);
+            foreach (bool gpu in new[] { false, true })
+            {
+                graph.IsGpu = gpu;
+                Assert.AreEqual(graph.Position(stages[0], gpu), graph.Position(stages[1], gpu));
+                var leadIn = graph.HandlePosition(stages[0], gpu);
+                var transition = graph.HandlePosition(stages[1], gpu);
+                Assert.IsTrue(leadIn.X < transition.X);
+
+                Assert.IsTrue(graph.BeginDragAt(leadIn));
+                Assert.IsFalse(graph.MoveDragTo(leadIn + new Vector(25, 0), snapOverride: false));
+                Assert.IsTrue(graph.MoveDragTo(leadIn + new Vector(25, -25), snapOverride: false));
+                Assert.AreEqual(0, lastDrag.Stage);
+                Assert.AreEqual(-1, lastDrag.Temperature);
+                Assert.IsTrue(lastDrag.Delta > 0);
+                graph.EndDrag();
+
+                Assert.IsTrue(graph.BeginDragAt(transition));
+                Assert.IsTrue(graph.MoveDragTo(transition + new Vector(25, 0), snapOverride: false));
+                Assert.AreEqual(1, lastDrag.Stage);
+                Assert.IsTrue(lastDrag.Temperature > 0);
+                Assert.AreEqual(0, lastDrag.Delta);
+                graph.EndDrag();
+            }
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
     [DoNotParallelize]
     public void FanCurveWindow_FirmwareDrag_PreservesAsymmetryUntilCoolingLevelChanges()
     {

@@ -60,7 +60,7 @@ public partial class UpdateWindow : Window
             {
                 _renderedReleaseTag = release.TagName;
                 TextCurrentVersionBadge.Text = UpdateCheckService.DisplayVersion;
-                TextNewVersionBadge.Text = release.TagName.StartsWith('v') ? release.TagName : "v" + release.TagName;
+                TextNewVersionBadge.Text = "v" + PreySense.Core.ReleaseVersion.Format(release.Version);
                 string sizeText = release.AssetSizeBytes is > 0 ? FormatBytes(release.AssetSizeBytes.Value) : "";
                 string dateText = release.PublishedAt is { } dt ? dt.LocalDateTime.ToString("d") : "";
                 TextSizeAndDate.Text = string.Join(" · ", new[] { sizeText, dateText }.Where(s => !string.IsNullOrEmpty(s)));

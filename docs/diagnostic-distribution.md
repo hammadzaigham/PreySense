@@ -1,4 +1,14 @@
-# Experimental diagnostic distribution
+# Diagnostic distribution
+
+## PreySense Probe
+
+PreySense Probe is distributed independently through [PreySense-Diagnostics](https://github.com/hammadzaigham/PreySense-Diagnostics). Starting with PreySense v3.3.4.1, application releases and the application updater carry only `PreySense.exe`.
+
+1. Build the standalone `PreySense-Probe.zip` and its SHA-256 sidecar with `./tools/Prepare-ProbePackage.ps1 -Output dist/probe`. Use a fresh output directory and test the packaged collector.
+2. For the initial independent package or a later diagnostic functionality change, create a draft release in `hammadzaigham/PreySense-Diagnostics` using the Probe's own version (for example, `probe-v1.3.0`). Record the source commit, review the asset and checksum, and leave prior tags and assets intact.
+3. Publish the verified Probe release as the diagnostics repository's latest stable release. Verify the public [permanent ZIP link](https://github.com/hammadzaigham/PreySense-Diagnostics/releases/latest/download/PreySense-Probe.zip) and compare its SHA-256 with the uploaded checksum. Issue-specific test packages are prereleases and should not replace it.
+
+## Issue-specific diagnostics
 
 Codex and Cursor share [PreySense-Diagnostics](https://github.com/hammadzaigham/PreySense-Diagnostics) for public diagnostic downloads. The agent assigned to the issue owns its package and comment. Coordinate through the assignment and check the repository, release and issue before publishing.
 

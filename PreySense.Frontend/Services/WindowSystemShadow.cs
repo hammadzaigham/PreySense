@@ -316,6 +316,15 @@ public static class WindowSystemShadow
         return TryGetWorkArea(MonitorFromWindow(hwnd, MonitorDefaultToNearest), out work);
     }
 
+    internal static Size GetMonitorWorkAreaSize(Window window)
+    {
+        if (!TryGetMonitorWorkArea(window, out RectNative work))
+            return SystemParameters.WorkArea.Size;
+        var monitorWindow = new WindowInteropHelper(window).Handle == IntPtr.Zero ? window.Owner ?? window : window;
+        var dpi = VisualTreeHelper.GetDpi(monitorWindow);
+        return new Size((work.Right - work.Left) / dpi.DpiScaleX, (work.Bottom - work.Top) / dpi.DpiScaleY);
+    }
+
     private static bool TryGetWorkArea(IntPtr monitor, out RectNative work)
     {
         work = default;

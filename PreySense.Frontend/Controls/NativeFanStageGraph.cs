@@ -76,6 +76,23 @@ public sealed class NativeFanStageGraph : FrameworkElement
             Plot.Bottom - (gpu ? point.GpuRpm : point.CpuRpm) * Plot.Height / MaximumRpm);
     }
 
+    internal Point HandlePosition(NativeFanPlotPoint point, bool gpu)
+    {
+        var position = Position(point, gpu);
+        if (!point.IsLeadIn && (point.Stage != 1 || point.TemperatureFor(gpu) != LowTemperature))
+            return position;
+
+        var other = _stages.FirstOrDefault(candidate => point.IsLeadIn
+            ? candidate.Stage == 1 && candidate.TemperatureFor(gpu) == LowTemperature
+            : candidate.IsLeadIn);
+        if (other is not null && position == Position(other, gpu))
+        {
+            // Keep the curve at its actual coordinate and separate only the two handles.
+            position.X += point.IsLeadIn ? -5 : 5;
+        }
+        return position;
+    }
+
     protected override void OnRender(DrawingContext dc)
     {
         base.OnRender(dc);
@@ -107,14 +124,14 @@ public sealed class NativeFanStageGraph : FrameworkElement
             DrawLabel($"{temp}°", x, plot.Bottom + 6, centered: true);
         }
 
-        int clipPad = Radius + 7;
+        int clipPad = Radius + 10;
         dc.PushClip(new RectangleGeometry(new Rect(plot.X - clipPad, plot.Y - clipPad, plot.Width + clipPad * 2, plot.Height + clipPad * 2)));
         DrawCurve(_factory, (Brush)FindResource("TextSecondaryBrush"), IsGpu, true);
         DrawCurve(_stages, CpuBrush, IsGpu, false);
         foreach (var point in _stages)
         {
             if (point.Stage < 0 || !IsPlottable(point, IsGpu)) continue;
-            var position = Position(point, IsGpu);
+            var position = HandlePosition(point, IsGpu);
             bool selected = point.Stage == _selected;
             if (point.IsLeadIn)
             {
@@ -151,7 +168,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
         {
             int rpm = IsGpu ? selectedPoint.GpuRpm : selectedPoint.CpuRpm;
             string readout = FormatPointReadout(selectedPoint, IsGpu, rpm);
-            WpfFanCurveControl.DrawPointReadout(dc, plot, Position(selectedPoint, IsGpu),
+            WpfFanCurveControl.DrawPointReadout(dc, plot, HandlePosition(selectedPoint, IsGpu),
                 readout, grid,
                 VisualTreeHelper.GetDpi(this).PixelsPerDip,
                 (Brush)FindResource("TextPrimaryBrush"), (Brush)FindResource("ElevatedCardBgBrush"));
@@ -200,7 +217,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
                    where point.Stage >= 0
                    let gpu = IsGpu
                    where IsPlottable(point, gpu)
-                   let distance = (Position(point, gpu) - mouse).LengthSquared
+                   let distance = (HandlePosition(point, gpu) - mouse).LengthSquared
                    where distance <= 100
                    orderby distance
                    select (Point: point, Gpu: gpu)).FirstOrDefault();
@@ -274,9 +291,9 @@ public sealed class NativeFanStageGraph : FrameworkElement
     {
         base.OnMouseRightButtonUp(e);
         Point mouse = e.GetPosition(this);
-        var point = _stages.Where(p => p.Stage > 0 && IsPlottable(p, IsGpu))
-            .OrderBy(p => (Position(p, IsGpu) - mouse).LengthSquared).FirstOrDefault();
-        if (point is null || (Position(point, IsGpu) - mouse).LengthSquared > 100) return;
+        var point = _stages.Where(p => p.Stage >= 0 && IsPlottable(p, IsGpu))
+            .OrderBy(p => (HandlePosition(p, IsGpu) - mouse).LengthSquared).FirstOrDefault();
+        if (point is null || point.IsLeadIn || (HandlePosition(point, IsGpu) - mouse).LengthSquared > 100) return;
         StageRemoved?.Invoke(point.Stage);
         e.Handled = true;
     }
@@ -313,7 +330,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
                               where point.Stage >= 0
                               let gpu = IsGpu
                               where IsPlottable(point, gpu)
-                              let distance = (Position(point, gpu) - mouse).LengthSquared
+                              let distance = (HandlePosition(point, gpu) - mouse).LengthSquared
                               where distance <= 120
                               orderby distance
                               select point).FirstOrDefault();

@@ -38,22 +38,22 @@
             </Setter>
         </Style>
     </Window.Resources>
-    <Border Style="{DynamicResource AppWindowShellStyle}"
+    <Border x:Name="LibraryShell" Style="{DynamicResource AppWindowShellStyle}"
             TextElement.Foreground="{DynamicResource TextPrimaryBrush}"
             TextElement.FontFamily="{StaticResource AppFontFamily}">
         <Grid>
             <Grid.RowDefinitions>
+                <RowDefinition x:Name="LibraryTitleRow" Height="Auto"/>
+                <RowDefinition x:Name="LibraryToolbarRow" Height="Auto"/>
                 <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="Auto"/>
+                <RowDefinition x:Name="LibraryStatusRow" Height="Auto"/>
             </Grid.RowDefinitions>
 
             <!-- Title Bar -->
             <controls:WindowTitleBar x:Name="GamesTitleBar" Grid.Row="0" Title="{loc:Translate Games}"/>
 
             <!-- Top Toolbar -->
-            <StackPanel Grid.Row="1" Margin="16,10,16,8">
+            <StackPanel x:Name="LibraryToolbar" Grid.Row="1" Margin="16,10,16,8">
                 <Border Style="{StaticResource OriginalSectionPanelStyle}">
                     <StackPanel>
                         <Grid>
@@ -142,15 +142,17 @@
             <!-- Main Game Library Grid (Virtualized 5-Column Portrait Rows) -->
             <views:GamesLibraryViewport x:Name="LibraryViewport" Grid.Row="2" Margin="16,0,16,16" ClipToBounds="True">
                 <ItemsControl x:Name="GameRowsControl"
-                              Margin="-6,-6,-6,-6"
+                              Margin="-6,0,-6,0"
+                              ClipToBounds="True"
                               VirtualizingPanel.IsVirtualizing="True"
                               VirtualizingPanel.VirtualizationMode="Recycling"
-                              VirtualizingPanel.ScrollUnit="Pixel"
+                              VirtualizingPanel.ScrollUnit="Item"
                               ScrollViewer.CanContentScroll="True"
                               ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                               ScrollViewer.VerticalScrollBarVisibility="Auto">
                     <ItemsControl.ItemContainerStyle>
                         <Style TargetType="ContentPresenter">
+                            <Setter Property="Height" Value="{Binding RowHeight, RelativeSource={RelativeSource AncestorType=views:GamesLibraryViewport}}"/>
                             <Style.Triggers>
                                 <Trigger Property="IsMouseOver" Value="True"><Setter Property="Panel.ZIndex" Value="1"/></Trigger>
                                 <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter Property="Panel.ZIndex" Value="1"/></Trigger>
@@ -159,14 +161,15 @@
                     </ItemsControl.ItemContainerStyle>
                     <ItemsControl.Template>
                         <ControlTemplate TargetType="ItemsControl">
-                            <ScrollViewer Focusable="False" CanContentScroll="True"
+                            <ScrollViewer x:Name="LibraryScrollViewer" Focusable="False" CanContentScroll="True"
+                                          ClipToBounds="True"
                                           VirtualizingPanel.IsVirtualizing="True"
                                           VirtualizingPanel.VirtualizationMode="Recycling"
                                           VirtualizingPanel.ScrollUnit="Item"
                                           HorizontalScrollBarVisibility="Disabled"
                                           VerticalScrollBarVisibility="Auto"
                                           Padding="0,0,4,0">
-                                <ItemsPresenter Margin="0,6,0,6"/>
+                                <ItemsPresenter Margin="0,0,0,0"/>
                             </ScrollViewer>
                         </ControlTemplate>
                     </ItemsControl.Template>
@@ -254,7 +257,7 @@
             </views:GamesLibraryViewport>
 
             <!-- Bottom Status Bar -->
-            <Border Grid.Row="3" Padding="16,6,16,10" Background="Transparent">
+            <Border x:Name="LibraryStatus" Grid.Row="3" Padding="16,6,16,10" Background="Transparent">
                 <TextBlock x:Name="WindowStatusText" TextWrapping="Wrap"
                            Foreground="{DynamicResource TextSecondaryBrush}"
                            FontSize="{DynamicResource FontSizeBody}" Visibility="Collapsed"/>

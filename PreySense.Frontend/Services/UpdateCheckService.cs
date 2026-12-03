@@ -44,7 +44,8 @@ public sealed record UpdateReleaseInfo(
 
 public static class UpdateCheckService
 {
-    public static string CurrentVersion => typeof(UpdateCheckService).Assembly.GetName().Version?.ToString(3) ?? "0.0.0";
+    public static string CurrentVersion => typeof(UpdateCheckService).Assembly.GetName().Version is { } version
+        ? PreySense.Core.ReleaseVersion.Format(version) : "0.0.0";
     public static string DisplayVersion => "v" + CurrentVersion + (ExperimentalBuild.IsEnabled ? " (Experimental)" : "");
 
     internal const string LatestReleaseApi = "https://api.github.com/repos/hammadzaigham/PreySense/releases/latest";
@@ -132,7 +133,8 @@ public static class UpdateCheckService
                 if (general.LastUpdateCheckUtc is not { } lastCheck)
                     return TimeSpan.Zero;
                 if (!string.IsNullOrWhiteSpace(currentVersion) &&
-                    !string.Equals(general.LastUpdateCheckVersion, currentVersion, StringComparison.OrdinalIgnoreCase))
+                    (!TryParseSemanticVersion(general.LastUpdateCheckVersion, out var previous) ||
+                     !TryParseSemanticVersion(currentVersion, out var current) || previous != current))
                     return TimeSpan.Zero;
                 if (lastCheck > utcNow)
                     return TimeSpan.Zero;
@@ -253,7 +255,7 @@ public static class UpdateCheckService
         if (state != UpdateState.UpdateAvailable || AvailableRelease is null)
             return;
 
-        if (Version.TryParse(general.SkippedUpdateVersion, out var skipped) && AvailableRelease.Version <= skipped)
+        if (TryParseSemanticVersion(general.SkippedUpdateVersion, out var skipped) && AvailableRelease.Version <= skipped)
             return;
 
         // Automatic checks never open or activate windows — only the Settings indicator
@@ -349,7 +351,7 @@ public static class UpdateCheckService
             if (!userInitiated)
             {
                 string? skippedText = ConfigurationService.Instance.GetCurrent().General.SkippedUpdateVersion;
-                if (Version.TryParse(skippedText, out var skipped) && parsed.Version <= skipped)
+                if (TryParseSemanticVersion(skippedText, out var skipped) && parsed.Version <= skipped)
                 {
                     AvailableRelease = null;
                     return SetState(UpdateState.UpToDate);
@@ -413,7 +415,7 @@ public static class UpdateCheckService
             if (drive.AvailableFreeSpace < requiredBytes)
                 return Fail(Loc("Update_Error_DiskSpace", "Insufficient free disk space to download the update."));
 
-            string safeFile = $"PreySense-{release.Version}.exe";
+            string safeFile = $"PreySense-{PreySense.Core.ReleaseVersion.Format(release.Version)}.exe";
             string finalPath = Path.Combine(updateDir, safeFile);
             partPath = finalPath + ".part";
             TryDeleteFile(partPath);
@@ -518,7 +520,7 @@ public static class UpdateCheckService
         {
             try
             {
-                ConfigurationService.Instance.Update(cfg => cfg.General.SkippedUpdateVersion = release.Version.ToString());
+                ConfigurationService.Instance.Update(cfg => cfg.General.SkippedUpdateVersion = PreySense.Core.ReleaseVersion.Format(release.Version));
             }
             catch (Exception ex)
             {
@@ -771,7 +773,9 @@ public static class UpdateCheckService
         string cleaned = raw.Trim().TrimStart('v', 'V');
         int suffixIndex = cleaned.IndexOfAny(['-', '+']);
         if (suffixIndex >= 0) cleaned = cleaned[..suffixIndex];
-        return Version.TryParse(cleaned, out var parsed) && (version = parsed) is not null;
+        if (!Version.TryParse(cleaned, out var parsed) || parsed.Build < 0) return false;
+        version = PreySense.Core.ReleaseVersion.Normalize(parsed);
+        return true;
     }
 
     internal static bool TrySelectCompatibleAsset(

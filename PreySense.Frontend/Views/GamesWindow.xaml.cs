@@ -4,6 +4,8 @@ using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
 using PreySense.Core.Configuration;
 using PreySense.Core.Games;
 using PreySense.Frontend.Services;
@@ -24,6 +26,7 @@ public partial class GamesWindow : Window
     private const int FixedColumns = 5;
     private bool _isClosed;
     private bool _isLoadingSteamGridDbKey;
+    private bool _librarySizingQueued;
     private GameConfigWindow? _configurationWindow;
 
     public GamesWindow()
@@ -31,19 +34,24 @@ public partial class GamesWindow : Window
         _artworkLoader = new GameCardArtworkLoader(_artworkService);
         InitializeComponent();
         GameRowsControl.ItemsSource = _cardRows;
-        ApplyContentBasedHeight(estimateOnly: true);
+        ApplyContentBasedHeight();
 
         Loaded += (_, _) =>
         {
-            ApplyContentBasedHeight(estimateOnly: false);
+            ApplyContentBasedHeight();
             LoadSteamGridDbApiKey();
             RebuildLibraryItems();
         };
+        LocationChanged += (_, _) => QueueLibrarySizing();
+        DpiChanged += (_, _) => QueueLibrarySizing();
+        LibraryToolbar.SizeChanged += (_, _) => QueueLibrarySizing();
+        LibraryStatus.SizeChanged += (_, _) => QueueLibrarySizing();
 
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible)
             {
+                QueueLibrarySizing();
                 LoadSteamGridDbApiKey();
                 }
             else
@@ -66,30 +74,36 @@ public partial class GamesWindow : Window
         };
     }
 
-    private void ApplyContentBasedHeight(bool estimateOnly)
+    private void QueueLibrarySizing()
     {
-        double workAreaMax = Math.Max(440, SystemParameters.WorkArea.Height - 48);
-        MaxHeight = workAreaMax;
-        // Title bar + toolbar + outer margins + collapsed status strip.
-        const double estimatedChrome = 152;
-        double chrome = estimatedChrome;
-        if (!estimateOnly && IsLoaded && LibraryViewport is not null)
+        if (!IsLoaded || !IsVisible || _isClosed || _librarySizingQueued)
+            return;
+        _librarySizingQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
         {
-            UpdateLayout();
-            double measured = ActualHeight - LibraryViewport.ActualHeight;
-            if (measured >= 80 && measured <= ActualHeight - GamesLibraryViewport.OneRowHeight)
-                chrome = measured;
-        }
+            _librarySizingQueued = false;
+            if (!_isClosed && IsVisible)
+                ApplyContentBasedHeight();
+        }));
+    }
 
-        double availableForLibrary = Math.Max(GamesLibraryViewport.OneRowHeight, workAreaMax - chrome);
-        int rows = GamesLibraryViewport.FitVisibleRows(availableForLibrary);
-        double libraryHeight = GamesLibraryViewport.ViewportHeightForRows(rows);
-        if (LibraryViewport is not null)
-        {
-            LibraryViewport.MaxHeight = libraryHeight;
-            LibraryViewport.Height = libraryHeight;
-        }
-        Height = Math.Min(workAreaMax, chrome + libraryHeight);
+    private void ApplyContentBasedHeight()
+    {
+        Size work = WindowSystemShadow.GetMonitorWorkAreaSize(this);
+        MaxHeight = Math.Max(1, work.Height - 16);
+        MaxWidth = Math.Max(1, work.Width - 16);
+
+        double chrome = LibraryToolbarRow.ActualHeight > 0
+            ? LibraryTitleRow.ActualHeight + LibraryToolbarRow.ActualHeight + LibraryStatusRow.ActualHeight
+                + LibraryViewport.Margin.Top + LibraryViewport.Margin.Bottom
+                + LibraryShell.BorderThickness.Top + LibraryShell.BorderThickness.Bottom
+            : 152;
+        double scale = VisualTreeHelper.GetDpi(this).DpiScaleY;
+        double rowHeight = GamesLibraryViewport.RowHeightForDpi(scale);
+        int rows = GamesLibraryViewport.FitVisibleRows(MaxHeight - chrome, rowHeight);
+        LibraryViewport.RowHeight = rowHeight;
+        LibraryViewport.Height = rows * rowHeight;
+        Height = Math.Min(MaxHeight, chrome + LibraryViewport.Height);
     }
 
     private void AttachViewModel(MainViewModel? vm)

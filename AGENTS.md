@@ -101,6 +101,7 @@
 ## Release
 
 - Use the preysense-release-writing skill.
+- Use three-component versions for regular releases and a nonzero fourth component for maintenance hotfixes (e.g. `3.3.4.1`). Assembly and file metadata have four components. Treat omitted and zero revisions as equivalent for updates.
 - Describe changes relative to the last public release, not intermediate development work.
 - Require a descriptive first heading `# PreySense v{version} - {Key Improvements}`; use it as the GitHub release name, without duplicating it in the body. Use reviewed Markdown and verify image links and literal formatting.
 - Prefer publishing the exact locally tested production artifacts via the verified local publisher once integrated; keep independent CI separate and the manual build-and-draft path available. Until the new workflow is merged, follow the actual checked-in release workflow. Never create a tag while a competing tag-triggered publication path is active.

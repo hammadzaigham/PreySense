@@ -1,4 +1,4 @@
-# PreySense Hardware Probe
+# PreySense Probe
 
 Standalone PowerShell toolkit for Acer Predator and Nitro laptops. Use it to collect a **redacted** hardware report that helps expand PreySense support on models the maintainer does not own.
 

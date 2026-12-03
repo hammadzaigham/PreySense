@@ -667,14 +667,14 @@ public class QuickGamingCardSyncTests
                 var gamesScroll = FindVisualDescendants<ScrollViewer>(rowsControl).First();
                 var gamesSearch = (TextBox)gamesWin.FindName("SearchBox");
                 Assert.IsGreaterThan(0, libraryViewport.ActualHeight, "Library viewport must measure after Show.");
-                int fittedRows = GamesLibraryViewport.FitVisibleRows(libraryViewport.ActualHeight);
+                int fittedRows = GamesLibraryViewport.FitVisibleRows(libraryViewport.ActualHeight, libraryViewport.RowHeight);
                 Assert.IsInRange(1, GamesLibraryViewport.PreferredVisibleRows, fittedRows);
-                double expectedViewport = GamesLibraryViewport.ViewportHeightForRows(fittedRows);
+                double expectedViewport = fittedRows * libraryViewport.RowHeight;
                 Assert.AreEqual(expectedViewport, libraryViewport.ActualHeight, 2,
                     "Library viewport must size to a whole number of portrait rows.");
                 double expectedGamesHeight = gamesWin.ActualHeight;
 
-                foreach (int count in new[] { 0, 1, 6, 12, 16 })
+                foreach (int count in new[] { 0, 1, 6, 12, 15, 16, 23 })
                 {
                     while (vm.GameProfiles.Count < count)
                     {
@@ -698,14 +698,25 @@ public class QuickGamingCardSyncTests
                         gamesScroll.ComputedVerticalScrollBarVisibility,
                         $"GamesWindow scrollbar mismatch at {count} games (fittedRows={fittedRows}, capacity={capacity}).");
 
-                    if (count > capacity)
-                    {
-                        Assert.IsTrue(needsScroll);
-                        Assert.AreEqual(expectedViewport, libraryViewport.ActualHeight, 1.5,
-                            "Overflow must remain clipped to whole portrait rows.");
-                    }
+                    AssertCompleteGameRows(gamesScroll, rowsControl, Math.Min(count, capacity));
                 }
 
+                var settings = (FrameworkElement)gamesWin.FindName("LibrarySettingsPanel");
+                Motion.SetIsExpanded(settings, null);
+                Motion.SetIsExpanded(settings, true); // Open without animation for a deterministic layout check.
+                gamesWin.UpdateLayout();
+                gamesWin.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                gamesWin.UpdateLayout();
+                Assert.IsTrue(settings.IsVisible);
+                int expandedRows = GamesLibraryViewport.FitVisibleRows(libraryViewport.ActualHeight, libraryViewport.RowHeight);
+                Assert.IsInRange(1, fittedRows, expandedRows);
+                Assert.IsTrue(gamesWin.ActualHeight <= gamesWin.MaxHeight);
+                AssertCompleteGameRows(gamesScroll, rowsControl, expandedRows * 5);
+
+                Motion.SetIsExpanded(settings, null);
+                Motion.SetIsExpanded(settings, false);
+                gamesWin.UpdateLayout();
+                gamesWin.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 gamesSearch.Text = "Game 16";
                 gamesWin.UpdateLayout();
                 Assert.AreEqual(expectedGamesHeight, gamesWin.ActualHeight, 2);
@@ -716,6 +727,34 @@ public class QuickGamingCardSyncTests
                 gamesWin.Close();
             }
         });
+    }
+
+    [TestMethod]
+    [DataRow(1.0)]
+    [DataRow(1.25)]
+    [DataRow(1.5)]
+    [DataRow(2.0)]
+    public void GamesViewportFitsWholePixelAlignedRows(double scale)
+    {
+        double row = GamesLibraryViewport.RowHeightForDpi(scale);
+        Assert.AreEqual(Math.Ceiling(row * scale - 0.0001), row * scale, 0.0001);
+        Assert.AreEqual(3, GamesLibraryViewport.FitVisibleRows(3 * row, row));
+        Assert.AreEqual(2, GamesLibraryViewport.FitVisibleRows(3 * row - 1 / scale, row));
+        Assert.AreEqual(1, GamesLibraryViewport.FitVisibleRows(2 * row - 1 / scale, row));
+        Assert.AreEqual(0, GamesLibraryViewport.FitVisibleRows(row - 1 / scale, row));
+    }
+
+    private static void AssertCompleteGameRows(ScrollViewer scroll, ItemsControl rows, int expectedCards)
+    {
+        var presenter = FindVisualDescendants<ScrollContentPresenter>(scroll).First();
+        var visibleBounds = VisibleCards(rows)
+            .Select(card => card.TransformToAncestor(presenter).TransformBounds(new Rect(new Point(), card.RenderSize)))
+            .Where(bounds => bounds.Bottom > 0.5 && bounds.Top < presenter.ActualHeight - 0.5)
+            .ToArray();
+        Assert.HasCount(expectedCards, visibleBounds);
+        foreach (var bounds in visibleBounds)
+            Assert.IsTrue(bounds.Top >= -0.5 && bounds.Bottom <= presenter.ActualHeight + 0.5,
+                "All visible covers must fit without clipping.");
     }
 
     private static IEnumerable<T> FindVisualDescendants<T>(DependencyObject root) where T : DependencyObject

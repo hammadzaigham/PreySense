@@ -380,8 +380,8 @@ public partial class FanCurveWindow : Window
         else point.CpuTempC = temperature;
     }
 
-    private int SoftwareGraphTarget(FactoryFanTable? table, int temperature, int cooling, bool gpu) =>
-        table is null ? cooling : UseSoftwareHybridAbsolute
+    private static int SoftwareGraphTarget(FactoryFanTable? table, int temperature, int cooling, bool gpu, bool absolute) =>
+        table is null ? cooling : absolute
             ? table.EstimateAbsoluteTargetRpm(cooling, gpu)
             : table.EstimateTargetRpmAtTemperature(temperature, cooling, gpu);
 
@@ -394,10 +394,12 @@ public partial class FanCurveWindow : Window
     {
         int previousIndex = Curve.SelectedIndex;
         var table = ActiveFactoryTable;
-        _softwarePoints = _profile.SoftwareCoolingPoints ?? _profile.CreateSoftwareCoolingDraft(table, UseSoftwareHybridAbsolute);
+        bool absolute = UseSoftwareHybridAbsolute;
+        bool gpu = _gpu;
+        _softwarePoints = _profile.SoftwareCoolingPoints ?? _profile.CreateSoftwareCoolingDraft(table, absolute);
         _temperatureLabels = _softwarePoints.Select(point => SoftwareTemperature(point, _gpu)).ToArray();
         _graphValues = _softwarePoints.Select((point, index) =>
-            SoftwareGraphTarget(table, _temperatureLabels[index], point.CoolingPercent, _gpu)).ToArray();
+            SoftwareGraphTarget(table, _temperatureLabels[index], point.CoolingPercent, gpu, absolute)).ToArray();
         Curve.UseRpmMode = table is not null;
         Curve.RestrictBelowFactory = false;
         Curve.MinYValue = 0;
@@ -427,9 +429,9 @@ public partial class FanCurveWindow : Window
             Curve.LeadInFactoryRpm = null;
             Curve.MaxEditableYValue = 0;
         }
-        Curve.RpmEvaluator = table is not null && !UseSoftwareHybridAbsolute
-            ? temperature => table.EstimateTargetRpmAtTemperature(temperature,
-                FanCurveFollower.EvaluateCoolingDemandAtTemperature(_softwarePoints, temperature, _gpu), _gpu)
+        Curve.RpmEvaluator = table is not null
+            ? temperature => SoftwareGraphTarget(table, temperature,
+                FanCurveFollower.EvaluateCoolingDemandAtTemperature(_softwarePoints, temperature, gpu), gpu, absolute)
             : null;
         Curve.Temperatures = _temperatureLabels;
         Curve.Values = _graphValues;
@@ -449,7 +451,7 @@ public partial class FanCurveWindow : Window
         int previousTemperature = SoftwareTemperature(point, _gpu);
         int temperature = _temperatureLabels[index];
         var table = ActiveFactoryTable;
-        int previousTarget = SoftwareGraphTarget(table, previousTemperature, point.CoolingPercent, _gpu);
+        int previousTarget = SoftwareGraphTarget(table, previousTemperature, point.CoolingPercent, _gpu, UseSoftwareHybridAbsolute);
         int nextLevel = _graphValues[index] != previousTarget
             ? SoftwareLevelFromGraph(table, temperature, _graphValues[index]) : point.CoolingPercent;
         if (temperature == previousTemperature && nextLevel == point.CoolingPercent) return;

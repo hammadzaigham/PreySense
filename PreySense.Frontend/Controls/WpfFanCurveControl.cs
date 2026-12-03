@@ -259,7 +259,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         var line = _cachedAccentPen;
         Point first = At(0, Values[0]);
         Point last = At(PointCount - 1, Values[PointCount - 1]);
-        // Visual lead-in only: hold first-point duty from 0°C to the first editable point (no Initial marker).
+        // Non-estimated curves hold the first-point value before the first editable point.
         int leadValue = LeadInDuty ?? Values[0];
         double leadY = ValueToY(leadValue);
 
@@ -761,6 +761,8 @@ public sealed class WpfFanCurveControl : FrameworkElement
         int count = PointCount;
         if (count == 0 || Temperatures.Length < count)
             return floor;
+        if (UseRpmMode && RpmEvaluator is { } evaluate)
+            return Math.Clamp(evaluate(tempC), floor, maxCap);
 
         if (tempC <= Temperatures[0])
             return Math.Clamp(Values[0], floor, maxCap);

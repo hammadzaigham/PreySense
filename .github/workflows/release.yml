@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       authorize_draft:
-        description: 'Type stage vX.Y.Z to authorize a release draft'
+        description: 'Type stage followed by the release tag, e.g. stage v3.3.4.1'
         required: true
         type: string
 
@@ -56,7 +56,7 @@ jobs:
           if (!$tests) { throw 'Release tests did not produce TRX evidence.' }
           $tests | Copy-Item -Destination dist
           $hashes = @{}
-          foreach ($name in @('PreySense.exe', 'PreySense-EC-Probe.zip')) {
+          foreach ($name in @('PreySense.exe')) {
             $hashes[$name] = (Get-FileHash -LiteralPath "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
           }
           @{
@@ -70,7 +70,6 @@ jobs:
           name: production-candidate
           path: |
             dist/PreySense.exe
-            dist/PreySense-EC-Probe.zip
             dist/release-evidence.json
             dist/*.trx
           if-no-files-found: error
