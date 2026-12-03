@@ -1,6 +1,7 @@
 using PreySense.GpuPower.Runtime;
 using PreySense.GpuPower.Runtime.Windows;
 using PreySense.GpuPower.Core;
+using System.Text.Json;
 
 namespace PreySense.GpuPower.Windows;
 
@@ -21,7 +22,7 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
         var matches = rows.Where(row => row.Binding.Readable &&
             (identity == null || row.Binding.Physical?.InstanceHash == identity)).ToArray();
         if (matches.Length != 1)
-            throw new InvalidOperationException("Select one uniquely identified, awake NVIDIA GPU.");
+            throw new InvalidOperationException(DescribeBindingFailure(rows, matches.Length, identity is not null));
         return matches[0];
     }
 
@@ -39,13 +40,9 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
         try
         {
             using var native = new WindowsRawRmSession(new(gpu.Binding.Physical!.Bdf, gpu.Binding.Physical.DriverBinding ?? ""));
-            // The PCF path verifies Bank 5 directly. Legacy RM readouts are supplemental.
-            f7 = TryReadSupplemental(native, 0xF7);
-            f8 = TryReadSupplemental(native, 0xF8);
-            fe = TryReadSupplemental(native, 0xFE);
-            bool elevated = new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
-                .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
-            var pcf = native.TryReadPcfTelemetrySummary();
+            var (pcf, legacyF7, legacyF8, legacyFe) = ProbePcf(native.TryReadPcfTelemetrySummary, native.Read);
+            (f7, f8, fe) = (legacyF7, legacyF8, legacyFe);
+            bool elevated = IsElevated();
             if (pcf.Bank5OverrideMw.HasValue)
                 pcfRuntimeMw = pcf.Bank5OverrideMw;
             unoverriddenBaselineMw = pcf.UnoverriddenBank0 is { TargetMw: > 0 }
@@ -55,9 +52,12 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
                     : null;
             bank6OverrideMw = pcf.Bank6OverrideMw is > 0 and < uint.MaxValue ? pcf.Bank6OverrideMw : null;
             bank7OverrideMw = pcf.Bank7OverrideMw is > 0 and < uint.MaxValue ? pcf.Bank7OverrideMw : null;
-            bool canWrite = pcfRuntimeMw.HasValue && authorizedExperiment && elevated;
+            bool setInterfacePresent = native.HasPcfSetInterface;
+            bool canWrite = pcfRuntimeMw.HasValue && setInterfacePresent && authorizedExperiment && elevated;
             string qualDetails = !pcfRuntimeMw.HasValue
                 ? "PCF V2 Bank 5 Runtime readback unavailable: " + pcf.Details
+                : !setInterfacePresent
+                ? "PCF V2 Runtime SET interface is unavailable."
                 : !elevated
                 ? "Administrator elevation is required to apply or clear."
                 : !authorizedExperiment
@@ -79,10 +79,101 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
             Bank7OverrideMw: bank7OverrideMw);
     }
 
-    private static uint? TryReadSupplemental(WindowsRawRmSession session, byte selector)
+    internal static (PcfTelemetryReadout Pcf, uint? F7, uint? F8, uint? FE) ProbePcf(
+        Func<PcfTelemetryReadout> readPcf, Func<byte, uint> readSupplemental)
     {
-        try { return session.Read(selector); }
-        catch (Exception ex) when (ex is not OutOfMemoryException) { return null; }
+        // Bank 5 discovery precedes and is independent of the optional legacy selectors.
+        return (readPcf(), TryRead(0xF7), TryRead(0xF8), TryRead(0xFE));
+
+        uint? TryRead(byte selector)
+        {
+            try { return readSupplemental(selector); }
+            catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException)) { return null; }
+        }
+    }
+
+    internal static string DescribeBindingFailure(IReadOnlyList<PowerSnapshot> rows, int matches, bool requestedIdentity)
+    {
+        if (rows.Count == 0) return "Windows reported no NVIDIA adapters.";
+        if (matches > 1) return "Multiple awake NVIDIA adapters matched; a unique GPU is required.";
+        if (requestedIdentity && rows.Any(row => row.Binding.Readable))
+            return "The requested NVIDIA adapter is no longer bound.";
+        return string.Join(" ", rows.Select(row => row.Binding.Reason).Distinct());
+    }
+
+    /// <summary>Emits only capability observations and omits unique adapter identifiers.</summary>
+    public async Task WriteCapabilityReportAsync(Stream destination, CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        var rows = await reader.ReadAsync(token);
+        var bound = rows.Where(row => row.Binding.Readable).ToArray();
+        PcfTelemetryReadout? pcf = null;
+        bool? setInterfacePresent = null;
+        bool? legacyRmQualified = null;
+        string? sessionError = null;
+        if (bound is [var gpu])
+        {
+            try
+            {
+                using var native = new WindowsRawRmSession(new(gpu.Binding.Physical!.Bdf, gpu.Binding.Physical.DriverBinding ?? ""));
+                pcf = native.TryReadPcfTelemetrySummary();
+                setInterfacePresent = native.HasPcfSetInterface;
+                legacyRmQualified = native.Contract is not null;
+            }
+            catch (Exception ex) when (ex is not (OutOfMemoryException or OperationCanceledException))
+            {
+                sessionError = ex.Message.StartsWith("Raw RM ", StringComparison.Ordinal) ||
+                    ex.Message.StartsWith("NVAPI interface ", StringComparison.Ordinal) ||
+                    ex.Message.StartsWith("NVAPI initialization returned ", StringComparison.Ordinal)
+                    ? ex.Message : $"{ex.GetType().Name} (0x{ex.HResult:X8})";
+            }
+        }
+        bool hasRange = bound is [var selected] && HasOperatingRange(selected);
+        bool elevated = IsElevated();
+        string outcome = bound.Length != 1 ? DescribeBindingFailure(rows, bound.Length, false)
+            : sessionError is not null ? "NVIDIA runtime session could not open."
+            : pcf?.Bank5OverrideMw is null ? "PCF V2 Bank 5 readback unavailable."
+            : setInterfacePresent != true ? "PCF V2 Runtime SET interface is unavailable."
+            : !hasRange ? "NVML direct power constraints are missing or invalid."
+            : !elevated ? "PCF Bank 5 and the NVML range are readable. An elevated session is required for control."
+            : "PCF Bank 5 and the NVML operating range are readable.";
+        await JsonSerializer.SerializeAsync(destination, new
+        {
+            outcome,
+            capturedUtc = DateTimeOffset.UtcNow,
+            elevated,
+            sessionError,
+            setInterfacePresent,
+            legacyRmQualified,
+            pcfBank5Status = pcf?.Bank5Status,
+            pcfBank5OverrideMw = pcf?.Bank5OverrideMw,
+            pcfBank0Status = pcf?.Bank0Status,
+            pcfBank0MinMw = pcf?.Bank0?.MinMw,
+            pcfBank0TotalMw = pcf?.Bank0?.TotalMw,
+            adapters = rows.Select(row => new
+            {
+                row.Name, row.Driver, row.Vbios, row.Binding.Readable, row.Binding.Reason,
+                nvmlConstraintsStatus = row.AdditionalMetrics?.GetValueOrDefault("PowerConstraintsStatus"),
+                directMinimumWatts = row.AdditionalMetrics?.GetValueOrDefault("PowerMinimumWatts"),
+                directMaximumWatts = row.ActiveMax,
+                row.Enforced,
+                fieldMinimumStatus = row.AdditionalMetrics?.GetValueOrDefault("NvmlFiPowerMinLimitStatus"),
+                fieldMaximumStatus = row.AdditionalMetrics?.GetValueOrDefault("NvmlFiPowerMaxLimitStatus"),
+                fieldMinimumWatts = row.AdditionalMetrics?.GetValueOrDefault("NvmlFiPowerMinLimitWatts"),
+                fieldMaximumWatts = row.AdditionalMetrics?.GetValueOrDefault("NvmlFiPowerMaxLimitWatts"),
+            })
+        }, new JsonSerializerOptions { WriteIndented = true }, token);
+    }
+
+    internal static bool HasOperatingRange(PowerSnapshot gpu) =>
+        gpu.AdditionalMetrics?.GetValueOrDefault("PowerMinimumWatts") is > 0 and decimal min &&
+        gpu.ActiveMax is decimal max && max >= min;
+
+    private static bool IsElevated()
+    {
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+        return new System.Security.Principal.WindowsPrincipal(identity)
+            .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
     }
 
     public async Task<NativeGpuPowerLimits> GetNativeGpuPowerLimitsAsync(string? identity, CancellationToken token)
@@ -240,7 +331,8 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
             throw new InvalidOperationException("Live PCF Runtime SET has not been authorized.");
         var rows = await reader.ReadAsync(token);
         var bound = rows.Single(row => row.Binding.Readable && row.Binding.Physical?.InstanceHash == identity);
-        if (bound.ActiveMax is not decimal max || bound.AdditionalMetrics?.GetValueOrDefault("PowerMinimumWatts") is not decimal minimum ||
+        if (!HasOperatingRange(bound) || bound.ActiveMax is not decimal max ||
+            bound.AdditionalMetrics?.GetValueOrDefault("PowerMinimumWatts") is not decimal minimum ||
             target / 1000m < minimum || target / 1000m > max)
             throw new InvalidOperationException("Runtime target exceeds the freshly read active GPU limits.");
         token.ThrowIfCancellationRequested();

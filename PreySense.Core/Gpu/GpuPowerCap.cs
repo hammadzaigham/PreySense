@@ -83,7 +83,8 @@ public sealed class GpuPowerCap
             throw new InvalidOperationException(observation.Qualification.Details);
         if (string.IsNullOrWhiteSpace(observation.Identity) || observation.PcfRuntimeMw is null)
             throw new InvalidOperationException("Could not read PCF Runtime Bank 5 for the bound GPU.");
-        if (observation.MinimumWatts is not decimal minimum || observation.MaximumWatts is not decimal maximum)
+        if (observation.MinimumWatts is not (> 0 and decimal minimum) ||
+            observation.MaximumWatts is not decimal maximum || maximum < minimum)
             throw new InvalidOperationException("PCF Runtime Bank 5 is readable, but NVML did not return the active minimum and maximum power limits.");
 
         int lower = (int)Math.Max(5, Math.Ceiling(minimum));

@@ -19,6 +19,7 @@ namespace PreySense.Frontend
         private static volatile bool _exiting;
         private static bool _ownsSingleInstanceMutex;
         private bool _startupCompleted;
+        private bool _gpuPowerDiagnosticOnly;
         private const string SingleInstanceMutexName = "PreySenseApp_Unique_System_Mutex_999";
 
         public App()
@@ -53,9 +54,19 @@ namespace PreySense.Frontend
 
             try
             {
+                _gpuPowerDiagnosticOnly = e.Args.Length > 0 && e.Args[0] == "--diagnose-gpu-power";
                 if (Services.ExperimentalBuild.IsEnabled &&
                     File.Exists(Path.Combine(AppContext.BaseDirectory, "PreySense.exe")))
                     throw new InvalidOperationException("Extract PreySense Experimental into a separate folder from your stable installation.");
+
+                if (_gpuPowerDiagnosticOnly)
+                {
+                    if (!Services.ExperimentalBuild.IsEnabled || e.Args.Length != 1)
+                        throw new InvalidOperationException("Use the experimental executable with --diagnose-gpu-power only.");
+                    ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    _ = RunGpuPowerDiagnosticAsync();
+                    return;
+                }
 
                 if (Services.ExperimentalBuild.IsEnabled && e.Args.Length > 0 &&
                     e.Args[0] is "--validate-compass-ec" or "--recover-compass-ec")
@@ -90,6 +101,25 @@ namespace PreySense.Frontend
                 }
 
                 StartApplication(e);
+            }
+            catch (Exception ex)
+            {
+                ShowStartupFailure(ex);
+                Shutdown(1);
+            }
+        }
+
+        private async Task RunGpuPowerDiagnosticAsync()
+        {
+            try
+            {
+                string report = Path.Combine(AppContext.BaseDirectory, $"gpu-power-{Guid.NewGuid():N}.json");
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                using var transport = new GpuPower.Windows.NativeRuntimeTransport();
+                await using (var output = new FileStream(report, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    await transport.WriteCapabilityReportAsync(output, timeout.Token);
+                MessageBox.Show($"GPU power capability report saved to {report}", "PreySense Experimental");
+                Shutdown();
             }
             catch (Exception ex)
             {
@@ -217,6 +247,12 @@ namespace PreySense.Frontend
 
         protected override void OnExit(ExitEventArgs e)
         {
+            if (_gpuPowerDiagnosticOnly)
+            {
+                AppLogger.Shutdown();
+                base.OnExit(e);
+                return;
+            }
             _exiting = true;
             try { _startupBackgroundCts?.Cancel(); } catch { }
             try { _showAppEvent?.Set(); } catch (ObjectDisposedException) { }

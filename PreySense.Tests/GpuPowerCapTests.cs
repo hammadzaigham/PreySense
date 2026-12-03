@@ -7,6 +7,8 @@ using PreySense.Frontend.ViewModels;
 using PreySense.Gpu;
 using PreySense.GpuPower.Core;
 using PreySense.GpuPower.Runtime;
+using PreySense.GpuPower.Runtime.Windows;
+using PreySense.GpuPower.Windows;
 using PreySense.Mode;
 
 namespace PreySense.Tests;
@@ -14,6 +16,58 @@ namespace PreySense.Tests;
 [TestClass]
 public class GpuPowerCapTests
 {
+    [TestMethod]
+    public void PcfBank5DiscoverySurvivesMissingLegacyQueries()
+    {
+        var reads = new List<string>();
+        var fixture = new PcfTelemetryReadout(true, null, 0, null, null, null, 0);
+
+        var result = NativeRuntimeTransport.ProbePcf(
+            () => { reads.Add("Bank 5"); return fixture; },
+            selector =>
+            {
+                reads.Add(selector.ToString("X2"));
+                if (selector != 0xF8) throw new NotSupportedException();
+                return 123_000u;
+            });
+
+        CollectionAssert.AreEqual(new[] { "Bank 5", "F7", "F8", "FE" }, reads);
+        Assert.AreEqual(0u, result.Pcf.Bank5OverrideMw);
+        Assert.IsNull(result.F7);
+        Assert.AreEqual(123_000u, result.F8);
+        Assert.IsNull(result.FE);
+    }
+
+    [TestMethod]
+    public void SupplementalReadingsDoNotAuthorizeAnUnsupportedPcfInterface()
+    {
+        var fixture = new PcfTelemetryReadout(false, null, -1, null, null, null, null);
+        var result = NativeRuntimeTransport.ProbePcf(() => fixture, _ => 100_000);
+
+        Assert.IsNull(result.Pcf.Bank5OverrideMw);
+        Assert.AreEqual(-1, result.Pcf.Bank5Status);
+        Assert.AreEqual(100_000u, result.F7);
+    }
+
+    [TestMethod]
+    public void FieldTelemetryDoesNotSubstituteForVerifiedOperatingRange()
+    {
+        var row = new PowerSnapshot(default, "RTX Laptop", "driver", "vbios", "", "", 140, null, null,
+            null, new Binding(true, true, "", null, null), "");
+        Assert.IsFalse(NativeRuntimeTransport.HasOperatingRange(row with
+        {
+            AdditionalMetrics = new Dictionary<string, decimal?> { ["NvmlFiPowerMinLimitWatts"] = 5 },
+        }));
+        Assert.IsFalse(NativeRuntimeTransport.HasOperatingRange(row with
+        {
+            AdditionalMetrics = new Dictionary<string, decimal?> { ["PowerMinimumWatts"] = 141 },
+        }));
+        Assert.IsTrue(NativeRuntimeTransport.HasOperatingRange(row with
+        {
+            AdditionalMetrics = new Dictionary<string, decimal?> { ["PowerMinimumWatts"] = 5 },
+        }));
+    }
+
     [TestMethod]
     [DataRow(false, false)]
     [DataRow(false, true)]

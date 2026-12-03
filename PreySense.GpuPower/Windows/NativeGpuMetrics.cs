@@ -88,9 +88,11 @@ public static class NativeGpuMetrics {
      decimal? draw=linked?Metric(gpu,nvmlDeviceGetPowerUsage,1000):null;
      decimal? enforced=linked?Metric(gpu,nvmlDeviceGetEnforcedPowerLimit,1000):null;
      decimal? def=linked?Metric(gpu,nvmlDeviceGetPowerManagementDefaultLimit,1000):null;
+     int? constraintsStatus = null;
      var limits = linked ? Read(() =>
      {
          int status = nvmlDeviceGetPowerManagementLimitConstraints(gpu, out uint minimumMw, out uint maximumMw);
+         constraintsStatus = status;
          return status == 0 ? ((decimal Minimum, decimal Maximum)?)(minimumMw / 1000m, maximumMw / 1000m) : null;
      }) : null;
      decimal? max = limits?.Maximum;
@@ -113,6 +115,7 @@ public static class NativeGpuMetrics {
      ulong? reasons=linked?Read(()=>nvmlDeviceGetCurrentClocksThrottleReasons(gpu,out ulong v)==0?(ulong?)v:null):null;
      var extras=new Dictionary<string,decimal?>{{"GpuUsagePercent",usage},{"VoltageRawMicrovolts",voltageRaw},{"VoltageApiStatus",voltageStatus}};
      extras["PowerMinimumWatts"]=minimum;
+     extras["PowerConstraintsStatus"]=constraintsStatus;
      extras["MemoryClockMHz"]=linked?Read(()=>nvmlDeviceGetClockInfo(gpu,2,out uint v)==0?(decimal?)v:null):null;
      try{if(linked&&nvmlDeviceGetMemoryInfo(gpu,out var memory)==0){extras["VramUsedMiB"]=memory.Used/1048576m;extras["VramTotalMiB"]=memory.Total/1048576m;}}catch{}
      if(linked){

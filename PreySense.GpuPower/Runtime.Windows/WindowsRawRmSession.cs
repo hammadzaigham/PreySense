@@ -57,7 +57,7 @@ internal sealed class WindowsRawRmSession : IDisposable, IRawRmDispatcher
 
     private sealed record CachedImplMetadata(
         IntPtr BaseAddress,
-        RawRmContract Contract,
+        RawRmContract? Contract,
         bool PcfResolved,
         int GateRva,
         int AcquireRva,
@@ -85,7 +85,9 @@ internal sealed class WindowsRawRmSession : IDisposable, IRawRmDispatcher
     private Transport? dispatch;
     private uint gpu;
     private RawRmChannel? channel;
-    public RawRmContract Contract { get; private set; } = null!;
+    public RawRmContract? Contract { get; private set; }
+    internal bool HasPcfSetInterface => !IsDisposed && _pcfResolved && query?.Invoke(0xB78734AB) is { } pointer &&
+        pointer != IntPtr.Zero;
 
     public WindowsRawRmSession(NativeGpuIdentity adapter)
     {
@@ -149,8 +151,11 @@ internal sealed class WindowsRawRmSession : IDisposable, IRawRmDispatcher
             _pcfAcquireRva = metadata.AcquireRva;
             _pcfRefsRva = metadata.RefsRva;
             Contract = metadata.Contract;
-            dispatch = Marshal.GetDelegateForFunctionPointer<Transport>(implBase + Contract.TransportRva);
-            channel = new RawRmChannel(this, gpu);
+            if (Contract is { } contract)
+            {
+                dispatch = Marshal.GetDelegateForFunctionPointer<Transport>(implBase + contract.TransportRva);
+                channel = new RawRmChannel(this, gpu);
+            }
         }
         catch { Dispose(); throw; }
     }
@@ -436,7 +441,10 @@ internal sealed class WindowsRawRmSession : IDisposable, IRawRmDispatcher
                 .Single(m => m.ModuleName.Equals("nvapi64_impl.dll", StringComparison.OrdinalIgnoreCase));
             byte[] implBytes = File.ReadAllBytes(module.FileName);
             bool pcfResolved = ResolvePcfEntryPoints(implBytes, out int gateRva, out int acquireRva, out int refsRva);
-            var contract = RawRmAbi.Qualify(implBytes);
+            // PCF has its own resolved entry points and packet validation. Legacy RM is telemetry only.
+            RawRmContract? contract = null;
+            try { contract = RawRmAbi.Qualify(implBytes); }
+            catch (NotSupportedException) when (pcfResolved) { }
             var resolved = new CachedImplMetadata(module.BaseAddress, contract, pcfResolved, gateRva, acquireRva, refsRva);
             _cachedImpl = resolved;
             return resolved;
@@ -464,7 +472,7 @@ internal sealed class WindowsRawRmSession : IDisposable, IRawRmDispatcher
     }
 
     public uint Read(byte selector) =>
-        (channel ?? throw new ObjectDisposedException(nameof(WindowsRawRmSession))).Read(selector);
+        (channel ?? throw new NotSupportedException("The legacy RM query transport is unavailable.")).Read(selector);
 
     public int Dispatch(uint api, byte[] packet, uint bytes, uint arg4, uint arg5, uint arg6, uint arg7)
     {
