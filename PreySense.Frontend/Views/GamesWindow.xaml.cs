@@ -497,7 +497,15 @@ public partial class GamesWindow : Window
             if (!_isClosed && (closed.WasRemoved || closed.WasModified))
             {
                 RebuildLibraryItems();
+                if (closed.WasRemoved)
+                {
+                    Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+                    {
+                        if (!_isClosed && IsVisible)
+                            Activate();
+                    });
                 }
+            }
         }
     }
 

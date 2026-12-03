@@ -726,7 +726,6 @@ public class QuickGamingCardSyncTests
                     }
                 }
 
-                AssertWheelMovesOneRow(gamesScroll);
                 var settings = (FrameworkElement)gamesWin.FindName("LibrarySettingsPanel");
                 Motion.SetIsExpanded(settings, null);
                 Motion.SetIsExpanded(settings, true); // Open without animation for a deterministic layout check.
@@ -738,6 +737,7 @@ public class QuickGamingCardSyncTests
                 Assert.IsInRange(1, fittedRows, expandedRows);
                 Assert.IsTrue(gamesWin.ActualHeight <= gamesWin.MaxHeight);
                 AssertCompleteGameRows(gamesScroll, rowsControl, expandedRows * 5);
+                AssertWheelMovesOneRow(gamesScroll);
 
                 Motion.SetIsExpanded(settings, null);
                 Motion.SetIsExpanded(settings, false);

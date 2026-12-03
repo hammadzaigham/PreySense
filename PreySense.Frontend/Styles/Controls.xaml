@@ -1013,6 +1013,7 @@
               <ColumnDefinition Width="14"/>
             </Grid.ColumnDefinitions>
             <ScrollContentPresenter x:Name="PART_ScrollContentPresenter"
+                                    ClipToBounds="True"
                                     Content="{TemplateBinding Content}"
                                     ContentTemplate="{TemplateBinding ContentTemplate}"
                                     CanContentScroll="{TemplateBinding CanContentScroll}"
