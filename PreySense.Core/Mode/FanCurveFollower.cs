@@ -2,6 +2,56 @@ using System.Collections.Generic;
 
 namespace PreySense.Mode;
 
+/// <summary>
+/// Time-aware exponential moving average filter for CPU temperature consumed exclusively by
+/// Software fan control, with a raw-temperature safety override at high temperatures.
+/// </summary>
+public sealed class SoftwareCpuTempFilter
+{
+    public const double DefaultTimeConstantSeconds = 3.0;
+    public const int DefaultSafetyOverrideTempC = 85;
+
+    private readonly double _timeConstantSeconds;
+    private readonly int _safetyOverrideTempC;
+    private double? _smoothedTempC;
+    private long _lastTimestampMs;
+
+    public SoftwareCpuTempFilter(
+        double timeConstantSeconds = DefaultTimeConstantSeconds,
+        int safetyOverrideTempC = DefaultSafetyOverrideTempC)
+    {
+        _timeConstantSeconds = timeConstantSeconds > 0 ? timeConstantSeconds : DefaultTimeConstantSeconds;
+        _safetyOverrideTempC = safetyOverrideTempC;
+    }
+
+    public void Reset()
+    {
+        _smoothedTempC = null;
+        _lastTimestampMs = 0;
+    }
+
+    public int Update(int? rawCpuTempC, long nowMs)
+    {
+        if (rawCpuTempC is not int raw || raw <= 0 || raw > 125)
+            return _smoothedTempC.HasValue ? (int)Math.Round(_smoothedTempC.Value) : 0;
+
+        if (!_smoothedTempC.HasValue || _lastTimestampMs <= 0 || nowMs <= _lastTimestampMs)
+        {
+            _smoothedTempC = raw;
+            _lastTimestampMs = nowMs;
+            return raw;
+        }
+
+        double dtSec = Math.Clamp((nowMs - _lastTimestampMs) / 1000.0, 0.0, 30.0);
+        double alpha = 1.0 - Math.Exp(-dtSec / _timeConstantSeconds);
+        _smoothedTempC = _smoothedTempC.Value + alpha * (raw - _smoothedTempC.Value);
+        _lastTimestampMs = nowMs;
+
+        int smoothed = (int)Math.Round(_smoothedTempC.Value);
+        return raw >= _safetyOverrideTempC ? Math.Max(smoothed, raw) : smoothed;
+    }
+}
+
 /// <summary>Immediate boost increases with configurable cooling hysteresis and decrease delay; no timer or keepalive.</summary>
 public sealed class FanCurveFollower
 {

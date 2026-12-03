@@ -432,9 +432,12 @@ public partial class MainViewModel
         FanCurveStorage.Save(mode, profile);
         DiagnosticMessage = $"{ProfileManager.ModeToProfileName(mode)} fan settings saved.";
     }
+    private readonly SoftwareCpuTempFilter _softwareCpuTempFilter = new();
+
     private void ResetFanFollower()
     {
         _fanFollower.Reset();
+        _softwareCpuTempFilter.Reset();
         _runningFanProfile = null;
         _nativeEcProfileApplied = false;
         _runningFanProfileMode = 0xFF;
@@ -580,14 +583,16 @@ public partial class MainViewModel
                     return;
                 }
                 int zgrjGpuTemp = telemetry.GpuTemp is > 0 and <= 125 ? telemetry.GpuTemp : 0;
+                long nowMs = Environment.TickCount64;
+                int filteredCpuTemp = _softwareCpuTempFilter.Update(telemetry.CpuTemp, nowMs);
                 var zgrjResult = GetZgrjSoftwareController().ApplyCurveTick(
                     mode,
-                    telemetry.CpuTemp,
+                    filteredCpuTemp,
                     zgrjGpuTemp,
                     _runningFanProfile,
                     _fanFollower,
                     zgrjCaps,
-                    Environment.TickCount64);
+                    nowMs);
                 if (!zgrjResult.Succeeded)
                 {
                     FanWriteFailed(zgrjResult.Detail);
@@ -656,12 +661,14 @@ public partial class MainViewModel
             }
             int gpuTemp = telemetry.GpuTemp is > 0 and <= 125 ? telemetry.GpuTemp : 0;
             var factoryTable = TryGetFactoryFanTable(_runningFanProfileMode);
+            long nowMs = Environment.TickCount64;
+            int filteredCpuTemp = _softwareCpuTempFilter.Update(telemetry.CpuTemp, nowMs);
             var (cpu, gpu, _) = _fanFollower.EvaluateProfile(
-                telemetry.CpuTemp,
+                filteredCpuTemp,
                 gpuTemp,
                 _runningFanProfile,
                 factoryTable,
-                Environment.TickCount64,
+                nowMs,
                 absoluteOfMaxRpm: softwareHybridAbsolute);
             _fanControllerState = FanControllerState.Following;
             if (_sentCpuFan == cpu && _sentGpuFan == gpu) return;
