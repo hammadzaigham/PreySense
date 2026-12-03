@@ -213,44 +213,33 @@ public sealed class CpuTelemetryReader : IDisposable
     /// Reads CPU package temperature (°C) via MSR 0x1A2 (TJMax) and MSR 0x1B1 (Package Thermal Status),
     /// returning unavailable when package thermal status cannot be read.
     /// </summary>
-    public int? ReadPackageTemperature()
-    {
-        lock (_syncLock)
-        {
-            if (!_backend.IsInitialized) return null;
-
-            if (!_cachedTemperatureTargetRaw.HasValue)
-            {
-                if (!_backend.ReadMsr(MSR_TEMPERATURE_TARGET, out ulong readTargetRaw))
-                    return null;
-                _cachedTemperatureTargetRaw = readTargetRaw;
-            }
-            ulong targetRaw = _cachedTemperatureTargetRaw.Value;
-
-            // Attempt MSR 0x1B1 (Package Thermal Status)
-            if (_backend.ReadMsr(MSR_PACKAGE_THERM_STAT, out ulong thermalRaw))
-            {
-                int? pkgTemp = IntelCpuTemperature.DecodePackageTemperature(targetRaw, thermalRaw);
-                if (pkgTemp.HasValue) return pkgTemp;
-            }
-
-            return null;
-        }
-    }
+    public int? ReadPackageTemperature() => ReadPackageThermal(true, false).Temperature;
 
     /// <summary>Extracts live (non-sticky) package throttle status bits from IA32_PACKAGE_THERM_STATUS (0x1B1).</summary>
     public static ulong DecodePackageThrottleReasons(ulong packageThermStatusRaw) =>
         packageThermStatusRaw & ActiveThrottleStatusMask;
 
-    /// <summary>Reads live CPU package throttle reason bits via MSR 0x1B1 (IA32_PACKAGE_THERM_STATUS).</summary>
-    public ulong? ReadPackageThrottleReasons()
+    public ulong? ReadPackageThrottleReasons() => ReadPackageThermal(false, true).ThrottleReasons;
+
+    /// <summary>Decodes both requested values from one fresh package thermal register sample.</summary>
+    public (int? Temperature, ulong? ThrottleReasons) ReadPackageThermal(bool temperature, bool throttleReasons)
     {
         lock (_syncLock)
         {
-            if (!_backend.IsInitialized) return null;
-            return _backend.ReadMsr(MSR_PACKAGE_THERM_STAT, out ulong thermalRaw)
-                ? DecodePackageThrottleReasons(thermalRaw)
-                : null;
+            if ((!temperature && !throttleReasons) || !_backend.IsInitialized)
+                return default;
+
+            if (temperature && !_cachedTemperatureTargetRaw.HasValue &&
+                _backend.ReadMsr(MSR_TEMPERATURE_TARGET, out ulong target))
+                _cachedTemperatureTargetRaw = target;
+
+            if ((!throttleReasons && !_cachedTemperatureTargetRaw.HasValue) ||
+                !_backend.ReadMsr(MSR_PACKAGE_THERM_STAT, out ulong raw))
+                return default;
+
+            return (temperature && _cachedTemperatureTargetRaw is ulong targetRaw
+                    ? IntelCpuTemperature.DecodePackageTemperature(targetRaw, raw) : null,
+                throttleReasons ? DecodePackageThrottleReasons(raw) : null);
         }
     }
 

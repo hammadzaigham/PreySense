@@ -55,10 +55,20 @@ Recurring NVIDIA metrics share a gate and physical adapter context. Windows CM_P
 
 [Battery reader](../PreySense.Core/Battery/BatteryPowerTelemetry.cs) · [Adapter and EC research](ec-native-igpu-and-power-research.md) · [ETW implementation](../PreySense.Overlay/EtwFpsMonitor.cs)
 
+## Targeted follow-up
+
+| Path | Before → after | Evidence and limits |
+| --- | --- | --- |
+| Paired CPU temperature fallback and throttle reasons | 2 → 1 reads of MSR 0x1B1 per paired cycle | Regression fixtures verify the read count, fresh data on the next cycle and independent validity. Qualified EC temperature retains priority. Throttle-only still costs one read, and temperature-only with a valid EC sample costs zero package reads. TJmax remains separately cached. No live latency delta was measured. |
+| CPU active and effective clocks | 72 → 72 MSR calls per paired sample on the 24-thread 275HX. Active-only remains 48. | The existing read IOCTL carries a single register index and returns one value. The sampler already pins once per logical processor for all requested counters. A local affinity-only harness ran 250 passes after 20 warmups using the shipping affinity helper. Each pass pinned and restored affinity 24 times. Median: 0.3629 ms. P95: 2.0692 ms. This includes thread migration/scheduling and excludes MSR calls. The complete 72-read path was not timed. |
+| MCHBAR / PL1 / PL2 | 3 PCI config reads on cold successful resolution, 0 on a cache hit, plus 2 MMIO DWORD reads per pair. Unchanged. | The existing backend caches only the verified, enabled bridge base and clears it on disposal. The physical DWORD contract returns one 32-bit value. Adjacency does not establish a supported 64-bit transaction or an atomic pair. |
+| NVIDIA core and memory clocks | 1 NVAPI clock query plus 1 NVML clock query when both selected. Unchanged. | NVAPI exposes domains and presence bits in one result. Matching units alone do not establish idle/load equivalence. A paired hardware comparison remains outstanding, so memory-only demand can still require NVML. |
+| NVML field batching | Existing independent runtime calls retained. | Field IDs 185/186 distinguish average and instantaneous power, while 187–190 represent limit classes. No paired evidence establishes equivalence of scope, freshness and value with the currently selected calls. |
+
 ## Where evidence could justify changes
 
 - **WMI:** The recurring expensive candidate is per-channel fan fallback on a missing or unsupported EC read. RAM rate and system model discovery are startup/cache misses only. Acer WMI mode, MUX, CoolBoost and platform controls are separate commands, with no general direct-read replacement. Do not conflate hardware discovery and polling.
-- **Driver reads:** Share fallback package temperature and throttle reads of 0x1B1 per snapshot. Measure affinity-preserving APERF/MPERF/TSC batching before adding an interface. Coalescing MCHBAR resolution or adjacent reads needs same-mode semantics, invalidation and tested failure behavior. Coordinate ERAM/EC2I changes through Cursor.
+- **Driver reads:** Measure complete affinity-preserving APERF/MPERF/TSC sampling before adding an interface. A wider PL1/PL2 operation requires a verified driver contract and matching register semantics. Coordinate ERAM/EC2I changes through Cursor.
 - **NVIDIA:** Measure duplicate passive gate checks (normally cached), re-enumeration frequency, and idle P-state active-client checks first. Compare batched NVML fields only after checking scope, timestamps and result status. Avoid replacing raw measurement with OEM defaults. Do not initialize vendor APIs on D3.
 - **Accuracy and freshness:** Stage thresholds and requested targets are not sensed temperatures or measured RPM. Preserve unrounded tachometer values, retain native package semantics, and verify Windows and EC provider freshness across power transitions. Previously skipped optional temperature selectors should stay unavailable when unqualified.
 - **Power states:** No verified faster wake gate replaces CM_POWER_DATA. The observed startup D0 transition survived the DDS guard. A brief D0 state by itself does not identify its initiator. Keep measurement passive and separate provider latency tests from wake and rail-power claims. [Startup evidence](performance-history.md)

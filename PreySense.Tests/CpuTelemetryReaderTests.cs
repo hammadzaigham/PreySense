@@ -56,6 +56,39 @@ public class CpuTelemetryReaderTests
     }
 
     [TestMethod]
+    public void PackageThermal_PairedSampleReadsOnceAndRefreshesNextCycle()
+    {
+        var reads = new List<uint>();
+        ulong status = (1UL << 31) | (20UL << 16) | 1;
+        var backend = new MockCpuDriverBackend
+        {
+            ReadOverride = msr =>
+            {
+                reads.Add(msr);
+                return msr == CpuTelemetryReader.MSR_TEMPERATURE_TARGET ? 100UL << 16 : status;
+            }
+        };
+        using var reader = new CpuTelemetryReader(backend, 2400);
+        Assert.AreEqual(((int?)80, (ulong?)1), reader.ReadPackageThermal(true, true));
+        status = (1UL << 31) | (30UL << 16);
+        Assert.AreEqual(((int?)70, (ulong?)0), reader.ReadPackageThermal(true, true));
+        CollectionAssert.AreEqual(new[] { CpuTelemetryReader.MSR_TEMPERATURE_TARGET,
+            CpuTelemetryReader.MSR_PACKAGE_THERM_STAT, CpuTelemetryReader.MSR_PACKAGE_THERM_STAT }, reads);
+    }
+
+    [TestMethod]
+    public void PackageThermal_MissingTemperatureTargetDoesNotSuppressThrottle()
+    {
+        var backend = new MockCpuDriverBackend();
+        backend.MsrRegisters[CpuTelemetryReader.MSR_PACKAGE_THERM_STAT] = 1;
+        using var reader = new CpuTelemetryReader(backend, 2400);
+        Assert.AreEqual(((int?)null, (ulong?)1), reader.ReadPackageThermal(true, true));
+
+        backend.MsrRegisters[CpuTelemetryReader.MSR_TEMPERATURE_TARGET] = 100UL << 16;
+        Assert.AreEqual(((int?)null, (ulong?)1), reader.ReadPackageThermal(true, true));
+    }
+
+    [TestMethod]
     public void TopologyClocks_KeepPCoreAndECoreSamplesSeparate()
     {
         int read = 0;

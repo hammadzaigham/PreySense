@@ -125,16 +125,22 @@ namespace PreySense.Frontend.Services
         }
 
         CpuTelemetrySnapshot? ITelemetrySources.ReadCpuUsage() => CpuUsageMonitor.GetSnapshot(aggregateOnly: true);
-        int? ITelemetrySources.ReadCpuTemperature()
+        int? ITelemetrySources.ReadCpuTemperature() => ReadCpuThermal(true, false).Temperature;
+
+        (int? Temperature, ulong? ThrottleReasons) ITelemetrySources.ReadCpuThermal(bool temperature, bool throttleReasons) =>
+            ReadCpuThermal(temperature, throttleReasons);
+
+        private (int? Temperature, ulong? ThrottleReasons) ReadCpuThermal(bool temperature, bool throttleReasons)
         {
-            // Prefer EC CTMP on verified Predator ERAM so Dashboard/overlay/Software fans
-            // follow the same sensor Firmware uses. Fall back to MSR package temperature.
-            return GetCycleEcThermal()?.CpuTempC
-                ?? PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackageTemperature();
+            int? ecTemp = temperature ? GetCycleEcThermal()?.CpuTempC : null;
+            var package = PreySense.Core.Hardware.CpuDriverRuntime.Telemetry
+                ?.ReadPackageThermal(temperature && !ecTemp.HasValue, throttleReasons) ?? default;
+            return (ecTemp ?? package.Temperature, package.ThrottleReasons);
         }
+
         float? ITelemetrySources.ReadCpuVoltage() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadCoreVoltageVid();
         float? ITelemetrySources.ReadCpuPower() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackagePowerWatts();
-        ulong? ITelemetrySources.ReadCpuThrottleReasons() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackageThrottleReasons();
+        ulong? ITelemetrySources.ReadCpuThrottleReasons() => ReadCpuThermal(false, true).ThrottleReasons;
         int? ITelemetrySources.ReadRamSpeed() => _memorySpeed.Value;
         string? ITelemetrySources.ReadDisplayGpuName() => DisplayManager.GetPrimaryDisplayGpuName();
         BatteryPowerReading? ITelemetrySources.ReadBatteryPower() => _batteryPowerReader.Read();
