@@ -8,7 +8,7 @@ internal readonly record struct NativeFanTableLayout(
     internal static NativeFanTableLayout Neo16S => new(NativeEcFanTableController.StageCount,
         NativeEcFanTableController.RecordSize, false, true, true, NativeEcFanTableController.WritableStageCount, true);
     internal static NativeFanTableLayout Compass => new(CompassFanReference.StageCount,
-        CompassFanReference.RecordSize, true, false, false, 0, false);
+        CompassFanReference.RecordSize, true, false, false, CompassFanReference.StageCount, true);
     internal static NativeFanTableLayout Emira => new(ZpcFanReference.StageCount,
         ZpcFanReference.RecordSize, null, true, true, 0, false);
 

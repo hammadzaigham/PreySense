@@ -6,6 +6,27 @@ using PreySense.Mode;
 
 namespace PreySense.Core.Diagnostics;
 
+public sealed record CompassFanSamplingCompleteness(
+    bool BaselineSamplingCompleted,
+    bool ModifiedSamplingCompleted,
+    bool RestoredSamplingCompleted);
+
+public sealed record CompassFanStageConsistency(
+    bool BaselineStageConsistent,
+    bool ModifiedStageConsistent,
+    bool RestoredStageConsistent,
+    bool PostRestorationStageChanged);
+
+public sealed record CompassFanDiagnosticVerdict(
+    string WriteOutcome,
+    bool WriteAccepted,
+    bool ReadbackVerified,
+    bool MutationPersisted,
+    string RpmResponse,
+    CompassFanSamplingCompleteness SamplingCompleteness,
+    CompassFanStageConsistency StageConsistency,
+    bool ExactRestoration);
+
 public static class CompassFanValidation
 {
     private const ushort Chip = 0x5570;
@@ -23,6 +44,9 @@ public static class CompassFanValidation
         var snapshots = new List<object>();
         var failures = new List<string>();
         bool writeAttempted = false;
+        bool baselineSampled = false;
+        bool restoredSampled = false;
+        bool postRestorationStageChanged = false;
         int? prewriteCpuRpm = null;
         var modifiedCpuRpms = new List<int>();
         string journalPath = Path.ChangeExtension(reportPath, ".recovery.json");
@@ -38,18 +62,40 @@ public static class CompassFanValidation
         {
             result = new(false, false, false, $"Diagnostic could not complete: {ex.Message}");
         }
-        bool mutationAttempted = recoverFrom is null && writeAttempted;
-        string writeOutcome = recoverFrom is not null ? "recovery"
-            : result.WriteVerified ? "readback-verified"
-            : mutationAttempted ? "attempted-unverified" : "not-attempted";
-        string rpmResponse = result.SamplingCompleted && prewriteCpuRpm is int baselineRpm &&
-            modifiedCpuRpms.Count >= 2 && modifiedCpuRpms[^1] >= baselineRpm + 50 &&
-            modifiedCpuRpms[^2] >= baselineRpm + 50
-                ? "rise-observed" : "inconclusive";
+        var verdict = EvaluateVerdict(
+            isRecovery: recoverFrom is not null,
+            writeAttempted: writeAttempted,
+            writeAccepted: result.WriteAccepted,
+            readbackVerified: result.WriteVerified,
+            mutationPersisted: result.SamplingCompleted,
+            baselineSamplingCompleted: baselineSampled,
+            modifiedSamplingCompleted: result.SamplingCompleted,
+            restoredSamplingCompleted: restoredSampled,
+            baselineStageConsistent: baselineSampled,
+            modifiedStageConsistent: result.SamplingCompleted,
+            restoredStageConsistent: !postRestorationStageChanged,
+            postRestorationStageChanged: postRestorationStageChanged,
+            exactRestoration: result.Restored,
+            baselineRpm: prewriteCpuRpm,
+            modifiedCpuRpms: modifiedCpuRpms);
         report.WriteLine(JsonSerializer.Serialize(new
         {
-            signature, writeOutcome, writeAttempted, mutationPersisted = result.SamplingCompleted,
-            rpmResponse, result, samples, writes, snapshots, failures
+            signature,
+            writeOutcome = verdict.WriteOutcome,
+            writeAttempted,
+            writeAccepted = verdict.WriteAccepted,
+            readbackVerified = verdict.ReadbackVerified,
+            mutationPersisted = verdict.MutationPersisted,
+            rpmResponse = verdict.RpmResponse,
+            exactRestoration = verdict.ExactRestoration,
+            samplingCompleteness = verdict.SamplingCompleteness,
+            stageConsistency = verdict.StageConsistency,
+            verdict,
+            result,
+            samples,
+            writes,
+            snapshots,
+            failures
         },
             new JsonSerializerOptions { WriteIndented = true }));
         report.Flush();
@@ -60,7 +106,7 @@ public static class CompassFanValidation
         CompassFanProbeTransaction.Result Execute()
         {
             if (!CompassFanReference.Matches(signature))
-                return new(false, false, false, "Requires PHN16-71 BIOS V1.20 / EC 1.05.");
+                return new(false, false, false, "Requires Predator PHN16-71 with verified ZGRJ EC firmware (1.05).");
             if (OtherControllersRunning())
                 return new(false, false, false, "Another fan-control application is running.");
 
@@ -124,8 +170,10 @@ public static class CompassFanValidation
                     return Fail($"{phase}: missing or out-of-range temperature.");
                 if (cpuRpm is null or <= 0 or >= 10000 || gpuRpm is null or < 0 or >= 10000)
                     return Fail($"{phase}: missing or out-of-range tachometer reading.");
+                if (phase == "baseline") baselineSampled = true;
                 if (phase == "prewrite") prewriteCpuRpm = cpuRpm;
                 if (phase == "modified") modifiedCpuRpms.Add(cpuRpm.Value);
+                if (phase == "restored") restoredSampled = true;
                 return true;
             }
 
@@ -180,7 +228,21 @@ public static class CompassFanValidation
             }
 
             if (recoverFrom is null)
-                return CompassFanProbeTransaction.Run(ReadCoherent, Write, Observe);
+            {
+                var runResult = CompassFanProbeTransaction.Run(ReadCoherent, Write, Observe);
+                if (runResult.Restored && ReadCoherent() is { } postRestore)
+                {
+                    if (postRestore.CpuStage != CpuStage)
+                        postRestorationStageChanged = true;
+                    else
+                        Sample("restored");
+                }
+                else if (runResult.Restored)
+                {
+                    postRestorationStageChanged = true;
+                }
+                return runResult;
+            }
 
             try
             {
@@ -206,6 +268,56 @@ public static class CompassFanValidation
                 return new(false, false, false, $"Could not read the recovery journal: {ex.Message}");
             }
         }
+    }
+
+    public static CompassFanDiagnosticVerdict EvaluateVerdict(
+        bool isRecovery,
+        bool writeAttempted,
+        bool writeAccepted,
+        bool readbackVerified,
+        bool mutationPersisted,
+        bool baselineSamplingCompleted,
+        bool modifiedSamplingCompleted,
+        bool restoredSamplingCompleted,
+        bool baselineStageConsistent,
+        bool modifiedStageConsistent,
+        bool restoredStageConsistent,
+        bool postRestorationStageChanged,
+        bool exactRestoration,
+        int? baselineRpm,
+        IReadOnlyList<int> modifiedCpuRpms)
+    {
+        bool mutationAttempted = !isRecovery && writeAttempted;
+        string writeOutcome = isRecovery ? "recovery"
+            : readbackVerified ? "readback-verified"
+            : mutationAttempted ? "attempted-unverified" : "not-attempted";
+
+        // Evaluate physical RPM response strictly from the preceding valid baseline & modified windows
+        // so a post-restoration stage shift cannot invalidate an observed RPM response.
+        bool riseObserved = readbackVerified && mutationPersisted && modifiedSamplingCompleted &&
+            baselineRpm is int baseRpm &&
+            modifiedCpuRpms.Count >= 2 &&
+            modifiedCpuRpms[^1] >= baseRpm + 50 &&
+            modifiedCpuRpms[^2] >= baseRpm + 50;
+
+        string rpmResponse = riseObserved ? "rise-observed" : "inconclusive";
+
+        return new CompassFanDiagnosticVerdict(
+            WriteOutcome: writeOutcome,
+            WriteAccepted: writeAccepted,
+            ReadbackVerified: readbackVerified,
+            MutationPersisted: mutationPersisted,
+            RpmResponse: rpmResponse,
+            SamplingCompleteness: new CompassFanSamplingCompleteness(
+                baselineSamplingCompleted,
+                modifiedSamplingCompleted,
+                restoredSamplingCompleted),
+            StageConsistency: new CompassFanStageConsistency(
+                baselineStageConsistent,
+                modifiedStageConsistent,
+                restoredStageConsistent,
+                postRestorationStageChanged),
+            ExactRestoration: exactRestoration);
     }
 
     internal static int? SelectTemperature(int wmi, int? ec)

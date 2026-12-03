@@ -10,6 +10,29 @@ public sealed record FanHardwareCapabilities
 {
     public const string Phn16s71Model = "Predator PHN16S-71";
     public const string Phn16s71EcVersion = "1.08";
+    public const string Phn1671Model = "Predator PHN16-71";
+    public const string Phn1671EcVersion = "1.05";
+
+    /// <summary>PHN16-71 ZGRJ EC 1.05 live research (Issue #91, 2026-12-03).</summary>
+    public static FanHardwareCapabilities Phn1671Ec105 { get; } = new()
+    {
+        Model = Phn1671Model,
+        EcVersion = Phn1671EcVersion,
+        MaxCpuRpm = CompassFanReference.MaxDefensibleCpuRpm,
+        MaxGpuRpm = CompassFanReference.MaxDefensibleGpuRpm,
+        MinContinuousCpuRpm = CompassFanReference.MinNonZeroFactoryCpuRpm,
+        MinContinuousGpuRpm = CompassFanReference.MinFactoryGpuRpm,
+        ZeroRpmSupported = false,
+        BelowFactorySupported = true,
+        AbsoluteRpmSupported = true,
+        HybridAbsoluteSoftwareSupported = false,
+        FirmwareTableSupported = true,
+        DirectEcBoostSupported = false,
+        Notes =
+            "ZGRJ 11-stage (0..10) 10-byte native EC fan table at 0x0800..0x086D (132-byte snapshot preserves 22 trailing bytes). " +
+            "Independent CPU/GPU stage indices, big-endian 16-bit RPM targets, no ZBJ-KQ filter flag, no Stage 11 custom ceiling. " +
+            "Stage 0 factory CPU target is 0 RPM; continuous zero-RPM stop/restart on both fans remains unverified."
+    };
 
     /// <summary>PHN16S-71 ZBJ-KQ EC 1.08 live research (2026-12-01).</summary>
     public static FanHardwareCapabilities Phn16s71Ec108 { get; } = new()
@@ -74,6 +97,8 @@ public sealed record FanHardwareCapabilities
         if (identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
             identity.EcVersion.Trim().Equals(Phn16s71EcVersion, StringComparison.Ordinal))
             return Phn16s71Ec108;
+        if (CompassFanReference.Matches(identity))
+            return Phn1671Ec105;
         return null;
     }
 

@@ -126,28 +126,48 @@ public class CompassFanReferenceTests
     [TestMethod]
     [DataRow("Predator PHN16-71", "V1.20", "1.05", true)]
     [DataRow("PHN16-71", "1.20", "1.5", true)]
+    [DataRow("Predator PHN16-71", "V1.18", "1.05", true)]
+    [DataRow("Predator PHN16-71", null, "1.05", true)]
     [DataRow("Predator PHN16S-71", "V1.20", "1.05", false)]
-    [DataRow("Predator PHN16-71", "V1.18", "1.05", false)]
+    [DataRow("Predator PHN16-71", "V1.20", "1.08", false)]
     [DataRow("Predator PHN16-71", "V1.20", null, false)]
     [DataRow("Predator PHN16-71S", "V1.20", "1.05", false)]
-    public void PreviewMatchesExactIdentityWithoutEnablingControl(string model, string bios, string? ec, bool expected)
+    public void FirmwareFamilyQualificationMatchesPhn1671ZgrjEcWithoutExactBiosGate(
+        string model, string? bios, string? ec, bool expected)
     {
         var identity = new FanReferenceIdentity(model, bios, ec);
         Assert.AreEqual(expected, CompassFanReference.Matches(identity));
         Assert.IsFalse(FanReferenceResolver.Resolve(identity).HasVerifiedReference);
-        Assert.IsNull(FanHardwareCapabilities.TryGetVerified(identity));
-        Assert.AreEqual(FanControlAuthority.None, FanControlAuthority.Resolve(identity));
+        if (expected)
+        {
+            var caps = FanHardwareCapabilities.TryGetVerified(identity);
+            Assert.IsNotNull(caps);
+            Assert.IsTrue(caps.FirmwareTableSupported);
+            Assert.IsTrue(caps.AbsoluteRpmSupported);
+            Assert.IsTrue(caps.BelowFactorySupported);
+            var auth = FanControlAuthority.Resolve(identity);
+            Assert.IsTrue(auth.HasCompleteControl);
+        }
+        else
+        {
+            Assert.IsNull(FanHardwareCapabilities.TryGetVerified(identity));
+            Assert.AreEqual(FanControlAuthority.None, FanControlAuthority.Resolve(identity));
+        }
     }
 
     [TestMethod]
-    public void OfflineCompassLayoutHasNoWritableBoundariesOrTerminalCeiling()
+    public void CompassLayoutSupportsElevenEditableStagesWithoutFilterOrTerminalCeiling()
     {
         var layout = NativeFanTableLayout.Compass;
         Assert.AreEqual(110, layout.RecordCount * layout.RecordSize);
+        Assert.AreEqual(11, layout.RecordCount);
+        Assert.AreEqual(10, layout.RecordSize);
         Assert.IsTrue(layout.IndependentStages);
         Assert.IsFalse(layout.HasStageFilter);
         Assert.IsFalse(layout.HasTerminalCustomCeiling);
-        Assert.AreEqual(0, layout.EditableGraphBoundaries);
+        Assert.AreEqual(11, layout.WritableRecordCount);
+        Assert.IsTrue(layout.LeadInTargetEditable);
+        Assert.AreEqual(10, layout.EditableGraphBoundaries);
         Assert.AreEqual(10, NativeFanTableLayout.Neo16S.EditableGraphBoundaries);
         Assert.AreEqual(0, NativeFanTableLayout.Emira.EditableGraphBoundaries);
     }
