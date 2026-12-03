@@ -32,6 +32,8 @@ No installer is required. Settings are stored in `preysense.json` beside the exe
 
 The built-in updater preserves your configuration when replacing the executable. GitHub displays the SHA-256 digest of each release asset for optional integrity verification.
 
+**Upgrading to v3.3.4:** v3.3.3 is the minimum supported upgrade baseline (SchemaVersion 4). If you use an older version, first install and run [v3.3.3](https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.3) to migrate your settings. Back up `preysense.json` before upgrading.
+
 > This README describes the current source tree. Check the [latest release notes](https://github.com/hammadzaigham/PreySense/releases/latest) for the features included in the downloadable build.
 
 ## Features
@@ -39,15 +41,15 @@ The built-in updater preserves your configuration when replacing the executable.
 ### Cooling
 
 - **Auto, Max and Custom** fan control, with live CPU/GPU temperatures and RPM readings.
-- **Software curves:** linear interpolation, CPU and GPU temperature views of a shared cooling profile, up to ten cooling points, configurable hysteresis and fan speed decrease delay.
-- **Firmware curves:** stepped cooling controlled by the embedded controller (EC), without requiring a software curve follower. The Advanced Stage Editor exposes individual temperature thresholds, RPM targets and transition delays.
+- **Software curves:** linear interpolation, CPU and GPU temperature views of a shared cooling profile, additional distinct temperature points without an artificial ten-point limit, configurable hysteresis and fan speed decrease delay.
+- **Firmware curves:** stepped cooling controlled by the embedded controller (EC), without requiring a software curve follower. The Advanced Stage Editor exposes individual temperature thresholds, RPM targets and transition delays, including independently editable Stage 11 ceilings on verified PHN16S-71 firmware.
 - **Absolute RPM control** on verified EC hardware, including below-factory speeds and zero-RPM operation where supported. Factory references and Reset are available.
 - **WMI fallback:** simple CPU/GPU boost sliders on compatible systems without verified EC curve control. CoolBoost is available only when supported by firmware.
 
 ### Performance and hardware
 
 - Five performance modes: Eco, Quiet, Balanced, Performance and Turbo, with availability determined by the power source and hardware.
-- CPU boost and CPU/GPU power tuning; AC adapter power presets on supported firmware.
+- CPU boost and CPU/GPU power tuning, including precise PL1/PL2 sliders; AC adapter power presets on supported firmware.
 - GPU mode switching, display refresh rate and automatic 60 Hz on battery, where supported.
 - Battery charge limit and USB power-off charging controls.
 - Hardware Diagnostics with EC/WMI readback and sanitized Markdown export.
@@ -61,7 +63,7 @@ The built-in updater preserves your configuration when replacing the executable.
 ### Gaming and monitoring
 
 - Import games from Steam, Epic Games, GOG and Xbox; scan folders or add standalone games.
-- A controller-friendly Game Launcher, portrait artwork, favorites and search.
+- A controller-friendly Game Launcher, portrait artwork, favorites, search and recently played ordering.
 - Automatic game profiles with performance, power and fan overrides, followed by restoration of previous settings when the session ends.
 - A customizable, native always-on-top performance overlay with selectable metrics, graphs and FPS.
 
@@ -75,7 +77,7 @@ The screenshots below are from earlier builds; current controls and layouts may 
 
 | Games | Game Launcher | Game Tuning |
 | :---: | :---: | :---: |
-| <img src="pics/v3.3.1/Games.png" alt="Game library" width="260"> | <img src="pics/v3.3.1/Game-Launcher.png" alt="Game Launcher" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="Per-game tuning" width="260"> |
+| <img src="pics/v3.3.1/Games.png" alt="Game library" width="260"> | <img src="pics/v3.3.0/Game-Launcher.png" alt="Game Launcher displaying six games with cover artwork" width="260"> | <img src="pics/v3.3.1/Game-Tuning.png" alt="Per-game tuning" width="260"> |
 
 | Lighting | Hardware tuning | Hardware Diagnostics |
 | :---: | :---: | :---: |
@@ -106,6 +108,7 @@ PreySense detects the laptop model, BIOS and EC versions, hardware interfaces an
 | --- | --- |
 | **PHN16S-71 — ZBJ-KQ EC 1.08** | Primary development platform; absolute Software and Firmware fan control and direct EC paths verified on matching hardware. |
 | **PHN16-71 — BIOS V1.20 / ZGRJ EC 1.05** | Experimental support: read-only factory curves for Eco, Quiet, Balanced, Performance and Turbo, plus compatible WMI controls. Direct tachometer support still needs live comparison with WMI. Absolute RPM control and native firmware writes await hardware validation. |
+| **PH16-73 — BIOS V1.53 / ZPC EC 1.05** | Read-only factory fan previews and improved EC and lighting diagnostics. Native firmware writes remain subject to hardware validation. |
 | **Other Predator and Nitro models** | Capability-based support for compatible WMI, lighting, power and display interfaces. Full support is not assumed. |
 
 See the [community compatibility matrix](docs/hardware_wmi_and_services.md#community-compatibility-matrix) for detailed model reports and limitations.
