@@ -1939,4 +1939,13 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="GPU_Fan_Boost" xml:space="preserve">
     <value>GPU Fan Takviyesi</value>
   </data>
+  <data name="Fan_LeadIn_Label" xml:space="preserve">
+    <value>Başlangıç</value>
+  </data>
+  <data name="Native_Stage_LeadIn_Note" xml:space="preserve">
+    <value>İlk yükselme eşiğinin altında etkin olan başlangıç aşaması. Düşme eşikleri Aşama 0 için geçerli değildir.</value>
+  </data>
+  <data name="Native_Stage_Terminal_Note" xml:space="preserve">
+    <value>Son donanım yazılımı kaydı (Özel hız artırma tavanı). Donanım fan tavanlarını ve güvenlik davranışını korumak için kilitlidir.</value>
+  </data>
 </root>

@@ -9,6 +9,9 @@ public static class ZpcFanReference
     public const int StageCount = 11;
     public const int TableSizeBytes = RecordSize * StageCount;
     public const int SnapshotSizeBytes = 132;
+    public const int VerifiedTerminalCpuRpm = 6000;
+    public const int VerifiedTerminalGpuRpm = 6100;
+    public const ushort VariantSelectorAddress = 0x054E;
     public const string CapsuleSha256 = "7a563b8a69821cd8bf239fc31a4fd69e7ffbd09723158929d256827b626c56cd";
 
     public static bool Matches(FanReferenceIdentity? identity) =>
@@ -18,6 +21,33 @@ public static class ZpcFanReference
         identity.BiosVersion?.Trim() is { } bios &&
         (bios.Equals("V1.53", StringComparison.OrdinalIgnoreCase) || bios == "1.53") &&
         identity.EcVersion?.Trim() is "1.05" or "1.5";
+
+    /// <summary>
+    /// Maps a WMI performance mode to its live-verified ZPC <c>FANM</c> slot index.
+    /// Only Turbo (<c>0x05</c> -> <c>FANM 0</c>) is confirmed by live PH16-73 captures;
+    /// unverified modes return <see langword="false"/> instead of guessing from ROM slot order.
+    /// </summary>
+    public static bool TryGetVerifiedFanmForWmiMode(byte wmiMode, out byte fanm)
+    {
+        if (wmiMode == 0x05)
+        {
+            fanm = 0;
+            return true;
+        }
+        fanm = 0;
+        return false;
+    }
+
+    public static bool TryGetVerifiedFactoryTable(byte wmiMode, int variantBit, out ZpcFanTable? table, out byte fanm)
+    {
+        if (!TryGetVerifiedFanmForWmiMode(wmiMode, out fanm))
+        {
+            table = null;
+            return false;
+        }
+        table = GetFactoryTable(fanm, variantBit);
+        return true;
+    }
 
     /// <summary>Resolve the ROM slot from the ZPC loader inputs, not the WMI performance mode.</summary>
     public static int GetFactorySlot(byte fanm, int variantBit)
@@ -92,5 +122,11 @@ public sealed class ZpcFanTable
             targets.Add(gpu ? Stages[index + 1].GpuTargetRpm : Stages[index + 1].CpuTargetRpm);
         }
         return (temperatures.ToArray(), targets.ToArray(), gpu ? Stages[0].GpuTargetRpm : Stages[0].CpuTargetRpm);
+    }
+
+    public FactoryFanTable ToFactoryFanTable(string modeName, byte wmiMode, int variantBit, byte fanm)
+    {
+        int slot = ZpcFanReference.GetFactorySlot(fanm, variantBit);
+        return new FactoryFanTable(modeName, wmiMode, variantBit, fanm, 0x10148 + slot * ZpcFanReference.TableSizeBytes, Stages);
     }
 }

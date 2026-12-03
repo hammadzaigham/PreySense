@@ -322,7 +322,9 @@ public class FirmwareStageEditorTests
 
         var points = FanCurveWindow.NativePlot(stages, factory);
 
-        Assert.AreEqual(-1, points[0].Stage);
+        Assert.AreEqual(0, points[0].Stage);
+        Assert.AreEqual(-1, points[0].CpuTemperature);
+        Assert.IsTrue(points[0].IsLeadIn);
         Assert.AreEqual(1, points[1].Stage);
         Assert.AreEqual(58, points[1].CpuTemperature);
         Assert.AreEqual(51, points[1].EffectiveGpuTemperature);
@@ -468,10 +470,12 @@ public class FirmwareStageEditorTests
                 Assert.AreEqual(stages[1].GpuRiseC - 1, stages[0].GpuRiseC);
                 Assert.IsLessThanOrEqualTo(stages[0].GpuRiseC, stages[1].GpuFallC);
 
-                // 6. Protected/baseline stages (Stage == -1 or index >= stages.Count) cannot be dragged
-                var baselinePlot = FanCurveWindow.NativePlot(stages, table)[0];
-                Assert.AreEqual(-1, baselinePlot.Stage);
-                Assert.IsFalse(graph.BeginDragAt(graph.Position(baselinePlot, gpu: false)));
+                // 6. Lead-in (Stage == 0) is draggable vertically; protected terminal stages (index >= stages.Count) cannot be dragged
+                var leadInPlot = FanCurveWindow.NativePlot(stages, table)[0];
+                Assert.AreEqual(0, leadInPlot.Stage);
+                Assert.IsTrue(leadInPlot.IsLeadIn);
+                Assert.IsTrue(graph.BeginDragAt(graph.Position(leadInPlot, gpu: false)));
+                graph.EndDrag();
                 var protectedBefore = (stages[^1].CpuRiseC, stages[^1].GpuRiseC, stages[^1].CpuTargetRpm, stages[^1].GpuTargetRpm);
                 window.DragNativeStage(stages.Count, 99, gpu: false, stages[^1].CpuTargetRpm, stages[^1].GpuTargetRpm, 500);
                 Assert.AreEqual(protectedBefore, (stages[^1].CpuRiseC, stages[^1].GpuRiseC, stages[^1].CpuTargetRpm, stages[^1].GpuTargetRpm));

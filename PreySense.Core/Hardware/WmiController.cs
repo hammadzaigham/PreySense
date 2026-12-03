@@ -451,8 +451,8 @@ namespace PreySense.Helpers
                     int cpuTemp = includeTemperatures ? ReadSensor(ref obj, inParams, AcerWmi.Sensors.CpuTemperature) : -1;
                     // GPU temperature comes from NVIDIA; avoid the stale EC GPU sensor.
                     int gpuTemp = 0;
-                    int cpuRpm = readCpuRpm && obj != null ? RoundToNearest100(ReadSensor(ref obj, _cachedGetGamingSysInfoParams ??= obj.GetMethodParameters(AcerWmi.GamingMethods.GetSystemInfo), AcerWmi.Sensors.CpuFanRpm)) : -1;
-                    int gpuRpm = readGpuRpm && obj != null ? RoundToNearest100(ReadSensor(ref obj, _cachedGetGamingSysInfoParams ??= obj.GetMethodParameters(AcerWmi.GamingMethods.GetSystemInfo), AcerWmi.Sensors.GpuFanRpm)) : -1;
+                    int cpuRpm = readCpuRpm && obj != null ? ReadSensor(ref obj, _cachedGetGamingSysInfoParams ??= obj.GetMethodParameters(AcerWmi.GamingMethods.GetSystemInfo), AcerWmi.Sensors.CpuFanRpm) : -1;
+                    int gpuRpm = readGpuRpm && obj != null ? ReadSensor(ref obj, _cachedGetGamingSysInfoParams ??= obj.GetMethodParameters(AcerWmi.GamingMethods.GetSystemInfo), AcerWmi.Sensors.GpuFanRpm) : -1;
                     return new ThermalSnapshot(cpuTemp, gpuTemp, cpuRpm, gpuRpm);
                 }
                 catch
@@ -623,12 +623,10 @@ namespace PreySense.Helpers
             return false;
         }
 
-        private static int RoundToNearest100(int value) => value < 0 ? -1 : (int)(Math.Round(value / 100.0) * 100);
-
         public int CpuTemp => GetSensorReading(AcerWmi.Sensors.CpuTemperature);
         public int GpuTemp => GetSensorReading(AcerWmi.Sensors.GpuTemperature);
-        public int CpuFanRpm => RoundToNearest100(GetSensorReading(AcerWmi.Sensors.CpuFanRpm));
-        public int GpuFanRpm => RoundToNearest100(GetSensorReading(AcerWmi.Sensors.GpuFanRpm));
+        public int CpuFanRpm => GetSensorReading(AcerWmi.Sensors.CpuFanRpm);
+        public int GpuFanRpm => GetSensorReading(AcerWmi.Sensors.GpuFanRpm);
 
         public void ApplyOverlayScheme(int modeIndex)
         {

@@ -12,8 +12,10 @@ namespace PreySense.Frontend.Views;
 public partial class NativeEcStageEditorWindow : Window
 {
     private readonly FactoryFanTable? _factory;
+    private readonly NativeFanTableLayout _layout;
     private readonly Func<int?> _activeStageProvider;
     private readonly List<NativeEcStageConfig> _stages;
+    private readonly int _editableStageCount;
     private readonly DispatcherTimer? _activeStageTimer;
     private int? _lastActiveStage;
     private bool _loading;
@@ -23,12 +25,35 @@ public partial class NativeEcStageEditorWindow : Window
     public NativeEcStageEditorWindow(
         IEnumerable<NativeEcStageConfig> stages,
         FactoryFanTable? factory,
-        Func<int?>? activeStageProvider = null)
+        Func<int?>? activeStageProvider = null,
+        NativeFanTableLayout? layout = null)
     {
         InitializeComponent();
         _factory = factory;
+        _layout = layout ?? NativeFanTableLayout.Neo16S;
         _activeStageProvider = activeStageProvider ?? (() => null);
         _stages = stages.Select(s => s.Copy()).ToList();
+        _editableStageCount = _stages.Count;
+        // Include the hardware terminal record (e.g., Stage 11 Custom boost ceiling) for read-only visibility
+        // even when _profile.NativeStages stores only the writable stages (0..10).
+        if (factory is not null && _stages.Count < factory.Stages.Count)
+        {
+            for (int i = _stages.Count; i < factory.Stages.Count; i++)
+            {
+                var fs = factory.Stages[i];
+                _stages.Add(new NativeEcStageConfig
+                {
+                    CpuRiseC = fs.CpuRiseC,
+                    CpuFallC = fs.CpuFallC,
+                    GpuRiseC = fs.GpuRiseC,
+                    GpuFallC = fs.GpuFallC,
+                    CpuTargetRpm = fs.CpuTargetRpm,
+                    GpuTargetRpm = fs.GpuTargetRpm,
+                    TransitionCounter = fs.TransitionCounterRaw,
+                    FilterEnabled = fs.FilterFlagRaw != 0
+                });
+            }
+        }
         if (activeStageProvider is not null)
         {
             _activeStageTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
@@ -99,10 +124,26 @@ public partial class NativeEcStageEditorWindow : Window
         _loading = false;
     }
 
+    private NativeStageFieldPermissions GetPermissions(int index)
+    {
+        if (index >= 0 && index < _layout.RecordCount)
+            return _layout.GetStagePermissions(index);
+        return _layout.TerminalPermissions;
+    }
+
+    private static bool IsEditable(NativeFieldAccess access) => access == NativeFieldAccess.Editable;
+
+    private static void SetFieldEditable(Controls.SettingValueRow row, bool editable)
+    {
+        row.IsEnabled = editable;
+        row.IsValueEnabled = editable;
+    }
+
     private void PopulateFields(int index)
     {
         if (index < 0 || index >= _stages.Count) return;
         var s = _stages[index];
+        var permissions = GetPermissions(index);
         int baseMaxCpu = _factory?.MaxCpuRpm ?? 6800;
         int baseMaxGpu = _factory?.MaxGpuRpm ?? 6400;
         int maxCpu = Math.Max(baseMaxCpu, s.CpuTargetRpm);
@@ -118,6 +159,29 @@ public partial class NativeEcStageEditorWindow : Window
         int delaySeconds = DecodeDelaySeconds(s.TransitionCounter);
         NativeTransitionDelaySlider.Value = delaySeconds;
         NativeTransitionDelayText.Text = FormatDelaySeconds(delaySeconds);
+
+        SetFieldEditable(NativeCpuRiseRow, IsEditable(permissions.CpuRise));
+        SetFieldEditable(NativeCpuFallRow, IsEditable(permissions.CpuFall));
+        SetFieldEditable(NativeGpuRiseRow, IsEditable(permissions.GpuRise));
+        SetFieldEditable(NativeGpuFallRow, IsEditable(permissions.GpuFall));
+        SetFieldEditable(NativeCpuRpmRow, IsEditable(permissions.CpuTargetRpm));
+        SetFieldEditable(NativeGpuRpmRow, IsEditable(permissions.GpuTargetRpm));
+        NativeTransitionDelaySlider.IsEnabled = IsEditable(permissions.TransitionCounter);
+
+        if (NativeStageRoleNote is not null)
+        {
+            var role = index >= 0 && index < _layout.RecordCount
+                ? _layout.GetStageRole(index)
+                : NativeStageRole.Terminal;
+            string? note = role switch
+            {
+                NativeStageRole.LeadIn => LocalizationService.Get("Native_Stage_LeadIn_Note"),
+                NativeStageRole.Terminal => LocalizationService.Get("Native_Stage_Terminal_Note"),
+                _ => null
+            };
+            NativeStageRoleNote.Text = note ?? string.Empty;
+            NativeStageRoleNote.Visibility = string.IsNullOrEmpty(note) ? Visibility.Collapsed : Visibility.Visible;
+        }
     }
 
     private static string FormatDelaySeconds(int seconds) =>
@@ -136,14 +200,22 @@ public partial class NativeEcStageEditorWindow : Window
         if (_loading || NativeStageList.SelectedIndex < 0) return;
         int idx = NativeStageList.SelectedIndex;
         var s = _stages[idx];
+        var permissions = GetPermissions(idx);
         int previousCpuRise = s.CpuRiseC;
-        s.CpuRiseC = Math.Clamp((int)Math.Round(NativeCpuRiseRow.Value), 0, 127);
-        s.CpuFallC = Math.Clamp((int)Math.Round(NativeCpuFallRow.Value), 0, 127);
-        s.GpuRiseC = Math.Clamp((int)Math.Round(NativeGpuRiseRow.Value), 0, 127);
-        s.GpuFallC = Math.Clamp((int)Math.Round(NativeGpuFallRow.Value), 0, 127);
-        s.CpuTargetRpm = (int)Math.Round(NativeCpuRpmRow.Value);
-        s.GpuTargetRpm = (int)Math.Round(NativeGpuRpmRow.Value);
-        s.TransitionCounter = EncodeDelayCounter((int)Math.Round(NativeTransitionDelaySlider.Value));
+        if (IsEditable(permissions.CpuRise))
+            s.CpuRiseC = Math.Clamp((int)Math.Round(NativeCpuRiseRow.Value), 0, 127);
+        if (IsEditable(permissions.CpuFall))
+            s.CpuFallC = Math.Clamp((int)Math.Round(NativeCpuFallRow.Value), 0, 127);
+        if (IsEditable(permissions.GpuRise))
+            s.GpuRiseC = Math.Clamp((int)Math.Round(NativeGpuRiseRow.Value), 0, 127);
+        if (IsEditable(permissions.GpuFall))
+            s.GpuFallC = Math.Clamp((int)Math.Round(NativeGpuFallRow.Value), 0, 127);
+        if (IsEditable(permissions.CpuTargetRpm))
+            s.CpuTargetRpm = (int)Math.Round(NativeCpuRpmRow.Value);
+        if (IsEditable(permissions.GpuTargetRpm))
+            s.GpuTargetRpm = (int)Math.Round(NativeGpuRpmRow.Value);
+        if (IsEditable(permissions.TransitionCounter))
+            s.TransitionCounter = EncodeDelayCounter((int)Math.Round(NativeTransitionDelaySlider.Value));
         if (s.CpuRiseC != previousCpuRise) AlignStageFilter(idx);
         RefreshStageList(idx);
     }
@@ -160,7 +232,9 @@ public partial class NativeEcStageEditorWindow : Window
         int seconds = Math.Clamp((int)Math.Round(e.NewValue), 0, 254);
         UpdateTransitionDelayPreview(seconds);
         if (_loading || NativeStageList is null || NativeStageList.SelectedIndex < 0) return;
-        _stages[NativeStageList.SelectedIndex].TransitionCounter = EncodeDelayCounter(seconds);
+        int idx = NativeStageList.SelectedIndex;
+        if (!IsEditable(GetPermissions(idx).TransitionCounter)) return;
+        _stages[idx].TransitionCounter = EncodeDelayCounter(seconds);
     }
 
     private void UpdateTransitionDelayPreview(int seconds)
@@ -197,7 +271,7 @@ public partial class NativeEcStageEditorWindow : Window
         NativeGpuFallRow.CommitText();
         NativeCpuRpmRow.CommitText();
         NativeGpuRpmRow.CommitText();
-        SavedStages = _stages.Select(s => s.Copy()).ToList();
+        SavedStages = _stages.Take(_editableStageCount).Select(s => s.Copy()).ToList();
         DialogResult = true;
     }
 }

@@ -46,6 +46,22 @@ public sealed record EcDiagnosticsSnapshot(
     EcPowerInletTelemetry? PowerInlet = null);
 
 /// <summary>
+/// Strictly read-only ACTP diagnostic probe for Predator ZPC EC platforms (e.g. PH16-73 / Emira_ARX).
+/// Captures live ERAM ACTP raw code, boot/policy wattage (XRAM 0x012E), charger staging (XRAM 0x05DE),
+/// and EUBC power-inlet status without decoding unverified wattage tables or enabling writes.
+/// </summary>
+public sealed record ReadOnlyActpDiagnosticSnapshot(
+    string ModelId,
+    string PlatformName,
+    ulong ActpPhysicalAddress,
+    byte? RawActpCode,
+    int? BootPolicyAdapterWatts,
+    int? ChargerInputCurrentRegister,
+    EcPowerInletTelemetry? PowerInlet,
+    bool IsWritable,
+    string Status);
+
+/// <summary>
 /// Coherent Direct EC thermal/fan snapshot from verified Predator ERAM.
 /// Prefer this over repeated Acer <c>GetGamingSysInfo</c> WMI polls.
 /// </summary>
@@ -116,9 +132,106 @@ public static class EcDiagnosticsReader
         if (!memory.ReadPhysicalByte(eramBase + EramActpOffset, out byte code))
             return (null, null);
 
-        // Compass exposes the same ACPI field, but its preset-to-watts mapping remains unverified.
-        bool isCompass = model is not null && AdapterPowerLimitService.MatchesModelToken(model, "PHN16-71");
-        return (code, isCompass ? null : DecodeAdapterWattageFromActp(code));
+        // Only decode ACTP -> watts on models with a verified Quanta ACTP preset table (e.g. PHN16S-71).
+        // Unverified Predator platforms (e.g. PHN16-71 Compass, PH16-73 Emira_ARX / ZPC EC 1.05)
+        // preserve the raw ACTP byte without asserting PHN16S-71 wattage semantics.
+        bool verifiedDecode = AdapterPowerLimitService.HasVerifiedQuantaActpDecode(model);
+        return (code, verifiedDecode ? DecodeAdapterWattageFromActp(code) : null);
+    }
+
+    /// <summary>
+    /// Strictly read-only ZPC ACTP diagnostic probe for models with a registered
+    /// <see cref="ReadOnlyActpDiagnosticProfile"/> (e.g. Predator PH16-73 / Emira_ARX).
+    /// Reports live ERAM ACTP raw code, XRAM boot policy (0x012E), charger staging (0x05DE),
+    /// and EUBC inlet status without decoding unverified wattage tables or enabling writes.
+    /// </summary>
+    public static bool TryReadZpcActpDiagnostic(
+        PreySenseDriverBackend? backend,
+        string? model,
+        out ReadOnlyActpDiagnosticSnapshot snapshot)
+    {
+        if (backend is null || !backend.IsInitialized)
+        {
+            snapshot = null!;
+            return false;
+        }
+
+        return TryReadZpcActpDiagnostic(
+            backend,
+            model,
+            readXramBe16: addr =>
+            {
+                byte[] buf = new byte[2];
+                return backend.TryReadIteEcXramBytes(addr, buf, out _)
+                    ? (true, (ushort)((buf[0] << 8) | buf[1]))
+                    : (false, (ushort)0);
+            },
+            readXramLe16: addr =>
+            {
+                byte[] buf = new byte[2];
+                return backend.TryReadIteEcXramBytes(addr, buf, out _)
+                    ? (true, (ushort)(buf[0] | (buf[1] << 8)))
+                    : (false, (ushort)0);
+            },
+            out snapshot);
+    }
+
+    public static bool TryReadZpcActpDiagnostic(
+        IPhysicalMemoryByteAccess? memory,
+        string? model,
+        Func<ushort, (bool Ok, ushort Value)>? readXramBe16,
+        Func<ushort, (bool Ok, ushort Value)>? readXramLe16,
+        out ReadOnlyActpDiagnosticSnapshot snapshot)
+    {
+        snapshot = null!;
+        if (memory is null ||
+            !AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile(model, out var profile) ||
+            !TryResolveVerifiedPredatorEramBase(memory, model, out ulong eramBase, out _))
+        {
+            return false;
+        }
+
+        ulong actpAddress = eramBase + EramActpOffset;
+        byte? rawActp = memory.ReadPhysicalByte(actpAddress, out byte code) ? code : null;
+
+        int? bootPolicyWatts = null;
+        if (readXramBe16 is not null)
+        {
+            var (ok, val) = readXramBe16(profile.BootPolicyWattageXramAddress);
+            if (ok && val is > 0 and <= 1000)
+                bootPolicyWatts = val;
+        }
+
+        int? chargerStaging = null;
+        if (readXramLe16 is not null)
+        {
+            var (ok, val) = readXramLe16(profile.ChargerInputCurrentXramAddress);
+            if (ok)
+                chargerStaging = val;
+        }
+
+        EcPowerInletTelemetry? inlet = TryReadPowerInletTelemetry(memory, model, out var parsedInlet)
+            ? parsedInlet
+            : null;
+
+        string actpText = rawActp is byte rc ? $"0x{rc:X2} (unverified decode)" : "unread";
+        string bootText = bootPolicyWatts is int bw ? $"{bw} W" : "unread";
+        string chargerText = chargerStaging is int cs ? $"{cs}" : "unread";
+        string inletText = inlet is { Supported: true } supportedInlet
+            ? EcPowerInletTelemetrySelection.FormatInletLabel(supportedInlet.Inlet, supportedInlet.Contract)
+            : "unavailable";
+
+        snapshot = new ReadOnlyActpDiagnosticSnapshot(
+            ModelId: profile.ModelId,
+            PlatformName: profile.PlatformName,
+            ActpPhysicalAddress: actpAddress,
+            RawActpCode: rawActp,
+            BootPolicyAdapterWatts: bootPolicyWatts,
+            ChargerInputCurrentRegister: chargerStaging,
+            PowerInlet: inlet,
+            IsWritable: false,
+            Status: $"Read-only ({profile.PlatformName}): ACTP@0x{actpAddress:X8}={actpText}, boot policy 0x{profile.BootPolicyWattageXramAddress:X4}={bootText}, charger 0x{profile.ChargerInputCurrentXramAddress:X4}={chargerText}, inlet={inletText}; writes disabled.");
+        return true;
     }
 
     /// <summary>
@@ -160,6 +273,14 @@ public static class EcDiagnosticsReader
         {
             eramBase = Phn16s71EramBase;
             evidence = "PHN16S-71 model hint + catalog ERAM 0xFE800500 with Predator signature";
+            return true;
+        }
+
+        if (AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile(model, out var roProfile) &&
+            AcerErm4Table.HasPredatorSignature(memory, roProfile.EramBaseAddress - 0x100UL))
+        {
+            eramBase = roProfile.EramBaseAddress;
+            evidence = $"{roProfile.ModelId} read-only diagnostic hint + catalog ERAM 0x{roProfile.EramBaseAddress:X8} with Predator signature";
             return true;
         }
 

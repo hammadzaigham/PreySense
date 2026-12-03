@@ -19,9 +19,18 @@ namespace PreySense
     public sealed class EnekRgbClient : IDisposable
     {
         private const byte ReportId = 0xA4;
+        private const byte AttributeReportId = 0xA1;
+        private const ushort ExpectedUsagePage = 0xFF5A;
         private const byte TargetKeyboard = 0x21;
         private const byte TargetCoverLogo = 0x83;
         private const int ExpectedReportLength = 11;
+
+        internal sealed record EnekCollectionCandidate(
+            string Path,
+            ushort UsagePage,
+            int FeatureReportByteLength,
+            bool HasReportA4,
+            IReadOnlySet<byte>? AdvertisedTargets);
 
         // ENEK5130 hardware effect IDs (confirmed reverse-engineered)
         private const byte EffectStatic = 0x02;
@@ -39,6 +48,7 @@ namespace PreySense
         private readonly byte[] _featureBuffer = new byte[ExpectedReportLength];
         private readonly Func<byte, byte, byte, byte, byte, bool> _sendStaticZone;
         private SafeFileHandle? _deviceHandle;
+        private IReadOnlySet<byte>? _advertisedTargets;
         private bool _isDisposed;
         private long _nextEnumerateTicks;
         private bool _forceEnumerate;
@@ -88,14 +98,15 @@ namespace PreySense
 
             try
             {
-                string? path = FindEnekDevicePath();
+                var matched = FindCompatibleEnekDevice();
+                string? path = matched?.Path;
                 if (string.IsNullOrEmpty(path))
                 {
                     _nextEnumerateTicks = now + EnumerateBackoffTicks;
                     if (!_loggedMissing)
                     {
                         _loggedMissing = true;
-                        AppLogger.Log("EnekRgbClient: ENEK5130 device not detected on system.");
+                        AppLogger.Log("EnekRgbClient: no compatible ENEK5130 FF5A/0xA4 keyboard/logo HID collection detected.");
                     }
                     return false;
                 }
@@ -119,9 +130,10 @@ namespace PreySense
                 if (!handle.IsInvalid)
                 {
                     _deviceHandle = handle;
+                    _advertisedTargets = matched?.AdvertisedTargets;
                     _loggedMissing = false;
                     _nextEnumerateTicks = 0;
-                    AppLogger.Log($"EnekRgbClient: connected to ENEK5130 HID keyboard controller at '{path}'.");
+                    AppLogger.Log($"EnekRgbClient: connected to ENEK5130 HID lighting collection (UsagePage=0x{ExpectedUsagePage:X4}, FeatLen={ExpectedReportLength}).");
                     return true;
                 }
 
@@ -147,6 +159,7 @@ namespace PreySense
             }
             catch { }
             _deviceHandle = null;
+            _advertisedTargets = null;
             _forceEnumerate = true;
             _nextEnumerateTicks = 0;
         }
@@ -289,6 +302,9 @@ namespace PreySense
                     return false;
             }
 
+            if (!IsTargetSupported(_advertisedTargets, target))
+                return false;
+
             byte[] packet = _featureBuffer;
             packet[0] = ReportId;
             packet[1] = target;
@@ -375,9 +391,102 @@ namespace PreySense
             return result;
         }
 
-        private static string? FindEnekDevicePath()
+        internal static bool IsTargetSupported(IReadOnlySet<byte>? advertisedTargets, byte target)
         {
-            return EnumerateAllHidPaths().FirstOrDefault(p => p.Contains("ENEK5130", StringComparison.OrdinalIgnoreCase));
+            if (advertisedTargets is null || advertisedTargets.Count == 0)
+                return true;
+            return advertisedTargets.Contains(target);
+        }
+
+        internal static EnekCollectionCandidate? SelectCompatibleCollection(IEnumerable<EnekCollectionCandidate> candidates)
+        {
+            foreach (var candidate in candidates)
+            {
+                if (candidate.UsagePage != ExpectedUsagePage)
+                    continue;
+                if (candidate.FeatureReportByteLength != ExpectedReportLength)
+                    continue;
+                if (!candidate.HasReportA4)
+                    continue;
+                if (candidate.AdvertisedTargets is { Count: > 0 } &&
+                    !candidate.AdvertisedTargets.Contains(TargetKeyboard) &&
+                    !candidate.AdvertisedTargets.Contains(TargetCoverLogo))
+                    continue;
+
+                return candidate;
+            }
+            return null;
+        }
+
+        private static EnekCollectionCandidate? FindCompatibleEnekDevice()
+        {
+            var candidates = new List<EnekCollectionCandidate>();
+            foreach (string path in EnumerateAllHidPaths())
+            {
+                if (!path.Contains("ENEK5130", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                try
+                {
+                    using var handle = CreateFile(path, 0, 3, IntPtr.Zero, 3, 0, IntPtr.Zero);
+                    if (handle.IsInvalid || !HidD_GetPreparsedData(handle, out IntPtr pp))
+                        continue;
+
+                    try
+                    {
+                        var caps = new byte[64];
+                        if (HidP_GetCaps(pp, caps) < 0)
+                            continue;
+
+                        ushort usagePage = BitConverter.ToUInt16(caps, 2);
+                        int featureLength = BitConverter.ToUInt16(caps, 8);
+                        ushort valueCapsCount = BitConverter.ToUInt16(caps, 60);
+
+                        bool hasA1 = false;
+                        bool hasA4 = false;
+                        if (valueCapsCount is > 0 and <= 256)
+                        {
+                            ushort count = valueCapsCount;
+                            var valueCaps = new byte[count * 72];
+                            if (HidP_GetValueCaps(2, valueCaps, ref count, pp) >= 0)
+                            {
+                                for (int i = 0; i < count; i++)
+                                {
+                                    int offset = i * 72;
+                                    if (BitConverter.ToUInt16(valueCaps, offset) != ExpectedUsagePage)
+                                        continue;
+                                    byte reportId = valueCaps[offset + 2];
+                                    if (reportId == AttributeReportId) hasA1 = true;
+                                    else if (reportId == ReportId) hasA4 = true;
+                                }
+                            }
+                        }
+
+                        IReadOnlySet<byte>? advertisedTargets = null;
+                        if (usagePage == ExpectedUsagePage && featureLength >= 2 && featureLength <= 4096 && hasA1)
+                        {
+                            var attrReport = new byte[featureLength];
+                            attrReport[0] = AttributeReportId;
+                            if (HidD_GetFeature(handle, attrReport, attrReport.Length))
+                            {
+                                advertisedTargets = PreySense.Rgb.AcerHidLightingCapabilities.ParseAttributeReport(attrReport);
+                            }
+                        }
+
+                        candidates.Add(new EnekCollectionCandidate(path, usagePage, featureLength, hasA4, advertisedTargets));
+                    }
+                    finally
+                    {
+                        HidD_FreePreparsedData(pp);
+                    }
+                }
+                catch
+                {
+                    // Skip unreadable collections.
+                }
+            }
+
+            return SelectCompatibleCollection(candidates);
         }
 
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Auto)]
@@ -387,6 +496,21 @@ namespace PreySense
 
         [DllImport("hid.dll", SetLastError = true)]
         private static extern bool HidD_SetFeature(SafeFileHandle HidDeviceObject, byte[] lpReportBuffer, int ReportBufferLength);
+
+        [DllImport("hid.dll", SetLastError = true)]
+        private static extern bool HidD_GetFeature(SafeFileHandle HidDeviceObject, [In, Out] byte[] lpReportBuffer, int ReportBufferLength);
+
+        [DllImport("hid.dll", SetLastError = true)]
+        private static extern bool HidD_GetPreparsedData(SafeFileHandle HidDeviceObject, out IntPtr PreparsedData);
+
+        [DllImport("hid.dll", SetLastError = true)]
+        private static extern bool HidD_FreePreparsedData(IntPtr PreparsedData);
+
+        [DllImport("hid.dll", SetLastError = true)]
+        private static extern int HidP_GetCaps(IntPtr PreparsedData, [Out] byte[] Capabilities);
+
+        [DllImport("hid.dll", SetLastError = true)]
+        private static extern int HidP_GetValueCaps(int ReportType, [Out] byte[] ValueCaps, ref ushort ValueCapsLength, IntPtr PreparsedData);
 
         [DllImport("hid.dll", SetLastError = true)]
         private static extern void HidD_GetHidGuid(out Guid HidGuid);

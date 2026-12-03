@@ -127,7 +127,7 @@ public sealed class HardwareDiagnosticsService
             EvaluateEmbeddedController(hasGamingWmi, context),
             EvaluateCpuBoostAndPowerLimits(driverInfo, cpuBoostAvailable, context),
             EvaluateGpuPowerLimit(hasNvidia, nvidiaPowerState, context),
-            EvaluateAcAdapterPowerLimit(adapterProfile, driverInfo, context),
+            EvaluateAcAdapterPowerLimit(model, adapterProfile, driverInfo, context),
             EvaluateFanControl(hasGamingWmi, context),
             EvaluateKeyboardLighting(context),
             EvaluateBatteryChargeLimit(hasBatteryWmi, batteryLimitPercent, context),
@@ -141,7 +141,7 @@ public sealed class HardwareDiagnosticsService
         var cpuPowerSection = BuildCpuPowerSection(driverInfo, cpuBoostAvailable, boostPolicyName, msrLimits, mmioLimits, ecSnap, context);
         var gpuDisplaySection = BuildGpuDisplaySection(hasNvidia, nvidiaPowerState, ecSnap, gpuDisplayDetails, context);
         var fansThermalSection = BuildFansThermalSection(ecSnap, telemetryBackend, context);
-        var batteryAcSection = BuildBatteryAcSection(adapterProfile, batteryLimitPercent, batteryHealth, ecSnap, platformMsr, context);
+        var batteryAcSection = BuildBatteryAcSection(model, adapterProfile, batteryLimitPercent, batteryHealth, ecSnap, platformMsr, context);
         var lightingEcSection = BuildLightingEcSection(ecFwVersion, ecProfile, ecSnap, ecHidKbd, context);
 
         return new HardwareDiagnosticsReport(
@@ -314,6 +314,7 @@ public sealed class HardwareDiagnosticsService
     }
 
     private static BatteryAcDiagnosticsSection BuildBatteryAcSection(
+        string model,
         AdapterPowerLimitProfile? adapterProfile,
         int batteryLimitPercent,
         (int? DesignMwh, int? FullChargeMwh, int? CycleCount) batteryHealth,
@@ -331,6 +332,8 @@ public sealed class HardwareDiagnosticsService
         string? usbContract = null;
         bool? barrelWritable = null;
         string? barrelStatus = null;
+        bool hasReadOnlyActpProfile = AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile(model, out var roActpProfile);
+
         if (ec.PowerInlet is { Supported: true } inlet)
         {
             inletLabel = EcPowerInletTelemetrySelection.FormatInletLabel(inlet.Inlet, inlet.Contract);
@@ -340,15 +343,39 @@ public sealed class HardwareDiagnosticsService
                 usbContract = c.IsValid
                     ? $"Port {c.ActivePort}: {c.VoltageVolts:0.##} V / {c.CurrentAmps:0.###} A / {c.NegotiatedWatts} W negotiated contract (not instantaneous draw)"
                     : $"Invalid / unavailable ({c.InvalidReason ?? "inconsistent"})";
+            }
+        }
+
+        if (adapterProfile is null)
+        {
+            barrelWritable = false;
+            bool usbCActive = ec.PowerInlet is { Supported: true, Inlet: PowerInletKind.UsbCPd };
+            if (hasReadOnlyActpProfile)
+            {
+                barrelStatus = usbCActive
+                    ? $"Read-only {roActpProfile.PlatformName} ACTP diagnostics only (no verified writable profile); USB-C PD active"
+                    : $"Read-only {roActpProfile.PlatformName} ACTP diagnostics only (no verified writable profile)";
+            }
+            else
+            {
+                barrelStatus = usbCActive
+                    ? "No verified ACTP / ProjectHook profile for this model (read-only); USB-C PD active"
+                    : "No verified ACTP / ProjectHook profile for this model (read-only)";
+            }
+        }
+        else if (ec.PowerInlet is { Supported: true } verifiedInlet)
+        {
+            if (verifiedInlet.Inlet == PowerInletKind.UsbCPd)
+            {
                 barrelWritable = false;
                 barrelStatus = "ACTP barrel preset not applied while USB-C is active; configured barrel preference preserved";
             }
-            else if (inlet.Inlet == PowerInletKind.Barrel)
+            else if (verifiedInlet.Inlet == PowerInletKind.Barrel)
             {
                 barrelWritable = true;
                 barrelStatus = "Barrel ACTP preset may be applied";
             }
-            else if (inlet.Inlet == PowerInletKind.Battery)
+            else if (verifiedInlet.Inlet == PowerInletKind.Battery)
             {
                 barrelWritable = true;
                 barrelStatus = "On battery; barrel ACTP write still gated by capability checks";
@@ -531,13 +558,22 @@ public sealed class HardwareDiagnosticsService
     }
 
     private static DiagnosticCapabilityItem EvaluateAcAdapterPowerLimit(
+        string model,
         AdapterPowerLimitProfile? profile,
         (bool IsInitialized, bool ServiceRunning, string Status, string? Error) driverInfo,
         DiagnosticHardwareContext? context)
     {
         if (profile is null)
+        {
+            if (AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile(model, out var roProfile))
+            {
+                return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Unsupported,
+                    $"Read-only diagnostics only ({roProfile.PlatformName}, {roProfile.RegisterName} @ 0x{roProfile.ActpPhysicalAddress:X8}, boot policy 0x{roProfile.BootPolicyWattageXramAddress:X4}, charger 0x{roProfile.ChargerInputCurrentXramAddress:X4}); ACTP wattage table and writes remain unverified");
+            }
+
             return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Unsupported,
                 "No verified Quanta ACTP / Compal ProjectHook firmware profile (model is a hint; family expansion needs community probe evidence)");
+        }
 
         string profileDetail =
             $"{profile.PlatformName} ({profile.RegisterName} @ 0x{profile.PhysicalAddress:X8}); EC preset register only — electrical draw / PSYS not verified";
@@ -846,7 +882,12 @@ public sealed class HardwareDiagnosticsService
             sb.AppendLine($"| USB-C Negotiated Contract | {EscapeMarkdownCell(bat.UsbCContractSummary ?? "—")} |");
             sb.AppendLine($"| Factory / Configured Barrel Adapter Limit | {FmtWatts(bat.FactoryAdapterWatts)} / {FmtWatts(bat.ConfiguredAdapterLimitWatts)} |");
             sb.AppendLine($"| Barrel ACTP Preset Writable | {(bat.BarrelAdapterPresetWritable is bool bw ? (bw ? "Yes" : "No") : "—")} ({EscapeMarkdownCell(bat.BarrelAdapterPresetStatus ?? "—")}) |");
-            sb.AppendLine($"| EC ACTP Class / Fw Barrel Label (0x012E boot/policy; not live ACTP) | {(bat.EcActpPowerClassWatts is int aw ? $"{aw} W" : "—")} ({(bat.RawActpCode is byte rc ? $"0x{rc:X2}" : "—")}) / {FmtWatts(bat.FirmwareCalculatedAdapterWatts)} |");
+            string actpClassText = bat.EcActpPowerClassWatts is int aw
+                ? $"{aw} W"
+                : bat.RawActpCode is not null
+                    ? "Unverified decode"
+                    : "—";
+            sb.AppendLine($"| EC ACTP Class / Fw Barrel Label (0x012E boot/policy; not live ACTP) | {actpClassText} ({(bat.RawActpCode is byte rc ? $"0x{rc:X2}" : "—")}) / {FmtWatts(bat.FirmwareCalculatedAdapterWatts)} |");
             sb.AppendLine($"| Charger InputCurrent staging (0x05DE) | {(bat.ChargerInputCurrentRegister is int ic ? $"{ic} (firmware table units; not proven wall amps)" : "—")} |");
             sb.AppendLine($"| EC-Requested CPU PL1 / PL2 | {FmtWattsD(bat.EcRequestedPl1Watts)} / {FmtWattsD(bat.EcRequestedPl2Watts)} |");
             static string FmtPeciStaging(int? raw) =>

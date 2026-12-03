@@ -1939,4 +1939,13 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="GPU_Fan_Boost" xml:space="preserve">
     <value>Renfort du ventilateur GPU</value>
   </data>
+  <data name="Fan_LeadIn_Label" xml:space="preserve">
+    <value>Initial</value>
+  </data>
+  <data name="Native_Stage_LeadIn_Note" xml:space="preserve">
+    <value>Palier initial actif sous le premier seuil de montée. Les seuils de descente ne s'appliquent pas au palier 0.</value>
+  </data>
+  <data name="Native_Stage_Terminal_Note" xml:space="preserve">
+    <value>Enregistrement terminal du micrologiciel (plafond de boost personnalisé). Protégé pour préserver les limites et la sécurité matérielle.</value>
+  </data>
 </root>

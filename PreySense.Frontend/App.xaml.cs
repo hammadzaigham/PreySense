@@ -93,6 +93,14 @@ namespace PreySense.Frontend
                     return;
                 }
 
+                if (Services.ExperimentalBuild.IsEnabled &&
+                    Core.Diagnostics.ZpcFanValidation.TryHandleCliArgs(e.Args, out int zpcExitCode))
+                {
+                    ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    Shutdown(zpcExitCode);
+                    return;
+                }
+
                 if (Services.TuningCommand.IsCliInvocation(e.Args))
                 {
                     ShutdownMode = ShutdownMode.OnExplicitShutdown;

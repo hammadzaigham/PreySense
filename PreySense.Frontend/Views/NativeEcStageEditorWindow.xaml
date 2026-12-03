@@ -164,6 +164,12 @@
                             </DataTemplate>
                         </ListBox.ItemTemplate>
                     </ListBox>
+                    <TextBlock x:Name="NativeStageRoleNote"
+                               Style="{StaticResource OriginalStatusTextStyle}"
+                               TextWrapping="Wrap"
+                               Margin="2,0,2,8"
+                               Visibility="Collapsed"
+                               AutomationProperties.AutomationId="Fans.NativeStageRoleNote"/>
                     <UniformGrid Columns="2">
                         <controls:SettingValueRow x:Name="NativeCpuRiseRow" Title="{loc:Translate Native_Cpu_Rise}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30" Margin="0,0,8,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeCpuRiseRow"/>
                         <controls:SettingValueRow x:Name="NativeGpuRiseRow" Title="{loc:Translate Native_Gpu_Rise}" Minimum="0" Maximum="127" Unit="°C" UnitWidth="30" Margin="8,0,0,4" CommitOnTextChanged="False" ValueCommitted="NativeStageField_Committed" AutomationProperties.AutomationId="Fans.NativeGpuRiseRow"/>
