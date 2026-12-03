@@ -33,5 +33,15 @@ public class CompassFanCaptureTests
         CollectionAssert.AreEqual(bundled.ToArray(), stages.ToArray());
         Assert.AreEqual(cpuMax, stages.Max(stage => stage.CpuTargetRpm));
         Assert.AreEqual(gpuMax, stages.Max(stage => stage.GpuTargetRpm));
+        if (mode != 0x04) return;
+
+        Assert.IsTrue(CompassFanReference.TryPlanPerformanceCpuProbe(capture, (byte)mode, 5,
+            out ushort address, out byte original, out byte proposed));
+        Assert.AreEqual((ushort)0x0839, address);
+        Assert.AreEqual((byte)0x92, original);
+        Assert.AreEqual((byte)0xC4, proposed);
+        Assert.IsFalse(CompassFanReference.TryPlanPerformanceCpuProbe(capture, (byte)mode, 10, out _, out _, out _));
+        capture[address - 0x0800] = proposed;
+        Assert.IsFalse(CompassFanReference.TryPlanPerformanceCpuProbe(capture, (byte)mode, 5, out _, out _, out _));
     }
 }

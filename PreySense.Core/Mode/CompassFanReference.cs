@@ -31,6 +31,33 @@ public static class CompassFanReference
     public static (int[] Temperatures, int[] Targets, int LeadIn) GetRisingCurveForMode(byte mode, bool gpu) =>
         GetRisingCurve(FactorySlotForMode(mode), gpu);
 
+    // An offline plan only. Keep the high byte fixed so a staged two-byte update is unnecessary.
+    internal static bool TryPlanPerformanceCpuProbe(ReadOnlySpan<byte> baseline, byte mode,
+        int cpuStage, out ushort address, out byte original, out byte proposed)
+    {
+        address = 0;
+        original = proposed = 0;
+        const int stage = 5;
+        const int lowByteOffset = stage * RecordSize + 7;
+        if (mode != 0x04 || cpuStage != stage || baseline.Length != 132 ||
+            baseline[TableSizeBytes..].IndexOfAnyExcept((byte)0) >= 0)
+            return false;
+        try
+        {
+            if (!DecodeTable(baseline[..TableSizeBytes]).SequenceEqual(Tables[FactorySlotForMode(mode)]))
+                return false;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+
+        address = 0x0800 + lowByteOffset;
+        original = baseline[lowByteOffset];
+        proposed = 0xC4; // 2450 (0x0992) to 2500 (0x09C4) RPM.
+        return true;
+    }
+
     public static bool Matches(FanReferenceIdentity? identity) =>
         identity?.Model?.Trim() is { } model &&
         (model.Equals("Predator PHN16-71", StringComparison.OrdinalIgnoreCase) ||

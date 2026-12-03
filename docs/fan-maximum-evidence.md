@@ -34,3 +34,11 @@ The opt-in EC Probe test exercises the existing OEM percentage contract, with be
 | PHN16-71 stage 10 | Highest normal stage. Performance has a 77 °C GPU falling threshold, so editing this record can affect retreat. Whether any field can be written safely depends on ownership, exact reload and emergency behavior. |
 
 A stage with no meaningful outgoing transition can still have fields worth exposing in the Advanced Stage Editor. Graph point counts alone cannot describe those permissions.
+
+## Single-byte PHN16-71 validation candidate
+
+The ZGRJ CPU feedback routine at image offset 0x10780 calls the stage lookup at 0x1087E. The lookup reads the CPU stage index at XRAM 0x0555 and multiplies by the 10-byte record size. The CPU target reader uses XRAM 0x0800 plus that record offset plus 6, and loads both target bytes.
+
+For Performance mode on the matching PHN16-71 V1.20 / ZGRJ 1.05, a candidate is CPU stage 5's low byte at XRAM 0x0839. Its exact factory field is 09 92 (2,450 RPM). Replacing 92 with C4 requests 2,500 RPM while retaining the high byte, all thresholds, and every other record. The proposed target remains below the next CPU stage's 2,700 RPM. The offline fixture verifies the exact complete 132-byte baseline and rejects the wrong active stage or an already modified snapshot. Live consent, model/chip verification, serial access, thermal sampling, and recovery are separate requirements for the diagnostic executor.
+
+Restoration must verify that the current mode and full table still match either the captured original or the exact single-byte mutation. A mode change can replace the table, so restoring a saved byte from the old mode into a new mode is unsafe. Confirm recovery against the complete fresh baseline when the starting mode still owns the table.
