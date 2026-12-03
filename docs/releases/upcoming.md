@@ -2,7 +2,7 @@
 
 ## Published
 
-- [v3.3.4 — Advanced Fan Control, CPU Tuning & Performance Improvements](https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.4) is the current published baseline. The release tag and assets remain immutable.
+- [v3.3.4.3 — Fan Curve & Telemetry Refinements](https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.4.3) is the current published baseline. The release tag and assets remain immutable.
 
 ## Maintenance priorities
 

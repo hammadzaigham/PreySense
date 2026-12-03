@@ -69,9 +69,13 @@ The built-in updater preserves your configuration when replacing the executable.
 
 The screenshots below are from earlier builds; current controls and layouts may differ.
 
-| Software fan control | Firmware fan control | Advanced Stage Editor |
-| :---: | :---: | :---: |
-| <img src="pics/v3.3.4.2/Fans-Software.png" alt="Software fan curve editor" width="260"> | <img src="pics/v3.3.4.2/Fans-Firmware.png" alt="Firmware fan curve editor" width="260"> | <img src="pics/v3.3.4.2/Fans-Advanced-Stage-Editor.png" alt="Advanced firmware stage editor" width="260"> |
+| Software factory defaults | Software custom curve |
+| :---: | :---: |
+| <img src="pics/v3.3.4.3/Fans-Software.png" alt="Factory-derived linear Software fan curve" width="260"> | <img src="pics/v3.3.4.3/Fans-Software-Custom.png" alt="Customized linear Software fan curve" width="260"> |
+
+| Firmware fan control | Advanced Stage Editor |
+| :---: | :---: |
+| <img src="pics/v3.3.4.3/Fans-Firmware.png" alt="Modified stepped Firmware fan curve" width="260"> | <img src="pics/v3.3.4.3/Fans-Advanced-Stage-Editor.png" alt="Advanced firmware stage editor with factory values" width="260"> |
 
 | Games | Game Launcher | Game Tuning |
 | :---: | :---: | :---: |

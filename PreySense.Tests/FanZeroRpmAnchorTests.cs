@@ -633,6 +633,56 @@ public sealed class FanZeroRpmAnchorTests
         }
     }
 
+    [TestMethod]
+    [TestCategory("UI")]
+    public void AbsoluteSoftwareGraphEditsOnlySelectedFanTarget()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            EnsureFrontendResources();
+            var hw = DispatchProxy.Create<IHardwareService, NoOpHardwareProxy>();
+            ((NoOpHardwareProxy)(object)hw).AbsoluteSoftware = true;
+            using var vm = new MainViewModel(hw);
+            SetField(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(new("Predator PHN16S-71", "V1.28", "1.08")));
+            Assert.IsTrue(vm.IsSoftwareHybridAbsoluteSupported);
+            var window = new FanCurveWindow { DataContext = vm };
+            try
+            {
+                var table = vm.TryGetFactoryFanTable(1)!;
+                var profile = FanCurveProfile.CreateDefault(1, table);
+                profile.ControlMode = FanControlMode.Custom;
+                profile.SoftwareCoolingPoints =
+                [
+                    new() { CpuTempC = 40, GpuTempC = 35, CpuTargetRpm = 1800, GpuTargetRpm = 1850 },
+                    new() { CpuTempC = 80, GpuTempC = 75, CpuTargetRpm = 3600, GpuTargetRpm = 3600 }
+                ];
+                SetField(window, "_mode", (byte)1);
+                SetField(window, "_profile", profile);
+                SetField(window, "_loading", true);
+                ((RadioButton)window.FindName("CustomOption")!).IsChecked = true;
+                SetField(window, "_loading", false);
+                InvokePrivate(window, "SyncCurve");
+
+                var curve = (WpfFanCurveControl)window.FindName("Curve")!;
+                Assert.AreEqual(3600, curve.Values[1]);
+                curve.SelectedIndex = 1;
+                curve.SetPointValue(1, 2400);
+                InvokePrivate(window, "OnCurveEdited");
+                Assert.AreEqual(2400, profile.SoftwareCoolingPoints[1].CpuTargetRpm);
+                Assert.AreEqual(3600, profile.SoftwareCoolingPoints[1].GpuTargetRpm);
+                Assert.AreEqual(2400, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, 80, false, table, true));
+                var tabs = (LabeledTabSwitcher)window.FindName("FanTabs")!;
+                tabs.SelectedIndex = 1;
+                InvokePrivate(window, "FanTab_Changed", tabs, new RoutedEventArgs());
+                Assert.AreEqual(1850, curve.Values[0]);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
+
     private static void SetField(object target, string name, object? value) =>
         target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(target, value);
 
@@ -641,9 +691,12 @@ public sealed class FanZeroRpmAnchorTests
 
     private class NoOpHardwareProxy : DispatchProxy
     {
+        public bool AbsoluteSoftware { get; set; }
+
         protected override object? Invoke(MethodInfo? targetMethod, object?[]? args)
         {
             if (targetMethod is null || targetMethod.ReturnType == typeof(void)) return null;
+            if (targetMethod.Name is "get_IsNativeFanTableSupported" or "get_IsDirectEcBoostSupported") return AbsoluteSoftware;
             if (targetMethod.ReturnType == typeof(Task)) return Task.CompletedTask;
             if (targetMethod.ReturnType.IsGenericType && targetMethod.ReturnType.GetGenericTypeDefinition() == typeof(Task<>))
             {

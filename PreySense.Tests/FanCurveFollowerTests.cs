@@ -8,6 +8,46 @@ namespace PreySense.Tests;
 public class FanCurveFollowerTests
 {
     [TestMethod]
+    public void SoftwareCpuTemperatureUsesElapsedTimeAndBypassesSmoothingAtSafetyThreshold()
+    {
+        var filter = new SoftwareCpuTempFilter();
+
+        Assert.AreEqual(40, filter.Update(40, 1000));
+        Assert.AreEqual(59, filter.Update(70, 4000));
+        Assert.AreEqual(59, filter.Update(null, 4100));
+        Assert.AreEqual(90, filter.Update(90, 4200));
+
+        filter.Reset();
+        Assert.AreEqual(48, filter.Update(48, 4300));
+    }
+
+    [TestMethod]
+    public void SharedRpmProgressInterpolatesBothTargetsAndDelaysDecreases()
+    {
+        var table = FactoryFanReference.GetTable(1);
+        var profile = new FanCurveProfile
+        {
+            HysteresisCelsius = 3,
+            DecreaseDelaySeconds = 2,
+            SoftwareCoolingPoints =
+            [
+                new() { CpuTempC = 40, GpuTempC = 30, CpuTargetRpm = 1800, GpuTargetRpm = 1850 },
+                new() { CpuTempC = 80, GpuTempC = 70, CpuTargetRpm = 3600, GpuTargetRpm = 3600 }
+            ]
+        };
+        var follower = new FanCurveFollower();
+        int cpuHalf = table.EstimateAbsoluteBoostPercent(2700);
+        int gpuHalf = table.EstimateAbsoluteBoostPercent(2725, true);
+        Assert.AreEqual(1800, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, 40, false, table, true));
+        Assert.AreEqual(1850, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, 30, true, table, true));
+        Assert.AreEqual((cpuHalf, gpuHalf, 1), follower.EvaluateProfile(45, 50, profile, table, 1000, true));
+        Assert.AreEqual((cpuHalf, gpuHalf, 1), follower.EvaluateProfile(45, 49, profile, table, 2000, true));
+        Assert.AreEqual((cpuHalf, gpuHalf, 1), follower.EvaluateProfile(40, 30, profile, table, 3000, true));
+        Assert.AreEqual((table.EstimateAbsoluteBoostPercent(1800), table.EstimateAbsoluteBoostPercent(1850, true), 1),
+            follower.EvaluateProfile(40, 30, profile, table, 5000, true));
+    }
+
+    [TestMethod]
     public void SharedDemandUsesBothLinearCurvesAndDelaysOnlyTheSharedDecrease()
     {
         var profile = new FanCurveProfile

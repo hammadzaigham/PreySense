@@ -390,6 +390,18 @@ public partial class FanCurveWindow : Window
             ? NativeLevelForTarget(target, table.MaxRpm(_gpu))
             : table.EstimateBoostPercentAtTemperature(temperature, target, _gpu);
 
+    private int BoundSoftwareRpm(FactoryFanTable table, int rpm, bool gpu)
+    {
+        var capabilities = VerifiedFanCapabilities;
+        int maxRpm = capabilities?.SelectableMaxRpm(gpu) is > 0 and var limit ? limit : table.MaxRpm(gpu);
+        return Math.Clamp(rpm, capabilities?.SelectableMinRpm(gpu) ?? 0, maxRpm);
+    }
+
+    private int SoftwarePointTarget(SoftwareCoolingPoint point, FactoryFanTable? table, bool gpu) =>
+        UseSoftwareHybridAbsolute && table is not null && point.TargetRpm(gpu) is int rpm
+            ? BoundSoftwareRpm(table, rpm, gpu)
+            : SoftwareGraphTarget(table, point.Temperature(gpu), point.CoolingPercent, gpu, UseSoftwareHybridAbsolute);
+
     private void SyncCurve()
     {
         int previousIndex = Curve.SelectedIndex;
@@ -398,8 +410,7 @@ public partial class FanCurveWindow : Window
         bool gpu = _gpu;
         _softwarePoints = _profile.SoftwareCoolingPoints ?? _profile.CreateSoftwareCoolingDraft(table, absolute);
         _temperatureLabels = _softwarePoints.Select(point => SoftwareTemperature(point, _gpu)).ToArray();
-        _graphValues = _softwarePoints.Select((point, index) =>
-            SoftwareGraphTarget(table, _temperatureLabels[index], point.CoolingPercent, gpu, absolute)).ToArray();
+        _graphValues = _softwarePoints.Select(point => SoftwarePointTarget(point, table, _gpu)).ToArray();
         Curve.UseRpmMode = table is not null;
         Curve.RenderAbsoluteRpm = absolute;
         Curve.RestrictBelowFactory = false;
@@ -452,7 +463,20 @@ public partial class FanCurveWindow : Window
         int previousTemperature = SoftwareTemperature(point, _gpu);
         int temperature = _temperatureLabels[index];
         var table = ActiveFactoryTable;
-        int previousTarget = SoftwareGraphTarget(table, previousTemperature, point.CoolingPercent, _gpu, UseSoftwareHybridAbsolute);
+        int previousTarget = SoftwarePointTarget(point, table, _gpu);
+        if (UseSoftwareHybridAbsolute && table is not null && point.TargetRpm(_gpu).HasValue)
+        {
+            int target = BoundSoftwareRpm(table, _graphValues[index], _gpu);
+            if (temperature == previousTemperature && target == previousTarget) return;
+            SetSoftwareTemperature(point, _gpu, temperature);
+            if (target != previousTarget)
+            {
+                if (_gpu) point.GpuTargetRpm = target;
+                else point.CpuTargetRpm = target;
+            }
+            FinishSoftwareEdit();
+            return;
+        }
         int nextLevel = _graphValues[index] != previousTarget
             ? SoftwareLevelFromGraph(table, temperature, _graphValues[index]) : point.CoolingPercent;
         if (temperature == previousTemperature && nextLevel == point.CoolingPercent) return;
@@ -481,12 +505,28 @@ public partial class FanCurveWindow : Window
         int right = after is null ? WpfFanCurveControl.MaxEditableCelsius + 1 : SoftwareTemperature(after, _gpu);
         double frac = right == left ? 0.0 : (temperature - left) / (double)(right - left);
         int other = Math.Clamp(Interpolate(otherMinimum, otherRight, frac), otherMinimum, otherMaximum);
-        _softwarePoints.Insert(index, new SoftwareCoolingPoint
+        var table = ActiveFactoryTable;
+        var point = new SoftwareCoolingPoint
         {
             CpuTempC = _gpu ? other : temperature,
-            GpuTempC = _gpu ? temperature : other,
-            CoolingPercent = SoftwareLevelFromGraph(ActiveFactoryTable, temperature, requestedValue)
-        });
+            GpuTempC = _gpu ? temperature : other
+        };
+        if (_softwarePoints[0].CpuTargetRpm.HasValue)
+        {
+            var preceding = before ?? after!;
+            var following = after ?? before!;
+            double otherFraction = before is null || after is null ? 0
+                : (other - before.Temperature(!_gpu)) / (double)(after.Temperature(!_gpu) - before.Temperature(!_gpu));
+            int otherTarget = Interpolate(preceding.TargetRpm(!_gpu)!.Value, following.TargetRpm(!_gpu)!.Value, otherFraction);
+            int target = UseSoftwareHybridAbsolute && table is not null
+                ? BoundSoftwareRpm(table, requestedValue, _gpu)
+                : preceding.TargetRpm(_gpu)!.Value;
+            point.CpuTargetRpm = _gpu ? otherTarget : target;
+            point.GpuTargetRpm = _gpu ? target : otherTarget;
+        }
+        if (!UseSoftwareHybridAbsolute || !point.CpuTargetRpm.HasValue)
+            point.CoolingPercent = SoftwareLevelFromGraph(table, temperature, requestedValue);
+        _softwarePoints.Insert(index, point);
         FinishSoftwareEdit();
         Curve.SelectedIndex = index;
     }
@@ -681,7 +721,7 @@ public partial class FanCurveWindow : Window
         }
         // Reset restores Acer factory EC curves for the active power profile / cooling variant,
         // preserving the inactive backend's configuration independently.
-        var defaultProfile = FanCurveProfile.CreateDefault(_mode, factory);
+        var defaultProfile = FanCurveProfile.CreateDefault(_mode, factory, VerifiedFanCapabilities);
         var updated = _profile.Copy();
         updated.ControlMode = _profile.ControlMode;
         updated.CustomMethod = _profile.CustomMethod;
@@ -703,7 +743,7 @@ public partial class FanCurveWindow : Window
         }
         else
         {
-            updated.SoftwareCoolingPoints = defaultProfile.SoftwareCoolingPoints;
+            updated.SoftwareCoolingPoints = null;
             updated.CpuPoints = defaultProfile.CpuPoints;
             updated.GpuPoints = defaultProfile.GpuPoints;
             updated.LeadInCpuBoostPercent = defaultProfile.LeadInCpuBoostPercent;

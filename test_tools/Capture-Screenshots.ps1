@@ -48,12 +48,12 @@ foreach ($entry in $Scenario) {
         if (-not $trimmed) { continue }
         switch -Regex ($trimmed) {
             '^All$' {
-                foreach ($s in @('Dashboard', 'Firmware', 'Software', 'AdvancedStageEditor', 'FanSettings', 'Tuning', 'Lighting', 'Games', 'GameConfig', 'OverlaySettings', 'AppSettings')) {
+                foreach ($s in @('Dashboard', 'Firmware', 'Software', 'SoftwareCustom', 'AdvancedStageEditor', 'FanSettings', 'Tuning', 'Lighting', 'Games', 'GameConfig', 'OverlaySettings', 'AppSettings')) {
                     if (-not $requested.Contains($s)) { $requested.Add($s) }
                 }
             }
             '^Fans$' {
-                foreach ($s in @('Firmware', 'Software', 'AdvancedStageEditor')) {
+                foreach ($s in @('Firmware', 'Software', 'SoftwareCustom', 'AdvancedStageEditor')) {
                     if (-not $requested.Contains($s)) { $requested.Add($s) }
                 }
             }
@@ -85,18 +85,22 @@ $fixtureExe = Join-Path $PSScriptRoot 'fixtures\DevGame.exe'
 function Write-IsolatedCaptureConfig {
     param(
         [int]$FanCustomMethod = 0,
-        [bool]$IncludeCustomNativeCurve = $true
+        [bool]$IncludeCustomNativeCurve = $true,
+        [bool]$IncludeCustomSoftwareCurve = $true
     )
 
     $balancedFans = [ordered]@{
         ControlMode = 2
-        SoftwareCoolingPoints = @(
-            [ordered]@{ CpuTempC = 45; GpuTempC = 45; CoolingPercent = 0 },
-            [ordered]@{ CpuTempC = 55; GpuTempC = 55; CoolingPercent = 22 },
-            [ordered]@{ CpuTempC = 65; GpuTempC = 65; CoolingPercent = 37 },
-            [ordered]@{ CpuTempC = 75; GpuTempC = 75; CoolingPercent = 51 },
-            [ordered]@{ CpuTempC = 85; GpuTempC = 85; CoolingPercent = 66 },
-            [ordered]@{ CpuTempC = 95; GpuTempC = 95; CoolingPercent = 88 }
+    }
+    if ($IncludeCustomSoftwareCurve) {
+        # Intentionally distinct from factory-derived defaults: quieter mid-range, then a steeper climb.
+        $balancedFans.SoftwareCoolingPoints = @(
+            [ordered]@{ CpuTempC = 40; GpuTempC = 38; CoolingPercent = 0; CpuTargetRpm = 0; GpuTargetRpm = 0 },
+            [ordered]@{ CpuTempC = 55; GpuTempC = 52; CoolingPercent = 0; CpuTargetRpm = 1200; GpuTargetRpm = 1100 },
+            [ordered]@{ CpuTempC = 68; GpuTempC = 64; CoolingPercent = 0; CpuTargetRpm = 2100; GpuTargetRpm = 1950 },
+            [ordered]@{ CpuTempC = 78; GpuTempC = 74; CoolingPercent = 0; CpuTargetRpm = 3600; GpuTargetRpm = 3300 },
+            [ordered]@{ CpuTempC = 88; GpuTempC = 84; CoolingPercent = 0; CpuTargetRpm = 5200; GpuTargetRpm = 4800 },
+            [ordered]@{ CpuTempC = 96; GpuTempC = 92; CoolingPercent = 0; CpuTargetRpm = 6800; GpuTargetRpm = 6400 }
         )
     }
     if ($IncludeCustomNativeCurve) {
@@ -238,6 +242,7 @@ $scenarioFileMap = @{
     Dashboard           = 'Dashboard.png'
     Firmware            = 'Fans-Firmware.png'
     Software            = 'Fans-Software.png'
+    SoftwareCustom      = 'Fans-Software-Custom.png'
     AdvancedStageEditor = 'Fans-Advanced-Stage-Editor.png'
     FanSettings         = 'Fans-Settings.png'
     Tuning              = 'Tuning.png'
@@ -262,6 +267,8 @@ try {
 
         if ($ProfileKind -eq 'FactoryNative') {
             Write-IsolatedCaptureConfig -FanCustomMethod 1 -IncludeCustomNativeCurve $false
+        } elseif ($ProfileKind -eq 'FactorySoftware') {
+            Write-IsolatedCaptureConfig -FanCustomMethod 0 -IncludeCustomNativeCurve $false -IncludeCustomSoftwareCurve $false
         } elseif ($ProfileKind -eq 'CustomFirmware') {
             Write-IsolatedCaptureConfig -FanCustomMethod 1 -IncludeCustomNativeCurve $true
         } else {
@@ -294,6 +301,39 @@ try {
                         if ($customOpt.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$sel) -and -not $sel.Current.IsSelected) {
                             $sel.Select()
                             Start-Sleep -Milliseconds 250
+                        }
+                    }
+                    $fwOptDirect = Wait-ControlReady $fansHwnd 'Fans.NativeEcMethodOption' 400
+                    $needsMethodSwitch = $true
+                    if ($fwOptDirect) {
+                        $selCheck = $null
+                        if ($fwOptDirect.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$selCheck) -and $selCheck.Current.IsSelected) {
+                            $needsMethodSwitch = $false
+                        }
+                    }
+                    if ($needsMethodSwitch) {
+                        $expander = Wait-ControlReady $fansHwnd 'Fans.ExpanderSettings'
+                        if ($expander) {
+                            $ec = $null
+                            if ($expander.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$ec)) {
+                                if ($ec.Current.ExpandCollapseState -eq [System.Windows.Automation.ExpandCollapseState]::Collapsed) {
+                                    $ec.Expand()
+                                    Start-Sleep -Milliseconds 150
+                                }
+                            }
+                            $fwOpt = Wait-ControlReady $fansHwnd 'Fans.NativeEcMethodOption' 1500
+                            if (-not $fwOpt -or -not $fwOpt.Current.IsEnabled) {
+                                throw 'BLOCKED: Fans.NativeEcMethodOption is unavailable or disabled on this hardware/build.'
+                            }
+                            $sel = $null
+                            if ($fwOpt.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$sel) -and -not $sel.Current.IsSelected) {
+                                $sel.Select()
+                                Start-Sleep -Milliseconds 250
+                            }
+                            if ($ec -and $ec.Current.ExpandCollapseState -ne [System.Windows.Automation.ExpandCollapseState]::Collapsed) {
+                                $ec.Collapse()
+                                Start-Sleep -Milliseconds 200
+                            }
                         }
                     }
                     $advBtn = Wait-ControlReady $fansHwnd 'Fans.OpenNativeAdvancedButton' 6000
@@ -360,8 +400,9 @@ try {
                     $capInfo = (& "$PSScriptRoot\Capture-Window.ps1" @capArgs) | Select-Object -First 1
                     $null = Invoke-UiaTool @('-CloseWindow', 'Fans') $activePid
                 }
-                'Software' {
-                    Start-IsolatedSession 'CustomSoftware'
+                { $_ -in 'Software', 'SoftwareCustom' } {
+                    if ($sc -eq 'Software') { Start-IsolatedSession 'FactorySoftware' }
+                    else { Start-IsolatedSession 'CustomSoftware' }
                     $fansWin = Invoke-UiaTool @('-OpenWindow', 'Fans') $activePid | ConvertFrom-Json
                     $fansHwnd = [IntPtr]$fansWin.Hwnd
                     $customOpt = Wait-ControlReady $fansHwnd 'Fans.CustomOption'

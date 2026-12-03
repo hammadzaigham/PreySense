@@ -361,15 +361,18 @@ public partial class MainViewModel
         && GetVerifiedFanHardwareCapabilities() is { AbsoluteRpmSupported: true, HybridAbsoluteSoftwareSupported: true };
 
     public FanCurveProfile LoadFanProfile(byte mode) =>
-        FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
+        FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode), GetVerifiedFanHardwareCapabilities());
     public void SaveFanProfile(byte mode, FanCurveProfile profile)
     {
         FanCurveStorage.Save(mode, profile);
         DiagnosticMessage = $"{ProfileManager.ModeToProfileName(mode)} fan settings saved.";
     }
+    private readonly SoftwareCpuTempFilter _softwareCpuTempFilter = new();
+
     private void ResetFanFollower()
     {
         _fanFollower.Reset();
+        _softwareCpuTempFilter.Reset();
         _runningFanProfile = null;
         _nativeEcProfileApplied = false;
         _runningFanProfileMode = 0xFF;
@@ -394,7 +397,7 @@ public partial class MainViewModel
             if (_runningFanProfileMode != mode || _runningFanProfile == null)
             {
                 ResetFanFollower();
-                _runningFanProfile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
+                _runningFanProfile = LoadFanProfile(mode);
                 _runningFanProfileMode = mode;
                 _hw.InvalidateFanTargets();
             }
@@ -586,12 +589,13 @@ public partial class MainViewModel
             }
             int gpuTemp = telemetry.GpuTemp is > 0 and <= 125 ? telemetry.GpuTemp : 0;
             var factoryTable = _cachedHotPathFactoryTable;
+            long nowMs = Environment.TickCount64;
             var (cpu, gpu, _) = _fanFollower.EvaluateProfile(
-                telemetry.CpuTemp,
+                _softwareCpuTempFilter.Update(telemetry.CpuTemp, nowMs),
                 gpuTemp,
                 _runningFanProfile,
                 factoryTable,
-                Environment.TickCount64,
+                nowMs,
                 absoluteOfMaxRpm: softwareHybridAbsolute);
             _fanControllerState = FanControllerState.Following;
             if (_sentCpuFan == cpu && _sentGpuFan == gpu) return;
@@ -631,7 +635,7 @@ public partial class MainViewModel
                 UpdateFanDemand();
                 return;
             }
-            var profile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
+            var profile = LoadFanProfile(mode);
             var (gameActive, applyOverride, overrideMode) = GetActiveGameFanOverride();
             if (gameActive && applyOverride)
                 profile.ControlMode = overrideMode;

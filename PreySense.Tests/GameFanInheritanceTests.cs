@@ -61,6 +61,7 @@ public class GameFanInheritanceTests
         Set("_exclusiveGameSession", new GameSessionCoordinator());
         Set("_fanControlGate", new object());
         Set("_fanFollower", new FanCurveFollower());
+        Set("_softwareCpuTempFilter", new SoftwareCpuTempFilter());
         Set("_quickTuningEdits", new MainViewModel.QuickTuningChange());
         Set("_isHardwareTuningEnabled", true);
         Set("_pendingHardwareMode", (byte)0xFF);

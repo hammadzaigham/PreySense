@@ -468,6 +468,7 @@ public class FanHotPathLatencyTests
         SetField(vm, "_dispatcher", System.Windows.Threading.Dispatcher.CurrentDispatcher);
         SetField(vm, "_fanControlGate", new object());
         SetField(vm, "_fanFollower", new FanCurveFollower());
+        SetField(vm, "_softwareCpuTempFilter", new SoftwareCpuTempFilter());
 
         var reference = FanReferenceResolver.Resolve(new("Predator PHN16S-71", "V1.28", "1.08"));
         SetField(vm, "_fanReferenceResolution", reference);
