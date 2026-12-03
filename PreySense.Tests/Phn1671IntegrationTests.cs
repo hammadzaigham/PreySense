@@ -369,4 +369,37 @@ public class Phn1671IntegrationTests
             }
         });
     }
+
+    [TestMethod]
+    public void SoftwareDefaultAndResetProduceOnePointPerFactoryStageRespectingHardwareCapabilities()
+    {
+        // PHN16S-71 Balanced CPU: one point per factory stage, zero-RPM anchor preserved.
+        var s71Table = FanReferenceResolver.Resolve(Phn16s71).GetTable(0x01);
+        var s71Caps = FanHardwareCapabilities.TryGetVerified(Phn16s71);
+        var s71Default = FanCurveProfile.CreateDefault(0x01, s71Table, s71Caps);
+        Assert.IsNotEmpty(s71Default.CpuPoints);
+        Assert.AreEqual(0, s71Default.CpuPoints[0].TargetRpm);
+        // No paired (threshold - 1, threshold) step-corner duplicates.
+        for (int i = 1; i < s71Default.CpuPoints.Count; i++)
+            Assert.IsGreaterThan(s71Default.CpuPoints[i - 1].TempC + 1, s71Default.CpuPoints[i].TempC);
+
+        // PHN16-71 (ZGRJ) Balanced & Performance: one point per stage, >= 1750 RPM (ZeroRpmSupported = false).
+        var zgrjCaps = FanHardwareCapabilities.TryGetVerified(Phn1671V120);
+        foreach (byte mode in new byte[] { 0x00, 0x01, 0x04, 0x05, 0x06 })
+        {
+            var zgrjTable = FanReferenceResolver.Resolve(Phn1671V120).GetTable(mode);
+            var zgrjDefault = FanCurveProfile.CreateDefault(mode, zgrjTable, zgrjCaps);
+            Assert.IsNotEmpty(zgrjDefault.CpuPoints);
+            Assert.IsNotEmpty(zgrjDefault.GpuPoints);
+            Assert.IsTrue(zgrjDefault.CpuPoints.All(p => p.TargetRpm is >= 1750 and <= 6436));
+            Assert.IsTrue(zgrjDefault.GpuPoints.All(p => p.TargetRpm is >= 1750 and <= 6100));
+            for (int i = 1; i < zgrjDefault.CpuPoints.Count; i++)
+                Assert.IsGreaterThan(zgrjDefault.CpuPoints[i - 1].TempC + 1, zgrjDefault.CpuPoints[i].TempC);
+
+            var draft = zgrjDefault.CreateSoftwareCoolingDraft(zgrjTable, absoluteOfMaxRpm: true);
+            Assert.IsNotEmpty(draft);
+            int minPercent = (int)Math.Round(1750 * 100.0 / 6436, MidpointRounding.AwayFromZero);
+            Assert.IsGreaterThanOrEqualTo(minPercent, draft[0].CoolingPercent);
+        }
+    }
 }

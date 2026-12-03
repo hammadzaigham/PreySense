@@ -154,9 +154,9 @@ namespace PreySense.Tests
             string fanWindowCs = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Views", "FanCurveWindow.xaml.cs"));
 
             // Reset loads Acer factory curves for the active mode/variant, updates the draft, persists and applies.
-            Assert.Contains("var defaultProfile = FanCurveProfile.CreateDefault(_mode, factory);", fanWindowCs);
+            Assert.Contains("var defaultProfile = FanCurveProfile.CreateDefault(_mode, factory, VerifiedFanCapabilities);", fanWindowCs);
             Assert.Contains("updated.CustomMethod = _profile.CustomMethod;", fanWindowCs);
-            Assert.Contains("CreateDefault(_mode, factory)", fanWindowCs);
+            Assert.Contains("CreateDefault(_mode, factory, VerifiedFanCapabilities)", fanWindowCs);
             Assert.DoesNotContain("CompileUnifiedCurve(", fanWindowCs);
             Assert.DoesNotContain("EnsureModeActiveAsync", fanWindowCs);
             Assert.DoesNotContain("SetModeAsync(", fanWindowCs);

@@ -662,9 +662,9 @@ public static class FanCurveStorage
         _ => cfg.Fans.Balanced
     };
 
-    public static FanCurveProfile Load(byte mode, FactoryFanTable? factoryTable = null)
+    public static FanCurveProfile Load(byte mode, FactoryFanTable? factoryTable = null, FanHardwareCapabilities? capabilities = null)
     {
-        var profile = FanCurveProfile.CreateDefault(mode, factoryTable);
+        var profile = FanCurveProfile.CreateDefault(mode, factoryTable, capabilities);
         try
         {
             var cfg = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent();

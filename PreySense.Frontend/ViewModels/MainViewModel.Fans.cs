@@ -426,7 +426,7 @@ public partial class MainViewModel
         && GetVerifiedFanHardwareCapabilities() is { AbsoluteRpmSupported: true, NativeTableSoftwareSupported: true };
 
     public FanCurveProfile LoadFanProfile(byte mode) =>
-        FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
+        FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode), GetVerifiedFanHardwareCapabilities());
     public void SaveFanProfile(byte mode, FanCurveProfile profile)
     {
         FanCurveStorage.Save(mode, profile);
@@ -459,7 +459,7 @@ public partial class MainViewModel
             if (_runningFanProfileMode != mode || _runningFanProfile == null)
             {
                 ResetFanFollower();
-                _runningFanProfile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
+                _runningFanProfile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode), GetVerifiedFanHardwareCapabilities());
                 _runningFanProfileMode = mode;
                 _hw.InvalidateFanTargets();
             }
@@ -702,7 +702,7 @@ public partial class MainViewModel
                 return;
             }
             _zgrjSoftwareController?.OnModeChanged(mode);
-            var profile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode));
+            var profile = FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode), GetVerifiedFanHardwareCapabilities());
             var (gameActive, applyOverride, overrideMode) = GetActiveGameFanOverride();
             if (gameActive && applyOverride)
                 profile.ControlMode = overrideMode;

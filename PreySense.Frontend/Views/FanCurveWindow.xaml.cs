@@ -214,7 +214,7 @@ public partial class FanCurveWindow : Window
         _loading = true;
         bool fromDraft = _drafts.TryGetValue(_mode, out var draft);
         var previousGlobal = _drafts.Count > 0 ? _profile : null;
-        _profile = fromDraft ? draft! : Vm?.LoadFanProfile(_mode) ?? FanCurveProfile.CreateDefault(_mode, ActiveFactoryTable);
+        _profile = fromDraft ? draft! : Vm?.LoadFanProfile(_mode) ?? FanCurveProfile.CreateDefault(_mode, ActiveFactoryTable, VerifiedFanCapabilities);
         if (!fromDraft && previousGlobal is not null)
         {
             _profile.CustomMethod = previousGlobal.CustomMethod;
@@ -643,7 +643,7 @@ public partial class FanCurveWindow : Window
         }
         // Reset restores Acer factory EC curves for the active power profile / cooling variant,
         // preserving the inactive backend's configuration independently.
-        var defaultProfile = FanCurveProfile.CreateDefault(_mode, factory);
+        var defaultProfile = FanCurveProfile.CreateDefault(_mode, factory, VerifiedFanCapabilities);
         var updated = _profile.Copy();
         updated.ControlMode = _profile.ControlMode;
         updated.CustomMethod = _profile.CustomMethod;
