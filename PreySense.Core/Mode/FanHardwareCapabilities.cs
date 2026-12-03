@@ -26,6 +26,7 @@ public sealed record FanHardwareCapabilities
         BelowFactorySupported = true,
         AbsoluteRpmSupported = true,
         HybridAbsoluteSoftwareSupported = false,
+        NativeTableSoftwareSupported = true,
         FirmwareTableSupported = true,
         DirectEcBoostSupported = false,
         Notes =
@@ -70,6 +71,7 @@ public sealed record FanHardwareCapabilities
     public bool BelowFactorySupported { get; init; }
     public bool AbsoluteRpmSupported { get; init; }
     public bool HybridAbsoluteSoftwareSupported { get; init; }
+    public bool NativeTableSoftwareSupported { get; init; }
     public bool FirmwareTableSupported { get; init; }
     public bool DirectEcBoostSupported { get; init; }
     public int? ObservedZeroStopMs { get; init; }
@@ -86,7 +88,7 @@ public sealed record FanHardwareCapabilities
     public bool HasCompleteCustomControlAuthority =>
         AbsoluteRpmSupported &&
         BelowFactorySupported &&
-        (FirmwareTableSupported || HybridAbsoluteSoftwareSupported);
+        (FirmwareTableSupported || HybridAbsoluteSoftwareSupported || NativeTableSoftwareSupported);
 
     public FanControlAuthority ToAuthority() => FanControlAuthority.FromCapabilities(this);
 

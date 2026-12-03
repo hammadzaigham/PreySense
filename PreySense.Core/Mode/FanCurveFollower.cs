@@ -113,6 +113,110 @@ public sealed class FanCurveFollower
         return (int)Math.Round(rpm + (GetAbsolutePointTarget(right, gpu, factory) - rpm) * fraction);
     }
 
+    /// <summary>
+    /// Evaluates a Software Custom curve directly in absolute RPM without 0..100 integer percent quantization.
+    /// Used by closed-loop native-table Software Custom controllers (e.g. PHN16-71 ZGRJ).
+    /// </summary>
+    public (int CpuRpm, int GpuRpm, int Stage) EvaluateAbsoluteRpmProfile(
+        int cpuTemp,
+        int gpuTemp,
+        FanCurveProfile profile,
+        int minCpuRpm,
+        int maxCpuRpm,
+        int minGpuRpm,
+        int maxGpuRpm,
+        long nowMs = 0)
+    {
+        if (profile is null) return (minCpuRpm, minGpuRpm, 0);
+        int clampedHyst = Math.Clamp(profile.HysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
+        int delaySeconds = Math.Clamp(profile.DecreaseDelaySeconds, 0, FanCurveProfile.MaxDecreaseDelaySeconds);
+        long effectiveNow = nowMs > 0 ? nowMs : Environment.TickCount64;
+
+        int actualCpu = Math.Clamp(cpuTemp, 0, 125);
+        int actualGpu = Math.Clamp(gpuTemp is > 0 and <= 125 ? gpuTemp : cpuTemp, 0, 125);
+
+        int safeMinCpu = Math.Max(0, minCpuRpm);
+        int safeMaxCpu = Math.Max(safeMinCpu, maxCpuRpm);
+        int safeMinGpu = Math.Max(0, minGpuRpm);
+        int safeMaxGpu = Math.Max(safeMinGpu, maxGpuRpm);
+
+        if (profile.SoftwareCoolingPoints is { Count: > 0 } shared)
+        {
+            int cpuTempWithHysteresis = UpdateEffectiveTemp(actualCpu, ref _cpuEffectiveTemp, clampedHyst);
+            int gpuTempWithHysteresis = UpdateEffectiveTemp(actualGpu, ref _gpuEffectiveTemp, clampedHyst);
+            int cpuDemand = EvaluateCoolingDemandAtTemperature(shared, cpuTempWithHysteresis, false, out int cpuPoint);
+            int gpuDemand = EvaluateCoolingDemandAtTemperature(shared, gpuTempWithHysteresis, true, out int gpuPoint);
+            int demand = Math.Max(cpuDemand, gpuDemand);
+            int rawCpu = Math.Clamp((int)Math.Round(safeMaxCpu * demand / 100.0, MidpointRounding.AwayFromZero), safeMinCpu, safeMaxCpu);
+            int rawGpu = Math.Clamp((int)Math.Round(safeMaxGpu * demand / 100.0, MidpointRounding.AwayFromZero), safeMinGpu, safeMaxGpu);
+            int cpuRpm = ApplyDecreaseDelay(rawCpu, safeMinCpu, safeMaxCpu, delaySeconds, effectiveNow, ref _cpuLastAppliedBoost, ref _cpuDecreasePendingSinceMs);
+            int gpuRpm = ApplyDecreaseDelay(rawGpu, safeMinGpu, safeMaxGpu, delaySeconds, effectiveNow, ref _gpuLastAppliedBoost, ref _gpuDecreasePendingSinceMs);
+            int stage = cpuDemand == gpuDemand ? Math.Max(cpuPoint, gpuPoint) : cpuDemand > gpuDemand ? cpuPoint : gpuPoint;
+            _cpuStage = _gpuStage = stage;
+            return (cpuRpm, gpuRpm, stage);
+        }
+
+        int rawCpuRpm;
+        int rawGpuRpm;
+        int cpuStage;
+        int gpuStage;
+
+        if (profile.InterpolationMode == FanCurveInterpolationMode.Stepped)
+        {
+            cpuStage = FollowPoints(actualCpu, profile.CpuPoints, _cpuStage, clampedHyst);
+            gpuStage = FollowPoints(actualGpu, profile.GpuPoints, _gpuStage, clampedHyst);
+            rawCpuRpm = EvaluateAbsoluteRpmBounded(profile, actualCpu, false, safeMinCpu, safeMaxCpu, cpuStage);
+            rawGpuRpm = EvaluateAbsoluteRpmBounded(profile, actualGpu, true, safeMinGpu, safeMaxGpu, gpuStage);
+        }
+        else
+        {
+            int effectiveCpu = UpdateEffectiveTemp(actualCpu, ref _cpuEffectiveTemp, clampedHyst);
+            int effectiveGpu = UpdateEffectiveTemp(actualGpu, ref _gpuEffectiveTemp, clampedHyst);
+            cpuStage = FollowPoints(effectiveCpu, profile.CpuPoints, 0, 0);
+            gpuStage = FollowPoints(effectiveGpu, profile.GpuPoints, 0, 0);
+            rawCpuRpm = EvaluateAbsoluteRpmBounded(profile, effectiveCpu, false, safeMinCpu, safeMaxCpu, cpuStage);
+            rawGpuRpm = EvaluateAbsoluteRpmBounded(profile, effectiveGpu, true, safeMinGpu, safeMaxGpu, gpuStage);
+        }
+
+        _cpuStage = cpuStage;
+        _gpuStage = gpuStage;
+        int appliedCpu = ApplyDecreaseDelay(rawCpuRpm, safeMinCpu, safeMaxCpu, delaySeconds, effectiveNow, ref _cpuLastAppliedBoost, ref _cpuDecreasePendingSinceMs);
+        int appliedGpu = ApplyDecreaseDelay(rawGpuRpm, safeMinGpu, safeMaxGpu, delaySeconds, effectiveNow, ref _gpuLastAppliedBoost, ref _gpuDecreasePendingSinceMs);
+        return (appliedCpu, appliedGpu, Math.Max(cpuStage, gpuStage));
+    }
+
+    private static int EvaluateAbsoluteRpmBounded(
+        FanCurveProfile profile,
+        int temperature,
+        bool gpu,
+        int minRpm,
+        int maxRpm,
+        int? heldStage = null)
+    {
+        var points = profile.GetPoints(gpu);
+        int stage = heldStage ?? FollowPoints(temperature, points, -1, 0);
+        if (stage <= 0 || points.Count == 0)
+        {
+            int leadPct = Math.Clamp(gpu ? profile.LeadInGpuBoostPercent : profile.LeadInCpuBoostPercent, 0, 100);
+            int leadRpm = (int)Math.Round(maxRpm * leadPct / 100.0, MidpointRounding.AwayFromZero);
+            return Math.Clamp(leadRpm, minRpm, maxRpm);
+        }
+
+        int PointRpm(FanControlPoint pt)
+        {
+            int raw = pt.TargetRpm ?? (int)Math.Round(maxRpm * Math.Clamp(pt.BoostPercent, 0, 100) / 100.0, MidpointRounding.AwayFromZero);
+            return Math.Clamp(raw, minRpm, maxRpm);
+        }
+
+        var left = points[Math.Min(stage, points.Count) - 1];
+        int rpm = PointRpm(left);
+        if (profile.InterpolationMode == FanCurveInterpolationMode.Stepped || stage >= points.Count || (heldStage is not null && temperature < left.TempC))
+            return rpm;
+        var right = points[stage];
+        double fraction = (temperature - left.TempC) / (double)(right.TempC - left.TempC);
+        return Math.Clamp((int)Math.Round(rpm + (PointRpm(right) - rpm) * fraction, MidpointRounding.AwayFromZero), minRpm, maxRpm);
+    }
+
     /// <summary>Evaluates shared Software cooling, with independent control retained for saved legacy profiles.</summary>
     public (int CpuPercent, int GpuPercent, int Stage) EvaluateProfile(
         int cpuTemp,
@@ -257,19 +361,29 @@ public sealed class FanCurveFollower
         int delaySeconds,
         long nowMs,
         ref int? lastAppliedBoost,
+        ref long? pendingSinceMs) =>
+        ApplyDecreaseDelay(targetBoost, 0, 100, delaySeconds, nowMs, ref lastAppliedBoost, ref pendingSinceMs);
+
+    private static int ApplyDecreaseDelay(
+        int targetValue,
+        int minValue,
+        int maxValue,
+        int delaySeconds,
+        long nowMs,
+        ref int? lastAppliedValue,
         ref long? pendingSinceMs)
     {
-        int clamped = Math.Clamp(targetBoost, 0, 100);
-        if (!lastAppliedBoost.HasValue || clamped >= lastAppliedBoost.Value)
+        int clamped = Math.Clamp(targetValue, minValue, maxValue);
+        if (!lastAppliedValue.HasValue || clamped >= lastAppliedValue.Value)
         {
-            lastAppliedBoost = clamped;
+            lastAppliedValue = clamped;
             pendingSinceMs = null;
             return clamped;
         }
 
         if (delaySeconds <= 0)
         {
-            lastAppliedBoost = clamped;
+            lastAppliedValue = clamped;
             pendingSinceMs = null;
             return clamped;
         }
@@ -277,18 +391,18 @@ public sealed class FanCurveFollower
         if (!pendingSinceMs.HasValue)
         {
             pendingSinceMs = nowMs;
-            return lastAppliedBoost.Value;
+            return lastAppliedValue.Value;
         }
 
         long elapsedMs = nowMs - pendingSinceMs.Value;
         if (elapsedMs >= delaySeconds * 1000L)
         {
-            lastAppliedBoost = clamped;
+            lastAppliedValue = clamped;
             pendingSinceMs = null;
             return clamped;
         }
 
-        return lastAppliedBoost.Value;
+        return lastAppliedValue.Value;
     }
 
     private static int EvaluateSingleContinuousPoints(
