@@ -69,11 +69,11 @@
                     <!-- Release Notes Card -->
                     <Border x:Name="PanelReleaseNotes" Style="{StaticResource OriginalSectionPanelStyle}" Visibility="Collapsed">
                         <StackPanel>
-                            <Grid Margin="0,0,0,6">
+                            <Grid Margin="0,0,0,8">
                                 <TextBlock x:Name="TextWhatsNewHeader" Style="{StaticResource OriginalSectionTitleStyle}" VerticalAlignment="Center"/>
                                 <Button x:Name="BtnViewFullNotes"
                                         HorizontalAlignment="Right"
-                                        Background="Transparent" BorderThickness="0" Padding="4,2"
+                                        Background="Transparent" BorderThickness="0" Padding="4,2,0,2"
                                         Cursor="Hand"
                                         Foreground="{DynamicResource AccentBrush}"
                                         FontSize="{DynamicResource FontSizeCaption}"

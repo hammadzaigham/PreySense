@@ -103,6 +103,7 @@ public partial class GamesWindow : Window
         int rows = GamesLibraryViewport.FitVisibleRows(MaxHeight - chrome, rowHeight);
         LibraryViewport.RowHeight = rowHeight;
         LibraryViewport.Height = rows * rowHeight;
+        UpdateScrollbarVisibility();
         Height = Math.Min(MaxHeight, chrome + LibraryViewport.Height);
     }
 
@@ -209,6 +210,7 @@ public partial class GamesWindow : Window
             _cardRows.Add(new GameCardRow(list.GetRange(i, count), FixedColumns));
         }
 
+        UpdateScrollbarVisibility();
         int totalCount = _allCardItems.Count;
 
         if (list.Count == 0)
@@ -223,6 +225,13 @@ public partial class GamesWindow : Window
         {
             EmptyLibraryPanel.Visibility = Visibility.Collapsed;
         }
+    }
+
+    private void UpdateScrollbarVisibility()
+    {
+        int capacity = GamesLibraryViewport.FitVisibleRows(LibraryViewport.Height, LibraryViewport.RowHeight);
+        ScrollViewer.SetVerticalScrollBarVisibility(GameRowsControl,
+            _cardRows.Count > capacity ? ScrollBarVisibility.Auto : ScrollBarVisibility.Disabled);
     }
 
     private void ArtworkLoaded(object sender, RoutedEventArgs e) => _artworkLoader.Track(sender, e);

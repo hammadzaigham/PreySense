@@ -71,11 +71,11 @@
                             <ListBox.Template>
                                 <ControlTemplate TargetType="ListBox">
                                     <Border Background="{TemplateBinding Background}" CornerRadius="6" Padding="2">
-                                        <ScrollViewer Focusable="False" CanContentScroll="True"
+                                        <controls:GameRowScrollViewer Focusable="False" CanContentScroll="True"
                                                       Padding="{TemplateBinding Padding}"
                                                       Style="{StaticResource GameGridScrollViewerStyle}">
                                             <ItemsPresenter SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"/>
-                                        </ScrollViewer>
+                                        </controls:GameRowScrollViewer>
                                     </Border>
                                 </ControlTemplate>
                             </ListBox.Template>

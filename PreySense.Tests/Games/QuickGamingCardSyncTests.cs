@@ -312,6 +312,20 @@ public class QuickGamingCardSyncTests
         }
     }
 
+    private static void AssertWheelMovesOneRow(ScrollViewer viewer)
+    {
+        foreach (int offset in new[] { 1, 0 })
+        {
+            viewer.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(
+                System.Windows.Input.Mouse.PrimaryDevice, 0, offset == 1 ? -120 : 120)
+            {
+                RoutedEvent = System.Windows.Input.Mouse.MouseWheelEvent
+            });
+            viewer.UpdateLayout();
+            Assert.AreEqual((double)offset, viewer.VerticalOffset);
+        }
+    }
+
     private static void WaitForArtwork(PortraitGameCard card)
     {
         if (card.DataContext is GameCardItem { HasArtwork: true })
@@ -626,6 +640,7 @@ public class QuickGamingCardSyncTests
                     }
                 }
 
+                AssertWheelMovesOneRow(GetScrollViewer());
                 searchBox.Text = "Game 12";
                 launcher.UpdateLayout();
                 Assert.AreEqual(oneRowHeight, launcher.ActualHeight, 3);
@@ -711,6 +726,7 @@ public class QuickGamingCardSyncTests
                     }
                 }
 
+                AssertWheelMovesOneRow(gamesScroll);
                 var settings = (FrameworkElement)gamesWin.FindName("LibrarySettingsPanel");
                 Motion.SetIsExpanded(settings, null);
                 Motion.SetIsExpanded(settings, true); // Open without animation for a deterministic layout check.

@@ -161,16 +161,16 @@
                     </ItemsControl.ItemContainerStyle>
                     <ItemsControl.Template>
                         <ControlTemplate TargetType="ItemsControl">
-                            <ScrollViewer x:Name="LibraryScrollViewer" Focusable="False" CanContentScroll="True"
+                            <controls:GameRowScrollViewer x:Name="LibraryScrollViewer" Focusable="False" CanContentScroll="True"
                                           Style="{StaticResource GameGridScrollViewerStyle}"
                                           ClipToBounds="True"
                                           VirtualizingPanel.IsVirtualizing="True"
                                           VirtualizingPanel.VirtualizationMode="Recycling"
                                           VirtualizingPanel.ScrollUnit="Item"
                                           HorizontalScrollBarVisibility="Disabled"
-                                          VerticalScrollBarVisibility="Auto">
+                                          VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}">
                                 <ItemsPresenter Margin="0,0,0,0"/>
-                            </ScrollViewer>
+                            </controls:GameRowScrollViewer>
                         </ControlTemplate>
                     </ItemsControl.Template>
                     <ItemsControl.ItemsPanel>

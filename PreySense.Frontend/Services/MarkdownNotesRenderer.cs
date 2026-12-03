@@ -47,10 +47,11 @@ internal static partial class MarkdownNotesRenderer
     {
         var doc = new FlowDocument
         {
-            PagePadding = new Thickness(0),
-            FontFamily = new FontFamily("Segoe UI"),
-            FontSize = 12.5
+            PagePadding = new Thickness(0, 0, 8, 0),
+            TextAlignment = TextAlignment.Left
         };
+        doc.SetResourceReference(FlowDocument.FontFamilyProperty, "AppFontFamily");
+        doc.SetResourceReference(FlowDocument.FontSizeProperty, "FontSizeBody");
         doc.SetResourceReference(FlowDocument.ForegroundProperty, "TextPrimaryBrush");
 
         if (string.IsNullOrWhiteSpace(markdown))
