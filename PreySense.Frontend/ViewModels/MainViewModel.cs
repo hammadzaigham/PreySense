@@ -332,7 +332,7 @@ namespace PreySense.Frontend.ViewModels
             DrainAndDisposeModeSwitchGate();
             _applicationReady.TrySetResult();
             DisposeFanTelemetry();
-            ReleaseCustomFans();
+            RestoreFansOnShutdown();
             PreySense.Core.Hardware.CpuDriverRuntime.Dispose();
             DetachSessionLifecycleHooks();
             _hw.PowerModeChanged -= OnPowerModeChanged;

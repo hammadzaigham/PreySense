@@ -164,6 +164,19 @@ public class FanModeRuntimeTests
     }
 
     [TestMethod]
+    public void ShutdownRestoresOwnedNativeTableEvenWhenFansAreInOemAuto()
+    {
+        var hardware = new RecordingFans();
+        var vm = Create(hardware);
+        Set(vm, "_nativeEcTableApplied", true);
+        Set(vm, "_nativeEcTableMode", (byte)4);
+
+        Run(vm, "RestoreFansOnShutdown");
+
+        CollectionAssert.AreEqual(new byte[] { 1 }, hardware.RestoredModes);
+    }
+
+    [TestMethod]
     public void DiagnosticsDistinguishRequestsFromUnavailableTemperatureAndFailure()
     {
         var hardware = new RecordingFans();

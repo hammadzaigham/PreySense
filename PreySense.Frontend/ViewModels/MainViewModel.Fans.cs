@@ -281,16 +281,8 @@ public partial class MainViewModel
     {
         if (!_nativeEcTableApplied)
             return true;
-        if (_nativeEcTableMode != 0xFF && _nativeEcTableMode != mode)
-        {
-            // Mode already switched in firmware; EC reloaded the new mode's ROM table.
-            _nativeEcTableApplied = _nativeEcProfileApplied = false;
-            _hybridAbsoluteBaselineActive = false;
-            _nativeEcTableMode = 0xFF;
-            _liveTableMatchesFactory = true;
-            _lastNativeRestoreStatus = "Mode switched (EC reloaded ROM)";
-            return true;
-        }
+        // Restore against the current mode's factory reference. The hardware service verifies
+        // FANM and the complete table, including when the EC has already reloaded ROM.
         // Leave Custom boost (Software hybrid) so FANM returns to Auto before factory table restore.
         _ = _hw.SetFanMode(0, 0);
         if (_hw.TryRestoreNativeEcFactoryTable(mode, GetFanReferenceResolution().VariantBit, out string detail))
@@ -630,6 +622,25 @@ public partial class MainViewModel
         UpdateFanDemand();
         if (!RequiresFanTemperatures)
             ProcessFanCurves(default);
+    }
+
+    private void RestoreFansOnShutdown()
+    {
+        lock (_fanControlGate)
+        {
+            try
+            {
+                if (_nativeEcTableApplied)
+                {
+                    if (_hw.TryGetPowerMode(out byte mode))
+                        TryRestoreFactoryFanTableIfOwned(mode);
+                    else
+                        AppLogger.Error("Native fan table restoration skipped on exit because the active mode could not be read.");
+                }
+            }
+            catch (Exception ex) { AppLogger.Error($"Fan table restoration on exit failed: {ex.Message}"); }
+            finally { ReleaseCustomFans(); }
+        }
     }
 
     private void ReleaseCustomFans()

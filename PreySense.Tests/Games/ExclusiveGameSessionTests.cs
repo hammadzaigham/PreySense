@@ -96,6 +96,30 @@ public class ExclusiveGameSessionTests
     }
 
     [TestMethod]
+    public async Task ExternalUntunedGameIsRecordedOncePerProcessWithoutActivatingTuning()
+    {
+        var platform = new FakeWatcherPlatform();
+        var profile = new GameProfile { Enabled = false, ExecutablePath = @"C:\Games\untuned.exe" };
+        var instances = new List<GameLaunchContext>();
+        using var watcher = new GameLaunchWatcher(() => [profile],
+            (_, _) => { Assert.Fail("Untuned profile must not activate tuning."); return Task.CompletedTask; },
+            () => Task.CompletedTask, platform,
+            onUntunedGameDetected: (_, context) => { instances.Add(context); return Task.CompletedTask; });
+
+        var first = new FakeTrackedProcess(100, DateTime.UtcNow);
+        platform.RegisterProcess(100, profile.ExecutablePath, first);
+        platform.ForegroundPid = 100;
+        await watcher.EvaluateForegroundNowAsync();
+        await watcher.EvaluateForegroundNowAsync();
+        Assert.HasCount(1, instances);
+        Assert.IsFalse(watcher.IsSessionActive);
+
+        platform.RegisterProcess(100, profile.ExecutablePath, new FakeTrackedProcess(100, first.StartTimeUtc!.Value.AddSeconds(1)));
+        await watcher.EvaluateForegroundNowAsync();
+        Assert.HasCount(2, instances);
+    }
+
+    [TestMethod]
     public void ExclusiveGameSession_EnforcesSingleActiveSessionAndPidReuseGuard()
     {
         var session = new GameSessionCoordinator();
