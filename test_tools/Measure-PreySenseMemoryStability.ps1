@@ -5,7 +5,7 @@
 [CmdletBinding()]
 param(
     [string]$ExePath = "d:\Development\PreySense\publish\release\PreySense.exe",
-    [string]$OutputJsonPath = "d:\Development\PreySense\test_tools\memory_stability_results.json",
+    [string]$OutputJsonPath = "$PSScriptRoot\..\.artifacts\dev\benchmarks\memory_stability_results.json",
     [int]$Batches = 3,
     [int]$CyclesPerBatch = 30,
     [int]$SettleSeconds = 5,
@@ -156,6 +156,8 @@ try {
         CyclesPerBatch = $CyclesPerBatch
         Measurements = $measurements
     }
+    $outputParent = Split-Path -Parent ([IO.Path]::GetFullPath($OutputJsonPath))
+    New-Item -ItemType Directory -Path $outputParent -Force | Out-Null
     $output | ConvertTo-Json -Depth 6 | Set-Content -Path $OutputJsonPath -Encoding UTF8
     Write-Host "[OK] Saved memory stability results to $OutputJsonPath" -ForegroundColor Green
 }

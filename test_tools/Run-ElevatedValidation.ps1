@@ -1,8 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$ValidationExe = 'D:\Development\PreySense\publish\validation\PreySense.exe',
-    [string]$OutputDirectory = 'D:\Development\PreySense\test_tools\captures\elevated-validation',
-    [string]$NavReportPath = 'D:\Development\PreySense\NAVIGATION_REPORT.json',
+    [string]$OutputDirectory = "$PSScriptRoot\..\.artifacts\dev\captures\elevated-validation",
+    [string]$NavReportPath = '',
     [string]$GameId = 'dev-game-profile'
 )
 
@@ -13,6 +13,7 @@ $capture = Join-Path $toolRoot 'Capture-Window.ps1'
 $navScript = Join-Path $toolRoot 'Test-PreySenseNavigation.ps1'
 
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
+if (!$NavReportPath) { $NavReportPath = Join-Path $OutputDirectory 'navigation-report.json' }
 $navOut = Join-Path $OutputDirectory 'nav'
 New-Item -ItemType Directory -Path $navOut -Force | Out-Null
 

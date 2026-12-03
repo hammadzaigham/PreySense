@@ -11,7 +11,8 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\Init-Tools.ps1"
 
-$reportPath = "$PSScriptRoot\captures\smoke_test_report.md"
+New-Item -ItemType Directory -Path "$PSScriptRoot\..\.artifacts\dev\captures" -Force | Out-Null
+$reportPath = "$PSScriptRoot\..\.artifacts\dev\captures\smoke_test_report.md"
 $subwindows = @('Settings', 'Lighting', 'Advanced', 'Metrics', 'Fans')
 $testResults = [System.Collections.Generic.List[PSCustomObject]]::new()
 
@@ -53,7 +54,7 @@ foreach ($swName in $subwindows) {
     try {
         $sub = & "$PSScriptRoot\Open-Subwindow.ps1" -Window $swName -Capture -CloseAfter
         if ($sub -and $sub.HWnd) {
-            $capFile = if ($sub.ScreenshotPath) { $sub.ScreenshotPath } else { "$PSScriptRoot\captures\latest.png" }
+            $capFile = if ($sub.ScreenshotPath) { $sub.ScreenshotPath } else { "$PSScriptRoot\..\.artifacts\dev\captures\latest.png" }
             $testResults.Add([PSCustomObject]@{
                 Component  = $swName
                 Status     = "PASS"
