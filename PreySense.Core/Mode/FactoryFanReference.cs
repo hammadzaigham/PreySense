@@ -78,7 +78,8 @@ public static class FactoryFanReference
         byte wmiMode,
         int variantBit,
         out FactoryFanTable? table,
-        out string? error)
+        out string? error,
+        bool allowCustomTerminalCeiling = false)
     {
         table = null;
         error = null;
@@ -125,7 +126,7 @@ public static class FactoryFanReference
                 Convert.ToHexString(raw132.Slice(p, 11)).ToLowerInvariant());
         }
 
-        if (stages[11].CpuTargetRpm <= 0 || stages[11].GpuTargetRpm <= 0)
+        if (!allowCustomTerminalCeiling && (stages[11].CpuTargetRpm <= 0 || stages[11].GpuTargetRpm <= 0))
         {
             error = "Terminal max-RPM slot is zero.";
             return false;

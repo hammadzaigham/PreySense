@@ -271,6 +271,19 @@ public class NativeLeadInAndStagePermissionsTests
 
                 Assert.IsFalse(NativeEcFanTableController.TryEncodeNativeStages(
                     FanCurveProfile.CreateDefaultNativeStages(factory), factory, out _, out _, customCpuCeilingRpm: 2000));
+
+                var zeroCpu = FanCurveProfile.CreateDefaultNativeStages(factory);
+                foreach (var stage in zeroCpu)
+                    stage.CpuTargetRpm = 0;
+                Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(
+                    zeroCpu, factory, out byte[] zeroTable, out string? zeroError, customCpuCeilingRpm: 0), zeroError);
+                Assert.AreEqual(0, (zeroTable[127] << 8) | zeroTable[128]);
+                Assert.AreEqual(factory.MaxGpuRpm, (zeroTable[129] << 8) | zeroTable[130]);
+                Assert.IsTrue(NativeEcFanTableController.MatchesTerminalStructure(zeroTable, factoryBytes));
+                Assert.IsFalse(NativeEcFanTableController.TryEncodeNativeStages(
+                    zeroCpu, factory, out _, out _, customCpuCeilingRpm: -1));
+                Assert.IsFalse(NativeEcFanTableController.TryEncodeNativeStages(
+                    FanCurveProfile.CreateDefaultNativeStages(factory), factory, out _, out _, customCpuCeilingRpm: 0));
                 Assert.IsFalse(NativeEcFanTableController.TryEncodeNativeStages(
                     FanCurveProfile.CreateDefaultNativeStages(factory), factory, out _, out _, customCpuCeilingRpm: factory.MaxCpuRpm + 100));
             }

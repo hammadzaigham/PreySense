@@ -21,8 +21,8 @@ public static class NativeEcFanTableController
     internal const int WritableStageCount = 11; // Stage 11 supplies the factory Custom ceiling.
     public const int EditablePointCapacity = WritableStageCount - 1;
     public const int WritableStageBytes = WritableStageCount * RecordSize;
-    /// <summary>Conservative editor policy based on the one measured 4,500 RPM override.</summary>
-    public const int MinimumExperimentalCeilingRpm = 4500;
+    /// <summary>Live-validated floor (0 RPM = fan stop) for Stage 11 Custom/Max RPM boost ceiling overrides on PHN16S-71 EC 1.08.</summary>
+    public const int MinSafeCustomCeilingRpm = 0;
     /// <summary>Byte offset of Stage 11 CPU/GPU RPM ceiling words (0x087F..0x0882, 4 bytes) inside the 132-byte table.</summary>
     public const int TerminalRpmCeilingOffset = (StageCount - 1) * RecordSize + 6; // 127
     public const int TerminalRpmCeilingLength = 4;
@@ -209,10 +209,10 @@ public static class NativeEcFanTableController
 
         if (customCpuCeilingRpm is int cpuCeiling)
         {
-            if (cpuCeiling < MinimumExperimentalCeilingRpm || cpuCeiling > maxCpu)
+            if (cpuCeiling < MinSafeCustomCeilingRpm || cpuCeiling > maxCpu)
             {
                 table132 = Array.Empty<byte>();
-                failureReason = $"Custom CPU ceiling ({cpuCeiling} RPM) must be within {MinimumExperimentalCeilingRpm}–{maxCpu} RPM.";
+                failureReason = $"Custom CPU ceiling ({cpuCeiling} RPM) must be within {MinSafeCustomCeilingRpm}–{maxCpu} RPM.";
                 return false;
             }
             table132[TerminalRpmCeilingOffset] = (byte)(cpuCeiling >> 8);
@@ -221,10 +221,10 @@ public static class NativeEcFanTableController
 
         if (customGpuCeilingRpm is int gpuCeiling)
         {
-            if (gpuCeiling < MinimumExperimentalCeilingRpm || gpuCeiling > maxGpu)
+            if (gpuCeiling < MinSafeCustomCeilingRpm || gpuCeiling > maxGpu)
             {
                 table132 = Array.Empty<byte>();
-                failureReason = $"Custom GPU ceiling ({gpuCeiling} RPM) must be within {MinimumExperimentalCeilingRpm}–{maxGpu} RPM.";
+                failureReason = $"Custom GPU ceiling ({gpuCeiling} RPM) must be within {MinSafeCustomCeilingRpm}–{maxGpu} RPM.";
                 return false;
             }
             table132[TerminalRpmCeilingOffset + 2] = (byte)(gpuCeiling >> 8);
@@ -293,8 +293,8 @@ public static class NativeEcFanTableController
                 (ushort)cpuRpm, (ushort)gpuRpm, filterFlag);
         }
 
-        // Verify the complete table, including protected Stage 11 structure, round-trips cleanly.
-        if (!FactoryFanReference.TryDecodeLiveXramTable(table132, immutableFactory.WmiMode, immutableFactory.VariantBit, out _, out string? decodeError))
+        // Verify the complete 132-byte table (including Stage 11 custom ceiling) round-trips cleanly.
+        if (!FactoryFanReference.TryDecodeLiveXramTable(table132, immutableFactory.WmiMode, immutableFactory.VariantBit, out _, out string? decodeError, allowCustomTerminalCeiling: true))
         {
             table132 = Array.Empty<byte>();
             failureReason = decodeError ?? "Compiled firmware fan table failed validation.";
@@ -534,7 +534,7 @@ public static class NativeEcFanTableController
             detail = $"Invalid table length {compiled132.Length}.";
             return false;
         }
-        if (!FactoryFanReference.TryDecodeLiveXramTable(compiled132, 1, 0, out _, out string? decodeError))
+        if (!FactoryFanReference.TryDecodeLiveXramTable(compiled132, 1, 0, out _, out string? decodeError, allowCustomTerminalCeiling: true))
         {
             detail = $"Invalid native EC fan table: {decodeError}";
             return false;
@@ -555,7 +555,7 @@ public static class NativeEcFanTableController
         // Capture current live table for automatic rollback on partial write or verification failure.
         byte[] beforeBytes = new byte[TableSizeBytes];
         if (!backend.TryReadIteEcXramBytes(TableBaseAddress, beforeBytes, out detail) ||
-            !FactoryFanReference.TryDecodeLiveXramTable(beforeBytes, expectedFanmMode, 0, out _, out _))
+            !FactoryFanReference.TryDecodeLiveXramTable(beforeBytes, expectedFanmMode, 0, out _, out _, allowCustomTerminalCeiling: true))
         {
             detail = "Could not capture valid live EC fan table before writing.";
             return false;
