@@ -190,7 +190,7 @@ public sealed class FanCurveProfile
             {
                 CpuTempC = cpuTemp,
                 GpuTempC = gpuTemp,
-                CoolingPercent = i == 0 ? 0 : Math.Max(
+                CoolingPercent = Math.Max(
                     FanCurveFollower.EvaluateBoostAtTemperature(this, cpuTemp, false, factory, absoluteOfMaxRpm),
                     FanCurveFollower.EvaluateBoostAtTemperature(this, gpuTemp, true, factory, absoluteOfMaxRpm))
             });
@@ -207,28 +207,55 @@ public sealed class FanCurveProfile
         return Math.Clamp(value, minimum, maximum);
     }
 
-    /// <summary>Approximates the factory steps with samples before and at each threshold.</summary>
-    public static List<FanControlPoint> CreateDefaultPoints(bool gpu, FactoryFanTable? factoryTable)
+    /// <summary>
+    /// Derives one meaningful Software control point per factory cooling stage (no paired
+    /// <c>threshold - 1</c> / <c>threshold</c> steps) for linear interpolation between stages,
+    /// respecting hardware-specific minimum sustainable RPM, zero-RPM support, and maximum RPM.
+    /// </summary>
+    public static List<FanControlPoint> CreateDefaultPoints(
+        bool gpu,
+        FactoryFanTable? factoryTable,
+        FanHardwareCapabilities? capabilities = null)
     {
         if (factoryTable is null) return CreateGenericPoints();
 
         var thresholds = factoryTable.GetEditableControlTemperatures(gpu);
         if (thresholds.Count == 0) return CreateGenericPoints();
 
-        // Sample both sides of each step so the linear curve can retain plateaus as well as activation points.
+        bool isCompassTable = factoryTable.Stages.Count == CompassFanReference.StageCount;
+        int minRpm = capabilities is not null
+            ? capabilities.SelectableMinRpm(gpu)
+            : isCompassTable
+                ? (gpu ? CompassFanReference.MinFactoryGpuRpm : CompassFanReference.MinNonZeroFactoryCpuRpm)
+                : 0;
+        int maxRpm = capabilities is not null && capabilities.SelectableMaxRpm(gpu) > 0
+            ? capabilities.SelectableMaxRpm(gpu)
+            : Math.Max(factoryTable.MaxRpm(gpu), 1);
+
+        int ClampRpm(int rpm) => Math.Clamp(rpm, minRpm, maxRpm);
+
         var samples = new SortedDictionary<int, int>();
-        foreach (int threshold in thresholds)
+        int anchorTemp = Math.Max(1, thresholds[0] - 1);
+        samples[anchorTemp] = ClampRpm(factoryTable.FactoryTargetRpm(0, gpu));
+
+        for (int i = 1; i < thresholds.Count; i++)
         {
-            samples[threshold - 1] = factoryTable.GetSelectableRpmRange(threshold - 1, gpu).FactoryRpm;
-            samples[threshold] = factoryTable.GetSelectableRpmRange(threshold, gpu).FactoryRpm;
+            int threshold = thresholds[i];
+            int rpm = i == thresholds.Count - 1
+                ? factoryTable.GetSelectableRpmRange(threshold, gpu).FactoryRpm
+                : factoryTable.GetSelectableRpmRange(threshold - 1, gpu).FactoryRpm;
+            samples[threshold] = ClampRpm(rpm);
         }
 
-        int anchor = Math.Max(1, thresholds[0] - 1);
-        samples[anchor] = 0;
-        var points = samples.Where(sample => sample.Key >= anchor)
-            .Select(sample => new FanControlPoint { TempC = sample.Key, TargetRpm = sample.Value }).ToArray();
+        if (thresholds.Count == 1)
+        {
+            int threshold = thresholds[0];
+            samples[threshold] = ClampRpm(factoryTable.GetSelectableRpmRange(threshold, gpu).FactoryRpm);
+        }
 
-        return points.ToList();
+        return samples
+            .Select(sample => new FanControlPoint { TempC = sample.Key, TargetRpm = sample.Value })
+            .ToList();
     }
 
     private static List<FanControlPoint> CreateGenericPoints() =>
@@ -246,7 +273,10 @@ public sealed class FanCurveProfile
     /// <summary>Legacy discrete stage array used for compatibility; new profiles use Cpu/GpuPoints.</summary>
     public static FanStage[] DefaultRequestStages(byte mode) => DefaultStages(mode);
 
-    public static FanCurveProfile CreateDefault(byte mode, FactoryFanTable? factoryTable = null)
+    public static FanCurveProfile CreateDefault(
+        byte mode,
+        FactoryFanTable? factoryTable = null,
+        FanHardwareCapabilities? capabilities = null)
     {
         return new()
         {
@@ -254,8 +284,8 @@ public sealed class FanCurveProfile
             InterpolationMode = FanCurveInterpolationMode.Linear,
             HysteresisCelsius = DefaultHysteresisCelsius,
             DecreaseDelaySeconds = DefaultDecreaseDelaySeconds,
-            CpuPoints = CreateDefaultPoints(gpu: false, factoryTable),
-            GpuPoints = CreateDefaultPoints(gpu: true, factoryTable),
+            CpuPoints = CreateDefaultPoints(gpu: false, factoryTable, capabilities),
+            GpuPoints = CreateDefaultPoints(gpu: true, factoryTable, capabilities),
             UnifiedNativePoints = factoryTable is null ? null : CreateDefaultUnifiedNativePoints(factoryTable),
             NativeHysteresisCelsius = DefaultHysteresisCelsius,
             NativeTransitionCounter = factoryTable?.Stages[0].TransitionCounterRaw ?? 0xFF,

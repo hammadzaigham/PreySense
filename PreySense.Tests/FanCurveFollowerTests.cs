@@ -259,21 +259,23 @@ public class FanCurveFollowerTests
             foreach (bool gpu in new[] { false, true })
             {
                 var factoryTemps = table.GetEditableControlTemperatures(gpu);
-                var temperatures = profile.GetPoints(gpu).Select(point => point.TempC).ToArray();
+                var pts = profile.GetPoints(gpu);
+                var temperatures = pts.Select(point => point.TempC).ToArray();
                 Assert.AreEqual(Math.Max(1, factoryTemps[0] - 1), temperatures[0]);
                 Assert.AreEqual(factoryTemps[^1], temperatures[^1]);
-                CollectionAssert.IsSubsetOf(factoryTemps.ToArray(), temperatures);
+                Assert.HasCount(factoryTemps.Count, pts);
                 // Absolute lead-in is % of Max (default 0% → 0 RPM), not the factory stage-0 floor.
                 Assert.AreEqual(0, FanCurveFollower.GetAbsoluteLeadIn(profile, gpu, table));
-                var pts = profile.GetPoints(gpu);
                 Assert.AreEqual(0, pts[0].TargetRpm);
                 Assert.AreEqual(0, pts[0].BoostPercent);
                 Assert.AreEqual(0, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, pts[0].TempC, gpu, table, true));
-                foreach (var point in pts.Skip(1))
+                for (int i = 1; i < pts.Count; i++)
                 {
-                    int rpm = table.GetSelectableRpmRange(point.TempC, gpu).FactoryRpm;
-                    Assert.AreEqual(rpm, point.TargetRpm);
-                    Assert.AreEqual(rpm, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, point.TempC, gpu, table, true));
+                    int expectedRpm = i == pts.Count - 1
+                        ? table.GetSelectableRpmRange(pts[i].TempC, gpu).FactoryRpm
+                        : table.GetSelectableRpmRange(pts[i].TempC - 1, gpu).FactoryRpm;
+                    Assert.AreEqual(expectedRpm, pts[i].TargetRpm);
+                    Assert.AreEqual(expectedRpm, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, pts[i].TempC, gpu, table, true));
                 }
             }
         }

@@ -215,4 +215,36 @@ public class ZgrjSoftwareFanControllerTests
         Assert.IsFalse(res.WroteHardware);
         Assert.IsFalse(controller.IsTableOwned);
     }
+
+    [TestMethod]
+    public void CreateDefaultPointsProducesOnePointPerStageForPhn16s71AndZgrj()
+    {
+        var phn16sBal = FactoryFanReference.GetTable(0x01, 0);
+        var phn16sProfile = FanCurveProfile.CreateDefault(0x01, phn16sBal, FanHardwareCapabilities.Phn16s71Ec108);
+        CollectionAssert.AreEqual(
+            new[] { 55, 65, 72, 78, 84, 89 },
+            phn16sProfile.CpuPoints.Select(p => p.TempC).ToArray());
+        CollectionAssert.AreEqual(
+            new[] { 0, 1800, 1970, 2350, 2550, 3600 },
+            phn16sProfile.CpuPoints.Select(p => p.TargetRpm!.Value).ToArray());
+        CollectionAssert.AreEqual(
+            new[] { 49, 56, 62, 68, 73, 77 },
+            phn16sProfile.GpuPoints.Select(p => p.TempC).ToArray());
+        CollectionAssert.AreEqual(
+            new[] { 0, 1850, 1980, 2350, 2550, 3600 },
+            phn16sProfile.GpuPoints.Select(p => p.TargetRpm!.Value).ToArray());
+
+        // ZGRJ respects MinContinuousCpuRpm/GpuRpm = 1750 (ZeroRpmSupported = false) across all modes.
+        var phn1671Identity = new FanReferenceIdentity("Predator PHN16-71", "V1.20", "1.05");
+        var zgrjResolver = FanReferenceResolver.Resolve(phn1671Identity);
+        foreach (byte mode in new byte[] { 0x00, 0x01, 0x04, 0x05, 0x06 })
+        {
+            var zgrjTable = zgrjResolver.GetTable(mode);
+            var zgrjDefault = FanCurveProfile.CreateDefault(mode, zgrjTable, FanHardwareCapabilities.Phn1671Ec105);
+            Assert.IsNotEmpty(zgrjDefault.CpuPoints);
+            Assert.IsNotEmpty(zgrjDefault.GpuPoints);
+            Assert.IsTrue(zgrjDefault.CpuPoints.All(p => p.TargetRpm is >= 1750 and <= 6436));
+            Assert.IsTrue(zgrjDefault.GpuPoints.All(p => p.TargetRpm is >= 1750 and <= 6100));
+        }
+    }
 }
