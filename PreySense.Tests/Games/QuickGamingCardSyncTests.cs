@@ -107,13 +107,31 @@ public class QuickGamingCardSyncTests
                 var initialOrder = gameRows.Items.Cast<GameCardItem[]>().SelectMany(r => r).Select(c => c.Profile.Id).ToArray();
                 CollectionAssert.AreEqual(new[] { "g-alpha", "g-zulu" }, initialOrder);
 
-                // Favorite Zulu -> GameFavoriteChanged moves it first immediately.
+                // Favorites do not change Last Played order.
                 zulu.IsFavorite = true;
                 var onFavorite = typeof(QuickGamingWindow).GetMethod("OnGameFavoriteChanged", BindingFlags.Instance | BindingFlags.NonPublic)!;
                 onFavorite.Invoke(window, [zulu]);
 
                 var afterFavOrder = gameRows.Items.Cast<GameCardItem[]>().SelectMany(r => r).Select(c => c.Profile.Id).ToArray();
-                CollectionAssert.AreEqual(new[] { "g-zulu", "g-alpha" }, afterFavOrder);
+                CollectionAssert.AreEqual(new[] { "g-alpha", "g-zulu" }, afterFavOrder);
+
+                var config = PreySense.Core.Configuration.ConfigurationService.Instance;
+                var original = config.GetCurrent();
+                try
+                {
+                    config.Update(c => c.Games.Profiles = [zulu.Copy()]);
+                    vm.NotifyGameLaunchedAsync(zulu, new GameLaunchResult(false)).GetAwaiter().GetResult();
+                    Assert.IsNull(zulu.LastPlayedUtc);
+                    vm.NotifyGameLaunchedAsync(zulu, new GameLaunchResult(true)).GetAwaiter().GetResult();
+                    Assert.IsNotNull(zulu.LastPlayedUtc);
+                    Assert.AreEqual(zulu.LastPlayedUtc, config.Reload().Games.Profiles.Single().LastPlayedUtc);
+                    var search = (TextBox)window.FindName("SearchBox")!;
+                    search.Text = "l";
+                    CollectionAssert.AreEqual(new[] { "g-zulu", "g-alpha" },
+                        gameRows.Items.Cast<GameCardItem[]>().SelectMany(r => r).Select(c => c.Profile.Id).ToArray());
+                    search.Clear();
+                }
+                finally { config.Save(original); }
 
                 // Adding a profile updates _allCards and GameRows immediately.
                 var beta = new GameProfile { Id = "g-beta", DisplayName = "Beta", ExecutablePath = @"C:\Games\beta.exe" };

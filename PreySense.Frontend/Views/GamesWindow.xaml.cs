@@ -77,6 +77,7 @@ public partial class GamesWindow : Window
         _viewModel.PropertyChanged += ViewModel_PropertyChanged;
         _viewModel.GameProfiles.CollectionChanged += GameProfiles_CollectionChanged;
         _viewModel.GameFavoriteChanged += OnGameFavoriteChanged;
+        _viewModel.GameLastPlayedChanged += OnGameLastPlayedChanged;
         RebuildLibraryItems();
     }
 
@@ -86,6 +87,7 @@ public partial class GamesWindow : Window
         _viewModel.PropertyChanged -= ViewModel_PropertyChanged;
         _viewModel.GameProfiles.CollectionChanged -= GameProfiles_CollectionChanged;
         _viewModel.GameFavoriteChanged -= OnGameFavoriteChanged;
+        _viewModel.GameLastPlayedChanged -= OnGameLastPlayedChanged;
         _viewModel = null;
     }
 
@@ -103,6 +105,12 @@ public partial class GamesWindow : Window
             return;
         }
         RebuildLibraryItems();
+    }
+
+    private void OnGameLastPlayedChanged()
+    {
+        if (SortDropdown.SelectedIndex == (int)GameLibrarySort.LastPlayed)
+            RebuildRowsOnly();
     }
 
     private void OnGameFavoriteChanged(GameProfile profile)
@@ -460,7 +468,7 @@ public partial class GamesWindow : Window
         {
             UpdateStatusBanner(LocalizationService.Format("Launched_0", profile.DisplayName));
             if (DataContext is MainViewModel vm)
-                await vm.NotifyGameLaunchedAsync(profile, result.ProcessId);
+                await vm.NotifyGameLaunchedAsync(profile, result);
         }
         else if (!result.WasCancelled)
             UpdateStatusBanner(result.ErrorMessage ?? LocalizationService.Format("Could_not_launch_0", profile.DisplayName));

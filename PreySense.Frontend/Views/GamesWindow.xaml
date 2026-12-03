@@ -72,7 +72,7 @@
                                      AutomationProperties.AutomationId="Games.SearchBox"/>
 
                             <!-- Sort -->
-                            <ComboBox x:Name="SortDropdown" Grid.Column="1" MinWidth="150" Height="32" Margin="0,0,6,0" SelectedIndex="0"
+                            <ComboBox x:Name="SortDropdown" Grid.Column="1" MinWidth="150" Height="32" Margin="0,0,6,0" SelectedIndex="5"
                                       SelectionChanged="SortDropdown_SelectionChanged" AutomationProperties.AutomationId="Games.SortDropdown"
                                       AutomationProperties.Name="{loc:Translate Sort}">
                                 <ComboBoxItem Content="{loc:Translate Name_A_Z}"/>

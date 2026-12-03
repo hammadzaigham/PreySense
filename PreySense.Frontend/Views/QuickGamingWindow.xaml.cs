@@ -104,6 +104,7 @@ public partial class QuickGamingWindow : Window
         {
             _viewModel.GameProfiles.CollectionChanged += GameProfiles_CollectionChanged;
             _viewModel.GameFavoriteChanged += OnGameFavoriteChanged;
+            _viewModel.GameLastPlayedChanged += RefreshLibrary;
             RebuildLauncherCards();
             InitializeLauncherController();
         }
@@ -186,6 +187,7 @@ public partial class QuickGamingWindow : Window
         {
             _viewModel.GameProfiles.CollectionChanged -= GameProfiles_CollectionChanged;
             _viewModel.GameFavoriteChanged -= OnGameFavoriteChanged;
+            _viewModel.GameLastPlayedChanged -= RefreshLibrary;
         }
         GameRows.ItemsSource = null;
         _allCards = [];
@@ -340,7 +342,7 @@ public partial class QuickGamingWindow : Window
         IEnumerable<GameCardItem> filtered = string.IsNullOrEmpty(query)
             ? _allCards
             : _allCards.Where(card => CultureInfo.CurrentUICulture.CompareInfo.IndexOf(card.DisplayName, query, CompareOptions.IgnoreCase) >= 0);
-        var cards = GameCardItem.OrderFavoritesFirst(filtered).Chunk(3).ToArray();
+        var cards = GameCardItem.OrderBy(filtered, GameLibrarySort.LastPlayed).Chunk(3).ToArray();
         LauncherViewport.SetRowCount(cards.Length);
         GameRows.ItemsSource = cards;
         GameRows.Visibility = cards.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -437,7 +439,7 @@ public partial class QuickGamingWindow : Window
             _lastFailedCard = null;
             RetryButton.Visibility = Visibility.Collapsed;
             UpdateStatusBarVisibility();
-            await _viewModel.NotifyGameLaunchedAsync(card.Profile, result.ProcessId);
+            await _viewModel.NotifyGameLaunchedAsync(card.Profile, result);
             if (!_closed)
                 Close();
         }

@@ -13,7 +13,7 @@ public sealed class GameProfileMatcher
     private readonly Dictionary<string, GameProfile> _byFileName;
     private readonly List<InstallDirEntry> _byInstallDir;
 
-    public GameProfileMatcher(IEnumerable<GameProfile>? profiles)
+    public GameProfileMatcher(IEnumerable<GameProfile>? profiles, bool includeUntuned = false)
     {
         _byFullPath = new Dictionary<string, GameProfile>(StringComparer.OrdinalIgnoreCase);
         _byFileName = new Dictionary<string, GameProfile>(StringComparer.OrdinalIgnoreCase);
@@ -26,7 +26,7 @@ public sealed class GameProfileMatcher
 
         foreach (var profile in profiles)
         {
-            if (profile == null || !profile.Enabled || !ProfileManager.IsSupportedMode(profile.PowerMode))
+            if (profile == null || (!includeUntuned && (!profile.Enabled || !ProfileManager.IsSupportedMode(profile.PowerMode))))
                 continue;
 
             RegisterPath(profile.ExecutablePath, profile);

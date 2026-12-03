@@ -50,6 +50,9 @@ public sealed class GameLaunchWatcher : IDisposable
     private readonly Func<Task> _onExit;
     private readonly Func<uint, GameLaunchContext, Task>? _onHandoff;
     private readonly IGameWatcherPlatform _platform;
+    private readonly Func<GameProfile, GameLaunchContext, Task>? _onUntunedGameDetected;
+    private readonly Dictionary<string, (uint Pid, DateTime? Start)> _seenUntuned = new();
+    private GameProfileMatcher? _historyMatcher;
     private readonly SemaphoreSlim _transitionGate = new(1, 1);
 
     private GameProfileMatcher _matcher;
@@ -89,14 +92,16 @@ public sealed class GameLaunchWatcher : IDisposable
         Func<Task> onExit,
         Action<Action>? invokeOnHookThread = null,
         bool startEnabled = true,
-        Func<uint, GameLaunchContext, Task>? onHandoff = null)
+        Func<uint, GameLaunchContext, Task>? onHandoff = null,
+        Func<GameProfile, GameLaunchContext, Task>? onUntunedGameDetected = null)
         : this(
             getProfiles,
             onLaunch,
             onExit,
             new Win32GameWatcherPlatform(invokeOnHookThread),
             startEnabled,
-            onHandoff)
+            onHandoff,
+            onUntunedGameDetected)
     {
     }
 
@@ -106,17 +111,21 @@ public sealed class GameLaunchWatcher : IDisposable
         Func<Task> onExit,
         IGameWatcherPlatform platform,
         bool startEnabled = true,
-        Func<uint, GameLaunchContext, Task>? onHandoff = null)
+        Func<uint, GameLaunchContext, Task>? onHandoff = null,
+        Func<GameProfile, GameLaunchContext, Task>? onUntunedGameDetected = null)
     {
         _getProfiles = getProfiles ?? throw new ArgumentNullException(nameof(getProfiles));
         _onLaunch = onLaunch ?? throw new ArgumentNullException(nameof(onLaunch));
         _onExit = onExit ?? throw new ArgumentNullException(nameof(onExit));
         _onHandoff = onHandoff;
+        _onUntunedGameDetected = onUntunedGameDetected;
         _platform = platform ?? throw new ArgumentNullException(nameof(platform));
 
         _profilesSnapshot = _getProfiles() ?? Array.Empty<GameProfile>();
         _matcher = new GameProfileMatcher(_profilesSnapshot);
-        _hasEnabledProfiles = _profilesSnapshot.Any(p => p != null && p.Enabled && ProfileManager.IsSupportedMode(p.PowerMode));
+        UpdateHistoryMatcher();
+        _hasEnabledProfiles = _profilesSnapshot.Any(p => p != null &&
+            (_historyMatcher is not null || (p.Enabled && ProfileManager.IsSupportedMode(p.PowerMode))));
         _enabled = startEnabled;
 
         if (_enabled && _hasEnabledProfiles)
@@ -145,7 +154,9 @@ public sealed class GameLaunchWatcher : IDisposable
 
             _profilesSnapshot = profiles ?? Array.Empty<GameProfile>();
             _matcher = new GameProfileMatcher(_profilesSnapshot);
-            _hasEnabledProfiles = _profilesSnapshot.Any(p => p != null && p.Enabled && ProfileManager.IsSupportedMode(p.PowerMode));
+            UpdateHistoryMatcher();
+            _hasEnabledProfiles = _profilesSnapshot.Any(p => p != null &&
+                (_historyMatcher is not null || (p.Enabled && ProfileManager.IsSupportedMode(p.PowerMode))));
             _enabled = enabled;
 
             if (!enabled)
@@ -261,6 +272,15 @@ public sealed class GameLaunchWatcher : IDisposable
         }
     }
 
+    private void UpdateHistoryMatcher()
+    {
+        if (_onUntunedGameDetected is null) return;
+        _historyMatcher = new GameProfileMatcher(_profilesSnapshot, includeUntuned: true);
+        var currentIds = _profilesSnapshot.Where(profile => profile is not null).Select(profile => profile.Id).ToHashSet();
+        foreach (string id in _seenUntuned.Keys.Where(id => !currentIds.Contains(id)).ToArray())
+            _seenUntuned.Remove(id);
+    }
+
     private bool IsActiveProfileStillEnabled(IReadOnlyList<GameProfile> profiles)
     {
         if (_activeProfile == null)
@@ -366,8 +386,25 @@ public sealed class GameLaunchWatcher : IDisposable
                 return;
 
             GameProfile? profile = _matcher.Match(executablePath);
-            if (profile == null)
+            if (profile is null)
+            {
+                if (_onUntunedGameDetected is not null && _historyMatcher?.Match(executablePath) is { } untuned)
+                {
+                    using var historyProcess = _platform.TryOpenProcess(pid);
+                    if (historyProcess is not null && !historyProcess.HasExited && historyProcess.ProcessId == pid)
+                    {
+                        var identity = (pid, historyProcess.StartTimeUtc);
+                        if (!_seenUntuned.TryGetValue(untuned.Id, out var previous) || previous != identity)
+                        {
+                            _seenUntuned[untuned.Id] = identity;
+                            await RunCallbackAsync(() => _onUntunedGameDetected(untuned,
+                                new GameLaunchContext(pid, identity.StartTimeUtc, executablePath)),
+                                $"game history ({untuned.ExeName})").ConfigureAwait(false);
+                        }
+                    }
+                }
                 return;
+            }
 
             ITrackedGameProcess? process = _platform.TryOpenProcess(pid);
             if (process == null || process.HasExited || process.ProcessId != pid)

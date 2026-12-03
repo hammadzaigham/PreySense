@@ -62,7 +62,7 @@ public sealed partial class GameCardItem : ObservableObject
             .OrderByDescending(card => card.Profile.DateAddedUtc ?? DateTimeOffset.MinValue)
             .ThenBy(card => card.DisplayName, StringComparer.CurrentCultureIgnoreCase),
         GameLibrarySort.LastPlayed => cards
-            .OrderByDescending(card => card.Profile.LastPlayedUtc ?? DateTimeOffset.MinValue)
+            .OrderByDescending(card => card.Profile.LastPlayedUtc)
             .ThenBy(card => card.DisplayName, StringComparer.CurrentCultureIgnoreCase),
         _ => cards.OrderBy(card => card.DisplayName, StringComparer.CurrentCultureIgnoreCase)
     };

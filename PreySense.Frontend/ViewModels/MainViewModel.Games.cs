@@ -35,6 +35,7 @@ public partial class MainViewModel
     internal bool IsExclusiveGameSessionActive => _exclusiveGameSession.IsActive;
     internal GameSessionCoordinator ExclusiveGameSession => _exclusiveGameSession;
     private readonly GameSessionCoordinator _exclusiveGameSession = new();
+    internal event Action? GameLastPlayedChanged;
     private bool _loadingGameProfile;
     private bool _gameModeReady;
     private bool _gameModeStopping;
@@ -112,7 +113,7 @@ public partial class MainViewModel
                 return;
             }
 
-            if (!profiles.Any(profile => profile.Enabled))
+            if (profiles.Length == 0)
                 return;
 
             _gameLaunchWatcher = new GameLaunchWatcher(
@@ -120,6 +121,7 @@ public partial class MainViewModel
                 (profile, context) => RunOnDispatcherAsync(async () =>
                 {
                     if (_disposed || _gameModeStopping || !_gameModeReady) return;
+                    MarkGameDetected(profile, context);
                     await StartExclusiveGameSessionAsync(profile, context);
                 }),
                 () => RunOnDispatcherAsync(async () =>
@@ -132,6 +134,11 @@ public partial class MainViewModel
                     if (_dispatcher == null || _dispatcher.CheckAccess()) action();
                     else _dispatcher.Invoke(action);
                 },
+                onUntunedGameDetected: (profile, context) => RunOnDispatcherAsync(() =>
+                {
+                    MarkGameDetected(profile, context);
+                    return Task.CompletedTask;
+                }),
                 onHandoff: async (previousPid, context) =>
                 {
                     await _exclusiveGameSession.ExecuteAsync(() => Task.FromResult(
@@ -187,15 +194,19 @@ public partial class MainViewModel
     /// After Quick Launch / Games Launch starts a process, activate the exclusive session by PID
     /// when available; otherwise fall back to a foreground re-check so Predator+G can open Game Tuning.
     /// </summary>
-    internal async Task NotifyGameLaunchedAsync(GameProfile profile, uint? processId)
+    internal async Task NotifyGameLaunchedAsync(GameProfile profile, GameLaunchResult result)
     {
-        if (_disposed || _gameModeStopping || !_gameModeReady || _gameLaunchWatcher is null)
+        if (!result.Success || _disposed || _gameModeStopping)
             return;
 
-        if (processId is > 0 and not 4)
+        MarkGamePlayed(profile, DateTimeOffset.UtcNow);
+        if (!_gameModeReady || _gameLaunchWatcher is null)
+            return;
+
+        if (result.ProcessId is > 0 and not 4)
         {
             string? hint = string.IsNullOrWhiteSpace(profile.ExecutablePath) ? profile.LaunchTarget : profile.ExecutablePath;
-            if (await _gameLaunchWatcher.TryActivateKnownProcessAsync(processId.Value, hint).ConfigureAwait(true))
+            if (await _gameLaunchWatcher.TryActivateKnownProcessAsync(result.ProcessId.Value, hint).ConfigureAwait(true))
                 return;
         }
 
@@ -246,21 +257,35 @@ public partial class MainViewModel
 
         GameModeStatus = profile.DisplayName;
         _exclusiveGameSession.CompleteActivation();
-        MarkGamePlayed(profile);
         QuickTuningSessionChanged?.Invoke();
         return true;
     }
 
-    private void MarkGamePlayed(GameProfile profile)
+    private void MarkGameDetected(GameProfile profile, GameLaunchContext context)
     {
-        var stamp = DateTimeOffset.UtcNow;
-        profile.LastPlayedUtc = stamp;
-        if (GameProfiles is null)
+        if (_disposed || _gameModeStopping || !_gameModeReady)
             return;
-        var match = GameProfiles.FirstOrDefault(candidate => candidate.Id == profile.Id);
-        if (match is not null)
-            match.LastPlayedUtc = stamp;
-        SaveGameProfiles();
+        var stamp = context.StartTimeUtc is DateTime started
+            ? new DateTimeOffset(started.ToUniversalTime())
+            : DateTimeOffset.UtcNow;
+        MarkGamePlayed(profile, stamp);
+    }
+
+    private void MarkGamePlayed(GameProfile profile, DateTimeOffset stamp)
+    {
+        var match = GameProfiles?.FirstOrDefault(candidate => candidate.Id == profile.Id);
+        if (match is null || match.LastPlayedUtc >= stamp)
+            return;
+
+        ConfigurationService.Instance.Update(config =>
+        {
+            var saved = config.Games.Profiles.FirstOrDefault(candidate => candidate.Id == profile.Id);
+            if (saved is not null && !(saved.LastPlayedUtc >= stamp))
+                saved.LastPlayedUtc = stamp;
+        });
+        match.LastPlayedUtc = stamp;
+        profile.LastPlayedUtc = stamp;
+        GameLastPlayedChanged?.Invoke();
     }
 
     private async Task RestoreFailedActivationAsync()
