@@ -255,7 +255,13 @@ public partial class FanCurveWindow
         if (_loading || _applying || ActiveFactoryTable is not { } factory) return;
         EnsureNativeAuthoritativeTable();
         var layout = Vm?.GetFanReferenceResolution().Layout ?? NativeFanTableLayout.Neo16S;
-        var editor = new NativeEcStageEditorWindow(_profile.NativeStages!, factory, () => Vm?.GetFanControlDiagnostics().CpuStage, layout)
+        var editor = new NativeEcStageEditorWindow(
+            _profile.NativeStages!,
+            factory,
+            () => Vm?.GetFanControlDiagnostics().CpuStage,
+            layout,
+            _profile.NativeCustomCpuCeilingRpm,
+            _profile.NativeCustomGpuCeilingRpm)
         {
             Owner = this,
             DataContext = DataContext
@@ -263,6 +269,8 @@ public partial class FanCurveWindow
         if (editor.ShowDialog() == true && editor.SavedStages is { } saved)
         {
             _profile.NativeStages = saved.Select(stage => stage.Copy()).ToList();
+            _profile.NativeCustomCpuCeilingRpm = editor.SavedCustomCpuCeilingRpm;
+            _profile.NativeCustomGpuCeilingRpm = editor.SavedCustomGpuCeilingRpm;
             FinishNativeStageEdit();
         }
     }

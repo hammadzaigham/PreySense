@@ -109,6 +109,12 @@ public sealed class FanCurveProfile
     public int NativeTransitionCounter { get; set; } = 0xFF;
     public bool NativeFilterEnabled { get; set; } = true;
     public List<NativeEcStageConfig>? NativeStages { get; set; }
+
+    /// <summary>Optional live-validated Stage 11 CPU Custom/Max boost ceiling override (null = factory ceiling).</summary>
+    public int? NativeCustomCpuCeilingRpm { get; set; }
+
+    /// <summary>Optional live-validated Stage 11 GPU Custom/Max boost ceiling override (null = factory ceiling).</summary>
+    public int? NativeCustomGpuCeilingRpm { get; set; }
     public FanStage[] Stages { get; set; } = DefaultRequestStages(1);
 
     public static List<FanControlPoint> CreateDefaultUnifiedNativePoints(FactoryFanTable? factory)
@@ -285,6 +291,8 @@ public sealed class FanCurveProfile
         NativeTransitionCounter = NativeTransitionCounter,
         NativeFilterEnabled = NativeFilterEnabled,
         NativeStages = NativeStages?.Select(s => s.Copy()).ToList(),
+        NativeCustomCpuCeilingRpm = NativeCustomCpuCeilingRpm,
+        NativeCustomGpuCeilingRpm = NativeCustomGpuCeilingRpm,
         Stages = Clone(Stages)
     };
 
@@ -306,6 +314,10 @@ public sealed class FanCurveProfile
         // Firmware: Stage 0..10 editable staging (11 entries); Stage 11 stays immutable outside this list.
         if (NativeStages is { Count: > MaxFirmwareUserStages + 1 })
             NativeStages = NativeStages.Take(MaxFirmwareUserStages + 1).ToList();
+        if (NativeCustomCpuCeilingRpm is int cpuCeil)
+            NativeCustomCpuCeilingRpm = Math.Clamp(cpuCeil, NativeEcFanTableController.MinSafeCustomCeilingRpm, ushort.MaxValue);
+        if (NativeCustomGpuCeilingRpm is int gpuCeil)
+            NativeCustomGpuCeilingRpm = Math.Clamp(gpuCeil, NativeEcFanTableController.MinSafeCustomCeilingRpm, ushort.MaxValue);
         if (UnifiedNativePoints is { Count: > MaxFirmwareUserStages })
             UnifiedNativePoints = NormalizePoints(UnifiedNativePoints, MaxFirmwareUserStages);
         Stages = NormalizeStages(Stages, mode);
@@ -681,6 +693,8 @@ public static class FanCurveStorage
 
             if (fanMode.NativeStages?.Where(s => s is not null).Select(s => s.Copy()).ToList() is { Count: > 0 } nativeStages)
                 profile.NativeStages = nativeStages;
+            profile.NativeCustomCpuCeilingRpm = fanMode.NativeCustomCpuCeilingRpm;
+            profile.NativeCustomGpuCeilingRpm = fanMode.NativeCustomGpuCeilingRpm;
 
             if (fanMode.UnifiedNativePoints is { Length: > 0 } unifiedPts)
                 profile.UnifiedNativePoints = unifiedPts.Where(p => p is not null).Select(p => p.ToControlPoint()).ToList();
@@ -733,6 +747,8 @@ public static class FanCurveStorage
             fanMode.NativeTransitionCounter = saved.NativeTransitionCounter;
             fanMode.NativeFilterEnabled = saved.NativeFilterEnabled;
             fanMode.NativeStages = saved.NativeStages?.Select(s => s.Copy()).ToArray();
+            fanMode.NativeCustomCpuCeilingRpm = saved.NativeCustomCpuCeilingRpm;
+            fanMode.NativeCustomGpuCeilingRpm = saved.NativeCustomGpuCeilingRpm;
             fanMode.Stages = null;
         });
     }

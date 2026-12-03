@@ -394,4 +394,118 @@ public class Phn16s71HardwareValidationTests
                 throw restoreFailure;
         }
     }
+
+    [TestMethod]
+    [TestCategory("Hardware")]
+    public void Hardware_Phn16s71_Stage11CustomCeilingValidation()
+    {
+        var probe = new SystemHardwareDiagnosticsProbe();
+        string model = probe.ReadModel() ?? string.Empty;
+        if (!model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase))
+            Assert.Inconclusive($"Skipping PHN16S-71 hardware test on '{model}'.");
+
+        var backend = CpuDriverRuntime.Backend;
+        if (backend is null || !backend.IsInitialized)
+            Assert.Inconclusive($"PreySense driver unavailable: {CpuDriverRuntime.Status}");
+
+        using var wmi = new WmiController();
+        Assert.IsTrue(wmi.TryGetPowerStatus(out bool onAc, out _) && onAc, "Must be on AC power for live Stage 11 validation.");
+
+        var log = new List<string>();
+        void Log(string line)
+        {
+            string entry = $"[{DateTime.Now:HH:mm:ss.fff}] {line}";
+            log.Add(entry);
+            Console.WriteLine(entry);
+        }
+
+        Assert.IsTrue(backend.TryReadIteEcXramByte(0x054E, out byte variantRaw, out string vDetail), vDetail);
+        int variantBit = variantRaw & 0x01;
+        var initialSnap = CaptureSnapshotChecked(backend, wmi, model, "ST11_INITIAL");
+        byte initialWmiMode = FanmToWmiMode(initialSnap.Fanm);
+        var balFactory = FactoryFanReference.GetTable(0x01, variantBit);
+        byte[] balFactoryBytes = NativeEcFanTableController.EncodeFactoryTable(balFactory);
+        Exception? testFailure = null;
+
+        try
+        {
+            Assert.IsTrue(wmi.SetFanControl(0), "Failed to set Auto before Stage 11 test.");
+            Assert.IsTrue(wmi.SetPowerMode(0x01), "Failed to set Balanced mode.");
+            Thread.Sleep(2000);
+
+            var baseline = CaptureSnapshotChecked(backend, wmi, model, "ST11_BASELINE");
+            Assert.IsTrue(baseline.Table132.SequenceEqual(balFactoryBytes), "Balanced table did not match factory baseline.");
+            var baseSt11 = DecodeStage(baseline.Table132, 11);
+            Log($"ST11_BASELINE: Stage11=({baseSt11.CpuRpm}/{baseSt11.GpuRpm}) EC=({baseline.EcCpuRpm},{baseline.EcGpuRpm}) Temp=({baseline.Ctmp},{baseline.Gtmp})");
+
+            // Write ONLY Stage 11 CPU/GPU RPM ceiling bytes (0x087F..0x0882) to 4500/4500 RPM (0x1194 / 0x1194).
+            const ushort testCeiling = 4500;
+            byte[] payload = [(byte)(testCeiling >> 8), (byte)(testCeiling & 0xFF), (byte)(testCeiling >> 8), (byte)(testCeiling & 0xFF)];
+            bool wrote = backend.TryWriteIteEcXramBytes(0x087F, payload, out string writeDetail, requiredChipId: 0x5570);
+            Log($"ST11_WRITE: Wrote={wrote} Detail='{writeDetail}' Target={testCeiling}/{testCeiling}");
+            Assert.IsTrue(wrote, $"Stage 11 RPM ceiling write failed: {writeDetail}");
+
+            var afterWrite = CaptureSnapshotChecked(backend, wmi, model, "ST11_AFTER_WRITE");
+            var modSt11 = DecodeStage(afterWrite.Table132, 11);
+            Log($"ST11_READBACK: Stage11=({modSt11.CpuRpm}/{modSt11.GpuRpm}) Raw={Convert.ToHexString(afterWrite.Table132.AsSpan(121, 11))}");
+            Assert.AreEqual(testCeiling, modSt11.CpuRpm, "Stage 11 CPU ceiling did not read back 4500 RPM.");
+            Assert.AreEqual(testCeiling, modSt11.GpuRpm, "Stage 11 GPU ceiling did not read back 4500 RPM.");
+
+            // Apply WMI Custom 100% and observe whether EC stabilizes near 4500/4500 RPM instead of 6000+ RPM.
+            Assert.IsTrue(wmi.SetFanControl(2, 100, 100), "Failed to apply WMI Custom 100%.");
+            int peakCpu = 0, peakGpu = 0, lastCpu = 0, lastGpu = 0;
+            for (int sec = 1; sec <= 6; sec++)
+            {
+                Thread.Sleep(1000);
+                var s = CaptureSnapshotChecked(backend, wmi, model, $"ST11_CUSTOM100_{sec}s");
+                peakCpu = Math.Max(peakCpu, s.EcCpuRpm);
+                peakGpu = Math.Max(peakGpu, s.EcGpuRpm);
+                lastCpu = s.EcCpuRpm;
+                lastGpu = s.EcGpuRpm;
+                var curSt11 = DecodeStage(s.Table132, 11);
+                Log($"ST11_CUSTOM100_{sec}s: EC=({s.EcCpuRpm},{s.EcGpuRpm}) 0x0549={s.BoostCpu} 0x054A={s.BoostGpu} 0x0564=0x{s.Flag0564:X2} Stage11=({curSt11.CpuRpm}/{curSt11.GpuRpm})");
+                Assert.AreEqual(testCeiling, curSt11.CpuRpm, "Stage 11 CPU ceiling did not persist during Custom 100%.");
+                Assert.AreEqual(testCeiling, curSt11.GpuRpm, "Stage 11 GPU ceiling did not persist during Custom 100%.");
+            }
+            Log($"ST11_SUMMARY: Ceiling={testCeiling}/{testCeiling} PeakEC=({peakCpu},{peakGpu}) FinalEC=({lastCpu},{lastGpu})");
+        }
+        catch (Exception ex)
+        {
+            testFailure = ex;
+            throw;
+        }
+        finally
+        {
+            Exception? restoreFailure = null;
+            try
+            {
+                bool autoOk = wmi.SetFanControl(0);
+                byte[] factorySt11Rpm = balFactoryBytes[127..131]; // 0x087F..0x0882
+                bool restoreSt11Ok = backend.TryWriteIteEcXramBytes(0x087F, factorySt11Rpm, out string st11Detail, requiredChipId: 0x5570);
+                bool b1Ok = backend.WritePhysicalByte(0xFE800549, 0);
+                bool b2Ok = backend.WritePhysicalByte(0xFE80054A, 0);
+                bool modeOk = wmi.SetPowerMode(initialWmiMode);
+                Thread.Sleep(1500);
+                var finalSnap = CaptureSnapshotChecked(backend, wmi, model, "ST11_FINAL_RESTORE");
+                var restoredSt11 = DecodeStage(finalSnap.Table132, 11);
+                bool exactSt11 = restoredSt11.CpuRpm == balFactory.MaxCpuRpm && restoredSt11.GpuRpm == balFactory.MaxGpuRpm;
+                Log($"ST11_FINAL_RESTORE: Auto={autoOk} RestoreSt11={restoreSt11Ok} ('{st11Detail}') Stage11=({restoredSt11.CpuRpm}/{restoredSt11.GpuRpm}) ExactSt11={exactSt11}");
+                if (!autoOk || !restoreSt11Ok || !b1Ok || !b2Ok || !modeOk || !exactSt11)
+                    restoreFailure = new InvalidOperationException($"Stage 11 restore incomplete (auto={autoOk}, st11={restoreSt11Ok}, exact={exactSt11}).");
+            }
+            catch (Exception ex)
+            {
+                restoreFailure = ex;
+            }
+            finally
+            {
+                string outPath = Path.Combine(Path.GetTempPath(), "phn16s71-stage11-ceiling-run.txt");
+                File.WriteAllLines(outPath, log);
+                Console.WriteLine($"Stage 11 log written to {outPath}");
+            }
+
+            if (testFailure is null && restoreFailure is not null)
+                throw restoreFailure;
+        }
+    }
 }

@@ -188,7 +188,24 @@ Built locally into `dist/experimental-validation/` (git-ignored):
 
 ### Codex Handoff & Integration Notes
 - Codex-owned files (`PreySense.Core/Diagnostics/CompassFanValidation.cs`, `PreySense.Core/Mode/CompassFanProbeTransaction.cs`, `docs/phn16-71-test-build.md`) were **not modified**.
-- Shared file `PreySense.Frontend/App.xaml.cs` received only a 4-line ZPC validation CLI hook (`ZpcFanValidation.TryRunCli(e.Args)`) placed immediately after Codex's `CompassFanValidation.TryRunCli(e.Args)`.
-- PH16-73 read-only ACTP diagnostics (`AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile`, `EcDiagnosticsReader.TryReadZpcActpDiagnostic`, `HardwareDiagnosticsService`) eliminate unverified wattage decoding (`ACTP 0x09`) and false `Barrel ACTP Preset Writable: Yes` reporting while keeping PH16-73 ACTP writes strictly disabled until live Emira_ARX evidence is gathered.
+- Shared file `PreySense.Frontend/App.xaml.cs` received only a 4-line ZPC validation CLI hook (`ZpcFanValidation.TryHandleCliArgs(e.Args, out int zpcExit)`) placed immediately after Codex's `CompassFanValidation` hook.
+- **RGB integration (`EnekRgbClient.cs`)**:
+  - `SelectTargetCollections` resolves Keyboard (`0x21`) and Cover Logo (`0x83`) independently across multiple compatible `0xFF5A` / 11-byte / `0xA4` collections (sharing one open handle when both reside on the same collection, or opening separate handles when split).
+  - `DetectFeatureReports` scans both `HidP_GetValueCaps` and `HidP_GetButtonCaps` (72-byte entries) for `UsagePage == 0xFF5A` and report IDs `0xA1` / `0xA4`.
+  - When a device exposes Mode Key (`0x65`) only (PH16-73) or Cover Logo (`0x83`) without Keyboard (`0x21`), keyboard calls return `false` without Win32 error 1 so `WmiController` cleanly falls through to `OemLighting.ApplyKeyboardFallback` / `ApplyKeyboardModeFallback`.
+- **PH16-73 read-only preview & variant discovery**:
+  - `FanReferenceResolution.SupportsDirectEcVariantSelector` enables identity-qualified `XRAM[0x054E].0` reads in `MainViewModel.ProbeFanCapabilities()` for both PHN16S-71 and PH16-73 without granting PH16-73 `HasVerifiedReference` or production write eligibility.
+  - Both PHN16-71 (Compass) and PH16-73 (ZPC) now flow uniformly through the layout-neutral `resolution.TryGetReadOnlyPreview(mode)` in `FanCurveWindow`.
+- **PH16-73 native write probe (`ZpcFanProbeTransaction.cs` / `ZpcFanValidation.cs`)**:
+  - Verifies the complete **132-byte snapshot** (121-byte 11×11 table + 11 trailing padding bytes) across preflight, immediate readback, sampling persistence, recovery journal, and exact restoration.
+  - Permits missing GPU temperature **only** when `dgpuActive == false` (confirmed asleep).
+  - Explicitly distinguishes `WriteAttempted`, `WriteVerified`, `MutationPersisted`, `SamplingCompleted`, `MeasurableRpmResponse` (`RpmResponseSummary`), and `Restored`.
+  - Includes strictly read-only `--diagnose-zpc-actp` CLI capture (`0xFE80056D`, `0x012E`, `0x05DE`, EUBC inlet, `isWritable: false`).
+- **Live PHN16S-71 Stage 11 Custom Boost Ceiling Validation (`Hardware_Phn16s71_Stage11CustomCeilingValidation`)**:
+  - Wrote ONLY Stage 11 RPM ceiling words (`0x087F..0x0882`) from `6,800/6,400` to `4,500/4,500` while keeping structural bytes `0x0879..0x087E` (`0B-FF-7F-7F-7F-7F`) and `0x0883` (`00`) verbatim.
+  - Verified exact readback (`0BFF7F7F7F7F1194119400`), persistence across 6 s of WMI Custom 100% (`PeakEC=(3558,3654)` vs `5875/5940` at factory ceiling), and exact `6,800/6,400` restoration.
+  - Exposed Stage 11 CPU/GPU RPM ceiling controls in `NativeEcStageEditorWindow` for live-validated `Neo16S` (bounded to `[2,000 .. factory.MaxRpm]`, persisted via optional `NativeCustomCpuCeilingRpm`/`NativeCustomGpuCeilingRpm`, restored by `TryRestoreFactoryTable`) while keeping Stage 11 structural thresholds & delay strictly protected.
+- **Final Release Test Suite**: **1,287 passed, 0 failed, 0 skipped** (`dotnet test -c Release --filter "TestCategory!=Hardware" --blame-hang-timeout 15s`).
+
 
 
