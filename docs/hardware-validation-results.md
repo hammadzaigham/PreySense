@@ -241,6 +241,15 @@ Executed live on **Predator PHN16S-71** (`ZBJ-KQ EC 1.08`, ITE `0x5570`) via `Li
    - **Emergency thermal protection & normal-stage compatibility**: Normal Auto stages `0..10` retain their independent stage RPM targets (`0..factory.MaxRpm`), and hardware/EC thermal protection (CPU TjMax/PROCHOT, critical shutdown, and factory Auto stage restoration on exit/profile change) remains untouched.
    - **Exact factory restoration & OEM Max**: Restoring the exact 132-byte factory table (`6,800/6,400`) via `TryApplyNativeTable` succeeded (`ok=True, exact132=True`) and OEM Max immediately ramped from `1,500 RPM` past `2,576 / 2,675 RPM` within 4 s.
    - **Production range update**: Lowered `NativeEcFanTableController.MinSafeCustomCeilingRpm` from `2000` to `0` (`0 .. factory.MaxRpm` across editor, encoder, and `FanCurveProfile`) and added `allowCustomTerminalCeiling: true` in `FactoryFanReference.TryDecodeLiveXramTable` for custom compiled/live table validation while keeping strict factory-table decoding unchanged by default.
+5. **Direct Hardware PWM Register Saturation Proof Under Auto, Custom 100%, and Stabilized OEM Max (`DCR6 = 0x1808`, `DCR5 = 0x1807`, `CTR1 = 0x1841`)**:
+   - Confirmed existing EC2I transport (`TryReadIteEcXramByte`) safely reads IT5570 PWM hardware registers `CTR1 (0x1841)` (`0xFF = 255` full 8-bit duty scale), `DCR6 (0x1808)` (CPU PWM duty), and `DCR5 (0x1807)` (GPU PWM duty) alongside live tachometers.
+   - **Factory Auto (idle)**: `DCR6(CPU) = 0x51–0x52` (`81–82/255 = 31.8%–32.2%`, `2,301–2,341 RPM`), `DCR5(GPU) = 0x49` (`73/255 = 28.6%`, `2,323–2,336 RPM`), `0x0564 = 0x41`.
+   - **Custom 100% (`0x0564 = 0x71`, factory Stage 11 `6,800/6,400`)**: Closed-loop EC controller ramps both PWM registers smoothly at `+10` counts/s (`0x5C → 0xCA` CPU, `0x53 → 0xC1` GPU over 12 s).
+   - **Stabilized OEM Max (`SetFanBehavior(1)`, 15 s)**:
+     - CPU `DCR6 (0x1808)` reached **`0xFF` (`255/255 = 100.0%` PWM)** by `t=6s` and held `0xFF` continuously through `t=15s` at physical equilibrium **`6,108–6,125 RPM`**.
+     - GPU `DCR5 (0x1807)` reached **`0xFF` (`255/255 = 100.0%` PWM)** by `t=7s` and held `0xFF` continuously through `t=15s` at physical equilibrium **`6,398–6,436 RPM`**.
+   - **Auto Restore (`SetFanBehavior(0)`)**: `0x0564` cleared cleanly to `0x41` and both `DCR6`/`DCR5` immediately began ramping down (`0xFC` within 1 s).
+   - **Conclusion**: **Both CPU and GPU fans physically saturate at `0xFF` (`100.0%` electrical PWM duty) under factory OEM Max.** Zero additional electrical PWM headroom exists on either fan, so bypassing OEM Max with `0xFFFF` or `0x0563 bit 4` cannot increase physical fan speed; retaining the existing OEM Max path (exact factory Stage 11 restore before `SetFanBehavior(1)`) delivers full 100% electrical output while preserving all EC closed-loop ramp control and thermal safeguards.
 
 
 
