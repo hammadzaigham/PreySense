@@ -39,10 +39,6 @@ namespace PreySense.Core.Configuration
         public bool SyncLeds { get; set; }
         public bool RandomColors { get; set; }
         public Dictionary<int, string> LedColors { get; set; } = new();
-        /// <summary>Deprecated per-device palette; never persisted. Use <see cref="LightingConfig.PowerModeColors"/>.</summary>
-        [JsonIgnore]
-        [Obsolete("Use LightingConfig.PowerModeColors and ModeKeyLighting.SharedColorFor instead.")]
-        public Dictionary<string, string> PowerModeColors { get; set; } = new();
         /// <summary>When true (Mode Key / Turbo Key), follow the keyboard color and brightness.</summary>
         public bool SyncWithKeyboard { get; set; }
 
@@ -50,9 +46,6 @@ namespace PreySense.Core.Configuration
         {
             var copy = (DeviceLightingConfig)MemberwiseClone();
             copy.LedColors = LedColors is not null ? new Dictionary<int, string>(LedColors) : null!;
-#pragma warning disable CS0618
-            copy.PowerModeColors = PowerModeColors is not null ? new Dictionary<string, string>(PowerModeColors) : null!;
-#pragma warning restore CS0618
             return copy;
         }
     }
@@ -60,10 +53,6 @@ namespace PreySense.Core.Configuration
     public sealed class KeyboardLightingConfig
     {
         public int? Direction { get; set; }
-        /// <summary>Deprecated per-device palette; never persisted. Use <see cref="LightingConfig.PowerModeColors"/>.</summary>
-        [JsonIgnore]
-        [Obsolete("Use LightingConfig.PowerModeColors and ModeKeyLighting.SharedColorFor instead.")]
-        public Dictionary<string, string> PowerModeColors { get; set; } = new();
         public int Brightness { get; set; } = 100;
         public int Speed { get; set; } = 50;
         public int BacklightTimeoutSeconds { get; set; } = 30;
@@ -77,14 +66,7 @@ namespace PreySense.Core.Configuration
         public string EffectTag { get; set; } = "MODE";
         public string PresetTheme { get; set; } = "Mode";
 
-        public KeyboardLightingConfig Clone()
-        {
-            var copy = (KeyboardLightingConfig)MemberwiseClone();
-#pragma warning disable CS0618
-            copy.PowerModeColors = PowerModeColors is not null ? new Dictionary<string, string>(PowerModeColors) : null!;
-#pragma warning restore CS0618
-            return copy;
-        }
+        public KeyboardLightingConfig Clone() => (KeyboardLightingConfig)MemberwiseClone();
     }
 
     public sealed class CoverLightingConfig

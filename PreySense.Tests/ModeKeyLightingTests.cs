@@ -10,12 +10,11 @@ public class ModeKeyLightingTests
     [TestMethod]
     public void DefaultsMatchRecoveredPhn16s71FirmwarePalette()
     {
-        var settings = new DeviceLightingConfig { Mode = ModeKeyLighting.FollowOperatingMode };
-        Assert.AreEqual("#10FF10", ModeKeyLighting.ColorFor(settings, 0x06));
-        Assert.AreEqual("#A0FF90", ModeKeyLighting.ColorFor(settings, 0x00));
-        Assert.AreEqual("#00AEC7", ModeKeyLighting.ColorFor(settings, 0x01));
-        Assert.AreEqual("#2E09D0", ModeKeyLighting.ColorFor(settings, 0x04));
-        Assert.AreEqual("#C700FF", ModeKeyLighting.ColorFor(settings, 0x05));
+        Assert.AreEqual("#10FF10", ModeKeyLighting.SharedColorFor(null, 0x06));
+        Assert.AreEqual("#A0FF90", ModeKeyLighting.SharedColorFor(null, 0x00));
+        Assert.AreEqual("#00AEC7", ModeKeyLighting.SharedColorFor(null, 0x01));
+        Assert.AreEqual("#2E09D0", ModeKeyLighting.SharedColorFor(null, 0x04));
+        Assert.AreEqual("#C700FF", ModeKeyLighting.SharedColorFor(null, 0x05));
     }
 
     [TestMethod]
@@ -54,45 +53,33 @@ public class ModeKeyLightingTests
         var settings = new DeviceLightingConfig
         {
             Mode = ModeKeyLighting.FollowOperatingMode,
-            Brightness = 40,
-#pragma warning disable CS0618 // Legacy per-device PowerModeColors migration/fallback coverage.
-            PowerModeColors = new() { ["04"] = "#AABBCC" }
-#pragma warning restore CS0618
+            Brightness = 40
         };
-        var resolved = ModeKeyLighting.ResolveForApply(settings, 0x04);
+        var shared = new Dictionary<string, string> { ["04"] = "#AABBCC" };
+        var resolved = ModeKeyLighting.ResolveForApply(settings, 0x04, shared);
         Assert.AreEqual(ModeKeyLighting.FollowOperatingMode, resolved.Mode);
         Assert.AreEqual("#AABBCC", resolved.ColorHex);
         Assert.AreEqual(40, resolved.Brightness);
-#pragma warning disable CS0618
-        Assert.HasCount(1, resolved.PowerModeColors);
-#pragma warning restore CS0618
     }
 
     [TestMethod]
     public void KeyboardModeColorsMatchModeKeyForEveryOperatingMode()
     {
-        var settings = new DeviceLightingConfig();
         foreach (var slot in ModeKeyLighting.Slots)
         {
             var zones = ModeKeyLighting.GetZoneColors(slot.PowerMode);
             Assert.AreEqual((slot.DefaultHex, slot.DefaultHex, slot.DefaultHex, slot.DefaultHex), zones);
             var resolved = ModeKeyLighting.ResolveForApply(
-                new DeviceLightingConfig { Mode = ModeKeyLighting.FollowOperatingMode }, slot.PowerMode);
-            Assert.IsTrue(resolved.LedColors.Values.All(c => c == ModeKeyLighting.ColorFor(settings, slot.PowerMode)));
+                new DeviceLightingConfig { Mode = ModeKeyLighting.FollowOperatingMode }, slot.PowerMode, sharedColors: null);
+            Assert.IsTrue(resolved.LedColors.Values.All(c => c == ModeKeyLighting.SharedColorFor(null, slot.PowerMode)));
         }
     }
 
     [TestMethod]
     public void CustomPowerModeColorOverrideAppliesToAllKeyboardZones()
     {
-        var settings = new DeviceLightingConfig
-        {
-            Mode = ModeKeyLighting.FollowOperatingMode,
-#pragma warning disable CS0618 // Legacy per-device PowerModeColors fallback coverage.
-            PowerModeColors = new() { ["01"] = "#112233" }
-#pragma warning restore CS0618
-        };
-        var zones = ModeKeyLighting.GetZoneColors(0x01, settings);
+        var shared = new Dictionary<string, string> { ["01"] = "#112233" };
+        var zones = ModeKeyLighting.GetZoneColors(0x01, shared);
         Assert.AreEqual("#112233", zones.Z1);
         Assert.AreEqual("#112233", zones.Z2);
         Assert.AreEqual("#112233", zones.Z3);
@@ -103,7 +90,7 @@ public class ModeKeyLightingTests
     public void ResolveForApplyPopulatesZoneLedColors()
     {
         var settings = new DeviceLightingConfig { Mode = ModeKeyLighting.FollowOperatingMode };
-        var resolved = ModeKeyLighting.ResolveForApply(settings, 0x01);
+        var resolved = ModeKeyLighting.ResolveForApply(settings, 0x01, sharedColors: null);
         Assert.AreEqual(ModeKeyLighting.FollowOperatingMode, resolved.Mode);
         Assert.AreEqual("#00AEC7", resolved.LedColors[0]);
         Assert.AreEqual("#00AEC7", resolved.LedColors[1]);
@@ -124,5 +111,26 @@ public class ModeKeyLightingTests
     {
         Assert.AreEqual(1550d, ModeKeyLighting.EcModeTransitionDelay.TotalMilliseconds);
         Assert.AreEqual(2000d, AcerOperatingModeTiming.TransitionDelay.TotalMilliseconds);
+    }
+
+    [TestMethod]
+    public void SharedPaletteHelpers_ResolveZoneColorsAndApplySettingsFromGlobalPalette()
+    {
+        var shared = new Dictionary<string, string> { ["05"] = "#123456" };
+
+        var zones = ModeKeyLighting.GetZoneColors(0x05, shared);
+        Assert.AreEqual(("#123456", "#123456", "#123456", "#123456"), zones);
+
+        var defaultZones = ModeKeyLighting.GetZoneColors(0x01, shared);
+        Assert.AreEqual(("#00AEC7", "#00AEC7", "#00AEC7", "#00AEC7"), defaultZones);
+
+        var resolved = ModeKeyLighting.ResolveForApply(
+            new DeviceLightingConfig { Mode = ModeKeyLighting.FollowOperatingMode, Brightness = 20 },
+            0x05,
+            shared,
+            sharedBrightness: 75);
+        Assert.AreEqual("#123456", resolved.ColorHex);
+        Assert.AreEqual(75, resolved.Brightness);
+        Assert.AreEqual("#123456", resolved.LedColors[0]);
     }
 }

@@ -93,7 +93,7 @@ public class BugFixAndOptimizationRegressionTests
         var original = new PreySenseConfig();
         original.Tuning.Turbo.CpuPl1Watts = 95;
         original.Tuning.FactoryDefaults["Turbo"] = new ModeTuningConfig { CpuPl1Watts = 85 };
-        original.Fans.Balanced.Stages = [new FanStageConfig { CpuTempC = 55, CpuBoostPercent = 35 }];
+        original.Fans.Balanced.CpuPoints = [new FanPointConfig { TempC = 55, BoostPercent = 35 }];
         original.Lighting.PowerModeColors["5"] = "#112233";
         original.Lighting.Devices["kbd"] = new DeviceLightingConfig
         {
@@ -106,7 +106,7 @@ public class BugFixAndOptimizationRegressionTests
         var clone = original.Clone();
         clone.Tuning.Turbo.CpuPl1Watts = 50;
         clone.Tuning.FactoryDefaults["Turbo"].CpuPl1Watts = 45;
-        clone.Fans.Balanced.Stages![0].CpuBoostPercent = 90;
+        clone.Fans.Balanced.CpuPoints![0].BoostPercent = 90;
         clone.Lighting.PowerModeColors["5"] = "#FFFFFF";
         clone.Lighting.Devices["kbd"].LedColors[0] = "#000000";
         clone.Overlay.Slots[0].CpuMetric = "None";
@@ -114,7 +114,7 @@ public class BugFixAndOptimizationRegressionTests
 
         Assert.AreEqual(95, original.Tuning.Turbo.CpuPl1Watts);
         Assert.AreEqual(85, original.Tuning.FactoryDefaults["Turbo"].CpuPl1Watts);
-        Assert.AreEqual(35, original.Fans.Balanced.Stages![0].CpuBoostPercent);
+        Assert.AreEqual(35, original.Fans.Balanced.CpuPoints![0].BoostPercent);
         Assert.AreEqual("#112233", original.Lighting.PowerModeColors["5"]);
         Assert.AreEqual("#778899", original.Lighting.Devices["kbd"].LedColors[0]);
         Assert.AreNotEqual("None", original.Overlay.Slots[0].CpuMetric);

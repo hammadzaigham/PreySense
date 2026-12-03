@@ -241,15 +241,6 @@ public class FanCurveFollowerTests
     }
 
     [TestMethod]
-    public void DecodeControlModePrefersSavedValue()
-    {
-        Assert.AreEqual(FanControlMode.Max, FanCurveStorage.DecodeControlMode(1, false, false, 0));
-        Assert.AreEqual(FanControlMode.Custom, FanCurveStorage.DecodeControlMode(2, false, true, 0));
-        Assert.AreEqual(FanControlMode.Auto, FanCurveStorage.DecodeControlMode(null, false, true, 1));
-        Assert.AreEqual(FanControlMode.Max, FanCurveStorage.DecodeControlMode(null, true, true, 1));
-    }
-
-    [TestMethod]
     public void FactoryDefaults_PreserveActivationAndTargetsForEveryModeAndVariant()
     {
         foreach (var table in FactoryFanReference.AllTables)

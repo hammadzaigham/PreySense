@@ -1,7 +1,6 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Xml.Linq;
 using PreySense.Core.Configuration;
 using PreySense.Core.Games;
@@ -238,29 +237,6 @@ public class GameFanInheritanceTests
             Assert.AreEqual(FanControlMode.Auto, GetRunningFanProfile(vm)?.ControlMode);
         }
         finally { Cleanup(vm, original); }
-    }
-
-    [TestMethod]
-    public void Schema4Migration_GameProfileFanOverride_PreservesMaxCustomAndClearsDefaultAuto()
-    {
-        var root = JsonNode.Parse("""
-        {
-          "SchemaVersion": 3,
-          "Games": {
-            "Profiles": [
-              { "DisplayName": "DefaultAuto", "FanMode": 0 },
-              { "DisplayName": "ExplicitMax", "FanMode": 1 },
-              { "DisplayName": "ExplicitCustom", "FanMode": 2 }
-            ]
-          }
-        }
-        """)!.AsObject();
-
-        ConfigurationMigrations.MigrateToCurrent(root, 3, PreySenseConfig.CurrentSchemaVersion);
-        var profiles = root["Games"]!["Profiles"]!.AsArray();
-        Assert.IsFalse(profiles[0]!["ApplyFanOverride"]!.GetValue<bool>());
-        Assert.IsTrue(profiles[1]!["ApplyFanOverride"]!.GetValue<bool>());
-        Assert.IsTrue(profiles[2]!["ApplyFanOverride"]!.GetValue<bool>());
     }
 
     private sealed class FactoryRestoringFanHardware : MockHardwareService, IHardwareService

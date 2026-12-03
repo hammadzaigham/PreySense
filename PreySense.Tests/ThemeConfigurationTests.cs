@@ -29,7 +29,7 @@ public class ThemeConfigurationTests
         string path = Path.Combine(Path.GetTempPath(), $"PreySenseTheme-{Guid.NewGuid():N}.json");
         try
         {
-            File.WriteAllText(path, """{"SchemaVersion":3,"General":{"Theme":"System"},"Overlay":{"Theme":"MatchApplication"}}""");
+            File.WriteAllText(path, """{"SchemaVersion":4,"General":{"Theme":"System"},"Overlay":{"Theme":"MatchApplication"}}""");
             var loaded = new ConfigurationService(path).GetCurrent();
             Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, loaded.SchemaVersion);
             Assert.AreEqual(ApplicationTheme.Dark, loaded.General.Theme);

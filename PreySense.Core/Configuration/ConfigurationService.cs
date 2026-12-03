@@ -462,26 +462,14 @@ namespace PreySense.Core.Configuration
                     throw new InvalidDataException(
                         $"Configuration SchemaVersion {schemaVersion} is newer than this build ({PreySenseConfig.CurrentSchemaVersion}). The file was not modified.");
 
-                string effectiveJson = json;
-                if (schemaVersion < PreySenseConfig.CurrentSchemaVersion)
-                {
-                    if (schemaVersion < 1)
-                        throw new InvalidDataException("Configuration SchemaVersion is missing or unsupported.");
-                    var node = JsonNode.Parse(json) as JsonObject
-                        ?? throw new InvalidDataException("Configuration root must be a JSON object.");
-                    ConfigurationMigrations.MigrateToCurrent(node, schemaVersion, PreySenseConfig.CurrentSchemaVersion);
-                    effectiveJson = node.ToJsonString(SerializerOptions);
-                }
-                else if (ConfigurationMigrations.NeedsLightingNormalization(document.RootElement))
-                {
-                    var node = JsonNode.Parse(json) as JsonObject
-                        ?? throw new InvalidDataException("Configuration root must be a JSON object.");
-                    if (node["Lighting"] is JsonObject lighting)
-                        ConfigurationMigrations.NormalizeLighting(lighting);
-                    effectiveJson = node.ToJsonString(SerializerOptions);
-                }
+                if (schemaVersion < 1)
+                    throw new InvalidDataException("Configuration SchemaVersion is missing or unsupported. The file was not modified.");
 
-                var loaded = JsonSerializer.Deserialize<PreySenseConfig>(effectiveJson, SerializerOptions);
+                if (schemaVersion < PreySenseConfig.CurrentSchemaVersion)
+                    throw new InvalidDataException(
+                        $"Configuration SchemaVersion {schemaVersion} is no longer supported (minimum supported baseline is v3.3.3 / SchemaVersion {PreySenseConfig.CurrentSchemaVersion}). Upgrade through PreySense v3.3.3 first. The file was not modified.");
+
+                var loaded = JsonSerializer.Deserialize<PreySenseConfig>(json, SerializerOptions);
                 if (loaded == null)
                     throw new InvalidDataException("Deserialized configuration was null.");
 
@@ -574,7 +562,6 @@ namespace PreySense.Core.Configuration
                 foreach (var entry in loaded.Tuning.FactoryDefaults.Values)
                     NormalizeModeTuning(entry);
             }
-            loaded.Tuning.AdditionalSettings?.Remove("CpuBoostMode");
         }
 
         private ConfigurationPersistResult PersistLocked(PreySenseConfig snapshot, string? origin, bool raiseAccepted)

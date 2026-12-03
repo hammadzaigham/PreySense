@@ -631,28 +631,12 @@ public static class FanCurveStorage
             profile.DecreaseDelaySeconds = Math.Clamp(cfg.Fans.DecreaseDelaySeconds, 0, FanCurveProfile.MaxDecreaseDelaySeconds);
             profile.LeadInCpuBoostPercent = fanMode.LeadInCpuBoostPercent;
             profile.LeadInGpuBoostPercent = fanMode.LeadInGpuBoostPercent;
-            if (fanMode.Stages is { Length: > 0 } stages)
-                profile.Stages = stages.Select(stage => stage?.ToFanStage() ?? new FanStage
-                {
-                    CpuRiseC = FanStage.DisabledTripCelsius,
-                    GpuRiseC = FanStage.DisabledTripCelsius
-                }).ToArray();
 
             if (fanMode.CpuPoints is { Length: > 0 } cpuPts)
                 profile.CpuPoints = cpuPts.Where(p => p is not null).Select(p => p.ToControlPoint()).ToList();
-            else if (fanMode.Stages is { Length: > 0 })
-            {
-                profile.CpuPoints = FanCurveProfile.ExtractPointsFromStages(profile.Stages, gpu: false, out int cpuLead);
-                profile.LeadInCpuBoostPercent = Math.Max(profile.LeadInCpuBoostPercent, cpuLead);
-            }
 
             if (fanMode.GpuPoints is { Length: > 0 } gpuPts)
                 profile.GpuPoints = gpuPts.Where(p => p is not null).Select(p => p.ToControlPoint()).ToList();
-            else if (fanMode.Stages is { Length: > 0 })
-            {
-                profile.GpuPoints = FanCurveProfile.ExtractPointsFromStages(profile.Stages, gpu: true, out int gpuLead);
-                profile.LeadInGpuBoostPercent = Math.Max(profile.LeadInGpuBoostPercent, gpuLead);
-            }
 
             profile.WmiCpuBoostPercent = fanMode.WmiCpuBoostPercent;
             profile.WmiGpuBoostPercent = fanMode.WmiGpuBoostPercent;
@@ -683,14 +667,6 @@ public static class FanCurveStorage
         return profile;
     }
 
-    public static FanControlMode DecodeControlMode(int? saved, bool legacyEnabled, bool legacyMax, int? legacyGlobalMode)
-    {
-        if (saved.HasValue)
-            return saved.Value is >= 0 and <= 2 ? (FanControlMode)saved.Value : FanControlMode.Auto;
-        if (legacyGlobalMode == 0 || !legacyEnabled) return FanControlMode.Auto;
-        return legacyMax ? FanControlMode.Max : FanControlMode.Custom;
-    }
-
     public static void Save(byte mode, FanCurveProfile profile)
     {
         var saved = profile.Copy();
@@ -718,7 +694,6 @@ public static class FanCurveStorage
             fanMode.NativeStages = saved.NativeStages?.Select(s => s.Copy()).ToArray();
             fanMode.NativeCustomCpuCeilingRpm = saved.NativeCustomCpuCeilingRpm;
             fanMode.NativeCustomGpuCeilingRpm = saved.NativeCustomGpuCeilingRpm;
-            fanMode.Stages = null;
         });
     }
 }

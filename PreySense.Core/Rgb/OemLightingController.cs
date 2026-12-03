@@ -404,10 +404,6 @@ public sealed class OemLightingController : IDisposable
             if (pair.Key < 0 || pair.Key > 4095) throw new ArgumentOutOfRangeException(nameof(settings));
             CheckColor(pair.Value);
         }
-#pragma warning disable CS0618
-        settings.PowerModeColors ??= new();
-        ValidatePowerModeColors(settings.PowerModeColors);
-#pragma warning restore CS0618
     }
 
     public static void ValidatePowerModeColors(IReadOnlyDictionary<string, string>? powerModeColors)

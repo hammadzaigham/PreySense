@@ -37,32 +37,6 @@ public class FanCurveStorageTests
     }
 
     [TestMethod]
-    [DataRow((byte)0, 7)]
-    [DataRow((byte)1, 7)]
-    [DataRow((byte)4, 7)]
-    [DataRow((byte)5, 8)]
-    [DataRow((byte)6, 7)]
-    public void CompactStagesPreserveEveryReachableDuty(byte mode, int count)
-    {
-        var original = FanCurveProfile.CreateDefault(mode);
-        var config = new ModeFanCurveConfig
-        {
-            Stages = original.Stages.Select(stage => new FanStageConfig(stage)).ToArray()
-        };
-        Assert.HasCount(count, config.Stages!);
-        var roundTrip = JsonSerializer.Deserialize<ModeFanCurveConfig>(JsonSerializer.Serialize(config))!;
-        var restored = new FanCurveProfile { Stages = roundTrip.Stages!.Select(stage => stage.ToFanStage()).ToArray() };
-        restored.Normalize(mode);
-        Assert.HasCount(FanCurveProfile.StageCount, restored.Stages);
-        var before = new FanCurveFollower();
-        var after = new FanCurveFollower();
-        foreach (int cpu in new[] { 20, 40, 55, 70, 85, 100, 125, 80, 40 })
-            foreach (int gpu in new[] { 20, 40, 55, 70, 85, 100, 125, 80, 40 })
-                Assert.AreEqual(before.Evaluate(cpu, gpu, original.Stages),
-                    after.Evaluate(cpu, gpu, restored.Stages), $"CPU={cpu}, GPU={gpu}");
-    }
-
-    [TestMethod]
     [DoNotParallelize]
     public void FactoryDefaultsRoundTripThroughStorageAndControllerForEveryModeAndVariant()
     {

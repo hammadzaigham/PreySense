@@ -4,9 +4,9 @@
 
 ## Format and compatibility
 
-Files use `"SchemaVersion": 4`. Supported upgrade baseline is public **v3.1.6** (`SchemaVersion` **2**), **v3.2.0** (`SchemaVersion` **3**), and earlier `SchemaVersion` **1** files. Older documents are normalized directly into schema 4 in one pass (no intermediate schema models). Unsupported future versions and files without a version are rejected **without modifying** the original file. A missing file starts with fresh version 4 defaults in memory; loading alone does not create the file.
+Files use `"SchemaVersion": 4`. Minimum supported upgrade baseline is public **v3.3.3** (`SchemaVersion` **4**). Older `SchemaVersion` **1**, **2**, and **3** files, unsupported future versions, and files without a version are rejected **without modifying** the original file; users on releases earlier than v3.3.3 should upgrade through **v3.3.3** first. A missing file starts with fresh version 4 defaults in memory; loading alone does not create the file.
 
-SchemaVersion **4** changes relative to public v3.2.0 / v3.3.0:
+SchemaVersion **4** format details:
 
 - `Fans` stores global `CustomMethod` (`0` = Software, `1` = NativeEc / Firmware), `InterpolationMode` (`1` = Linear; legacy Software `0` = Stepped configurations migrate to Linear while preserving all curve points), `HysteresisCelsius` (UI `0–5`, default `3`; saved values up to `126` preserved), and `DecreaseDelaySeconds` (UI `0–5`, default `0`; saved values up to `30` preserved). Migrating earlier v3.3.0 / v4 files lifts those per-mode settings to `Fans` and removes the per-mode duplicates.
 - WMI-only Custom profiles store explicitly saved `WmiCpuBoostPercent` and `WmiGpuBoostPercent`. Older curve-only profiles use Auto on WMI-only systems until boost values are saved. Stored curves remain available on verified EC hardware.
@@ -55,7 +55,7 @@ Current serialized names are `CpuTurboTimeLimitSeconds`, `GpuNominalPowerWatts`,
 
 A preference is a desired setting, not confirmation of a live hardware reading. The application verifies hardware operations separately.
 
-The accompanying `preysense.schema.json` lists supported fields for the canonical version 3 format.
+The accompanying `preysense.schema.json` lists supported fields for the canonical version 4 format.
 
 ## Game library identity and favorites
 
