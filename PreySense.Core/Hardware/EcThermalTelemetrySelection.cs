@@ -9,9 +9,9 @@ namespace PreySense.Core.Hardware;
 /// </summary>
 public static class EcThermalTelemetrySelection
 {
-    /// <summary>Prefer verified ERAM CTMP; otherwise MSR/package temperature.</summary>
+    /// <summary>Prefer MSR Intel CPU package temperature; fall back to verified ERAM CTMP when unavailable.</summary>
     public static int? PreferCpuTemperature(EcThermalTelemetry? ec, int? packageTemperatureC) =>
-        ec?.CpuTempC ?? packageTemperatureC;
+        packageTemperatureC ?? ec?.CpuTempC;
 
     /// <summary>
     /// Prefer NVIDIA GPU temperature when present. Fall back to EC GTMP only when the Direct EC

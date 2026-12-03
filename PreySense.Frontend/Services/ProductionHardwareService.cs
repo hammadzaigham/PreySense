@@ -65,6 +65,8 @@ namespace PreySense.Frontend.Services
 
         private PreySense.Core.Hardware.EcThermalTelemetry? _cycleEcThermal;
         private bool _cycleEcThermalResolved;
+        private (int? TemperatureC, ulong? ThrottleReasons) _cyclePackageThermal;
+        private bool _cyclePackageThermalResolved;
         private PreySense.Core.Hardware.EcPowerInletTelemetry? _latestPowerInlet;
 
         internal PreySense.Core.Hardware.EcPowerInletTelemetry? LatestPowerInlet => _latestPowerInlet;
@@ -83,9 +85,11 @@ namespace PreySense.Frontend.Services
 
         private TelemetrySnapshot SampleTelemetrySnapshot(TelemetryMetrics requested, bool fanOnly)
         {
-            // One Direct EC thermal pass per telemetry cycle, shared by temp + RPM consumers.
+            // One Direct EC thermal pass and one MSR 0x1B1 pass per telemetry cycle, shared by consumers.
             _cycleEcThermal = null;
             _cycleEcThermalResolved = false;
+            _cyclePackageThermal = default;
+            _cyclePackageThermalResolved = false;
             if ((requested & TelemetryMetrics.BatteryPower) != 0)
                 _ = ReadPowerInletTelemetry();
             var snapshot = TelemetryCollector.Read(requested, this, fanOnly);
@@ -120,17 +124,31 @@ namespace PreySense.Frontend.Services
             return _cycleEcThermal;
         }
 
+        private (int? TemperatureC, ulong? ThrottleReasons) GetCyclePackageThermal()
+        {
+            if (_cyclePackageThermalResolved)
+                return _cyclePackageThermal;
+
+            _cyclePackageThermalResolved = true;
+            if (PreySense.Core.Hardware.CpuDriverRuntime.Telemetry is { } telemetry)
+                _cyclePackageThermal = telemetry.ReadPackageThermalStatus();
+            return _cyclePackageThermal;
+        }
+
         CpuTelemetrySnapshot? ITelemetrySources.ReadCpuUsage() => CpuUsageMonitor.GetSnapshot(aggregateOnly: true);
         int? ITelemetrySources.ReadCpuTemperature()
         {
-            // Prefer EC CTMP on verified Predator ERAM so Dashboard/overlay/Software fans
-            // follow the same sensor Firmware uses. Fall back to MSR package temperature.
-            return GetCycleEcThermal()?.CpuTempC
-                ?? PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackageTemperature();
+            // Prefer MSR Intel CPU package temperature (0x1B1 + cached 0x1A2 TjMax);
+            // fall back to verified EC CTMP (ERAM 0x58) only when package temperature is unavailable.
+            int? packageTemp = GetCyclePackageThermal().TemperatureC;
+            if (packageTemp.HasValue)
+                return packageTemp;
+            return PreySense.Core.Hardware.EcThermalTelemetrySelection.PreferCpuTemperature(
+                GetCycleEcThermal(), null);
         }
         float? ITelemetrySources.ReadCpuVoltage() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadCoreVoltageVid();
         float? ITelemetrySources.ReadCpuPower() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackagePowerWatts();
-        ulong? ITelemetrySources.ReadCpuThrottleReasons() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackageThrottleReasons();
+        ulong? ITelemetrySources.ReadCpuThrottleReasons() => GetCyclePackageThermal().ThrottleReasons;
         int? ITelemetrySources.ReadRamSpeed() => _memorySpeed.Value;
         string? ITelemetrySources.ReadDisplayGpuName() => DisplayManager.GetPrimaryDisplayGpuName();
         BatteryPowerReading? ITelemetrySources.ReadBatteryPower() => _batteryPowerReader.Read();

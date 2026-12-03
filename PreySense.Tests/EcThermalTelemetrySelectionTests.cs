@@ -6,10 +6,11 @@ namespace PreySense.Tests;
 public class EcThermalTelemetrySelectionTests
 {
     [TestMethod]
-    public void PreferCpuTemperature_UsesEcCtmpBeforePackageFallback()
+    public void PreferCpuTemperature_PrefersPackageTemperatureBeforeEcCtmpFallback()
     {
         var ec = new EcThermalTelemetry(62, null, 2100, 2000, 2, false);
-        Assert.AreEqual(62, EcThermalTelemetrySelection.PreferCpuTemperature(ec, 55));
+        Assert.AreEqual(55, EcThermalTelemetrySelection.PreferCpuTemperature(ec, 55));
+        Assert.AreEqual(62, EcThermalTelemetrySelection.PreferCpuTemperature(ec, null));
         Assert.AreEqual(55, EcThermalTelemetrySelection.PreferCpuTemperature(null, 55));
         Assert.IsNull(EcThermalTelemetrySelection.PreferCpuTemperature(null, null));
     }

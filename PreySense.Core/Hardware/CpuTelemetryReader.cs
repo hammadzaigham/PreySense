@@ -210,33 +210,37 @@ public sealed class CpuTelemetryReader : IDisposable
     }
 
     /// <summary>
-    /// Reads CPU package temperature (°C) via MSR 0x1A2 (TJMax) and MSR 0x1B1 (Package Thermal Status),
-    /// returning unavailable when package thermal status cannot be read.
+    /// Reads both CPU package temperature (°C) and live throttle reason bits from a single
+    /// MSR 0x1B1 (IA32_PACKAGE_THERM_STATUS) read using cached MSR 0x1A2 (TJMax).
     /// </summary>
-    public int? ReadPackageTemperature()
+    public (int? TemperatureC, ulong? ThrottleReasons) ReadPackageThermalStatus()
     {
         lock (_syncLock)
         {
-            if (!_backend.IsInitialized) return null;
+            if (!_backend.IsInitialized) return (null, null);
+
+            if (!_backend.ReadMsr(MSR_PACKAGE_THERM_STAT, out ulong thermalRaw))
+                return (null, null);
+
+            ulong throttleReasons = DecodePackageThrottleReasons(thermalRaw);
 
             if (!_cachedTemperatureTargetRaw.HasValue)
             {
                 if (!_backend.ReadMsr(MSR_TEMPERATURE_TARGET, out ulong readTargetRaw))
-                    return null;
+                    return (null, throttleReasons);
                 _cachedTemperatureTargetRaw = readTargetRaw;
             }
-            ulong targetRaw = _cachedTemperatureTargetRaw.Value;
 
-            // Attempt MSR 0x1B1 (Package Thermal Status)
-            if (_backend.ReadMsr(MSR_PACKAGE_THERM_STAT, out ulong thermalRaw))
-            {
-                int? pkgTemp = IntelCpuTemperature.DecodePackageTemperature(targetRaw, thermalRaw);
-                if (pkgTemp.HasValue) return pkgTemp;
-            }
-
-            return null;
+            int? pkgTemp = IntelCpuTemperature.DecodePackageTemperature(_cachedTemperatureTargetRaw.Value, thermalRaw);
+            return (pkgTemp, throttleReasons);
         }
     }
+
+    /// <summary>
+    /// Reads CPU package temperature (°C) via MSR 0x1A2 (TJMax) and MSR 0x1B1 (Package Thermal Status),
+    /// returning unavailable when package thermal status cannot be read.
+    /// </summary>
+    public int? ReadPackageTemperature() => ReadPackageThermalStatus().TemperatureC;
 
     /// <summary>Extracts live (non-sticky) package throttle status bits from IA32_PACKAGE_THERM_STATUS (0x1B1).</summary>
     public static ulong DecodePackageThrottleReasons(ulong packageThermStatusRaw) =>
