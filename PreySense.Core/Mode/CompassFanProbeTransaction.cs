@@ -29,7 +29,7 @@ internal static class CompassFanProbeTransaction
         try
         {
             verified = writeByte(address, proposed, baseline) && Matches(readCoherent(), expected);
-            sampled = verified && sampleWhileSafe();
+            sampled = verified && sampleWhileSafe() && Matches(readCoherent(), expected);
             detail = sampled ? "Write verified and sampling completed."
                 : verified ? "Sampling aborted." : "Write did not verify.";
         }

@@ -198,7 +198,8 @@ public sealed class FactoryFanTable
     public int EcImageOffset { get; }
     public IReadOnlyList<FactoryFanStage> Stages { get; }
 
-    public int EditablePointCapacity => Math.Max(0, Stages.Count - 2);
+    public int EditablePointCapacity => Stages.Count == NativeFanTableLayout.Neo16S.RecordCount
+        ? NativeFanTableLayout.Neo16S.EditableGraphBoundaries : 0;
 
     public int MaxCpuRpm => Stages[^1].CpuTargetRpm;
     public int MaxGpuRpm => Stages[^1].GpuTargetRpm;

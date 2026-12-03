@@ -18,12 +18,17 @@ public static class CompassFanValidation
         var samples = new List<object>();
         var writes = new List<object>();
         var snapshots = new List<object>();
+        var failures = new List<string>();
+        string journalPath = Path.ChangeExtension(reportPath, ".recovery.json");
         using var report = new StreamWriter(new FileStream(reportPath, FileMode.CreateNew, FileAccess.Write));
         var identity = new SystemHardwareDiagnosticsProbe();
         var signature = new FanReferenceIdentity(identity.ReadModel(), identity.ReadBiosVersion(), identity.ReadEcFirmwareVersion());
         var result = Execute();
-        report.WriteLine(JsonSerializer.Serialize(new { signature, result, samples, writes, snapshots },
+        report.WriteLine(JsonSerializer.Serialize(new { signature, result, samples, writes, snapshots, failures },
             new JsonSerializerOptions { WriteIndented = true }));
+        report.Flush();
+        if (result.Restored && File.Exists(journalPath))
+            File.Delete(journalPath);
         return result.WriteVerified && result.SamplingCompleted && result.Restored ? 0 : 1;
 
         CompassFanProbeTransaction.Result Execute()
@@ -38,24 +43,43 @@ public static class CompassFanValidation
             if (backend is null)
                 return new(false, false, false, CpuDriverRuntime.Status);
 
+            bool Fail(string reason)
+            {
+                failures.Add(reason);
+                return false;
+            }
+
             bool ReadState(out byte stage)
             {
                 stage = 0;
-                return wmi.TryGetPowerProfileWmi(out byte mode) && mode == Performance &&
-                    backend.TryReadIteEcChipId(out ushort chip, out _, out _) && chip == Chip &&
-                    backend.TryReadIteEcXramByte(0x0554, out byte slot, out _) && slot == PerformanceSlot &&
-                    backend.TryReadIteEcXramByte(0x0555, out stage, out _);
+                if (!wmi.TryGetPowerProfileWmi(out byte mode) || mode != Performance)
+                    return Fail($"Performance mode did not verify (read 0x{mode:X2}).");
+                if (!backend.TryReadIteEcChipId(out ushort chip, out _, out _) || chip != Chip)
+                    return Fail($"Expected ITE 0x{Chip:X4} (read 0x{chip:X4}).");
+                if (!backend.TryReadIteEcXramByte(0x0554, out byte slot, out string detail))
+                    return Fail(detail);
+                if (slot != PerformanceSlot)
+                    return Fail($"Expected Performance FANM slot {PerformanceSlot}, read {slot}.");
+                return backend.TryReadIteEcXramByte(0x0555, out stage, out detail) || Fail(detail);
             }
 
             CompassFanProbeTransaction.Snapshot? ReadCoherent()
             {
                 var first = new byte[132];
                 var second = new byte[132];
-                if (!ReadState(out byte stage) ||
-                    !backend.TryReadIteEcXramBytes(0x0800, first, out _) ||
-                    !backend.TryReadIteEcXramBytes(0x0800, second, out _) ||
-                    !ReadState(out byte after) || after != stage || !first.AsSpan().SequenceEqual(second))
+                if (!ReadState(out byte stage)) return null;
+                if (!backend.TryReadIteEcXramBytes(0x0800, first, out string detail) ||
+                    !backend.TryReadIteEcXramBytes(0x0800, second, out detail))
+                {
+                    Fail(detail);
                     return null;
+                }
+                if (!ReadState(out byte after)) return null;
+                if (after != stage || !first.AsSpan().SequenceEqual(second))
+                {
+                    Fail($"EC snapshot changed during read (CPU stage {stage} to {after}).");
+                    return null;
+                }
                 snapshots.Add(new { mode = Performance, stage, table = Convert.ToHexString(first) });
                 return new(Performance, stage, first);
             }
@@ -66,8 +90,12 @@ public static class CompassFanValidation
                 int cpu = wmi.CpuTemp, gpu = wmi.GpuTemp;
                 bool tach = EcDiagnosticsReader.TryReadFanRpmsEram(backend, signature.Model, out int cpuRpm, out int gpuRpm);
                 samples.Add(new { phase, ac, cpu, gpu, cpuRpm, gpuRpm, tach });
-                return ac && cpu is > 0 and < 75 && gpu is > 0 and < 75 && tach &&
-                    cpuRpm is > 0 and < 10000 && gpuRpm is >= 0 and < 10000;
+                if (!ac) return Fail($"{phase}: AC power did not verify.");
+                if (cpu is <= 0 or >= 75 || gpu is <= 0 or >= 75)
+                    return Fail($"{phase}: missing or out-of-range temperature.");
+                if (!tach || cpuRpm is <= 0 or >= 10000 || gpuRpm is < 0 or >= 10000)
+                    return Fail($"{phase}: missing or out-of-range tachometer reading.");
+                return true;
             }
 
             if (!wmi.BothFansReadBackAuto() || !Sample("baseline"))
@@ -76,6 +104,18 @@ public static class CompassFanValidation
             bool Write(ushort address, byte value, byte[] expectedTable)
             {
                 bool applying = value == 0xC4;
+                if (applying)
+                {
+                    // Keep exact recovery evidence even if the process exits before finally can run.
+                    using var journal = new FileStream(journalPath, FileMode.CreateNew, FileAccess.Write);
+                    JsonSerializer.Serialize(journal, new
+                    {
+                        signature, mode = Performance, chip = Chip, address,
+                        original = expectedTable[address - 0x0800], proposed = value,
+                        baseline = Convert.ToHexString(expectedTable)
+                    });
+                    journal.Flush(flushToDisk: true);
+                }
                 string detail = "Probe write preconditions failed.";
                 bool success = address == 0x0839 && (value is 0x92 or 0xC4) &&
                     (!applying || (Sample("prewrite") && wmi.BothFansReadBackAuto())) &&
@@ -91,8 +131,10 @@ public static class CompassFanValidation
                 var timer = Stopwatch.StartNew();
                 while (timer.Elapsed < TimeSpan.FromSeconds(4))
                 {
-                    if (!ReadState(out byte stage) || stage != CpuStage || !Sample("modified"))
-                        return false;
+                    if (!ReadState(out byte stage)) return false;
+                    if (stage != CpuStage) return Fail($"CPU stage changed to {stage} while sampling.");
+                    if (!wmi.BothFansReadBackAuto()) return Fail("OEM Auto ownership changed while sampling.");
+                    if (!Sample("modified")) return false;
                     Thread.Sleep(250);
                 }
                 return true;

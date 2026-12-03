@@ -18,8 +18,9 @@ public static class NativeEcFanTableController
     public const int StageCount = 12;
     public const int RecordSize = 11;
     public const int TableSizeBytes = StageCount * RecordSize; // 132 bytes
-    public const int EditablePointCapacity = StageCount - 2;
-    public const int WritableStageBytes = (StageCount - 1) * RecordSize;     // Stages 0..10 (121 bytes); Stage 11 max slot stays immutable.
+    internal const int WritableStageCount = 11; // Stage 11 supplies the factory Custom ceiling.
+    public const int EditablePointCapacity = WritableStageCount - 1;
+    public const int WritableStageBytes = WritableStageCount * RecordSize;
 
     /// <summary>
     /// Returns true only when the profile can be represented faithfully by the EC's coupled 12-stage

@@ -48,7 +48,7 @@ public class CompassFanCaptureTests
 
     private static void VerifyTransaction(byte[] baseline, ushort address)
     {
-        foreach (string scenario in new[] { "success", "thermal-abort", "partial-write", "mode-changed", "restore-failed" })
+        foreach (string scenario in new[] { "success", "thermal-abort", "partial-write", "mode-changed", "restore-failed", "oem-reload" })
         {
             byte[] live = baseline.ToArray();
             byte mode = 4;
@@ -67,14 +67,15 @@ public class CompassFanCaptureTests
                 () =>
                 {
                     if (scenario == "mode-changed") mode = 5;
-                    return scenario == "success";
+                    if (scenario == "oem-reload") baseline.CopyTo(live, 0);
+                    return scenario is "success" or "oem-reload";
                 });
 
             bool restored = scenario is not ("mode-changed" or "restore-failed");
             Assert.AreEqual(restored, result.Restored, scenario);
             Assert.AreEqual(scenario != "partial-write", result.WriteVerified, scenario);
             Assert.AreEqual(scenario == "success", result.SamplingCompleted, scenario);
-            Assert.AreEqual(scenario == "mode-changed" ? 1 : 2, writes, scenario);
+            Assert.AreEqual(scenario is "mode-changed" or "oem-reload" ? 1 : 2, writes, scenario);
             if (restored) CollectionAssert.AreEqual(baseline, live, scenario);
         }
     }
