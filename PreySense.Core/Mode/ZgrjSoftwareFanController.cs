@@ -135,7 +135,8 @@ public sealed class ZgrjSoftwareFanController
         FanCurveProfile profile,
         FanCurveFollower follower,
         FanHardwareCapabilities capabilities,
-        long nowMs = 0)
+        long nowMs = 0,
+        SoftwareGpuThermalPolicy gpuThermalPolicy = SoftwareGpuThermalPolicy.FallbackToCpuTemperature)
     {
         ArgumentNullException.ThrowIfNull(profile);
         ArgumentNullException.ThrowIfNull(follower);
@@ -147,7 +148,7 @@ public sealed class ZgrjSoftwareFanController
         int maxGpu = capabilities.SelectableMaxRpm(gpu: true);
 
         var (cpuRpm, gpuRpm, stage) = follower.EvaluateAbsoluteRpmProfile(
-            cpuTemp, gpuTemp, profile, minCpu, maxCpu, minGpu, maxGpu, nowMs);
+            cpuTemp, gpuTemp, profile, minCpu, maxCpu, minGpu, maxGpu, nowMs, gpuThermalPolicy);
 
         lock (_gate)
         {

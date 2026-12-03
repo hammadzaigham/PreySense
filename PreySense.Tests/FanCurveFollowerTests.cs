@@ -70,6 +70,82 @@ public class FanCurveFollowerTests
     }
 
     [TestMethod]
+    public void SharedDemand_ExcludesGpuWhenConfirmedAsleep_AndResumesWhenValidGpuReturns()
+    {
+        var profile = new FanCurveProfile
+        {
+            HysteresisCelsius = 0,
+            DecreaseDelaySeconds = 0,
+            SoftwareCoolingPoints =
+            [
+                new() { CpuTempC = 40, GpuTempC = 30, CoolingPercent = 0 },
+                new() { CpuTempC = 80, GpuTempC = 70, CoolingPercent = 100 }
+            ]
+        };
+        var follower = new FanCurveFollower();
+
+        // CPU 70°C alone is 75% on the CPU axis. Feeding 70°C into the GPU axis would be 100%.
+        var asleep = follower.EvaluateProfile(
+            70, 0, profile, nowMs: 1000,
+            gpuThermalPolicy: SoftwareGpuThermalPolicy.ExcludeAsleep);
+        Assert.AreEqual((75, 75, 1), asleep, "Confirmed sleep must use CPU-only demand for both fans.");
+
+        // Missing GPU while not confirmed asleep keeps the conservative CPU substitution.
+        var failed = follower.EvaluateProfile(
+            70, 0, profile, nowMs: 2000,
+            gpuThermalPolicy: SoftwareGpuThermalPolicy.FallbackToCpuTemperature);
+        Assert.AreEqual((100, 100, 2), failed, "Genuine sensor failure must keep CPU→GPU fallback.");
+
+        // Valid awake GPU hotter than CPU drives shared max demand again.
+        var awake = follower.EvaluateProfile(
+            55, 70, profile, nowMs: 3000,
+            gpuThermalPolicy: SoftwareGpuThermalPolicy.UseMeasuredTemperature);
+        Assert.AreEqual((100, 100, 2), awake, "Active valid GPU temperature must rejoin coordinated demand.");
+    }
+
+    [TestMethod]
+    public void AbsoluteSharedDemand_ExcludesGpuAxisWhileAsleep()
+    {
+        var profile = new FanCurveProfile
+        {
+            HysteresisCelsius = 0,
+            DecreaseDelaySeconds = 0,
+            SoftwareCoolingPoints =
+            [
+                new() { CpuTempC = 40, GpuTempC = 30, CoolingPercent = 0 },
+                new() { CpuTempC = 80, GpuTempC = 70, CoolingPercent = 100 }
+            ]
+        };
+        var follower = new FanCurveFollower();
+        var (cpuRpm, gpuRpm, _) = follower.EvaluateAbsoluteRpmProfile(
+            70, 0, profile, 0, 6000, 0, 5000, nowMs: 1000,
+            gpuThermalPolicy: SoftwareGpuThermalPolicy.ExcludeAsleep);
+        Assert.AreEqual(4500, cpuRpm); // 75% of 6000
+        Assert.AreEqual(3750, gpuRpm); // 75% of 5000 — same CPU demand, not 100%
+    }
+
+    [TestMethod]
+    public void SoftwareGpuThermalPolicyResolver_DistinguishesSleepFromFailure()
+    {
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.ExcludeAsleep,
+            SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: null, nvidiaDisplayInD0: false));
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.ExcludeAsleep,
+            SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: 72, nvidiaDisplayInD0: false),
+            "Confirmed sleep wins even if a stale GPU sample is present.");
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.UseMeasuredTemperature,
+            SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: 72, nvidiaDisplayInD0: true));
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.FallbackToCpuTemperature,
+            SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: null, nvidiaDisplayInD0: true));
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.FallbackToCpuTemperature,
+            SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: null, nvidiaDisplayInD0: null));
+    }
+
+    [TestMethod]
     [DoNotParallelize]
     public void SharedCoolingPersistsOnlyAfterAnExplicitDraftWhileRetainingLegacySettings()
     {

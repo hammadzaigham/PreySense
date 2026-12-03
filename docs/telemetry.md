@@ -54,11 +54,13 @@ hidden. It displays N/A until a fresh sample arrives. Display refresh-rate statu
 is not polled. The active display-GPU label comes from Windows display-adapter enumeration in the same cycle; it does not open a vendor GPU client. The fan editor requests temperature and RPM telemetry only while visible.
 
 Before accessing the NVIDIA client, the sampler checks Windows-maintained device
-power data. An asleep adapter is not queried through NVAPI/NVML. Custom fans use
-CPU temperature alone while GPU temperature is unavailable; with both available,
-both curves follow the hotter sensor. Custom fan demand contains no RPM, GPU
-usage, power, clock, or memory reads. Explicit overlay selections can still request
-these readings, sharing the same cycle.
+power data. An asleep adapter is not queried through NVAPI/NVML. Software Custom
+fans exclude confirmed-asleep GPU temperature from shared demand (both fans follow
+the CPU position); genuine missing GPU readings keep the conservative CPU
+substitution. Custom fan demand requests package temperature plus RAPL package
+power for Software smoothing, without RPM, GPU usage, clock, or memory reads.
+Explicit overlay selections can still request these readings, sharing the same
+cycle.
 
 Graphs record only enabled, selected series, once per metric. Fan graphs use EC
 RPM directly without depending on GPU activity. Repainting happens once per

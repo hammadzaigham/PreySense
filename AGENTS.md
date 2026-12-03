@@ -9,6 +9,7 @@
 - Remove obsolete code and development-only compatibility. Base migration requirements on publicly released versions.
 - **Experimental Hardware Support Policy**: Deliver feature-complete support wherever verified firmware semantics support it; qualify hardware by verified hardware + EC firmware-family semantics rather than brittle single BIOS-version string gates (while keeping unqualified hardware read-only/safely gated); and require comprehensive integrated regression testing before shipping.
 - Commit with the repository owner's configured Git identity; never add automated AI-agent branding or co-author trailers (`Co-authored-by`, `Made-with`, etc.) in owner-directed commits.
+- Use concise conventional Git commit messages without optional AI attribution trailers; do not repeatedly investigate attribution during commits.
 
 ## Architecture
 

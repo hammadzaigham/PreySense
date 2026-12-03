@@ -342,7 +342,7 @@ public class FanModeRuntimeTests
             Assert.AreEqual(0, samples);
             Select(vm, FanControlMode.Custom);
             Run(vm, "UpdateFanDemand");
-            Assert.AreEqual(TelemetryMetrics.Temperatures, TelemetryCoordinator.RequestedMetrics);
+            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower, TelemetryCoordinator.RequestedMetrics);
             TelemetryCoordinator.Poll();
             Assert.AreEqual(1, samples);
             CollectionAssert.AreEqual(new[] { "curve:40/50" }, hardware.Calls);
@@ -370,7 +370,7 @@ public class FanModeRuntimeTests
             draft.ControlMode = FanControlMode.Auto;
             vm.SaveFanProfile(1, draft);
             Assert.AreEqual(FanControlMode.Auto, vm.LoadFanProfile(1).ControlMode);
-            Assert.AreEqual(TelemetryMetrics.Temperatures, TelemetryCoordinator.RequestedMetrics);
+            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower, TelemetryCoordinator.RequestedMetrics);
             TelemetryCoordinator.ConfigureSampler(() => TelemetrySnapshot.Empty with
             {
                 CpuTemp = 78, IsValid = true, IsFanOnly = true
@@ -421,7 +421,7 @@ public class FanModeRuntimeTests
         {
             Select(vm, FanControlMode.Custom);
             Run(vm, "UpdateFanDemand");
-            Assert.AreEqual(TelemetryMetrics.Temperatures, TelemetryCoordinator.RequestedMetrics);
+            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower, TelemetryCoordinator.RequestedMetrics);
             await Assert.ThrowsAsync<InvalidOperationException>(() => vm.ApplyFanProfileAsync());
             Assert.AreEqual(TelemetryMetrics.None, TelemetryCoordinator.RequestedMetrics);
         }

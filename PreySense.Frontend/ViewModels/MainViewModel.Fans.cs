@@ -2,6 +2,7 @@ using System;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using PreySense.Core.Services;
+using PreySense.Helpers;
 using PreySense.Mode;
 
 namespace PreySense.Frontend.ViewModels;
@@ -583,8 +584,10 @@ public partial class MainViewModel
                     return;
                 }
                 int zgrjGpuTemp = telemetry.GpuTemp is > 0 and <= 125 ? telemetry.GpuTemp : 0;
+                var zgrjGpuPolicy = ResolveSoftwareGpuThermalPolicy(telemetry.GpuTemp);
                 long zgrjNowMs = Environment.TickCount64;
-                int zgrjFilteredCpuTemp = _softwareCpuTempFilter.Update(telemetry.CpuTemp, zgrjNowMs);
+                int zgrjFilteredCpuTemp = _softwareCpuTempFilter.Update(
+                    telemetry.CpuTemp, telemetry.CpuPkgPowerWatts, zgrjNowMs);
                 var zgrjResult = GetZgrjSoftwareController().ApplyCurveTick(
                     mode,
                     zgrjFilteredCpuTemp,
@@ -592,7 +595,8 @@ public partial class MainViewModel
                     _runningFanProfile,
                     _fanFollower,
                     zgrjCaps,
-                    zgrjNowMs);
+                    zgrjNowMs,
+                    zgrjGpuPolicy);
                 if (!zgrjResult.Succeeded)
                 {
                     FanWriteFailed(zgrjResult.Detail);
@@ -660,16 +664,19 @@ public partial class MainViewModel
                 return;
             }
             int gpuTemp = telemetry.GpuTemp is > 0 and <= 125 ? telemetry.GpuTemp : 0;
+            var gpuThermalPolicy = ResolveSoftwareGpuThermalPolicy(telemetry.GpuTemp);
             var factoryTable = TryGetFactoryFanTable(_runningFanProfileMode);
             long nowMs = Environment.TickCount64;
-            int filteredCpuTemp = _softwareCpuTempFilter.Update(telemetry.CpuTemp, nowMs);
+            int filteredCpuTemp = _softwareCpuTempFilter.Update(
+                telemetry.CpuTemp, telemetry.CpuPkgPowerWatts, nowMs);
             var (cpu, gpu, _) = _fanFollower.EvaluateProfile(
                 filteredCpuTemp,
                 gpuTemp,
                 _runningFanProfile,
                 factoryTable,
                 nowMs,
-                absoluteOfMaxRpm: softwareHybridAbsolute);
+                absoluteOfMaxRpm: softwareHybridAbsolute,
+                gpuThermalPolicy: gpuThermalPolicy);
             _fanControllerState = FanControllerState.Following;
             if (_sentCpuFan == cpu && _sentGpuFan == gpu) return;
             _fanOverrideActive = true;
@@ -768,5 +775,16 @@ public partial class MainViewModel
                 throw new InvalidOperationException(_lastFanWriteError ?? "Fan settings could not be applied.");
         }
         DiagnosticMessage = "Fan settings saved; following the selected mode.";
+    }
+
+    /// <summary>
+    /// Uses the existing passive Windows CM_POWER_DATA check only. Does not query or wake the dGPU.
+    /// Confirmed non-D0 excludes GPU demand; missing temperature while D0/unknown keeps CPU fallback.
+    /// </summary>
+    private static SoftwareGpuThermalPolicy ResolveSoftwareGpuThermalPolicy(int gpuTempC)
+    {
+        int? powerState = DeviceHelper.GetDisplayDevicePowerState("VEN_10DE");
+        bool? nvidiaDisplayInD0 = powerState is int state ? state == 1 : null;
+        return SoftwareGpuThermalPolicyResolver.Resolve(gpuTempC, nvidiaDisplayInD0);
     }
 }

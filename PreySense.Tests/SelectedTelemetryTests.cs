@@ -85,7 +85,7 @@ public class SelectedTelemetryTests
             TelemetryCoordinator.SetDemand(TelemetryDemand.FanController, true);
             Assert.AreEqual(TelemetryMetrics.CpuPower | TelemetryMetrics.Temperatures, TelemetryCoordinator.RequestedMetrics);
             TelemetryCoordinator.SetDemand(TelemetryDemand.Overlay, false);
-            Assert.AreEqual(TelemetryMetrics.Temperatures, TelemetryCoordinator.RequestedMetrics);
+            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower, TelemetryCoordinator.RequestedMetrics);
         }
         finally { TelemetryCoordinator.Reset(); }
     }
@@ -173,7 +173,7 @@ public class SelectedTelemetryTests
             TelemetryCoordinator.SetDemand(TelemetryDemand.FanController, true);
             TelemetryCoordinator.SetDemand(TelemetryDemand.MainWindow, false);
             Assert.IsFalse(TelemetryCoordinator.HasUiDemand);
-            Assert.AreEqual(TelemetryMetrics.Temperatures, TelemetryCoordinator.RequestedMetrics);
+            Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower, TelemetryCoordinator.RequestedMetrics);
             TelemetryCoordinator.SetDemand(TelemetryDemand.FanController, false);
             Assert.AreEqual(TelemetryMetrics.None, TelemetryCoordinator.RequestedMetrics);
         }

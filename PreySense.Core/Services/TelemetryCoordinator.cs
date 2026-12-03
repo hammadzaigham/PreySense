@@ -258,7 +258,7 @@ public static class TelemetryCoordinator
                 if (demand.HasFlag(TelemetryDemand.FanWindow))
                     metrics |= TelemetryMetrics.Temperatures | TelemetryMetrics.CpuFanRpm | TelemetryMetrics.GpuFanRpm;
                 if (demand.HasFlag(TelemetryDemand.FanController))
-                    metrics |= TelemetryMetrics.Temperatures;
+                    metrics |= TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower;
                 return metrics;
             }
         }
