@@ -97,7 +97,9 @@ namespace PreySense.Gpu
                             && process.Id != currentPid
                             && process.SessionId != 0
                             && !_systemProcessNames.Contains(process.ProcessName))
+                        {
                             found = true;
+                        }
                     }
                     catch { }
                     finally { process.Dispose(); }
