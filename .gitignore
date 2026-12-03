@@ -39,8 +39,10 @@ Throttlestop/
 .cursor/
 CURSOR.md
 
-# Generated agent / validation artifact trees
+# Local development builds, test results, captures and benchmark reports
 .artifacts/
+
+# Older generated agent output locations
 .artifacts-final-store/
 outputs/
 window-lifecycle-audit/

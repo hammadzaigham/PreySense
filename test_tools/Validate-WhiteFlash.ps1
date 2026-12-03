@@ -20,7 +20,7 @@ if (-not (Test-Path $ExePath)) {
 }
 
 if (-not $OutputDirectory) {
-    $OutputDirectory = Join-Path $toolRoot 'captures\whiteflash'
+    $OutputDirectory = Join-Path $toolRoot '..\.artifacts\dev\captures\whiteflash'
 }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null

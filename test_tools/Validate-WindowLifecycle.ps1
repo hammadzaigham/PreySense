@@ -8,7 +8,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $toolRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
-if (-not $OutputDirectory) { $OutputDirectory = Join-Path $toolRoot 'captures\lifecycle-final' }
+if (-not $OutputDirectory) { $OutputDirectory = Join-Path $toolRoot '..\.artifacts\dev\captures\lifecycle-final' }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
 $exe = [IO.Path]::GetFullPath((Join-Path $toolRoot '..\dist\PreySense.exe'))

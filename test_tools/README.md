@@ -18,6 +18,21 @@ PowerShell helpers that launch PreySense on the interactive desktop (`WinSta0\De
 
 `-SmokeTest` closes running instances, rebuilds, launches, and captures the main window plus the scripted subwindows. Use `-NoBuild` only against an already compiled binary. Do not use a force-stop-based smoke script to validate a running production installation: gracefully release hardware ownership, preserve the user’s configuration and hardware state, test the exact packaged binary, and restore the original state. Use opt-in hardware tests only with the correct identity and safeguards.
 
+## Temporary output
+
+Use the ignored `.artifacts/dev/` directory for disposable output. Runtime captures and smoke reports default to `captures/`, and benchmark reports default to `benchmarks/` within that directory. Scripts still accept explicit output paths.
+
+For a one-off build or test run from the repository root:
+
+```powershell
+dotnet build PreySense.slnx -c Release --artifacts-path .artifacts/dev/build
+dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --results-directory .artifacts/dev/test-results
+```
+
+The test command keeps the standard project build layout for tests that resolve fixtures relative to their assemblies. Keep release assets, personal configuration, and hardware research outside the disposable development directory.
+
+After active builds finish, review older disposable outputs with `./tools/Clean-DevelopmentArtifacts.ps1`. It defaults to a dry run. Add `-Execute` after reviewing the list to remove eligible files. The script leaves linked worktrees, release output, and personal settings alone.
+
 ## Window map (`-Open`)
 
 | Name | Automation id | Window |
@@ -33,7 +48,7 @@ PowerShell helpers that launch PreySense on the interactive desktop (`WinSta0\De
 
 - `Restart-PreySense.ps1` — close, build, spawn on the interactive desktop
 - `Monitor-Window.ps1` — process health and HWNDs
-- `Capture-Window.ps1` — GDI/`PrintWindow` PNG under `test_tools\captures`. Auto-crops the window drop shadow: DWM frame bounds when present, otherwise the near-black WPF `DropShadowEffect` fringe (measured **10px** per side on PreySense).
+- `Capture-Window.ps1` — GDI/`PrintWindow` PNG under `.artifacts/dev/captures`. Auto-crops the window drop shadow: DWM frame bounds when present, otherwise the near-black WPF `DropShadowEffect` fringe (measured **10px** per side on PreySense).
 - `Inspect-UiTree.ps1` — UI Automation dump (`-Sliders`, `-Switches`, `-Buttons`)
 - `Open-Subwindow.ps1` — click a footer/title-bar button, capture, optional inspect
 - `Test-UiWorkflow.ps1` — smoke suite → `smoke_test_report.md`

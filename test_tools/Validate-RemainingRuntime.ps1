@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [uint32]$AppProcessId = 0,
-    [string]$OutputDirectory = 'D:\Development\PreySense\test_tools\captures\remaining-runtime'
+    [string]$OutputDirectory = "$PSScriptRoot\..\.artifacts\dev\captures\remaining-runtime"
 )
 
 $ErrorActionPreference = 'Stop'

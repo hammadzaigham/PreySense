@@ -10,7 +10,7 @@
 [CmdletBinding()]
 param(
     [string]$ExePath = "$PSScriptRoot\..\dist\PreySense.exe",
-    [string]$OutputJsonPath = "$PSScriptRoot\perf_results.json",
+    [string]$OutputJsonPath = "$PSScriptRoot\..\.artifacts\dev\benchmarks\perf_results.json",
     [int]$SettleSeconds = 10,
     [int]$SampleDurationSeconds = 60,
     [int]$SampleIntervalMs = 1000,
@@ -302,6 +302,8 @@ try {
         ChurnOpenCloseCount = $ChurnOpenCloseCount
         Scenarios = $results
     }
+    $outputParent = Split-Path -Parent ([IO.Path]::GetFullPath($OutputJsonPath))
+    New-Item -ItemType Directory -Path $outputParent -Force | Out-Null
     $report | ConvertTo-Json -Depth 6 | Set-Content -Path $OutputJsonPath -Encoding UTF8
     Write-Host "[OK] Saved performance results to $OutputJsonPath" -ForegroundColor Green
 }

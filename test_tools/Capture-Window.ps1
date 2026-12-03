@@ -19,7 +19,7 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\Init-Tools.ps1"
 
-$capturesDir = "$PSScriptRoot\captures"
+$capturesDir = "$PSScriptRoot\..\.artifacts\dev\captures"
 if (-not (Test-Path $capturesDir)) {
     New-Item -ItemType Directory -Path $capturesDir -Force | Out-Null
 }
