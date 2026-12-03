@@ -3,6 +3,8 @@ param(
     [Parameter(Mandatory)][ValidatePattern('^\d+\.\d+\.\d+(?:\.[1-9]\d*)?$')][string]$Version,
     [Parameter(Mandatory)][ValidatePattern('^[0-9a-fA-F]{40}$')][string]$SourceCommit,
     [Parameter(Mandatory)][string]$ArtifactDirectory,
+    [ValidateNotNullOrEmpty()][string[]]$TestResults,
+    [ValidatePattern('\.json$')][string]$SmokeTestReport,
     [Parameter(ParameterSetName = 'Publish', Mandatory)][switch]$Publish,
     [Parameter(ParameterSetName = 'Draft', Mandatory)][switch]$StageDraft
 )
@@ -19,15 +21,22 @@ function Invoke-CheckedGitHub {
     $result
 }
 
-$evidence = Get-Content -LiteralPath (Join-Path $directory 'release-evidence.json') -Raw | ConvertFrom-Json
-if ($evidence.sourceCommit -ne $SourceCommit -or $evidence.version -ne $Version) {
-    throw 'Release evidence must identify the requested version and full source SHA.'
+$evidencePath = Join-Path $directory 'release-evidence.json'
+$hasEvidence = Test-Path -LiteralPath $evidencePath
+$evidence = $null
+if ($hasEvidence) {
+    $evidence = Get-Content -LiteralPath $evidencePath -Raw | ConvertFrom-Json
+    if ($evidence.sourceCommit -ne $SourceCommit -or $evidence.version -ne $Version) {
+        throw 'Release evidence must identify the requested version and full source SHA.'
+    }
 }
+$checksums = [ordered]@{}
 $assets = @(foreach ($name in @('PreySense.exe')) {
     $file = Get-Item -LiteralPath (Join-Path $directory $name)
     if ($file.PSIsContainer) { throw "Expected an asset file: $name" }
     $digest = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-    if ($digest -ne $evidence.sha256.$name) { throw "Evidence hash does not match $name." }
+    if ($hasEvidence -and $digest -ne $evidence.sha256.$name) { throw "Evidence hash does not match $name." }
+    $checksums[$name] = $digest
     [pscustomobject]@{ Name = $name; Path = $file.FullName; Size = $file.Length; Digest = "sha256:$digest" }
 })
 $exe = [Diagnostics.FileVersionInfo]::GetVersionInfo($assets[0].Path)
@@ -44,22 +53,40 @@ function Get-EvidenceFile([string]$name) {
     if ($file.PSIsContainer -or $file.Length -eq 0) { throw "Missing or empty evidence: $name" }
     $file.FullName
 }
-if (!$evidence.testResults) { throw 'A successful Release test TRX is required.' }
-foreach ($test in $evidence.testResults) {
+$tests = @(@($evidence.testResults; $TestResults) | Where-Object { $null -ne $_ } | Select-Object -Unique)
+foreach ($test in $tests) {
     [xml]$trx = Get-Content -LiteralPath (Get-EvidenceFile $test) -Raw
     $summary = $trx.TestRun.ResultSummary
     $counters = $summary.Counters
     if ($summary.outcome -notin @('Completed', 'Passed') -or [int]$counters.passed -lt 1 -or
         [int]$counters.failed -ne 0 -or [int]$counters.error -ne 0 -or [int]$counters.timeout -ne 0 -or
-        [int]$counters.aborted -ne 0) {
+        [int]$counters.aborted -ne 0 -or [int]$counters.notRunnable -ne 0 -or
+        [int]$counters.disconnected -ne 0 -or [int]$counters.passedButRunAborted -ne 0 -or
+        [int]$counters.inProgress -ne 0 -or [int]$counters.pending -ne 0) {
         throw "Test evidence does not show a successful run: $test"
     }
 }
-if (!$StageDraft) {
-    if ($evidence.smokeTest.passed -isnot [bool] -or !$evidence.smokeTest.passed) {
-        throw 'The exact packaged executable must pass a smoke test before publication.'
+
+$smoke = $evidence.smokeTest
+function Assert-SmokeReport([string]$name) {
+    $reportPath = Get-EvidenceFile $name
+    # Older manifests may link a prose report and carry the result as an explicit attestation.
+    if ([IO.Path]::GetExtension($name) -eq '.json') {
+        $report = Get-Content -LiteralPath $reportPath -Raw | ConvertFrom-Json
+        if ($report.passed -isnot [bool] -or !$report.passed) {
+            throw "Smoke report does not show a successful run: $name"
+        }
     }
-    $null = Get-EvidenceFile $evidence.smokeTest.report
+}
+if ($null -ne $smoke) {
+    if ($smoke.passed -isnot [bool] -or !$smoke.passed) {
+        throw 'Supplied smoke evidence does not show a successful run.'
+    }
+    Assert-SmokeReport $smoke.report
+}
+if ($SmokeTestReport) {
+    Assert-SmokeReport $SmokeTestReport
+    $smoke = @{ passed = $true; report = $SmokeTestReport }
 }
 
 $notes = @(& git -C $root show ("{0}:docs/releases/{1}.md" -f $SourceCommit, $tag))
@@ -118,8 +145,14 @@ if ($release) {
 
 Write-Host $title
 $assets | ForEach-Object { Write-Host "$($_.Digest)  $($_.Name)" }
+if (!$hasEvidence -or $TestResults -or $SmokeTestReport) {
+    $metadata = [ordered]@{ version = $Version; sourceCommit = $SourceCommit; sha256 = $checksums }
+    if ($tests.Count) { $metadata.testResults = $tests }
+    if ($null -ne $smoke) { $metadata.smokeTest = $smoke }
+    $metadata | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $evidencePath -Encoding utf8
+}
 if (!$Publish -and !$StageDraft) {
-    Write-Host "Dry run: verified $SourceCommit, evidence, and release notes. No remote changes."
+    Write-Host "Dry run: verified $SourceCommit, asset metadata, any supplied evidence, and release notes. No remote changes."
     return
 }
 

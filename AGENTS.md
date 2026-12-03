@@ -77,17 +77,16 @@
 
 ## Validation
 
-- Validation should be proportional to the change:
-  - Labels, icons, colors: build and visual inspection
-  - Shared UI controls: focused tests
-  - Configuration changes: relevant persistence tests
-  - Hardware logic: targeted hardware and regression tests
-  - Major architecture changes: appropriate performance and regression tests
-  - Final release: full test suite, portable publish and smoke test
-- Batch edits. Run `--filter` targeted tests during development and `dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --blame-hang-timeout 15s` after integration; do not repeat full audits or benchmarks for unrelated edits.
+- Validate in proportion to the change:
+  - Cosmetic changes: successful production build.
+  - Functional changes: targeted tests for affected behavior.
+  - Hardware changes: relevant hardware validation.
+  - Major changes: full regression testing and appropriate smoke testing.
+  - Documentation changes: no application rebuild.
+- Batch edits and use `--filter` for targeted tests. For major changes run `dotnet test PreySense.Tests/PreySense.Tests.csproj -c Release --blame-hang-timeout 15s`. Reuse evidence for unchanged functionality.
 - **Test Categories & Isolation**: Use `[TestCategory("UI")]` for WPF window/control tests, `[TestCategory("Hardware")]` for opt-in physical hardware tests, and `[DoNotParallelize]` for tests mutating process-wide singletons (`ConfigurationService.Instance`, `UpdateCheckService`).
 - **WPF Test Lifecycle**: Use `WpfTestApplication.Invoke` for lightweight WPF element tests and isolate full `PreySense.Frontend.App` resource tests in child `dotnet vstest` processes. Guard production UI/modal/dispatcher calls with `Application.Current is App` and `ReferenceEquals(_dispatcher, app.Dispatcher)`, and always dispose `MainViewModel` and close windows in `finally`.
-- Use test_tools/UiAutomation.ps1 for elevated runtime verification.
+- Use `test_tools/UiAutomation.ps1` when elevated runtime verification is warranted. Cosmetic releases require no elevation, shutdown, UAC approval or screenshots.
 - Distinguish fixture, automated and live hardware results.
 - Never claim unperformed tests passed.
 - Preserve production configuration when publishing validation builds.
@@ -95,7 +94,7 @@
 ## Development artifacts and screenshots
 
 - Put transient captures, test builds, reports and benchmarks in ignored `.artifacts/dev/` subdirectories. Keep real research evidence, published pictures and release assets separate. Use the reviewed cleanup tool when available, dry-run first; never clean tracked or uncommitted work, personal configuration, active worktrees or published assets indiscriminately.
-- For documentation use genuine application-window PNG captures from the current build, not generated UI mockups. Prefer sanitized real hardware readings and the maintainer's existing games/artwork; add only isolated demo game entries or mock values for states that cannot be captured safely. Never expose credentials, usernames, paths, identifiers or private settings. Use a disposable copy of the configuration, no actual launches from dummy paths, and restore the original running state.
+- When updating screenshots, use genuine application-window PNG captures from the current build, not generated UI mockups. Prefer sanitized real hardware readings and the maintainer's existing games/artwork; add only isolated demo game entries or mock values for states that cannot be captured safely. Never expose credentials, usernames, paths, identifiers or private settings. Use a disposable copy of the configuration, no actual launches from dummy paths, and restore the original running state.
 - The Graphite dashboard hero should show the genuine green battery charging bar and charging status when available (USB-C inlet/contract when actually connected). Capture a full Games library with real cover artwork and six complete covers in the Launcher, plus representative current feature windows. Stage and visually inspect every PNG before updating README links; preserve historical images and release tags.
 
 ## Release
@@ -104,7 +103,7 @@
 - Use three-component versions for regular releases and a nonzero fourth component for maintenance hotfixes (e.g. `3.3.4.1`). Assembly and file metadata have four components. Treat omitted and zero revisions as equivalent for updates.
 - Describe changes relative to the last public release, not intermediate development work.
 - Require a descriptive first heading `# PreySense v{version} - {Key Improvements}`; use it as the GitHub release name, without duplicating it in the body. Use reviewed Markdown and verify image links and literal formatting.
-- Prefer publishing the exact locally tested production artifacts via the verified local publisher once integrated; keep independent CI separate and the manual build-and-draft path available. Until the new workflow is merged, follow the actual checked-in release workflow. Never create a tag while a competing tag-triggered publication path is active.
-- Verify exact source/version, production identity, checksums, automated results and hardware-preserving packaged smoke evidence before publication. Distinguish source-equivalent CI rebuilds from identical bytes. Upload and verify draft assets before publication with the new publisher. Preserve updater asset names; never overwrite a published release asset or move a stable tag.
+- Prefer local publication of the verified production executable. Keep CI independent and the manual build-and-draft path available with optional full testing. Never create a tag while a competing tag-triggered publication path is active.
+- Verify the exact source SHA, version, production identity and checksums before publication. Supply test or smoke evidence when obtained and distinguish source-equivalent builds from identical bytes. Verify draft assets before publication. Preserve updater asset names and keep published assets and stable tags intact. Refresh screenshots only when useful.
 - Community diagnostics belong in PreySense-Diagnostics; follow docs/diagnostic-distribution.md, preserve existing packages and avoid duplicate comments. Unverified hardware stays gated.
 - Do not publish without explicit authorization.

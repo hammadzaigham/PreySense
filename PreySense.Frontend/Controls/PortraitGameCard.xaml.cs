@@ -71,7 +71,6 @@ public partial class PortraitGameCard : UserControl
         frame.Clip = clip;
     }
 
-    private void CoverClicked(object sender, MouseButtonEventArgs e) => LaunchRequested?.Invoke(this, e);
     private void LaunchClicked(object sender, RoutedEventArgs e) => LaunchRequested?.Invoke(this, e);
     private void ConfigureClicked(object sender, RoutedEventArgs e) => ConfigureRequested?.Invoke(this, e);
     private void FavoriteClicked(object sender, RoutedEventArgs e) => FavoriteRequested?.Invoke(this, e);

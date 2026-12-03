@@ -314,6 +314,16 @@ public class QuickGamingCardSyncTests
 
     private static void AssertWheelMovesOneRow(ScrollViewer viewer)
     {
+        var presenter = (ScrollContentPresenter)viewer.Template.FindName("PART_ScrollContentPresenter", viewer);
+        var rows = (ItemsPresenter)presenter.Content;
+        var translation = (TranslateTransform)rows.RenderTransform;
+        viewer.ScrollToVerticalOffset(1);
+        viewer.UpdateLayout();
+        Assert.AreEqual(1d, viewer.VerticalOffset);
+        Assert.IsFalse(translation.HasAnimatedProperties, "Programmatic row changes should not animate.");
+        viewer.ScrollToTop();
+        viewer.UpdateLayout();
+
         foreach (int offset in new[] { 1, 0 })
         {
             viewer.RaiseEvent(new System.Windows.Input.MouseWheelEventArgs(
@@ -323,7 +333,20 @@ public class QuickGamingCardSyncTests
             });
             viewer.UpdateLayout();
             Assert.AreEqual((double)offset, viewer.VerticalOffset);
+            Assert.AreEqual(Motion.IsAllowed(viewer), translation.HasAnimatedProperties);
         }
+
+        var scrollbar = (System.Windows.Controls.Primitives.ScrollBar)viewer.Template.FindName("PART_VerticalScrollBar", viewer);
+        scrollbar.RaiseEvent(new System.Windows.Controls.Primitives.ScrollEventArgs(
+            System.Windows.Controls.Primitives.ScrollEventType.ThumbTrack, 1d)
+        {
+            RoutedEvent = System.Windows.Controls.Primitives.ScrollBar.ScrollEvent
+        });
+        viewer.ScrollToVerticalOffset(1);
+        viewer.UpdateLayout();
+        Assert.AreEqual(Motion.IsAllowed(viewer), translation.HasAnimatedProperties);
+        viewer.ScrollToTop();
+        viewer.UpdateLayout();
     }
 
     private static void WaitForArtwork(PortraitGameCard card)
@@ -373,7 +396,7 @@ public class QuickGamingCardSyncTests
         Assert.AreEqual("True", (string?)frame.Attribute("IsPortrait"));
         Assert.AreEqual("165", (string?)shared.Root!.Attribute("MaxWidth"));
         Assert.IsFalse(frame.Descendants().Any(e => e.Name.LocalName == "TextBlock"));
-        var launch = frame.Descendants().Single(e => (string?)e.Attribute("Click") == "LaunchClicked");
+        var launch = frame.Descendants().Single(e => (string?)e.Attribute("Click") == "LaunchClicked" && e.Attribute("Width") is not null);
         Assert.IsTrue(launch.Ancestors().Any(e => (string?)e.Attribute("VerticalAlignment") == "Bottom"));
         Assert.IsTrue(frame.Descendants().Any(e => (string?)e.Attribute("Property") == "services:Motion.SlideUpVisible"));
     }
@@ -623,6 +646,20 @@ public class QuickGamingCardSyncTests
                     Assert.AreEqual(Visibility.Visible, GetScrollViewer().ComputedVerticalScrollBarVisibility,
                         $"Scrollbar must be visible for {count} games.");
                     var firstCard = VisibleCards(launcher).First();
+                    if (count == 7)
+                    {
+                        int launches = 0;
+                        RoutedEventHandler recordLaunch = (_, e) => { launches++; e.Handled = true; };
+                        firstCard.LaunchRequested += recordLaunch;
+                        var cover = (Button)firstCard.FindName("CoverButton");
+                        cover.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(
+                            System.Windows.Input.Mouse.PrimaryDevice, 0, System.Windows.Input.MouseButton.Left)
+                        {
+                            RoutedEvent = UIElement.MouseLeftButtonUpEvent
+                        });
+                        Assert.AreEqual(0, launches, "A stray release from a dismissed picker must not request launch.");
+                        firstCard.LaunchRequested -= recordLaunch;
+                    }
                     Assert.AreEqual(165d, firstCard.ActualWidth, 2, $"Card width shifted when scrollbar appeared at {count} games.");
                     var presenter = FindVisualDescendants<ScrollContentPresenter>(GetScrollViewer()).First();
                     foreach (var card in VisibleCards(launcher).Take(6))

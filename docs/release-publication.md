@@ -1,43 +1,42 @@
 # Publishing PreySense
 
-Use the exact production `PreySense.exe` from the packaged smoke test. It is the sole application release asset and the updater's only download. PreySense Probe is distributed separately through PreySense-Diagnostics.
+Prefer local publication of the verified production `PreySense.exe`. It is the sole application release asset and the updater's only download. PreySense Probe is distributed separately through PreySense-Diagnostics.
 
 Regular release tags use three components (e.g. `v3.3.4`). Maintenance hotfixes use a nonzero fourth component (e.g. `v3.3.4.1`). Assembly and file versions always have four components. The updater treats omitted and explicit zero revisions equally.
 
+## Choose validation for the change
+
+| Change | Validation |
+| --- | --- |
+| Cosmetic | Successful production build |
+| Functional | Targeted tests covering the affected behavior |
+| Hardware | Relevant hardware validation |
+| Major | Full regression testing and appropriate smoke testing |
+| Documentation only | Review the documentation without rebuilding the application |
+
+Reuse evidence for unchanged functionality. Cosmetic releases require no elevation, application shutdown, UAC approval or screenshots. Refresh screenshots when they help explain a change.
+
 ## Local publication
 
-1. Integrate the dispatch-only release workflow before tagging. Push the reviewed source and notes to GitHub. The first line of `docs/releases/vX.Y.Z.md` must be a heading of the form `# PreySense vX.Y.Z - Key Improvements`. Both publication paths use that heading as the GitHub title and omit it from the body. Relative image sources under `pics/` become raw URLs pinned to the source commit.
-2. From a clean checkout, run the Release tests with TRX output and use `tools/Prepare-ReleaseAssets.ps1` to build the production package. Smoke-test the **packaged** executable without rebuilding it. Save the smoke report and successful TRX files beside the executable.
-3. Add `release-evidence.json` to that directory. An example follows. Fill in real values after verification. The manifest is the maintainer's attestation that the listed test and smoke evidence applies to this source and these exact asset hashes. Only the production assets are uploaded to the release.
-
-```json
-{
-  "version": "X.Y.Z",
-  "sourceCommit": "<full source SHA>",
-  "sha256": {
-    "PreySense.exe": "<SHA-256>"
-  },
-  "testResults": ["release-tests.trx"],
-  "smokeTest": {
-    "passed": true,
-    "report": "packaged-smoke.md"
-  }
-}
-```
-
-Run the publisher without a switch for a read-only preflight. Add `-Publish` only when authorized to make the release public.
+1. Push the reviewed source and release notes. Begin the notes at `docs/releases/vX.Y.Z.md` with `# PreySense vX.Y.Z - Key Improvements`. The publisher uses this heading as the GitHub title, omits it from the body, and pins relative screenshot URLs to the source commit.
+2. Build from a clean checkout using `tools/Prepare-ReleaseAssets.ps1` with a dedicated output directory. Apply the validation above. When smoke testing is warranted, run the exact packaged executable and preserve the system's existing configuration and hardware state.
+3. Run the publisher without a publication switch for a preflight without remote changes. Add `-Publish` only when explicitly authorized.
 
 ```powershell
-./tools/Publish-Release.ps1 -Version X.Y.Z -SourceCommit <full-sha> -ArtifactDirectory dist
+./tools/Publish-Release.ps1 -Version X.Y.Z -SourceCommit <full-sha> -ArtifactDirectory dist/production
 ```
 
-The publisher checks the production executable's version and embedded commit, validates evidence and hashes, and checks the source and any existing tag on GitHub. It stages the executable in a draft and verifies GitHub's uploaded size and SHA-256 before making it public. It refuses an existing public release or mismatched draft and does not clobber assets. If staging stops partway, rerun with the same verified executable to resume a matching draft. Do not run competing publication jobs for the same version.
+The publisher calculates the SHA-256 checksum and generates `release-evidence.json` with the version and source commit. Supply optional evidence with `-TestResults` and/or `-SmokeTestReport`, using filenames in the artifact directory. `-TestResults` accepts one or more TRX files. `-SmokeTestReport` accepts a JSON report with an explicit boolean `passed` result. Failed or invalid evidence blocks publication. Omitted checks are left out of the evidence.
+
+The publisher checks the executable's production identity, version and embedded commit against the requested source. It checks the source and any existing tag on GitHub, stages the executable in a draft, and verifies the uploaded size and SHA-256 before making it public. Only `PreySense.exe` is uploaded. The publisher refuses an existing public release or mismatched draft. If staging stops partway, rerun with the same verified executable to resume a matching draft. Do not run competing publication jobs for the same version.
 
 ## Manual GitHub build
 
-Use **Actions → Release → Run workflow** on `main` and type `stage vX.Y.Z`. This builds and tests the selected commit and stages a verified draft. Download the `production-candidate` workflow artifact. Smoke-test that executable, add the report and `smokeTest` fields to the evidence, then run the same local publisher with `-Publish`. A GitHub-hosted build does not stand in for hardware smoke testing.
+Use **Actions → Release → Run workflow** on `main` and type `stage vX.Y.Z`. The workflow builds the selected commit and stages a verified draft. Enable **full_validation** when a full automated Release and collector test run is warranted. The default run builds and verifies the asset without repeating the full CI suites.
 
-CI runs separately on branch changes and pull requests with read-only repository access. It caches the NuGet package store using project and dependency metadata and runs collector tests in parallel with the .NET tests. The manual workflow still isolates RID-specific WPF publishing intermediates from the test build.
+Download the `production-candidate` workflow artifact and complete any remaining validation warranted by the change. Pass any supplied TRX files with `-TestResults` and any packaged smoke report with `-SmokeTestReport` when running the local publisher with `-Publish`. GitHub-hosted validation is independent from any physical hardware testing.
+
+CI runs separately on branch changes and pull requests with read-only repository access. It caches the NuGet package store using project and dependency metadata and runs collector tests in parallel with the .NET tests. The manual workflow keeps RID-specific WPF publishing intermediates separate from any optional test build.
 
 ## Observed release timing
 
