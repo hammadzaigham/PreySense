@@ -38,6 +38,14 @@ $probeFiles = @(
     'tools\hardware-research\extract_sfx_firmware.py'
     'tools\hardware-research\analyze_reports.py'
 )
+if ($Experimental) {
+    $probeFiles += @(
+        'tools\LightingDiagnostics\Inspect-HidLightingDescriptors.ps1'
+        'docs\ph16-73-test-build.md'
+        'docs\phn16-71-test-build.md'
+        'docs\gpu-power-capability-test.md'
+    )
+}
 $stagedFiles = @(foreach ($relativePath in $probeFiles) {
     $source = Join-Path $root $relativePath
     Copy-Item -LiteralPath $source -Destination $staging -Force

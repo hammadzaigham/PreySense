@@ -258,8 +258,8 @@ public sealed record NativeFanTableLayout
         writableRecordCount: 0,
         leadInTargetEditable: false,
         customCeilingSource: "Unverified (Stage 10 is reachable in normal cooling and varies by mode; OEM Max ceiling unresolved).",
-        supportedControlMethods: NativeFanControlMethods.WmiPercentageBoost,
-        writeCapability: NativeWriteCapability.OfflineReadOnly,
+        supportedControlMethods: NativeFanControlMethods.WmiPercentageBoost | NativeFanControlMethods.OfflineTableCompilation,
+        writeCapability: NativeWriteCapability.OfflineCompilableOnly,
         restorationCapability: NativeRestorationCapability.Unverified,
         leadInPermissions: new NativeStageFieldPermissions(
             Role: NativeStageRole.LeadIn,

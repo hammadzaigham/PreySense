@@ -16,7 +16,7 @@ Extract the experimental test build into a **separate writable folder** from you
 Run the read-only PowerShell diagnostic from the test folder (works on stock Windows PowerShell 5.1 or PowerShell 7+; sends no HID writes):
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\LightingDiagnostics\Inspect-HidLightingDescriptors.ps1 -OutputJson .\ph16-73-hid-lighting.json
+powershell -NoProfile -ExecutionPolicy Bypass -File .\Inspect-HidLightingDescriptors.ps1 -OutputJson .\ph16-73-hid-lighting.json
 ```
 
 What to check in the console output / JSON:

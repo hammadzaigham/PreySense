@@ -19,7 +19,7 @@ namespace PreySense.Frontend
         private static volatile bool _exiting;
         private static bool _ownsSingleInstanceMutex;
         private bool _startupCompleted;
-        private bool _gpuPowerDiagnosticOnly;
+        private bool _experimentalDiagnosticOnly;
         private const string SingleInstanceMutexName = "PreySenseApp_Unique_System_Mutex_999";
 
         public App()
@@ -54,25 +54,28 @@ namespace PreySense.Frontend
 
             try
             {
-                _gpuPowerDiagnosticOnly = e.Args.Length > 0 && e.Args[0] == "--diagnose-gpu-power";
+                string? command = e.Args.FirstOrDefault()?.ToLowerInvariant();
+                _experimentalDiagnosticOnly = Services.ExperimentalBuild.IsDiagnosticCommand(command);
                 if (Services.ExperimentalBuild.IsEnabled &&
                     File.Exists(Path.Combine(AppContext.BaseDirectory, "PreySense.exe")))
                     throw new InvalidOperationException("Extract PreySense Experimental into a separate folder from your stable installation.");
 
-                if (_gpuPowerDiagnosticOnly)
+                if (_experimentalDiagnosticOnly && !Services.ExperimentalBuild.IsEnabled)
+                    throw new InvalidOperationException("Use the experimental executable for diagnostic commands.");
+
+                if (command == "--diagnose-gpu-power")
                 {
-                    if (!Services.ExperimentalBuild.IsEnabled || e.Args.Length != 1)
+                    if (e.Args.Length != 1)
                         throw new InvalidOperationException("Use the experimental executable with --diagnose-gpu-power only.");
                     ShutdownMode = ShutdownMode.OnExplicitShutdown;
                     _ = RunGpuPowerDiagnosticAsync();
                     return;
                 }
 
-                if (Services.ExperimentalBuild.IsEnabled && e.Args.Length > 0 &&
-                    e.Args[0] is "--validate-compass-ec" or "--recover-compass-ec")
+                if (command is "--validate-compass-ec" or "--recover-compass-ec")
                 {
                     ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                    bool recovery = e.Args[0] == "--recover-compass-ec";
+                    bool recovery = command == "--recover-compass-ec";
                     if (e.Args.Length != (recovery ? 3 : 2) || e.Args[1] != "--consent")
                         throw new InvalidOperationException("Read the tester guide and pass --consent to start the direct EC validation.");
                     using var mutex = new Mutex(true, SingleInstanceMutexName, out bool ownsMutex);
@@ -93,10 +96,10 @@ namespace PreySense.Frontend
                     return;
                 }
 
-                if (Services.ExperimentalBuild.IsEnabled &&
-                    Core.Diagnostics.ZpcFanValidation.TryHandleCliArgs(e.Args, out int zpcExitCode))
+                if (_experimentalDiagnosticOnly)
                 {
                     ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    Core.Diagnostics.ZpcFanValidation.TryHandleCliArgs(e.Args, out int zpcExitCode);
                     Shutdown(zpcExitCode);
                     return;
                 }
@@ -255,7 +258,7 @@ namespace PreySense.Frontend
 
         protected override void OnExit(ExitEventArgs e)
         {
-            if (_gpuPowerDiagnosticOnly)
+            if (_experimentalDiagnosticOnly)
             {
                 AppLogger.Shutdown();
                 base.OnExit(e);

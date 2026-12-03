@@ -72,7 +72,7 @@ public sealed class NativeFanArchitectureAndZpcTests
     }
 
     [TestMethod]
-    public void NativeFanTableLayout_Compass_ExposesIndependentReadOnlyDescriptorAndNormalStage10()
+    public void NativeFanTableLayout_Compass_ExposesIndependentOfflineCompilerAndNormalStage10()
     {
         var layout = NativeFanTableLayout.Compass;
         Assert.AreEqual("PHN16-71-ZGRJ", layout.LayoutId);
@@ -89,10 +89,10 @@ public sealed class NativeFanArchitectureAndZpcTests
         Assert.IsFalse(layout.HasTerminalCustomCeiling);
         Assert.AreEqual(0, layout.WritableRecordCount);
         Assert.AreEqual(0, layout.EditableGraphBoundaries);
-        Assert.AreEqual(NativeWriteCapability.OfflineReadOnly, layout.WriteCapability);
+        Assert.AreEqual(NativeWriteCapability.OfflineCompilableOnly, layout.WriteCapability);
         Assert.AreEqual(NativeRestorationCapability.Unverified, layout.RestorationCapability);
         Assert.IsFalse(layout.IsLiveWriteSupported);
-        Assert.IsFalse(layout.IsOfflineCompilationSupported);
+        Assert.IsTrue(layout.IsOfflineCompilationSupported);
 
         // 10-byte format has no filter byte across all roles.
         for (int i = 0; i < layout.RecordCount; i++)

@@ -2,6 +2,10 @@ namespace PreySense.Frontend.Services;
 
 internal static class ExperimentalBuild
 {
+    internal static bool IsDiagnosticCommand(string? command) => command?.ToLowerInvariant() is
+        "--diagnose-gpu-power" or "--validate-compass-ec" or "--recover-compass-ec" or
+        Core.Diagnostics.ZpcFanValidation.ValidateFlag or Core.Diagnostics.ZpcFanValidation.RecoverFlag;
+
     internal static bool IsEnabled =>
 #if PREYSENSE_EXPERIMENTAL
         true;
