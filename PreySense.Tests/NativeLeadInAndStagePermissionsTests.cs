@@ -231,13 +231,13 @@ public class NativeLeadInAndStagePermissionsTests
                 Assert.IsTrue(cpuRpm.IsEnabled && gpuRpm.IsEnabled && delay.IsEnabled);
 
                 // Stage 11 (Terminal on live-validated Neo16S): structural thresholds & delay protected;
-                // CPU/GPU RPM ceiling words (0x087F..0x0882) editable within [MinimumExperimentalCeilingRpm..factory.MaxRpm].
+                // CPU/GPU RPM ceiling words (0x087F..0x0882) editable within [MinSafeCustomCeilingRpm..factory.MaxRpm].
                 stageList.SelectedIndex = 11;
                 Assert.IsFalse(cpuRise.IsEnabled || cpuFall.IsEnabled || gpuRise.IsEnabled || gpuFall.IsEnabled);
                 Assert.IsFalse(delay.IsEnabled);
                 Assert.IsTrue(cpuRpm.IsEnabled && cpuRpm.IsValueEnabled);
                 Assert.IsTrue(gpuRpm.IsEnabled && gpuRpm.IsValueEnabled);
-                Assert.AreEqual(NativeEcFanTableController.MinimumExperimentalCeilingRpm, cpuRpm.Minimum);
+                Assert.AreEqual(NativeEcFanTableController.MinSafeCustomCeilingRpm, cpuRpm.Minimum);
                 Assert.AreEqual(factory.MaxCpuRpm, cpuRpm.Maximum);
 
                 int originalTerminalRise = internalStages[11].CpuRiseC;

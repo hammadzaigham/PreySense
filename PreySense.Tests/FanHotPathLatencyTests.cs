@@ -31,6 +31,7 @@ public class FanHotPathLatencyTests
         public int PortReadCount { get; private set; }
         public int PortWriteCount { get; private set; }
         public int XramWriteCount { get; private set; }
+        public List<ushort> XramWriteAddresses { get; } = new();
 
         public int TotalIoctlCount => PhysReadCount + PhysWriteCount + PortReadCount + PortWriteCount;
 
@@ -115,7 +116,9 @@ public class FanHotPathLatencyTests
                             else if (_ec2iReg == 0x12)
                             {
                                 XramWriteCount++;
-                                XramBytes[(ushort)((_xramHi << 8) | _xramLo)] = wVal;
+                                ushort address = (ushort)((_xramHi << 8) | _xramLo);
+                                XramWriteAddresses.Add(address);
+                                XramBytes[address] = wVal;
                             }
                         }
                     }
@@ -142,6 +145,35 @@ public class FanHotPathLatencyTests
 
             return false;
         }
+    }
+
+    [TestMethod]
+    public void ZeroStage11RoundTripWritesCeilingAndTargetsInSafeOrder()
+    {
+        var ops = new CountingDriverDeviceOps();
+        using var backend = CreateInitializedBackend(ops);
+        var identity = new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08");
+        var reference = FactoryFanReference.GetTable(1, 0);
+        byte[] factory = NativeEcFanTableController.EncodeFactoryTable(reference);
+        ops.XramBytes[NativeEcFanTableController.FanmAddress] = 2;
+        for (int i = 0; i < factory.Length; i++)
+            ops.XramBytes[(ushort)(0x0800 + i)] = factory[i];
+
+        var stages = FanCurveProfile.CreateDefaultNativeStages(reference);
+        foreach (var stage in stages) stage.CpuTargetRpm = 0;
+        Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(stages, reference,
+            out byte[] zero, out string? error, customCpuCeilingRpm: 0), error);
+        Assert.IsTrue(NativeEcFanTableController.TryApplyNativeTable(
+            backend, identity, 2, zero, out string detail), detail);
+        Assert.AreEqual((ushort)0x0800, ops.XramWriteAddresses[0]);
+        Assert.IsTrue(ops.XramWriteAddresses[^1] is 0x087F or 0x0880);
+
+        ops.XramWriteAddresses.Clear();
+        Assert.IsTrue(NativeEcFanTableController.TryRestoreFactoryTable(backend, identity, reference, out detail), detail);
+        Assert.IsTrue(ops.XramWriteAddresses[0] is 0x087F or 0x0880);
+        byte[] restored = new byte[factory.Length];
+        Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, restored, out detail), detail);
+        CollectionAssert.AreEqual(factory, restored);
     }
 
     [TestMethod]

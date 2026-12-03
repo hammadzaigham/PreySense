@@ -534,9 +534,18 @@ public static class NativeEcFanTableController
             detail = $"Invalid table length {compiled132.Length}.";
             return false;
         }
-        if (!FactoryFanReference.TryDecodeLiveXramTable(compiled132, 1, 0, out _, out string? decodeError, allowCustomTerminalCeiling: true))
+        if (!FactoryFanReference.TryDecodeLiveXramTable(compiled132, 1, 0, out var candidate, out string? decodeError, allowCustomTerminalCeiling: true))
         {
             detail = $"Invalid native EC fan table: {decodeError}";
+            return false;
+        }
+
+        if (!backend!.TryReadIteEcXramByte(0x054E, out byte selector, out detail))
+            return false;
+        var factory = FactoryFanReference.GetTable(1, selector & 1);
+        if (candidate!.MaxCpuRpm > factory.MaxCpuRpm || candidate.MaxGpuRpm > factory.MaxGpuRpm)
+        {
+            detail = "Requested ceiling is above the verified cooling variant's factory limits.";
             return false;
         }
 
@@ -573,29 +582,11 @@ public static class NativeEcFanTableController
             return false;
         }
 
-        if (!backend.TryWriteIteEcXramBytes(TableBaseAddress, compiled132[..WritableStageBytes], out detail))
+        if (!TryWriteOrderedTable(backend, beforeBytes, compiled132, expectedFanmMode, out detail))
         {
             bool rbOk = TryVerifiedRollback(backend, beforeBytes, expectedFanmMode);
             detail = $"EC fan-table write failed ({detail}); rollback {(rbOk ? "verified" : "FAILED")}.";
             return false;
-        }
-
-        // Write ONLY the 4 live-validated Stage 11 RPM ceiling bytes (0x087F..0x0882) when changed;
-        // Stage 11 structural fields (0x0879..0x087E and 0x0883) are never written.
-        ReadOnlySpan<byte> desiredCeiling = compiled132.Slice(TerminalRpmCeilingOffset, TerminalRpmCeilingLength);
-        if (!desiredCeiling.SequenceEqual(beforeBytes.AsSpan(TerminalRpmCeilingOffset, TerminalRpmCeilingLength)))
-        {
-            if (!backend.TryReadIteEcXramByte(FanmAddress, out byte beforeCeiling, out detail) || beforeCeiling != expectedFanmMode)
-            {
-                detail = "FANM changed before applying Stage 11 RPM words; skipped the stale write.";
-                return false;
-            }
-            if (!backend.TryWriteIteEcXramBytes(TerminalRpmCeilingAddress, desiredCeiling, out detail))
-            {
-                bool rbOk = TryVerifiedRollback(backend, beforeBytes, expectedFanmMode);
-                detail = $"EC Stage 11 ceiling write failed ({detail}); rollback {(rbOk ? "verified" : "FAILED")}.";
-                return false;
-            }
         }
 
         byte[] rb1 = new byte[TableSizeBytes];
@@ -626,15 +617,56 @@ public static class NativeEcFanTableController
         live[WritableStageBytes..TerminalRpmCeilingOffset].SequenceEqual(reference[WritableStageBytes..TerminalRpmCeilingOffset]) &&
         live[^1] == reference[^1];
 
+    private static bool TryWriteOrderedTable(PreySenseDriverBackend backend, ReadOnlySpan<byte> before,
+        ReadOnlySpan<byte> desired, byte expectedFanm, out string detail)
+    {
+        // Increase headroom before raising normal targets. Lower normal targets before reducing headroom.
+        detail = string.Empty;
+        return TryWriteCeiling(backend, before, desired, TerminalRpmCeilingOffset, expectedFanm, raising: true, out detail) &&
+            TryWriteCeiling(backend, before, desired, TerminalRpmCeilingOffset + 2, expectedFanm, raising: true, out detail) &&
+            (before[..WritableStageBytes].SequenceEqual(desired[..WritableStageBytes]) ||
+                (CheckActiveMode(backend, expectedFanm, out detail) &&
+                 backend.TryWriteIteEcXramBytes(TableBaseAddress, desired[..WritableStageBytes], out detail))) &&
+            TryWriteCeiling(backend, before, desired, TerminalRpmCeilingOffset, expectedFanm, raising: false, out detail) &&
+            TryWriteCeiling(backend, before, desired, TerminalRpmCeilingOffset + 2, expectedFanm, raising: false, out detail);
+    }
+
+    private static bool CheckActiveMode(PreySenseDriverBackend backend, byte expected, out string detail)
+    {
+        if (!backend.TryReadIteEcXramByte(FanmAddress, out byte current, out detail))
+            return false;
+        if (current == expected) return true;
+        detail = $"FANM changed to 0x{current:X2}, expected 0x{expected:X2}.";
+        return false;
+    }
+
+    private static bool TryWriteCeiling(PreySenseDriverBackend backend, ReadOnlySpan<byte> before,
+        ReadOnlySpan<byte> desired, int offset, byte expectedFanm, bool raising, out string detail)
+    {
+        detail = string.Empty;
+        int original = (before[offset] << 8) | before[offset + 1];
+        int target = (desired[offset] << 8) | desired[offset + 1];
+        if (original == target || (target > original) != raising) return true;
+
+        // When the high byte changes, choose an intermediate word that cannot exceed either endpoint's maximum.
+        int intermediateHighFirst = (desired[offset] << 8) | before[offset + 1];
+        int first = intermediateHighFirst <= Math.Max(original, target) ? offset : offset + 1;
+        int second = offset + (first == offset ? 1 : 0);
+        return (before[first] == desired[first] ||
+                (CheckActiveMode(backend, expectedFanm, out detail) &&
+                 backend.TryWriteIteEcXramBytes((ushort)(TableBaseAddress + first), desired.Slice(first, 1), out detail))) &&
+            (before[second] == desired[second] ||
+                (CheckActiveMode(backend, expectedFanm, out detail) &&
+                 backend.TryWriteIteEcXramBytes((ushort)(TableBaseAddress + second), desired.Slice(second, 1), out detail)));
+    }
+
     private static bool TryVerifiedRollback(PreySenseDriverBackend backend, byte[] beforeBytes, byte expectedFanm)
     {
-        if (!backend.TryReadIteEcXramByte(FanmAddress, out byte fanm, out _) || fanm != expectedFanm)
-            return false;
-
-        return backend.TryWriteIteEcXramBytes(TableBaseAddress, beforeBytes.AsSpan(0, WritableStageBytes), out _) &&
-            backend.TryReadIteEcXramByte(FanmAddress, out fanm, out _) && fanm == expectedFanm &&
-            backend.TryWriteIteEcXramBytes(TerminalRpmCeilingAddress,
-                beforeBytes.AsSpan(TerminalRpmCeilingOffset, TerminalRpmCeilingLength), out _) &&
+        byte[] current = new byte[TableSizeBytes];
+        return CheckActiveMode(backend, expectedFanm, out _) &&
+            backend.TryReadIteEcXramBytes(TableBaseAddress, current, out _) &&
+            MatchesTerminalStructure(current, beforeBytes) &&
+            TryWriteOrderedTable(backend, current, beforeBytes, expectedFanm, out _) &&
             VerifyRestoredBytes(backend, beforeBytes, expectedFanm);
     }
 
@@ -725,16 +757,12 @@ public static class NativeEcFanTableController
             detail = "Factory restore requires the matching mode and unchanged Stage 11 structural bytes.";
             return false;
         }
-        if (!live.AsSpan().SequenceEqual(factoryBytes) &&
-            (!backend.TryReadIteEcXramByte(FanmAddress, out byte current, out detail) || current != expFanm ||
-             !backend.TryWriteIteEcXramBytes(TableBaseAddress, factoryBytes.AsSpan(0, WritableStageBytes), out detail) ||
-             !backend.TryReadIteEcXramByte(FanmAddress, out current, out detail) || current != expFanm ||
-             !backend.TryWriteIteEcXramBytes(TerminalRpmCeilingAddress,
-                factoryBytes.AsSpan(TerminalRpmCeilingOffset, TerminalRpmCeilingLength), out detail)))
+        if (!TryWriteOrderedTable(backend, live, factoryBytes, expFanm, out detail))
         {
             detail = $"Factory table write did not complete in the original mode. {detail}";
             return false;
         }
+
         if (!VerifyRestoredBytes(backend, factoryBytes, expFanm))
         {
             detail = "Factory EC fan-table restoration did not verify all 132 bytes in the expected mode.";

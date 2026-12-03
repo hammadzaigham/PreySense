@@ -68,6 +68,8 @@ Passive check prior to testing: `DeviceHelper.GetDisplayDevicePowerState("VEN_10
 
 ## 3. Paired NVAPI vs NVML Memory-Clock Equivalence
 
+Release integration retained the existing providers. The production P-state gate already calls the lightweight `GetCurrentPerformanceState`, so the benchmark's `PerformanceStatesInfo` allocation does not apply to that gate. The clock comparison below covers idle only. No new GPU- or display-cache lifetime assumptions were introduced.
+
 | State | Observed P-State | NVAPI `MemoryClock` (MHz) | NVML `GetGpuMemoryClock()` (MHz) | Exact Matches | Max Abs Diff |
 | --- | --- | ---: | ---: | ---: | ---: |
 | Idle (dGPU awake, no 3D load) | `P5` | `810` | `810` | **20/20** | **`0 MHz`** |

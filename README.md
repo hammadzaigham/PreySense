@@ -124,7 +124,7 @@ Firmware writes, adapter presets and other low-level controls stay gated until t
 
 ## Project status
 
-PreySense started as a personal project to replace PredatorSense on my own laptop. With v3.3.3, the project is transitioning from active feature development to **maintenance-focused development**.
+PreySense started as a personal project to replace PredatorSense on my own laptop. The project is in **maintenance-focused development**.
 
 Future work will prioritize issues that affect everyday use, straightforward reproducible fixes, and community contributions. Expanding support to hardware I do not own requires actionable diagnostic captures and, where necessary, testing by someone with that exact model. There is no guaranteed release schedule or commitment to support every Predator or Nitro laptop.
 
