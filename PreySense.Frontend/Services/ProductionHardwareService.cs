@@ -345,6 +345,14 @@ namespace PreySense.Frontend.Services
                 _wmi.GetSystemIdentity(),
                 variantBit,
                 out detail);
+        public bool TryVerifyNativeEcFactoryTable(int variantBit, out string detail) =>
+            PreySense.Mode.NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(
+                PreySense.Core.Hardware.CpuDriverRuntime.Backend,
+                _wmi.GetSystemIdentity(),
+                variantBit,
+                out detail,
+                allowWrite: false);
+
         public bool TryReadLiveEcFanTable(byte wmiMode, int variantBit, out PreySense.Mode.FactoryFanTable? table, out string? sourceDetail)
         {
             table = null;

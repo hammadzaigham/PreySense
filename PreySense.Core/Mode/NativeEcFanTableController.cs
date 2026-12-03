@@ -651,7 +651,8 @@ public static class NativeEcFanTableController
         PreySenseDriverBackend? backend,
         FanReferenceIdentity? identity,
         int variantBit,
-        out string detail)
+        out string detail,
+        bool allowWrite = true)
     {
         if (!IsSupportedHardware(backend, identity, out detail))
             return false;
@@ -666,17 +667,23 @@ public static class NativeEcFanTableController
             2 => 1, // Balanced
             3 => 0, // Quiet
             4 => 6, // Eco
-            _ => 1
+            _ => byte.MaxValue
         };
+        if (wmiMode == byte.MaxValue)
+        {
+            detail = "Unrecognized active EC fan-table mode.";
+            return false;
+        }
         var factory = FactoryFanReference.GetTable(wmiMode, Math.Clamp(variantBit, 0, 1));
-        return TryRestoreFactoryTable(backend, identity, factory, out detail);
+        return TryRestoreFactoryTable(backend, identity, factory, out detail, allowWrite);
     }
 
     public static bool TryRestoreFactoryTable(
         PreySenseDriverBackend? backend,
         FanReferenceIdentity? identity,
         FactoryFanTable immutableFactory,
-        out string detail)
+        out string detail,
+        bool allowWrite = true)
     {
         if (!IsSupportedHardware(backend, identity, out detail))
             return false;
@@ -702,6 +709,14 @@ public static class NativeEcFanTableController
         }
 
         byte[] factoryBytes = EncodeFactoryTable(immutableFactory);
+        if (!allowWrite)
+        {
+            bool verified = backend!.TryReadIteEcXramByte(FanmAddress, out byte before, out _) &&
+                before == expFanm && VerifyRestoredBytes(backend, factoryBytes, expFanm);
+            detail = verified ? "Factory table verified." :
+                "The active factory fan table could not be verified. An unowned table was left unchanged.";
+            return verified;
+        }
         byte[] live = new byte[TableSizeBytes];
         if (!backend!.TryReadIteEcXramByte(FanmAddress, out byte fanmBefore, out detail) || fanmBefore != expFanm ||
             !backend.TryReadIteEcXramBytes(TableBaseAddress, live, out detail) ||

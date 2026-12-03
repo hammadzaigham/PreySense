@@ -230,7 +230,7 @@ public class GameFanInheritanceTests
 
             // A mode event must keep the active game override.
             Assert.IsNull(await vm.ApplyQuickTuningAsync(gen, new(ApplyFanOverride: true, FanMode: FanControlMode.Max)));
-            Assert.AreEqual((byte)5, factoryHardware.LastRestoredMode);
+            Assert.IsTrue(factoryHardware.FactoryVerified);
             typeof(MainViewModel).GetMethod("RestoreFanMode", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(vm, null);
             Assert.AreEqual(FanControlMode.Max, GetRunningFanProfile(vm)?.ControlMode);
             Assert.IsTrue(await vm.EndExclusiveGameSessionAsync(), vm.GameModeStatus);
@@ -265,11 +265,18 @@ public class GameFanInheritanceTests
 
     private sealed class FactoryRestoringFanHardware : MockHardwareService, IHardwareService
     {
-        public byte? LastRestoredMode { get; private set; }
+        public bool FactoryVerified { get; private set; }
+
+        public bool TryVerifyNativeEcFactoryTable(int variantBit, out string detail)
+        {
+            FactoryVerified = true;
+            detail = string.Empty;
+            return true;
+        }
 
         public bool TryRestoreNativeEcFactoryTable(byte mode, int variantBit, out string detail)
         {
-            LastRestoredMode = mode;
+            FactoryVerified = true;
             detail = string.Empty;
             return true;
         }

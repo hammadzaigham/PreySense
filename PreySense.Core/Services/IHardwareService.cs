@@ -97,6 +97,11 @@ namespace PreySense.Core.Services
             detail = "Unsupported";
             return false;
         }
+        bool TryVerifyNativeEcFactoryTable(int variantBit, out string detail)
+        {
+            detail = "Factory table verification unavailable.";
+            return false;
+        }
 
         // Battery Control
         int GetBatteryChargeLimit();

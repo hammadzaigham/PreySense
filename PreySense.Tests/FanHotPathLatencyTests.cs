@@ -30,6 +30,7 @@ public class FanHotPathLatencyTests
         public int PhysWriteCount { get; private set; }
         public int PortReadCount { get; private set; }
         public int PortWriteCount { get; private set; }
+        public int XramWriteCount { get; private set; }
 
         public int TotalIoctlCount => PhysReadCount + PhysWriteCount + PortReadCount + PortWriteCount;
 
@@ -111,7 +112,11 @@ public class FanHotPathLatencyTests
                         {
                             if (_ec2iReg == 0x11) _xramHi = wVal;
                             else if (_ec2iReg == 0x10) _xramLo = wVal;
-                            else if (_ec2iReg == 0x12) XramBytes[(ushort)((_xramHi << 8) | _xramLo)] = wVal;
+                            else if (_ec2iReg == 0x12)
+                            {
+                                XramWriteCount++;
+                                XramBytes[(ushort)((_xramHi << 8) | _xramLo)] = wVal;
+                            }
                         }
                     }
                     return true;
@@ -137,6 +142,29 @@ public class FanHotPathLatencyTests
 
             return false;
         }
+    }
+
+    [TestMethod]
+    public void UnownedFactoryVerificationNeverWritesTableBytes()
+    {
+        var ops = new CountingDriverDeviceOps();
+        using var backend = CreateInitializedBackend(ops);
+        var identity = new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08");
+        var factory = NativeEcFanTableController.EncodeFactoryTable(FactoryFanReference.GetTable(1, 0));
+        ops.XramBytes[NativeEcFanTableController.FanmAddress] = 2;
+        for (int i = 0; i < factory.Length; i++)
+            ops.XramBytes[(ushort)(0x0800 + i)] = factory[i];
+
+        Assert.IsTrue(NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(
+            backend, identity, 0, out string detail, allowWrite: false), detail);
+        const ushort alteredAddress = 0x087F;
+        byte altered = (byte)(ops.XramBytes[alteredAddress] ^ 1);
+        ops.XramBytes[alteredAddress] = altered;
+        Assert.IsFalse(NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(
+            backend, identity, 0, out _, allowWrite: false));
+        Assert.AreEqual(altered, ops.XramBytes[alteredAddress]);
+        Assert.AreEqual(0, ops.XramWriteCount);
+        Assert.AreEqual(0, ops.PhysWriteCount);
     }
 
     private sealed class RecordingWmiAdapter : IDirectEcFanBoostWmiAdapter

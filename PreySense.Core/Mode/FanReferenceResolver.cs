@@ -81,6 +81,7 @@ public sealed class FanReferenceResolution
     /// </summary>
     public bool SupportsDirectEcVariantSelector { get; }
     public NativeFanTableLayout? Layout { get; }
+    public bool OemMaxUsesLiveTerminalCeiling => Layout == NativeFanTableLayout.Neo16S;
     public string ReferenceSource { get; }
     public int VariantBit { get; }
     public FanVariantSource VariantSource { get; }
@@ -89,6 +90,7 @@ public sealed class FanReferenceResolution
     public FanReferenceIdentity? Identity { get; }
     public string? VariantDetail { get; }
 
+    // These are factory Custom boost ceilings, independent of observed OEM Max tachometer speeds.
     public int? FirmwareMaxCpuRpm => HasVerifiedReference ? FactoryFanReference.GetTable(1, VariantBit).MaxCpuRpm : null;
     public int? FirmwareMaxGpuRpm => HasVerifiedReference ? FactoryFanReference.GetTable(1, VariantBit).MaxGpuRpm : null;
 

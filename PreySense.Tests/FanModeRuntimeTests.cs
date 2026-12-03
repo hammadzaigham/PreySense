@@ -171,7 +171,7 @@ public class FanModeRuntimeTests
         Set(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(new("Predator PHN16S-71", "V1.28", "1.08")));
         Select(vm, FanControlMode.Max);
         Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
-        CollectionAssert.AreEqual(new[] { "restore:1", "mode:1" }, hardware.Calls);
+        CollectionAssert.AreEqual(new[] { "verify", "mode:1" }, hardware.Calls);
     }
 
     [TestMethod]
@@ -182,7 +182,20 @@ public class FanModeRuntimeTests
         Set(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(new("Predator PHN16S-71", "V1.28", "1.08")));
         Select(vm, FanControlMode.Max);
         Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
-        CollectionAssert.AreEqual(new[] { "restore:1" }, hardware.Calls);
+        CollectionAssert.AreEqual(new[] { "verify" }, hardware.Calls);
+    }
+
+    [TestMethod]
+    public void CompassMaxDoesNotTreatFactoryTerminalTargetAsMaxCeiling()
+    {
+        var hardware = new RecordingFans { FailRestore = true };
+        var vm = Create(hardware);
+        var reference = FanReferenceResolver.Resolve(new("Predator PHN16-71", "V1.20", "1.05"));
+        Assert.AreSame(NativeFanTableLayout.Compass, reference.Layout);
+        Set(vm, "_fanReferenceResolution", reference);
+        Select(vm, FanControlMode.Max);
+        Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
+        CollectionAssert.AreEqual(new[] { "mode:1" }, hardware.Calls);
     }
 
     [TestMethod]
@@ -328,9 +341,9 @@ public class FanModeRuntimeTests
         {
             store.Update(config => config.Fans.Balanced.ControlMode = (int)FanControlMode.Max);
             await Assert.ThrowsAsync<InvalidOperationException>(() => vm.ApplyFanProfileAsync());
-            CollectionAssert.AreEqual(new[] { "restore:1", "mode:1" }, hardware.Calls);
+            CollectionAssert.AreEqual(new[] { "verify", "mode:1" }, hardware.Calls);
             for (int i = 0; i < 5; i++) Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
-            CollectionAssert.AreEqual(new[] { "restore:1", "mode:1" }, hardware.Calls);
+            CollectionAssert.AreEqual(new[] { "verify", "mode:1" }, hardware.Calls);
         }
         finally { Run(vm, "DisposeFanTelemetry"); store.Save(original); }
     }
@@ -506,6 +519,13 @@ public class FanModeRuntimeTests
         public List<byte[]> NativeTables { get; } = new();
         public List<byte> RestoredModes { get; } = new();
         public bool FailRestore { get; init; }
+
+        public bool TryVerifyNativeEcFactoryTable(int variantBit, out string detail)
+        {
+            Calls.Add("verify");
+            detail = FailRestore ? "Factory table did not verify." : string.Empty;
+            return !FailRestore;
+        }
 
         public bool TryRestoreNativeEcFactoryTable(byte wmiMode, int variantBit, out string detail)
         {
