@@ -418,7 +418,7 @@ public sealed class FanZeroRpmAnchorTests
 
     [TestMethod]
     [TestCategory("UI")]
-    public void WpfFanCurveControl_HorizontalDragExpandsAndContractsAxisSmoothly_AndSupportsShiftGridSnapping()
+    public void WpfFanCurveControl_FixedZeroToHundredAxis_LeadInMatchesFirstPoint_AndSupportsShiftGridSnapping()
     {
         WpfTestApplication.Invoke(() =>
         {
@@ -431,43 +431,53 @@ public sealed class FanZeroRpmAnchorTests
                 MinYValue = 0,
                 MaximumRpm = 6000,
                 Temperatures = [35, 65, 85],
-                Values = [1500, 3000, 5000]
+                Values = [1500, 3000, 5000],
+                LeadInDuty = 1500
             };
             control.Measure(new Size(462, 238));
             control.Arrange(new Rect(0, 0, 462, 238));
 
-            // Default displayed minimum is 30°C.
-            Assert.AreEqual(30, control.CurrentPlotMinCelsius);
+            // Fixed 0°C–100°C axis — no dynamic left-edge expansion/contraction.
+            Assert.AreEqual(0, control.CurrentPlotMinCelsius, "Software/Firmware graphs share a fixed 0°C left edge.");
+            CollectionAssert.Contains(control.GetVisibleTemperatureGridTicks(), 0);
+            CollectionAssert.Contains(control.GetVisibleTemperatureGridTicks(), 100);
+            Assert.AreEqual(1500, control.LeadInDuty, "Software visual lead-in must mirror first-point RPM.");
 
-            // Start dragging point 0 (35°C, 1500 RPM) left past the 30°C boundary.
-            // Plot width = 462 - 62 = 400px, initial span = 100 - 30 = 70°C.
-            double originX = 46 + 400.0 * (35 - 30) / 70.0;
+            // Plot width = 462 - 62 = 400px, fixed span = 100 - 0 = 100°C.
+            double originX = 46 + 400.0 * (35 - 0) / 100.0;
             double originY = 12 + 200.0 * (1.0 - 1500.0 / 6000.0);
             Assert.IsTrue(control.BeginPointEdit(new Point(originX, originY)));
 
-            // 1. Drag left ~17°C (deltaX = -97px -> 35 - 17 = 18°C): axis expands to 10°C without jumping!
-            control.DragPoint(new Point(originX - 97, originY - 22), snapOverride: false);
+            // 1. Drag left ~17°C (deltaX = -68px -> 35 - 17 = 18°C): temperature drops; axis stays at 0°C.
+            control.DragPoint(new Point(originX - 68, originY - 22), snapOverride: false);
             int tempFree = control.Temperatures[0];
             int rpmFree = control.Values[0];
-            Assert.IsLessThan(30, tempFree, "Dragging left beyond 30°C must lower temperature below 30°C.");
-            Assert.AreEqual(10, control.CurrentPlotMinCelsius, "Axis must expand in 10°C increments to 10°C.");
+            Assert.IsLessThan(30, tempFree, "Dragging left must allow temperatures below the old 30°C floor.");
+            Assert.AreEqual(0, control.CurrentPlotMinCelsius, "Axis must remain fixed at 0°C.");
 
-            // 2. Press Shift mid-drag at the EXACT same cursor position -> snaps to nearest 10°C & visible RPM grid intersection!
-            control.DragPoint(new Point(originX - 97, originY - 22), snapOverride: true);
+            // 2. Press Shift mid-drag at the EXACT same cursor position -> snaps to nearest 10°C & visible RPM grid.
+            control.DragPoint(new Point(originX - 68, originY - 22), snapOverride: true);
             Assert.AreEqual(0, control.Temperatures[0] % 10, "Shift drag must snap temperature to 10°C grid.");
             CollectionAssert.Contains(control.GetVisibleValueGridTicks(), control.Values[0], "Shift drag must snap RPM to visible Y grid tick.");
 
-            // 3. Release Shift mid-drag -> immediately returns to exact unrestricted coordinates without jumping or sensitivity shift!
-            control.DragPoint(new Point(originX - 97, originY - 22), snapOverride: false);
+            // 3. Release Shift mid-drag -> returns to exact unrestricted coordinates without jumping.
+            control.DragPoint(new Point(originX - 68, originY - 22), snapOverride: false);
             Assert.AreEqual(tempFree, control.Temperatures[0], "Releasing Shift mid-drag must restore exact unrestricted temperature without oscillation.");
             Assert.AreEqual(rpmFree, control.Values[0], "Releasing Shift mid-drag must restore exact unrestricted RPM.");
 
-            // 4. Drag back right past 30°C -> axis automatically contracts back to 30°C!
+            // 4. Drag back right; axis remains fixed at 0°C.
             control.DragPoint(new Point(originX + 40, originY), snapOverride: false);
             Assert.IsGreaterThan(35, control.Temperatures[0]);
-            Assert.AreEqual(30, control.CurrentPlotMinCelsius, "Axis must contract back to 30°C when lower temperatures are no longer needed.");
+            Assert.AreEqual(0, control.CurrentPlotMinCelsius, "Axis must remain fixed at 0°C after dragging right.");
 
-            // 5. Point insertion while Shift is held snaps to nearest visible grid intersection.
+            // 5. Lead-in tracks first-point RPM after the drag (window SyncCurve sets this; mirror here).
+            control.LeadInDuty = control.Values[0];
+            Assert.AreEqual(control.Values[0], control.LeadInDuty);
+            control.SetPointValue(0, 0);
+            control.LeadInDuty = control.Values[0];
+            Assert.AreEqual(0, control.LeadInDuty, "Zero first-point RPM must keep lead-in at 0 RPM.");
+
+            // 6. Point insertion while Shift is held snaps to nearest visible grid intersection.
             var (insertTemp, insertRpm) = control.ResolveInsertCoordinates(new Point(46 + 212, 112), snapOverride: true);
             CollectionAssert.Contains(control.GetVisibleTemperatureGridTicks(), insertTemp);
             CollectionAssert.Contains(control.GetVisibleValueGridTicks(), insertRpm);

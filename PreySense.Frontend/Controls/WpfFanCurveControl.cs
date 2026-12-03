@@ -118,26 +118,14 @@ public sealed class WpfFanCurveControl : FrameworkElement
         SetResourceReference(SurfaceProperty, "TransparentBrush");
     }
 
-    public const int MinCelsius = 30;
+    public const int MinCelsius = 0;
     public const int MaxCelsius = 100;
     public const int MinEditableCelsius = 1;
     public const int MaxEditableCelsius = MaxCelsius;
     internal const int TemperatureGridStepCelsius = 10;
 
-    internal int CurrentPlotMinCelsius => PlotMinCelsius;
-
-    private int PlotMinCelsius
-    {
-        get
-        {
-            int min = MinCelsius;
-            foreach (int t in Temperatures)
-                if (t >= MinEditableCelsius && t < min) min = Math.Max(0, (t / TemperatureGridStepCelsius) * TemperatureGridStepCelsius);
-            foreach (int t in FactoryTemperatures)
-                if (t >= MinEditableCelsius && t < min) min = Math.Max(0, (t / TemperatureGridStepCelsius) * TemperatureGridStepCelsius);
-            return min;
-        }
-    }
+    /// <summary>Fixed left edge of the plotted °C axis (0–100, never expands/contracts).</summary>
+    internal int CurrentPlotMinCelsius => MinCelsius;
 
     private int MaxYValue => UseRpmMode ? Math.Max(1000, MaximumRpm) : 100;
     private int EditableMaxYValue => MaxEditableYValue > 0 ? Math.Min(MaxYValue, MaxEditableYValue) : MaxYValue;
@@ -148,10 +136,8 @@ public sealed class WpfFanCurveControl : FrameworkElement
     private double CelsiusToX(int celsius)
     {
         var r = Plot;
-        int minC = PlotMinCelsius;
-        int maxC = Math.Max(minC + 1, MaxCelsius);
-        double t = Math.Clamp(celsius, minC, maxC);
-        return r.Left + r.Width * (t - minC) / (maxC - minC);
+        double t = Math.Clamp(celsius, MinCelsius, MaxCelsius);
+        return r.Left + r.Width * (t - MinCelsius) / (MaxCelsius - MinCelsius);
     }
 
     private double ValueToY(int value)
@@ -241,8 +227,6 @@ public sealed class WpfFanCurveControl : FrameworkElement
             dc.DrawText(label, new(Math.Max(0, plot.Left - label.Width - 6), y - label.Height / 2));
         }
 
-        int minC = PlotMinCelsius;
-        int maxC = MaxCelsius;
         foreach (int temp in GetVisibleTemperatureGridTicks())
         {
             double x = CelsiusToX(temp);
@@ -275,14 +259,15 @@ public sealed class WpfFanCurveControl : FrameworkElement
         var line = _cachedAccentPen;
         Point first = At(0, Values[0]);
         Point last = At(PointCount - 1, Values[PointCount - 1]);
+        // Visual lead-in only: hold first-point duty from 0°C to the first editable point (no Initial marker).
         int leadValue = LeadInDuty ?? Values[0];
         double leadY = ValueToY(leadValue);
 
         if (UseRpmMode && RpmEvaluator is { } eval)
         {
-            int prevT = minC;
+            int prevT = MinCelsius;
             int prevRpm = eval(prevT);
-            for (int t = minC + 1; t <= maxC; t++)
+            for (int t = MinCelsius + 1; t <= MaxCelsius; t++)
             {
                 int rpm = eval(t);
                 if (IsLinearCurve)
@@ -599,28 +584,21 @@ public sealed class WpfFanCurveControl : FrameworkElement
     private int XToCelsius(double x)
     {
         var r = Plot;
-        int minC = PlotMinCelsius;
-        int maxC = Math.Max(minC + 1, MaxCelsius);
-        if (r.Width <= 0) return minC;
+        if (r.Width <= 0) return MinCelsius;
         double t = (x - r.Left) / r.Width;
-        return (int)Math.Round(minC + Math.Clamp(t, 0, 1) * (maxC - minC));
+        return (int)Math.Round(MinCelsius + Math.Clamp(t, 0, 1) * (MaxCelsius - MinCelsius));
     }
 
     internal bool? GridSnapOverride { get; set; }
     private Point _lastDragPosition;
-    private int _dragStartPlotMinCelsius = MinCelsius;
     private bool IsGridSnapActive => GridSnapOverride ?? (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
 
     internal int[] GetVisibleTemperatureGridTicks()
     {
-        int minC = PlotMinCelsius;
-        int maxC = MaxCelsius;
-        int firstTick = ((minC + TemperatureGridStepCelsius - 1) / TemperatureGridStepCelsius) * TemperatureGridStepCelsius;
-        if (firstTick > maxC) return Array.Empty<int>();
-        int count = (maxC - firstTick) / TemperatureGridStepCelsius + 1;
+        int count = (MaxCelsius - MinCelsius) / TemperatureGridStepCelsius + 1;
         var ticks = new int[count];
         for (int i = 0; i < count; i++)
-            ticks[i] = firstTick + i * TemperatureGridStepCelsius;
+            ticks[i] = MinCelsius + i * TemperatureGridStepCelsius;
         return ticks;
     }
 
@@ -679,7 +657,6 @@ public sealed class WpfFanCurveControl : FrameworkElement
         _dragStartValue = Values[hit];
         _dragStartValues = (int[])Values.Clone();
         _dragStartCelsius = hit < Temperatures.Length ? Temperatures[hit] : MinCelsius;
-        _dragStartPlotMinCelsius = PlotMinCelsius;
         _editingPoint = true;
         _dragging = false;
         return true;
@@ -703,9 +680,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
             Array.Copy(_dragStartValues, Values, Values.Length);
         if (SelectedIndex < Temperatures.Length)
         {
-            // Freeze the temperature span from drag start so dynamic axis expansion/contraction
-            // never causes jumping, oscillation, or sensitivity shifts during an active drag.
-            int dragSpan = Math.Max(1, MaxCelsius - _dragStartPlotMinCelsius);
+            const int dragSpan = MaxCelsius - MinCelsius;
             int nextTemp = _dragStartCelsius + (int)Math.Round(deltaX * dragSpan / Plot.Width);
             if (snap)
                 nextTemp = SnapTemperatureToGrid(nextTemp);

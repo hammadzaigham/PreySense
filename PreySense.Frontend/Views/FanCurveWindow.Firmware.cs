@@ -30,16 +30,17 @@ public partial class FanCurveWindow
     internal static List<NativeFanPlotPoint> NativePlot(
         IReadOnlyList<NativeEcStageConfig> stages, FactoryFanTable factory)
     {
+        // Stage 0 lead-in + normal stages 1..EditablePointCapacity only. Stage 11 stays in Advanced Stage Editor.
+        int maxPlotStage = Math.Min(stages.Count - 1, factory.EditablePointCapacity);
         List<NativeFanPlotPoint> points = [new(0, -1, stages[0].CpuTargetRpm, stages[0].GpuTargetRpm)];
-        for (int index = 1; index <= stages.Count; index++)
+        for (int index = 1; index <= maxPlotStage; index++)
         {
             int cpuTrigger = Trigger(stages[index - 1], false);
             int gpuTrigger = Trigger(stages[index - 1], true);
             if (cpuTrigger >= DisabledTrigger && gpuTrigger >= DisabledTrigger) break;
             int cpuTemp = cpuTrigger < DisabledTrigger ? cpuTrigger : -1;
             int gpuTemp = gpuTrigger < DisabledTrigger ? gpuTrigger : -1;
-            if (index < stages.Count)
-                points.Add(new(index, cpuTemp, stages[index].CpuTargetRpm, stages[index].GpuTargetRpm, gpuTemp));
+            points.Add(new(index, cpuTemp, stages[index].CpuTargetRpm, stages[index].GpuTargetRpm, gpuTemp));
         }
         return points;
     }

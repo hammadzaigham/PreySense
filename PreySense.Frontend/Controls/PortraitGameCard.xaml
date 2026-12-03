@@ -4,8 +4,7 @@
              xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
              xmlns:services="clr-namespace:PreySense.Frontend.Services"
              x:Name="Card" Focusable="False" MaxWidth="165"
-             AutomationProperties.Name="{Binding DisplayName}"
-             ToolTip="{Binding DisplayName}" ToolTipService.InitialShowDelay="400">
+             AutomationProperties.Name="{Binding DisplayName}">
     <controls:GameArtworkFrame IsPortrait="True" x:Name="ArtworkFrame" CornerRadius="8" SizeChanged="FrameSizeChanged"
                                RenderTransformOrigin="0.5,0.5">
         <controls:GameArtworkFrame.Style>

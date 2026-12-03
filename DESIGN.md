@@ -106,14 +106,14 @@ Application windows are non-resizable unless explicitly designed otherwise. Use 
 | Surface | Dimensions and role |
 |---|---|
 | Dashboard | Compact tray flyout, content height, 3 × 2 navigation |
-| Games | 920 × 760, fixed 6 columns × 3 visible rows with vertical scrolling and work-area height clamp |
+| Games | 920 wide, content height fitting three complete 5-column portrait rows (work-area fallback to fewer whole rows), whole-row scrolling |
 | Game Discovery | 620 × 560, fixed viewport with scrolling |
 | Game Configuration | 600 wide, content height and work-area cap |
 | Game Launcher | 560 DIP wide, three-column portrait grid, content/work-area constraints |
 | Game Tuning | 500 wide, content height |
 | Tuning, Fans, Lighting, Overlay, Settings | Independent tools, existing widths and content sizing |
 
-Fans exposes Software and Firmware curves when verified EC control supports them. The CPU and GPU tabs edit one cooling profile, with dashed factory references and a selected-point readout. Double-click to add a point and right-click or press Delete to remove an editable point. Software has no mandatory zero-RPM anchor: the first point is editable and removable if another valid point remains. Firmware Stage 0 is a vertical-only, non-deletable lead-in handle at the graph’s left edge. Normal enabled stages are temperature/RPM points. The terminal ceiling is not a graph point; on qualified PHN16S-71 firmware the Advanced Stage Editor shows Stage 0–11, with independent CPU/GPU ceiling RPM fields editable from zero through factory maximum and structural terminal fields read-only. Keep the graph’s Y-axis factory-based and normal RPM edits bounded by the configured ceiling. Respect other models’ detected layouts. The Advanced Stage Editor sits below the Firmware graph and edits the same table. On WMI-only systems, Custom offers CPU and GPU boost sliders in percent. Software curve settings apply only to the EC curve editor.
+Fans exposes Software and Firmware curves when verified EC control supports them. Both graphs use a fixed **0–100°C** horizontal axis (no 30°C floor and no dynamic left-axis expansion). The CPU and GPU tabs edit one cooling profile, with dashed factory references and a selected-point readout (`N°C · … RPM`/`%`). Double-click to add a point and right-click or press Delete to remove an editable point. Software has no mandatory zero-RPM anchor: the first point remains freely editable in temperature and RPM/percent and is removable if another valid point remains. Configured Software demand extends visually back to 0°C as a flat lead-in at the first point’s value — visual only, not a separate editable stage or “Initial” marker. Firmware Stage 0 is a vertical-only, non-deletable RPM handle drawn at 0°C on the graph; it does not rewrite Stage 0 rising/falling temperature thresholds. Normal enabled stages are temperature/RPM points. Stage 11 is Advanced Stage Editor only (never a main-graph point); on qualified PHN16S-71 firmware that editor shows Stage 0–11, with independent CPU/GPU ceiling RPM fields editable from zero through factory maximum and structural terminal fields read-only. Keep the graph’s Y-axis factory-based and normal RPM edits bounded by the configured ceiling. Respect other models’ detected layouts. The Advanced Stage Editor opens from below the Firmware graph and edits the same table. On WMI-only systems, Custom offers CPU and GPU boost sliders in percent. Software curve settings apply only to the EC curve editor.
 
 For PHN16-71 BIOS V1.20 / ZGRJ EC 1.05, Fans offers a separate read-only factory reference expander. Its performance mode and CPU/GPU selectors change only the preview.
 
@@ -141,7 +141,7 @@ Games uses a single-row toolbar (`Search Games | Sort | Import | Add Game | Sett
 
 ### Shared Game UI Rule
 
-Games, Game Launcher, Game Configuration, and Game Tuning use the same `PortraitGameCard` and artwork resolver. Games opens at 920 × 760 DIP with five columns and vertical scrolling. Game Launcher opens at approximately 560 DIP with three columns, fits up to two complete rows before scrolling and stays within the monitor work area. Both virtualize by row and use the same approximately 165 × 248 DIP cover slots with a 2:3 aspect ratio, 12 DIP spacing, and 8 DIP corners. Short rows keep their column widths. Launcher centers every incomplete row. Configuration and Tuning use the same component in compact preview mode.
+Games, Game Launcher, Game Configuration, and Game Tuning use the same `PortraitGameCard` and artwork resolver. Games opens at 920 DIP wide with content height sized for **three complete rows × five columns** of portrait covers, whole-row scrolling, matched top/bottom library padding, and a work-area fallback that shows fewer complete rows rather than clipping a partial row. Game Launcher opens at approximately 560 DIP with three columns, fits up to two complete rows before scrolling and stays within the monitor work area. Both virtualize by row and use the same approximately 165 × 248 DIP cover slots with a 2:3 aspect ratio, 12 DIP spacing, and 8 DIP corners. Short rows keep their column widths. Launcher centers every incomplete row. Configuration and Tuning use the same component in compact preview mode.
 
 Cards show artwork without a visible game title and expose the full name through `AutomationProperties.Name` and a delayed tooltip. Hover and keyboard/controller focus reveal the compact bottom Launch and Configure strip using shared `Motion.SlideUpVisible`. The small top-right Favorite star stays visible for favorites and never launches the game. Preview mode uses the same cover and placeholder without interactive overlays.
 
@@ -200,8 +200,20 @@ Use `AGENTS.md` for engineering rules, the Frontend README for ownership convent
 
 Scale review to the change. A label or styling edit needs a focused build/visual check; shared controls and behavior changes warrant relevant regression tests. Inspect representative Dark, Light and Glass surfaces, localization, DPI, input states and layout as affected. Do not repeat comprehensive captures or performance benchmarks for unrelated edits. Record observed defects and actual verification limits. Update this document when a deliberate design decision changes; remove superseded rules instead of appending development history.
 
-## Current CPU power and screenshot conventions
+## Current CPU power, fan graphs, Games library and screenshot conventions
 
 PL1 and PL2 use the same shared slider interaction in mode tuning, Game Configuration and Quick Tuning: 5–250 W, 5 W drag snapping, 1 W keyboard/stepper/manual entry, immediate visual draft and committed hardware updates. Preserve nullable inheritance and genuine factory readings. Do not impose a PL2 ≥ PL1 UI restriction or change GPU slider behavior.
+
+### Fan graphs
+
+- Software and Firmware graphs use a fixed **0–100 °C** horizontal axis. Do not reintroduce a 30 °C floor or dynamic left-axis expansion.
+- **Software:** the first point is freely editable (temperature and RPM/percent). Render a visual lead-in from 0 °C to the first point at that point’s configured duty. This is not a separate Firmware-style stage and must not show an “Initial” label or marker.
+- **Firmware:** Stage 0 is a hardware lead-in shown as a 0 °C handle that is vertically editable only. Do not rewrite EC rising/falling temperature thresholds merely to reposition that handle. Normal stages 1–10 appear on the graph; **Stage 11 ceilings stay in the Advanced Stage Editor only**.
+- Keep normal point-value tooltips. Do not add Stage 11 footer explanations on the main Firmware graph.
+
+### Games library
+
+- Default Games window sizing fits **exactly three complete rows of five** 2:3 portrait covers (content-based height). Prefer whole-row scrolling. On smaller work areas, fit fewer complete rows rather than clipping a partial row. Preserve card dimensions, spacing, virtualization and artwork.
+- `PortraitGameCard` must not show a card-level hover tooltip. Keep hover animations, favorites, context menus, icon-only action-button tooltips, and `AutomationProperties.Name` for screen readers. Do not add replacement hover labels or overlays.
 
 For public screenshots, prefer Graphite with authentic live readings and a genuine green charging battery bar when charging. Use actual artwork in the Games and Game Launcher cards, not blank or gradient-only placeholders. Use current native application captures, sanitized data, and isolated demonstration entries only when needed. Do not change the application to make a screenshot look better.

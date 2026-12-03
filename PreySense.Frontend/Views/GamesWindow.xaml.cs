@@ -30,14 +30,12 @@ public partial class GamesWindow : Window
     {
         _artworkLoader = new GameCardArtworkLoader(_artworkService);
         InitializeComponent();
-
-        double workAreaMax = Math.Max(440, SystemParameters.WorkArea.Height - 48);
-        MaxHeight = workAreaMax;
-        Height = Math.Min(928, workAreaMax);
         GameRowsControl.ItemsSource = _cardRows;
+        ApplyContentBasedHeight(estimateOnly: true);
 
         Loaded += (_, _) =>
         {
+            ApplyContentBasedHeight(estimateOnly: false);
             LoadSteamGridDbApiKey();
             RebuildLibraryItems();
         };
@@ -66,6 +64,32 @@ public partial class GamesWindow : Window
             _artworkLoader.Dispose();
             _artworkService.Dispose();
         };
+    }
+
+    private void ApplyContentBasedHeight(bool estimateOnly)
+    {
+        double workAreaMax = Math.Max(440, SystemParameters.WorkArea.Height - 48);
+        MaxHeight = workAreaMax;
+        // Title bar + toolbar + outer margins + collapsed status strip.
+        const double estimatedChrome = 152;
+        double chrome = estimatedChrome;
+        if (!estimateOnly && IsLoaded && LibraryViewport is not null)
+        {
+            UpdateLayout();
+            double measured = ActualHeight - LibraryViewport.ActualHeight;
+            if (measured >= 80 && measured <= ActualHeight - GamesLibraryViewport.OneRowHeight)
+                chrome = measured;
+        }
+
+        double availableForLibrary = Math.Max(GamesLibraryViewport.OneRowHeight, workAreaMax - chrome);
+        int rows = GamesLibraryViewport.FitVisibleRows(availableForLibrary);
+        double libraryHeight = GamesLibraryViewport.ViewportHeightForRows(rows);
+        if (LibraryViewport is not null)
+        {
+            LibraryViewport.MaxHeight = libraryHeight;
+            LibraryViewport.Height = libraryHeight;
+        }
+        Height = Math.Min(workAreaMax, chrome + libraryHeight);
     }
 
     private void AttachViewModel(MainViewModel? vm)

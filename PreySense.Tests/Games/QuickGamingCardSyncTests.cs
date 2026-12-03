@@ -655,17 +655,24 @@ public class QuickGamingCardSyncTests
                 launcher.Close();
             }
 
-            // Verify GamesWindow maintains fixed 3-row viewport height across 0, 1, 6, 12, and 16 games.
+            // Verify GamesWindow content height fits whole portrait rows (prefer 3) with no partial next row.
             vm.GameProfiles.Clear();
             var gamesWin = new GamesWindow { DataContext = vm, ShowActivated = false, ShowInTaskbar = false };
             try
             {
                 gamesWin.Show();
                 gamesWin.UpdateLayout();
-                double expectedGamesHeight = gamesWin.ActualHeight;
                 var rowsControl = (ItemsControl)gamesWin.FindName("GameRowsControl");
+                var libraryViewport = (GamesLibraryViewport)gamesWin.FindName("LibraryViewport");
                 var gamesScroll = FindVisualDescendants<ScrollViewer>(rowsControl).First();
                 var gamesSearch = (TextBox)gamesWin.FindName("SearchBox");
+                Assert.IsGreaterThan(0, libraryViewport.ActualHeight, "Library viewport must measure after Show.");
+                int fittedRows = GamesLibraryViewport.FitVisibleRows(libraryViewport.ActualHeight);
+                Assert.IsInRange(1, GamesLibraryViewport.PreferredVisibleRows, fittedRows);
+                double expectedViewport = GamesLibraryViewport.ViewportHeightForRows(fittedRows);
+                Assert.AreEqual(expectedViewport, libraryViewport.ActualHeight, 2,
+                    "Library viewport must size to a whole number of portrait rows.");
+                double expectedGamesHeight = gamesWin.ActualHeight;
 
                 foreach (int count in new[] { 0, 1, 6, 12, 16 })
                 {
@@ -680,20 +687,28 @@ public class QuickGamingCardSyncTests
                         });
                     }
                     gamesWin.UpdateLayout();
-                    Assert.AreEqual(expectedGamesHeight, gamesWin.ActualHeight, 1,
+                    Assert.AreEqual(expectedGamesHeight, gamesWin.ActualHeight, 2,
                         $"GamesWindow height changed at {count} games.");
-                    bool fullHeight = SystemParameters.WorkArea.Height - 48 >= 928;
-                    bool needsScroll = fullHeight ? count > 15 : gamesScroll.ExtentHeight > gamesScroll.ViewportHeight;
+                    Assert.AreEqual(expectedViewport, libraryViewport.ActualHeight, 1.5,
+                        $"Library viewport drifted at {count} games.");
+                    gamesWin.UpdateLayout();
+                    int capacity = fittedRows * 5;
+                    bool needsScroll = count > capacity;
                     Assert.AreEqual(needsScroll ? Visibility.Visible : Visibility.Collapsed,
                         gamesScroll.ComputedVerticalScrollBarVisibility,
-                        $"GamesWindow scrollbar mismatch at {count} games.");
-                    if (fullHeight)
-                        Assert.IsGreaterThanOrEqualTo(786d, gamesScroll.ViewportHeight, "GamesWindow must fit 3 complete rows.");
+                        $"GamesWindow scrollbar mismatch at {count} games (fittedRows={fittedRows}, capacity={capacity}).");
+
+                    if (count > capacity)
+                    {
+                        Assert.IsTrue(needsScroll);
+                        Assert.AreEqual(expectedViewport, libraryViewport.ActualHeight, 1.5,
+                            "Overflow must remain clipped to whole portrait rows.");
+                    }
                 }
 
                 gamesSearch.Text = "Game 16";
                 gamesWin.UpdateLayout();
-                Assert.AreEqual(expectedGamesHeight, gamesWin.ActualHeight, 1);
+                Assert.AreEqual(expectedGamesHeight, gamesWin.ActualHeight, 2);
                 Assert.AreEqual(Visibility.Collapsed, gamesScroll.ComputedVerticalScrollBarVisibility);
             }
             finally

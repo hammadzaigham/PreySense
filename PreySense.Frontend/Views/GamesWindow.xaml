@@ -3,12 +3,14 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:services="clr-namespace:PreySense.Frontend.Services"
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
+        xmlns:views="clr-namespace:PreySense.Frontend.Views"
+        xmlns:loc="clr-namespace:PreySense.Frontend.Services"
         Title="{loc:Translate AppTitle_Games}"
-        Width="920" Height="928"
+        Width="920"
         WindowStartupLocation="CenterScreen"
         Foreground="{DynamicResource TextPrimaryBrush}"
         FontFamily="{StaticResource AppFontFamily}"
-        ResizeMode="NoResize" xmlns:loc="clr-namespace:PreySense.Frontend.Services">
+        ResizeMode="NoResize">
     <Window.Resources>
         <ContextMenu x:Key="LibraryImportMenu">
             <MenuItem Header="{loc:Translate Import_All_Stores}" Click="ImportStores_Click" AutomationProperties.AutomationId="Games.ImportStoresMenu"/>
@@ -43,7 +45,7 @@
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
-                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
 
@@ -138,9 +140,9 @@
             </StackPanel>
 
             <!-- Main Game Library Grid (Virtualized 5-Column Portrait Rows) -->
-            <Grid Grid.Row="2" Margin="16,0,16,16">
+            <views:GamesLibraryViewport x:Name="LibraryViewport" Grid.Row="2" Margin="16,0,16,16" ClipToBounds="True">
                 <ItemsControl x:Name="GameRowsControl"
-                              Margin="-6,-6,-6,-12"
+                              Margin="-6,-6,-6,-6"
                               VirtualizingPanel.IsVirtualizing="True"
                               VirtualizingPanel.VirtualizationMode="Recycling"
                               VirtualizingPanel.ScrollUnit="Pixel"
@@ -158,10 +160,13 @@
                     <ItemsControl.Template>
                         <ControlTemplate TargetType="ItemsControl">
                             <ScrollViewer Focusable="False" CanContentScroll="True"
+                                          VirtualizingPanel.IsVirtualizing="True"
+                                          VirtualizingPanel.VirtualizationMode="Recycling"
+                                          VirtualizingPanel.ScrollUnit="Item"
                                           HorizontalScrollBarVisibility="Disabled"
                                           VerticalScrollBarVisibility="Auto"
                                           Padding="0,0,4,0">
-                                <ItemsPresenter Margin="0,6,0,0"/>
+                                <ItemsPresenter Margin="0,6,0,6"/>
                             </ScrollViewer>
                         </ControlTemplate>
                     </ItemsControl.Template>
@@ -246,7 +251,7 @@
                                 Click="ImportMenuButton_Click" AutomationProperties.AutomationId="Games.ImportEmpty"/>
                     </StackPanel>
                 </StackPanel>
-            </Grid>
+            </views:GamesLibraryViewport>
 
             <!-- Bottom Status Bar -->
             <Border Grid.Row="3" Padding="16,6,16,10" Background="Transparent">

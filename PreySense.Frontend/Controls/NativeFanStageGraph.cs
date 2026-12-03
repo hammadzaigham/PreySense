@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
-using PreySense.Frontend.Services;
 
 namespace PreySense.Frontend.Controls;
 
@@ -16,7 +15,7 @@ internal sealed record NativeFanPlotPoint(int Stage, int Temperature, int CpuRpm
 
 public sealed class NativeFanStageGraph : FrameworkElement
 {
-    private int _lowTemperature = 30;
+    private const int LowTemperature = WpfFanCurveControl.MinCelsius;
     private const int HighTemperature = WpfFanCurveControl.MaxCelsius;
     private const int Radius = 4;
     private IReadOnlyList<NativeFanPlotPoint> _stages = [];
@@ -53,23 +52,12 @@ public sealed class NativeFanStageGraph : FrameworkElement
     {
         _stages = stages;
         _factory = factory;
-        _lowTemperature = 30;
-        foreach (var point in stages.Concat(factory))
-        {
-            ExpandTemperatureBounds(point.TemperatureFor(IsGpu));
-        }
         int maxRpm = Math.Max(1, maximumRpm);
         foreach (var point in stages.Concat(factory))
             maxRpm = Math.Max(maxRpm, IsGpu ? point.GpuRpm : point.CpuRpm);
         MaximumRpm = maxRpm;
         _selected = selected;
         InvalidateVisual();
-    }
-
-    private void ExpandTemperatureBounds(int temperature)
-    {
-        if (temperature < 0) return;
-        _lowTemperature = Math.Min(_lowTemperature, temperature / 10 * 10);
     }
 
     private bool IsPlottable(NativeFanPlotPoint point, bool gpu)
@@ -84,7 +72,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
         if (point.IsLeadIn)
             return new(Plot.Left, Plot.Bottom - (gpu ? point.GpuRpm : point.CpuRpm) * Plot.Height / MaximumRpm);
         int temp = point.TemperatureFor(gpu);
-        return new(Plot.Left + ((temp < 0 ? _lowTemperature : temp) - _lowTemperature) * Plot.Width / (HighTemperature - _lowTemperature),
+        return new(Plot.Left + ((temp < 0 ? LowTemperature : temp) - LowTemperature) * Plot.Width / (HighTemperature - LowTemperature),
             Plot.Bottom - (gpu ? point.GpuRpm : point.CpuRpm) * Plot.Height / MaximumRpm);
     }
 
@@ -112,7 +100,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
                 FlowDirection.LeftToRight, new Typeface("Segoe UI"), 10.5, label, VisualTreeHelper.GetDpi(this).PixelsPerDip);
             dc.DrawText(formatted, new Point(Math.Max(0, plot.Left - formatted.Width - 6), y - formatted.Height / 2));
         }
-        for (int temp = _lowTemperature; temp <= HighTemperature; temp += 10)
+        for (int temp = LowTemperature; temp <= HighTemperature; temp += 10)
         {
             double x = Position(new(0, temp, 0, 0), false).X;
             dc.DrawLine(grid, new Point(x, plot.Top), new Point(x, plot.Bottom));
@@ -199,14 +187,12 @@ public sealed class NativeFanStageGraph : FrameworkElement
     internal int[] GetVisibleTemperatureGridTicks()
     {
         int step = WpfFanCurveControl.TemperatureGridStepCelsius;
-        int count = (HighTemperature - _lowTemperature) / step + 1;
+        int count = (HighTemperature - LowTemperature) / step + 1;
         var ticks = new int[count];
         for (int i = 0; i < count; i++)
-            ticks[i] = _lowTemperature + i * step;
+            ticks[i] = LowTemperature + i * step;
         return ticks;
     }
-
-    private int _dragStartLowTemperature = 30;
 
     internal bool BeginDragAt(Point mouse)
     {
@@ -222,14 +208,14 @@ public sealed class NativeFanStageGraph : FrameworkElement
         StageSelected?.Invoke(hit.Point.Stage);
         _drag = (hit.Point, hit.Gpu, mouse);
         _lastDragPosition = mouse;
-        _dragStartLowTemperature = _lowTemperature;
         _dragged = false;
         return true;
     }
 
     internal static string FormatPointReadout(NativeFanPlotPoint point, bool gpu, int rpm) =>
+        // Stage 0 is a visual 0°C RPM handle only; use the same readout style as normal points.
         point.IsLeadIn
-            ? $"{LocalizationService.Get("Fan_LeadIn_Label")} · {rpm:N0} RPM"
+            ? $"{WpfFanCurveControl.MinCelsius}°C · {rpm:N0} RPM"
             : $"{point.TemperatureFor(gpu)}°C · {rpm:N0} RPM";
 
     internal bool MoveDragTo(Point current, bool? snapOverride = null)
@@ -258,13 +244,13 @@ public sealed class NativeFanStageGraph : FrameworkElement
         if (!_dragged && Math.Abs(delta.X) < SystemParameters.MinimumHorizontalDragDistance
             && Math.Abs(delta.Y) < SystemParameters.MinimumVerticalDragDistance) return false;
         _dragged = true;
-        int dragSpan = Math.Max(1, HighTemperature - _dragStartLowTemperature);
+        const int dragSpan = HighTemperature - LowTemperature;
         int temperature = Math.Clamp(drag.Point.TemperatureFor(drag.Gpu)
-            + (int)Math.Round(delta.X * dragSpan / Plot.Width), 0, HighTemperature);
+            + (int)Math.Round(delta.X * dragSpan / Plot.Width), LowTemperature, HighTemperature);
         int rpmDelta = (int)Math.Round(-delta.Y * MaximumRpm / Plot.Height);
         if (snap)
         {
-            temperature = Math.Clamp(WpfFanCurveControl.SnapTemperatureToGrid(temperature), 0, HighTemperature);
+            temperature = Math.Clamp(WpfFanCurveControl.SnapTemperatureToGrid(temperature), LowTemperature, HighTemperature);
             int snappedRpm = WpfFanCurveControl.SnapToNearestTick(
                 Math.Clamp(baseRpm + rpmDelta, 0, MaximumRpm),
                 GetVisibleRpmGridTicks());
@@ -280,7 +266,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
     {
         int temp = MouseTemperature(x);
         if (snapOverride ?? IsGridSnapActive)
-            temp = Math.Clamp(WpfFanCurveControl.SnapToNearestTick(temp, GetVisibleTemperatureGridTicks()), _lowTemperature, HighTemperature);
+            temp = Math.Clamp(WpfFanCurveControl.SnapToNearestTick(temp, GetVisibleTemperatureGridTicks()), LowTemperature, HighTemperature);
         return temp;
     }
 
@@ -314,8 +300,8 @@ public sealed class NativeFanStageGraph : FrameworkElement
     }
 
     private int MouseTemperature(double x) => Math.Clamp(
-        (int)Math.Round(_lowTemperature + (x - Plot.Left) * (HighTemperature - _lowTemperature) / Plot.Width),
-        _lowTemperature, HighTemperature);
+        (int)Math.Round(LowTemperature + (x - Plot.Left) * (HighTemperature - LowTemperature) / Plot.Width),
+        LowTemperature, HighTemperature);
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
