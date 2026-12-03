@@ -31,3 +31,9 @@ The largest median in this subset was the on-demand display enumeration, followe
 | Complete telemetry cycles | No Dashboard-only, Software fan-only, FPS-only, CPU-clock-heavy, GPU-heavy, or all-metrics cycle was timed. These require the actual production collectors in the applicable hardware and application states. |
 
 These measurements do not establish the dominant cost of the complete telemetry cycle. No provider changes were made.
+
+### Display adapter cache investigation
+
+The adapter name is demand-driven, but every requested snapshot enumerates the primary adapter. The application already has a lifetime-managed `SystemEvents.DisplaySettingsChanged` subscription and explicit MUX and resume paths. A cache could reuse those invalidation points. Windows describes the managed event in terms of display-setting changes, so dock/undock and adapter topology coverage need verification. Windows also exposes `WM_DEVICECHANGE` for hardware configuration changes. Any cache should discard a result fetched across an invalidation and retry unavailable results. [Display settings event](https://learn.microsoft.com/en-us/dotnet/api/microsoft.win32.systemevents.displaysettingschanged?view=windowsdesktop-10.0) · [Device-change notifications](https://learn.microsoft.com/en-us/windows/win32/devio/wm-devicechange)
+
+The observed outlier does not identify a recurring cost or justify serving stale adapter identity. Caching was deferred pending reproduction and notification verification across MUX, resume, and external display transitions.

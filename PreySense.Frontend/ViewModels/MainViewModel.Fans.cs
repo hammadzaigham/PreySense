@@ -281,14 +281,15 @@ public partial class MainViewModel
     private bool _liveTableMatchesFactory = true;
     private string _lastNativeRestoreStatus = "Factory default";
 
-    private bool TryRestoreFactoryFanTableIfOwned(byte mode)
+    private bool TryRestoreFactoryFanTableIfOwned(byte mode, bool verifyBeforeMax = false)
     {
-        if (!_nativeEcTableApplied)
+        if (!_nativeEcTableApplied && !verifyBeforeMax)
             return true;
         // Restore against the current mode's factory reference. The hardware service verifies
         // FANM and the complete table, including when the EC has already reloaded ROM.
         // Leave Custom boost (Software hybrid) so FANM returns to Auto before factory table restore.
-        _ = _hw.SetFanMode(0, 0);
+        if (_nativeEcTableApplied)
+            _ = _hw.SetFanMode(0, 0);
         if (_hw.TryRestoreNativeEcFactoryTable(mode, GetFanReferenceResolution().VariantBit, out string detail))
         {
             _nativeEcTableApplied = _nativeEcProfileApplied = false;
@@ -433,9 +434,15 @@ public partial class MainViewModel
             }
             if (_runningFanProfile.ControlMode == FanControlMode.Max)
             {
-                if (!TryRestoreFactoryFanTableIfOwned(mode)) { FanWriteFailed(); return; }
                 if (!_sentMaxFanMode)
                 {
+                    // The qualified firmware uses the live terminal RPM fields in OEM Max.
+                    // Check the table even when this process has not applied a custom profile.
+                    if (!TryRestoreFactoryFanTableIfOwned(mode, GetFanReferenceResolution().HasVerifiedReference))
+                    {
+                        FanWriteFailed(_lastNativeRestoreStatus);
+                        return;
+                    }
                     _fanOverrideActive = true;
                     if (_hw.SetFanMode(1, 1))
                     {
