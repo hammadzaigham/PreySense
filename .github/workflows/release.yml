@@ -1,70 +1,99 @@
 name: Release
 
 on:
-  push:
-    tags:
-      - "v*"
+  workflow_dispatch:
+    inputs:
+      authorize_draft:
+        description: 'Type stage vX.Y.Z to authorize a release draft'
+        required: true
+        type: string
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-draft-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  publish:
+  build:
+    if: github.ref == 'refs/heads/main'
     runs-on: windows-latest
-
+    timeout-minutes: 20
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
-          fetch-tags: true
-
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v4
+          persist-credentials: false
+      - name: Verify draft authorization
+        shell: pwsh
+        env:
+          AUTHORIZATION: ${{ inputs.authorize_draft }}
+        run: |
+          [xml]$props = Get-Content Directory.Build.props
+          $version = $props.Project.PropertyGroup.Version
+          if ($env:AUTHORIZATION -cne "stage v$version") { throw 'Draft authorization did not match.' }
+      - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
-
-      - name: Validate release version and run tests
+      - uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', '**/*.props', '**/*.targets', '**/NuGet.Config', '**/packages.lock.json', 'global.json') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - run: dotnet restore PreySense.slnx --nologo
+      - run: dotnet test PreySense.slnx -c Release --no-restore --nologo --blame-hang-timeout 30s --logger "trx;LogFilePrefix=release-tests" --results-directory test-results
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tools/hardware-research -p 'test_*.py'
+      # Publishing still needs its own RID-specific intermediates for WPF.
+      - run: ./tools/Prepare-ReleaseAssets.ps1
+      - name: Record build evidence
         shell: pwsh
         run: |
           [xml]$props = Get-Content Directory.Build.props
-          $expectedTag = 'v' + $props.Project.PropertyGroup.Version
-          if ($env:GITHUB_REF_NAME -ne $expectedTag) {
-            throw "Tag $env:GITHUB_REF_NAME does not match $expectedTag."
+          $tests = @(Get-ChildItem test-results -Filter '*.trx')
+          if (!$tests) { throw 'Release tests did not produce TRX evidence.' }
+          $tests | Copy-Item -Destination dist
+          $hashes = @{}
+          foreach ($name in @('PreySense.exe', 'PreySense-EC-Probe.zip')) {
+            $hashes[$name] = (Get-FileHash -LiteralPath "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
           }
-          dotnet test PreySense.slnx -c Release --nologo
-          if ($LASTEXITCODE -ne 0) { throw 'Release tests failed.' }
-
-      - name: Publish and prepare release assets
-        shell: pwsh
-        run: ./tools/Prepare-ReleaseAssets.ps1
-
-      - name: Select reviewed release notes and verify executable version
-        id: notes
-        shell: pwsh
-        run: |
-          $notesPath = "docs/releases/$env:GITHUB_REF_NAME.md"
-          $version = [Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path -LiteralPath 'dist/PreySense.exe').Path)
-          $assetTag = "v$($version.FileMajorPart).$($version.FileMinorPart).$($version.FileBuildPart)"
-          if ($assetTag -ne $env:GITHUB_REF_NAME) { throw "Executable version $assetTag does not match the tag." }
-          $tagType = git cat-file -t "refs/tags/$env:GITHUB_REF_NAME"
-          $message = if ($tagType -eq 'tag') {
-            (git tag -l --format='%(contents:subject)%0a%(contents:body)' "$env:GITHUB_REF_NAME") -join "`n"
-          }
-          if ([string]::IsNullOrWhiteSpace($message) -and (Test-Path -LiteralPath $notesPath -PathType Leaf)) {
-            $message = Get-Content -Raw -Encoding utf8 -LiteralPath $notesPath
-          }
-          if ([string]::IsNullOrWhiteSpace($message)) { throw "Add reviewed release notes in $notesPath or an annotated tag." }
-          # GitHub Releases have no docs/ path context; rewrite repo-relative pics to raw URLs for the tag.
-          $rawBase = "https://raw.githubusercontent.com/$env:GITHUB_REPOSITORY/$env:GITHUB_REF_NAME"
-          $message = $message -replace 'src="(?:\.\./)+pics/', "src=`"$rawBase/pics/"
-          $message = $message -replace 'src="/pics/', "src=`"$rawBase/pics/"
-          Set-Content -Encoding utf8 -Path release_notes.md -Value $message.Trim()
-
-      - name: Create GitHub release
-        uses: softprops/action-gh-release@v2
+          @{
+            version = $props.Project.PropertyGroup.Version
+            sourceCommit = $env:GITHUB_SHA
+            sha256 = $hashes
+            testResults = @($tests.Name)
+          } | ConvertTo-Json -Depth 4 | Set-Content dist/release-evidence.json -Encoding utf8
+      - uses: actions/upload-artifact@v4
         with:
-          files: |
+          name: production-candidate
+          path: |
             dist/PreySense.exe
             dist/PreySense-EC-Probe.zip
-          body_path: release_notes.md
+            dist/release-evidence.json
+            dist/*.trx
+          if-no-files-found: error
+
+  stage-draft:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: production-candidate
+          path: dist
+      - name: Stage and verify the draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [xml]$props = Get-Content Directory.Build.props
+          ./tools/Publish-Release.ps1 -Version $props.Project.PropertyGroup.Version -SourceCommit $env:GITHUB_SHA -ArtifactDirectory dist -StageDraft
+          'Draft staged. Download the production-candidate workflow artifact, smoke-test its executable, and use Publish-Release.ps1 -Publish with the evidence.' >> $env:GITHUB_STEP_SUMMARY
