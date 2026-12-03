@@ -212,6 +212,38 @@ ConvertTo-Json -InputObject $reports -Compress -Depth 7
         self.assertEqual(reports["restoreFailure"]["status"], "restore_failed")
         self.assertFalse(reports["restoreFailure"]["restored"]["verified"])
 
+    def test_emira_fan_table_decodes_only_for_matching_firmware(self):
+        script = r"""
+$ErrorActionPreference = 'Stop'
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path (Get-Location) 'Collect-HardwareReport.ps1'), [ref]$null, [ref]$null)
+$node = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'ConvertFrom-AcerFanTable'
+}, $true)
+. ([scriptblock]::Create($node.Extent.Text))
+# Issue #94 coherent Turbo capture.
+$hex = '00ff37003700000000000101053c263c26083408340102054136413609c409c40103ff463b463b0c1c0c1c0004ff4b404b400f0a0f0a0005ff50454e45132413240006ff7f4a524a157c157c0007ff7f7f7f4d177017d40008ff7f7f7f7f177017d40009ff7f7f7f7f177017d4000aff7f7f7f7f177017d4000000000000000000000000'
+$bytes = [byte[]]@([regex]::Matches($hex, '..') | ForEach-Object { [Convert]::ToByte($_.Value, 16) })
+$identity = @{ computerSystem = @{model='Predator PH16-73'}; bios = @{smbiosBiosVersion='V1.53'}; ecVersion='1.05' }
+$valid = ConvertFrom-AcerFanTable $bytes $identity 0x5570
+$wrongChip = ConvertFrom-AcerFanTable $bytes $identity 0x5571
+$bytes[131] = 1
+$badPadding = ConvertFrom-AcerFanTable $bytes $identity 0x5570
+ConvertTo-Json -InputObject @{valid=$valid; wrongChip=$wrongChip; badPadding=$badPadding} -Depth 6 -Compress
+"""
+        report = json.loads(self.run_collector_fixture(script).stdout)
+        self.assertIsNone(report["wrongChip"])
+        self.assertIsNone(report["badPadding"])
+        table = report["valid"]
+        self.assertEqual(table["recordSizeBytes"], 11)
+        self.assertEqual(len(table["stages"]), 11)
+        self.assertEqual(table["terminalCpuTargetRpm"], 6000)
+        self.assertEqual(table["terminalGpuTargetRpm"], 6100)
+        self.assertIsNone(table["maxCpuRpm"])
+        self.assertIsNone(table["maxGpuRpm"])
+
     def run_collector_fixture(self, script):
         result = subprocess.run(
             [POWERSHELL, "-NoProfile", "-Command", script],

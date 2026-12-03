@@ -251,6 +251,45 @@ function Get-SafeCim {
     return @(Get-CimInstance @params)
 }
 
+function ConvertFrom-AcerFanTable {
+    param([byte[]]$table132, $SystemInfo, [uint16]$chipId)
+    if ($null -eq $table132 -or $table132.Length -ne 132) { return }
+    $isCompass = $SystemInfo.computerSystem.model -match '^(Predator\s+)?PHN16-71$' -and
+        $SystemInfo.bios.smbiosBiosVersion -match '^V?1\.20$' -and $SystemInfo.ecVersion -match '^1\.(05|5)$' -and $chipId -eq 0x5570
+    $isEmira = $SystemInfo.computerSystem.model -match '^(Predator\s+)?PH16-73$' -and
+        $SystemInfo.bios.smbiosBiosVersion -match '^V?1\.53$' -and $SystemInfo.ecVersion -match '^1\.(05|5)$' -and $chipId -eq 0x5570
+    $recordSize = if ($isCompass) { 10 } else { 11 }
+    $stageCount = if ($isCompass -or $isEmira) { 11 } else { 12 }
+    $stages = New-Object System.Collections.Generic.List[object]
+    $recordBytes = $recordSize * $stageCount
+    $validStages = $recordBytes -eq 132 -or @($table132[$recordBytes..131] | Where-Object { $_ -ne 0 }).Count -eq 0
+    for ($i = 0; $validStages -and $i -lt $stageCount; $i++) {
+        $p = $i * $recordSize
+        if ($table132[$p] -ne $i) { $validStages = $false; break }
+        $cpuRpm = ([int]$table132[$p + 6] * 256) + [int]$table132[$p + 7]
+        $gpuRpm = ([int]$table132[$p + 8] * 256) + [int]$table132[$p + 9]
+        $stages.Add([ordered]@{
+            index        = $i
+            cpuRiseC     = [int]$table132[$p + 2]
+            cpuFallC     = [int]$table132[$p + 3]
+            gpuRiseC     = [int]$table132[$p + 4]
+            gpuFallC     = [int]$table132[$p + 5]
+            cpuTargetRpm = $cpuRpm
+            gpuTargetRpm = $gpuRpm
+        })
+    }
+    if ($validStages) {
+        return [ordered]@{
+            recordSizeBytes = $recordSize
+            terminalCpuTargetRpm = $stages[$stageCount - 1].cpuTargetRpm
+            terminalGpuTargetRpm = $stages[$stageCount - 1].gpuTargetRpm
+            maxCpuRpm = if ($stageCount -eq 12) { $stages[11].cpuTargetRpm } else { $null }
+            maxGpuRpm = if ($stageCount -eq 12) { $stages[11].gpuTargetRpm } else { $null }
+            stages    = $stages.ToArray()
+        }
+    }
+}
+
 function Read-AcerGamingSensor {
     param([byte]$SensorId, [object]$Unavailable = $null)
 
@@ -1963,40 +2002,7 @@ public static class PreySenseEcProbe
         $modeBeforeHex = if ($modeBefore.ok) { '0x{0:X2}' -f (($modeBefore.outputU64 -shr 8) -band 0xFF) } else { $null }
         $modeAfterHex = if ($modeAfter.ok) { '0x{0:X2}' -f (($modeAfter.outputU64 -shr 8) -band 0xFF) } else { $null }
 
-        $decodedObj = $null
-        if ($okEc -and $coherent -and $table132 -and $table132.Length -eq 132) {
-            $isCompass = $SystemInfo.computerSystem.model -match '^(Predator\s+)?PHN16-71$' -and
-                $SystemInfo.bios.smbiosBiosVersion -match '^V?1\.20$' -and $SystemInfo.ecVersion -match '^1\.(05|5)$' -and $chipId -eq 0x5570
-            $recordSize = if ($isCompass) { 10 } else { 11 }
-            $stageCount = if ($isCompass) { 11 } else { 12 }
-            $stages = New-Object System.Collections.Generic.List[object]
-            $validStages = -not $isCompass -or @($table132[110..131] | Where-Object { $_ -ne 0 }).Count -eq 0
-            for ($i = 0; $validStages -and $i -lt $stageCount; $i++) {
-                $p = $i * $recordSize
-                if ($table132[$p] -ne $i) { $validStages = $false; break }
-                $cpuRpm = ([int]$table132[$p + 6] * 256) + [int]$table132[$p + 7]
-                $gpuRpm = ([int]$table132[$p + 8] * 256) + [int]$table132[$p + 9]
-                $stages.Add([ordered]@{
-                    index        = $i
-                    cpuRiseC     = [int]$table132[$p + 2]
-                    cpuFallC     = [int]$table132[$p + 3]
-                    gpuRiseC     = [int]$table132[$p + 4]
-                    gpuFallC     = [int]$table132[$p + 5]
-                    cpuTargetRpm = $cpuRpm
-                    gpuTargetRpm = $gpuRpm
-                })
-            }
-            if ($validStages) {
-                $decodedObj = [ordered]@{
-                    recordSizeBytes = $recordSize
-                    terminalCpuTargetRpm = $stages[$stageCount - 1].cpuTargetRpm
-                    terminalGpuTargetRpm = $stages[$stageCount - 1].gpuTargetRpm
-                    maxCpuRpm = if (-not $isCompass) { $stages[11].cpuTargetRpm } else { $null }
-                    maxGpuRpm = if (-not $isCompass) { $stages[11].gpuTargetRpm } else { $null }
-                    stages    = $stages.ToArray()
-                }
-            }
-        }
+        $decodedObj = if ($okEc -and $coherent) { ConvertFrom-AcerFanTable $table132 $SystemInfo $chipId }
 
         $FansReport['liveEcXram'] = [ordered]@{
             status        = if ($okEc) { 'supported' } else { 'unavailable' }
