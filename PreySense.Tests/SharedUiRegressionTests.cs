@@ -377,8 +377,10 @@ public class SharedUiRegressionTests
         StringAssert.Contains(xaml, "Stretch=\"UniformToFill\"");
         Assert.IsFalse(xaml.Contains("OpacityMask", StringComparison.Ordinal));
         Assert.IsFalse(xaml.Contains("VisualBrush", StringComparison.Ordinal));
-        Assert.IsFalse(xaml.Contains("ToolTip=\"{Binding DisplayName}\"", StringComparison.Ordinal),
-            "PortraitGameCard must not use a card-level DisplayName tooltip.");
+        var card = System.Xml.Linq.XElement.Parse(xaml);
+        var launchButton = card.Descendants().Single(element => (string?)element.Attribute("Click") == "LaunchClicked");
+        Assert.IsNull(card.Attribute("ToolTip"));
+        Assert.AreEqual("{Binding DisplayName}", (string?)launchButton.Attribute("ToolTip"));
     }
 
     [TestMethod]
