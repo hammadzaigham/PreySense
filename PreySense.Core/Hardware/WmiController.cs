@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using PreySense;
 using PreySense.Core.Configuration;
+using PreySense.Core.Hardware;
 using PreySense.Core.Services;
 using PreySense.Mode;
 using PreySense.Rgb;
@@ -25,12 +26,7 @@ namespace PreySense.Helpers
         private string? _cachedApgeGetParamName;
         private readonly object _lock = new();
 
-        [DllImport("powrprof.dll")]
-        private static extern uint PowerSetActiveOverlayScheme(Guid scheme);
 
-        private static readonly Guid OVERLAY_EFFICIENCY = AcerWmi.WindowsPowerOverlayEfficiency;
-        private static readonly Guid OVERLAY_BALANCED = AcerWmi.WindowsPowerOverlayBalanced;
-        private static readonly Guid OVERLAY_PERFORMANCE = AcerWmi.WindowsPowerOverlayPerformance;
 
         private byte _lastR = 0, _lastG = 150, _lastB = 255;
         private byte _brightness = 100;
@@ -636,30 +632,8 @@ namespace PreySense.Helpers
         public int CpuFanRpm => GetSensorReading(AcerWmi.Sensors.CpuFanRpm);
         public int GpuFanRpm => GetSensorReading(AcerWmi.Sensors.GpuFanRpm);
 
-        public void ApplyOverlayScheme(int modeIndex)
-        {
-            try
-            {
-                Guid overlay = modeIndex switch
-                {
-                    0 => OVERLAY_EFFICIENCY,
-                    2 => OVERLAY_PERFORMANCE,
-                    _ => OVERLAY_BALANCED
-                };
-                PowerSetActiveOverlayScheme(overlay);
-            }
-            catch (Exception ex)
-            {
-                AppLogger.Log($"ApplyOverlayScheme failed: {ex.Message}");
-            }
-        }
-
-        private void SyncWindowsPowerMode(byte acerMode)
-        {
-            int overlayIndex = PreySense.Mode.WindowsPowerPolicy.OverlaySchemeForMode(acerMode);
-            ApplyOverlayScheme(overlayIndex);
-            AppLogger.Log($"SyncWindowsPowerMode: mode 0x{acerMode:X2} -> overlay {overlayIndex}");
-        }
+        private void SyncWindowsPowerMode(byte acerMode) =>
+            WindowsPowerModeService.ApplyForMode(acerMode, ReadPowerSource());
 
         private ulong? SendApgeCommand(string method, ulong input)
         {

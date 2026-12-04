@@ -2,7 +2,6 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Windows.Threading;
 
 namespace PreySense.Frontend.Services
 {
@@ -10,8 +9,10 @@ namespace PreySense.Frontend.Services
     {
         private const int WM_USER = 0x0400;
         public const int WM_TRAY_CALLBACK = WM_USER + 2048;
+        private const uint NIN_SELECT = WM_USER;
+        private const uint NIN_KEYSELECT = WM_USER + 1;
+        private const uint MSGFLT_ALLOW = 1;
         public const int TrayIconId = 1001;
-        private static readonly TimeSpan SingleClickDelay = TimeSpan.FromMilliseconds(260);
 
         private const int NIM_ADD = 0x00000000;
         private const int NIM_DELETE = 0x00000002;
@@ -33,9 +34,6 @@ namespace PreySense.Frontend.Services
         private const uint TPM_RIGHTBUTTON = 0x0002;
         private const uint MF_STRING = 0x00000000;
         private const uint MF_SEPARATOR = 0x00000800;
-        private const uint MIIM_BITMAP = 0x00000080;
-        private const uint DIB_RGB_COLORS = 0;
-        private const uint DI_NORMAL = 0x0003;
 
         private const uint CMD_OPEN = 2001;
         private const uint CMD_QUIT = 2002;
@@ -74,46 +72,6 @@ namespace PreySense.Frontend.Services
             public int y;
         }
 
-        [StructLayout(LayoutKind.Sequential)]
-        private struct BITMAPINFOHEADER
-        {
-            public uint biSize;
-            public int biWidth;
-            public int biHeight;
-            public ushort biPlanes;
-            public ushort biBitCount;
-            public uint biCompression;
-            public uint biSizeImage;
-            public int biXPelsPerMeter;
-            public int biYPelsPerMeter;
-            public uint biClrUsed;
-            public uint biClrImportant;
-        }
-
-        [StructLayout(LayoutKind.Sequential)]
-        private struct BITMAPINFO
-        {
-            public BITMAPINFOHEADER bmiHeader;
-            public uint bmiColors;
-        }
-
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        private struct MENUITEMINFO
-        {
-            public uint cbSize;
-            public uint fMask;
-            public uint fType;
-            public uint fState;
-            public uint wID;
-            public IntPtr hSubMenu;
-            public IntPtr hbmpChecked;
-            public IntPtr hbmpUnchecked;
-            public UIntPtr dwItemData;
-            public IntPtr dwTypeData;
-            public uint cch;
-            public IntPtr hbmpItem;
-        }
-
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
         private static extern bool Shell_NotifyIcon(int dwMessage, ref NOTIFYICONDATA lpData);
 
@@ -132,32 +90,14 @@ namespace PreySense.Frontend.Services
         [DllImport("user32.dll", SetLastError = true, CharSet = CharSet.Auto)]
         private static extern uint RegisterWindowMessage(string lpString);
 
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool ChangeWindowMessageFilterEx(IntPtr hWnd, uint message, uint action, IntPtr changeInfo);
+
         [DllImport("user32.dll")]
         private static extern IntPtr CreatePopupMenu();
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern bool AppendMenu(IntPtr hMenu, uint uFlags, uint uIDNewItem, string lpNewItem);
-
-        [DllImport("user32.dll")]
-        private static extern bool SetMenuItemInfo(IntPtr hMenu, uint item, bool fByPosition, ref MENUITEMINFO lpmii);
-
-        [DllImport("user32.dll")]
-        private static extern bool DrawIconEx(IntPtr hdc, int xLeft, int yTop, IntPtr hIcon, int cxWidth, int cyWidth, uint istepIfAniCur, IntPtr hbrFlickerFreeDraw, uint diFlags);
-
-        [DllImport("gdi32.dll")]
-        private static extern IntPtr CreateDIBSection(IntPtr hdc, ref BITMAPINFO pbmi, uint usage, out IntPtr ppvBits, IntPtr hSection, uint offset);
-
-        [DllImport("gdi32.dll")]
-        private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
-
-        [DllImport("gdi32.dll")]
-        private static extern IntPtr SelectObject(IntPtr hdc, IntPtr h);
-
-        [DllImport("gdi32.dll")]
-        private static extern bool DeleteDC(IntPtr hdc);
-
-        [DllImport("gdi32.dll")]
-        private static extern bool DeleteObject(IntPtr hObject);
 
         [DllImport("user32.dll")]
         private static extern uint TrackPopupMenuEx(IntPtr hMenu, uint uFlags, int x, int y, IntPtr hWnd, IntPtr lpTPMParams);
@@ -192,38 +132,29 @@ namespace PreySense.Frontend.Services
         }
 
         private readonly IntPtr _hWnd;
-        private readonly Action _onToggle;
         private readonly Action _onShow;
         private readonly Action _onQuit;
         private readonly uint _taskbarCreatedMsg;
-        private readonly DispatcherTimer _singleClickTimer;
         private NOTIFYICONDATA _nid;
         private IntPtr _hIcon = IntPtr.Zero;
         private bool _ownsIcon = false;
         private bool _isCreated = false;
         private bool _disposed = false;
 
-        /// <param name="onToggle">Left single-click: toggle Dashboard.</param>
-        /// <param name="onShow">Menu Open / double-click: always show Dashboard.</param>
-        public TrayIconManager(IntPtr hWnd, Action onToggle, Action onShow, Action onQuit)
+        /// <param name="onShow">Show the Dashboard from the tray icon or menu.</param>
+        public TrayIconManager(IntPtr hWnd, Action onShow, Action onQuit)
         {
             _hWnd = hWnd;
-            _onToggle = onToggle;
             _onShow = onShow;
             _onQuit = onQuit;
             _taskbarCreatedMsg = RegisterWindowMessage("TaskbarCreated");
-            _singleClickTimer = new DispatcherTimer { Interval = SingleClickDelay };
-            _singleClickTimer.Tick += OnSingleClickTimerTick;
 
             ApplyMenuTheme(ThemeManager.IsLightTheme);
 
-            InitTrayIcon();
-        }
+            if (_hWnd != IntPtr.Zero && !ChangeWindowMessageFilterEx(_hWnd, WM_TRAY_CALLBACK, MSGFLT_ALLOW, IntPtr.Zero))
+                AppLogger.Error($"Failed to allow tray callbacks: {Marshal.GetLastWin32Error()}");
 
-        private void OnSingleClickTimerTick(object? sender, EventArgs e)
-        {
-            _singleClickTimer.Stop();
-            if (!_disposed) _onToggle?.Invoke();
+            InitTrayIcon();
         }
 
         private void InitTrayIcon()
@@ -304,68 +235,19 @@ namespace PreySense.Frontend.Services
             if (msg == WM_TRAY_CALLBACK)
             {
                 uint evt = (uint)(lParam.ToInt64() & 0xFFFF);
-                if (evt == WM_LBUTTONDBLCLK)
+                if (evt is WM_LBUTTONUP or WM_LBUTTONDBLCLK or NIN_SELECT or NIN_KEYSELECT)
                 {
-                    _singleClickTimer.Stop();
-                    _onShow?.Invoke();
-                    handled = true;
-                }
-                else if (evt == WM_LBUTTONUP)
-                {
-                    // Defer toggle so a physical double-click does not toggle twice.
-                    _singleClickTimer.Stop();
-                    _singleClickTimer.Start();
+                    _onShow.Invoke();
                     handled = true;
                 }
                 else if (evt == WM_RBUTTONUP || evt == WM_CONTEXTMENU)
                 {
-                    _singleClickTimer.Stop();
                     ShowContextMenu(hwnd);
                     handled = true;
                 }
             }
 
             return IntPtr.Zero;
-        }
-
-        private static IntPtr CreateAlphaMenuBitmap(IntPtr icon)
-        {
-            const int size = 16;
-            var bitmapInfo = new BITMAPINFO
-            {
-                bmiHeader = new BITMAPINFOHEADER
-                {
-                    biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
-                    biWidth = size,
-                    biHeight = -size,
-                    biPlanes = 1,
-                    biBitCount = 32
-                }
-            };
-
-            IntPtr bitmap = CreateDIBSection(IntPtr.Zero, ref bitmapInfo, DIB_RGB_COLORS, out IntPtr bits, IntPtr.Zero, 0);
-            if (bitmap == IntPtr.Zero || bits == IntPtr.Zero) return IntPtr.Zero;
-
-            Marshal.Copy(new byte[size * size * 4], 0, bits, size * size * 4);
-            IntPtr dc = CreateCompatibleDC(IntPtr.Zero);
-            if (dc == IntPtr.Zero)
-            {
-                DeleteObject(bitmap);
-                return IntPtr.Zero;
-            }
-
-            IntPtr previous = SelectObject(dc, bitmap);
-            bool drawn = DrawIconEx(dc, 0, 0, icon, size, size, 0, IntPtr.Zero, DI_NORMAL);
-            SelectObject(dc, previous);
-            DeleteDC(dc);
-
-            if (!drawn)
-            {
-                DeleteObject(bitmap);
-                return IntPtr.Zero;
-            }
-
-            return bitmap;
         }
 
         private void ShowContextMenu(IntPtr hwnd)
@@ -377,26 +259,20 @@ namespace PreySense.Frontend.Services
             IntPtr hMenu = CreatePopupMenu();
             if (hMenu == IntPtr.Zero) return;
 
-            AppendMenu(hMenu, MF_STRING, CMD_OPEN, "PreySense");
-            AppendMenu(hMenu, MF_SEPARATOR, 0, string.Empty);
-            AppendMenu(hMenu, MF_STRING, CMD_QUIT, LocalizationService.Get("Quit"));
-
-            IntPtr menuBitmap = _hIcon != IntPtr.Zero ? CreateAlphaMenuBitmap(_hIcon) : IntPtr.Zero;
-            if (menuBitmap != IntPtr.Zero)
+            uint cmd;
+            try
             {
-                var menuItem = new MENUITEMINFO
-                {
-                    cbSize = (uint)Marshal.SizeOf<MENUITEMINFO>(),
-                    fMask = MIIM_BITMAP,
-                    hbmpItem = menuBitmap
-                };
-                SetMenuItemInfo(hMenu, CMD_OPEN, false, ref menuItem);
+                if (!AppendMenu(hMenu, MF_STRING, CMD_OPEN, "PreySense") ||
+                    !AppendMenu(hMenu, MF_SEPARATOR, 0, string.Empty) ||
+                    !AppendMenu(hMenu, MF_STRING, CMD_QUIT, LocalizationService.Get("Quit")))
+                    return;
+                cmd = TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, hwnd, IntPtr.Zero);
             }
-
-            uint cmd = TrackPopupMenuEx(hMenu, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, hwnd, IntPtr.Zero);
-            DestroyMenu(hMenu);
-            if (menuBitmap != IntPtr.Zero) DeleteObject(menuBitmap);
-            PostMessage(hwnd, 0 /* WM_NULL */, IntPtr.Zero, IntPtr.Zero);
+            finally
+            {
+                DestroyMenu(hMenu);
+                PostMessage(hwnd, 0 /* WM_NULL */, IntPtr.Zero, IntPtr.Zero);
+            }
 
             if (cmd == CMD_OPEN)
             {
@@ -412,8 +288,6 @@ namespace PreySense.Frontend.Services
         {
             if (_disposed) return;
             _disposed = true;
-            _singleClickTimer.Stop();
-            _singleClickTimer.Tick -= OnSingleClickTimerTick;
 
             if (_isCreated)
             {

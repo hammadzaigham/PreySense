@@ -1879,19 +1879,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>AC Adapter</value>
   </data>
   <data name="Power_Source_UsbC_Watts" xml:space="preserve">
-    <value>USB-C · {0} W</value>
-  </data>
-  <data name="Power_Source_Tooltip_UsbC_Watts" xml:space="preserve">
-    <value>Negotiated USB-C PD contract ({0} W). Not instantaneous power draw.</value>
-  </data>
-  <data name="Power_Source_Tooltip_UsbC" xml:space="preserve">
-    <value>USB-C power delivery active. Negotiated contract unavailable.</value>
-  </data>
-  <data name="Power_Source_Tooltip_AcAdapter" xml:space="preserve">
-    <value>AC adapter connected. Firmware barrel wattage label unavailable.</value>
-  </data>
-  <data name="Power_Source_Tooltip_Battery" xml:space="preserve">
-    <value>Running on battery.</value>
+    <value>USB-C ({0} W)</value>
   </data>
   <data name="Diag_Label_ActivePowerSource" xml:space="preserve">
     <value>Active Power Source</value>
@@ -1950,4 +1938,36 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="AdapterPreset_ConfirmRatedAdapter" xml:space="preserve">
     <value>Confirm that the connected AC adapter is rated for at least {0} W before applying this nominal preset.</value>
   </data>
+  <data name="Hide_When_Another_Window_Is_Focused" xml:space="preserve"><value>Hide When Another Window Is Focused</value></data>
+  <data name="Windows_Power_Mode" xml:space="preserve"><value>Windows Power Mode</value></data>
+  <data name="Windows_Power_Efficiency" xml:space="preserve"><value>Best power efficiency</value></data>
+  <data name="Windows_Power_Performance" xml:space="preserve"><value>Best performance</value></data>
+  <data name="Windows_Power_Unchanged" xml:space="preserve"><value>Don't change</value></data>
+  <data name="Battery_Live_Information" xml:space="preserve"><value>Live Battery Information</value></data>
+  <data name="Battery_Information" xml:space="preserve"><value>Battery Information</value></data>
+  <data name="Battery_Wear" xml:space="preserve"><value>Battery wear</value></data>
+  <data name="Battery_Design_Capacity" xml:space="preserve"><value>Design capacity</value></data>
+  <data name="Battery_Full_Charge_Capacity" xml:space="preserve"><value>Full-charge capacity</value></data>
+  <data name="Battery_Charge" xml:space="preserve"><value>Charge</value></data>
+  <data name="Battery_Remaining_Energy" xml:space="preserve"><value>Remaining energy</value></data>
+  <data name="Battery_State" xml:space="preserve"><value>State</value></data>
+  <data name="Battery_Voltage" xml:space="preserve"><value>Voltage</value></data>
+  <data name="Battery_Current" xml:space="preserve"><value>Current</value></data>
+  <data name="Battery_Runtime" xml:space="preserve"><value>Estimated time remaining</value></data>
+  <data name="Battery_Manufacturer" xml:space="preserve"><value>Manufacturer</value></data>
+  <data name="Battery_Model" xml:space="preserve"><value>Model</value></data>
+  <data name="Battery_Chemistry" xml:space="preserve"><value>Chemistry</value></data>
+  <data name="Metrics_Live_Power" xml:space="preserve"><value>Live power</value></data>
+  <data name="Metrics_Throttled_By" xml:space="preserve"><value>Limiting reason</value></data>
+  <data name="Metrics_No_Active_Limit" xml:space="preserve"><value>No active limit</value></data>
+  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>GPU idle</value></data>
+  <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Critical temperature</value></data>
+  <data name="Metrics_Power_Brake" xml:space="preserve"><value>Power brake</value></data>
+  <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Hardware slowdown</value></data>
+  <data name="Metrics_Other_Limit" xml:space="preserve"><value>Other</value></data>
+  <data name="Metrics_Clock_Limit" xml:space="preserve"><value>Clock limit</value></data>
+  <data name="Metrics_Voltage_Limit" xml:space="preserve"><value>Voltage limit</value></data>
+  <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>Keep this refresh rate? The previous rate will return after 15 seconds.</value></data>
+  <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Revert</value></data>
+  <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Keep</value></data>
 </root>

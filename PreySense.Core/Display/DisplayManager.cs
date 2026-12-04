@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace PreySense.Helpers
 {
-    public static class DisplayManager
+    public static partial class DisplayManager
     {
         [DllImport("user32.dll", CharSet = CharSet.Ansi)]
         private static extern bool EnumDisplaySettings(string? deviceName, int modeNum, ref DEVMODE devMode);
@@ -66,6 +66,8 @@ namespace PreySense.Helpers
             {
                 _cachedPrimaryGpuName = null;
                 _hasCachedPrimaryGpuName = false;
+                _cachedPanelGpuName = null;
+                _displayTopologyRevision++;
             }
         }
 
@@ -117,13 +119,13 @@ namespace PreySense.Helpers
 
         public static System.Collections.Generic.List<int> GetSupportedRefreshRates()
         {
-            string? device = GetPrimaryDeviceName();
+            string? device = GetBuiltInPanelDeviceName();
             return device is null ? [] : GetSupportedRefreshRatesForDevice(device);
         }
 
         public static int GetCurrentRefreshRate()
         {
-            string? devName = GetPrimaryDeviceName();
+            string? devName = GetBuiltInPanelDeviceName();
             if (devName is null) return 0;
             DEVMODE dm = new();
             dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
@@ -138,7 +140,7 @@ namespace PreySense.Helpers
         {
             try
             {
-                string? devName = GetPrimaryDeviceName();
+                string? devName = GetBuiltInPanelDeviceName();
                 if (devName is null) return false;
                 DEVMODE currentDm = new();
                 currentDm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
@@ -169,7 +171,13 @@ namespace PreySense.Helpers
                 if (!found)
                     return false;
 
-                int result = ChangeDisplaySettingsEx(devName, ref targetDm, IntPtr.Zero, 0, IntPtr.Zero);
+                if (!string.Equals(devName, GetBuiltInPanelDeviceName(), StringComparison.OrdinalIgnoreCase))
+                    return false;
+
+                const int displayFrequencyField = 0x00400000;
+                currentDm.dmFields = displayFrequencyField;
+                currentDm.dmDisplayFrequency = hz;
+                int result = ChangeDisplaySettingsEx(devName, ref currentDm, IntPtr.Zero, 0, IntPtr.Zero);
 
                 AppLogger.Log($"DisplayManager: Set refresh rate on {devName} to {hz}Hz, result={result}");
                 return result == 0;

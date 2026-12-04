@@ -163,7 +163,7 @@ public static class GpuModeCapabilityEvaluator
         {
             ddsUnavailableReason = "GPU mode switch in progress.";
         }
-        else if (ddsStatus is { IsSupported: true } && ddsStatus.KmdResponse != 0)
+        else if (ddsStatus is { IsSupported: true, HasKnownSelection: false, KmdResponse: not 0 })
         {
             ddsUnavailableReason = $"NVIDIA Advanced Optimus is temporarily unavailable (driver status {ddsStatus.KmdResponse}).";
         }

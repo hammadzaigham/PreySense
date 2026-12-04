@@ -164,6 +164,23 @@ public class PowerSourceModeAndGpuLimitTests
             CollectionAssert.AreEqual(new[] { "Eco", "Quiet", "Balanced" }, vm.BatteryAvailableProfileNames.ToArray());
 
             vm.AcAvailableModeIndex = 4; // Turbo
+            // Active-source preferences commit after asynchronous hardware confirmation.
+            var frame = new DispatcherFrame();
+            var timeout = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+            timeout.Tick += (_, _) => frame.Continue = false;
+            vm.PropertyChanged += (_, args) =>
+            {
+                if (args.PropertyName == nameof(vm.AcPowerModeIndex) &&
+                    vm.AcPowerModeIndex == ProfileManager.SourceProfileIndex(0x05))
+                    frame.Continue = false;
+            };
+            timeout.Start();
+            try
+            {
+                if (vm.AcPowerModeIndex != ProfileManager.SourceProfileIndex(0x05))
+                    Dispatcher.PushFrame(frame);
+            }
+            finally { timeout.Stop(); }
             Assert.AreEqual(ProfileManager.SourceProfileIndex(0x05), vm.AcPowerModeIndex);
 
             vm.BatteryAvailableModeIndex = 2; // Balanced
@@ -215,6 +232,39 @@ public class PowerSourceModeAndGpuLimitTests
         typeof(MainViewModel).GetMethod("UpdateGpuPowerCapState", BindingFlags.NonPublic | BindingFlags.Instance)!
             .Invoke(vm, [null]);
         Assert.AreEqual(GpuPowerLimitAvailability.Unavailable, vm.GetGpuPowerLimitAvailability(0x01));
+    }
+
+    private sealed class SleepingGpuHardware : MockHardwareService, IHardwareService
+    {
+        public int PowerStateReads { get; private set; }
+        public int? GetNvidiaDisplayPowerState()
+        {
+            PowerStateReads++;
+            return 4;
+        }
+    }
+
+    [TestMethod]
+    public void SavedGpuCapChecksPassivePowerStateOnlyWhenConfigured()
+    {
+        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+        var hardware = new SleepingGpuHardware();
+        var config = new PreySenseConfig();
+        vm.TuningConfigurationReader = () => config;
+        typeof(MainViewModel).GetField("_hw", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, hardware);
+        typeof(MainViewModel).GetField("_currentPowerSource", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, PowerSourceKind.Ac);
+
+        Assert.IsTrue(vm.ApplySavedDriverTuning(1).Success);
+        Assert.AreEqual(0, hardware.PowerStateReads);
+
+        config.Tuning.Balanced.ApplyGpuLimits = true;
+        config.Tuning.Balanced.GpuPowerCapWatts = 100;
+        Assert.IsTrue(vm.ApplySavedDriverTuning(1).Success);
+        Assert.AreEqual((byte)1, hardware.CurrentPowerMode);
+        Assert.AreEqual(1, hardware.PowerStateReads);
+        Assert.AreEqual(100, config.Tuning.Balanced.GpuPowerCapWatts);
     }
 
     [TestMethod]

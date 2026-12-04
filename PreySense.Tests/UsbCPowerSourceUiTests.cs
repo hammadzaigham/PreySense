@@ -54,16 +54,14 @@ public class UsbCPowerSourceUiTests
             Port1Attached: false,
             Contract: default);
 
-        Assert.AreEqual("USB-C · 100 W", MainViewModel.FormatBatteryTelemetry(idleAc, usbC100).StateText);
-        StringAssert.Contains(MainViewModel.FormatBatteryTelemetry(chargingAc, usbC100).StateText, "USB-C · 100 W");
+        Assert.AreEqual("USB-C (100 W)", MainViewModel.FormatBatteryTelemetry(idleAc, usbC100).StateText);
+        StringAssert.Contains(MainViewModel.FormatBatteryTelemetry(chargingAc, usbC100).StateText, "USB-C (100 W)");
         Assert.AreEqual("USB-C", MainViewModel.FormatBatteryTelemetry(idleAc, usbCInvalid).StateText);
         Assert.AreEqual("AC Adapter", MainViewModel.FormatBatteryTelemetry(idleAc, barrel).StateText);
         Assert.AreEqual("Charging · AC Adapter", MainViewModel.FormatBatteryTelemetry(chargingAc, barrel).StateText);
-        Assert.AreEqual("On battery", MainViewModel.FormatBatteryTelemetry(onBattery, barrel).StateText);
-        Assert.AreEqual("Plugged in", MainViewModel.FormatBatteryTelemetry(idleAc, unsupported).StateText);
+        Assert.AreEqual("Battery", MainViewModel.FormatBatteryTelemetry(onBattery, barrel).StateText);
+        Assert.AreEqual("AC Adapter", MainViewModel.FormatBatteryTelemetry(idleAc, unsupported).StateText);
 
-        Assert.IsFalse(string.IsNullOrWhiteSpace(MainViewModel.FormatBatteryTelemetry(idleAc, barrel).Tooltip));
-        Assert.IsFalse(string.IsNullOrWhiteSpace(MainViewModel.FormatBatteryTelemetry(idleAc, usbC100).Tooltip));
     }
 
     [TestMethod]

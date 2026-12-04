@@ -261,7 +261,7 @@ namespace PreySense.Frontend.ViewModels
             await _dispatcher.InvokeAsync<Task>(async () =>
             {
                 if (!_disposed && !IsGpuIgpuOnlyActive && (Volatile.Read(ref _nvidiaAdapterPresent) || IsBiosDiscreteGpuActive))
-                    await RefreshGpuPowerCapAsync();
+                    await RefreshGpuPowerCapAsync(allowWake: true);
             }).Task.Unwrap();
         }
 
@@ -290,6 +290,7 @@ namespace PreySense.Frontend.ViewModels
                 return;
             }
             NotifyConfirmedPowerMode(mode);
+            await ApplyWindowsPowerPolicyAsync(mode);
             InvalidateSoftwareCpuThermalLimitCache();
             await ApplyCpuBoostForModeAsync(mode);
             await Task.Run(RestoreFanMode);
@@ -329,6 +330,7 @@ namespace PreySense.Frontend.ViewModels
             try { PreySense.Core.Configuration.ConfigurationService.Instance.Flush(); }
             catch (Exception ex) { AppLogger.Error($"Configuration flush on shutdown failed: {ex}"); }
             _disposed = true;
+            CancelDeferredGpuPowerCap();
             // Stop mode-switch work before tearing down hardware / the gate itself.
             DrainAndDisposeModeSwitchGate();
             _applicationReady.TrySetResult();

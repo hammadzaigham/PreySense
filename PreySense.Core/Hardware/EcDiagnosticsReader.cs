@@ -390,24 +390,7 @@ public static class EcDiagnosticsReader
             if (TryReadEramUInt16Be(backend, eramBase + EramHybridPeciLimitOffset, out ushort raw05A4) && raw05A4 > 0)
                 hybrid05A4 = raw05A4;
 
-            if (TryReadEramUInt16Le(backend, eramBase + EramBatteryTempOffset, out ushort rawTemp))
-            {
-                double tempC = rawTemp / 10.0 - 273.15;
-                if (tempC is >= -20.0 and <= 100.0)
-                    batTempC = Math.Round(tempC, 1);
-            }
-
-            if (TryReadEramUInt16Le(backend, eramBase + EramBatteryVoltageOffset, out ushort rawMv) && rawMv > 0)
-                batMv = rawMv;
-
-            if (TryReadEramUInt16Le(backend, eramBase + EramBatteryCurrentOffset, out ushort rawMa))
-                batMa = unchecked((short)rawMa);
-
-            for (int i = 0; i < 4; i++)
-            {
-                if (TryReadEramUInt16Le(backend, eramBase + (ulong)(EramCell1Offset + i * 2), out ushort cellMv) && cellMv > 0)
-                    cellMvs.Add(cellMv);
-            }
+            (batTempC, batMv, batMa) = ReadBatteryBlock(backend, eramBase, cellMvs);
 
             // EC2I reads for registers outside ERAM MMIO (Predator Quanta layout).
             if (chipId is not null)
@@ -648,6 +631,33 @@ public static class EcDiagnosticsReader
         if (memory is null || !TryResolveVerifiedPredatorEramBase(memory, model, out ulong eramBase, out _))
             return null;
 
+        return ReadBatteryTemperature(memory, eramBase);
+    }
+
+    public static (double? TemperatureC, int? VoltageMv, int? CurrentMa, IReadOnlyList<int> CellsMv)
+        ReadBatteryDetails(IPhysicalMemoryByteAccess? memory, string? model)
+    {
+        if (memory is null || !TryResolveVerifiedPredatorEramBase(memory, model, out ulong eramBase, out _))
+            return (null, null, null, []);
+        var cells = new List<int>(4);
+        var (temp, voltage, current) = ReadBatteryBlock(memory, eramBase, cells);
+        return (temp, voltage, current, cells);
+    }
+
+    private static (double? Temp, int? Voltage, int? Current) ReadBatteryBlock(
+        IPhysicalMemoryByteAccess memory, ulong eramBase, List<int> cells)
+    {
+        int? voltage = TryReadEramUInt16Le(memory, eramBase + EramBatteryVoltageOffset, out ushort mv) && mv is >= 1000 and <= 30000 ? mv : null;
+        int? current = voltage.HasValue && TryReadEramUInt16Le(memory, eramBase + EramBatteryCurrentOffset, out ushort ma)
+            ? unchecked((short)ma) : null;
+        for (int i = 0; i < 4; i++)
+            if (TryReadEramUInt16Le(memory, eramBase + (ulong)(EramCell1Offset + i * 2), out ushort cell) && cell is >= 1500 and <= 5000)
+                cells.Add(cell);
+        return (ReadBatteryTemperature(memory, eramBase), voltage, current);
+    }
+
+    private static double? ReadBatteryTemperature(IPhysicalMemoryByteAccess memory, ulong eramBase)
+    {
         if (!TryReadEramUInt16Le(memory, eramBase + EramBatteryTempOffset, out ushort rawTemp))
             return null;
 

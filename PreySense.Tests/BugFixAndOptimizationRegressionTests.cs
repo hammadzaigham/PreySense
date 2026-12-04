@@ -302,12 +302,12 @@ public class MainViewModelPersistenceRegressionTests
 
     [TestMethod]
     [TestCategory("UI")]
-    public void MainWindow_BatteryTelemetryCard_BindsPowerSourceTooltip()
+    public void MainWindow_BatteryTelemetryCard_OpensDetailsWithoutFirmwareWattageTooltip()
     {
         string xamlPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "PreySense.Frontend", "MainWindow.xaml"));
         string xaml = File.ReadAllText(xamlPath);
-        StringAssert.Contains(xaml, "ToolTip=\"{Binding BatteryPowerSourceTooltip}\"");
-        StringAssert.Contains(xaml, "ToolTipService.IsEnabled=\"{Binding HasBatteryPowerSourceTooltip}\"");
+        StringAssert.Contains(xaml, "Click=\"BatteryDetails_Click\"");
+        Assert.DoesNotContain("BatteryPowerSourceTooltip", xaml);
     }
 
     private sealed class SubsetModesHardwareService : MockHardwareService, IHardwareService

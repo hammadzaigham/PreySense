@@ -19,6 +19,28 @@ namespace PreySense.Tests
     public class PowerPolicyAndFanTests
     {
         [TestMethod]
+        public void WindowsPowerPolicy_ResolvesDefaultsAndPersistedChoices()
+        {
+            var config = new PreySenseConfig();
+            Assert.IsTrue(config.General.HideWhenInactive);
+            Assert.AreEqual(WindowsPowerMode.Efficiency, WindowsPowerPolicy.Resolve(config.Tuning, 0x06));
+            Assert.AreEqual(WindowsPowerMode.Efficiency, WindowsPowerPolicy.Resolve(config.Tuning, 0x00));
+            Assert.AreEqual(WindowsPowerMode.Balanced, WindowsPowerPolicy.Resolve(config.Tuning, 0x01));
+            Assert.AreEqual(WindowsPowerMode.Performance, WindowsPowerPolicy.Resolve(config.Tuning, 0x04));
+            Assert.AreEqual(WindowsPowerMode.Performance, WindowsPowerPolicy.Resolve(config.Tuning, 0x05));
+            Assert.IsNull(PreySense.Core.Hardware.WindowsPowerModeService.GuidFor(WindowsPowerMode.Unchanged));
+
+            config.Tuning.Eco.WindowsPowerMode = WindowsPowerMode.Unchanged;
+            config.Tuning.Turbo.WindowsPowerMode = WindowsPowerMode.Balanced;
+            config.General.HideWhenInactive = false;
+            string json = System.Text.Json.JsonSerializer.Serialize(config);
+            var reloaded = System.Text.Json.JsonSerializer.Deserialize<PreySenseConfig>(json)!;
+            Assert.IsFalse(reloaded.General.HideWhenInactive);
+            Assert.AreEqual(WindowsPowerMode.Unchanged, WindowsPowerPolicy.Resolve(reloaded.Tuning, 0x06));
+            Assert.AreEqual(WindowsPowerMode.Balanced, WindowsPowerPolicy.Resolve(reloaded.Tuning, 0x05));
+        }
+
+        [TestMethod]
         public void OverlayScheme_MapsEcoAndQuietToEfficiency()
         {
             Assert.AreEqual(WindowsPowerPolicy.OverlayEfficiency, WindowsPowerPolicy.OverlaySchemeForMode(0x00));

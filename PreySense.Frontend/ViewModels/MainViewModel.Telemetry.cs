@@ -16,10 +16,6 @@ public partial class MainViewModel
     [ObservableProperty] private string _activeGpuDisplayMode = "—";
     [ObservableProperty] private string _batteryPowerText = "—";
     [ObservableProperty] private string _batteryStateText = "—";
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasBatteryPowerSourceTooltip))]
-    private string _batteryPowerSourceTooltip = string.Empty;
-    public bool HasBatteryPowerSourceTooltip => !string.IsNullOrEmpty(BatteryPowerSourceTooltip);
     [ObservableProperty] private string _batteryStatusSummaryText = "—";
     [ObservableProperty] private string _batteryPercentText = "—";
     [ObservableProperty] private double _batteryPercentValue;
@@ -40,7 +36,6 @@ public partial class MainViewModel
         // Reopening waits for a new shared sample rather than displaying stale readings.
         CpuTemperatureText = GpuTemperatureText = CpuFanText = GpuFanText = ActiveGpuDisplayMode =
             BatteryPowerText = BatteryStateText = BatteryStatusSummaryText = BatteryPercentText = "—";
-        BatteryPowerSourceTooltip = string.Empty;
         BatteryPercentValue = 0;
         BatteryPowerState = BatteryPowerState.Unavailable;
     }
@@ -78,7 +73,6 @@ public partial class MainViewModel
         var battery = FormatBatteryTelemetry(snapshot.IsValid ? snapshot.BatteryPower : null, inlet);
         BatteryPowerText = battery.PowerText;
         BatteryStateText = battery.StateText;
-        BatteryPowerSourceTooltip = battery.Tooltip;
         BatteryStatusSummaryText = battery.SummaryText;
         BatteryPercentText = battery.PercentText;
         BatteryPercentValue = battery.PercentValue;
@@ -87,60 +81,28 @@ public partial class MainViewModel
 
     internal Func<EcPowerInletTelemetry?>? PowerInletReader { get; set; }
 
-    internal static (string PowerText, string StateText, string SummaryText, string PercentText, double PercentValue, BatteryPowerState State, string Tooltip) FormatBatteryTelemetry(
+    internal static (string PowerText, string StateText, string SummaryText, string PercentText, double PercentValue, BatteryPowerState State) FormatBatteryTelemetry(
         BatteryPowerReading? reading,
         EcPowerInletTelemetry? inlet = null)
     {
         if (reading is not { } bp)
-            return ("—", LocalizationService.Get("Battery_Unavailable"), "—", "—", 0, BatteryPowerState.Unavailable, string.Empty);
+            return ("—", LocalizationService.Get("Battery_Unavailable"), "—", "—", 0, BatteryPowerState.Unavailable);
 
-        static string GetLocalizedOrFallback(string key, string fallback)
-        {
-            string value = LocalizationService.Get(key);
-            return string.Equals(value, key, StringComparison.Ordinal) ? fallback : value;
-        }
-
-        string? inletLabel = null;
-        string tooltip = string.Empty;
-        if (bp.IsAcConnected && inlet is { Supported: true } ecInlet)
-        {
-            if (ecInlet.Inlet == PowerInletKind.UsbCPd)
-            {
-                if (ecInlet.Contract is { IsValid: true, NegotiatedWatts: int usbW and > 0 })
-                {
-                    inletLabel = LocalizationService.Format("Power_Source_UsbC_Watts", usbW);
-                    tooltip = LocalizationService.Format("Power_Source_Tooltip_UsbC_Watts", usbW);
-                }
-                else
-                {
-                    inletLabel = LocalizationService.Get("Power_Source_UsbC");
-                    tooltip = LocalizationService.Get("Power_Source_Tooltip_UsbC");
-                }
-            }
-            else if (ecInlet.Inlet == PowerInletKind.Barrel)
-            {
-                // Firmware power policy and the configured preset do not identify the physical supply.
-                inletLabel = LocalizationService.Get("Power_Source_AcAdapter");
-                tooltip = LocalizationService.Get("Power_Source_Tooltip_AcAdapter");
-            }
-        }
-
+        string inletLabel = !bp.IsAcConnected ? LocalizationService.Get("Battery") :
+            inlet is { Supported: true, Inlet: PowerInletKind.UsbCPd } usb
+                ? usb.Contract is { IsValid: true, NegotiatedWatts: int watts and > 0 }
+                    ? LocalizationService.Format("Power_Source_UsbC_Watts", watts)
+                    : LocalizationService.Get("Power_Source_UsbC")
+                : LocalizationService.Get("Power_Source_AcAdapter");
         string powerText = bp.FormattedWatts;
         string stateText = bp.State switch
         {
-            BatteryPowerState.Charging => inletLabel is not null
-                ? $"{LocalizationService.Get("Battery_Charging")} · {inletLabel}"
-                : LocalizationService.Get("Battery_Charging"),
-            BatteryPowerState.Discharging => GetLocalizedOrFallback("Battery_On_Battery", "On battery"),
-            BatteryPowerState.DischargingOnAc => inletLabel is not null
-                ? $"{LocalizationService.Get("Battery_Discharging_On_AC")} · {inletLabel}"
-                : LocalizationService.Get("Battery_Discharging_On_AC"),
-            BatteryPowerState.Idle => inletLabel ?? GetLocalizedOrFallback("Battery_Plugged_In", "Plugged in"),
+            BatteryPowerState.Charging => $"{LocalizationService.Get("Battery_Charging")} · {inletLabel}",
+            BatteryPowerState.Discharging or BatteryPowerState.Idle => inletLabel,
+            BatteryPowerState.DischargingOnAc => $"{LocalizationService.Get("Battery_Discharging_On_AC")} · {inletLabel}",
+            BatteryPowerState.Unavailable when bp.IsAcConnected || bp.BatteryPercent.HasValue => inletLabel,
             _ => LocalizationService.Get("Battery_Unavailable")
         };
-
-        if (bp.State == BatteryPowerState.Discharging && string.IsNullOrEmpty(tooltip))
-            tooltip = LocalizationService.Get("Power_Source_Tooltip_Battery");
 
         string summaryText;
         string percentText;
@@ -165,6 +127,6 @@ public partial class MainViewModel
             summaryText = "—";
         }
 
-        return (powerText, stateText, summaryText, percentText, percentValue, bp.State, tooltip);
+        return (powerText, stateText, summaryText, percentText, percentValue, bp.State);
     }
 }

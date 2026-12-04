@@ -1324,7 +1324,7 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
             {
                 using (item)
                 {
-                    if (item["DesignedCapacity"] is uint d && d > 0) { design = (int)d; break; }
+                    if (item["DesignedCapacity"] is uint d && d is > 0 and <= int.MaxValue) { design = (int)d; break; }
                 }
             }
         }
@@ -1336,7 +1336,7 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
             {
                 using (item)
                 {
-                    if (item["FullChargedCapacity"] is uint f && f > 0) { full = (int)f; break; }
+                    if (item["FullChargedCapacity"] is uint f && f is > 0 and <= int.MaxValue) { full = (int)f; break; }
                 }
             }
         }

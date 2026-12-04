@@ -23,7 +23,10 @@ public readonly record struct BatteryPowerReading(
     BatteryPowerState State,
     bool IsRelativeUnits = false,
     bool IsUnsupported = false,
-    bool HasBattery = false)
+    bool HasBattery = false,
+    uint? RemainingMwh = null,
+    uint? VoltageMv = null,
+    int? RuntimeSeconds = null)
 {
     public static readonly BatteryPowerReading Unavailable = new(
         PowerWatts: null,
@@ -42,12 +45,15 @@ public readonly record struct BatteryDeviceStatus(
     uint Capabilities,
     uint PowerState,
     int RateMilliwatts,
-    bool IsSystemBattery = true);
+    bool IsSystemBattery = true,
+    uint? RemainingMwh = null,
+    uint? VoltageMv = null);
 
 public readonly record struct SystemPowerInfo(
     bool IsValid,
     bool IsAcConnected,
-    float? BatteryPercent);
+    float? BatteryPercent,
+    int? RuntimeSeconds = null);
 
 public static class BatteryPowerInterpreter
 {
@@ -187,11 +193,17 @@ public static class BatteryPowerInterpreter
                 State: BatteryPowerState.Unavailable,
                 IsRelativeUnits: anyRelative,
                 IsUnsupported: anyRelative,
-                HasBattery: true);
+                HasBattery: true,
+                RemainingMwh: devices.Count == 1 ? devices[0].RemainingMwh : null,
+                VoltageMv: devices.Count == 1 ? devices[0].VoltageMv : null,
+                RuntimeSeconds: systemPower.RuntimeSeconds);
         }
 
         int clampedRate = (int)Math.Clamp(totalRateMw, int.MinValue + 1L, int.MaxValue);
-        return InterpretRate(clampedRate, 0, acConnected, percent, hasBattery: true);
+        var reading = InterpretRate(clampedRate, 0, acConnected, percent, hasBattery: true);
+        if (devices.Count == 1 && devices[0].IsSystemBattery)
+            reading = reading with { RemainingMwh = devices[0].RemainingMwh, VoltageMv = devices[0].VoltageMv };
+        return reading with { RuntimeSeconds = systemPower.RuntimeSeconds };
     }
 }
 
@@ -207,6 +219,11 @@ internal interface IBatteryDeviceHandle : IDisposable
     bool TryQueryTag(out uint tag);
     bool TryQueryInformation(uint tag, out uint capabilities);
     bool TryQueryStatus(uint tag, out uint powerState, out int rateMilliwatts);
+    bool TryQueryStatus(uint tag, out uint powerState, out int rateMilliwatts, out uint? capacity, out uint? voltage)
+    {
+        capacity = voltage = null;
+        return TryQueryStatus(tag, out powerState, out rateMilliwatts);
+    }
 }
 
 public sealed class BatteryPowerReader : IDisposable
@@ -310,7 +327,7 @@ public sealed class BatteryPowerReader : IDisposable
                 dev.HasInfo = true;
             }
 
-            if (!dev.Handle.TryQueryStatus(dev.Tag, out uint powerState, out int rateMw))
+            if (!dev.Handle.TryQueryStatus(dev.Tag, out uint powerState, out int rateMw, out uint? capacity, out uint? voltage))
             {
                 // Tag may have changed (battery swap or sleep/resume). Re-query tag once before full re-enum.
                 dev.Tag = 0;
@@ -322,12 +339,13 @@ public sealed class BatteryPowerReader : IDisposable
                     return false;
                 dev.Capabilities = newCaps;
                 dev.HasInfo = true;
-                if (!dev.Handle.TryQueryStatus(dev.Tag, out powerState, out rateMw))
+                if (!dev.Handle.TryQueryStatus(dev.Tag, out powerState, out rateMw, out capacity, out voltage))
                     return false;
             }
 
             bool isSystemBattery = (dev.Capabilities & BatteryPowerInterpreter.BatterySystemBattery) != 0;
-            statuses.Add(new BatteryDeviceStatus(dev.Capabilities, powerState, rateMw, isSystemBattery));
+            statuses.Add(new BatteryDeviceStatus(dev.Capabilities, powerState, rateMw, isSystemBattery,
+                (dev.Capabilities & BatteryPowerInterpreter.BatteryCapacityRelative) == 0 ? capacity : null, voltage));
         }
 
         return true;
@@ -488,7 +506,7 @@ internal sealed unsafe class Win32BatteryDeviceTransport : IBatteryDeviceTranspo
 
         bool onAc = status.ACLineStatus == 1;
         float? percent = status.BatteryLifePercent <= 100 ? status.BatteryLifePercent : null;
-        return new SystemPowerInfo(true, onAc, percent);
+        return new SystemPowerInfo(true, onAc, percent, status.BatteryLifeTime >= 0 ? status.BatteryLifeTime : null);
     }
 
     public IReadOnlyList<string> EnumerateBatteryDevicePaths()
@@ -605,6 +623,10 @@ internal sealed unsafe class Win32BatteryDeviceTransport : IBatteryDeviceTranspo
         }
 
         public bool TryQueryStatus(uint tag, out uint powerState, out int rateMilliwatts)
+            => TryQueryStatus(tag, out powerState, out rateMilliwatts, out _, out _);
+
+        public bool TryQueryStatus(uint tag, out uint powerState, out int rateMilliwatts,
+            out uint? capacity, out uint? voltage)
         {
             var wait = new BATTERY_WAIT_STATUS
             {
@@ -626,6 +648,8 @@ internal sealed unsafe class Win32BatteryDeviceTransport : IBatteryDeviceTranspo
                 IntPtr.Zero);
             powerState = status.PowerState;
             rateMilliwatts = status.Rate;
+            capacity = status.Capacity != uint.MaxValue ? status.Capacity : null;
+            voltage = status.Voltage is > 0 and < uint.MaxValue ? status.Voltage : null;
             return ok && bytesReturned >= (uint)sizeof(BATTERY_STATUS);
         }
 

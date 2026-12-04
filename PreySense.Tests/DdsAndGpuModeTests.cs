@@ -86,12 +86,71 @@ namespace PreySense.Tests
             var selection = NvidiaDdsService.Instance.GetStatus();
             Assert.IsNotNull(selection);
             Assert.IsTrue(selection.IsSupported);
-            Assert.AreEqual(0u, selection.KmdResponse);
+            Assert.IsTrue(selection.HasKnownSelection);
             int activeRate = DisplayManager.GetCurrentRefreshRate();
             var compatibleRates = DisplayManager.GetSupportedRefreshRates();
             Assert.IsGreaterThan(0, activeRate);
             CollectionAssert.Contains(compatibleRates, activeRate);
             Console.WriteLine($"DDS {selection}; current refresh {activeRate} Hz; compatible {string.Join(", ", compatibleRates)} Hz.");
+        }
+
+        [TestMethod]
+        [TestCategory("Hardware")]
+        public async Task Phn16s71_ObserveInternalPanelOnNvidiaThenIntegrated()
+        {
+            if (Environment.GetEnvironmentVariable("PREYSENSE_RUN_DISPLAY_SWITCH_TESTS") != "1")
+                Assert.Inconclusive("Set PREYSENSE_RUN_DISPLAY_SWITCH_TESTS=1 on the PHN16S-71 to authorize DDS switches.");
+            Assert.AreEqual("Predator PHN16S-71", PreySense.Core.Hardware.AcerModel.ProductName);
+            var dds = NvidiaDdsService.Instance;
+            var initial = dds.GetStatus();
+            Assert.IsNotNull(initial);
+            Assert.IsTrue(initial.HasKnownSelection);
+            DdsDisplayMode original = initial.IsAutomatic ? DdsDisplayMode.Automatic : initial.ActiveMux == DdsActiveMux.dGPU
+                ? DdsDisplayMode.NvidiaGpuOnly : DdsDisplayMode.Optimus;
+            int initialRate = DisplayManager.GetCurrentRefreshRate();
+            try
+            {
+                await ObserveAsync(DdsDisplayMode.NvidiaGpuOnly, "NVIDIA");
+                await ObserveAsync(DdsDisplayMode.Optimus, "Intel");
+            }
+            finally
+            {
+                var restored = dds.SwitchMode(original, 20, 250);
+                Assert.IsTrue(restored.Success && restored.Status?.Matches(original) == true, restored.Message);
+                if (initialRate > 0 && DisplayManager.GetSupportedRefreshRates().Contains(initialRate))
+                    Assert.IsTrue(DisplayManager.SetRefreshRate(initialRate));
+            }
+
+            async Task ObserveAsync(DdsDisplayMode mode, string vendor)
+            {
+                var switched = dds.SwitchMode(mode, 20, 250);
+                Assert.IsTrue(switched.Success && switched.Status?.Matches(mode) == true, switched.Message);
+                for (int attempt = 0; attempt < 10; attempt++)
+                {
+                    DisplayManager.InvalidatePrimaryDisplayGpuNameCache();
+                    string? adapter = DisplayManager.GetInternalDisplayGpuName();
+                    int rate = DisplayManager.GetCurrentRefreshRate();
+                    var rates = DisplayManager.GetSupportedRefreshRates();
+                    if (adapter?.Contains(vendor, StringComparison.OrdinalIgnoreCase) == true && rate > 0 && rates.Contains(rate))
+                    {
+                        Console.WriteLine($"DDS {mode}: Windows reports {adapter}, {rate} Hz, with {string.Join(", ", rates)} Hz available.");
+                        return;
+                    }
+                    await Task.Delay(250);
+                }
+                Assert.Fail($"Windows did not confirm the internal panel on {vendor} with a compatible refresh rate.");
+            }
+        }
+
+        [TestMethod]
+        public void KnownDdsSelectionDoesNotConfirmACommitWithDriverErrorOrUnknownRoute()
+        {
+            var failed = new DdsStatus(true, false, DdsActiveMux.Optimus, 9, 0);
+            Assert.IsTrue(failed.Selects(DdsDisplayMode.Optimus));
+            Assert.IsFalse(failed.Matches(DdsDisplayMode.Optimus));
+            var auto = new DdsStatus(true, true, DdsActiveMux.Unknown, 0, 0);
+            Assert.IsTrue(auto.Selects(DdsDisplayMode.Automatic));
+            Assert.IsFalse(auto.Matches(DdsDisplayMode.Automatic));
         }
 
         [TestMethod]

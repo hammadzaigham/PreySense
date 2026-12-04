@@ -13,7 +13,8 @@ public enum TelemetryDemand
     Overlay = 1 << 1,
     FanController = 1 << 2,
     FanWindow = 1 << 3,
-    MetricsWindow = 1 << 4
+    MetricsWindow = 1 << 4,
+    BatteryWindow = 1 << 5
 }
 
 public readonly record struct FrameTelemetry(double? FramesPerSecond, double? FrameTimeMilliseconds, int? ProcessId);
@@ -253,6 +254,9 @@ public static class TelemetryCoordinator
     private static volatile bool _overlayActive;
     private static TelemetryMetrics _overlayMetrics;
     public const TelemetryMetrics MainWindowMetrics = TelemetryMetrics.Temperatures | TelemetryMetrics.CpuFanRpm | TelemetryMetrics.GpuFanRpm | TelemetryMetrics.DisplayAdapter | TelemetryMetrics.BatteryPower;
+    public const TelemetryMetrics MetricsWindowMetrics = TelemetryMetrics.CpuPower | TelemetryMetrics.CpuPowerLimit
+        | TelemetryMetrics.CpuThrottleReasons | TelemetryMetrics.GpuPower | TelemetryMetrics.GpuPowerLimit
+        | TelemetryMetrics.GpuThrottleReasons;
 
     public static TelemetryMetrics RequestedMetrics
     {
@@ -263,7 +267,8 @@ public static class TelemetryCoordinator
                 var demand = (TelemetryDemand)_demandMask;
                 var metrics = _overlayActive ? TelemetryMetrics.FrameRate : TelemetryMetrics.None;
                 if (demand.HasFlag(TelemetryDemand.MainWindow)) metrics |= MainWindowMetrics;
-                if (demand.HasFlag(TelemetryDemand.MetricsWindow)) metrics |= TelemetryMetrics.BatteryPower;
+                if (demand.HasFlag(TelemetryDemand.MetricsWindow)) metrics |= MetricsWindowMetrics;
+                if (demand.HasFlag(TelemetryDemand.BatteryWindow)) metrics |= TelemetryMetrics.BatteryPower;
                 if (demand.HasFlag(TelemetryDemand.Overlay)) metrics |= _overlayMetrics;
                 if (demand.HasFlag(TelemetryDemand.FanWindow))
                     metrics |= TelemetryMetrics.Temperatures | TelemetryMetrics.CpuFanRpm | TelemetryMetrics.GpuFanRpm;
@@ -338,7 +343,7 @@ public static class TelemetryCoordinator
     }
 
     public static bool HasActiveDemand => Volatile.Read(ref _demandMask) != 0 || _overlayActive;
-    public static bool HasUiDemand => _overlayActive || (Volatile.Read(ref _demandMask) & (int)(TelemetryDemand.MainWindow | TelemetryDemand.Overlay | TelemetryDemand.FanWindow | TelemetryDemand.MetricsWindow)) != 0;
+    public static bool HasUiDemand => _overlayActive || (Volatile.Read(ref _demandMask) & (int)(TelemetryDemand.MainWindow | TelemetryDemand.Overlay | TelemetryDemand.FanWindow | TelemetryDemand.MetricsWindow | TelemetryDemand.BatteryWindow)) != 0;
     public static bool HasFanOnlyDemand => HasActiveDemand && !HasUiDemand;
     public static TelemetryDemand ActiveDemand => (TelemetryDemand)Volatile.Read(ref _demandMask);
 

@@ -1867,19 +1867,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>AC Adaptör</value>
   </data>
   <data name="Power_Source_UsbC_Watts" xml:space="preserve">
-    <value>USB-C · {0} W</value>
-  </data>
-  <data name="Power_Source_Tooltip_UsbC_Watts" xml:space="preserve">
-    <value>Anlaşılan USB-C PD sözleşmesi ({0} W). Anlık tüketim değildir.</value>
-  </data>
-  <data name="Power_Source_Tooltip_UsbC" xml:space="preserve">
-    <value>USB-C güç aktarımı etkin. Anlaşılan sözleşme kullanılamıyor.</value>
-  </data>
-  <data name="Power_Source_Tooltip_AcAdapter" xml:space="preserve">
-    <value>AC adaptör bağlı. Donanım yazılımı watt etiketi kullanılamıyor.</value>
-  </data>
-  <data name="Power_Source_Tooltip_Battery" xml:space="preserve">
-    <value>Pil ile çalışıyor.</value>
+    <value>USB-C ({0} W)</value>
   </data>
   <data name="Diag_Label_ActivePowerSource" xml:space="preserve">
     <value>Etkin Güç Kaynağı</value>
@@ -1954,4 +1942,36 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="AdapterPreset_ConfirmRatedAdapter" xml:space="preserve">
     <value>Bu ön ayarı uygulamadan önce bağlı AC adaptörünün en az {0} W anma gücüne sahip olduğunu doğrulayın.</value>
   </data>
+  <data name="Hide_When_Another_Window_Is_Focused" xml:space="preserve"><value>Başka pencere odaklandığında gizle</value></data>
+  <data name="Windows_Power_Mode" xml:space="preserve"><value>Windows güç modu</value></data>
+  <data name="Windows_Power_Efficiency" xml:space="preserve"><value>En iyi güç verimliliği</value></data>
+  <data name="Windows_Power_Performance" xml:space="preserve"><value>En iyi performans</value></data>
+  <data name="Windows_Power_Unchanged" xml:space="preserve"><value>Değiştirme</value></data>
+  <data name="Battery_Live_Information" xml:space="preserve"><value>Canlı pil bilgileri</value></data>
+  <data name="Battery_Information" xml:space="preserve"><value>Pil bilgileri</value></data>
+  <data name="Battery_Wear" xml:space="preserve"><value>Pil yıpranması</value></data>
+  <data name="Battery_Design_Capacity" xml:space="preserve"><value>Tasarım kapasitesi</value></data>
+  <data name="Battery_Full_Charge_Capacity" xml:space="preserve"><value>Tam şarj kapasitesi</value></data>
+  <data name="Battery_Charge" xml:space="preserve"><value>Şarj</value></data>
+  <data name="Battery_Remaining_Energy" xml:space="preserve"><value>Kalan enerji</value></data>
+  <data name="Battery_State" xml:space="preserve"><value>Durum</value></data>
+  <data name="Battery_Voltage" xml:space="preserve"><value>Voltaj</value></data>
+  <data name="Battery_Current" xml:space="preserve"><value>Akım</value></data>
+  <data name="Battery_Runtime" xml:space="preserve"><value>Tahmini kalan süre</value></data>
+  <data name="Battery_Manufacturer" xml:space="preserve"><value>Üretici</value></data>
+  <data name="Battery_Model" xml:space="preserve"><value>Model</value></data>
+  <data name="Battery_Chemistry" xml:space="preserve"><value>Kimya</value></data>
+  <data name="Metrics_Live_Power" xml:space="preserve"><value>Canlı güç</value></data>
+  <data name="Metrics_Throttled_By" xml:space="preserve"><value>Sınırlama nedeni</value></data>
+  <data name="Metrics_No_Active_Limit" xml:space="preserve"><value>Etkin sınır yok</value></data>
+  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>GPU boşta</value></data>
+  <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Kritik sıcaklık</value></data>
+  <data name="Metrics_Power_Brake" xml:space="preserve"><value>Güç freni</value></data>
+  <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Donanım yavaşlatması</value></data>
+  <data name="Metrics_Other_Limit" xml:space="preserve"><value>Diğer</value></data>
+  <data name="Metrics_Clock_Limit" xml:space="preserve"><value>Frekans sınırı</value></data>
+  <data name="Metrics_Voltage_Limit" xml:space="preserve"><value>Voltaj sınırı</value></data>
+  <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>Bu yenileme hızı korunsun mu? Önceki hız 15 saniye sonra geri yüklenir.</value></data>
+  <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Geri al</value></data>
+  <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Koru</value></data>
 </root>

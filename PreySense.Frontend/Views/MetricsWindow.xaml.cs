@@ -53,6 +53,8 @@ public partial class MetricsWindow : Window
         }, (pending, latest) => { foreach (var entry in latest) pending[entry.Key] = entry.Value; return pending; });
 
         InitializeComponent();
+        IsVisibleChanged += (_, _) => UpdateLivePowerDemand();
+        StateChanged += (_, _) => UpdateLivePowerDemand();
         MaxWidth = Math.Max(420, SystemParameters.WorkArea.Width - 40);
         LoadSettings();
         BuildColumnSlots();
@@ -71,6 +73,7 @@ public partial class MetricsWindow : Window
         OverlayBridge.EnabledChanged += OnOverlayEnabledChanged;
         Closed += (_, _) =>
         {
+            SetLivePowerDemand(false);
             OverlayBridge.EnabledChanged -= OnOverlayEnabledChanged;
             _settingsWorker.StopAsync(drainPending: true).GetAwaiter().GetResult();
             try { ConfigurationService.Instance.Flush(); }

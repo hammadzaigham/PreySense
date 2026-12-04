@@ -87,6 +87,7 @@ The five user profiles are `Quiet`, `Eco`, `Balanced`, `Performance` and `Turbo`
 | `CpuBoostMode` | Windows PERFBOOSTMODE, 0–6. |
 | `CpuBoost` | Retained legacy on/off field; `CpuBoostMode` takes priority. |
 | `ApplyGpuLimits` | Whether this profile's GPU power limit should be applied. |
+| `WindowsPowerMode` | `Efficiency`, `Balanced`, `Performance`, `Unchanged`, or null for the Acer-mode default. |
 | `GpuPowerCapWatts` | Absolute GPU runtime power cap in whole watts. |
 | `GpuNominalPowerWatts` | Captured ERM4 per-mode GPU baseline wattage (or null). **Not measured draw.** |
 

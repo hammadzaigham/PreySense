@@ -27,9 +27,13 @@ namespace PreySense.Gpu
         uint SrType
     )
     {
-        public bool Matches(DdsDisplayMode mode) => IsSupported && KmdResponse == 0 && mode switch
+        public bool HasKnownSelection => IsSupported && (IsAutomatic || ActiveMux is DdsActiveMux.Optimus or DdsActiveMux.dGPU);
+
+        public bool Matches(DdsDisplayMode mode) => KmdResponse == 0 && ActiveMux != DdsActiveMux.Unknown && Selects(mode);
+
+        public bool Selects(DdsDisplayMode mode) => IsSupported && mode switch
         {
-            DdsDisplayMode.Automatic => IsAutomatic && ActiveMux != DdsActiveMux.Unknown,
+            DdsDisplayMode.Automatic => IsAutomatic,
             DdsDisplayMode.Optimus => !IsAutomatic && ActiveMux == DdsActiveMux.Optimus,
             DdsDisplayMode.NvidiaGpuOnly => !IsAutomatic && ActiveMux == DdsActiveMux.dGPU,
             _ => false

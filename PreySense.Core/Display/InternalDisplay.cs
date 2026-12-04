@@ -1,0 +1,190 @@
+using System.Runtime.InteropServices;
+
+namespace PreySense.Helpers;
+
+public static partial class DisplayManager
+{
+        private const uint QdcOnlyActivePaths = 0x2;
+        private const uint DisplayConfigDeviceInfoGetSourceName = 1;
+        private const int ErrorSuccess = 0;
+        private const int ErrorInsufficientBuffer = 122;
+        private const uint ExternalDisplayPort = 10;
+        private static string? _builtInPanelPath;
+        private static string? _cachedPanelGpuName;
+        private static int _displayTopologyRevision;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct Luid { public uint LowPart; public int HighPart; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DisplayConfigPathSourceInfo { public Luid AdapterId; public uint Id; public uint ModeInfoIdx; public uint StatusFlags; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DisplayConfigPathTargetInfo
+        {
+            public Luid AdapterId; public uint Id; public uint ModeInfoIdx; public uint OutputTechnology;
+            public uint Rotation; public uint Scaling; public uint RefreshNumerator; public uint RefreshDenominator;
+            public uint ScanLineOrdering; public int TargetAvailable; public uint StatusFlags;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DisplayConfigPathInfo { public DisplayConfigPathSourceInfo SourceInfo; public DisplayConfigPathTargetInfo TargetInfo; public uint Flags; }
+
+        [StructLayout(LayoutKind.Explicit, Size = 64)]
+        private struct DisplayConfigModeInfo { [FieldOffset(0)] public uint InfoType; }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DisplayConfigSourceDeviceName
+        {
+            public uint Type; public uint Size; public Luid AdapterId; public uint Id;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string ViewGdiDeviceName;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern int GetDisplayConfigBufferSizes(uint flags, out uint pathCount, out uint modeCount);
+
+        [DllImport("user32.dll")]
+        private static extern int QueryDisplayConfig(uint flags, ref uint pathCount, [Out] DisplayConfigPathInfo[] paths,
+            ref uint modeCount, [Out] DisplayConfigModeInfo[] modes, IntPtr currentTopologyId);
+
+        [DllImport("user32.dll")]
+        private static extern int DisplayConfigGetDeviceInfo(ref DisplayConfigSourceDeviceName request);
+
+        private const uint DisplayConfigDeviceInfoGetTargetName = 2;
+        private const uint DisplayConfigDeviceInfoGetTargetBaseType = 6;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DisplayConfigTargetDeviceName
+        {
+            public uint Type; public uint Size; public Luid AdapterId; public uint Id;
+            public uint Flags; public uint OutputTechnology; public ushort EdidManufactureId; public ushort EdidProductCodeId;
+            public uint ConnectorInstance;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string MonitorFriendlyDeviceName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string MonitorDevicePath;
+        }
+
+        [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
+        private static extern int DisplayConfigGetTargetName(ref DisplayConfigTargetDeviceName request);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DisplayConfigTargetBaseType
+        {
+            public uint Type;
+            public uint Size;
+            public Luid AdapterId;
+            public uint Id;
+            public uint OutputTechnology;
+        }
+
+        [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
+        private static extern int DisplayConfigGetTargetBaseType(ref DisplayConfigTargetBaseType request);
+
+        public static string? GetInternalDisplayGpuName()
+        {
+            int revision;
+            lock (PrimaryGpuNameGate)
+            {
+                if (_cachedPanelGpuName is not null) return _cachedPanelGpuName;
+                revision = _displayTopologyRevision;
+            }
+
+            string? gpu = QueryInternalDisplayGpuName();
+            lock (PrimaryGpuNameGate)
+            {
+                if (revision != _displayTopologyRevision) return null;
+                return _cachedPanelGpuName = gpu;
+            }
+        }
+
+        private static string? QueryInternalDisplayGpuName()
+        {
+            string? source = GetBuiltInPanelDeviceName();
+            if (source is null) return null;
+            for (uint index = 0; ; index++)
+            {
+                var device = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+                if (!EnumDisplayDevices(null, index, ref device, 0)) return null;
+                if (string.Equals(device.DeviceName, source, StringComparison.OrdinalIgnoreCase))
+                    return device.DeviceString?.Trim();
+            }
+        }
+
+        internal readonly record struct PanelRoute(string? Source, uint Technology, uint BaseTechnology, string? DevicePath);
+
+        internal static string? SelectInternalSource(IReadOnlyList<PanelRoute> routes, ref string? knownPanelPath)
+        {
+            var embedded = routes.Where(route => IsEmbedded(route.Technology) ||
+                (route.Technology == ExternalDisplayPort && IsEmbedded(route.BaseTechnology))).ToArray();
+            if (embedded.Length > 1)
+                return null;
+            if (embedded is [var panel] && !string.IsNullOrWhiteSpace(panel.DevicePath))
+                Volatile.Write(ref knownPanelPath, panel.DevicePath);
+
+            string? known = Volatile.Read(ref knownPanelPath);
+            var candidates = embedded.Length > 0 ? embedded : routes.Where(route =>
+                route.Technology == ExternalDisplayPort && known is not null &&
+                string.Equals(route.DevicePath, known, StringComparison.OrdinalIgnoreCase)).ToArray();
+            if (candidates is not [var candidate] || string.IsNullOrWhiteSpace(candidate.Source))
+                return null;
+
+            // A cloned source also drives another target. Changing it would affect both panels.
+            return routes.Count(route => string.Equals(route.Source, candidate.Source,
+                StringComparison.OrdinalIgnoreCase)) == 1 ? candidate.Source : null;
+        }
+
+        private static bool IsEmbedded(uint technology) => technology is 0x80000000u or 6u or 11u or 13u;
+
+        private static string? GetBuiltInPanelDeviceName()
+        {
+            for (int attempt = 0; attempt < 4; attempt++)
+            {
+                if (GetDisplayConfigBufferSizes(QdcOnlyActivePaths, out uint count, out uint modeCount) != ErrorSuccess)
+                    return null;
+                var paths = new DisplayConfigPathInfo[count];
+                var modes = new DisplayConfigModeInfo[modeCount];
+                int result = QueryDisplayConfig(QdcOnlyActivePaths, ref count, paths, ref modeCount, modes, IntPtr.Zero);
+                if (result == ErrorInsufficientBuffer)
+                    continue;
+                if (result != ErrorSuccess)
+                    return null;
+
+                var routes = new PanelRoute[count];
+                for (int i = 0; i < count; i++)
+                {
+                    var path = paths[i];
+                    var source = new DisplayConfigSourceDeviceName
+                    {
+                        Type = DisplayConfigDeviceInfoGetSourceName,
+                        Size = (uint)Marshal.SizeOf<DisplayConfigSourceDeviceName>(),
+                        AdapterId = path.SourceInfo.AdapterId,
+                        Id = path.SourceInfo.Id
+                    };
+                    // A failed source-name query can hide a clone of the same source.
+                    if (DisplayConfigGetDeviceInfo(ref source) != ErrorSuccess || string.IsNullOrEmpty(source.ViewGdiDeviceName))
+                        return null;
+
+                    uint technology = path.TargetInfo.OutputTechnology;
+                    var target = new DisplayConfigTargetDeviceName
+                    {
+                        Type = DisplayConfigDeviceInfoGetTargetName,
+                        Size = (uint)Marshal.SizeOf<DisplayConfigTargetDeviceName>(),
+                        AdapterId = path.TargetInfo.AdapterId,
+                        Id = path.TargetInfo.Id
+                    };
+                    var baseType = new DisplayConfigTargetBaseType
+                    {
+                        Type = DisplayConfigDeviceInfoGetTargetBaseType,
+                        Size = (uint)Marshal.SizeOf<DisplayConfigTargetBaseType>(),
+                        AdapterId = target.AdapterId,
+                        Id = target.Id
+                    };
+                    uint baseTechnology = technology == ExternalDisplayPort &&
+                        DisplayConfigGetTargetBaseType(ref baseType) == ErrorSuccess ? baseType.OutputTechnology : technology;
+                    routes[i] = new PanelRoute(source.ViewGdiDeviceName, technology, baseTechnology,
+                        DisplayConfigGetTargetName(ref target) == ErrorSuccess ? target.MonitorDevicePath : null);
+                }
+                return SelectInternalSource(routes, ref _builtInPanelPath);
+            }
+            return null;
+        }
+}

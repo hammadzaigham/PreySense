@@ -1,6 +1,8 @@
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using PreySense.Frontend.Controls;
+using PreySense.Mode;
 
 namespace PreySense.Frontend.Views
 {
@@ -29,6 +31,7 @@ namespace PreySense.Frontend.Views
                 if (DataContext is ViewModels.MainViewModel vm)
                     await vm.RefreshStartupPreferenceAsync();
             };
+            DataContextChanged += (_, _) => SyncPreferences();
             SyncPreferences();
         }
 
@@ -41,11 +44,53 @@ namespace PreySense.Frontend.Views
                 LanguageSelector.SelectedIndex = Services.LocalizationService.LanguageIndex;
                 SyncUpdateCheckFrequencySelection();
                 ApplyLocalizedUpdateLabels();
+                SyncWindowsPowerModes();
             }
             finally
             {
                 _syncingPreferences = false;
             }
+        }
+
+        private void SyncWindowsPowerModes()
+        {
+            var tuning = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Tuning;
+            string[] choices =
+            [
+                Loc("Windows_Power_Efficiency", "Best power efficiency"),
+                Loc("Balanced", "Balanced"),
+                Loc("Windows_Power_Performance", "Best performance"),
+                Loc("Windows_Power_Unchanged", "Don't change")
+            ];
+            foreach (var row in new[] { PowerModeEco, PowerModeQuiet, PowerModeBalanced, PowerModePerformance, PowerModeTurbo })
+            {
+                byte mode = Convert.ToByte((string)row.Tag, 16);
+                row.Visibility = DataContext is ViewModels.MainViewModel vm && !vm.IsModeSupported(mode)
+                    ? Visibility.Collapsed : Visibility.Visible;
+                row.ItemsSource = choices;
+                row.SelectedIndex = (int)WindowsPowerPolicy.Resolve(tuning, mode);
+            }
+        }
+
+        private async void WindowsPowerMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_syncingPreferences || sender is not SettingDropdownRow { Tag: string tag } ||
+                e.AddedItems.Count != 1)
+                return;
+            byte mode = Convert.ToByte(tag, 16);
+            if (e.AddedItems[0] is not string choice || sender is not SettingDropdownRow { ItemsSource: string[] choices })
+                return;
+            int index = Array.IndexOf(choices, choice);
+            if (index < 0)
+                return;
+            var selection = (WindowsPowerMode)index;
+            PreySense.Core.Configuration.ConfigurationService.Instance.Update(config =>
+            {
+                if (WindowsPowerPolicy.SettingsFor(config.Tuning, mode) is { } settings)
+                    settings.WindowsPowerMode = selection;
+            });
+            if (DataContext is ViewModels.MainViewModel vm)
+                await vm.ApplyWindowsPowerPolicyAsync(mode);
         }
 
         private void SyncUpdateCheckFrequencySelection()

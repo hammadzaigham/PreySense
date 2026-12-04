@@ -6,6 +6,7 @@ using CommunityToolkit.Mvvm.Input;
 using PreySense.Core.Driver;
 using PreySense.Core.Hardware;
 using PreySense.Core.Services;
+using PreySense.Frontend.Services;
 using PreySense.Frontend.Views;
 using PreySense.Mode;
 
@@ -479,6 +480,7 @@ namespace PreySense.Frontend.ViewModels
         internal async Task PrepareModeSwitchShutdownAsync()
         {
             _modeSwitchStopping = true;
+            CancelDeferredGpuPowerCap();
             CancelPendingModeSwitch();
             // Yield the dispatcher so a current apply can finish its UI continuation
             // and release the gate before hardware is disposed.
@@ -604,7 +606,12 @@ namespace PreySense.Frontend.ViewModels
             byte mode = ProfileManager.ResolveFallbackMode(requested, SupportedPowerModes, source);
             if (PeekPendingOrActiveMode() == mode &&
                 !(source == PowerSourceKind.Battery && _exclusiveGameSession?.IsActive == true))
+            {
+                _ = ApplyWindowsPowerPolicyAsync(mode);
+                if (_exclusiveGameSession?.IsActive != true)
+                    _ = ReconcileGpuPowerCapForSourceAsync(source, mode);
                 return;
+            }
 
             CancelPendingModeSwitch();
             _ = ApplySourceModeAsync(source, mode);
@@ -621,7 +628,10 @@ namespace PreySense.Frontend.ViewModels
                     if (_exclusiveGameSession.IsActive)
                     {
                         if (source != PowerSourceKind.Battery)
+                        {
+                            await ApplyWindowsPowerPolicyAsync(ActivePowerMode);
                             return false;
+                        }
                         bool restored = await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None);
                         if (!restored && IsModeAvailable(ActivePowerMode))
                             return false;
@@ -633,6 +643,15 @@ namespace PreySense.Frontend.ViewModels
             }
             catch (Exception ex) { AppLogger.Error($"Power source transition failed: {ex.Message}"); }
         }
+
+        internal Task ApplyWindowsPowerPolicyAsync(byte mode) => _hw is ProductionHardwareService
+            ? Task.Run(() =>
+            {
+                var source = _hw.GetPowerSource();
+                if (_hw.TryGetPowerMode(out byte current) && current == mode)
+                    PreySense.Core.Hardware.WindowsPowerModeService.ApplyForMode(mode, source);
+            })
+            : Task.CompletedTask;
 
         private void RememberSourceProfile(byte mode)
         {

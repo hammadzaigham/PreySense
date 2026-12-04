@@ -12,6 +12,21 @@ namespace PreySense.Tests;
 public class GpuDisplayStateTests
 {
     [TestMethod]
+    public void InternalDisplaySelectsOnlyQualifiedDisplayPortAliasesAndRejectsClones()
+    {
+        string? known = null;
+        const string internalPath = "known-laptop-panel";
+        const string externalPath = "external-monitor";
+        var external = new PreySense.Helpers.DisplayManager.PanelRoute("external", 10, 10, externalPath);
+        var mobileAlias = new PreySense.Helpers.DisplayManager.PanelRoute("panel", 10, 11, internalPath);
+        Assert.IsNull(PreySense.Helpers.DisplayManager.SelectInternalSource([external], ref known));
+        Assert.AreEqual("panel", PreySense.Helpers.DisplayManager.SelectInternalSource([external, mobileAlias], ref known));
+        Assert.AreEqual("panel", PreySense.Helpers.DisplayManager.SelectInternalSource([external, mobileAlias with { BaseTechnology = 10 }], ref known));
+        Assert.IsNull(PreySense.Helpers.DisplayManager.SelectInternalSource([mobileAlias, external with { Source = "panel" }], ref known));
+        Assert.IsNull(PreySense.Helpers.DisplayManager.SelectInternalSource([external with { BaseTechnology = 10 }], ref known));
+    }
+
+    [TestMethod]
     public void RefreshRatesUseCurrentResolutionAndDisplayFormat()
     {
         var current = new PreySense.Helpers.DisplayManager.DEVMODE

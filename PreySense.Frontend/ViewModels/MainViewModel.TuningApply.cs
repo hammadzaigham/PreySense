@@ -133,7 +133,7 @@ public partial class MainViewModel
             return new(false, "Acer did not confirm the requested mode before tuning.");
         return ExecuteRequestedTuning(new(mode,
             profile.CpuPl1Watts ?? 0, profile.CpuPl2Watts ?? 0, profile.TauSeconds ?? 0,
-            ApplyCpuLimits: applyCpuLimits, GpuPowerCapWatts: gpuPowerCap, ManageGpuPowerCap: gpuPowerCap.HasValue));
+            ApplyCpuLimits: applyCpuLimits, GpuPowerCapWatts: gpuPowerCap, ManageGpuPowerCap: true));
     }
 
     internal DriverTuningResult RestoreSavedPowerMode(byte mode)
@@ -152,6 +152,7 @@ public partial class MainViewModel
         if (_updatingTuningEnabled) return;
         if (!value)
         {
+            CancelDeferredGpuPowerCap();
             try
             {
                 ClearUserTuningProfilesKeepFactory();

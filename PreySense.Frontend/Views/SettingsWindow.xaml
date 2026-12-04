@@ -36,6 +36,10 @@
                                                       IsEnabled="{Binding CanChangeRunOnStartup}"
                                                       IsChecked="{Binding IsRunOnStartupEnabled, Mode=TwoWay}"
                                                       Command="{Binding ToggleRunOnStartupCommand}"/>
+                            <controls:SettingSwitchRow Title="{loc:Translate Hide_When_Another_Window_Is_Focused}"
+                                                      IsChecked="{Binding HideWhenInactive, Mode=OneWay}"
+                                                      InputAutomationId="Settings.HideWhenInactive"
+                                                      Command="{Binding ToggleHideWhenInactiveCommand}"/>
 
                             <controls:SettingDropdownRow x:Name="LanguageSelector"
                                                          Title="{loc:Translate Language}"
@@ -107,6 +111,29 @@
                                                          SelectedIndex="{Binding AcAvailableModeIndex, Mode=TwoWay}"
                                                          DropdownWidth="NaN"
                                                          DropdownMinWidth="200"/>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}">
+                        <StackPanel>
+                            <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}">
+                                <TextBlock Text="{loc:Translate Windows_Power_Mode}" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                            </Grid>
+                            <controls:SettingDropdownRow x:Name="PowerModeEco" Title="{loc:Translate Eco}" Tag="06"
+                                                         DropdownMinWidth="170" SelectionChanged="WindowsPowerMode_SelectionChanged"
+                                                         InputAutomationId="Settings.PowerMode.Eco"/>
+                            <controls:SettingDropdownRow x:Name="PowerModeQuiet" Title="{loc:Translate Quiet}" Tag="00"
+                                                         DropdownMinWidth="170" SelectionChanged="WindowsPowerMode_SelectionChanged"
+                                                         InputAutomationId="Settings.PowerMode.Quiet"/>
+                            <controls:SettingDropdownRow x:Name="PowerModeBalanced" Title="{loc:Translate Balanced}" Tag="01"
+                                                         DropdownMinWidth="170" SelectionChanged="WindowsPowerMode_SelectionChanged"
+                                                         InputAutomationId="Settings.PowerMode.Balanced"/>
+                            <controls:SettingDropdownRow x:Name="PowerModePerformance" Title="{loc:Translate Performance}" Tag="04"
+                                                         DropdownMinWidth="170" SelectionChanged="WindowsPowerMode_SelectionChanged"
+                                                         InputAutomationId="Settings.PowerMode.Performance"/>
+                            <controls:SettingDropdownRow x:Name="PowerModeTurbo" Title="{loc:Translate Turbo}" Tag="05"
+                                                         DropdownMinWidth="170" SelectionChanged="WindowsPowerMode_SelectionChanged"
+                                                         InputAutomationId="Settings.PowerMode.Turbo"/>
                         </StackPanel>
                     </Border>
 

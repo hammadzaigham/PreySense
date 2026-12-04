@@ -74,6 +74,61 @@ public class RefreshRateReadbackTests
         Assert.AreEqual("240 Hz", vm.SelectedRefreshRateOption);
     }
 
+    [TestMethod]
+    public async Task ManualPreviewCanRevertToTheActualPriorRate()
+    {
+        var hardware = new DisplayHardware { Rate = 60 };
+        var vm = Create(hardware);
+        await vm.PreviewRefreshRateAsync(120);
+        Assert.IsTrue(vm.HasPendingRefreshRate);
+        await vm.RevertRefreshRateAsync();
+        Assert.IsFalse(vm.HasPendingRefreshRate);
+        Assert.AreEqual("60 Hz", vm.SelectedRefreshRateOption);
+        CollectionAssert.AreEqual(new[] { 120, 60 }, hardware.Requests);
+    }
+
+    [TestMethod]
+    public async Task APreviewThatExpiresWithoutUserInputReverts()
+    {
+        var hardware = new DisplayHardware();
+        var vm = Create(hardware);
+        var completed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        vm.PropertyChanged += (_, change) =>
+        {
+            if (change.PropertyName == nameof(vm.HasPendingRefreshRate) && !vm.HasPendingRefreshRate)
+                completed.TrySetResult();
+        };
+        await vm.PreviewRefreshRateAsync(120, TimeSpan.Zero);
+        await completed.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.AreEqual(240, hardware.Rate);
+    }
+
+    [TestMethod]
+    public async Task KeepingPreviewLeavesTheNewRate()
+    {
+        var hardware = new DisplayHardware();
+        var vm = Create(hardware);
+        await vm.PreviewRefreshRateAsync(120);
+        vm.KeepRefreshRateCommand.Execute(null);
+        await vm.RevertRefreshRateAsync();
+        Assert.IsFalse(vm.HasPendingRefreshRate);
+        Assert.AreEqual(120, hardware.Rate);
+        CollectionAssert.AreEqual(new[] { 120 }, hardware.Requests);
+    }
+
+    [TestMethod]
+    public async Task GracefulQuitDrainsPreviewAndRejectsLaterRateChanges()
+    {
+        var hardware = new DisplayHardware();
+        var vm = Create(hardware);
+        await vm.PreviewRefreshRateAsync(120);
+        await vm.PrepareRefreshRateShutdownAsync();
+        await vm.PreviewRefreshRateAsync(60);
+        Assert.IsFalse(vm.HasPendingRefreshRate);
+        Assert.AreEqual(240, hardware.Rate);
+        CollectionAssert.AreEqual(new[] { 120, 240 }, hardware.Requests);
+    }
+
     private sealed class DisplayHardware : MockHardwareService, IHardwareService
     {
         public bool Accept = true, Change = true, Throw;

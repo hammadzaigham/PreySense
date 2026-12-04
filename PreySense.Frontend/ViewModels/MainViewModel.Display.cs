@@ -13,6 +13,16 @@ namespace PreySense.Frontend.ViewModels
     {
         // Display & Vision
         [ObservableProperty] private int _currentRefreshRate;
+        public bool HideWhenInactive =>
+            PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().General.HideWhenInactive;
+
+        [RelayCommand]
+        private void ToggleHideWhenInactive()
+        {
+            PreySense.Core.Configuration.ConfigurationService.Instance.Update(config =>
+                config.General.HideWhenInactive = !config.General.HideWhenInactive);
+            OnPropertyChanged(nameof(HideWhenInactive));
+        }
         [ObservableProperty] private bool _isAutoRefreshRateEnabled = false;
         [ObservableProperty] private bool _is60HzSupported = false;
         [ObservableProperty] private bool _is120HzSupported = false;
@@ -21,10 +31,14 @@ namespace PreySense.Frontend.ViewModels
 
         public ObservableCollection<string> AvailableRefreshRates { get; } = new();
         [ObservableProperty] private string? _selectedRefreshRateOption;
-        private bool _isUpdatingRefreshRateSelection = false;
 
         private readonly object _displaySettingsDebounceLock = new();
         private CancellationTokenSource? _displaySettingsDebounceCts;
+        private RefreshRatePreview? _refreshRatePreview;
+        private bool _refreshRateStopping;
+        [ObservableProperty] private bool _hasPendingRefreshRate;
+
+        private sealed record RefreshRatePreview(int Previous, int Applied);
 
 
         public bool Is240HzActive => CurrentRefreshRate == 240;
@@ -74,12 +88,11 @@ namespace PreySense.Frontend.ViewModels
             }
 
             int? powerState = _hw.GetNvidiaDisplayPowerState();
-            string? primaryGpu = PreySense.Helpers.DisplayManager.GetPrimaryDisplayGpuName();
-            bool primaryIsNvidia = !string.IsNullOrEmpty(primaryGpu) &&
-                                   primaryGpu.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase);
+            string? panelGpu = PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName();
+            bool panelIsNvidia = panelGpu?.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase) == true;
 
             // Display has returned to iGPU (dGPU sleeping in D2-D3 or primary display switched off NVIDIA).
-            if (powerState is >= 2 and <= 4 || (!string.IsNullOrEmpty(primaryGpu) && !primaryIsNvidia))
+            if (powerState is >= 2 and <= 4 || (!string.IsNullOrEmpty(panelGpu) && !panelIsNvidia))
             {
                 Volatile.Write(ref _awaitingDisplayReturnAfterGameExit, 0);
                 return false;
@@ -221,78 +234,69 @@ namespace PreySense.Frontend.ViewModels
 
             ApplyGpuDisplayState(result.biosDiscrete, result.dds, result.nvidiaDisabled);
 
-            if (result.supportedRates != null && result.supportedRates.Count > 0)
-            {
-                ApplyRefreshRateOptions(result.supportedRates, result.currentRate);
-            }
-            else
-            {
-                ApplyRefreshRateOptions(result.supportedRates, result.currentRate);
-            }
+            ApplyRefreshRateOptions(result.supportedRates, result.currentRate);
         }
 
         private void UpdateLiveRefreshRate(int hz)
         {
-            _isUpdatingRefreshRateSelection = true;
-            try
-            {
-                CurrentRefreshRate = hz;
-                string option = $"{hz} Hz";
-                if (!AvailableRefreshRates.Contains(option)) AvailableRefreshRates.Add(option);
-                SelectedRefreshRateOption = option;
-                NotifyRefreshRateChanged();
-            }
-            finally { _isUpdatingRefreshRateSelection = false; }
+            CurrentRefreshRate = hz;
+            string option = $"{hz} Hz";
+            if (!AvailableRefreshRates.Contains(option)) AvailableRefreshRates.Add(option);
+            SelectedRefreshRateOption = option;
+            NotifyRefreshRateChanged();
         }
 
         private void ApplyRefreshRateOptions(System.Collections.Generic.List<int>? supportedRates, int hwRate)
         {
-            try
+            if (supportedRates == null || supportedRates.Count == 0)
+                supportedRates = new System.Collections.Generic.List<int>();
+
+            CurrentRefreshRate = Math.Max(0, hwRate);
+
+            var orderedRates = supportedRates.Distinct().ToList();
+            if (CurrentRefreshRate > 0 && !orderedRates.Contains(CurrentRefreshRate))
+                orderedRates.Add(CurrentRefreshRate);
+            string[] nextRates = orderedRates.OrderByDescending(r => r).Select(r => $"{r} Hz").ToArray();
+            if (!AvailableRefreshRates.SequenceEqual(nextRates))
             {
-                if (supportedRates == null || supportedRates.Count == 0)
-                    supportedRates = new System.Collections.Generic.List<int>();
-
-                _isUpdatingRefreshRateSelection = true;
-                CurrentRefreshRate = Math.Max(0, hwRate);
-
-                var orderedRates = supportedRates.Distinct().ToList();
-                if (CurrentRefreshRate > 0 && !orderedRates.Contains(CurrentRefreshRate))
-                    orderedRates.Add(CurrentRefreshRate);
-                string[] nextRates = orderedRates.OrderByDescending(r => r).Select(r => $"{r} Hz").ToArray();
-                if (!AvailableRefreshRates.SequenceEqual(nextRates))
-                {
-                    AvailableRefreshRates.Clear();
-                    foreach (string rate in nextRates)
-                        AvailableRefreshRates.Add(rate);
-                }
-
-                Is60HzSupported = supportedRates.Contains(60);
-                Is120HzSupported = supportedRates.Contains(120);
-                Is240HzSupported = supportedRates.Contains(240);
-
-                SelectedRefreshRateOption = CurrentRefreshRate > 0 ? $"{CurrentRefreshRate} Hz" : "—";
-
-                NotifyRefreshRateChanged();
+                AvailableRefreshRates.Clear();
+                foreach (string rate in nextRates)
+                    AvailableRefreshRates.Add(rate);
             }
-            finally
-            {
-                _isUpdatingRefreshRateSelection = false;
-            }
+
+            Is60HzSupported = supportedRates.Contains(60);
+            Is120HzSupported = supportedRates.Contains(120);
+            Is240HzSupported = supportedRates.Contains(240);
+
+            SelectedRefreshRateOption = CurrentRefreshRate > 0 ? $"{CurrentRefreshRate} Hz" : "—";
+
+            NotifyRefreshRateChanged();
         }
 
-        partial void OnSelectedRefreshRateOptionChanged(string? value)
+        private (System.Collections.Generic.List<int> Rates, int Current) ReadRefreshAfterDdsSwitch(
+            int previousRate, bool autoRefresh, bool onAc)
         {
-            if (_isUpdatingRefreshRateSelection || string.IsNullOrWhiteSpace(value)) return;
-            string numStr = value.Replace("Hz", "").Trim();
-            if (int.TryParse(numStr, out int hz) && hz > 0)
+            var rates = _hw.GetSupportedRefreshRates();
+            int current = _hw.GetDisplayRefreshRate();
+            if (current > 0 && rates.Count > 0)
             {
-                _ = SetRefreshRateAsync(hz);
+                int desired = autoRefresh ? (onAc ? rates.Max() : 60) : previousRate;
+                if (desired != current && rates.Contains(desired))
+                {
+                    _hw.SetDisplayRefreshRate(desired);
+                    current = _hw.GetDisplayRefreshRate();
+                }
             }
+            return (rates, current);
         }
-
 
         [RelayCommand]
-        public async Task SetRefreshRateAsync(object? hzParam)
+        public Task SetRefreshRateAsync(object? hzParam) => ApplyRefreshRateAsync(hzParam, null);
+
+        internal Task PreviewRefreshRateAsync(object? hzParam, TimeSpan? timeout = null) =>
+            ApplyRefreshRateAsync(hzParam, timeout ?? TimeSpan.FromSeconds(15));
+
+        private async Task ApplyRefreshRateAsync(object? hzParam, TimeSpan? previewTimeout)
         {
             int hz = hzParam switch
             {
@@ -304,12 +308,16 @@ namespace PreySense.Frontend.ViewModels
             try
             {
                 using var hardwareLease = await PreySense.Core.Services.HardwareOperationGate.EnterDisplaySwitchAsync();
+                if (_disposed || _refreshRateStopping || HasPendingRefreshRate || Volatile.Read(ref _gpuSwitchInProgress) != 0) return;
                 var result = await Task.Run(() =>
                 {
-                    if (_hw.GetDisplayRefreshRate() == hz) return (applied: true, actual: hz);
+                    int previous = _hw.GetDisplayRefreshRate();
+                    if (previous == hz) return (applied: true, actual: hz, previous);
+                    if (previewTimeout.HasValue && previous <= 0)
+                        return (applied: false, actual: previous, previous);
                     bool applied = _hw.SetDisplayRefreshRate(hz);
                     int actual = _hw.GetDisplayRefreshRate();
-                    return (applied, actual);
+                    return (applied, actual, previous);
                 });
                 if (_disposed) return;
                 UpdateLiveRefreshRate(result.actual > 0 ? result.actual : CurrentRefreshRate);
@@ -318,11 +326,69 @@ namespace PreySense.Frontend.ViewModels
                     : result.actual != hz
                         ? $"{hz}Hz was not confirmed. Still at {CurrentRefreshRate}Hz."
                         : $"Display: {hz}Hz";
+                if (previewTimeout is { } timeout && result.previous > 0 && result.actual != result.previous &&
+                    (result.actual > 0 || result.applied))
+                {
+                    var preview = new RefreshRatePreview(result.previous, result.actual > 0 ? result.actual : hz);
+                    _refreshRatePreview = preview;
+                    HasPendingRefreshRate = true;
+                    _ = RevertRefreshRateAfterDelayAsync(preview, timeout);
+                }
             }
             catch (Exception ex)
             {
                 if (!_disposed) UpdateLiveRefreshRate(CurrentRefreshRate);
                 DiagnosticMessage = $"Could not change refresh rate: {ex.Message}";
+            }
+        }
+
+        private async Task RevertRefreshRateAfterDelayAsync(RefreshRatePreview preview, TimeSpan timeout)
+        {
+            await Task.Delay(timeout);
+            await RevertRefreshRateAsync(preview);
+        }
+
+        [RelayCommand]
+        private void KeepRefreshRate()
+        {
+            if (_refreshRatePreview is null) return;
+            _refreshRatePreview = null;
+            HasPendingRefreshRate = false;
+        }
+
+        [RelayCommand]
+        internal Task RevertRefreshRateAsync() => RevertRefreshRateAsync(_refreshRatePreview);
+
+        internal async Task PrepareRefreshRateShutdownAsync()
+        {
+            _refreshRateStopping = true;
+            using (await PreySense.Core.Services.HardwareOperationGate.EnterDisplaySwitchAsync()) { }
+            await RevertRefreshRateAsync();
+        }
+
+        private async Task RevertRefreshRateAsync(RefreshRatePreview? preview)
+        {
+            if (preview is null || !ReferenceEquals(preview, _refreshRatePreview)) return;
+            try
+            {
+                using var lease = await PreySense.Core.Services.HardwareOperationGate.EnterDisplaySwitchAsync();
+                if (_disposed || !ReferenceEquals(preview, _refreshRatePreview)) return;
+                _refreshRatePreview = null;
+                var result = await Task.Run(() =>
+                {
+                    int rate = _hw.GetDisplayRefreshRate();
+                    if (rate > 0 && rate != preview.Applied) return (rate, attempted: false);
+                    _hw.SetDisplayRefreshRate(preview.Previous);
+                    return (rate: _hw.GetDisplayRefreshRate(), attempted: true);
+                });
+                if (result.rate > 0) UpdateLiveRefreshRate(result.rate);
+                if (result.attempted && result.rate != preview.Previous)
+                    DiagnosticMessage = $"Could not restore {preview.Previous}Hz. Still at {CurrentRefreshRate}Hz.";
+            }
+            catch (Exception ex) { DiagnosticMessage = $"Could not restore the refresh rate: {ex.Message}"; }
+            finally
+            {
+                if (_refreshRatePreview is null) HasPendingRefreshRate = false;
             }
         }
 
@@ -348,17 +414,16 @@ namespace PreySense.Frontend.ViewModels
         {
             if (!IsAutoRefreshRateEnabled)
                 return;
-
-            int targetHz = onExternalPower ? HighestRefreshRate() : 60;
-            _ = SetRefreshRateAsync(targetHz);
+            _ = ApplyAutoRefreshAsync(onExternalPower);
         }
 
-        private int HighestRefreshRate()
+        private async Task ApplyAutoRefreshAsync(bool onExternalPower)
         {
-            return AvailableRefreshRates
-                .Select(r => int.TryParse(r.Replace("Hz", "", StringComparison.OrdinalIgnoreCase).Trim(), out int val) ? val : 0)
-                .DefaultIfEmpty(240)
-                .Max();
+            await RevertRefreshRateAsync();
+            if (!IsAutoRefreshRateEnabled || _disposed) return;
+            int highest = AvailableRefreshRates.Select(r => int.TryParse(r.Replace("Hz", "", StringComparison.OrdinalIgnoreCase).Trim(), out int val) ? val : 0)
+                .DefaultIfEmpty(0).Max();
+            await SetRefreshRateAsync(onExternalPower ? highest : 60);
         }
 
 

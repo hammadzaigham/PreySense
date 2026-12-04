@@ -320,9 +320,7 @@ namespace PreySense.Frontend.ViewModels
 
         // A firmware setting can be staged for the next boot. A known live
         // DDS selection takes precedence over it.
-        private static bool HasKnownDdsSelection(DdsStatus? dds) => dds is
-            { IsSupported: true, KmdResponse: 0, IsAutomatic: true } or
-            { IsSupported: true, KmdResponse: 0, ActiveMux: DdsActiveMux.Optimus or DdsActiveMux.dGPU };
+        private static bool HasKnownDdsSelection(DdsStatus? dds) => dds?.HasKnownSelection == true;
 
         private bool ReadFirmwareDiscrete()
         {
@@ -389,9 +387,9 @@ namespace PreySense.Frontend.ViewModels
             if (IsBiosDiscreteGpuActive) return;
             ActiveGpuMuxMode = status switch
             {
-                { IsSupported: true, KmdResponse: 0, IsAutomatic: true } => 1,
-                { IsSupported: true, KmdResponse: 0, ActiveMux: DdsActiveMux.dGPU } => 2,
-                { IsSupported: true, KmdResponse: 0, ActiveMux: DdsActiveMux.Optimus } => 0,
+                { IsSupported: true, IsAutomatic: true } => 1,
+                { IsSupported: true, ActiveMux: DdsActiveMux.dGPU } => 2,
+                { IsSupported: true, ActiveMux: DdsActiveMux.Optimus } => 0,
                 _ when _firmwareGpuMuxMode == AcerWmi.GpuMux.Automatic && IsDdsUnsupported(status) && !IsGpuIgpuOnlyActive => 1,
                 _ => -1
             };
@@ -423,6 +421,7 @@ namespace PreySense.Frontend.ViewModels
         {
             if (muxParam is string mode && mode == "igpu")
             {
+                await RevertRefreshRateAsync();
                 await ApplyIgpuOnlyAsync();
                 return;
             }
@@ -447,6 +446,8 @@ namespace PreySense.Frontend.ViewModels
                 DiagnosticMessage = targetCap.Reason ?? $"{GetGpuModeName(muxVal)} is unavailable.";
                 return;
             }
+
+            await RevertRefreshRateAsync();
 
             if (IsBiosDiscreteGpuActive)
             {
@@ -522,7 +523,7 @@ namespace PreySense.Frontend.ViewModels
                     DiagnosticMessage = "Select Auto and restart to leave firmware dGPU Only mode.";
                 return (false, false);
             }
-            if (current?.IsSupported != true || current.KmdResponse != 0)
+            if (!HasKnownDdsSelection(current))
             {
                 if (!restoringNvidia && IsDdsUnsupported(current) &&
                     _firmwareGpuMuxMode == AcerWmi.GpuMux.Automatic && muxVal == (int)DdsDisplayMode.Automatic)
@@ -547,7 +548,7 @@ namespace PreySense.Frontend.ViewModels
                 return (false, false);
             }
             var targetDdsMode = (DdsDisplayMode)muxVal;
-            if (current.Matches(targetDdsMode))
+            if (current!.Selects(targetDdsMode))
             {
                 // Auto may currently route through either GPU. Do not reset its MUX
                 // to the Optimus base or COMMIT an unchanged live driver preference.
@@ -575,6 +576,7 @@ namespace PreySense.Frontend.ViewModels
                     await _dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
                 }
                 if (_hw is ProductionHardwareService) await Task.Run(NvmlHelper.Shutdown);
+                int previousRate = await Task.Run(_hw.GetDisplayRefreshRate);
                 var (ok, msg, confirmed, blocked) = await SwitchDdsAndConfirmAsync(
                     targetDdsMode, GpuModeConfirmMaxAttempts, NvidiaRestorePollDelayMs);
                 ApplyDdsStatus(confirmed);
@@ -600,7 +602,9 @@ namespace PreySense.Frontend.ViewModels
                 if (persistPreference)
                     SaveGpuModePreference(muxVal);
                 DiagnosticMessage = $"GPU mode set to {GetGpuModeName(muxVal)}.";
-                var display = await Task.Run(() => (_hw.GetSupportedRefreshRates(), _hw.GetDisplayRefreshRate()));
+                bool autoRefresh = IsAutoRefreshRateEnabled;
+                bool onAc = IsAcConnected;
+                var display = await Task.Run(() => ReadRefreshAfterDdsSwitch(previousRate, autoRefresh, onAc));
                 ApplyRefreshRateOptions(display.Item1, display.Item2);
                 return (true, false);
             }
@@ -701,7 +705,8 @@ namespace PreySense.Frontend.ViewModels
                         await Task.Run(_hw.ReadNvidiaDisplayDisabled).ConfigureAwait(false) == true)
                         return;
 
-                    if (!readyStatus.Matches(targetDdsMode))
+                    int previousRate = await Task.Run(_hw.GetDisplayRefreshRate).ConfigureAwait(false);
+                    if (!readyStatus.Selects(targetDdsMode))
                     {
                         if (_hw is ProductionHardwareService) await Task.Run(NvmlHelper.Shutdown).ConfigureAwait(false);
                         var (ok, msg, confirmed, blocked) = await SwitchDdsAndConfirmAsync(
@@ -725,8 +730,10 @@ namespace PreySense.Frontend.ViewModels
                     {
                         try
                         {
-                            supportedRates = await Task.Run(_hw.GetSupportedRefreshRates).ConfigureAwait(false);
-                            currentRate = await Task.Run(_hw.GetDisplayRefreshRate).ConfigureAwait(false);
+                            bool autoRefresh = IsAutoRefreshRateEnabled;
+                            bool onAc = IsAcConnected;
+                            (supportedRates, currentRate) = await Task.Run(() =>
+                                ReadRefreshAfterDdsSwitch(previousRate, autoRefresh, onAc)).ConfigureAwait(false);
                         }
                         catch { }
                     }
@@ -848,7 +855,7 @@ namespace PreySense.Frontend.ViewModels
                 {
                     await _dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
                 }
-                if (current.dds?.Matches(DdsDisplayMode.Optimus) != true)
+                if (current.dds?.Selects(DdsDisplayMode.Optimus) != true)
                 {
                     var (success, message, confirmed, _) = await SwitchDdsAndConfirmAsync(DdsDisplayMode.Optimus, 20, 250);
                     if (!success)

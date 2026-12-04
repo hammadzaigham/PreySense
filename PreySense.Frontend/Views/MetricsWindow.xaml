@@ -6,7 +6,7 @@
         xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
         xmlns:services="clr-namespace:PreySense.Frontend.Services"
         mc:Ignorable="d"
-        Title="{loc:Translate AppTitle_Overlay}"
+        Title="{loc:Translate Metrics}"
         Width="520"
         MinWidth="460"
         SizeToContent="Height"
@@ -23,11 +23,51 @@
             </Grid.RowDefinitions>
 
             <!-- Title Bar -->
-            <controls:WindowTitleBar x:Name="MetricsTitleBar" Grid.Row="0" Title="{loc:Translate Overlay}"/>
+            <controls:WindowTitleBar x:Name="MetricsTitleBar" Grid.Row="0" Title="{loc:Translate Metrics}"/>
 
             <!-- Main Content -->
             <ScrollViewer x:Name="MetricsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="{StaticResource WindowContentMargin}">
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}">
+                        <StackPanel>
+                            <TextBlock Text="{loc:Translate Metrics_Live_Power}" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                            <Grid Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="14"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel>
+                                    <DockPanel>
+                                        <TextBlock Text="CPU" Style="{DynamicResource SettingLabelStyle}"/>
+                                        <TextBlock x:Name="LiveCpuWatts" Text="—" TextAlignment="Right" Style="{DynamicResource SettingValueStyle}"/>
+                                    </DockPanel>
+                                    <Grid x:Name="LiveCpuTrack" Margin="0,5,0,5" ClipToBounds="True" SizeChanged="LiveCpuTrack_SizeChanged">
+                                        <ProgressBar x:Name="LiveCpuBar" Height="6" Maximum="1" Foreground="{DynamicResource AccentBrush}"
+                                                     AutomationProperties.Name="CPU"/>
+                                        <Border x:Name="LiveCpuPl1Marker" Width="2" HorizontalAlignment="Left"
+                                                Background="{DynamicResource TextPrimaryBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
+                                    </Grid>
+                                    <TextBlock x:Name="LiveCpuLimits" Text="—" Style="{DynamicResource SettingLabelStyle}" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="LiveCpuReason" Text="—" Margin="0,3,0,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{DynamicResource FontSizeCaption}"
+                                               AutomationProperties.HelpText="{loc:Translate Metrics_Throttled_By}"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
+                                    <DockPanel>
+                                        <TextBlock Text="GPU" Style="{DynamicResource SettingLabelStyle}"/>
+                                        <TextBlock x:Name="LiveGpuWatts" Text="—" TextAlignment="Right" Style="{DynamicResource SettingValueStyle}"/>
+                                    </DockPanel>
+                                    <ProgressBar x:Name="LiveGpuBar" Height="6" Margin="0,5,0,5" Maximum="1" Foreground="{DynamicResource AccentBrush}"
+                                                 AutomationProperties.Name="GPU"/>
+                                    <TextBlock x:Name="LiveGpuLimit" Text="—" Style="{DynamicResource SettingLabelStyle}" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="LiveGpuReason" Text="—" Margin="0,3,0,0" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{DynamicResource FontSizeCaption}"
+                                               AutomationProperties.HelpText="{loc:Translate Metrics_Throttled_By}"/>
+                                </StackPanel>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
 
                     <!-- Master Toggle (always visible across both tabs) -->
                     <Border Style="{StaticResource OriginalSectionPanelStyle}">

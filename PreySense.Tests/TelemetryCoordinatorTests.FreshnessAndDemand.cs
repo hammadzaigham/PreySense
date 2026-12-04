@@ -11,6 +11,28 @@ namespace PreySense.Tests
     public partial class TelemetryCoordinatorTests
     {
         [TestMethod]
+        public void MetricsWindowOnlyAddsLivePowerDemandWhileOpen()
+        {
+            TelemetryCoordinator.SetDemand(TelemetryDemand.BatteryWindow, true);
+            try
+            {
+                Assert.AreEqual(TelemetryMetrics.BatteryPower, TelemetryCoordinator.RequestedMetrics);
+                TelemetryCoordinator.SetDemand(TelemetryDemand.MetricsWindow, true);
+                Assert.AreEqual(TelemetryMetrics.BatteryPower | TelemetryMetrics.CpuPower | TelemetryMetrics.CpuPowerLimit |
+                    TelemetryMetrics.CpuThrottleReasons | TelemetryMetrics.GpuPower | TelemetryMetrics.GpuPowerLimit |
+                    TelemetryMetrics.GpuThrottleReasons, TelemetryCoordinator.RequestedMetrics);
+                Assert.IsTrue(TelemetryCoordinator.HasUiDemand);
+                TelemetryCoordinator.SetDemand(TelemetryDemand.MetricsWindow, false);
+                Assert.AreEqual(TelemetryMetrics.BatteryPower, TelemetryCoordinator.RequestedMetrics);
+            }
+            finally
+            {
+                TelemetryCoordinator.SetDemand(TelemetryDemand.MetricsWindow, false);
+                TelemetryCoordinator.SetDemand(TelemetryDemand.BatteryWindow, false);
+            }
+        }
+
+        [TestMethod]
         public void InstrumentedReadCounts_MeasuresExactHardwareReads_AcrossAllVisibilityConditions()
         {
             long mockTicks = Stopwatch.Frequency * 100;

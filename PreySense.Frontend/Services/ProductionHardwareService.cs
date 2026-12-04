@@ -168,7 +168,7 @@ namespace PreySense.Frontend.Services
         int? ITelemetrySources.ReadCpuPackageTjMaxCelsius() => GetCyclePackageThermal().TjMaxC;
         int? ITelemetrySources.ReadCpuEffectiveThermalLimitCelsius() => GetCyclePackageThermal().EffectiveThermalLimitC;
         int? ITelemetrySources.ReadRamSpeed() => _memorySpeed.Value;
-        string? ITelemetrySources.ReadDisplayGpuName() => DisplayManager.GetPrimaryDisplayGpuName();
+        string? ITelemetrySources.ReadDisplayGpuName() => DisplayManager.GetInternalDisplayGpuName();
         BatteryPowerReading? ITelemetrySources.ReadBatteryPower() => _batteryPowerReader.Read();
         double? ITelemetrySources.ReadBatteryTemperatureC() =>
             PreySense.Core.Hardware.EcDiagnosticsReader.TryReadBatteryTemperatureC(PreySense.Core.Hardware.CpuDriverRuntime.Backend, GetSystemModelCached());
@@ -266,14 +266,29 @@ namespace PreySense.Frontend.Services
         {
             var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
             var controller = PreySense.Core.Hardware.CpuDriverRuntime.PowerLimits;
-            if (backend is null || controller is null || !backend.TryReadMchbar(out ulong mchbar))
+            if (backend is null || controller is null)
                 return default;
 
-            var snap = controller.ReadMmioPowerLimits(mchbar);
-            if (snap is not { Success: true })
-                return default;
+            var msr = controller.ReadMsrPowerLimits();
+            var mmio = backend.TryReadMchbar(out ulong mchbar) ? controller.ReadMmioPowerLimits(mchbar) : default;
+            return ResolveObservedCpuPowerLimits(msr, mmio);
+        }
 
-            return (snap.Pl1Watts > 0 ? snap.Pl1Watts : null, snap.Pl2Watts > 0 ? snap.Pl2Watts : null);
+        internal static (int? Pl1Watts, int? Pl2Watts) ResolveObservedCpuPowerLimits(
+            PreySense.Core.Hardware.CpuPowerLimitController.PowerLimitsSnapshot msr,
+            PreySense.Core.Hardware.CpuPowerLimitController.MmioPowerLimitsSnapshot mmio)
+        {
+            // The package evaluates MSR and MMIO limits separately. Display the tighter enabled
+            // threshold observed for each limit; platform, electrical and thermal limits are separate.
+            static int? Tightest(int first, bool useFirst, int second, bool useSecond)
+            {
+                int? a = useFirst && first > 0 ? first : null;
+                int? b = useSecond && second > 0 ? second : null;
+                return a.HasValue && b.HasValue ? Math.Min(a.Value, b.Value) : a ?? b;
+            }
+
+            return (Tightest(msr.Pl1Watts, msr.Success && msr.Pl1Enabled, mmio.Pl1Watts, mmio.Success && mmio.Pl1Enabled),
+                Tightest(msr.Pl2Watts, msr.Success && msr.Pl2Enabled, mmio.Pl2Watts, mmio.Success && mmio.Pl2Enabled));
         }
 
         (int? Percent, int? UsedMb) ITelemetrySources.ReadRamUsage()

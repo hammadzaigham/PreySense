@@ -726,6 +726,35 @@ public class OverlayAppearanceTests
     }
 
     [TestMethod]
+    public void CommonMetricValuesAndFpsKeepStableWidth()
+    {
+        using var overlay = new PaintableOverlay();
+        var flags = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance;
+        var type = typeof(HardwareOverlay);
+        type.GetField("_orientation", flags)!.SetValue(overlay, OverlayOrientation.Horizontal);
+        type.GetField("_columnCpu", flags)!.SetValue(overlay, new[] { "Temperature" });
+        type.GetField("_columnGpu", flags)!.SetValue(overlay, new[] { "None" });
+        type.GetField("_showFps", flags)!.SetValue(overlay, true);
+        type.GetField("_fpsPositiveSinceTick", flags)!.SetValue(overlay, Environment.TickCount64 - 5000);
+        var fps = type.GetField("_currentFps", flags)!;
+        float? oldTemperature = HardwareControl.cpuTemp;
+        try
+        {
+            HardwareControl.cpuTemp = 8;
+            fps.SetValue(overlay, 8);
+            int narrow = overlay.CalculateOverlaySize(100).Width;
+
+            HardwareControl.cpuTemp = 108;
+            fps.SetValue(overlay, 888);
+            Assert.AreEqual(narrow, overlay.CalculateOverlaySize(100).Width);
+
+            fps.SetValue(overlay, 1888);
+            Assert.IsGreaterThan(narrow, overlay.CalculateOverlaySize(100).Width);
+        }
+        finally { HardwareControl.cpuTemp = oldTemperature; }
+    }
+
+    [TestMethod]
     public void FpsDigitFourKeepsOverlappingStrokesFilled()
     {
         using var overlay = new PaintableOverlay();

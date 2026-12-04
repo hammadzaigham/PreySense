@@ -9,6 +9,10 @@ public partial class HardwareOverlay
     private (string Value, string Unit)[] _cachedCellTexts = [];
     private float[] _cachedCellValueWidths = [];
     private float[] _cachedCellUnitOffsets = [];
+    private readonly Dictionary<string, int> _metricWidthFloors = new(StringComparer.Ordinal);
+    private float _widthFloorScale;
+    private char _templateDigit;
+    private int _fpsWidthFloor;
 
     private float GetScale() => BaseScale * (_scalePercent / 100f);
 
@@ -53,6 +57,47 @@ public partial class HardwareOverlay
             return (cpu, false);
         string gpu = _columnGpu[slot];
         return (!string.IsNullOrEmpty(gpu) && gpu != "None") ? (gpu, true) : ("None", false);
+    }
+
+    private static (string Value, string Unit)? MetricWidthTemplate(string metric) => metric switch
+    {
+        "Usage" => ("000", "%"),
+        "Temperature" => ("000", "°C"),
+        "Clock" or "Effective Clock" => ("0000", "MHz"),
+        "Memory Speed" => ("00000", "MHz"),
+        "Voltage" => ("0.000", "v"),
+        "Power" or "Power Limit" => ("000.0", "W"),
+        "Memory" => ("00.0", "GB"),
+        "Fan Speed" => ("0000", "RPM"),
+        _ => null
+    };
+
+    private char FindWidestDigit(Graphics graphics, Font font)
+    {
+        char widest = '0';
+        float width = 0;
+        for (char digit = '0'; digit <= '9'; digit++)
+        {
+            float candidate = MeasureCachedTextWidth(graphics, digit.ToString(), font);
+            if (candidate > width)
+            {
+                widest = digit;
+                width = candidate;
+            }
+        }
+        return widest;
+    }
+
+    private int MetricWidthFloor(Graphics graphics, string metric)
+    {
+        if (_metricWidthFloors.TryGetValue(metric, out int width))
+            return width;
+        if (MetricWidthTemplate(metric) is not { } template)
+            return 0;
+
+        width = (int)Math.Ceiling(MeasureMetricWidth(graphics, (template.Value.Replace('0', _templateDigit), template.Unit), out _));
+        _metricWidthFloors[metric] = width;
+        return width;
     }
 
     private OverlayLayoutMetrics ComputeOverlayLayout(float sc)
@@ -112,7 +157,7 @@ public partial class HardwareOverlay
         {
             EnsureFpsGlyphs(_fpsBold!, sc);
             RectangleF glyphBounds = _cachedFpsBounds;
-            fpsColW = (int)Math.Ceiling(glyphBounds.Width) + S(sc, 8);
+            fpsColW = (int)Math.Ceiling(glyphBounds.Width);
             fpsContentH = (int)Math.Ceiling(glyphBounds.Height) + 2 * (padY + innerPadY);
         }
         int rowPanelH = padY * 2 + innerH;
@@ -155,6 +200,16 @@ public partial class HardwareOverlay
         lock (MeasureLock)
         {
             Graphics graphics = GetMeasureGraphics();
+            if (_widthFloorScale != sc)
+            {
+                _widthFloorScale = sc;
+                _metricWidthFloors.Clear();
+                _templateDigit = FindWidestDigit(graphics, _font!);
+                _fpsWidthFloor = (int)Math.Ceiling(MeasureCachedTextWidth(graphics, new string(FindWidestDigit(graphics, _fpsBold!), 3), _fpsBold!));
+            }
+            if (showFps)
+                fpsColW = Math.Max(fpsColW, _fpsWidthFloor) + S(sc, 8);
+
             int DeviceWidth(string device) => (int)Math.Ceiling(MeasureCachedTextWidth(graphics, device, _font!));
             int deviceWidth = _showHeaders ? Math.Max(DeviceWidth("CPU"), DeviceWidth("GPU")) : 0;
             if (_showHeaders && !verticalLayout && cells.Count > 0)
@@ -176,7 +231,7 @@ public partial class HardwareOverlay
                 _cachedCellTexts[i] = metricText;
                 _cachedCellValueWidths[i] = totalWidth;
                 _cachedCellUnitOffsets[i] = unitOffset;
-                int valueWidth = (int)Math.Ceiling(totalWidth);
+                int valueWidth = Math.Max(MetricWidthFloor(graphics, metric), (int)Math.Ceiling(totalWidth));
                 int contentWidth = Math.Max(valueWidth, verticalLayout && _showHeaders ? deviceWidth : 0);
                 valueWidths[cell.Col] = Math.Max(valueWidths[cell.Col], contentWidth);
             }

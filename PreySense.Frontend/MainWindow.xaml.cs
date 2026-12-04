@@ -2,6 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
+using System.Windows.Automation.Peers;
+using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using PreySense.Core.Services;
 using PreySense.Frontend.Services;
@@ -23,10 +26,56 @@ namespace PreySense.Frontend
         private ForegroundWindowEvents? _windowActivityEvents;
         private System.Windows.Interop.HwndSource? _hwndSource;
         private bool _sessionResourcesDisposed;
+        private string? _pickedRefreshRate;
+
+        private void RefreshRatePreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            var combo = (ComboBox)sender;
+            Key key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (combo.IsDropDownOpen)
+            {
+                if (key == Key.Enter) _pickedRefreshRate = combo.SelectedItem as string;
+                return;
+            }
+            if ((Keyboard.Modifiers & ModifierKeys.Alt) == 0 &&
+                key is Key.Up or Key.Down or Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown)
+                e.Handled = true;
+        }
+
+        private void RefreshRatePreviewMouseUp(object sender, MouseButtonEventArgs e)
+        {
+            var combo = (ComboBox)sender;
+            if (combo.IsDropDownOpen && e.OriginalSource is DependencyObject source &&
+                ItemsControl.ContainerFromElement(combo, source) is ComboBoxItem { Content: string rate })
+                _pickedRefreshRate = rate;
+        }
+
+        private void RefreshRateDropDownClosed(object sender, EventArgs e)
+        {
+            string? rate = _pickedRefreshRate;
+            _pickedRefreshRate = null;
+            ((ComboBox)sender).GetBindingExpression(ComboBox.SelectedItemProperty)?.UpdateTarget();
+            if (rate is not null && DataContext is MainViewModel vm && rate != vm.SelectedRefreshRateOption)
+                _ = vm.PreviewRefreshRateAsync(rate);
+        }
+
+        private void RefreshRateConfirmationVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (sender is TextBlock { IsVisible: true } message && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+                UIElementAutomationPeer.CreatePeerForElement(message)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+        }
 
         public MainWindow()
         {
             InitializeComponent();
+            PreviewKeyDown += (_, e) =>
+            {
+                if (e.Key == Key.Escape && !HasOpenPopup() && DataContext is MainViewModel { HasPendingRefreshRate: true } vm)
+                {
+                    e.Handled = true;
+                    _ = vm.RevertRefreshRateAsync();
+                }
+            };
             PreviewKeyDown += OnDashboardPreviewKeyDown;
             Activated += (_, _) => _visibilitySession.RecordForeground(true);
             IsVisibleChanged += (_, _) =>
@@ -44,8 +93,7 @@ namespace PreySense.Frontend
 
             _trayIconManager = new Services.TrayIconManager(
                 hWnd,
-                onToggle: ToggleDashboard,
-                onShow: () => ShowDashboard(DashboardShowReason.TrayMenuOpen),
+                onShow: () => ShowDashboard(DashboardShowReason.TrayActivation),
                 onQuit: QuitApplication);
             _hwndSource = System.Windows.Interop.HwndSource.FromHwnd(hWnd);
             _hwndSource?.AddHook(_trayIconManager.WndProc);
@@ -169,6 +217,7 @@ namespace PreySense.Frontend
                 {
                     if (DataContext is MainViewModel vm)
                     {
+                        await vm.PrepareRefreshRateShutdownAsync();
                         await vm.PrepareGameModeShutdownAsync();
                     }
                 }
@@ -222,6 +271,9 @@ namespace PreySense.Frontend
         {
             ShowToolWindow<Views.SettingsWindow>();
         }
+
+        private void BatteryDetails_Click(object sender, RoutedEventArgs e) =>
+            ShowToolWindow<Views.BatteryWindow>();
 
         private void ModeSettingsButton_Click(object sender, RoutedEventArgs e)
         {

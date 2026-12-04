@@ -15,6 +15,25 @@ namespace PreySense.Tests;
 public class BatteryPowerTelemetryTests
 {
     [TestMethod]
+    public void Aggregate_RetainsRemainingChargeAndVoltageWhenRateIsUnavailable()
+    {
+        var status = new BatteryDeviceStatus(BatteryPowerInterpreter.BatterySystemBattery, 0,
+            BatteryPowerInterpreter.BatteryUnknownRate, RemainingMwh: 30_000, VoltageMv: 15_000);
+        var reading = BatteryPowerInterpreter.Aggregate([status], new(true, false, 50, 3600));
+        Assert.IsNull(reading.PowerWatts);
+        Assert.AreEqual(30_000u, reading.RemainingMwh);
+        Assert.AreEqual(15_000u, reading.VoltageMv);
+        Assert.AreEqual(3600, reading.RuntimeSeconds);
+    }
+
+    [TestMethod]
+    public void BatteryDetails_ReportsMeasuredHealthWithoutClampingToDesignCapacity()
+    {
+        Assert.AreEqual(101d, new BatteryDetails(50_000, 50_500, 7, null, null, null).HealthPercent);
+        Assert.IsNull(new BatteryDetails(0, 50_500, null, null, null, null).HealthPercent);
+    }
+
+    [TestMethod]
     public void InterpretRate_PositiveRate_ReturnsChargingAndSignedWatts()
     {
         var reading = BatteryPowerInterpreter.InterpretRate(
@@ -142,7 +161,7 @@ public class BatteryPowerTelemetryTests
     }
 
     [TestMethod]
-    public void DemandDrivenCollection_ReadsBatteryPowerOnlyWhenDashboardOrMetricsWindowIsVisible()
+    public void DemandDrivenCollection_ReadsBatteryPowerOnlyForVisibleBatteryConsumers()
     {
         TelemetryCoordinator.Reset();
         var sources = new CountingTelemetrySources();
@@ -179,17 +198,27 @@ public class BatteryPowerTelemetryTests
             TelemetryCoordinator.Poll();
             Assert.AreEqual(1, sources.BatteryReadCount);
 
-            // MetricsWindow requests BatteryPower.
+            // Live power in Metrics uses CPU/GPU readings and leaves battery demand alone.
             TelemetryCoordinator.SetDemand(TelemetryDemand.MetricsWindow, true);
+            now += 2_000_000_000L;
+            TelemetryCoordinator.Poll();
+            Assert.AreEqual(1, sources.BatteryReadCount);
+
+            TelemetryCoordinator.SetDemand(TelemetryDemand.MetricsWindow, false);
+            now += 2_000_000_000L;
+            TelemetryCoordinator.Poll();
+            Assert.AreEqual(1, sources.BatteryReadCount);
+
+            TelemetryCoordinator.SetDemand(TelemetryDemand.BatteryWindow, true);
             now += 2_000_000_000L;
             TelemetryCoordinator.Poll();
             Assert.AreEqual(2, sources.BatteryReadCount);
 
-            // Closing MetricsWindow stops BatteryPower reads.
-            TelemetryCoordinator.SetDemand(TelemetryDemand.MetricsWindow, false);
+            TelemetryCoordinator.SetDemand(TelemetryDemand.BatteryWindow, false);
             now += 2_000_000_000L;
             TelemetryCoordinator.Poll();
             Assert.AreEqual(2, sources.BatteryReadCount);
+
         }
         finally
         {

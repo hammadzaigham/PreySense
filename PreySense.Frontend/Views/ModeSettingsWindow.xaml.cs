@@ -65,7 +65,7 @@ namespace PreySense.Frontend.Views
                 {
                     vm.PropertyChanged -= OnTuningVmPropertyChanged;
                     vm.PropertyChanged += OnTuningVmPropertyChanged;
-                    await vm.RefreshGpuPowerCapAsync();
+                    await vm.RefreshGpuPowerCapAsync(allowWake: true);
                     await vm.RefreshAdapterPowerLimitAsync();
                     if (IsLoaded)
                     {

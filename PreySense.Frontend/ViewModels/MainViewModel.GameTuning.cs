@@ -51,7 +51,7 @@ public partial class MainViewModel
         { status = LocalizationService.Get("The_saved_CPU_profile_cannot_be_restored"); return false; }
         plan = new(new(game.PowerMode, game.CpuPl1Watts ?? 0, game.CpuPl2Watts ?? 0, game.TauSeconds ?? 0,
                 ApplyCpuLimits: applyCpu,
-                GpuPowerCapWatts: gpuCap, ManageGpuPowerCap: true),
+                GpuPowerCapWatts: gpuCap, ManageGpuPowerCap: true, AllowGpuWake: gpuCap.HasValue),
             new(game.PowerMode, pl1, pl2, tau, ApplyCpuLimits: restoreCpu,
                 GpuPowerCapWatts: saved.GpuPowerCapWatts,
                 ManageGpuPowerCap: true),

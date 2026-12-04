@@ -41,6 +41,8 @@ public partial class MainViewModel
     private GpuPowerCapState? _ownedGpuPowerCap;
     private Task? _gpuPowerCapRefreshTask;
     private bool _hasKnownGpuPowerCapSupport;
+    private readonly object _deferredGpuPowerCapGate = new();
+    private CancellationTokenSource? _deferredGpuPowerCap;
 
     public GpuPowerLimitAvailability GetGpuPowerLimitAvailability(byte mode, bool hasSavedOverride = false)
     {
@@ -73,19 +75,19 @@ public partial class MainViewModel
     internal bool CanApplyGpuPowerLimitForPowerSource(PowerSourceKind source, byte mode) =>
         source != PowerSourceKind.Battery && mode != 0x06;
 
-    internal Task RefreshGpuPowerCapAsync()
+    internal Task RefreshGpuPowerCapAsync(bool allowWake = false)
     {
         if (_disposed) return Task.CompletedTask;
         if (_gpuPowerCapRefreshTask is { IsCompleted: false } inFlight)
             return inFlight;
 
-        var task = RefreshGpuPowerCapCoreAsync();
+        var task = RefreshGpuPowerCapCoreAsync(allowWake);
         _gpuPowerCapRefreshTask = task;
         NotifyGpuPowerCapAvailabilityChanged();
         return task;
     }
 
-    private async Task RefreshGpuPowerCapCoreAsync()
+    private async Task RefreshGpuPowerCapCoreAsync(bool allowWake)
     {
         try
         {
@@ -100,12 +102,13 @@ public partial class MainViewModel
                 {
                     if (_hw.ReadNvidiaDisplayDisabled() ?? nvidiaWasDisabled)
                         return null;
-                    return GpuPowerCap.Find().Read(allowWake: true);
+                    return GpuPowerCap.Find().Read(allowWake);
                 }
                 catch (Exception ex) { AppLogger.Log($"[GPU Power Cap] {ex.Message}"); return null; }
             });
             if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision)) return;
-            UpdateGpuPowerCapState(state);
+            if (state is not null || allowWake || IsGpuIgpuOnlyActive)
+                UpdateGpuPowerCapState(state);
         }
         finally
         {
@@ -166,42 +169,139 @@ public partial class MainViewModel
 
     private void ApplyModeGpuPowerCap(int? watts, bool allowWake) => ApplyModeGpuPowerCap(watts, ActivePowerMode, allowWake);
 
+    private async Task ReconcileGpuPowerCapForSourceAsync(PowerSourceKind source, byte mode)
+    {
+        if (!await TryEnterModeSwitchGateAsync()) return;
+        try
+        {
+            await Task.Run(() =>
+            {
+                if (_disposed || source != _currentPowerSource ||
+                    !_hw.TryGetPowerMode(out byte confirmed) || confirmed != mode)
+                    return;
+
+                int? watts = IsHardwareTuningEnabled && CanApplyGpuPowerLimitForPowerSource(source, mode)
+                    ? ProfileForMode((TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning, mode).GpuPowerCapWatts
+                    : null;
+                ApplyModeGpuPowerCap(watts, mode, allowWake: false);
+            });
+        }
+        catch (Exception ex) { AppLogger.Error($"[GPU Power Cap] Source transition failed: {ex.Message}"); }
+        finally { ExitModeSwitchGate(); }
+    }
+
     private void ApplyModeGpuPowerCap(int? watts, byte mode, bool allowWake)
     {
+        CancelDeferredGpuPowerCap();
         if (IsGpuIgpuOnlyActive || (watts is null && !HasActiveGpuPowerCap)) return;
-        if (!CanApplyGpuPowerLimitForPowerSource(_currentPowerSource, mode))
+        if (!CanApplyGpuPowerLimitForPowerSource(_currentPowerSource, mode) ||
+            (_hw is ProductionHardwareService && !CanApplyGpuPowerLimitForPowerSource(_hw.GetPowerSource(), mode)))
         {
-            if (watts is int)
+            if (watts.HasValue)
             {
-                AppLogger.Log($"[GPU Power Cap] Skipping GPU power limit write on {_currentPowerSource} (mode 0x{mode:X2}); saved override preserved.");
-                return;
+                if (!HasActiveGpuPowerCap) return;
+                watts = null;
             }
+            allowWake = false;
+        }
 
-            // Releasing an AC-acquired cap on battery: only attempt if dGPU is already awake, never wake dGPU.
-            try
-            {
-                GpuPowerCap.Find().Release(_ownedGpuPowerCap);
-                _ownedGpuPowerCap = null;
-            }
-            catch (Exception ex)
-            {
-                AppLogger.Log($"[GPU Power Cap] Release on battery skipped: {ex.Message}");
-            }
+        if (!allowWake && _hw.GetNvidiaDisplayPowerState() != 1)
+        {
+            QueueDeferredGpuPowerCap(watts, mode);
             return;
         }
 
+        try { ApplyOrReleaseGpuPowerCap(watts, allowWake); }
+        catch (Exception) when (!allowWake && _hw.GetNvidiaDisplayPowerState() != 1)
+        {
+            QueueDeferredGpuPowerCap(watts, mode);
+        }
+    }
+
+    private void ApplyOrReleaseGpuPowerCap(int? watts, bool allowWake)
+    {
         var controller = GpuPowerCap.Find();
         if (watts is int target)
         {
             _ownedGpuPowerCap = controller.Apply(target, PublishGpuPowerCapRange, _ownedGpuPowerCap, allowWake);
             PublishGpuPowerCapRange(_ownedGpuPowerCap);
         }
-        else
+        else if (_ownedGpuPowerCap is { } owned)
         {
-            controller.Release(_ownedGpuPowerCap, allowWake);
+            controller.Release(owned, allowWake);
             _ownedGpuPowerCap = null;
             try { PublishGpuPowerCapRange(controller.Read(allowWake)); }
             catch (Exception ex) { AppLogger.Log($"[GPU Power Cap] {ex.Message}"); }
+        }
+    }
+
+    private void QueueDeferredGpuPowerCap(int? watts, byte mode)
+    {
+        if (_hw is not ProductionHardwareService || _disposed || _modeSwitchStopping) return;
+        var pending = new CancellationTokenSource();
+        lock (_deferredGpuPowerCapGate)
+        {
+            _deferredGpuPowerCap?.Cancel();
+            _deferredGpuPowerCap = pending;
+        }
+        _ = Task.Run(() => RetryDeferredGpuPowerCapAsync(watts, mode, pending));
+    }
+
+    private void CancelDeferredGpuPowerCap()
+    {
+        // Uninitialized view models in focused tests cannot own deferred work.
+        if (_deferredGpuPowerCap is null) return;
+        lock (_deferredGpuPowerCapGate)
+        {
+            _deferredGpuPowerCap?.Cancel();
+            _deferredGpuPowerCap = null;
+        }
+    }
+
+    private async Task RetryDeferredGpuPowerCapAsync(int? watts, byte mode, CancellationTokenSource pending)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
+        try
+        {
+            while (await timer.WaitForNextTickAsync(pending.Token))
+            {
+                if (_disposed || _modeSwitchStopping || IsGpuIgpuOnlyActive ||
+                    (watts.HasValue && !CanApplyGpuPowerLimitForPowerSource(_currentPowerSource, mode)))
+                    return;
+                if (_hw.GetNvidiaDisplayPowerState() != 1) continue;
+                if (!await TryEnterModeSwitchGateAsync()) return;
+                try
+                {
+                    using var hardwareLease = await HardwareOperationGate.EnterGpuBaselineCaptureAsync();
+                    pending.Token.ThrowIfCancellationRequested();
+                    if (_disposed || _modeSwitchStopping || IsGpuIgpuOnlyActive) return;
+                    if (watts.HasValue)
+                    {
+                        if (!CanApplyGpuPowerLimitForPowerSource(_currentPowerSource, mode) ||
+                            !CanApplyGpuPowerLimitForPowerSource(_hw.GetPowerSource(), mode) ||
+                            !_hw.TryGetPowerMode(out byte confirmed) || confirmed != mode)
+                            return;
+                    }
+                    else if (!HasActiveGpuPowerCap) return;
+
+                    if (_hw.GetNvidiaDisplayPowerState() != 1) continue;
+                    try { ApplyOrReleaseGpuPowerCap(watts, allowWake: false); }
+                    catch (Exception) when (_hw.GetNvidiaDisplayPowerState() != 1) { continue; }
+                    return;
+                }
+                finally { ExitModeSwitchGate(); }
+            }
+        }
+        catch (OperationCanceledException) when (pending.IsCancellationRequested) { }
+        catch (Exception ex) { AppLogger.Error($"[GPU Power Cap] Deferred request failed: {ex.Message}"); }
+        finally
+        {
+            lock (_deferredGpuPowerCapGate)
+            {
+                if (ReferenceEquals(_deferredGpuPowerCap, pending))
+                    _deferredGpuPowerCap = null;
+                pending.Dispose();
+            }
         }
     }
 

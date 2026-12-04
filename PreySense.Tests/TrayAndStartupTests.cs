@@ -69,26 +69,19 @@ namespace PreySense.Tests
         }
 
         [TestMethod]
-        public void Test_TrayIconManager_MessageHandling_And_Dispose()
+        public void TrayActivationImmediatelyShowsTheDashboard()
         {
-            bool toggleCalled = false;
-            bool showCalled = false;
-            using var tray = new TrayIconManager(
-                IntPtr.Zero,
-                onToggle: () => toggleCalled = true,
-                onShow: () => showCalled = true,
-                onQuit: static () => { }
-            );
-
-            // Simulate double click message — always show, never toggle twice.
-            bool handled = false;
-            const int WM_TRAY_CALLBACK = 0x0400 + 2048;
-            const int WM_LBUTTONDBLCLK = 0x0203;
-
-            tray.WndProc(IntPtr.Zero, WM_TRAY_CALLBACK, IntPtr.Zero, (IntPtr)WM_LBUTTONDBLCLK, ref handled);
-            Assert.IsTrue(handled, "Double-click message must be handled");
-            Assert.IsTrue(showCalled, "onShow callback must be invoked on double-click");
-            Assert.IsFalse(toggleCalled, "Double-click must not also fire the single-click toggle");
+            int shows = 0;
+            using var tray = new TrayIconManager(IntPtr.Zero, () => shows++, static () => { });
+            foreach (int notification in new[] { 0x0202, 0x0203, 0x0400, 0x0401 })
+            {
+                int previous = shows;
+                bool handled = false;
+                var packedEvent = (IntPtr)(notification | (7 << 16));
+                tray.WndProc(IntPtr.Zero, TrayIconManager.WM_TRAY_CALLBACK, IntPtr.Zero, packedEvent, ref handled);
+                Assert.IsTrue(handled);
+                Assert.AreEqual(previous + 1, shows);
+            }
         }
 
         [TestMethod]
@@ -143,7 +136,8 @@ namespace PreySense.Tests
             Assert.Contains("IsApplicationForeground(foreground)", cs);
             Assert.Contains("processId == (uint)Environment.ProcessId", cs);
             Assert.Contains("preySenseForeground == true", cs);
-            Assert.Contains("ToggleDashboard", cs);
+            Assert.Contains("onPredatorSensePressed: ToggleAppVisibility", main);
+            Assert.Contains("onShow: () => ShowDashboard", main);
             Assert.Contains("HideDashboard", cs);
             Assert.Contains("ShowDashboard", cs);
             Assert.Contains("ToggleQuickGaming", cs);

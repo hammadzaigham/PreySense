@@ -94,6 +94,8 @@ namespace PreySense.Core.Configuration
 
     public sealed class ModeTuningConfig
     {
+        public PreySense.Mode.WindowsPowerMode? WindowsPowerMode { get; set; }
+
         /// <summary>Preserves unrecognized settings when a newer file is edited by this build.</summary>
         [JsonExtensionData]
         public Dictionary<string, System.Text.Json.JsonElement>? AdditionalSettings { get; set; }

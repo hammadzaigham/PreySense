@@ -77,7 +77,7 @@ public partial class QuickGamingWindow : Window
                     ProfileEnabledSwitch.Focus();
                 if (_viewModel.GpuPowerCapState is null)
                 {
-                    await _viewModel.RefreshGpuPowerCapAsync();
+                    await _viewModel.RefreshGpuPowerCapAsync(allowWake: true);
                     if (!_closed)
                         RefreshTuning();
                 }

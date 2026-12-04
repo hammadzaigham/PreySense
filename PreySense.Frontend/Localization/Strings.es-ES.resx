@@ -1867,19 +1867,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Adaptador CA</value>
   </data>
   <data name="Power_Source_UsbC_Watts" xml:space="preserve">
-    <value>USB-C · {0} W</value>
-  </data>
-  <data name="Power_Source_Tooltip_UsbC_Watts" xml:space="preserve">
-    <value>Contrato USB-C PD negociado ({0} W). No es consumo instantáneo.</value>
-  </data>
-  <data name="Power_Source_Tooltip_UsbC" xml:space="preserve">
-    <value>Alimentación USB-C activa. Contrato negociado no disponible.</value>
-  </data>
-  <data name="Power_Source_Tooltip_AcAdapter" xml:space="preserve">
-    <value>Adaptador CA conectado. Etiqueta de vatios del firmware no disponible.</value>
-  </data>
-  <data name="Power_Source_Tooltip_Battery" xml:space="preserve">
-    <value>Funcionando con batería.</value>
+    <value>USB-C ({0} W)</value>
   </data>
   <data name="Diag_Label_ActivePowerSource" xml:space="preserve">
     <value>Fuente de alimentación activa</value>
@@ -1954,4 +1942,36 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="AdapterPreset_ConfirmRatedAdapter" xml:space="preserve">
     <value>Confirma que el adaptador de CA conectado tiene una potencia nominal de al menos {0} W antes de aplicar este ajuste.</value>
   </data>
+  <data name="Hide_When_Another_Window_Is_Focused" xml:space="preserve"><value>Ocultar al enfocar otra ventana</value></data>
+  <data name="Windows_Power_Mode" xml:space="preserve"><value>Modo de energía de Windows</value></data>
+  <data name="Windows_Power_Efficiency" xml:space="preserve"><value>Máxima eficiencia energética</value></data>
+  <data name="Windows_Power_Performance" xml:space="preserve"><value>Máximo rendimiento</value></data>
+  <data name="Windows_Power_Unchanged" xml:space="preserve"><value>No cambiar</value></data>
+  <data name="Battery_Live_Information" xml:space="preserve"><value>Información de batería en directo</value></data>
+  <data name="Battery_Information" xml:space="preserve"><value>Información de la batería</value></data>
+  <data name="Battery_Wear" xml:space="preserve"><value>Desgaste de la batería</value></data>
+  <data name="Battery_Design_Capacity" xml:space="preserve"><value>Capacidad de diseño</value></data>
+  <data name="Battery_Full_Charge_Capacity" xml:space="preserve"><value>Capacidad de carga completa</value></data>
+  <data name="Battery_Charge" xml:space="preserve"><value>Carga</value></data>
+  <data name="Battery_Remaining_Energy" xml:space="preserve"><value>Energía restante</value></data>
+  <data name="Battery_State" xml:space="preserve"><value>Estado</value></data>
+  <data name="Battery_Voltage" xml:space="preserve"><value>Voltaje</value></data>
+  <data name="Battery_Current" xml:space="preserve"><value>Corriente</value></data>
+  <data name="Battery_Runtime" xml:space="preserve"><value>Tiempo restante estimado</value></data>
+  <data name="Battery_Manufacturer" xml:space="preserve"><value>Fabricante</value></data>
+  <data name="Battery_Model" xml:space="preserve"><value>Modelo</value></data>
+  <data name="Battery_Chemistry" xml:space="preserve"><value>Química</value></data>
+  <data name="Metrics_Live_Power" xml:space="preserve"><value>Potencia en directo</value></data>
+  <data name="Metrics_Throttled_By" xml:space="preserve"><value>Motivo del límite</value></data>
+  <data name="Metrics_No_Active_Limit" xml:space="preserve"><value>Sin límite activo</value></data>
+  <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>GPU inactiva</value></data>
+  <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Temperatura crítica</value></data>
+  <data name="Metrics_Power_Brake" xml:space="preserve"><value>Freno de potencia</value></data>
+  <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Ralentización de hardware</value></data>
+  <data name="Metrics_Other_Limit" xml:space="preserve"><value>Otro</value></data>
+  <data name="Metrics_Clock_Limit" xml:space="preserve"><value>Límite de frecuencia</value></data>
+  <data name="Metrics_Voltage_Limit" xml:space="preserve"><value>Límite de voltaje</value></data>
+  <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>¿Mantener esta frecuencia de actualización? Se restaurará la anterior después de 15 segundos.</value></data>
+  <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Revertir</value></data>
+  <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Mantener</value></data>
 </root>

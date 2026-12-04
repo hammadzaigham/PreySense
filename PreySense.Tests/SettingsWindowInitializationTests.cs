@@ -67,6 +67,18 @@ public class SettingsWindowInitializationTests
                     try
                     {
                         Assert.AreEqual("Settings.Window", System.Windows.Automation.AutomationProperties.GetAutomationId(window));
+                        var ecoPolicy = (SettingDropdownRow)window.FindName("PowerModeEco");
+                        CollectionAssert.AreEqual(
+                            new[] { "Best power efficiency", "Balanced", "Best performance", "Don't change" },
+                            ((IEnumerable<string>)ecoPolicy.ItemsSource).ToArray());
+                        var battery = new BatteryWindow();
+                        try
+                        {
+                            Assert.AreEqual("Battery.Window", AutomationProperties.GetAutomationId(battery));
+                            Assert.AreEqual(Visibility.Collapsed,
+                                ((FrameworkElement)battery.FindName("LiveSection")).Visibility);
+                        }
+                        finally { battery.Close(); }
                         Assert.AreEqual("Update.Window", System.Windows.Automation.AutomationProperties.GetAutomationId(updateWindow));
                         Assert.IsNull(window.FindName("AutoCheckUpdatesSwitch"));
                         var updateButton = (System.Windows.Controls.Button)window.FindName("BtnCheckUpdates");

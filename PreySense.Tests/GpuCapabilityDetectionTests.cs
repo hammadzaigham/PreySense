@@ -203,6 +203,24 @@ public class GpuCapabilityDetectionTests
     }
 
     [TestMethod]
+    public void KnownSelectionWithPreviousDriverErrorKeepsDdsControlsUsable()
+    {
+        var caps = GpuModeCapabilityEvaluator.Evaluate(
+            isPending: false,
+            isSwitchInProgress: false,
+            isBiosDiscreteActive: false,
+            isBiosMuxSupported: true,
+            isDdsAvailable: true,
+            ddsStatus: new DdsStatus(true, true, DdsActiveMux.Optimus, 9, 0),
+            wasDdsSupported: true,
+            nvidiaDisplayDisabled: false);
+
+        Assert.AreEqual(GpuModeAvailability.Supported, caps.Optimus.Availability);
+        Assert.AreEqual(GpuModeAvailability.Supported, caps.AdvancedOptimus.Availability);
+        Assert.AreEqual(9u, caps.DdsKmdResponse);
+    }
+
+    [TestMethod]
     public void Evaluate_BiosDiscreteActive_EnablesAutoAndDgpuOnly_DisablesHybridModes()
     {
         var caps = GpuModeCapabilityEvaluator.Evaluate(

@@ -271,19 +271,44 @@
                         Padding="12,4"
                         FontSize="{DynamicResource FontSizeTile}"
                         ItemsSource="{Binding AvailableRefreshRates}"
-                        SelectedItem="{Binding SelectedRefreshRateOption, Mode=TwoWay}"/>
+                        SelectedItem="{Binding SelectedRefreshRateOption, Mode=OneWay}"
+                        PreviewKeyDown="RefreshRatePreviewKeyDown"
+                        PreviewMouseLeftButtonUp="RefreshRatePreviewMouseUp"
+                        DropDownClosed="RefreshRateDropDownClosed"/>
             </Grid>
+            <StackPanel Margin="0,8,0,0" Visibility="{Binding HasPendingRefreshRate, Converter={StaticResource BoolToVis}}">
+              <TextBlock Text="{loc:Translate Display_RefreshRateConfirmation}" TextWrapping="Wrap" IsVisibleChanged="RefreshRateConfirmationVisibilityChanged"
+                         AutomationProperties.LiveSetting="Polite" Foreground="{DynamicResource TextMutedBrush}"/>
+              <WrapPanel HorizontalAlignment="Right" Margin="0,6,0,0">
+                <Button Style="{StaticResource WindowFooterButtonStyle}" Margin="0,0,6,0"
+                        Content="{loc:Translate Display_RevertRefreshRate}" Command="{Binding RevertRefreshRateCommand}"/>
+                <Button Style="{StaticResource WindowFooterButtonStyle}"
+                        Content="{loc:Translate Display_KeepRefreshRate}" Command="{Binding KeepRefreshRateCommand}"/>
+              </WrapPanel>
+            </StackPanel>
           </StackPanel>
         </Border>
-        <Border x:Name="BatteryTelemetryCard" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0"
-                ToolTip="{Binding BatteryPowerSourceTooltip}"
-                ToolTipService.IsEnabled="{Binding HasBatteryPowerSourceTooltip}">
+        <Button Click="BatteryDetails_Click" Cursor="Hand" Background="Transparent"
+                AutomationProperties.AutomationId="Dashboard.BatteryDetails"
+                AutomationProperties.Name="{loc:Translate Battery_Information}"
+                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
+          <Button.Template>
+            <ControlTemplate TargetType="Button">
+              <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+            </ControlTemplate>
+          </Button.Template>
+          <Border x:Name="BatteryTelemetryCard" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
           <StackPanel>
             <Grid Margin="0" MinHeight="20">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
+              <controls:ThemedIcon Grid.Column="2" Data="{StaticResource Lucide.ChevronRight}"
+                                   Width="14" Height="14" Margin="7,0,0,0" VerticalAlignment="Center"
+                                   Foreground="{DynamicResource TextMutedBrush}"/>
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <controls:ThemedIcon Width="15" Height="15" Margin="0,0,7,0" VerticalAlignment="Center">
                   <controls:ThemedIcon.Style>
@@ -412,7 +437,8 @@
               </TextBlock>
             </Grid>
           </StackPanel>
-        </Border>
+          </Border>
+        </Button>
       </StackPanel>
       </ScrollViewer>
       <Border Grid.Row="3" Style="{DynamicResource WindowFooterSurfaceStyle}" Margin="14,8,14,14" Padding="8,12">

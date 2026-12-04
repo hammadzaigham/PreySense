@@ -12,16 +12,11 @@ namespace PreySense.Frontend;
 
 public partial class MainWindow
 {
-    private DateTime _lastAutoDismissUtc = DateTime.MinValue;
-    private bool _absorbNextTrayToggle;
     private bool _visibilityHooksAttached;
-    private const int TrayToggleAbsorbMs = 280;
 
     public enum DashboardShowReason
     {
-        TrayToggle,
-        TrayMenuOpen,
-        TrayDoubleClick,
+        TrayActivation,
         Hotkey,
         ManualLaunch,
         SecondInstance
@@ -31,30 +26,6 @@ public partial class MainWindow
     public void ShowDashboard(DashboardShowReason reason = DashboardShowReason.ManualLaunch)
     {
         RunOnUi(() => ShowDashboardCore(reason));
-    }
-
-    public void ToggleDashboard()
-    {
-        RunOnUi(() =>
-        {
-            if (_isExplicitExit) return;
-            if (_absorbNextTrayToggle &&
-                (DateTime.UtcNow - _lastAutoDismissUtc).TotalMilliseconds < TrayToggleAbsorbMs)
-            {
-                _absorbNextTrayToggle = false;
-                return;
-            }
-            _absorbNextTrayToggle = false;
-
-            if (!_visibilitySession.IsHidden && IsVisible && !AutoHideScope.IsSuppressed
-                && IsDashboardForeground())
-            {
-                HideDashboard();
-                return;
-            }
-
-            ShowDashboardCore(DashboardShowReason.TrayToggle);
-        });
     }
 
     public void ToggleAppVisibility() =>
@@ -73,6 +44,8 @@ public partial class MainWindow
     private void ShowDashboardCore(DashboardShowReason reason)
     {
         if (_isExplicitExit) return;
+        if (reason == DashboardShowReason.TrayActivation && _visibilitySession.IsOpening && IsVisible)
+            return;
         _flyoutCoordinator.PrepareShowGroupA(() => DismissQuickGaming(instant: true, restoreFocus: false));
 
         // Already visible and idle — activate only; do not replay entrance animation.
@@ -329,10 +302,14 @@ public partial class MainWindow
                 _visibilitySession.RecordForeground(true);
                 return;
             }
+            if (preySenseForeground == false &&
+                !PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().General.HideWhenInactive)
+            {
+                Topmost = false;
+                return;
+            }
             if (!_visibilitySession.ShouldAutoHide(dashboardRevision, preySenseForeground))
                 return;
-            _lastAutoDismissUtc = DateTime.UtcNow;
-            _absorbNextTrayToggle = true;
             HideDashboard();
         });
     }

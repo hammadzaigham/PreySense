@@ -88,6 +88,11 @@
     "General": {
       "type": "object",
       "properties": {
+        "HideWhenInactive": {
+          "type": "boolean",
+          "default": true,
+          "description": "Hide the dashboard when another application receives focus."
+        },
         "SkippedUpdateVersion": { "type": ["string", "null"] },
         "Language": {
           "type": "string",
@@ -628,6 +633,10 @@
     "ModeTuning": {
       "type": "object",
       "properties": {
+        "WindowsPowerMode": {
+          "enum": ["Efficiency", "Balanced", "Performance", "Unchanged", null],
+          "description": "Windows power mode for this Acer mode. Null uses the Acer-mode default."
+        },
         "CpuPl1Watts": {
           "type": [
             "integer",
