@@ -30,3 +30,9 @@ On a Predator PHN16S-71 (BIOS V1.28), a bounded read-only run used Windows' cach
 | PCF V2 Bank 5 GET only, after the separate D3 re-arm | Success. The next sample showed D0, 77 ms after the GET started. The adapter returned to D3 approximately 11 seconds later. |
 
 The first PCF read-only Bank 5 GET and the current NVML qualification path each demonstrated a wake on this host. PCF SET and clear were excluded. Both rely on fresh range and Bank 5 readback verification, so these results support waiting for natural D0 when applying an automatic saved cap. They do not qualify a new transport or extend the result to other GPU or firmware families.
+
+### Awake baseline and D3cold write limit
+
+Using the production qualification read with the adapter already in D0, the PHN16S-71's GeForce RTX 5070 Ti Laptop GPU (driver 621.47) reported an original Bank 5 value of 0 mW and a direct NVML range of 5–180 W. Under elevation, the transport reported that PCF V2 Type 4 Bank 5 runtime control was ready. This was a read-only qualification check.
+
+The Windows power property reports D3 without distinguishing D3hot from D3cold. The existing firmware VGAF evidence identifies the platform's GPU-active state but does not independently measure main-rail power during this experiment. The production writer also requires fresh bounds and Bank 5 verification, and the read-only experiment observed that the requisite Bank 5 GET wakes this GPU. No SET or CLEAR ran. The original policy was never changed. [Windows device low-power states](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/device-sleeping-states)
