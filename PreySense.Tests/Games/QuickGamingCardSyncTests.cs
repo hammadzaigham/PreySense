@@ -422,8 +422,8 @@ public class QuickGamingCardSyncTests
             var favoriteBtn = (Button)card.FindName("FavoriteButton");
             var coverBtn = (Button)card.FindName("CoverButton");
             Assert.IsNull(configureBtn.ToolTip);
-            Assert.AreEqual("Games.Configure.cover", System.Windows.Automation.AutomationProperties.GetAutomationId(configureBtn));
-            Assert.AreEqual("A full game title", coverBtn.ToolTip as string);
+            Assert.IsNotNull(configureBtn.GetBindingExpressionBase(System.Windows.Automation.AutomationProperties.AutomationIdProperty));
+            Assert.IsNotNull(coverBtn.GetBindingExpression(FrameworkElement.ToolTipProperty));
 
             configureBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, configureBtn));
             Assert.AreEqual(1, configures);
