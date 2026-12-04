@@ -256,11 +256,16 @@
     "Fans": {
       "type": "object",
       "properties": {
-        "UseSlider": {
-          "type": "boolean",
-          "default": false,
-          "description": "Whether manual fan control uses a boost slider instead of a temperature curve."
+        "CustomMethod": {
+          "type": "integer",
+          "enum": [0, 1],
+          "default": 0,
+          "description": "0 = Software Custom, 1 = Firmware Custom."
         },
+        "InterpolationMode": { "type": ["integer", "null"], "enum": [0, 1, null] },
+        "HysteresisCelsius": { "type": "integer", "minimum": 0 },
+        "DecreaseDelaySeconds": { "type": "integer", "minimum": 0 },
+        "FirmwareLinkedTargets": { "type": "boolean" },
         "CoolBoostEnabled": {
           "type": ["boolean", "null"],
           "default": null,
@@ -702,43 +707,61 @@
           ],
           "title": "Control Mode"
         },
-        "InterpolationMode": {
-          "type": "integer",
-          "enum": [
-            0,
-            1
-          ],
-          "default": 1,
-          "title": "Interpolation Mode",
-          "description": "0 = Stepped (preserved for migrated legacy curves), 1 = Linear (piecewise linear interpolation)."
+        "WmiCpuBoostPercent": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+        "WmiGpuBoostPercent": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+        "SoftwareCoolingPoints": {
+          "description": "Canonical Software curve. CPU and GPU temperatures must each increase strictly across points. Use shared percentages throughout or paired RPM targets throughout. Null or omission uses factory-derived defaults. RPM bounds depend on qualified hardware.",
+          "oneOf": [
+            { "type": "null" },
+            { "type": "array", "minItems": 1, "maxItems": 127, "items": { "$ref": "#/definitions/SoftwarePercentPoint" } },
+            { "type": "array", "minItems": 1, "maxItems": 127, "items": { "$ref": "#/definitions/SoftwareRpmPoint" } }
+          ]
         },
-        "ManualCpuBoostPercent": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 100,
-          "default": 0,
-          "title": "Manual CPU Boost Percent"
+        "UnifiedNativePoints": { "type": ["array", "null"], "items": { "$ref": "#/definitions/FanPoint" } },
+        "NativeLeadInPercent": { "type": "integer", "minimum": 0, "maximum": 100 },
+        "NativeHysteresisCelsius": { "type": "integer", "minimum": 0 },
+        "NativeTransitionCounter": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "NativeFilterEnabled": { "type": "boolean" },
+        "NativeStages": {
+          "type": ["array", "null"],
+          "items": { "$ref": "#/definitions/NativeFanStage" },
+          "description": "Firmware Custom stage records. Record count, editable fields, and RPM limits are governed by the qualified hardware layout."
         },
-        "ManualGpuBoostPercent": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 100,
-          "default": 0,
-          "title": "Manual GPU Boost Percent"
-        },
-        "CpuPoints": { "type": ["array", "null"], "maxItems": 12, "items": { "$ref": "#/definitions/FanPoint" } },
-        "GpuPoints": { "type": ["array", "null"], "maxItems": 12, "items": { "$ref": "#/definitions/FanPoint" } },
-        "Stages": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 12,
-          "items": {
-            "$ref": "#/definitions/FanStage"
-          },
-          "title": "Stages",
-          "description": "Only reachable stages are stored, including the final plateau; 127 disables that sensor transition."
-        }
+        "NativeCustomCpuCeilingRpm": { "type": ["integer", "null"], "minimum": 0, "maximum": 65535 },
+        "NativeCustomGpuCeilingRpm": { "type": ["integer", "null"], "minimum": 0, "maximum": 65535 }
       }
+    },
+    "SoftwareCoolingPoint": {
+      "type": "object",
+      "required": ["CpuTempC", "GpuTempC"],
+      "properties": {
+        "CpuTempC": { "type": "integer", "minimum": 0, "maximum": 126 },
+        "GpuTempC": { "type": "integer", "minimum": 0, "maximum": 126 },
+        "CoolingPercent": { "type": "integer", "minimum": 0, "maximum": 100, "default": 0 }
+      }
+    },
+    "SoftwarePercentPoint": {
+      "allOf": [
+        { "$ref": "#/definitions/SoftwareCoolingPoint" },
+        {
+          "properties": {
+            "CpuTargetRpm": { "type": "null" },
+            "GpuTargetRpm": { "type": "null" }
+          }
+        }
+      ]
+    },
+    "SoftwareRpmPoint": {
+      "allOf": [
+        { "$ref": "#/definitions/SoftwareCoolingPoint" },
+        {
+          "required": ["CpuTargetRpm", "GpuTargetRpm"],
+          "properties": {
+            "CpuTargetRpm": { "type": "integer", "minimum": 0, "maximum": 65535 },
+            "GpuTargetRpm": { "type": "integer", "minimum": 0, "maximum": 65535 }
+          }
+        }
+      ]
     },
     "FanPoint": {
       "type": "object",
@@ -748,33 +771,17 @@
         "TargetRpm": { "type": ["integer", "null"], "minimum": 0, "maximum": 65535 }
       }
     },
-    "FanStage": {
+    "NativeFanStage": {
       "type": "object",
       "properties": {
-        "CpuTempC": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 127,
-          "title": "CPU temperature threshold (°C)"
-        },
-        "GpuTempC": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 127,
-          "title": "GPU temperature threshold (°C)"
-        },
-        "CpuBoostPercent": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 100,
-          "title": "CPU Boost Percent"
-        },
-        "GpuBoostPercent": {
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 100,
-          "title": "GPU Boost Percent"
-        }
+        "CpuRiseC": { "type": "integer", "minimum": 0, "maximum": 127 },
+        "CpuFallC": { "type": "integer", "minimum": 0, "maximum": 127 },
+        "GpuRiseC": { "type": "integer", "minimum": 0, "maximum": 127 },
+        "GpuFallC": { "type": "integer", "minimum": 0, "maximum": 127 },
+        "CpuTargetRpm": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "GpuTargetRpm": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "TransitionCounter": { "type": "integer", "minimum": 0, "maximum": 255 },
+        "FilterEnabled": { "type": "boolean" }
       }
     },
     "DeviceLighting": {
