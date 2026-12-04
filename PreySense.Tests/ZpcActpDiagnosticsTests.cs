@@ -497,7 +497,7 @@ public class ZpcActpDiagnosticsTests
         Assert.IsTrue(report.BatteryAc?.BarrelAdapterPresetWritable);
         Assert.AreEqual(230, report.BatteryAc?.EcActpPowerClassWatts);
         string markdown = HardwareDiagnosticsService.FormatMarkdownReport(report);
-        StringAssert.Contains(markdown, "| Barrel ACTP Preset Writable | Yes (Barrel ACTP preset may be applied) |");
+        StringAssert.Contains(markdown, "| Barrel ACTP Preset Writable | Yes (Verify the ACTP register and applicable barrel charger staging.) |");
         StringAssert.Contains(markdown, "| EC ACTP Class / Fw Barrel Label (0x012E boot/policy; not live ACTP) | 230 W (0x08) / 230 W |");
     }
 }

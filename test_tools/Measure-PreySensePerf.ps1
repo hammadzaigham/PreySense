@@ -53,7 +53,7 @@ $logicalCpus = [Environment]::ProcessorCount
 function Write-CleanConfig {
     param([bool]$OverlayEnabled = $false)
     $cfg = @{
-        SchemaVersion = 3
+        SchemaVersion = 4
         General = @{
             Theme = "Dark"
             AutoCheckUpdates = $false
@@ -73,7 +73,11 @@ function Stop-AnyPreySense {
     $procs = @(Get-Process -Name PreySense -ErrorAction SilentlyContinue)
     if ($procs.Count -gt 0) {
         $procs | Stop-Process -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 800
+        for ($i = 0; $i -lt 25; $i++) {
+            if (@(Get-Process -Name PreySense -ErrorAction SilentlyContinue).Count -eq 0) { break }
+            Start-Sleep -Milliseconds 200
+        }
+        Start-Sleep -Milliseconds 400
     }
 }
 
@@ -218,8 +222,8 @@ try {
     Write-CleanConfig -OverlayEnabled:$false
 
     Write-Host "[*] Launching staged PreySense.exe --minimized (Tray-only)..." -ForegroundColor Green
-    $appProc = Start-Process -FilePath $stagedExe -ArgumentList "--minimized" -WorkingDirectory $stagingDir -PassThru
-    $appPid = $appProc.Id
+    $appPid = [PreySense.TestTools.WindowHelper]::LaunchOnInteractiveDesktop($stagedExe, "--minimized")
+    $appProc = Get-Process -Id $appPid -ErrorAction Stop
 
     # 1. Tray-only (60s after startup settle)
     $results.Add((Measure-Scenario -Name "Tray-only" -TargetPid $appPid -OverlayState "Disabled" -Settle $SettleSeconds -Notes "Cold start with --minimized"))
@@ -286,8 +290,8 @@ try {
     Stop-AnyPreySense
     Write-CleanConfig -OverlayEnabled:$true
     Write-Host "[*] Launching staged PreySense.exe --minimized with Native Overlay enabled..." -ForegroundColor Green
-    $overlayProc = Start-Process -FilePath $stagedExe -ArgumentList "--minimized" -WorkingDirectory $stagingDir -PassThru
-    $overlayPid = $overlayProc.Id
+    $overlayPid = [PreySense.TestTools.WindowHelper]::LaunchOnInteractiveDesktop($stagedExe, "--minimized")
+    $overlayProc = Get-Process -Id $overlayPid -ErrorAction Stop
     $results.Add((Measure-Scenario -Name "Native Overlay enabled (tray)" -TargetPid $overlayPid -OverlayState "Enabled" -Settle $SettleSeconds -Notes "Overlay.Enabled=true, FPS+CPU+GPU metrics"))
 
     Stop-AnyPreySense

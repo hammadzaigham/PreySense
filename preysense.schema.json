@@ -62,6 +62,7 @@
               "ApplyCpuBoost": { "type": "boolean", "default": false },
               "CpuBoostMode": { "type": ["integer", "null"], "minimum": 0, "maximum": 6 },
               "FanMode": { "type": "integer", "enum": [0, 1, 2], "default": 0, "description": "Auto (0), Max (1), or the existing custom fan profile for the selected power mode (2)." },
+              "ApplyFanOverride": { "type": "boolean", "default": false },
               "IsFavorite": { "type": "boolean", "default": false },
               "DateAddedUtc": { "type": ["string", "null"], "format": "date-time" },
               "LastPlayedUtc": { "type": ["string", "null"], "format": "date-time" },
@@ -97,7 +98,7 @@
           "type": ["string", "null"],
           "enum": ["Dark", "Light", "Glass", "Charcoal", "Graphite", "Midnight", "Predator", "Nord", "Mocha", null],
           "title": "Theme",
-          "description": "Built-in application appearance. Dark is true black (default). Charcoal is an optional darker-gray palette. Glass uses Windows 11 Desktop Acrylic."
+          "description": "Built-in application appearance. Graphite is the default palette. Dark is true black. Charcoal is an optional darker-gray palette. Glass uses Windows 11 Desktop Acrylic."
         },
         "HardwareTuningEnabled": {
           "type": "boolean",

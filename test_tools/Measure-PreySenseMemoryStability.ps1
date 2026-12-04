@@ -42,7 +42,7 @@ $stagedConfig = Join-Path $stagingDir "preysense.json"
 Copy-Item -Path $resolvedExe -Destination $stagedExe -Force
 
 @{
-    SchemaVersion = 3
+    SchemaVersion = 4
     General = @{ Theme = "Dark"; AutoCheckUpdates = $false; HardwareTuningEnabled = $false }
     Overlay = @{ Enabled = $false; ShowFps = $true; ShowCpuMetrics = $true; ShowGpuMetrics = $true }
 } | ConvertTo-Json -Depth 6 | Set-Content -Path $stagedConfig -Encoding UTF8
@@ -116,8 +116,8 @@ $cycleTargets = @('Settings', 'Tuning', 'Lighting', 'Games', 'Fans')
 try {
     Stop-AnyPreySense
     Write-Host "[*] Launching isolated publish/release/PreySense.exe --minimized..." -ForegroundColor Green
-    $appProc = Start-Process -FilePath $stagedExe -ArgumentList "--minimized" -WorkingDirectory $stagingDir -PassThru
-    $appPid = $appProc.Id
+    $appPid = [PreySense.TestTools.WindowHelper]::LaunchOnInteractiveDesktop($stagedExe, "--minimized")
+    $appProc = Get-Process -Id $appPid -ErrorAction Stop
     Start-Sleep -Seconds 5
 
     $measurements.Add((Sample-ProcessResources -Label "Baseline (Tray-only)" -TargetPid $appPid))

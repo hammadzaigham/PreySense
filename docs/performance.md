@@ -22,48 +22,60 @@ Both scripts stage an isolated copy of the executable under `%TEMP%` with a clea
 6. Query per-process GPU with `\GPU Engine(*pid_<PID>_*)\Utilization Percentage` only.
 7. Include a window open/close churn pass (`Settings`, `Tuning`, `Lighting`, `Games`, `Fans`) and confirm idle CPU returns near zero after demand drops.
 
-## Latest verified results (2026-12-01)
+## Latest verified results (2026-12-03)
 
-**Host:** Windows elevated session, 24 logical processors (`git rev-parse HEAD`: `79a537a8683327af5bdae7e93810c2aed0b144b6`)  
-**Primary binary under test:** `publish\optimized\PreySense.exe` (`3,620,887` bytes)  
-**SHA256:** `0CFAA70AEA9FD0423C750D52C5F553C61DFBA767E2FF9E525206C9E837985A47`  
-**Suite:** `dotnet test PreySense.slnx -c Release` → **949 passed, 1 skipped** (`Hardware_ReadMsrAndMmio_MatchesPhysicalState`), **0 failed** (950 total)
+**Host:** Windows 11 elevated session, 24 logical processors (`codex/v3.3.5-integration`, `candidate2` / final v3.3.5 source)  
+**Suite:** `dotnet test PreySense.slnx -c Release --blame-hang-timeout 15s` → **1,502 passed, 28 skipped** (opt-in hardware tests), **0 failed** (1,530 total)
 
-### Scenario samples (`Measure-PreySensePerf.ps1`, 60 s/scenario, 10 s settle)
+### Matched tray-idle comparison (`Compare-MatchedTrayIdle.ps1`, 12 s settle + 30 s sample)
 
-| Scenario | CPU total avg / peak (%) | CPU 1-core avg / peak (%) | GPU avg / peak (%) | Private MB avg / peak | Threads avg / max | Handles avg / max | GDI / USER | Overlay |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| Tray-only (`--minimized`) | 0.00 / 0.06 | 0.03 / 1.54 | n/a* | 91.10 / 93.82 | 23.8 / 31 | 692.6 / 708 | 39 / 32 | Off |
-| Dashboard visible | 0.05 / 0.32 | 1.29 / 7.68 | 0.00 / 0.00 | 99.70 / 106.06 | 27.3 / 30 | 846.5 / 883 | 79 / 74 | Off |
-| Settings open | 0.02 / 0.10 | 0.61 / 2.30 | 0.00 / 0.00 | 105.72 / 120.27 | 27.3 / 30 | 867.9 / 873 | 89 / 82 | Off |
-| Dashboard + Settings + Lighting + Games | 0.02 / 0.10 | 0.51 / 2.30 | 0.00 / 0.00 | 122.73 / 124.23 | 26.8 / 30 | 879.2 / 885 | 111 / 94 | Off |
-| Post-30× churn (`30/30 ok`, windows closed) | 0.03 / 0.19 | 0.74 / 4.64 | 0.00 / 0.00 | 146.43 / 151.87 | 26.0 / 29 | 868.5 / 880 | 83 / 78 | Off |
-| Overlay on (tray, FPS+CPU+GPU) | 0.04 / 0.22 | 0.89 / 5.38 | 0.00 / 0.00 | 101.17 / 108.93 | 25.7 / 32 | 705.7 / 725 | 44 / 38 | On |
-
-\* Tray-only had no WPF surface yet, so Windows exposed no per-process GPU engine counters.
-
-### Repeated UIA latencies (`publish\optimized\PreySense.exe`, 5× persistent session)
-
-| Operation | Median | Worst-case | Samples (ms) |
-| --- | ---: | ---: | --- |
-| Warm Dashboard open | **3.6 ms** | **101.1 ms** | `101.1, 3.6, 2.7, 4.5, 1.8` |
-| Settings open | **2060.7 ms** | **2113.4 ms** | `2113.4, 2059.2, 2061.7, 2060.7, 2054.2` |
-| QuickGamingWindow (`Predator Key + G`) | Blocked | Blocked | Requires physical OEM hardware chord |
-
-### Earlier memory stability plateau (prior binary)
-
-Measured on earlier `publish\optimized\PreySense.exe` (**SHA256:** `B678C1066D5364CCD94F8A3D324ADA8A66484A526FFFC4C17592099E47EE8DD8`, prior to final correctness regression fixes), 3 batches × 30 open/close cycles (90 total), no forced `GC.Collect`:
-
-| Stage | Cycles ok / fail | Private MB avg / max | Handles avg / max | GDI / USER max |
+| Build | CPU total avg (%) | Private MB avg / peak | Threads avg | Handles avg |
 | --- | ---: | ---: | ---: | ---: |
-| Baseline tray-only | — | 94.17 / 94.21 | 714.2 / 716 | 39 / 34 |
-| After batch 1 | 30 / 0 | 137.92 / 139.35 | 892.8 / 894 | 83 / 81 |
-| After batch 2 | 30 / 0 | 141.67 / 146.58 | 886.0 / 886 | 83 / 78 |
-| After batch 3 | 30 / 0 | 123.96 / 123.96 | 883.0 / 883 | 83 / 78 |
+| `v3.3.4.3` (`0D791E50...`) | 0.000 | 93.78 / 96.71 | 32.7 | 867.6 |
+| `v3.3.5-baseline-75c95b5` (`145533B6...`) | 0.000 | 95.55 / 96.89 | 32.0 | 867.4 |
+| **`v3.3.5` optimized (`C1191C05...`)** | **0.000** | **86.37 / 87.42** | **30.5** | **792.5** |
+
+### Scenario samples (`Measure-PreySensePerf.ps1`, 30 s/scenario, 10 s settle)
+
+| Scenario | CPU total avg / peak (%) | CPU 1-core avg / peak (%) | Private MB avg | Working Set MB avg | Threads max | Handles max | Overlay |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Tray-only (`--minimized`) | 0.01 / 0.06 | 0.15 / 1.54 | 86.08 | 151.56 | 35 | 805 | Off |
+| Dashboard visible | 0.08 / 0.45 | 2.05 / 10.73 | 90.23 | 178.56 | 31 | 860 | Off |
+| Settings open | 0.03 / 0.13 | 0.62 / 3.08 | 97.95 | 193.46 | 32 | 844 | Off |
+| Dashboard + Settings + Lighting + Games | 0.01 / 0.13 | 0.26 / 3.08 | 107.01 | — | — | — | Off |
+| Post-30× churn (`30/30 ok`, windows closed) | 0.01 / 0.19 | 0.15 / 4.61 | 112.04 | 222.44 | 24 | 819 | Off |
+
+### Overlay tray profiles (15 s/profile, `--minimized`)
+
+| Profile | CPU total (%) | CPU 1-core (%) | Private MB avg / peak | Threads max | Handles max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Minimal (FPS only) | 0.03 | 0.82 | 88.19 / 88.93 | 38 | 830 |
+| Typical (FPS + CPU + GPU) | 0.03 | 0.82 | 89.98 / 91.96 | 37 | 829 |
+| Max (8 slots + graphs) | 0.06 | 1.33 | 86.47 / 88.49 | 37 | 823 |
+
+### Memory stability plateau (`Measure-PreySenseMemoryStability.ps1`, 3 × 30 = 90 cycles, no forced `GC.Collect`)
+
+| Stage | Cycles ok / fail | Private MB avg / max | Working Set MB avg | Threads max | Handles max | GDI / USER max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline tray-only | — | 87.61 / 87.61 | 152.98 | 35 | 804 | 18 / 24 |
+| After batch 1 | 30 / 0 | 124.61 / 124.62 | 234.10 | 29 | 864 | 33 / 42 |
+| After batch 2 | 30 / 0 | 135.06 / 135.06 | 247.68 | 28 | 854 | 33 / 41 |
+| After batch 3 | 30 / 0 | 124.31 / 125.12 | 238.11 | 24 | 837 | 33 / 41 |
+
+### Discrete GPU `D3` sleep attribution (`Observe-GpuPowerState.ps1`, passive `CM_POWER_DATA`, 250 ms interval)
+
+| Scenario | D0 / D3 samples | Transitions | Notes |
+| --- | ---: | ---: | --- |
+| No PreySense running (10 s) | 0 / 41 | 0 | Clean `D3` host baseline |
+| Baseline `75c95b5` fresh-config tray (20 s) | 16 / 57 | 8 | Recurring `nvml.dll` / `nvcpl.dll` wakes |
+| Baseline `75c95b5` warm-config tray (20 s) | 5 / 70 | 2 | Startup `Win32_VideoController` WMI wake (`t=601 ms`) + `nvcpl.dll` |
+| **`v3.3.5` optimized fresh-config tray (20 s)** | **9 / 69** | **2** | Single intentional first-run calibration wake (`nvml.dll` at `t=1146 ms` → `D3` at `t=3560 ms`); `nvcpl.dll` not loaded |
+| **`v3.3.5` optimized warm-config tray (20 s)** | **0 / 77** | **0** | **100% `D3`**, zero NVIDIA DLLs loaded |
+| **`v3.3.5` optimized Dashboard visible (15 s)** | **0 / 59** | **0** | **100% `D3`** with live passive telemetry |
+| **`v3.3.5` optimized Overlay enabled in tray (15 s)** | **0 / 59** | **0** | **100% `D3`** |
 
 ## Limitations & interpretation notes
 
-- **dGPU sleep preservation:** During host testing the discrete GPU remained in `D0` (`dGpuPowerState=1`) due to the active desktop session, so actual dGPU sleep preservation (`D3`) remains unverified on hardware.
-- **In-game overlay overhead:** Tray-overlay measurements (`0.89%` of 1 logical core / `0.04%` total system) do not establish actual in-game FPS or frametime overhead during live gameplay.
-- **Tray-only idle:** Near-0% CPU (`0.00%` total system / `0.03%` 1-core) confirms demand-gated telemetry when no UI or overlay metrics are active.
-- **Native resource cleanup:** Post-churn GDI/USER (`83/78` vs `111/94` with 4 windows open) and handle counts (`868.5` avg) confirm secondary windows release native resources on close.
+- **Battery-only discharge rate:** Host validation was performed on AC power (`BatteryStatus=2`, 79% charge); battery-only discharge wattage and runtime deltas were not measured.
+- **In-game overlay overhead:** Tray-overlay measurements (`0.03%–0.06%` total system CPU / `0.82%–1.33%` 1-core) do not establish live in-game FPS, 1% lows, or frametime distributions during an active 3D game session without an automated 3D benchmark workload.
+- **Native resource cleanup:** Post-churn GDI/USER (`33/41` after 90 cycles vs `83/78` previously) and handle counts (`837` max) confirm secondary windows release native resources and bindings on close.

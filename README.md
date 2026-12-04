@@ -200,13 +200,13 @@ python -m unittest discover -s tools/hardware-research -p "test_*.py"
 
 The publish script creates `dist\PreySense.exe`, a framework-dependent single-file Windows x64 build. The .NET 10 Desktop Runtime is still required to run it.
 
-To prepare both release assets locally:
+To prepare the portable release executable locally:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\Prepare-ReleaseAssets.ps1
 ```
 
-This produces `dist\PreySense.exe` and `dist\PreySense-EC-Probe.zip` without publishing a release. The publish scripts clean their output directory; keep your personal configuration and installed copy outside that directory or back them up first.
+This produces `dist\PreySense.exe` without publishing a release. The publish scripts clean their output directory; keep your personal configuration and installed copy outside that directory or back them up first.
 
 Pull requests are welcome. Follow [AGENTS.md](AGENTS.md) and [DESIGN.md](DESIGN.md), keep user-facing strings localized across all six languages, and preserve model-specific capability checks and hardware safety protections.
 
