@@ -617,33 +617,59 @@ public class SettingsWindowInitializationTests
             Assert.IsNull(window.FindName("OverlayRow"));
             var save = (System.Windows.Controls.Button)window.FindName("Save");
             Assert.IsFalse(save.IsEnabled);
-            AssertFanModeOptions(window);
+            AssertFanModeOptions(window, expectedEnabled: false);
             var cpuBoostSwitch = (SettingSwitchRow)window.FindName("CpuBoostSwitch");
             var cpuLimitsSwitch = (SettingSwitchRow)window.FindName("CpuLimitsSwitch");
             var gpuLimitsSwitch = (SettingSwitchRow)window.FindName("GpuLimitsSwitch");
             var gpuRow = (SettingSliderRow)window.FindName("GpuRow");
             var boostRow = (SettingDropdownRow)window.FindName("BoostRow");
+            var fanOverride = (SettingSwitchRow)window.FindName("FanOverrideSwitch");
+            var fanOption = (System.Windows.Controls.RadioButton)window.FindName("FanAutoOption");
             Assert.IsFalse(cpuBoostSwitch.IsChecked);
             Assert.IsFalse(cpuLimitsSwitch.IsChecked);
             Assert.IsFalse(gpuLimitsSwitch.IsChecked);
             Assert.IsFalse(gpuRow.IsVisible);
             Assert.IsFalse(boostRow.IsVisible);
             var pl1 = (CpuPowerLimitSliderRow)window.FindName("Pl1Row");
+            Assert.IsFalse(gpuRow.IsEnabled);
+            Assert.IsFalse(boostRow.IsEnabled);
+            Assert.IsFalse(pl1.IsVisible);
+            Assert.IsFalse(pl1.IsEnabled);
+            Assert.IsFalse(fanOption.IsVisible);
+            Assert.IsFalse(fanOption.IsEnabled);
             Assert.AreEqual(65, pl1.Watts);
             Assert.AreEqual(250d, pl1.Maximum);
-            cpuBoostSwitch.IsChecked = true;
-            cpuLimitsSwitch.IsChecked = true;
-            gpuLimitsSwitch.IsChecked = true;
-            window.UpdateLayout();
-            Assert.IsTrue(gpuRow.IsVisible);
-            Assert.IsTrue(boostRow.IsVisible);
-            Assert.IsTrue(pl1.IsVisible);
-            Assert.IsTrue(((FrameworkElement)window.FindName("CpuSectionsSeparator")).IsVisible);
-            Assert.AreEqual(440d, window.ActualWidth, 1);
-            CaptureQuickGaming(window, "QuickTuning-expanded");
-            cpuBoostSwitch.IsChecked = false;
-            cpuLimitsSwitch.IsChecked = false;
-            gpuLimitsSwitch.IsChecked = false;
+            var refreshing = typeof(QuickGamingWindow).GetField("_refreshing", fields)!;
+            refreshing.SetValue(window, true);
+            try
+            {
+                cpuBoostSwitch.IsChecked = true;
+                cpuLimitsSwitch.IsChecked = true;
+                gpuLimitsSwitch.IsChecked = true;
+                fanOverride.IsChecked = true;
+                window.UpdateLayout();
+                Assert.IsTrue(gpuRow.IsVisible && gpuRow.IsEnabled);
+                Assert.IsTrue(boostRow.IsVisible && boostRow.IsEnabled);
+                Assert.IsTrue(pl1.IsVisible && pl1.IsEnabled);
+                Assert.IsTrue(fanOption.IsVisible);
+                AssertFanModeOptions(window);
+                Assert.IsTrue(((FrameworkElement)window.FindName("CpuSectionsSeparator")).IsVisible);
+                Assert.AreEqual(440d, window.ActualWidth, 1);
+                if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PREYSENSE_QUICK_GAMING_CAPTURES")))
+                {
+                    var transition = Task.Delay(200);
+                    WaitForTuningFixture(() => transition.IsCompleted);
+                    CaptureQuickGaming(window, "QuickTuning-expanded");
+                }
+            }
+            finally
+            {
+                cpuBoostSwitch.IsChecked = false;
+                cpuLimitsSwitch.IsChecked = false;
+                gpuLimitsSwitch.IsChecked = false;
+                fanOverride.IsChecked = false;
+                refreshing.SetValue(window, false);
+            }
             window.UpdateLayout();
             var card = (System.Windows.Controls.StackPanel)window.FindName("TuningControls");
             var fanCard = (System.Windows.Controls.Border)window.FindName("FanControlCard");
@@ -669,7 +695,7 @@ public class SettingsWindowInitializationTests
                 PreySense.Frontend.Services.LocalizationService.SetLanguage("fr-FR", persist: false);
                 window.UpdateLayout();
                 Assert.AreEqual(440d, window.ActualWidth, 1);
-                AssertFanModeOptions(window);
+                AssertFanModeOptions(window, expectedEnabled: false);
                 Assert.AreEqual("Enregistrer dans le profil du jeu", AutomationProperties.GetName(save));
                 CaptureQuickGaming(window, "QuickTuning-fr-FR");
             }
@@ -755,7 +781,7 @@ public class SettingsWindowInitializationTests
         }
     }
 
-    private static void AssertFanModeOptions(Window window)
+    private static void AssertFanModeOptions(Window window, bool expectedEnabled = true)
     {
         var options = new[]
         {
@@ -766,7 +792,7 @@ public class SettingsWindowInitializationTests
         CollectionAssert.AreEqual(new[] { "Auto", "Max", "Custom" }
             .Select(PreySense.Frontend.Services.LocalizationService.Get).ToArray(),
             options.Select(option => option.Content?.ToString()).ToArray());
-        Assert.IsTrue(options.All(option => option.IsEnabled));
+        Assert.IsTrue(options.All(option => option.IsEnabled == expectedEnabled));
     }
 
     private static void VerifyFixtureArtwork(Window window, string? path)

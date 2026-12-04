@@ -37,7 +37,7 @@
             <Grid IsHitTestVisible="False" Background="#242629">
                 <controls:ThemedIcon Data="{StaticResource Lucide.Gamepad2}" Width="32" Height="32"
                                      HorizontalAlignment="Center" VerticalAlignment="Center"
-                                     Foreground="White" Opacity="0.38">
+                                     Foreground="White" Opacity="0.46">
                     <controls:ThemedIcon.Style>
                         <Style TargetType="controls:ThemedIcon">
                             <Style.Triggers>
@@ -103,7 +103,7 @@
                         ToolTip="{services:Translate Configure}">
                     <Button.Style>
                         <Style TargetType="Button" BasedOn="{StaticResource OriginalRButtonActionStyle}">
-                            <Setter Property="Background" Value="#CC181818"/>
+                            <Setter Property="Background" Value="#AD181818"/>
                             <Setter Property="Foreground" Value="White"/>
                             <Setter Property="Opacity" Value="0"/>
                             <Setter Property="IsHitTestVisible" Value="False"/>

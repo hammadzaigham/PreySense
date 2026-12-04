@@ -593,7 +593,7 @@ public partial class QuickGamingWindow : Window
 
     private async void BoostChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_refreshing || _busy || _closed || !_isTuning)
+        if (_refreshing || _busy || _closed || !_isTuning || CpuBoostSwitch.IsChecked != true)
             return;
         if (BoostRow.SelectedIndex >= 0)
             await Apply(new(ApplyCpuBoost: true, CpuBoostMode: BoostRow.SelectedIndex));
@@ -608,7 +608,7 @@ public partial class QuickGamingWindow : Window
 
     private async void CpuLimitsChanged(object? sender, EventArgs e)
     {
-        if (_refreshing || _busy || _closed || !_isTuning)
+        if (_refreshing || _busy || _closed || !_isTuning || CpuLimitsSwitch.IsChecked != true)
             return;
         int? pl1 = Pl1Row.Watts;
         int? pl2 = Pl2Row.Watts;
@@ -630,7 +630,7 @@ public partial class QuickGamingWindow : Window
 
     private void GpuDraftChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_refreshing || _closed || !_isTuning || ProfileEnabledSwitch.IsChecked != true)
+        if (_refreshing || _closed || !_isTuning || ProfileEnabledSwitch.IsChecked != true || GpuLimitsSwitch.IsChecked != true)
             return;
         int watts = PreySense.Gpu.GpuPowerCap.ClampRequestedWatts((int)Math.Round(e.NewValue), (int)GpuRow.Minimum, (int)GpuRow.Maximum);
         GpuRow.ValueText = $"{watts} W";
@@ -640,7 +640,7 @@ public partial class QuickGamingWindow : Window
 
     private void GpuChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_refreshing || _closed || !_isTuning || ProfileEnabledSwitch.IsChecked != true)
+        if (_refreshing || _closed || !_isTuning || ProfileEnabledSwitch.IsChecked != true || GpuLimitsSwitch.IsChecked != true)
             return;
         GpuDraftChanged(sender, e);
         int applyGeneration = ++_gpuApplyGeneration;

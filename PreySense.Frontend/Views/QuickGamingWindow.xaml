@@ -229,6 +229,7 @@
                                                                    InputAutomationId="QuickGaming.CpuBoostSwitch"/>
                                         <controls:SettingDropdownRow x:Name="BoostRow" Title="{loc:Translate CPU_Boost}" DropdownMinWidth="152"
                                                                      services:Motion.Reveal="True"
+                                                                     IsEnabled="{Binding IsChecked, ElementName=CpuBoostSwitch}"
                                                                      Visibility="{Binding IsChecked, ElementName=CpuBoostSwitch, Converter={StaticResource BoolToVis}}"
                                                                      SelectionChanged="BoostChanged" InputAutomationId="QuickGaming.Boost"/>
                                     </StackPanel>
@@ -240,6 +241,7 @@
                                                                    ToggleButton.Unchecked="CpuLimitsSwitch_Changed"
                                                                    InputAutomationId="QuickGaming.CpuLimitsSwitch"/>
                                         <StackPanel services:Motion.Reveal="True"
+                                                    IsEnabled="{Binding IsChecked, ElementName=CpuLimitsSwitch}"
                                                     Visibility="{Binding IsChecked, ElementName=CpuLimitsSwitch, Converter={StaticResource BoolToVis}}">
                                             <controls:CpuPowerLimitSliderRow x:Name="Pl1Row" Title="{loc:Translate Sustained_Long_Power_PL1}"
                                                                              InputAutomationId="QuickGaming.Pl1"/>
@@ -258,6 +260,7 @@
                                                                ToggleButton.Unchecked="GpuLimitsSwitch_Changed"
                                                                InputAutomationId="QuickGaming.GpuLimitsSwitch"/>
                                     <StackPanel services:Motion.Reveal="True"
+                                                IsEnabled="{Binding IsChecked, ElementName=GpuLimitsSwitch}"
                                                 Visibility="{Binding IsChecked, ElementName=GpuLimitsSwitch, Converter={StaticResource BoolToVis}}">
                                         <controls:SettingSliderRow x:Name="GpuRow" Title="{loc:Translate GPU_Power_Limit}"
                                                                    Minimum="5" Maximum="175" TickFrequency="5" SmallChange="5" LargeChange="5"
@@ -276,6 +279,7 @@
                                                                ToggleButton.Unchecked="FanOverrideSwitch_Changed"
                                                                InputAutomationId="QuickGaming.FanOverrideSwitch"/>
                                     <StackPanel services:Motion.Reveal="True"
+                                                IsEnabled="{Binding IsChecked, ElementName=FanOverrideSwitch}"
                                                 Visibility="{Binding IsChecked, ElementName=FanOverrideSwitch, Converter={StaticResource BoolToVis}}">
                                         <UniformGrid Columns="3">
                                             <RadioButton x:Name="FanAutoOption" Content="{loc:Translate Auto}" GroupName="QuickTuningFanControl" Style="{StaticResource SegmentedTabRadioStyle}" Checked="FanOption_Checked" AutomationProperties.AutomationId="QuickGaming.FanMode.Auto"/>
