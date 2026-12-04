@@ -39,7 +39,9 @@ public enum NativeWriteCapability
     /// <summary>Offline compilation and validation supported; live hardware writes remain strictly gated.</summary>
     OfflineCompilableOnly = 1,
     /// <summary>Production-verified live EC XRAM write and rollback support.</summary>
-    ProductionVerifiedWritable = 2
+    ProductionVerifiedWritable = 2,
+    /// <summary>Normal-stage target writes qualified from firmware with runtime factory verification.</summary>
+    FactoryQualifiedRpmTargets = 3
 }
 
 /// <summary>Restoration capability state for an EC fan-table family.</summary>
@@ -152,9 +154,10 @@ public sealed record NativeFanTableLayout
     public NativeFanControlMethods SupportedControlMethods { get; }
     public NativeWriteCapability WriteCapability { get; }
     public NativeRestorationCapability RestorationCapability { get; }
-    public bool IsLiveWriteSupported => WriteCapability == NativeWriteCapability.ProductionVerifiedWritable;
+    public bool IsLiveWriteSupported => WriteCapability is NativeWriteCapability.ProductionVerifiedWritable
+        or NativeWriteCapability.FactoryQualifiedRpmTargets;
     public bool IsOfflineCompilationSupported =>
-        WriteCapability is NativeWriteCapability.ProductionVerifiedWritable or NativeWriteCapability.OfflineCompilableOnly;
+        IsLiveWriteSupported || WriteCapability == NativeWriteCapability.OfflineCompilableOnly;
 
     public NativeStageFieldPermissions LeadInPermissions { get; }
     public NativeStageFieldPermissions NormalPermissions { get; }
@@ -301,7 +304,7 @@ public sealed record NativeFanTableLayout
             IsReachableInNormalCooling: true,
             Notes: "Stage 10 is the highest normal cooling stage (Performance carries a meaningful 77 °C GPU fall threshold)."));
 
-    /// <summary>Predator PH16-73 (ZPC EC 1.05): 11x11-byte table, offline-compilable only / live writes gated.</summary>
+    /// <summary>Predator PH16-73 (ZPC EC 1.05): 11x11-byte table with bounded normal-stage RPM edits.</summary>
     public static NativeFanTableLayout Emira { get; } = new(
         layoutId: "PH16-73-ZPC",
         modelFamily: "Predator PH16-73 (ZPC EC 1.05)",
@@ -312,40 +315,41 @@ public sealed record NativeFanTableLayout
         stageCoupling: NativeStageCoupling.IndependentCpuGpu,
         hasFilterFlag: true,
         hasTerminalCustomCeiling: true,
-        writableRecordCount: 0,
+        writableRecordCount: ZpcFanTableCompiler.WritableStageCount,
         leadInTargetEditable: false,
         customCeilingSource: "Stage 10 terminal RPM words (XRAM 0x0874 CPU / 0x0876 GPU; 6000/6100 RPM across all ROM slots).",
         supportedControlMethods:
             NativeFanControlMethods.WmiPercentageBoost |
+            NativeFanControlMethods.NativeEcFanTable |
             NativeFanControlMethods.OfflineTableCompilation,
-        writeCapability: NativeWriteCapability.OfflineCompilableOnly,
+        writeCapability: NativeWriteCapability.FactoryQualifiedRpmTargets,
         restorationCapability: NativeRestorationCapability.Unverified,
         leadInPermissions: new NativeStageFieldPermissions(
             Role: NativeStageRole.LeadIn,
-            CpuRise: NativeFieldAccess.Constrained,
+            CpuRise: NativeFieldAccess.Protected,
             CpuFall: NativeFieldAccess.Protected,
-            GpuRise: NativeFieldAccess.Constrained,
+            GpuRise: NativeFieldAccess.Protected,
             GpuFall: NativeFieldAccess.Protected,
-            CpuTargetRpm: NativeFieldAccess.Constrained,
-            GpuTargetRpm: NativeFieldAccess.Constrained,
-            TransitionCounter: NativeFieldAccess.Constrained,
-            FilterFlag: NativeFieldAccess.Constrained,
+            CpuTargetRpm: NativeFieldAccess.Protected,
+            GpuTargetRpm: NativeFieldAccess.Protected,
+            TransitionCounter: NativeFieldAccess.Protected,
+            FilterFlag: NativeFieldAccess.Protected,
             IsTerminalCustomCeiling: false,
             IsReachableInNormalCooling: true,
-            Notes: "Stage 0 lead-in is offline-compilable only; live EC writes remain strictly gated."),
+            Notes: "Stage 0 retains factory-managed stop and startup."),
         normalPermissions: new NativeStageFieldPermissions(
             Role: NativeStageRole.Normal,
-            CpuRise: NativeFieldAccess.Constrained,
-            CpuFall: NativeFieldAccess.Constrained,
-            GpuRise: NativeFieldAccess.Constrained,
-            GpuFall: NativeFieldAccess.Constrained,
-            CpuTargetRpm: NativeFieldAccess.Constrained,
-            GpuTargetRpm: NativeFieldAccess.Constrained,
-            TransitionCounter: NativeFieldAccess.Constrained,
-            FilterFlag: NativeFieldAccess.Constrained,
+            CpuRise: NativeFieldAccess.Protected,
+            CpuFall: NativeFieldAccess.Protected,
+            GpuRise: NativeFieldAccess.Protected,
+            GpuFall: NativeFieldAccess.Protected,
+            CpuTargetRpm: NativeFieldAccess.Editable,
+            GpuTargetRpm: NativeFieldAccess.Editable,
+            TransitionCounter: NativeFieldAccess.Protected,
+            FilterFlag: NativeFieldAccess.Protected,
             IsTerminalCustomCeiling: false,
             IsReachableInNormalCooling: true,
-            Notes: "Separate CPU and GPU stage indices select their RPM words. The stages are offline-compilable only."),
+            Notes: "Separate CPU and GPU stage indices select independently adjustable RPM words."),
         terminalPermissions: new NativeStageFieldPermissions(
             Role: NativeStageRole.Terminal,
             CpuRise: NativeFieldAccess.Protected,

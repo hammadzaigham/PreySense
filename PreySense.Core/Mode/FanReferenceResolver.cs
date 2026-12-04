@@ -42,7 +42,8 @@ public sealed record FactoryFanPreviewCurve(
     int[] GpuTargets,
     int? TerminalCpuRpm,
     int? TerminalGpuRpm,
-    ZpcFanTable? ZpcTable = null);
+    ZpcFanTable? ZpcTable = null,
+    byte Fanm = 0);
 
 /// <summary>Hardware-aware factory fan reference resolution.</summary>
 public sealed class FanReferenceResolution
@@ -116,6 +117,11 @@ public sealed class FanReferenceResolution
     /// </summary>
     public FactoryFanPreviewCurve? TryGetReadOnlyPreview(byte wmiMode) =>
         HasReadOnlyPreview ? _previewProvider?.Invoke(wmiMode) : null;
+
+    public FactoryFanTable? TryGetZpcFactoryTable(byte wmiMode) =>
+        TryGetReadOnlyPreview(wmiMode) is { IsModeMappingVerified: true, ZpcTable: not null } preview
+            ? preview.ZpcTable.ToFactoryFanTable(preview.ModeName, wmiMode, preview.VariantBit, preview.Fanm)
+            : null;
 
     /// <summary>Unknown state: range across every reachable normal factory stage.</summary>
     public FanRpmEstimate EstimateRange(byte mode, int percent, bool gpu = false, int? variantBit = null)
@@ -338,7 +344,8 @@ public static class FanReferenceResolver
                 GpuTargets: gpu.Targets,
                 TerminalCpuRpm: zpcTable.CpuCustomCeilingRpm,
                 TerminalGpuRpm: zpcTable.GpuCustomCeilingRpm,
-                ZpcTable: zpcTable);
+                ZpcTable: zpcTable,
+                Fanm: fanm);
         }
 
         return new FactoryFanPreviewCurve(

@@ -21,6 +21,7 @@ public static class ZpcFanValidation
     public const string RecoverFlag = "--recover-zpc-fan-write";
     public const string DiagnoseActpFlag = "--diagnose-zpc-actp";
     public const string ValidateActpWriteFlag = "--validate-zpc-actp-write";
+    public const string ApplyActpDownshiftFlag = "--apply-zpc-actp-downshift";
     public const string RecoverActpWriteFlag = "--recover-zpc-actp-write";
     public const string ConfirmFlag = "--confirm-experimental-write";
     public const ushort ExpectedChipId = 0x5570;
@@ -145,6 +146,7 @@ public static class ZpcFanValidation
 
     public static bool IsActpWriteCommand(string? command) =>
         string.Equals(command, ValidateActpWriteFlag, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(command, ApplyActpDownshiftFlag, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(command, RecoverActpWriteFlag, StringComparison.OrdinalIgnoreCase);
 
     public static int RunActpWriteCommand(string[] args, string? baseDirectory = null)
@@ -154,6 +156,7 @@ public static class ZpcFanValidation
             return 2;
 
         bool recovery = args[0].Equals(RecoverActpWriteFlag, StringComparison.OrdinalIgnoreCase);
+        bool keepApplied = args[0].Equals(ApplyActpDownshiftFlag, StringComparison.OrdinalIgnoreCase);
         int watts = 0;
         if (recovery ? args.Length != 2 : args.Length != 3 ||
             !int.TryParse(args[2], out watts) || watts is not (180 or 230))
@@ -165,7 +168,7 @@ public static class ZpcFanValidation
 
         try
         {
-            return RunActpWrite(recovery, watts, baseDirectory ?? AppContext.BaseDirectory);
+            return RunActpWrite(recovery, keepApplied, watts, baseDirectory ?? AppContext.BaseDirectory);
         }
         finally
         {
@@ -174,7 +177,7 @@ public static class ZpcFanValidation
         }
     }
 
-    private static int RunActpWrite(bool recovery, int watts, string directory)
+    private static int RunActpWrite(bool recovery, bool keepApplied, int watts, string directory)
     {
         const string board = "Emira_ARX";
         string journalPath = Path.Combine(directory, "zpc-actp.recovery.json");
@@ -192,7 +195,8 @@ public static class ZpcFanValidation
 
         WriteJsonReport(reportPath, new
         {
-            workflow = recovery ? "zpc-actp-recovery" : "zpc-actp-write-qualification",
+            workflow = recovery ? "zpc-actp-recovery" :
+                keepApplied ? "zpc-actp-explicit-downshift" : "zpc-actp-write-qualification",
             timestampUtc = DateTime.UtcNow.ToString("O"),
             signature,
             motherboard,
@@ -205,7 +209,9 @@ public static class ZpcFanValidation
         if (result.Restored || (createdJournal && !result.WriteAttempted))
             TryDeleteFile(journalPath);
 
-        return result.Restored && (recovery || result.Applied) ? 0 : 1;
+        bool succeeded = recovery ? result.Restored :
+            result.Applied && (keepApplied || result.Restored);
+        return succeeded ? 0 : 1;
 
         AdapterPowerLimitService.ZpcActpProbeResult Execute()
         {
@@ -228,20 +234,9 @@ public static class ZpcFanValidation
             if (!backend.TryReadIteEcChipId(out ushort chipId, out _, out _) || chipId != ExpectedChipId)
                 return new(false, false, $"Expected ITE EC chip 0x{ExpectedChipId:X4} (read 0x{chipId:X4}).");
 
-            using var wmi = new WmiController();
-
-            bool HasVerifiedMode() =>
-                wmi.TryGetPowerProfileWmi(out byte mode) && mode == ZpcFanProbeTransaction.TurboWmiMode &&
-                backend.TryReadIteEcXramByte(ZpcFanProbeTransaction.FanmAddress, out byte fanm, out _) &&
-                fanm == ZpcFanProbeTransaction.TurboFanmSlot;
-
-            if (!HasVerifiedMode())
-                return new(false, false, "Requires the verified Turbo WMI mode and FANM slot 0.");
-
             ReadOnlyActpDiagnosticSnapshot? Read()
             {
-                if (!HasVerifiedMode() ||
-                    !EcDiagnosticsReader.TryReadZpcActpDiagnostic(backend, signature.Model, out var snapshot))
+                if (!EcDiagnosticsReader.TryReadZpcActpDiagnostic(backend, signature.Model, out var snapshot))
                     return null;
 
                 observations.Add(snapshot);
@@ -251,13 +246,19 @@ public static class ZpcFanValidation
             static void WaitForStaging() => Thread.Sleep(100);
 
             if (!recovery)
-                return AdapterPowerLimitService.ProbeZpcActp(backend, watts, Read, candidate =>
+            {
+                void SaveJournal(AdapterPowerLimitService.ZpcActpJournal candidate)
                 {
                     using var stream = new FileStream(journalPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                     JsonSerializer.Serialize(stream, new ActpRecoveryJournal(signature, candidate), JsonOptions);
                     stream.Flush(flushToDisk: true);
                     createdJournal = true;
-                }, WaitForStaging);
+                }
+
+                return keepApplied
+                    ? AdapterPowerLimitService.ApplyZpcActpDownshift(backend, watts, Read, SaveJournal, WaitForStaging)
+                    : AdapterPowerLimitService.ProbeZpcActp(backend, watts, Read, SaveJournal, WaitForStaging);
+            }
 
             ActpRecoveryJournal? journal;
             using (var stream = File.OpenRead(journalPath))

@@ -42,6 +42,7 @@ public partial class MainViewModel
     private byte _cachedHotPathMode = 0xFF;
     private FactoryFanTable? _cachedHotPathFactoryTable;
     private bool _cachedHotPathHybridCapable;
+    private bool _cachedHotPathHasZpcWmiReference;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<byte, FactoryFanTable> _liveEcTables = new();
     private Task? _fanCapabilitiesProbe;
     private bool _fanCapabilitiesProbed;
@@ -55,8 +56,15 @@ public partial class MainViewModel
 
     public FactoryFanTable? TryGetFactoryFanTable(byte mode)
     {
-        return GetFanReferenceResolution().TryGetTable(mode);
+        var reference = GetFanReferenceResolution();
+        return reference.TryGetTable(mode) ??
+            (_hw.IsZpcFirmwareFanTableSupported ? reference.TryGetZpcFactoryTable(mode) : null);
     }
+
+    internal bool SupportsFirmwareFanCurve(byte mode) =>
+        GetFanReferenceResolution() is { Layout: var layout } reference && layout == NativeFanTableLayout.Emira
+            ? _hw.IsZpcFirmwareFanTableSupported && reference.TryGetReadOnlyPreview(mode) is { IsModeMappingVerified: true }
+            : _hw.IsNativeFanTableSupported;
 
     public PreySense.Core.Configuration.FanCalibrationConfig? GetValidFanCalibration(FanReferenceIdentity? identity = null)
     {
@@ -356,7 +364,7 @@ public partial class MainViewModel
             _lastNativeRestoreStatus = "Restored to factory";
             return true;
         }
-        if (!_nativeEcTableApplied)
+        if (!_nativeEcTableApplied && !_hw.HasOwnedZpcFanTable)
             return true;
         // Restore against the current mode's factory reference. The hardware service verifies
         // FANM and the complete table, including when the EC has already reloaded ROM.
@@ -383,9 +391,9 @@ public partial class MainViewModel
             lock (_fanControlGate)
             {
                 return !_fanWriteFailed
-                    && SupportsFanCurves
+                    && SupportsFanCurvesFor(_runningFanProfileMode, _runningFanProfile)
                     && _runningFanProfile?.ControlMode == FanControlMode.Custom
-                    && !(_runningFanProfile.CustomMethod == CustomFanControlMethod.NativeEc && _hw.IsNativeFanTableSupported);
+                    && !(_runningFanProfile.CustomMethod == CustomFanControlMethod.NativeEc && SupportsFirmwareFanCurve(_runningFanProfileMode));
             }
         }
     }
@@ -435,6 +443,44 @@ public partial class MainViewModel
     }
     public bool SupportsFanCurves => IsNativeFanTableSupported || IsDirectEcBoostSupported;
     public bool SupportsFanBoostSliders => !SupportsFanCurves && _hw.IsWmiFanBoostSupported;
+
+    internal bool SupportsZpcWmiCurve(byte mode, FanCurveProfile? profile)
+    {
+        if (_fanReferenceResolution is not { Layout: var layout } reference ||
+            !ReferenceEquals(layout, NativeFanTableLayout.Emira))
+            return false;
+
+        if (profile?.CustomMethod == CustomFanControlMethod.NativeEc)
+            return false;
+
+        if (profile is { WmiCpuBoostPercent: not null, WmiGpuBoostPercent: not null } &&
+            profile.SoftwareCoolingPoints is not { Count: > 0 })
+            return false;
+
+        if (!ReferenceEquals(_cachedHotPathResolution, reference) || _cachedHotPathMode != mode)
+        {
+            if (reference.TryGetReadOnlyPreview(mode) is not { IsModeMappingVerified: true })
+                return false;
+        }
+        else if (!_cachedHotPathHasZpcWmiReference)
+        {
+            return false;
+        }
+
+        return _hw.IsWmiFanBoostSupported;
+    }
+
+    internal bool SupportsFanCurvesFor(byte mode, FanCurveProfile? profile) =>
+        IsDirectEcBoostSupported ||
+        (UseNativeCurve(profile) && SupportsFirmwareFanCurve(mode)) ||
+        SupportsZpcWmiCurve(mode, profile);
+
+    private bool UseNativeCurve(FanCurveProfile? profile) =>
+        _fanReferenceResolution?.Layout != NativeFanTableLayout.Emira ||
+        profile?.CustomMethod == CustomFanControlMethod.NativeEc;
+
+    internal bool SupportsFanBoostSlidersFor(byte mode, FanCurveProfile? profile) =>
+        !SupportsFanCurvesFor(mode, profile) && _hw.IsWmiFanBoostSupported;
     public bool IsNativeFanTableSupported => _hw.IsNativeFanTableSupported;
     public bool IsDirectEcBoostSupported => _hw.IsDirectEcBoostSupported;
     /// <summary>Software Custom can use a zero-RPM EC baseline + Direct EC Boost for absolute 0..Max RPM curves.</summary>
@@ -498,8 +544,9 @@ public partial class MainViewModel
                 _hw.InvalidateFanTargets();
             }
             bool directEcSupported = _hw.IsDirectEcBoostSupported;
-            bool nativeTableSupported = _hw.IsNativeFanTableSupported;
-            bool supportsCurves = nativeTableSupported || directEcSupported;
+            bool nativeTableSupported = SupportsFirmwareFanCurve(mode);
+            bool wmiCurve = !directEcSupported && SupportsZpcWmiCurve(mode, _runningFanProfile);
+            bool supportsCurves = (nativeTableSupported && UseNativeCurve(_runningFanProfile)) || directEcSupported || wmiCurve;
             bool useSliders = _runningFanProfile.ControlMode == FanControlMode.Custom
                 && !supportsCurves
                 && _runningFanProfile.WmiCpuBoostPercent.HasValue
@@ -528,7 +575,7 @@ public partial class MainViewModel
                     // The qualified firmware uses the live terminal RPM fields in OEM Max.
                     // Check the table even when this process has not applied a custom profile.
                     var reference = GetFanReferenceResolution();
-                    if (_nativeEcTableApplied)
+                    if (_nativeEcTableApplied || _hw.HasOwnedZpcFanTable)
                     {
                         if (!TryRestoreFactoryFanTableIfOwned(mode))
                         {
@@ -570,10 +617,7 @@ public partial class MainViewModel
                     }
                     byte[] tableBytes;
                     string? encodeError;
-                    bool encoded = ReferenceEquals(factory.Layout, NativeFanTableLayout.Compass)
-                        ? CompassFanTableCompiler.TryCompileFromNativeStages(_runningFanProfile.NativeStages, out tableBytes, out encodeError)
-                        : NativeEcFanTableController.TryEncodeNativeStages(_runningFanProfile.NativeStages, factory, out tableBytes, out encodeError,
-                            _runningFanProfile.NativeCustomCpuCeilingRpm, _runningFanProfile.NativeCustomGpuCeilingRpm);
+                    bool encoded = TryEncodeFirmwareProfile(_runningFanProfile, factory, out tableBytes, out encodeError);
                     if (!encoded)
                     {
                         FanWriteFailed($"Firmware fan table validation failed: {encodeError}");
@@ -586,6 +630,8 @@ public partial class MainViewModel
                     }
                     if (!_hw.TryApplyNativeEcFanTable(mode, tableBytes, out string applyDetail))
                     {
+                        if (_hw.HasOwnedZpcFanTable)
+                            _nativeEcTableMode = mode;
                         FanWriteFailed($"Firmware fan table apply failed: {applyDetail}");
                         return;
                     }
@@ -688,6 +734,8 @@ public partial class MainViewModel
                 _cachedHotPathResolution = currentResolution;
                 _cachedHotPathMode = _runningFanProfileMode;
                 _cachedHotPathFactoryTable = TryGetFactoryFanTable(_runningFanProfileMode);
+                _cachedHotPathHasZpcWmiReference = currentResolution?.Layout == NativeFanTableLayout.Emira &&
+                    currentResolution.TryGetReadOnlyPreview(mode) is { IsModeMappingVerified: true };
                 _cachedHotPathHybridCapable = GetVerifiedFanHardwareCapabilities() is { AbsoluteRpmSupported: true, HybridAbsoluteSoftwareSupported: true };
             }
 
@@ -736,7 +784,7 @@ public partial class MainViewModel
                 filteredCpuTemp,
                 gpuTemp,
                 _runningFanProfile,
-                _cachedHotPathFactoryTable,
+                wmiCurve ? null : _cachedHotPathFactoryTable,
                 nowMs,
                 absoluteOfMaxRpm: softwareHybridAbsolute,
                 gpuThermalPolicy: gpuThermalPolicy);
@@ -746,14 +794,54 @@ public partial class MainViewModel
                 : FanControllerState.Following;
             if (_sentCpuFan == cpu && _sentGpuFan == gpu) return;
             _fanOverrideActive = true;
-            if (_hw.SetFanSpeeds((byte)cpu, (byte)gpu))
+            bool applied = wmiCurve ? _hw.SetWmiFanBoost((byte)cpu, (byte)gpu) : _hw.SetFanSpeeds((byte)cpu, (byte)gpu);
+            if (applied)
             {
                 _sentCpuFan = cpu; _sentGpuFan = gpu;
                 _fanOverrideActive = true;
                 _autoFanModeApplied = _sentMaxFanMode = false;
             }
+            else if (wmiCurve)
+            {
+                _hw.InvalidateFanTargets();
+                ReleaseCustomFans();
+                FanWriteFailed(_fanOverrideActive
+                    ? "WMI fan curve failed and Auto restoration could not be confirmed."
+                    : "WMI fan curve failed. Fans returned to Auto.");
+            }
             else FanWriteFailed();
         }
+    }
+
+    internal static bool TryEncodeFirmwareProfile(FanCurveProfile profile, FactoryFanTable factory,
+        out byte[] bytes, out string? error)
+    {
+        if (factory.Layout == NativeFanTableLayout.Emira)
+        {
+            var reference = ZpcFanReference.GetFactoryTable((byte)factory.EcModeCode, factory.VariantBit);
+            var baseline = new ZpcFanProbeTransaction.Snapshot(factory.WmiMode, (byte)factory.EcModeCode,
+                factory.VariantBit, 0, ZpcFanTableCompiler.EncodeTable(reference, padToSnapshot132: true));
+            var stages = profile.NativeStages ?? FanCurveProfile.CreateDefaultNativeStages(factory);
+            if (stages.Count < ZpcFanTableCompiler.WritableStageCount)
+            {
+                bytes = [];
+                error = "ZPC Firmware requires all normal stages.";
+                return false;
+            }
+
+            var targets = new Dictionary<int, (int CpuRpm, int GpuRpm)>();
+            for (int i = 1; i < ZpcFanTableCompiler.WritableStageCount; i++)
+                targets.Add(i, (stages[i].CpuTargetRpm, stages[i].GpuTargetRpm));
+
+            return ZpcFanTableCompiler.TryCompileExperimentalRpmCandidate(baseline, targets, out bytes, out error) &&
+                (bytes.AsSpan().SequenceEqual(baseline.Snapshot132) ||
+                    ZpcFanProbeTransaction.TryPlanRpmTable(baseline, bytes, out _, out error));
+        }
+
+        return factory.Layout == NativeFanTableLayout.Compass
+            ? CompassFanTableCompiler.TryCompileFromNativeStages(profile.NativeStages, out bytes, out error)
+            : NativeEcFanTableController.TryEncodeNativeStages(profile.NativeStages, factory, out bytes, out error,
+                profile.NativeCustomCpuCeilingRpm, profile.NativeCustomGpuCeilingRpm);
     }
     private string? _lastFanWriteError;
 
@@ -809,7 +897,7 @@ public partial class MainViewModel
         {
             try
             {
-                if (_nativeEcTableApplied)
+                if (_nativeEcTableApplied || _hw.HasOwnedZpcFanTable)
                 {
                     if (_hw.TryGetPowerMode(out byte mode))
                         TryRestoreFactoryFanTableIfOwned(mode);
@@ -851,7 +939,7 @@ public partial class MainViewModel
                 AppLogger.Log($"Could not restore ZGRJ factory fan table on release: {ex.Message}");
             }
         }
-        else if (_nativeEcTableApplied && _nativeEcTableMode != 0xFF)
+        else if ((_nativeEcTableApplied || _hw.HasOwnedZpcFanTable) && _nativeEcTableMode != 0xFF)
         {
             try
             {

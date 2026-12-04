@@ -31,6 +31,83 @@ public class FanModeRuntimeTests
     }
 
     [TestMethod]
+    public void ZpcWmiSoftwareUsesSharedCoolingDemandAndKeepsUnmappedModeSliders()
+    {
+        var hardware = new RecordingFans { IsDirectEcBoostSupported = false, IsWmiFanBoostSupported = true };
+        var vm = Create(hardware);
+        Set(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(new("Predator PH16-73", "V1.53", "1.05")));
+        var profile = new FanCurveProfile
+        {
+            ControlMode = FanControlMode.Custom,
+            CustomMethod = CustomFanControlMethod.Software,
+            SoftwareCoolingPoints =
+            [
+                new() { CpuTempC = 40, GpuTempC = 40, CoolingPercent = 20 },
+                new() { CpuTempC = 80, GpuTempC = 80, CoolingPercent = 60 }
+            ],
+            WmiCpuBoostPercent = 24,
+            WmiGpuBoostPercent = 37
+        };
+
+        try
+        {
+            var legacy = profile.Copy();
+            legacy.SoftwareCoolingPoints = null;
+            Assert.IsTrue(vm.SupportsFanBoostSlidersFor(5, legacy));
+            Assert.IsTrue(vm.SupportsFanCurvesFor(5, profile));
+            Assert.IsFalse(vm.SupportsFanCurvesFor(1, profile));
+
+            Run(vm, "ApplyRunningFanProfile", (byte)5, profile);
+            Assert.IsEmpty(hardware.Calls);
+
+            var sample = hardware.GetCurrentTelemetry() with { CpuTemp = 60, GpuTemp = 50 };
+            Run(vm, "ProcessFanCurves", sample);
+            CollectionAssert.AreEqual(new[] { "wmi:40/40" }, hardware.Calls.ToArray());
+            Assert.IsEmpty(hardware.NativeTables);
+
+            Set(vm, "_lastValidSoftwareCpuTempMs", Environment.TickCount64 - 5_000);
+            Run(vm, "ProcessFanCurves", sample with { CpuTemp = -1 });
+            CollectionAssert.AreEqual(new[] { "wmi:40/40", "mode:0" }, hardware.Calls.ToArray());
+
+            hardware.Calls.Clear();
+            Run(vm, "ApplyRunningFanProfile", (byte)1, profile);
+            CollectionAssert.AreEqual(new[] { "wmi:24/37" }, hardware.Calls.ToArray());
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); }
+    }
+
+    [TestMethod]
+    public void ZpcFirmwareAppliesOnlyNormalRpmWordsAndRestoresOnAuto()
+    {
+        var hardware = new RecordingFans
+        {
+            IsDirectEcBoostSupported = false, IsZpcFirmwareFanTableSupported = true, TestMode = 5
+        };
+        var vm = Create(hardware);
+        Set(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(new("Predator PH16-73", "V1.53", "1.05")));
+        var factory = vm.TryGetFactoryFanTable(5)!;
+        var profile = FanCurveProfile.CreateDefault(5, factory);
+        profile.ControlMode = FanControlMode.Custom;
+        profile.CustomMethod = CustomFanControlMethod.NativeEc;
+        profile.NativeStages![2].CpuTargetRpm += 20;
+
+        try
+        {
+            Run(vm, "ApplyRunningFanProfile", (byte)5, profile);
+            Assert.HasCount(1, hardware.NativeTables);
+            var expected = ZpcFanTableCompiler.EncodeTable(ZpcFanReference.GetFactoryTable(0, 0), padToSnapshot132: true);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(expected.AsSpan(28),
+                (ushort)profile.NativeStages[2].CpuTargetRpm);
+            CollectionAssert.AreEqual(expected, hardware.NativeTables[0]);
+
+            profile.ControlMode = FanControlMode.Auto;
+            Run(vm, "ApplyRunningFanProfile", (byte)5, profile);
+            CollectionAssert.AreEqual(new byte[] { 5 }, hardware.RestoredModes.ToArray());
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); }
+    }
+
+    [TestMethod]
     public void FailedWmiBoostRestoresAuto()
     {
         var hardware = new RecordingFans
@@ -747,6 +824,8 @@ public class FanModeRuntimeTests
     {
         public bool IsDirectEcBoostSupported { get; set; } = true;
         public bool IsWmiFanBoostSupported { get; init; }
+        public bool IsZpcFirmwareFanTableSupported { get; init; }
+        public byte TestMode { get; init; } = 1;
         public int? NvidiaDisplayPowerState { get; init; }
         public int? GetNvidiaDisplayPowerState() => NvidiaDisplayPowerState;
         public bool FailWmiBoost { get; init; }
@@ -781,7 +860,7 @@ public class FanModeRuntimeTests
         public bool FailWrites { get; set; }
         public bool ModeReadable { get; init; } = true;
         public int PowerModeReads { get; private set; }
-        public bool TryGetPowerMode(out byte mode) { PowerModeReads++; mode = 1; return ModeReadable; }
+        public bool TryGetPowerMode(out byte mode) { PowerModeReads++; mode = TestMode; return ModeReadable; }
         public new bool SetFanMode(byte cpuMode, byte gpuMode) { Calls.Add($"mode:{cpuMode}"); return !FailWrites; }
         public new bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage) { Calls.Add($"curve:{cpuPercentage}/{gpuPercentage}"); return !FailWrites; }
     }

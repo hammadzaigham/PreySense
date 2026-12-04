@@ -115,8 +115,6 @@ namespace PreySense.Frontend.ViewModels
             {
                 NotifyModeSelectionsChanged();
                 ApplyAutoRefreshForPower(onAc);
-                if (onAc)
-                    _ = Task.Run(ApplyPersistedAdapterPowerLimit);
                 InvalidateSoftwareCpuThermalLimitCache();
             }
 

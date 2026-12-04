@@ -169,7 +169,7 @@ public class CompassFanReferenceTests
         Assert.IsTrue(layout.LeadInTargetEditable);
         Assert.AreEqual(10, layout.EditableGraphBoundaries);
         Assert.AreEqual(10, NativeFanTableLayout.Neo16S.EditableGraphBoundaries);
-        Assert.AreEqual(0, NativeFanTableLayout.Emira.EditableGraphBoundaries);
+        Assert.AreEqual(9, NativeFanTableLayout.Emira.EditableGraphBoundaries);
     }
 
     [TestMethod]

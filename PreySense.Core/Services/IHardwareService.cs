@@ -68,6 +68,8 @@ namespace PreySense.Core.Services
         bool? GetCoolBoostEnabled() => null;
         bool SetCoolBoostEnabled(bool enabled) => false;
         bool IsNativeFanTableSupported => false;
+        bool IsZpcFirmwareFanTableSupported => false;
+        bool HasOwnedZpcFanTable => false;
         bool IsWmiFanBoostSupported => false;
         bool SetWmiFanBoost(byte cpu, byte gpu) => false;
         bool TryReadNativeFanStage(out int stage)

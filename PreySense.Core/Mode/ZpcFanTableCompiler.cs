@@ -22,7 +22,7 @@ public static class ZpcFanTableCompiler
     public const int EditablePointCapacity = WritableStageCount - 1; // 9 rising boundaries -> stages 1..9
 
     /// <summary>
-    /// Plans a Turbo RPM-only candidate relative to an exact factory snapshot. Stage 0, stage 10,
+    /// Plans an RPM-only candidate relative to an exact factory snapshot. Stage 0, stage 10,
     /// and trailing bytes are carried through untouched. This does not authorize a hardware write.
     /// </summary>
     public static bool TryCompileExperimentalRpmCandidate(
@@ -36,6 +36,7 @@ public static class ZpcFanTableCompiler
             return false;
 
         byte[] candidate = snapshot.Snapshot132.ToArray();
+        var (cpuMin, gpuMin) = GetMinimumFactoryNormalRpm(factory);
         foreach (var (stageIndex, targets) in stageTargets)
         {
             if (stageIndex is <= 0 or >= WritableStageCount)
@@ -47,10 +48,10 @@ public static class ZpcFanTableCompiler
             var stage = factory.Stages[stageIndex];
             int cpuMax = Math.Min(factory.CpuCustomCeilingRpm, stage.CpuTargetRpm + ZpcFanProbeTransaction.PreferredResponseDeltaRpm);
             int gpuMax = Math.Min(factory.GpuCustomCeilingRpm, stage.GpuTargetRpm + ZpcFanProbeTransaction.PreferredResponseDeltaRpm);
-            if (targets.CpuRpm < stage.CpuTargetRpm || targets.CpuRpm > cpuMax ||
-                targets.GpuRpm < stage.GpuTargetRpm || targets.GpuRpm > gpuMax)
+            if (targets.CpuRpm < cpuMin || targets.CpuRpm > cpuMax ||
+                targets.GpuRpm < gpuMin || targets.GpuRpm > gpuMax)
             {
-                failureReason = $"ZPC stage {stageIndex} permits CPU {stage.CpuTargetRpm}–{cpuMax} and GPU {stage.GpuTargetRpm}–{gpuMax} RPM.";
+                failureReason = $"ZPC stage {stageIndex} permits CPU {cpuMin}–{cpuMax} and GPU {gpuMin}–{gpuMax} RPM.";
                 return false;
             }
 
@@ -66,13 +67,21 @@ public static class ZpcFanTableCompiler
         return true;
     }
 
+    /// <summary>Lowest positive normal-stage target observed in each factory curve.</summary>
+    public static (int CpuRpm, int GpuRpm) GetMinimumFactoryNormalRpm(ZpcFanTable factory)
+    {
+        var normal = factory.Stages.Skip(1).Take(WritableStageCount - 1);
+        return (normal.Where(stage => stage.CpuTargetRpm > 0).Min(stage => stage.CpuTargetRpm),
+            normal.Where(stage => stage.GpuTargetRpm > 0).Min(stage => stage.GpuTargetRpm));
+    }
+
     /// <summary>Planning estimate for bounded OEM Custom; the measured RPM can differ from the EC target.</summary>
     public readonly record struct ExperimentalWmiTarget(
         int CpuPercent, int GpuPercent, int EstimatedCpuRpm, int EstimatedGpuRpm);
 
     /// <summary>
     /// Estimates the two OEM WMI percentages for independently observed normal stages in a coherent,
-    /// factory-matched Turbo snapshot. Rejects targets outside the currently achievable range.
+    /// factory-matched snapshot. Rejects targets outside the currently achievable range.
     /// </summary>
     public static bool TryPlanExperimentalWmiTargets(
         ZpcFanProbeTransaction.Snapshot snapshot,
@@ -103,7 +112,7 @@ public static class ZpcFanTableCompiler
             return false;
         }
 
-        var targets = factory.ToFactoryFanTable("Turbo", snapshot.WmiMode, snapshot.VariantBit, snapshot.Fanm);
+        var targets = factory.ToFactoryFanTable(FanReferenceResolver.FormatWmiModeName(snapshot.WmiMode), snapshot.WmiMode, snapshot.VariantBit, snapshot.Fanm);
         int cpuPercent = targets.EstimateBoostPercent(stages.Cpu, requestedCpuRpm);
         int gpuPercent = targets.EstimateBoostPercent(stages.Gpu, requestedGpuRpm, gpu: true);
         target = new(
@@ -119,19 +128,19 @@ public static class ZpcFanTableCompiler
         out string? failureReason)
     {
         factory = null;
-        if (snapshot.WmiMode != ZpcFanProbeTransaction.TurboWmiMode ||
-            snapshot.Fanm != ZpcFanProbeTransaction.TurboFanmSlot ||
+        if (snapshot.WmiMode is not (0x00 or 0x01 or 0x04 or 0x05 or 0x06) || snapshot.Fanm > 4 ||
+            (ZpcFanReference.TryGetVerifiedFanmForWmiMode(snapshot.WmiMode, out byte knownFanm) && snapshot.Fanm != knownFanm) ||
             snapshot.VariantBit is < 0 or > 1 ||
             snapshot.Snapshot132.Length != SnapshotSizeBytes)
         {
-            failureReason = "ZPC experimental planning requires a complete Turbo snapshot with a valid variant bit.";
+            failureReason = "ZPC experimental planning requires a complete factory snapshot with a valid variant bit.";
             return false;
         }
 
         var reference = ZpcFanReference.GetFactoryTable(snapshot.Fanm, snapshot.VariantBit);
         if (!snapshot.Snapshot132.AsSpan(0, TableSizeBytes).SequenceEqual(EncodeTable(reference)))
         {
-            failureReason = "ZPC snapshot does not match the exact Turbo factory table.";
+            failureReason = "ZPC snapshot does not match the exact selected factory table.";
             return false;
         }
 

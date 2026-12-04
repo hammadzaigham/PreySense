@@ -422,6 +422,22 @@ public class AdapterPowerLimitTests
         Assert.AreEqual((byte)0x07, mem.Bytes[AdapterPowerLimitService.ActpPhysicalAddress]);
     }
 
+    [TestMethod]
+    public void ConfiguredPresetAlreadyPresentDoesNotWriteAgain()
+    {
+        using var mem = new FakePhysicalMemory();
+        SeedPredatorErm4(mem);
+        SeedEubcSource(mem, source: 3, mirror: 3, pd0: 0, pd1: 0);
+        mem.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = AdapterPowerLimitService.Preset180WCode;
+        var service = new AdapterPowerLimitService(mem, "Predator PHN16S-71");
+
+        var result = service.TryReconcileConfiguredBarrelPreset(180);
+
+        Assert.IsTrue(result.Success, result.Status);
+        Assert.AreEqual(180, result.ReadbackWatts);
+        Assert.AreEqual(0, mem.WriteCount);
+    }
+
     private static void SeedPredatorErm4(FakePhysicalMemory mem)
     {
         ReadOnlySpan<byte> signature = "Predator"u8;

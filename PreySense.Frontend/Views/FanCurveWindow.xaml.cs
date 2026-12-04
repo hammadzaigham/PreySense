@@ -279,13 +279,13 @@ public partial class FanCurveWindow : Window
         }
         AutoOption.IsChecked = _profile.ControlMode == FanControlMode.Auto;
         MaxOption.IsChecked = _profile.ControlMode == FanControlMode.Max;
-        bool customAvailable = Vm is null || Vm.SupportsFanCurves || Vm.SupportsFanBoostSliders;
+        bool customAvailable = Vm is null || Vm.SupportsFanCurvesFor(_mode, _profile) || Vm.SupportsFanBoostSlidersFor(_mode, _profile);
         CustomOption.IsChecked = customAvailable && _profile.ControlMode == FanControlMode.Custom;
         if (!customAvailable && _profile.ControlMode == FanControlMode.Custom)
             AutoOption.IsChecked = true;
         WmiCpuBoost.Value = Math.Clamp(_profile.WmiCpuBoostPercent ?? 0, 0, 100);
         WmiGpuBoost.Value = Math.Clamp(_profile.WmiGpuBoostPercent ?? 0, 0, 100);
-        bool nativeSupported = Vm?.IsNativeFanTableSupported == true;
+        bool nativeSupported = Vm?.SupportsFirmwareFanCurve(_mode) == true;
         bool isNative = nativeSupported && _profile.CustomMethod == CustomFanControlMethod.NativeEc;
         if (SoftwareMethodOption is not null) SoftwareMethodOption.IsChecked = !isNative;
         if (NativeEcMethodOption is not null) NativeEcMethodOption.IsChecked = isNative;
@@ -319,6 +319,9 @@ public partial class FanCurveWindow : Window
 
     private FactoryFanTable? ActiveFactoryTable =>
         Vm?.TryGetFactoryFanTable(_mode);
+
+    private FactoryFanTable? SoftwareFactoryTable =>
+        Vm?.SupportsZpcWmiCurve(_mode, _profile) == true ? null : ActiveFactoryTable;
 
     private FanHardwareCapabilities? VerifiedFanCapabilities => Vm?.GetVerifiedFanHardwareCapabilities();
 
@@ -416,7 +419,7 @@ public partial class FanCurveWindow : Window
     private void SyncCurve()
     {
         int previousIndex = Curve.SelectedIndex;
-        var table = ActiveFactoryTable;
+        var table = SoftwareFactoryTable;
         bool absolute = UseAbsoluteSoftwareRpm;
         var authority = VerifiedFanAuthority;
         _softwarePoints = _profile.SoftwareCoolingPoints ?? _profile.CreateSoftwareCoolingDraft(table, absolute);
@@ -475,7 +478,7 @@ public partial class FanCurveWindow : Window
         var point = _softwarePoints[index];
         int previousTemperature = SoftwareTemperature(point, _gpu);
         int temperature = _temperatureLabels[index];
-        var table = ActiveFactoryTable;
+        var table = SoftwareFactoryTable;
         int previousTarget = SoftwarePointTarget(point, table, _gpu);
         if (UseAbsoluteSoftwareRpm && table is not null && point.TargetRpm(_gpu).HasValue)
         {
@@ -518,7 +521,7 @@ public partial class FanCurveWindow : Window
         int right = after is null ? WpfFanCurveControl.MaxEditableCelsius + 1 : SoftwareTemperature(after, _gpu);
         double frac = right == left ? 0.0 : (temperature - left) / (double)(right - left);
         int other = Math.Clamp(Interpolate(otherMinimum, otherRight, frac), otherMinimum, otherMaximum);
-        var table = ActiveFactoryTable;
+        var table = SoftwareFactoryTable;
         var point = new SoftwareCoolingPoint
         {
             CpuTempC = _gpu ? other : temperature,
@@ -616,7 +619,7 @@ public partial class FanCurveWindow : Window
 
     private void WmiBoost_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_loading || _applying || Vm?.SupportsFanBoostSliders != true || CustomOption.IsChecked != true) return;
+        if (_loading || _applying || Vm?.SupportsFanBoostSlidersFor(_mode, _profile) != true || CustomOption.IsChecked != true) return;
         CaptureWmiBoost();
         SaveDraft();
     }
@@ -631,9 +634,9 @@ public partial class FanCurveWindow : Window
     {
         if (CurveEditor == null) return;
         bool isCustom = CustomOption.IsChecked == true;
-        bool nativeSupported = Vm?.IsNativeFanTableSupported == true;
-        bool curves = Vm is null || Vm.SupportsFanCurves;
-        bool sliders = Vm?.SupportsFanBoostSliders == true;
+        bool nativeSupported = Vm?.SupportsFirmwareFanCurve(_mode) == true;
+        bool curves = Vm is null || Vm.SupportsFanCurvesFor(_mode, _profile);
+        bool sliders = Vm?.SupportsFanBoostSlidersFor(_mode, _profile) == true;
         CustomOption.Visibility = curves || sliders ? Visibility.Visible : Visibility.Collapsed;
         bool isNative = nativeSupported && _profile.CustomMethod == CustomFanControlMethod.NativeEc;
         WmiBoostEditor.Visibility = isCustom && sliders ? Visibility.Visible : Visibility.Collapsed;
@@ -727,7 +730,9 @@ public partial class FanCurveWindow : Window
     private async void Reset_Click(object sender, RoutedEventArgs e)
     {
         if (_applying) return;
-        if (ActiveFactoryTable is not { } factory)
+        var factory = ActiveFactoryTable;
+        if (factory is null && Vm?.SupportsZpcWmiCurve(_mode, _profile) != true &&
+            Vm?.SupportsFanBoostSlidersFor(_mode, _profile) != true)
         {
             ShowFactoryCurveUnavailable();
             return;
@@ -738,7 +743,7 @@ public partial class FanCurveWindow : Window
         var updated = _profile.Copy();
         updated.ControlMode = _profile.ControlMode;
         updated.CustomMethod = _profile.CustomMethod;
-        if (Vm?.SupportsFanBoostSliders == true)
+        if (Vm?.SupportsFanBoostSlidersFor(_mode, _profile) == true)
         {
             updated.WmiCpuBoostPercent = 0;
             updated.WmiGpuBoostPercent = 0;
@@ -810,16 +815,11 @@ public partial class FanCurveWindow : Window
         var snapshots = _drafts.Select(entry => (entry.Key, Profile: entry.Value.Copy())).ToArray();
         foreach (var (mode, profile) in snapshots)
         {
-            if (vm.IsNativeFanTableSupported && profile.ControlMode == FanControlMode.Custom &&
+            if (vm.SupportsFirmwareFanCurve(mode) && profile.ControlMode == FanControlMode.Custom &&
                 profile.CustomMethod == CustomFanControlMethod.NativeEc &&
                 vm.TryGetFactoryFanTable(mode) is { } factory)
             {
-                string? validationError;
-                bool valid = ReferenceEquals(factory.Layout, NativeFanTableLayout.Compass)
-                    ? CompassFanTableCompiler.TryCompileFromNativeStages(profile.NativeStages, out _, out validationError)
-                    : NativeEcFanTableController.TryEncodeNativeStages(profile.NativeStages, factory, out _, out validationError,
-                        profile.NativeCustomCpuCeilingRpm, profile.NativeCustomGpuCeilingRpm);
-                if (!valid)
+                if (!MainViewModel.TryEncodeFirmwareProfile(profile, factory, out _, out string? validationError))
                     throw new InvalidOperationException($"Firmware fan table validation failed: {validationError}");
             }
         }
@@ -836,7 +836,7 @@ public partial class FanCurveWindow : Window
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
         if (_applying) return;
-        if (Vm?.SupportsFanBoostSliders == true && CustomOption.IsChecked == true)
+        if (Vm?.SupportsFanBoostSlidersFor(_mode, _profile) == true && CustomOption.IsChecked == true)
             CaptureWmiBoost();
         SetApplying(true);
         try { await SaveAllAsync(); }

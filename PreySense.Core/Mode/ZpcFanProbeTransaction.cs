@@ -886,7 +886,7 @@ public static class ZpcFanProbeTransaction
         }
     }
 
-    /// <summary>Plans bounded RPM-only changes on a factory Turbo snapshot without any hardware access.</summary>
+    /// <summary>Plans bounded RPM-only changes on a coherent factory snapshot without any hardware access.</summary>
     public static bool TryPlanRpmTable(Snapshot baseline, ReadOnlySpan<byte> candidate,
         out RpmTablePlan? plan, out string? detail)
     {
@@ -931,11 +931,13 @@ public static class ZpcFanProbeTransaction
 
                 int lowFirst = (original[offset] << 8) | checkedCandidate[offset + 1];
                 int highFirst = (checkedCandidate[offset] << 8) | original[offset + 1];
-                bool lowIsSafe = originalRpm <= lowFirst && lowFirst <= finalRpm;
-                bool highIsSafe = originalRpm <= highFirst && highFirst <= finalRpm;
+                int minimum = Math.Min(originalRpm, finalRpm);
+                int maximum = Math.Max(originalRpm, finalRpm);
+                bool lowIsSafe = minimum <= lowFirst && lowFirst <= maximum;
+                bool highIsSafe = minimum <= highFirst && highFirst <= maximum;
                 if (!lowIsSafe && !highIsSafe)
                 {
-                    detail = $"Stage {stage} has no byte order whose intermediate target stays within {originalRpm}–{finalRpm} RPM.";
+                    detail = $"Stage {stage} has no byte order whose intermediate target stays within {minimum}–{maximum} RPM.";
                     return false;
                 }
 

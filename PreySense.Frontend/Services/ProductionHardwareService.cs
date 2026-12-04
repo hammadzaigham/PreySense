@@ -17,6 +17,7 @@ namespace PreySense.Frontend.Services
     {
         private readonly WmiController _wmi;
         private readonly DirectEcFanBoostController _directEcFanBoost;
+        private readonly ZpcFirmwareFanController _zpcFirmwareFans;
         private readonly BatteryPowerReader _batteryPowerReader = new();
         private readonly Lazy<CustomLightingEffectsEngine> _lightingEngine;
         private readonly Lazy<int?> _memorySpeed = new(ReadMemorySpeed);
@@ -48,6 +49,9 @@ namespace PreySense.Frontend.Services
         public ProductionHardwareService()
         {
             _wmi = new WmiController();
+            _zpcFirmwareFans = new ZpcFirmwareFanController(
+                () => PreySense.Core.Hardware.CpuDriverRuntime.Backend,
+                _wmi.GetSystemIdentity, _wmi.TryGetPowerProfileWmi, _wmi.BothFansReadBackAuto);
             _directEcFanBoost = new DirectEcFanBoostController(
                 () => PreySense.Core.Hardware.CpuDriverRuntime.Backend,
                 _wmi);
@@ -354,6 +358,8 @@ namespace PreySense.Frontend.Services
         }
 
         public bool IsNativeFanTableSupported => IsDirectEcBoostSupported || IsCompassNativeFanTableSupported || _wmi.ProbeNativeFanTableSupport();
+        public bool IsZpcFirmwareFanTableSupported => ZpcFanReference.Matches(_wmi.GetSystemIdentity());
+        public bool HasOwnedZpcFanTable => _zpcFirmwareFans.HasOwnedTable;
 
         public bool TryReadNativeFanStage(out int stage)
         {
@@ -371,6 +377,8 @@ namespace PreySense.Frontend.Services
         public bool TryApplyNativeEcFanTable(byte wmiMode, ReadOnlySpan<byte> table132, out string detail)
         {
             var identity = _wmi.GetSystemIdentity();
+            if (ZpcFanReference.Matches(identity))
+                return _zpcFirmwareFans.TryApply(wmiMode, table132.ToArray(), out detail);
             if (PreySense.Mode.CompassFanReference.Matches(identity))
             {
                 bool ok = PreySense.Mode.CompassFanController.TryApplyTable(
@@ -399,6 +407,8 @@ namespace PreySense.Frontend.Services
         public bool TryRestoreNativeEcFactoryTable(byte wmiMode, int variantBit, out string detail)
         {
             var identity = _wmi.GetSystemIdentity();
+            if (ZpcFanReference.Matches(identity))
+                return _zpcFirmwareFans.TryRestore(out detail);
             if (PreySense.Mode.CompassFanReference.Matches(identity))
             {
                 bool ok = PreySense.Mode.CompassFanController.TryRestoreFactoryTable(
@@ -537,7 +547,7 @@ namespace PreySense.Frontend.Services
             {
                 selector = 0;
                 variantBit = 0;
-                if (!TryGetPowerMode(out byte observedMode) || observedMode != wmiMode ||
+                if (!_wmi.TryGetPowerProfileWmi(out byte observedMode) || observedMode != wmiMode ||
                     !backend.TryReadIteEcXramByte(ZpcFanProbeTransaction.FanmAddress, out selector, out _) ||
                     !backend.TryReadIteEcXramByte(ZpcFanReference.VariantSelectorAddress, out byte raw, out _))
                     return false;

@@ -469,8 +469,7 @@ public sealed class AdapterPowerLimitService
 
     /// <summary>
     /// Barrel ACTP writes require a verified writable profile and are blocked while verified EUBC
-    /// reports USB-C as the active inlet. The user's configured barrel preference remains in
-    /// <c>preysense.json</c> and can reapply when barrel returns.
+    /// reports USB-C as the active inlet. Inlet changes leave the configured preference intact.
     /// </summary>
     public BarrelAdapterPresetApplicability GetBarrelPresetApplicability()
     {
@@ -514,7 +513,7 @@ public sealed class AdapterPowerLimitService
 
     /// <summary>
     /// Applies a configured barrel ACTP preference only when the active inlet allows barrel writes.
-    /// Safe for automatic AC-reconnect / USB-C→barrel reconciliation paths; never clears caller config.
+    /// Used for startup and resume; never clears caller config.
     /// </summary>
     public AdapterPowerLimitApplyResult TryReconcileConfiguredBarrelPreset(int configuredWatts)
     {
@@ -567,6 +566,10 @@ public sealed class AdapterPowerLimitService
                 $"Safety abort: {profile.RegisterName} at 0x{address:X8} returned unexpected value 0x{beforeCode:X2}. Writable address alone is not treated as compatible.");
         }
 
+        if (beforeCode == requestedCode)
+            return new(true, watts, requestedCode, beforeWatts, beforeCode,
+                $"EC already reports the configured {watts} W preset.");
+
         if (!memory.WritePhysicalByte(address, requestedCode))
             return new(false, watts, requestedCode, beforeWatts, beforeCode,
                 $"Could not write {profile.RegisterName} register 0x{address:X8}.");
@@ -598,7 +601,22 @@ public sealed class AdapterPowerLimitService
         int watts,
         Func<ReadOnlyActpDiagnosticSnapshot?> read,
         Action<ZpcActpJournal> saveJournal,
-        Action wait)
+        Action wait) => ExecuteZpcActpDownshift(memory, watts, read, saveJournal, wait, keepApplied: false);
+
+    internal static ZpcActpProbeResult ApplyZpcActpDownshift(
+        IPhysicalMemoryByteAccess memory,
+        int watts,
+        Func<ReadOnlyActpDiagnosticSnapshot?> read,
+        Action<ZpcActpJournal> saveJournal,
+        Action wait) => ExecuteZpcActpDownshift(memory, watts, read, saveJournal, wait, keepApplied: true);
+
+    private static ZpcActpProbeResult ExecuteZpcActpDownshift(
+        IPhysicalMemoryByteAccess memory,
+        int watts,
+        Func<ReadOnlyActpDiagnosticSnapshot?> read,
+        Action<ZpcActpJournal> saveJournal,
+        Action wait,
+        bool keepApplied)
     {
         if (!TryGetReadOnlyDiagnosticProfile("PH16-73", out var profile) ||
             !TryEncodeWatts(profile.NominalPresets, watts, out byte requested) ||
@@ -627,9 +645,12 @@ public sealed class AdapterPowerLimitService
         }
         finally
         {
-            restoration = writeAttempted
-                ? RecoverZpcActp(memory, journal, read, wait)
-                : new(false, false, "No ACTP write was attempted.");
+            if (applied && keepApplied)
+                restoration = new(false, false, "Lower preset left active with its recovery journal.");
+            else if (writeAttempted)
+                restoration = RecoverZpcActp(memory, journal, read, wait);
+            else
+                restoration = new(false, false, "No ACTP write was attempted.");
         }
 
         string status = applied

@@ -136,7 +136,7 @@ public partial class MainViewModel
     }
 
     /// <summary>
-    /// Reapplies the persisted EC adapter preset on startup, resume, and AC reconnect.
+    /// Reconciles the persisted EC adapter preset on startup and resume.
     /// Confirms register readback only — not electrical draw or PSYS/CPU/GPU limit changes.
     /// Does not modify <c>Tuning.AdapterPowerLimitWatts</c> when USB-C blocks ACTP writes.
     /// </summary>

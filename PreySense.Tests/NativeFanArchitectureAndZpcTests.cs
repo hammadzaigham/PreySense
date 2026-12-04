@@ -112,7 +112,7 @@ public sealed class NativeFanArchitectureAndZpcTests
     }
 
     [TestMethod]
-    public void NativeFanTableLayout_Emira_ExposesOfflineCompilableDescriptorAndProtectedStage10()
+    public void NativeFanTableLayout_Emira_ExposesBoundedWritableDescriptorAndProtectedStage10()
     {
         var layout = NativeFanTableLayout.Emira;
         var factory = ZpcFanReference.GetFactoryTable(0, 0).ToFactoryFanTable("Turbo", 0x05, 0, 0);
@@ -129,24 +129,24 @@ public sealed class NativeFanArchitectureAndZpcTests
         Assert.IsTrue(layout.IndependentStages);
         Assert.IsTrue(layout.HasFilterFlag);
         Assert.IsTrue(layout.HasTerminalCustomCeiling);
-        Assert.AreEqual(0, layout.WritableRecordCount);
-        Assert.AreEqual(NativeWriteCapability.OfflineCompilableOnly, layout.WriteCapability);
+        Assert.AreEqual(10, layout.WritableRecordCount);
+        Assert.AreEqual(NativeWriteCapability.FactoryQualifiedRpmTargets, layout.WriteCapability);
         Assert.AreEqual(NativeRestorationCapability.Unverified, layout.RestorationCapability);
-        Assert.IsFalse(layout.IsLiveWriteSupported);
+        Assert.IsTrue(layout.IsLiveWriteSupported);
         Assert.IsTrue(layout.IsOfflineCompilationSupported);
         Assert.IsTrue(layout.SupportedControlMethods.HasFlag(NativeFanControlMethods.OfflineTableCompilation));
-        Assert.IsFalse(layout.SupportedControlMethods.HasFlag(NativeFanControlMethods.NativeEcFanTable));
+        Assert.IsTrue(layout.SupportedControlMethods.HasFlag(NativeFanControlMethods.NativeEcFanTable));
 
         var s0 = layout.GetStagePermissions(0);
         Assert.AreEqual(NativeStageRole.LeadIn, s0.Role);
-        Assert.AreEqual(NativeFieldAccess.Constrained, s0.CpuTargetRpm);
+        Assert.AreEqual(NativeFieldAccess.Protected, s0.CpuTargetRpm);
         Assert.AreEqual(NativeFieldAccess.Protected, s0.CpuFall);
 
         var s5 = layout.GetStagePermissions(5);
         Assert.AreEqual(NativeStageRole.Normal, s5.Role);
-        Assert.AreEqual(NativeFieldAccess.Constrained, s5.CpuRise);
-        Assert.AreEqual(NativeFieldAccess.Constrained, s5.CpuTargetRpm);
-        Assert.AreEqual(NativeFieldAccess.Constrained, s5.FilterFlag);
+        Assert.AreEqual(NativeFieldAccess.Protected, s5.CpuRise);
+        Assert.AreEqual(NativeFieldAccess.Editable, s5.CpuTargetRpm);
+        Assert.AreEqual(NativeFieldAccess.Protected, s5.FilterFlag);
 
         var s10 = layout.GetStagePermissions(10);
         Assert.AreEqual(NativeStageRole.Terminal, s10.Role);
@@ -331,7 +331,7 @@ public sealed class NativeFanArchitectureAndZpcTests
 
     [TestMethod]
     [DataRow(0, 0, 0)]
-    [DataRow(2, 2499, 2800)]
+    [DataRow(2, 2099, 2800)]
     [DataRow(2, 3501, 2800)]
     [DataRow(2, 2800, 3501)]
     [DataRow(10, 6000, 6100)]
@@ -366,7 +366,7 @@ public sealed class NativeFanArchitectureAndZpcTests
     public void ZpcExperimentalCandidates_RequireVerifiedModeAndExactFactorySnapshot()
     {
         byte[] baseline = ZpcFanTableCompiler.EncodeTable(ZpcFanReference.GetFactoryTable(0, 0), padToSnapshot132: true);
-        var snapshot = new ZpcFanProbeTransaction.Snapshot(0x01, 0, 0, 2, baseline);
+        var snapshot = new ZpcFanProbeTransaction.Snapshot(0x07, 0, 0, 2, baseline);
         var stageTargets = new Dictionary<int, (int, int)> { [2] = (2800, 3000) };
 
         Assert.IsFalse(ZpcFanTableCompiler.TryCompileExperimentalRpmCandidate(snapshot, stageTargets, out _, out _));

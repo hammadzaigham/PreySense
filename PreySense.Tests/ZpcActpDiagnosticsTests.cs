@@ -164,6 +164,7 @@ public class ZpcActpDiagnosticsTests
     public void ZpcActpWriteCommandsRequireExplicitConsentAndAcceptedPreset()
     {
         Assert.IsTrue(ZpcFanValidation.IsActpWriteCommand(ZpcFanValidation.ValidateActpWriteFlag));
+        Assert.IsTrue(ZpcFanValidation.IsActpWriteCommand(ZpcFanValidation.ApplyActpDownshiftFlag));
         Assert.IsTrue(ZpcFanValidation.IsActpWriteCommand(ZpcFanValidation.RecoverActpWriteFlag));
         Assert.IsFalse(ZpcFanValidation.IsActpWriteCommand(ZpcFanValidation.DiagnoseActpFlag));
         Assert.AreEqual(2, ZpcFanValidation.RunActpWriteCommand([ZpcFanValidation.ValidateActpWriteFlag, "180"]));
@@ -172,6 +173,8 @@ public class ZpcActpDiagnosticsTests
         Assert.AreEqual(2, ZpcFanValidation.RunActpWriteCommand(
             [ZpcFanValidation.ValidateActpWriteFlag, ZpcFanValidation.ConfirmFlag, "330"]));
         Assert.AreEqual(2, ZpcFanValidation.RunActpWriteCommand([ZpcFanValidation.RecoverActpWriteFlag]));
+        Assert.AreEqual(2, ZpcFanValidation.RunActpWriteCommand(
+            [ZpcFanValidation.ApplyActpDownshiftFlag, "230"]));
     }
 
     [TestMethod]
@@ -200,6 +203,39 @@ public class ZpcActpDiagnosticsTests
         Assert.IsTrue(result.Restored);
         Assert.AreEqual(2, memory.WriteCount);
         Assert.AreEqual((byte)0x09, memory.Bytes[address]);
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void ExplicitZpcActpDownshift_LeavesJournalOnlyForVerifiedApplication(bool stagingMatches)
+    {
+        using var memory = new FakePhysicalMemory();
+        const ulong address = 0xFE80056D;
+        memory.Bytes[address] = 0x09;
+        ReadOnlyActpDiagnosticSnapshot Read() => ZpcSnapshot(memory.Bytes[address],
+            memory.Bytes[address] == 0x08 && stagingMatches ? 5632 : 8064);
+        AdapterPowerLimitService.ZpcActpJournal? journal = null;
+
+        var result = AdapterPowerLimitService.ApplyZpcActpDownshift(memory, 230, Read, saved =>
+        {
+            Assert.AreEqual(0, memory.WriteCount);
+            journal = saved;
+        }, () => { });
+
+        Assert.IsNotNull(journal);
+        Assert.AreEqual(stagingMatches, result.Applied);
+        Assert.AreEqual(!stagingMatches, result.Restored);
+        Assert.AreEqual(stagingMatches ? 1 : 2, memory.WriteCount);
+        Assert.AreEqual(stagingMatches ? (byte)0x08 : (byte)0x09, memory.Bytes[address]);
+
+        if (stagingMatches)
+        {
+            var recovery = AdapterPowerLimitService.RecoverZpcActp(memory, journal, Read, () => { });
+            Assert.IsTrue(recovery.Restored);
+            Assert.AreEqual(2, memory.WriteCount);
+            Assert.AreEqual((byte)0x09, memory.Bytes[address]);
+        }
     }
 
     [TestMethod]

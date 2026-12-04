@@ -18,7 +18,7 @@ public partial class WmiController : IDirectEcFanBoostWmiAdapter
 
     private bool? _wmiFanBoostSupported;
 
-    internal bool BothFansReadBackAuto()
+    public bool BothFansReadBackAuto()
     {
         var cpu = SendCommand("GetGamingFanBehavior", 1);
         var gpu = SendCommand("GetGamingFanBehavior", 8);

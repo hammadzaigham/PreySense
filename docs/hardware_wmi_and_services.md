@@ -141,19 +141,27 @@ The boot policy word at `0x012E` reports a 330 W label. The DSDT maps live ACTP 
 
 The dispatch defaults to the 65 W branch, including for code `0x03`. Charger lookup at `0x175CA` indexes big-endian words at image offset `0x10130`. The 180/230/330 W nominal candidates correspond to raw staging values 4480/5632/8064. Code `0x0A` shares code `0x09`'s staging value. The reported factory capture matches 8064 at XRAM `0x05DE`. These are firmware staging units. The diagnostic profile exposes the 180/230/330 W candidates as experimental metadata. The ordinary adapter control remains read-only on this model pending a physical apply/restore result. The explicit qualification command below performs one bounded, journaled write/readback/restore transaction without changing the saved preset.
 
-On the verified PH16-73 (Emira_ARX, BIOS V1.53, ZPC EC 1.05, ITE 0x5570), exit PreySense and other Acer controllers, connect the OEM 330 W barrel adapter, and select Turbo. Run from a writable directory containing the ordinary portable executable.
+On the verified PH16-73 (Emira_ARX, BIOS V1.53, ZPC EC 1.05, ITE 0x5570), exit PreySense and other Acer controllers, connect the OEM 330 W barrel adapter. Run from a writable directory containing the ordinary portable executable.
 
 ```powershell
 .\PreySense.exe --validate-zpc-actp-write --confirm-experimental-write 180
 ```
 
-The command requires Turbo WMI mode and FANM 0, matching EC barrel-inlet indicators, factory code `0x09`, raw staging value 8064, and boot policy 330 W. It accepts only the lower nominal 180 W and 230 W presets. Keep the same OEM 330 W barrel adapter connected throughout application and restoration. The firmware policy is corroborating context and the application cannot read the physical adapter's rated wattage or identity. If the adapter changes, the prior baseline cannot qualify restoration. The command checks the requested register and raw staging value, then verifies both at the factory baseline. Review the `zpc-actp-validation-*.json` output next to the executable. If `zpc-actp.recovery.json` remains, restore the required barrel and Turbo conditions and run the recovery command in the same directory.
+The command requires matching EC barrel-inlet indicators, factory code `0x09`, raw staging value 8064, and boot policy 330 W. It accepts only the lower nominal 180 W and 230 W presets. Keep the same OEM 330 W barrel adapter connected throughout application and restoration. The firmware policy is corroborating context and the application cannot read the physical adapter's rated wattage or identity. If the adapter changes, the prior baseline cannot qualify restoration. The command checks the requested register and raw staging value, then verifies both at the factory baseline. Review the `zpc-actp-validation-*.json` output next to the executable. If `zpc-actp.recovery.json` remains, restore the required barrel conditions and run the recovery command in the same directory.
 
 ```powershell
 .\PreySense.exe --recover-zpc-actp-write --confirm-experimental-write
 ```
 
-The qualification and recovery paths write only the ACTP byte. Charger staging is observed read-only. The command results are independent of electrical draw, steady-state wall power, or platform power-limit verification.
+The validation command restores the original code before exiting. To explicitly leave a verified lower setting active on the same OEM 330 W barrel adapter, use the separate downshift command.
+
+```powershell
+.\PreySense.exe --apply-zpc-actp-downshift --confirm-experimental-write 230
+```
+
+The downshift command retains the recovery journal after success. An unverified write attempts immediate restoration. Recover with the command above while using the same OEM adapter. Firmware may reset the setting during hardware transitions. PreySense does not save or automatically reapply the downshift.
+
+These commands write only the ACTP byte. Charger staging is observed read-only. The command results are independent of electrical draw, steady-state wall power, or platform power-limit verification.
 
 The official Insyde 1.0.53.0 capsule was extracted from Microsoft Update Catalog without running the protected Acer installer. The capsule SHA-256 is 7a563b8a69821cd8bf239fc31a4fd69e7ffbd09723158929d256827b626c56cd. It contains ten contiguous 121-byte fan tables starting at capsule offset 0x1F7F78. Slots 0 and 5 exactly match the live Turbo record bytes. All ten tables have terminal targets of 6,000 / 6,100 RPM. This suggests a common ceiling while the Max execution path remains unverified. EC Probe decodes this layout for the matching model, firmware, and chip and reports terminal targets separately from measured Max. [Official capsule](https://www.catalog.update.microsoft.com/ScopedViewInline.aspx?updateid=102c79cd-533c-4ff1-bf5b-0d1b82e32302)
 
@@ -167,7 +175,7 @@ The Custom branches select per-fan boost with `0x0564` bits 4 and 5 and read CPU
 
 Every decoded ZPC factory table has 0/0 RPM in record 0. The CPU and GPU regulator dispatchers at `0x11421–0x11458` and `0x212DE–0x21313` distinguish a zero target. With a nonzero tachometer reading, the zero branch requests zero duty through the same PWM helpers, subject to their full-duty override. The normal feedback paths adjust duty against a ±100 RPM band. The zero-tachometer branches at `0x1136A–0x113AF` and `0x21228–0x2126B` count consecutive evaluations with a nonzero table target and check 70 °C and 100 counts before requesting the startup duty value from `0x1841`. Separate wrapper flags can bypass the regulators at stage 0. This establishes firmware-managed stop and restart logic. A factory zero target and the feedback deadband establish neither an arbitrary editable zero capability nor a measured minimum continuous nonzero speed.
 
-The offline compiler preserves independent CPU and GPU curve points, including descending RPM targets within the terminal ceilings. Temperature ordering and protected records still constrain the candidate. The multi-record simulator applies bounded upward RPM edits against an exact Turbo factory snapshot. It rejects a word if neither byte order keeps the intermediate RPM between the original and requested targets. Each step verifies all 132 bytes and the mode and variant selectors. Recovery reverses a recognized partial write, accepts an exact factory reload in the original mode, and refuses an unfamiliar table or different mode or variant. Live multi-record writes remain gated because the host transport has yet to establish ownership across a reload and safe interaction with firmware overrides.
+The offline compiler preserves independent CPU and GPU curve points, including descending RPM targets within the terminal ceilings. Temperature ordering and protected records still constrain the candidate. The multi-record simulator applies bounded RPM edits against a coherently identified factory snapshot. It rejects a word if neither byte order keeps the intermediate RPM between the original and requested targets. Each step verifies all 132 bytes and the mode and variant selectors. Recovery reverses a recognized partial write, accepts an exact factory reload in the original mode, and refuses an unfamiliar table or different mode or variant. The bounded Firmware path uses the same plan with serialized host operations, OEM Auto readback, coherent factory acquisition and exact per-byte verification. It leaves stage 0, thresholds, counter and filter bytes, terminal and padding untouched. This firmware-derived qualification has no physical write result yet.
 
 ### PHN16-71 archive analysis
 
@@ -205,11 +213,11 @@ The firmware change watcher at `0x20077–0x2008D` compares ACTP `0x056D` agains
 
 #### Inlet applicability
 
-- ZBJ-KQ selects USB-C current from its active-source path and scales the result before staging at `0x05DE`. The ACTP class also feeds the minimum acceptable PD wattage at `0x01CC`. Inlet selection therefore does not establish that an ACTP write is isolated from the USB-C power policy.
+- ZBJ-KQ source changes and ACTP changes converge on the inlet-aware charger staging path. The ACTP watcher at `0x202D1` dispatches to `0x17859`; that path uses the active source to select and scale current before staging `0x05DE`. A separate platform staging path switches directly on ACTP, and the ACTP class feeds the minimum acceptable PD wattage at `0x01CC`. Retention across an inlet change does not exercise those effects of writing the byte while on USB-C.
 - ZPC's ACTP watcher at `0x202B8` dispatches through `0x6824` to `0x178B7`. The staging routine at `0x177C5` distinguishes barrel from other inlets. Its input selector at `0x1758F–0x175E5` uses PD data for USB-C and the ACTP table for barrel. The watcher also invokes platform policy at `0x11943` and raises notifications, so the charger branch is only one part of a write's effects.
 - ZGRJ gates the ACTP charger lookup inside `0x1754B`, after the watcher has already processed the boot-policy word. The separate platform staging dispatch also branches on the ACTP code.
 
-Keep explicit ACTP writes gated to the applicable barrel path. Preserve configured preferences when the inlet changes. An inlet transition by itself does not trigger an ACTP write.
+Keep explicit ACTP writes gated to the applicable barrel path. Performance mode is independent of ACTP. Inlet changes preserve the configured preference without triggering an ACTP write. Startup and resume read the preset first and write only when the verified live byte differs from the saved preset.
 
 
 Both updated archives report no matched HID lighting device. The i9 owner reports working lighting. An OpenSense community probe on a PHN16-71 V1.20 reports four zones and valid Acer WMI keyboard lighting responses with no EC HID device, consistent with PreySense's existing SMBIOS and WMI-based zone discovery. The #91 i5 owner confirmed that PredatorSense presents zones only, that an individual zone change had no visible effect, and that PreySense can set a whole-keyboard color. The existing Acer WMI path discovers a keyboard and its zone count from SMBIOS type 172 and matches WMI signatures independently of HID. Whole-keyboard color does not establish independent zone behavior. The next targeted capture should include the lighting capability and zone declaration, matching WMI methods and statuses, and the visible response to changing one zone in the OEM UI. `BatteryStaticData` failure does not invalidate the separate charge-limit WMI interface. [OpenSense PHN16-71 probe](https://github.com/archivesteak/opensense/issues/10)

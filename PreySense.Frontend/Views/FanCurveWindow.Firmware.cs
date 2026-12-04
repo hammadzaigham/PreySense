@@ -65,13 +65,14 @@ public partial class FanCurveWindow
         bool canEdit = factory is not null && stages is { Count: > 0 };
         int count = canEdit ? NativePointCountFor(stages!, factory!) : 0;
         _selectedNativeStage = count == 0 ? 0 : Math.Clamp(_selectedNativeStage, 0, count);
-        NativeStageGraph.CanAdd = canEdit && count < factory!.EditablePointCapacity && count + 1 < stages!.Count;
+        bool structuralEditing = canEdit && factory!.Layout != NativeFanTableLayout.Emira;
+        NativeStageGraph.CanAdd = structuralEditing && count < factory!.EditablePointCapacity && count + 1 < stages!.Count;
         NativeStageGraph.Update(
             canEdit ? NativePlot(stages!, factory!) : [],
             canEdit ? NativePlot(FanCurveProfile.CreateDefaultNativeStages(factory), factory!) : [],
             factory is null ? 1 : gpu ? authorityMaxGpu : authorityMaxCpu,
             _selectedNativeStage);
-        NativeStageGraph.IsEnabled = canEdit;
+        NativeStageGraph.IsEnabled = structuralEditing;
     }
 
     private void SelectNativeStage(int stage)
