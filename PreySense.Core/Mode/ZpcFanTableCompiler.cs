@@ -75,6 +75,27 @@ public static class ZpcFanTableCompiler
             normal.Where(stage => stage.GpuTargetRpm > 0).Min(stage => stage.GpuTargetRpm));
     }
 
+    public static byte[] BuildSoftwareTargets(byte fanm, int variant, int cpuRpm, int gpuRpm)
+    {
+        var reference = ZpcFanReference.GetFactoryTable(fanm, variant);
+        byte[] table = EncodeTable(reference, padToSnapshot132: true);
+
+        // Stage 0 can bypass feedback. Enter stage 1 on a valid positive temperature
+        // and leave stage 0's factory stop targets and the terminal override intact.
+        table[2] = table[4] = 0;
+        table[RecordSize + 3] = table[RecordSize + 5] = 0;
+        ushort cpuTarget = (ushort)Math.Clamp(cpuRpm, 0, reference.CpuCustomCeilingRpm);
+        ushort gpuTarget = (ushort)Math.Clamp(gpuRpm, 0, reference.GpuCustomCeilingRpm);
+        for (int stage = 1; stage < WritableStageCount; stage++)
+        {
+            int offset = stage * RecordSize;
+            BinaryPrimitives.WriteUInt16BigEndian(table.AsSpan(offset + 6), cpuTarget);
+            BinaryPrimitives.WriteUInt16BigEndian(table.AsSpan(offset + 8), gpuTarget);
+        }
+
+        return table;
+    }
+
     /// <summary>Planning estimate for bounded OEM Custom; the measured RPM can differ from the EC target.</summary>
     public readonly record struct ExperimentalWmiTarget(
         int CpuPercent, int GpuPercent, int EstimatedCpuRpm, int EstimatedGpuRpm);
@@ -321,7 +342,6 @@ public static class ZpcFanTableCompiler
         byte[] buffer = EncodeTable(baseline, padToSnapshot132);
         int cpuMax = baseline.CpuCustomCeilingRpm;
         int gpuMax = baseline.GpuCustomCeilingRpm;
-        bool trailingDisabled = false;
 
         for (int stage = 0; stage < WritableStageCount; stage++)
         {
@@ -350,20 +370,6 @@ public static class ZpcFanTableCompiler
             int gpuRise = s.GpuRiseC;
             int cpuRpm = s.CpuTargetRpm;
             int gpuRpm = s.GpuTargetRpm;
-
-            if (trailingDisabled)
-            {
-                cpuRise = FactoryFanReference.DisabledTransitionCelsius;
-                gpuRise = FactoryFanReference.DisabledTransitionCelsius;
-            }
-            else
-            {
-                if (cpuRise >= FactoryFanReference.DisabledTransitionCelsius &&
-                    gpuRise >= FactoryFanReference.DisabledTransitionCelsius)
-                {
-                    trailingDisabled = true;
-                }
-            }
 
             WriteStage(buffer, stage,
                 (byte)s.TransitionCounter,

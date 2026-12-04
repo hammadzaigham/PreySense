@@ -26,7 +26,7 @@ public partial class MainViewModel
     internal Func<AdapterPowerLimitService>? AdapterPowerLimitServiceFactory { get; set; }
 
     private AdapterPowerLimitService CreateAdapterPowerLimitService() =>
-        AdapterPowerLimitServiceFactory?.Invoke() ?? new AdapterPowerLimitService();
+        AdapterPowerLimitServiceFactory?.Invoke() ?? new AdapterPowerLimitService(_hw.GetFanReferenceIdentity);
 
     public int AdapterPowerLimitPresetIndex => _adapterPowerLimitPresetIndex;
     public int AdapterPowerLimitMaxIndex => Math.Max(0, _adapterPowerLimitPresets.Count - 1);

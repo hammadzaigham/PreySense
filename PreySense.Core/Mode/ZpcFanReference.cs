@@ -33,8 +33,6 @@ public static class ZpcFanReference
         identity?.Model?.Trim() is { } model &&
         (model.Equals("Predator PH16-73", StringComparison.OrdinalIgnoreCase) ||
          model.Equals("PH16-73", StringComparison.OrdinalIgnoreCase)) &&
-        identity.BiosVersion?.Trim() is { } bios &&
-        (bios.Equals("V1.53", StringComparison.OrdinalIgnoreCase) || bios == "1.53") &&
         identity.EcVersion?.Trim() is "1.05" or "1.5";
 
     /// <summary>

@@ -140,13 +140,13 @@ public sealed class NativeFanArchitectureAndZpcTests
         var s0 = layout.GetStagePermissions(0);
         Assert.AreEqual(NativeStageRole.LeadIn, s0.Role);
         Assert.AreEqual(NativeFieldAccess.Protected, s0.CpuTargetRpm);
-        Assert.AreEqual(NativeFieldAccess.Protected, s0.CpuFall);
+        Assert.AreEqual(NativeFieldAccess.Editable, s0.CpuFall);
 
         var s5 = layout.GetStagePermissions(5);
         Assert.AreEqual(NativeStageRole.Normal, s5.Role);
-        Assert.AreEqual(NativeFieldAccess.Protected, s5.CpuRise);
+        Assert.AreEqual(NativeFieldAccess.Editable, s5.CpuRise);
         Assert.AreEqual(NativeFieldAccess.Editable, s5.CpuTargetRpm);
-        Assert.AreEqual(NativeFieldAccess.Protected, s5.FilterFlag);
+        Assert.AreEqual(NativeFieldAccess.Editable, s5.FilterFlag);
 
         var s10 = layout.GetStagePermissions(10);
         Assert.AreEqual(NativeStageRole.Terminal, s10.Role);
@@ -168,7 +168,7 @@ public sealed class NativeFanArchitectureAndZpcTests
             NativeFanTableLayout.TryGetForIdentity(new FanReferenceIdentity("Predator PHN16-71", "V1.20", "1.05")));
         Assert.AreEqual(NativeFanTableLayout.Emira,
             NativeFanTableLayout.TryGetForIdentity(new FanReferenceIdentity("Predator PH16-73", "V1.53", "1.05")));
-        Assert.IsNull(
+        Assert.AreEqual(NativeFanTableLayout.Emira,
             NativeFanTableLayout.TryGetForIdentity(new FanReferenceIdentity("Predator PH16-73", "V1.54", "1.05")));
         Assert.IsNull(
             NativeFanTableLayout.TryGetForIdentity(new FanReferenceIdentity("Nitro AN515-57", "V1.19", "1.02")));

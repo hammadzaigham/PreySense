@@ -188,13 +188,7 @@ public partial class NativeEcStageEditorWindow : Window
     private int NormalStageMinimumRpm(int index, bool gpu)
     {
         if (_layout == NativeFanTableLayout.Emira && _factory is not null)
-        {
-            if (index == 0 || index >= ZpcFanTableCompiler.WritableStageCount)
-                return _factory.FactoryTargetRpm(index, gpu);
-            var (cpuRpm, gpuRpm) = ZpcFanTableCompiler.GetMinimumFactoryNormalRpm(
-                ZpcFanReference.GetFactoryTable((byte)_factory.EcModeCode, _factory.VariantBit));
-            return gpu ? gpuRpm : cpuRpm;
-        }
+            return index == 0 ? _factory.FactoryTargetRpm(index, gpu) : 0;
         if (!ReferenceEquals(_layout, NativeFanTableLayout.Compass))
             return _authority?.SelectableNativeMinRpm(gpu) ?? 0;
         var capabilities = FanHardwareCapabilities.Phn1671Ec105;
@@ -224,11 +218,6 @@ public partial class NativeEcStageEditorWindow : Window
         var (normalMaxCpu, normalMaxGpu) = GetNormalStageCeilings();
         int maxCpu = permissions.IsTerminalCustomCeiling ? baseMaxCpu : normalMaxCpu;
         int maxGpu = permissions.IsTerminalCustomCeiling ? baseMaxGpu : normalMaxGpu;
-        if (_layout == NativeFanTableLayout.Emira && _factory is not null)
-        {
-            maxCpu = Math.Min(maxCpu, _factory.FactoryTargetRpm(index, false) + ZpcFanProbeTransaction.PreferredResponseDeltaRpm);
-            maxGpu = Math.Min(maxGpu, _factory.FactoryTargetRpm(index, true) + ZpcFanProbeTransaction.PreferredResponseDeltaRpm);
-        }
         int minCpuRpm = permissions.IsTerminalCustomCeiling && IsEditable(permissions.CpuTargetRpm)
             ? NativeEcFanTableController.MinSafeCustomCeilingRpm
             : NormalStageMinimumRpm(index, gpu: false);

@@ -40,7 +40,7 @@ public enum NativeWriteCapability
     OfflineCompilableOnly = 1,
     /// <summary>Production-verified live EC XRAM write and rollback support.</summary>
     ProductionVerifiedWritable = 2,
-    /// <summary>Normal-stage target writes qualified from firmware with runtime factory verification.</summary>
+    /// <summary>Table edits qualified from firmware with runtime factory verification.</summary>
     FactoryQualifiedRpmTargets = 3
 }
 
@@ -182,6 +182,8 @@ public sealed record NativeFanTableLayout
     public NativeStageFieldPermissions GetStagePermissions(int stageIndex) => GetStageRole(stageIndex) switch
     {
         NativeStageRole.LeadIn => LeadInPermissions,
+        NativeStageRole.Normal when ReferenceEquals(this, Emira) && stageIndex == WritableRecordCount - 1 =>
+            NormalPermissions with { CpuRise = NativeFieldAccess.Protected, GpuRise = NativeFieldAccess.Protected },
         NativeStageRole.Normal => NormalPermissions,
         _ => TerminalPermissions
     };
@@ -304,7 +306,7 @@ public sealed record NativeFanTableLayout
             IsReachableInNormalCooling: true,
             Notes: "Stage 10 is the highest normal cooling stage (Performance carries a meaningful 77 °C GPU fall threshold)."));
 
-    /// <summary>Predator PH16-73 (ZPC EC 1.05): 11x11-byte table with bounded normal-stage RPM edits.</summary>
+    /// <summary>Predator PH16-73 (ZPC EC 1.05): 11x11-byte table with a protected Custom ceiling.</summary>
     public static NativeFanTableLayout Emira { get; } = new(
         layoutId: "PH16-73-ZPC",
         modelFamily: "Predator PH16-73 (ZPC EC 1.05)",
@@ -326,27 +328,27 @@ public sealed record NativeFanTableLayout
         restorationCapability: NativeRestorationCapability.Unverified,
         leadInPermissions: new NativeStageFieldPermissions(
             Role: NativeStageRole.LeadIn,
-            CpuRise: NativeFieldAccess.Protected,
-            CpuFall: NativeFieldAccess.Protected,
-            GpuRise: NativeFieldAccess.Protected,
-            GpuFall: NativeFieldAccess.Protected,
+            CpuRise: NativeFieldAccess.Editable,
+            CpuFall: NativeFieldAccess.Editable,
+            GpuRise: NativeFieldAccess.Editable,
+            GpuFall: NativeFieldAccess.Editable,
             CpuTargetRpm: NativeFieldAccess.Protected,
             GpuTargetRpm: NativeFieldAccess.Protected,
-            TransitionCounter: NativeFieldAccess.Protected,
-            FilterFlag: NativeFieldAccess.Protected,
+            TransitionCounter: NativeFieldAccess.Editable,
+            FilterFlag: NativeFieldAccess.Editable,
             IsTerminalCustomCeiling: false,
             IsReachableInNormalCooling: true,
             Notes: "Stage 0 retains factory-managed stop and startup."),
         normalPermissions: new NativeStageFieldPermissions(
             Role: NativeStageRole.Normal,
-            CpuRise: NativeFieldAccess.Protected,
-            CpuFall: NativeFieldAccess.Protected,
-            GpuRise: NativeFieldAccess.Protected,
-            GpuFall: NativeFieldAccess.Protected,
+            CpuRise: NativeFieldAccess.Editable,
+            CpuFall: NativeFieldAccess.Editable,
+            GpuRise: NativeFieldAccess.Editable,
+            GpuFall: NativeFieldAccess.Editable,
             CpuTargetRpm: NativeFieldAccess.Editable,
             GpuTargetRpm: NativeFieldAccess.Editable,
-            TransitionCounter: NativeFieldAccess.Protected,
-            FilterFlag: NativeFieldAccess.Protected,
+            TransitionCounter: NativeFieldAccess.Editable,
+            FilterFlag: NativeFieldAccess.Editable,
             IsTerminalCustomCeiling: false,
             IsReachableInNormalCooling: true,
             Notes: "Separate CPU and GPU stage indices select independently adjustable RPM words."),

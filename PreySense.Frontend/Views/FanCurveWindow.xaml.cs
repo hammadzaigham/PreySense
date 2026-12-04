@@ -330,7 +330,8 @@ public partial class FanCurveWindow : Window
 
     private bool UseAbsoluteSoftwareRpm =>
         _profile.CustomMethod != CustomFanControlMethod.NativeEc
-        && (Vm?.IsSoftwareHybridAbsoluteSupported == true || Vm?.IsNativeTableSoftwareSupported == true);
+        && (Vm?.IsSoftwareHybridAbsoluteSupported == true || Vm?.IsNativeTableSoftwareSupported == true ||
+            Vm?.SupportsZpcNativeSoftwareCurve(_mode, _profile) == true);
 
     internal static (int[] StageIndices, int[] Temperatures, int[] BoostPercents, int LeadInBoost)
         BuildGraph(FanStage[] stages, bool gpu)

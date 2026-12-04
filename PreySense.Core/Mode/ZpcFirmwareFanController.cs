@@ -2,7 +2,7 @@ using PreySense.Core.Hardware;
 
 namespace PreySense.Mode;
 
-/// <summary>Owns ZPC RPM-only changes to a coherent factory table with both fans in OEM Auto.</summary>
+/// <summary>Owns ZPC table changes to a coherent factory table with both fans in OEM Auto.</summary>
 public sealed class ZpcFirmwareFanController
 {
     public delegate bool TryGetWmiMode(out byte mode);
@@ -14,6 +14,8 @@ public sealed class ZpcFirmwareFanController
     private ZpcFanProbeTransaction.RpmTablePlan? _ownedPlan;
     private ZpcFanProbeTransaction.Snapshot? _ownedBaseline;
     private int _attemptedSteps;
+    private ZpcFanProbeTransaction.RpmTablePlan? _pendingReplacement;
+    private int _attemptedReplacementSteps;
 
     public ZpcFirmwareFanController(
         Func<PreySenseDriverBackend?> getBackend, Func<FanReferenceIdentity?> getIdentity,
@@ -67,9 +69,12 @@ public sealed class ZpcFirmwareFanController
         {
             if (!_readBothFansAuto())
             {
-                detail = "ZPC RPM edits require both fans in OEM Auto.";
+                detail = "ZPC fan edits require both fans in OEM Auto.";
                 return false;
             }
+
+            if (_pendingReplacement is not null && !TryRestoreUnsafe(out detail))
+                return false;
 
             // Validate the replacement against the remembered factory image before releasing a good table.
             if (!TryReadFactoryBaseline(wmiMode, out var baseline, out detail) || baseline is null)
@@ -78,17 +83,57 @@ public sealed class ZpcFirmwareFanController
             if (candidate132.AsSpan().SequenceEqual(baseline.Snapshot132))
                 return TryRestoreUnsafe(out detail);
 
-            if (!ZpcFanProbeTransaction.TryPlanRpmTable(baseline, candidate132, out var plan, out string? planDetail) ||
+            if (!ZpcFanProbeTransaction.TryPlanFirmwareTable(baseline, candidate132, out var plan, out string? planDetail) ||
                 plan is null)
             {
-                detail = planDetail ?? "ZPC RPM changes did not satisfy the table write constraints.";
+                detail = planDetail ?? "ZPC fan changes did not satisfy the table write constraints.";
                 return false;
             }
 
-            if (_ownedPlan is not null && plan.MatchState(_read()) == plan.StepCount)
+            var current = _read();
+            if (_ownedPlan is { } previous && current is not null &&
+                previous.MatchState(current) == previous.StepCount && _attemptedSteps == previous.StepCount)
             {
-                detail = "ZPC RPM table already matches the requested targets.";
-                return true;
+                if (plan.MatchState(current) == plan.StepCount)
+                {
+                    detail = "ZPC fan table already matches the requested targets.";
+                    return true;
+                }
+
+                if (!ZpcFanProbeTransaction.TryPlanFirmwareTransition(baseline, current.Snapshot132, candidate132,
+                        out var replacement, out string? replacementDetail) || replacement is null)
+                {
+                    detail = replacementDetail ?? "Could not plan the owned ZPC table replacement.";
+                    return false;
+                }
+
+                _pendingReplacement = replacement;
+                _attemptedReplacementSteps = 0;
+                bool replaced = false;
+                try
+                {
+                    replaced = ZpcFanProbeTransaction.ApplyRpmTable(replacement, _read, (step, expected) =>
+                    {
+                        if (!MatchesBeforeWrite(expected))
+                            return false;
+                        _attemptedReplacementSteps++;
+                        return _write(step.Address, step.After);
+                    });
+                    if (replaced)
+                    {
+                        _ownedPlan = plan;
+                        _attemptedSteps = plan.StepCount;
+                        _pendingReplacement = null;
+                    }
+                }
+                finally
+                {
+                    if (!replaced)
+                        TryRestoreUnsafe(out _);
+                }
+
+                detail = replaced ? "ZPC fan targets updated and verified." : "ZPC fan target replacement failed.";
+                return replaced;
             }
 
             if (!TryRestoreUnsafe(out detail))
@@ -115,10 +160,10 @@ public sealed class ZpcFirmwareFanController
             }
 
             detail = applied
-                ? "ZPC RPM table applied and verified."
+                ? "ZPC fan table applied and verified."
                 : _ownedPlan is not null
-                    ? "ZPC RPM apply failed. Ownership retained for recovery."
-                    : "ZPC RPM apply failed; no pending table mutation remains.";
+                    ? "ZPC fan apply failed. Ownership retained for recovery."
+                    : "ZPC fan apply failed; no pending table mutation remains.";
             return applied;
         }
     }
@@ -144,6 +189,19 @@ public sealed class ZpcFirmwareFanController
             ClearOwnership();
             detail = "ZPC already presents an exact factory table.";
             return true;
+        }
+
+        if (_pendingReplacement is { } replacement)
+        {
+            if (!ZpcFanProbeTransaction.RestoreRpmTable(replacement, _read, (step, expected) =>
+                    MatchesBeforeWrite(expected) && _write(step.Address, step.Before), _attemptedReplacementSteps))
+            {
+                detail = "ZPC replacement rollback could not verify table ownership.";
+                return false;
+            }
+
+            _pendingReplacement = null;
+            _attemptedReplacementSteps = 0;
         }
 
         bool restored = ZpcFanProbeTransaction.RestoreRpmTable(plan, ReadOwnedState, (step, expected) =>
@@ -177,6 +235,8 @@ public sealed class ZpcFirmwareFanController
     private void ClearOwnership()
     {
         _ownedPlan = null;
+        _pendingReplacement = null;
+        _attemptedReplacementSteps = 0;
         _ownedBaseline = null;
         _attemptedSteps = 0;
     }

@@ -52,18 +52,22 @@ public partial class MainViewModel
     public FanReferenceResolution GetFanReferenceResolution() =>
         _fanReferenceResolution ?? FanReferenceResolver.Unsupported(_cachedFanIdentity);
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<byte, FactoryFanTable> _zpcObservedFactoryTables = new();
+
     internal FactoryFanTable? GetVerifiedLiveFanTable(byte mode) => _liveEcTables?.GetValueOrDefault(mode);
 
     public FactoryFanTable? TryGetFactoryFanTable(byte mode)
     {
         var reference = GetFanReferenceResolution();
         return reference.TryGetTable(mode) ??
-            (_hw.IsZpcFirmwareFanTableSupported ? reference.TryGetZpcFactoryTable(mode) : null);
+            (_hw.IsZpcFirmwareFanTableSupported
+                ? _zpcObservedFactoryTables.GetValueOrDefault(mode) ?? reference.TryGetZpcFactoryTable(mode)
+                : null);
     }
 
     internal bool SupportsFirmwareFanCurve(byte mode) =>
         GetFanReferenceResolution() is { Layout: var layout } reference && layout == NativeFanTableLayout.Emira
-            ? _hw.IsZpcFirmwareFanTableSupported && reference.TryGetReadOnlyPreview(mode) is { IsModeMappingVerified: true }
+            ? _hw.IsZpcFirmwareFanTableSupported && TryGetFactoryFanTable(mode) is not null
             : _hw.IsNativeFanTableSupported;
 
     public PreySense.Core.Configuration.FanCalibrationConfig? GetValidFanCalibration(FanReferenceIdentity? identity = null)
@@ -444,6 +448,13 @@ public partial class MainViewModel
     public bool SupportsFanCurves => IsNativeFanTableSupported || IsDirectEcBoostSupported;
     public bool SupportsFanBoostSliders => !SupportsFanCurves && _hw.IsWmiFanBoostSupported;
 
+    internal bool SupportsZpcNativeSoftwareCurve(byte mode, FanCurveProfile? profile) =>
+        _hw.IsZpcFirmwareFanTableSupported && _fanReferenceResolution?.Layout == NativeFanTableLayout.Emira &&
+        profile?.CustomMethod != CustomFanControlMethod.NativeEc &&
+        !(profile is { WmiCpuBoostPercent: not null, WmiGpuBoostPercent: not null } &&
+            profile.SoftwareCoolingPoints is not { Count: > 0 }) &&
+        SupportsFirmwareFanCurve(mode);
+
     internal bool SupportsZpcWmiCurve(byte mode, FanCurveProfile? profile)
     {
         if (_fanReferenceResolution is not { Layout: var layout } reference ||
@@ -467,13 +478,13 @@ public partial class MainViewModel
             return false;
         }
 
-        return _hw.IsWmiFanBoostSupported;
+        return _hw.IsWmiFanBoostSupported && !SupportsZpcNativeSoftwareCurve(mode, profile);
     }
 
     internal bool SupportsFanCurvesFor(byte mode, FanCurveProfile? profile) =>
         IsDirectEcBoostSupported ||
         (UseNativeCurve(profile) && SupportsFirmwareFanCurve(mode)) ||
-        SupportsZpcWmiCurve(mode, profile);
+        SupportsZpcNativeSoftwareCurve(mode, profile) || SupportsZpcWmiCurve(mode, profile);
 
     private bool UseNativeCurve(FanCurveProfile? profile) =>
         _fanReferenceResolution?.Layout != NativeFanTableLayout.Emira ||
@@ -546,7 +557,9 @@ public partial class MainViewModel
             bool directEcSupported = _hw.IsDirectEcBoostSupported;
             bool nativeTableSupported = SupportsFirmwareFanCurve(mode);
             bool wmiCurve = !directEcSupported && SupportsZpcWmiCurve(mode, _runningFanProfile);
-            bool supportsCurves = (nativeTableSupported && UseNativeCurve(_runningFanProfile)) || directEcSupported || wmiCurve;
+            bool zpcSoftware = SupportsZpcNativeSoftwareCurve(mode, _runningFanProfile);
+            bool supportsCurves = (nativeTableSupported && UseNativeCurve(_runningFanProfile)) ||
+                directEcSupported || wmiCurve || zpcSoftware;
             bool useSliders = _runningFanProfile.ControlMode == FanControlMode.Custom
                 && !supportsCurves
                 && _runningFanProfile.WmiCpuBoostPercent.HasValue
@@ -693,6 +706,13 @@ public partial class MainViewModel
                 usedTempGrace);
             bool preserveCoolingDemand = usedTempGrace || _gpuActiveSensorFailureSinceMs > 0;
 
+            if (zpcSoftware && TryGetFactoryFanTable(mode) is { } zpcFactory)
+            {
+                ApplyZpcSoftwareTargets(mode, zpcFactory, filteredCpuTemp, gpuTemp, nowMs,
+                    gpuThermalPolicy, preserveCoolingDemand, usedTempGrace);
+                return;
+            }
+
             if (IsNativeTableSoftwareSupported && GetVerifiedFanHardwareCapabilities() is { } zgrjCaps)
             {
                 var zgrjResult = GetZgrjSoftwareController().ApplyCurveTick(
@@ -813,6 +833,41 @@ public partial class MainViewModel
         }
     }
 
+    private void ApplyZpcSoftwareTargets(byte mode, FactoryFanTable factory, int cpuTemp, int gpuTemp,
+        long nowMs, SoftwareGpuThermalPolicy gpuPolicy, bool preserveCoolingDemand, bool waitingForCpu)
+    {
+        var (cpu, gpu, _) = _fanFollower.EvaluateAbsoluteRpmProfile(cpuTemp, gpuTemp, _runningFanProfile!,
+            0, factory.MaxCpuRpm, 0, factory.MaxGpuRpm, nowMs, gpuPolicy);
+        (cpu, gpu) = ApplySoftwareGraceDemandFloor(cpu, gpu, preserveCoolingDemand);
+        _fanControllerState = waitingForCpu ? FanControllerState.WaitingForCpuTemperature : FanControllerState.Following;
+        if (_nativeEcTableApplied && _nativeEcTableMode == mode && _sentCpuFan == cpu && _sentGpuFan == gpu)
+            return;
+
+        if (!_autoFanModeApplied && !_hw.SetFanMode(0, 0))
+        {
+            FanWriteFailed("Could not enter OEM Auto for ZPC Software control.");
+            return;
+        }
+
+        byte[] table = ZpcFanTableCompiler.BuildSoftwareTargets((byte)factory.EcModeCode, factory.VariantBit, cpu, gpu);
+        _nativeEcTableMode = mode;
+        if (!_hw.TryApplyNativeEcFanTable(mode, table, out string detail))
+        {
+            FanWriteFailed($"ZPC Software target apply failed: {detail}");
+            return;
+        }
+
+        _nativeEcTableApplied = true;
+        _nativeEcProfileApplied = _hybridAbsoluteBaselineActive = false;
+        _liveTableMatchesFactory = false;
+        _lastNativeRestoreStatus = "ZPC Software absolute targets active";
+        _lastFanWriteError = null;
+        _fanOverrideActive = _sentMaxFanMode = false;
+        _autoFanModeApplied = true;
+        _sentCpuFan = cpu;
+        _sentGpuFan = gpu;
+    }
+
     internal static bool TryEncodeFirmwareProfile(FanCurveProfile profile, FactoryFanTable factory,
         out byte[] bytes, out string? error)
     {
@@ -829,13 +884,10 @@ public partial class MainViewModel
                 return false;
             }
 
-            var targets = new Dictionary<int, (int CpuRpm, int GpuRpm)>();
-            for (int i = 1; i < ZpcFanTableCompiler.WritableStageCount; i++)
-                targets.Add(i, (stages[i].CpuTargetRpm, stages[i].GpuTargetRpm));
-
-            return ZpcFanTableCompiler.TryCompileExperimentalRpmCandidate(baseline, targets, out bytes, out error) &&
-                (bytes.AsSpan().SequenceEqual(baseline.Snapshot132) ||
-                    ZpcFanProbeTransaction.TryPlanRpmTable(baseline, bytes, out _, out error));
+            return ZpcFanTableCompiler.TryCompileStages(
+                stages.Take(ZpcFanTableCompiler.WritableStageCount).ToArray(), reference,
+                out bytes, out error, padToSnapshot132: true) &&
+                ZpcFanProbeTransaction.TryPlanFirmwareTable(baseline, bytes, out _, out error);
         }
 
         return factory.Layout == NativeFanTableLayout.Compass
@@ -870,6 +922,11 @@ public partial class MainViewModel
                 return;
             }
             _zgrjSoftwareController?.OnModeChanged(mode);
+            if (_hw.IsZpcFirmwareFanTableSupported &&
+                _hw.TryReadLiveEcFanTable(mode, 0, out var zpcFactory, out _) &&
+                zpcFactory?.Layout == NativeFanTableLayout.Emira)
+                _zpcObservedFactoryTables[mode] = zpcFactory;
+
             var profile = LoadFanProfile(mode);
             var (gameActive, applyOverride, overrideMode) = GetActiveGameFanOverride();
             if (gameActive && applyOverride)

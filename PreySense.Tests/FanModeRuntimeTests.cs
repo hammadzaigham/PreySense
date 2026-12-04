@@ -108,6 +108,43 @@ public class FanModeRuntimeTests
     }
 
     [TestMethod]
+    public void ZpcSoftwareUsesNativeAbsoluteTargetsAndRestoresOnAuto()
+    {
+        var hardware = new RecordingFans
+        {
+            IsDirectEcBoostSupported = false, IsZpcFirmwareFanTableSupported = true,
+            IsWmiFanBoostSupported = true, TestMode = 5
+        };
+        var vm = Create(hardware);
+        Set(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(new("Predator PH16-73", "V1.53", "1.05")));
+        var profile = new FanCurveProfile
+        {
+            ControlMode = FanControlMode.Custom,
+            CustomMethod = CustomFanControlMethod.Software,
+            SoftwareCoolingPoints =
+            [
+                new() { CpuTempC = 40, GpuTempC = 40, CpuTargetRpm = 1250, GpuTargetRpm = 1850 }
+            ]
+        };
+
+        try
+        {
+            Run(vm, "ApplyRunningFanProfile", (byte)5, profile);
+            var sample = hardware.GetCurrentTelemetry() with { CpuTemp = 60, GpuTemp = 50 };
+            Run(vm, "ProcessFanCurves", sample);
+            Run(vm, "ProcessFanCurves", sample);
+            Assert.HasCount(1, hardware.NativeTables);
+            CollectionAssert.AreEqual(ZpcFanTableCompiler.BuildSoftwareTargets(0, 0, 1250, 1850), hardware.NativeTables[0]);
+            Assert.IsFalse(hardware.Calls.Any(call => call.StartsWith("wmi:", StringComparison.Ordinal)));
+
+            profile.ControlMode = FanControlMode.Auto;
+            Run(vm, "ApplyRunningFanProfile", (byte)5, profile);
+            CollectionAssert.AreEqual(new byte[] { 5 }, hardware.RestoredModes.ToArray());
+        }
+        finally { Run(vm, "DisposeFanTelemetry"); }
+    }
+
+    [TestMethod]
     public void FailedWmiBoostRestoresAuto()
     {
         var hardware = new RecordingFans
@@ -134,6 +171,7 @@ public class FanModeRuntimeTests
         Set(vm, "_dispatcher", System.Windows.Threading.Dispatcher.CurrentDispatcher);
         Set(vm, "_fanControlGate", new object());
         Set(vm, "_fanFollower", new FanCurveFollower());
+        Set(vm, "_zpcObservedFactoryTables", new System.Collections.Concurrent.ConcurrentDictionary<byte, FactoryFanTable>());
         Set(vm, "_softwareCpuTempFilter", new SoftwareCpuTempFilter());
         return vm;
     }

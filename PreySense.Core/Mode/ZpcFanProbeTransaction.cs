@@ -969,6 +969,99 @@ public static class ZpcFanProbeTransaction
         }
     }
 
+    public static bool TryPlanFirmwareTable(Snapshot baseline, byte[] candidate,
+        out RpmTablePlan? plan, out string? detail) =>
+        TryPlanFirmwareTransition(baseline, baseline.Snapshot132, candidate, out plan, out detail);
+
+    internal static bool TryPlanFirmwareTransition(Snapshot baseline, byte[] start, byte[] candidate,
+        out RpmTablePlan? plan, out string? detail)
+    {
+        plan = null;
+        if (candidate.Length != SnapshotSizeBytes || start.Length != SnapshotSizeBytes ||
+            !ZpcFanReference.TryMatchFactoryCapture(baseline.WmiMode, baseline.Fanm, baseline.VariantBit,
+                baseline.Snapshot132, baseline.Snapshot132, out _))
+        {
+            detail = "Requires complete snapshots and an exact selected factory baseline.";
+            return false;
+        }
+
+        var reference = ZpcFanReference.GetFactoryTable(baseline.Fanm, baseline.VariantBit);
+        byte[] running = start.ToArray();
+        if (!candidate.AsSpan(TerminalStageIndex * RecordSize).SequenceEqual(running.AsSpan(TerminalStageIndex * RecordSize)) ||
+            !candidate.AsSpan(6, 4).SequenceEqual(running.AsSpan(6, 4)))
+        {
+            detail = "Candidate modifies the factory lead-in RPM, terminal record, or padding.";
+            return false;
+        }
+
+        var pending = new List<int>();
+        for (int stage = 0; stage < TerminalStageIndex; stage++)
+        {
+            int row = stage * RecordSize;
+            if (candidate[row] != running[row] || candidate[row + 10] > 1)
+            {
+                detail = $"Invalid structural or filter byte in stage {stage}.";
+                return false;
+            }
+            for (int field = 1; field < RecordSize; field++)
+                if (candidate[row + field] != running[row + field])
+                    pending.Add(row + field);
+        }
+
+        int finalNormalStage = (TerminalStageIndex - 1) * RecordSize;
+        if (candidate[finalNormalStage + 2] != running[finalNormalStage + 2] ||
+            candidate[finalNormalStage + 4] != running[finalNormalStage + 4])
+        {
+            detail = "Candidate enables a normal rise into the protected terminal stage.";
+            return false;
+        }
+
+        if (!ZpcFanTableCompiler.TryValidateCompiledTable(candidate, reference, out detail))
+            return false;
+
+        var steps = new List<(RpmTableByteStep Write, byte[] State)>();
+        while (pending.Count > 0)
+        {
+            bool advanced = false;
+            for (int index = 0; index < pending.Count; index++)
+            {
+                int offset = pending[index];
+                byte before = running[offset];
+                byte after = candidate[offset];
+                running[offset] = after;
+                int field = offset % RecordSize;
+                if ((field is >= 6 and <= 9 && !PreservesRunningTarget(offset - (field % 2))) ||
+                    !ZpcFanTableCompiler.TryValidateCompiledTable(running, reference, out _))
+                {
+                    running[offset] = before;
+                    continue;
+                }
+
+                steps.Add((new((ushort)(TableBaseAddress + offset), before, after), running.ToArray()));
+                pending.RemoveAt(index);
+                advanced = true;
+                break;
+            }
+
+            if (!advanced)
+            {
+                detail = "No valid intermediate state for the remaining firmware edits.";
+                return false;
+            }
+        }
+
+        plan = new(baseline with { Snapshot132 = start.ToArray() }, steps);
+        return true;
+
+        bool PreservesRunningTarget(int wordOffset)
+        {
+            int original = BinaryPrimitives.ReadUInt16BigEndian(start.AsSpan(wordOffset));
+            int final = BinaryPrimitives.ReadUInt16BigEndian(candidate.AsSpan(wordOffset));
+            int intermediate = BinaryPrimitives.ReadUInt16BigEndian(running.AsSpan(wordOffset));
+            return intermediate > 0 || original == 0 || final == 0;
+        }
+    }
+
     public sealed record RpmTableValidationResult(bool ApplyVerified, bool RestoreVerified, int WritesAttempted);
 
     /// <summary>Exercises acquisition, exact candidate verification and release through a simulated transport.</summary>
@@ -1023,7 +1116,7 @@ public static class ZpcFanProbeTransaction
         Func<RpmTableByteStep, Snapshot, bool> compareAndRestore) =>
         RestoreRpmTable(plan, read, compareAndRestore, plan.StepCount);
 
-    private static bool RestoreRpmTable(RpmTablePlan plan, Func<Snapshot?> read,
+    internal static bool RestoreRpmTable(RpmTablePlan plan, Func<Snapshot?> read,
         Func<RpmTableByteStep, Snapshot, bool> compareAndRestore, int maxOwnedState)
     {
         Snapshot? current = read();

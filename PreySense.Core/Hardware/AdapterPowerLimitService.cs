@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Buffers.Binary;
+using PreySense.Mode;
 
 namespace PreySense.Core.Hardware;
 
@@ -64,6 +66,14 @@ public readonly record struct BarrelAdapterPresetApplicability(
 /// </summary>
 public sealed class AdapterPowerLimitService
 {
+    private static readonly object ActpWriteGate = new();
+    private static readonly AdapterPowerLimitProfile ZpcProfile = new(
+        "PH16-73", "Predator ZPC ACTP", "ACTP (0x6D)", ActpPhysicalAddress, Preset330WWatts, "330 W", false,
+        [new(Preset180WCode, Preset180WWatts), new(Preset230WCode, FactoryDefaultWatts), new(Preset330WCode, Preset330WWatts)]);
+    private static readonly AdapterPowerLimitProfile ZgrjProfile = new(
+        "PHN16-71", "Predator ZGRJ ACTP", "ACTP (0x6D)", QuantaNitroActpPhysicalAddress, FactoryDefaultWatts, "230 W", false,
+        [new(Preset230WCode, FactoryDefaultWatts), new(Preset330WCode, Preset330WWatts, IsExperimental: true)]);
+
     private ulong? _resolvedAddress;
     private string _addressEvidence = string.Empty;
 
@@ -213,8 +223,36 @@ public sealed class AdapterPowerLimitService
         _productNameProvider = productNameProvider ?? throw new ArgumentNullException(nameof(productNameProvider));
     }
 
-    public AdapterPowerLimitProfile? CurrentProfile =>
-        TryGetProfile(_productNameProvider(), out var profile) ? profile : null;
+    private readonly Func<FanReferenceIdentity?>? _getIdentity;
+
+    public AdapterPowerLimitService(Func<FanReferenceIdentity?> getIdentity)
+        : this(() => CpuDriverRuntime.Backend, () => AcerModel.ProductName, getIdentity)
+    {
+    }
+
+    internal AdapterPowerLimitService(Func<IPhysicalMemoryByteAccess?> memoryProvider,
+        Func<string> productNameProvider, Func<FanReferenceIdentity?> getIdentity)
+        : this(memoryProvider, productNameProvider)
+    {
+        _getIdentity = getIdentity ?? throw new ArgumentNullException(nameof(getIdentity));
+    }
+
+    public AdapterPowerLimitProfile? CurrentProfile
+    {
+        get
+        {
+            string model = _productNameProvider();
+            if (TryGetProfile(model, out var profile))
+                return profile;
+
+            var identity = _getIdentity?.Invoke();
+            if (MatchesModelToken(model, ZpcProfile.ModelId) && ZpcFanReference.Matches(identity))
+                return ZpcProfile;
+            if (MatchesModelToken(model, ZgrjProfile.ModelId) && CompassFanReference.Matches(identity))
+                return ZgrjProfile;
+            return null;
+        }
+    }
 
     public IReadOnlyList<AdapterPowerPreset> GetSupportedPresets() =>
         CurrentProfile?.Presets ?? SupportedPresets;
@@ -355,7 +393,7 @@ public sealed class AdapterPowerLimitService
     public bool CheckCapability(out string status)
     {
         string productName = _productNameProvider();
-        if (!TryGetProfile(productName, out var profile))
+        if (CurrentProfile is not { } profile)
         {
             status = string.IsNullOrWhiteSpace(productName)
                 ? "Unsupported hardware model (no verified ACTP or ProjectHook EC profile)."
@@ -375,6 +413,11 @@ public sealed class AdapterPowerLimitService
 
         if (TryResolveRegisterAddress(out ulong address, out string evidence))
             status = $"{readiness} Address 0x{address:X8} ({evidence}).";
+        else if (UsesChargerStaging(profile))
+        {
+            status = evidence;
+            return false;
+        }
         else
             status = readiness;
         return true;
@@ -393,7 +436,7 @@ public sealed class AdapterPowerLimitService
             return true;
         }
 
-        if (!TryGetProfile(_productNameProvider(), out var profile))
+        if (CurrentProfile is not { } profile)
         {
             address = 0;
             evidence = "No adapter profile.";
@@ -406,6 +449,22 @@ public sealed class AdapterPowerLimitService
             address = 0;
             evidence = "Driver memory backend unavailable.";
             return false;
+        }
+
+        if (UsesChargerStaging(profile))
+        {
+            if (!EcDiagnosticsReader.TryResolveVerifiedPredatorEramBase(memory, profile.ModelId, out ulong eram, out evidence) ||
+                eram + AcerEramRegion.ActpOffset != profile.PhysicalAddress)
+            {
+                address = 0;
+                evidence = "ACTP address does not match the qualified Predator ERAM window.";
+                return false;
+            }
+
+            address = profile.PhysicalAddress;
+            _resolvedAddress = address;
+            _addressEvidence = evidence;
+            return true;
         }
 
         address = profile.PhysicalAddress;
@@ -480,7 +539,7 @@ public sealed class AdapterPowerLimitService
             EcDiagnosticsReader.TryReadPowerInletTelemetry(memory, model, out inlet) &&
             inlet.Supported;
 
-        if (!TryGetProfile(model, out _))
+        if (CurrentProfile is not { } profile)
         {
             PowerInletKind observedInlet = hasInlet ? inlet.Inlet : PowerInletKind.Unknown;
             if (TryGetReadOnlyDiagnosticProfile(model, out var roProfile))
@@ -491,6 +550,12 @@ public sealed class AdapterPowerLimitService
 
             return new(false, observedInlet,
                 "No verified writable ACTP / ProjectHook profile for this model.");
+        }
+
+        if (UsesChargerStaging(profile) && (!hasInlet || inlet.Inlet != PowerInletKind.Barrel))
+        {
+            return new(false, hasInlet ? inlet.Inlet : PowerInletKind.Unknown,
+                "This firmware requires a verified active barrel inlet to check ACTP charger staging.");
         }
 
         if (!hasInlet)
@@ -528,6 +593,12 @@ public sealed class AdapterPowerLimitService
     }
 
     public AdapterPowerLimitApplyResult ApplyPreset(int watts)
+    {
+        lock (ActpWriteGate)
+            return ApplyPresetUnsafe(watts);
+    }
+
+    private AdapterPowerLimitApplyResult ApplyPresetUnsafe(int watts)
     {
         if (!CheckCapability(out string capabilityStatus))
         {
@@ -570,6 +641,9 @@ public sealed class AdapterPowerLimitService
             return new(true, watts, requestedCode, beforeWatts, beforeCode,
                 $"EC already reports the configured {watts} W preset.");
 
+        if (UsesChargerStaging(profile))
+            return ApplyStagedPreset(profile, memory, address, watts, beforeCode, requestedCode);
+
         if (!memory.WritePhysicalByte(address, requestedCode))
             return new(false, watts, requestedCode, beforeWatts, beforeCode,
                 $"Could not write {profile.RegisterName} register 0x{address:X8}.");
@@ -590,6 +664,56 @@ public sealed class AdapterPowerLimitService
 
         return new(true, watts, requestedCode, readbackWatts, readbackCode,
             $"EC accepted {watts} W preset (0x{requestedCode:X2}) at 0x{address:X8}. This confirms register write/readback only — not sustained electrical input power or PSYS/CPU/GPU limit changes.");
+    }
+
+    private static bool UsesChargerStaging(AdapterPowerLimitProfile profile) =>
+        ReferenceEquals(profile, ZpcProfile) || ReferenceEquals(profile, ZgrjProfile);
+
+    private AdapterPowerLimitApplyResult ApplyStagedPreset(AdapterPowerLimitProfile profile,
+        IPhysicalMemoryByteAccess memory, ulong address, int watts, byte baseline, byte requested)
+    {
+        if (memory is not PreySenseDriverBackend backend ||
+            !backend.TryReadIteEcChipId(out ushort chipId, out _, out _) || chipId != 0x5570 ||
+            !MatchesLivePolicy(baseline))
+            return new(false, watts, requested, null, baseline, "ACTP baseline or charger staging could not be verified.");
+
+        bool written = memory.WritePhysicalByte(address, requested);
+        if (written && WaitForPolicy(requested))
+            return new(true, watts, requested, watts, requested, "EC accepted the preset and verified barrel charger staging.");
+
+        bool restored = MatchesLivePolicy(baseline) ||
+            (GetBarrelPresetApplicability().CanApply &&
+             memory.ReadPhysicalByte(address, out byte observed) && observed == requested &&
+             memory.WritePhysicalByte(address, baseline) && WaitForPolicy(baseline));
+        return new(false, watts, requested, null, restored ? baseline : null,
+            restored ? "ACTP staging failed. Verified the original preset." :
+                "ACTP staging failed and the original preset could not be verified.");
+
+        bool WaitForPolicy(byte code)
+        {
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                if (MatchesLivePolicy(code))
+                    return true;
+                System.Threading.Thread.Sleep(50);
+            }
+            return false;
+        }
+
+        bool MatchesLivePolicy(byte code)
+        {
+            int expected = code switch
+            {
+                Preset230WCode when ReferenceEquals(profile, ZgrjProfile) => 5760,
+                _ => GetZpcChargerStaging(code) ?? -1
+            };
+            byte[] staging = new byte[2];
+            return expected >= 0 && GetBarrelPresetApplicability().CanApply &&
+                memory.ReadPhysicalByte(address, out byte live) && live == code &&
+                backend.TryReadIteEcXramBytes(0x05DE, staging, out _) &&
+                BinaryPrimitives.ReadUInt16LittleEndian(staging) == expected &&
+                memory.ReadPhysicalByte(address, out live) && live == code;
+        }
     }
 
     internal sealed record ZpcActpJournal(byte BaselineCode, byte RequestedCode);

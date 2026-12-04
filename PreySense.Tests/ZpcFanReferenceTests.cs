@@ -58,7 +58,7 @@ public sealed class ZpcFanReferenceTests
     {
         FanReferenceIdentity exact = new("Predator PH16-73", "V1.53", "1.05");
         Assert.IsTrue(ZpcFanReference.Matches(exact));
-        Assert.IsFalse(ZpcFanReference.Matches(exact with { BiosVersion = "V1.54" }));
+        Assert.IsTrue(ZpcFanReference.Matches(exact with { BiosVersion = "V1.54" }));
         Assert.IsFalse(ZpcFanReference.Matches(exact with { Model = "Predator PHN16S-71" }));
         Assert.IsFalse(FanReferenceResolver.Resolve(exact).HasVerifiedReference);
         Assert.IsNull(FanHardwareCapabilities.TryGetVerified(exact));

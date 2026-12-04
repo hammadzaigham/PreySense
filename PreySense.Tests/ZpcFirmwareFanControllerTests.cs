@@ -80,6 +80,88 @@ public sealed class ZpcFirmwareFanControllerTests
         CollectionAssert.AreEqual(fixture.Factory, fixture.Live);
     }
 
+    [TestMethod]
+    public void ApplyAndRestore_IndependentThresholdsCounterFilterAndLowerRpm()
+    {
+        var fixture = new Fixture();
+        var candidate = fixture.Factory.ToArray();
+        const int stage = 2 * ZpcFanReference.RecordSize;
+        candidate[stage + 1] = 8;
+        candidate[stage + 2] += 1;
+        candidate[stage + 5] -= 1;
+        candidate[stage + 6] = 0;
+        candidate[stage + 7] = 0;
+        candidate[stage + 10] = 0;
+        Assert.IsTrue(fixture.Controller.TryApply(0x04, candidate, out string detail), detail);
+        CollectionAssert.AreEqual(candidate, fixture.Live);
+        Assert.IsTrue(fixture.Controller.TryRestore(out detail), detail);
+        CollectionAssert.AreEqual(fixture.Factory, fixture.Live);
+    }
+
+    [TestMethod]
+    public void Apply_RejectsChangesToLeadInRpmAndProtectedTerminalBeforeWriting()
+    {
+        var fixture = new Fixture();
+        foreach (int offset in new[] { 7, 9 * ZpcFanReference.RecordSize + 2, 10 * ZpcFanReference.RecordSize + 7, 131 })
+        {
+            var candidate = fixture.Factory.ToArray();
+            candidate[offset] ^= 1;
+            Assert.IsFalse(fixture.Controller.TryApply(0x04, candidate, out _));
+        }
+        Assert.AreEqual(0, fixture.Writes);
+    }
+
+    [TestMethod]
+    public void SoftwareReplacement_UpdatesOwnedTargetsAndRestoresAfterFactoryReload()
+    {
+        var fixture = new Fixture();
+        byte[] first = ZpcFanTableCompiler.BuildSoftwareTargets(1, 0, 1450, 1650);
+        byte[] next = ZpcFanTableCompiler.BuildSoftwareTargets(1, 0, 1500, 1650);
+        Assert.IsTrue(fixture.Controller.TryApply(0x04, first, out string detail), detail);
+        Assert.AreEqual((byte)0, fixture.Live[2]);
+        Assert.AreEqual((byte)0, fixture.Live[4]);
+        int initialWrites = fixture.Writes;
+        Assert.IsTrue(fixture.Controller.TryApply(0x04, next, out detail), detail);
+        Assert.AreEqual(9, fixture.Writes - initialWrites);
+        CollectionAssert.AreEqual(next, fixture.Live);
+        Assert.IsTrue(fixture.Controller.TryRestore(out detail), detail);
+        CollectionAssert.AreEqual(fixture.Factory, fixture.Live);
+
+        Assert.IsTrue(fixture.Controller.TryApply(0x04, next, out detail), detail);
+        fixture.Factory.CopyTo(fixture.Live, 0);
+        int writesBeforeRestore = fixture.Writes;
+        Assert.IsTrue(fixture.Controller.TryRestore(out detail), detail);
+        Assert.AreEqual(writesBeforeRestore, fixture.Writes);
+    }
+
+    [TestMethod]
+    public void Replacement_ReloadDuringWriteStopsAndAcceptsExactFactory()
+    {
+        var fixture = new Fixture();
+        Assert.IsTrue(fixture.Controller.TryApply(0x04, fixture.Candidate, out string detail), detail);
+        fixture.ReloadOnWrite = fixture.Writes + 1;
+        byte[] target = ZpcFanTableCompiler.BuildSoftwareTargets(1, 0, 1200, 1800);
+        Assert.IsFalse(fixture.Controller.TryApply(0x04, target, out _));
+        Assert.AreEqual(fixture.ReloadOnWrite, fixture.Writes);
+        Assert.IsFalse(fixture.Controller.HasOwnedTable);
+        CollectionAssert.AreEqual(fixture.Factory, fixture.Live);
+    }
+
+    [TestMethod]
+    public void SoftwarePlans_AllRomSlotsPreserveTheTerminalAndAcceptIndependentTargets()
+    {
+        for (byte fanm = 0; fanm <= 4; fanm++)
+        for (int variant = 0; variant <= 1; variant++)
+        {
+            var reference = ZpcFanReference.GetFactoryTable(fanm, variant);
+            byte[] original = ZpcFanTableCompiler.EncodeTable(reference, padToSnapshot132: true);
+            var baseline = new ZpcFanProbeTransaction.Snapshot(fanm == 0 ? (byte)5 : (byte)4, fanm, variant, 0, original);
+            byte[] target = ZpcFanTableCompiler.BuildSoftwareTargets(fanm, variant, 1250, 1850);
+            Assert.IsTrue(ZpcFanProbeTransaction.TryPlanFirmwareTable(baseline, target, out _, out string? detail), detail);
+            CollectionAssert.AreEqual(original[110..], target[110..]);
+        }
+    }
+
     private sealed class Fixture
     {
         public Fixture()
@@ -103,6 +185,7 @@ public sealed class ZpcFirmwareFanControllerTests
         public bool FailFirstWriteAfterCommit { get; set; }
         public int Writes { get; private set; }
         public int Variant { get; set; }
+        public int ReloadOnWrite { get; set; }
 
         private ZpcFanProbeTransaction.Snapshot Read() => new(0x04, 1, Variant, 2, Live.ToArray());
 
@@ -110,6 +193,8 @@ public sealed class ZpcFirmwareFanControllerTests
         {
             Live[address - ZpcFanProbeTransaction.TableBaseAddress] = value;
             Writes++;
+            if (Writes == ReloadOnWrite)
+                Factory.CopyTo(Live, 0);
             return !FailFirstWriteAfterCommit || Writes > 1;
         }
     }

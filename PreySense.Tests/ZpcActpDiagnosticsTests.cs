@@ -4,12 +4,29 @@ using System.Linq;
 using System.Threading.Tasks;
 using PreySense.Core.Diagnostics;
 using PreySense.Core.Hardware;
+using PreySense.Mode;
 
 namespace PreySense.Tests;
 
 [TestClass]
 public class ZpcActpDiagnosticsTests
 {
+    [TestMethod]
+    public void ProductionProfiles_UseQualifiedFamilyAndDistinctPresetMappings()
+    {
+        var zpc = new AdapterPowerLimitService(() => null, () => "Predator PH16-73",
+            () => new FanReferenceIdentity("Predator PH16-73", "V1.54", "1.05"));
+        var compass = new AdapterPowerLimitService(() => null, () => "Predator PHN16-71",
+            () => new FanReferenceIdentity("Predator PHN16-71", "V1.20", "1.05"));
+        var unknown = new AdapterPowerLimitService(() => null, () => "Predator PH16-73",
+            () => new FanReferenceIdentity("Predator PH16-73", "V1.53", "1.06"));
+        Assert.AreEqual(330, zpc.GetFactoryDefaultWatts());
+        Assert.AreEqual(230, compass.GetFactoryDefaultWatts());
+        CollectionAssert.AreEqual(new byte[] { 7, 8, 9 }, zpc.GetSupportedPresets().Select(p => p.Code).ToArray());
+        CollectionAssert.AreEqual(new byte[] { 8, 9 }, compass.GetSupportedPresets().Select(p => p.Code).ToArray());
+        Assert.IsNull(unknown.CurrentProfile);
+    }
+
     [TestInitialize]
     public void ResetEramDiscoveryCache() => AcerEramRegion.Reset();
 
