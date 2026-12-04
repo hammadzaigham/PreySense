@@ -2315,27 +2315,40 @@ public static class PreySenseEcProbe
                 ReadXramByte(h, idxPort, datPort, 0x05F2, out extra[3]) &&
                 ReadXramByte(h, idxPort, datPort, 0x0A0A, out extra[4]) &&
                 ReadXramByte(h, idxPort, datPort, 0x0561, out extra[5]);
-            byte[] cf = new byte[14];
-            bool hasCrossFamily =
-                ReadXramByte(h, idxPort, datPort, 0x016F, out cf[0]) &&
-                ReadXramByte(h, idxPort, datPort, 0x0549, out cf[1]) &&
-                ReadXramByte(h, idxPort, datPort, 0x054A, out cf[2]) &&
-                ReadXramByte(h, idxPort, datPort, 0x0563, out cf[3]) &&
-                ReadXramByte(h, idxPort, datPort, 0x0564, out cf[4]) &&
-                ReadXramByte(h, idxPort, datPort, 0x0AF0, out cf[5]) &&
-                ReadXramByte(h, idxPort, datPort, 0x0AF1, out cf[6]) &&
-                ReadXramByte(h, idxPort, datPort, 0x0AF2, out cf[7]) &&
-                ReadXramByte(h, idxPort, datPort, 0x0558, out cf[8]) &&
-                ReadXramByte(h, idxPort, datPort, 0x0559, out cf[9]) &&
-                ReadXramByte(h, idxPort, datPort, 0x056D, out cf[10]) &&
-                ReadXramByte(h, idxPort, datPort, 0x05DE, out cf[11]) &&
-                ReadXramByte(h, idxPort, datPort, 0x05DF, out cf[12]) &&
-                ReadXramByte(h, idxPort, datPort, 0x0B4D, out cf[13]);
+            byte r016F = 0, r0549 = 0, r054A = 0, r0563 = 0, r0564 = 0, r0AF0 = 0, r0AF1 = 0, r0AF2 = 0;
+            byte r0558 = 0, r0559 = 0, r056D = 0, r05DE = 0, r05DF = 0, r0B4D = 0;
+            bool ok016F = ReadXramByte(h, idxPort, datPort, 0x016F, out r016F);
+            bool ok0549 = ReadXramByte(h, idxPort, datPort, 0x0549, out r0549);
+            bool ok054A = ReadXramByte(h, idxPort, datPort, 0x054A, out r054A);
+            bool ok0563 = ReadXramByte(h, idxPort, datPort, 0x0563, out r0563);
+            bool ok0564 = ReadXramByte(h, idxPort, datPort, 0x0564, out r0564);
+            bool ok0AF0 = ReadXramByte(h, idxPort, datPort, 0x0AF0, out r0AF0);
+            bool ok0AF1 = ReadXramByte(h, idxPort, datPort, 0x0AF1, out r0AF1);
+            bool ok0AF2 = ReadXramByte(h, idxPort, datPort, 0x0AF2, out r0AF2);
+            bool ok0558 = ReadXramByte(h, idxPort, datPort, 0x0558, out r0558);
+            bool ok0559 = ReadXramByte(h, idxPort, datPort, 0x0559, out r0559);
+            bool ok056D = ReadXramByte(h, idxPort, datPort, 0x056D, out r056D);
+            bool ok05DE = ReadXramByte(h, idxPort, datPort, 0x05DE, out r05DE) & ReadXramByte(h, idxPort, datPort, 0x05DF, out r05DF);
+            bool ok0B4D = ReadXramByte(h, idxPort, datPort, 0x0B4D, out r0B4D);
+            string cfSummary = string.Format(
+                " CF(slot={0},EFN={1}/{2},0x0563={3},0x0564={4},0x0AF0..2={5}/{6}/{7},CTMP={8},GTMP={9},ACTP={10},0x05DE={11},EUBC={12})",
+                ok016F ? r016F.ToString() : "?",
+                ok0549 ? r0549.ToString() : "?",
+                ok054A ? r054A.ToString() : "?",
+                ok0563 ? string.Format("0x{0:X2}", r0563) : "?",
+                ok0564 ? string.Format("0x{0:X2}", r0564) : "?",
+                ok0AF0 ? string.Format("{0:X2}", r0AF0) : "?",
+                ok0AF1 ? r0AF1.ToString() : "?",
+                ok0AF2 ? r0AF2.ToString() : "?",
+                ok0558 ? r0558.ToString() : "?",
+                ok0559 ? r0559.ToString() : "?",
+                ok056D ? string.Format("0x{0:X2}", r056D) : "?",
+                ok05DE ? (r05DE | (r05DF << 8)).ToString() : "?",
+                ok0B4D ? string.Format("0x{0:X2}", r0B4D) : "?");
             detail = string.Format("ITE EC2I 0x{0:X2}/0x{1:X2} ChipID=0x{2:X4}", idxPort, datPort, chipId) +
                 (hasBacklight ? string.Format(" KBD(0x0548=0x{0:X2},step={1},pwm={2}%,to={3}s,rem={4}s,0x0561=0x{5:X2})",
                     extra[0], extra[1], extra[2], extra[3], extra[4], extra[5]) : "") +
-                (hasCrossFamily ? string.Format(" CF(slot={0},EFN={1}/{2},0x0563=0x{3:X2},0x0564=0x{4:X2},0x0AF0..2={5:X2}/{6}/{7},CTMP={8},GTMP={9},ACTP=0x{10:X2},0x05DE={11},EUBC=0x{12:X2})",
-                    cf[0], cf[1], cf[2], cf[3], cf[4], cf[5], cf[6], cf[7], cf[8], cf[9], cf[10], cf[11] | (cf[12] << 8), cf[13]) : "");
+                cfSummary;
             return true;
         }
         finally
