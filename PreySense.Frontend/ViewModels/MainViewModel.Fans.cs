@@ -494,6 +494,8 @@ public partial class MainViewModel
 
     internal bool SupportsFanBoostSlidersFor(byte mode, FanCurveProfile? profile) =>
         !SupportsFanCurvesFor(mode, profile) && _hw.IsWmiFanBoostSupported;
+    internal bool SupportsCustomFanModeFor(byte mode, FanCurveProfile? profile) =>
+        SupportsFanCurvesFor(mode, profile) || SupportsFanBoostSlidersFor(mode, profile);
     public bool IsNativeFanTableSupported => _hw.IsNativeFanTableSupported;
     public bool IsDirectEcBoostSupported => _hw.IsDirectEcBoostSupported;
     /// <summary>Software Custom can use a zero-RPM EC baseline + Direct EC Boost for absolute 0..Max RPM curves.</summary>

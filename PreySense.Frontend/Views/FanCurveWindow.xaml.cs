@@ -280,7 +280,7 @@ public partial class FanCurveWindow : Window
         }
         AutoOption.IsChecked = _profile.ControlMode == FanControlMode.Auto;
         MaxOption.IsChecked = _profile.ControlMode == FanControlMode.Max;
-        bool customAvailable = Vm is null || Vm.SupportsFanCurvesFor(_mode, _profile) || Vm.SupportsFanBoostSlidersFor(_mode, _profile);
+        bool customAvailable = Vm is null || Vm.SupportsCustomFanModeFor(_mode, _profile);
         CustomOption.IsChecked = customAvailable && _profile.ControlMode == FanControlMode.Custom;
         if (!customAvailable && _profile.ControlMode == FanControlMode.Custom)
             AutoOption.IsChecked = true;

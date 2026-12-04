@@ -554,7 +554,12 @@ public class SettingsWindowInitializationTests
 
     private static void VerifyQuickTuning()
     {
-        using var vm = new PreySense.Frontend.ViewModels.MainViewModel(new PreySense.Core.Services.MockHardwareService());
+        var hardware = new PreySense.Core.Services.MockHardwareService
+        {
+            NativeFanTableSupported = true,
+            DirectEcFanTableVariant = 0
+        };
+        using var vm = new PreySense.Frontend.ViewModels.MainViewModel(hardware);
         var config = new PreySense.Core.Configuration.PreySenseConfig();
         var configuration = PreySense.Core.Configuration.ConfigurationService.Instance;
         var originalGames = configuration.GetCurrent().Games;
@@ -610,6 +615,8 @@ public class SettingsWindowInitializationTests
             Assert.IsLessThan(548d, window.ActualHeight);
             Assert.IsNull(window.FindName("TelemetryStrip"));
             Assert.IsNull(window.FindName("OverlayRow"));
+            var save = (System.Windows.Controls.Button)window.FindName("Save");
+            Assert.IsFalse(save.IsEnabled);
             AssertFanModeOptions(window);
             var cpuBoostSwitch = (SettingSwitchRow)window.FindName("CpuBoostSwitch");
             var cpuLimitsSwitch = (SettingSwitchRow)window.FindName("CpuLimitsSwitch");
@@ -641,8 +648,17 @@ public class SettingsWindowInitializationTests
             var card = (System.Windows.Controls.StackPanel)window.FindName("TuningControls");
             var fanCard = (System.Windows.Controls.Border)window.FindName("FanControlCard");
             var fan = (System.Windows.Controls.RadioButton)window.FindName("FanAutoOption");
-            var save = (System.Windows.Controls.Button)window.FindName("Save");
+            var custom = (System.Windows.Controls.RadioButton)window.FindName("FanCustomOption");
             Assert.IsNotNull(fan);
+            Assert.AreEqual(Visibility.Visible, custom.Visibility);
+            foreach (byte mode in PreySense.Mode.ProfileManager.AllModes)
+                Assert.IsTrue(vm.SupportsCustomFanModeFor(mode, vm.LoadFanProfile(mode)), $"Mode {mode}");
+            hardware.NativeFanTableSupported = false;
+            typeof(QuickGamingWindow).GetMethod("RefreshTuning", fields)!.Invoke(window, null);
+            Assert.AreEqual(Visibility.Collapsed, custom.Visibility);
+            hardware.NativeFanTableSupported = true;
+            typeof(QuickGamingWindow).GetMethod("RefreshTuning", fields)!.Invoke(window, null);
+            Assert.AreEqual(Visibility.Visible, custom.Visibility);
             Assert.AreEqual(card.ActualWidth, save.ActualWidth, 1);
             Assert.AreEqual(fanCard.ActualWidth, save.ActualWidth, 1);
             CaptureQuickGaming(window, "QuickTuning");
@@ -677,10 +693,17 @@ public class SettingsWindowInitializationTests
             Assert.AreEqual(snapshot, session.CapturedGlobalConfig);
 
             var profileSwitch = (RectangularSwitch)window.FindName("ProfileEnabledSwitch");
+            var profileStatus = (System.Windows.Controls.TextBlock)window.FindName("ProfileEnabledStatus");
+            var switchThumb = (FrameworkElement)profileSwitch.Template.FindName("ThumbPosition", profileSwitch);
             var expectedDisabled = configuration.GetCurrent().Games.Profiles.Single(profile => profile.Id == game.Id).Copy();
             expectedDisabled.Enabled = false;
             Assert.IsTrue(profileSwitch.IsChecked);
+            Assert.AreEqual("Enabled", profileStatus.Text);
+            Assert.AreEqual(1, PreySense.Frontend.Services.Motion.GetSegmentIndex(switchThumb));
             profileSwitch.IsChecked = false;
+            WaitForTuningFixture(() => profileStatus.Text == "Disabled" &&
+                switchThumb.RenderTransform is System.Windows.Media.TranslateTransform { X: 0 });
+            Assert.AreEqual(0, PreySense.Frontend.Services.Motion.GetSegmentIndex(switchThumb));
             Assert.IsFalse(card.IsEnabled);
             Assert.IsTrue(save.IsEnabled);
             Assert.IsTrue(configuration.GetCurrent().Games.Profiles.Single(profile => profile.Id == game.Id).Enabled);
@@ -691,6 +714,9 @@ public class SettingsWindowInitializationTests
             Assert.AreEqual(System.Text.Json.JsonSerializer.Serialize(expectedDisabled),
                 System.Text.Json.JsonSerializer.Serialize(disabledProfile));
             Assert.AreEqual(snapshot, session.CapturedGlobalConfig);
+            WaitForTuningFixture(() => !save.IsEnabled);
+            var status = (System.Windows.Controls.TextBlock)window.FindName("Status");
+            Assert.AreEqual(window.FindResource("SuccessTextBrush"), status.Foreground);
             if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PREYSENSE_QUICK_GAMING_CAPTURES")))
             {
                 var transition = Task.Delay(200);

@@ -564,8 +564,8 @@ public partial class QuickGamingWindow : Window
             FanOverrideSwitch.IsChecked = state.ApplyFanOverride;
             FanAutoOption.IsChecked = state.FanMode == FanControlMode.Auto;
             FanMaxOption.IsChecked = state.FanMode == FanControlMode.Max;
-            FanCustomOption.Visibility = _viewModel.SupportsFanCurves || _viewModel.SupportsFanBoostSliders
-                ? Visibility.Visible : Visibility.Collapsed;
+            var fanProfile = _viewModel.LoadFanProfile(state.PowerMode);
+            FanCustomOption.Visibility = VisibilityFor(_viewModel.SupportsCustomFanModeFor(state.PowerMode, fanProfile));
             FanCustomOption.IsChecked = state.FanMode == FanControlMode.Custom;
         }
         finally
@@ -635,6 +635,7 @@ public partial class QuickGamingWindow : Window
         int watts = PreySense.Gpu.GpuPowerCap.ClampRequestedWatts((int)Math.Round(e.NewValue), (int)GpuRow.Minimum, (int)GpuRow.Maximum);
         GpuRow.ValueText = $"{watts} W";
         _pendingGpuWatts = watts;
+        UpdateProfileControls();
     }
 
     private void GpuChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -689,12 +690,15 @@ public partial class QuickGamingWindow : Window
     private void UpdateProfileControls()
     {
         bool enabled = ProfileEnabledSwitch.IsChecked == true;
-        ProfileEnabledStatus.Text = LocalizationService.Get(enabled ? "Enabled" : "Disabled");
         ProfileEnabledSwitch.IsEnabled = !_busy;
         TuningControls.IsEnabled = enabled && !_busy;
         TuningControls.Opacity = enabled ? 1 : 0.65;
-        Save.IsEnabled = !_busy && (enabled || _savedProfileEnabled != enabled);
+        Save.IsEnabled = !_busy && HasProfileChanges(enabled);
     }
+
+    private bool HasProfileChanges(bool enabled) =>
+        _savedProfileEnabled != enabled ||
+        (enabled && _viewModel.HasQuickTuningChanges(_generation, _pendingGpuWatts));
 
     private async Task Apply(Change change, bool save = false, int? gpuApplyGeneration = null)
     {
@@ -703,7 +707,7 @@ public partial class QuickGamingWindow : Window
 
         bool profileEnabled = ProfileEnabledSwitch.IsChecked == true;
         bool profileChanged = profileEnabled != _savedProfileEnabled;
-        if (!profileEnabled && (!save || !profileChanged))
+        if (save ? !HasProfileChanges(profileEnabled) : !profileEnabled)
             return;
 
         _busy = true;
@@ -726,6 +730,7 @@ public partial class QuickGamingWindow : Window
                 if (!_closed)
                 {
                     _statusKey = null;
+                    Status.SetResourceReference(TextBlock.ForegroundProperty, "WarningTextBrush");
                     Status.Text = error ?? string.Empty;
                     Status.Visibility = VisibilityFor(error is not null);
                     UpdateStatusBarVisibility();
@@ -779,6 +784,8 @@ public partial class QuickGamingWindow : Window
         _statusKey = key;
         _statusArguments = arguments;
         Status.Text = LocalizationService.Format(key, arguments);
+        Status.SetResourceReference(TextBlock.ForegroundProperty,
+            key == "Game_Profile_Saved" ? "SuccessTextBrush" : "WarningTextBrush");
         Status.Visibility = Visibility.Visible;
         UpdateStatusBarVisibility();
     }

@@ -402,6 +402,27 @@ public partial class MainViewModel
             finally { ExitModeSwitchGate(); }
         });
 
+    internal bool HasQuickTuningChanges(long generation, int? pendingGpuWatts)
+    {
+        if ((_quickTuningEdits == new QuickTuningChange() && pendingGpuWatts is null) ||
+            _exclusiveGameSession.ActiveProfile is not { } active ||
+            GameProfiles.FirstOrDefault(profile => profile.Id == active.Id) is not { } saved ||
+            GetQuickTuningState(generation) is not { } state)
+            return false;
+
+        if (pendingGpuWatts is int watts && state.ApplyGpuLimits)
+            state = state with { GpuPowerLimitWatts = watts };
+        var edited = saved.Copy();
+        ApplyQuickTuningState(edited, state);
+        return GetSavedTuning(edited) != GetSavedTuning(saved) || edited.TauSeconds != saved.TauSeconds;
+
+        static QuickTuningChange GetSavedTuning(GameProfile profile) => new(
+            profile.PowerMode, profile.ApplyCpuBoost, profile.CpuBoostMode,
+            profile.ApplyCpuLimits, profile.CpuPl1Watts, profile.CpuPl2Watts,
+            profile.ApplyGpuLimits, profile.GpuPowerCapWatts,
+            profile.ApplyFanOverride, profile.FanMode);
+    }
+
     internal Task<string?> SaveQuickTuningAsync(long generation, bool? profileEnabled = null) =>
         _exclusiveGameSession.ExecuteAsync<string?>(() =>
         {

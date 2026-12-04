@@ -179,11 +179,22 @@
                         <controls:PortraitGameCard x:Name="ActiveArtworkCard" IsPreview="True"
                                                    Width="40" VerticalAlignment="Center"/>
                         <StackPanel Grid.Column="1" Margin="10,0,12,0" VerticalAlignment="Center">
-                            <TextBlock x:Name="ActiveTitle" FontSize="15" FontWeight="SemiBold"
+                            <TextBlock x:Name="ActiveTitle" FontSize="16" FontWeight="SemiBold"
                                        TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
                                        ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                             <TextBlock x:Name="ProfileEnabledStatus" Margin="0,2,0,0"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                       Foreground="{DynamicResource TextSecondaryBrush}">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Text" Value="{loc:Translate Disabled}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsChecked, ElementName=ProfileEnabledSwitch}" Value="True">
+                                                <Setter Property="Text" Value="{loc:Translate Enabled}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </StackPanel>
                         <controls:RectangularSwitch x:Name="ProfileEnabledSwitch" Grid.Column="2"
                                                     Width="56" Height="26" VerticalAlignment="Center"
