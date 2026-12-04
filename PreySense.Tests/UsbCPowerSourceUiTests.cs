@@ -88,7 +88,7 @@ public class UsbCPowerSourceUiTests
         Assert.IsTrue(vm.IsUsbCPowerDeliveryActive);
         Assert.AreEqual("100 W", vm.UsbCPowerDeliveryValueText);
         Assert.AreEqual("20 V · 5 A · Negotiated", vm.UsbCPowerDeliverySubtext);
-        Assert.IsFalse(vm.IsBarrelAdapterPresetWritable);
+        Assert.IsTrue(vm.IsBarrelAdapterPresetWritable);
         Assert.AreEqual(230, vm.AdapterPowerLimitRequestedWatts);
 
         var barrel = usbC with

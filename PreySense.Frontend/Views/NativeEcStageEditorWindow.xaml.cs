@@ -188,7 +188,7 @@ public partial class NativeEcStageEditorWindow : Window
     private int NormalStageMinimumRpm(int index, bool gpu)
     {
         if (_layout == NativeFanTableLayout.Emira && _factory is not null)
-            return index == 0 ? _factory.FactoryTargetRpm(index, gpu) : 0;
+            return 0;
         if (!ReferenceEquals(_layout, NativeFanTableLayout.Compass))
             return _authority?.SelectableNativeMinRpm(gpu) ?? 0;
         var capabilities = FanHardwareCapabilities.Phn1671Ec105;
@@ -292,8 +292,6 @@ public partial class NativeEcStageEditorWindow : Window
         if (IsEditable(permissions.CpuTargetRpm))
         {
             int rpm = (int)Math.Round(NativeCpuRpmRow.Value);
-            if (ReferenceEquals(_layout, NativeFanTableLayout.Compass) && rpm > 0)
-                rpm = Math.Max(rpm, FanHardwareCapabilities.Phn1671Ec105.QualifiedNonZeroFloorRpm(gpu: false));
             s.CpuTargetRpm = permissions.IsTerminalCustomCeiling && _factory is not null
                 ? Math.Clamp(rpm, NativeEcFanTableController.MinSafeCustomCeilingRpm, _factory.MaxCpuRpm)
                 : Math.Clamp(rpm, NormalStageMinimumRpm(idx, gpu: false), (int)NativeCpuRpmRow.Maximum);

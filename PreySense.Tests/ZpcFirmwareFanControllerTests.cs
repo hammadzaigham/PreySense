@@ -135,6 +135,29 @@ public sealed class ZpcFirmwareFanControllerTests
     }
 
     [TestMethod]
+    public void FirmwareLeadIn_UsesNormalFeedbackWithoutChangingOtherFanOrCeiling()
+    {
+        var fixture = new Fixture();
+        var reference = ZpcFanReference.GetFactoryTable(1, 0);
+        var factory = reference.ToFactoryFanTable("Performance", 4, 0, 1);
+        var stages = FanCurveProfile.CreateDefaultNativeStages(factory).Take(10).ToArray();
+        stages[0].CpuTargetRpm = 1400;
+
+        Assert.IsTrue(ZpcFanTableCompiler.TryCompileStages(stages, reference, out var candidate,
+            out string? reason, padToSnapshot132: true), reason);
+        var live = ZpcFanReference.DecodeTable(candidate);
+        Assert.AreEqual(0, live.Stages[0].CpuTargetRpm);
+        Assert.AreEqual(0, live.Stages[0].CpuRiseC);
+        Assert.AreEqual(1400, live.Stages[1].CpuTargetRpm);
+        Assert.AreEqual(reference.Stages[0].CpuRiseC, live.Stages[1].CpuRiseC);
+        Assert.AreEqual(reference.Stages[1].GpuTargetRpm, live.Stages[1].GpuTargetRpm);
+        CollectionAssert.AreEqual(fixture.Factory[110..], candidate[110..]);
+        Assert.IsTrue(fixture.Controller.TryApply(0x04, candidate, out string detail), detail);
+        Assert.IsTrue(fixture.Controller.TryRestore(out detail), detail);
+        CollectionAssert.AreEqual(fixture.Factory, fixture.Live);
+    }
+
+    [TestMethod]
     public void SoftwareReplacement_BoundsFullSnapshotsAndWmiChecks()
     {
         var fixture = new Fixture(useFastReplacement: true);

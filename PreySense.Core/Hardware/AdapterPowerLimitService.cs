@@ -565,11 +565,15 @@ public sealed class AdapterPowerLimitService
         if (profile is null)
             return new(false, inletKind, "No verified writable ACTP / ProjectHook profile for this model.");
 
-        if (UsesChargerStaging(profile) &&
-            (inletKind != PowerInletKind.Barrel || telemetry?.SourceMirrorMatches != true))
+        if (IsPredatorActp(profile))
         {
-            return new(false, inletKind,
-                "This firmware requires a verified active barrel inlet to check ACTP charger staging.");
+            if (telemetry?.SourceMirrorMatches != true)
+                return new(true, PowerInletKind.Unknown,
+                    "Verified inlet unavailable. Verify the ACTP register directly.");
+
+            return new(true, inletKind, inletKind == PowerInletKind.Barrel
+                ? "Verify the ACTP register and applicable barrel charger staging."
+                : "Verify the ACTP register. The barrel charger path is inactive.");
         }
 
         if (telemetry is not { Supported: true } inlet)
@@ -655,16 +659,18 @@ public sealed class AdapterPowerLimitService
             return new(true, watts, requestedCode, beforeWatts, beforeCode,
                 $"EC already reports the configured {watts} W preset.");
 
-        if (!ratedAdapterConfirmed && watts > beforeWatts &&
-            (UsesChargerStaging(profile) || profile.ModelId == "PHN16S-71"))
+        if (!ratedAdapterConfirmed && (watts > beforeWatts || watts > profile.FactoryDefaultWatts) &&
+            IsPredatorActp(profile))
             return new(false, watts, requestedCode, beforeWatts, beforeCode,
                 "Confirm the connected adapter is rated for the higher nominal preset before applying it.")
             {
                 RequiresRatedAdapterConfirmation = true
             };
 
+        if (IsPredatorActp(profile) && memory is PreySenseDriverBackend backend)
+            return ApplyPredatorPreset(profile, backend, address, watts, beforeCode, requestedCode);
         if (UsesChargerStaging(profile))
-            return ApplyStagedPreset(profile, memory, address, watts, beforeCode, requestedCode);
+            return new(false, watts, requestedCode, beforeWatts, beforeCode, "ACTP requires the qualified ITE controller.");
 
         if (!memory.WritePhysicalByte(address, requestedCode))
             return new(false, watts, requestedCode, beforeWatts, beforeCode,
@@ -691,25 +697,46 @@ public sealed class AdapterPowerLimitService
     private static bool UsesChargerStaging(AdapterPowerLimitProfile profile) =>
         ReferenceEquals(profile, ZpcProfile) || ReferenceEquals(profile, ZgrjProfile);
 
-    private AdapterPowerLimitApplyResult ApplyStagedPreset(AdapterPowerLimitProfile profile,
-        IPhysicalMemoryByteAccess memory, ulong address, int watts, byte baseline, byte requested)
-    {
-        if (memory is not PreySenseDriverBackend backend ||
-            !backend.TryReadIteEcChipId(out ushort chipId, out _, out _) || chipId != 0x5570 ||
-            !MatchesLivePolicy(baseline))
-            return new(false, watts, requested, null, baseline, "ACTP baseline or charger staging could not be verified.");
+    private static bool IsPredatorActp(AdapterPowerLimitProfile profile) =>
+        UsesChargerStaging(profile) || profile.ModelId == "PHN16S-71";
 
-        bool written = memory.WritePhysicalByte(address, requested);
+    private AdapterPowerLimitApplyResult ApplyPredatorPreset(AdapterPowerLimitProfile profile,
+        PreySenseDriverBackend backend, ulong address, int watts, byte baseline, byte requested)
+    {
+        if (!backend.TryReadIteEcChipId(out ushort chipId, out _, out _) || chipId != 0x5570)
+            return new(false, watts, requested, null, baseline, "ACTP requires the qualified ITE controller.");
+
+        var inlet = GetBarrelPresetApplicability();
+        if (!inlet.CanApply || !TryUseBarrelStaging(out bool verifyStaging) ||
+            !backend.ReadPhysicalByte(address, out byte before) || before != baseline)
+            return new(false, watts, requested, null, baseline, "ACTP baseline or active charger policy could not be verified.");
+
+        bool written = backend.WritePhysicalByte(address, requested);
         if (written && WaitForPolicy(requested))
-            return new(true, watts, requested, watts, requested, "EC accepted the preset and verified barrel charger staging.");
+            return new(true, watts, requested, watts, requested, verifyStaging
+                ? "EC accepted the preset and verified barrel charger staging."
+                : "EC accepted the preset. Barrel charger staging was inactive.");
 
         bool restored = MatchesLivePolicy(baseline) ||
-            (GetBarrelPresetApplicability().CanApply &&
-             memory.ReadPhysicalByte(address, out byte observed) && observed == requested &&
-             memory.WritePhysicalByte(address, baseline) && WaitForPolicy(baseline));
+            (HasSameInlet() && backend.ReadPhysicalByte(address, out byte observed) && observed == requested &&
+             backend.WritePhysicalByte(address, baseline) && WaitForPolicy(baseline));
         return new(false, watts, requested, null, restored ? baseline : null,
-            restored ? "ACTP staging failed. Verified the original preset." :
-                "ACTP staging failed and the original preset could not be verified.");
+            restored ? "ACTP verification failed. Verified the original preset." :
+                "ACTP verification failed and the original preset could not be verified.");
+
+        bool HasSameInlet() => GetBarrelPresetApplicability() is { CanApply: true } current && current.Inlet == inlet.Inlet;
+
+        bool TryUseBarrelStaging(out bool active)
+        {
+            active = inlet.Inlet == PowerInletKind.Barrel;
+            if (!active || !ReferenceEquals(profile, ZgrjProfile))
+                return true;
+            if (!backend.TryReadIteEcXramByte(0x1604, out byte chargerGate, out _) ||
+                !backend.TryReadIteEcXramByte(0x0540, out byte policyGate, out _))
+                return false;
+            active = (chargerGate & policyGate & 1) != 0;
+            return true;
+        }
 
         bool WaitForPolicy(byte code)
         {
@@ -717,6 +744,8 @@ public sealed class AdapterPowerLimitService
             {
                 if (MatchesLivePolicy(code))
                     return true;
+                if (!HasSameInlet())
+                    return false;
                 System.Threading.Thread.Sleep(50);
             }
             return false;
@@ -724,17 +753,23 @@ public sealed class AdapterPowerLimitService
 
         bool MatchesLivePolicy(byte code)
         {
+            if (!backend.ReadPhysicalByte(address, out byte live) || live != code ||
+                !HasSameInlet() || !TryUseBarrelStaging(out bool active) || active != verifyStaging)
+                return false;
+
+            if (!verifyStaging)
+                return true;
+
             int expected = code switch
             {
                 Preset230WCode when ReferenceEquals(profile, ZgrjProfile) => 5760,
+                0x0A when profile.ModelId == "PHN16S-71" => 8064,
                 _ => GetZpcChargerStaging(code) ?? -1
             };
             byte[] staging = new byte[2];
-            return expected >= 0 && GetBarrelPresetApplicability().CanApply &&
-                memory.ReadPhysicalByte(address, out byte live) && live == code &&
-                backend.TryReadIteEcXramBytes(0x05DE, staging, out _) &&
+            return expected >= 0 && backend.TryReadIteEcXramBytes(0x05DE, staging, out _) &&
                 BinaryPrimitives.ReadUInt16LittleEndian(staging) == expected &&
-                memory.ReadPhysicalByte(address, out live) && live == code;
+                backend.ReadPhysicalByte(address, out live) && live == code;
         }
     }
 

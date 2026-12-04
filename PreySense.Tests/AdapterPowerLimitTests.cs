@@ -367,7 +367,7 @@ public class AdapterPowerLimitTests
     }
 
     [TestMethod]
-    public void GetBarrelPresetApplicability_BlocksWhenUsbCActive_AllowsWhenBarrel()
+    public void PredatorActp_WritesOnUsbCAndSkipsRewriteAfterSelectingBarrel()
     {
         using var mem = new FakePhysicalMemory();
         SeedPredatorErm4(mem);
@@ -375,15 +375,12 @@ public class AdapterPowerLimitTests
         SeedEubcUsbCPort1(mem, currentRaw: 500, voltageRaw: 400, tcpWatts: 100);
 
         var svc = new AdapterPowerLimitService(mem, "Predator PHN16S-71");
-        var blocked = svc.GetBarrelPresetApplicability();
-        Assert.IsFalse(blocked.CanApply);
-        Assert.AreEqual(PowerInletKind.UsbCPd, blocked.Inlet);
-        StringAssert.Contains(blocked.Reason, "USB-C");
-
-        var applyBlocked = svc.ApplyPreset(180);
-        Assert.IsFalse(applyBlocked.Success);
-        Assert.AreEqual(0, mem.WriteCount, "USB-C active must not write ACTP.");
-        Assert.AreEqual((byte)0x08, mem.Bytes[AdapterPowerLimitService.ActpPhysicalAddress]);
+        var usb = svc.GetBarrelPresetApplicability();
+        Assert.IsTrue(usb.CanApply);
+        Assert.AreEqual(PowerInletKind.UsbCPd, usb.Inlet);
+        Assert.IsTrue(svc.ApplyPreset(180).Success);
+        Assert.AreEqual(1, mem.WriteCount);
+        Assert.AreEqual((byte)0x07, mem.Bytes[AdapterPowerLimitService.ActpPhysicalAddress]);
 
         SeedEubcSource(mem, source: 3, mirror: 3, pd0: 0, pd1: 0);
         var allowed = svc.GetBarrelPresetApplicability();
@@ -409,20 +406,17 @@ public class AdapterPowerLimitTests
     }
 
     [TestMethod]
-    public void TryReconcileConfiguredBarrelPreset_BlocksOnUsbC_ThenAppliesWhenBarrelReturns()
+    public void PredatorActp_ReconcilesOnBatteryAndReusesMatchingValueOnUsbC()
     {
         using var mem = new FakePhysicalMemory();
         SeedPredatorErm4(mem);
         mem.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = AdapterPowerLimitService.Preset230WCode;
-        SeedEubcUsbCPort1(mem, currentRaw: 500, voltageRaw: 400, tcpWatts: 100);
-
+        SeedEubcSource(mem, source: 0, mirror: 0, pd0: 0, pd1: 0);
         var svc = new AdapterPowerLimitService(mem, "Predator PHN16S-71");
-        var blocked = svc.TryReconcileConfiguredBarrelPreset(180);
-        Assert.IsFalse(blocked.Success);
-        Assert.AreEqual(0, mem.WriteCount);
-        Assert.AreEqual((byte)0x08, mem.Bytes[AdapterPowerLimitService.ActpPhysicalAddress]);
+        Assert.IsTrue(svc.TryReconcileConfiguredBarrelPreset(180).Success);
+        Assert.AreEqual(1, mem.WriteCount);
 
-        SeedEubcSource(mem, source: 3, mirror: 3, pd0: 0, pd1: 0);
+        SeedEubcUsbCPort1(mem, currentRaw: 500, voltageRaw: 400, tcpWatts: 100);
         var reconciled = svc.TryReconcileConfiguredBarrelPreset(180);
         Assert.IsTrue(reconciled.Success, reconciled.Status);
         Assert.AreEqual(180, reconciled.ReadbackWatts);

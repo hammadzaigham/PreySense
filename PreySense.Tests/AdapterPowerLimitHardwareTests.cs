@@ -35,18 +35,7 @@ public class AdapterPowerLimitHardwareTests
 
         var applicability = service.GetBarrelPresetApplicability();
         Console.WriteLine($"Barrel ACTP applicability: CanApply={applicability.CanApply}; Inlet={applicability.Inlet}; {applicability.Reason}");
-        if (!applicability.CanApply)
-        {
-            Assert.AreEqual(PowerInletKind.UsbCPd, applicability.Inlet);
-            var blocked = service.ApplyPreset(startWatts == factory ? 180 : factory);
-            Assert.IsFalse(blocked.Success, blocked.Status);
-            StringAssert.Contains(blocked.Status, "USB-C");
-            var still = service.ReadPreset();
-            Assert.IsTrue(still.Success, still.Status);
-            Assert.AreEqual(startWatts, still.Watts, "USB-C gate must leave ACTP unchanged.");
-            Console.WriteLine("Live USB-C active: ACTP write blocked; barrel preference preserved. Skip barrel apply/restore.");
-            return;
-        }
+        Assert.IsTrue(applicability.CanApply, applicability.Reason);
 
         // Apply a different supported non-experimental preset when available, then restore.
         var presets = service.GetSupportedPresets()
@@ -79,7 +68,7 @@ public class AdapterPowerLimitHardwareTests
             }
         }
 
-        // Persistence path used by startup/resume/AC reconnect: apply configured watts again.
+        // Persistence path used by startup and resume: apply configured watts again.
         var persist = service.ApplyPreset(startWatts);
         Assert.IsTrue(persist.Success, persist.Status);
 

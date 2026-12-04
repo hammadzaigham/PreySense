@@ -79,12 +79,12 @@ public static class CompassFanTableCompiler
             var capabilities = FanHardwareCapabilities.Phn1671Ec105;
             if (!capabilities.IsNativeTargetRpmQualified(i, s.CpuTargetRpm, gpu: false))
             {
-                failureReason = $"Stage {i} CPU target ({s.CpuTargetRpm} RPM) is outside {CompassFanReference.MinNonZeroFactoryCpuRpm}–{CompassFanReference.MaxDefensibleCpuRpm} RPM. Only the factory CPU lead-in can use 0 RPM.";
+                failureReason = $"Stage {i} CPU target ({s.CpuTargetRpm} RPM) is outside 0–{CompassFanReference.MaxDefensibleCpuRpm} RPM.";
                 return false;
             }
             if (!capabilities.IsNativeTargetRpmQualified(i, s.GpuTargetRpm, gpu: true))
             {
-                failureReason = $"Stage {i} GPU target ({s.GpuTargetRpm} RPM) is outside {CompassFanReference.MinFactoryGpuRpm}–{CompassFanReference.MaxDefensibleGpuRpm} RPM.";
+                failureReason = $"Stage {i} GPU target ({s.GpuTargetRpm} RPM) is outside 0–{CompassFanReference.MaxDefensibleGpuRpm} RPM.";
                 return false;
             }
         }

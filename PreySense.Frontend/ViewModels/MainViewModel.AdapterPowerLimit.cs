@@ -18,6 +18,7 @@ public partial class MainViewModel
     private byte? _adapterPowerLimitReadbackCode;
     private bool _isAdapterPowerLimitAvailable;
     private bool _adapterPowerLimitBusy;
+    private int _confirmedAdapterCapacityWatts;
     private string _adapterPowerLimitStatus = string.Empty;
     private bool _barrelAdapterPresetCanApply;
     private string _barrelAdapterPresetStatus = string.Empty;
@@ -188,6 +189,9 @@ public partial class MainViewModel
         if (Equals(previous, inlet))
             return;
 
+        if (previous?.Inlet != inlet?.Inlet || inlet?.SourceMirrorMatches != true)
+            _confirmedAdapterCapacityWatts = 0;
+
         UpdateBarrelApplicability(AdapterPowerLimitService.EvaluateBarrelPresetApplicability(_adapterPowerLimitProfile, inlet));
 
         OnPropertyChanged(nameof(IsUsbCPowerDeliveryActive));
@@ -315,9 +319,11 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(AdapterPowerLimitRequestedWatts));
         OnPropertyChanged(nameof(AdapterPowerLimitReadbackText));
 
+        bool capacityEstablished = watts <= _confirmedAdapterCapacityWatts &&
+            _barrelAdapterPresetInlet == PowerInletKind.Barrel;
         try
         {
-            var result = await Task.Run(() => Apply(ratedAdapterConfirmed: false));
+            var result = await Task.Run(() => Apply(capacityEstablished ? PowerInletKind.Barrel : null));
             if (_disposed) return;
 
             if (result.Result.RequiresRatedAdapterConfirmation && owner is { IsVisible: true } &&
@@ -330,8 +336,11 @@ public partial class MainViewModel
                     ConfirmText = LocalizationService.Get("Apply")
                 }.ShowDialog() == true)
             {
-                result = await Task.Run(() => Apply(ratedAdapterConfirmed: true));
+                PowerInletKind confirmedInlet = result.Applicability.Inlet;
+                result = await Task.Run(() => Apply(confirmedInlet));
                 if (_disposed) return;
+                if (result.Result.Success && result.Applicability.Inlet == PowerInletKind.Barrel)
+                    _confirmedAdapterCapacityWatts = Math.Max(_confirmedAdapterCapacityWatts, watts);
             }
 
             UpdateBarrelApplicability(result.Applicability);
@@ -370,10 +379,11 @@ public partial class MainViewModel
             RaiseAdapterPowerLimitProperties();
         }
 
-        (AdapterPowerLimitApplyResult Result, BarrelAdapterPresetApplicability Applicability) Apply(bool ratedAdapterConfirmed)
+        (AdapterPowerLimitApplyResult Result, BarrelAdapterPresetApplicability Applicability) Apply(PowerInletKind? confirmedInlet)
         {
             var service = CreateAdapterPowerLimitService();
-            var apply = service.ApplyPreset(watts, ratedAdapterConfirmed);
+            var applicability = service.GetBarrelPresetApplicability();
+            var apply = service.ApplyPreset(watts, confirmedInlet.HasValue && confirmedInlet == applicability.Inlet);
             if (apply.Success)
                 TuningStore.Update(cfg => cfg.Tuning.AdapterPowerLimitWatts = watts);
             return (apply, service.GetBarrelPresetApplicability());

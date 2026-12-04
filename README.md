@@ -109,8 +109,8 @@ PreySense detects the laptop model, BIOS and EC versions, hardware interfaces an
 | Model / capability | Support |
 | --- | --- |
 | **PHN16S-71 — ZBJ-KQ EC 1.08** | Primary development platform; absolute Software and Firmware fan control and direct EC paths verified on matching hardware. |
-| **PHN16-71 — ZGRJ EC 1.05** | Firmware Custom and Advanced Stage Editor for the 11-stage layout, plus Software Custom with separate CPU and GPU RPM targets. The factory CPU stop stage is preserved. ACTP offers 230 W and 330 W on a verified barrel inlet. |
-| **PH16-73 — ZPC EC 1.05** | Factory-qualified Firmware Custom, 11-stage Advanced Stage Editor and native absolute-RPM Software Custom. Stage 0 keeps its factory stop targets and Stage 10 keeps its Custom ceiling. ACTP offers 180 W, 230 W and 330 W on a verified barrel inlet. Fan write, restart and ACTP behavior are firmware-derived and simulator-tested. |
+| **PHN16-71 — ZGRJ EC 1.05** | Firmware Custom and Advanced Stage Editor for the 11-stage layout, plus Software Custom with separate CPU and GPU RPM targets. Both fans accept zero-RPM targets. ACTP offers 230 W and 330 W with inlet-aware verification. |
+| **PH16-73 — ZPC EC 1.05** | Factory-qualified Firmware Custom, 11-stage Advanced Stage Editor and native absolute-RPM Software Custom. A nonzero lead-in uses a spare normal feedback stage and Stage 10 keeps its Custom ceiling. ACTP offers 180 W, 230 W and 330 W with inlet-aware verification. Fan write, restart and ACTP behavior are firmware-derived and simulator-tested. |
 | **Other Predator and Nitro models** | Capability-based support for compatible WMI, lighting, power and display interfaces. Full support is not assumed. |
 
 See the [community compatibility matrix](docs/hardware_wmi_and_services.md#community-compatibility-matrix) for detailed model reports and limitations.

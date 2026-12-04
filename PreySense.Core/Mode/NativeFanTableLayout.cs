@@ -318,7 +318,7 @@ public sealed record NativeFanTableLayout
         hasFilterFlag: true,
         hasTerminalCustomCeiling: true,
         writableRecordCount: ZpcFanTableCompiler.WritableStageCount,
-        leadInTargetEditable: false,
+        leadInTargetEditable: true,
         customCeilingSource: "Stage 10 terminal RPM words (XRAM 0x0874 CPU / 0x0876 GPU; 6000/6100 RPM across all ROM slots).",
         supportedControlMethods:
             NativeFanControlMethods.WmiPercentageBoost |
@@ -332,13 +332,13 @@ public sealed record NativeFanTableLayout
             CpuFall: NativeFieldAccess.Editable,
             GpuRise: NativeFieldAccess.Editable,
             GpuFall: NativeFieldAccess.Editable,
-            CpuTargetRpm: NativeFieldAccess.Protected,
-            GpuTargetRpm: NativeFieldAccess.Protected,
+            CpuTargetRpm: NativeFieldAccess.Editable,
+            GpuTargetRpm: NativeFieldAccess.Editable,
             TransitionCounter: NativeFieldAccess.Editable,
             FilterFlag: NativeFieldAccess.Editable,
             IsTerminalCustomCeiling: false,
             IsReachableInNormalCooling: true,
-            Notes: "Stage 0 retains factory-managed stop and startup."),
+            Notes: "Nonzero lead-in targets enter the EC feedback path through stage 1."),
         normalPermissions: new NativeStageFieldPermissions(
             Role: NativeStageRole.Normal,
             CpuRise: NativeFieldAccess.Editable,

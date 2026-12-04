@@ -66,19 +66,19 @@ public class ZgrjSoftwareFanControllerTests
     };
 
     [TestMethod]
-    public void CapabilitiesExposeVerifiedBoundsAndBlockUnverifiedZeroRpm()
+    public void CapabilitiesExposeZeroTargetsForBothFans()
     {
         var caps = FanHardwareCapabilities.Phn1671Ec105;
         Assert.IsTrue(caps.AbsoluteRpmSupported);
         Assert.IsTrue(caps.BelowFactorySupported);
-        Assert.IsFalse(caps.ZeroRpmSupported);
+        Assert.IsTrue(caps.ZeroRpmSupported);
         Assert.IsFalse(caps.DirectEcBoostSupported);
         Assert.IsFalse(caps.HybridAbsoluteSoftwareSupported);
         Assert.IsTrue(caps.NativeTableSoftwareSupported);
         Assert.IsTrue(caps.FirmwareTableSupported);
         Assert.IsTrue(caps.HasCompleteCustomControlAuthority);
-        Assert.AreEqual(1750, caps.SelectableMinRpm(gpu: false));
-        Assert.AreEqual(1750, caps.SelectableMinRpm(gpu: true));
+        Assert.AreEqual(0, caps.SelectableMinRpm(gpu: false));
+        Assert.AreEqual(0, caps.SelectableMinRpm(gpu: true));
         Assert.AreEqual(6436, caps.SelectableMaxRpm(gpu: false));
         Assert.AreEqual(6100, caps.SelectableMaxRpm(gpu: true));
     }
@@ -281,7 +281,7 @@ public class ZgrjSoftwareFanControllerTests
             new[] { 0, 1850, 1980, 2350, 2550, 3600 },
             phn16sProfile.GpuPoints.Select(p => p.TargetRpm!.Value).ToArray());
 
-        // ZGRJ uses the qualified 1750 RPM selectable floor across all modes.
+        // ZGRJ defaults retain the factory zero anchor and allow lower targets.
         var phn1671Identity = new FanReferenceIdentity("Predator PHN16-71", "V1.20", "1.05");
         var zgrjResolver = FanReferenceResolver.Resolve(phn1671Identity);
         foreach (byte mode in new byte[] { 0x00, 0x01, 0x04, 0x05, 0x06 })
@@ -290,8 +290,8 @@ public class ZgrjSoftwareFanControllerTests
             var zgrjDefault = FanCurveProfile.CreateDefault(mode, zgrjTable, FanHardwareCapabilities.Phn1671Ec105);
             Assert.IsNotEmpty(zgrjDefault.CpuPoints);
             Assert.IsNotEmpty(zgrjDefault.GpuPoints);
-            Assert.IsTrue(zgrjDefault.CpuPoints.All(p => p.TargetRpm is >= 1750 and <= 6436));
-            Assert.IsTrue(zgrjDefault.GpuPoints.All(p => p.TargetRpm is >= 1750 and <= 6100));
+            Assert.IsTrue(zgrjDefault.CpuPoints.All(p => p.TargetRpm is >= 0 and <= 6436));
+            Assert.IsTrue(zgrjDefault.GpuPoints.All(p => p.TargetRpm is >= 0 and <= 6100));
         }
     }
 }

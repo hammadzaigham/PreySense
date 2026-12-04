@@ -28,7 +28,7 @@ Concise reference library for PreySense development. Consult this file before re
 ### AC Adapter Power Limit (ACTP research attribution)
 - **Problem:** Document and implement supported adapter input-power presets without importing incompatible licenses.
 - **Sources:** [Faxcon/acer-nitro-power-limit-unlock](https://github.com/Faxcon/acer-nitro-power-limit-unlock) (`AGPL-3.0`, research/docs only) and Faxcon’s public ACTP write-ups.
-- **Decision:** Credit Faxcon for discovery of firmware-enforced adapter caps / ACTP. Implement PreySense controls in `AdapterPowerLimitService` from PreySense’s own hardware investigation. Do **not** vendor ACTPFix or ProjectHookFix (`AGPL-3.0`). Keep README Acknowledgments updated when the feature is described in releases.
+- **Decision:** Credit Faxcon for discovery of firmware-enforced adapter caps / ACTP. The [ACTPFix implementation](https://github.com/Faxcon/acer-nitro-power-limit-unlock/blob/main/ACTPFix/actpfix_pawnio.ps1) corroborates the read, write, and readback sequence for the ACTP byte. PreySense uses its own qualified transport and adds source-aware charger staging verification. Do **not** vendor ACTPFix or ProjectHookFix (`AGPL-3.0`). Keep README Acknowledgments updated when the feature is described in releases.
 - **Validation:** `AdapterPowerLimitTests`; Quanta/Compal firmware-family profiles with model hints, ERAM/ACTP discovery via `AcerEramRegion` (ERM4-style), register-semantics checks before writes, WMI/hidden UI when unverified, and capability gating in diagnostics.
 
 ### Configuration SchemaVersion 3 Architecture

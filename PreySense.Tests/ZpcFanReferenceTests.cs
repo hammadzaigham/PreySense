@@ -61,6 +61,6 @@ public sealed class ZpcFanReferenceTests
         Assert.IsTrue(ZpcFanReference.Matches(exact with { BiosVersion = "V1.54" }));
         Assert.IsFalse(ZpcFanReference.Matches(exact with { Model = "Predator PHN16S-71" }));
         Assert.IsFalse(FanReferenceResolver.Resolve(exact).HasVerifiedReference);
-        Assert.IsNull(FanHardwareCapabilities.TryGetVerified(exact));
+        Assert.AreEqual(FanHardwareCapabilities.Ph1673Ec105, FanHardwareCapabilities.TryGetVerified(exact));
     }
 }

@@ -321,9 +321,11 @@ public partial class MainViewModel
     public FanHardwareCapabilities? GetVerifiedFanHardwareCapabilities()
     {
         var reference = GetFanReferenceResolution();
-        return reference.TryGetTable(1) is { } table
-            ? FanHardwareCapabilities.TryGetVerified(reference.Identity)?.ForFactoryTable(table)
-            : null;
+        var capabilities = FanHardwareCapabilities.TryGetVerified(reference.Identity);
+        if (reference.Layout == NativeFanTableLayout.Emira)
+            return TryGetFactoryFanTable(_runningFanProfileMode) is not null || SupportsFirmwareFanCurve(ActivePowerMode)
+                ? capabilities : null;
+        return reference.TryGetTable(1) is { } table ? capabilities?.ForFactoryTable(table) : null;
     }
 
     private bool _nativeEcTableApplied;
@@ -502,7 +504,7 @@ public partial class MainViewModel
     /// <summary>Software Custom regulates absolute RPM via closed-loop ZGRJ native table writes in Auto mode.</summary>
     public bool IsNativeTableSoftwareSupported =>
         _hw.IsNativeFanTableSupported
-        && GetVerifiedFanHardwareCapabilities() is { AbsoluteRpmSupported: true, NativeTableSoftwareSupported: true };
+        && GetVerifiedFanHardwareCapabilities() is { Model: FanHardwareCapabilities.Phn1671Model, AbsoluteRpmSupported: true, NativeTableSoftwareSupported: true };
 
     public FanCurveProfile LoadFanProfile(byte mode) =>
         FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode), GetVerifiedFanHardwareCapabilities());

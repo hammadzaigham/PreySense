@@ -379,10 +379,43 @@ public static class ZpcFanTableCompiler
                 s.FilterEnabled ? (byte)1 : (byte)0);
         }
 
-        if (!TryValidateCompiledTable(buffer, baseline, out failureReason))
+        if (!TryValidateCompiledTable(buffer, baseline, out failureReason) ||
+            !TryMoveLeadInIntoFeedback(buffer, 2, 6, "CPU", out failureReason) ||
+            !TryMoveLeadInIntoFeedback(buffer, 4, 8, "GPU", out failureReason) ||
+            !TryValidateCompiledTable(buffer, baseline, out failureReason))
             return false;
 
         compiledTable = buffer;
+        return true;
+    }
+
+    private static bool TryMoveLeadInIntoFeedback(byte[] table, int threshold, int rpm, string fan, out string? detail)
+    {
+        detail = null;
+        if (BinaryPrimitives.ReadUInt16BigEndian(table.AsSpan(rpm)) == 0)
+            return true;
+
+        int lastNormal = WritableStageCount - 1;
+        if (table[(lastNormal - 1) * RecordSize + threshold] != FactoryFanReference.DisabledTransitionCelsius)
+        {
+            detail = $"{fan} lead-in needs one feedback stage. Disable the final normal transition to make room.";
+            return false;
+        }
+
+        // With a positive lead-in, route that fan through the normal regulator from
+        // the first valid temperature, preserving the logical rise/fall boundaries.
+        for (int stage = lastNormal; stage >= 1; stage--)
+        {
+            int to = stage * RecordSize;
+            int from = to - RecordSize;
+            table.AsSpan(from + threshold, 2).CopyTo(table.AsSpan(to + threshold, 2));
+            table.AsSpan(from + rpm, 2).CopyTo(table.AsSpan(to + rpm, 2));
+        }
+
+        table[threshold] = 0;
+        table[RecordSize + threshold + 1] = 0;
+        table[(lastNormal * RecordSize) + threshold] = FactoryFanReference.DisabledTransitionCelsius;
+        table[rpm] = table[rpm + 1] = 0;
         return true;
     }
 

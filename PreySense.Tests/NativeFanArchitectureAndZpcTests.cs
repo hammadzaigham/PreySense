@@ -139,7 +139,7 @@ public sealed class NativeFanArchitectureAndZpcTests
 
         var s0 = layout.GetStagePermissions(0);
         Assert.AreEqual(NativeStageRole.LeadIn, s0.Role);
-        Assert.AreEqual(NativeFieldAccess.Protected, s0.CpuTargetRpm);
+        Assert.AreEqual(NativeFieldAccess.Editable, s0.CpuTargetRpm);
         Assert.AreEqual(NativeFieldAccess.Editable, s0.CpuFall);
 
         var s5 = layout.GetStagePermissions(5);

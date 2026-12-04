@@ -20,8 +20,10 @@ public sealed record FanHardwareCapabilities
         EcVersion = Phn1671EcVersion,
         MaxCpuRpm = CompassFanReference.MaxDefensibleCpuRpm,
         MaxGpuRpm = CompassFanReference.MaxDefensibleGpuRpm,
-        QualifiedNonZeroCpuFloorRpm = CompassFanReference.MinNonZeroFactoryCpuRpm,
-        QualifiedNonZeroGpuFloorRpm = CompassFanReference.MinFactoryGpuRpm,
+        NativeCpuZeroRpm = true,
+        NativeGpuZeroRpm = true,
+        SoftwareCpuZeroRpm = true,
+        SoftwareGpuZeroRpm = true,
         FactoryCpuLeadInZero = true,
         BelowFactorySupported = true,
         AbsoluteRpmSupported = true,
@@ -64,6 +66,25 @@ public sealed record FanHardwareCapabilities
             "Absolute RPM accurate ~1600–3000 under idle; higher targets may not fully reach Max without load. " +
             "Sub-minimum non-zero requests may undershoot. Zero-RPM stop/restart verified. " +
             "Stage 11 max-speed slot remains immutable under Firmware/Software hybrid ownership."
+    };
+
+    public static FanHardwareCapabilities Ph1673Ec105 { get; } = new()
+    {
+        Model = "Predator PH16-73",
+        EcVersion = "1.05",
+        MaxCpuRpm = ZpcFanReference.VerifiedTerminalCpuRpm,
+        MaxGpuRpm = ZpcFanReference.VerifiedTerminalGpuRpm,
+        FactoryCpuLeadInZero = true,
+        FactoryGpuLeadInZero = true,
+        NativeCpuZeroRpm = true,
+        NativeGpuZeroRpm = true,
+        SoftwareCpuZeroRpm = true,
+        SoftwareGpuZeroRpm = true,
+        BelowFactorySupported = true,
+        AbsoluteRpmSupported = true,
+        NativeTableSoftwareSupported = true,
+        FirmwareTableSupported = true,
+        Notes = "Firmware-derived zero targets use the EC stop and restart paths. Cold restart and running minimum remain physically unverified."
     };
 
     public string Model { get; init; } = "";
@@ -114,7 +135,7 @@ public sealed record FanHardwareCapabilities
             return Phn16s71Ec108;
         if (CompassFanReference.Matches(identity))
             return Phn1671Ec105;
-        return null;
+        return ZpcFanReference.Matches(identity) ? Ph1673Ec105 : null;
     }
 
     public bool HasFactoryLeadInZero(bool gpu) => gpu ? FactoryGpuLeadInZero : FactoryCpuLeadInZero;
