@@ -121,6 +121,28 @@ public class EcDiagnosticsReaderTests
     }
 
     [TestMethod]
+    public void MacanGpuTemperatureRequiresExactFirmwareAndVerifiedEramButDoesNotUseVgaf()
+    {
+        using var memory = new FakeEramMemory();
+        var macan = new PreySense.Mode.FanReferenceIdentity("Predator PHN16-73", "V1.28", "1.08")
+        {
+            BoardProduct = "Macan_ARX"
+        };
+        const ulong gt = 0xFE800559;
+        memory.WritePhysicalByte(gt, 72);
+        Assert.IsFalse(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, macan, out _));
+
+        WritePredatorSignature(memory, AcerErm4Table.Phn16s71Base);
+        Assert.IsFalse(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, macan with { BiosVersion = "V1.26" }, out _));
+        Assert.IsTrue(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, macan, out var active));
+        Assert.AreEqual(72, active);
+
+        memory.WritePhysicalByte(gt, 0);
+        Assert.IsTrue(EcDiagnosticsReader.TryReadMacanGpuTemperature(memory, macan, out var inactive));
+        Assert.IsNull(inactive, "An absent EC reading must keep the qualified temperature-only path selected.");
+    }
+
+    [TestMethod]
     public void TryReadPowerInletTelemetry_RequiresPredatorSignature_AndDecodesLivePort1Contract()
     {
         var mem = new FakeEramMemory();

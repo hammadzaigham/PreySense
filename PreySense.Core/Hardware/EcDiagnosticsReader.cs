@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using PreySense.Helpers;
+using PreySense.Mode;
 
 namespace PreySense.Core.Hardware;
 
@@ -575,6 +576,21 @@ public static class EcDiagnosticsReader
             return false;
 
         telemetry = new EcThermalTelemetry(cpuTemp, gpuTemp, cpuRpm, gpuRpm, stage, dgpuActive);
+        return true;
+    }
+
+    /// <summary>Reads Macan's independently observed GTMP without interpreting VGAF as GPU power state.</summary>
+    public static bool TryReadMacanGpuTemperature(
+        IPhysicalMemoryByteAccess? memory, FanReferenceIdentity? identity, out int? temperature)
+    {
+        const ulong macanEramBase = 0xFE800500;
+        temperature = null;
+        if (memory is null || !MacanFanReference.Matches(identity) ||
+            !AcerErm4Table.HasPredatorSignature(memory, macanEramBase - 0x100))
+            return false;
+
+        if (memory.ReadPhysicalByte(macanEramBase + EramGpuTempOffset, out byte value) && value is > 0 and <= 125)
+            temperature = value;
         return true;
     }
 

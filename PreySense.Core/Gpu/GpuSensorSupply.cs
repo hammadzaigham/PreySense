@@ -22,5 +22,8 @@ public enum GpuSensorSupply
     IdleSuppressed = 3,
 
     /// <summary>dGPU is active for sampling but temperature could not be read.</summary>
-    ActiveMissingTemperature = 4
+    ActiveMissingTemperature = 4,
+
+    /// <summary>Temperature-only EC source. An absent value does not establish GPU power state.</summary>
+    EcTemperatureOnly = 5
 }

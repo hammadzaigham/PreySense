@@ -189,6 +189,18 @@ namespace PreySense.Frontend.Services
 
         NvidiaGpuControl.Metrics ITelemetrySources.ReadGpu(TelemetryMetrics metrics)
         {
+            // The reported PHN16-73 tray fix reads GTMP directly for temperature-only demand.
+            // A missing EC value must not reintroduce the recurring NVIDIA query after game exit.
+            if (metrics == TelemetryMetrics.GpuTemperature &&
+                PreySense.Core.Hardware.EcDiagnosticsReader.TryReadMacanGpuTemperature(
+                    PreySense.Core.Hardware.CpuDriverRuntime.Backend, _wmi.GetSystemIdentity(), out int? macanGtmp))
+            {
+                NvmlHelper.Shutdown();
+                return new NvidiaGpuControl.Metrics(
+                    macanGtmp.HasValue, macanGtmp, null, null, null, null, null, null, null,
+                    SensorSupply: GpuSensorSupply.EcTemperatureOnly);
+            }
+
             // For temperature-only demand on qualified firmware (e.g. PHN16S-71 EC 1.08), prefer
             // verified EC GTMP/VGAF when active so we avoid touching NVAPI/NVML. Do NOT treat
             // VGAF=false alone as ConfirmedAsleep: fall through to passive CM_POWER_DATA and native
@@ -205,7 +217,7 @@ namespace PreySense.Frontend.Services
                 NvmlHelper.Shutdown();
                 return new NvidiaGpuControl.Metrics(
                     true, gtmp, null, null, null, null, null, null, null,
-                    SensorSupply: GpuSensorSupply.Measured);
+                    SensorSupply: GpuSensorSupply.EcTemperatureOnly);
             }
 
             // Passive CM_POWER_DATA before Shared/NVAPI: keep ConfirmedAsleep semantics and avoid
