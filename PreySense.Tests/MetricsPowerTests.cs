@@ -23,13 +23,26 @@ public class MetricsPowerTests
             GpuThrottleReasons = 0x84
         });
 
-        Assert.AreEqual("70 W", values.CpuPower);
+        Assert.AreEqual(70.0.ToString("0.0") + " W", values.CpuPower);
+        Assert.AreEqual(60.0.ToString("0.0") + " W", values.GpuPower);
         Assert.AreEqual("PL1 63 W · PL2 140 W", values.CpuLimits);
         Assert.AreEqual(0.5, values.CpuFraction);
         Assert.AreEqual(0.45, values.Pl1Fraction);
         Assert.Contains("PROCHOT", values.CpuReason);
         Assert.AreEqual(0.75, values.GpuFraction);
         Assert.Contains(LocalizationService.Get("Metrics_Power_Brake"), values.GpuReason);
+    }
+
+    [TestMethod]
+    public void LivePowerAlwaysShowsOneDecimalPlace()
+    {
+        var values = MetricsWindow.FormatLivePower(TelemetrySnapshot.Empty with
+        {
+            CpuPkgPowerWatts = 0,
+            GpuPowerWatts = 45.25f
+        });
+        Assert.AreEqual(0.0.ToString("0.0") + " W", values.CpuPower);
+        Assert.AreEqual(45.25f.ToString("0.0") + " W", values.GpuPower);
     }
 
     [TestMethod]
