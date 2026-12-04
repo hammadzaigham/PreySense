@@ -233,11 +233,12 @@ public partial class MainViewModel
         if (_hw.IsDirectEcBoostSupported) mechanisms.Add("Direct EC Boost (ERAM)");
         if (_hw.IsNativeFanTableSupported) mechanisms.Add("Firmware Table");
         if (caps?.HybridAbsoluteSoftwareSupported == true) mechanisms.Add("Hybrid Absolute Software");
-        if (resolved.HasVerifiedReference) mechanisms.Add("Factory Reference (display)");
+        if (resolved.HasVerifiedReference || resolved.HasReadOnlyPreview) mechanisms.Add("Factory Reference (display)");
         mechanisms.Add("Percentage Boost");
         if (_coolBoostSupported) mechanisms.Add("CoolBoost");
 
-        string variantDesc = !resolved.HasVerifiedReference
+        string variantDesc = MacanFanReference.Matches(identity) ? resolved.VariantDetail ?? "Cooling group unread"
+            : !resolved.HasVerifiedReference
             ? "N/A"
             : resolved.VariantSource switch
             {

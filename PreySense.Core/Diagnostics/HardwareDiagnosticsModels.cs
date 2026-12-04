@@ -92,7 +92,10 @@ public sealed record FansThermalDiagnosticsSection(
     string? TelemetryBackend = null,
     string? ConfiguredFanBackend = null,
     int? CoolingVariantBit = null,
-    PreySense.Mode.FanVariantSource CoolingVariantSource = PreySense.Mode.FanVariantSource.None);
+    PreySense.Mode.FanVariantSource CoolingVariantSource = PreySense.Mode.FanVariantSource.None)
+{
+    public string? MacanLiveTable { get; init; }
+}
 
 public sealed record BatteryAcDiagnosticsSection(
     int? FactoryAdapterWatts = null,

@@ -1,5 +1,6 @@
 using System.Management;
 using System.Text.RegularExpressions;
+using PreySense.Core.Hardware;
 using PreySense.Core.Services;
 using PreySense.Mode;
 
@@ -279,7 +280,10 @@ public partial class WmiController : IDirectEcFanBoostWmiAdapter
         }
         catch { }
 
-        return _cachedSystemIdentity = new FanReferenceIdentity(model, bios, ec);
+        return _cachedSystemIdentity = new FanReferenceIdentity(model, bios, ec)
+        {
+            BoardProduct = MacanFanReference.IsModel(model) ? AcerModel.BoardProduct : null
+        };
     }
 
     public bool ProbeCoolBoostSupport()

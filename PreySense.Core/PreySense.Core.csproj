@@ -18,6 +18,10 @@
     <DebugSymbols>false</DebugSymbols>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(PreySenseExperimental)' == 'true'">
+    <DefineConstants>$(DefineConstants);PREYSENSE_EXPERIMENTAL</DefineConstants>
+  </PropertyGroup>
+
   <ItemGroup>
     <EmbeddedResource Include="Resources\Rgb\OemUsbKeyboardLayouts.json.gz" LogicalName="PreySense.Core.Resources.Rgb.OemUsbKeyboardLayouts.json.gz" />
     <EmbeddedResource Include="Resources\PreySenseDriver.sys" LogicalName="PreySense.Core.Resources.PreySenseDriver.sys" />

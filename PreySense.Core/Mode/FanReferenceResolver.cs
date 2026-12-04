@@ -15,7 +15,10 @@ public enum FanVariantSource
     DirectEcXramSelector = 3
 }
 
-public sealed record FanReferenceIdentity(string? Model, string? BiosVersion = null, string? EcVersion = null);
+public sealed record FanReferenceIdentity(string? Model, string? BiosVersion = null, string? EcVersion = null)
+{
+    public string? BoardProduct { get; init; }
+}
 
 /// <summary>An approximate offline target range, never measured RPM or running EC state.</summary>
 public sealed record FanRpmEstimate(int MinimumRpm, int MaximumRpm, string Description)
@@ -243,6 +246,22 @@ public static class FanReferenceResolver
 
         if (ZpcFanReference.Matches(identity))
             return ResolvePh1673Preview(identity, directEcVariantBit, directEcDetail, observedFactoryTable);
+
+        if (MacanFanReference.Matches(identity))
+        {
+            bool hasGroup = directEcVariantBit is >= 0 and < 4;
+            int group = directEcVariantBit.GetValueOrDefault();
+            return new(
+                hasVerifiedReference: false,
+                referenceSource: "Predator PHN16-73 (Macan EC 1.08, read-only factory reference)",
+                variantBit: hasGroup ? group : 0,
+                variantSource: hasGroup ? FanVariantSource.DirectEcXramSelector : FanVariantSource.None,
+                identity: identity,
+                variantDetail: directEcDetail,
+                hasReadOnlyPreview: hasGroup,
+                supportsDirectEcVariantSelector: true,
+                previewProvider: hasGroup ? mode => MacanFanReference.GetPreview(mode, group) : null);
+        }
 
         if (CompassFanReference.Matches(identity))
             return ResolveCompass(identity);

@@ -9,7 +9,7 @@ namespace PreySense.Mode;
 /// Capability-gated native EC XRAM (0x0800..0x0883) fan-table compiler and synchronized writer
 /// for verified Predator PHN16S-71 (ITE IT5570, ZBJ-KQ EC 1.08) hardware.
 /// </summary>
-public static class NativeEcFanTableController
+public static partial class NativeEcFanTableController
 {
     public const ushort TableBaseAddress = 0x0800;
     public const ushort FanmAddress = 0x0554;
@@ -626,13 +626,13 @@ public static class NativeEcFanTableController
     {
         // Increase headroom before raising normal targets. Lower normal targets before reducing headroom.
         detail = string.Empty;
-        return TryWriteCeiling(backend, before, desired, TerminalRpmCeilingOffset, expectedFanm, raising: true, out detail) &&
-            TryWriteCeiling(backend, before, desired, TerminalRpmCeilingOffset + 2, expectedFanm, raising: true, out detail) &&
+        return TryWriteRpmWord(backend, before, desired, TerminalRpmCeilingOffset, expectedFanm, raising: true, out detail) &&
+            TryWriteRpmWord(backend, before, desired, TerminalRpmCeilingOffset + 2, expectedFanm, raising: true, out detail) &&
             (before[..WritableStageBytes].SequenceEqual(desired[..WritableStageBytes]) ||
                 (CheckActiveMode(backend, expectedFanm, out detail) &&
                  backend.TryWriteIteEcXramBytes(TableBaseAddress, desired[..WritableStageBytes], out detail))) &&
-            TryWriteCeiling(backend, before, desired, TerminalRpmCeilingOffset, expectedFanm, raising: false, out detail) &&
-            TryWriteCeiling(backend, before, desired, TerminalRpmCeilingOffset + 2, expectedFanm, raising: false, out detail);
+            TryWriteRpmWord(backend, before, desired, TerminalRpmCeilingOffset, expectedFanm, raising: false, out detail) &&
+            TryWriteRpmWord(backend, before, desired, TerminalRpmCeilingOffset + 2, expectedFanm, raising: false, out detail);
     }
 
     private static bool CheckActiveMode(PreySenseDriverBackend backend, byte expected, out string detail)
@@ -644,7 +644,7 @@ public static class NativeEcFanTableController
         return false;
     }
 
-    private static bool TryWriteCeiling(PreySenseDriverBackend backend, ReadOnlySpan<byte> before,
+    private static bool TryWriteRpmWord(PreySenseDriverBackend backend, ReadOnlySpan<byte> before,
         ReadOnlySpan<byte> desired, int offset, byte expectedFanm, bool raising, out string detail)
     {
         detail = string.Empty;

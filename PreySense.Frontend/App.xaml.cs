@@ -115,6 +115,15 @@ namespace PreySense.Frontend
                     return;
                 }
 
+                if (command == "--validate-macan-ec")
+                {
+                    if (e.Args.Length != 2 || e.Args[1] != "--consent")
+                        throw new InvalidOperationException("Read the Macan tester guide and pass --consent to start the EC validation.");
+                    ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    _ = RunMacanFanDiagnosticAsync();
+                    return;
+                }
+
                 if (zpcActpWriteCommand)
                 {
                     ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -164,6 +173,33 @@ namespace PreySense.Frontend
                     await transport.WriteCapabilityReportAsync(output, timeout.Token);
                 MessageBox.Show($"GPU power capability report saved to {report}", "PreySense Experimental");
                 Shutdown();
+            }
+            catch (Exception ex)
+            {
+                ShowStartupFailure(ex);
+                Shutdown(1);
+            }
+        }
+
+        private async Task RunMacanFanDiagnosticAsync()
+        {
+            try
+            {
+                using var mutex = new Mutex(true, SingleInstanceMutexName, out bool ownsMutex);
+                if (!ownsMutex)
+                    throw new InvalidOperationException("Exit the other PreySense instance before the test.");
+                try
+                {
+                    string report = Path.Combine(AppContext.BaseDirectory, $"macan-ec-{Guid.NewGuid():N}.json");
+                    int result = await Task.Run(() => Mode.NativeEcFanTableController.RunMacanFanValidation(report));
+                    MessageBox.Show($"Diagnostic results saved to {report}", "PreySense Experimental");
+                    Shutdown(result);
+                }
+                finally
+                {
+                    Core.Hardware.CpuDriverRuntime.Dispose();
+                    mutex.ReleaseMutex();
+                }
             }
             catch (Exception ex)
             {

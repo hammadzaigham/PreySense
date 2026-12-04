@@ -66,10 +66,10 @@ namespace PreySense.Tests
             Assert.IsNotNull(instance);
 
             // Querying availability should never crash even if running in a non-NVIDIA or CI test environment
-            bool isAvailable = instance.IsAvailable;
+            var status = instance.GetStatus(out bool isAvailable);
+            Console.WriteLine($"Native DDS available: {isAvailable}. Status: {status}");
             if (isAvailable)
             {
-                var status = instance.GetStatus();
                 Assert.IsNotNull(status);
                 // In live environments, verify status object was populated without throwing
                 Assert.IsTrue(status.ActiveMux is DdsActiveMux.Unknown or DdsActiveMux.Optimus or DdsActiveMux.dGPU);
@@ -141,7 +141,7 @@ namespace PreySense.Tests
                 dir = dir.Parent;
             Assert.IsNotNull(dir);
             string gpu = File.ReadAllText(Path.Combine(dir!.FullName, "PreySense.Frontend", "ViewModels", "MainViewModel.Gpu.cs"));
-            Assert.Contains("_hw.SetDdsMode(targetDdsMode)", gpu);
+            Assert.Contains("SwitchDdsAndConfirmAsync(", gpu);
             Assert.DoesNotContain("MapUiGpuModeToMuxMode", gpu);
             Assert.Contains("NVIDIA Advanced Optimus is not available", gpu);
         }

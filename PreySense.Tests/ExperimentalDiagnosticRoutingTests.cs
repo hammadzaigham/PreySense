@@ -11,6 +11,7 @@ public class ExperimentalDiagnosticRoutingTests
     [DataRow("--diagnose-wmi-fans")]
     [DataRow("--validate-compass-ec")]
     [DataRow("--recover-compass-ec")]
+    [DataRow("--validate-macan-ec")]
     [DataRow(ZpcFanValidation.ValidateFlag)]
     [DataRow(ZpcFanValidation.RecoverFlag)]
     [DataRow(ZpcFanValidation.DiagnoseActpFlag)]

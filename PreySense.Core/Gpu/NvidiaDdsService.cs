@@ -93,7 +93,6 @@ namespace PreySense.Gpu
         private readonly object _syncLock = new();
         private IntPtr _hModule = IntPtr.Zero;
         private bool _isInitialized;
-        private NvCplApiInitDelegate? _init;
         private NvCplApiCloseDelegate? _close;
         private NvCplApiGetInfoDelegate? _getInfo;
         private NvCplApiGetSettingDelegate? _getSetting;
@@ -108,8 +107,14 @@ namespace PreySense.Gpu
             {
                 lock (_syncLock)
                 {
-                    EnsureInitializedLocked();
-                    return _isInitialized;
+                    try
+                    {
+                        return OpenSessionLocked();
+                    }
+                    finally
+                    {
+                        CloseSessionLocked();
+                    }
                 }
             }
         }
@@ -141,10 +146,8 @@ namespace PreySense.Gpu
             return null;
         }
 
-        private bool EnsureInitializedLocked()
+        private bool OpenSessionLocked()
         {
-            if (_isInitialized) return true;
-
             string? dllPath = ResolveNvCplPath();
             if (string.IsNullOrEmpty(dllPath))
             {
@@ -173,39 +176,29 @@ namespace PreySense.Gpu
                     pGetSetting == IntPtr.Zero || pSetSetting == IntPtr.Zero || pExecute == IntPtr.Zero)
                 {
                     AppLogger.Log("NvidiaDdsService: Required NvCplApi exports not found in nvcpl.dll.");
-                    FreeLibrary(_hModule);
-                    _hModule = IntPtr.Zero;
                     return false;
                 }
 
-                _init = Marshal.GetDelegateForFunctionPointer<NvCplApiInitDelegate>(pInit);
+                var init = Marshal.GetDelegateForFunctionPointer<NvCplApiInitDelegate>(pInit);
                 _close = Marshal.GetDelegateForFunctionPointer<NvCplApiCloseDelegate>(pClose);
                 _getInfo = Marshal.GetDelegateForFunctionPointer<NvCplApiGetInfoDelegate>(pGetInfo);
                 _getSetting = Marshal.GetDelegateForFunctionPointer<NvCplApiGetSettingDelegate>(pGetSetting);
                 _setSetting = Marshal.GetDelegateForFunctionPointer<NvCplApiSetSettingDelegate>(pSetSetting);
                 _execute = Marshal.GetDelegateForFunctionPointer<NvCplApiExecuteDelegate>(pExecute);
 
-                int initResult = _init();
+                int initResult = init();
                 if (initResult != 0)
                 {
                     AppLogger.Log($"NvidiaDdsService: NvCplApiInit returned {initResult}.");
-                    FreeLibrary(_hModule);
-                    _hModule = IntPtr.Zero;
                     return false;
                 }
 
                 _isInitialized = true;
-                AppLogger.Log($"NvidiaDdsService: Initialized {dllPath} (version {System.Diagnostics.FileVersionInfo.GetVersionInfo(dllPath).FileVersion}).");
                 return true;
             }
             catch (Exception ex)
             {
                 AppLogger.Log($"NvidiaDdsService: Initialization exception: {ex.Message}");
-                if (_hModule != IntPtr.Zero)
-                {
-                    FreeLibrary(_hModule);
-                    _hModule = IntPtr.Zero;
-                }
                 return false;
             }
         }
@@ -216,59 +209,74 @@ namespace PreySense.Gpu
             return status?.IsSupported ?? false;
         }
 
-        public DdsStatus? GetStatus()
+        public DdsStatus? GetStatus() => GetStatus(out _);
+
+        public DdsStatus? GetStatus(out bool available)
         {
             lock (_syncLock)
             {
-                if (!EnsureInitializedLocked() || _getInfo == null) return null;
-
-                ulong size = 16;
-                IntPtr pStatus = Marshal.AllocHGlobal(16);
                 try
                 {
-                    for (int i = 0; i < 16; i++) Marshal.WriteByte(pStatus, i, 0);
-
-                    int ret = _getInfo(InfoTypeDdsStatus, 0, pStatus, ref size);
-                    if (ret == 0 && _lastGetInfoRet != 0)
-                    {
-                        AppLogger.Log("NvidiaDdsService: NvCplApiGetInfo(0x17) recovered.");
-                        _lastGetInfoRet = 0;
-                    }
-                    if (ret == 0)
-                    {
-                        var info = Marshal.PtrToStructure<NativeDdsStatusInfo>(pStatus);
-                        var activeMux = info.MuxState switch
-                        {
-                            1 => DdsActiveMux.Optimus,
-                            2 => DdsActiveMux.dGPU,
-                            _ => DdsActiveMux.Unknown
-                        };
-
-                        return new DdsStatus(
-                            IsSupported: info.IsSupported != 0,
-                            IsAutomatic: info.IsAutomatic != 0,
-                            ActiveMux: activeMux,
-                            KmdResponse: info.KmdResponse,
-                            SrType: info.SrType
-                        );
-                    }
-
-                    // NVIDIA can return a generic failure during a read-only status probe.
-                    // Callers already handle unavailable status and report unconfirmed switches.
-                    if (ret == 1) return null;
-
-                    if (ret != _lastGetInfoRet || (DateTime.UtcNow - _lastGetInfoLogTime).TotalSeconds >= 30)
-                    {
-                        _lastGetInfoRet = ret;
-                        _lastGetInfoLogTime = DateTime.UtcNow;
-                        AppLogger.Log($"NvidiaDdsService: NvCplApiGetInfo(0x17) status unavailable: ret={ret} ({DescribeStatusReadFailure(ret)}), returned size={size}. No display switch was requested by this read.");
-                    }
-                    return null;
+                    available = OpenSessionLocked();
+                    return available ? GetStatusLocked() : null;
                 }
                 finally
                 {
-                    Marshal.FreeHGlobal(pStatus);
+                    CloseSessionLocked();
                 }
+            }
+        }
+
+        private DdsStatus? GetStatusLocked()
+        {
+            if (_getInfo == null) return null;
+
+            ulong size = 16;
+            IntPtr pStatus = Marshal.AllocHGlobal(16);
+            try
+            {
+                for (int i = 0; i < 16; i++) Marshal.WriteByte(pStatus, i, 0);
+
+                int ret = _getInfo(InfoTypeDdsStatus, 0, pStatus, ref size);
+                if (ret == 0 && _lastGetInfoRet != 0)
+                {
+                    AppLogger.Log("NvidiaDdsService: NvCplApiGetInfo(0x17) recovered.");
+                    _lastGetInfoRet = 0;
+                }
+                if (ret == 0)
+                {
+                    var info = Marshal.PtrToStructure<NativeDdsStatusInfo>(pStatus);
+                    var activeMux = info.MuxState switch
+                    {
+                        1 => DdsActiveMux.Optimus,
+                        2 => DdsActiveMux.dGPU,
+                        _ => DdsActiveMux.Unknown
+                    };
+
+                    return new DdsStatus(
+                        IsSupported: info.IsSupported != 0,
+                        IsAutomatic: info.IsAutomatic != 0,
+                        ActiveMux: activeMux,
+                        KmdResponse: info.KmdResponse,
+                        SrType: info.SrType
+                    );
+                }
+
+                // NVIDIA can return a generic failure during a read-only status probe.
+                // Callers already handle unavailable status and report unconfirmed switches.
+                if (ret == 1) return null;
+
+                if (ret != _lastGetInfoRet || (DateTime.UtcNow - _lastGetInfoLogTime).TotalSeconds >= 30)
+                {
+                    _lastGetInfoRet = ret;
+                    _lastGetInfoLogTime = DateTime.UtcNow;
+                    AppLogger.Log($"NvidiaDdsService: NvCplApiGetInfo(0x17) status unavailable: ret={ret} ({DescribeStatusReadFailure(ret)}), returned size={size}. No display switch was requested by this read.");
+                }
+                return null;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(pStatus);
             }
         }
 
@@ -285,81 +293,122 @@ namespace PreySense.Gpu
         {
             lock (_syncLock)
             {
-                if (!EnsureInitializedLocked() || _getSetting == null) return false;
-
-                IntPtr pBlocker = Marshal.AllocHGlobal(4);
                 try
                 {
-                    Marshal.WriteInt32(pBlocker, 0);
-                    uint status;
-                    int ret = _getSetting(1, out status, SettingIdBlockingApps, pBlocker, 1);
-                    if (ret == 0 && status == 0)
-                    {
-                        byte val = Marshal.ReadByte(pBlocker);
-                        return val != 0;
-                    }
-                    return false;
+                    return OpenSessionLocked() && HasBlockingAppsLocked();
                 }
                 finally
                 {
-                    Marshal.FreeHGlobal(pBlocker);
+                    CloseSessionLocked();
                 }
+            }
+        }
+
+        private bool HasBlockingAppsLocked()
+        {
+            if (_getSetting == null) return false;
+
+            IntPtr pBlocker = Marshal.AllocHGlobal(4);
+            try
+            {
+                Marshal.WriteInt32(pBlocker, 0);
+                int ret = _getSetting(1, out uint status, SettingIdBlockingApps, pBlocker, 1);
+                return ret == 0 && status == 0 && Marshal.ReadByte(pBlocker) != 0;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(pBlocker);
             }
         }
 
         public (bool Success, string Message) SetMode(DdsDisplayMode mode)
         {
+            var result = SwitchMode(mode, confirmationAttempts: 0, delayMs: 0);
+            return (result.Success, result.Message);
+        }
+
+        /// <summary>Run on a background thread. The session stays open from staging through confirmation.</summary>
+        public (bool Success, string Message, DdsStatus? Status, bool Blocked) SwitchMode(
+            DdsDisplayMode mode, int confirmationAttempts, int delayMs)
+        {
             lock (_syncLock)
             {
-                if (!EnsureInitializedLocked() || _setSetting == null || _execute == null)
+                try
                 {
-                    return (false, "NVIDIA DDS Service is unavailable.");
-                }
+                    if (!OpenSessionLocked())
+                        return (false, "NVIDIA DDS Service is unavailable.", null, false);
 
-                if (HasBlockingApps())
+                    var result = SetModeLocked(mode);
+                    if (!result.Success)
+                        return (false, result.Message, GetStatusLocked(), false);
+
+                    DdsStatus? status = null;
+                    for (int attempt = 0; attempt < confirmationAttempts; attempt++)
+                    {
+                        status = GetStatusLocked();
+                        if (status?.Matches(mode) == true)
+                            return (true, result.Message, status, false);
+                        if (attempt + 1 < confirmationAttempts)
+                            Thread.Sleep(delayMs);
+                    }
+
+                    return (true, result.Message, status, confirmationAttempts > 0 && HasBlockingAppsLocked());
+                }
+                finally
+                {
+                    CloseSessionLocked();
+                }
+            }
+        }
+
+        private (bool Success, string Message) SetModeLocked(DdsDisplayMode mode)
+        {
+            if (_setSetting == null || _execute == null)
+                return (false, "NVIDIA DDS Service is unavailable.");
+
+            bool isAutomatic = mode == DdsDisplayMode.Automatic;
+            uint muxState = mode switch
+            {
+                DdsDisplayMode.NvidiaGpuOnly => 2, // dGPU
+                DdsDisplayMode.Optimus => 1,       // Optimus / iGPU
+                _ => 1                             // Auto uses Optimus base
+            };
+
+            IntPtr pBuf = Marshal.AllocHGlobal(16);
+            try
+            {
+                if (HasBlockingAppsLocked())
                 {
                     AppLogger.Log("NvidiaDdsService: Warning: Active 3D application or display hook detected during switch.");
                 }
 
-                bool isAutomatic = mode == DdsDisplayMode.Automatic;
-                uint muxState = mode switch
+                for (int i = 0; i < 16; i++) Marshal.WriteByte(pBuf, i, 0);
+                Marshal.WriteByte(pBuf, 0, 1);                      // Version / Enabled
+                Marshal.WriteByte(pBuf, 1, (byte)(isAutomatic ? 1 : 0)); // IsAutomatic
+                Marshal.WriteInt32(pBuf, 4, (int)muxState);         // Target MUX State
+
+                uint status = 0;
+                int setRet = _setSetting(1, out status, SettingIdDdsState, pBuf, 16);
+                if (setRet != 0 || status != 0)
                 {
-                    DdsDisplayMode.NvidiaGpuOnly => 2, // dGPU
-                    DdsDisplayMode.Optimus => 1,       // Optimus / iGPU
-                    _ => 1                             // Auto uses Optimus base
-                };
-
-                IntPtr pBuf = Marshal.AllocHGlobal(16);
-                try
-                {
-                    for (int i = 0; i < 16; i++) Marshal.WriteByte(pBuf, i, 0);
-                    Marshal.WriteByte(pBuf, 0, 1);                      // Version / Enabled
-                    Marshal.WriteByte(pBuf, 1, (byte)(isAutomatic ? 1 : 0)); // IsAutomatic
-                    Marshal.WriteInt32(pBuf, 4, (int)muxState);         // Target MUX State
-
-                    uint status = 0;
-                    int setRet = _setSetting(1, out status, SettingIdDdsState, pBuf, 16);
-                    if (setRet != 0 || status != 0)
-                    {
-                        AppLogger.Log($"NvidiaDdsService: NvCplApiSetSetting failed (ret={setRet}, status=0x{status:X}).");
-                        return (false, $"Setting DDS state failed (Code {setRet}, driver status 0x{status:X}).");
-                    }
-
-                    // Apply staged display settings immediately (NVCPL_COMMAND_COMMIT)
-                    int execRet = _execute(CommandCommit, 0, -1);
-                    if (execRet != 0)
-                    {
-                        AppLogger.Log($"NvidiaDdsService: NvCplApiExecute(COMMIT) returned {execRet}.");
-                        return (false, $"Commit display mode failed (Code {execRet}).");
-                    }
-
-                    AppLogger.Log($"NvidiaDdsService: Display switch successfully applied: Mode={mode} (Auto={isAutomatic}, Mux={muxState}).");
-                    return (true, $"GPU Display Mode set to {mode}.");
+                    AppLogger.Log($"NvidiaDdsService: NvCplApiSetSetting failed (ret={setRet}, status=0x{status:X}).");
+                    return (false, $"Setting DDS state failed (Code {setRet}, driver status 0x{status:X}).");
                 }
-                finally
+
+                // Apply staged display settings immediately (NVCPL_COMMAND_COMMIT)
+                int execRet = _execute(CommandCommit, 0, -1);
+                if (execRet != 0)
                 {
-                    Marshal.FreeHGlobal(pBuf);
+                    AppLogger.Log($"NvidiaDdsService: NvCplApiExecute(COMMIT) returned {execRet}.");
+                    return (false, $"Commit display mode failed (Code {execRet}).");
                 }
+
+                AppLogger.Log($"NvidiaDdsService: Display switch successfully applied: Mode={mode} (Auto={isAutomatic}, Mux={muxState}).");
+                return (true, $"GPU Display Mode set to {mode}.");
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(pBuf);
             }
         }
 
@@ -367,18 +416,26 @@ namespace PreySense.Gpu
         {
             lock (_syncLock)
             {
-                if (_isInitialized)
-                {
-                    try
-                    {
-                        _close?.Invoke();
-                    }
-                    catch { }
+                CloseSessionLocked();
+            }
+        }
 
-                    _isInitialized = false;
-                }
-
-                _init = null;
+        // DDS can be read from a display notification even when the dashboard is hidden.
+        // End each session while holding the lock, including on driver failures.
+        private void CloseSessionLocked()
+        {
+            try
+            {
+                if (_isInitialized && _close?.Invoke() is int result && result != 0)
+                    AppLogger.Log($"NvidiaDdsService: NvCplApiClose returned {result}.");
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Log($"NvidiaDdsService: NvCplApiClose failed: {ex.Message}");
+            }
+            finally
+            {
+                _isInitialized = false;
                 _close = null;
                 _getInfo = null;
                 _getSetting = null;
@@ -387,12 +444,8 @@ namespace PreySense.Gpu
 
                 if (_hModule != IntPtr.Zero)
                 {
-                    try
-                    {
-                        FreeLibrary(_hModule);
-                    }
-                    catch { }
-
+                    if (!FreeLibrary(_hModule))
+                        AppLogger.Log($"NvidiaDdsService: FreeLibrary failed (Error {Marshal.GetLastWin32Error()}).");
                     _hModule = IntPtr.Zero;
                 }
             }

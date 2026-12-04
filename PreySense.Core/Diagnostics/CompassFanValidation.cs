@@ -344,7 +344,7 @@ public static class CompassFanValidation
         return validWmi.HasValue && validEc.HasValue ? Math.Max(validWmi.Value, validEc.Value) : validWmi ?? validEc;
     }
 
-    private static bool OtherControllersRunning()
+    internal static bool OtherControllersRunning()
     {
         var processes = Process.GetProcesses();
         try

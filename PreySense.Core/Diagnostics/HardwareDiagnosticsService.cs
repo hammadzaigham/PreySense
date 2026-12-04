@@ -53,6 +53,7 @@ public interface IHardwareDiagnosticsProbe
     (int? DesignMwh, int? FullChargeMwh, int? CycleCount) ReadBatteryHealthInfo() => default;
     (string? VbiosVersion, string? PanelName, string? CurrentRefreshRate, IReadOnlyList<int> SupportedRates, int? DefaultPowerLimitWatts, int? EnforcedPowerLimitWatts, string? PowerRange) ReadGpuDisplayDetails(bool dgpuActive) => default;
     AcerEcHidBacklight.Status? ReadEcHidKeyboardBacklightStatus() => null;
+    string? ReadMacanFanTable() => null;
 }
 
 public sealed class HardwareDiagnosticsService
@@ -109,6 +110,8 @@ public sealed class HardwareDiagnosticsService
 
         string motherboard = SanitizeOrFallback(_probe.ReadMotherboard(), "Unknown");
         string ecFwVersion = SanitizeOrFallback(_probe.ReadEcFirmwareVersion(), "Unknown");
+        bool isMacan = context?.IsMockHardware != true && MacanFanReference.Matches(
+            new FanReferenceIdentity(model, biosVersion, ecFwVersion) { BoardProduct = motherboard });
         var ecSnap = context?.IsMockHardware == true
             ? new EcDiagnosticsSnapshot(BatteryCellVoltagesMv: Array.Empty<int>())
             : _probe.ReadEcDiagnostics(model);
@@ -141,7 +144,25 @@ public sealed class HardwareDiagnosticsService
         var cpuPowerSection = BuildCpuPowerSection(driverInfo, cpuBoostAvailable, boostPolicyName, msrLimits, mmioLimits, ecSnap, context);
         var gpuDisplaySection = BuildGpuDisplaySection(hasNvidia, nvidiaPowerState, ecSnap, gpuDisplayDetails, context);
         var fansThermalSection = BuildFansThermalSection(ecSnap, telemetryBackend, context);
+        if (isMacan)
+            fansThermalSection = fansThermalSection with { MacanLiveTable = _probe.ReadMacanFanTable() };
         var batteryAcSection = BuildBatteryAcSection(model, adapterProfile, batteryLimitPercent, batteryHealth, ecSnap, platformMsr, context);
+        if (isMacan && adapterProfile is null)
+        {
+            batteryAcSection = batteryAcSection with
+            {
+                BarrelAdapterPresetStatus = "Macan ACTP at XRAM 0x056D (read-only)",
+                EcActpPowerClassWatts = ecSnap.RawActpCode switch
+                {
+                    0x07 => 180,
+                    0x08 => 230,
+                    0x09 => 330,
+                    0x0A => 140,
+                    0x0B => 400,
+                    _ => null
+                }
+            };
+        }
         var lightingEcSection = BuildLightingEcSection(ecFwVersion, ecProfile, ecSnap, ecHidKbd, context);
 
         return new HardwareDiagnosticsReport(
@@ -857,6 +878,8 @@ public sealed class HardwareDiagnosticsService
             sb.AppendLine($"| Factory Stage Target RPM | {FmtRpm(fans.StageTargetCpuRpm)} / {FmtRpm(fans.StageTargetGpuRpm)} |");
             sb.AppendLine($"| Requested RPM (estimated) | {FmtRpm(fans.RequestedCpuRpm)} / {FmtRpm(fans.RequestedGpuRpm)} |");
             sb.AppendLine($"| CoolBoost / Live Table / Firmware Fan Control | {EscapeMarkdownCell(fans.CoolBoostStatus ?? "—")} / {EscapeMarkdownCell(fans.LiveTableSourceStatus ?? "—")} / {EscapeMarkdownCell(fans.NativeFanControlStatus ?? "—")} |");
+            if (fans.MacanLiveTable is { } macanTable)
+                sb.AppendLine($"| Macan factory table readback | {EscapeMarkdownCell(macanTable)} |");
             sb.AppendLine($"| Verified Temperatures | {EscapeMarkdownCell(fans.VerifiedTemperaturesSummary ?? "—")} |");
             sb.AppendLine();
         }
@@ -1202,6 +1225,8 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
     }
 
     public string ReadMotherboard() => ReadWmiString("SELECT Product FROM Win32_BaseBoard", "Product");
+
+    public string ReadMacanFanTable() => MacanFanReference.ReadLiveTable(CpuDriverRuntime.Backend);
 
     public string ReadEcFirmwareVersion()
     {

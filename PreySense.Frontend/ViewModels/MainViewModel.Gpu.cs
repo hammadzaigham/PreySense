@@ -224,6 +224,13 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
+        internal void RetryGpuDiscoveryIfUnknown()
+        {
+            if (ActiveGpuMuxMode < 0 && !IsBiosDiscreteGpuActive && !IsGpuIgpuOnlyActive &&
+                Volatile.Read(ref _nvidiaAdapterPresent) && !IsDdsUnsupported(_lastDdsStatus))
+                _ = RefreshGpuCapabilitiesAsync();
+        }
+
         public async Task RefreshGpuCapabilitiesAsync()
         {
             if (_disposed || _isGpuDetectionPending) return;
@@ -288,11 +295,19 @@ namespace PreySense.Frontend.ViewModels
         {
             try
             {
-                bool available = _hw.IsDdsAvailable;
+                bool available;
+                DdsStatus? status;
+                if (_hw is ProductionHardwareService)
+                    status = NvidiaDdsService.Instance.GetStatus(out available);
+                else
+                {
+                    available = _hw.IsDdsAvailable;
+                    status = available ? _hw.GetDdsStatus() : null;
+                }
                 Volatile.Write(ref _ddsInitializationMayRecover, !available &&
                     _hw is ProductionHardwareService && NvidiaDdsService.HasInstalledDisplaySwitchLibrary());
                 _isDdsAvailable = available;
-                return available ? _hw.GetDdsStatus() : null;
+                return status;
             }
             catch (Exception ex)
             {
@@ -558,27 +573,18 @@ namespace PreySense.Frontend.ViewModels
                     await _dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
                 }
                 if (_hw is ProductionHardwareService) await Task.Run(NvmlHelper.Shutdown);
-                var (ok, msg) = await Task.Run(() => _hw.SetDdsMode(targetDdsMode));
+                var (ok, msg, confirmed, blocked) = await SwitchDdsAndConfirmAsync(
+                    targetDdsMode, GpuModeConfirmMaxAttempts, NvidiaRestorePollDelayMs);
+                ApplyDdsStatus(confirmed);
                 if (!ok)
                 {
-                    ApplyDdsStatus(await Task.Run(() => _hw.GetDdsStatus()));
                     if (restoringNvidia) await RefreshGpuAdapterAfterRestoreAsync();
                     DiagnosticMessage = $"Could not switch GPU mode: {msg}";
                     return (restoringNvidia, false);
                 }
-                DdsStatus? confirmed = null;
-                int confirmAttempts = GpuModeConfirmMaxAttempts;
-                for (int attempt = 0; attempt < confirmAttempts; attempt++)
-                {
-                    confirmed = await Task.Run(() => _hw.GetDdsStatus());
-                    if (confirmed?.Matches(targetDdsMode) == true) break;
-                    if (attempt + 1 < confirmAttempts) await Task.Delay(NvidiaRestorePollDelayMs);
-                }
-                ApplyDdsStatus(confirmed);
                 if (confirmed?.Matches(targetDdsMode) != true)
                 {
                     if (restoringNvidia) await RefreshGpuAdapterAfterRestoreAsync();
-                    bool blocked = await Task.Run(() => _hw.HasDdsBlockers());
                     DiagnosticMessage = blocked
                         ? "GPU switch blocked by an app. Close it and try again."
                         : "GPU mode change was not confirmed.";
@@ -597,6 +603,26 @@ namespace PreySense.Frontend.ViewModels
                 return (true, false);
             }
             finally { System.Windows.Media.RenderOptions.ProcessRenderMode = prevRenderMode; }
+        }
+
+        private async Task<(bool Success, string Message, DdsStatus? Status, bool Blocked)> SwitchDdsAndConfirmAsync(
+            DdsDisplayMode mode, int attempts, int delayMs)
+        {
+            attempts = Math.Max(1, attempts);
+            if (_hw is ProductionHardwareService)
+                return await Task.Run(() => NvidiaDdsService.Instance.SwitchMode(mode, attempts, delayMs)).ConfigureAwait(false);
+
+            var result = await Task.Run(() => _hw.SetDdsMode(mode)).ConfigureAwait(false);
+            DdsStatus? status = await Task.Run(_hw.GetDdsStatus).ConfigureAwait(false);
+            if (!result.Success)
+                return (false, result.Message, status, false);
+            for (int attempt = 1; attempt < attempts && status?.Matches(mode) != true; attempt++)
+            {
+                await Task.Delay(delayMs).ConfigureAwait(false);
+                status = await Task.Run(_hw.GetDdsStatus).ConfigureAwait(false);
+            }
+            return (true, result.Message, status,
+                status?.Matches(mode) != true && await Task.Run(_hw.HasDdsBlockers).ConfigureAwait(false));
         }
 
         private async Task RefreshGpuAdapterAfterRestoreAsync()
@@ -676,35 +702,16 @@ namespace PreySense.Frontend.ViewModels
                     if (!readyStatus.Matches(targetDdsMode))
                     {
                         if (_hw is ProductionHardwareService) await Task.Run(NvmlHelper.Shutdown).ConfigureAwait(false);
-                        var (ok, msg) = await Task.Run(() => _hw.SetDdsMode(targetDdsMode)).ConfigureAwait(false);
+                        var (ok, msg, confirmed, blocked) = await SwitchDdsAndConfirmAsync(
+                            targetDdsMode, GpuModeConfirmMaxAttempts, NvidiaRestorePollDelayMs).ConfigureAwait(false);
+                        finalStatus = confirmed;
+                        applied = ok && confirmed?.Matches(targetDdsMode) == true;
                         if (!ok)
-                        {
-                            finalStatus = await Task.Run(ReadLiveDdsStatus).ConfigureAwait(false);
                             failureMessage = $"Could not switch GPU mode: {msg}";
-                        }
-                        else
-                        {
-                            DdsStatus? confirmed = null;
-                            int confirmAttempts = Math.Max(1, GpuModeConfirmMaxAttempts);
-                            for (int attempt = 0; attempt < confirmAttempts; attempt++)
-                            {
-                                confirmed = await Task.Run(() => _hw.GetDdsStatus()).ConfigureAwait(false);
-                                if (confirmed?.Matches(targetDdsMode) == true) break;
-                                if (attempt + 1 < confirmAttempts) await Task.Delay(NvidiaRestorePollDelayMs).ConfigureAwait(false);
-                            }
-                            finalStatus = confirmed;
-                            if (confirmed?.Matches(targetDdsMode) == true)
-                            {
-                                applied = true;
-                            }
-                            else
-                            {
-                                bool blocked = await Task.Run(() => _hw.HasDdsBlockers()).ConfigureAwait(false);
-                                failureMessage = blocked
-                                    ? "GPU switch blocked by an app. Close it and try again."
-                                    : "GPU mode change was not confirmed.";
-                            }
-                        }
+                        else if (!applied)
+                            failureMessage = blocked
+                                ? "GPU switch blocked by an app. Close it and try again."
+                                : "GPU mode change was not confirmed.";
                     }
                     else
                     {
@@ -841,18 +848,11 @@ namespace PreySense.Frontend.ViewModels
                 }
                 if (current.dds?.Matches(DdsDisplayMode.Optimus) != true)
                 {
-                    var (success, message) = await Task.Run(() => _hw.SetDdsMode(DdsDisplayMode.Optimus));
+                    var (success, message, confirmed, _) = await SwitchDdsAndConfirmAsync(DdsDisplayMode.Optimus, 20, 250);
                     if (!success)
                     {
                         DiagnosticMessage = $"Could not route the display through Optimus: {message}";
                         return;
-                    }
-                    DdsStatus? confirmed = null;
-                    for (int attempt = 0; attempt < 20; attempt++)
-                    {
-                        confirmed = await Task.Run(ReadLiveDdsStatus);
-                        if (confirmed?.Matches(DdsDisplayMode.Optimus) == true) break;
-                        await Task.Delay(250);
                     }
                     ApplyDdsStatus(confirmed);
                     if (confirmed?.Matches(DdsDisplayMode.Optimus) != true)

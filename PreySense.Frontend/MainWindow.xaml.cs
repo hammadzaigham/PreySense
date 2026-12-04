@@ -30,7 +30,11 @@ namespace PreySense.Frontend
             Activated += (_, _) => _visibilitySession.RecordForeground(true);
             IsVisibleChanged += (_, _) =>
             {
-                if (DataContext is MainViewModel viewModel) viewModel.SetMainWindowTelemetryVisible(IsVisible);
+                if (DataContext is MainViewModel viewModel)
+                {
+                    viewModel.SetMainWindowTelemetryVisible(IsVisible);
+                    if (IsVisible) viewModel.RetryGpuDiscoveryIfUnknown();
+                }
                 UpdateForegroundActivityTracking();
             };
 

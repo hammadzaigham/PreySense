@@ -571,6 +571,8 @@ namespace PreySense.Frontend.Services
             var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
             if (backend is null || !backend.IsInitialized)
                 return false;
+            if (MacanFanReference.Matches(_wmi.GetSystemIdentity()))
+                return MacanFanReference.TryReadCoolingGroup(backend, out variantBit, out sourceDetail);
             if (!backend.TryReadIteEcXramByte(0x054E, out byte raw, out string detail))
             {
                 sourceDetail = detail;
