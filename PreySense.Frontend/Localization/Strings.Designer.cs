@@ -415,7 +415,6 @@ public static class Strings
     public static string Native_Rising_Temperature => Get(nameof(Native_Rising_Temperature));
     public static string Native_Stage_Editable_Terminal_Note => Get(nameof(Native_Stage_Editable_Terminal_Note));
     public static string Native_Stage_Header => Get(nameof(Native_Stage_Header));
-    public static string Native_Stage_LeadIn_Note => Get(nameof(Native_Stage_LeadIn_Note));
     public static string Native_Stage_Row_Format => Get(nameof(Native_Stage_Row_Format));
     public static string Native_Stage_Selector => Get(nameof(Native_Stage_Selector));
     public static string Native_Stage_Terminal_Note => Get(nameof(Native_Stage_Terminal_Note));

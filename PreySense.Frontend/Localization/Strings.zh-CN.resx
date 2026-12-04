@@ -1942,9 +1942,6 @@
   <data name="Fan_LeadIn_Label" xml:space="preserve">
     <value>初始</value>
   </data>
-  <data name="Native_Stage_LeadIn_Note" xml:space="preserve">
-    <value>首次升温阈值之前生效的起始阶段。降温阈值不适用于阶段 0。</value>
-  </data>
   <data name="Native_Stage_Terminal_Note" xml:space="preserve">
     <value>终端固件记录（自定义加速上限）。受保护以保留硬件风扇上限与应急保护行为。</value>
   </data>

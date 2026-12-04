@@ -1942,9 +1942,6 @@
   <data name="Fan_LeadIn_Label" xml:space="preserve">
     <value>प्रारंभिक</value>
   </data>
-  <data name="Native_Stage_LeadIn_Note" xml:space="preserve">
-    <value>पहले तापमान बढ़ने के स्तर से पहले सक्रिय प्रारंभिक चरण। चरण 0 पर गिरावट सीमा लागू नहीं होती।</value>
-  </data>
   <data name="Native_Stage_Terminal_Note" xml:space="preserve">
     <value>टर्मिनल फ़र्मवेयर रिकॉर्ड (कस्टम बूस्ट सीमा)। हार्डवेयर फैन सीमा और सुरक्षा बनाए रखने के लिए संरक्षित।</value>
   </data>

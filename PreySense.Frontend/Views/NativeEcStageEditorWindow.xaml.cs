@@ -250,7 +250,6 @@ public partial class NativeEcStageEditorWindow : Window
                 : NativeStageRole.Terminal;
             string? note = role switch
             {
-                NativeStageRole.LeadIn => LocalizationService.Get("Native_Stage_LeadIn_Note"),
                 NativeStageRole.Terminal when IsEditable(permissions.CpuTargetRpm) =>
                     LocalizationService.Get("Native_Stage_Editable_Terminal_Note"),
                 NativeStageRole.Terminal => LocalizationService.Get("Native_Stage_Terminal_Note"),
