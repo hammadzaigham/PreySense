@@ -35,3 +35,13 @@ Generated from offline capsule extraction, SHA-256 EC deduplication, 8051 XRAM r
 | **Nitro ANV15-41, ANV15-52** | Quanta Nitro | *No capsule* | Unverified | Unverified | Verified (`0xFE70856D` ACTP) | ACTP Verified / WMI Fans | No offline EC capsule acquired |
 | **Nitro ANV15-42, ANV15-A31, ANV16S-41, ANV16S-61, ANV16-72** | Quanta Nitro | *No capsule* | Unverified | Unverified | Static (`0xFE70856D` ACTP) | ACTP Static / WMI Fans | No offline EC capsule; live ACTP pending |
 | **Nitro ANV16-61, ANV16-42** | Compal ProjectHook | *No capsule* | Unverified | **Incompatible** (Compal 8051) | Static (`0xFC7E0804` / candidate) | ACTP Static / Candidate | No offline EC capsule; `ANV16-42` read timeout |
+
+## Standard Capability Qualification Criteria (Quanta, Compal, ENE)
+
+Before promoting any future fan-control actuator or firmware family to production support, all five criteria must be established by firmware evidence and/or physical validation:
+
+1. **Applied Readback Verification:** Verify applied hardware values (e.g., `0x0549`/`0x054A` or native table readback) before reporting actuation success or caching targets.
+2. **Cached-Request Staging:** Stage cached BIOS/EC request registers (e.g., `0x0AF1`/`0x0AF2` on Quanta `0xFE800AF0`) before Custom entry and updates wherever firmware semantics are established.
+3. **Ownership & Takeover Detection:** Verify Custom ownership flags and mode mirrors (e.g., `0x0564` mask `0x30` + `0x0AF0 == 0x0F` to catch both OEM Auto and OEM Max takeover) without assuming register equivalence from chip ID or address alone.
+4. **Low-Latency Suppression:** Suppress redundant writes for unchanged targets and avoid recurring WMI `SetFanSpeed` calls during normal operation.
+5. **Partial-Write Recovery & Exact Restoration:** Enforce positive ownership tracking, recoverable partial-mutation state preservation, and exact factory restoration without overwriting unknown third-party tables.

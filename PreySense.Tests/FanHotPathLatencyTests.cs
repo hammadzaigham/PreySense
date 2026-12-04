@@ -288,10 +288,14 @@ public class FanHotPathLatencyTests
         ops.SeedPredatorSignature(AcerErm4Table.Phn16s71Base);
         ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + AcerEramRegion.ActpOffset] = 0x08;
         ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.CustomFlagsEramOffset] = 0x41; // Auto initially
+        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorAuto;
 
         using var backend = CreateInitializedBackend(ops);
         var wmi = new RecordingWmiAdapter(() =>
-            ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.CustomFlagsEramOffset] = 0x71);
+        {
+            ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.CustomFlagsEramOffset] = 0x71;
+            ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorCustom;
+        });
         var controller = new DirectEcFanBoostController(() => backend, wmi);
 
         // One-time capability & ERAM base probe
@@ -299,36 +303,39 @@ public class FanHotPathLatencyTests
         Assert.AreEqual(EcDiagnosticsReader.Phn16s71EramBase, controller.VerifiedEramBase);
         ops.ResetCounters();
 
-        // 1. Initial Custom entry: 1 WMI EnsureCustom + 1 ownership read + 2 EFN writes + 2 EFN readbacks, 0 Port I/O
+        // 1. Initial Custom entry: read 0x0AF0 + stage 0x0AF1/0x0AF2 + WMI EnsureCustom + ownership (0x0564, 0x0AF0) + write 0x0AF1/0x0AF2 & 0x0549/0x054A + 2 EFN readbacks
         Assert.IsTrue(controller.SetFanSpeeds(30, 10));
         Assert.AreEqual("Direct EC Boost (ERAM)", controller.ActiveTransport);
         Assert.AreEqual(1, wmi.EnsureCustomCalls);
         Assert.AreEqual(0, wmi.WmiCustomFallbackCalls);
         Assert.AreEqual(1, wmi.NoteDirectCalls);
-        Assert.AreEqual(3, ops.PhysReadCount);
-        Assert.AreEqual(2, ops.PhysWriteCount);
+        Assert.AreEqual(6, ops.PhysReadCount);
+        Assert.AreEqual(6, ops.PhysWriteCount);
         Assert.AreEqual(0, ops.PortReadCount + ops.PortWriteCount, "Verified ERAM path must not use EC2I Super I/O ports.");
         Assert.AreEqual((byte)30, ops.PhysicalBytes[0xFE800549UL]);
         Assert.AreEqual((byte)10, ops.PhysicalBytes[0xFE80054AUL]);
+        Assert.AreEqual((byte)30, ops.PhysicalBytes[0xFE800AF1UL]);
+        Assert.AreEqual((byte)10, ops.PhysicalBytes[0xFE800AF2UL]);
 
-        // 2. Single-channel change (CPU 30->45, GPU stays 10): 0 WMI + 1 ownership read + 1 EFN write + 1 EFN readback
+        // 2. Single-channel change (CPU 30->45, GPU stays 10): 0 WMI + ownership (0x0564, 0x0AF0) + write 0x0AF1 & 0x0549 + 1 EFN readback
         ops.ResetCounters();
         Assert.IsTrue(controller.SetFanSpeeds(45, 10));
         Assert.AreEqual(1, wmi.EnsureCustomCalls);
         Assert.AreEqual(0, wmi.WmiCustomFallbackCalls);
         Assert.AreEqual(2, wmi.NoteDirectCalls);
-        Assert.AreEqual(2, ops.PhysReadCount);
-        Assert.AreEqual(1, ops.PhysWriteCount, "Unchanged GPU channel must not be rewritten.");
+        Assert.AreEqual(3, ops.PhysReadCount);
+        Assert.AreEqual(2, ops.PhysWriteCount, "Unchanged GPU channel must not be rewritten.");
         Assert.AreEqual(0, ops.PortReadCount + ops.PortWriteCount);
         Assert.AreEqual((byte)45, ops.PhysicalBytes[0xFE800549UL]);
+        Assert.AreEqual((byte)45, ops.PhysicalBytes[0xFE800AF1UL]);
 
-        // 3. Unchanged targets (45, 10): 0 WMI + 1 ERAM ownership read + 0 writes
+        // 3. Unchanged targets (45, 10): 0 WMI + ownership reads (0x0564, 0x0AF0) + 0 writes
         ops.ResetCounters();
         Assert.IsTrue(controller.SetFanSpeeds(45, 10));
         Assert.AreEqual(1, wmi.EnsureCustomCalls);
         Assert.AreEqual(0, wmi.WmiCustomFallbackCalls);
         Assert.AreEqual(2, wmi.NoteDirectCalls, "Unchanged targets must not record a new write.");
-        Assert.AreEqual(1, ops.PhysReadCount);
+        Assert.AreEqual(2, ops.PhysReadCount);
         Assert.AreEqual(0, ops.PhysWriteCount, "Unchanged targets must perform zero physical writes.");
         Assert.AreEqual(0, ops.PortReadCount + ops.PortWriteCount);
     }
@@ -369,6 +376,7 @@ public class FanHotPathLatencyTests
         var ops = new CountingDriverDeviceOps();
         // No Predator ERM4 signature seeded! Only ACTP byte present.
         ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + AcerEramRegion.ActpOffset] = 0x08;
+        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorCustom;
         ops.XramBytes[DirectEcFanBoostController.CustomFlagsXramAddress] = 0x71;
 
         using var backend = CreateInitializedBackend(ops);
@@ -392,6 +400,7 @@ public class FanHotPathLatencyTests
         var ops = new CountingDriverDeviceOps();
         ops.SeedPredatorSignature(AcerErm4Table.Phn16s71Base);
         ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + AcerEramRegion.ActpOffset] = 0x08;
+        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorCustom;
         ops.XramBytes[DirectEcFanBoostController.CustomFlagsXramAddress] = 0x71;
         // Make only the 0xFE800564 MMIO read fail while writes to 0xFE800549/0xFE80054A succeed.
         ops.FailPhysicalReadAddresses.Add(0xFE800564UL);
@@ -427,17 +436,23 @@ public class FanHotPathLatencyTests
         ops.SeedPredatorSignature(AcerErm4Table.Phn16s71Base);
         ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + AcerEramRegion.ActpOffset] = 0x08;
         ops.PhysicalBytes[0xFE800564UL] = 0x41;
+        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorAuto;
 
         using var backend = CreateInitializedBackend(ops);
-        var wmi = new RecordingWmiAdapter(() => ops.PhysicalBytes[0xFE800564UL] = 0x71);
+        var wmi = new RecordingWmiAdapter(() =>
+        {
+            ops.PhysicalBytes[0xFE800564UL] = 0x71;
+            ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorCustom;
+        });
         var controller = new DirectEcFanBoostController(() => backend, wmi);
 
         Assert.IsTrue(controller.SetFanSpeeds(40, 30));
         Assert.AreEqual(1, wmi.EnsureCustomCalls);
         Assert.AreEqual(0, wmi.WmiCustomFallbackCalls);
 
-        // Simulate external OEM Auto takeover clearing bits 4/5 (0x71 -> 0x41)
+        // Simulate external OEM Auto takeover clearing bits 4/5 (0x71 -> 0x41) and 0x0AF0 (0x0F -> 0x05)
         ops.PhysicalBytes[0xFE800564UL] = 0x41;
+        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorAuto;
         ops.ResetCounters();
 
         // Even with the same target speeds (40, 30), takeover must be detected and both channels re-applied!
@@ -446,8 +461,17 @@ public class FanHotPathLatencyTests
         Assert.AreEqual(1, wmi.InvalidateCalls);
         Assert.AreEqual(2, wmi.EnsureCustomCalls, "Expected exactly 1 WMI Custom re-init call.");
         Assert.AreEqual(0, wmi.WmiCustomFallbackCalls, "Should re-apply via ERAM after Custom re-init without WMI SetFanSpeed.");
-        Assert.AreEqual(4, ops.PhysReadCount, "2 ownership reads and 2 applied EFN readbacks.");
-        Assert.AreEqual(2, ops.PhysWriteCount, "Both CPU and GPU targets must be re-written after takeover.");
+        Assert.AreEqual(6, ops.PhysReadCount, "Initial 0x0564+0x0AF0, post-init 0x0564+0x0AF0, and staged 0x0549/0x054A verification.");
+        Assert.AreEqual(2, ops.PhysWriteCount, "Auto-staged 0x0AF1/0x0AF2 already matched applied 0x0549/0x054A.");
+
+        // Simulate external OEM Max takeover (0x0564 remains 0x71, only 0x0AF0 flips 0x0F -> 0x0A)
+        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorMax;
+        ops.ResetCounters();
+        Assert.IsTrue(controller.SetFanSpeeds(40, 30));
+        Assert.AreEqual("Direct EC Boost (ERAM)", controller.ActiveTransport);
+        Assert.AreEqual(2, wmi.InvalidateCalls);
+        Assert.AreEqual(3, wmi.EnsureCustomCalls, "OEM Max takeover at 0x0AF0 must trigger Custom re-init even when 0x0564 stays 0x71.");
+        Assert.AreEqual(0, wmi.WmiCustomFallbackCalls);
 
         // If EnsureCustom fails to restore 0x0564 bits 4/5, must fall back to full WMI SetFanControlCustom
         var stuckWmi = new RecordingWmiAdapter(); // does NOT flip 0x0564 back to 0x71

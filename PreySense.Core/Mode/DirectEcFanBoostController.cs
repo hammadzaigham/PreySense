@@ -28,12 +28,15 @@ public sealed class DirectEcFanBoostController
     public const ushort CustomFlagsXramAddress = 0x0564;
     public const byte CustomOwnershipMask = 0x30;
 
-    // Macan_ARX (PHN16-73 BIOS V1.28) cached WMI Custom registers in the 0xFE800000 window (+0x5F0..+0x5F2 from ERAM 0xFE800500).
+    // Quanta BIOS SMM / ERAM cached WMI Custom registers in the 0xFE800000 window (+0x5F0..+0x5F2 from ERAM 0xFE800500),
+    // physically verified on both PHN16S-71 (ZBJ-KQ EC 1.08) and PHN16-73 (Macan_ARX EC 1.08):
+    // 0x05 = Auto, 0x0F = Custom, 0x0A = Max (0x0564 remains 0x71 in Max).
     public const ulong FanModeMirrorEramOffset = 0x5F0UL;
     public const ulong CachedCpuBoostEramOffset = 0x5F1UL;
     public const ulong CachedGpuBoostEramOffset = 0x5F2UL;
     public const byte FanModeMirrorAuto = 0x05;
     public const byte FanModeMirrorCustom = 0x0F;
+    public const byte FanModeMirrorMax = 0x0A;
 
     private readonly object _gate = new();
     private readonly Func<PreySenseDriverBackend?> _backendProvider;
@@ -99,7 +102,7 @@ public sealed class DirectEcFanBoostController
                 _cachedBackend = backend;
                 _cachedDirectEcSupport = verifiedEramBase.HasValue;
                 _cachedVerifiedEramBase = verifiedEramBase;
-                _cachedUsesCachedCustomRegisters = verifiedEramBase.HasValue && MacanFanReference.Matches(identity);
+                _cachedUsesCachedCustomRegisters = verifiedEramBase.HasValue;
                 return verifiedEramBase.HasValue;
             }
         }

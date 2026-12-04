@@ -8,7 +8,7 @@ This document records the static binary and physical hardware evidence used to g
 - **Shared Handler Semantics:**
   - Same `0xFE800500` ERAM / `0xFE800400` ERM4 base.
   - Same `12x11` coupled native fan table at XRAM `0x0800..0x0883` with immutable Stage 11 terminal ceiling, `0x054E` cooling-group selector (`ZBJ-KQ` bit 0; `Macan_ARX` bits 0..2), `0x016F` loaded-slot index, and `0x0554` `FANM`.
-  - Same Direct EC Boost path: `0x0549` (`EFN1`), `0x054A` (`EFN2`), `0x0564` mask `0x30` (Custom ownership), `0x0563` bit 4 (Max override), and cached request bytes `0x0AF0..0x0AF2`.
+  - Same Direct EC Boost path: `0x0549` (`EFN1`), `0x054A` (`EFN2`), `0x0564` mask `0x30` (Custom ownership), `0x0563` bit 4 (Max override), and BIOS SMM/ACPI cached/mirror registers `0xFE800AF0..0xFE800AF2` (`0x05` Auto, `0x0F` Custom, `0x0A` Max while `0x0564` stays `0x71`, and `0x0AF1`/`0x0AF2` cached CPU/GPU percentages; physically verified on both `PHN16S-71` and `PHN16-73`, while EC 8051 `ZBJ-KQ` has 0 `MOV DPTR, #0x0AF0` instructions because BIOS SMM owns `0xFE800AF0..0xFE800AF2`).
   - Same telemetry & charging fields: `CTMP` (`0x0558`), `GTMP` (`0x0559`), `CPUF` (`0x055C`), `GPUF` (`0x056A`), `ACTP` (`0x056D`), and USB power-off charging (`0x0564` bit 7 / `0x05D2`).
 - **Qualification Impact:** `PHN16-73` (`Macan_ARX` EC 1.08) is **newly production-qualifiable** for `DirectEcBoostSupported`, `HybridAbsoluteSoftwareSupported`, `FirmwareTableSupported`, and `ACTP` (230/330 W). Note that `0x0563` bit 2 (`ODST`) is unreliable for LCD overdrive on `PHN16-73` (use UEFI variable) and `EcGpuTempTelemetryQualified` requires explicit `GTMP`/`VGAF` verification.
 
@@ -23,7 +23,7 @@ This document records the static binary and physical hardware evidence used to g
   - `0x0563` (`max_ovr_odst`): `40` hits vs `40` hits
   - `0x0564` (`custom_flags_usbc`): `28` hits vs `28` hits
   - `0x056D` (`actp`): `9` hits vs `9` hits
-  - `0x0AF0` (`cached_mode`): `3` hits vs `3` hits
+  - `0x0AF0` (`90 0A F0` byte sequence): `3` hits vs `3` hits (both are `90 90 0A F0` = `MOV DPTR, #0x900A; MOVX @DPTR, A` in 8051 EC; `0xFE800AF0..0xFE800AF2` are BIOS SMM/ACPI registers, physically verified on `PHN16S-71` and pending live verification on `PH16-73`)
   - `0x0B4D` (`eubc_inlet`): `68` hits vs `76` hits
 - **Key Difference:** `ZPC` uses an `11x11` independent CPU/GPU fan table (`0x10148`, XRAM `0x0800..0x0878`, Stage 10 terminal ceiling `6000/6100` RPM) rather than `ZBJ-KQ`'s `12x11` coupled table.
 - **Qualification Impact:** `PH16-73` already runs `ZpcFirmwareFanController` (`NativeTableSoftwareSupported` + `FirmwareTableSupported`) and read-only `ACTP` diagnostics. `DirectEcBoostSupported` and `ACTP` writes have full static handler parity and are blocked only on physical Custom-override and barrel-inlet write validation.
