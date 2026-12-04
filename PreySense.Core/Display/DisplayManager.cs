@@ -100,6 +100,22 @@ namespace PreySense.Helpers
             }
         }
 
+        /// <summary>Checks current desktop adapters without opening a vendor driver client.</summary>
+        public static bool CanDisableNvidiaDisplayAdapter()
+        {
+            bool primaryConfirmed = false;
+            for (uint index = 0; ; index++)
+            {
+                var device = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+                if (!EnumDisplayDevices(null, index, ref device, 0)) return primaryConfirmed;
+                if ((device.StateFlags & 1) == 0) continue;
+                if (!device.DeviceID.StartsWith("PCI\\VEN_", StringComparison.OrdinalIgnoreCase) ||
+                    device.DeviceID.StartsWith("PCI\\VEN_10DE", StringComparison.OrdinalIgnoreCase))
+                    return false;
+                primaryConfirmed |= (device.StateFlags & 4) != 0;
+            }
+        }
+
         public static System.Collections.Generic.List<int> GetSupportedRefreshRates()
         {
             var rates = new System.Collections.Generic.List<int>();

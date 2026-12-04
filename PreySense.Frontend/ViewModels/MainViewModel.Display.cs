@@ -171,6 +171,11 @@ namespace PreySense.Frontend.ViewModels
                         : null;
                     if (_hw is not PreySense.Frontend.Services.ProductionHardwareService || gpuLease != null)
                         (biosDiscrete, dds, nvidiaDisabled) = ReadGpuDisplayState(passive: true);
+                    else
+                    {
+                        biosDiscrete = IsBiosDiscreteGpuActive;
+                        nvidiaDisabled = ReadWindowsNvidiaDisplayState();
+                    }
                 }
 
                 System.Collections.Generic.List<int>? supportedRates = null;
@@ -214,11 +219,7 @@ namespace PreySense.Frontend.ViewModels
                 revision != Volatile.Read(ref _gpuDisplayRevision))
                 return;
 
-            if (result.dds != null || result.biosDiscrete || IsBiosDiscreteGpuActive ||
-                result.nvidiaDisabled.HasValue)
-            {
-                ApplyGpuDisplayState(result.biosDiscrete, result.dds, result.nvidiaDisabled);
-            }
+            ApplyGpuDisplayState(result.biosDiscrete, result.dds, result.nvidiaDisabled);
 
             if (result.supportedRates != null && result.supportedRates.Count > 0)
             {

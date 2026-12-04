@@ -127,6 +127,7 @@ namespace PreySense.Core.Services
         void RefreshGpuAdapter() { }
         bool TryRefreshGpuAdapter() { RefreshGpuAdapter(); return true; }
         bool? ReadNvidiaDisplayDisabled() => null;
+        bool HasSingleNvidiaDisplayAdapter() => false;
         bool SetNvidiaDisplayEnabled(bool enabled) => false;
         bool IsDdsSupported();
         Gpu.DdsStatus? GetDdsStatus();

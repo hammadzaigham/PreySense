@@ -24,6 +24,8 @@ namespace PreySense.Frontend.ViewModels
         private bool? _isDdsAvailable;
         private DdsStatus? _lastDdsStatus;
         private bool? _wasDdsSupported;
+        private bool _nvidiaAdapterPresent;
+        private bool _ddsInitializationMayRecover;
         private int _biosMuxProbeStarted;
         private int? _nvidiaRestorePollMaxAttempts;
         private int? _nvidiaRestorePollDelayMs;
@@ -113,7 +115,9 @@ namespace PreySense.Frontend.ViewModels
             isDdsAvailable: _isDdsAvailable,
             ddsStatus: _lastDdsStatus,
             wasDdsSupported: _wasDdsSupported,
-            nvidiaDisplayDisabled: NvidiaDisplayDisabled);
+            nvidiaDisplayDisabled: NvidiaDisplayDisabled,
+            nvidiaAdapterPresent: Volatile.Read(ref _nvidiaAdapterPresent),
+            ddsInitializationMayRecover: Volatile.Read(ref _ddsInitializationMayRecover));
 
         public bool IsGpuDetectionPending => _isGpuDetectionPending;
         public bool? IsDdsHardwareSupported => GpuCapabilities.IsDdsSupported;
@@ -162,17 +166,21 @@ namespace PreySense.Frontend.ViewModels
             }
             catch (Exception ex) { AppLogger.Error($"GPU topology read failed: {ex.Message}"); }
 
-            bool? disabled = _hw.ReadNvidiaDisplayDisabled();
+            bool? disabled = ReadWindowsNvidiaDisplayState();
             if (disabled == true) return (false, null, true);
             // Checking DDS availability itself initializes NvCpl. Only do so passively in D0.
             if (passive && !_hw.IsNvidiaGpuAwake())
                 return (false, _lastDdsStatus, disabled);
 
             DdsStatus? dds = ReadLiveDdsStatus();
-            bool? effectiveDisabled = HasKnownDdsSelection(dds) || dds?.IsSupported == true || _wasDdsSupported == true
-                ? disabled
-                : null;
-            return (!HasKnownDdsSelection(dds) && ReadFirmwareDiscrete(), dds, effectiveDisabled);
+            return (!HasKnownDdsSelection(dds) && ReadFirmwareDiscrete(), dds, disabled);
+        }
+
+        private bool? ReadWindowsNvidiaDisplayState()
+        {
+            bool? disabled = _hw.ReadNvidiaDisplayDisabled();
+            Volatile.Write(ref _nvidiaAdapterPresent, disabled.HasValue || _hw.HasSingleNvidiaDisplayAdapter());
+            return disabled;
         }
 
         private void ApplyGpuDisplayState(bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)
@@ -250,6 +258,8 @@ namespace PreySense.Frontend.ViewModels
             try
             {
                 bool available = _hw.IsDdsAvailable;
+                Volatile.Write(ref _ddsInitializationMayRecover, !available &&
+                    _hw is ProductionHardwareService && NvidiaDdsService.HasInstalledDisplaySwitchLibrary());
                 _isDdsAvailable = available;
                 return available ? _hw.GetDdsStatus() : null;
             }
@@ -752,9 +762,10 @@ namespace PreySense.Frontend.ViewModels
                 using (await HardwareOperationGate.EnterDisplaySwitchAsync())
                 {
                     current = await Task.Run(() => ReadGpuDisplayState(passive: false));
-                    if (current.biosDiscrete || current.nvidiaDisabled != false || !HasKnownDdsSelection(current.dds))
+                    if (GetIgpuSwitchBlockReason(current) is { } reason)
                     {
-                        DiagnosticMessage = "iGPU Only requires a working NVIDIA Advanced Optimus connection.";
+                        ApplyGpuDisplayState(current.biosDiscrete, current.dds, current.nvidiaDisabled);
+                        DiagnosticMessage = reason;
                         return;
                     }
                     if (_hw is ProductionHardwareService || GpuChangeRequestConfirmer is not null)
@@ -779,10 +790,10 @@ namespace PreySense.Frontend.ViewModels
                 using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
 
                 current = await Task.Run(() => ReadGpuDisplayState(passive: false));
-                if (current.biosDiscrete || current.nvidiaDisabled != false || !HasKnownDdsSelection(current.dds))
+                if (GetIgpuSwitchBlockReason(current) is { } validationFailure)
                 {
                     ApplyGpuDisplayState(current.biosDiscrete, current.dds, current.nvidiaDisabled);
-                    DiagnosticMessage = "iGPU Only requires a working NVIDIA Advanced Optimus connection.";
+                    DiagnosticMessage = validationFailure;
                     return;
                 }
 
@@ -815,6 +826,11 @@ namespace PreySense.Frontend.ViewModels
                         return;
                     }
                 }
+                if (_hw is ProductionHardwareService && !await Task.Run(DisplayManager.CanDisableNvidiaDisplayAdapter))
+                {
+                    DiagnosticMessage = "Windows has not confirmed that the display can run without NVIDIA. Disconnect displays driven by NVIDIA and try again.";
+                    return;
+                }
                 if (_hw is ProductionHardwareService)
                     await Task.Run(ReleaseNativeGpuResources);
                 if (!await Task.Run(() => _hw.SetNvidiaDisplayEnabled(false)) ||
@@ -839,6 +855,20 @@ namespace PreySense.Frontend.ViewModels
                 System.Threading.Volatile.Write(ref _gpuSwitchInProgress, 0);
                 NotifyGpuCapabilitiesChanged();
             }
+        }
+
+        private string? GetIgpuSwitchBlockReason((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled) state)
+        {
+            if (state.biosDiscrete) return "Switch out of firmware dGPU Only before selecting iGPU Only.";
+            if (state.nvidiaDisabled == true) return "iGPU Only is already active.";
+            if (!state.nvidiaDisabled.HasValue)
+                return Volatile.Read(ref _nvidiaAdapterPresent)
+                    ? "Windows detected NVIDIA but could not confirm its device state."
+                    : "Windows did not confirm a single NVIDIA display adapter.";
+            if (state.dds is { IsSupported: true, KmdResponse: not 0 } failed)
+                return $"NVIDIA Advanced Optimus is temporarily unavailable (driver status {failed.KmdResponse}).";
+            if (state.dds is { IsSupported: false }) return "The NVIDIA driver does not report Advanced Optimus support.";
+            return HasKnownDdsSelection(state.dds) ? null : "NVIDIA Advanced Optimus display routing could not be verified.";
         }
 
         private void ReleaseNativeGpuResources()

@@ -58,6 +58,9 @@ namespace PreySense.Helpers
                 ? problem switch { 0 => false, 22 => true, _ => null }
                 : null);
 
+        public static bool HasSingleNvidiaDisplayAdapter() =>
+            WithSingleNvidiaDisplay<bool>(_ => true) == true;
+
         public static void InvalidateDisplayDevicePowerStateCache()
         {
             PowerStateCache.Invalidate();

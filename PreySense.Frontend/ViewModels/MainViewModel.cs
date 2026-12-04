@@ -232,7 +232,10 @@ namespace PreySense.Frontend.ViewModels
             var gpuTask = Task.Run(() =>
             {
                 using var gpuLease = HardwareOperationGate.TryEnterTelemetry();
-                return gpuLease == null ? ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)?)null : ReadGpuDisplayState(passive: true);
+                // Windows device enumeration is passive and does not need the NVIDIA gate.
+                return gpuLease == null
+                    ? (biosDiscrete: _hw.IsBiosDiscreteGpuActive, dds: (DdsStatus?)null, nvidiaDisabled: ReadWindowsNvidiaDisplayState())
+                    : ReadGpuDisplayState(passive: true);
             });
             var refreshTask = Task.Run(() =>
             {
@@ -254,10 +257,7 @@ namespace PreySense.Frontend.ViewModels
             await _dispatcher.InvokeAsync(() =>
             {
                 if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision)) return;
-                if (gpu is { } state)
-                {
-                    ApplyGpuDisplayState(state.biosDiscrete, state.dds, state.nvidiaDisabled);
-                }
+                ApplyGpuDisplayState(gpu.biosDiscrete, gpu.dds, gpu.nvidiaDisabled);
                 ApplyRefreshRateOptions(refresh.rates, refresh.refreshRate);
             });
 

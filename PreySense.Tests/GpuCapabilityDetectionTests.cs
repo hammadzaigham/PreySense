@@ -26,6 +26,7 @@ public class GpuCapabilityDetectionTests
         Assert.AreEqual(0, hw.DdsStatusReads);
         Assert.IsNull(vm.IsDdsHardwareSupported);
         Assert.IsTrue(vm.IsOptimusTileEnabled);
+        Assert.IsTrue(vm.IsIgpuOnlyTileEnabled);
 
         await vm.RefreshGpuCapabilitiesAsync();
         Assert.AreEqual(1, hw.DdsAvailabilityReads);
@@ -196,7 +197,7 @@ public class GpuCapabilityDetectionTests
         Assert.Contains("driver status 9", caps.Optimus.Reason ?? string.Empty);
 
         Assert.AreEqual(GpuModeAvailability.Unavailable, caps.AdvancedOptimus.Availability);
-        Assert.AreEqual(GpuModeAvailability.Unavailable, caps.IgpuOnly.Availability);
+        Assert.AreEqual(GpuModeAvailability.Supported, caps.IgpuOnly.Availability);
         Assert.AreEqual(GpuModeAvailability.Supported, caps.DgpuOnly.Availability);
         Assert.AreEqual(GpuModeAvailability.Supported, caps.Auto.Availability);
     }
@@ -330,6 +331,23 @@ public class GpuCapabilityDetectionTests
         return vm;
     }
 
+    [TestMethod]
+    public async Task MainViewModel_DdsFailurePreservesWindowsAdapterStateAndIgpuAvailability()
+    {
+        var hardware = new CapabilityProbeHardware(1, true, null, false);
+        var vm = CreateViewModel(hardware);
+        await vm.RefreshDisplayAndDdsStateAsync();
+        Assert.IsFalse(vm.NvidiaDisplayDisabled);
+        Assert.IsTrue(vm.IsIgpuOnlyTileEnabled);
+
+        hardware.DeviceStateUnknown = true;
+        hardware.GpuAwake = false;
+        await vm.RefreshDisplayAndDdsStateAsync();
+        Assert.IsNull(vm.NvidiaDisplayDisabled);
+        Assert.IsTrue(vm.IsIgpuOnlyTileEnabled);
+        Assert.AreEqual(1, hardware.DdsStatusReads);
+    }
+
     private sealed class CapabilityProbeHardware(
         int? biosMuxMode,
         bool isDdsAvailable,
@@ -340,6 +358,7 @@ public class GpuCapabilityDetectionTests
         public int DdsAvailabilityReads { get; private set; }
         public int DdsStatusReads { get; private set; }
         public bool GpuAwake { get; set; } = true;
+        public bool DeviceStateUnknown { get; set; }
         public new bool IsNvidiaGpuAwake() => GpuAwake;
         public new int? GetGpuMuxMode() => biosMuxMode;
         public new bool IsDdsAvailable
@@ -352,7 +371,8 @@ public class GpuCapabilityDetectionTests
             DdsStatusReads++;
             return ddsStatus;
         }
-        public bool? ReadNvidiaDisplayDisabled() => nvidiaDisabled;
+        public bool? ReadNvidiaDisplayDisabled() => DeviceStateUnknown ? null : nvidiaDisabled;
+        public bool HasSingleNvidiaDisplayAdapter() => nvidiaDisabled.HasValue;
         public new (bool Success, string Message) SetDdsMode(DdsDisplayMode mode)
         {
             DdsWrites++;

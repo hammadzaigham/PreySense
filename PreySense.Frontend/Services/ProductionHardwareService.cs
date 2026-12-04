@@ -289,6 +289,7 @@ namespace PreySense.Frontend.Services
             return NvidiaGpuControl.Shared.IsValid;
         }
         public bool? ReadNvidiaDisplayDisabled() => DeviceHelper.ReadNvidiaDisplayDisabled();
+        public bool HasSingleNvidiaDisplayAdapter() => DeviceHelper.HasSingleNvidiaDisplayAdapter();
         public bool SetNvidiaDisplayEnabled(bool enabled) => DeviceHelper.SetNvidiaDisplayEnabled(enabled);
 
         public bool SetPowerMode(byte mode)

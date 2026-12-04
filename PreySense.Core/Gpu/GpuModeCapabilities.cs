@@ -81,7 +81,9 @@ public static class GpuModeCapabilityEvaluator
         DdsStatus? ddsStatus,
         bool? wasDdsSupported,
         bool? nvidiaDisplayDisabled,
-        bool hasDdsBlockers = false)
+        bool hasDdsBlockers = false,
+        bool nvidiaAdapterPresent = false,
+        bool ddsInitializationMayRecover = false)
     {
         bool? effectiveDdsSupported = ddsStatus?.IsSupported ?? (isDdsAvailable == false ? false : wasDdsSupported);
         uint? kmdResponse = ddsStatus?.KmdResponse;
@@ -148,7 +150,7 @@ public static class GpuModeCapabilityEvaluator
                 IsSwitchInProgress: isSwitchInProgress,
                 DdsKmdResponse: kmdResponse,
                 Auto: autoState,
-                IgpuOnly: new GpuModeState(GpuModeAvailability.Supported),
+                IgpuOnly: autoState,
                 Optimus: igpuActiveUnavailable,
                 AdvancedOptimus: igpuActiveUnavailable,
                 DgpuOnly: isBiosMuxSupported == false
@@ -197,21 +199,23 @@ public static class GpuModeCapabilityEvaluator
         }
 
         GpuModeState igpuOnlyState;
-        if (!nvidiaDisplayDisabled.HasValue)
+        if (isSwitchInProgress)
+        {
+            igpuOnlyState = new GpuModeState(GpuModeAvailability.Unavailable, "GPU mode switch in progress.");
+        }
+        else if (!nvidiaDisplayDisabled.HasValue && !nvidiaAdapterPresent)
         {
             igpuOnlyState = new GpuModeState(
                 GpuModeAvailability.Unsupported,
-                "NVIDIA display adapter was not detected on this system.");
+                "Windows did not confirm a single NVIDIA display adapter.");
         }
-        else if (effectiveDdsSupported == false)
+        else if (wasDdsSupported != true &&
+                 (ddsStatus is { IsSupported: false, KmdResponse: 0 } ||
+                  (ddsStatus is null && isDdsAvailable == false && !ddsInitializationMayRecover)))
         {
             igpuOnlyState = new GpuModeState(
                 GpuModeAvailability.Unsupported,
                 "iGPU Only switching requires NVIDIA Advanced Optimus (DDS) support.");
-        }
-        else if (ddsUnavailableReason != null)
-        {
-            igpuOnlyState = new GpuModeState(GpuModeAvailability.Unavailable, ddsUnavailableReason);
         }
         else
         {

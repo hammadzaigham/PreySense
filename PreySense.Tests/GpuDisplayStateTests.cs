@@ -488,7 +488,7 @@ public class GpuDisplayStateTests
         Assert.IsTrue(gateAvailableDuringDialog, "HardwareOperationGate must be released while confirmation dialog is open.");
         Assert.IsTrue(vm.IsGpuIgpuOnlyActive);
         Assert.IsEmpty(hardware.Changes, "Re-validation after confirmation must abort before switching or disabling NVIDIA.");
-        Assert.Contains("Advanced Optimus", vm.DiagnosticMessage);
+        Assert.AreEqual("iGPU Only is already active.", vm.DiagnosticMessage);
     }
 
     [TestMethod]

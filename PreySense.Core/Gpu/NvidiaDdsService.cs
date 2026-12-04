@@ -118,7 +118,9 @@ namespace PreySense.Gpu
         {
         }
 
-        private string? ResolveNvCplPath()
+        public static bool HasInstalledDisplaySwitchLibrary() => ResolveNvCplPath() is not null;
+
+        private static string? ResolveNvCplPath()
         {
             string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
             string[] searchPaths =
