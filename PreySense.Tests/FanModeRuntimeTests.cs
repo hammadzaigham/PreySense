@@ -374,6 +374,47 @@ public class FanModeRuntimeTests
     }
 
     [TestMethod]
+    public void FailedAutoRestore_SkipsAutoWriteOnThirdReclaimSample()
+    {
+        var hardware = new RecordingFans { FailWrites = true, NativeFanTableSupported = true };
+        var vm = Create(hardware);
+        var reference = FanReferenceResolver.Resolve(new("Predator PHN16S-71", "V1.28", "1.08"));
+        Set(vm, "_fanReferenceResolution", reference);
+        Select(vm, FanControlMode.Custom);
+        Set(vm, "_fanOverrideActive", true);
+        Set(vm, "_lastValidSoftwareCpuTempC", 54);
+        Set(vm, "_lastValidSoftwareCpuTempMs", Environment.TickCount64 - 5_000);
+
+        var sample = hardware.GetCurrentTelemetry();
+        var missing = sample with { CpuTemp = -1, GpuTemp = -1 };
+        Run(vm, "ProcessFanCurves", missing);
+        Assert.IsFalse((bool)typeof(MainViewModel)
+            .GetField("_softwareAutoRestoreConfirmed", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(vm)!);
+
+        // Allow Auto retries on the first two healthy recovery ticks only.
+        hardware.FailWrites = false;
+        hardware.Calls.Clear();
+        hardware.NativeTables.Clear();
+        Set(vm, "_softwareAutoRestoreRetryMs", Environment.TickCount64 - 5_000);
+        Run(vm, "ProcessFanCurves", sample);
+        Set(vm, "_softwareAutoRestoreRetryMs", Environment.TickCount64 - 5_000);
+        Run(vm, "ProcessFanCurves", sample);
+        int autoBeforeReclaim = hardware.Calls.Count(c => c == "mode:0");
+        Assert.IsGreaterThanOrEqualTo(1, autoBeforeReclaim);
+
+        // Third healthy sample reclaims Software without an Auto-then-Software write.
+        hardware.Calls.Clear();
+        Run(vm, "ProcessFanCurves", sample);
+        Assert.DoesNotContain("mode:0", hardware.Calls);
+        Assert.HasCount(1, hardware.NativeTables);
+        Assert.AreEqual(FanControllerState.Following, vm.GetFanControlDiagnostics().State);
+        Assert.IsFalse((bool)typeof(MainViewModel)
+            .GetField("_softwareAwaitingTelemetryRecovery", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .GetValue(vm)!);
+    }
+
+    [TestMethod]
     public void CpuGrace_FreezesFilterDecayOnSoftwarePath()
     {
         var hardware = new RecordingFans();

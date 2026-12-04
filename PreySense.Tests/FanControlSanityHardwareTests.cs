@@ -134,15 +134,45 @@ public class FanControlSanityHardwareTests
             Assert.IsTrue(NativeEcFanTableController.TryRestoreFactoryTable(backend, identity, factory, out detail), detail);
             Assert.IsTrue(backend.TryReadIteEcXramBytes(0x0800, origBytes = new byte[NativeEcFanTableController.TableSizeBytes], out detail), detail);
             backend.TryReadIteEcXramByte(0x0558, out startCtmp, out _);
-            L($"BEGIN sanity model={model} EC={ecVer} FANM=0x{fanm:X2} variant={variantBit} CTMP={startCtmp} maxCpu={factory.MaxCpuRpm}");
+            backend.TryReadIteEcXramByte(0x0559, out byte startGtmp, out _);
+            backend.TryReadIteEcXramByte(0x0555, out byte startStage, out _);
+            EcDiagnosticsReader.TryReadFanRpmsEram(backend, model, out int beginCpu, out int beginGpu);
+            L($"BEGIN sanity model={model} EC={ecVer} FANM=0x{fanm:X2} variant={variantBit} CTMP={startCtmp} GTMP={startGtmp} stage={startStage} rpm={beginCpu}/{beginGpu} maxCpu={factory.MaxCpuRpm}");
 
-            // 1) Firmware normal absolute (~2200)
+            // FIRMWARE_NORMAL's 12s window only validates tracking from a nearby RPM. Cold Stage-0 idle
+            // (Balanced rise 56°C/50°C, 0 RPM) and post-Max precool (~3–4k RPM) both need a longer
+            // approach before that assertion — table writes persist; the fans are the bottleneck.
+            void ApproachFirmwareNormalBand(string reason)
+            {
+                AbortIfHot();
+                L($"APPROACH_ASSIST ({reason}) from {beginCpu}/{beginGpu}");
+                Assert.IsTrue(NativeEcFanTableController.TryApplyNativeTable(backend, identity, fanm, Uniform(2200, 2000), out detail), detail);
+                var approachSw = System.Diagnostics.Stopwatch.StartNew();
+                while (approachSw.ElapsedMilliseconds < 20000)
+                {
+                    AbortIfHot();
+                    EcDiagnosticsReader.TryReadFanRpmsEram(backend, model, out beginCpu, out beginGpu);
+                    // Nearby band: spinning and not still coasting down from Max.
+                    if (beginCpu is >= 1600 and <= 2800 && beginGpu is >= 1400 and <= 2800)
+                        break;
+                    Thread.Sleep(250);
+                }
+                L($"APPROACH_ASSIST done ms={approachSw.ElapsedMilliseconds} rpm={beginCpu}/{beginGpu}");
+                Assert.IsTrue(beginCpu is >= 400 and <= 3200 && beginGpu is >= 400 and <= 3200,
+                    $"Fans failed to approach FIRMWARE_NORMAL band ({beginCpu}/{beginGpu}).");
+            }
+
+            if (beginCpu < 1600 || beginGpu < 1400 || beginCpu > 2800 || beginGpu > 2800)
+                ApproachFirmwareNormalBand(beginCpu < 400 || beginGpu < 400 ? "cold-or-low" : "high-from-precool");
+
+            // 1) Firmware normal absolute (~2200) — assert from the nearby band only.
             AbortIfHot();
             Assert.IsTrue(NativeEcFanTableController.TryApplyNativeTable(backend, identity, fanm, Uniform(2200, 2000), out detail), detail);
             int nCpu = 0, nGpu = 0;
             var settleSw = System.Diagnostics.Stopwatch.StartNew();
             while (settleSw.ElapsedMilliseconds < 12000)
             {
+                AbortIfHot();
                 Thread.Sleep(500);
                 EcDiagnosticsReader.TryReadFanRpmsEram(backend, model, out nCpu, out nGpu);
                 if (Math.Abs(nCpu - 2200) < 450 && Math.Abs(nGpu - 2000) < 450)
@@ -185,6 +215,7 @@ public class FanControlSanityHardwareTests
             int? restartMs = null;
             while (sw.ElapsedMilliseconds < 15000)
             {
+                AbortIfHot();
                 EcDiagnosticsReader.TryReadFanRpmsEram(backend, model, out nCpu, out nGpu);
                 if (nCpu >= 400 && nGpu >= 400) { restartMs = (int)sw.ElapsedMilliseconds; break; }
                 Thread.Sleep(250);

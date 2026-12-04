@@ -75,19 +75,63 @@ exit `$exitCode
 
 function Stop-PreySenseGracefully {
     param(
-        [int]$GracefulTimeoutSeconds = 2
+        [int]$GracefulTimeoutSeconds = 2,
+        [switch]$RequireGracefulExit
     )
 
     $procs = @(Get-Process -Name PreySense -ErrorAction SilentlyContinue)
     if ($procs.Count -eq 0) { return }
 
     Write-Host "[*] Closing $($procs.Count) running PreySense instance(s) gracefully..." -ForegroundColor Gray
-    foreach ($p in $procs) {
-        try {
-            if (-not $p.HasExited) {
-                $null = $p.CloseMainWindow()
+
+    # MainWindow.OnClosing cancels non-explicit closes and only hides to tray, so CloseMainWindow()
+    # never shuts the process down. Prefer Settings -> Quit PreySense (sets _isExplicitExit).
+    $quitInvoked = $false
+    try {
+        Add-Type -AssemblyName UIAutomationClient -ErrorAction Stop
+        Add-Type -AssemblyName UIAutomationTypes -ErrorAction Stop
+        $root = [System.Windows.Automation.AutomationElement]::RootElement
+        $pidCondition = New-Object System.Windows.Automation.PropertyCondition(
+            [System.Windows.Automation.AutomationElement]::ProcessIdProperty, [int]$procs[0].Id)
+        $procRoot = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $pidCondition)
+        if ($null -eq $procRoot) {
+            $procRoot = $root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $pidCondition)
+        }
+        if ($null -ne $procRoot) {
+            function Find-ByAutomationId([System.Windows.Automation.AutomationElement]$scope, [string]$id) {
+                $cond = New-Object System.Windows.Automation.PropertyCondition(
+                    [System.Windows.Automation.AutomationElement]::AutomationIdProperty, $id)
+                $ownedControl = [System.Windows.Automation.AndCondition]::new($pidCondition, $cond)
+                return $scope.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $ownedControl)
             }
-        } catch { }
+            # Restore/show dashboard if needed, open Settings, then Quit.
+            $settingsBtn = Find-ByAutomationId $procRoot 'BtnSettings'
+            if ($null -ne $settingsBtn) {
+                $inv = $settingsBtn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                $inv.Invoke()
+                Start-Sleep -Milliseconds 400
+                $quitBtn = Find-ByAutomationId $root 'BtnSettingsQuit'
+                if ($null -eq $quitBtn) { $quitBtn = Find-ByAutomationId $procRoot 'BtnSettingsQuit' }
+                if ($null -ne $quitBtn) {
+                    $qinv = $quitBtn.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                    $qinv.Invoke()
+                    $quitInvoked = $true
+                    Write-Host "[*] Invoked Settings Quit (explicit exit)." -ForegroundColor Gray
+                }
+            }
+        }
+    } catch {
+        Write-Host "[!] Settings Quit automation failed: $($_.Exception.Message)" -ForegroundColor Yellow
+    }
+
+    if (-not $quitInvoked) {
+        foreach ($p in $procs) {
+            try {
+                if (-not $p.HasExited) {
+                    $null = $p.CloseMainWindow()
+                }
+            } catch { }
+        }
     }
 
     $deadline = [DateTime]::UtcNow.AddSeconds($GracefulTimeoutSeconds)
@@ -102,6 +146,9 @@ function Stop-PreySenseGracefully {
 
     $remaining = @(Get-Process -Name PreySense -ErrorAction SilentlyContinue)
     if ($remaining.Count -gt 0) {
+        if ($RequireGracefulExit) {
+            throw "PreySense did not exit gracefully within ${GracefulTimeoutSeconds}s."
+        }
         Write-Host "[!] Graceful exit timed out after ${GracefulTimeoutSeconds}s; stopping remaining process(es)..." -ForegroundColor Yellow
         $remaining | Stop-Process -Force -ErrorAction SilentlyContinue
         $killDeadline = [DateTime]::UtcNow.AddSeconds(3)
