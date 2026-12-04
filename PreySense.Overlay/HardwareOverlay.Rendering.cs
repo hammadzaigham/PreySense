@@ -100,7 +100,7 @@ namespace PreySense.Overlay
                         }
                         string? header = hasCpu && !hasGpu ? "CPU" : hasGpu && !hasCpu ? "GPU" : null;
                         if (header is null) continue;
-                        float headerW = g.MeasureString(header, font, 1000, sf).Width;
+                        float headerW = MeasureCachedTextWidth(g, header, font);
                         float headerX = colXOffsets[c] + (layout.ValueWidths[c] - headerW) / 2f;
                         DrawOverlayText(g, header, font, new PointF(headerX, textY), sf);
                     }
@@ -121,7 +121,7 @@ namespace PreySense.Overlay
                         }
                         if (string.IsNullOrEmpty(metricLabel)) continue;
                         int bandTextY = textY + layout.RowOffsets[r];
-                        float labelW = g.MeasureString(metricLabel, font, 1000, sf).Width;
+                        float labelW = MeasureCachedTextWidth(g, metricLabel, font);
                         // Vertical chips: content width = columnsStartX - leftX - side pads - cross-gap.
                         int padsX = S(sc, BasePadX) + S(sc, BaseInnerPadX);
                         float labelContentW = Math.Max(labelW, columnsStartX - leftX - 2 * padsX - S(sc, 6));
@@ -240,6 +240,7 @@ namespace PreySense.Overlay
         private void EnsureFonts(float sc)
         {
             if (sc == _lastScale) return;
+            _measuredTextWidths.Clear();
             _font?.Dispose();
             _rpmFont?.Dispose();
             _unitFont?.Dispose();
@@ -286,31 +287,34 @@ namespace PreySense.Overlay
             }
 
             int? memoryMb = gpu ? HardwareControl.vramUsedMb : HardwareControl.ramUsedMb;
+            if (metric == "Usage")
+                return TelemetryText.FormatParts(gpu ? HardwareControl.gpuUsage : HardwareControl.cpuUsage, "%");
+            if (metric == "Clock")
+                return TelemetryText.FormatParts(gpu ? HardwareControl.gpuActiveMhz : null, "MHz");
+            if (metric == "Effective Clock")
+                return TelemetryText.FormatParts(gpu ? null : HardwareControl.cpuEffectiveMhz, "MHz");
+            if (metric == "Voltage")
+                return TelemetryText.FormatParts(gpu ? HardwareControl.gpuVoltage : HardwareControl.cpuVoltage, "v", 3);
+            if (metric == "Memory")
+                return TelemetryText.FormatParts(memoryMb / 1024.0, "GB", 1);
+            if (metric == "Memory Speed")
+                return TelemetryText.FormatParts(gpu ? HardwareControl.vramSpeedMhz : HardwareControl.ramSpeedMhz, "MHz");
+
             string text = metric switch
             {
-                "Usage" => TelemetryText.Format(gpu ? HardwareControl.gpuUsage : HardwareControl.cpuUsage, "%"),
                 "Temperature" => FmtTemp(gpu ? HardwareControl.gpuTemp : HardwareControl.cpuTemp),
-                "Clock" => TelemetryText.Format(gpu ? HardwareControl.gpuActiveMhz : null, "MHz"),
-                "Effective Clock" => TelemetryText.Format(gpu ? null : HardwareControl.cpuEffectiveMhz, "MHz"),
                 "Power Limit" => FmtPow(gpu ? HardwareControl.gpuPowerLimit : HardwareControl.cpuPl1Watts),
                 "PerfCap Reason" or "Throttle Reason" => gpu
                     ? GpuThrottleReasonText.Format(HardwareControl.gpuThrottleReasons)
                     : CpuThrottleReasonText.Format(HardwareControl.cpuThrottleReasons),
-                "Voltage" => TelemetryText.Format(gpu ? HardwareControl.gpuVoltage : HardwareControl.cpuVoltage, "v", 3),
                 "Power" => FmtPow(gpu ? HardwareControl.gpuPower : HardwareControl.cpuPower),
-                "Memory" => TelemetryText.Format(memoryMb / 1024.0, "GB", 1),
-                "Memory Speed" => TelemetryText.Format(gpu ? HardwareControl.vramSpeedMhz : HardwareControl.ramSpeedMhz, "MHz"),
                 _ => ""
             };
 
             string unit = metric switch
             {
-                "Usage" => "%",
                 "Temperature" => "°C",
-                "Clock" or "Effective Clock" or "Memory Speed" => "MHz",
                 "Power" or "Power Limit" => "W",
-                "Voltage" => "v",
-                "Memory" => "GB",
                 _ => ""
             };
             return unit.Length > 0 && text.EndsWith(unit, StringComparison.Ordinal)
@@ -331,7 +335,21 @@ namespace PreySense.Overlay
             bool rpm = text.Unit == "RPM";
             var unitFont = rpm ? _rpmFont! : _unitFont!;
             unitOffset = valueWidth + (rpm ? 2f * _lastScale : 0.5f * _font!.Size / 11f);
-            return unitOffset + g.MeasureString(text.Unit, unitFont, 1000, format).Width;
+            return unitOffset + MeasureCachedTextWidth(g, text.Unit, unitFont);
+        }
+
+        private readonly Dictionary<(Font Font, string Text), float> _measuredTextWidths = new();
+
+        private float MeasureCachedTextWidth(Graphics g, string text, Font font)
+        {
+            var key = (font, text);
+            if (_measuredTextWidths.TryGetValue(key, out float cached))
+                return cached;
+            if (_measuredTextWidths.Count >= 64)
+                _measuredTextWidths.Clear();
+            float width = g.MeasureString(text, font, 1000, StringFormat.GenericTypographic).Width;
+            _measuredTextWidths[key] = width;
+            return width;
         }
 
         private void DrawMetric(Graphics g, (string Value, string Unit) text, PointF origin, float unitOffset)

@@ -15,8 +15,11 @@ namespace PreySense.Frontend.Views
             InitializeComponent();
             Controls.ThemeChoices.ConfigureApplication(ThemeSelector);
             Services.UpdateCheckService.StateChanged += OnUpdateStateChanged;
-            Closed += (_, _) => Services.UpdateCheckService.StateChanged -= OnUpdateStateChanged;
-            ApplyLocalizedUpdateLabels();
+            Closed += (_, _) =>
+            {
+                Services.UpdateCheckService.StateChanged -= OnUpdateStateChanged;
+                DataContext = null;
+            };
             // First show fires Loaded and IsVisibleChanged; refresh only from visibility so the
             // startup-task probe is not started twice on a cold Settings open.
             IsVisibleChanged += async (_, _) =>

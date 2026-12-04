@@ -93,6 +93,7 @@ public partial class DiagnosticsWindow : Window
             _loadCts?.Cancel();
             _loadCts?.Dispose();
             _loadCts = null;
+            DataContext = null;
         };
     }
 

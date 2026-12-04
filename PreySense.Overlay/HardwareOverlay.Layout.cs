@@ -155,8 +155,7 @@ public partial class HardwareOverlay
         lock (MeasureLock)
         {
             Graphics graphics = GetMeasureGraphics();
-            var format = StringFormat.GenericTypographic;
-            int DeviceWidth(string device) => (int)Math.Ceiling(graphics.MeasureString(device, _font!, 1000, format).Width);
+            int DeviceWidth(string device) => (int)Math.Ceiling(MeasureCachedTextWidth(graphics, device, _font!));
             int deviceWidth = _showHeaders ? Math.Max(DeviceWidth("CPU"), DeviceWidth("GPU")) : 0;
             if (_showHeaders && !verticalLayout && cells.Count > 0)
                 labelColW = deviceWidth;
@@ -168,7 +167,7 @@ public partial class HardwareOverlay
                 if (showMetricLabels)
                 {
                     string label = DescriptiveLabel(metric, isGpu);
-                    int labelWidth = (int)Math.Ceiling(graphics.MeasureString(label, _font!, 1000, format).Width);
+                    int labelWidth = (int)Math.Ceiling(MeasureCachedTextWidth(graphics, label, _font!));
                     labelColW = Math.Max(labelColW, labelWidth);
                 }
 

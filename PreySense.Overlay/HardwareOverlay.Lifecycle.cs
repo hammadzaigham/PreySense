@@ -143,6 +143,7 @@ public partial class HardwareOverlay
         _dragModeActive = false; _dragging = false; _fps?.Dispose(); _fps = null; ResetFpsDisplayState();
         _cachedFpsGlyphs?.Dispose(); _cachedFpsGlyphs = null; _cachedFpsValue = int.MinValue;
         _pendingPaintLayout = null;
+        _measuredTextWidths.Clear();
         _font?.Dispose(); _font = null; _rpmFont?.Dispose(); _rpmFont = null; _unitFont?.Dispose(); _unitFont = null;
         _fpsBold?.Dispose(); _fpsBold = null;
         _lastScale = 0f; base.Hide();

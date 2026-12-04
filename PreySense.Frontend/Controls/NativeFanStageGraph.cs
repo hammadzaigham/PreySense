@@ -18,6 +18,17 @@ public sealed class NativeFanStageGraph : FrameworkElement
     private const int LowTemperature = WpfFanCurveControl.MinCelsius;
     private const int HighTemperature = WpfFanCurveControl.MaxCelsius;
     private const int Radius = 4;
+    private static readonly Typeface CachedTypeface = new("Segoe UI");
+    private Pen? _cachedGridPen;
+    private Brush? _cachedGridBrush;
+    private Pen? _cachedActivePen;
+    private Brush? _cachedActiveBrush;
+    private Pen? _cachedSelectPen;
+    private Pen? _cachedHoverPen;
+    private Brush? _cachedAccentBrush;
+    private Pen? _cachedCurvePen;
+    private Pen? _cachedFactoryPen;
+    private Brush? _cachedFactoryBrush;
     private IReadOnlyList<NativeFanPlotPoint> _stages = [];
     private IReadOnlyList<NativeFanPlotPoint> _factory = [];
     private (NativeFanPlotPoint Point, bool Gpu, Point Origin)? _drag;
@@ -98,12 +109,49 @@ public sealed class NativeFanStageGraph : FrameworkElement
         base.OnRender(dc);
         dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
         var plot = Plot;
+        double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
         var label = (Brush)FindResource("TextSecondaryBrush");
-        var grid = new Pen((Brush)FindResource("SeparatorBrush"), 1);
+        var separator = (Brush)FindResource("SeparatorBrush");
+        var textPrimary = (Brush)FindResource("TextPrimaryBrush");
+        var accent = CpuBrush;
+        if (!ReferenceEquals(separator, _cachedGridBrush) || _cachedGridPen is null)
+        {
+            _cachedGridBrush = separator;
+            _cachedGridPen = new Pen(separator, 1);
+            if (_cachedGridPen.CanFreeze) _cachedGridPen.Freeze();
+        }
+        if (!ReferenceEquals(textPrimary, _cachedActiveBrush) || _cachedActivePen is null)
+        {
+            _cachedActiveBrush = textPrimary;
+            _cachedActivePen = new Pen(textPrimary, 1);
+            if (_cachedActivePen.CanFreeze) _cachedActivePen.Freeze();
+        }
+        if (!ReferenceEquals(accent, _cachedAccentBrush) || _cachedSelectPen is null)
+        {
+            _cachedAccentBrush = accent;
+            _cachedSelectPen = new Pen(accent, 1.5);
+            _cachedHoverPen = new Pen(accent, 1);
+            _cachedCurvePen = new Pen(accent, 2.5) { LineJoin = PenLineJoin.Round };
+            if (_cachedSelectPen.CanFreeze) _cachedSelectPen.Freeze();
+            if (_cachedHoverPen.CanFreeze) _cachedHoverPen.Freeze();
+            if (_cachedCurvePen.CanFreeze) _cachedCurvePen.Freeze();
+        }
+        if (!ReferenceEquals(label, _cachedFactoryBrush) || _cachedFactoryPen is null)
+        {
+            _cachedFactoryBrush = label;
+            _cachedFactoryPen = new Pen(label, 1.5)
+            {
+                LineJoin = PenLineJoin.Round,
+                DashCap = PenLineCap.Flat,
+                DashStyle = DashStyles.Dash
+            };
+            if (_cachedFactoryPen.CanFreeze) _cachedFactoryPen.Freeze();
+        }
+        var grid = _cachedGridPen;
         void DrawLabel(string text, double x, double y, bool centered = false)
         {
             var formatted = new FormattedText(text, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
-                new Typeface("Segoe UI"), 10.5, label, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+                CachedTypeface, 10.5, label, pixelsPerDip);
             dc.DrawText(formatted, new Point(centered ? x - formatted.Width / 2 : x, y));
         }
         for (int i = 0; i <= 10; i++)
@@ -114,7 +162,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
             if (i == 10) rpm = MaximumRpm;
             dc.DrawLine(grid, new Point(plot.Left, y), new Point(plot.Right, y));
             var formatted = new FormattedText(rpm.ToString("N0", CultureInfo.CurrentUICulture), CultureInfo.CurrentUICulture,
-                FlowDirection.LeftToRight, new Typeface("Segoe UI"), 10.5, label, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+                FlowDirection.LeftToRight, CachedTypeface, 10.5, label, pixelsPerDip);
             dc.DrawText(formatted, new Point(Math.Max(0, plot.Left - formatted.Width - 6), y - formatted.Height / 2));
         }
         for (int temp = LowTemperature; temp <= HighTemperature; temp += 10)
@@ -126,8 +174,8 @@ public sealed class NativeFanStageGraph : FrameworkElement
 
         int clipPad = Radius + 10;
         dc.PushClip(new RectangleGeometry(new Rect(plot.X - clipPad, plot.Y - clipPad, plot.Width + clipPad * 2, plot.Height + clipPad * 2)));
-        DrawCurve(_factory, (Brush)FindResource("TextSecondaryBrush"), IsGpu, true);
-        DrawCurve(_stages, CpuBrush, IsGpu, false);
+        DrawCurve(_factory, IsGpu, true);
+        DrawCurve(_stages, IsGpu, false);
         foreach (var point in _stages)
         {
             if (point.Stage < 0 || !IsPlottable(point, IsGpu)) continue;
@@ -137,9 +185,9 @@ public sealed class NativeFanStageGraph : FrameworkElement
             {
                 double r = selected ? Radius + 1.5 : Radius + 0.5;
                 if (point.Stage == _activeStage)
-                    dc.DrawEllipse(null, new Pen((Brush)FindResource("TextPrimaryBrush"), 1), position, r + 4.5, r + 4.5);
+                    dc.DrawEllipse(null, _cachedActivePen, position, r + 4.5, r + 4.5);
                 if (selected || point.Stage == _hoverStage)
-                    dc.DrawEllipse(null, new Pen(CpuBrush, selected ? 1.5 : 1), position, r + 2.5, r + 2.5);
+                    dc.DrawEllipse(null, selected ? _cachedSelectPen : _cachedHoverPen, position, r + 2.5, r + 2.5);
                 var diamond = new StreamGeometry();
                 using (var ctx = diamond.Open())
                 {
@@ -149,16 +197,16 @@ public sealed class NativeFanStageGraph : FrameworkElement
                     ctx.LineTo(new Point(position.X - r, position.Y), isStroked: false, isSmoothJoin: false);
                 }
                 diamond.Freeze();
-                dc.DrawGeometry(CpuBrush, null, diamond);
+                dc.DrawGeometry(accent, null, diamond);
             }
             else
             {
                 if (point.Stage == _activeStage)
-                    dc.DrawEllipse(null, new Pen((Brush)FindResource("TextPrimaryBrush"), 1), position, Radius + 5, Radius + 5);
+                    dc.DrawEllipse(null, _cachedActivePen, position, Radius + 5, Radius + 5);
                 int radius = selected ? Radius + 1 : Radius;
                 if (selected || point.Stage == _hoverStage)
-                    dc.DrawEllipse(null, new Pen(CpuBrush, selected ? 1.5 : 1), position, radius + 2.5, radius + 2.5);
-                dc.DrawEllipse(CpuBrush, null, position, radius, radius);
+                    dc.DrawEllipse(null, selected ? _cachedSelectPen : _cachedHoverPen, position, radius + 2.5, radius + 2.5);
+                dc.DrawEllipse(accent, null, position, radius, radius);
             }
         }
         dc.Pop();
@@ -170,18 +218,16 @@ public sealed class NativeFanStageGraph : FrameworkElement
             string readout = FormatPointReadout(selectedPoint, IsGpu, rpm);
             WpfFanCurveControl.DrawPointReadout(dc, plot, HandlePosition(selectedPoint, IsGpu),
                 readout, grid,
-                VisualTreeHelper.GetDpi(this).PixelsPerDip,
-                (Brush)FindResource("TextPrimaryBrush"), (Brush)FindResource("ElevatedCardBgBrush"));
+                pixelsPerDip,
+                textPrimary, (Brush)FindResource("ElevatedCardBgBrush"));
         }
 
-        void DrawCurve(IReadOnlyList<NativeFanPlotPoint> points, Brush brush, bool gpu, bool factory)
+        void DrawCurve(IReadOnlyList<NativeFanPlotPoint> points, bool gpu, bool factory)
         {
             if (points.Count == 0) return;
-            var pen = new Pen(brush, factory ? 1.5 : 2.5) { LineJoin = PenLineJoin.Round };
+            var pen = factory ? _cachedFactoryPen! : _cachedCurvePen!;
             if (factory)
             {
-                pen.DashCap = PenLineCap.Flat;
-                pen.DashStyle = DashStyles.Dash;
                 dc.PushOpacity(.55);
             }
             var previous = Position(points[0], gpu);

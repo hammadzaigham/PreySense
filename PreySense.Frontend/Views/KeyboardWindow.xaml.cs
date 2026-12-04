@@ -425,6 +425,7 @@ namespace PreySense.Frontend.Views
                 return;
             _boundVm.PropertyChanged -= OnLightingVmPropertyChanged;
             _boundVm = null;
+            DataContext = null;
         }
 
         private void OnLightingVmPropertyChanged(object? sender, PropertyChangedEventArgs e)

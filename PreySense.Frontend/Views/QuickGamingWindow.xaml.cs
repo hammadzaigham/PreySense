@@ -104,7 +104,7 @@ public partial class QuickGamingWindow : Window
         {
             _viewModel.GameProfiles.CollectionChanged += GameProfiles_CollectionChanged;
             _viewModel.GameFavoriteChanged += OnGameFavoriteChanged;
-            _viewModel.GameLastPlayedChanged += RefreshLibrary;
+            _viewModel.GameLastPlayedChanged += RebuildLauncherCards;
             RebuildLauncherCards();
             InitializeLauncherController();
         }
@@ -187,10 +187,11 @@ public partial class QuickGamingWindow : Window
         {
             _viewModel.GameProfiles.CollectionChanged -= GameProfiles_CollectionChanged;
             _viewModel.GameFavoriteChanged -= OnGameFavoriteChanged;
-            _viewModel.GameLastPlayedChanged -= RefreshLibrary;
+            _viewModel.GameLastPlayedChanged -= RebuildLauncherCards;
         }
         GameRows.ItemsSource = null;
         _allCards = [];
+        DataContext = null;
         base.OnClosed(e);
     }
 
@@ -287,7 +288,9 @@ public partial class QuickGamingWindow : Window
 
     private void RebuildLauncherCards()
     {
-        _allCards = _viewModel.GameProfiles.Select(profile => new GameCardItem(profile)).ToArray();
+        _allCards = GameCardItem.OrderBy(
+            _viewModel.GameProfiles.Select(profile => new GameCardItem(profile)),
+            GameLibrarySort.LastPlayed).ToArray();
         RefreshLibrary();
     }
 
@@ -342,7 +345,7 @@ public partial class QuickGamingWindow : Window
         IEnumerable<GameCardItem> filtered = string.IsNullOrEmpty(query)
             ? _allCards
             : _allCards.Where(card => CultureInfo.CurrentUICulture.CompareInfo.IndexOf(card.DisplayName, query, CompareOptions.IgnoreCase) >= 0);
-        var cards = GameCardItem.OrderBy(filtered, GameLibrarySort.LastPlayed).Chunk(3).ToArray();
+        var cards = filtered.Chunk(3).ToArray();
         LauncherViewport.SetRowCount(cards.Length);
         GameRows.ItemsSource = cards;
         GameRows.Visibility = cards.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -415,12 +418,17 @@ public partial class QuickGamingWindow : Window
         if (sender is not FrameworkElement { DataContext: GameCardItem card })
             return;
 
-        using var _ = AutoHideScope.Enter();
+        var scope = AutoHideScope.Enter();
         var configWindow = new GameConfigWindow(_viewModel, card.Profile)
         {
             Owner = this
         };
         configWindow.ArtworkRefreshed += card.SetArtwork;
+        configWindow.Closed += (_, _) =>
+        {
+            configWindow.ArtworkRefreshed -= card.SetArtwork;
+            scope.Dispose();
+        };
         configWindow.Show();
     }
 

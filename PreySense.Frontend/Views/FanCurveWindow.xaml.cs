@@ -91,6 +91,7 @@ public partial class FanCurveWindow : Window
                 _subscribedVm.PropertyChanged -= OnVmPropertyChanged;
                 _subscribedVm = null;
             }
+            DataContext = null;
         };
         Curve.Edited += (_, _) => OnCurveEdited();
         Curve.SelectionChanged += (_, _) => UpdateEditor();

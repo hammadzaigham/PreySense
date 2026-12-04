@@ -79,6 +79,7 @@ public partial class GamesWindow : Window
             DetachViewModel();
             _artworkLoader.Dispose();
             _artworkService.Dispose();
+            DataContext = null;
         };
     }
 

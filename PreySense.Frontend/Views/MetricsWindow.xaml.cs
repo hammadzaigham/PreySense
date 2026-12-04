@@ -75,6 +75,7 @@ public partial class MetricsWindow : Window
             _settingsWorker.StopAsync(drainPending: true).GetAwaiter().GetResult();
             try { ConfigurationService.Instance.Flush(); }
             catch (Exception ex) { AppLogger.Error($"Metrics overlay settings flush failed: {ex}"); }
+            DataContext = null;
         };
     }
 

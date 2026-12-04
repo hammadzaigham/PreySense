@@ -42,6 +42,7 @@ namespace PreySense.Frontend.Views
                 if (DataContext is MainViewModel vm)
                     vm.PropertyChanged -= OnTuningVmPropertyChanged;
                 DropdownCpuBoost.SelectionChanged -= CpuBoostDropdown_Changed;
+                DataContext = null;
             };
         }
 
