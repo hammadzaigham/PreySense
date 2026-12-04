@@ -108,12 +108,13 @@ PreySense detects the laptop model, BIOS and EC versions, hardware interfaces an
 
 | Model / capability | Support |
 | --- | --- |
-| **PHN16S-71 — ZBJ-KQ EC 1.08** | Primary development platform; absolute Software and Firmware fan control and direct EC paths verified on matching hardware. |
-| **PHN16-71 — ZGRJ EC 1.05** | Firmware Custom and Advanced Stage Editor for the 11-stage layout, plus Software Custom with separate CPU and GPU RPM targets. Both fans accept zero-RPM targets. ACTP offers 230 W and 330 W with inlet-aware verification. |
-| **PH16-73 — ZPC EC 1.05** | Factory-qualified Firmware Custom, 11-stage Advanced Stage Editor and native absolute-RPM Software Custom. A nonzero lead-in uses a spare normal feedback stage and Stage 10 keeps its Custom ceiling. ACTP offers 180 W, 230 W and 330 W with inlet-aware verification. Fan write, restart and ACTP behavior are firmware-derived and simulator-tested. |
-| **Other Predator and Nitro models** | Capability-based support for compatible WMI, lighting, power and display interfaces. Full support is not assumed. |
+| **PHN16S-71 — ZBJ-KQ EC 1.08** | Primary development platform; Firmware Custom, Software Hybrid (direct EC `0x0549`/`0x054A` + `0x0AF0..0x0AF2` cached staging), absolute/zero RPM, Advanced Stage Editor, and ACTP (`180/230/330 W`) verified on matching hardware. |
+| **PHN16-73 — Macan_ARX EC 1.08** | Physically verified Firmware Custom (`12x11` across 4 cooling groups), Software Hybrid with direct EC boost (`0x0549`/`0x054A` + `0x0AF0..0x0AF2`), absolute/zero RPM, Advanced Stage Editor, and ACTP (`230/330 W`). |
+| **PHN16-71 — ZGRJ EC 1.05** | Firmware Custom and Advanced Stage Editor for the `11x10` layout, plus native-table Software Custom with separate CPU and GPU RPM targets. |
+| **PH16-73 — ZPC EC 1.05** | Factory-qualified Firmware Custom, `11x11` Advanced Stage Editor, and native-table Software Custom in Turbo; direct EC boost and non-Turbo slots remain gated pending physical validation. |
+| **Other Predator and Nitro models** | Capability-based support for compatible WMI, lighting, power, ACTP, and display interfaces. Full support is not assumed. |
 
-See the [community compatibility matrix](docs/hardware_wmi_and_services.md#community-compatibility-matrix) for detailed model reports and limitations.
+See the [hardware compatibility matrix](docs/hardware/compatibility-matrix.md) and [community compatibility notes](docs/hardware_wmi_and_services.md#community-compatibility-matrix) for detailed model coverage, firmware hashes, and remaining blockers.
 
 ### Fan control by capability
 

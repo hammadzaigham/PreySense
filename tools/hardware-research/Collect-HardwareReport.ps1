@@ -2315,9 +2315,27 @@ public static class PreySenseEcProbe
                 ReadXramByte(h, idxPort, datPort, 0x05F2, out extra[3]) &&
                 ReadXramByte(h, idxPort, datPort, 0x0A0A, out extra[4]) &&
                 ReadXramByte(h, idxPort, datPort, 0x0561, out extra[5]);
+            byte[] cf = new byte[14];
+            bool hasCrossFamily =
+                ReadXramByte(h, idxPort, datPort, 0x016F, out cf[0]) &&
+                ReadXramByte(h, idxPort, datPort, 0x0549, out cf[1]) &&
+                ReadXramByte(h, idxPort, datPort, 0x054A, out cf[2]) &&
+                ReadXramByte(h, idxPort, datPort, 0x0563, out cf[3]) &&
+                ReadXramByte(h, idxPort, datPort, 0x0564, out cf[4]) &&
+                ReadXramByte(h, idxPort, datPort, 0x0AF0, out cf[5]) &&
+                ReadXramByte(h, idxPort, datPort, 0x0AF1, out cf[6]) &&
+                ReadXramByte(h, idxPort, datPort, 0x0AF2, out cf[7]) &&
+                ReadXramByte(h, idxPort, datPort, 0x0558, out cf[8]) &&
+                ReadXramByte(h, idxPort, datPort, 0x0559, out cf[9]) &&
+                ReadXramByte(h, idxPort, datPort, 0x056D, out cf[10]) &&
+                ReadXramByte(h, idxPort, datPort, 0x05DE, out cf[11]) &&
+                ReadXramByte(h, idxPort, datPort, 0x05DF, out cf[12]) &&
+                ReadXramByte(h, idxPort, datPort, 0x0B4D, out cf[13]);
             detail = string.Format("ITE EC2I 0x{0:X2}/0x{1:X2} ChipID=0x{2:X4}", idxPort, datPort, chipId) +
                 (hasBacklight ? string.Format(" KBD(0x0548=0x{0:X2},step={1},pwm={2}%,to={3}s,rem={4}s,0x0561=0x{5:X2})",
-                    extra[0], extra[1], extra[2], extra[3], extra[4], extra[5]) : "");
+                    extra[0], extra[1], extra[2], extra[3], extra[4], extra[5]) : "") +
+                (hasCrossFamily ? string.Format(" CF(slot={0},EFN={1}/{2},0x0563=0x{3:X2},0x0564=0x{4:X2},0x0AF0..2={5:X2}/{6}/{7},CTMP={8},GTMP={9},ACTP=0x{10:X2},0x05DE={11},EUBC=0x{12:X2})",
+                    cf[0], cf[1], cf[2], cf[3], cf[4], cf[5], cf[6], cf[7], cf[8], cf[9], cf[10], cf[11] | (cf[12] << 8), cf[13]) : "");
             return true;
         }
         finally
