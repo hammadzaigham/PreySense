@@ -4,6 +4,7 @@ using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.ExceptionServices;
+using System.Security.AccessControl;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -386,10 +387,12 @@ public class UpdateCheckServiceTests
 
     [TestMethod]
 
-    [DataRow(false, 1)]
-    [DataRow(true, 0)]
-    public async Task PortableReplaceScript_VerifiesDigestAndPreservesConfiguration(
-        bool launchable, int expectedExitCode)
+    [DataRow(false, false, false, 1)] // Digest mismatch before replacement.
+    [DataRow(false, true, false, 1)] // Verified payload fails to launch, requiring rollback.
+    [DataRow(true, true, false, 0)]
+    [DataRow(true, true, true, 0)]
+    public async Task PortableReplaceScript_PreservesExecutablePermissionsAndConfiguration(
+        bool launchable, bool correctDigest, bool protectTargetDacl, int expectedExitCode)
     {
         string staging = Directory.CreateTempSubdirectory("PreySense-updater-test-").FullName;
         try
@@ -400,17 +403,28 @@ public class UpdateCheckServiceTests
             string config = Path.Combine(staging, "preysense.json");
             byte[] original = File.ReadAllBytes(Path.Combine(Environment.SystemDirectory, "hostname.exe"));
             File.WriteAllBytes(target, original);
+            var targetInfo = new FileInfo(target);
+            if (protectTargetDacl)
+            {
+                var access = targetInfo.GetAccessControl(AccessControlSections.Access);
+                access.SetAccessRuleProtection(isProtected: true, preserveInheritance: true);
+                targetInfo.SetAccessControl(access);
+            }
+            string originalDacl = targetInfo.GetAccessControl(AccessControlSections.Access)
+                .GetSecurityDescriptorSddlForm(AccessControlSections.Access);
             byte[] payload = launchable
                 ? File.ReadAllBytes(Path.Combine(Environment.SystemDirectory, "whoami.exe"))
                 : Encoding.UTF8.GetBytes("Intentionally invalid portable executable");
             File.WriteAllBytes(source, payload);
             File.WriteAllText(config, """{"SchemaVersion":3}""");
-            File.WriteAllText(script, UpdateCheckService.BuildPortableReplaceScript(int.MaxValue, source, target, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(launchable ? payload : original))), Encoding.UTF8);
+            string digest = Convert.ToHexString(SHA256.HashData(correctDigest ? payload : original));
+            File.WriteAllText(script, UpdateCheckService.BuildPortableReplaceScript(int.MaxValue, source, target, digest), Encoding.UTF8);
 
             var startInfo = new ProcessStartInfo(
                 Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
             {
                 CreateNoWindow = true,
+                RedirectStandardError = true,
                 UseShellExecute = false
             };
             startInfo.ArgumentList.Add("-NoProfile");
@@ -420,11 +434,15 @@ public class UpdateCheckServiceTests
             startInfo.ArgumentList.Add(script);
             using var helper = Process.Start(startInfo)!;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            Task<string> helperErrors = helper.StandardError.ReadToEndAsync();
             await helper.WaitForExitAsync(timeout.Token);
 
-            Assert.AreEqual(expectedExitCode, helper.ExitCode);
+            string errors = await helperErrors;
+            Assert.AreEqual(expectedExitCode, helper.ExitCode, errors);
             bool installed = expectedExitCode == 0;
-            CollectionAssert.AreEqual(installed ? payload : original, File.ReadAllBytes(target));
+            CollectionAssert.AreEqual(installed ? payload : original, File.ReadAllBytes(target), errors);
+            Assert.AreEqual(originalDacl, targetInfo.GetAccessControl(AccessControlSections.Access)
+                .GetSecurityDescriptorSddlForm(AccessControlSections.Access));
             Assert.AreEqual("""{"SchemaVersion":3}""", File.ReadAllText(config));
             Assert.AreEqual(!installed, File.Exists(source));
             Assert.IsFalse(Directory.EnumerateFiles(staging, "*.update*").Any());

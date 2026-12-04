@@ -905,7 +905,11 @@ $directory = Join-Path ([IO.Path]::GetDirectoryName($target)) ('.preysense-updat
 $staged = Join-Path $directory 'candidate.exe'
 $rollback = $staged + '.rollback'
 $verified = $null
+$originalAccess = $null
+$accessSection = [Security.AccessControl.AccessControlSections]::Access
 try {{
+    # ReplaceFile can carry the private staging ACL onto the installed executable.
+    $originalAccess = [IO.File]::GetAccessControl($target, $accessSection).GetSecurityDescriptorSddlForm($accessSection)
     $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $acl = New-Object Security.AccessControl.DirectorySecurity
     $acl.SetAccessRuleProtection($true, $false)
@@ -930,6 +934,9 @@ try {{
         try {{ $actual = [BitConverter]::ToString($sha.ComputeHash($installed)).Replace('-', '') }}
         finally {{ $sha.Dispose() }}
         if ($actual -ne $expected) {{ throw 'Installed update checksum verification failed.' }}
+        $installedAccess = New-Object Security.AccessControl.FileSecurity
+        $installedAccess.SetSecurityDescriptorSddlForm($originalAccess, $accessSection)
+        [IO.File]::SetAccessControl($target, $installedAccess)
         Start-Process -FilePath $target -WorkingDirectory ([IO.Path]::GetDirectoryName($target))
     }} finally {{ $installed.Dispose() }}
     Remove-Item -LiteralPath $rollback -Force -ErrorAction SilentlyContinue
@@ -937,7 +944,12 @@ try {{
 }} catch {{
     $failure = $_.Exception.Message
     try {{
-        if ([IO.File]::Exists($rollback)) {{ [IO.File]::Replace($rollback, $target, $null) }}
+        if ([IO.File]::Exists($rollback)) {{
+            [IO.File]::Replace($rollback, $target, [NullString]::Value)
+            $restoredAccess = New-Object Security.AccessControl.FileSecurity
+            $restoredAccess.SetSecurityDescriptorSddlForm($originalAccess, $accessSection)
+            [IO.File]::SetAccessControl($target, $restoredAccess)
+        }}
         Start-Process -FilePath $target -WorkingDirectory ([IO.Path]::GetDirectoryName($target))
     }} catch {{ $failure += [Environment]::NewLine + $_.Exception.Message }}
     {reportError}
