@@ -730,6 +730,8 @@ namespace PreySense.Frontend.Services
 
 
 
+        public void ReleaseGpuResources() => NvidiaGpuControl.Shared.ReleaseResources();
+
         public void Dispose()
         {
             if (_lightingEngine.IsValueCreated)

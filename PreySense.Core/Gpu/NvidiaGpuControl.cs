@@ -180,9 +180,21 @@ namespace PreySense.Gpu
             }
         }
 
+        private readonly object _resourceLock = new();
+
+        public void ReleaseResources()
+        {
+            lock (_resourceLock)
+            {
+                Volatile.Write(ref _internalGpu, null);
+                NvmlHelper.Shutdown();
+                NvapiThermal.Reset();
+            }
+        }
+
         public void Dispose()
         {
-            Volatile.Write(ref _internalGpu, null);
+            ReleaseResources();
         }
 
         private static readonly HashSet<string> _systemProcessNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -299,7 +311,7 @@ namespace PreySense.Gpu
             // DEVICE_POWER_STATE: 1=D0, 2..4=D1..D3. 0 (Unspecified) is normalized to null by DeviceHelper.
             if (displayPower != 1)
             {
-                NvmlHelper.Shutdown();
+                ReleaseResources();
                 return new Metrics(
                     false, null, null, null, null, null, null, null, null,
                     SensorSupply: displayPower is >= 2 and <= 4
@@ -315,15 +327,15 @@ namespace PreySense.Gpu
                 state = GetGpuState(out performanceState);
             if (state != GpuState.Active)
             {
-                NvmlHelper.Shutdown();
+                ReleaseResources();
                 return new Metrics(
                     false, null, null, null, null, null, null, null, null,
                     SensorSupply: state == GpuState.Asleep ? GpuSensorSupply.ConfirmedAsleep : GpuSensorSupply.Unknown);
             }
-            // Idle P-state with no other client: skip all sensor reads and release NVML so RTD3 can sleep.
+            // Idle P-state with no other client: skip all sensor reads and release NVML/NVAPI so RTD3 and Optimus can sleep.
             if (IsIdlePerformanceState(performanceState) && !HasUserGpuClient())
             {
-                NvmlHelper.Shutdown();
+                ReleaseResources();
                 return new Metrics(
                     false, null, null, null, null, null, null, null, null,
                     SensorSupply: GpuSensorSupply.IdleSuppressed);

@@ -311,6 +311,12 @@ public partial class MainViewModel
         {
             _quickTuningEdits = new();
             _quickTuningBoostPolicyMayHaveChanged = false;
+            MarkGameSessionExitedForDisplayTransition();
+            if (_hw is ProductionHardwareService)
+            {
+                try { await Task.Run(ReleaseNativeGpuResources); }
+                catch { }
+            }
             await RunOnDispatcherAsync(() => GameModeStatus = "");
         }
         return restored;
@@ -354,7 +360,7 @@ public partial class MainViewModel
                         snapshot.CpuTauSeconds,
                         ApplyCpuLimits: true,
                         GpuPowerCapWatts: snapshot.GpuPowerLimitWatts,
-                        ManageGpuPowerCap: true);
+                        ManageGpuPowerCap: snapshot.GpuPowerLimitWatts.HasValue || _ownedGpuPowerCap is not null);
                     var result = await Task.Run(() => ExecuteRequestedTuning(request), cancellationToken);
                     if (!result.Success)
                         throw new InvalidOperationException(result.Status);

@@ -129,7 +129,7 @@ public partial class MainViewModel
             return new(false, "Could not switch Acer mode.");
         return ExecuteRequestedTuning(new(mode,
             profile.CpuPl1Watts ?? 0, profile.CpuPl2Watts ?? 0, profile.TauSeconds ?? 0,
-            ApplyCpuLimits: applyCpuLimits, GpuPowerCapWatts: gpuPowerCap, ManageGpuPowerCap: true));
+            ApplyCpuLimits: applyCpuLimits, GpuPowerCapWatts: gpuPowerCap, ManageGpuPowerCap: gpuPowerCap.HasValue));
     }
 
     internal DriverTuningResult RestoreSavedPowerMode(byte mode)

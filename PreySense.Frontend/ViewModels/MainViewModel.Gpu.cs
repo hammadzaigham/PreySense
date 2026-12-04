@@ -757,11 +757,6 @@ namespace PreySense.Frontend.ViewModels
                         DiagnosticMessage = "iGPU Only requires a working NVIDIA Advanced Optimus connection.";
                         return;
                     }
-                    if (await Task.Run(_hw.HasDdsBlockers))
-                    {
-                        DiagnosticMessage = "Close apps blocking the GPU switch, then try again.";
-                        return;
-                    }
                     if (_hw is ProductionHardwareService || GpuChangeRequestConfirmer is not null)
                     {
                         processSnapshot = await Task.Run(DetectActiveNvidiaGpuProcesses);
@@ -783,6 +778,14 @@ namespace PreySense.Frontend.ViewModels
 
                 using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
 
+                current = await Task.Run(() => ReadGpuDisplayState(passive: false));
+                if (current.biosDiscrete || current.nvidiaDisabled != false || !HasKnownDdsSelection(current.dds))
+                {
+                    ApplyGpuDisplayState(current.biosDiscrete, current.dds, current.nvidiaDisabled);
+                    DiagnosticMessage = "iGPU Only requires a working NVIDIA Advanced Optimus connection.";
+                    return;
+                }
+
                 System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
                 if (System.Windows.Application.Current is App app &&
                     ReferenceEquals(_dispatcher, app.Dispatcher) &&
@@ -790,7 +793,6 @@ namespace PreySense.Frontend.ViewModels
                 {
                     await _dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
                 }
-                if (_hw is ProductionHardwareService) await Task.Run(NvmlHelper.Shutdown);
                 if (current.dds?.Matches(DdsDisplayMode.Optimus) != true)
                 {
                     var (success, message) = await Task.Run(() => _hw.SetDdsMode(DdsDisplayMode.Optimus));
@@ -813,6 +815,8 @@ namespace PreySense.Frontend.ViewModels
                         return;
                     }
                 }
+                if (_hw is ProductionHardwareService)
+                    await Task.Run(ReleaseNativeGpuResources);
                 if (!await Task.Run(() => _hw.SetNvidiaDisplayEnabled(false)) ||
                     !await WaitForNvidiaDisplayStateAsync(disabled: true))
                 {
@@ -825,11 +829,26 @@ namespace PreySense.Frontend.ViewModels
             catch (Exception ex) { DiagnosticMessage = $"GPU mode error: {ex.Message}"; }
             finally
             {
+                if (_hw is ProductionHardwareService)
+                {
+                    try { NvidiaDdsService.Instance.Dispose(); }
+                    catch { }
+                }
                 System.Windows.Media.RenderOptions.ProcessRenderMode = previousRenderMode;
                 IsBusy = false;
                 System.Threading.Volatile.Write(ref _gpuSwitchInProgress, 0);
                 NotifyGpuCapabilitiesChanged();
             }
+        }
+
+        private void ReleaseNativeGpuResources()
+        {
+            if (_hw is not ProductionHardwareService prod) return;
+            using var lease = PreySense.Core.Services.HardwareOperationGate.TryEnterTelemetry(timeoutMs: 2000);
+            try { prod.ReleaseGpuResources(); } catch { }
+            try { NvmlHelper.Shutdown(); } catch { }
+            try { NvapiThermal.Reset(); } catch { }
+            try { NvidiaDdsService.Instance.Dispose(); } catch { }
         }
 
         private async Task<bool> WaitForNvidiaDisplayStateAsync(bool disabled)

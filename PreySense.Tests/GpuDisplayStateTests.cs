@@ -465,4 +465,80 @@ public class GpuDisplayStateTests
         }
     }
 
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task IgpuOnly_ReleasesHardwareGateDuringConfirmationAndRevalidatesStateAfter()
+    {
+        var hardware = new BlockerDuringConfirmationDds(new(true, true, DdsActiveMux.dGPU, 0, 0));
+        var vm = CreateDdsViewModel(hardware);
+        vm.NvidiaDisplayDisabled = false;
+        bool gateAvailableDuringDialog = false;
+
+        vm.GpuChangeRequestConfirmer = _ =>
+        {
+            using var telemetryLease = HardwareOperationGate.TryEnterTelemetry();
+            gateAvailableDuringDialog = telemetryLease != null;
+            // Simulate NVIDIA becoming disabled or unavailable while the user is reading the prompt.
+            hardware.NvidiaDisabled = true;
+            return true;
+        };
+
+        await vm.SetGpuMuxModeAsync("igpu");
+
+        Assert.IsTrue(gateAvailableDuringDialog, "HardwareOperationGate must be released while confirmation dialog is open.");
+        Assert.IsTrue(vm.IsGpuIgpuOnlyActive);
+        Assert.IsEmpty(hardware.Changes, "Re-validation after confirmation must abort before switching or disabling NVIDIA.");
+        Assert.Contains("Advanced Optimus", vm.DiagnosticMessage);
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public async Task IgpuOnly_CancellationLeavesStateConsistentWithoutDisablingNvidia()
+    {
+        var hardware = new BlockerDuringConfirmationDds(new(true, true, DdsActiveMux.dGPU, 0, 0));
+        var vm = CreateDdsViewModel(hardware);
+        vm.NvidiaDisplayDisabled = false;
+        vm.GpuChangeRequestConfirmer = _ => false;
+
+        await vm.SetGpuMuxModeAsync("igpu");
+
+        Assert.IsFalse(vm.IsGpuIgpuOnlyActive);
+        Assert.IsFalse(hardware.NvidiaDisabled ?? true);
+        Assert.IsEmpty(hardware.Changes);
+        Assert.IsFalse(vm.IsBusy);
+    }
+
+    [TestMethod]
+    public void NvapiThermal_Reset_And_NvidiaGpuControl_ReleaseResources_AreIdempotent()
+    {
+        NvapiThermal.Reset();
+        NvapiThermal.Reset();
+        NvidiaGpuControl.Shared.ReleaseResources();
+        NvidiaGpuControl.Shared.ReleaseResources();
+        Assert.IsFalse(NvidiaGpuControl.Shared.IsValid);
+    }
+
+    private sealed class BlockerDuringConfirmationDds(DdsStatus status) : MockHardwareService, IHardwareService
+    {
+        public bool? NvidiaDisabled = false;
+        public bool Blockers = false;
+        public List<string> Changes { get; } = new();
+        public bool? ReadNvidiaDisplayDisabled() => NvidiaDisabled;
+        public bool SetNvidiaDisplayEnabled(bool enabled)
+        {
+            Changes.Add(enabled ? "Enable" : "Disable");
+            NvidiaDisabled = !enabled;
+            return true;
+        }
+        public new DdsStatus? GetDdsStatus() => status;
+        public new bool HasDdsBlockers() => Blockers;
+        public new (bool Success, string Message) SetDdsMode(DdsDisplayMode mode)
+        {
+            Changes.Add(mode.ToString());
+            status = new(true, mode == DdsDisplayMode.Automatic,
+                mode == DdsDisplayMode.NvidiaGpuOnly ? DdsActiveMux.dGPU : DdsActiveMux.Optimus, 0, 0);
+            return (true, "applied");
+        }
+    }
+
 }

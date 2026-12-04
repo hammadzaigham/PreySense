@@ -52,6 +52,49 @@ namespace PreySense.Frontend.ViewModels
             ApplyRefreshRateOptions(supportedRates, hwRate);
         }
 
+        private int _awaitingDisplayReturnAfterGameExit;
+        private long _gameExitTransitionStartTicks;
+        private static readonly long PostGameExitSafetyCeilingTicks = System.Diagnostics.Stopwatch.Frequency * 15;
+
+        internal void MarkGameSessionExitedForDisplayTransition()
+        {
+            Volatile.Write(ref _gameExitTransitionStartTicks, System.Diagnostics.Stopwatch.GetTimestamp());
+            Volatile.Write(ref _awaitingDisplayReturnAfterGameExit, 1);
+        }
+
+        private bool ShouldDeferDdsProbeDuringGameExit(bool biosDiscrete, bool? nvidiaDisabled)
+        {
+            if (Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) == 0)
+                return false;
+
+            if (biosDiscrete || nvidiaDisabled == true || _exclusiveGameSession.IsActive)
+            {
+                Volatile.Write(ref _awaitingDisplayReturnAfterGameExit, 0);
+                return false;
+            }
+
+            int? powerState = _hw.GetNvidiaDisplayPowerState();
+            string? primaryGpu = PreySense.Helpers.DisplayManager.GetPrimaryDisplayGpuName();
+            bool primaryIsNvidia = !string.IsNullOrEmpty(primaryGpu) &&
+                                   primaryGpu.Contains("NVIDIA", StringComparison.OrdinalIgnoreCase);
+
+            // Display has returned to iGPU (dGPU sleeping in D2-D3 or primary display switched off NVIDIA).
+            if (powerState is >= 2 and <= 4 || (!string.IsNullOrEmpty(primaryGpu) && !primaryIsNvidia))
+            {
+                Volatile.Write(ref _awaitingDisplayReturnAfterGameExit, 0);
+                return false;
+            }
+
+            long startTicks = Volatile.Read(ref _gameExitTransitionStartTicks);
+            if (startTicks == 0 || System.Diagnostics.Stopwatch.GetTimestamp() - startTicks >= PostGameExitSafetyCeilingTicks)
+            {
+                Volatile.Write(ref _awaitingDisplayReturnAfterGameExit, 0);
+                return false;
+            }
+
+            return true;
+        }
+
         private void OnDisplaySettingsChanged(object? sender, EventArgs e)
         {
             if (_disposed) return;
@@ -59,7 +102,7 @@ namespace PreySense.Frontend.ViewModels
             TriggerDisplayStateRefresh();
         }
 
-        public void TriggerDisplayStateRefresh()
+        public void TriggerDisplayStateRefresh(int delayMs = 300)
         {
             if (_disposed) return;
             var lockObj = _displaySettingsDebounceLock ?? this;
@@ -74,7 +117,7 @@ namespace PreySense.Frontend.ViewModels
                 {
                     try
                     {
-                        await Task.Delay(300, token).ConfigureAwait(false);
+                        await Task.Delay(delayMs, token).ConfigureAwait(false);
                         if (token.IsCancellationRequested || _disposed) return;
                         await RefreshDisplayAndDdsStateAsync().ConfigureAwait(false);
                     }
@@ -99,10 +142,36 @@ namespace PreySense.Frontend.ViewModels
             if (_disposed || Volatile.Read(ref _gpuSwitchInProgress) != 0) return;
 
             int revision = Volatile.Read(ref _gpuDisplayRevision);
+            bool awaitingReturn = _hw is PreySense.Frontend.Services.ProductionHardwareService &&
+                                  Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0;
 
             var result = await Task.Run(() =>
             {
-                var (biosDiscrete, dds, nvidiaDisabled) = ReadGpuDisplayState(passive: true);
+                bool biosDiscrete = false;
+                DdsStatus? dds = _lastDdsStatus;
+                bool? nvidiaDisabled = NvidiaDisplayDisabled;
+                bool deferred = false;
+
+                if (awaitingReturn)
+                {
+                    try
+                    {
+                        biosDiscrete = _hw.IsBiosDiscreteGpuActive;
+                        nvidiaDisabled = _hw.ReadNvidiaDisplayDisabled();
+                    }
+                    catch { }
+
+                    deferred = ShouldDeferDdsProbeDuringGameExit(biosDiscrete, nvidiaDisabled);
+                }
+
+                if (!deferred)
+                {
+                    using var gpuLease = _hw is PreySense.Frontend.Services.ProductionHardwareService
+                        ? PreySense.Core.Services.HardwareOperationGate.TryEnterTelemetry()
+                        : null;
+                    if (_hw is not PreySense.Frontend.Services.ProductionHardwareService || gpuLease != null)
+                        (biosDiscrete, dds, nvidiaDisabled) = ReadGpuDisplayState(passive: true);
+                }
 
                 System.Collections.Generic.List<int>? supportedRates = null;
                 int currentRate = 0;
@@ -116,20 +185,24 @@ namespace PreySense.Frontend.ViewModels
                     AppLogger.Error($"Display refresh rate read failed: {ex.Message}");
                 }
 
-                return (biosDiscrete, dds, nvidiaDisabled, supportedRates, currentRate);
+                return (biosDiscrete, dds, nvidiaDisabled, supportedRates, currentRate, deferred);
             });
+
+            if (result.deferred && !_disposed)
+                TriggerDisplayStateRefresh(delayMs: 1000);
 
             if (_disposed || Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
                 revision != Volatile.Read(ref _gpuDisplayRevision))
                 return;
 
+            var displayResult = (result.biosDiscrete, result.dds, result.nvidiaDisabled, result.supportedRates, result.currentRate);
             if (_dispatcher == null || _dispatcher.CheckAccess())
             {
-                ApplyDisplayAndDdsState(result, revision);
+                ApplyDisplayAndDdsState(displayResult, revision);
             }
             else
             {
-                _ = _dispatcher.InvokeAsync(() => ApplyDisplayAndDdsState(result, revision));
+                _ = _dispatcher.InvokeAsync(() => ApplyDisplayAndDdsState(displayResult, revision));
             }
         }
 
