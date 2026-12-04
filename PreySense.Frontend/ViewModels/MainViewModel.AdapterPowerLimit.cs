@@ -36,7 +36,7 @@ public partial class MainViewModel
     public int? AdapterPowerLimitReadbackWatts => _adapterPowerLimitReadbackWatts;
     public byte? AdapterPowerLimitReadbackCode => _adapterPowerLimitReadbackCode;
     public bool IsAdapterPowerLimitAvailable => _isAdapterPowerLimitAvailable;
-    /// <summary>True when hardware capability allows ACTP and USB-C is not the active inlet.</summary>
+    /// <summary>True when hardware capability and current inlet applicability allow ACTP writes.</summary>
     public bool CanChangeAdapterPowerLimit =>
         _isAdapterPowerLimitAvailable && _barrelAdapterPresetCanApply && !_adapterPowerLimitBusy;
     public bool IsBarrelAdapterPresetWritable => _barrelAdapterPresetCanApply;
@@ -140,7 +140,7 @@ public partial class MainViewModel
     /// <summary>
     /// Reconciles the persisted EC adapter preset on startup and resume.
     /// Confirms register readback only — not electrical draw or PSYS/CPU/GPU limit changes.
-    /// Does not modify <c>Tuning.AdapterPowerLimitWatts</c> when USB-C blocks ACTP writes.
+    /// Does not clear <c>Tuning.AdapterPowerLimitWatts</c> when applicability defers a write.
     /// </summary>
     internal void ApplyPersistedAdapterPowerLimit()
     {
@@ -265,7 +265,7 @@ public partial class MainViewModel
                 _adapterPowerLimitRequestedWatts = null;
             }
 
-            // Prefer configured barrel preference for the slider while USB-C blocks ACTP writes.
+            // Prefer the configured ACTP preference for the slider when live writes are deferred.
             if (!result.applicability.CanApply &&
                 TuningStore.GetCurrent().Tuning.AdapterPowerLimitWatts is int configured &&
                 AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, configured))

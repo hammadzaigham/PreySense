@@ -469,7 +469,8 @@ public class HardwareDiagnosticsTests
 
         Assert.AreEqual("USB-C PD (Port 1, 100 W contract)", report.BatteryAc?.ActivePowerInlet);
         Assert.IsTrue(report.BatteryAc?.UsbCContractSummary?.Contains("100 W negotiated contract", StringComparison.Ordinal));
-        Assert.IsFalse(report.BatteryAc?.BarrelAdapterPresetWritable);
+        Assert.IsTrue(report.BatteryAc?.BarrelAdapterPresetWritable,
+            "Predator ACTP remains writable while USB-C is the active inlet.");
         Assert.AreEqual(230, report.BatteryAc?.EcActpPowerClassWatts);
         Assert.AreEqual(40.0, report.BatteryAc?.EcRequestedPl1Watts);
         Assert.AreEqual(50.0, report.BatteryAc?.EcRequestedPl2Watts);

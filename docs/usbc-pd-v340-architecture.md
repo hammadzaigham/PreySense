@@ -163,7 +163,7 @@ Shipped as **read-only** PreySense.Core telemetry (not deferred to v3.4.0):
    - `EcPowerInletTelemetrySelection.ToAcBatteryKind` maps Battery→Battery, Barrel/USB-C→Ac.
    - Existing `PowerSourceKind` mode policy unchanged; inlet is additive detail.
 3. **Barrel ACTP gating**
-   - `AdapterPowerLimitService.GetBarrelPresetApplicability` / `ApplyPreset` refuse ACTP writes while USB-C is the active inlet.
+   - `AdapterPowerLimitService.GetBarrelPresetApplicability` / `ApplyPreset` allow Predator ACTP on battery, USB-C or barrel; charger staging verification remains barrel-conditional. Non-Predator ProjectHook still refuses USB-C-driven writes.
    - Configured barrel preference in `preysense.json` survives an inlet transition. The inlet and slider refresh paths observe that transition without reapplying ACTP.
 4. **Hardware Diagnostics**
    - Distinguishes active inlet, USB-C contract, barrel ACTP preset, EC-requested CPU PL, host MSR `0x65C`, GPU limits, and battery supplementation.
@@ -215,6 +215,6 @@ Read-only capture while USB-C was the active inlet (barrel not winning arbitrati
 
 ### v3.3.5 production status
 
-**Implemented in Core (capability-gated):** active source (`0x0B4D`/`0x0B4A`), active port, negotiated Fixed-Supply V/I/W with consistency checks, Hardware Diagnostics distinctions, and ACTP write block while USB-C is active. Frontend wiring: Antigravity via `artifacts/antigravity-usbc-power-contract.md`.
+**Implemented in Core (capability-gated):** active source (`0x0B4D`/`0x0B4A`), active port, negotiated Fixed-Supply V/I/W with consistency checks, Hardware Diagnostics distinctions, and inlet-independent Predator ACTP with barrel-conditional staging verification. Frontend wiring: Antigravity via `artifacts/antigravity-usbc-power-contract.md`.
 
 **Still forbidden:** PD/UCSI writes, auto-writing adapter/CPU/GPU limits from `TCP` watts, presenting `ACTP` as USB-C power control, or claiming host PSYS / wall watts.

@@ -483,4 +483,308 @@ public class AdapterPowerLimitTests
                 mem.Bytes[eubc + off] = 0;
         }
     }
+
+    /// <summary>
+    /// Driver-backed ACTP fixture: ITE Super I/O + physical ERAM/ACTP so ApplyPredatorPreset
+    /// verification and rollback paths are exercised (not the generic FakePhysicalMemory write path).
+    /// </summary>
+    private sealed class FakeActpDriverOps : IPreySenseDriverDeviceOperations
+    {
+        private readonly Dictionary<ulong, byte> _phys = new();
+        private readonly Dictionary<ushort, byte> _xram = new();
+        private byte _index2e;
+        private byte _d2Adr;
+        private byte _addrHi;
+        private byte _addrLo;
+
+        public bool AutoUpdateStaging { get; set; } = true;
+        public int PhysWriteCount { get; private set; }
+        public Action? AfterActpWrite { get; set; }
+
+        public bool IsOpen { get; private set; }
+        public void OpenDevice(string devicePath) => IsOpen = true;
+        public void CloseDevice() => IsOpen = false;
+        public bool ServiceExists(string serviceName) => true;
+        public bool IsServiceRunning(string serviceName, out string? statusDetail) { statusDetail = "Running"; return true; }
+        public bool TryCreateService(string serviceName, string displayName, string binaryPath, out string? errorMessage) { errorMessage = null; return true; }
+        public bool TryStartService(string serviceName, out string? errorMessage) { errorMessage = null; return true; }
+        public bool TryStopService(string serviceName, out string? errorMessage) { errorMessage = null; return true; }
+        public bool TryDeleteService(string serviceName, out string? errorMessage) { errorMessage = null; return true; }
+        public string? QueryServiceBinaryPath(string serviceName) => null;
+        public void Dispose() => CloseDevice();
+
+        public void SeedPredatorSignature()
+        {
+            ReadOnlySpan<byte> signature = "Predator"u8;
+            for (int i = 0; i < signature.Length; i++)
+                _phys[AcerErm4Table.Phn16s71Base + (ulong)i] = signature[i];
+        }
+
+        public void SeedEubc(byte source, byte mirror, byte pd0 = 0, byte pd1 = 0)
+        {
+            ulong eubc = EcDiagnosticsReader.Phn16s71EramBase + EcDiagnosticsReader.EubcOffsetFromEram;
+            _phys[eubc + 0x4D] = source;
+            _phys[eubc + 0x4A] = mirror;
+            _phys[eubc + 0x16] = pd0;
+            _phys[eubc + 0x27] = pd1;
+            _phys[eubc + 0x4C] = 0x17;
+            foreach (ulong off in new ulong[] { 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48, 0x49 })
+                _phys.TryAdd(eubc + off, 0);
+        }
+
+        public void SeedUsbCPort1(ushort currentRaw = 500, ushort voltageRaw = 400, byte tcpWatts = 100)
+        {
+            SeedEubc(
+                EcPowerInletTelemetrySelection.SourceUsbCPort1,
+                EcPowerInletTelemetrySelection.SourceUsbCPort1,
+                pd0: 0,
+                pd1: 0x89);
+            ulong eubc = EcDiagnosticsReader.Phn16s71EramBase + EcDiagnosticsReader.EubcOffsetFromEram;
+            _phys[eubc + 0x42] = (byte)(currentRaw >> 8);
+            _phys[eubc + 0x43] = (byte)(currentRaw & 0xFF);
+            _phys[eubc + 0x46] = (byte)(voltageRaw >> 8);
+            _phys[eubc + 0x47] = (byte)(voltageRaw & 0xFF);
+            _phys[eubc + 0x49] = tcpWatts;
+        }
+
+        public void SetActp(byte code)
+        {
+            _phys[AdapterPowerLimitService.ActpPhysicalAddress] = code;
+            if (AutoUpdateStaging)
+                SetStagingFor(code);
+        }
+
+        public byte GetActp() => _phys.GetValueOrDefault(AdapterPowerLimitService.ActpPhysicalAddress);
+
+        public void SetStagingFor(byte code)
+        {
+            int staging = code switch
+            {
+                AdapterPowerLimitService.Preset180WCode => 4480,
+                AdapterPowerLimitService.Preset230WCode => 5632,
+                AdapterPowerLimitService.Preset330WCode => 8064,
+                _ => 0
+            };
+            _xram[0x05DE] = (byte)(staging & 0xFF);
+            _xram[0x05DF] = (byte)(staging >> 8);
+        }
+
+        public bool DeviceIoControl(uint ioControlCode, ReadOnlySpan<byte> inBuffer, Span<byte> outBuffer, out uint bytesReturned)
+        {
+            bytesReturned = 0;
+            if (ioControlCode == PreySenseDriverBackend.IOCTL_PORT_WRITE && inBuffer.Length == 5)
+            {
+                ushort port = BitConverter.ToUInt16(inBuffer[..2]);
+                byte data = inBuffer[4];
+                if (port == 0x2E) _index2e = data;
+                else if (port == 0x2F)
+                {
+                    if (_index2e == 0x2E) _d2Adr = data;
+                    else if (_index2e == 0x2F)
+                    {
+                        if (_d2Adr == 0x11) _addrHi = data;
+                        else if (_d2Adr == 0x10) _addrLo = data;
+                        else if (_d2Adr == 0x12) _xram[(ushort)((_addrHi << 8) | _addrLo)] = data;
+                    }
+                }
+                return true;
+            }
+
+            if (ioControlCode == PreySenseDriverBackend.IOCTL_PORT_READ && inBuffer.Length == 2 && outBuffer.Length == 1)
+            {
+                ushort port = BitConverter.ToUInt16(inBuffer);
+                if (port == 0x2F)
+                {
+                    outBuffer[0] = _index2e switch
+                    {
+                        0x20 => 0x55,
+                        0x21 => 0x70,
+                        0x2F when _d2Adr == 0x12 => _xram.GetValueOrDefault((ushort)((_addrHi << 8) | _addrLo)),
+                        _ => 0xFF
+                    };
+                }
+                else outBuffer[0] = 0xFF;
+                bytesReturned = 1;
+                return true;
+            }
+
+            if (ioControlCode == PreySenseDriverBackend.IOCTL_PHYS_READ && inBuffer.Length == 8 && outBuffer.Length >= 1)
+            {
+                ulong addr = BitConverter.ToUInt64(inBuffer);
+                if (!_phys.TryGetValue(addr, out byte value))
+                    return false; // unmapped reads must fail so live DSDT candidates are rejected
+                outBuffer[0] = value;
+                bytesReturned = 1;
+                return true;
+            }
+
+            if (ioControlCode == PreySenseDriverBackend.IOCTL_PHYS_WRITE && inBuffer.Length == 9)
+            {
+                ulong addr = BitConverter.ToUInt64(inBuffer[..8]);
+                byte value = inBuffer[8];
+                PhysWriteCount++;
+                _phys[addr] = value;
+                if (addr == AdapterPowerLimitService.ActpPhysicalAddress)
+                {
+                    if (AutoUpdateStaging)
+                        SetStagingFor(value);
+                    AfterActpWrite?.Invoke();
+                }
+                return true;
+            }
+
+            return false;
+        }
+    }
+
+    private static (PreySenseDriverBackend Backend, FakeActpDriverOps Ops) CreatePredatorActpBackend()
+    {
+        var ops = new FakeActpDriverOps();
+        ops.SeedPredatorSignature();
+        ops.SetActp(AdapterPowerLimitService.Preset230WCode);
+        var backend = new PreySenseDriverBackend("PreySenseDriver", ops);
+        Assert.IsTrue(backend.Initialize(out string? err, attemptStartService: false), err);
+        return (backend, ops);
+    }
+
+    [TestMethod]
+    public void PredatorActp_DriverPath_AppliesOnActiveBarrelWithStagingVerification()
+    {
+        var (backend, ops) = CreatePredatorActpBackend();
+        using (backend)
+        {
+            ops.SeedEubc(source: 3, mirror: 3);
+            var service = new AdapterPowerLimitService(backend, "Predator PHN16S-71");
+            var result = service.ApplyPreset(180);
+            Assert.IsTrue(result.Success, result.Status);
+            StringAssert.Contains(result.Status, "verified barrel charger staging");
+            Assert.AreEqual((byte)0x07, ops.GetActp());
+            Assert.IsGreaterThan(0, ops.PhysWriteCount);
+        }
+    }
+
+    [TestMethod]
+    public void PredatorActp_DriverPath_AppliesOnBatteryWithoutBarrelStaging()
+    {
+        var (backend, ops) = CreatePredatorActpBackend();
+        using (backend)
+        {
+            ops.SeedEubc(source: 0, mirror: 0);
+            var service = new AdapterPowerLimitService(backend, "Predator PHN16S-71");
+            var result = service.ApplyPreset(180);
+            Assert.IsTrue(result.Success, result.Status);
+            StringAssert.Contains(result.Status, "Barrel charger staging was inactive");
+            Assert.AreEqual((byte)0x07, ops.GetActp());
+        }
+    }
+
+    [TestMethod]
+    public void PredatorActp_DriverPath_AppliesOnUsbCWithoutBarrelStaging()
+    {
+        var (backend, ops) = CreatePredatorActpBackend();
+        using (backend)
+        {
+            ops.SeedUsbCPort1();
+            var service = new AdapterPowerLimitService(backend, "Predator PHN16S-71");
+            Assert.IsTrue(service.GetBarrelPresetApplicability().CanApply);
+            var result = service.ApplyPreset(180);
+            Assert.IsTrue(result.Success, result.Status);
+            StringAssert.Contains(result.Status, "Barrel charger staging was inactive");
+            Assert.AreEqual((byte)0x07, ops.GetActp());
+        }
+    }
+
+    [TestMethod]
+    public void PredatorActp_DriverPath_UnknownInletStillAllowsRegisterVerification()
+    {
+        var (backend, ops) = CreatePredatorActpBackend();
+        using (backend)
+        {
+            // Mismatched source/mirror → unverified inlet, still writable for Predator ACTP.
+            ops.SeedEubc(source: 3, mirror: 2);
+            var service = new AdapterPowerLimitService(backend, "Predator PHN16S-71");
+            var applicability = service.GetBarrelPresetApplicability();
+            Assert.IsTrue(applicability.CanApply);
+            Assert.AreEqual(PowerInletKind.Unknown, applicability.Inlet);
+            StringAssert.Contains(applicability.Reason, "Verified inlet unavailable");
+            var result = service.ApplyPreset(180);
+            Assert.IsTrue(result.Success, result.Status);
+            Assert.AreEqual((byte)0x07, ops.GetActp());
+        }
+    }
+
+    [TestMethod]
+    public void PredatorActp_DriverPath_FailedStagingReadbackRestoresBaseline()
+    {
+        var (backend, ops) = CreatePredatorActpBackend();
+        using (backend)
+        {
+            ops.SeedEubc(source: 3, mirror: 3);
+            ops.AutoUpdateStaging = false; // ACTP write succeeds but charger staging stays at 230 W
+            ops.SetStagingFor(AdapterPowerLimitService.Preset230WCode);
+            var service = new AdapterPowerLimitService(backend, "Predator PHN16S-71");
+            var result = service.ApplyPreset(180);
+            Assert.IsFalse(result.Success, result.Status);
+            StringAssert.Contains(result.Status, "verification failed");
+            Assert.AreEqual(AdapterPowerLimitService.Preset230WCode, ops.GetActp());
+        }
+    }
+
+    [TestMethod]
+    public void PredatorActp_DriverPath_InletChangeDuringTransactionAbortsWithoutUnsafeRestore()
+    {
+        var (backend, ops) = CreatePredatorActpBackend();
+        using (backend)
+        {
+            ops.SeedEubc(source: 3, mirror: 3);
+            ops.AfterActpWrite = () => ops.SeedUsbCPort1(); // inlet flips mid verification
+            var service = new AdapterPowerLimitService(backend, "Predator PHN16S-71");
+            var result = service.ApplyPreset(180);
+            Assert.IsFalse(result.Success, result.Status);
+            StringAssert.Contains(result.Status, "could not be verified");
+            // Restore requires a stable inlet; a mid-transaction inlet change leaves the written byte.
+            Assert.AreEqual(AdapterPowerLimitService.Preset180WCode, ops.GetActp());
+        }
+    }
+
+    [TestMethod]
+    public void PredatorActp_DriverPath_MatchingPresetIsNoOp()
+    {
+        var (backend, ops) = CreatePredatorActpBackend();
+        using (backend)
+        {
+            ops.SeedEubc(source: 3, mirror: 3);
+            ops.SetActp(AdapterPowerLimitService.Preset180WCode);
+            int writesBefore = ops.PhysWriteCount;
+            var service = new AdapterPowerLimitService(backend, "Predator PHN16S-71");
+            var result = service.TryReconcileConfiguredBarrelPreset(180);
+            Assert.IsTrue(result.Success, result.Status);
+            Assert.AreEqual(writesBefore, ops.PhysWriteCount);
+            StringAssert.Contains(result.Status, "already reports");
+        }
+    }
+
+    [TestMethod]
+    public void CompalProjectHook_StillBlocksUsbCDrivenWrites()
+    {
+        using var mem = new FakePhysicalMemory();
+        mem.Bytes[AdapterPowerLimitService.CompalProjectHookPhysicalAddress] = AdapterPowerLimitService.Preset135WCompalCode;
+        SeedPredatorErm4(mem);
+        SeedEubcUsbCPort1(mem, currentRaw: 500, voltageRaw: 400, tcpWatts: 100);
+        var service = new AdapterPowerLimitService(mem, "Nitro ANV16-41");
+        var applicability = AdapterPowerLimitService.EvaluateBarrelPresetApplicability(
+            service.CurrentProfile,
+            new EcPowerInletTelemetry(
+                Supported: true,
+                Inlet: PowerInletKind.UsbCPd,
+                RawSourceCode: 2,
+                RawSourceMirror: 2,
+                SourceMirrorMatches: true,
+                DecisionTraceCode: 0x17,
+                Port0Attached: false,
+                Port1Attached: true,
+                Contract: new UsbCPdContractTelemetry(1, 20, 5, 100, true)));
+        Assert.IsFalse(applicability.CanApply);
+        StringAssert.Contains(applicability.Reason, "USB-C PD");
+    }
 }

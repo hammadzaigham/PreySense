@@ -53,8 +53,8 @@ public sealed record ReadOnlyActpDiagnosticProfile(
 }
 
 /// <summary>
-/// Whether the barrel ACTP/ProjectHook preset may be written right now.
-/// USB-C negotiated contracts must not drive barrel preset writes.
+/// Whether the ACTP/ProjectHook preset may be written right now.
+/// Predator ACTP is inlet-independent; non-Predator ProjectHook still blocks USB-C-driven writes.
 /// </summary>
 public readonly record struct BarrelAdapterPresetApplicability(
     bool CanApply,
@@ -530,8 +530,9 @@ public sealed class AdapterPowerLimitService
     }
 
     /// <summary>
-    /// Barrel ACTP writes require a verified writable profile and are blocked while verified EUBC
-    /// reports USB-C as the active inlet. Inlet changes leave the configured preference intact.
+    /// Predator ACTP writes require a verified writable profile and remain allowed on battery,
+    /// USB-C or barrel. Non-Predator ProjectHook still refuses USB-C-driven writes.
+    /// Inlet changes leave the configured preference intact.
     /// </summary>
     public BarrelAdapterPresetApplicability GetBarrelPresetApplicability()
     {
@@ -595,8 +596,8 @@ public sealed class AdapterPowerLimitService
     }
 
     /// <summary>
-    /// Applies a configured barrel ACTP preference only when the active inlet allows barrel writes.
-    /// Used for startup and resume; never clears caller config.
+    /// Applies a configured ACTP preference when the current profile allows writes.
+    /// Used for startup and resume; never clears caller config. Matching live presets are a no-op.
     /// </summary>
     public AdapterPowerLimitApplyResult TryReconcileConfiguredBarrelPreset(int configuredWatts)
     {

@@ -57,7 +57,7 @@ Continue using `IHardwareService.GetPowerSource()` / Acer power-source events fo
 
 | Property / method | Behavior |
 | --- | --- |
-| `CanChangeAdapterPowerLimit` | Capability **and** barrel writable (false while USB-C active) |
+| `CanChangeAdapterPowerLimit` | Capability **and** current ACTP applicability (Predator remains writable on USB-C/battery/barrel) |
 | `IsBarrelAdapterPresetWritable` | Mirror of `GetBarrelPresetApplicability().CanApply` |
 | `ActivePowerInletKind` | Last sampled `PowerInletKind` from applicability |
 | `BarrelAdapterPresetStatus` | Human-readable reason (blocked / allowed / unavailable) |
@@ -81,7 +81,7 @@ Existing Tuning/Mode sliders already bind `CanChangeAdapterPowerLimit` — they 
 - Show contract V / I / W **only** when `Contract.IsValid`.
 - On invalid / mirror mismatch / disconnect / torn renegotiation: Core nulls V/I/W — show unavailable; do **not** keep the previous wattage on screen.
 - Label negotiated watts as **contract**, never as live consumption.
-- Keep ACTP readback labeled **barrel adapter preset** even while USB-C is active (`ACTP` may still read `0x08` / 230 W). While blocked, slider should reflect **configured** preference, not confuse it with negotiated PD watts.
+- Keep ACTP readback labeled as the adapter preset even while USB-C is active (`ACTP` may still read `0x08` / 230 W). Do not confuse the ACTP preset with negotiated PD watts; when writes are deferred, the slider should reflect the **configured** preference.
 
 ## Barrel ACTP behavior (required)
 
@@ -119,7 +119,7 @@ Existing Tuning/Mode sliders already bind `CanChangeAdapterPowerLimit` — they 
 | --- | --- |
 | Barrel `0x0B4D=3` | Live verified |
 | USB-C Port1 `0x0B4D=2`, 20 V / 5 A / 100 W | Live verified |
-| Live ACTP write blocked while USB-C active | Live verified (`AdapterPowerLimitHardwareTests`) |
+| Predator ACTP writable on USB-C/battery/barrel; staging checks barrel-only | Fixture-covered (`AdapterPowerLimitTests`) |
 | Battery ↔ USB-C / Barrel ↔ USB-C transitions | Mocked unit tests |
 | Contract renegotiation / torn TCP≠V×I | Mocked (fields cleared) |
 | USB-C Port0 | Mocked (physical Port0 session pending) |
@@ -127,4 +127,4 @@ Existing Tuning/Mode sliders already bind `CanChangeAdapterPowerLimit` — they 
 
 ## Localization
 
-Prefer semantic keys for new strings (all six languages). Suggested concepts: active inlet, USB-C contract, barrel preset blocked while USB-C active. Keep diagnostics technical abbreviations (`ACTP`, `MSR`, `PL1`) in English where existing diagnostics do.
+Prefer semantic keys for new strings (all six languages). Suggested concepts: active inlet, USB-C contract, adapter preset status. Keep diagnostics technical abbreviations (`ACTP`, `MSR`, `PL1`) in English where existing diagnostics do.

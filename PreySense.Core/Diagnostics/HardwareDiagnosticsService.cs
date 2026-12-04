@@ -363,23 +363,12 @@ public sealed class HardwareDiagnosticsService
                     : "No verified ACTP / ProjectHook profile for this model (read-only)";
             }
         }
-        else if (ec.PowerInlet is { Supported: true } verifiedInlet)
+        else
         {
-            if (verifiedInlet.Inlet == PowerInletKind.UsbCPd)
-            {
-                barrelWritable = false;
-                barrelStatus = "ACTP barrel preset not applied while USB-C is active; configured barrel preference preserved";
-            }
-            else if (verifiedInlet.Inlet == PowerInletKind.Barrel)
-            {
-                barrelWritable = true;
-                barrelStatus = "Barrel ACTP preset may be applied";
-            }
-            else if (verifiedInlet.Inlet == PowerInletKind.Battery)
-            {
-                barrelWritable = true;
-                barrelStatus = "On battery; barrel ACTP write still gated by capability checks";
-            }
+            var applicability = AdapterPowerLimitService.EvaluateBarrelPresetApplicability(
+                adapterProfile, ec.PowerInlet);
+            barrelWritable = applicability.CanApply;
+            barrelStatus = applicability.Reason;
         }
 
         return new BatteryAcDiagnosticsSection(
