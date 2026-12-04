@@ -113,6 +113,47 @@ public class HidModeKeyWatcherTests
     }
 
     [TestMethod]
+    public void RapidPairedTapsAndHidDuringChordProduceOneActionPerPress()
+    {
+        int dashboard = 0;
+        int quickGaming = 0;
+        var dedup = new HidModeKeyWatcher.DashboardActivationDeduplicator();
+        using var watcher = new HidModeKeyWatcher(() => { }, null, () => dashboard++, dedup, startWatchers: false);
+        using var hook = new KeyboardHook(() => dashboard++, null, null, null, null, () => quickGaming++,
+            startHook: false, dashboardDeduplicator: dedup);
+        bool Hid(long time) => watcher.ProcessReport([0x04, 0x81, 0xFF], 3,
+            HidModeKeyWatcher.HidReportSource.NitroSpecialKey, time);
+        void Predator(bool down, long time) => hook.ProcessKeyEvent(0xFF, ScPredator, down, !down, time);
+
+        Predator(true, 1000);
+        Assert.IsFalse(Hid(1005));
+        Predator(false, 1050);
+        Assert.AreEqual(1, dashboard);
+
+        // A quick second complete press remains distinct even if its HID report arrives first.
+        Assert.IsTrue(Hid(1100));
+        Predator(true, 1105);
+        Predator(false, 1150);
+        Assert.AreEqual(2, dashboard);
+
+        Predator(true, 1300);
+        Assert.IsFalse(Hid(1305));
+        hook.ProcessKeyEvent(VkG, ScG, true, false, 1750);
+        hook.ProcessKeyEvent(VkG, ScG, false, true, 1760);
+        Predator(false, 1800);
+        Assert.AreEqual(2, dashboard);
+        Assert.AreEqual(1, quickGaming);
+
+        Predator(true, 1900);
+        hook.ProcessKeyEvent(VkG, ScG, true, false, 1910);
+        hook.ProcessKeyEvent(VkG, ScG, false, true, 1920);
+        Predator(false, 1950);
+        Assert.IsFalse(Hid(1960));
+        Assert.AreEqual(2, dashboard);
+        Assert.AreEqual(2, quickGaming);
+    }
+
+    [TestMethod]
     public void KeyboardHookAndHid_DeduplicateWithinWindow_AndAllowSeparatePresses()
     {
         int dashboardCount = 0;

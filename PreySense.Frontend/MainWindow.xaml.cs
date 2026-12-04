@@ -26,37 +26,28 @@ namespace PreySense.Frontend
         private ForegroundWindowEvents? _windowActivityEvents;
         private System.Windows.Interop.HwndSource? _hwndSource;
         private bool _sessionResourcesDisposed;
-        private string? _pickedRefreshRate;
 
         private void RefreshRatePreviewKeyDown(object sender, KeyEventArgs e)
         {
             var combo = (ComboBox)sender;
             Key key = e.Key == Key.System ? e.SystemKey : e.Key;
-            if (combo.IsDropDownOpen)
-            {
-                if (key == Key.Enter) _pickedRefreshRate = combo.SelectedItem as string;
-                return;
-            }
-            if ((Keyboard.Modifiers & ModifierKeys.Alt) == 0 &&
+            if (!combo.IsDropDownOpen && (Keyboard.Modifiers & ModifierKeys.Alt) == 0 &&
                 key is Key.Up or Key.Down or Key.Left or Key.Right or Key.Home or Key.End or Key.PageUp or Key.PageDown)
                 e.Handled = true;
         }
 
-        private void RefreshRatePreviewMouseUp(object sender, MouseButtonEventArgs e)
+        private async void RefreshRateDropDownClosed(object sender, EventArgs e)
         {
             var combo = (ComboBox)sender;
-            if (combo.IsDropDownOpen && e.OriginalSource is DependencyObject source &&
-                ItemsControl.ContainerFromElement(combo, source) is ComboBoxItem { Content: string rate })
-                _pickedRefreshRate = rate;
-        }
-
-        private void RefreshRateDropDownClosed(object sender, EventArgs e)
-        {
-            string? rate = _pickedRefreshRate;
-            _pickedRefreshRate = null;
-            ((ComboBox)sender).GetBindingExpression(ComboBox.SelectedItemProperty)?.UpdateTarget();
-            if (rate is not null && DataContext is MainViewModel vm && rate != vm.SelectedRefreshRateOption)
-                _ = vm.PreviewRefreshRateAsync(rate);
+            // WPF commits the highlighted keyboard item after closing the popup.
+            string? rate = await Dispatcher.InvokeAsync(() =>
+            {
+                string? selected = combo.SelectedItem as string;
+                combo.GetBindingExpression(ComboBox.SelectedItemProperty)?.UpdateTarget();
+                return selected;
+            });
+            if (!_isExplicitExit && rate is not null && DataContext is MainViewModel vm && rate != vm.SelectedRefreshRateOption)
+                await vm.PreviewRefreshRateAsync(rate);
         }
 
         private void RefreshRateConfirmationVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)

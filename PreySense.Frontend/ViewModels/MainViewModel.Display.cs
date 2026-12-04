@@ -13,16 +13,6 @@ namespace PreySense.Frontend.ViewModels
     {
         // Display & Vision
         [ObservableProperty] private int _currentRefreshRate;
-        public bool HideWhenInactive =>
-            PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().General.HideWhenInactive;
-
-        [RelayCommand]
-        private void ToggleHideWhenInactive()
-        {
-            PreySense.Core.Configuration.ConfigurationService.Instance.Update(config =>
-                config.General.HideWhenInactive = !config.General.HideWhenInactive);
-            OnPropertyChanged(nameof(HideWhenInactive));
-        }
         [ObservableProperty] private bool _isAutoRefreshRateEnabled = false;
         [ObservableProperty] private bool _is60HzSupported = false;
         [ObservableProperty] private bool _is120HzSupported = false;

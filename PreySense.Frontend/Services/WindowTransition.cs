@@ -83,14 +83,18 @@ public static class WindowTransition
         Cancel(window);
     }
 
-    public static void PlayEnter(Window window, bool restoredFromMinimized = false)
+    public static void PlayEnter(Window window, bool restoredFromMinimized = false, Action? complete = null)
     {
         if (window.Content is not FrameworkElement root)
+        {
+            complete?.Invoke();
             return;
+        }
 
         if (App.IsCaptureSession || !SystemParameters.ClientAreaAnimation || window.WindowState == WindowState.Minimized)
         {
             Cancel(window);
+            complete?.Invoke();
             return;
         }
 
@@ -102,7 +106,10 @@ public static class WindowTransition
             || Math.Abs(transforms.Scale.ScaleX - 1.0) > 0.0005
             || Math.Abs(transforms.Translate.Y) > 0.0005;
         if (window.IsVisible && !needsMotion && root.Opacity >= 0.99)
+        {
+            complete?.Invoke();
             return;
+        }
 
         long generation = NextGeneration(window);
         window.SetValue(IsExitingProperty, false);
@@ -127,6 +134,7 @@ public static class WindowTransition
 
             ClearAnimations(root, transforms);
             ResetToIdentity(root, transforms);
+            complete?.Invoke();
         };
 
         root.BeginAnimation(UIElement.OpacityProperty, null);

@@ -1942,7 +1942,6 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="AdapterPreset_ConfirmRatedAdapter" xml:space="preserve">
     <value>Bu ön ayarı uygulamadan önce bağlı AC adaptörünün en az {0} W anma gücüne sahip olduğunu doğrulayın.</value>
   </data>
-  <data name="Hide_When_Another_Window_Is_Focused" xml:space="preserve"><value>Başka pencere odaklandığında gizle</value></data>
   <data name="Windows_Power_Mode" xml:space="preserve"><value>Windows güç modu</value></data>
   <data name="Windows_Power_Efficiency" xml:space="preserve"><value>En iyi güç verimliliği</value></data>
   <data name="Windows_Power_Performance" xml:space="preserve"><value>En iyi performans</value></data>

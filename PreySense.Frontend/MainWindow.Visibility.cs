@@ -32,8 +32,8 @@ public partial class MainWindow
         RunOnUi(() =>
         {
             if (_isExplicitExit) return;
-            if (!_visibilitySession.IsHidden && IsVisible && !AutoHideScope.IsSuppressed
-                && IsDashboardForeground())
+            if (AutoHideScope.IsSuppressed || HasOpenPopup()) return;
+            if (!_visibilitySession.IsHidden && IsVisible && WindowState != WindowState.Minimized)
                 HideDashboard();
             else
                 ShowDashboardCore(DashboardShowReason.Hotkey);
@@ -49,7 +49,7 @@ public partial class MainWindow
         _flyoutCoordinator.PrepareShowGroupA(() => DismissQuickGaming(instant: true, restoreFocus: false));
 
         // Already visible and idle — activate only; do not replay entrance animation.
-        if (!_visibilitySession.IsHidden && IsVisible && !_visibilitySession.IsOpening
+        if (!_visibilitySession.IsHidden && IsVisible && WindowState != WindowState.Minimized && !_visibilitySession.IsOpening
             && !_visibilitySession.IsClosing)
         {
             Topmost = true;
@@ -57,12 +57,26 @@ public partial class MainWindow
                 RequestForegroundFromHotkey(this);
             else
                 RequestForeground(this);
-            _visibilitySession.RecordForeground(IsDashboardForeground());
+            _visibilitySession.RecordForeground(IsApplicationForeground(GetForegroundWindow()));
             RestoreHiddenToolWindowWithDashboard();
             return;
         }
 
         long revision = _visibilitySession.BeginShow();
+        bool entering = false;
+        void CompleteShow()
+        {
+            var priority = reason is DashboardShowReason.ManualLaunch or DashboardShowReason.SecondInstance
+                ? DispatcherPriority.ContextIdle : DispatcherPriority.Input;
+            Dispatcher.BeginInvoke(priority, () =>
+            {
+                if (_visibilitySession.Revision != revision || _isExplicitExit) return;
+                if (IsVisible) WindowSystemShadow.RefreshAfterRestore(this);
+                _visibilitySession.CompleteShow(revision);
+                QueueAutoHide();
+            });
+        }
+
         try
         {
             // Keep ShowInTaskbar=True (XAML) so visible Dashboard appears in taskbar without HWND recreation.
@@ -84,27 +98,22 @@ public partial class MainWindow
             }
 
             if (needsEnter)
-                WindowTransition.PlayEnter(this, wasMinimized);
+            {
+                WindowTransition.PlayEnter(this, wasMinimized, CompleteShow);
+                entering = true;
+            }
 
             if (reason is DashboardShowReason.Hotkey or DashboardShowReason.SecondInstance)
                 RequestForegroundFromHotkey(this);
             else
                 RequestForeground(this);
-            _visibilitySession.RecordForeground(IsDashboardForeground());
+            _visibilitySession.RecordForeground(IsApplicationForeground(GetForegroundWindow()));
             RestoreHiddenToolWindowWithDashboard();
         }
         finally
         {
-            // Shell activation and first-frame work can still be queued during a launch.
-            var settlePriority = reason is DashboardShowReason.ManualLaunch or DashboardShowReason.SecondInstance
-                ? DispatcherPriority.ContextIdle : DispatcherPriority.Input;
-            Dispatcher.BeginInvoke(settlePriority, () =>
-            {
-                if (_visibilitySession.Revision != revision || _isExplicitExit) return;
-                if (IsVisible) WindowSystemShadow.RefreshAfterRestore(this);
-                _visibilitySession.CompleteShow(revision);
-                QueueAutoHide();
-            });
+            if (!entering)
+                CompleteShow();
         }
     }
 
@@ -302,15 +311,8 @@ public partial class MainWindow
                 _visibilitySession.RecordForeground(true);
                 return;
             }
-            if (preySenseForeground == false &&
-                !PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().General.HideWhenInactive)
-            {
-                Topmost = false;
-                return;
-            }
-            if (!_visibilitySession.ShouldAutoHide(dashboardRevision, preySenseForeground))
-                return;
-            HideDashboard();
+            if (_visibilitySession.ShouldAutoHide(dashboardRevision, preySenseForeground, requirePriorForeground: false))
+                HideDashboard();
         });
     }
 
@@ -348,19 +350,6 @@ public partial class MainWindow
                 return true;
         }
         return false;
-    }
-
-    private bool IsDashboardForeground()
-    {
-        IntPtr foreground = GetForegroundWindow();
-        if (foreground == IntPtr.Zero) return false;
-        IntPtr hwnd = new WindowInteropHelper(this).Handle;
-        if (foreground == hwnd) return true;
-        // In-process popups (ComboBox, etc.) still count as Dashboard interaction.
-        return IsApplicationForeground(foreground) == true
-            && (_quickGamingWindow is null || new WindowInteropHelper(_quickGamingWindow).Handle != foreground)
-            && !_toolWindows.Values.Any(w => w.IsVisible
-                && new WindowInteropHelper(w).Handle == foreground);
     }
 
     private static bool? IsApplicationForeground(IntPtr foreground)

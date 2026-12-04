@@ -1942,7 +1942,6 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="AdapterPreset_ConfirmRatedAdapter" xml:space="preserve">
     <value>Confirma que el adaptador de CA conectado tiene una potencia nominal de al menos {0} W antes de aplicar este ajuste.</value>
   </data>
-  <data name="Hide_When_Another_Window_Is_Focused" xml:space="preserve"><value>Ocultar al enfocar otra ventana</value></data>
   <data name="Windows_Power_Mode" xml:space="preserve"><value>Modo de energía de Windows</value></data>
   <data name="Windows_Power_Efficiency" xml:space="preserve"><value>Máxima eficiencia energética</value></data>
   <data name="Windows_Power_Performance" xml:space="preserve"><value>Máximo rendimiento</value></data>

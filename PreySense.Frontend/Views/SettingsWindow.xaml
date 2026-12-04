@@ -36,10 +36,6 @@
                                                       IsEnabled="{Binding CanChangeRunOnStartup}"
                                                       IsChecked="{Binding IsRunOnStartupEnabled, Mode=TwoWay}"
                                                       Command="{Binding ToggleRunOnStartupCommand}"/>
-                            <controls:SettingSwitchRow Title="{loc:Translate Hide_When_Another_Window_Is_Focused}"
-                                                      IsChecked="{Binding HideWhenInactive, Mode=OneWay}"
-                                                      InputAutomationId="Settings.HideWhenInactive"
-                                                      Command="{Binding ToggleHideWhenInactiveCommand}"/>
 
                             <controls:SettingDropdownRow x:Name="LanguageSelector"
                                                          Title="{loc:Translate Language}"

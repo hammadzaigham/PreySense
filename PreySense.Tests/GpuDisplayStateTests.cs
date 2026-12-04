@@ -27,6 +27,27 @@ public class GpuDisplayStateTests
     }
 
     [TestMethod]
+    public void InternalDisplayPortAliasRequiresOneUniqueMatchToAnEmbeddedPanelsEdid()
+    {
+        var panel = new PreySense.Helpers.DisplayManager.PanelRoute("intel", 11, 11, "embedded");
+        var alias = new PreySense.Helpers.DisplayManager.PanelRoute("nvidia", 10, 10, "nvidia-alias");
+        var other = new PreySense.Helpers.DisplayManager.PanelRoute("external", 10, 10, "external");
+        static string? Edid(string path) => path switch
+        {
+            "embedded" or "nvidia-alias" or "duplicate-edid" => "panel-edid",
+            "external" => "external-edid",
+            _ => null
+        };
+
+        Assert.AreEqual("nvidia", PreySense.Helpers.DisplayManager.SelectInternalAlias([alias, other], [panel, alias, other], Edid));
+        Assert.IsNull(PreySense.Helpers.DisplayManager.SelectInternalAlias([other], [panel, other], Edid));
+        Assert.IsNull(PreySense.Helpers.DisplayManager.SelectInternalAlias([alias], [alias], Edid));
+        Assert.IsNull(PreySense.Helpers.DisplayManager.SelectInternalAlias([alias, other with { DevicePath = "duplicate-edid" }], [panel], Edid));
+        Assert.IsNull(PreySense.Helpers.DisplayManager.SelectInternalAlias([alias, other with { DevicePath = null }], [panel], Edid));
+        Assert.IsNull(PreySense.Helpers.DisplayManager.SelectInternalAlias([alias, other with { Source = "nvidia" }], [panel], Edid));
+    }
+
+    [TestMethod]
     public void RefreshRatesUseCurrentResolutionAndDisplayFormat()
     {
         var current = new PreySense.Helpers.DisplayManager.DEVMODE

@@ -67,6 +67,7 @@ Concise reference library for PreySense development. Consult this file before re
 - **Compatibility Status:**
   - **Locally verified (physical hardware):** Predator Key (`scanCode 0x75`) tap and `1–5`/`R`/`G` chords + `1025174B` Mode key on `PHN16S-71`, and Chicony `0x04F2` (`PID_0117/011A/0119`) `0x0088` `04 81 FF` Mode key on `PHN16-71`.
   - **Upstream-supported, physically unverified on target Nitro hardware:** NitroSense keys emitting `WH_KEYBOARD_LL` `scanCode 0x75` (`E0 75`) or press-only vendor HID `UsagePage = 0x0088, Usage = 0x0001` `xx 81 FF` reports (e.g., `AN515-57` per `jeremyaliparo/nitrous`).
+- **Keyboard/HID pairing:** A keyboard down owns that press through release, so an accompanying HID report leaves the tap or chord decision to the keyboard path. An unmatched or duplicate up cannot activate the Dashboard. HID-only reports still activate immediately with the existing bounce filter. If an HID report arrives before any keyboard down, the subsequent tap is coalesced, but a later chord cannot retroactively cancel an already dispatched HID action. No timing wait was added. This applies to the Windows scan-code path, the Nitro HID path, and devices that report both. Chicony and Acer EC Mode-key report routing is independent.
 - **Validation:** `HidModeKeyWatcherTests`, `KeyboardHookTests`, `ChiconySpecialKeyTests`, and `HotkeyModeFilterTests`.
 
 ### WPF Rendering, Lifecycle & Native Overlay Efficiency

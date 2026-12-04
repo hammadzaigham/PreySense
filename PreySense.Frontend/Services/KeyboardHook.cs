@@ -211,8 +211,10 @@ namespace PreySense.Frontend.Services
 
         internal bool ProcessKeyEvent(uint vkCode, uint scanCode, bool isKeyDown, bool isKeyUp, long now)
         {
-            if (_isPredatorKeyPressed && !_predatorGComboDown && now - _predatorDownTick > 5000)
+            if (_isPredatorKeyPressed && !_predatorGComboDown &&
+                now - _predatorDownTick > HidModeKeyWatcher.DashboardActivationDeduplicator.KeyboardHoldTimeoutMs)
             {
+                _dashboardDeduplicator?.CancelKeyboardPress();
                 _isPredatorKeyPressed = false;
                 _predatorUsedInCombo = false;
                 _predatorRComboDown = false;
@@ -273,19 +275,20 @@ namespace PreySense.Frontend.Services
                         _predatorDownTick = now;
                         _predatorUsedInCombo = false;
                         _predatorGUsed = false;
+                        _dashboardDeduplicator?.KeyboardPressed(now);
                     }
                 }
                 else if (isKeyUp)
                 {
-                    if (!_predatorUsedInCombo && !_suppressPredatorReleaseAction && !_predatorGUsed)
+                    if (_isPredatorKeyPressed)
                     {
-                        if (_dashboardDeduplicator == null ||
-                            _dashboardDeduplicator.TryAcquire(HidModeKeyWatcher.DashboardActivationSource.KeyboardHook, now))
+                        bool tap = !_predatorUsedInCombo && !_suppressPredatorReleaseAction && !_predatorGUsed;
+                        if (_dashboardDeduplicator?.KeyboardReleased(now, tap) ?? tap)
                         {
                             PreySense.AppLogger.Debug(() => $"KeyboardHook: Predator/Nitro key tap (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}) -> Dashboard.");
                             SafeInvoke(_onPredatorSensePressed);
                         }
-                        else
+                        else if (tap)
                         {
                             PreySense.AppLogger.Debug(() => $"KeyboardHook: Predator/Nitro key tap (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}) deduplicated against HID.");
                         }
@@ -442,6 +445,7 @@ namespace PreySense.Frontend.Services
                 PostThreadMessage(_hookThreadId, WM_QUIT, IntPtr.Zero, IntPtr.Zero);
 
             _hookThread?.Join(TimeSpan.FromSeconds(1));
+            _dashboardDeduplicator?.CancelKeyboardPress();
             _hookReady.Dispose();
         }
     }

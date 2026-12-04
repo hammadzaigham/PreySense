@@ -1942,7 +1942,6 @@
   <data name="AdapterPreset_ConfirmRatedAdapter" xml:space="preserve">
     <value>应用此预设前，请确认所连接的交流电源适配器的额定功率至少为 {0} W。</value>
   </data>
-  <data name="Hide_When_Another_Window_Is_Focused" xml:space="preserve"><value>其他窗口获得焦点时隐藏</value></data>
   <data name="Windows_Power_Mode" xml:space="preserve"><value>Windows 电源模式</value></data>
   <data name="Windows_Power_Efficiency" xml:space="preserve"><value>最佳能效</value></data>
   <data name="Windows_Power_Performance" xml:space="preserve"><value>最佳性能</value></data>

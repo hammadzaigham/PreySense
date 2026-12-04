@@ -285,8 +285,6 @@ namespace PreySense.Frontend.ViewModels
                     bool isStartup = string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase);
                     restoreWarning = ApplyPersistedHardwareSettings(mode, applyKbdTimeout: isStartup);
                     if (_hw.TryGetPowerMode(out byte confirmedMode)) mode = confirmedMode;
-                    if (isStartup)
-                        ApplyStartupBatteryRefreshRate();
                 });
 
                 if (!string.Equals(reason, "startup", StringComparison.OrdinalIgnoreCase))
@@ -368,27 +366,6 @@ namespace PreySense.Frontend.ViewModels
             string warning = string.Join("; ", failures);
             if (failures.Count > 0) AppLogger.Log("Settings restore partial: " + warning);
             return warning;
-        }
-
-        private void ApplyStartupBatteryRefreshRate()
-        {
-            if (!IsAutoRefreshRateEnabled)
-                return;
-
-            bool onBattery = false;
-            int hz = 0;
-            try
-            {
-                onBattery = _hw.GetPowerSource() == PowerSourceKind.Battery;
-                hz = _hw.GetDisplayRefreshRate();
-            }
-            catch
-            {
-                return;
-            }
-
-            if (onBattery && hz != 60)
-                _hw.SetDisplayRefreshRate(60);
         }
 
         private void OnSystemPowerModeChanged(object sender, PowerModeChangedEventArgs e)

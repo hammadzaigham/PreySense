@@ -48,12 +48,6 @@ namespace PreySense
             NitroSpecialKey = 2
         }
 
-        public enum DashboardActivationSource
-        {
-            KeyboardHook = 0,
-            Hid = 1
-        }
-
         /// <summary>
         /// Coalesces duplicate Dashboard activations when hardware emits both
         /// a WH_KEYBOARD_LL 0x75 scan code and an HID 0x88 (81 FF) report.
@@ -61,11 +55,14 @@ namespace PreySense
         public sealed class DashboardActivationDeduplicator
         {
             public const int DefaultWindowMs = 400;
+            public const int KeyboardHoldTimeoutMs = 5000;
             private readonly object _gate = new();
             private readonly long _windowMs;
-            private long _lastActivationMs;
-            private bool _hasActivated;
-            private DashboardActivationSource _lastSource;
+            private long? _keyboardDownMs;
+            private long? _unpairedHidMs;
+            private long? _keyboardReleaseAwaitingHidMs;
+            private bool _hidPaired;
+            private bool _hidAlreadyActivated;
 
             public static DashboardActivationDeduplicator Shared { get; } = new(DefaultWindowMs);
 
@@ -74,24 +71,60 @@ namespace PreySense
                 _windowMs = Math.Max(0, windowMs);
             }
 
-            public bool TryAcquire(DashboardActivationSource source, long nowMs)
+            public void KeyboardPressed(long nowMs)
             {
                 lock (_gate)
                 {
-                    if (_hasActivated &&
-                        _lastSource != source &&
-                        nowMs >= _lastActivationMs &&
-                        nowMs - _lastActivationMs < _windowMs)
+                    _keyboardDownMs = nowMs;
+                    _hidAlreadyActivated = WithinWindow(_unpairedHidMs, nowMs);
+                    _hidPaired = _hidAlreadyActivated;
+                    _unpairedHidMs = null;
+                    _keyboardReleaseAwaitingHidMs = null;
+                }
+            }
+
+            public bool KeyboardReleased(long nowMs, bool tap)
+            {
+                lock (_gate)
+                {
+                    if (_keyboardDownMs is null)
+                        return false;
+                    _keyboardDownMs = null;
+                    _keyboardReleaseAwaitingHidMs = _hidPaired ? null : nowMs;
+                    return tap && !_hidAlreadyActivated;
+                }
+            }
+
+            public void CancelKeyboardPress()
+            {
+                lock (_gate)
+                    _keyboardDownMs = null;
+            }
+
+            public bool TryActivateHid(long nowMs)
+            {
+                lock (_gate)
+                {
+                    if (_keyboardDownMs is long down && nowMs >= down && nowMs - down <= KeyboardHoldTimeoutMs)
                     {
+                        // The keyboard release can distinguish a tap from a chord.
+                        _hidPaired = true;
                         return false;
                     }
-
-                    _hasActivated = true;
-                    _lastActivationMs = nowMs;
-                    _lastSource = source;
+                    _keyboardDownMs = null;
+                    if (WithinWindow(_keyboardReleaseAwaitingHidMs, nowMs))
+                    {
+                        _keyboardReleaseAwaitingHidMs = null;
+                        return false;
+                    }
+                    _keyboardReleaseAwaitingHidMs = null;
+                    _unpairedHidMs = nowMs;
                     return true;
                 }
             }
+
+            private bool WithinWindow(long? timestamp, long nowMs) =>
+                timestamp is long then && nowMs >= then && nowMs - then < _windowMs;
         }
 
         public static event Action? DashboardKeyPressed;
@@ -493,7 +526,7 @@ namespace PreySense
                         return false;
                     _lastDashboardTimestamp = nowMs;
                 }
-                if (!_dashboardDeduplicator.TryAcquire(DashboardActivationSource.Hid, nowMs))
+                if (!_dashboardDeduplicator.TryActivateHid(nowMs))
                 {
                     AppLogger.Debug(() => $"TurboKey: NitroSense HID Dashboard report {ToHex(buffer, length)} deduplicated against KeyboardHook.");
                     return false;

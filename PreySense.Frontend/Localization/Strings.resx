@@ -1938,7 +1938,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="AdapterPreset_ConfirmRatedAdapter" xml:space="preserve">
     <value>Confirm that the connected AC adapter is rated for at least {0} W before applying this nominal preset.</value>
   </data>
-  <data name="Hide_When_Another_Window_Is_Focused" xml:space="preserve"><value>Hide When Another Window Is Focused</value></data>
   <data name="Windows_Power_Mode" xml:space="preserve"><value>Windows Power Mode</value></data>
   <data name="Windows_Power_Efficiency" xml:space="preserve"><value>Best power efficiency</value></data>
   <data name="Windows_Power_Performance" xml:space="preserve"><value>Best performance</value></data>

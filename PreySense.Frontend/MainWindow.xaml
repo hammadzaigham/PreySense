@@ -272,8 +272,8 @@
                         FontSize="{DynamicResource FontSizeTile}"
                         ItemsSource="{Binding AvailableRefreshRates}"
                         SelectedItem="{Binding SelectedRefreshRateOption, Mode=OneWay}"
+                        IsTextSearchEnabled="False"
                         PreviewKeyDown="RefreshRatePreviewKeyDown"
-                        PreviewMouseLeftButtonUp="RefreshRatePreviewMouseUp"
                         DropDownClosed="RefreshRateDropDownClosed"/>
             </Grid>
             <StackPanel Margin="0,8,0,0" Visibility="{Binding HasPendingRefreshRate, Converter={StaticResource BoolToVis}}">

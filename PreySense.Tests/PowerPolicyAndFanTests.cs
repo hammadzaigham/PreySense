@@ -22,7 +22,6 @@ namespace PreySense.Tests
         public void WindowsPowerPolicy_ResolvesDefaultsAndPersistedChoices()
         {
             var config = new PreySenseConfig();
-            Assert.IsTrue(config.General.HideWhenInactive);
             Assert.AreEqual(WindowsPowerMode.Efficiency, WindowsPowerPolicy.Resolve(config.Tuning, 0x06));
             Assert.AreEqual(WindowsPowerMode.Efficiency, WindowsPowerPolicy.Resolve(config.Tuning, 0x00));
             Assert.AreEqual(WindowsPowerMode.Balanced, WindowsPowerPolicy.Resolve(config.Tuning, 0x01));
@@ -32,10 +31,8 @@ namespace PreySense.Tests
 
             config.Tuning.Eco.WindowsPowerMode = WindowsPowerMode.Unchanged;
             config.Tuning.Turbo.WindowsPowerMode = WindowsPowerMode.Balanced;
-            config.General.HideWhenInactive = false;
             string json = System.Text.Json.JsonSerializer.Serialize(config);
             var reloaded = System.Text.Json.JsonSerializer.Deserialize<PreySenseConfig>(json)!;
-            Assert.IsFalse(reloaded.General.HideWhenInactive);
             Assert.AreEqual(WindowsPowerMode.Unchanged, WindowsPowerPolicy.Resolve(reloaded.Tuning, 0x06));
             Assert.AreEqual(WindowsPowerMode.Balanced, WindowsPowerPolicy.Resolve(reloaded.Tuning, 0x05));
         }

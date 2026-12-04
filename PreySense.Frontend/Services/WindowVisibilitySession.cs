@@ -45,15 +45,15 @@ internal sealed class WindowVisibilitySession
 
     public void RecordForeground(bool? applicationForeground)
     {
-        if (!IsHidden && !IsOpening && applicationForeground == true)
+        if (!IsHidden && applicationForeground == true)
             _hasHadForeground = true;
     }
 
-    public bool ShouldAutoHide(long revision, bool? applicationForeground)
+    public bool ShouldAutoHide(long revision, bool? applicationForeground, bool requirePriorForeground = true)
     {
         if (revision != Revision) return false;
         RecordForeground(applicationForeground);
-        return CanAutoHide(revision) && _hasHadForeground && applicationForeground == false;
+        return CanAutoHide(revision) && (!requirePriorForeground || _hasHadForeground) && applicationForeground == false;
     }
 
     public bool CanAutoHide(long revision) =>

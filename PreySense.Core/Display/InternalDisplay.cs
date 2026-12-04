@@ -1,10 +1,12 @@
 using System.Runtime.InteropServices;
+using Microsoft.Win32;
 
 namespace PreySense.Helpers;
 
 public static partial class DisplayManager
 {
         private const uint QdcOnlyActivePaths = 0x2;
+        private const uint QdcAllPaths = 0x1;
         private const uint DisplayConfigDeviceInfoGetSourceName = 1;
         private const int ErrorSuccess = 0;
         private const int ErrorInsufficientBuffer = 122;
@@ -113,8 +115,7 @@ public static partial class DisplayManager
 
         internal static string? SelectInternalSource(IReadOnlyList<PanelRoute> routes, ref string? knownPanelPath)
         {
-            var embedded = routes.Where(route => IsEmbedded(route.Technology) ||
-                (route.Technology == ExternalDisplayPort && IsEmbedded(route.BaseTechnology))).ToArray();
+            var embedded = routes.Where(IsEmbeddedRoute).ToArray();
             if (embedded.Length > 1)
                 return null;
             if (embedded is [var panel] && !string.IsNullOrWhiteSpace(panel.DevicePath))
@@ -136,17 +137,77 @@ public static partial class DisplayManager
 
         private static string? GetBuiltInPanelDeviceName()
         {
+            var active = ReadPanelRoutes();
+            string? direct = SelectInternalSource(active, ref _builtInPanelPath);
+            if (direct is not null || active.Any(IsEmbeddedRoute) || !active.Any(route => route.Technology == ExternalDisplayPort))
+                return direct;
+
+            // NVIDIA may report the same laptop panel as external DisplayPort, even in the
+            // target's base technology. Only accept a base EDID match to a distinct embedded
+            // CCD target. Inactive targets establish that association even at cold startup.
+            return SelectInternalAlias(active, ReadPanelRoutes(includeInactive: true), ReadMonitorEdid);
+        }
+
+        internal static string? SelectInternalAlias(IReadOnlyList<PanelRoute> active,
+            IReadOnlyList<PanelRoute> all, Func<string, string?> readEdid)
+        {
+            var references = all.Where(IsEmbeddedRoute).Select(route => route.DevicePath)
+                .Where(path => !string.IsNullOrWhiteSpace(path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (references is not [var reference] || readEdid(reference!) is not { } embeddedEdid) return null;
+
+            PanelRoute? candidate = null;
+            foreach (var route in active)
+            {
+                if (string.IsNullOrWhiteSpace(route.DevicePath) || readEdid(route.DevicePath) is not { } edid)
+                    return null;
+                if (!string.Equals(edid, embeddedEdid, StringComparison.Ordinal)) continue;
+                if (candidate.HasValue || route.Technology != ExternalDisplayPort) return null;
+                candidate = route;
+            }
+
+            return candidate is { Source: { Length: > 0 } source } && active.Count(route =>
+                string.Equals(route.Source, source, StringComparison.OrdinalIgnoreCase)) == 1 ? source : null;
+        }
+
+        private static bool IsEmbeddedRoute(PanelRoute route) => IsEmbedded(route.Technology) ||
+            (route.Technology == ExternalDisplayPort && IsEmbedded(route.BaseTechnology));
+
+        private static string? ReadMonitorEdid(string path)
+        {
+            if (!path.StartsWith(@"\\?\DISPLAY#", StringComparison.OrdinalIgnoreCase)) return null;
+            int classSeparator = path.LastIndexOf("#{", StringComparison.Ordinal);
+            if (classSeparator <= 4) return null;
+            string instance = path[4..classSeparator].Replace('#', '\\');
+            try
+            {
+                using var key = Registry.LocalMachine.OpenSubKey($@"SYSTEM\CurrentControlSet\Enum\{instance}\Device Parameters");
+                if (key?.GetValue("EDID") is not byte[] edid || edid.Length < 128 ||
+                    !edid.AsSpan(0, 8).SequenceEqual(new byte[] { 0, 255, 255, 255, 255, 255, 255, 0 }))
+                    return null;
+                // MUX routes can expose different extension blocks for the same panel.
+                // The last two base-block bytes count extensions and checksum the block.
+                return Convert.ToHexString(edid.AsSpan(0, 126));
+            }
+            catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or System.IO.IOException)
+            {
+                return null;
+            }
+        }
+
+        internal static IReadOnlyList<PanelRoute> ReadPanelRoutes(bool includeInactive = false)
+        {
+            uint flags = includeInactive ? QdcAllPaths : QdcOnlyActivePaths;
             for (int attempt = 0; attempt < 4; attempt++)
             {
-                if (GetDisplayConfigBufferSizes(QdcOnlyActivePaths, out uint count, out uint modeCount) != ErrorSuccess)
-                    return null;
+                if (GetDisplayConfigBufferSizes(flags, out uint count, out uint modeCount) != ErrorSuccess)
+                    return [];
                 var paths = new DisplayConfigPathInfo[count];
                 var modes = new DisplayConfigModeInfo[modeCount];
-                int result = QueryDisplayConfig(QdcOnlyActivePaths, ref count, paths, ref modeCount, modes, IntPtr.Zero);
+                int result = QueryDisplayConfig(flags, ref count, paths, ref modeCount, modes, IntPtr.Zero);
                 if (result == ErrorInsufficientBuffer)
                     continue;
                 if (result != ErrorSuccess)
-                    return null;
+                    return [];
 
                 var routes = new PanelRoute[count];
                 for (int i = 0; i < count; i++)
@@ -160,8 +221,8 @@ public static partial class DisplayManager
                         Id = path.SourceInfo.Id
                     };
                     // A failed source-name query can hide a clone of the same source.
-                    if (DisplayConfigGetDeviceInfo(ref source) != ErrorSuccess || string.IsNullOrEmpty(source.ViewGdiDeviceName))
-                        return null;
+                    if ((DisplayConfigGetDeviceInfo(ref source) != ErrorSuccess || string.IsNullOrEmpty(source.ViewGdiDeviceName)) && !includeInactive)
+                        return [];
 
                     uint technology = path.TargetInfo.OutputTechnology;
                     var target = new DisplayConfigTargetDeviceName
@@ -183,8 +244,8 @@ public static partial class DisplayManager
                     routes[i] = new PanelRoute(source.ViewGdiDeviceName, technology, baseTechnology,
                         DisplayConfigGetTargetName(ref target) == ErrorSuccess ? target.MonitorDevicePath : null);
                 }
-                return SelectInternalSource(routes, ref _builtInPanelPath);
+                return routes;
             }
-            return null;
+            return [];
         }
 }

@@ -65,6 +65,45 @@ public class WindowVisibilitySessionTests
     }
 
     [TestMethod]
+    public void ForegroundAcquiredDuringOpeningSurvivesUntilTheTransitionCompletes()
+    {
+        var session = new WindowVisibilitySession();
+        long showing = session.BeginShow();
+        session.RecordForeground(true);
+        Assert.IsFalse(session.ShouldAutoHide(showing, false));
+        session.CompleteShow(showing);
+        Assert.IsTrue(session.ShouldAutoHide(showing, false));
+    }
+
+    [TestMethod]
+    public void DashboardHidesOnExternalFocusAfterOpeningEvenWhenActivationWasDenied()
+    {
+        var session = new WindowVisibilitySession();
+        long showing = session.BeginShow();
+        Assert.IsFalse(session.ShouldAutoHide(showing, false, requirePriorForeground: false));
+        session.CompleteShow(showing);
+        Assert.IsFalse(session.ShouldAutoHide(showing, true, requirePriorForeground: false));
+        Assert.IsTrue(session.ShouldAutoHide(showing, false, requirePriorForeground: false));
+    }
+
+    [TestMethod]
+    public void ReversingHideCannotCommitTheOlderAnimation()
+    {
+        var session = new WindowVisibilitySession();
+        long firstShow = session.BeginShow();
+        session.CompleteShow(firstShow);
+        Assert.IsTrue(session.BeginHide());
+        long interruptedHide = session.Revision;
+
+        long latestShow = session.BeginShow();
+        session.CompleteHide(interruptedHide);
+        Assert.IsFalse(session.IsHidden);
+        Assert.IsTrue(session.IsOpening);
+        session.CompleteShow(latestShow);
+        Assert.IsTrue(session.CanAutoHide(latestShow));
+    }
+
+    [TestMethod]
     public void ShowBeforeWindowsActivatesTheApp_DoesNotImmediatelyHide()
     {
         var session = new WindowVisibilitySession();

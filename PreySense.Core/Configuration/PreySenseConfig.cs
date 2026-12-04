@@ -149,8 +149,6 @@ namespace PreySense.Core.Configuration
 
     public sealed class GeneralConfig
     {
-        public bool HideWhenInactive { get; set; } = true;
-
         public const ApplicationTheme DefaultTheme = ApplicationTheme.Graphite;
 
         /// <summary>UI Language code (e.g., 'en-US', 'zh-CN', 'hi-IN', 'es-ES', 'fr-FR', 'tr-TR').</summary>

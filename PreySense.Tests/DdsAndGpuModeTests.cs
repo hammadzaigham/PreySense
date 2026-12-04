@@ -108,6 +108,7 @@ namespace PreySense.Tests
             DdsDisplayMode original = initial.IsAutomatic ? DdsDisplayMode.Automatic : initial.ActiveMux == DdsActiveMux.dGPU
                 ? DdsDisplayMode.NvidiaGpuOnly : DdsDisplayMode.Optimus;
             int initialRate = DisplayManager.GetCurrentRefreshRate();
+            Console.WriteLine($"Before: {initial}; {initialRate} Hz; {DisplayManager.GetInternalDisplayGpuName()}; {DescribeRoutes()}");
             try
             {
                 await ObserveAsync(DdsDisplayMode.NvidiaGpuOnly, "NVIDIA");
@@ -138,8 +139,12 @@ namespace PreySense.Tests
                     }
                     await Task.Delay(250);
                 }
-                Assert.Fail($"Windows did not confirm the internal panel on {vendor} with a compatible refresh rate.");
+                Assert.Fail($"Windows did not confirm the internal panel on {vendor} with a compatible refresh rate. " +
+                    $"{DisplayManager.GetInternalDisplayGpuName()}, {DisplayManager.GetCurrentRefreshRate()} Hz; {DescribeRoutes()}. All known CCD paths: {DescribeRoutes(true)}");
             }
+
+            static string DescribeRoutes(bool includeInactive = false) => string.Join(", ", DisplayManager.ReadPanelRoutes(includeInactive).Select(route =>
+                $"{route.Source}: output {route.Technology}, base {route.BaseTechnology}, class {route.DevicePath?.Split('#').ElementAtOrDefault(1)}").Distinct());
         }
 
         [TestMethod]

@@ -88,11 +88,6 @@
     "General": {
       "type": "object",
       "properties": {
-        "HideWhenInactive": {
-          "type": "boolean",
-          "default": true,
-          "description": "Hide the dashboard when another application receives focus."
-        },
         "SkippedUpdateVersion": { "type": ["string", "null"] },
         "Language": {
           "type": "string",

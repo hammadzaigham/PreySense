@@ -212,6 +212,19 @@ public class KeyboardHookTests
     }
 
     [TestMethod]
+    public void PredatorKey_DuplicateAndUnmatchedReleasesDoNotActivateDashboard()
+    {
+        int taps = 0;
+        using var hook = new KeyboardHook(() => taps++, null, null, null, null, null, startHook: false);
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, false, true, 1000));
+        Assert.AreEqual(0, taps);
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, true, false, 1100));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, false, true, 1200));
+        Assert.IsTrue(hook.ProcessKeyEvent(0xFF, ScPredator, false, true, 1210));
+        Assert.AreEqual(1, taps);
+    }
+
+    [TestMethod]
     public void PredatorKey_AutoRepeatKeyDown_TriggersDashboardOnceOnRelease()
     {
         int predatorCount = 0;

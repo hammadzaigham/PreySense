@@ -349,7 +349,6 @@ public static class Strings
     public static string Hardware_Display_MUX => Get(nameof(Hardware_Display_MUX));
     public static string Heartbeat => Get(nameof(Heartbeat));
     public static string Hellfire_Red => Get(nameof(Hellfire_Red));
-    public static string Hide_When_Another_Window_Is_Focused => Get(nameof(Hide_When_Another_Window_Is_Focused));
     public static string Hindi => Get(nameof(Hindi));
     public static string Horizontal => Get(nameof(Horizontal));
     public static string Horizontal_Position => Get(nameof(Horizontal_Position));
