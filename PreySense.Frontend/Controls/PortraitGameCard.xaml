@@ -36,7 +36,8 @@
         <Grid>
             <Grid IsHitTestVisible="False" Background="#242629">
                 <controls:ThemedIcon Data="{StaticResource Lucide.Gamepad2}" Width="32" Height="32"
-                                     HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.38">
+                                     HorizontalAlignment="Center" VerticalAlignment="Center"
+                                     Foreground="White" Opacity="0.38">
                     <controls:ThemedIcon.Style>
                         <Style TargetType="controls:ThemedIcon">
                             <Style.Triggers>
