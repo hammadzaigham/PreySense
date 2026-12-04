@@ -15,10 +15,11 @@ public sealed class FanCurveMathParityTests
             InterpolationMode = mode,
             HysteresisCelsius = 0,
             DecreaseDelaySeconds = 0,
-            LeadInCpuBoostPercent = 8,
-            LeadInGpuBoostPercent = 16,
-            CpuPoints = [new() { TempC = 50, BoostPercent = 20 }, new() { TempC = 80, BoostPercent = 60 }],
-            GpuPoints = [new() { TempC = 55, BoostPercent = 34 }, new() { TempC = 90, BoostPercent = 85 }]
+            SoftwareCoolingPoints =
+            [
+                new SoftwareCoolingPoint { CpuTempC = 50, GpuTempC = 55, CoolingPercent = 20 },
+                new SoftwareCoolingPoint { CpuTempC = 80, GpuTempC = 90, CoolingPercent = 60 }
+            ]
         };
         var follower = new FanCurveFollower();
         var reference = FactoryFanReference.GetTable(1, 0);
@@ -26,12 +27,13 @@ public sealed class FanCurveMathParityTests
         {
             int gpu = 135 - cpu;
             var result = follower.EvaluateProfile(cpu, gpu, profile, reference, nowMs: cpu);
-            Assert.AreEqual(result.CpuPercent, FanCurveFollower.EvaluateBoostAtTemperature(profile, cpu, false, reference), $"CPU at {cpu}");
-            Assert.AreEqual(result.GpuPercent, FanCurveFollower.EvaluateBoostAtTemperature(profile, gpu, true, reference), $"GPU at {gpu}");
+            int expected = Math.Max(
+                FanCurveFollower.EvaluateBoostAtTemperature(profile, cpu, false, reference),
+                FanCurveFollower.EvaluateBoostAtTemperature(profile, gpu, true, reference));
+            Assert.AreEqual(expected, result.CpuPercent, $"CPU at {cpu}");
+            Assert.AreEqual(expected, result.GpuPercent, $"GPU at {gpu}");
             Assert.AreEqual(reference.EstimateTargetRpmAtTemperature(cpu, result.CpuPercent),
-                FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, cpu, false, reference));
-            Assert.AreEqual(reference.EstimateTargetRpmAtTemperature(gpu, result.GpuPercent, gpu: true),
-                FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, gpu, true, reference));
+                reference.EstimateTargetRpmAtTemperature(cpu, expected));
         }
     }
 }

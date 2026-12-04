@@ -424,7 +424,9 @@ public partial class FanCurveWindow : Window
         var table = SoftwareFactoryTable;
         bool absolute = UseAbsoluteSoftwareRpm;
         var authority = VerifiedFanAuthority;
-        _softwarePoints = _profile.SoftwareCoolingPoints ?? _profile.CreateSoftwareCoolingDraft(table, absolute);
+        _softwarePoints = _profile.SoftwareCoolingPoints is { Count: > 0 } existing
+            ? existing
+            : FanCurveProfile.CreateDefaultSoftwareCoolingPoints(table, VerifiedFanCapabilities);
         _temperatureLabels = _softwarePoints.Select(point => SoftwareTemperature(point, _gpu)).ToArray();
         _graphValues = _softwarePoints.Select(point => SoftwarePointTarget(point, table, _gpu)).ToArray();
         Curve.UseRpmMode = table is not null;
@@ -763,11 +765,7 @@ public partial class FanCurveWindow : Window
         }
         else
         {
-            updated.SoftwareCoolingPoints = null;
-            updated.CpuPoints = defaultProfile.CpuPoints;
-            updated.GpuPoints = defaultProfile.GpuPoints;
-            updated.LeadInCpuBoostPercent = defaultProfile.LeadInCpuBoostPercent;
-            updated.LeadInGpuBoostPercent = defaultProfile.LeadInGpuBoostPercent;
+            updated.SoftwareCoolingPoints = defaultProfile.SoftwareCoolingPoints;
             updated.InterpolationMode = defaultProfile.InterpolationMode;
             updated.HysteresisCelsius = defaultProfile.HysteresisCelsius;
             updated.DecreaseDelaySeconds = defaultProfile.DecreaseDelaySeconds;

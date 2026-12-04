@@ -61,7 +61,7 @@
                             SelectionChanged="FanTab_Changed" AutomationProperties.AutomationId="Fans.FanTabs"/>
 
                         <StackPanel x:Name="CurveEditor">
-                            <controls:WpfFanCurveControl x:Name="Curve" Height="360"/>
+                            <controls:WpfFanCurveControl x:Name="Curve" Height="360" ToolTip="{loc:Translate Fan_Curve_Edit_Hint}"/>
                         </StackPanel>
 
                         <StackPanel x:Name="WmiBoostEditor" Visibility="Collapsed">

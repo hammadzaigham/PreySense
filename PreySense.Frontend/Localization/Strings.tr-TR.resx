@@ -1755,6 +1755,9 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Fan_Method_NativeEc" xml:space="preserve">
     <value>Donanım yazılımı</value>
   </data>
+  <data name="Fan_Curve_Edit_Hint" xml:space="preserve">
+    <value>Ayarlamak için noktaları sürükleyin. 5°C / %5 adımlarına sabitlemek için Shift tuşunu basılı tutun. Eklemek için çift tıklayın, kaldırmak için sağ tıklayın.</value>
+  </data>
   <data name="Native_Stage_Selector" xml:space="preserve">
     <value>EC Aşaması</value>
   </data>

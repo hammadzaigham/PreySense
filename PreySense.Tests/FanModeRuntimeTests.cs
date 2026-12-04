@@ -208,10 +208,11 @@ public class FanModeRuntimeTests
         Set(vm, "_runningFanProfile", new FanCurveProfile
         {
             ControlMode = mode,
-            LeadInCpuBoostPercent = 40,
-            LeadInGpuBoostPercent = 50,
-            CpuPoints = [new FanControlPoint { TempC = 100, BoostPercent = 40 }],
-            GpuPoints = [new FanControlPoint { TempC = 100, BoostPercent = 50 }],
+            SoftwareCoolingPoints =
+            [
+                new SoftwareCoolingPoint { CpuTempC = 40, GpuTempC = 40, CoolingPercent = 40 },
+                new SoftwareCoolingPoint { CpuTempC = 100, GpuTempC = 100, CoolingPercent = 40 }
+            ],
             Stages = FixedDutyStages(40, 50)
         });
     }
@@ -227,7 +228,7 @@ public class FanModeRuntimeTests
         Assert.AreSame(first, vm.EnsureFanCapabilitiesProbedAsync());
         await first;
         Assert.IsNotNull(vm.TryGetFactoryFanTable(1));
-        Assert.IsTrue(vm.LoadFanProfile(1).CpuPoints.Any(point => point.TargetRpm > 0));
+        Assert.IsTrue(vm.LoadFanProfile(1).SoftwareCoolingPoints!.Any(point => point.CpuTargetRpm > 0));
     }
 
     [TestMethod]
@@ -346,7 +347,7 @@ public class FanModeRuntimeTests
         var following = vm.GetFanControlDiagnostics();
         Assert.AreEqual(FanControllerState.Following, following.State);
         Assert.AreEqual(40, following.CpuRequestPercent);
-        Assert.AreEqual(0, following.CpuStage);
+        Assert.AreEqual(1, following.CpuStage);
 
         Run(vm, "ProcessFanCurves", sample with { CpuTemp = -1 });
         var waiting = vm.GetFanControlDiagnostics();
@@ -371,13 +372,13 @@ public class FanModeRuntimeTests
         var sample = hardware.GetCurrentTelemetry();
         Run(vm, "ProcessFanCurves", sample);
         Assert.AreEqual(FanControllerState.Following, vm.GetFanControlDiagnostics().State);
-        CollectionAssert.AreEqual(new[] { "curve:40/50" }, hardware.Calls.ToArray());
+        CollectionAssert.AreEqual(new[] { "curve:40/40" }, hardware.Calls.ToArray());
 
         // Age the last-valid reading past the 3 s Software grace window.
         Set(vm, "_lastValidSoftwareCpuTempMs", Environment.TickCount64 - 5_000);
         Run(vm, "ProcessFanCurves", sample with { CpuTemp = -1, GpuTemp = -1 });
         Assert.AreEqual(FanControllerState.FirmwareAuto, vm.GetFanControlDiagnostics().State);
-        CollectionAssert.AreEqual(new[] { "curve:40/50", "mode:0" }, hardware.Calls.ToArray());
+        CollectionAssert.AreEqual(new[] { "curve:40/40", "mode:0" }, hardware.Calls.ToArray());
         Assert.IsTrue((bool)typeof(MainViewModel)
             .GetField("_softwareAwaitingTelemetryRecovery", BindingFlags.NonPublic | BindingFlags.Instance)!
             .GetValue(vm)!);
@@ -389,7 +390,7 @@ public class FanModeRuntimeTests
         Assert.AreEqual(FanControllerState.FirmwareAuto, vm.GetFanControlDiagnostics().State);
         Run(vm, "ProcessFanCurves", sample);
         Assert.AreEqual(FanControllerState.Following, vm.GetFanControlDiagnostics().State);
-        CollectionAssert.AreEqual(new[] { "curve:40/50" }, hardware.Calls.ToArray());
+        CollectionAssert.AreEqual(new[] { "curve:40/40" }, hardware.Calls.ToArray());
         Assert.IsFalse((bool)typeof(MainViewModel)
             .GetField("_softwareAwaitingTelemetryRecovery", BindingFlags.NonPublic | BindingFlags.Instance)!
             .GetValue(vm)!);
@@ -635,9 +636,9 @@ public class FanModeRuntimeTests
         Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
         Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
         Assert.AreEqual(40, vm.AppliedCpuFanPercent);
-        Assert.AreEqual(50, vm.AppliedGpuFanPercent);
+        Assert.AreEqual(40, vm.AppliedGpuFanPercent);
         Run(vm, "ReleaseCustomFans");
-        CollectionAssert.AreEqual(new[] { "mode:1", "curve:40/50", "mode:0" }, hardware.Calls);
+        CollectionAssert.AreEqual(new[] { "mode:1", "curve:40/40", "mode:0" }, hardware.Calls);
         Assert.IsNull(vm.AppliedGpuFanPercent);
     }
     [TestMethod]
@@ -648,8 +649,8 @@ public class FanModeRuntimeTests
         Select(vm, FanControlMode.Custom);
         Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
         Assert.AreEqual(40, vm.AppliedCpuFanPercent);
-        Assert.AreEqual(50, vm.AppliedGpuFanPercent);
-        CollectionAssert.AreEqual(new[] { "curve:40/50" }, hardware.Calls);
+        Assert.AreEqual(40, vm.AppliedGpuFanPercent);
+        CollectionAssert.AreEqual(new[] { "curve:40/40" }, hardware.Calls);
     }
     [TestMethod]
     public void HotSamplesUseSavedCurveAndMissingSamplesDoNotSwitchToAuto()
@@ -661,7 +662,7 @@ public class FanModeRuntimeTests
         Run(vm, "ProcessFanCurves", normal with { CpuTemp = 99, GpuTemp = 90 });
         Run(vm, "ProcessFanCurves", normal with { CpuTemp = -1, GpuTemp = -1 });
         Run(vm, "ProcessFanCurves", normal);
-        CollectionAssert.AreEqual(new[] { "curve:40/50" }, hardware.Calls);
+        CollectionAssert.AreEqual(new[] { "curve:40/40" }, hardware.Calls);
         Assert.AreEqual(0, hardware.PowerModeReads);
         Assert.AreEqual(40, vm.AppliedCpuFanPercent);
     }
@@ -674,7 +675,7 @@ public class FanModeRuntimeTests
         Select(vm, FanControlMode.Custom);
         for (int i = 0; i < 10; i++)
             Run(vm, "ProcessFanCurves", hardware.GetCurrentTelemetry());
-        CollectionAssert.AreEqual(new[] { "curve:40/50" }, hardware.Calls);
+        CollectionAssert.AreEqual(new[] { "curve:40/40" }, hardware.Calls);
         Assert.IsNull(vm.AppliedCpuFanPercent);
         hardware.FailWrites = false;
         Select(vm, FanControlMode.Custom);
@@ -724,7 +725,7 @@ public class FanModeRuntimeTests
         var temperatures = hardware.GetCurrentTelemetry() with { CpuTemp = 78, GpuTemp = gpuTemperature, CpuRpm = -1, GpuRpm = -1 };
         Run(vm, "ProcessFanCurves", temperatures);
         Run(vm, "ProcessFanCurves", temperatures);
-        CollectionAssert.AreEqual(new[] { "curve:40/50" }, hardware.Calls);
+        CollectionAssert.AreEqual(new[] { "curve:40/40" }, hardware.Calls);
         Assert.AreEqual(0, hardware.PowerModeReads);
     }
 
@@ -780,7 +781,7 @@ public class FanModeRuntimeTests
             Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower | TelemetryMetrics.CpuThrottleReasons, TelemetryCoordinator.RequestedMetrics);
             TelemetryCoordinator.Poll();
             Assert.AreEqual(1, samples);
-            CollectionAssert.AreEqual(new[] { "curve:40/50" }, hardware.Calls);
+            CollectionAssert.AreEqual(new[] { "curve:40/40" }, hardware.Calls);
             Select(vm, FanControlMode.Max);
             Run(vm, "UpdateFanDemand");
             Assert.AreEqual(TelemetryMetrics.None, TelemetryCoordinator.RequestedMetrics);
@@ -811,7 +812,7 @@ public class FanModeRuntimeTests
                 CpuTemp = 78, IsValid = true, IsFanOnly = true
             });
             TelemetryCoordinator.Poll();
-            CollectionAssert.AreEqual(new[] { "curve:40/50" }, hardware.Calls);
+            CollectionAssert.AreEqual(new[] { "curve:40/40" }, hardware.Calls);
         }
         finally
         {

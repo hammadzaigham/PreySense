@@ -50,18 +50,11 @@ public class CompassFanControllerTests
             InterpolationMode = FanCurveInterpolationMode.Stepped,
             HysteresisCelsius = 4,
             DecreaseDelaySeconds = 5,
-            LeadInCpuBoostPercent = 0,
-            LeadInGpuBoostPercent = 30,
-            CpuPoints =
+            SoftwareCoolingPoints =
             [
-                new FanControlPoint { TempC = 50, TargetRpm = 2000 },
-                new FanControlPoint { TempC = 70, TargetRpm = 3500 },
-                new FanControlPoint { TempC = 85, TargetRpm = 5200 }
-            ],
-            GpuPoints =
-            [
-                new FanControlPoint { TempC = 55, TargetRpm = 2200 },
-                new FanControlPoint { TempC = 78, TargetRpm = 4800 }
+                new SoftwareCoolingPoint { CpuTempC = 50, GpuTempC = 55, CpuTargetRpm = 2000, GpuTargetRpm = 2200 },
+                new SoftwareCoolingPoint { CpuTempC = 70, GpuTempC = 68, CpuTargetRpm = 3500, GpuTargetRpm = 3500 },
+                new SoftwareCoolingPoint { CpuTempC = 85, GpuTempC = 78, CpuTargetRpm = 5200, GpuTargetRpm = 4800 }
             ]
         };
 
@@ -72,7 +65,7 @@ public class CompassFanControllerTests
         Assert.AreEqual(2000, decoded[1].CpuTargetRpm);
         Assert.AreEqual(2200, decoded[1].GpuTargetRpm);
         Assert.AreEqual(5200, decoded[3].CpuTargetRpm);
-        Assert.AreEqual(4800, decoded[2].GpuTargetRpm);
+        Assert.AreEqual(4800, decoded[3].GpuTargetRpm);
         Assert.AreEqual(5, decoded[1].TransitionCounter);
     }
 

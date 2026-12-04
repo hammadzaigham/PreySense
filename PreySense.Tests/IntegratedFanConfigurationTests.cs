@@ -34,9 +34,9 @@ public class IntegratedFanConfigurationTests
             using var service = new ConfigurationService(path);
             var config = service.GetCurrent();
             var points = Enumerable.Range(0, 15)
-                .Select(i => new FanPointConfig(new FanControlPoint { TempC = 40 + i, BoostPercent = i * 5 }))
+                .Select(i => new SoftwareCoolingPoint { CpuTempC = 40 + i, GpuTempC = 40 + i, CoolingPercent = i * 5 })
                 .ToArray();
-            config.Fans.Performance.CpuPoints = points;
+            config.Fans.Performance.SoftwareCoolingPoints = points;
             Assert.IsNull(config.Fans.Balanced.NativeCustomCpuCeilingRpm);
             Assert.IsNull(config.Fans.Balanced.NativeCustomGpuCeilingRpm);
             config.Fans.Balanced.NativeCustomCpuCeilingRpm = 4500;
@@ -46,8 +46,8 @@ public class IntegratedFanConfigurationTests
 
             var reloaded = service.Reload();
             Assert.AreEqual(4, reloaded.SchemaVersion);
-            CollectionAssert.AreEqual(points.Select(p => p.TempC).ToArray(),
-                reloaded.Fans.Performance.CpuPoints!.Select(p => p.TempC).ToArray());
+            CollectionAssert.AreEqual(points.Select(p => p.CpuTempC).ToArray(),
+                reloaded.Fans.Performance.SoftwareCoolingPoints!.Select(p => p.CpuTempC).ToArray());
             Assert.AreEqual(4500, reloaded.Fans.Balanced.NativeCustomCpuCeilingRpm);
             Assert.AreEqual(4600, reloaded.Fans.Balanced.NativeCustomGpuCeilingRpm);
             Assert.IsNull(reloaded.Fans.Performance.NativeCustomCpuCeilingRpm);

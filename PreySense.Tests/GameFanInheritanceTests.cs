@@ -28,8 +28,6 @@ public class GameFanInheritanceTests
         cfg.Fans.DecreaseDelaySeconds = 10;
         cfg.Fans.Balanced.ControlMode = (int)FanControlMode.Auto;
         cfg.Fans.Turbo.ControlMode = (int)FanControlMode.Custom;
-        cfg.Fans.Turbo.CpuPoints = [new FanPointConfig { TempC = 55, BoostPercent = 35 }, new FanPointConfig { TempC = 80, BoostPercent = 75 }];
-        cfg.Fans.Turbo.GpuPoints = [new FanPointConfig { TempC = 52, BoostPercent = 30 }, new FanPointConfig { TempC = 78, BoostPercent = 70 }];
         cfg.Fans.Turbo.SoftwareCoolingPoints =
         [
             new SoftwareCoolingPoint { CpuTempC = 55, GpuTempC = 52, CoolingPercent = 0 },

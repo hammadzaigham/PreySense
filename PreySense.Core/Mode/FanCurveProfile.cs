@@ -100,13 +100,9 @@ public sealed class FanCurveProfile
     public FanCurveInterpolationMode InterpolationMode { get; set; } = FanCurveInterpolationMode.Linear;
     public int HysteresisCelsius { get; set; } = DefaultHysteresisCelsius;
     public int DecreaseDelaySeconds { get; set; } = DefaultDecreaseDelaySeconds;
-    public int LeadInCpuBoostPercent { get; set; } = 0;
-    public int LeadInGpuBoostPercent { get; set; } = 0;
     public int? WmiCpuBoostPercent { get; set; }
     public int? WmiGpuBoostPercent { get; set; }
-    public List<FanControlPoint> CpuPoints { get; set; } = CreateGenericPoints();
-    public List<FanControlPoint> GpuPoints { get; set; } = CreateGenericPoints();
-    public List<SoftwareCoolingPoint>? SoftwareCoolingPoints { get; set; }
+    public List<SoftwareCoolingPoint>? SoftwareCoolingPoints { get; set; } = CreateGenericSoftwareCoolingPoints();
     public List<FanControlPoint>? UnifiedNativePoints { get; set; }
     public int NativeLeadInPercent { get; set; } = 0;
     public int NativeHysteresisCelsius { get; set; } = DefaultHysteresisCelsius;
@@ -171,104 +167,85 @@ public sealed class FanCurveProfile
         return list;
     }
 
-    public IReadOnlyList<FanControlPoint> GetPoints(bool gpu) => gpu ? GpuPoints : CpuPoints;
-    public int LeadInBoostPercent(bool gpu) => gpu ? LeadInGpuBoostPercent : LeadInCpuBoostPercent;
-
-    public void SetPoints(bool gpu, IEnumerable<FanControlPoint> points)
-    {
-        var normalized = NormalizeSoftwarePoints(points);
-        if (gpu) GpuPoints = normalized;
-        else CpuPoints = normalized;
-    }
-
-    /// <summary>Projects a legacy curve for editing without changing its stored targets or runtime behavior.</summary>
-    public List<SoftwareCoolingPoint> CreateSoftwareCoolingDraft(FactoryFanTable? factory, bool absoluteOfMaxRpm)
-    {
-        if (SoftwareCoolingPoints is { Count: > 0 } shared)
-            return shared.Select(point => point.Copy()).ToList();
-
-        var cpu = CpuPoints.Count > 0 ? CpuPoints : CreateGenericPoints();
-        var gpu = GpuPoints.Count > 0 ? GpuPoints : CreateGenericPoints();
-        int count = Math.Min(FanStage.DisabledTripCelsius - 1, Math.Max(cpu.Count, gpu.Count));
-        var draft = new List<SoftwareCoolingPoint>(count);
-        for (int i = 0; i < count; i++)
-        {
-            int upper = FanStage.DisabledTripCelsius - count + i;
-            int cpuTemp = SampleTemperature(cpu, i, count, i == 0 ? 0 : draft[^1].CpuTempC + 1, upper);
-            int gpuTemp = SampleTemperature(gpu, i, count, i == 0 ? 0 : draft[^1].GpuTempC + 1, upper);
-            draft.Add(new SoftwareCoolingPoint
-            {
-                CpuTempC = cpuTemp,
-                GpuTempC = gpuTemp,
-                CpuTargetRpm = absoluteOfMaxRpm && factory is not null
-                    ? FanCurveFollower.EvaluateTargetRpmAtTemperature(this, cpuTemp, false, factory, true) : null,
-                GpuTargetRpm = absoluteOfMaxRpm && factory is not null
-                    ? FanCurveFollower.EvaluateTargetRpmAtTemperature(this, gpuTemp, true, factory, true) : null,
-                CoolingPercent = absoluteOfMaxRpm && factory is not null ? 0 : Math.Max(
-                    FanCurveFollower.EvaluateBoostAtTemperature(this, cpuTemp, false, factory, absoluteOfMaxRpm),
-                    FanCurveFollower.EvaluateBoostAtTemperature(this, gpuTemp, true, factory, absoluteOfMaxRpm))
-            });
-        }
-        return draft;
-    }
-
-    private static int SampleTemperature(IReadOnlyList<FanControlPoint> points, int index, int count, int minimum, int maximum)
-    {
-        double position = count == 1 ? 0 : index * (points.Count - 1.0) / (count - 1);
-        int left = (int)position;
-        int right = Math.Min(left + 1, points.Count - 1);
-        int value = (int)Math.Round(points[left].TempC + (points[right].TempC - points[left].TempC) * (position - left));
-        return Math.Clamp(value, minimum, maximum);
-    }
-
     /// <summary>
-    /// Derives one meaningful Software control point per factory cooling stage (no paired
-    /// <c>threshold - 1</c> / <c>threshold</c> steps) for linear interpolation between stages,
+    /// Derives coordinated Software control points from factory cooling stages,
     /// respecting hardware-specific minimum sustainable RPM, zero-RPM support, and maximum RPM.
     /// </summary>
-    public static List<FanControlPoint> CreateDefaultPoints(
-        bool gpu,
+    public static List<SoftwareCoolingPoint> CreateDefaultSoftwareCoolingPoints(
         FactoryFanTable? factoryTable,
         FanHardwareCapabilities? capabilities = null)
     {
-        if (factoryTable is null) return CreateGenericPoints();
+        if (factoryTable is null) return CreateGenericSoftwareCoolingPoints();
 
-        var thresholds = factoryTable.GetEditableControlTemperatures(gpu);
-        if (thresholds.Count == 0) return CreateGenericPoints();
+        var cpuThresholds = factoryTable.GetEditableControlTemperatures(gpu: false);
+        var gpuThresholds = factoryTable.GetEditableControlTemperatures(gpu: true);
+        if (cpuThresholds.Count == 0 || gpuThresholds.Count == 0)
+            return CreateGenericSoftwareCoolingPoints();
 
-        int minRpm = capabilities?.SelectableSoftwareMinRpm(gpu) ?? 0;
-        int maxRpm = capabilities is not null && capabilities.SelectableMaxRpm(gpu) > 0
-            ? capabilities.SelectableMaxRpm(gpu)
-            : Math.Max(factoryTable.MaxRpm(gpu), 1);
-
-        int ClampRpm(int rpm) => Math.Clamp(rpm, minRpm, maxRpm);
-
-        var samples = new SortedDictionary<int, int>();
-        int anchorTemp = Math.Max(1, thresholds[0] - 1);
-        samples[anchorTemp] = ClampRpm(factoryTable.FactoryTargetRpm(0, gpu));
-
-        for (int i = 1; i < thresholds.Count; i++)
+        List<(int TempC, int Rpm)> BuildChannel(IReadOnlyList<int> thresholds, bool gpu)
         {
-            int threshold = thresholds[i];
-            int rpm = i == thresholds.Count - 1
-                ? factoryTable.GetSelectableRpmRange(threshold, gpu).FactoryRpm
-                : factoryTable.GetSelectableRpmRange(threshold - 1, gpu).FactoryRpm;
-            samples[threshold] = ClampRpm(rpm);
+            int minRpm = capabilities?.SelectableSoftwareMinRpm(gpu) ?? 0;
+            int maxRpm = capabilities is not null && capabilities.SelectableMaxRpm(gpu) > 0
+                ? capabilities.SelectableMaxRpm(gpu)
+                : Math.Max(factoryTable.MaxRpm(gpu), 1);
+            int ClampRpm(int rpm) => Math.Clamp(rpm, minRpm, maxRpm);
+
+            var samples = new SortedDictionary<int, int>();
+            int anchorTemp = Math.Max(1, thresholds[0] - 1);
+            samples[anchorTemp] = ClampRpm(factoryTable.FactoryTargetRpm(0, gpu));
+
+            for (int i = 1; i < thresholds.Count; i++)
+            {
+                int threshold = thresholds[i];
+                int rpm = i == thresholds.Count - 1
+                    ? factoryTable.GetSelectableRpmRange(threshold, gpu).FactoryRpm
+                    : factoryTable.GetSelectableRpmRange(threshold - 1, gpu).FactoryRpm;
+                samples[threshold] = ClampRpm(rpm);
+            }
+
+            if (thresholds.Count == 1)
+            {
+                int threshold = thresholds[0];
+                samples[threshold] = ClampRpm(factoryTable.GetSelectableRpmRange(threshold, gpu).FactoryRpm);
+            }
+
+            return samples.Select(s => (s.Key, s.Value)).ToList();
         }
 
-        if (thresholds.Count == 1)
+        var cpu = BuildChannel(cpuThresholds, gpu: false);
+        var gpu = BuildChannel(gpuThresholds, gpu: true);
+        int count = Math.Min(FanStage.DisabledTripCelsius - 1, Math.Max(cpu.Count, gpu.Count));
+        var result = new List<SoftwareCoolingPoint>(count);
+        for (int i = 0; i < count; i++)
         {
-            int threshold = thresholds[0];
-            samples[threshold] = ClampRpm(factoryTable.GetSelectableRpmRange(threshold, gpu).FactoryRpm);
+            int upper = FanStage.DisabledTripCelsius - count + i;
+            int cpuIdx = Math.Min(i, cpu.Count - 1);
+            int gpuIdx = Math.Min(i, gpu.Count - 1);
+            int cpuTemp = Math.Clamp(cpu[cpuIdx].TempC, i == 0 ? 1 : result[^1].CpuTempC + 1, upper);
+            int gpuTemp = Math.Clamp(gpu[gpuIdx].TempC, i == 0 ? 1 : result[^1].GpuTempC + 1, upper);
+            int cpuRpm = cpu[cpuIdx].Rpm;
+            int gpuRpm = gpu[gpuIdx].Rpm;
+            result.Add(new SoftwareCoolingPoint
+            {
+                CpuTempC = cpuTemp,
+                GpuTempC = gpuTemp,
+                CpuTargetRpm = cpuRpm,
+                GpuTargetRpm = gpuRpm,
+                CoolingPercent = Math.Max(
+                    factoryTable.EstimateAbsoluteBoostPercent(cpuRpm, false),
+                    factoryTable.EstimateAbsoluteBoostPercent(gpuRpm, true))
+            });
         }
-
-        return samples
-            .Select(sample => new FanControlPoint { TempC = sample.Key, TargetRpm = sample.Value })
-            .ToList();
+        return result;
     }
 
-    private static List<FanControlPoint> CreateGenericPoints() =>
-        GenericDefaultTemperatures.Select(t => new FanControlPoint { TempC = t, BoostPercent = 0 }).ToList();
+    private static List<SoftwareCoolingPoint> CreateGenericSoftwareCoolingPoints() =>
+        GenericDefaultTemperatures.Select(t => new SoftwareCoolingPoint
+        {
+            CpuTempC = t,
+            GpuTempC = t,
+            CoolingPercent = 0
+        }).ToList();
 
     /// <summary>Factory ZBJ-KQ EC 1.08 stage temperature ladders (rise/fall °C).</summary>
     public static FanStage[] DefaultStages(byte mode) => mode switch
@@ -293,8 +270,7 @@ public sealed class FanCurveProfile
             InterpolationMode = FanCurveInterpolationMode.Linear,
             HysteresisCelsius = DefaultHysteresisCelsius,
             DecreaseDelaySeconds = DefaultDecreaseDelaySeconds,
-            CpuPoints = CreateDefaultPoints(gpu: false, factoryTable, capabilities),
-            GpuPoints = CreateDefaultPoints(gpu: true, factoryTable, capabilities),
+            SoftwareCoolingPoints = CreateDefaultSoftwareCoolingPoints(factoryTable, capabilities),
             UnifiedNativePoints = factoryTable is null ? null : CreateDefaultUnifiedNativePoints(factoryTable),
             NativeHysteresisCelsius = DefaultHysteresisCelsius,
             NativeTransitionCounter = factoryTable?.Stages[0].TransitionCounterRaw ?? 0xFF,
@@ -311,12 +287,8 @@ public sealed class FanCurveProfile
         InterpolationMode = InterpolationMode,
         HysteresisCelsius = HysteresisCelsius,
         DecreaseDelaySeconds = DecreaseDelaySeconds,
-        LeadInCpuBoostPercent = LeadInCpuBoostPercent,
-        LeadInGpuBoostPercent = LeadInGpuBoostPercent,
         WmiCpuBoostPercent = WmiCpuBoostPercent,
         WmiGpuBoostPercent = WmiGpuBoostPercent,
-        CpuPoints = CpuPoints.Select(p => p.Copy()).ToList(),
-        GpuPoints = GpuPoints.Select(p => p.Copy()).ToList(),
         SoftwareCoolingPoints = SoftwareCoolingPoints?.Select(point => point?.Copy()!).ToList(),
         UnifiedNativePoints = UnifiedNativePoints?.Select(p => p.Copy()).ToList(),
         NativeLeadInPercent = NativeLeadInPercent,
@@ -342,8 +314,6 @@ public sealed class FanCurveProfile
         NativeHysteresisCelsius = Math.Clamp(NativeHysteresisCelsius, 0, MaxHysteresisCelsius);
         DecreaseDelaySeconds = Math.Clamp(DecreaseDelaySeconds, 0, MaxDecreaseDelaySeconds);
         NativeTransitionCounter = Math.Clamp(NativeTransitionCounter, 1, MaxNativeTransitionCounter);
-        LeadInCpuBoostPercent = Math.Clamp(LeadInCpuBoostPercent, 0, 100);
-        LeadInGpuBoostPercent = Math.Clamp(LeadInGpuBoostPercent, 0, 100);
         // Firmware: Stage 0..10 editable staging (11 entries); Stage 11 stays immutable outside this list.
         if (NativeStages is { Count: > MaxFirmwareUserStages + 1 })
             NativeStages = NativeStages.Take(MaxFirmwareUserStages + 1).ToList();
@@ -354,20 +324,11 @@ public sealed class FanCurveProfile
         if (UnifiedNativePoints is { Count: > MaxFirmwareUserStages })
             UnifiedNativePoints = NormalizePoints(UnifiedNativePoints, MaxFirmwareUserStages);
         Stages = NormalizeStages(Stages, mode);
-        if (CpuPoints.Count == 0)
-            CpuPoints = ExtractPointsFromStages(Stages, gpu: false, out _);
-        CpuPoints = NormalizeSoftwarePoints(CpuPoints);
-        LeadInCpuBoostPercent = 0;
-
-        if (GpuPoints.Count == 0)
-            GpuPoints = ExtractPointsFromStages(Stages, gpu: true, out _);
-        GpuPoints = NormalizeSoftwarePoints(GpuPoints);
-        LeadInGpuBoostPercent = 0;
         if (!HasValidSoftwareCoolingPoints(SoftwareCoolingPoints))
-            SoftwareCoolingPoints = null;
+            SoftwareCoolingPoints = CreateGenericSoftwareCoolingPoints();
     }
 
-    private static bool HasValidSoftwareCoolingPoints(IReadOnlyList<SoftwareCoolingPoint>? points)
+    public static bool HasValidSoftwareCoolingPoints(IReadOnlyList<SoftwareCoolingPoint>? points)
     {
         if (points is not { Count: > 0 })
             return false;
@@ -495,46 +456,8 @@ public sealed class FanCurveProfile
         return result;
     }
 
-    private void SyncStagesFromPoints()
-    {
-        if (Stages.Length < StageCount)
-            Stages = DefaultRequestStages(1);
-
-        int cpuCount = Math.Min(CpuPoints.Count, StageCount - 1);
-        for (int i = 0; i < StageCount; i++)
-        {
-            if (i < cpuCount)
-            {
-                Stages[i].CpuRiseC = CpuPoints[i].TempC;
-                Stages[i + 1].CpuBoostPercent = CpuPoints[i].BoostPercent;
-            }
-            else if (i == cpuCount)
-            {
-                Stages[i].CpuRiseC = FanStage.DisabledTripCelsius;
-            }
-            else
-            {
-                Stages[i].CpuRiseC = FanStage.DisabledTripCelsius;
-            }
-        }
-
-        int gpuCount = Math.Min(GpuPoints.Count, StageCount - 1);
-        for (int i = 0; i < StageCount; i++)
-        {
-            if (i < gpuCount)
-            {
-                Stages[i].GpuRiseC = GpuPoints[i].TempC;
-                Stages[i + 1].GpuBoostPercent = GpuPoints[i].BoostPercent;
-            }
-            else
-            {
-                Stages[i].GpuRiseC = FanStage.DisabledTripCelsius;
-            }
-        }
-
-        foreach (var stage in Stages)
-            stage.Normalize();
-    }
+    private static List<FanControlPoint> CreateGenericPoints() =>
+        GenericDefaultTemperatures.Select(t => new FanControlPoint { TempC = t, BoostPercent = 0 }).ToList();
 
     private static FanStage[] NormalizeStages(FanStage[]? source, byte mode)
     {
@@ -666,20 +589,12 @@ public static class FanCurveStorage
             // Absolute clamps only — values above MaxSoftwareHysteresisCelsius / MaxSoftwareDecreaseDelaySeconds stay until UI edit.
             profile.HysteresisCelsius = Math.Clamp(cfg.Fans.HysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
             profile.DecreaseDelaySeconds = Math.Clamp(cfg.Fans.DecreaseDelaySeconds, 0, FanCurveProfile.MaxDecreaseDelaySeconds);
-            profile.LeadInCpuBoostPercent = fanMode.LeadInCpuBoostPercent;
-            profile.LeadInGpuBoostPercent = fanMode.LeadInGpuBoostPercent;
-
-            if (fanMode.CpuPoints is { Length: > 0 } cpuPts)
-                profile.CpuPoints = cpuPts.Where(p => p is not null).Select(p => p.ToControlPoint()).ToList();
-
-            if (fanMode.GpuPoints is { Length: > 0 } gpuPts)
-                profile.GpuPoints = gpuPts.Where(p => p is not null).Select(p => p.ToControlPoint()).ToList();
 
             profile.WmiCpuBoostPercent = fanMode.WmiCpuBoostPercent;
             profile.WmiGpuBoostPercent = fanMode.WmiGpuBoostPercent;
 
-            if (fanMode.SoftwareCoolingPoints is { Length: > 0 } coolingPoints)
-                profile.SoftwareCoolingPoints = coolingPoints.Select(point => point?.Copy()!).ToList();
+            if (FanCurveProfile.HasValidSoftwareCoolingPoints(fanMode.SoftwareCoolingPoints))
+                profile.SoftwareCoolingPoints = fanMode.SoftwareCoolingPoints!.Select(point => point.Copy()).ToList();
 
             if (fanMode.NativeStages?.Where(s => s is not null).Select(s => s.Copy()).ToList() is { Count: > 0 } nativeStages)
                 profile.NativeStages = nativeStages;
@@ -716,12 +631,8 @@ public static class FanCurveStorage
             cfg.Fans.HysteresisCelsius = saved.HysteresisCelsius;
             cfg.Fans.DecreaseDelaySeconds = saved.DecreaseDelaySeconds;
             fanMode.ControlMode = (int)saved.ControlMode;
-            fanMode.LeadInCpuBoostPercent = saved.LeadInCpuBoostPercent;
-            fanMode.LeadInGpuBoostPercent = saved.LeadInGpuBoostPercent;
             fanMode.WmiCpuBoostPercent = saved.WmiCpuBoostPercent;
             fanMode.WmiGpuBoostPercent = saved.WmiGpuBoostPercent;
-            fanMode.CpuPoints = saved.CpuPoints.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();
-            fanMode.GpuPoints = saved.GpuPoints.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();
             fanMode.SoftwareCoolingPoints = saved.SoftwareCoolingPoints?.Select(point => point.Copy()).ToArray();
             fanMode.UnifiedNativePoints = saved.UnifiedNativePoints?.Select(p => new PreySense.Core.Configuration.FanPointConfig(p)).ToArray();
             fanMode.NativeLeadInPercent = saved.NativeLeadInPercent;

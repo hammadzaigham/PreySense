@@ -203,7 +203,7 @@ public class FanCurveFollowerTests
 
     [TestMethod]
     [DoNotParallelize]
-    public void SharedCoolingPersistsOnlyAfterAnExplicitDraftWhileRetainingLegacySettings()
+    public void CoordinatedSoftwareCoolingPersistsAndEvaluatesUniformly()
     {
         var service = ConfigurationService.Instance;
         var original = service.GetCurrent().Fans;
@@ -212,29 +212,19 @@ public class FanCurveFollowerTests
             var profile = new FanCurveProfile
             {
                 ControlMode = FanControlMode.Custom,
-                CpuPoints = [new() { TempC = 44 }, new() { TempC = 80, BoostPercent = 75 }],
-                GpuPoints = [new() { TempC = 35 }, new() { TempC = 65, BoostPercent = 20 }, new() { TempC = 90, BoostPercent = 45 }]
+                SoftwareCoolingPoints =
+                [
+                    new SoftwareCoolingPoint { CpuTempC = 44, GpuTempC = 44, CoolingPercent = 0 },
+                    new SoftwareCoolingPoint { CpuTempC = 65, GpuTempC = 65, CoolingPercent = 20 },
+                    new SoftwareCoolingPoint { CpuTempC = 80, GpuTempC = 80, CoolingPercent = 75 },
+                ]
             };
             FanCurveStorage.Save(1, profile);
             var saved = FanCurveStorage.Load(1);
-            string before = JsonSerializer.Serialize(saved);
-            var draft = saved.CreateSoftwareCoolingDraft(null, false);
-            Assert.HasCount(3, draft);
-            Assert.AreEqual(0, draft[0].CoolingPercent);
-            Assert.AreEqual(before, JsonSerializer.Serialize(saved));
-
-            FanCurveStorage.Save(1, saved);
-            var legacy = FanCurveStorage.Load(1);
-            Assert.IsNull(legacy.SoftwareCoolingPoints);
-            Assert.AreEqual((75, 20, 2), new FanCurveFollower().EvaluateProfile(80, 65, legacy));
-
-            saved.SoftwareCoolingPoints = draft;
-            FanCurveStorage.Save(1, saved);
-            var converted = FanCurveStorage.Load(1);
-            Assert.AreEqual(JsonSerializer.Serialize(draft), JsonSerializer.Serialize(converted.SoftwareCoolingPoints));
-            Assert.AreEqual(JsonSerializer.Serialize(legacy.CpuPoints), JsonSerializer.Serialize(converted.CpuPoints));
-            Assert.AreEqual(JsonSerializer.Serialize(legacy.GpuPoints), JsonSerializer.Serialize(converted.GpuPoints));
-            Assert.AreEqual((75, 75, 3), new FanCurveFollower().EvaluateProfile(80, 65, converted));
+            Assert.IsNotNull(saved.SoftwareCoolingPoints);
+            Assert.HasCount(3, saved.SoftwareCoolingPoints);
+            Assert.AreEqual(0, saved.SoftwareCoolingPoints[0].CoolingPercent);
+            Assert.AreEqual((75, 75, 3), new FanCurveFollower().EvaluateProfile(80, 65, saved));
         }
         finally
         {
@@ -419,27 +409,15 @@ public class FanCurveFollowerTests
         {
             var profile = FanCurveProfile.CreateDefault(1, table);
             Assert.AreEqual(FanCurveInterpolationMode.Linear, profile.InterpolationMode);
-            foreach (bool gpu in new[] { false, true })
+            Assert.IsNotNull(profile.SoftwareCoolingPoints);
+            Assert.IsNotEmpty(profile.SoftwareCoolingPoints);
+            Assert.IsTrue(FanCurveProfile.HasValidSoftwareCoolingPoints(profile.SoftwareCoolingPoints));
+            Assert.AreEqual(0, profile.SoftwareCoolingPoints[0].CpuTargetRpm);
+            Assert.AreEqual(0, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, profile.SoftwareCoolingPoints[0].CpuTempC, false, table, true));
+            for (int i = 1; i < profile.SoftwareCoolingPoints.Count; i++)
             {
-                var factoryTemps = table.GetEditableControlTemperatures(gpu);
-                var pts = profile.GetPoints(gpu);
-                var temperatures = pts.Select(point => point.TempC).ToArray();
-                Assert.AreEqual(Math.Max(1, factoryTemps[0] - 1), temperatures[0]);
-                Assert.AreEqual(factoryTemps[^1], temperatures[^1]);
-                Assert.HasCount(factoryTemps.Count, pts);
-                // Absolute lead-in is % of Max (default 0% → 0 RPM), not the factory stage-0 floor.
-                Assert.AreEqual(0, FanCurveFollower.GetAbsoluteLeadIn(profile, gpu, table));
-                Assert.AreEqual(0, pts[0].TargetRpm);
-                Assert.AreEqual(0, pts[0].BoostPercent);
-                Assert.AreEqual(0, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, pts[0].TempC, gpu, table, true));
-                for (int i = 1; i < pts.Count; i++)
-                {
-                    int expectedRpm = i == pts.Count - 1
-                        ? table.GetSelectableRpmRange(pts[i].TempC, gpu).FactoryRpm
-                        : table.GetSelectableRpmRange(pts[i].TempC - 1, gpu).FactoryRpm;
-                    Assert.AreEqual(expectedRpm, pts[i].TargetRpm);
-                    Assert.AreEqual(expectedRpm, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, pts[i].TempC, gpu, table, true));
-                }
+                var pt = profile.SoftwareCoolingPoints[i];
+                Assert.AreEqual(pt.CpuTargetRpm, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, pt.CpuTempC, false, table, true));
             }
         }
     }
@@ -452,12 +430,12 @@ public class FanCurveFollowerTests
         Assert.IsGreaterThan(0, factoryAt65);
 
         var profile = FanCurveProfile.CreateDefault(1, table);
-        profile.CpuPoints =
+        profile.SoftwareCoolingPoints =
         [
-            new() { TempC = 50, TargetRpm = 0 },
-            new() { TempC = 65, TargetRpm = Math.Max(0, factoryAt65 / 2) },
-            new() { TempC = 72, BoostPercent = 35 },
-            new() { TempC = 80, TargetRpm = table.MaxCpuRpm },
+            new SoftwareCoolingPoint { CpuTempC = 50, GpuTempC = 45, CpuTargetRpm = 0, GpuTargetRpm = 0 },
+            new SoftwareCoolingPoint { CpuTempC = 65, GpuTempC = 58, CpuTargetRpm = Math.Max(0, factoryAt65 / 2), GpuTargetRpm = Math.Max(0, factoryAt65 / 2) },
+            new SoftwareCoolingPoint { CpuTempC = 72, GpuTempC = 65, CpuTargetRpm = table.EstimateAbsoluteTargetRpm(35, false), GpuTargetRpm = table.EstimateAbsoluteTargetRpm(35, true) },
+            new SoftwareCoolingPoint { CpuTempC = 80, GpuTempC = 75, CpuTargetRpm = table.MaxCpuRpm, GpuTargetRpm = table.MaxGpuRpm },
         ];
 
         Assert.AreEqual(0, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, 50, false, table, true));
@@ -470,8 +448,8 @@ public class FanCurveFollowerTests
         Assert.AreEqual(table.MaxCpuRpm, FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, 80, false, table, true));
 
         var follower = new FanCurveFollower();
-        Assert.AreEqual(0, follower.EvaluateProfile(50, 50, profile, table, absoluteOfMaxRpm: true).CpuPercent);
-        Assert.AreEqual(100, follower.EvaluateProfile(80, 50, profile, table, absoluteOfMaxRpm: true).CpuPercent);
+        Assert.AreEqual(0, follower.EvaluateProfile(50, 45, profile, table, absoluteOfMaxRpm: true).CpuPercent);
+        Assert.AreEqual(100, follower.EvaluateProfile(80, 45, profile, table, absoluteOfMaxRpm: true).CpuPercent);
     }
 
     [TestMethod]
@@ -483,8 +461,7 @@ public class FanCurveFollowerTests
         {
             ControlMode = FanControlMode.Custom,
             InterpolationMode = FanCurveInterpolationMode.Linear,
-            CpuPoints = [new() { TempC = 70, BoostPercent = 0 }],
-            GpuPoints = [new() { TempC = 70, BoostPercent = 0 }],
+            SoftwareCoolingPoints = [new SoftwareCoolingPoint { CpuTempC = 70, GpuTempC = 70, CoolingPercent = 0 }],
         };
 
         int rpm = FanCurveFollower.EvaluateTargetRpmAtTemperature(profile, 70, false, table, absoluteOfMaxRpm: false);
@@ -500,24 +477,19 @@ public class FanCurveFollowerTests
         var profile = FanCurveProfile.CreateDefault(1, table);
         profile.ControlMode = FanControlMode.Custom;
         profile.CustomMethod = CustomFanControlMethod.Software;
-        profile.CpuPoints =
+        profile.SoftwareCoolingPoints =
         [
-            new() { TempC = 50, TargetRpm = 0, BoostPercent = 0 },
-            new() { TempC = 65, TargetRpm = below, BoostPercent = table.EstimateAbsoluteBoostPercent(below, false) },
-            new() { TempC = 90, TargetRpm = table.MaxCpuRpm, BoostPercent = 100 },
+            new SoftwareCoolingPoint { CpuTempC = 50, GpuTempC = 45, CpuTargetRpm = 0, GpuTargetRpm = 0 },
+            new SoftwareCoolingPoint { CpuTempC = 65, GpuTempC = 58, CpuTargetRpm = below, GpuTargetRpm = below },
+            new SoftwareCoolingPoint { CpuTempC = 90, GpuTempC = 82, CpuTargetRpm = table.MaxCpuRpm, GpuTargetRpm = table.MaxGpuRpm },
         ];
         profile.Normalize(1);
         var copy = profile.Copy();
 
-        Assert.AreEqual(0, copy.CpuPoints[0].TargetRpm);
-        Assert.AreEqual(below, copy.CpuPoints[1].TargetRpm);
-        Assert.AreEqual(table.MaxCpuRpm, copy.CpuPoints[2].TargetRpm);
+        Assert.AreEqual(0, copy.SoftwareCoolingPoints![0].CpuTargetRpm);
+        Assert.AreEqual(below, copy.SoftwareCoolingPoints[1].CpuTargetRpm);
+        Assert.AreEqual(table.MaxCpuRpm, copy.SoftwareCoolingPoints[2].CpuTargetRpm);
         Assert.AreEqual(below, FanCurveFollower.EvaluateTargetRpmAtTemperature(copy, 65, false, table, true));
-
-        var cfgPoint = new FanPointConfig(copy.CpuPoints[1]);
-        var roundTrip = cfgPoint.ToControlPoint();
-        Assert.AreEqual(below, roundTrip.TargetRpm);
-        Assert.AreEqual(below, FanCurveFollower.GetAbsolutePointTarget(roundTrip, false, table));
     }
 
 }

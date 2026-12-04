@@ -68,12 +68,15 @@ public sealed class LiveFanHardwareValidationTests
                 InterpolationMode = FanCurveInterpolationMode.Linear,
                 HysteresisCelsius = 0,
                 DecreaseDelaySeconds = 0,
-                CpuPoints = [new() { TempC = 70, TargetRpm = 2400 }, new() { TempC = 85, TargetRpm = 4500 }],
-                GpuPoints = [new() { TempC = 70, TargetRpm = 2200 }, new() { TempC = 85, TargetRpm = 4200 }]
+                SoftwareCoolingPoints =
+                [
+                    new SoftwareCoolingPoint { CpuTempC = 70, GpuTempC = 70, CpuTargetRpm = 2400, GpuTargetRpm = 2200 },
+                    new SoftwareCoolingPoint { CpuTempC = 85, GpuTempC = 85, CpuTargetRpm = 4500, GpuTargetRpm = 4200 }
+                ]
             };
             profile.Normalize(mode);
-            Assert.AreEqual(2400, profile.CpuPoints[0].TargetRpm);
-            Assert.AreEqual(2200, profile.GpuPoints[0].TargetRpm);
+            Assert.AreEqual(2400, profile.SoftwareCoolingPoints[0].CpuTargetRpm);
+            Assert.AreEqual(2200, profile.SoftwareCoolingPoints[0].GpuTargetRpm);
 
             // Evaluate below first point (live idle temp < 70°C) -> must maintain 2400 / 2200 RPM!
             EcDiagnosticsReader.TryReadThermalTelemetryEram(backend, model, out var initialThermal);

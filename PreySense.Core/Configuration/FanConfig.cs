@@ -120,15 +120,8 @@ namespace PreySense.Core.Configuration
         /// <summary>Fan control mode: 0 = Auto, 1 = Max, 2 = Custom.</summary>
         public int ControlMode { get; set; } = 0;
 
-        public int LeadInCpuBoostPercent { get; set; } = 0;
-
-        public int LeadInGpuBoostPercent { get; set; } = 0;
-
         public int? WmiCpuBoostPercent { get; set; }
         public int? WmiGpuBoostPercent { get; set; }
-        public FanPointConfig[]? CpuPoints { get; set; }
-
-        public FanPointConfig[]? GpuPoints { get; set; }
 
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public SoftwareCoolingPoint[]? SoftwareCoolingPoints { get; set; }
@@ -164,12 +157,8 @@ namespace PreySense.Core.Configuration
         public ModeFanCurveConfig Clone() => new()
         {
             ControlMode = ControlMode,
-            LeadInCpuBoostPercent = LeadInCpuBoostPercent,
-            LeadInGpuBoostPercent = LeadInGpuBoostPercent,
             WmiCpuBoostPercent = WmiCpuBoostPercent,
             WmiGpuBoostPercent = WmiGpuBoostPercent,
-            CpuPoints = CpuPoints?.Select(p => p?.Clone()!).ToArray(),
-            GpuPoints = GpuPoints?.Select(p => p?.Clone()!).ToArray(),
             SoftwareCoolingPoints = SoftwareCoolingPoints?.Select(point => point?.Copy()!).ToArray(),
             UnifiedNativePoints = UnifiedNativePoints?.Select(p => p?.Clone()!).ToArray(),
             NativeLeadInPercent = NativeLeadInPercent,

@@ -44,8 +44,9 @@ public static class NativeEcFanTableController
         if (profile.InterpolationMode != FanCurveInterpolationMode.Stepped)
             return false;
 
-        var cpu = profile.CpuPoints?.OrderBy(p => p.TempC).ToList() ?? [];
-        var gpu = profile.GpuPoints?.OrderBy(p => p.TempC).ToList() ?? [];
+        var shared = profile.SoftwareCoolingPoints ?? [];
+        var cpu = shared.Select(p => new FanControlPoint { TempC = p.CpuTempC, BoostPercent = p.CoolingPercent }).OrderBy(p => p.TempC).ToList();
+        var gpu = shared.Select(p => new FanControlPoint { TempC = p.GpuTempC, BoostPercent = p.CoolingPercent }).OrderBy(p => p.TempC).ToList();
         if (cpu.Count == 0 || cpu.Count > (immutableFactory?.EditablePointCapacity ?? EditablePointCapacity))
             return false;
 
@@ -117,7 +118,10 @@ public static class NativeEcFanTableController
             return false;
 
         table132 = EncodeFactoryTable(immutableFactory);
-        var cpu = profile.CpuPoints.OrderBy(p => p.TempC).ToList();
+        var cpu = (profile.SoftwareCoolingPoints ?? [])
+            .Select(p => new FanControlPoint { TempC = p.CpuTempC, BoostPercent = p.CoolingPercent })
+            .OrderBy(p => p.TempC)
+            .ToList();
         var mergedTemps = CollectMergedStageTemperatures(cpu, immutableFactory);
         if (mergedTemps.Count == 0 || mergedTemps.Count > immutableFactory.EditablePointCapacity)
             return false;
@@ -129,8 +133,8 @@ public static class NativeEcFanTableController
             : (byte)Math.Clamp(profile.DecreaseDelaySeconds, 1, FanCurveProfile.MaxNativeTransitionCounter);
 
         var stage0 = immutableFactory.Stages[0];
-        int leadCpu = immutableFactory.EstimateAbsoluteTargetRpm(profile.LeadInCpuBoostPercent, gpu: false);
-        int leadGpu = immutableFactory.EstimateAbsoluteTargetRpm(profile.LeadInGpuBoostPercent, gpu: true);
+        int leadCpu = 0;
+        int leadGpu = 0;
         WriteStage(table132, 0, (byte)stage0.TransitionCounterRaw,
             cpuRise: (byte)Math.Clamp(mergedTemps[0], 30, 105), cpuFall: (byte)stage0.CpuFallC,
             gpuRise: (byte)Math.Clamp(mergedTemps[0], 30, 105), gpuFall: (byte)stage0.GpuFallC,

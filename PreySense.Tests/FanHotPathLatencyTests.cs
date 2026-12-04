@@ -477,10 +477,11 @@ public class FanHotPathLatencyTests
         {
             ControlMode = FanControlMode.Custom,
             CustomMethod = CustomFanControlMethod.Software,
-            LeadInCpuBoostPercent = 35,
-            LeadInGpuBoostPercent = 25,
-            CpuPoints = [new FanControlPoint { TempC = 80, BoostPercent = 70 }],
-            GpuPoints = [new FanControlPoint { TempC = 80, BoostPercent = 65 }]
+            SoftwareCoolingPoints =
+            [
+                new SoftwareCoolingPoint { CpuTempC = 45, GpuTempC = 45, CoolingPercent = 35 },
+                new SoftwareCoolingPoint { CpuTempC = 80, GpuTempC = 80, CoolingPercent = 70 }
+            ]
         });
 
         var sample = new HardwareTelemetry(50, 45, 2000, 1800, 6800, 6400, 100, true, 0);

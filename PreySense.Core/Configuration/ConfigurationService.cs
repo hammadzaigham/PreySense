@@ -400,21 +400,10 @@ namespace PreySense.Core.Configuration
         private static void NormalizeFanMode(ModeFanCurveConfig? mode)
         {
             if (mode is null) return;
-            if (mode.CpuPoints is { Length: > 0 })
+            if (mode.SoftwareCoolingPoints is not null &&
+                !Mode.FanCurveProfile.HasValidSoftwareCoolingPoints(mode.SoftwareCoolingPoints))
             {
-                mode.CpuPoints = Mode.FanCurveProfile
-                    .NormalizeSoftwarePoints(mode.CpuPoints.Where(p => p is not null).Select(p => p.ToControlPoint()))
-                    .Select(p => new FanPointConfig(p))
-                    .ToArray();
-                mode.LeadInCpuBoostPercent = 0;
-            }
-            if (mode.GpuPoints is { Length: > 0 })
-            {
-                mode.GpuPoints = Mode.FanCurveProfile
-                    .NormalizeSoftwarePoints(mode.GpuPoints.Where(p => p is not null).Select(p => p.ToControlPoint()))
-                    .Select(p => new FanPointConfig(p))
-                    .ToArray();
-                mode.LeadInGpuBoostPercent = 0;
+                mode.SoftwareCoolingPoints = null;
             }
         }
 

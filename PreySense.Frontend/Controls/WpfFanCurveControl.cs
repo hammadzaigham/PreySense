@@ -626,6 +626,14 @@ public sealed class WpfFanCurveControl : FrameworkElement
         return [0, 20, 40, 60, 80, 100];
     }
 
+    internal int SnapTargetValue(int value)
+    {
+        if (!UseRpmMode)
+            return (int)Math.Round(value / 5.0, MidpointRounding.AwayFromZero) * 5;
+        double step = Math.Max(1.0, MaxYValue * 0.05);
+        return (int)Math.Round(value / step, MidpointRounding.AwayFromZero) * (int)Math.Round(step);
+    }
+
     internal static int[] ComputeRpmGridTicks(int maxRpm)
     {
         const int intervals = 10;
@@ -702,7 +710,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         }
         int nextValue = _dragStartValue + (int)Math.Round(deltaY / Plot.Height * MaxYValue);
         if (snap)
-            nextValue = SnapToNearestTick(nextValue, GetVisibleValueGridTicks());
+            nextValue = SnapTargetValue(nextValue);
         SetPointValue(SelectedIndex, nextValue);
         if (Values[SelectedIndex] == previousValue
             && (SelectedIndex >= Temperatures.Length || Temperatures[SelectedIndex] == previousCelsius))
@@ -763,7 +771,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
         if (snap)
         {
             int floor = RestrictBelowFactory ? FactoryRpmAtTemperature(tempC) : Math.Max(0, MinYValue);
-            value = Math.Clamp(SnapToNearestTick(value, GetVisibleValueGridTicks()), floor, EditableMaxYValue);
+            value = Math.Clamp(SnapTargetValue(value), floor, EditableMaxYValue);
         }
         return (tempC, value);
     }

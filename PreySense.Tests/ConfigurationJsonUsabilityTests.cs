@@ -164,10 +164,7 @@ public class ConfigurationJsonUsabilityTests
         Assert.AreEqual(2, config.Tuning.Balanced.CpuBoostMode);
         var fan = config.Fans.Balanced;
         Assert.AreEqual((int)PreySense.Mode.FanControlMode.Custom, fan.ControlMode);
-        Assert.IsNotNull(fan.CpuPoints);
-        Assert.IsNotNull(fan.GpuPoints);
-        Assert.AreEqual(30, fan.CpuPoints[0].BoostPercent);
-        Assert.AreEqual(80, fan.GpuPoints[1].BoostPercent);
+        Assert.IsNull(fan.SoftwareCoolingPoints);
         Assert.AreEqual(65, config.Lighting.ModeBrightness);
         Assert.AreEqual("#AA11BB", config.Lighting.PowerModeColors["05"]);
         Assert.AreEqual(45, config.Lighting.Keyboard.Brightness);

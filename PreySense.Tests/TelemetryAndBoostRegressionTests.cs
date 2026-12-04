@@ -63,11 +63,11 @@ public class TelemetryAndBoostRegressionTests
         Set(vm, "_runningFanProfile", new FanCurveProfile
         {
             ControlMode = FanControlMode.Custom,
-            LeadInCpuBoostPercent = 40,
-            LeadInGpuBoostPercent = 50,
-            CpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 40 }],
-            GpuPoints = [new FanControlPoint { TempC = 50, BoostPercent = 50 }],
-            Stages = stages
+            SoftwareCoolingPoints =
+            [
+                new SoftwareCoolingPoint { CpuTempC = 40, GpuTempC = 40, CoolingPercent = 40 },
+                new SoftwareCoolingPoint { CpuTempC = 50, GpuTempC = 50, CoolingPercent = 40 }
+            ]
         });
         Set(vm, "_fanFollower", new FanCurveFollower());
         Set(vm, "_softwareCpuTempFilter", new SoftwareCpuTempFilter());
@@ -79,7 +79,7 @@ public class TelemetryAndBoostRegressionTests
         Assert.AreEqual(0, hardware.TemperatureReads, "Fan control must not perform independent reads.");
         Assert.AreEqual(0, hardware.AutoWrites);
         Assert.AreEqual(40, vm.AppliedCpuFanPercent);
-        Assert.AreEqual(50, vm.AppliedGpuFanPercent);
+        Assert.AreEqual(40, vm.AppliedGpuFanPercent);
     }
 
     [TestMethod]

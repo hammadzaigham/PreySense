@@ -168,8 +168,15 @@ public static class CompassFanTableCompiler
         if (profile.NativeStages is { Count: CompassFanReference.StageCount } nativeStages)
             return TryCompileFromNativeStages(nativeStages, out table110, out failureReason);
 
-        var cpuPts = (profile.CpuPoints ?? []).OrderBy(p => p.TempC).ToList();
-        var gpuPts = (profile.GpuPoints is { Count: > 0 } gp ? gp : cpuPts).OrderBy(p => p.TempC).ToList();
+        var sharedPts = profile.SoftwareCoolingPoints ?? [];
+        var cpuPts = sharedPts
+            .Select(p => new FanControlPoint { TempC = p.CpuTempC, BoostPercent = p.CoolingPercent, TargetRpm = p.CpuTargetRpm })
+            .OrderBy(p => p.TempC)
+            .ToList();
+        var gpuPts = sharedPts
+            .Select(p => new FanControlPoint { TempC = p.GpuTempC, BoostPercent = p.CoolingPercent, TargetRpm = p.GpuTargetRpm })
+            .OrderBy(p => p.TempC)
+            .ToList();
         if (cpuPts.Count > CompassFanReference.StageCount - 1 || gpuPts.Count > CompassFanReference.StageCount - 1)
         {
             failureReason = $"ZGRJ firmware fan table supports at most {CompassFanReference.StageCount - 1} rising transitions (stages 1..10).";
@@ -181,8 +188,8 @@ public static class CompassFanTableCompiler
             ? 0xFF
             : Math.Clamp(profile.DecreaseDelaySeconds, 1, FanCurveProfile.MaxNativeTransitionCounter);
 
-        int leadCpuRpm = BoostPercentToRpm(profile.LeadInCpuBoostPercent, gpu: false);
-        int leadGpuRpm = BoostPercentToRpm(profile.LeadInGpuBoostPercent, gpu: true);
+        int leadCpuRpm = 0;
+        int leadGpuRpm = 0;
 
         var stages = new CompassFanStage[CompassFanReference.StageCount];
         int cpuStage0Rise = cpuPts.Count > 0 ? Math.Clamp(cpuPts[0].TempC, 0, 126) : FactoryFanReference.DisabledTransitionCelsius;

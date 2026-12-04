@@ -81,18 +81,17 @@ public class FanCurveStorageTests
                 software.ControlMode = FanControlMode.Custom;
                 FanCurveStorage.Save(table.WmiMode, software);
                 var restored = FanCurveStorage.Load(table.WmiMode, table);
-                foreach (bool gpu in new[] { false, true })
+                CollectionAssert.AreEqual(
+                    software.SoftwareCoolingPoints!.Select(p => (p.CpuTempC, p.GpuTempC, p.CpuTargetRpm, p.GpuTargetRpm)).ToArray(),
+                    restored.SoftwareCoolingPoints!.Select(p => (p.CpuTempC, p.GpuTempC, p.CpuTargetRpm, p.GpuTargetRpm)).ToArray());
+                foreach (var point in software.SoftwareCoolingPoints!)
                 {
-                    CollectionAssert.AreEqual(
-                        software.GetPoints(gpu).Select(point => (point.TempC, point.TargetRpm)).ToArray(),
-                        restored.GetPoints(gpu).Select(point => (point.TempC, point.TargetRpm)).ToArray());
-                    foreach (int temperature in table.GetEditableControlTemperatures(gpu))
-                    {
-                        var follower = new FanCurveFollower();
-                        var actual = follower.EvaluateProfile(temperature, temperature, restored, table, absoluteOfMaxRpm: true);
-                        int rpm = FanCurveFollower.EvaluateTargetRpmAtTemperature(restored, temperature, gpu, table, true);
-                        Assert.AreEqual(table.EstimateAbsoluteBoostPercent(rpm, gpu), gpu ? actual.GpuPercent : actual.CpuPercent);
-                    }
+                    var follower = new FanCurveFollower();
+                    var actual = follower.EvaluateProfile(point.CpuTempC, point.GpuTempC, restored, table, absoluteOfMaxRpm: true);
+                    int cpuRpm = FanCurveFollower.EvaluateTargetRpmAtTemperature(restored, point.CpuTempC, false, table, true);
+                    int gpuRpm = FanCurveFollower.EvaluateTargetRpmAtTemperature(restored, point.GpuTempC, true, table, true);
+                    Assert.AreEqual(table.EstimateAbsoluteBoostPercent(cpuRpm, false), actual.CpuPercent);
+                    Assert.AreEqual(table.EstimateAbsoluteBoostPercent(gpuRpm, true), actual.GpuPercent);
                 }
 
                 restored.CustomMethod = CustomFanControlMethod.NativeEc;
@@ -116,16 +115,16 @@ public class FanCurveStorageTests
         try
         {
             var custom = FanCurveProfile.CreateDefault(1, table);
-            custom.CpuPoints[1].TargetRpm = 3800;
-            custom.GpuPoints[1].TargetRpm = 3700;
+            custom.SoftwareCoolingPoints![1].CpuTargetRpm = 3800;
+            custom.SoftwareCoolingPoints[1].GpuTargetRpm = 3700;
             custom.NativeStages![1].CpuTargetRpm = 4600;
             FanCurveStorage.Save(1, custom);
 
             foreach (var reference in new FactoryFanTable?[] { null, table })
             {
                 var restored = FanCurveStorage.Load(1, reference);
-                Assert.AreEqual(3800, restored.CpuPoints[1].TargetRpm);
-                Assert.AreEqual(3700, restored.GpuPoints[1].TargetRpm);
+                Assert.AreEqual(3800, restored.SoftwareCoolingPoints![1].CpuTargetRpm);
+                Assert.AreEqual(3700, restored.SoftwareCoolingPoints[1].GpuTargetRpm);
                 Assert.AreEqual(4600, restored.NativeStages![1].CpuTargetRpm);
             }
         }

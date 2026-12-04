@@ -331,17 +331,24 @@ public class FanReferenceResolverTests
         var profile = new FanCurveProfile
         {
             InterpolationMode = FanCurveInterpolationMode.Stepped,
-            CpuPoints = points,
-            GpuPoints = points.Select(p => p.Copy()).ToList()
+            SoftwareCoolingPoints = points
+                .Select(p => new SoftwareCoolingPoint
+                {
+                    CpuTempC = p.TempC,
+                    GpuTempC = p.TempC,
+                    CpuTargetRpm = p.TargetRpm ?? 0,
+                    GpuTargetRpm = p.TargetRpm ?? 0,
+                    CoolingPercent = p.BoostPercent
+                })
+                .ToList()
         };
         profile.Normalize(1);
 
-        Assert.HasCount(12, profile.CpuPoints);
-        Assert.HasCount(12, profile.GpuPoints);
+        Assert.HasCount(12, profile.SoftwareCoolingPoints!);
         Assert.AreEqual(FanCurveInterpolationMode.Linear, profile.InterpolationMode);
-        Assert.AreEqual(40, profile.CpuPoints[0].TempC);
-        Assert.AreEqual(1500, profile.CpuPoints[0].TargetRpm);
-        Assert.AreEqual(95, profile.CpuPoints[^1].TempC);
-        Assert.AreEqual(5900, profile.CpuPoints[^1].TargetRpm);
+        Assert.AreEqual(40, profile.SoftwareCoolingPoints![0].CpuTempC);
+        Assert.AreEqual(1500, profile.SoftwareCoolingPoints[0].CpuTargetRpm);
+        Assert.AreEqual(95, profile.SoftwareCoolingPoints[^1].CpuTempC);
+        Assert.AreEqual(5900, profile.SoftwareCoolingPoints[^1].CpuTargetRpm);
     }
 }

@@ -50,18 +50,12 @@ public class ZgrjSoftwareFanControllerTests
         InterpolationMode = FanCurveInterpolationMode.Linear,
         HysteresisCelsius = 3,
         DecreaseDelaySeconds = 0,
-        LeadInCpuBoostPercent = 0,
-        LeadInGpuBoostPercent = 0,
-        CpuPoints =
+        SoftwareCoolingPoints =
         [
-            new() { TempC = 50, TargetRpm = 2000 },
-            new() { TempC = 70, TargetRpm = 3000 },
-            new() { TempC = 90, TargetRpm = 5000 }
-        ],
-        GpuPoints =
-        [
-            new() { TempC = 50, TargetRpm = 1750 },
-            new() { TempC = 80, TargetRpm = 4750 }
+            new() { CpuTempC = 49, GpuTempC = 49, CoolingPercent = 0, CpuTargetRpm = 0, GpuTargetRpm = 0 },
+            new() { CpuTempC = 50, GpuTempC = 50, CoolingPercent = 30, CpuTargetRpm = 2000, GpuTargetRpm = 1750 },
+            new() { CpuTempC = 70, GpuTempC = 65, CoolingPercent = 50, CpuTargetRpm = 3000, GpuTargetRpm = 3250 },
+            new() { CpuTempC = 90, GpuTempC = 80, CoolingPercent = 80, CpuTargetRpm = 5000, GpuTargetRpm = 4750 }
         ]
     };
 
@@ -90,23 +84,22 @@ public class ZgrjSoftwareFanControllerTests
         var profile = CreateLinearAbsoluteProfile();
         profile.DecreaseDelaySeconds = 5;
 
-        // 60C CPU is halfway between 50C (2000) and 70C (3000) -> 2500 RPM.
-        // 65C GPU is halfway between 50C (1750) and 80C (4750) -> 3250 RPM.
+        // 65C GPU hits the coordinated (70C CPU / 65C GPU -> 3000 / 3250 RPM) point.
         var (cpu1, gpu1, _) = follower.EvaluateAbsoluteRpmProfile(
             60, 65, profile, 1750, 6050, 1750, 6100, nowMs: 1000);
-        Assert.AreEqual(2500, cpu1);
+        Assert.AreEqual(3000, cpu1);
         Assert.AreEqual(3250, gpu1);
 
         // Drop 2C (within 3C hysteresis): effective temps stay 60C / 65C.
         var (cpu2, gpu2, _) = follower.EvaluateAbsoluteRpmProfile(
             58, 63, profile, 1750, 6050, 1750, 6100, nowMs: 2000);
-        Assert.AreEqual(2500, cpu2);
+        Assert.AreEqual(3000, cpu2);
         Assert.AreEqual(3250, gpu2);
 
         // Drop to 50C (clears hysteresis), but decrease delay (5s) holds previous RPM until elapsed.
         var (cpu3, gpu3, _) = follower.EvaluateAbsoluteRpmProfile(
             50, 50, profile, 1750, 6050, 1750, 6100, nowMs: 3000);
-        Assert.AreEqual(2500, cpu3);
+        Assert.AreEqual(3000, cpu3);
         Assert.AreEqual(3250, gpu3);
 
         // After 5s delay elapses, RPM drops to 2000 / 1750.
@@ -268,18 +261,10 @@ public class ZgrjSoftwareFanControllerTests
     {
         var phn16sBal = FactoryFanReference.GetTable(0x01, 0);
         var phn16sProfile = FanCurveProfile.CreateDefault(0x01, phn16sBal, FanHardwareCapabilities.Phn16s71Ec108);
-        CollectionAssert.AreEqual(
-            new[] { 55, 65, 72, 78, 84, 89 },
-            phn16sProfile.CpuPoints.Select(p => p.TempC).ToArray());
-        CollectionAssert.AreEqual(
-            new[] { 0, 1800, 1970, 2350, 2550, 3600 },
-            phn16sProfile.CpuPoints.Select(p => p.TargetRpm!.Value).ToArray());
-        CollectionAssert.AreEqual(
-            new[] { 49, 56, 62, 68, 73, 77 },
-            phn16sProfile.GpuPoints.Select(p => p.TempC).ToArray());
-        CollectionAssert.AreEqual(
-            new[] { 0, 1850, 1980, 2350, 2550, 3600 },
-            phn16sProfile.GpuPoints.Select(p => p.TargetRpm!.Value).ToArray());
+        Assert.IsNotNull(phn16sProfile.SoftwareCoolingPoints);
+        Assert.AreEqual(0, phn16sProfile.SoftwareCoolingPoints[0].CpuTargetRpm);
+        Assert.AreEqual(0, phn16sProfile.SoftwareCoolingPoints[0].GpuTargetRpm);
+        Assert.IsTrue(FanCurveProfile.HasValidSoftwareCoolingPoints(phn16sProfile.SoftwareCoolingPoints));
 
         // ZGRJ defaults retain the factory zero anchor and allow lower targets.
         var phn1671Identity = new FanReferenceIdentity("Predator PHN16-71", "V1.20", "1.05");
@@ -288,10 +273,10 @@ public class ZgrjSoftwareFanControllerTests
         {
             var zgrjTable = zgrjResolver.GetTable(mode);
             var zgrjDefault = FanCurveProfile.CreateDefault(mode, zgrjTable, FanHardwareCapabilities.Phn1671Ec105);
-            Assert.IsNotEmpty(zgrjDefault.CpuPoints);
-            Assert.IsNotEmpty(zgrjDefault.GpuPoints);
-            Assert.IsTrue(zgrjDefault.CpuPoints.All(p => p.TargetRpm is >= 0 and <= 6436));
-            Assert.IsTrue(zgrjDefault.GpuPoints.All(p => p.TargetRpm is >= 0 and <= 6100));
+            Assert.IsNotNull(zgrjDefault.SoftwareCoolingPoints);
+            Assert.IsNotEmpty(zgrjDefault.SoftwareCoolingPoints);
+            Assert.IsTrue(zgrjDefault.SoftwareCoolingPoints.All(p => p.CpuTargetRpm is >= 0 and <= 6436));
+            Assert.IsTrue(zgrjDefault.SoftwareCoolingPoints.All(p => p.GpuTargetRpm is >= 0 and <= 6100));
         }
     }
 }

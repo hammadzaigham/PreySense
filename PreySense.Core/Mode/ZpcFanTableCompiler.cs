@@ -206,8 +206,9 @@ public static class ZpcFanTableCompiler
         if (baseline is not null && baseline.Stages.Count != StageCount)
             return false;
 
-        var cpu = profile.CpuPoints?.OrderBy(p => p.TempC).ToList() ?? [];
-        var gpu = profile.GpuPoints?.OrderBy(p => p.TempC).ToList() ?? [];
+        var shared = profile.SoftwareCoolingPoints ?? [];
+        var cpu = shared.Select(p => new FanControlPoint { TempC = p.CpuTempC, BoostPercent = p.CoolingPercent }).OrderBy(p => p.TempC).ToList();
+        var gpu = shared.Select(p => new FanControlPoint { TempC = p.GpuTempC, BoostPercent = p.CoolingPercent }).OrderBy(p => p.TempC).ToList();
         return ValidCurve(cpu) && (gpu.Count == 0 || ValidCurve(gpu));
 
         static bool ValidCurve(IReadOnlyList<FanControlPoint> points)
@@ -258,9 +259,9 @@ public static class ZpcFanTableCompiler
             return false;
         }
 
-        var cpu = profile.CpuPoints.OrderBy(p => p.TempC).ToList();
-        var gpu = profile.GpuPoints?.OrderBy(p => p.TempC).ToList();
-        var gpuCurve = gpu is { Count: > 0 } ? gpu : cpu;
+        var shared = profile.SoftwareCoolingPoints ?? [];
+        var cpu = shared.Select(p => new FanControlPoint { TempC = p.CpuTempC, BoostPercent = p.CoolingPercent }).OrderBy(p => p.TempC).ToList();
+        var gpuCurve = shared.Select(p => new FanControlPoint { TempC = p.GpuTempC, BoostPercent = p.CoolingPercent }).OrderBy(p => p.TempC).ToList();
         int hysteresis = profile.HysteresisCelsius;
         byte transitionCounter = profile.DecreaseDelaySeconds <= 0
             ? (byte)0xFF
@@ -271,8 +272,8 @@ public static class ZpcFanTableCompiler
         int gpuMax = baseline.GpuCustomCeilingRpm;
 
         var stage0 = baseline.Stages[0];
-        int leadCpu = ScalePercent(cpuMax, profile.LeadInCpuBoostPercent);
-        int leadGpu = ScalePercent(gpuMax, profile.LeadInGpuBoostPercent);
+        int leadCpu = 0;
+        int leadGpu = 0;
 
         WriteStage(buffer, 0,
             (byte)stage0.TransitionCounterRaw,

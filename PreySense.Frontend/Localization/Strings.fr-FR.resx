@@ -1755,6 +1755,9 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Fan_Method_NativeEc" xml:space="preserve">
     <value>Micrologiciel</value>
   </data>
+  <data name="Fan_Curve_Edit_Hint" xml:space="preserve">
+    <value>Faites glisser les points pour ajuster. Maintenez Maj pour aimanter à 5°C / 5%. Double-cliquez pour ajouter, clic droit pour supprimer.</value>
+  </data>
   <data name="Native_Stage_Selector" xml:space="preserve">
     <value>Palier EC</value>
   </data>

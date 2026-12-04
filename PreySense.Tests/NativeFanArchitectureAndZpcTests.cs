@@ -262,8 +262,8 @@ public sealed class NativeFanArchitectureAndZpcTests
         Assert.AreEqual(1, observed.VariantBit);
         var resolved = FanReferenceResolver.Resolve(identity, observedFactoryTable: observed);
         Assert.IsFalse(resolved.HasVerifiedReference);
-        Assert.AreEqual(true, resolved.TryGetReadOnlyPreview(0x06)?.IsModeMappingVerified);
-        Assert.AreEqual(false, resolved.TryGetReadOnlyPreview(0x04)?.IsModeMappingVerified);
+        Assert.IsTrue(resolved.TryGetReadOnlyPreview(0x06)?.IsModeMappingVerified);
+        Assert.IsFalse(resolved.TryGetReadOnlyPreview(0x04)?.IsModeMappingVerified);
         Assert.IsFalse(ZpcFanReference.TryMatchFactoryCapture(0x05, 1, 1, capture, second, out _));
         Assert.IsFalse(ZpcFanReference.TryMatchFactoryCapture(0x06, 1, 0, capture, second, out _));
 
@@ -291,12 +291,11 @@ public sealed class NativeFanArchitectureAndZpcTests
             ControlMode = FanControlMode.Custom,
             InterpolationMode = FanCurveInterpolationMode.Stepped,
             HysteresisCelsius = 4,
-            CpuPoints =
+            SoftwareCoolingPoints =
             [
-                new FanControlPoint { TempC = 58, BoostPercent = 35 },
-                new FanControlPoint { TempC = 72, BoostPercent = 60 }
-            ],
-            GpuPoints = [new FanControlPoint { TempC = 52, BoostPercent = 40 }]
+                new SoftwareCoolingPoint { CpuTempC = 58, GpuTempC = 52, CoolingPercent = 35 },
+                new SoftwareCoolingPoint { CpuTempC = 72, GpuTempC = 64, CoolingPercent = 60 }
+            ]
         };
 
         Assert.IsTrue(ZpcFanTableCompiler.TryCompile(profile, baseline, out var bytes, out var reason), reason);
@@ -304,11 +303,11 @@ public sealed class NativeFanArchitectureAndZpcTests
         Assert.AreEqual(58, compiled.Stages[0].CpuRiseC);
         Assert.AreEqual(52, compiled.Stages[0].GpuRiseC);
         Assert.AreEqual(72, compiled.Stages[1].CpuRiseC);
-        Assert.AreEqual(127, compiled.Stages[1].GpuRiseC);
+        Assert.AreEqual(64, compiled.Stages[1].GpuRiseC);
         Assert.AreEqual(54, compiled.Stages[1].CpuFallC);
         Assert.AreEqual(48, compiled.Stages[1].GpuFallC);
         Assert.AreEqual(3600, compiled.Stages[2].CpuTargetRpm);
-        Assert.AreEqual(2440, compiled.Stages[2].GpuTargetRpm);
+        Assert.AreEqual(3660, compiled.Stages[2].GpuTargetRpm);
         Assert.AreEqual(baseline.Stages[10], compiled.Stages[10]);
     }
 
@@ -388,19 +387,11 @@ public sealed class NativeFanArchitectureAndZpcTests
             InterpolationMode = FanCurveInterpolationMode.Stepped,
             HysteresisCelsius = 4,
             DecreaseDelaySeconds = 3,
-            LeadInCpuBoostPercent = 10,
-            LeadInGpuBoostPercent = 10,
-            CpuPoints =
+            SoftwareCoolingPoints =
             [
-                new FanControlPoint { TempC = 50, BoostPercent = 25 },
-                new FanControlPoint { TempC = 65, BoostPercent = 50 },
-                new FanControlPoint { TempC = 80, BoostPercent = 85 }
-            ],
-            GpuPoints =
-            [
-                new FanControlPoint { TempC = 50, BoostPercent = 25 },
-                new FanControlPoint { TempC = 65, BoostPercent = 50 },
-                new FanControlPoint { TempC = 80, BoostPercent = 85 }
+                new SoftwareCoolingPoint { CpuTempC = 50, GpuTempC = 50, CoolingPercent = 25 },
+                new SoftwareCoolingPoint { CpuTempC = 65, GpuTempC = 65, CoolingPercent = 50 },
+                new SoftwareCoolingPoint { CpuTempC = 80, GpuTempC = 80, CoolingPercent = 85 }
             ]
         };
 
@@ -421,8 +412,8 @@ public sealed class NativeFanArchitectureAndZpcTests
         var decoded = ZpcFanReference.DecodeTable(padded132);
         Assert.AreEqual(6000, decoded.CpuCustomCeilingRpm);
         Assert.AreEqual(6100, decoded.GpuCustomCeilingRpm);
-        Assert.AreEqual(600, decoded.Stages[0].CpuTargetRpm);   // 10% of 6000
-        Assert.AreEqual(610, decoded.Stages[0].GpuTargetRpm);   // 10% of 6100
+        Assert.AreEqual(0, decoded.Stages[0].CpuTargetRpm);
+        Assert.AreEqual(0, decoded.Stages[0].GpuTargetRpm);
         Assert.AreEqual(50, decoded.Stages[0].CpuRiseC);
         Assert.AreEqual(1500, decoded.Stages[1].CpuTargetRpm);  // 25% of 6000
         Assert.AreEqual(46, decoded.Stages[1].CpuFallC);        // 50 - 4°C hysteresis
@@ -478,8 +469,7 @@ public sealed class NativeFanArchitectureAndZpcTests
         {
             ControlMode = FanControlMode.Custom,
             InterpolationMode = FanCurveInterpolationMode.Linear,
-            CpuPoints = [new FanControlPoint { TempC = 55, BoostPercent = 30 }],
-            GpuPoints = [new FanControlPoint { TempC = 55, BoostPercent = 30 }]
+            SoftwareCoolingPoints = [new SoftwareCoolingPoint { CpuTempC = 55, GpuTempC = 55, CoolingPercent = 30 }]
         };
         Assert.IsFalse(ZpcFanTableCompiler.TryCompile(linear, baseline, out _, out _));
 
@@ -488,8 +478,11 @@ public sealed class NativeFanArchitectureAndZpcTests
         {
             ControlMode = FanControlMode.Custom,
             InterpolationMode = FanCurveInterpolationMode.Stepped,
-            CpuPoints = [new FanControlPoint { TempC = 55, BoostPercent = 60 }, new FanControlPoint { TempC = 70, BoostPercent = 30 }],
-            GpuPoints = [new FanControlPoint { TempC = 55, BoostPercent = 60 }, new FanControlPoint { TempC = 70, BoostPercent = 30 }]
+            SoftwareCoolingPoints =
+            [
+                new SoftwareCoolingPoint { CpuTempC = 55, GpuTempC = 55, CoolingPercent = 60 },
+                new SoftwareCoolingPoint { CpuTempC = 70, GpuTempC = 70, CoolingPercent = 30 }
+            ]
         };
         Assert.IsTrue(ZpcFanTableCompiler.TryCompile(descendingTargets, baseline, out var descending, out var error), error);
         var table = ZpcFanReference.DecodeTable(descending);
@@ -505,8 +498,9 @@ public sealed class NativeFanArchitectureAndZpcTests
         {
             ControlMode = FanControlMode.Custom,
             InterpolationMode = FanCurveInterpolationMode.Stepped,
-            CpuPoints = Enumerable.Range(0, 10).Select(i => new FanControlPoint { TempC = 45 + i * 5, BoostPercent = i * 10 }).ToList(),
-            GpuPoints = Enumerable.Range(0, 10).Select(i => new FanControlPoint { TempC = 45 + i * 5, BoostPercent = i * 10 }).ToList()
+            SoftwareCoolingPoints = Enumerable.Range(0, 10)
+                .Select(i => new SoftwareCoolingPoint { CpuTempC = 45 + i * 5, GpuTempC = 45 + i * 5, CoolingPercent = i * 10 })
+                .ToList()
         };
         Assert.IsFalse(ZpcFanTableCompiler.TryCompile(tooMany, baseline, out _, out _));
 

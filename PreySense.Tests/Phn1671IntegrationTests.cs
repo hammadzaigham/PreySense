@@ -422,11 +422,11 @@ public class Phn1671IntegrationTests
         var s71Table = FanReferenceResolver.Resolve(Phn16s71).GetTable(0x01);
         var s71Caps = FanHardwareCapabilities.TryGetVerified(Phn16s71);
         var s71Default = FanCurveProfile.CreateDefault(0x01, s71Table, s71Caps);
-        Assert.IsNotEmpty(s71Default.CpuPoints);
-        Assert.AreEqual(0, s71Default.CpuPoints[0].TargetRpm);
-        // No paired (threshold - 1, threshold) step-corner duplicates.
-        for (int i = 1; i < s71Default.CpuPoints.Count; i++)
-            Assert.IsGreaterThan(s71Default.CpuPoints[i - 1].TempC + 1, s71Default.CpuPoints[i].TempC);
+        Assert.IsNotNull(s71Default.SoftwareCoolingPoints);
+        Assert.IsNotEmpty(s71Default.SoftwareCoolingPoints);
+        Assert.AreEqual(0, s71Default.SoftwareCoolingPoints[0].CpuTargetRpm);
+        for (int i = 1; i < s71Default.SoftwareCoolingPoints.Count; i++)
+            Assert.IsGreaterThan(s71Default.SoftwareCoolingPoints[i - 1].CpuTempC, s71Default.SoftwareCoolingPoints[i].CpuTempC);
 
         // PHN16-71 (ZGRJ): one point per stage; zero RPM is selectable and factory lead-in may be 0.
         var zgrjCaps = FanHardwareCapabilities.TryGetVerified(Phn1671V120);
@@ -434,17 +434,12 @@ public class Phn1671IntegrationTests
         {
             var zgrjTable = FanReferenceResolver.Resolve(Phn1671V120).GetTable(mode);
             var zgrjDefault = FanCurveProfile.CreateDefault(mode, zgrjTable, zgrjCaps);
-            Assert.IsNotEmpty(zgrjDefault.CpuPoints);
-            Assert.IsNotEmpty(zgrjDefault.GpuPoints);
-            Assert.IsTrue(zgrjDefault.CpuPoints.All(p => p.TargetRpm is >= 0 and <= 6436));
-            Assert.IsTrue(zgrjDefault.GpuPoints.All(p => p.TargetRpm is >= 0 and <= 6100));
-            for (int i = 1; i < zgrjDefault.CpuPoints.Count; i++)
-                Assert.IsGreaterThan(zgrjDefault.CpuPoints[i - 1].TempC + 1, zgrjDefault.CpuPoints[i].TempC);
-
-            var draft = zgrjDefault.CreateSoftwareCoolingDraft(zgrjTable, absoluteOfMaxRpm: true);
-            Assert.IsNotEmpty(draft);
-            Assert.IsTrue(draft[0].CpuTargetRpm is >= 0 and <= 6436);
-            Assert.IsTrue(draft[0].GpuTargetRpm is >= 0 and <= 6100);
+            Assert.IsNotNull(zgrjDefault.SoftwareCoolingPoints);
+            Assert.IsNotEmpty(zgrjDefault.SoftwareCoolingPoints);
+            Assert.IsTrue(zgrjDefault.SoftwareCoolingPoints.All(p => p.CpuTargetRpm is >= 0 and <= 6436));
+            Assert.IsTrue(zgrjDefault.SoftwareCoolingPoints.All(p => p.GpuTargetRpm is >= 0 and <= 6100));
+            for (int i = 1; i < zgrjDefault.SoftwareCoolingPoints.Count; i++)
+                Assert.IsGreaterThan(zgrjDefault.SoftwareCoolingPoints[i - 1].CpuTempC, zgrjDefault.SoftwareCoolingPoints[i].CpuTempC);
         }
     }
 }

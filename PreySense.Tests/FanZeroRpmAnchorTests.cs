@@ -244,8 +244,8 @@ public sealed class FanZeroRpmAnchorTests
                 var follower = new FanCurveFollower();
                 var (cpuBelow, gpuBelow, _) = follower.EvaluateProfile(
                     initialCpuTemp - 15, initialGpuTemp - 15, reloaded, table, nowMs: 1000, absoluteOfMaxRpm: true);
-                Assert.AreEqual(gpuDraggedPercent, cpuBelow);
-                Assert.AreEqual(gpuDraggedPercent, gpuBelow);
+                Assert.AreEqual(table.EstimateAbsoluteBoostPercent(reloaded.SoftwareCoolingPoints[0].CpuTargetRpm!.Value, false), cpuBelow);
+                Assert.AreEqual(table.EstimateAbsoluteBoostPercent(reloaded.SoftwareCoolingPoints[0].GpuTargetRpm!.Value, true), gpuBelow);
             }
             finally
             {
@@ -286,21 +286,11 @@ public sealed class FanZeroRpmAnchorTests
 
             var cfg = new ConfigurationService(path).GetCurrent();
 
-            // Existing 6-point CPU curve is preserved intact with its original nonzero first point.
-            var cpu = cfg.Fans.Balanced.CpuPoints!;
-            Assert.HasCount(6, cpu);
-            Assert.AreEqual(56, cpu[0].TempC);
-            Assert.AreEqual(20, cpu[0].BoostPercent);
-            Assert.AreEqual(1800, cpu[0].TargetRpm);
-            Assert.AreEqual(86, cpu[^1].TempC);
-
-            // Existing 10-point GPU curve is preserved intact with its original nonzero first point.
-            var gpu = cfg.Fans.Balanced.GpuPoints!;
-            Assert.HasCount(10, gpu);
-            Assert.AreEqual(45, gpu[0].TempC);
-            Assert.AreEqual(15, gpu[0].BoostPercent);
-            Assert.AreEqual(1600, gpu[0].TargetRpm);
-            Assert.AreEqual(90, gpu[^1].TempC);
+            // Legacy CpuPoints/GpuPoints are NOT migrated; SoftwareCoolingPoints stays null to reset to factory defaults.
+            Assert.IsNull(cfg.Fans.Balanced.SoftwareCoolingPoints);
+            var fallback = FanCurveProfile.CreateDefault(1, FactoryFanReference.GetTable(1));
+            Assert.IsNotNull(fallback.SoftwareCoolingPoints);
+            Assert.IsTrue(FanCurveProfile.HasValidSoftwareCoolingPoints(fallback.SoftwareCoolingPoints));
         }
         finally
         {
@@ -313,7 +303,7 @@ public sealed class FanZeroRpmAnchorTests
     {
         var table = FactoryFanReference.GetTable(1, 0);
 
-        // 1. Nonzero first point on independent CpuPoints/GpuPoints (absolute mode):
+        // 1. Nonzero first point on SoftwareCoolingPoints (absolute mode):
         var nonzeroProfile = new FanCurveProfile
         {
             ControlMode = FanControlMode.Custom,
@@ -321,20 +311,15 @@ public sealed class FanZeroRpmAnchorTests
             InterpolationMode = FanCurveInterpolationMode.Linear,
             HysteresisCelsius = 0,
             DecreaseDelaySeconds = 0,
-            CpuPoints =
+            SoftwareCoolingPoints =
             [
-                new() { TempC = 50, TargetRpm = 2200 },
-                new() { TempC = 70, TargetRpm = 4200 }
-            ],
-            GpuPoints =
-            [
-                new() { TempC = 55, TargetRpm = 2400 },
-                new() { TempC = 75, TargetRpm = 4400 }
+                new() { CpuTempC = 50, GpuTempC = 55, CpuTargetRpm = 2200, GpuTargetRpm = 2400 },
+                new() { CpuTempC = 70, GpuTempC = 75, CpuTargetRpm = 4200, GpuTargetRpm = 4400 }
             ]
         };
         nonzeroProfile.Normalize(1);
-        Assert.AreEqual(2200, nonzeroProfile.CpuPoints[0].TargetRpm);
-        Assert.AreEqual(2400, nonzeroProfile.GpuPoints[0].TargetRpm);
+        Assert.AreEqual(2200, nonzeroProfile.SoftwareCoolingPoints![0].CpuTargetRpm);
+        Assert.AreEqual(2400, nonzeroProfile.SoftwareCoolingPoints[0].GpuTargetRpm);
 
         // Below first temperature point: maintains configured first-point RPM instead of dropping to 0.
         Assert.AreEqual(2200, FanCurveFollower.EvaluateTargetRpmAtTemperature(nonzeroProfile, 30, gpu: false, table, absoluteOfMaxRpm: true));
@@ -347,7 +332,7 @@ public sealed class FanZeroRpmAnchorTests
         Assert.AreEqual(table.EstimateAbsoluteBoostPercent(2200, false), cpuBoostLow);
         Assert.AreEqual(table.EstimateAbsoluteBoostPercent(2400, true), gpuBoostLow);
 
-        // 2. Nonzero first point on shared SoftwareCoolingPoints:
+        // 2. Nonzero first point on shared SoftwareCoolingPoints (% mode):
         var sharedProfile = new FanCurveProfile
         {
             ControlMode = FanControlMode.Custom,
@@ -375,15 +360,10 @@ public sealed class FanZeroRpmAnchorTests
             InterpolationMode = FanCurveInterpolationMode.Linear,
             HysteresisCelsius = 0,
             DecreaseDelaySeconds = 0,
-            CpuPoints =
+            SoftwareCoolingPoints =
             [
-                new() { TempC = 45, BoostPercent = 0, TargetRpm = 0 },
-                new() { TempC = 65, TargetRpm = 2000 }
-            ],
-            GpuPoints =
-            [
-                new() { TempC = 50, BoostPercent = 0, TargetRpm = 0 },
-                new() { TempC = 70, TargetRpm = 2400 }
+                new() { CpuTempC = 45, GpuTempC = 50, CpuTargetRpm = 0, GpuTargetRpm = 0 },
+                new() { CpuTempC = 65, GpuTempC = 70, CpuTargetRpm = 2000, GpuTargetRpm = 2400 }
             ]
         };
         Assert.AreEqual(0, FanCurveFollower.EvaluateTargetRpmAtTemperature(zeroProfile, 35, gpu: false, table, absoluteOfMaxRpm: true));
@@ -406,15 +386,10 @@ public sealed class FanZeroRpmAnchorTests
                     new() { CpuTempC = 75, GpuTempC = 75, CoolingPercent = 80 }
                 ];
                 cfg.Fans.Turbo.ControlMode = (int)FanControlMode.Custom;
-                cfg.Fans.Turbo.CpuPoints =
+                cfg.Fans.Turbo.SoftwareCoolingPoints =
                 [
-                    new() { TempC = 40, BoostPercent = 30, TargetRpm = 2500 },
-                    new() { TempC = 80, BoostPercent = 80, TargetRpm = 5000 }
-                ];
-                cfg.Fans.Turbo.GpuPoints =
-                [
-                    new() { TempC = 45, BoostPercent = 35, TargetRpm = 2600 },
-                    new() { TempC = 80, BoostPercent = 85, TargetRpm = 5200 }
+                    new() { CpuTempC = 40, GpuTempC = 45, CoolingPercent = 30, CpuTargetRpm = 2500, GpuTargetRpm = 2600 },
+                    new() { CpuTempC = 80, GpuTempC = 80, CoolingPercent = 80, CpuTargetRpm = 5000, GpuTargetRpm = 5200 }
                 ];
             });
 
@@ -423,10 +398,10 @@ public sealed class FanZeroRpmAnchorTests
             Assert.AreEqual(40, reloaded.Fans.Balanced.SoftwareCoolingPoints[0].CoolingPercent);
             Assert.AreEqual(42, reloaded.Fans.Balanced.SoftwareCoolingPoints[0].CpuTempC);
 
-            Assert.IsNotNull(reloaded.Fans.Turbo.CpuPoints);
-            Assert.AreEqual(2500, reloaded.Fans.Turbo.CpuPoints[0].TargetRpm);
-            Assert.AreEqual(40, reloaded.Fans.Turbo.CpuPoints[0].TempC);
-            Assert.AreEqual(2600, reloaded.Fans.Turbo.GpuPoints![0].TargetRpm);
+            Assert.IsNotNull(reloaded.Fans.Turbo.SoftwareCoolingPoints);
+            Assert.AreEqual(2500, reloaded.Fans.Turbo.SoftwareCoolingPoints[0].CpuTargetRpm);
+            Assert.AreEqual(40, reloaded.Fans.Turbo.SoftwareCoolingPoints[0].CpuTempC);
+            Assert.AreEqual(2600, reloaded.Fans.Turbo.SoftwareCoolingPoints[0].GpuTargetRpm);
         }
         finally
         {
@@ -473,10 +448,10 @@ public sealed class FanZeroRpmAnchorTests
             Assert.IsLessThan(30, tempFree, "Dragging left must allow temperatures below the old 30°C floor.");
             Assert.AreEqual(0, control.CurrentPlotMinCelsius, "Axis must remain fixed at 0°C.");
 
-            // 2. Press Shift mid-drag at the EXACT same cursor position -> snaps to nearest 10°C & visible RPM grid.
+            // 2. Press Shift mid-drag at the EXACT same cursor position -> snaps to 5°C & 5% of max RPM.
             control.DragPoint(new Point(originX - 68, originY - 22), snapOverride: true);
-            Assert.AreEqual(0, control.Temperatures[0] % 10, "Shift drag must snap temperature to 10°C grid.");
-            CollectionAssert.Contains(control.GetVisibleValueGridTicks(), control.Values[0], "Shift drag must snap RPM to visible Y grid tick.");
+            Assert.AreEqual(0, control.Temperatures[0] % 5, "Shift drag must snap temperature to 5°C increment.");
+            Assert.AreEqual(control.SnapTargetValue(control.Values[0]), control.Values[0], "Shift drag must snap RPM to 5% of max RPM.");
 
             // 3. Release Shift mid-drag -> returns to exact unrestricted coordinates without jumping.
             control.DragPoint(new Point(originX - 68, originY - 22), snapOverride: false);
@@ -498,7 +473,7 @@ public sealed class FanZeroRpmAnchorTests
             // 6. Point insertion while Shift is held snaps to nearest visible grid intersection.
             var (insertTemp, insertRpm) = control.ResolveInsertCoordinates(new Point(46 + 212, 112), snapOverride: true);
             CollectionAssert.Contains(control.GetVisibleTemperatureGridTicks(), insertTemp);
-            CollectionAssert.Contains(control.GetVisibleValueGridTicks(), insertRpm);
+            Assert.AreEqual(control.SnapTargetValue(insertRpm), insertRpm);
         });
     }
 
@@ -545,7 +520,7 @@ public sealed class FanZeroRpmAnchorTests
             Assert.AreEqual((0, table.EstimateTargetRpmAtTemperature(0, 25)), boostLeadIn);
             var nextEstimate = control.ResolveInsertCoordinates(later, snapOverride: false);
             Assert.AreEqual((transition, table.EstimateTargetRpmAtTemperature(transition, 25)), nextEstimate);
-            Assert.IsTrue(nextEstimate.Value > boostLeadIn.Value);
+            Assert.IsGreaterThan(boostLeadIn.Value, nextEstimate.Value);
         });
     }
 

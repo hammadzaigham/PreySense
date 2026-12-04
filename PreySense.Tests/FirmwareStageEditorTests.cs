@@ -37,7 +37,7 @@ public class FirmwareStageEditorTests
                 graph.SelectedIndex = 1;
                 tabs.SelectedIndex = 1;
                 Assert.AreEqual(1, graph.SelectedIndex);
-                Assert.IsNull(profile.SoftwareCoolingPoints);
+                Assert.IsNotNull(profile.SoftwareCoolingPoints);
 
                 Assert.IsNull(window.FindName("RowDuty"));
                 graph.Values[1] = graph.Values[1] == 70 ? 71 : 70;
@@ -427,20 +427,20 @@ public class FirmwareStageEditorTests
                 Assert.AreEqual(graph.Position(stages[0], gpu), graph.Position(stages[1], gpu));
                 var leadIn = graph.HandlePosition(stages[0], gpu);
                 var transition = graph.HandlePosition(stages[1], gpu);
-                Assert.IsTrue(leadIn.X < transition.X);
+                Assert.IsLessThan(transition.X, leadIn.X);
 
                 Assert.IsTrue(graph.BeginDragAt(leadIn));
                 Assert.IsFalse(graph.MoveDragTo(leadIn + new Vector(25, 0), snapOverride: false));
                 Assert.IsTrue(graph.MoveDragTo(leadIn + new Vector(25, -25), snapOverride: false));
                 Assert.AreEqual(0, lastDrag.Stage);
                 Assert.AreEqual(-1, lastDrag.Temperature);
-                Assert.IsTrue(lastDrag.Delta > 0);
+                Assert.IsGreaterThan(0, lastDrag.Delta);
                 graph.EndDrag();
 
                 Assert.IsTrue(graph.BeginDragAt(transition));
                 Assert.IsTrue(graph.MoveDragTo(transition + new Vector(25, 0), snapOverride: false));
                 Assert.AreEqual(1, lastDrag.Stage);
-                Assert.IsTrue(lastDrag.Temperature > 0);
+                Assert.IsGreaterThan(0, lastDrag.Temperature);
                 Assert.AreEqual(0, lastDrag.Delta);
                 graph.EndDrag();
             }

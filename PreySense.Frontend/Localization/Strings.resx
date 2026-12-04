@@ -1767,6 +1767,9 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Fan_Method_NativeEc" xml:space="preserve">
     <value>Firmware</value>
   </data>
+  <data name="Fan_Curve_Edit_Hint" xml:space="preserve">
+    <value>Drag points to adjust. Hold Shift to snap to 5°C / 5%. Double-click to add, right-click to remove.</value>
+  </data>
   <data name="Native_Stage_Selector" xml:space="preserve">
     <value>EC Stage</value>
   </data>
