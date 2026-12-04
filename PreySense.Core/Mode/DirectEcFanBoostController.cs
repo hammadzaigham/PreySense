@@ -182,11 +182,18 @@ public sealed class DirectEcFanBoostController
         if (wasAlreadyCustom && lastCpu == cpu && lastGpu == gpu)
             return true;
 
-        bool cpuOk = (wasAlreadyCustom && lastCpu == cpu)
-            || backend.WritePhysicalByte(eramBase + CpuBoostEramOffset, cpu);
-        bool gpuOk = (wasAlreadyCustom && lastGpu == gpu)
-            || backend.WritePhysicalByte(eramBase + GpuBoostEramOffset, gpu);
+        bool writeCpu = !wasAlreadyCustom || lastCpu != cpu;
+        bool writeGpu = !wasAlreadyCustom || lastGpu != gpu;
+        bool cpuOk = !writeCpu || backend.WritePhysicalByte(eramBase + CpuBoostEramOffset, cpu);
+        bool gpuOk = !writeGpu || backend.WritePhysicalByte(eramBase + GpuBoostEramOffset, gpu);
         if (!cpuOk || !gpuOk)
+            return false;
+
+        // Verify applied EFN bytes before recording success. A failed read or mismatch
+        // takes the existing invalidation/WMI fallback path, not the direct-success path.
+        if (writeCpu && (!backend.ReadPhysicalByte(eramBase + CpuBoostEramOffset, out byte rbCpu) || rbCpu != cpu))
+            return false;
+        if (writeGpu && (!backend.ReadPhysicalByte(eramBase + GpuBoostEramOffset, out byte rbGpu) || rbGpu != gpu))
             return false;
 
         _wmi.NoteDirectFanSpeeds(cpu, gpu);
