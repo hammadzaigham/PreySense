@@ -109,6 +109,18 @@ namespace PreySense.Tests
         }
 
         [TestMethod]
+        public void DisplayManager_PrimaryGpuNameCacheSurvivesUntilInvalidated()
+        {
+            DisplayManager.InvalidatePrimaryDisplayGpuNameCache();
+            string? first = DisplayManager.GetPrimaryDisplayGpuName();
+            string? second = DisplayManager.GetPrimaryDisplayGpuName();
+            Assert.AreEqual(first, second);
+            DisplayManager.InvalidatePrimaryDisplayGpuNameCache();
+            string? third = DisplayManager.GetPrimaryDisplayGpuName();
+            Assert.AreEqual(first, third);
+        }
+
+        [TestMethod]
         public void EcFanPolicy_ClampsDutyToZeroThrough100()
         {
             Assert.AreEqual(0, EcFanPolicy.ClampDuty(-10));

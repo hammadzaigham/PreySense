@@ -228,7 +228,7 @@ public sealed class CpuTelemetryReader : IDisposable
 
     /// <summary>
     /// Reads package temperature, live throttle bits, TjMax, and verified PROCHOT activation (°C)
-    /// from one 0x1B1 pass plus a refreshed 0x1A2 temperature-target read.
+    /// from one fresh 0x1B1 pass plus cached 0x1A2 (refreshed after <see cref="InvalidateTemperatureTargetCache"/>).
     /// </summary>
     public (int? TemperatureC, ulong? ThrottleReasons, int? TjMaxC, int? EffectiveThermalLimitC) ReadPackageThermalStatus()
     {
@@ -241,17 +241,22 @@ public sealed class CpuTelemetryReader : IDisposable
 
             ulong throttleReasons = DecodePackageThrottleReasons(thermalRaw);
 
-            // One 0x1A2 read per successful package cycle (no 0xCE). On miss, keep last-good cache.
-            // InvalidateTemperatureTargetCache() clears that last-good value after mode/AC/resume/tuning.
-            if (!_backend.ReadMsr(MSR_TEMPERATURE_TARGET, out ulong readTargetRaw))
-                return (null, throttleReasons, TryGetCachedTjMaxCelsiusUnlocked(), TryGetCachedEffectiveThermalLimitUnlocked());
-            _cachedTemperatureTargetRaw = readTargetRaw;
+            // Reuse cached 0x1A2 until InvalidateTemperatureTargetCache() (mode/AC/resume/tuning).
+            // Fresh 0x1B1 still supplies live temperature delta and throttle bits each cycle.
+            if (!_cachedTemperatureTargetRaw.HasValue)
+            {
+                if (!_backend.ReadMsr(MSR_TEMPERATURE_TARGET, out ulong readTargetRaw))
+                    return (null, throttleReasons, null, null);
+                _cachedTemperatureTargetRaw = readTargetRaw;
+            }
+
+            ulong targetRaw = _cachedTemperatureTargetRaw.Value;
             var masks = _tccTempMasks ??= IntelTccTempMasks.ResolveForCurrentCpu();
 
-            int? tjMax = IntelCpuTemperature.DecodeTjMaxCelsius(readTargetRaw);
+            int? tjMax = IntelCpuTemperature.DecodeTjMaxCelsius(targetRaw);
             // Read-only activation (TjMax − TCC offset). BIOS lock / 0xCE programmability do not gate reads.
-            int? effectiveLimit = CpuProchotReadback.TryDecode(readTargetRaw, masks)?.ActivationTemperatureCelsius;
-            int? pkgTemp = IntelCpuTemperature.DecodePackageTemperature(readTargetRaw, thermalRaw, masks);
+            int? effectiveLimit = CpuProchotReadback.TryDecode(targetRaw, masks)?.ActivationTemperatureCelsius;
+            int? pkgTemp = IntelCpuTemperature.DecodePackageTemperature(targetRaw, thermalRaw, masks);
             return (pkgTemp, throttleReasons, tjMax, effectiveLimit);
         }
     }

@@ -55,6 +55,7 @@ namespace PreySense.Frontend.ViewModels
         private void OnDisplaySettingsChanged(object? sender, EventArgs e)
         {
             if (_disposed) return;
+            PreySense.Helpers.DisplayManager.InvalidatePrimaryDisplayGpuNameCache();
             TriggerDisplayStateRefresh();
         }
 

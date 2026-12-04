@@ -77,6 +77,54 @@ public class CpuTelemetryReaderTests
     }
 
     [TestMethod]
+    public void PackageThermalStatus_CachesTemperatureTargetUntilInvalidated()
+    {
+        var reads = new List<uint>();
+        ulong status = (1UL << 31) | (20UL << 16) | 1;
+        var backend = new MockCpuDriverBackend
+        {
+            ReadOverride = msr =>
+            {
+                reads.Add(msr);
+                return msr == CpuTelemetryReader.MSR_TEMPERATURE_TARGET ? 100UL << 16 : status;
+            }
+        };
+        using var reader = new CpuTelemetryReader(backend, 2400);
+
+        var first = reader.ReadPackageThermalStatus();
+        Assert.AreEqual(80, first.TemperatureC);
+        Assert.AreEqual(1UL, first.ThrottleReasons);
+        Assert.AreEqual(100, first.TjMaxC);
+
+        status = (1UL << 31) | (30UL << 16);
+        var second = reader.ReadPackageThermalStatus();
+        Assert.AreEqual(70, second.TemperatureC);
+        Assert.AreEqual(0UL, second.ThrottleReasons);
+        Assert.AreEqual(100, second.TjMaxC);
+
+        CollectionAssert.AreEqual(new[]
+        {
+            CpuTelemetryReader.MSR_PACKAGE_THERM_STAT,
+            CpuTelemetryReader.MSR_TEMPERATURE_TARGET,
+            CpuTelemetryReader.MSR_PACKAGE_THERM_STAT
+        }, reads);
+
+        reader.InvalidateTemperatureTargetCache();
+        status = (1UL << 31) | (25UL << 16) | 1;
+        var third = reader.ReadPackageThermalStatus();
+        Assert.AreEqual(75, third.TemperatureC);
+        Assert.AreEqual(1UL, third.ThrottleReasons);
+        CollectionAssert.AreEqual(new[]
+        {
+            CpuTelemetryReader.MSR_PACKAGE_THERM_STAT,
+            CpuTelemetryReader.MSR_TEMPERATURE_TARGET,
+            CpuTelemetryReader.MSR_PACKAGE_THERM_STAT,
+            CpuTelemetryReader.MSR_PACKAGE_THERM_STAT,
+            CpuTelemetryReader.MSR_TEMPERATURE_TARGET
+        }, reads);
+    }
+
+    [TestMethod]
     public void PackageThermal_MissingTemperatureTargetDoesNotSuppressThrottle()
     {
         var backend = new MockCpuDriverBackend();

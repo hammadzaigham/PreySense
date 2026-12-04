@@ -56,8 +56,39 @@ namespace PreySense.Helpers
             return null;
         }
 
+        private static readonly object PrimaryGpuNameGate = new();
+        private static string? _cachedPrimaryGpuName;
+        private static bool _hasCachedPrimaryGpuName;
+
+        /// <summary>Drops the cached primary adapter label after display/MUX/resume topology changes.</summary>
+        public static void InvalidatePrimaryDisplayGpuNameCache()
+        {
+            lock (PrimaryGpuNameGate)
+            {
+                _cachedPrimaryGpuName = null;
+                _hasCachedPrimaryGpuName = false;
+            }
+        }
+
         /// <summary>Windows' active primary-display adapter; this does not open a vendor GPU client.</summary>
         public static string? GetPrimaryDisplayGpuName()
+        {
+            lock (PrimaryGpuNameGate)
+            {
+                if (_hasCachedPrimaryGpuName)
+                    return _cachedPrimaryGpuName;
+            }
+
+            string? name = QueryPrimaryDisplayGpuName();
+            lock (PrimaryGpuNameGate)
+            {
+                _cachedPrimaryGpuName = name;
+                _hasCachedPrimaryGpuName = true;
+                return _cachedPrimaryGpuName;
+            }
+        }
+
+        private static string? QueryPrimaryDisplayGpuName()
         {
             for (uint index = 0; ; index++)
             {

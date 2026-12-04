@@ -351,6 +351,7 @@ namespace PreySense.Frontend.ViewModels
             PreySense.Core.Services.CpuUsageMonitor.InvalidateBaseline();
             PreySense.Core.Services.TelemetryCoordinator.InvalidateCurrentSnapshot();
             InvalidateSoftwareCpuThermalLimitCache();
+            PreySense.Helpers.DisplayManager.InvalidatePrimaryDisplayGpuNameCache();
             _liveEcTables?.Clear();
             TriggerDisplayStateRefresh();
 

@@ -30,6 +30,7 @@ namespace PreySense.Gpu
         public void RefreshDevice()
         {
             PreySense.Helpers.DeviceHelper.InvalidateDisplayDevicePowerStateCache();
+            Volatile.Write(ref _lastUserGpuClientTicks, 0);
             Volatile.Write(ref _internalGpu, GetInternalDiscreteGpu());
         }
         public bool IsValid => Volatile.Read(ref _internalGpu) != null;
@@ -80,15 +81,29 @@ namespace PreySense.Gpu
         private static bool IsIdlePerformanceState(PerformanceStateId state)
             => state is >= PerformanceStateId.P8_HDVideoPlayback and <= PerformanceStateId.Undefined;
 
+        private long _lastUserGpuClientTicks;
+        private bool _lastUserGpuClient;
+        private static readonly long UserGpuClientCacheTicks = Stopwatch.Frequency; // ~1 s, matches telemetry cadence
+
         private bool HasUserGpuClient()
         {
+            long now = Stopwatch.GetTimestamp();
+            long prev = Volatile.Read(ref _lastUserGpuClientTicks);
+            if (prev != 0 && now - prev < UserGpuClientCacheTicks)
+                return Volatile.Read(ref _lastUserGpuClient);
+
             var gpu = Volatile.Read(ref _internalGpu);
-            if (gpu is null) return false;
+            if (gpu is null)
+            {
+                Volatile.Write(ref _lastUserGpuClient, false);
+                Volatile.Write(ref _lastUserGpuClientTicks, now);
+                return false;
+            }
             int currentPid = Environment.ProcessId;
+            bool found = false;
             try
             {
                 Process[] processes = gpu.GetActiveApplications();
-                bool found = false;
                 foreach (Process process in processes)
                 {
                     try
@@ -104,12 +119,15 @@ namespace PreySense.Gpu
                     catch { }
                     finally { process.Dispose(); }
                 }
-                return found;
             }
             catch
             {
-                return false;
+                found = false;
             }
+
+            Volatile.Write(ref _lastUserGpuClient, found);
+            Volatile.Write(ref _lastUserGpuClientTicks, now);
+            return found;
         }
 
         private int? ReadAwakeTemperature(bool log = false)
