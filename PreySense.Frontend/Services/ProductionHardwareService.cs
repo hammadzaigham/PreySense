@@ -182,12 +182,17 @@ namespace PreySense.Frontend.Services
         }
         NvidiaGpuControl.Metrics ITelemetrySources.ReadGpu(TelemetryMetrics metrics)
         {
-            // Read Windows' cached power data before touching NVAPI/NVML or even
-            // constructing the GPU client. Missing/asleep adapters remain asleep.
-            if (DeviceHelper.GetDisplayDevicePowerState("VEN_10DE") != 1)
+            // Passive CM_POWER_DATA before Shared/NVAPI: keep ConfirmedAsleep semantics and avoid
+            // constructing the GPU client (which would enumerate PhysicalGPUs) while D1–D3.
+            int? displayPower = DeviceHelper.GetDisplayDevicePowerState("VEN_10DE");
+            if (displayPower != 1)
             {
                 NvmlHelper.Shutdown();
-                return default;
+                return new NvidiaGpuControl.Metrics(
+                    false, null, null, null, null, null, null, null, null,
+                    SensorSupply: displayPower is >= 2 and <= 4
+                        ? GpuSensorSupply.ConfirmedAsleep
+                        : GpuSensorSupply.Unknown);
             }
             return Gpu.ReadMetrics(metrics);
         }

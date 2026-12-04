@@ -23,7 +23,7 @@ The EC thermal snapshot also reads flags +0x4E and stage +0x55. With both temper
 
 ## GPU and display
 
-Recurring NVIDIA metrics share a gate and physical adapter context. Windows CM_POWER_DATA is checked before vendor-client setup and again in the NVIDIA metrics entry point through the cache. An awake selected GPU normally adds one NVAPI current P-state call; idle states may add an active-application check and skip all sensors. Failure may trigger a rate-limited rediscovery. NVML initialization or handle acquisition is extra work on first use; NVML is released when idle or unneeded. Numeric values remain unavailable when the gate or source fails. A D0 sample is neither proof of activity nor proof that querying will let the adapter promptly enter D3.
+Recurring NVIDIA metrics share a gate and physical adapter context. Windows CM_POWER_DATA is checked before vendor-client setup and again in the NVIDIA metrics entry point through the cache. `NvidiaGpuControl` construction no longer enumerates `PhysicalGPU`s; discovery runs only after a D0 gate on the metrics path (or an explicit `RefreshDevice`). An awake selected GPU normally adds one NVAPI current P-state call; idle states may add an active-application check and skip all sensors. Failure may trigger a rate-limited rediscovery. NVML initialization or handle acquisition is extra work on first use; NVML is released when idle or unneeded. Numeric values remain unavailable when the gate or source fails. A D0 sample is neither proof of activity nor proof that querying will let the adapter promptly enter D3.
 
 | Metric | Primary, fallback and cost after shared gate | Semantics, alternatives and classification |
 | --- | --- | --- |

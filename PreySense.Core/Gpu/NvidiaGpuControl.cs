@@ -24,7 +24,8 @@ namespace PreySense.Gpu
 
         public NvidiaGpuControl()
         {
-            Volatile.Write(ref _internalGpu, GetInternalDiscreteGpu());
+            // Defer NVAPI PhysicalGPU enumeration until a confirmed D0 sample needs it.
+            // Constructing Shared at tray/startup must not wake a sleeping dGPU.
         }
 
         public void RefreshDevice()
@@ -33,6 +34,18 @@ namespace PreySense.Gpu
             Volatile.Write(ref _lastUserGpuClientTicks, 0);
             Volatile.Write(ref _internalGpu, GetInternalDiscreteGpu());
         }
+
+        /// <summary>Enumerates the discrete NVAPI adapter once a caller has already passed the passive D0 gate.</summary>
+        private PhysicalGPU? EnsureInternalGpu()
+        {
+            var gpu = Volatile.Read(ref _internalGpu);
+            if (gpu is not null)
+                return gpu;
+            gpu = GetInternalDiscreteGpu();
+            Volatile.Write(ref _internalGpu, gpu);
+            return gpu;
+        }
+
         public bool IsValid => Volatile.Read(ref _internalGpu) != null;
         public string FullName => Volatile.Read(ref _internalGpu)?.FullName ?? "NVIDIA GPU";
 
@@ -104,8 +117,10 @@ namespace PreySense.Gpu
             try
             {
                 Process[] processes = gpu.GetActiveApplications();
-                foreach (Process process in processes)
+                int index = 0;
+                for (; index < processes.Length; index++)
                 {
+                    Process process = processes[index];
                     try
                     {
                         if (!found
@@ -118,7 +133,14 @@ namespace PreySense.Gpu
                     }
                     catch { }
                     finally { process.Dispose(); }
+                    if (found)
+                    {
+                        index++;
+                        break;
+                    }
                 }
+                for (; index < processes.Length; index++)
+                    processes[index].Dispose();
             }
             catch
             {
@@ -284,6 +306,8 @@ namespace PreySense.Gpu
                         ? GpuSensorSupply.ConfirmedAsleep
                         : GpuSensorSupply.Unknown);
             }
+            // Passive CM_POWER_DATA said D0 — now it is safe to touch NVAPI discovery.
+            EnsureInternalGpu();
             if (!Wants(TelemetryMetrics.GpuUsage | TelemetryMetrics.GpuActiveClock | TelemetryMetrics.GpuPower | TelemetryMetrics.GpuMemory | TelemetryMetrics.GpuMemoryClock | TelemetryMetrics.GpuThrottleReasons | TelemetryMetrics.GpuPowerLimit))
                 NvmlHelper.Shutdown();
             var state = GetGpuState(out var performanceState);
