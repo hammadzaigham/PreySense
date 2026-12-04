@@ -606,7 +606,7 @@ public class SettingsWindowInitializationTests
             }
             Assert.IsTrue(((FrameworkElement)window.FindName("Tuning")).IsVisible);
             Assert.AreEqual(SizeToContent.Height, window.SizeToContent);
-            Assert.AreEqual(500d, window.ActualWidth, 1);
+            Assert.AreEqual(440d, window.ActualWidth, 1);
             Assert.IsLessThan(548d, window.ActualHeight);
             Assert.IsNull(window.FindName("TelemetryStrip"));
             Assert.IsNull(window.FindName("OverlayRow"));
@@ -625,11 +625,17 @@ public class SettingsWindowInitializationTests
             Assert.AreEqual(65, pl1.Watts);
             Assert.AreEqual(250d, pl1.Maximum);
             cpuBoostSwitch.IsChecked = true;
+            cpuLimitsSwitch.IsChecked = true;
             gpuLimitsSwitch.IsChecked = true;
             window.UpdateLayout();
             Assert.IsTrue(gpuRow.IsVisible);
             Assert.IsTrue(boostRow.IsVisible);
+            Assert.IsTrue(pl1.IsVisible);
+            Assert.IsTrue(((FrameworkElement)window.FindName("CpuSectionsSeparator")).IsVisible);
+            Assert.AreEqual(440d, window.ActualWidth, 1);
+            CaptureQuickGaming(window, "QuickTuning-expanded");
             cpuBoostSwitch.IsChecked = false;
+            cpuLimitsSwitch.IsChecked = false;
             gpuLimitsSwitch.IsChecked = false;
             window.UpdateLayout();
             var card = (System.Windows.Controls.StackPanel)window.FindName("TuningControls");
@@ -646,7 +652,7 @@ public class SettingsWindowInitializationTests
                 WaitForTuningFixture(() => card.IsEnabled);
                 PreySense.Frontend.Services.LocalizationService.SetLanguage("fr-FR", persist: false);
                 window.UpdateLayout();
-                Assert.AreEqual(500d, window.ActualWidth, 1);
+                Assert.AreEqual(440d, window.ActualWidth, 1);
                 AssertFanModeOptions(window);
                 Assert.AreEqual("Enregistrer dans le profil du jeu", AutomationProperties.GetName(save));
                 CaptureQuickGaming(window, "QuickTuning-fr-FR");
@@ -669,7 +675,28 @@ public class SettingsWindowInitializationTests
             Assert.AreEqual(PreySense.Mode.FanControlMode.Max,
                 configuration.Reload().Games.Profiles.Single(profile => profile.Id == game.Id).FanMode);
             Assert.AreEqual(snapshot, session.CapturedGlobalConfig);
-            Assert.IsNotNull(save);
+
+            var profileSwitch = (RectangularSwitch)window.FindName("ProfileEnabledSwitch");
+            var expectedDisabled = configuration.GetCurrent().Games.Profiles.Single(profile => profile.Id == game.Id).Copy();
+            expectedDisabled.Enabled = false;
+            Assert.IsTrue(profileSwitch.IsChecked);
+            profileSwitch.IsChecked = false;
+            Assert.IsFalse(card.IsEnabled);
+            Assert.IsTrue(save.IsEnabled);
+            Assert.IsTrue(configuration.GetCurrent().Games.Profiles.Single(profile => profile.Id == game.Id).Enabled);
+            save.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+            WaitForTuningFixture(() => !configuration.GetCurrent().Games.Profiles.Single(profile => profile.Id == game.Id).Enabled);
+            var disabledProfile = configuration.Reload().Games.Profiles.Single(profile => profile.Id == game.Id);
+            Assert.IsFalse(disabledProfile.Enabled);
+            Assert.AreEqual(System.Text.Json.JsonSerializer.Serialize(expectedDisabled),
+                System.Text.Json.JsonSerializer.Serialize(disabledProfile));
+            Assert.AreEqual(snapshot, session.CapturedGlobalConfig);
+            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PREYSENSE_QUICK_GAMING_CAPTURES")))
+            {
+                var transition = Task.Delay(200);
+                WaitForTuningFixture(() => transition.IsCompleted);
+                CaptureQuickGaming(window, "QuickTuning-disabled");
+            }
 
             session.RequestEnd();
             typeof(QuickGamingWindow).GetMethod("SessionChanged", fields)!.Invoke(window, null);

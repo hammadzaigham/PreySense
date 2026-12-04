@@ -285,7 +285,9 @@ public class ExclusiveGameSessionTests
     }
 
     [TestMethod]
-    public async Task GameLaunchWatcher_HandlesResumeAndMidSessionProfileRemoval()
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task GameLaunchWatcher_EndsSessionWhenProfileIsDisabledOrRemoved(bool remove)
     {
         var platform = new FakeWatcherPlatform();
         var gameProc = new FakeTrackedProcess(300, new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc));
@@ -321,11 +323,15 @@ public class ExclusiveGameSessionTests
         Assert.AreEqual(0, exitCount);
         Assert.IsTrue(watcher.IsSessionActive);
 
-        // Disable/remove active profile mid-session: must end session cleanly.
-        await watcher.UpdateProfilesAsync(Array.Empty<GameProfile>(), enabled: true);
+        var disabled = game.Copy();
+        disabled.Enabled = false;
+        await watcher.UpdateProfilesAsync(remove ? [] : [disabled], enabled: true);
         Assert.AreEqual(1, exitCount);
         Assert.IsFalse(watcher.IsSessionActive);
         Assert.IsTrue(gameProc.Disposed);
+        await watcher.EvaluateForegroundNowAsync();
+        Assert.IsFalse(await watcher.TryActivateKnownProcessAsync(300, game.ExecutablePath));
+        Assert.AreEqual(1, launchCount);
     }
 
     [TestMethod]

@@ -28,6 +28,7 @@ public partial class QuickGamingWindow : Window
     private readonly bool _isTuning;
     private bool _refreshing;
     private bool _busy;
+    private bool _savedProfileEnabled;
     private bool _closed;
     private bool _isDismissing;
     private bool _allowImmediateClose;
@@ -53,12 +54,16 @@ public partial class QuickGamingWindow : Window
 
         if (_isTuning)
         {
-            Width = MinWidth = 500;
+            var activeProfile = profile!;
+            Width = MinWidth = 440;
             Height = double.NaN;
             SizeToContent = SizeToContent.Height;
             Launcher.Visibility = Visibility.Collapsed;
             Tuning.Visibility = Visibility.Visible;
-            ActiveTitle.Text = new GameCardItem(profile!).DisplayName;
+            ActiveTitle.Text = new GameCardItem(activeProfile).DisplayName;
+            _savedProfileEnabled = viewModel.GameProfiles.FirstOrDefault(game => game.Id == activeProfile.Id)?.Enabled ?? activeProfile.Enabled;
+            ProfileEnabledSwitch.IsChecked = _savedProfileEnabled;
+            UpdateProfileControls();
             Pl1Row.WattsCommitted += CpuLimitsChanged;
             Pl2Row.WattsCommitted += CpuLimitsChanged;
             _viewModel.QuickTuningSessionChanged += SessionChanged;
@@ -66,7 +71,10 @@ public partial class QuickGamingWindow : Window
             RefreshTuning();
             Loaded += async (_, _) =>
             {
-                ModeRow.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+                if (TuningControls.IsEnabled)
+                    ModeRow.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+                else
+                    ProfileEnabledSwitch.Focus();
                 if (_viewModel.GpuPowerCapState is null)
                 {
                     await _viewModel.RefreshGpuPowerCapAsync();
@@ -75,12 +83,12 @@ public partial class QuickGamingWindow : Window
                 }
                 if (_closed)
                     return;
-                int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(ActiveArtworkCard, 48);
+                int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(ActiveArtworkCard, ActiveArtworkCard.Width);
                 int iconWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(ActiveArtworkCard, 32);
-                var tuningCard = new GameCardItem(profile!);
+                var tuningCard = new GameCardItem(activeProfile);
                 ActiveArtworkCard.DataContext = tuningCard;
                 var gamesConfig = Core.Configuration.ConfigurationService.Instance.GetCurrent().Games;
-                var snapshot = profile!.Copy();
+                var snapshot = activeProfile.Copy();
                 var token = _artworkLifetime.Token;
                 GameArtworkBitmapCache.TryGet(snapshot, gamesConfig, decodeWidth, iconWidth)?.Apply(tuningCard);
                 try
@@ -258,6 +266,7 @@ public partial class QuickGamingWindow : Window
         QuickTitleBar.Title = LocalizationService.Get(titleKey);
         if (_isTuning)
         {
+            UpdateProfileControls();
             RefreshTuning();
         }
         if (_statusKey is not null)
@@ -521,6 +530,7 @@ public partial class QuickGamingWindow : Window
             bool canCpuLimits = _viewModel.CanQuickTuneCpuLimits &&
                 state.CpuPl1Watts >= Pl1Row.Minimum && state.CpuPl2Watts >= Pl2Row.Minimum;
             CpuLimitsSection.Visibility = VisibilityFor(canCpuLimits);
+            CpuSectionsSeparator.Visibility = VisibilityFor(_viewModel.CanQuickTuneCpuBoost && canCpuLimits);
             CpuLimitsSwitch.IsChecked = state.ApplyCpuLimits;
             Pl1Row.Watts = state.CpuPl1Watts;
             Pl2Row.Watts = state.CpuPl2Watts;
@@ -620,7 +630,7 @@ public partial class QuickGamingWindow : Window
 
     private void GpuDraftChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_refreshing || _closed || !_isTuning)
+        if (_refreshing || _closed || !_isTuning || ProfileEnabledSwitch.IsChecked != true)
             return;
         int watts = PreySense.Gpu.GpuPowerCap.ClampRequestedWatts((int)Math.Round(e.NewValue), (int)GpuRow.Minimum, (int)GpuRow.Maximum);
         GpuRow.ValueText = $"{watts} W";
@@ -629,7 +639,7 @@ public partial class QuickGamingWindow : Window
 
     private void GpuChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_refreshing || _closed || !_isTuning)
+        if (_refreshing || _closed || !_isTuning || ProfileEnabledSwitch.IsChecked != true)
             return;
         GpuDraftChanged(sender, e);
         int applyGeneration = ++_gpuApplyGeneration;
@@ -663,13 +673,41 @@ public partial class QuickGamingWindow : Window
 
     private async void SaveProfile(object sender, RoutedEventArgs e) => await Apply(new(), save: true);
 
+    private void ProfileEnabledChanged(object sender, RoutedEventArgs e)
+    {
+        if (!_isTuning)
+            return;
+        if (ProfileEnabledSwitch.IsChecked != true)
+        {
+            _gpuDebouncer.Cancel();
+            _pendingGpuWatts = null;
+            RefreshTuning();
+        }
+        UpdateProfileControls();
+    }
+
+    private void UpdateProfileControls()
+    {
+        bool enabled = ProfileEnabledSwitch.IsChecked == true;
+        ProfileEnabledStatus.Text = LocalizationService.Get(enabled ? "Enabled" : "Disabled");
+        ProfileEnabledSwitch.IsEnabled = !_busy;
+        TuningControls.IsEnabled = enabled && !_busy;
+        TuningControls.Opacity = enabled ? 1 : 0.65;
+        Save.IsEnabled = !_busy && (enabled || _savedProfileEnabled != enabled);
+    }
+
     private async Task Apply(Change change, bool save = false, int? gpuApplyGeneration = null)
     {
         if (_refreshing || _busy || _closed || !_isTuning)
             return;
 
+        bool profileEnabled = ProfileEnabledSwitch.IsChecked == true;
+        bool profileChanged = profileEnabled != _savedProfileEnabled;
+        if (!profileEnabled && (!save || !profileChanged))
+            return;
+
         _busy = true;
-        TuningControls.IsEnabled = Save.IsEnabled = false;
+        UpdateProfileControls();
         _gpuDebouncer.Cancel();
         try
         {
@@ -682,7 +720,7 @@ public partial class QuickGamingWindow : Window
             if (error is null && change != new Change())
                 error = await _viewModel.ApplyQuickTuningAsync(_generation, change);
             if (error is null && save)
-                error = await _viewModel.SaveQuickTuningAsync(_generation);
+                error = await _viewModel.SaveQuickTuningAsync(_generation, profileChanged ? profileEnabled : null);
             void CompleteUi()
             {
                 if (!_closed)
@@ -692,13 +730,16 @@ public partial class QuickGamingWindow : Window
                     Status.Visibility = VisibilityFor(error is not null);
                     UpdateStatusBarVisibility();
                     if (save && error is null)
+                    {
+                        _savedProfileEnabled = profileEnabled;
                         ShowStatus("Game_Profile_Saved");
+                    }
                     // Skip refresh when a newer GPU draft superseded this apply (avoids stale snap-back).
                     if (gpuApplyGeneration is null || gpuApplyGeneration == _gpuApplyGeneration)
                         RefreshTuning();
                 }
                 _busy = false;
-                TuningControls.IsEnabled = Save.IsEnabled = true;
+                UpdateProfileControls();
                 // Ensure the latest drafted GPU watts still apply after overlapping async work.
                 if (!_closed && _pendingGpuWatts is not null)
                 {
@@ -719,14 +760,14 @@ public partial class QuickGamingWindow : Window
             if (Dispatcher.CheckAccess())
             {
                 _busy = false;
-                TuningControls.IsEnabled = Save.IsEnabled = true;
+                UpdateProfileControls();
             }
             else
             {
                 _ = Dispatcher.BeginInvoke(() =>
                 {
                     _busy = false;
-                    TuningControls.IsEnabled = Save.IsEnabled = true;
+                    UpdateProfileControls();
                 });
             }
             throw;

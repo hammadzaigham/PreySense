@@ -552,7 +552,8 @@ public partial class MainViewModel
 
     internal bool SaveEditedGameProfile(GameProfile original, GameProfile edited, out string errorStatus)
     {
-        if (!TryCreateGameTuningPlan(edited, out _, out errorStatus))
+        errorStatus = string.Empty;
+        if (edited.Enabled && !TryCreateGameTuningPlan(edited, out _, out errorStatus))
         {
             GameModeStatus = errorStatus;
             return false;

@@ -92,9 +92,20 @@ public class GameTuningTests
     public async Task DisabledProfileCannotActivateAutomaticTuning()
     {
         var (vm, _, _) = Create();
-        var game = new GameProfile { PowerMode = 5, Enabled = false, FanMode = FanControlMode.Max };
-        var context = new PreySense.Frontend.Services.GameLaunchContext(1234, null, null);
-        vm.DriverTuningExecutor = _ => new(true, "ok");
+        var game = new GameProfile
+        {
+            ExecutablePath = Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+            LaunchArguments = "/d /c exit 0",
+            PowerMode = 5,
+            Enabled = false,
+            ApplyCpuLimits = true,
+            ApplyFanOverride = true,
+            FanMode = FanControlMode.Max
+        };
+        var launch = new GameLauncher().Launch(game);
+        Assert.IsTrue(launch.Success, launch.ErrorMessage);
+        var context = new PreySense.Frontend.Services.GameLaunchContext(launch.ProcessId ?? 1234, null, game.ExecutablePath);
+        vm.DriverTuningExecutor = _ => throw new AssertFailedException("Disabled profiles must not write power limits.");
 
         Assert.IsFalse(await vm.StartExclusiveGameSessionAsync(game, context));
         Assert.IsFalse(vm.TryGetQuickTuningSession(out _, out _));
