@@ -8,6 +8,24 @@
   <Thickness x:Key="StandardRowMargin">0,5,0,5</Thickness>
   <Thickness x:Key="StandardSectionMargin">0,0,0,10</Thickness>
   <BooleanToVisibilityConverter x:Key="BoolToVis" />
+
+  <Style x:Key="ReadOnlySliderMeterStyle" TargetType="ProgressBar">
+    <Setter Property="Height" Value="5"/>
+    <Setter Property="Foreground" Value="{DynamicResource ControlTrackFillBrush}"/>
+    <Setter Property="IsHitTestVisible" Value="False"/>
+    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="ProgressBar">
+          <Grid x:Name="PART_Track" SnapsToDevicePixels="True">
+            <Border CornerRadius="2.5" Background="{DynamicResource ControlTrackBrush}"/>
+            <Border x:Name="PART_Indicator" HorizontalAlignment="Left"
+                    CornerRadius="2.5" Background="{TemplateBinding Foreground}"/>
+          </Grid>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <services:TranslateConverter x:Key="TranslateConverter" />
   <controls:HexRgbColorConverter x:Key="DeviceHexColorConverter" />
   <LinearGradientBrush x:Key="GameCoverTitleGradient" options:Freeze="True" StartPoint="0,0" EndPoint="0,1">

@@ -1973,4 +1973,5 @@
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>यह रीफ़्रेश दर रखें? पिछली दर 15 सेकंड बाद बहाल हो जाएगी।</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>बहाल करें</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>रखें</value></data>
+  <data name="Overlay_Master_Description" xml:space="preserve"><value>चुने हुए मेट्रिक गेम के ओवरले में दिखाएँ</value></data>
 </root>

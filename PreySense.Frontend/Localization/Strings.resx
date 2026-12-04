@@ -1939,9 +1939,9 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Confirm that the connected AC adapter is rated for at least {0} W before applying this nominal preset.</value>
   </data>
   <data name="Windows_Power_Mode" xml:space="preserve"><value>Windows Power Mode</value></data>
-  <data name="Windows_Power_Efficiency" xml:space="preserve"><value>Best power efficiency</value></data>
-  <data name="Windows_Power_Performance" xml:space="preserve"><value>Best performance</value></data>
-  <data name="Windows_Power_Unchanged" xml:space="preserve"><value>Don't change</value></data>
+  <data name="Windows_Power_Efficiency" xml:space="preserve"><value>Best Power Efficiency</value></data>
+  <data name="Windows_Power_Performance" xml:space="preserve"><value>Best Performance</value></data>
+  <data name="Windows_Power_Unchanged" xml:space="preserve"><value>Don't Change</value></data>
   <data name="Battery_Live_Information" xml:space="preserve"><value>Live Battery Information</value></data>
   <data name="Battery_Information" xml:space="preserve"><value>Battery Information</value></data>
   <data name="Battery_Wear" xml:space="preserve"><value>Battery Wear</value></data>
@@ -1969,4 +1969,5 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>Keep this refresh rate? The previous rate will return after 15 seconds.</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Revert</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Keep</value></data>
+  <data name="Overlay_Master_Description" xml:space="preserve"><value>Show selected metrics in the in-game overlay</value></data>
 </root>

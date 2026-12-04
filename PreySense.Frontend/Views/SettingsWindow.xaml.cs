@@ -57,10 +57,10 @@ namespace PreySense.Frontend.Views
             var tuning = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Tuning;
             string[] choices =
             [
-                Loc("Windows_Power_Efficiency", "Best power efficiency"),
+                Loc("Windows_Power_Efficiency", "Best Power Efficiency"),
                 Loc("Balanced", "Balanced"),
-                Loc("Windows_Power_Performance", "Best performance"),
-                Loc("Windows_Power_Unchanged", "Don't change")
+                Loc("Windows_Power_Performance", "Best Performance"),
+                Loc("Windows_Power_Unchanged", "Don't Change")
             ];
             foreach (var row in new[] { PowerModeEco, PowerModeQuiet, PowerModeBalanced, PowerModePerformance, PowerModeTurbo })
             {

@@ -56,6 +56,7 @@ public partial class MetricsWindow : Window
         IsVisibleChanged += (_, _) => UpdateLivePowerDemand();
         StateChanged += (_, _) => UpdateLivePowerDemand();
         MaxWidth = Math.Max(420, SystemParameters.WorkArea.Width - 40);
+        MaxHeight = Math.Max(420, SystemParameters.WorkArea.Height - 48);
         LoadSettings();
         BuildColumnSlots();
         _isInitializing = false;
@@ -126,9 +127,9 @@ public partial class MetricsWindow : Window
         SliderHudScale.Value = scalePercent;
         SliderOpacity.Value = backgroundOpacityPercent;
         SliderTextOpacity.Value = textOpacityPercent;
-        LabelHudScale.Text = $"{scalePercent}%";
-        LabelOpacity.Text = $"{backgroundOpacityPercent}%";
-        LabelTextOpacity.Text = $"{textOpacityPercent}%";
+        SliderHudScale.ValueText = $"{scalePercent}%";
+        SliderOpacity.ValueText = $"{backgroundOpacityPercent}%";
+        SliderTextOpacity.ValueText = $"{textOpacityPercent}%";
         DropdownHorizontalPos.ItemsSource = HorizontalPositions;
         DropdownVerticalPos.ItemsSource = VerticalPositions;
         DropdownHorizontalPos.SelectedItem = string.IsNullOrWhiteSpace(overlay.PositionHorizontal) ? "Left" : overlay.PositionHorizontal;
@@ -164,10 +165,9 @@ public partial class MetricsWindow : Window
 
             // Label | metric | graph switch | remove
             Grid cellGrid = new Grid { HorizontalAlignment = HorizontalAlignment.Stretch };
-            cellGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            cellGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto, SharedSizeGroup = "OverlaySlotLabel" });
             cellGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             cellGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
             cellGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var slotLabel = new TextBlock
@@ -179,6 +179,7 @@ public partial class MetricsWindow : Window
                 MinWidth = 56,
                 Margin = new Thickness(0, 0, 10, 0)
             };
+            slotLabel.SetResourceReference(StyleProperty, "SettingLabelStyle");
             Grid.SetColumn(slotLabel, 0);
 
             ComboBox metricCombo = new ComboBox
@@ -206,14 +207,13 @@ public partial class MetricsWindow : Window
             string graphLabel = LocalizationService.Get("Show_graph");
             var graphSwitch = new RectangularSwitch
             {
-                Width = 58,
-                Height = 26,
                 VerticalAlignment = VerticalAlignment.Center,
                 IsChecked = slot.ShowGraph && OverlayMetricCoupling.SupportsGraph(couple),
                 IsEnabled = OverlayMetricCoupling.SupportsGraph(couple),
                 ToolTip = graphLabel
             };
-            System.Windows.Automation.AutomationProperties.SetName(graphSwitch, graphLabel);
+            System.Windows.Automation.AutomationProperties.SetLabeledBy(metricCombo, slotLabel);
+            System.Windows.Automation.AutomationProperties.SetName(graphSwitch, $"{slotLabel.Text} · {graphLabel}");
             graphSwitch.Click += (_, _) =>
             {
                 slot.ShowGraph = graphSwitch.IsChecked == true;
@@ -232,8 +232,13 @@ public partial class MetricsWindow : Window
                 graphSwitch.IsEnabled = metricCombo.SelectedItem is OverlayMetricCoupling.Couple choice
                     && OverlayMetricCoupling.SupportsGraph(choice);
                 graphSwitch.IsChecked = graphSwitch.IsEnabled && slot.ShowGraph;
+                UpdateSlotTone(OverlayMetricCoupling.Resolve(slot));
                 QueueSlots(slots);
             };
+
+            UpdateSlotTone(couple);
+            void UpdateSlotTone(OverlayMetricCoupling.Couple selected) =>
+                slotLabel.SetResourceReference(TextBlock.ForegroundProperty, selected.Id == "None" ? "TextMutedBrush" : "TextSecondaryBrush");
 
             cellGrid.Children.Add(slotLabel);
             cellGrid.Children.Add(metricCombo);
@@ -246,7 +251,8 @@ public partial class MetricsWindow : Window
                 };
                 removeCol.SetResourceReference(StyleProperty, "SettingIconButtonStyle");
                 removeCol.SetResourceReference(ContentControl.ContentProperty, "Lucide.Minus");
-                System.Windows.Automation.AutomationProperties.SetName(removeCol, LocalizationService.Get("Remove_Slot"));
+                removeCol.ToolTip = LocalizationService.Get("Remove_Slot");
+                System.Windows.Automation.AutomationProperties.SetName(removeCol, $"{slotLabel.Text} · {removeCol.ToolTip}");
                 removeCol.Click += (_, _) => RemoveColumn(colIndex);
                 Grid.SetColumn(removeCol, 3);
                 cellGrid.Children.Add(removeCol);
@@ -460,63 +466,63 @@ public partial class MetricsWindow : Window
 
     private void SliderHudScale_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (LabelHudScale is null) return;
+        if (SliderHudScale is null) return;
         int value = Math.Clamp((int)Math.Round(e.NewValue / 5.0) * 5, 50, 200);
-        LabelHudScale.Text = $"{value}%";
+        SliderHudScale.ValueText = $"{value}%";
     }
 
     private void SliderHudScale_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (LabelHudScale is null) return;
+        if (SliderHudScale is null) return;
         int value = Math.Clamp((int)Math.Round(SliderHudScale.Value / 5.0) * 5, 50, 200);
         if (Math.Abs(SliderHudScale.Value - value) > 0.01)
         {
             SliderHudScale.Value = value;
             return;
         }
-        LabelHudScale.Text = $"{value}%";
+        SliderHudScale.ValueText = $"{value}%";
         if (!_isInitializing)
             _ = QueueSetting("scale", () => AppConfig.Set("overlay_scale_percent", value));
     }
 
     private void SliderOpacity_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (LabelOpacity is null) return;
+        if (SliderOpacity is null) return;
         int value = Math.Clamp((int)Math.Round(e.NewValue / 10.0) * 10, 0, 100);
-        LabelOpacity.Text = $"{value}%";
+        SliderOpacity.ValueText = $"{value}%";
     }
 
     private void SliderOpacity_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (LabelOpacity is null) return;
+        if (SliderOpacity is null) return;
         int value = Math.Clamp((int)Math.Round(SliderOpacity.Value / 10.0) * 10, 0, 100);
         if (Math.Abs(SliderOpacity.Value - value) > 0.01)
         {
             SliderOpacity.Value = value;
             return;
         }
-        LabelOpacity.Text = $"{value}%";
+        SliderOpacity.ValueText = $"{value}%";
         if (!_isInitializing)
             _ = QueueSetting("opacity", () => AppConfig.Set("overlay_alpha", value));
     }
 
     private void SliderTextOpacity_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (LabelTextOpacity is null) return;
+        if (SliderTextOpacity is null) return;
         int value = Math.Clamp((int)Math.Round(e.NewValue / 10.0) * 10, 0, 100);
-        LabelTextOpacity.Text = $"{value}%";
+        SliderTextOpacity.ValueText = $"{value}%";
     }
 
     private void SliderTextOpacity_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (LabelTextOpacity is null) return;
+        if (SliderTextOpacity is null) return;
         int value = Math.Clamp((int)Math.Round(SliderTextOpacity.Value / 10.0) * 10, 0, 100);
         if (Math.Abs(SliderTextOpacity.Value - value) > 0.01)
         {
             SliderTextOpacity.Value = value;
             return;
         }
-        LabelTextOpacity.Text = $"{value}%";
+        SliderTextOpacity.ValueText = $"{value}%";
         if (!_isInitializing)
             _ = QueueSetting("textOpacity", () => AppConfig.Set("overlay_text_alpha", value));
     }

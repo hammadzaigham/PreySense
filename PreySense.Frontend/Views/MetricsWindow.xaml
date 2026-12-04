@@ -38,29 +38,29 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
-                                    <DockPanel>
-                                        <TextBlock Text="CPU" Style="{DynamicResource SettingLabelStyle}"/>
-                                        <TextBlock x:Name="LiveCpuWatts" Text="—" TextAlignment="Right" Style="{DynamicResource SettingValueStyle}"/>
-                                    </DockPanel>
+                                    <TextBlock Text="CPU" Style="{DynamicResource SettingLabelStyle}" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    <TextBlock x:Name="LiveCpuWatts" Text="—" Margin="0,1,0,0" HorizontalAlignment="Left"
+                                               FontSize="{DynamicResource FontSizeTitle}" Style="{DynamicResource SettingValueStyle}"/>
                                     <Grid x:Name="LiveCpuTrack" Margin="0,5,0,5" ClipToBounds="True" SizeChanged="LiveCpuTrack_SizeChanged">
-                                        <ProgressBar x:Name="LiveCpuBar" Height="6" Maximum="1" Foreground="{DynamicResource AccentBrush}"
+                                        <ProgressBar x:Name="LiveCpuBar" Style="{StaticResource ReadOnlySliderMeterStyle}" Maximum="1"
                                                      AutomationProperties.Name="CPU"/>
                                         <Border x:Name="LiveCpuPl1Marker" Width="2" HorizontalAlignment="Left"
                                                 Background="{DynamicResource TextPrimaryBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
                                     </Grid>
-                                    <TextBlock x:Name="LiveCpuLimits" Text="—" Style="{DynamicResource SettingLabelStyle}" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="LiveCpuLimits" Text="—" Style="{DynamicResource SettingLabelStyle}"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="LiveCpuReason" Text="—" Margin="0,3,0,0" TextWrapping="Wrap"
                                                Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{DynamicResource FontSizeCaption}"
                                                AutomationProperties.HelpText="{loc:Translate Metrics_Throttled_By}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
-                                    <DockPanel>
-                                        <TextBlock Text="GPU" Style="{DynamicResource SettingLabelStyle}"/>
-                                        <TextBlock x:Name="LiveGpuWatts" Text="—" TextAlignment="Right" Style="{DynamicResource SettingValueStyle}"/>
-                                    </DockPanel>
-                                    <ProgressBar x:Name="LiveGpuBar" Height="6" Margin="0,5,0,5" Maximum="1" Foreground="{DynamicResource AccentBrush}"
+                                    <TextBlock Text="GPU" Style="{DynamicResource SettingLabelStyle}" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    <TextBlock x:Name="LiveGpuWatts" Text="—" Margin="0,1,0,0" HorizontalAlignment="Left"
+                                               FontSize="{DynamicResource FontSizeTitle}" Style="{DynamicResource SettingValueStyle}"/>
+                                    <ProgressBar x:Name="LiveGpuBar" Style="{StaticResource ReadOnlySliderMeterStyle}" Margin="0,5,0,5" Maximum="1"
                                                  AutomationProperties.Name="GPU"/>
-                                    <TextBlock x:Name="LiveGpuLimit" Text="—" Style="{DynamicResource SettingLabelStyle}" TextWrapping="Wrap"/>
+                                    <TextBlock x:Name="LiveGpuLimit" Text="—" Style="{DynamicResource SettingLabelStyle}"
+                                               Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
                                     <TextBlock x:Name="LiveGpuReason" Text="—" Margin="0,3,0,0" TextWrapping="Wrap"
                                                Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{DynamicResource FontSizeCaption}"
                                                AutomationProperties.HelpText="{loc:Translate Metrics_Throttled_By}"/>
@@ -71,12 +71,16 @@
 
                     <!-- Master Toggle (always visible across both tabs) -->
                     <Border Style="{StaticResource OriginalSectionPanelStyle}">
-                        <controls:SettingSwitchRow x:Name="CheckEnableOverlay"
+                        <StackPanel>
+                            <controls:SettingSwitchRow x:Name="CheckEnableOverlay"
                                                    Margin="0"
                                                    Title="{loc:Translate Enable_Metrics_Overlay}"
                                                    ToggleButton.Checked="OverlayToggle_Changed"
                                                    ToggleButton.Unchecked="OverlayToggle_Changed"
                                                    InputAutomationId="Overlay.CheckEnableOverlay"/>
+                            <TextBlock Text="{loc:Translate Overlay_Master_Description}" Margin="0,3,0,0" TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{DynamicResource FontSizeCaption}"/>
+                        </StackPanel>
                     </Border>
 
                     <!-- Tab Switcher: Metric Slots | Appearance & Layout -->
@@ -98,7 +102,7 @@
                                     <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="{loc:Translate Overlay_Metric_Slots}" Style="{StaticResource OriginalSectionTitleStyle}" HorizontalAlignment="Left" VerticalAlignment="Center"/>
-                                <Button Grid.Column="1" x:Name="ButtonAddColumn" HorizontalAlignment="Right" Click="ButtonAddColumn_Click" AutomationProperties.AutomationId="Overlay.ButtonAddColumn"
+                                <Button Grid.Column="1" x:Name="ButtonAddColumn" HorizontalAlignment="Right" Style="{StaticResource OriginalRButtonActionStyle}" Click="ButtonAddColumn_Click" AutomationProperties.AutomationId="Overlay.ButtonAddColumn"
                                         AutomationProperties.Name="{loc:Translate Add_Slot}">
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                         <controls:ThemedIcon Data="{StaticResource Lucide.Plus}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
@@ -106,7 +110,7 @@
                                     </StackPanel>
                                 </Button>
                             </Grid>
-                            <StackPanel x:Name="PanelColumnsContainer" HorizontalAlignment="Stretch"/>
+                            <StackPanel x:Name="PanelColumnsContainer" HorizontalAlignment="Stretch" Grid.IsSharedSizeScope="True"/>
                         </StackPanel>
                     </Border>
 
@@ -119,35 +123,20 @@
                                                              DropdownWidth="NaN" DropdownMinWidth="220"
                                                              SelectionChanged="OverlayTheme_SelectionChanged"  InputAutomationId="Overlay.DropdownOverlayTheme"/>
 
-                                <Grid Margin="{StaticResource StandardRowMargin}">
-                                    <StackPanel>
-                                        <Grid>
-                                            <TextBlock Text="{loc:Translate HUD_Scale}" Style="{DynamicResource SettingLabelStyle}"/>
-                                            <TextBlock x:Name="LabelHudScale" Text="100%" Style="{DynamicResource SettingValueStyle}"/>
-                                        </Grid>
-                                        <Slider x:Name="SliderHudScale" Minimum="50" Maximum="200" Value="100" SmallChange="5" LargeChange="5" TickFrequency="5" IsSnapToTickEnabled="True" Margin="{StaticResource SliderTrackMargin}" services:SliderDebounce.DraftValueChanged="SliderHudScale_DraftValueChanged" ValueChanged="SliderHudScale_ValueChanged" AutomationProperties.AutomationId="Overlay.SliderHudScale"/>
-                                    </StackPanel>
-                                </Grid>
+                                <controls:SettingSliderRow x:Name="SliderHudScale" Title="{loc:Translate HUD_Scale}"
+                                                           Minimum="50" Maximum="200" Value="100" SmallChange="5" LargeChange="5" TickFrequency="5" SliderSnapStep="5"
+                                                           IsSnapToTickEnabled="True" DraftValueChanged="SliderHudScale_DraftValueChanged"
+                                                           ValueChanged="SliderHudScale_ValueChanged" InputAutomationId="Overlay.SliderHudScale"/>
 
-                                <Grid Margin="{StaticResource StandardRowMargin}">
-                                    <StackPanel>
-                                        <Grid>
-                                            <TextBlock Text="{loc:Translate Background_Opacity}" Style="{DynamicResource SettingLabelStyle}"/>
-                                            <TextBlock x:Name="LabelOpacity" Text="100%" Style="{DynamicResource SettingValueStyle}"/>
-                                        </Grid>
-                                        <Slider x:Name="SliderOpacity" Minimum="0" Maximum="100" Value="100" SmallChange="10" LargeChange="10" TickFrequency="10" IsSnapToTickEnabled="True" Margin="{StaticResource SliderTrackMargin}" services:SliderDebounce.DraftValueChanged="SliderOpacity_DraftValueChanged" ValueChanged="SliderOpacity_ValueChanged" AutomationProperties.AutomationId="Overlay.SliderOpacity"/>
-                                    </StackPanel>
-                                </Grid>
+                                <controls:SettingSliderRow x:Name="SliderOpacity" Title="{loc:Translate Background_Opacity}"
+                                                           Minimum="0" Maximum="100" Value="100" SmallChange="10" LargeChange="10" TickFrequency="10" SliderSnapStep="10"
+                                                           IsSnapToTickEnabled="True" DraftValueChanged="SliderOpacity_DraftValueChanged"
+                                                           ValueChanged="SliderOpacity_ValueChanged" InputAutomationId="Overlay.SliderOpacity"/>
 
-                                <Grid Margin="{StaticResource StandardRowMargin}">
-                                    <StackPanel>
-                                        <Grid>
-                                            <TextBlock Text="{loc:Translate Text_Opacity}" Style="{DynamicResource SettingLabelStyle}"/>
-                                            <TextBlock x:Name="LabelTextOpacity" Text="100%" Style="{DynamicResource SettingValueStyle}"/>
-                                        </Grid>
-                                        <Slider x:Name="SliderTextOpacity" Minimum="0" Maximum="100" Value="100" SmallChange="10" LargeChange="10" TickFrequency="10" IsSnapToTickEnabled="True" Margin="{StaticResource SliderTrackMargin}" services:SliderDebounce.DraftValueChanged="SliderTextOpacity_DraftValueChanged" ValueChanged="SliderTextOpacity_ValueChanged" AutomationProperties.AutomationId="Overlay.SliderTextOpacity"/>
-                                    </StackPanel>
-                                </Grid>
+                                <controls:SettingSliderRow x:Name="SliderTextOpacity" Title="{loc:Translate Text_Opacity}"
+                                                           Minimum="0" Maximum="100" Value="100" SmallChange="10" LargeChange="10" TickFrequency="10" SliderSnapStep="10"
+                                                           IsSnapToTickEnabled="True" DraftValueChanged="SliderTextOpacity_DraftValueChanged"
+                                                           ValueChanged="SliderTextOpacity_ValueChanged" InputAutomationId="Overlay.SliderTextOpacity"/>
                             </StackPanel>
                         </Border>
 

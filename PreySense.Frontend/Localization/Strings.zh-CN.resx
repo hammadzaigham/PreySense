@@ -1973,4 +1973,5 @@
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>保留此刷新率吗？15 秒后将恢复先前的刷新率。</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>还原</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>保留</value></data>
+  <data name="Overlay_Master_Description" xml:space="preserve"><value>在游戏内叠加层显示所选指标</value></data>
 </root>

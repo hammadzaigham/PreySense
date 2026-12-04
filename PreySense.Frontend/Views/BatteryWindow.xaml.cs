@@ -78,6 +78,7 @@ public partial class BatteryWindow : Window
     {
         var health = new List<Row>();
         var live = new List<Row>();
+        var electrical = new List<Row>();
         var info = new List<Row>();
         static void Add(List<Row> list, string key, string? value)
         {
@@ -87,9 +88,9 @@ public partial class BatteryWindow : Window
         if (healthPercent is double percentage)
         {
             HealthBar.Value = Math.Clamp(percentage, 0, 100);
-            Add(health, "Diag_Label_BatteryHealth", $"{percentage:F1}%");
             Add(health, "Battery_Wear", $"{Math.Max(0, 100 - percentage):F1}%");
         }
+        HealthValue.Text = healthPercent is double value ? $"{value:F1}%" : "";
         HealthBar.Visibility = healthPercent.HasValue ? Visibility.Visible : Visibility.Collapsed;
         if (battery?.IsRelativeUnits != true && _details?.DesignMwh is int design)
             Add(health, "Battery_Design_Capacity", $"{design / 1000.0:F2} Wh");
@@ -109,15 +110,15 @@ public partial class BatteryWindow : Window
         if (state is not null) Add(live, "Battery_State", LocalizationService.Get(state));
         if (battery?.PowerWatts is double watts) Add(live, "Battery_Power", BatteryPowerInterpreter.FormatSignedWatts(watts));
         double? voltage = battery?.VoltageMv is uint mv ? mv / 1000.0 : ec.VoltageMv / 1000.0;
-        if (voltage is double v) Add(live, "Battery_Voltage", $"{v:F3} V");
+        if (voltage is double v) Add(electrical, "Battery_Voltage", $"{v:F3} V");
         double? current = ec.CurrentMa / 1000.0 ??
             (voltage is > 0 && battery?.PowerWatts is double power ? power / voltage : null);
-        if (current is double a) Add(live, "Battery_Current", $"{a:F2} A");
+        if (current is double a) Add(electrical, "Battery_Current", $"{a:F2} A");
         if (battery is { RuntimeSeconds: int runtime } timed &&
             (!timed.IsAcConnected || timed.State == BatteryPowerState.DischargingOnAc))
             Add(live, "Battery_Runtime", $"{runtime / 3600}:{runtime / 60 % 60:00}");
         if (DataContext is MainViewModel vm && battery?.HasBattery == true)
-            Add(live, "Battery_Charge_Limit", $"{vm.BatteryLimitPercent}%");
+            Add(electrical, "Battery_Charge_Limit", $"{vm.BatteryLimitPercent}%");
         if (ec.TemperatureC is double temp) Add(live, "Diag_Label_BatteryTemp", $"{temp:F1} °C");
         Add(info, "Battery_Manufacturer", _details?.Manufacturer);
         Add(info, "Battery_Model", _details?.Model);
@@ -129,10 +130,12 @@ public partial class BatteryWindow : Window
 
         HealthRows.ItemsSource = health;
         LiveRows.ItemsSource = live;
+        ElectricalRows.ItemsSource = electrical;
+        ElectricalRows.Visibility = electrical.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         InfoRows.ItemsSource = info;
         HealthSection.Visibility = health.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        LiveSection.Visibility = live.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        LiveSection.Visibility = live.Count + electrical.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         InfoSection.Visibility = info.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        Unavailable.Visibility = health.Count + live.Count + info.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        Unavailable.Visibility = health.Count + live.Count + electrical.Count + info.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 }

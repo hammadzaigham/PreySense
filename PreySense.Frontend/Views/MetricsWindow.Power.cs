@@ -61,6 +61,7 @@ public partial class MetricsWindow
         LiveGpuWatts.Text = values.GpuPower;
         LiveGpuLimit.Text = values.GpuLimit;
         LiveGpuReason.Text = values.GpuReason;
+        LiveGpuReason.Visibility = values.GpuReason.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         LiveGpuBar.Value = values.GpuFraction;
     }
 
@@ -101,13 +102,14 @@ public partial class MetricsWindow
         bool idle = snapshot.GpuSensorSupply == GpuSensorSupply.IdleSuppressed;
         float? gpu = asleep || idle ? null : ValidWatts(snapshot.GpuPowerWatts);
         float? gpuLimit = !asleep && !idle && snapshot.GpuPowerLimitWatts is > 0 ? ValidWatts(snapshot.GpuPowerLimitWatts) : null;
-        string gpuReason = asleep ? LocalizationService.Get("Diag_GpuAsleep")
+        string gpuLimitText = asleep ? LocalizationService.Get("Diag_GpuAsleep")
             : idle ? LocalizationService.Get("Metrics_Gpu_Idle")
-            : FormatLiveLimitReason(snapshot.GpuThrottleReasons, gpu: true);
+            : gpuLimit is float limit ? $"{LocalizationService.Get("Power_Limit")} {LimitWatts(limit)}" : "—";
+        string gpuReason = asleep || idle ? string.Empty : FormatLiveLimitReason(snapshot.GpuThrottleReasons, gpu: true);
         return new(
             cpu is float c ? Watts(c) : "—", cpuLimits, FormatLiveLimitReason(snapshot.CpuThrottleReasons, gpu: false),
             Fraction(cpu, pl2 ?? pl1), pl1 is int p1 && pl2 is int p2 ? Math.Clamp(p1 / (double)p2, 0, 1) : null,
-            gpu is float g ? Watts(g) : "—", gpuLimit is float l ? $"{LocalizationService.Get("Power_Limit")} {LimitWatts(l)}" : "—",
+            gpu is float g ? Watts(g) : "—", gpuLimitText,
             gpuReason, Fraction(gpu, gpuLimit));
     }
 

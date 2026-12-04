@@ -1973,4 +1973,5 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>Conserver cette fréquence de rafraîchissement ? La fréquence précédente sera rétablie après 15 secondes.</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Rétablir</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Conserver</value></data>
+  <data name="Overlay_Master_Description" xml:space="preserve"><value>Afficher les mesures sélectionnées dans la superposition en jeu</value></data>
 </root>

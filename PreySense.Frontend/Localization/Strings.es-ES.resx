@@ -1973,4 +1973,5 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>¿Mantener esta frecuencia de actualización? Se restaurará la anterior después de 15 segundos.</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Revertir</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Mantener</value></data>
+  <data name="Overlay_Master_Description" xml:space="preserve"><value>Muestra las métricas seleccionadas en la superposición del juego</value></data>
 </root>

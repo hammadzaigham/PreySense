@@ -476,6 +476,7 @@ public static class Strings
     public static string Optional => Get(nameof(Optional));
     public static string Orientation => Get(nameof(Orientation));
     public static string Overlay => Get(nameof(Overlay));
+    public static string Overlay_Master_Description => Get(nameof(Overlay_Master_Description));
     public static string Overlay_Metric_Slots => Get(nameof(Overlay_Metric_Slots));
     public static string Overlay_Settings => Get(nameof(Overlay_Settings));
     public static string Paint_on_Drag => Get(nameof(Paint_on_Drag));

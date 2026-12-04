@@ -59,8 +59,8 @@ public class MetricsPowerTests
             GpuPowerLimitWatts = 70
         });
         Assert.AreEqual("—", asleep.GpuPower);
-        Assert.AreEqual("—", asleep.GpuLimit);
-        Assert.AreEqual(LocalizationService.Get("Diag_GpuAsleep"), asleep.GpuReason);
+        Assert.AreEqual(LocalizationService.Get("Diag_GpuAsleep"), asleep.GpuLimit);
+        Assert.AreEqual(string.Empty, asleep.GpuReason);
         Assert.AreEqual(0d, asleep.GpuFraction);
     }
 

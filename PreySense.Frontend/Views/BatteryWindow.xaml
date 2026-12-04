@@ -11,7 +11,7 @@
         FontFamily="{StaticResource AppFontFamily}">
     <Window.Resources>
         <DataTemplate x:Key="BatteryRowTemplate">
-            <Grid Margin="0,4">
+            <Grid Margin="0,3">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -29,9 +29,14 @@
                 <StackPanel Margin="{StaticResource WindowContentMargin}">
                     <Border x:Name="HealthSection" Style="{StaticResource OriginalSectionPanelStyle}" Visibility="Collapsed">
                         <StackPanel>
-                            <TextBlock Text="{loc:Translate Diag_Label_BatteryHealth}" Style="{StaticResource OriginalSectionTitleStyle}"/>
-                            <ProgressBar x:Name="HealthBar" Height="6" Margin="0,5,0,8" Maximum="100"
-                                         Foreground="{DynamicResource SuccessTextBrush}"
+                            <DockPanel LastChildFill="True">
+                                <TextBlock x:Name="HealthValue" DockPanel.Dock="Right" Margin="12,0,0,0"
+                                           FontSize="{DynamicResource FontSizeTile}" FontWeight="SemiBold"
+                                           VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Diag_Label_BatteryHealth}" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                            </DockPanel>
+                            <ProgressBar x:Name="HealthBar" Style="{StaticResource ReadOnlySliderMeterStyle}"
+                                         Margin="0,5,0,8" Maximum="100"
                                          AutomationProperties.Name="{loc:Translate Diag_Label_BatteryHealth}"/>
                             <ItemsControl x:Name="HealthRows" ItemTemplate="{StaticResource BatteryRowTemplate}"/>
                         </StackPanel>
@@ -40,6 +45,8 @@
                         <StackPanel>
                             <TextBlock Text="{loc:Translate Battery_Live_Information}" Style="{StaticResource OriginalSectionTitleStyle}"/>
                             <ItemsControl x:Name="LiveRows" ItemTemplate="{StaticResource BatteryRowTemplate}"/>
+                            <ItemsControl x:Name="ElectricalRows" Margin="0,5,0,0" Opacity="0.86"
+                                          ItemTemplate="{StaticResource BatteryRowTemplate}"/>
                         </StackPanel>
                     </Border>
                     <Border x:Name="InfoSection" Style="{StaticResource OriginalSectionPanelStyle}" Visibility="Collapsed">

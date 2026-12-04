@@ -291,6 +291,7 @@
         <Button Click="BatteryDetails_Click" Cursor="Hand" Background="Transparent"
                 AutomationProperties.AutomationId="Dashboard.BatteryDetails"
                 AutomationProperties.Name="{loc:Translate Battery_Information}"
+                FocusVisualStyle="{StaticResource KeyboardFocusVisualStyle}"
                 HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
           <Button.Template>
             <ControlTemplate TargetType="Button">
@@ -366,76 +367,27 @@
                 </TextBlock.Style>
               </TextBlock>
             </Grid>
-            <Grid Margin="0,8,0,0">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="10"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <ProgressBar Grid.Column="0"
-                           AutomationProperties.AutomationId="Dashboard.BatteryLevelBar"
-                           Minimum="0"
-                           Maximum="100"
-                           Value="{Binding BatteryPercentValue, Mode=OneWay}"
-                           Height="4"
-                           VerticalAlignment="Center"
-                           IsHitTestVisible="False"
-                           Focusable="False"
-                           SnapsToDevicePixels="True">
-                <ProgressBar.Style>
-                  <Style TargetType="ProgressBar">
-                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}"/>
-                    <Setter Property="Template">
-                      <Setter.Value>
-                        <ControlTemplate TargetType="ProgressBar">
-                          <Grid x:Name="PART_Track" Height="4" SnapsToDevicePixels="True">
-                            <Border CornerRadius="2" Background="{DynamicResource ControlTrackBrush}"/>
-                            <Border x:Name="PART_Indicator" HorizontalAlignment="Left" CornerRadius="2" Background="{TemplateBinding Foreground}"/>
-                          </Grid>
-                        </ControlTemplate>
-                      </Setter.Value>
-                    </Setter>
-                    <Style.Triggers>
-                      <DataTrigger Binding="{Binding BatteryPowerState}" Value="Charging">
-                        <Setter Property="Foreground" Value="{DynamicResource SuccessTextBrush}"/>
-                      </DataTrigger>
-                      <DataTrigger Binding="{Binding BatteryPowerState}" Value="DischargingOnAc">
-                        <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
-                      </DataTrigger>
-                      <DataTrigger Binding="{Binding BatteryPowerState}" Value="Idle">
-                        <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-                      </DataTrigger>
-                      <DataTrigger Binding="{Binding BatteryPowerState}" Value="Unavailable">
-                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
-                      </DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </ProgressBar.Style>
-              </ProgressBar>
-              <TextBlock Grid.Column="2"
-                         AutomationProperties.AutomationId="Dashboard.BatteryPowerState"
-                         Text="{Binding BatteryStateText, Mode=OneWay}"
-                         FontSize="{StaticResource FontSizeCaption}"
-                         VerticalAlignment="Center"
-                         TextAlignment="Right">
-                <TextBlock.Style>
-                  <Style TargetType="TextBlock">
-                    <Setter Property="Foreground" Value="{DynamicResource TextSecondaryBrush}"/>
-                    <Style.Triggers>
-                      <DataTrigger Binding="{Binding BatteryPowerState}" Value="Charging">
-                        <Setter Property="Foreground" Value="{DynamicResource SuccessTextBrush}"/>
-                      </DataTrigger>
-                      <DataTrigger Binding="{Binding BatteryPowerState}" Value="DischargingOnAc">
-                        <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
-                      </DataTrigger>
-                      <DataTrigger Binding="{Binding BatteryPowerState}" Value="Unavailable">
-                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
-                      </DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </TextBlock.Style>
-              </TextBlock>
-            </Grid>
+            <ProgressBar AutomationProperties.AutomationId="Dashboard.BatteryLevelBar"
+                         Margin="0,8,0,0" Maximum="100"
+                         Value="{Binding BatteryPercentValue, Mode=OneWay}">
+              <ProgressBar.Style>
+                <Style TargetType="ProgressBar" BasedOn="{StaticResource ReadOnlySliderMeterStyle}">
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding BatteryPowerState}" Value="Charging">
+                      <Setter Property="Foreground" Value="{DynamicResource SuccessTextBrush}"/>
+                    </DataTrigger>
+                    <DataTrigger Binding="{Binding BatteryPowerState}" Value="DischargingOnAc">
+                      <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </ProgressBar.Style>
+            </ProgressBar>
+            <TextBlock AutomationProperties.AutomationId="Dashboard.BatteryPowerState"
+                       Text="{Binding BatteryStateText, Mode=OneWay}"
+                       Margin="0,5,0,0" TextAlignment="Right"
+                       FontSize="{StaticResource FontSizeCaption}"
+                       Foreground="{DynamicResource TextSecondaryBrush}"/>
           </StackPanel>
           </Border>
         </Button>

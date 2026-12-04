@@ -69,7 +69,7 @@ public class SettingsWindowInitializationTests
                         Assert.AreEqual("Settings.Window", System.Windows.Automation.AutomationProperties.GetAutomationId(window));
                         var ecoPolicy = (SettingDropdownRow)window.FindName("PowerModeEco");
                         CollectionAssert.AreEqual(
-                            new[] { "Best power efficiency", "Balanced", "Best performance", "Don't change" },
+                            new[] { "Best Power Efficiency", "Balanced", "Best Performance", "Don't Change" },
                             ((IEnumerable<string>)ecoPolicy.ItemsSource).ToArray());
                         var battery = new BatteryWindow();
                         try
@@ -130,6 +130,19 @@ public class SettingsWindowInitializationTests
                     {
                         Assert.IsNotNull(metrics.FindName("OverlayTabs"));
                         Assert.IsNotNull(metrics.FindName("PanelAppearanceLayout"));
+                        var cpuMeter = (System.Windows.Controls.ProgressBar)metrics.FindName("LiveCpuBar");
+                        Assert.AreSame(app.FindResource("ReadOnlySliderMeterStyle"), cpuMeter.Style);
+                        Assert.IsFalse(cpuMeter.Focusable);
+                        Assert.IsFalse(cpuMeter.IsHitTestVisible);
+                        var scale = (SettingSliderRow)metrics.FindName("SliderHudScale");
+                        Assert.AreEqual(5d, scale.SliderSnapStep);
+                        var thumb = (System.Windows.Controls.Slider)scale.FindName("InnerSlider");
+                        double savedScale = scale.Value;
+                        foreach (double draft in new[] { 127d, 132d, 137d })
+                            thumb.RaiseEvent(new RoutedPropertyChangedEventArgs<double>(savedScale, draft,
+                                PreySense.Frontend.Services.SliderDebounce.DraftValueChangedEvent));
+                        Assert.AreEqual("135%", scale.ValueText);
+                        Assert.AreEqual("Overlay.SliderHudScale", AutomationProperties.GetAutomationId(thumb));
                         try
                         {
                             var footer = new System.Windows.Controls.Button
