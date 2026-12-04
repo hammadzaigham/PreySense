@@ -57,6 +57,8 @@
 
 ## UI
 
+- **Internal display only:** PreySense must manage only the laptop's built-in panel. Never change external monitor refresh rates, resolution, display modes, HDR, brightness, or other settings, even when an external monitor is the Windows primary display. Do not add external monitor selectors or controls. Resolve the internal panel reliably across GPU/MUX/DDS transitions; if it is absent, inactive, or cannot be identified unambiguously, disable or skip the display operation rather than falling back to an external or primary monitor. This applies to manual changes, automatic policies, restoration, and diagnostics that perform writes.
+
 - Read DESIGN.md before UI changes.
 - Reuse shared controls, semantic theme resources, Lucide icons and Motion.
 - Preserve native window lifecycle, dynamic sizing and keyboard/controller accessibility.
