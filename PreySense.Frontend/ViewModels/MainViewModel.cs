@@ -317,8 +317,7 @@ namespace PreySense.Frontend.ViewModels
             if (_disposed) return;
             // Save before the disposed guard suppresses persistence; lighting is drained below.
             StopGameMode();
-            PersistSessionSettings(includeLighting: false);
-            DrainSessionPersistence();
+            PersistFinalSessionSettings();
             SetMainWindowTelemetryVisible(false);
             // Capture the last edit, including a mode still waiting on the trailing apply.
             // Only explicit shutdown waits: the worker never awaits the dispatcher.

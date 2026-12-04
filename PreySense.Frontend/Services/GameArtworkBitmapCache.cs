@@ -193,6 +193,26 @@ internal static class GameArtworkBitmapCache
         }
     }
 
+    internal static Artwork? RevalidateWarmArtwork(Artwork? warmed)
+    {
+        if (warmed is not { } artwork)
+            return null;
+        try
+        {
+            _ = File.GetAttributes(artwork.Path);
+            return artwork;
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            Invalidate(artwork.Path);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return artwork;
+        }
+    }
+
     internal static void InvalidateDirectory(string directory)
     {
         string prefix = Path.GetFullPath(directory).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;

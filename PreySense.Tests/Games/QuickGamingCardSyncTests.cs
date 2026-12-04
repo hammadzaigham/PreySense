@@ -91,6 +91,60 @@ public class QuickGamingCardSyncTests
     }
 
     [TestMethod]
+    public void LastPlayedUpdatePreservesFocusedLaunchButton()
+    {
+        RunIsolatedSta(nameof(LastPlayedUpdatePreservesFocusedLaunchButton), () =>
+        {
+            using var vm = new MainViewModel(new MockHardwareService());
+            vm.GameProfiles.Clear();
+            var game = new GameProfile { Id = "focus-update-fixture", DisplayName = "Focus fixture" };
+            vm.GameProfiles.Add(game);
+            var window = new QuickGamingWindow(vm, () => { });
+            try
+            {
+                window.Show();
+                window.UpdateLayout();
+                var card = VisibleCards(window).Single();
+                if (!card.Focus() || !card.IsKeyboardFocused)
+                    Assert.Inconclusive("The desktop did not give the launcher keyboard focus.");
+
+                game.LastPlayedUtc = DateTime.UtcNow;
+                var changed = typeof(MainViewModel).GetField("GameLastPlayedChanged", BindingFlags.NonPublic | BindingFlags.Instance)!;
+                ((Action)changed.GetValue(vm)!).Invoke();
+                window.UpdateLayout();
+                Assert.IsTrue(card.IsLoaded && card.IsKeyboardFocused);
+            }
+            finally { window.Close(); }
+        });
+    }
+
+    [TestMethod]
+    public void DeletedWarmArtworkIsEvicted()
+    {
+        RunIsolatedSta(nameof(DeletedWarmArtworkIsEvicted), () =>
+        {
+            string path = Path.Combine(Path.GetTempPath(), $"{Guid.NewGuid():N}.png");
+            var profile = new GameProfile { Id = "deleted-artwork", CustomArtworkPath = path };
+            using var resolver = new GameArtworkService();
+            try
+            {
+                File.WriteAllBytes(path, PortraitPngA);
+                var warmed = GameArtworkBitmapCache.LoadLocal(resolver, profile, null, 165, 44);
+                Assert.IsNotNull(warmed);
+                Assert.IsNotNull(GameArtworkBitmapCache.RevalidateWarmArtwork(warmed));
+                File.Delete(path);
+                Assert.IsNull(GameArtworkBitmapCache.RevalidateWarmArtwork(warmed));
+                Assert.IsNull(GameArtworkBitmapCache.TryGet(profile, null, 165, 44));
+            }
+            finally
+            {
+                GameArtworkBitmapCache.Invalidate(path);
+                File.Delete(path);
+            }
+        });
+    }
+
+    [TestMethod]
     public void QuickGamingWindow_SyncsCardsOnLibraryAndFavoriteChanges()
     {
         RunIsolatedSta(nameof(QuickGamingWindow_SyncsCardsOnLibraryAndFavoriteChanges), () =>

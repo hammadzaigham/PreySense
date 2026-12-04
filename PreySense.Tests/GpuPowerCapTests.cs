@@ -427,7 +427,7 @@ public class GpuPowerCapTests
     }
 
     [TestMethod]
-    public void HasActiveGpuPowerCap_DetectsLeftoverSessionCapFromGpuPowerCapState()
+    public void ObservedGpuPowerCapIsNotOwned()
     {
         var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
         typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
@@ -439,7 +439,12 @@ public class GpuPowerCapTests
         typeof(MainViewModel).GetMethod("PublishGpuPowerCapRange", BindingFlags.NonPublic | BindingFlags.Instance)!
             .Invoke(vm, [leftover]);
 
+        Assert.IsFalse(vm.HasActiveGpuPowerCap);
+        typeof(MainViewModel).GetField("_ownedGpuPowerCap", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, leftover with { ManagedCap = true });
         Assert.IsTrue(vm.HasActiveGpuPowerCap);
+        typeof(MainViewModel).GetField("_ownedGpuPowerCap", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, null);
 
         var cleared = new GpuPowerCapState("gpu0", MaximumWatts: 140, EnforcedMilliwatts: 115_000, CapMilliwatts: null, ManagedCap: false);
         typeof(MainViewModel).GetMethod("PublishGpuPowerCapRange", BindingFlags.NonPublic | BindingFlags.Instance)!

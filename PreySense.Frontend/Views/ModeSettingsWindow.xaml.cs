@@ -305,7 +305,8 @@ namespace PreySense.Frontend.Views
                 CpuLimitsPanel.IsEnabled = SwitchApplyCpuLimits?.IsChecked == true;
             if (DataContext is not MainViewModel vm || !_drafts.ContainsKey(_selectedModeIndex)) return;
             if (RowGpuPowerCap != null)
-                RowGpuPowerCap.IsEnabled = SwitchApplyGpuLimits?.IsChecked == true && vm.GpuPowerCapState is not null;
+                RowGpuPowerCap.IsEnabled = SwitchApplyGpuLimits?.IsChecked == true &&
+                    vm.GetGpuPowerLimitAvailability(ModeIndexToByte(_selectedModeIndex), Draft.GpuPowerCapWatts.HasValue) == GpuPowerLimitAvailability.Supported;
         }
 
         private void UpdateActionButtonsEnabled()
@@ -313,7 +314,8 @@ namespace PreySense.Frontend.Views
             if (DataContext is not MainViewModel vm) return;
             bool hasDraft = _drafts.TryGetValue(_selectedModeIndex, out var draft);
             bool cpuActive = SwitchApplyCpuLimits?.IsChecked == true;
-            bool gpuPowerActive = vm.GpuPowerCapState is not null && hasDraft && draft!.ApplyGpuLimits;
+            bool gpuPowerActive = hasDraft && draft!.ApplyGpuLimits &&
+                vm.GetGpuPowerLimitAvailability(ModeIndexToByte(_selectedModeIndex), draft.GpuPowerCapWatts.HasValue) == GpuPowerLimitAvailability.Supported;
             bool cpuBoostActive = SwitchApplyCpuBoost?.IsChecked == true;
             bool canAct = cpuActive || gpuPowerActive || cpuBoostActive;
             if (BtnApply != null) BtnApply.IsEnabled = canAct;

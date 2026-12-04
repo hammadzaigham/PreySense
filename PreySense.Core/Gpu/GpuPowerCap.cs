@@ -59,14 +59,16 @@ public sealed class GpuPowerCap
         return ToState(result.Observation, managedCap: true);
     }
 
-    public void Release(GpuPowerCapState? owned = null, bool allowWake = false)
+    public void Release(GpuPowerCapState? owned = null, bool allowWake = false, bool explicitReset = false)
     {
-        _ = owned;
+        if (owned is null && !explicitReset)
+            return;
         using var transport = new NativeRuntimeTransport(authorizedExperiment: true, allowWake: allowWake);
         using var timeout = new CancellationTokenSource(OperationTimeout);
         var client = CreateClient(transport);
         var state = ToState(transport.ReadAsync(null, timeout.Token).GetAwaiter().GetResult(), managedCap: false);
-        if (!state.CapMilliwatts.HasValue)
+        if (!state.CapMilliwatts.HasValue || (owned is not null &&
+            (state.AdapterId != owned.AdapterId || state.CapMilliwatts != owned.CapMilliwatts)))
             return;
 
         var result = client.ClearAuthorizedAsync(state.AdapterId, timeout.Token).GetAwaiter().GetResult();

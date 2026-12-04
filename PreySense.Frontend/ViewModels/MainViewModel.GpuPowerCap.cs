@@ -44,6 +44,8 @@ public partial class MainViewModel
 
     public GpuPowerLimitAvailability GetGpuPowerLimitAvailability(byte mode, bool hasSavedOverride = false)
     {
+        if (IsGpuIgpuOnlyActive)
+            return GpuPowerLimitAvailability.Unavailable;
         if (IsGpuPowerLimitDetecting)
             return GpuPowerLimitAvailability.Pending;
 
@@ -160,13 +162,13 @@ public partial class MainViewModel
             _ = _dispatcher.BeginInvoke(Notify);
     }
 
-    internal bool HasActiveGpuPowerCap => _ownedGpuPowerCap is not null || GpuPowerCapState?.CapMilliwatts is > 0;
+    internal bool HasActiveGpuPowerCap => _ownedGpuPowerCap is not null;
 
     private void ApplyModeGpuPowerCap(int? watts, bool allowWake) => ApplyModeGpuPowerCap(watts, ActivePowerMode, allowWake);
 
     private void ApplyModeGpuPowerCap(int? watts, byte mode, bool allowWake)
     {
-        if (watts is null && !HasActiveGpuPowerCap) return;
+        if (IsGpuIgpuOnlyActive || (watts is null && !HasActiveGpuPowerCap)) return;
         if (!CanApplyGpuPowerLimitForPowerSource(_currentPowerSource, mode))
         {
             if (watts is int)

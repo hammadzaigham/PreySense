@@ -169,6 +169,33 @@ public class BugFixAndOptimizationRegressionTests
 public class MainViewModelPersistenceRegressionTests
 {
     [TestMethod]
+    public async Task FinalSessionSnapshotSupersedesAnOlderQueuedSave()
+    {
+        var store = ConfigurationService.Instance;
+        var original = store.GetCurrent();
+        try
+        {
+            var vm = new MainViewModel(new MockHardwareService());
+            var queued = typeof(MainViewModel).GetField("_sessionPersistChain", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            bool finalValue = vm.IsBatteryLimitEnabled;
+            using var release = new ManualResetEventSlim();
+            queued.SetValue(vm, Task.Run(() =>
+            {
+                release.Wait();
+                store.Update(cfg => cfg.Battery.ChargeLimitEnabled = !finalValue);
+            }));
+            Task shutdown = Task.Run(vm.Dispose);
+            var closed = typeof(MainViewModel).GetField("_sessionPersistenceClosed", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            bool entered = SpinWait.SpinUntil(() => (bool)closed.GetValue(vm)!, TimeSpan.FromSeconds(2));
+            release.Set();
+            await shutdown;
+            Assert.IsTrue(entered);
+            Assert.AreEqual(finalValue, store.Reload().Battery.ChargeLimitEnabled);
+        }
+        finally { store.Save(original); }
+    }
+
+    [TestMethod]
     public async Task ToggleBatteryLimitAsync_PersistsImmediatelyToConfiguration()
     {
         var store = ConfigurationService.Instance;

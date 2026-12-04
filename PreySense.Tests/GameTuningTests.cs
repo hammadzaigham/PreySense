@@ -35,6 +35,7 @@ public class GameTuningTests
         Set("_modeSwitchGate", new SemaphoreSlim(1, 1));
         Set("_modeSwitchLock", new object());
         Set("_exclusiveGameSession", new GameSessionCoordinator());
+        Set("_quickBoostWrites", new Dictionary<Guid, (CpuBoostPolicySnapshot Before, CpuBoostPolicySnapshot Applied)>());
         Set("_fanControlGate", new object());
         Set("_fanFollower", new FanCurveFollower());
         Set("_softwareCpuTempFilter", new SoftwareCpuTempFilter());

@@ -38,7 +38,6 @@ namespace PreySense.Helpers
             public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
         }
 
-        private const int DM_DISPLAYFREQUENCY = 0x400000;
 
         public static string? GetPrimaryDeviceName()
         {
@@ -118,22 +117,8 @@ namespace PreySense.Helpers
 
         public static System.Collections.Generic.List<int> GetSupportedRefreshRates()
         {
-            var rates = new System.Collections.Generic.List<int>();
-            string? devName = GetPrimaryDeviceName();
-            if (devName is null) return rates;
-            DEVMODE dm = new();
-            dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
-            int modeNum = 0;
-            while (EnumDisplaySettings(devName, modeNum, ref dm))
-            {
-                if (dm.dmDisplayFrequency > 0 && !rates.Contains(dm.dmDisplayFrequency))
-                {
-                    rates.Add(dm.dmDisplayFrequency);
-                }
-                modeNum++;
-            }
-            rates.Sort();
-            return rates;
+            string? device = GetPrimaryDeviceName();
+            return device is null ? [] : GetSupportedRefreshRatesForDevice(device);
         }
 
         public static int GetCurrentRefreshRate()
@@ -171,45 +156,18 @@ namespace PreySense.Helpers
 
                 DEVMODE targetDm = new();
                 targetDm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
-                DEVMODE fallbackDm = new();
-                bool foundExact = false;
-                bool foundFallback = false;
                 int modeNum = 0;
-                while (EnumDisplaySettings(devName, modeNum, ref targetDm))
+                bool found = false;
+                while (EnumDisplaySettings(devName, modeNum++, ref targetDm))
                 {
-                    if (targetDm.dmPelsWidth == currentDm.dmPelsWidth &&
-                        targetDm.dmPelsHeight == currentDm.dmPelsHeight &&
-                        targetDm.dmDisplayFrequency == hz)
+                    if (IsSameDisplayMode(currentDm, targetDm) && targetDm.dmDisplayFrequency == hz)
                     {
-                        if (!foundFallback)
-                        {
-                            fallbackDm = targetDm;
-                            foundFallback = true;
-                        }
-                        if (targetDm.dmBitsPerPel == currentDm.dmBitsPerPel &&
-                            targetDm.dmDisplayOrientation == currentDm.dmDisplayOrientation &&
-                            targetDm.dmDisplayFixedOutput == currentDm.dmDisplayFixedOutput)
-                        {
-                            foundExact = true;
-                            break;
-                        }
-                    }
-                    modeNum++;
-                }
-
-                if (!foundExact)
-                {
-                    if (foundFallback)
-                    {
-                        targetDm = fallbackDm;
-                    }
-                    else
-                    {
-                        targetDm = currentDm;
-                        targetDm.dmDisplayFrequency = hz;
-                        targetDm.dmFields = DM_DISPLAYFREQUENCY | 0x80000 | 0x100000;
+                        found = true;
+                        break;
                     }
                 }
+                if (!found)
+                    return false;
 
                 int result = ChangeDisplaySettingsEx(devName, ref targetDm, IntPtr.Zero, 0, IntPtr.Zero);
 
@@ -304,14 +262,26 @@ namespace PreySense.Helpers
             return instance.AsSpan(0, instanceSuffix).Equals(deviceInstance, StringComparison.OrdinalIgnoreCase);
         }
 
+        internal static bool IsSameDisplayMode(DEVMODE current, DEVMODE candidate) =>
+            candidate.dmPelsWidth == current.dmPelsWidth && candidate.dmPelsHeight == current.dmPelsHeight &&
+            candidate.dmBitsPerPel == current.dmBitsPerPel &&
+            candidate.dmDisplayOrientation == current.dmDisplayOrientation &&
+            candidate.dmDisplayFixedOutput == current.dmDisplayFixedOutput &&
+            candidate.dmDisplayFlags == current.dmDisplayFlags;
+
         private static System.Collections.Generic.List<int> GetSupportedRefreshRatesForDevice(string devName)
         {
             var rates = new System.Collections.Generic.List<int>();
             DEVMODE dm = new() { dmSize = (short)Marshal.SizeOf(typeof(DEVMODE)) };
+            DEVMODE current = dm;
+            if (!EnumDisplaySettings(devName, -1, ref current))
+                return rates;
+            if (current.dmDisplayFrequency > 1)
+                rates.Add(current.dmDisplayFrequency);
             int modeNum = 0;
             while (EnumDisplaySettings(devName, modeNum, ref dm))
             {
-                if (dm.dmDisplayFrequency > 1 && !rates.Contains(dm.dmDisplayFrequency))
+                if (IsSameDisplayMode(current, dm) && dm.dmDisplayFrequency > 1 && !rates.Contains(dm.dmDisplayFrequency))
                     rates.Add(dm.dmDisplayFrequency);
                 modeNum++;
             }

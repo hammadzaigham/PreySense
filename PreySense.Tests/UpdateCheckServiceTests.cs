@@ -368,11 +368,11 @@ public class UpdateCheckServiceTests
     }
 
     [TestMethod]
-    [DataRow(false, false, 2)]
-    [DataRow(true, false, 1)]
-    [DataRow(true, true, 0)]
-    public async Task PortableReplaceScript_PreservesConfigurationAndRequiresAuthorization(
-        bool authorize, bool launchable, int expectedExitCode)
+
+    [DataRow(false, 1)]
+    [DataRow(true, 0)]
+    public async Task PortableReplaceScript_VerifiesDigestAndPreservesConfiguration(
+        bool launchable, int expectedExitCode)
     {
         string staging = Directory.CreateTempSubdirectory("PreySense-updater-test-").FullName;
         try
@@ -388,9 +388,7 @@ public class UpdateCheckServiceTests
                 : Encoding.UTF8.GetBytes("Intentionally invalid portable executable");
             File.WriteAllBytes(source, payload);
             File.WriteAllText(config, """{"SchemaVersion":3}""");
-            if (authorize)
-                File.WriteAllText(script + ".authorized", "");
-            File.WriteAllText(script, UpdateCheckService.BuildPortableReplaceScript(int.MaxValue, source, target, script), Encoding.UTF8);
+            File.WriteAllText(script, UpdateCheckService.BuildPortableReplaceScript(int.MaxValue, source, target, Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(launchable ? payload : original))), Encoding.UTF8);
 
             var startInfo = new ProcessStartInfo(
                 Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"))
@@ -412,8 +410,6 @@ public class UpdateCheckServiceTests
             CollectionAssert.AreEqual(installed ? payload : original, File.ReadAllBytes(target));
             Assert.AreEqual("""{"SchemaVersion":3}""", File.ReadAllText(config));
             Assert.AreEqual(!installed, File.Exists(source));
-            Assert.IsFalse(File.Exists(script));
-            Assert.IsFalse(File.Exists(script + ".authorized"));
             Assert.IsFalse(Directory.EnumerateFiles(staging, "*.update*").Any());
         }
         finally

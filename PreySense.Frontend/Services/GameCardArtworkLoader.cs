@@ -73,10 +73,15 @@ internal sealed class GameCardArtworkLoader(GameArtworkService resolver) : IDisp
         warmed?.Apply(card);
         _pending[element] = (card, request);
         GameArtworkBitmapCache.Artwork? loaded = null;
+        var survivingWarmArtwork = warmed;
         try
         {
-            loaded = await Task.Run(() => GameArtworkBitmapCache.LoadAsync(resolver, profile, config, width, iconWidth, token), token)
-                .ConfigureAwait(false);
+            loaded = await Task.Run(async () =>
+            {
+                survivingWarmArtwork = GameArtworkBitmapCache.RevalidateWarmArtwork(warmed);
+                return await GameArtworkBitmapCache.LoadAsync(resolver, profile, config, width, iconWidth, token)
+                    .ConfigureAwait(false);
+            }, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
@@ -103,6 +108,8 @@ internal sealed class GameCardArtworkLoader(GameArtworkService resolver) : IDisp
                     card.Profile.CachedArtworkPath = result.Path;
                 result.Apply(card);
             }
+            else if (warmed is not null && survivingWarmArtwork is null)
+                card.ClearArtwork();
         });
     }
 

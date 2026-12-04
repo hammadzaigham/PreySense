@@ -311,7 +311,6 @@ public partial class MainViewModel
         if (restored && !_exclusiveGameSession.IsActive)
         {
             _quickTuningEdits = new();
-            _quickTuningBoostPolicyMayHaveChanged = false;
             MarkGameSessionExitedForDisplayTransition();
             if (_hw is ProductionHardwareService)
             {
@@ -337,6 +336,13 @@ public partial class MainViewModel
 
         try
         {
+            foreach (var (scheme, owned) in _quickBoostWrites.ToArray())
+            {
+                if (!await Task.Run(() => GameBoostPolicyRestorer?.Invoke(owned.Before) ??
+                    WindowsCpuBoostPolicy.RestoreTemporary(owned.Before, owned.Applied), cancellationToken))
+                    throw new InvalidOperationException("Could not restore the previous CPU boost mode.");
+                _quickBoostWrites.Remove(scheme);
+            }
             if (_activeGameTuning.HasValue)
             {
                 if (!await RestoreModeAfterGameAsync(ignoreManualModeChange: true))
@@ -348,7 +354,7 @@ public partial class MainViewModel
                     return false;
                 try
                 {
-                    if (PeekPendingOrActiveMode() != snapshot.PowerMode && !await SwitchGameModeAsync(snapshot.PowerMode))
+                    if (PeekPendingOrActiveMode() != snapshot.PowerMode && !await SwitchGameModeAsync(snapshot.PowerMode, restoring: true))
                         throw new InvalidOperationException("Could not restore the previous power mode.");
                 }
                 finally { ExitModeSwitchGate(); }
@@ -370,11 +376,6 @@ public partial class MainViewModel
                     if (!result.Success)
                         throw new InvalidOperationException(result.Status);
                 }
-
-                if (!await Task.Run(() => snapshot.CpuBoostPolicy is { } policy && _quickTuningBoostPolicyMayHaveChanged
-                        ? (GameBoostPolicyRestorer ?? WindowsCpuBoostPolicy.Restore)(policy)
-                        : (CpuBoostWriter ?? PowerLimitController.SetCpuBoost)(snapshot.CpuBoostMode), cancellationToken))
-                    throw new InvalidOperationException("Could not restore the previous CPU boost mode.");
 
                 await ApplyTemporaryFanModeAsync(snapshot.PowerMode, snapshot.FanMode, cancellationToken, snapshot);
                 await RunOnDispatcherAsync(() =>
@@ -412,7 +413,7 @@ public partial class MainViewModel
             // needs its original bytes restored before leaving that mode behind.
             bool cleaned = await RestoreActiveGameTuningAsync(
                 ignoreManualModeChange ? (restore ?? current) : GameRestoreMode(current));
-            if (!hadTuning && restore is byte mode) cleaned &= await SwitchGameModeAsync(mode);
+            if (!hadTuning && restore is byte mode) cleaned &= await SwitchGameModeAsync(mode, restoring: true);
             if (cleaned) { GameModeSession.End(current); GameModeStatus = ""; }
             return cleaned;
         }
@@ -428,7 +429,7 @@ public partial class MainViewModel
         _gameLaunchWatcher = null;
     }
 
-    public async Task PrepareGameModeShutdownAsync()
+    public async Task PrepareGameModeShutdownAsync(CancellationToken cancellationToken = default)
     {
         ++_gameWatcherRevision;
         _gameModeReady = false;
@@ -443,11 +444,11 @@ public partial class MainViewModel
                 try
                 {
                     return _exclusiveGameSession.IsActive
-                        ? await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None)
+                        ? await RestoreGlobalTuningSnapshotAsync(endSession: true, cancellationToken)
                         : await RestoreModeAfterGameAsync();
                 }
                 finally { StopGameMode(); }
-            });
+            }, cancellationToken);
             if (!restored)
                 AppLogger.Error($"Game tuning shutdown restoration incomplete: {GameModeStatus}");
         }

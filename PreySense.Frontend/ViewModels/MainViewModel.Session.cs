@@ -25,7 +25,6 @@ namespace PreySense.Frontend.ViewModels
                 return;
 
             SystemEvents.PowerModeChanged += OnSystemPowerModeChanged;
-            SystemEvents.SessionEnding += OnSessionEnding;
             _sessionHooksAttached = true;
         }
 
@@ -35,7 +34,6 @@ namespace PreySense.Frontend.ViewModels
                 return;
 
             SystemEvents.PowerModeChanged -= OnSystemPowerModeChanged;
-            SystemEvents.SessionEnding -= OnSessionEnding;
             _sessionHooksAttached = false;
         }
 
@@ -82,6 +80,7 @@ namespace PreySense.Frontend.ViewModels
 
         private readonly object _sessionPersistGate = new();
         private Task _sessionPersistChain = Task.CompletedTask;
+        private bool _sessionPersistenceClosed;
 
         public void PersistSessionSettings(bool includeLighting = false)
         {
@@ -112,6 +111,8 @@ namespace PreySense.Frontend.ViewModels
 
             lock (_sessionPersistGate)
             {
+                if (_sessionPersistenceClosed)
+                    return;
                 _sessionPersistChain = _sessionPersistChain.ContinueWith(
                     _ => PersistSessionSettingsSnapshot(activeMode, autoRefresh, batteryLimit, acMode, batteryMode),
                     System.Threading.CancellationToken.None,
@@ -130,6 +131,14 @@ namespace PreySense.Frontend.ViewModels
                 pending = _sessionPersistChain;
             try { pending.GetAwaiter().GetResult(); }
             catch { }
+        }
+
+        private void PersistFinalSessionSettings()
+        {
+            lock (_sessionPersistGate)
+                _sessionPersistenceClosed = true;
+            DrainSessionPersistence();
+            PersistSessionSettings(includeLighting: false);
         }
 
         private static void PersistSessionSettingsSnapshot(
@@ -361,9 +370,5 @@ namespace PreySense.Frontend.ViewModels
             });
         }
 
-        private void OnSessionEnding(object sender, SessionEndingEventArgs e)
-        {
-            PersistSessionSettings();
-        }
     }
 }

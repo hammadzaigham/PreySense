@@ -324,6 +324,35 @@ public class FanModeRuntimeTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void HybridActuatorFailureRestoresOwnedTableOrRetries(bool failFirstRestore)
+    {
+        var hardware = new RecordingFans
+        {
+            NativeFanTableSupported = true,
+            FailCurveWrite = true,
+            FailRestore = failFirstRestore
+        };
+        var vm = Create(hardware);
+        Set(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(new("Predator PHN16S-71", "V1.28", "1.08")));
+        Select(vm, FanControlMode.Custom);
+        var sample = hardware.GetCurrentTelemetry();
+        Run(vm, "ProcessFanCurves", sample);
+        Assert.HasCount(1, hardware.NativeTables);
+        Assert.HasCount(1, hardware.RestoredModes);
+        if (failFirstRestore)
+        {
+            hardware.FailRestore = false;
+            Run(vm, "ProcessFanCurves", sample);
+            Assert.HasCount(2, hardware.RestoredModes);
+        }
+        Assert.HasCount(1, hardware.Calls.Where(c => c.StartsWith("curve:", StringComparison.Ordinal)));
+        Assert.AreEqual("mode:0", hardware.Calls[^1]);
+        Run(vm, "DisposeFanTelemetry");
+    }
+
+    [TestMethod]
     public void ShutdownRestoresOwnedNativeTableEvenWhenFansAreInOemAuto()
     {
         var hardware = new RecordingFans();
@@ -877,7 +906,7 @@ public class FanModeRuntimeTests
         public List<string> Calls { get; } = new();
         public List<byte[]> NativeTables { get; } = new();
         public List<byte> RestoredModes { get; } = new();
-        public bool FailRestore { get; init; }
+        public bool FailRestore { get; set; }
 
         public bool TryVerifyNativeEcFactoryTable(int variantBit, out string detail)
         {
@@ -902,10 +931,11 @@ public class FanModeRuntimeTests
             return true;
         }
         public bool FailWrites { get; set; }
+        public bool FailCurveWrite { get; init; }
         public bool ModeReadable { get; init; } = true;
         public int PowerModeReads { get; private set; }
         public bool TryGetPowerMode(out byte mode) { PowerModeReads++; mode = TestMode; return ModeReadable; }
         public new bool SetFanMode(byte cpuMode, byte gpuMode) { Calls.Add($"mode:{cpuMode}"); return !FailWrites; }
-        public new bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage) { Calls.Add($"curve:{cpuPercentage}/{gpuPercentage}"); return !FailWrites; }
+        public new bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage) { Calls.Add($"curve:{cpuPercentage}/{gpuPercentage}"); return !FailWrites && !FailCurveWrite; }
     }
 }

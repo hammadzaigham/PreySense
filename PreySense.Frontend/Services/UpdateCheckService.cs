@@ -582,8 +582,6 @@ public static class UpdateCheckService
             return false;
         }
 
-        string? scriptPath = null;
-        string? authorizationPath = null;
         Process? installer = null;
         try
         {
@@ -594,55 +592,52 @@ public static class UpdateCheckService
             }
             else
             {
-                string updateDir = Path.GetDirectoryName(DownloadedFilePath)!;
-                scriptPath = Path.Combine(updateDir, $"apply-update-{Guid.NewGuid():N}.ps1");
-                authorizationPath = scriptPath + ".authorized";
-                string script = BuildPortableReplaceScript(Environment.ProcessId, DownloadedFilePath, currentExe, scriptPath);
-                File.WriteAllText(scriptPath, script, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true));
+                string? digest = AvailableRelease?.ExpectedSha256;
+                if (digest is not { Length: 64 } || !digest.All(Uri.IsHexDigit))
+                    throw new InvalidOperationException("The GitHub release did not provide a valid SHA-256 digest.");
 
-                bool needsElevation = !IsDirectoryWritable(Path.GetDirectoryName(currentExe)!);
+                // The app already runs elevated. Inherit its token and send trusted code
+                // inline, without an executable script or authorization file in temp.
+                string command = BuildPortableReplaceScript(Environment.ProcessId, DownloadedFilePath, currentExe, digest, inline: true);
                 var psi = new ProcessStartInfo
                 {
                     FileName = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe"),
-                    UseShellExecute = needsElevation,
-                    CreateNoWindow = true,
-                    WindowStyle = ProcessWindowStyle.Hidden
+                    WorkingDirectory = Environment.SystemDirectory,
+                    UseShellExecute = false,
+                    RedirectStandardInput = true,
+                    CreateNoWindow = true
                 };
+                psi.Environment["PSModulePath"] = Path.Combine(
+                    Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "Modules");
                 psi.ArgumentList.Add("-NoProfile");
-                psi.ArgumentList.Add("-ExecutionPolicy");
-                psi.ArgumentList.Add("Bypass");
-                psi.ArgumentList.Add("-File");
-                psi.ArgumentList.Add(scriptPath);
-                if (needsElevation)
-                    psi.Verb = "runas";
-
+                psi.ArgumentList.Add("-EncodedCommand");
+                psi.ArgumentList.Add(Convert.ToBase64String(Encoding.Unicode.GetBytes(command)));
                 installer = Process.Start(psi) ?? throw new InvalidOperationException("Installer did not start.");
+                installer.StandardInput.WriteLine("install");
+                installer.StandardInput.Flush();
             }
 
             if (!prepareShutdownAndExit())
             {
+                if (installer is { HasExited: false }) installer.Kill();
                 SetState(UpdateState.ReadyToInstall);
                 error = Loc("Update_Error_Shutdown", "Unable to prepare PreySense for shutdown.");
                 return false;
             }
-            if (authorizationPath is not null)
-            {
-                // The helper may stage the executable only after accepted shutdown and parent exit.
-                using var authorization = File.Create(authorizationPath);
-            }
+
             SetState(UpdateState.Installing);
             return true;
         }
         catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
         {
-            TryDeleteFile(scriptPath);
             SetState(UpdateState.ReadyToInstall);
             error = Loc("Update_Error_ElevationCancelled", "Administrator permission was cancelled. Your current installation was not changed.");
             return false;
         }
         catch (Exception ex)
         {
-            TryDeleteFile(scriptPath);
+            try { if (installer is { HasExited: false }) installer.Kill(); }
+            catch (InvalidOperationException) { }
             AppLogger.Error($"Update installation launch failed: {ex.Message}");
             SetState(UpdateState.Failed);
             error = Loc("Update_Error_InstallLaunch", "Failed to launch the update installer.");
@@ -650,6 +645,7 @@ public static class UpdateCheckService
         }
         finally
         {
+            installer?.StandardInput.Dispose();
             installer?.Dispose();
         }
     }
@@ -884,60 +880,69 @@ public static class UpdateCheckService
                vm.IsExclusiveGameSessionActive;
     }
 
-    internal static string BuildPortableReplaceScript(int pid, string sourceExe, string targetExe, string scriptPath)
+    internal static string BuildPortableReplaceScript(int pid, string sourceExe, string targetExe, string digest, bool inline = false)
     {
         string Esc(string s) => s.Replace("'", "''", StringComparison.Ordinal);
+        string authorize = inline ? "if ([Console]::ReadLine() -ne 'install') { exit 2 }" : "";
+        string reportError = inline ? """
+            Add-Type -AssemblyName System.Windows.Forms
+            [void][Windows.Forms.MessageBox]::Show($failure, 'PreySense update failed')
+            """ : "[Console]::Error.WriteLine($failure)";
         return $@"
 $ErrorActionPreference = 'Stop'
+$parent = Get-Process -Id {pid} -ErrorAction SilentlyContinue
+{authorize}
 $source = '{Esc(sourceExe)}'
 $target = '{Esc(targetExe)}'
-$authorization = '{Esc(scriptPath + ".authorized")}'
-$staged = $target + '.' + [Guid]::NewGuid().ToString('N') + '.update'
+$expected = '{Esc(digest)}'
+if ($null -ne $parent) {{ $parent.WaitForExit() }}
+$directory = Join-Path ([IO.Path]::GetDirectoryName($target)) ('.preysense-update-' + [Guid]::NewGuid().ToString('N'))
+$staged = Join-Path $directory 'candidate.exe'
 $rollback = $staged + '.rollback'
+$verified = $null
 try {{
-  $parent = Get-Process -Id {pid} -ErrorAction SilentlyContinue
-  if ($null -ne $parent -and -not $parent.WaitForExit(15000)) {{ exit 1 }}
-  if (-not [IO.File]::Exists($authorization)) {{ exit 2 }}
-  try {{
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetAccessRuleProtection($true, $false)
+    $owner = if ({(inline ? "$true" : "$false")}) {{ [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544') }} else {{ $identity.User }}
+    $acl.SetOwner($owner)
+    $rule = [Security.AccessControl.FileSystemAccessRule]::new($owner, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow')
+    $acl.AddAccessRule($rule)
+    [void][IO.Directory]::CreateDirectory($directory, $acl)
     [IO.File]::Copy($source, $staged)
-    $replaced = $false
-    for ($attempt = 0; $attempt -lt 5; $attempt++) {{
-      try {{
-        [IO.File]::Replace($staged, $target, $rollback)
-        $replaced = $true
-        break
-      }} catch {{
-        if ($attempt -ge 4) {{ throw }}
-        Start-Sleep -Milliseconds 200
-      }}
-    }}
-    if (-not $replaced) {{ throw 'Failed to replace executable.' }}
-    Start-Process -FilePath $target -WorkingDirectory ([IO.Path]::GetDirectoryName($target))
-  }} catch {{
-    if ([IO.File]::Exists($rollback)) {{ [IO.File]::Replace($rollback, $target, $staged) }}
-    Start-Process -FilePath $target -WorkingDirectory ([IO.Path]::GetDirectoryName($target))
-    throw
-  }}
-  Remove-Item -LiteralPath $rollback -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $source -Force -ErrorAction SilentlyContinue
+    $share = [IO.FileShare]::Read -bor [IO.FileShare]::Delete
+    $verified = [IO.File]::Open($staged, [IO.FileMode]::Open, [IO.FileAccess]::Read, $share)
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {{ $actual = [BitConverter]::ToString($sha.ComputeHash($verified)).Replace('-', '') }}
+    finally {{ $sha.Dispose() }}
+    if ($actual -ne $expected) {{ throw 'Staged update checksum verification failed.' }}
+    $verified.Dispose()
+    $verified = $null
+    [IO.File]::Replace($staged, $target, $rollback)
+    $installed = [IO.File]::Open($target, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {{
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {{ $actual = [BitConverter]::ToString($sha.ComputeHash($installed)).Replace('-', '') }}
+        finally {{ $sha.Dispose() }}
+        if ($actual -ne $expected) {{ throw 'Installed update checksum verification failed.' }}
+        Start-Process -FilePath $target -WorkingDirectory ([IO.Path]::GetDirectoryName($target))
+    }} finally {{ $installed.Dispose() }}
+    Remove-Item -LiteralPath $rollback -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $source -Force -ErrorAction SilentlyContinue
+}} catch {{
+    $failure = $_.Exception.Message
+    try {{
+        if ([IO.File]::Exists($rollback)) {{ [IO.File]::Replace($rollback, $target, $null) }}
+        Start-Process -FilePath $target -WorkingDirectory ([IO.Path]::GetDirectoryName($target))
+    }} catch {{ $failure += [Environment]::NewLine + $_.Exception.Message }}
+    {reportError}
+    exit 1
 }} finally {{
-  Remove-Item -LiteralPath $authorization -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath '{Esc(scriptPath)}' -Force -ErrorAction SilentlyContinue
+    if ($null -ne $verified) {{ $verified.Dispose() }}
+    Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+    if ([IO.Directory]::Exists($directory) -and -not [IO.File]::Exists($rollback)) {{ [IO.Directory]::Delete($directory, $false) }}
 }}
 ";
-    }
-
-    private static bool IsDirectoryWritable(string dir)
-    {
-        try
-        {
-            string probe = Path.Combine(dir, $".write-probe-{Guid.NewGuid():N}.tmp");
-            File.WriteAllText(probe, "");
-            File.Delete(probe);
-            return true;
-        }
-        catch { return false; }
     }
 
     private static void TryDeleteFile(string? path)

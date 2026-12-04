@@ -61,13 +61,20 @@ public static class WindowsCpuBoostPolicy
     };
 
     public static bool RestoreTemporary(CpuBoostPolicySnapshot before, int gameBoost)
+        => RestoreTemporary(before, new CpuBoostPolicySnapshot(before.Scheme, (uint)gameBoost, (uint)gameBoost));
+
+    public static bool RestoreTemporary(CpuBoostPolicySnapshot before, CpuBoostPolicySnapshot applied)
     {
         try
         {
             Guid scheme = before.Scheme;
             if (PowerReadACValueIndex(0, in scheme, in Processor, in Boost, out uint ac) != 0 ||
                 PowerReadDCValueIndex(0, in scheme, in Processor, in Boost, out uint dc) != 0) return false;
-            return Restore(MergeTemporaryRestore(before, new(scheme, ac, dc), gameBoost));
+            return Restore(before with
+            {
+                AcMode = ac == applied.AcMode ? before.AcMode : ac,
+                DcMode = dc == applied.DcMode ? before.DcMode : dc
+            });
         }
         catch { return false; }
     }

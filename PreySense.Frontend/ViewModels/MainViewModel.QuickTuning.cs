@@ -33,7 +33,22 @@ public partial class MainViewModel
         FanControlMode? FanMode = null);
 
     private QuickTuningChange _quickTuningEdits = new();
-    private bool _quickTuningBoostPolicyMayHaveChanged;
+    private readonly Dictionary<Guid, (CpuBoostPolicySnapshot Before, CpuBoostPolicySnapshot Applied)> _quickBoostWrites = [];
+
+    private void RecordQuickBoostWrite(CpuBoostPolicySnapshot? before, CpuBoostPolicySnapshot? applied)
+    {
+        if (before is not { } prior || applied is not { } written || prior.Scheme != written.Scheme || prior == written)
+            return;
+        if (_quickBoostWrites.TryGetValue(prior.Scheme, out var owned))
+        {
+            prior = prior with
+            {
+                AcMode = prior.AcMode == owned.Applied.AcMode ? owned.Before.AcMode : prior.AcMode,
+                DcMode = prior.DcMode == owned.Applied.DcMode ? owned.Before.DcMode : prior.DcMode
+            };
+        }
+        _quickBoostWrites[prior.Scheme] = (prior, written);
+    }
 
     internal event Action? QuickTuningSessionChanged;
 
@@ -66,6 +81,7 @@ public partial class MainViewModel
         _exclusiveGameSession.CapturedGlobalConfig?.CpuBoostPolicy is not null;
     internal bool CanQuickTuneGpuPower(long generation) =>
         IsQuickTuningSessionCurrent(generation) && IsHardwareTuningEnabled &&
+        GetGpuPowerLimitAvailability(ActivePowerMode) == GpuPowerLimitAvailability.Supported &&
         GetQuickTuningGpuRange() is not null;
 
     internal (int Minimum, int Maximum)? GetQuickTuningGpuRange() =>
@@ -203,8 +219,12 @@ public partial class MainViewModel
                     bool hadApplyFanOverride = current.ApplyFanOverride;
                     FanControlMode? selectedFanMode = hadApplyFanOverride ? current.FanMode : null;
 
-                    _quickTuningBoostPolicyMayHaveChanged |= IsModeCpuBoostTuningEnabled(mode) || hadApplyCpuBoost;
-                    if (!await SwitchGameModeAsync(mode))
+                    var readBoost = GameBoostPolicyReader ?? WindowsCpuBoostPolicy.Read;
+                    var before = IsModeCpuBoostTuningEnabled(mode) ? await Task.Run(readBoost) : null;
+                    bool switched = await SwitchGameModeAsync(mode);
+                    if (before is not null)
+                        RecordQuickBoostWrite(before, await Task.Run(readBoost));
+                    if (!switched)
                         return LocalizationService.Get("Could_not_switch_Acer_mode");
 
                     // An EC mode switch reloads the mode's saved limits, boost, and fans.
@@ -289,7 +309,7 @@ public partial class MainViewModel
                 }
                 else if (disablingGpu)
                 {
-                    if (!IsHardwareTuningEnabled)
+                    if (!CanQuickTuneGpuPower(generation))
                         return LocalizationService.Get("Could_not_apply");
                     if (targetGpu is int restoredGpu &&
                         (GetQuickTuningGpuRange() is not { } range || restoredGpu < range.Minimum || restoredGpu > range.Maximum))
@@ -330,7 +350,8 @@ public partial class MainViewModel
                         tau,
                         ApplyCpuLimits: writeCpu,
                         GpuPowerCapWatts: targetGpu,
-                        ManageGpuPowerCap: writeGpu);
+                        ManageGpuPowerCap: writeGpu,
+                        AllowGpuWake: writeGpu && !IsGpuIgpuOnlyActive);
                     var result = await Task.Run(() => (DriverTuningExecutor ?? ExecuteRequestedTuning)(request));
                     if (!result.Success)
                     {
@@ -354,8 +375,16 @@ public partial class MainViewModel
 
                 if (targetBoost is int boostValue)
                 {
-                    _quickTuningBoostPolicyMayHaveChanged = true;
-                    if (!await Task.Run(() => (CpuBoostWriter ?? PowerLimitController.SetCpuBoost)(boostValue)))
+                    var readBoost = GameBoostPolicyReader ?? WindowsCpuBoostPolicy.Read;
+                    var before = await Task.Run(readBoost);
+                    if (before is null)
+                        return LocalizationService.Get("Could_not_read_the_current_CPU_boost_policy");
+                    bool applied = await Task.Run(() => (CpuBoostWriter ?? PowerLimitController.SetCpuBoost)(boostValue));
+                    var after = CpuBoostWriter is not null && applied
+                        ? before.Value with { AcMode = (uint)boostValue, DcMode = (uint)boostValue }
+                        : await Task.Run(readBoost);
+                    RecordQuickBoostWrite(before, after);
+                    if (!applied)
                         return LocalizationService.Get("Could_not_apply_CPU_boost");
                     CpuBoostMode = boostValue;
                     _quickTuningEdits = disablingBoost

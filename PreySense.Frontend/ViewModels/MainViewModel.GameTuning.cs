@@ -59,7 +59,8 @@ public partial class MainViewModel
         return true;
     }
 
-    private Task<bool> SwitchGameModeAsync(byte mode) => GameModeSwitcher?.Invoke(mode) ?? ApplyModeSwitchCoreAsync(mode);
+    private Task<bool> SwitchGameModeAsync(byte mode, bool restoring = false, bool explicitBoost = false) =>
+        GameModeSwitcher?.Invoke(mode) ?? ApplyModeSwitchCoreAsync(mode, applyCpuBoost: !restoring && !explicitBoost);
 
     internal DriverTuningResult ExecuteGameTuningPlan(GameTuningPlan plan)
     {
@@ -97,8 +98,17 @@ public partial class MainViewModel
             _gameBoostBefore = boostBefore;
             _gameRollbackMode = originalMode;
             changedMode = true;
-            if (!await SwitchGameModeAsync(game.PowerMode))
+            var readBoost = GameBoostPolicyReader ?? WindowsCpuBoostPolicy.Read;
+            var modeBoostBefore = !plan.CpuBoost.HasValue && IsModeCpuBoostTuningEnabled(game.PowerMode)
+                ? await Task.Run(readBoost) : null;
+            if (!await SwitchGameModeAsync(game.PowerMode, explicitBoost: plan.CpuBoost.HasValue))
                 throw new InvalidOperationException(string.IsNullOrEmpty(DiagnosticMessage) ? LocalizationService.Get("Could_not_switch_Acer_mode") : DiagnosticMessage);
+            if (modeBoostBefore is not null)
+            {
+                var appliedModeBoost = await Task.Run(readBoost);
+                if (appliedModeBoost is { } written && written.Scheme == modeBoostBefore.Value.Scheme && written != modeBoostBefore.Value)
+                    _gameModeBoostWrite = (modeBoostBefore.Value, written);
+            }
             var result = await Task.Run(() => ExecuteGameTuningPlan(plan));
             if (!result.Success) throw new InvalidOperationException(result.Status);
             GameModeSession.Begin(originalMode, game.PowerMode);
@@ -109,7 +119,7 @@ public partial class MainViewModel
             string failure = ex.Message;
             bool hadTuning = _activeGameTuning.HasValue;
             bool cleaned = await RestoreActiveGameTuningAsync(originalMode);
-            if (changedMode && !hadTuning) cleaned &= await SwitchGameModeAsync(originalMode);
+            if (changedMode && !hadTuning) cleaned &= await SwitchGameModeAsync(originalMode, restoring: true);
             GameModeStatus = cleaned
                 ? failure
                 : failure + " " + LocalizationService.Get("Previous_game_settings_could_not_be_fully_restored");
@@ -136,12 +146,24 @@ public partial class MainViewModel
         return new(errors.Count == 0, string.Join(" ", errors));
     }
 
+    private (CpuBoostPolicySnapshot Before, CpuBoostPolicySnapshot Applied)? _gameModeBoostWrite;
+
     private async Task<bool> RestoreActiveGameTuningAsync(byte finalMode)
     {
         if (_activeGameTuning is not { } plan) return true;
         var cleanup = await Task.Run(() => RestoreGameTuningPlan(plan, _gameBoostBefore));
+        if (_gameModeBoostWrite is { } modeBoost)
+        {
+            if (!await Task.Run(() => GameBoostPolicyRestorer?.Invoke(modeBoost.Before) ??
+                WindowsCpuBoostPolicy.RestoreTemporary(modeBoost.Before, modeBoost.Applied)))
+            {
+                GameModeStatus = LocalizationService.Get("Could_not_restore_the_previous_CPU_boost_policy");
+                return false;
+            }
+            _gameModeBoostWrite = null;
+        }
         bool modeRestored;
-        try { modeRestored = await SwitchGameModeAsync(finalMode); }
+        try { modeRestored = await SwitchGameModeAsync(finalMode, restoring: true); }
         catch (Exception ex) { GameModeStatus = ex.Message; return false; }
         if (cleanup.Success && modeRestored)
         {

@@ -108,6 +108,8 @@ namespace PreySense.Frontend.ViewModels
         [NotifyPropertyChangedFor(nameof(BiosDiscreteTileTooltip))]
         private bool? _nvidiaDisplayDisabled;
 
+        partial void OnNvidiaDisplayDisabledChanged(bool? value) => NotifyGpuPowerCapAvailabilityChanged();
+
         public GpuModeCapabilities GpuCapabilities => GpuModeCapabilityEvaluator.Evaluate(
             isPending: _isGpuDetectionPending,
             isSwitchInProgress: System.Threading.Volatile.Read(ref _gpuSwitchInProgress) != 0,

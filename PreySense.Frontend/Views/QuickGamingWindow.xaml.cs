@@ -90,15 +90,21 @@ public partial class QuickGamingWindow : Window
                 var gamesConfig = Core.Configuration.ConfigurationService.Instance.GetCurrent().Games;
                 var snapshot = activeProfile.Copy();
                 var token = _artworkLifetime.Token;
-                GameArtworkBitmapCache.TryGet(snapshot, gamesConfig, decodeWidth, iconWidth)?.Apply(tuningCard);
+                var warmed = GameArtworkBitmapCache.TryGet(snapshot, gamesConfig, decodeWidth, iconWidth);
+                warmed?.Apply(tuningCard);
                 try
                 {
-                    var result = await Task.Run(() => GameArtworkBitmapCache.LoadAsync(_artworkService, snapshot,
-                        gamesConfig, decodeWidth, iconWidth, token), token);
+                    var result = await Task.Run(async () =>
+                    {
+                        var fallback = GameArtworkBitmapCache.RevalidateWarmArtwork(warmed);
+                        return await GameArtworkBitmapCache.LoadAsync(_artworkService, snapshot,
+                            gamesConfig, decodeWidth, iconWidth, token).ConfigureAwait(false) ?? fallback;
+                    }, token);
                     await Dispatcher.InvokeAsync(() =>
                     {
-                        if (!token.IsCancellationRequested)
-                            result?.Apply(tuningCard);
+                        if (token.IsCancellationRequested) return;
+                        if (result is { } artwork) artwork.Apply(tuningCard);
+                        else tuningCard.ClearArtwork();
                     });
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -112,7 +118,7 @@ public partial class QuickGamingWindow : Window
         {
             _viewModel.GameProfiles.CollectionChanged += GameProfiles_CollectionChanged;
             _viewModel.GameFavoriteChanged += OnGameFavoriteChanged;
-            _viewModel.GameLastPlayedChanged += RebuildLauncherCards;
+            _viewModel.GameLastPlayedChanged += RefreshLastPlayedOrder;
             RebuildLauncherCards();
             InitializeLauncherController();
         }
@@ -195,7 +201,7 @@ public partial class QuickGamingWindow : Window
         {
             _viewModel.GameProfiles.CollectionChanged -= GameProfiles_CollectionChanged;
             _viewModel.GameFavoriteChanged -= OnGameFavoriteChanged;
-            _viewModel.GameLastPlayedChanged -= RebuildLauncherCards;
+            _viewModel.GameLastPlayedChanged -= RefreshLastPlayedOrder;
         }
         GameRows.ItemsSource = null;
         _allCards = [];
@@ -301,6 +307,39 @@ public partial class QuickGamingWindow : Window
             _viewModel.GameProfiles.Select(profile => new GameCardItem(profile)),
             GameLibrarySort.LastPlayed).ToArray();
         RefreshLibrary();
+    }
+
+    private void RefreshLastPlayedOrder()
+    {
+        if (_closed) return;
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(RefreshLastPlayedOrder);
+            return;
+        }
+
+        var sorted = GameCardItem.OrderBy(_allCards, GameLibrarySort.LastPlayed).ToArray();
+        if (_allCards.SequenceEqual(sorted))
+            return;
+
+        var focused = Keyboard.FocusedElement as FrameworkElement;
+        var focusedCard = focused?.DataContext as GameCardItem;
+        bool favorite = focused is Button &&
+            System.Windows.Automation.AutomationProperties.GetAutomationId(focused).StartsWith("QuickGaming.Favorite.", StringComparison.Ordinal);
+        _allCards = sorted;
+        RefreshLibrary();
+        if (focusedCard is null || !IsActive)
+            return;
+
+        for (int row = 0; row < GameRows.Items.Count; row++)
+        {
+            int column = Array.IndexOf((GameCardItem[])GameRows.Items[row], focusedCard);
+            if (column >= 0)
+            {
+                FocusCardButton(row, column, favorite);
+                return;
+            }
+        }
     }
 
     private void OnGameFavoriteChanged(GameProfile profile)

@@ -80,7 +80,7 @@ internal static class TuningCommandExecution
 
             if (command.ClearGpuPowerLimit)
             {
-                GpuPowerCap.Find().Release();
+                GpuPowerCap.Find().Release(explicitReset: true);
                 Console.WriteLine("GPU power limit cleared.");
             }
             else if (gpu is not null && command.GpuPowerCapWatts is int watts)

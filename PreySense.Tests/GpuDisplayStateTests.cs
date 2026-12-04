@@ -12,6 +12,23 @@ namespace PreySense.Tests;
 public class GpuDisplayStateTests
 {
     [TestMethod]
+    public void RefreshRatesUseCurrentResolutionAndDisplayFormat()
+    {
+        var current = new PreySense.Helpers.DisplayManager.DEVMODE
+        {
+            dmPelsWidth = 3840, dmPelsHeight = 2160, dmBitsPerPel = 32, dmDisplayFrequency = 60
+        };
+        var candidate = current;
+        candidate.dmDisplayFrequency = 120;
+        Assert.IsTrue(PreySense.Helpers.DisplayManager.IsSameDisplayMode(current, candidate));
+        candidate.dmPelsWidth = 1920;
+        candidate.dmPelsHeight = 1080;
+        Assert.IsFalse(PreySense.Helpers.DisplayManager.IsSameDisplayMode(current, candidate));
+        candidate = current;
+        candidate.dmDisplayOrientation = 1;
+        Assert.IsFalse(PreySense.Helpers.DisplayManager.IsSameDisplayMode(current, candidate));
+    }
+    [TestMethod]
     public void GpuTilesAlwaysUseFiveColumnsAndDisableUnsupportedModesInBiosDiscreteMode()
     {
         var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));

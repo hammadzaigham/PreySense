@@ -482,7 +482,7 @@ namespace PreySense.Frontend.ViewModels
         }
 
         /// <returns>False when the Acer mode was not applied (caller must not mark it as last-applied).</returns>
-        private async Task<bool> ApplyModeSwitchCoreAsync(byte mode, bool applyCustomLimits = true)
+        private async Task<bool> ApplyModeSwitchCoreAsync(byte mode, bool applyCustomLimits = true, bool applyCpuBoost = true)
         {
             if (!IsModeAvailable(mode)) return false;
             if (applyCustomLimits && IsHardwareTuningEnabled)
@@ -521,7 +521,7 @@ namespace PreySense.Frontend.ViewModels
                 }
             }
             NotifyConfirmedPowerMode(mode);
-            if (!await ApplyCpuBoostForModeAsync(mode))
+            if (applyCpuBoost && !await ApplyCpuBoostForModeAsync(mode))
                 DiagnosticMessage = "Mode selected, but CPU boost failed.";
             // OnPowerModeChanged skips RestoreFanMode while the mode-switch gate is held — load here.
             await Task.Run(RestoreFanMode).ConfigureAwait(true);

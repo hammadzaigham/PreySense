@@ -397,7 +397,7 @@ public partial class MainViewModel
         {
             lock (_fanControlGate)
             {
-                return !_fanWriteFailed
+                return _fanRestoreRetries > 0 || !_fanWriteFailed
                     && SupportsFanCurvesFor(_runningFanProfileMode, _runningFanProfile)
                     && _runningFanProfile?.ControlMode == FanControlMode.Custom
                     && !(_runningFanProfile.CustomMethod == CustomFanControlMethod.NativeEc && SupportsFirmwareFanCurve(_runningFanProfileMode));
@@ -547,7 +547,13 @@ public partial class MainViewModel
         if (_disposed) return;
         lock (_fanControlGate)
         {
-            if (_disposed || _fanWriteFailed) return;
+            if (_disposed) return;
+            if (_fanWriteFailed)
+            {
+                if (_fanRestoreRetries > 0)
+                    RecoverFanActuatorFailure();
+                return;
+            }
             // Mode changes already invalidate this profile through the mode event/apply paths.
             // Avoid another ACPI query on every telemetry sample.
             byte mode = _runningFanProfileMode;
@@ -819,7 +825,13 @@ public partial class MainViewModel
                 : FanControllerState.Following;
             if (_sentCpuFan == cpu && _sentGpuFan == gpu) return;
             _fanOverrideActive = true;
-            bool applied = wmiCurve ? _hw.SetWmiFanBoost((byte)cpu, (byte)gpu) : _hw.SetFanSpeeds((byte)cpu, (byte)gpu);
+            bool applied;
+            try { applied = wmiCurve ? _hw.SetWmiFanBoost((byte)cpu, (byte)gpu) : _hw.SetFanSpeeds((byte)cpu, (byte)gpu); }
+            catch (Exception ex) when (_nativeEcTableApplied)
+            {
+                AppLogger.Error($"Owned fan table actuator failed: {ex.Message}");
+                applied = false;
+            }
             if (applied)
             {
                 _sentCpuFan = cpu; _sentGpuFan = gpu;
@@ -833,6 +845,11 @@ public partial class MainViewModel
                 FanWriteFailed(_fanOverrideActive
                     ? "WMI fan curve failed and Auto restoration could not be confirmed."
                     : "WMI fan curve failed. Fans returned to Auto.");
+            }
+            else if (_nativeEcTableApplied)
+            {
+                _fanRestoreRetries = 4;
+                RecoverFanActuatorFailure();
             }
             else FanWriteFailed();
         }
@@ -915,6 +932,21 @@ public partial class MainViewModel
                 profile.NativeCustomCpuCeilingRpm, profile.NativeCustomGpuCeilingRpm);
     }
     private string? _lastFanWriteError;
+    private int _fanRestoreRetries;
+
+    private void RecoverFanActuatorFailure()
+    {
+        _fanRestoreRetries--;
+        if (TryRestoreFactoryAuto(out string detail))
+        {
+            _fanRestoreRetries = 0;
+            FanWriteFailed("Fan actuator failed. Factory table and OEM Auto restored.");
+        }
+        else
+        {
+            FanWriteFailed($"Fan actuator failed and OEM Auto restoration is unverified: {detail}");
+        }
+    }
 
     private void FanWriteFailed(string? reason = null)
     {

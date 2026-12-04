@@ -77,6 +77,24 @@ namespace PreySense.Tests
         }
 
         [TestMethod]
+        [TestCategory("Hardware")]
+        public void Phn16s71ReadOnlyGpuAndDisplaySmoke()
+        {
+            if (Environment.GetEnvironmentVariable("PREYSENSE_RUN_HARDWARE_TESTS") != "1")
+                Assert.Inconclusive("Set PREYSENSE_RUN_HARDWARE_TESTS=1 on the PHN16S-71.");
+            Assert.AreEqual("Predator PHN16S-71", PreySense.Core.Hardware.AcerModel.ProductName);
+            var selection = NvidiaDdsService.Instance.GetStatus();
+            Assert.IsNotNull(selection);
+            Assert.IsTrue(selection.IsSupported);
+            Assert.AreEqual(0u, selection.KmdResponse);
+            int activeRate = DisplayManager.GetCurrentRefreshRate();
+            var compatibleRates = DisplayManager.GetSupportedRefreshRates();
+            Assert.IsGreaterThan(0, activeRate);
+            CollectionAssert.Contains(compatibleRates, activeRate);
+            Console.WriteLine($"DDS {selection}; current refresh {activeRate} Hz; compatible {string.Join(", ", compatibleRates)} Hz.");
+        }
+
+        [TestMethod]
         public async System.Threading.Tasks.Task Test_MainViewModel_GpuMuxMode_Switching_And_Notifications()
         {
             var hw = new MockHardwareService();

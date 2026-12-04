@@ -251,15 +251,17 @@ public partial class GameConfigWindow : Window
         int decodeWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(ArtworkPreviewCard, 88);
         int iconWidth = ArtworkDecodeHelper.GetDpiAwareDecodeWidth(ArtworkPreviewCard, GameArtworkBitmapCache.IconWidth);
         var gamesConfig = ConfigurationService.Instance.GetCurrent().Games;
-        if (GameArtworkBitmapCache.TryGet(profile, gamesConfig, decodeWidth, iconWidth) is { } warmed)
+        var warmed = GameArtworkBitmapCache.TryGet(profile, gamesConfig, decodeWidth, iconWidth);
+        if (warmed is not null)
             ApplyArtworkPreview(profile, warmed);
         try
         {
             var loaded = await Task.Run(async () =>
             {
                 using var resolver = new GameArtworkService(imageDecodeValidator: ArtworkDecodeHelper.CanDecode);
+                var fallback = GameArtworkBitmapCache.RevalidateWarmArtwork(warmed);
                 return await GameArtworkBitmapCache.LoadAsync(resolver, profile, gamesConfig, decodeWidth, iconWidth, token)
-                    .ConfigureAwait(false);
+                    .ConfigureAwait(false) ?? fallback;
             }, token).ConfigureAwait(false);
             await Dispatcher.InvokeAsync(() =>
             {

@@ -21,6 +21,8 @@ namespace PreySense.Frontend
         private IDisposable? _captureAutoHideScope;
         private bool _startupCompleted;
         private bool _diagnosticOnly;
+        private Core.Configuration.ConfigurationService? _configuration;
+        private bool _sessionEnding;
         private const string SingleInstanceMutexName = "PreySenseApp_Unique_System_Mutex_999";
 
         internal static bool IsCaptureSession { get; } =
@@ -266,9 +268,10 @@ namespace PreySense.Frontend
                 return;
             }
 
+            _configuration = Core.Configuration.ConfigurationService.Instance;
             Services.LocalizationService.Initialize();
-            Core.Configuration.ConfigurationService.Instance.ConfigurationChanged += OnConfigurationChanged;
-            AppLogger.SetDebugLogging(Core.Configuration.ConfigurationService.Instance.GetCurrent().General.DebugLogging);
+            _configuration.ConfigurationChanged += OnConfigurationChanged;
+            AppLogger.SetDebugLogging(_configuration.GetCurrent().General.DebugLogging);
             Services.ThemeManager.LoadAndApply();
             Services.DashboardNavigationFocus.Initialize();
 
@@ -348,6 +351,32 @@ namespace PreySense.Frontend
             AppLogger.SetDebugLogging(e.Snapshot.General.DebugLogging);
         }
 
+        protected override void OnSessionEnding(SessionEndingCancelEventArgs e)
+        {
+            base.OnSessionEnding(e);
+            if (e.Cancel || _sessionEnding || MainWindow?.DataContext is not ViewModels.MainViewModel vm)
+                return;
+
+            _sessionEnding = true;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            var cleanup = vm.PrepareGameModeShutdownAsync(deadline.Token);
+            if (!cleanup.IsCompleted)
+            {
+                // WPF must keep dispatching while the hardware worker restores owned state.
+                var frame = new DispatcherFrame();
+                _ = cleanup.WaitAsync(deadline.Token).ContinueWith(
+                    task =>
+                    {
+                        if (task.IsFaulted)
+                            AppLogger.Error($"Session-ending game restoration failed: {task.Exception}");
+                        frame.Continue = false;
+                    }, TaskScheduler.Default);
+                Dispatcher.PushFrame(frame);
+            }
+            if (!cleanup.IsCompletedSuccessfully)
+                AppLogger.Error("Session-ending game restoration did not complete within the shutdown budget.");
+        }
+
         protected override void OnExit(ExitEventArgs e)
         {
             if (_diagnosticOnly)
@@ -366,13 +395,17 @@ namespace PreySense.Frontend
                 else if (MainWindow?.DataContext is ViewModels.MainViewModel vm)
                     vm.PersistSessionSettings(includeLighting: false);
                 Views.ModeToastWindow.Shutdown();
-                Core.Configuration.ConfigurationService.Instance.Shutdown();
             }
             catch (Exception ex) { AppLogger.Error($"Application exit cleanup failed: {ex}"); }
             finally
             {
                 AppLogger.Info("PreySense shutting down.");
-                Core.Configuration.ConfigurationService.Instance.ConfigurationChanged -= OnConfigurationChanged;
+                if (_configuration is { } configuration)
+                {
+                    configuration.ConfigurationChanged -= OnConfigurationChanged;
+                    try { configuration.Shutdown(); }
+                    catch (Exception ex) { AppLogger.Error($"Configuration exit cleanup failed: {ex}"); }
+                }
                 AppLogger.Shutdown();
                 try { _showAppThread?.Join(250); } catch { }
                 _startupBackgroundCts?.Dispose();
