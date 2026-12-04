@@ -759,7 +759,7 @@ public static partial class NativeEcFanTableController
     private sealed record OwnedSlotRecord(
         byte[] CommittedBytes,
         byte[]? PendingBeforeBytes,
-        byte[]? PendingTargetBytes);
+        IReadOnlyList<byte[]>? PendingStates);
 
     private static readonly object OwnershipGate = new();
     private static readonly Dictionary<(byte Slot, int Group), OwnedSlotRecord> OwnedSlotRecords = new();
@@ -783,7 +783,15 @@ public static partial class NativeEcFanTableController
             byte[] committed = OwnedSlotRecords.TryGetValue(key, out var existing)
                 ? existing.CommittedBytes
                 : beforeBytes.ToArray();
-            OwnedSlotRecords[key] = new OwnedSlotRecord(committed, beforeBytes.ToArray(), targetBytes.ToArray());
+            var states = existing?.PendingStates is { Count: > 0 } prior
+                ? new List<byte[]>(prior)
+                : new List<byte[]>();
+            if (!states.Any(s => s.AsSpan().SequenceEqual(beforeBytes)))
+                states.Add(beforeBytes.ToArray());
+            if (!states.Any(s => s.AsSpan().SequenceEqual(targetBytes)))
+                states.Add(targetBytes.ToArray());
+            byte[] effectiveBefore = existing?.PendingBeforeBytes ?? beforeBytes.ToArray();
+            OwnedSlotRecords[key] = new OwnedSlotRecord(committed, effectiveBefore, states);
         }
     }
 
@@ -801,14 +809,13 @@ public static partial class NativeEcFanTableController
 
     private static bool IsRecoverablePartialMutation(
         ReadOnlySpan<byte> live132,
-        ReadOnlySpan<byte> beforeBytes,
-        ReadOnlySpan<byte> targetBytes,
+        IReadOnlyList<byte[]> allowedStates,
         ReadOnlySpan<byte> factoryBytes,
         byte wmiMode,
         int group,
         FactoryFanTable factory)
     {
-        if (live132.Length != TableSizeBytes || beforeBytes.Length != TableSizeBytes || targetBytes.Length != TableSizeBytes)
+        if (live132.Length != TableSizeBytes || allowedStates.Count == 0)
             return false;
         if (!MatchesTerminalStructure(live132, factoryBytes))
             return false;
@@ -819,7 +826,17 @@ public static partial class NativeEcFanTableController
 
         for (int i = 0; i < TableSizeBytes; i++)
         {
-            if (live132[i] != beforeBytes[i] && live132[i] != targetBytes[i])
+            byte liveByte = live132[i];
+            bool matched = false;
+            for (int s = 0; s < allowedStates.Count; s++)
+            {
+                if (allowedStates[s].Length == TableSizeBytes && allowedStates[s][i] == liveByte)
+                {
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched)
                 return false;
         }
         return true;
@@ -854,7 +871,7 @@ public static partial class NativeEcFanTableController
 
         if (TryGetTrackedOwnedRecord((expectedSlot, group), out var tracked) && tracked is not null)
         {
-            if (tracked.PendingTargetBytes is null && live132.SequenceEqual(tracked.CommittedBytes))
+            if (tracked.PendingStates is null && live132.SequenceEqual(tracked.CommittedBytes))
             {
                 baselineBytes = tracked.CommittedBytes.ToArray();
                 detail = string.Empty;
@@ -862,8 +879,8 @@ public static partial class NativeEcFanTableController
             }
 
             if (tracked.PendingBeforeBytes is not null &&
-                tracked.PendingTargetBytes is not null &&
-                IsRecoverablePartialMutation(live132, tracked.PendingBeforeBytes, tracked.PendingTargetBytes, factoryBytes, wmiMode, group, factory))
+                tracked.PendingStates is not null &&
+                IsRecoverablePartialMutation(live132, tracked.PendingStates, factoryBytes, wmiMode, group, factory))
             {
                 baselineBytes = tracked.PendingBeforeBytes.ToArray();
                 detail = string.Empty;

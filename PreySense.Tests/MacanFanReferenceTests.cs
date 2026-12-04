@@ -299,6 +299,49 @@ public sealed class MacanFanReferenceTests
         NativeEcFanTableController.ClearTrackedOwnershipForTests();
     }
 
+    [TestMethod]
+    public void NativeEcFanTableController_PreservesPartialMutationEvidence_WhenRecoveryFailsMidWrite()
+    {
+        NativeEcFanTableController.ClearTrackedOwnershipForTests();
+        var ops = new MockMacanOps();
+        using var backend = CreateInitializedBackend(ops);
+        var factory = MacanFanReference.GetFactoryTable(0x04, 1)!;
+        byte[] baseline = NativeEcFanTableController.EncodeFactoryTable(factory);
+
+        // Candidate 1 raises Stage 1 and Stage 2 so partial mutation leaves Stage 1/2 modified.
+        var stages1 = FanCurveProfile.CreateDefaultNativeStages(factory);
+        stages1[1].CpuTargetRpm += 100;
+        stages1[2].CpuTargetRpm += 100;
+        Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(stages1, factory, out byte[] candidate1));
+
+        SeedNativeState(ops, selector054E: 0x21, fanm: 1, slot016F: 6, baseline);
+
+        // Fail mid-write on candidate1 after Stage 1's bytes are written.
+        int writes1 = 0;
+        ops.OnXramWrite = (addr, _) =>
+        {
+            if (addr >= 0x0800 && ++writes1 == 3)
+                ops.XramBytes[NativeEcFanTableController.FanmAddress] = 0;
+        };
+        Assert.IsFalse(NativeEcFanTableController.TryApplyNativeTable(backend, Identity, 1, candidate1, out _));
+
+        // Return to mode 1, then fail recovery mid-write after writing 1 byte of factory back.
+        ops.XramBytes[NativeEcFanTableController.FanmAddress] = 1;
+        int writes2 = 0;
+        ops.OnXramWrite = (addr, _) =>
+        {
+            if (addr >= 0x0800 && ++writes2 == 1)
+                ops.XramBytes[NativeEcFanTableController.FanmAddress] = 0;
+        };
+        Assert.IsFalse(NativeEcFanTableController.TryRestoreFactoryTable(backend, Identity, factory, out _));
+
+        // Return to mode 1 cleanly: a second recovery attempt must still recognize PreySense's partial mutation and succeed.
+        ops.OnXramWrite = null;
+        ops.XramBytes[NativeEcFanTableController.FanmAddress] = 1;
+        Assert.IsTrue(NativeEcFanTableController.TryRestoreFactoryTable(backend, Identity, factory, out string detail), detail);
+        NativeEcFanTableController.ClearTrackedOwnershipForTests();
+    }
+
     private static void SeedNativeState(MockMacanOps ops, byte selector054E, byte fanm, byte slot016F, byte[] table132)
     {
         ops.XramBytes[NativeEcFanTableController.VariantSelectorAddress] = selector054E;
