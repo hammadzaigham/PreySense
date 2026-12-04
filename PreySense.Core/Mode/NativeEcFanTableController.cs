@@ -571,10 +571,11 @@ public static partial class NativeEcFanTableController
             return false;
         }
 
-        // Capture current live table and require a coherent factory-matched baseline or PreySense-owned table.
-        byte[] beforeBytes = new byte[TableSizeBytes];
-        if (!backend.TryReadIteEcXramBytes(TableBaseAddress, beforeBytes, out detail) ||
-            !IsCoherentFactoryOrOwnedBaseline(beforeBytes, factory, factoryBytes, wmiMode, group, out detail))
+        // Capture current live table and require a factory-matched, positively tracked PreySense-owned,
+        // or recoverable partial-mutation baseline. Unknown third-party tables are never overwritten.
+        byte[] liveBytes = new byte[TableSizeBytes];
+        if (!backend.TryReadIteEcXramBytes(TableBaseAddress, liveBytes, out detail) ||
+            !TryClassifyLiveBaseline(liveBytes, factory, factoryBytes, wmiMode, group, expectedSlot, out byte[] beforeBytes, out detail))
         {
             detail = string.IsNullOrEmpty(detail)
                 ? "Could not capture valid live EC fan table before writing."
@@ -582,7 +583,7 @@ public static partial class NativeEcFanTableController
             return false;
         }
 
-        if (!MatchesTerminalStructure(beforeBytes, compiled132))
+        if (!MatchesTerminalStructure(liveBytes, compiled132))
         {
             detail = "Stage 11 structural bytes differ from the requested verified layout.";
             return false;
@@ -594,9 +595,12 @@ public static partial class NativeEcFanTableController
             return false;
         }
 
-        if (!TryWriteOrderedTable(backend, identity, beforeBytes, compiled132, expectedFanmMode, group, expectedSlot, out detail))
+        byte[] targetCopy = compiled132.ToArray();
+        RecordWritePending((expectedSlot, group), beforeBytes, targetCopy);
+
+        if (!TryWriteOrderedTable(backend, identity, liveBytes, compiled132, expectedFanmMode, group, expectedSlot, out detail))
         {
-            bool rbOk = TryVerifiedRollback(backend, identity, beforeBytes, expectedFanmMode, group, expectedSlot);
+            bool rbOk = TryVerifiedRollback(backend, identity, beforeBytes, targetCopy, expectedFanmMode, group, expectedSlot, factoryBytes);
             detail = $"EC fan-table write failed ({detail}); rollback {(rbOk ? "verified" : "FAILED")}.";
             return false;
         }
@@ -608,17 +612,22 @@ public static partial class NativeEcFanTableController
             !rb1.AsSpan().SequenceEqual(compiled132) ||
             !rb1.AsSpan().SequenceEqual(rb2))
         {
-            bool rbOk = TryVerifiedRollback(backend, identity, beforeBytes, expectedFanmMode, group, expectedSlot);
+            bool rbOk = TryVerifiedRollback(backend, identity, beforeBytes, targetCopy, expectedFanmMode, group, expectedSlot, factoryBytes);
             detail = $"Coherent 132-byte EC fan-table readback verification failed; rollback {(rbOk ? "verified" : "FAILED")}.";
             return false;
         }
 
         if (!CheckActiveSelection(backend, identity, expectedFanmMode, group, expectedSlot, out string selAfter))
         {
-            bool rbOk = TryVerifiedRollback(backend, identity, beforeBytes, expectedFanmMode, group, expectedSlot);
+            bool rbOk = TryVerifiedRollback(backend, identity, beforeBytes, targetCopy, expectedFanmMode, group, expectedSlot, factoryBytes);
             detail = $"EC selection changed during write ({selAfter}); rollback {(rbOk ? "verified" : "FAILED")}.";
             return false;
         }
+
+        if (targetCopy.AsSpan().SequenceEqual(factoryBytes))
+            ClearTrackedOwnership((expectedSlot, group));
+        else
+            RecordWriteCommitted((expectedSlot, group), targetCopy);
 
         detail = "Native EC fan table applied and verified.";
         return true;
@@ -747,36 +756,124 @@ public static partial class NativeEcFanTableController
         return true;
     }
 
-    private static bool IsCoherentFactoryOrOwnedBaseline(
+    private sealed record OwnedSlotRecord(
+        byte[] CommittedBytes,
+        byte[]? PendingBeforeBytes,
+        byte[]? PendingTargetBytes);
+
+    private static readonly object OwnershipGate = new();
+    private static readonly Dictionary<(byte Slot, int Group), OwnedSlotRecord> OwnedSlotRecords = new();
+
+    internal static void ClearTrackedOwnershipForTests()
+    {
+        lock (OwnershipGate)
+            OwnedSlotRecords.Clear();
+    }
+
+    private static bool TryGetTrackedOwnedRecord((byte Slot, int Group) key, out OwnedSlotRecord? record)
+    {
+        lock (OwnershipGate)
+            return OwnedSlotRecords.TryGetValue(key, out record);
+    }
+
+    private static void RecordWritePending((byte Slot, int Group) key, byte[] beforeBytes, byte[] targetBytes)
+    {
+        lock (OwnershipGate)
+        {
+            byte[] committed = OwnedSlotRecords.TryGetValue(key, out var existing)
+                ? existing.CommittedBytes
+                : beforeBytes.ToArray();
+            OwnedSlotRecords[key] = new OwnedSlotRecord(committed, beforeBytes.ToArray(), targetBytes.ToArray());
+        }
+    }
+
+    private static void RecordWriteCommitted((byte Slot, int Group) key, byte[] committedBytes)
+    {
+        lock (OwnershipGate)
+            OwnedSlotRecords[key] = new OwnedSlotRecord(committedBytes.ToArray(), null, null);
+    }
+
+    private static void ClearTrackedOwnership((byte Slot, int Group) key)
+    {
+        lock (OwnershipGate)
+            OwnedSlotRecords.Remove(key);
+    }
+
+    private static bool IsRecoverablePartialMutation(
+        ReadOnlySpan<byte> live132,
+        ReadOnlySpan<byte> beforeBytes,
+        ReadOnlySpan<byte> targetBytes,
+        ReadOnlySpan<byte> factoryBytes,
+        byte wmiMode,
+        int group,
+        FactoryFanTable factory)
+    {
+        if (live132.Length != TableSizeBytes || beforeBytes.Length != TableSizeBytes || targetBytes.Length != TableSizeBytes)
+            return false;
+        if (!MatchesTerminalStructure(live132, factoryBytes))
+            return false;
+        if (!FactoryFanReference.TryDecodeLiveXramTable(live132, wmiMode, group, out var liveTable, out _, allowCustomTerminalCeiling: true) ||
+            liveTable!.MaxCpuRpm > factory.MaxCpuRpm ||
+            liveTable.MaxGpuRpm > factory.MaxGpuRpm)
+            return false;
+
+        for (int i = 0; i < TableSizeBytes; i++)
+        {
+            if (live132[i] != beforeBytes[i] && live132[i] != targetBytes[i])
+                return false;
+        }
+        return true;
+    }
+
+    private static bool TryClassifyLiveBaseline(
         ReadOnlySpan<byte> live132,
         FactoryFanTable factory,
         ReadOnlySpan<byte> factoryBytes,
         byte wmiMode,
         int group,
+        byte expectedSlot,
+        out byte[] baselineBytes,
         out string detail)
     {
         if (live132.SequenceEqual(factoryBytes))
         {
+            baselineBytes = factoryBytes.ToArray();
             detail = string.Empty;
             return true;
         }
 
-        if (!FactoryFanReference.TryDecodeLiveXramTable(live132, wmiMode, group, out var liveTable, out string? decodeError, allowCustomTerminalCeiling: true))
-        {
-            detail = $"Live EC fan table is not a valid factory or PreySense-owned layout: {decodeError}";
-            return false;
-        }
-
         if (!MatchesTerminalStructure(live132, factoryBytes) ||
+            !FactoryFanReference.TryDecodeLiveXramTable(live132, wmiMode, group, out var liveTable, out string? decodeError, allowCustomTerminalCeiling: true) ||
             liveTable!.MaxCpuRpm > factory.MaxCpuRpm ||
             liveTable.MaxGpuRpm > factory.MaxGpuRpm)
         {
+            baselineBytes = [];
             detail = "Live EC fan table does not match the active cooling group's factory or PreySense-owned layout.";
             return false;
         }
 
-        detail = string.Empty;
-        return true;
+        if (TryGetTrackedOwnedRecord((expectedSlot, group), out var tracked) && tracked is not null)
+        {
+            if (tracked.PendingTargetBytes is null && live132.SequenceEqual(tracked.CommittedBytes))
+            {
+                baselineBytes = tracked.CommittedBytes.ToArray();
+                detail = string.Empty;
+                return true;
+            }
+
+            if (tracked.PendingBeforeBytes is not null &&
+                tracked.PendingTargetBytes is not null &&
+                IsRecoverablePartialMutation(live132, tracked.PendingBeforeBytes, tracked.PendingTargetBytes, factoryBytes, wmiMode, group, factory))
+            {
+                baselineBytes = tracked.PendingBeforeBytes.ToArray();
+                detail = string.Empty;
+                return true;
+            }
+        }
+
+        baselineBytes = [];
+        detail = "Live EC fan table is an unknown non-factory table not owned by PreySense; refusing to overwrite.";
+        return false;
     }
 
     private static bool CheckActiveSelection(
@@ -906,16 +1003,38 @@ public static partial class NativeEcFanTableController
         PreySenseDriverBackend backend,
         FanReferenceIdentity? identity,
         byte[] beforeBytes,
+        byte[] targetBytes,
         byte expectedFanm,
         int expectedGroup,
-        byte expectedSlot)
+        byte expectedSlot,
+        ReadOnlySpan<byte> factoryBytes)
     {
         byte[] current = new byte[TableSizeBytes];
-        return CheckActiveSelection(backend, identity, expectedFanm, expectedGroup, expectedSlot, out _) &&
-            backend.TryReadIteEcXramBytes(TableBaseAddress, current, out _) &&
-            MatchesTerminalStructure(current, beforeBytes) &&
-            TryWriteOrderedTable(backend, identity, current, beforeBytes, expectedFanm, expectedGroup, expectedSlot, out _) &&
+        if (!CheckActiveSelection(backend, identity, expectedFanm, expectedGroup, expectedSlot, out _) ||
+            !backend.TryReadIteEcXramBytes(TableBaseAddress, current, out _) ||
+            !MatchesTerminalStructure(current, beforeBytes))
+        {
+            return false;
+        }
+
+        // Only roll back a recoverable partial mutation between beforeBytes and targetBytes;
+        // never overwrite an unknown third-party table that appeared mid-transaction.
+        for (int i = 0; i < TableSizeBytes; i++)
+        {
+            if (current[i] != beforeBytes[i] && current[i] != targetBytes[i])
+                return false;
+        }
+
+        bool restored = TryWriteOrderedTable(backend, identity, current, beforeBytes, expectedFanm, expectedGroup, expectedSlot, out _) &&
             VerifyRestoredBytes(backend, identity, beforeBytes, expectedFanm, expectedGroup, expectedSlot);
+        if (restored)
+        {
+            if (beforeBytes.AsSpan().SequenceEqual(factoryBytes))
+                ClearTrackedOwnership((expectedSlot, expectedGroup));
+            else
+                RecordWriteCommitted((expectedSlot, expectedGroup), beforeBytes);
+        }
+        return restored;
     }
 
     private static bool VerifyRestoredBytes(PreySenseDriverBackend backend, ReadOnlySpan<byte> expected, byte expectedFanm)
@@ -1031,13 +1150,22 @@ public static partial class NativeEcFanTableController
 
         byte[] live = new byte[TableSizeBytes];
         if (!backend!.TryReadIteEcXramBytes(TableBaseAddress, live, out detail) ||
-            !IsCoherentFactoryOrOwnedBaseline(live, immutableFactory, factoryBytes, immutableFactory.WmiMode, liveGroup, out detail))
+            !TryClassifyLiveBaseline(live, immutableFactory, factoryBytes, immutableFactory.WmiMode, liveGroup, expectedSlot, out byte[] restoreBaseline, out detail))
         {
             detail = string.IsNullOrEmpty(detail)
-                ? "Factory restore requires a coherent factory-matched or PreySense-owned table."
+                ? "Factory restore requires a factory-matched, tracked PreySense-owned, or recoverable partial-mutation table."
                 : detail;
             return false;
         }
+
+        if (live.AsSpan().SequenceEqual(factoryBytes))
+        {
+            ClearTrackedOwnership((expectedSlot, liveGroup));
+            detail = $"Factory EC fan table restored for {immutableFactory.ModeName}.";
+            return true;
+        }
+
+        RecordWritePending((expectedSlot, liveGroup), restoreBaseline, factoryBytes);
 
         if (!TryWriteOrderedTable(backend, identity, live, factoryBytes, expFanm, liveGroup, expectedSlot, out detail))
         {
@@ -1051,6 +1179,7 @@ public static partial class NativeEcFanTableController
             return false;
         }
 
+        ClearTrackedOwnership((expectedSlot, liveGroup));
         detail = $"Factory EC fan table restored for {immutableFactory.ModeName}.";
         return true;
     }

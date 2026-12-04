@@ -250,6 +250,53 @@ public sealed class MacanFanReferenceTests
 
         Assert.IsFalse(NativeEcFanTableController.TryApplyNativeTable(backend, Identity, 1, candidate, out string detail));
         StringAssert.Contains(detail, "FAILED");
+        NativeEcFanTableController.ClearTrackedOwnershipForTests();
+    }
+
+    [TestMethod]
+    public void NativeEcFanTableController_RejectsUnknownThirdPartyTable_AndAllowsTrackedOrRecoverablePartialMutation()
+    {
+        NativeEcFanTableController.ClearTrackedOwnershipForTests();
+        var ops = new MockMacanOps();
+        using var backend = CreateInitializedBackend(ops);
+        var factory = MacanFanReference.GetFactoryTable(0x04, 1)!;
+        byte[] baseline = NativeEcFanTableController.EncodeFactoryTable(factory);
+
+        // Build a structurally valid non-factory table (same Stage 11 and ceilings <= factory)
+        var thirdPartyStages = FanCurveProfile.CreateDefaultNativeStages(factory);
+        thirdPartyStages[1].CpuTargetRpm += 50;
+        Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(thirdPartyStages, factory, out byte[] unknownThirdParty));
+
+        var ourStages = FanCurveProfile.CreateDefaultNativeStages(factory);
+        ourStages[1].CpuTargetRpm += 100;
+        Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(ourStages, factory, out byte[] ourCandidate));
+
+        // Unknown third-party table must NOT be overwritten by TryApplyNativeTable or TryRestoreFactoryTable
+        SeedNativeState(ops, selector054E: 0x21, fanm: 1, slot016F: 6, unknownThirdParty);
+        Assert.IsFalse(NativeEcFanTableController.TryApplyNativeTable(backend, Identity, 1, ourCandidate, out string applyUnknownDetail));
+        StringAssert.Contains(applyUnknownDetail, "unknown non-factory");
+        Assert.IsFalse(NativeEcFanTableController.TryRestoreFactoryTable(backend, Identity, factory, out string restoreUnknownDetail));
+        StringAssert.Contains(restoreUnknownDetail, "unknown non-factory");
+        Assert.AreEqual(0, ops.XramWriteCount);
+
+        // Factory baseline -> TryApplyNativeTable -> positively tracked owned table -> subsequent apply & restore succeed
+        SeedNativeState(ops, selector054E: 0x21, fanm: 1, slot016F: 6, baseline);
+        Assert.IsTrue(NativeEcFanTableController.TryApplyNativeTable(backend, Identity, 1, ourCandidate, out string d1), d1);
+        Assert.IsTrue(NativeEcFanTableController.TryApplyNativeTable(backend, Identity, 1, unknownThirdParty, out string d2), d2);
+
+        // Simulate a recoverable partial mutation after a failed write + failed rollback
+        int writes = 0;
+        ops.OnXramWrite = (addr, _) =>
+        {
+            if (addr >= 0x0800 && ++writes == 3)
+                ops.XramBytes[NativeEcFanTableController.FanmAddress] = 0; // force mid-write abort
+        };
+        Assert.IsFalse(NativeEcFanTableController.TryApplyNativeTable(backend, Identity, 1, ourCandidate, out _));
+        ops.OnXramWrite = null;
+        ops.XramBytes[NativeEcFanTableController.FanmAddress] = 1; // return to same mode/slot with partial table
+
+        Assert.IsTrue(NativeEcFanTableController.TryRestoreFactoryTable(backend, Identity, factory, out string d3), d3);
+        NativeEcFanTableController.ClearTrackedOwnershipForTests();
     }
 
     private static void SeedNativeState(MockMacanOps ops, byte selector054E, byte fanm, byte slot016F, byte[] table132)
