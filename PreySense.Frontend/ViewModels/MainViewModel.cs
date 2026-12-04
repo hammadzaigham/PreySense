@@ -228,15 +228,7 @@ namespace PreySense.Frontend.ViewModels
 
         private async Task InitializeHardwareDiscoveryAsync()
         {
-            int revision = Volatile.Read(ref _gpuDisplayRevision);
-            var gpuTask = Task.Run(() =>
-            {
-                using var gpuLease = HardwareOperationGate.TryEnterTelemetry();
-                // Windows device enumeration is passive and does not need the NVIDIA gate.
-                return gpuLease == null
-                    ? (biosDiscrete: _hw.IsBiosDiscreteGpuActive, dds: (DdsStatus?)null, nvidiaDisabled: ReadWindowsNvidiaDisplayState())
-                    : ReadGpuDisplayState(passive: true);
-            });
+            var gpuTask = InitializeGpuCapabilitiesAsync();
             var refreshTask = Task.Run(() =>
             {
                 System.Collections.Generic.List<int>? rates = null;
@@ -249,18 +241,27 @@ namespace PreySense.Frontend.ViewModels
                 catch { }
                 return (rates, refreshRate);
             });
-            await Task.WhenAll(gpuTask, refreshTask);
-            var gpu = await gpuTask;
-            var refresh = await refreshTask;
-
-            if (_disposed) return;
-            await _dispatcher.InvokeAsync(() =>
+            var refresh = await refreshTask.ConfigureAwait(false);
+            if (!_disposed && !_dispatcher.HasShutdownStarted)
             {
-                if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision)) return;
-                ApplyGpuDisplayState(gpu.biosDiscrete, gpu.dds, gpu.nvidiaDisabled);
-                ApplyRefreshRateOptions(refresh.rates, refresh.refreshRate);
-            });
+                await _dispatcher.InvokeAsync(() =>
+                {
+                    if (!_disposed)
+                        ApplyRefreshRateOptions(refresh.rates, refresh.refreshRate);
+                });
+            }
+            await gpuTask.ConfigureAwait(false);
+        }
 
+        private async Task InitializeGpuCapabilitiesAsync()
+        {
+            await RefreshGpuCapabilitiesAsync().ConfigureAwait(false);
+            if (_disposed || _dispatcher.HasShutdownStarted) return;
+            await _dispatcher.InvokeAsync<Task>(async () =>
+            {
+                if (!_disposed && !IsGpuIgpuOnlyActive && (Volatile.Read(ref _nvidiaAdapterPresent) || IsBiosDiscreteGpuActive))
+                    await RefreshGpuPowerCapAsync();
+            }).Task.Unwrap();
         }
 
         private void OnPowerModeChanged(object? sender, byte mode)

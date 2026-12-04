@@ -21,6 +21,7 @@ namespace PreySense.Frontend.ViewModels
         private int _gpuDisplayRevision;
         private bool _isGpuDetectionPending;
         private bool? _isBiosMuxSupported;
+        private int? _firmwareGpuMuxMode;
         private bool? _isDdsAvailable;
         private DdsStatus? _lastDdsStatus;
         private bool? _wasDdsSupported;
@@ -173,6 +174,8 @@ namespace PreySense.Frontend.ViewModels
                 return (false, _lastDdsStatus, disabled);
 
             DdsStatus? dds = ReadLiveDdsStatus();
+            if (passive && dds == null)
+                dds = _lastDdsStatus;
             return (!HasKnownDdsSelection(dds) && ReadFirmwareDiscrete(), dds, disabled);
         }
 
@@ -201,12 +204,13 @@ namespace PreySense.Frontend.ViewModels
         {
             try
             {
-                bool supported = await Task.Run(() => _hw.GetGpuMuxMode().HasValue);
+                int? muxMode = await Task.Run(_hw.GetGpuMuxMode);
                 if (_disposed) return;
                 void Apply()
                 {
                     if (_disposed) return;
-                    _isBiosMuxSupported = supported;
+                    _firmwareGpuMuxMode = muxMode;
+                    _isBiosMuxSupported = muxMode.HasValue;
                     NotifyGpuCapabilitiesChanged();
                 }
                 if (_dispatcher == null || _dispatcher.CheckAccess())
@@ -222,35 +226,62 @@ namespace PreySense.Frontend.ViewModels
 
         public async Task RefreshGpuCapabilitiesAsync()
         {
-            if (_disposed) return;
+            if (_disposed || _isGpuDetectionPending) return;
             _isGpuDetectionPending = true;
             NotifyGpuCapabilitiesChanged();
+            int revision = Volatile.Read(ref _gpuDisplayRevision);
+
+            (bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)? result = null;
             try
             {
-                var (biosDiscrete, dds, nvidiaDisabled, biosMuxSupported) = await Task.Run(() =>
+                const int attempts = 5;
+                for (int attempt = 0; attempt < attempts; attempt++)
                 {
-                    var state = ReadGpuDisplayState(passive: false);
-                    bool? muxSupported = _isBiosMuxSupported;
-                    if (muxSupported == null)
+                    if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision)) break;
+                    result = await Task.Run(async () =>
                     {
-                        try { muxSupported = _hw.GetGpuMuxMode().HasValue; }
-                        catch { muxSupported = false; }
-                    }
-                    return (state.biosDiscrete, state.dds, state.nvidiaDisabled, muxSupported);
-                });
-                if (_disposed) return;
-                _isBiosMuxSupported = biosMuxSupported;
-                _isGpuDetectionPending = false;
-                ApplyGpuDisplayState(biosDiscrete, dds, nvidiaDisabled);
-            }
-            finally
-            {
-                if (_isGpuDetectionPending)
-                {
-                    _isGpuDetectionPending = false;
-                    NotifyGpuCapabilitiesChanged();
+                        using var gate = await HardwareOperationGate.EnterGpuBaselineCaptureAsync();
+                        if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision))
+                            return ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)?)null;
+
+                        var state = ReadGpuDisplayState(passive: false);
+                        if (_isBiosMuxSupported == null)
+                            ReadFirmwareDiscrete();
+                        return state;
+                    }).ConfigureAwait(false);
+
+                    if (result is not { } state || state.biosDiscrete || state.nvidiaDisabled == true ||
+                        HasKnownDdsSelection(state.dds) || IsDdsUnsupported(state.dds))
+                        break;
+
+                    if (attempt + 1 < attempts)
+                        await Task.Delay(250).ConfigureAwait(false);
                 }
             }
+            catch (Exception ex)
+            {
+                AppLogger.Error($"GPU capability discovery failed: {ex.Message}");
+            }
+
+            void Apply()
+            {
+                _isGpuDetectionPending = false;
+                if (_disposed) return;
+
+                if (result is { } state && revision == Volatile.Read(ref _gpuDisplayRevision))
+                {
+                    // Older passive display snapshots may still be queued on the dispatcher.
+                    Interlocked.Increment(ref _gpuDisplayRevision);
+                    ApplyGpuDisplayState(state.biosDiscrete, state.dds, state.nvidiaDisabled);
+                    NotifyGpuPowerCapAvailabilityChanged();
+                }
+                else
+                    NotifyGpuCapabilitiesChanged();
+            }
+            if (_dispatcher == null || _dispatcher.CheckAccess())
+                Apply();
+            else if (!_dispatcher.HasShutdownStarted)
+                await _dispatcher.InvokeAsync(Apply);
         }
 
         private DdsStatus? ReadLiveDdsStatus()
@@ -281,6 +312,7 @@ namespace PreySense.Frontend.ViewModels
             try
             {
                 int? mux = _hw.GetGpuMuxMode();
+                _firmwareGpuMuxMode = mux;
                 _isBiosMuxSupported = mux.HasValue;
                 return mux == AcerWmi.GpuMux.Discrete;
             }
@@ -327,6 +359,11 @@ namespace PreySense.Frontend.ViewModels
             OnPropertyChanged(nameof(IsGpuAdvancedOptimusActive));
         }
 
+        private bool IsDdsUnsupported(DdsStatus? status) =>
+            _wasDdsSupported != true &&
+            (status is { IsSupported: false, KmdResponse: 0 } ||
+             (status == null && _isDdsAvailable == false && !Volatile.Read(ref _ddsInitializationMayRecover)));
+
         private void ApplyDdsStatus(DdsStatus? status)
         {
             _lastDdsStatus = status;
@@ -338,7 +375,7 @@ namespace PreySense.Frontend.ViewModels
                 { IsSupported: true, KmdResponse: 0, IsAutomatic: true } => 1,
                 { IsSupported: true, KmdResponse: 0, ActiveMux: DdsActiveMux.dGPU } => 2,
                 { IsSupported: true, KmdResponse: 0, ActiveMux: DdsActiveMux.Optimus } => 0,
-                _ when _isBiosMuxSupported == true && !IsGpuIgpuOnlyActive => 1,
+                _ when _firmwareGpuMuxMode == AcerWmi.GpuMux.Automatic && IsDdsUnsupported(status) && !IsGpuIgpuOnlyActive => 1,
                 _ => -1
             };
             GpuMuxModeName = IsGpuIgpuOnlyActive ? "iGPU Only" : GetGpuModeName(ActiveGpuMuxMode);
@@ -470,12 +507,10 @@ namespace PreySense.Frontend.ViewModels
             }
             if (current?.IsSupported != true || current.KmdResponse != 0)
             {
-                bool ddsTemporarilyUnavailable = restoringNvidia || _wasDdsSupported == true || current?.IsSupported == true;
-                if (!ddsTemporarilyUnavailable &&
-                    _isBiosMuxSupported == true &&
-                    (muxVal == (int)DdsDisplayMode.Automatic || muxVal == (int)DdsDisplayMode.Optimus))
+                if (!restoringNvidia && IsDdsUnsupported(current) &&
+                    _firmwareGpuMuxMode == AcerWmi.GpuMux.Automatic && muxVal == (int)DdsDisplayMode.Automatic)
                 {
-                    ApplyDdsStatus(null);
+                    ApplyDdsStatus(current);
                     if (persistPreference) SaveGpuModePreference(muxVal);
                     DiagnosticMessage = $"GPU mode already set to {GetGpuModeName(muxVal)}.";
                     return (false, false);

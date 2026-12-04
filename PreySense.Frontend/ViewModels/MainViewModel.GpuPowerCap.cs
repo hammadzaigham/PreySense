@@ -87,13 +87,22 @@ public partial class MainViewModel
     {
         try
         {
-            bool allowWake = !IsGpuIgpuOnlyActive;
-            var state = await Task.Run(() =>
+            int revision = Volatile.Read(ref _gpuDisplayRevision);
+            bool nvidiaWasDisabled = IsGpuIgpuOnlyActive;
+            var state = await Task.Run(async () =>
             {
-                try { return GpuPowerCap.Find().Read(allowWake); }
+                using var lease = await HardwareOperationGate.EnterGpuBaselineCaptureAsync();
+                if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision))
+                    return null;
+                try
+                {
+                    if (_hw.ReadNvidiaDisplayDisabled() ?? nvidiaWasDisabled)
+                        return null;
+                    return GpuPowerCap.Find().Read(allowWake: true);
+                }
                 catch (Exception ex) { AppLogger.Log($"[GPU Power Cap] {ex.Message}"); return null; }
             });
-            if (_disposed) return;
+            if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision)) return;
             UpdateGpuPowerCapState(state);
         }
         finally

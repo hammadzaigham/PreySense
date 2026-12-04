@@ -145,10 +145,93 @@ public class GpuDisplayStateTests
     }
 
     [TestMethod]
+    [DataRow(false, false, 1, "Optimus")]
+    [DataRow(false, true, 0, "iGPU Only")]
+    [DataRow(true, false, 0, "dGPU Only")]
+    public async Task StartupDiscoveryReadsActualSleepingGpuSelectionAndRespectsDeviceState(
+        bool biosDiscrete, bool disabled, int statusReads, string mode)
+    {
+        var hardware = new StartupDds(biosDiscrete, disabled);
+        var vm = CreateDdsViewModel(hardware);
+        typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, null);
+
+        await vm.RefreshGpuCapabilitiesAsync();
+
+        Assert.AreEqual(statusReads, hardware.StatusReads);
+        Assert.AreEqual(0, hardware.WakeChecks);
+        Assert.AreEqual(mode, vm.GpuMuxModeName);
+        Assert.IsFalse(vm.IsGpuDetectionPending);
+    }
+
+    [TestMethod]
+    public async Task StartupDiscoveryRecoversTransientDriverFailureWithoutAssumingAutomatic()
+    {
+        var hardware = new StartupDds(biosDiscrete: false, disabled: false) { TransientStatusReads = 1 };
+        var vm = CreateDdsViewModel(hardware);
+        typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, null);
+        vm.ActiveGpuMuxMode = -1;
+
+        using var telemetry = HardwareOperationGate.TryEnterTelemetry();
+        Assert.IsNotNull(telemetry);
+        var discovery = vm.RefreshGpuCapabilitiesAsync();
+        Assert.IsTrue(vm.IsGpuDetectionPending);
+        Assert.IsFalse(discovery.IsCompleted);
+        Assert.AreEqual(0, hardware.StatusReads);
+        Assert.IsFalse(vm.IsGpuAutoActive);
+        telemetry.Dispose();
+        await discovery;
+
+        Assert.AreEqual(2, hardware.StatusReads);
+        Assert.IsTrue(vm.IsGpuOptimusActive);
+        Assert.IsTrue(vm.IsIgpuOnlyTileEnabled);
+    }
+
+    [TestMethod]
+    public async Task StartupDiscoverySeparatesVerifiedFirmwareAutomaticFromUnconfirmedDds()
+    {
+        var hardware = new StartupDds(biosDiscrete: false, disabled: false)
+        {
+            TransientStatusReads = int.MaxValue
+        };
+        var vm = CreateDdsViewModel(hardware);
+        typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, null);
+
+        await vm.RefreshGpuCapabilitiesAsync();
+
+        Assert.IsFalse(vm.IsGpuAutoActive);
+        Assert.AreEqual("—", vm.GpuMuxModeName);
+        Assert.IsFalse(vm.IsGpuDetectionPending);
+
+        hardware.DdsAvailable = false;
+        await vm.RefreshGpuCapabilitiesAsync();
+
+        Assert.IsTrue(vm.IsGpuAutoActive);
+        Assert.AreEqual("Automatic", vm.GpuMuxModeName);
+    }
+
+    private sealed class StartupDds(bool biosDiscrete, bool disabled) : MockHardwareService, IHardwareService
+    {
+        public int StatusReads, WakeChecks, TransientStatusReads;
+        public bool DdsAvailable = true;
+        public new bool IsDdsAvailable => DdsAvailable;
+        public new bool IsBiosDiscreteGpuActive => biosDiscrete;
+        public bool? ReadNvidiaDisplayDisabled() => disabled;
+        public new bool IsNvidiaGpuAwake() { WakeChecks++; return false; }
+        public new DdsStatus? GetDdsStatus() => ++StatusReads <= TransientStatusReads
+            ? null
+            : new(true, false, DdsActiveMux.Optimus, 0, 0);
+    }
+
+    [TestMethod]
     public async Task FailedBackgroundStatusReadPreservesSelectionWithoutWriting()
     {
         var hardware = new UnavailableDds();
         var vm = CreateDdsViewModel(hardware);
+        typeof(MainViewModel).GetField("_lastDdsStatus", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, new DdsStatus(true, true, DdsActiveMux.Optimus, 0, 0));
         await vm.RefreshDisplayAndDdsStateAsync();
         Assert.AreEqual(1, hardware.Reads);
         Assert.AreEqual(0, hardware.SupportReads);
