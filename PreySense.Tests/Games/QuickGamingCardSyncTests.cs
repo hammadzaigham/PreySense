@@ -408,7 +408,11 @@ public class QuickGamingCardSyncTests
     {
         RunIsolatedSta(nameof(PortraitGameCard_ConfigureAndFavoriteDoNotTriggerLaunch), () =>
         {
-            var card = new PortraitGameCard { AutomationPrefix = "Games" };
+            var card = new PortraitGameCard
+            {
+                AutomationPrefix = "Games",
+                DataContext = new GameCardItem(new GameProfile { Id = "cover", DisplayName = "A full game title" })
+            };
             int launches = 0, configures = 0, favorites = 0;
             card.LaunchRequested += (_, _) => launches++;
             card.ConfigureRequested += (_, _) => configures++;
@@ -417,6 +421,9 @@ public class QuickGamingCardSyncTests
             var configureBtn = (Button)card.FindName("ConfigureButton");
             var favoriteBtn = (Button)card.FindName("FavoriteButton");
             var coverBtn = (Button)card.FindName("CoverButton");
+            Assert.IsNull(configureBtn.ToolTip);
+            Assert.AreEqual("Games.Configure.cover", System.Windows.Automation.AutomationProperties.GetAutomationId(configureBtn));
+            Assert.AreEqual("A full game title", coverBtn.ToolTip as string);
 
             configureBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, configureBtn));
             Assert.AreEqual(1, configures);

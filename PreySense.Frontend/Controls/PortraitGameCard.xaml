@@ -4,6 +4,7 @@
              xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
              xmlns:services="clr-namespace:PreySense.Frontend.Services"
              x:Name="Card" MaxWidth="165"
+             UseLayoutRounding="True" SnapsToDevicePixels="True"
              AutomationProperties.Name="{Binding DisplayName}">
     <UserControl.Style>
         <Style TargetType="UserControl">
@@ -18,8 +19,7 @@
             </Style.Triggers>
         </Style>
     </UserControl.Style>
-    <controls:GameArtworkFrame IsPortrait="True" x:Name="ArtworkFrame" CornerRadius="10" SizeChanged="FrameSizeChanged"
-                               RenderTransformOrigin="0.5,0.5">
+    <controls:GameArtworkFrame IsPortrait="True" x:Name="ArtworkFrame" CornerRadius="10" SizeChanged="FrameSizeChanged">
         <controls:GameArtworkFrame.Style>
             <Style TargetType="controls:GameArtworkFrame">
                 <Setter Property="Background" Value="{DynamicResource CardBgBrush}"/>
@@ -30,11 +30,11 @@
                 </Style.Triggers>
             </Style>
         </controls:GameArtworkFrame.Style>
-        <controls:GameArtworkFrame.RenderTransform>
-            <ScaleTransform x:Name="CardScaleTransform" ScaleX="1" ScaleY="1"/>
-        </controls:GameArtworkFrame.RenderTransform>
         <Grid>
-            <Grid IsHitTestVisible="False" Background="#242629">
+            <Grid x:Name="ArtworkLayer" IsHitTestVisible="False" Background="#242629" RenderTransformOrigin="0.5,0.5">
+                <Grid.RenderTransform>
+                    <ScaleTransform x:Name="ArtworkScaleTransform"/>
+                </Grid.RenderTransform>
                 <controls:ThemedIcon Data="{StaticResource Lucide.Gamepad2}" Width="32" Height="32"
                                      HorizontalAlignment="Center" VerticalAlignment="Center"
                                      Foreground="White" Opacity="0.46">
@@ -93,14 +93,15 @@
                            VerticalAlignment="Bottom" Margin="12,0,12,12" TextAlignment="Left"
                            FontFamily="Segoe UI Variable Display, Segoe UI"
                            Foreground="White" FontSize="16" FontWeight="SemiBold"
+                           TextOptions.TextFormattingMode="Display" TextOptions.TextRenderingMode="Auto"
+                           TextOptions.TextHintingMode="Fixed"
                            LineStackingStrategy="BlockLineHeight" LineHeight="20" MaxHeight="40"
                            TextTrimming="CharacterEllipsis" TextWrapping="Wrap"
                            IsHitTestVisible="False"/>
                 <Button x:Name="ConfigureButton" Width="30" Height="30" Padding="0"
                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10"
                         Click="ConfigureClicked"
-                        AutomationProperties.Name="{services:Translate Configure}"
-                        ToolTip="{services:Translate Configure}">
+                        AutomationProperties.Name="{services:Translate Configure}">
                     <Button.Style>
                         <Style TargetType="Button" BasedOn="{StaticResource OriginalRButtonActionStyle}">
                             <Setter Property="Background" Value="#AD181818"/>

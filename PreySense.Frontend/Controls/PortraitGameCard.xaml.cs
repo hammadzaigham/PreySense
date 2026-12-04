@@ -45,19 +45,19 @@ public partial class PortraitGameCard : UserControl
 
     private void UpdateCardScale()
     {
-        if (IsPreview || CardScaleTransform is null) return;
+        if (IsPreview || ArtworkScaleTransform is null) return;
         double target = _isPressed ? 0.98 : (IsMouseOver ? 1.025 : 1.0);
         if (!Motion.IsAllowed(this))
         {
-            CardScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-            CardScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-            CardScaleTransform.ScaleX = target;
-            CardScaleTransform.ScaleY = target;
+            ArtworkScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+            ArtworkScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+            ArtworkScaleTransform.ScaleX = target;
+            ArtworkScaleTransform.ScaleY = target;
             return;
         }
         var animation = new DoubleAnimation(target, _isPressed ? Motion.Press : Motion.Hover) { EasingFunction = Motion.EaseOut };
-        CardScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, animation, HandoffBehavior.SnapshotAndReplace);
-        CardScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, animation, HandoffBehavior.SnapshotAndReplace);
+        ArtworkScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, animation, HandoffBehavior.SnapshotAndReplace);
+        ArtworkScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, animation, HandoffBehavior.SnapshotAndReplace);
     }
 
     private void CoverToolTipOpening(object sender, ToolTipEventArgs e)
@@ -70,7 +70,8 @@ public partial class PortraitGameCard : UserControl
 
         var title = new FormattedText(CardTitle.Text, CultureInfo.CurrentUICulture, CardTitle.FlowDirection,
             new Typeface(CardTitle.FontFamily, CardTitle.FontStyle, CardTitle.FontWeight, CardTitle.FontStretch),
-            CardTitle.FontSize, Brushes.White, VisualTreeHelper.GetDpi(CardTitle).PixelsPerDip)
+            CardTitle.FontSize, Brushes.White, null, TextOptions.GetTextFormattingMode(CardTitle),
+            VisualTreeHelper.GetDpi(CardTitle).PixelsPerDip)
         {
             MaxTextWidth = CardTitle.ActualWidth,
             LineHeight = CardTitle.LineHeight,
