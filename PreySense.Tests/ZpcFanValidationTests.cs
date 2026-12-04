@@ -25,6 +25,68 @@ public sealed class ZpcFanValidationTests
     }
 
     [TestMethod]
+    [DataRow("external-before")]
+    [DataRow("incoherent")]
+    [DataRow("external-beyond-prefix")]
+    [DataRow("failed-after-own-write")]
+    public void RpmTableOwnership_RestoresOnlyItsOwnAttemptedPrefix(string scenario)
+    {
+        var baseline = new ZpcFanProbeTransaction.Snapshot(0x05, 0, 0, 2, GetTurboBaseline132());
+        byte[] candidate = (byte[])baseline.Snapshot132.Clone();
+        candidate[18] = 0x98;
+        candidate[31] += 10;
+        Assert.IsTrue(ZpcFanProbeTransaction.TryPlanRpmTable(baseline, candidate, out var plan, out string? error), error);
+        Assert.IsNotNull(plan);
+
+        byte[] current = (byte[])(scenario == "external-before" ? candidate : baseline.Snapshot132).Clone();
+        int reads = 0;
+        int variant = 0;
+        var restoredAddresses = new List<ushort>();
+        var result = ZpcFanProbeTransaction.ValidateRpmTableOwnership(plan, Read, Apply, Restore);
+
+        Assert.IsFalse(result.ApplyVerified);
+        bool ownedWrite = scenario == "failed-after-own-write";
+        Assert.AreEqual(ownedWrite, result.RestoreVerified);
+        Assert.AreEqual((scenario is "external-beyond-prefix" or "failed-after-own-write") ? 1 : 0,
+            result.WritesAttempted);
+        if (ownedWrite)
+        {
+            CollectionAssert.AreEqual(new ushort[] { 0x081F }, restoredAddresses);
+            CollectionAssert.AreEqual(baseline.Snapshot132, current);
+        }
+        else
+        {
+            Assert.IsEmpty(restoredAddresses);
+        }
+        if (scenario is "external-before" or "external-beyond-prefix")
+            CollectionAssert.AreEqual(candidate, current);
+
+        ZpcFanProbeTransaction.Snapshot Read()
+        {
+            if (++reads == 2 && scenario == "incoherent")
+                variant = 1;
+            return new(0x05, 0, variant, 2, current);
+        }
+
+        bool Apply(ZpcFanProbeTransaction.RpmTableByteStep step, ZpcFanProbeTransaction.Snapshot expected)
+        {
+            CollectionAssert.AreEqual(expected.Snapshot132, current);
+            current[step.Address - ZpcFanProbeTransaction.TableBaseAddress] = step.After;
+            if (scenario == "external-beyond-prefix")
+                candidate.CopyTo(current, 0);
+            return false;
+        }
+
+        bool Restore(ZpcFanProbeTransaction.RpmTableByteStep step, ZpcFanProbeTransaction.Snapshot expected)
+        {
+            CollectionAssert.AreEqual(expected.Snapshot132, current);
+            restoredAddresses.Add(step.Address);
+            current[step.Address - ZpcFanProbeTransaction.TableBaseAddress] = step.Before;
+            return true;
+        }
+    }
+
+    [TestMethod]
     [DataRow("success")]
     [DataRow("partial-write")]
     [DataRow("reload")]

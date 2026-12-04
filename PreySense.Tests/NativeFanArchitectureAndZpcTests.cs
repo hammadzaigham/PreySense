@@ -250,6 +250,29 @@ public sealed class NativeFanArchitectureAndZpcTests
     }
 
     [TestMethod]
+    public void ZpcFactoryCapture_IdentifiesOnlyTheObservedModeFromExactSnapshots()
+    {
+        var identity = new FanReferenceIdentity("Predator PH16-73", "V1.53", "1.05");
+        byte[] capture = ZpcFanTableCompiler.EncodeTable(ZpcFanReference.GetFactoryTable(1, 1), padToSnapshot132: true);
+        byte[] second = capture.ToArray();
+
+        Assert.IsTrue(ZpcFanReference.TryMatchFactoryCapture(0x06, 1, 1, capture, second, out var observed));
+        Assert.IsNotNull(observed);
+        Assert.AreEqual(1, observed.EcModeCode);
+        Assert.AreEqual(1, observed.VariantBit);
+        var resolved = FanReferenceResolver.Resolve(identity, observedFactoryTable: observed);
+        Assert.IsFalse(resolved.HasVerifiedReference);
+        Assert.AreEqual(true, resolved.TryGetReadOnlyPreview(0x06)?.IsModeMappingVerified);
+        Assert.AreEqual(false, resolved.TryGetReadOnlyPreview(0x04)?.IsModeMappingVerified);
+        Assert.IsFalse(ZpcFanReference.TryMatchFactoryCapture(0x05, 1, 1, capture, second, out _));
+        Assert.IsFalse(ZpcFanReference.TryMatchFactoryCapture(0x06, 1, 0, capture, second, out _));
+
+        second[^1] ^= 1;
+        Assert.IsFalse(ZpcFanReference.TryMatchFactoryCapture(0x06, 1, 1, capture, second, out _));
+        Assert.IsFalse(ZpcFanReference.TryMatchFactoryCapture(0x06, 1, 1, second, second, out _));
+    }
+
+    [TestMethod]
     public void ZpcFanReference_DecodesSeparateCpuAndGpuStageRegisters()
     {
         Assert.IsTrue(ZpcFanReference.TryDecodeFanStages(3, 7, out var stages));

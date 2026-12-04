@@ -64,6 +64,25 @@ public static class ZpcFanReference
         return true;
     }
 
+    /// <summary>Identifies the observed mode by matching both complete reads against the selected ROM table.</summary>
+    public static bool TryMatchFactoryCapture(byte wmiMode, byte fanm, int variantBit,
+        ReadOnlySpan<byte> first, ReadOnlySpan<byte> second, out FactoryFanTable? table)
+    {
+        table = null;
+        if (wmiMode is not (0x00 or 0x01 or 0x04 or 0x05 or 0x06) ||
+            fanm > 4 || variantBit is < 0 or > 1 ||
+            (TryGetVerifiedFanmForWmiMode(wmiMode, out byte knownFanm) && fanm != knownFanm) ||
+            first.Length != SnapshotSizeBytes || !first.SequenceEqual(second))
+            return false;
+
+        var expected = GetFactoryTable(fanm, variantBit);
+        if (!first.SequenceEqual(ZpcFanTableCompiler.EncodeTable(expected, padToSnapshot132: true)))
+            return false;
+
+        table = expected.ToFactoryFanTable(FanReferenceResolver.FormatWmiModeName(wmiMode), wmiMode, variantBit, fanm);
+        return true;
+    }
+
     /// <summary>Resolve the ROM slot from the ZPC loader inputs, not the WMI performance mode.</summary>
     public static int GetFactorySlot(byte fanm, int variantBit)
     {

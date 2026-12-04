@@ -432,7 +432,11 @@ namespace PreySense.Frontend.Services
             if (backend is null || !backend.IsInitialized)
                 return false;
 
-            if (PreySense.Mode.CompassFanReference.Matches(_wmi.GetSystemIdentity()))
+            var identity = _wmi.GetSystemIdentity();
+            if (ZpcFanReference.Matches(identity))
+                return TryReadZpcFactoryCapture(wmiMode, backend, out table, out sourceDetail);
+
+            if (PreySense.Mode.CompassFanReference.Matches(identity))
             {
                 if (!PreySense.Mode.CompassFanController.TryReadCoherentSnapshot(backend, wmiMode, out var snap, out sourceDetail) ||
                     snap is null)
@@ -502,6 +506,47 @@ namespace PreySense.Frontend.Services
             sourceDetail = "EC XRAM[0x0800..0x0883] did not stabilize for the requested mode.";
             return false;
         }
+        private bool TryReadZpcFactoryCapture(byte wmiMode, PreySense.Core.Hardware.PreySenseDriverBackend backend,
+            out FactoryFanTable? table, out string? sourceDetail)
+        {
+            table = null;
+            sourceDetail = null;
+            if (!backend.TryReadIteEcChipId(out ushort chipId, out _, out _) || chipId != 0x5570)
+            {
+                sourceDetail = "ZPC factory preview requires ITE 0x5570.";
+                return false;
+            }
+
+            byte[] first = new byte[ZpcFanReference.SnapshotSizeBytes];
+            byte[] second = new byte[ZpcFanReference.SnapshotSizeBytes];
+            if (!ReadSelectors(out byte fanm, out int variant) ||
+                !backend.TryReadIteEcXramBytes(ZpcFanProbeTransaction.TableBaseAddress, first, out _) ||
+                !backend.TryReadIteEcXramBytes(ZpcFanProbeTransaction.TableBaseAddress, second, out _) ||
+                !ReadSelectors(out byte fanmAfter, out int variantAfter) ||
+                fanm != fanmAfter || variant != variantAfter ||
+                !ZpcFanReference.TryMatchFactoryCapture(wmiMode, fanm, variant, first, second, out table))
+            {
+                sourceDetail = $"ZPC EC snapshot did not match a stable factory table for WMI mode 0x{wmiMode:X2}.";
+                return false;
+            }
+
+            sourceDetail = $"Direct EC XRAM 0x0800..0x0883 (ZPC FANM {fanm}, variant {variant}).";
+            return true;
+
+            bool ReadSelectors(out byte selector, out int variantBit)
+            {
+                selector = 0;
+                variantBit = 0;
+                if (!TryGetPowerMode(out byte observedMode) || observedMode != wmiMode ||
+                    !backend.TryReadIteEcXramByte(ZpcFanProbeTransaction.FanmAddress, out selector, out _) ||
+                    !backend.TryReadIteEcXramByte(ZpcFanReference.VariantSelectorAddress, out byte raw, out _))
+                    return false;
+
+                variantBit = raw & 1;
+                return true;
+            }
+        }
+
         public bool TryReadEcFanTableVariant(out int variantBit, out string? sourceDetail)
         {
             variantBit = 0;

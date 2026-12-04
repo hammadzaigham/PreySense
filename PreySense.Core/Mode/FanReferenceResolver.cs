@@ -197,7 +197,8 @@ public static class FanReferenceResolver
         int? measuredCpuMaxRpm = null,
         int? measuredGpuMaxRpm = null,
         int? directEcVariantBit = null,
-        string? directEcDetail = null)
+        string? directEcDetail = null,
+        FactoryFanTable? observedFactoryTable = null)
     {
         if (identity is null || string.IsNullOrWhiteSpace(identity.Model))
             return Unsupported(identity);
@@ -235,7 +236,7 @@ public static class FanReferenceResolver
         }
 
         if (ZpcFanReference.Matches(identity))
-            return ResolvePh1673Preview(identity, directEcVariantBit, directEcDetail);
+            return ResolvePh1673Preview(identity, directEcVariantBit, directEcDetail, observedFactoryTable);
 
         if (CompassFanReference.Matches(identity))
             return ResolveCompass(identity);
@@ -281,8 +282,12 @@ public static class FanReferenceResolver
     private static FanReferenceResolution ResolvePh1673Preview(
         FanReferenceIdentity identity,
         int? directEcVariantBit,
-        string? directEcDetail)
+        string? directEcDetail,
+        FactoryFanTable? observedFactoryTable)
     {
+        if (observedFactoryTable?.Layout != NativeFanTableLayout.Emira)
+            observedFactoryTable = null;
+        directEcVariantBit = observedFactoryTable?.VariantBit ?? directEcVariantBit;
         bool hasDirectVariant = directEcVariantBit is 0 or 1;
         int variantBit = hasDirectVariant ? directEcVariantBit!.Value : 0;
         var variantSource = hasDirectVariant
@@ -302,14 +307,20 @@ public static class FanReferenceResolver
             hasReadOnlyPreview: true,
             supportsDirectEcVariantSelector: true,
             layout: NativeFanTableLayout.Emira,
-            previewProvider: mode => BuildPh1673PreviewCurve(mode, variantBit));
+            previewProvider: mode => BuildPh1673PreviewCurve(mode, variantBit, observedFactoryTable));
     }
 
-    private static FactoryFanPreviewCurve BuildPh1673PreviewCurve(byte wmiMode, int variantBit)
+    private static FactoryFanPreviewCurve BuildPh1673PreviewCurve(
+        byte wmiMode, int variantBit, FactoryFanTable? observedFactoryTable)
     {
         string modeName = FormatWmiModeName(wmiMode);
-        if (ZpcFanReference.TryGetVerifiedFactoryTable(wmiMode, variantBit, out var zpcTable, out byte fanm) &&
-            zpcTable is not null)
+        ZpcFanReference.TryGetVerifiedFactoryTable(wmiMode, variantBit, out var zpcTable, out byte fanm);
+        if (observedFactoryTable?.WmiMode == wmiMode)
+        {
+            fanm = (byte)observedFactoryTable.EcModeCode;
+            zpcTable = ZpcFanReference.GetFactoryTable(fanm, variantBit);
+        }
+        if (zpcTable is not null)
         {
             var cpu = zpcTable.GetRisingCurve(gpu: false);
             var gpu = zpcTable.GetRisingCurve(gpu: true);
@@ -347,7 +358,7 @@ public static class FanReferenceResolver
             ZpcTable: null);
     }
 
-    private static string FormatWmiModeName(byte wmiMode) => wmiMode switch
+    internal static string FormatWmiModeName(byte wmiMode) => wmiMode switch
     {
         0x00 => "Quiet",
         0x01 => "Balanced",

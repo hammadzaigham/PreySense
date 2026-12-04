@@ -45,6 +45,14 @@ public sealed record FanControlDiagnostics(
     /// <summary>User-facing Firmware table backend (persisted as NativeEc).</summary>
     public bool FirmwareTableSupported => NativeFanTableSupported;
     public bool ZeroRpmSupported { get; init; }
+    public bool FactoryCpuLeadInZero { get; init; }
+    public bool FactoryGpuLeadInZero { get; init; }
+    public bool NativeCpuZeroRpm { get; init; }
+    public bool NativeGpuZeroRpm { get; init; }
+    public bool SoftwareCpuZeroRpm { get; init; }
+    public bool SoftwareGpuZeroRpm { get; init; }
+    public int? QualifiedNonZeroCpuFloorRpm { get; init; }
+    public int? QualifiedNonZeroGpuFloorRpm { get; init; }
     public bool BelowFactorySupported { get; init; }
     public bool AbsoluteRpmSupported { get; init; }
     public bool HybridAbsoluteSoftwareSupported { get; init; }

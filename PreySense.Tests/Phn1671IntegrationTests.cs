@@ -173,6 +173,16 @@ public class Phn1671IntegrationTests
             Assert.IsTrue(caps.NativeTableSoftwareSupported);
             Assert.IsFalse(caps.HybridAbsoluteSoftwareSupported);
             Assert.IsFalse(caps.ZeroRpmSupported);
+            Assert.IsTrue(caps.HasFactoryLeadInZero(gpu: false));
+            Assert.IsFalse(caps.HasFactoryLeadInZero(gpu: true));
+            Assert.IsFalse(caps.SupportsNativeZeroRpm(gpu: false));
+            Assert.IsFalse(caps.SupportsNativeZeroRpm(gpu: true));
+            Assert.IsFalse(caps.SupportsSoftwareZeroRpm(gpu: false));
+            Assert.IsFalse(caps.SupportsSoftwareZeroRpm(gpu: true));
+            Assert.AreEqual(1750, caps.SelectableNativeMinRpm(gpu: false));
+            Assert.AreEqual(1750, caps.SelectableNativeMinRpm(gpu: true));
+            Assert.IsNull(caps.MinContinuousCpuRpm);
+            Assert.IsNull(caps.MinContinuousGpuRpm);
             Assert.AreEqual(1750, caps.SelectableMinRpm(gpu: false));
             Assert.AreEqual(1750, caps.SelectableMinRpm(gpu: true));
             Assert.AreEqual(6436, caps.SelectableMaxRpm(gpu: false));

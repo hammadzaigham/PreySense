@@ -92,12 +92,22 @@ public partial class MainViewModel
                 directVariant = ecBit;
                 directDetail = ecDetail;
             }
+            FactoryFanTable? observedFactoryTable = null;
+            if (ZpcFanReference.Matches(identity) &&
+                _hw.TryGetPowerMode(out byte previewMode) &&
+                _hw.TryReadLiveEcFanTable(previewMode, directVariant ?? 0, out var previewTable, out string? previewDetail))
+            {
+                observedFactoryTable = previewTable;
+                directDetail = previewDetail;
+            }
+
             var resolved = FanReferenceResolver.Resolve(
                 identity,
                 calibration?.CpuMeasuredMaxRpm,
                 calibration?.GpuMeasuredMaxRpm,
                 directVariant,
-                directDetail);
+                directDetail,
+                observedFactoryTable);
             _ = SupportsFanBoostSliders;
             bool coolSupported = _hw.IsCoolBoostSupported;
             bool coolEnabled = coolSupported
@@ -273,6 +283,14 @@ public partial class MainViewModel
                 CoolBoostEnabled = _coolBoostSupported ? _coolBoostEnabled : null,
                 NativeFanTableSupported = _hw.IsNativeFanTableSupported,
                 ZeroRpmSupported = caps?.ZeroRpmSupported == true,
+                FactoryCpuLeadInZero = caps?.FactoryCpuLeadInZero == true || resolved.Layout == NativeFanTableLayout.Emira,
+                FactoryGpuLeadInZero = caps?.FactoryGpuLeadInZero == true || resolved.Layout == NativeFanTableLayout.Emira,
+                NativeCpuZeroRpm = caps?.NativeCpuZeroRpm == true,
+                NativeGpuZeroRpm = caps?.NativeGpuZeroRpm == true,
+                SoftwareCpuZeroRpm = caps?.SoftwareCpuZeroRpm == true,
+                SoftwareGpuZeroRpm = caps?.SoftwareGpuZeroRpm == true,
+                QualifiedNonZeroCpuFloorRpm = caps?.QualifiedNonZeroCpuFloorRpm,
+                QualifiedNonZeroGpuFloorRpm = caps?.QualifiedNonZeroGpuFloorRpm,
                 BelowFactorySupported = caps?.BelowFactorySupported == true,
                 AbsoluteRpmSupported = caps?.AbsoluteRpmSupported == true,
                 HybridAbsoluteSoftwareSupported = caps?.HybridAbsoluteSoftwareSupported == true && IsSoftwareHybridAbsoluteSupported,

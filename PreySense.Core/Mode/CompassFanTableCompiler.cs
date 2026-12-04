@@ -76,15 +76,13 @@ public static class CompassFanTableCompiler
                 failureReason = $"Stage {i} GPU falling threshold ({s.GpuFall}°C) exceeds rising threshold ({s.GpuRise}°C).";
                 return false;
             }
-            // The factory CPU lead-in is the only qualified zero target.
-            bool factoryCpuLeadIn = i == 0 && s.CpuTargetRpm == CompassFanReference.MinFactoryCpuRpm;
-            if (!factoryCpuLeadIn &&
-                s.CpuTargetRpm is < CompassFanReference.MinNonZeroFactoryCpuRpm or > CompassFanReference.MaxDefensibleCpuRpm)
+            var capabilities = FanHardwareCapabilities.Phn1671Ec105;
+            if (!capabilities.IsNativeTargetRpmQualified(i, s.CpuTargetRpm, gpu: false))
             {
                 failureReason = $"Stage {i} CPU target ({s.CpuTargetRpm} RPM) is outside {CompassFanReference.MinNonZeroFactoryCpuRpm}–{CompassFanReference.MaxDefensibleCpuRpm} RPM. Only the factory CPU lead-in can use 0 RPM.";
                 return false;
             }
-            if (s.GpuTargetRpm is < CompassFanReference.MinFactoryGpuRpm or > CompassFanReference.MaxDefensibleGpuRpm)
+            if (!capabilities.IsNativeTargetRpmQualified(i, s.GpuTargetRpm, gpu: true))
             {
                 failureReason = $"Stage {i} GPU target ({s.GpuTargetRpm} RPM) is outside {CompassFanReference.MinFactoryGpuRpm}–{CompassFanReference.MaxDefensibleGpuRpm} RPM.";
                 return false;

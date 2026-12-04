@@ -188,10 +188,11 @@ public partial class NativeEcStageEditorWindow : Window
     private int NormalStageMinimumRpm(int index, bool gpu)
     {
         if (!ReferenceEquals(_layout, NativeFanTableLayout.Compass))
-            return _authority?.SelectableMinRpm(gpu) ?? 0;
-        // The factory CPU lead-in is the only qualified exception to the ZGRJ RPM floor.
-        if (gpu) return CompassFanReference.MinFactoryGpuRpm;
-        return index == 0 ? CompassFanReference.MinFactoryCpuRpm : CompassFanReference.MinNonZeroFactoryCpuRpm;
+            return _authority?.SelectableNativeMinRpm(gpu) ?? 0;
+        var capabilities = FanHardwareCapabilities.Phn1671Ec105;
+        return index == 0 && capabilities.HasFactoryLeadInZero(gpu)
+            ? 0
+            : capabilities.SelectableNativeMinRpm(gpu);
     }
 
     private void ClampNormalStagesToTerminalCeiling()
@@ -291,7 +292,7 @@ public partial class NativeEcStageEditorWindow : Window
         {
             int rpm = (int)Math.Round(NativeCpuRpmRow.Value);
             if (ReferenceEquals(_layout, NativeFanTableLayout.Compass) && rpm > 0)
-                rpm = Math.Max(rpm, CompassFanReference.MinNonZeroFactoryCpuRpm);
+                rpm = Math.Max(rpm, FanHardwareCapabilities.Phn1671Ec105.QualifiedNonZeroFloorRpm(gpu: false));
             s.CpuTargetRpm = permissions.IsTerminalCustomCeiling && _factory is not null
                 ? Math.Clamp(rpm, NativeEcFanTableController.MinSafeCustomCeilingRpm, _factory.MaxCpuRpm)
                 : Math.Clamp(rpm, NormalStageMinimumRpm(idx, gpu: false), normalMaxCpu);

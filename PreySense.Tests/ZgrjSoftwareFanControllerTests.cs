@@ -281,7 +281,7 @@ public class ZgrjSoftwareFanControllerTests
             new[] { 0, 1850, 1980, 2350, 2550, 3600 },
             phn16sProfile.GpuPoints.Select(p => p.TargetRpm!.Value).ToArray());
 
-        // ZGRJ respects MinContinuousCpuRpm/GpuRpm = 1750 (ZeroRpmSupported = false) across all modes.
+        // ZGRJ uses the qualified 1750 RPM selectable floor across all modes.
         var phn1671Identity = new FanReferenceIdentity("Predator PHN16-71", "V1.20", "1.05");
         var zgrjResolver = FanReferenceResolver.Resolve(phn1671Identity);
         foreach (byte mode in new byte[] { 0x00, 0x01, 0x04, 0x05, 0x06 })

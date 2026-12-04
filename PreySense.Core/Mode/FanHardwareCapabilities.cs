@@ -20,9 +20,9 @@ public sealed record FanHardwareCapabilities
         EcVersion = Phn1671EcVersion,
         MaxCpuRpm = CompassFanReference.MaxDefensibleCpuRpm,
         MaxGpuRpm = CompassFanReference.MaxDefensibleGpuRpm,
-        MinContinuousCpuRpm = CompassFanReference.MinNonZeroFactoryCpuRpm,
-        MinContinuousGpuRpm = CompassFanReference.MinFactoryGpuRpm,
-        ZeroRpmSupported = false,
+        QualifiedNonZeroCpuFloorRpm = CompassFanReference.MinNonZeroFactoryCpuRpm,
+        QualifiedNonZeroGpuFloorRpm = CompassFanReference.MinFactoryGpuRpm,
+        FactoryCpuLeadInZero = true,
         BelowFactorySupported = true,
         AbsoluteRpmSupported = true,
         HybridAbsoluteSoftwareSupported = false,
@@ -44,7 +44,12 @@ public sealed record FanHardwareCapabilities
         MaxGpuRpm = 6400,
         MinContinuousCpuRpm = 1980,
         MinContinuousGpuRpm = 1330,
-        ZeroRpmSupported = true,
+        FactoryCpuLeadInZero = true,
+        FactoryGpuLeadInZero = true,
+        NativeCpuZeroRpm = true,
+        NativeGpuZeroRpm = true,
+        SoftwareCpuZeroRpm = true,
+        SoftwareGpuZeroRpm = true,
         BelowFactorySupported = true,
         AbsoluteRpmSupported = true,
         HybridAbsoluteSoftwareSupported = true,
@@ -67,7 +72,15 @@ public sealed record FanHardwareCapabilities
     public int MaxGpuRpm { get; init; }
     public int? MinContinuousCpuRpm { get; init; }
     public int? MinContinuousGpuRpm { get; init; }
-    public bool ZeroRpmSupported { get; init; }
+    public bool FactoryCpuLeadInZero { get; init; }
+    public bool FactoryGpuLeadInZero { get; init; }
+    public bool NativeCpuZeroRpm { get; init; }
+    public bool NativeGpuZeroRpm { get; init; }
+    public bool SoftwareCpuZeroRpm { get; init; }
+    public bool SoftwareGpuZeroRpm { get; init; }
+    public int QualifiedNonZeroCpuFloorRpm { get; init; }
+    public int QualifiedNonZeroGpuFloorRpm { get; init; }
+    public bool ZeroRpmSupported => SoftwareCpuZeroRpm && SoftwareGpuZeroRpm;
     public bool BelowFactorySupported { get; init; }
     public bool AbsoluteRpmSupported { get; init; }
     public bool HybridAbsoluteSoftwareSupported { get; init; }
@@ -104,12 +117,23 @@ public sealed record FanHardwareCapabilities
         return null;
     }
 
-    /// <summary>
-    /// Selectable RPM floor for editors: 0 when zero-RPM is verified; otherwise documented min continuous.
-    /// Does not invent factory-curve floors.
-    /// </summary>
-    public int SelectableMinRpm(bool gpu) =>
-        ZeroRpmSupported ? 0 : (gpu ? MinContinuousGpuRpm : MinContinuousCpuRpm) ?? 0;
+    public bool HasFactoryLeadInZero(bool gpu) => gpu ? FactoryGpuLeadInZero : FactoryCpuLeadInZero;
+    public bool SupportsNativeZeroRpm(bool gpu) => gpu ? NativeGpuZeroRpm : NativeCpuZeroRpm;
+    public bool SupportsSoftwareZeroRpm(bool gpu) => gpu ? SoftwareGpuZeroRpm : SoftwareCpuZeroRpm;
+    public int QualifiedNonZeroFloorRpm(bool gpu) => gpu ? QualifiedNonZeroGpuFloorRpm : QualifiedNonZeroCpuFloorRpm;
+
+    public int SelectableNativeMinRpm(bool gpu) =>
+        SupportsNativeZeroRpm(gpu) ? 0 : QualifiedNonZeroFloorRpm(gpu);
+
+    public int SelectableSoftwareMinRpm(bool gpu) =>
+        SupportsSoftwareZeroRpm(gpu) ? 0 : QualifiedNonZeroFloorRpm(gpu);
+
+    public int SelectableMinRpm(bool gpu) => SelectableSoftwareMinRpm(gpu);
+
+    public bool IsNativeTargetRpmQualified(int stage, int rpm, bool gpu) =>
+        rpm == 0
+            ? SupportsNativeZeroRpm(gpu) || (stage == 0 && HasFactoryLeadInZero(gpu))
+            : rpm >= QualifiedNonZeroFloorRpm(gpu) && rpm <= SelectableMaxRpm(gpu);
 
     public FanHardwareCapabilities ForFactoryTable(FactoryFanTable table)
     {

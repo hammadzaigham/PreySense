@@ -143,9 +143,9 @@ public sealed class ZgrjSoftwareFanController
         ArgumentNullException.ThrowIfNull(follower);
         ArgumentNullException.ThrowIfNull(capabilities);
 
-        int minCpu = capabilities.SelectableMinRpm(gpu: false);
+        int minCpu = capabilities.SelectableSoftwareMinRpm(gpu: false);
         int maxCpu = capabilities.SelectableMaxRpm(gpu: false);
-        int minGpu = capabilities.SelectableMinRpm(gpu: true);
+        int minGpu = capabilities.SelectableSoftwareMinRpm(gpu: true);
         int maxGpu = capabilities.SelectableMaxRpm(gpu: true);
 
         var (cpuRpm, gpuRpm, stage) = follower.EvaluateAbsoluteRpmProfile(

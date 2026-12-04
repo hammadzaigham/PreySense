@@ -27,7 +27,9 @@ public readonly record struct FanControlAuthority(
     /// </summary>
     public bool RestrictToFactoryEnvelope => !HasCompleteControl;
 
+    private FanHardwareCapabilities? Capabilities { get; init; }
     public int SelectableMinRpm(bool gpu) => gpu ? SelectableMinGpuRpm : SelectableMinCpuRpm;
+    public int SelectableNativeMinRpm(bool gpu) => Capabilities?.SelectableNativeMinRpm(gpu) ?? 0;
     public int SelectableMaxRpm(bool gpu) => gpu ? SelectableMaxGpuRpm : SelectableMaxCpuRpm;
 
     public static FanControlAuthority None { get; } = new(
@@ -66,7 +68,8 @@ public readonly record struct FanControlAuthority(
             MinContinuousGpuRpm: caps.MinContinuousGpuRpm,
             Source: string.IsNullOrWhiteSpace(caps.Model)
                 ? "Verified capabilities"
-                : $"{caps.Model} EC {caps.EcVersion}");
+                : $"{caps.Model} EC {caps.EcVersion}")
+        { Capabilities = caps };
     }
 
     public static FanControlAuthority Resolve(FanReferenceIdentity? identity, FactoryFanTable? table = null)

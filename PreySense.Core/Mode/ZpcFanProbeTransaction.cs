@@ -967,14 +967,66 @@ public static class ZpcFanProbeTransaction
         }
     }
 
+    public sealed record RpmTableValidationResult(bool ApplyVerified, bool RestoreVerified, int WritesAttempted);
+
+    /// <summary>Exercises acquisition, exact candidate verification and release through a simulated transport.</summary>
+    /// <remarks>The caller supplies a transport that compares both selectors and the whole expected table before writing.</remarks>
+    public static RpmTableValidationResult ValidateRpmTableOwnership(
+        RpmTablePlan plan,
+        Func<Snapshot?> read,
+        Func<RpmTableByteStep, Snapshot, bool> compareAndWrite,
+        Func<RpmTableByteStep, Snapshot, bool> compareAndRestore)
+    {
+        int attempted = 0;
+        bool applied;
+        bool restored = false;
+        try
+        {
+            applied = ApplyRpmTable(plan, ReadCoherent, (step, expected) =>
+            {
+                attempted++;
+                return compareAndWrite(step, expected);
+            });
+        }
+        finally
+        {
+            // A preflight refusal must not restore a recognized state that another owner supplied.
+            if (attempted > 0)
+                restored = RestoreRpmTable(plan, ReadCoherent, compareAndRestore, attempted);
+        }
+
+        return new(applied, restored, attempted);
+
+        Snapshot? ReadCoherent()
+        {
+            Snapshot? first = read();
+            if (first is null || first.Snapshot132.Length != SnapshotSizeBytes)
+                return null;
+
+            byte[] firstTable = first.Snapshot132.ToArray();
+            Snapshot? second = read();
+            return second is not null &&
+                second.WmiMode == first.WmiMode &&
+                second.Fanm == first.Fanm &&
+                second.VariantBit == first.VariantBit &&
+                second.Snapshot132.AsSpan().SequenceEqual(firstTable)
+                ? second with { Snapshot132 = firstTable }
+                : null;
+        }
+    }
+
     /// <summary>Restores a recognized prefix in reverse order and verifies each whole-table readback.</summary>
     /// <remarks>The transport must compare the full expected table and selectors immediately before each write.</remarks>
     public static bool RestoreRpmTable(RpmTablePlan plan, Func<Snapshot?> read,
-        Func<RpmTableByteStep, Snapshot, bool> compareAndRestore)
+        Func<RpmTableByteStep, Snapshot, bool> compareAndRestore) =>
+        RestoreRpmTable(plan, read, compareAndRestore, plan.StepCount);
+
+    private static bool RestoreRpmTable(RpmTablePlan plan, Func<Snapshot?> read,
+        Func<RpmTableByteStep, Snapshot, bool> compareAndRestore, int maxOwnedState)
     {
         Snapshot? current = read();
         int state = plan.MatchState(current);
-        if (state < 0)
+        if (state < 0 || state > maxOwnedState)
             return false;
 
         for (; state > 0; state--)

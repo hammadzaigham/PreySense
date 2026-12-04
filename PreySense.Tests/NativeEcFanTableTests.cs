@@ -432,6 +432,12 @@ public class NativeEcFanTableTests
     {
         var caps = FanHardwareCapabilities.Phn16s71Ec108;
         Assert.IsTrue(caps.ZeroRpmSupported);
+        Assert.IsTrue(caps.HasFactoryLeadInZero(gpu: false));
+        Assert.IsTrue(caps.HasFactoryLeadInZero(gpu: true));
+        Assert.IsTrue(caps.SupportsNativeZeroRpm(gpu: false));
+        Assert.IsTrue(caps.SupportsNativeZeroRpm(gpu: true));
+        Assert.IsTrue(caps.SupportsSoftwareZeroRpm(gpu: false));
+        Assert.IsTrue(caps.SupportsSoftwareZeroRpm(gpu: true));
         Assert.IsTrue(caps.BelowFactorySupported);
         Assert.IsTrue(caps.AbsoluteRpmSupported);
         Assert.IsTrue(caps.HasCompleteCustomControlAuthority);

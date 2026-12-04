@@ -140,10 +140,8 @@ public partial class FanCurveWindow
     private (int Cpu, int Gpu) NativeMinimumTargets(FactoryFanTable factory, NativeEcStageConfig entry)
     {
         var authority = VerifiedFanAuthority;
-        if (authority.HasCompleteControl && authority.ZeroRpmSupported)
-            return (0, 0);
         if (authority.BelowFactorySupported)
-            return (authority.SelectableMinCpuRpm, authority.SelectableMinGpuRpm);
+            return (authority.SelectableNativeMinRpm(gpu: false), authority.SelectableNativeMinRpm(gpu: true));
         return (factory.FactoryTargetRpm(factory.FindRisingStage(entry.CpuRiseC)),
             factory.FactoryTargetRpm(factory.FindRisingStage(entry.GpuRiseC, true), true));
     }

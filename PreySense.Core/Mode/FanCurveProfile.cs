@@ -238,7 +238,7 @@ public sealed class FanCurveProfile
 
         bool isCompassTable = factoryTable.Layout == NativeFanTableLayout.Compass;
         int minRpm = capabilities is not null
-            ? capabilities.SelectableMinRpm(gpu)
+            ? capabilities.SelectableSoftwareMinRpm(gpu)
             : isCompassTable
                 ? (gpu ? CompassFanReference.MinFactoryGpuRpm : CompassFanReference.MinNonZeroFactoryCpuRpm)
                 : 0;
