@@ -158,6 +158,86 @@ public sealed class ZpcFirmwareFanControllerTests
     }
 
     [TestMethod]
+    public void FirmwareLeadIn_AsymmetricCpuKeepsSharedCounterAndFilterOnOriginalRows()
+    {
+        var reference = ZpcFanReference.GetFactoryTable(1, 0);
+        var factory = reference.ToFactoryFanTable("Performance", 4, 0, 1);
+        var stages = FanCurveProfile.CreateDefaultNativeStages(factory).Take(10).ToArray();
+        stages[0].CpuTargetRpm = 1400;
+        stages[0].TransitionCounter = 11;
+        stages[0].FilterEnabled = false;
+        stages[1].TransitionCounter = 22;
+        stages[1].FilterEnabled = true;
+
+        Assert.IsTrue(ZpcFanTableCompiler.TryCompileStages(stages, reference, out var candidate,
+            out string? reason, padToSnapshot132: true), reason);
+        var live = ZpcFanReference.DecodeTable(candidate);
+        Assert.AreEqual(0, live.Stages[0].CpuTargetRpm);
+        Assert.AreEqual(1400, live.Stages[1].CpuTargetRpm);
+        Assert.AreEqual(reference.Stages[1].GpuTargetRpm, live.Stages[1].GpuTargetRpm);
+        Assert.AreEqual(11, live.Stages[0].TransitionCounterRaw, "CPU-only lead-in must not shift shared counters.");
+        Assert.AreEqual(0, live.Stages[0].FilterFlagRaw);
+        Assert.AreEqual(22, live.Stages[1].TransitionCounterRaw);
+        Assert.AreEqual(1, live.Stages[1].FilterFlagRaw);
+    }
+
+    [TestMethod]
+    public void FirmwareLeadIn_SimultaneousCpuGpuShiftsSharedCounterAndFilter()
+    {
+        var reference = ZpcFanReference.GetFactoryTable(1, 0);
+        var factory = reference.ToFactoryFanTable("Performance", 4, 0, 1);
+        var stages = FanCurveProfile.CreateDefaultNativeStages(factory).Take(10).ToArray();
+        stages[0].CpuTargetRpm = 1400;
+        stages[0].GpuTargetRpm = 1500;
+        stages[0].TransitionCounter = 17;
+        stages[0].FilterEnabled = false;
+        stages[1].TransitionCounter = 33;
+        stages[1].FilterEnabled = true;
+
+        Assert.IsTrue(ZpcFanTableCompiler.TryCompileStages(stages, reference, out var candidate,
+            out string? reason, padToSnapshot132: true), reason);
+        var live = ZpcFanReference.DecodeTable(candidate);
+        Assert.AreEqual(0, live.Stages[0].CpuTargetRpm);
+        Assert.AreEqual(0, live.Stages[0].GpuTargetRpm);
+        Assert.AreEqual(1400, live.Stages[1].CpuTargetRpm);
+        Assert.AreEqual(1500, live.Stages[1].GpuTargetRpm);
+        Assert.AreEqual(17, live.Stages[1].TransitionCounterRaw, "Simultaneous lead-in shifts shared counters with both fans.");
+        Assert.AreEqual(0, live.Stages[1].FilterFlagRaw);
+    }
+
+    [TestMethod]
+    public void FirmwareLeadIn_RejectsWhenFinalNormalTransitionIsOccupied()
+    {
+        var reference = ZpcFanReference.GetFactoryTable(1, 0);
+        var factory = reference.ToFactoryFanTable("Performance", 4, 0, 1);
+        var stages = FanCurveProfile.CreateDefaultNativeStages(factory).Take(10).ToArray();
+        stages[0].CpuTargetRpm = 1400;
+        stages[8].CpuRiseC = 90; // occupies the spare stage required for a CPU lead-in shift
+
+        Assert.IsFalse(ZpcFanTableCompiler.TryCompileStages(stages, reference, out _,
+            out string? reason, padToSnapshot132: true));
+        StringAssert.Contains(reason, "CPU lead-in needs one feedback stage");
+    }
+
+    [TestMethod]
+    public void FirmwareLeadIn_ExactFactoryRestorationAfterAsymmetricApply()
+    {
+        var fixture = new Fixture();
+        var reference = ZpcFanReference.GetFactoryTable(1, 0);
+        var factory = reference.ToFactoryFanTable("Performance", 4, 0, 1);
+        var stages = FanCurveProfile.CreateDefaultNativeStages(factory).Take(10).ToArray();
+        stages[0].GpuTargetRpm = 1600;
+        stages[0].TransitionCounter = 19;
+        stages[0].FilterEnabled = false;
+
+        Assert.IsTrue(ZpcFanTableCompiler.TryCompileStages(stages, reference, out var candidate,
+            out string? reason, padToSnapshot132: true), reason);
+        Assert.IsTrue(fixture.Controller.TryApply(0x04, candidate, out string detail), detail);
+        Assert.IsTrue(fixture.Controller.TryRestore(out detail), detail);
+        CollectionAssert.AreEqual(fixture.Factory, fixture.Live);
+    }
+
+    [TestMethod]
     public void SoftwareReplacement_BoundsFullSnapshotsAndWmiChecks()
     {
         var fixture = new Fixture(useFastReplacement: true);

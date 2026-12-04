@@ -338,7 +338,7 @@ public sealed record NativeFanTableLayout
             FilterFlag: NativeFieldAccess.Editable,
             IsTerminalCustomCeiling: false,
             IsReachableInNormalCooling: true,
-            Notes: "Nonzero lead-in targets enter the EC feedback path through stage 1."),
+            Notes: "Nonzero lead-in targets enter the EC feedback path through stage 1. Transition counters and filter flags are shared per physical record and shift with a simultaneous CPU+GPU lead-in only."),
         normalPermissions: new NativeStageFieldPermissions(
             Role: NativeStageRole.Normal,
             CpuRise: NativeFieldAccess.Editable,
@@ -351,7 +351,7 @@ public sealed record NativeFanTableLayout
             FilterFlag: NativeFieldAccess.Editable,
             IsTerminalCustomCeiling: false,
             IsReachableInNormalCooling: true,
-            Notes: "Separate CPU and GPU stage indices select independently adjustable RPM words."),
+            Notes: "Separate CPU and GPU stage indices select independently adjustable RPM words. Counters/filters stay with the physical row under asymmetric lead-in shifts."),
         terminalPermissions: new NativeStageFieldPermissions(
             Role: NativeStageRole.Terminal,
             CpuRise: NativeFieldAccess.Protected,

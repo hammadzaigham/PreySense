@@ -380,8 +380,7 @@ public static class ZpcFanTableCompiler
         }
 
         if (!TryValidateCompiledTable(buffer, baseline, out failureReason) ||
-            !TryMoveLeadInIntoFeedback(buffer, 2, 6, "CPU", out failureReason) ||
-            !TryMoveLeadInIntoFeedback(buffer, 4, 8, "GPU", out failureReason) ||
+            !TryMoveLeadInsIntoFeedback(buffer, out failureReason) ||
             !TryValidateCompiledTable(buffer, baseline, out failureReason))
             return false;
 
@@ -389,12 +388,34 @@ public static class ZpcFanTableCompiler
         return true;
     }
 
-    private static bool TryMoveLeadInIntoFeedback(byte[] table, int threshold, int rpm, string fan, out string? detail)
+    /// <summary>
+    /// Routes nonzero Stage 0 lead-in thresholds/RPM into normal feedback stages.
+    /// Transition counters and filter flags are shared per physical record: they shift only when
+    /// both fans move together. Asymmetric (CPU-only or GPU-only) lead-ins leave shared fields in
+    /// their original rows so the other fan's logical stages stay coherent in the Advanced Stage Editor.
+    /// </summary>
+    private static bool TryMoveLeadInsIntoFeedback(byte[] table, out string? detail)
     {
         detail = null;
-        if (BinaryPrimitives.ReadUInt16BigEndian(table.AsSpan(rpm)) == 0)
+        bool cpuMoves = BinaryPrimitives.ReadUInt16BigEndian(table.AsSpan(6)) != 0;
+        bool gpuMoves = BinaryPrimitives.ReadUInt16BigEndian(table.AsSpan(8)) != 0;
+        if (!cpuMoves && !gpuMoves)
             return true;
 
+        if (cpuMoves && !TryMoveLeadInFanFields(table, threshold: 2, rpm: 6, "CPU", out detail))
+            return false;
+        if (gpuMoves && !TryMoveLeadInFanFields(table, threshold: 4, rpm: 8, "GPU", out detail))
+            return false;
+
+        if (cpuMoves && gpuMoves)
+            ShiftSharedLeadInFields(table);
+
+        return true;
+    }
+
+    private static bool TryMoveLeadInFanFields(byte[] table, int threshold, int rpm, string fan, out string? detail)
+    {
+        detail = null;
         int lastNormal = WritableStageCount - 1;
         if (table[(lastNormal - 1) * RecordSize + threshold] != FactoryFanReference.DisabledTransitionCelsius)
         {
@@ -417,6 +438,18 @@ public static class ZpcFanTableCompiler
         table[(lastNormal * RecordSize) + threshold] = FactoryFanReference.DisabledTransitionCelsius;
         table[rpm] = table[rpm + 1] = 0;
         return true;
+    }
+
+    private static void ShiftSharedLeadInFields(byte[] table)
+    {
+        int lastNormal = WritableStageCount - 1;
+        for (int stage = lastNormal; stage >= 1; stage--)
+        {
+            int to = stage * RecordSize;
+            int from = to - RecordSize;
+            table[to + 1] = table[from + 1];   // transition counter
+            table[to + 10] = table[from + 10]; // filter flag
+        }
     }
 
     /// <summary>
