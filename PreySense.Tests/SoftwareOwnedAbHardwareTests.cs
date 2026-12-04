@@ -56,10 +56,16 @@ public class SoftwareOwnedAbHardwareTests
         int writeFails = 0;
         int? lastCpuDuty = null, lastGpuDuty = null;
 
-        async Task CaptureAsync(string phase, TimeSpan duration, bool load)
+        async Task CaptureAsync(string phase, TimeSpan duration, bool load, bool gaming = false)
         {
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(TestContext.CancellationToken);
-            Task? burn = load ? Task.Run(() => Burn(duration, cts.Token), CancellationToken.None) : null;
+            Task? burn = null;
+            if (load)
+            {
+                burn = gaming
+                    ? Task.Run(() => GamingLoad(duration, cts.Token), CancellationToken.None)
+                    : Task.Run(() => Burn(duration, cts.Token), CancellationToken.None);
+            }
             var until = clock.Elapsed + duration;
             while (clock.Elapsed < until && !TestContext.CancellationToken.IsCancellationRequested)
             {
@@ -105,6 +111,8 @@ public class SoftwareOwnedAbHardwareTests
         {
             await CaptureAsync("quiet", TimeSpan.FromSeconds(45), load: false);
             await CaptureAsync("multi-thread", TimeSpan.FromSeconds(45), load: true);
+            // Gaming proxy: all-core CPU burn with periodic nvidia-smi queries for scenario C.
+            await CaptureAsync("gaming", TimeSpan.FromSeconds(45), load: true, gaming: true);
             await CaptureAsync("cooldown", TimeSpan.FromSeconds(30), load: false);
         }
         finally
@@ -121,6 +129,9 @@ public class SoftwareOwnedAbHardwareTests
         double loadProdLag = SumLag(samples, "multi-thread", s => s.ProdDemand);
         double loadLegLag = SumLag(samples, "multi-thread", s => s.LegDemand);
         int loadRpmChurn = CountRpmChurn(samples, "multi-thread");
+        double gamingProdLag = SumLag(samples, "gaming", s => s.ProdDemand);
+        double gamingLegLag = SumLag(samples, "gaming", s => s.LegDemand);
+        int gamingRpmChurn = CountRpmChurn(samples, "gaming");
         var loadHalf = samples.Where(s => s.Phase == "multi-thread" && s.PackageC is int).ToList();
         double steadyTemp = loadHalf.Count > 0
             ? loadHalf.Skip(loadHalf.Count / 2).Average(s => s.PackageC!.Value)
@@ -167,17 +178,22 @@ public class SoftwareOwnedAbHardwareTests
             | Quiet CPU tach churn (|Δ|≥150) | — | {quietRpmChurn} | measured under production ownership |
             | Heavy-load temp lag (sum °C) | {loadLegLag:F0} | {loadProdLag:F0} | |
             | Load CPU tach churn (|Δ|≥150) | — | {loadRpmChurn} | |
+            | Gaming temp lag (sum °C) | {gamingLegLag:F0} | {gamingProdLag:F0} | all-core + dGPU wake proxy |
+            | Gaming CPU tach churn (|Δ|≥150) | — | {gamingRpmChurn} | |
             | Steady package °C (2nd half load) | — | {steadyTemp:F1} | |
             | Steady package W | — | {steadyPower:F1} | |
             | Thermal/critical ms | — | {throttleMs} | |
             | EC duty target writes | — | {writes} | failures={writeFails} |
 
+            Factory restore: WMI Auto (`SetFanControl(0)`) in `finally`.
             CSV: `{Path.GetFileName(csv)}`
             """));
 
         TestContext.WriteLine(File.ReadAllText(report));
         Assert.IsLessThanOrEqualTo(loadLegLag, loadProdLag,
             "Under Software ownership, production must not lag raw package worse than legacy EMA3+85.");
+        Assert.IsLessThanOrEqualTo(gamingLegLag, gamingProdLag,
+            "Under Software ownership, gaming-phase production must not lag raw package worse than legacy EMA3+85.");
         Assert.IsLessThanOrEqualTo(quietLegChurn, quietProdChurn,
             "Quiet-phase production demand churn should not exceed legacy on this capture.");
     }
@@ -221,6 +237,67 @@ public class SoftwareOwnedAbHardwareTests
             for (int i = 0; i < 200_000; i++)
                 x = Math.Sqrt(x + i);
             if (x < 0) break;
+        }
+    }
+
+    /// <summary>
+    /// Scenario C proxy: all-core CPU burn plus periodic nvidia-smi queries.
+    /// Not a title launch; records ownership/RPM/thermal under combined CPU+GPU activity.
+    /// </summary>
+    private static void GamingLoad(TimeSpan duration, CancellationToken ct)
+    {
+        // Leave thread-pool headroom for the sampling loop (prior all-core Task.Run starved it).
+        int workers = Math.Clamp(Environment.ProcessorCount - 2, 2, 6);
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var threads = new Thread[workers + 1];
+        for (int w = 0; w < workers; w++)
+        {
+            threads[w] = new Thread(() => Burn(duration, cts.Token))
+            {
+                IsBackground = true,
+                Name = $"SoftwareOwnedAb-Burn-{w}"
+            };
+            threads[w].Start();
+        }
+        threads[workers] = new Thread(() => WakeDiscreteGpu(duration, cts.Token))
+        {
+            IsBackground = true,
+            Name = "SoftwareOwnedAb-GpuWake"
+        };
+        threads[workers].Start();
+        var until = Stopwatch.StartNew();
+        while (until.Elapsed < duration + TimeSpan.FromSeconds(2) && !ct.IsCancellationRequested)
+            Thread.Sleep(50);
+        cts.Cancel();
+        foreach (var t in threads)
+            t.Join(TimeSpan.FromSeconds(2));
+    }
+
+    private static void WakeDiscreteGpu(TimeSpan duration, CancellationToken ct)
+    {
+        var until = Stopwatch.StartNew();
+        while (until.Elapsed < duration && !ct.IsCancellationRequested)
+        {
+            // Best-effort dGPU wake without adding dependencies: query adapters via nvidia-smi.
+            try
+            {
+                using var p = Process.Start(new ProcessStartInfo
+                {
+                    FileName = "nvidia-smi.exe",
+                    Arguments = "--query-gpu=utilization.gpu,temperature.gpu --format=csv,noheader,nounits",
+                    CreateNoWindow = true,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true
+                });
+                p?.WaitForExit(2000);
+            }
+            catch
+            {
+                // Optional on systems without nvidia-smi on PATH.
+            }
+
+            Thread.Sleep(500);
         }
     }
 

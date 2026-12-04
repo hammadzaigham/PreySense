@@ -249,7 +249,7 @@ public sealed record NativeFanTableLayout
             IsReachableInNormalCooling: false,
             Notes: "Stage 11 structural thresholds remain protected; CPU/GPU RPM ceiling words (0x087F..0x0882) may be overridden in Firmware Custom; Software Hybrid and Max retain factory ceilings."));
 
-    /// <summary>Predator PHN16-71 (ZGRJ EC 1.05): 11x10-byte independent table, read-only / live writes gated.</summary>
+    /// <summary>Predator PHN16-71 (ZGRJ EC 1.05): 11x10-byte independent table, production-qualified live writes.</summary>
     public static NativeFanTableLayout Compass { get; } = new(
         layoutId: "PHN16-71-ZGRJ",
         modelFamily: "Predator PHN16-71 (ZGRJ EC 1.05)",

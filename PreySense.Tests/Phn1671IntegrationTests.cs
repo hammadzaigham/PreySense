@@ -103,7 +103,7 @@ public class Phn1671IntegrationTests
     [DataRow(1, false, 1749)]
     [DataRow(0, true, 0)]
     [DataRow(1, true, 1749)]
-    public void Phn1671RejectsUnqualifiedLowRpmTargets(int stage, bool gpu, int rpm)
+    public void Phn1671AcceptsQualifiedZeroAndBelowFactoryRpmTargets(int stage, bool gpu, int rpm)
     {
         var table = FanReferenceResolver.Resolve(Phn1671V120).GetTable(0x01);
         var stages = FanCurveProfile.CreateDefaultNativeStages(table);
@@ -114,6 +114,18 @@ public class Phn1671IntegrationTests
             stages[stage].GpuTargetRpm = rpm;
         else
             stages[stage].CpuTargetRpm = rpm;
+        Assert.IsTrue(CompassFanTableCompiler.TryCompileFromNativeStages(stages, out _, out string? detail), detail);
+    }
+
+    [TestMethod]
+    public void Phn1671RejectsRpmTargetsAboveDefensibleCeilings()
+    {
+        var table = FanReferenceResolver.Resolve(Phn1671V120).GetTable(0x01);
+        var stages = FanCurveProfile.CreateDefaultNativeStages(table);
+        stages[1].CpuTargetRpm = CompassFanReference.MaxDefensibleCpuRpm + 1;
+        Assert.IsFalse(CompassFanTableCompiler.TryCompileFromNativeStages(stages, out _, out _));
+        stages[1].CpuTargetRpm = 2000;
+        stages[1].GpuTargetRpm = CompassFanReference.MaxDefensibleGpuRpm + 1;
         Assert.IsFalse(CompassFanTableCompiler.TryCompileFromNativeStages(stages, out _, out _));
     }
 
@@ -172,19 +184,19 @@ public class Phn1671IntegrationTests
             Assert.IsTrue(caps.FirmwareTableSupported);
             Assert.IsTrue(caps.NativeTableSoftwareSupported);
             Assert.IsFalse(caps.HybridAbsoluteSoftwareSupported);
-            Assert.IsFalse(caps.ZeroRpmSupported);
+            Assert.IsTrue(caps.ZeroRpmSupported);
             Assert.IsTrue(caps.HasFactoryLeadInZero(gpu: false));
             Assert.IsFalse(caps.HasFactoryLeadInZero(gpu: true));
-            Assert.IsFalse(caps.SupportsNativeZeroRpm(gpu: false));
-            Assert.IsFalse(caps.SupportsNativeZeroRpm(gpu: true));
-            Assert.IsFalse(caps.SupportsSoftwareZeroRpm(gpu: false));
-            Assert.IsFalse(caps.SupportsSoftwareZeroRpm(gpu: true));
-            Assert.AreEqual(1750, caps.SelectableNativeMinRpm(gpu: false));
-            Assert.AreEqual(1750, caps.SelectableNativeMinRpm(gpu: true));
+            Assert.IsTrue(caps.SupportsNativeZeroRpm(gpu: false));
+            Assert.IsTrue(caps.SupportsNativeZeroRpm(gpu: true));
+            Assert.IsTrue(caps.SupportsSoftwareZeroRpm(gpu: false));
+            Assert.IsTrue(caps.SupportsSoftwareZeroRpm(gpu: true));
+            Assert.AreEqual(0, caps.SelectableNativeMinRpm(gpu: false));
+            Assert.AreEqual(0, caps.SelectableNativeMinRpm(gpu: true));
             Assert.IsNull(caps.MinContinuousCpuRpm);
             Assert.IsNull(caps.MinContinuousGpuRpm);
-            Assert.AreEqual(1750, caps.SelectableMinRpm(gpu: false));
-            Assert.AreEqual(1750, caps.SelectableMinRpm(gpu: true));
+            Assert.AreEqual(0, caps.SelectableMinRpm(gpu: false));
+            Assert.AreEqual(0, caps.SelectableMinRpm(gpu: true));
             Assert.AreEqual(6436, caps.SelectableMaxRpm(gpu: false));
             Assert.AreEqual(6100, caps.SelectableMaxRpm(gpu: true));
 
@@ -192,8 +204,8 @@ public class Phn1671IntegrationTests
             var balancedTable = FanReferenceResolver.Resolve(identity).GetTable(0x01);
             var auth = FanControlAuthority.Resolve(identity, balancedTable);
             Assert.IsTrue(auth.HasCompleteControl);
-            Assert.AreEqual(1750, auth.SelectableMinCpuRpm);
-            Assert.AreEqual(1750, auth.SelectableMinGpuRpm);
+            Assert.AreEqual(0, auth.SelectableMinCpuRpm);
+            Assert.AreEqual(0, auth.SelectableMinGpuRpm);
             Assert.AreEqual(6436, auth.SelectableMaxCpuRpm);
             Assert.AreEqual(6100, auth.SelectableMaxGpuRpm);
         }
@@ -416,7 +428,7 @@ public class Phn1671IntegrationTests
         for (int i = 1; i < s71Default.CpuPoints.Count; i++)
             Assert.IsGreaterThan(s71Default.CpuPoints[i - 1].TempC + 1, s71Default.CpuPoints[i].TempC);
 
-        // PHN16-71 (ZGRJ) Balanced & Performance: one point per stage, >= 1750 RPM (ZeroRpmSupported = false).
+        // PHN16-71 (ZGRJ): one point per stage; zero RPM is selectable and factory lead-in may be 0.
         var zgrjCaps = FanHardwareCapabilities.TryGetVerified(Phn1671V120);
         foreach (byte mode in new byte[] { 0x00, 0x01, 0x04, 0x05, 0x06 })
         {
@@ -424,15 +436,15 @@ public class Phn1671IntegrationTests
             var zgrjDefault = FanCurveProfile.CreateDefault(mode, zgrjTable, zgrjCaps);
             Assert.IsNotEmpty(zgrjDefault.CpuPoints);
             Assert.IsNotEmpty(zgrjDefault.GpuPoints);
-            Assert.IsTrue(zgrjDefault.CpuPoints.All(p => p.TargetRpm is >= 1750 and <= 6436));
-            Assert.IsTrue(zgrjDefault.GpuPoints.All(p => p.TargetRpm is >= 1750 and <= 6100));
+            Assert.IsTrue(zgrjDefault.CpuPoints.All(p => p.TargetRpm is >= 0 and <= 6436));
+            Assert.IsTrue(zgrjDefault.GpuPoints.All(p => p.TargetRpm is >= 0 and <= 6100));
             for (int i = 1; i < zgrjDefault.CpuPoints.Count; i++)
                 Assert.IsGreaterThan(zgrjDefault.CpuPoints[i - 1].TempC + 1, zgrjDefault.CpuPoints[i].TempC);
 
             var draft = zgrjDefault.CreateSoftwareCoolingDraft(zgrjTable, absoluteOfMaxRpm: true);
             Assert.IsNotEmpty(draft);
-            Assert.IsTrue(draft[0].CpuTargetRpm is >= 1750 and <= 6436);
-            Assert.IsTrue(draft[0].GpuTargetRpm is >= 1750 and <= 6100);
+            Assert.IsTrue(draft[0].CpuTargetRpm is >= 0 and <= 6436);
+            Assert.IsTrue(draft[0].GpuTargetRpm is >= 0 and <= 6100);
         }
     }
 }
