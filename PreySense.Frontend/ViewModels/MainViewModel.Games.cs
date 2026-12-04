@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using PreySense.Core.Configuration;
 using PreySense.Core.Games;
+using PreySense.Core.Services;
 using PreySense.Frontend.Services;
 using PreySense.Mode;
 
@@ -314,8 +315,12 @@ public partial class MainViewModel
             MarkGameSessionExitedForDisplayTransition();
             if (_hw is ProductionHardwareService)
             {
-                try { await Task.Run(ReleaseNativeGpuResources); }
-                catch { }
+                try
+                {
+                    using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
+                    await Task.Run(ReleaseNativeGpuResources);
+                }
+                catch (Exception ex) { AppLogger.Error($"Post-game NVIDIA resource release failed: {ex.Message}"); }
             }
             await RunOnDispatcherAsync(() => GameModeStatus = "");
         }

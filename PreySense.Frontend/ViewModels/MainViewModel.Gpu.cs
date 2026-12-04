@@ -844,11 +844,9 @@ namespace PreySense.Frontend.ViewModels
         private void ReleaseNativeGpuResources()
         {
             if (_hw is not ProductionHardwareService prod) return;
-            using var lease = PreySense.Core.Services.HardwareOperationGate.TryEnterTelemetry(timeoutMs: 2000);
-            try { prod.ReleaseGpuResources(); } catch { }
-            try { NvmlHelper.Shutdown(); } catch { }
-            try { NvapiThermal.Reset(); } catch { }
-            try { NvidiaDdsService.Instance.Dispose(); } catch { }
+            // The caller holds the hardware gate while NVIDIA sessions are released.
+            try { prod.ReleaseGpuResources(); }
+            finally { NvidiaDdsService.Instance.Dispose(); }
         }
 
         private async Task<bool> WaitForNvidiaDisplayStateAsync(bool disabled)
