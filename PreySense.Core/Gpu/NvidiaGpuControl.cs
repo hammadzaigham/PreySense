@@ -247,17 +247,24 @@ namespace PreySense.Gpu
             int? ClockMhz, int? MemoryClockMhz, float? Voltage, float? PowerWatts,
             long? VramUsedMb, long? VramTotalMb, float? HotspotTemperature = null,
             ulong? ThrottleReasons = null, float? PowerLimitWatts = null, float? MemoryTemperature = null,
-            int? ActiveClockMhz = null);
+            int? ActiveClockMhz = null,
+            GpuSensorSupply SensorSupply = GpuSensorSupply.Unknown);
 
         /// <summary>One power-state decision for the entire shared GPU sampling batch.</summary>
         public Metrics ReadMetrics(TelemetryMetrics requested)
         {
             bool Wants(TelemetryMetrics metric) => (requested & metric) != 0;
             if (!Wants(TelemetryMetrics.Gpu)) return default;
-            if (PreySense.Helpers.DeviceHelper.GetDisplayDevicePowerState("VEN_10DE") != 1)
+            int? displayPower = PreySense.Helpers.DeviceHelper.GetDisplayDevicePowerState("VEN_10DE");
+            // DEVICE_POWER_STATE: 1=D0, 2..4=D1..D3. 0 (Unspecified) is normalized to null by DeviceHelper.
+            if (displayPower != 1)
             {
                 NvmlHelper.Shutdown();
-                return default;
+                return new Metrics(
+                    false, null, null, null, null, null, null, null, null,
+                    SensorSupply: displayPower is >= 2 and <= 4
+                        ? GpuSensorSupply.ConfirmedAsleep
+                        : GpuSensorSupply.Unknown);
             }
             if (!Wants(TelemetryMetrics.GpuUsage | TelemetryMetrics.GpuActiveClock | TelemetryMetrics.GpuPower | TelemetryMetrics.GpuMemory | TelemetryMetrics.GpuMemoryClock | TelemetryMetrics.GpuThrottleReasons | TelemetryMetrics.GpuPowerLimit))
                 NvmlHelper.Shutdown();
@@ -267,17 +274,26 @@ namespace PreySense.Gpu
             if (state != GpuState.Active)
             {
                 NvmlHelper.Shutdown();
-                return default;
+                return new Metrics(
+                    false, null, null, null, null, null, null, null, null,
+                    SensorSupply: state == GpuState.Asleep ? GpuSensorSupply.ConfirmedAsleep : GpuSensorSupply.Unknown);
             }
             // Idle P-state with no other client: skip all sensor reads and release NVML so RTD3 can sleep.
             if (IsIdlePerformanceState(performanceState) && !HasUserGpuClient())
             {
                 NvmlHelper.Shutdown();
-                return default;
+                return new Metrics(
+                    false, null, null, null, null, null, null, null, null,
+                    SensorSupply: GpuSensorSupply.IdleSuppressed);
             }
             var temperature = Wants(TelemetryMetrics.GpuTemperature) ? ReadAwakeTemperature() : null;
+            var supply = temperature is > 0 and <= 125
+                ? GpuSensorSupply.Measured
+                : (Wants(TelemetryMetrics.GpuTemperature)
+                    ? GpuSensorSupply.ActiveMissingTemperature
+                    : GpuSensorSupply.Unknown);
             if ((requested & ~TelemetryMetrics.GpuTemperature) == 0)
-                return new Metrics(true, temperature, null, null, null, null, null, null, null);
+                return new Metrics(true, temperature, null, null, null, null, null, null, null, SensorSupply: supply);
             var activeClock = Wants(TelemetryMetrics.GpuActiveClock) ? GetGpuActiveClock(true) : null;
             var usage = Wants(TelemetryMetrics.GpuUsage) ? GetGpuUse(true) : null;
             var memoryClock = Wants(TelemetryMetrics.GpuMemoryClock) ? GetGpuMemoryClock(true) : null;
@@ -291,7 +307,7 @@ namespace PreySense.Gpu
             var throttleReasons = Wants(TelemetryMetrics.GpuThrottleReasons) ? GetThrottleReasons(true) : null;
             var powerLimit = Wants(TelemetryMetrics.GpuPowerLimit) ? GetGpuPowerLimit(true) : null;
             return new Metrics(true, temperature, usage, null, memoryClock, voltage, power,
-                memory?.usedMb, memory?.totalMb, thermal.HotspotC, throttleReasons, powerLimit, thermal.MemoryC, activeClock);
+                memory?.usedMb, memory?.totalMb, thermal.HotspotC, throttleReasons, powerLimit, thermal.MemoryC, activeClock, supply);
         }
 
         private ulong? GetThrottleReasons(bool stateChecked)

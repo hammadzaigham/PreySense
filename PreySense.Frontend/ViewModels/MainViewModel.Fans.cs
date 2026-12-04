@@ -1,7 +1,9 @@
 using System;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
+using PreySense.Core.Hardware;
 using PreySense.Core.Services;
+using PreySense.Helpers;
 using PreySense.Mode;
 
 namespace PreySense.Frontend.ViewModels;
@@ -18,6 +20,21 @@ public partial class MainViewModel
     private bool _sentMaxFanMode, _fanOverrideActive, _autoFanModeApplied, _fanWriteFailed;
     private bool _fanSnapshotsSubscribed;
     private FanControllerState _fanControllerState;
+    /// <summary>Matches TelemetryCoordinator thermal staleness (3 s) for last-valid Software demand.</summary>
+    private const int SoftwareCpuTempGraceMilliseconds = 3000;
+    private const int SoftwareGpuTempGraceMilliseconds = 5000;
+    private const int SoftwareRecoveryRequiredSamples = 3;
+    private const int SoftwareAutoRestoreRetryMilliseconds = 4000;
+    private int? _lastValidSoftwareCpuTempC;
+    private long _lastValidSoftwareCpuTempMs;
+    private long _gpuActiveSensorFailureSinceMs;
+    private bool _softwareAwaitingTelemetryRecovery;
+    private bool _softwareAutoRestoreConfirmed;
+    private long _softwareAutoRestoreRetryMs;
+    private int _softwareRecoveryValidSamples;
+    private int? _softwareGraceFloorCpuDemand;
+    private int? _softwareGraceFloorGpuDemand;
+    private int? _softwareGraceFloorFilteredCpuC;
 
     private FanReferenceResolution? _fanReferenceResolution;
     private FanReferenceIdentity? _cachedFanIdentity;
@@ -94,10 +111,24 @@ public partial class MainViewModel
                 _hw.TryReadLiveEcFanTable(activeMode, resolved.VariantBit, out var liveTable, out string? liveDetail) &&
                 liveTable is not null)
             {
-                var factoryRef = FactoryFanReference.GetTable(activeMode, resolved.VariantBit);
-                byte[] liveBytes = NativeEcFanTableController.EncodeFactoryTable(liveTable);
-                byte[] factoryBytes = NativeEcFanTableController.EncodeFactoryTable(factoryRef);
-                bool matchesFactory = liveBytes.AsSpan().SequenceEqual(factoryBytes);
+                var factoryRef = resolved.GetTable(activeMode);
+                bool matchesFactory;
+                if (resolved.IsCompass)
+                {
+                    byte[] liveBytes = CompassFanTableCompiler.Compile(
+                        liveTable.Stages.Select(s => new CompassFanStage(
+                            s.Index, s.TransitionCounterRaw, s.CpuRiseC, s.CpuFallC, s.GpuRiseC, s.GpuFallC,
+                            s.CpuTargetRpm, s.GpuTargetRpm)).ToArray());
+                    byte[] factoryBytes = CompassFanTableCompiler.Compile(
+                        CompassFanReference.Tables[CompassFanReference.FactorySlotForMode(activeMode)]);
+                    matchesFactory = liveBytes.AsSpan().SequenceEqual(factoryBytes);
+                }
+                else
+                {
+                    byte[] liveBytes = NativeEcFanTableController.EncodeFactoryTable(liveTable);
+                    byte[] factoryBytes = NativeEcFanTableController.EncodeFactoryTable(factoryRef);
+                    matchesFactory = liveBytes.AsSpan().SequenceEqual(factoryBytes);
+                }
                 _liveTableMatchesFactory = matchesFactory;
                 if (matchesFactory)
                 {
@@ -271,9 +302,42 @@ public partial class MainViewModel
     private byte _nativeEcTableMode = 0xFF;
     private bool _liveTableMatchesFactory = true;
     private string _lastNativeRestoreStatus = "Factory default";
+    private ZgrjSoftwareFanController? _zgrjSoftwareController;
+
+    private ZgrjSoftwareFanController GetZgrjSoftwareController() =>
+        _zgrjSoftwareController ??= new ZgrjSoftwareFanController(new HardwareZgrjTransport(_hw));
+
+    private sealed class HardwareZgrjTransport(IHardwareService hw) : IZgrjFanTableTransport
+    {
+        public bool EnsureAutoFanMode() => hw.SetFanMode(0, 0);
+
+        public bool TryApplyStageTargets(byte wmiMode, System.Collections.Generic.IReadOnlyList<CompassFanStage> stages, out string detail)
+        {
+            byte[] table110 = CompassFanTableCompiler.Compile(stages);
+            return hw.TryApplyNativeEcFanTable(wmiMode, table110, out detail);
+        }
+
+        public bool TryRestoreFactoryTable(byte wmiMode, out string detail) =>
+            hw.TryRestoreNativeEcFactoryTable(wmiMode, 0, out detail);
+    }
 
     private bool TryRestoreFactoryFanTableIfOwned(byte mode)
     {
+        if (_zgrjSoftwareController is { IsTableOwned: true } zgrj)
+        {
+            if (!zgrj.TryReleaseToAutoOrMax(mode, out string zgrjDetail))
+            {
+                _lastNativeRestoreStatus = $"Restore failed: {zgrjDetail}";
+                AppLogger.Error($"ZGRJ Software Custom restoration failed: {zgrjDetail}");
+                return false;
+            }
+            _nativeEcTableApplied = _nativeEcProfileApplied = false;
+            _hybridAbsoluteBaselineActive = false;
+            _nativeEcTableMode = 0xFF;
+            _liveTableMatchesFactory = true;
+            _lastNativeRestoreStatus = "Restored to factory";
+            return true;
+        }
         if (!_nativeEcTableApplied)
             return true;
         // Restore against the current mode's factory reference. The hardware service verifies
@@ -360,6 +424,11 @@ public partial class MainViewModel
         _hw.IsDirectEcBoostSupported && _hw.IsNativeFanTableSupported
         && GetVerifiedFanHardwareCapabilities() is { AbsoluteRpmSupported: true, HybridAbsoluteSoftwareSupported: true };
 
+    /// <summary>Software Custom regulates absolute RPM via closed-loop ZGRJ native table writes in Auto mode.</summary>
+    public bool IsNativeTableSoftwareSupported =>
+        _hw.IsNativeFanTableSupported
+        && GetVerifiedFanHardwareCapabilities() is { AbsoluteRpmSupported: true, NativeTableSoftwareSupported: true };
+
     public FanCurveProfile LoadFanProfile(byte mode) =>
         FanCurveStorage.Load(mode, TryGetFactoryFanTable(mode), GetVerifiedFanHardwareCapabilities());
     public void SaveFanProfile(byte mode, FanCurveProfile profile)
@@ -373,6 +442,15 @@ public partial class MainViewModel
     {
         _fanFollower.Reset();
         _softwareCpuTempFilter.Reset();
+        _lastValidSoftwareCpuTempC = null;
+        _lastValidSoftwareCpuTempMs = 0;
+        _gpuActiveSensorFailureSinceMs = 0;
+        _softwareAwaitingTelemetryRecovery = false;
+        _softwareAutoRestoreConfirmed = false;
+        _softwareAutoRestoreRetryMs = 0;
+        _softwareRecoveryValidSamples = 0;
+        _softwareGraceFloorCpuDemand = _softwareGraceFloorGpuDemand = null;
+        _softwareGraceFloorFilteredCpuC = null;
         _runningFanProfile = null;
         _nativeEcProfileApplied = false;
         _runningFanProfileMode = 0xFF;
@@ -465,19 +543,20 @@ public partial class MainViewModel
             {
                 if (!_nativeEcProfileApplied || _nativeEcTableMode != mode)
                 {
+                    _zgrjSoftwareController?.OnEnteredFirmwareCustom();
                     var factory = TryGetFactoryFanTable(mode);
                     if (factory is null)
                     {
                         FanWriteFailed("Firmware fan reference table is unavailable for the active mode.");
                         return;
                     }
-                    if (!NativeEcFanTableController.TryEncodeNativeStages(
-                        _runningFanProfile.NativeStages,
-                        factory,
-                        out byte[] table132,
-                        out string? encodeError,
-                        _runningFanProfile.NativeCustomCpuCeilingRpm,
-                        _runningFanProfile.NativeCustomGpuCeilingRpm))
+                    byte[] tableBytes;
+                    string? encodeError;
+                    bool encoded = ReferenceEquals(factory.Layout, NativeFanTableLayout.Compass)
+                        ? CompassFanTableCompiler.TryCompileFromNativeStages(_runningFanProfile.NativeStages, out tableBytes, out encodeError)
+                        : NativeEcFanTableController.TryEncodeNativeStages(_runningFanProfile.NativeStages, factory, out tableBytes, out encodeError,
+                            _runningFanProfile.NativeCustomCpuCeilingRpm, _runningFanProfile.NativeCustomGpuCeilingRpm);
+                    if (!encoded)
                     {
                         FanWriteFailed($"Firmware fan table validation failed: {encodeError}");
                         return;
@@ -487,7 +566,7 @@ public partial class MainViewModel
                         FanWriteFailed("EC communication failed: could not switch fan control to Auto before applying firmware table.");
                         return;
                     }
-                    if (!_hw.TryApplyNativeEcFanTable(mode, table132, out string applyDetail))
+                    if (!_hw.TryApplyNativeEcFanTable(mode, tableBytes, out string applyDetail))
                     {
                         FanWriteFailed($"Firmware fan table apply failed: {applyDetail}");
                         return;
@@ -531,6 +610,60 @@ public partial class MainViewModel
                 return;
             }
 
+            long nowMs = Environment.TickCount64;
+            if (!TryResolveSoftwareCpuTemperature(telemetry, nowMs, out int softwareCpuTemp, out bool usedTempGrace))
+                return;
+            int gpuTemp = telemetry.GpuTemp is > 0 and <= 125 ? telemetry.GpuTemp : 0;
+            var gpuThermalPolicy = ResolveSoftwareGpuThermalPolicy(telemetry);
+            if (!TryAdvanceSoftwareTelemetryRecovery(gpuThermalPolicy, usedTempGrace, nowMs))
+                return;
+            if (!TryHandleSoftwareGpuPolicy(telemetry, nowMs, ref gpuThermalPolicy))
+                return;
+            int filteredCpuTemp = HoldSoftwareFilteredCpuDuringGrace(
+                _softwareCpuTempFilter.Update(
+                    softwareCpuTemp,
+                    telemetry.CpuPkgPowerWatts,
+                    nowMs,
+                    BuildSoftwareCpuThermalHints(telemetry),
+                    freezeFalling: usedTempGrace),
+                usedTempGrace);
+            bool preserveCoolingDemand = usedTempGrace || _gpuActiveSensorFailureSinceMs > 0;
+
+            if (IsNativeTableSoftwareSupported && GetVerifiedFanHardwareCapabilities() is { } zgrjCaps)
+            {
+                var zgrjResult = GetZgrjSoftwareController().ApplyCurveTick(
+                    mode,
+                    filteredCpuTemp,
+                    gpuTemp,
+                    _runningFanProfile,
+                    _fanFollower,
+                    zgrjCaps,
+                    nowMs,
+                    gpuThermalPolicy,
+                    preserveCoolingDemand);
+                if (!zgrjResult.Succeeded)
+                {
+                    FanWriteFailed(zgrjResult.Detail);
+                    return;
+                }
+                _lastFanWriteError = null;
+                _fanControllerState = usedTempGrace
+                    ? FanControllerState.WaitingForCpuTemperature
+                    : FanControllerState.Following;
+                _fanOverrideActive = false;
+                _autoFanModeApplied = true;
+                _sentMaxFanMode = false;
+                _sentCpuFan = _sentGpuFan = null;
+                if (zgrjResult.WroteHardware)
+                {
+                    _nativeEcTableApplied = true;
+                    _nativeEcTableMode = mode;
+                    _liveTableMatchesFactory = false;
+                    _lastNativeRestoreStatus = "Software closed-loop table active";
+                }
+                return;
+            }
+
             var currentResolution = _fanReferenceResolution;
             if (!ReferenceEquals(_cachedHotPathResolution, currentResolution) || _cachedHotPathMode != _runningFanProfileMode)
             {
@@ -556,8 +689,8 @@ public partial class MainViewModel
                         FanWriteFailed();
                         return;
                     }
-                    // Ensure Auto FANM for table write, then Custom boost owns absolute RPM via Direct EC.
-                    if (!_hw.SetFanMode(0, 0))
+                    // Establish Auto for the table write unless the verified handoff already did so.
+                    if (!_autoFanModeApplied && !_hw.SetFanMode(0, 0))
                     {
                         FanWriteFailed();
                         return;
@@ -581,23 +714,18 @@ public partial class MainViewModel
                 FanWriteFailed();
                 return;
             }
-            bool valid = FanCurveProfile.ValidTemperatures(telemetry.CpuTemp, telemetry.GpuTemp);
-            if (!valid)
-            {
-                _fanControllerState = FanControllerState.WaitingForCpuTemperature;
-                return;
-            }
-            int gpuTemp = telemetry.GpuTemp is > 0 and <= 125 ? telemetry.GpuTemp : 0;
-            var factoryTable = _cachedHotPathFactoryTable;
-            long nowMs = Environment.TickCount64;
             var (cpu, gpu, _) = _fanFollower.EvaluateProfile(
-                _softwareCpuTempFilter.Update(telemetry.CpuTemp, nowMs),
+                filteredCpuTemp,
                 gpuTemp,
                 _runningFanProfile,
-                factoryTable,
+                _cachedHotPathFactoryTable,
                 nowMs,
-                absoluteOfMaxRpm: softwareHybridAbsolute);
-            _fanControllerState = FanControllerState.Following;
+                absoluteOfMaxRpm: softwareHybridAbsolute,
+                gpuThermalPolicy: gpuThermalPolicy);
+            (cpu, gpu) = ApplySoftwareGraceDemandFloor(cpu, gpu, preserveCoolingDemand);
+            _fanControllerState = usedTempGrace
+                ? FanControllerState.WaitingForCpuTemperature
+                : FanControllerState.Following;
             if (_sentCpuFan == cpu && _sentGpuFan == gpu) return;
             _fanOverrideActive = true;
             if (_hw.SetFanSpeeds((byte)cpu, (byte)gpu))
@@ -635,6 +763,7 @@ public partial class MainViewModel
                 UpdateFanDemand();
                 return;
             }
+            _zgrjSoftwareController?.OnModeChanged(mode);
             var profile = LoadFanProfile(mode);
             var (gameActive, applyOverride, overrideMode) = GetActiveGameFanOverride();
             if (gameActive && applyOverride)
@@ -678,19 +807,81 @@ public partial class MainViewModel
     private void ReleaseCustomFans()
     {
         lock (_fanControlGate)
+            _ = TryRestoreFactoryAuto(out _);
+    }
+
+    /// <summary>
+    /// Restores factory table ownership (when held) and Auto fan mode. Returns true only when
+    /// the Auto handoff is confirmed — callers must not report FirmwareAuto on a failed attempt.
+    /// </summary>
+    private bool TryRestoreFactoryAuto(out string detail)
+    {
+        detail = string.Empty;
+        bool tableOk = true;
+        if (_zgrjSoftwareController is { IsTableOwned: true } zgrj && _nativeEcTableMode != 0xFF)
         {
-            if (!_fanOverrideActive) return;
             try
             {
-                _autoFanModeApplied = _hw.SetFanMode(0, 0);
-                if (_autoFanModeApplied)
-                {
-                    _fanOverrideActive = _sentMaxFanMode = false;
-                    _sentCpuFan = _sentGpuFan = null;
-                    _fanControllerState = FanControllerState.FirmwareAuto;
-                }
+                tableOk = zgrj.OnShutdown(_nativeEcTableMode, out detail);
+                if (!tableOk)
+                    AppLogger.Log($"ZGRJ factory fan table restore failed: {detail}");
             }
-            catch (Exception ex) { AppLogger.Log($"Could not return fans to Auto: {ex.Message}"); }
+            catch (Exception ex)
+            {
+                tableOk = false;
+                detail = ex.Message;
+                AppLogger.Log($"Could not restore ZGRJ factory fan table on release: {ex.Message}");
+            }
+        }
+        else if (_nativeEcTableApplied && _nativeEcTableMode != 0xFF)
+        {
+            try
+            {
+                tableOk = TryRestoreFactoryFanTableIfOwned(_nativeEcTableMode);
+                if (!tableOk)
+                    detail = "Native EC factory table restore failed.";
+            }
+            catch (Exception ex)
+            {
+                tableOk = false;
+                detail = ex.Message;
+                AppLogger.Log($"Could not restore native EC fan table on release: {ex.Message}");
+            }
+        }
+
+        if (!_fanOverrideActive)
+        {
+            if (tableOk)
+            {
+                _autoFanModeApplied = true;
+                _fanControllerState = FanControllerState.FirmwareAuto;
+            }
+            return tableOk;
+        }
+
+        try
+        {
+            bool autoOk = _hw.SetFanMode(0, 0);
+            if (autoOk && tableOk)
+            {
+                _autoFanModeApplied = true;
+                _fanOverrideActive = _sentMaxFanMode = false;
+                _sentCpuFan = _sentGpuFan = null;
+                _fanControllerState = FanControllerState.FirmwareAuto;
+                return true;
+            }
+
+            detail = string.IsNullOrEmpty(detail)
+                ? "Auto fan mode restoration was not confirmed."
+                : detail;
+            _autoFanModeApplied = false;
+            return false;
+        }
+        catch (Exception ex)
+        {
+            detail = ex.Message;
+            AppLogger.Log($"Could not return fans to Auto: {ex.Message}");
+            return false;
         }
     }
     public async Task ApplyFanProfileAsync()
@@ -703,5 +894,231 @@ public partial class MainViewModel
                 throw new InvalidOperationException(_lastFanWriteError ?? "Fan settings could not be applied.");
         }
         DiagnosticMessage = "Fan settings saved; following the selected mode.";
+    }
+
+    /// <summary>
+    /// Uses NvidiaGpuControl sensor supply plus the existing passive Windows CM_POWER_DATA check.
+    /// Does not query or wake the dGPU.
+    /// </summary>
+    private static SoftwareGpuThermalPolicy ResolveSoftwareGpuThermalPolicy(HardwareTelemetry telemetry)
+    {
+        int? powerState = DeviceHelper.GetDisplayDevicePowerState("VEN_10DE");
+        // Only D0 (1) is awake; D1–D3 (2–4) are asleep. Unspecified/null → unknown.
+        bool? nvidiaDisplayInD0 = powerState is int state
+            ? state == 1 ? true : state is >= 2 and <= 4 ? false : null
+            : null;
+        return SoftwareGpuThermalPolicyResolver.Resolve(
+            telemetry.GpuTemp, nvidiaDisplayInD0, telemetry.GpuSensorSupply);
+    }
+
+    private static SoftwareCpuThermalHints BuildSoftwareCpuThermalHints(HardwareTelemetry telemetry) =>
+        new(
+            ActiveThermalStatus: CpuTelemetryReader.HasActiveThermalStatus(telemetry.CpuThrottleReasons),
+            EffectiveThermalLimitC: telemetry.CpuEffectiveThermalLimitC);
+
+    /// <summary>Invalidates cached MSR 0x1A2 PROCHOT/TjMax so the next telemetry cycle refreshes the limit.</summary>
+    internal void InvalidateSoftwareCpuThermalLimitCache()
+    {
+        PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.InvalidateTemperatureTargetCache();
+    }
+
+    /// <summary>
+    /// Resolves the package temperature for Software demand. Uses a bounded last-valid grace
+    /// window on temporary loss (without reducing cooling demand). Ownership reclaim is handled
+    /// separately by <see cref="TryAdvanceSoftwareTelemetryRecovery"/> so GPU faults cannot flap.
+    /// </summary>
+    private bool TryResolveSoftwareCpuTemperature(
+        HardwareTelemetry telemetry,
+        long nowMs,
+        out int cpuTempC,
+        out bool usedLastValidGrace)
+    {
+        usedLastValidGrace = false;
+        if (FanCurveProfile.ValidTemperatures(telemetry.CpuTemp, telemetry.GpuTemp))
+        {
+            _lastValidSoftwareCpuTempC = telemetry.CpuTemp;
+            _lastValidSoftwareCpuTempMs = nowMs;
+            cpuTempC = telemetry.CpuTemp;
+            return true;
+        }
+
+        // Invalid CPU: drop mid-recovery progress so a later single tick cannot reclaim alone.
+        _softwareRecoveryValidSamples = 0;
+
+        if (_lastValidSoftwareCpuTempC is int lastValid
+            && _lastValidSoftwareCpuTempMs > 0
+            && nowMs - _lastValidSoftwareCpuTempMs <= SoftwareCpuTempGraceMilliseconds)
+        {
+            cpuTempC = lastValid;
+            usedLastValidGrace = true;
+            return true;
+        }
+
+        // Never established Software control: wait for the first valid sample (no 3-sample reclaim).
+        bool hadSoftwareOwnership = _fanOverrideActive
+            || _zgrjSoftwareController is { IsTableOwned: true }
+            || _lastValidSoftwareCpuTempC is not null
+            || _softwareAwaitingTelemetryRecovery;
+        if (!hadSoftwareOwnership)
+        {
+            _fanControllerState = FanControllerState.WaitingForCpuTemperature;
+            cpuTempC = 0;
+            return false;
+        }
+
+        RelinquishSoftwareFansForMissingTelemetry("CPU temperature unavailable past grace", nowMs);
+        cpuTempC = 0;
+        return false;
+    }
+
+    /// <summary>
+    /// Completes 3-sample Software reclaim only when CPU is fresh and GPU policy is not
+    /// <see cref="SoftwareGpuThermalPolicy.ActiveSensorFailed"/> (checked before grace conversion).
+    /// Also retries a failed Auto handoff on a bounded backoff.
+    /// </summary>
+    private bool TryAdvanceSoftwareTelemetryRecovery(
+        SoftwareGpuThermalPolicy gpuPolicyBeforeGrace,
+        bool usedCpuGrace,
+        long nowMs)
+    {
+        if (!_softwareAwaitingTelemetryRecovery)
+            return true;
+
+        if (usedCpuGrace || gpuPolicyBeforeGrace == SoftwareGpuThermalPolicy.ActiveSensorFailed)
+        {
+            _softwareRecoveryValidSamples = 0;
+            if (!_softwareAutoRestoreConfirmed)
+                RelinquishSoftwareFansForMissingTelemetry("retry Auto restoration", nowMs);
+            return false;
+        }
+
+        _softwareRecoveryValidSamples++;
+        if (_softwareRecoveryValidSamples < SoftwareRecoveryRequiredSamples)
+        {
+            if (!_softwareAutoRestoreConfirmed)
+                RelinquishSoftwareFansForMissingTelemetry("retry Auto restoration", nowMs);
+            return false;
+        }
+
+        // Reclaim this tick — do not write Auto immediately before resuming Software control.
+        _softwareCpuTempFilter.Reset();
+        _fanFollower.Reset();
+        _softwareAwaitingTelemetryRecovery = false;
+        _softwareAutoRestoreConfirmed = false;
+        _softwareRecoveryValidSamples = 0;
+        _softwareGraceFloorCpuDemand = _softwareGraceFloorGpuDemand = null;
+        _softwareGraceFloorFilteredCpuC = null;
+        AppLogger.Log("Software fans: telemetry restored; resuming Software control.");
+        return true;
+    }
+
+    /// <summary>
+    /// Handles genuine active-GPU sensor failure with a 5 s grace (rechecking passive power state).
+    /// Sleep / idle suppression are not failures.
+    /// </summary>
+    private bool TryHandleSoftwareGpuPolicy(
+        HardwareTelemetry telemetry,
+        long nowMs,
+        ref SoftwareGpuThermalPolicy gpuPolicy)
+    {
+        if (gpuPolicy != SoftwareGpuThermalPolicy.ActiveSensorFailed)
+        {
+            _gpuActiveSensorFailureSinceMs = 0;
+            return true;
+        }
+
+        // Recheck passive power before escalating — only D1–D3 count as confirmed sleep.
+        int? powerState = DeviceHelper.GetDisplayDevicePowerState("VEN_10DE");
+        if (powerState is >= 2 and <= 4)
+        {
+            gpuPolicy = SoftwareGpuThermalPolicy.ExcludeAsleep;
+            _gpuActiveSensorFailureSinceMs = 0;
+            return true;
+        }
+
+        if (_gpuActiveSensorFailureSinceMs <= 0)
+            _gpuActiveSensorFailureSinceMs = nowMs;
+
+        if (nowMs - _gpuActiveSensorFailureSinceMs <= SoftwareGpuTempGraceMilliseconds)
+        {
+            // Conservative demand during grace: CPU substitution for the GPU channel.
+            gpuPolicy = SoftwareGpuThermalPolicy.FallbackToCpuTemperature;
+            return true;
+        }
+
+        RelinquishSoftwareFansForMissingTelemetry("GPU temperature unavailable past grace", nowMs);
+        return false;
+    }
+
+    private void RelinquishSoftwareFansForMissingTelemetry(string reason, long nowMs = 0)
+    {
+        if (nowMs <= 0)
+            nowMs = Environment.TickCount64;
+
+        if (_softwareAwaitingTelemetryRecovery && _softwareAutoRestoreConfirmed)
+            return;
+
+        if (_softwareAwaitingTelemetryRecovery
+            && !_softwareAutoRestoreConfirmed
+            && _softwareAutoRestoreRetryMs > 0
+            && nowMs - _softwareAutoRestoreRetryMs < SoftwareAutoRestoreRetryMilliseconds)
+            return;
+
+        if (!_softwareAwaitingTelemetryRecovery)
+        {
+            AppLogger.Log($"Software fans: {reason}; restoring Auto.");
+            _softwareCpuTempFilter.Reset();
+            _lastValidSoftwareCpuTempC = null;
+            _lastValidSoftwareCpuTempMs = 0;
+            _gpuActiveSensorFailureSinceMs = 0;
+            _softwareGraceFloorCpuDemand = _softwareGraceFloorGpuDemand = null;
+            _softwareGraceFloorFilteredCpuC = null;
+            _softwareRecoveryValidSamples = 0;
+        }
+        else
+            AppLogger.Log($"Software fans: {reason}.");
+
+        bool restored = TryRestoreFactoryAuto(out string detail);
+        _softwareAutoRestoreRetryMs = nowMs;
+        _softwareAwaitingTelemetryRecovery = true;
+        _softwareAutoRestoreConfirmed = restored;
+        if (restored)
+            _fanControllerState = FanControllerState.FirmwareAuto;
+        else
+        {
+            _fanControllerState = FanControllerState.WriteFailed;
+            if (!string.IsNullOrWhiteSpace(detail))
+                AppLogger.Log($"Software fans: Auto restoration not confirmed ({detail}).");
+        }
+        UpdateFanDemand();
+    }
+
+    private int HoldSoftwareFilteredCpuDuringGrace(int filteredCpuTempC, bool usedCpuGrace)
+    {
+        if (!usedCpuGrace)
+        {
+            _softwareGraceFloorFilteredCpuC = filteredCpuTempC;
+            return filteredCpuTempC;
+        }
+
+        int floor = _softwareGraceFloorFilteredCpuC ?? filteredCpuTempC;
+        return Math.Max(filteredCpuTempC, floor);
+    }
+
+    private (int Cpu, int Gpu) ApplySoftwareGraceDemandFloor(int cpu, int gpu, bool usedCpuGrace)
+    {
+        if (!usedCpuGrace)
+        {
+            _softwareGraceFloorCpuDemand = cpu;
+            _softwareGraceFloorGpuDemand = gpu;
+            return (cpu, gpu);
+        }
+
+        int floorCpu = _softwareGraceFloorCpuDemand ?? cpu;
+        int floorGpu = _softwareGraceFloorGpuDemand ?? gpu;
+        int heldCpu = Math.Max(cpu, floorCpu);
+        int heldGpu = Math.Max(gpu, floorGpu);
+        // GPU (or any channel) may still raise demand above the held floor.
+        return (heldCpu, heldGpu);
     }
 }

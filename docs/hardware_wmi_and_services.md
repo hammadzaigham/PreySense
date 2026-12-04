@@ -133,7 +133,27 @@ Working features below are scoped to the recorded device and source. Community r
 
 The two diagnostic archives and accompanying report for BIOS V1.53 / EC 1.05 show an ITE 0x5570 and a coherent Turbo table with 11 indexed 11-byte records followed by 11 zero bytes. This differs from both the 12-record PHN16S-71 and the 10-byte-record PHN16-71. Terminal targets are 6,000 CPU / 6,100 GPU RPM. The separate OEM Max run recorded peaks of 5,940 / 6,091 RPM and reported Auto restoration. A single mode capture and a peak sample cannot establish the terminal record's role or a writable layout.
 
-The 330 W class code appears in the boot/policy field at 0x012E. The DSDT separately maps live ACTP at ERAM offset 0x6D (base 0xFE800500). ZPC initializes that live field to 0x09 at EC image offset 0xAA51 and uses it for lookup at 0x175CA and dispatch at 0x17825. The charger staging value at 0x05DE is in firmware units. The layout supports read-only diagnostics and leaves writable presets and restoration semantics unverified.
+The boot policy word at `0x012E` reports a 330 W label. The DSDT maps live ACTP separately at `0xFE80056D`, initialized to `0x09` at EC image offset `0xAA51`. ZPC dispatch at `0x17825` maps the following explicit nominal policy labels.
+
+| ACTP code | 00 | 01 | 02 | 04 | 05 | 06 | 07 | 08 | 09 | 0A | 0B |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Nominal W | 65 | 90 | 135 | 45 | 280 | 100 | 180 | 230 | 330 | 140 | 400 |
+
+The dispatch defaults to the 65 W branch, including for code `0x03`. Charger lookup at `0x175CA` indexes big-endian words at image offset `0x10130`. The 180/230/330 W nominal candidates correspond to raw staging values 4480/5632/8064. Code `0x0A` shares code `0x09`'s staging value. The reported factory capture matches 8064 at XRAM `0x05DE`. These are firmware staging units. The diagnostic profile exposes the 180/230/330 W candidates as experimental metadata. The ordinary adapter control remains read-only on this model pending a physical apply/restore result. The explicit qualification command below performs one bounded, journaled write/readback/restore transaction without changing the saved preset.
+
+On the verified PH16-73 (Emira_ARX, BIOS V1.53, ZPC EC 1.05, ITE 0x5570), exit PreySense and other Acer controllers, connect the OEM 330 W barrel adapter, and select Turbo. Run from a writable directory containing the ordinary portable executable.
+
+```powershell
+.\PreySense.exe --validate-zpc-actp-write --confirm-experimental-write 180
+```
+
+The command requires Turbo WMI mode and FANM 0, matching EC barrel-inlet indicators, a known starting ACTP/staging pair, and sufficient firmware boot-policy wattage for the selected preset. It checks the requested register and raw staging value, then verifies restoration of both. Selecting the current nominal preset performs no write and produces no transition evidence. Review the `zpc-actp-validation-*.json` output next to the executable. If `zpc-actp.recovery.json` remains, restore the required barrel and Turbo conditions and run the recovery command in the same directory.
+
+```powershell
+.\PreySense.exe --recover-zpc-actp-write --confirm-experimental-write
+```
+
+The qualification and recovery paths write only the ACTP byte. Charger staging is observed read-only. The command results are independent of electrical draw, steady-state wall power, or platform power-limit verification.
 
 The official Insyde 1.0.53.0 capsule was extracted from Microsoft Update Catalog without running the protected Acer installer. The capsule SHA-256 is 7a563b8a69821cd8bf239fc31a4fd69e7ffbd09723158929d256827b626c56cd. It contains ten contiguous 121-byte fan tables starting at capsule offset 0x1F7F78. Slots 0 and 5 exactly match the live Turbo record bytes. All ten tables have terminal targets of 6,000 / 6,100 RPM. This suggests a common ceiling while the Max execution path remains unverified. EC Probe decodes this layout for the matching model, firmware, and chip and reports terminal targets separately from measured Max. [Official capsule](https://www.catalog.update.microsoft.com/ScopedViewInline.aspx?updateid=102c79cd-533c-4ff1-bf5b-0d1b82e32302)
 
@@ -171,7 +191,7 @@ The local library records downloaded packages, original updater containers, extr
 
 Both available PHN16-71 DSDTs define 16-bit CPUF and GPUF fields at ERAM offsets `0x5C` and `0x6A`. These match the offsets used by the existing signature-qualified Predator tachometer reader, and the ZGRJ cooling loop compares their big-endian values against the factory RPM targets. The archives lack paired live tachometer readings, so runtime read availability and agreement with corrected WMI readings still need confirmation. The firmware evidence establishes the tachometer fields independently of writable absolute RPM control.
 
-Both available DSDTs define an 8-bit ACTP field at ERAM offset `0x6D`. ZGRJ initialization at `0x9DB5` sets EC `0x056D` to `0x08`. A routine at `0x17560` uses the field to select charger table words, and the `0x175BC` branch reports a separate nominal value for `0x09`. These paths do not establish safe write and restoration behavior. Diagnostics retain the raw ACTP code and leave watts unassigned for Compass.
+Both available DSDTs define an 8-bit ACTP field at ERAM offset `0x6D` (`0xFE70856D`). ZGRJ initialization at image offset `0x9DB5` sets ACTP to `0x08`. The boot-policy routine at `0x175BC` handles two values for the big-endian word at XRAM `0x012E`, `0x08` for 230 W and `0x09` for 330 W. The ACTP charger path at `0x17560` indexes the big-endian table at image offset `0x10168` and stages the result at XRAM `0x05DE` in little-endian order. The `0x08` entry is 5760 raw, distinct from the ZBJ-KQ and ZPC value of 5632, and the `0x09` entry is 8064 raw. The firmware gates that lookup separately from its alternate input path. The read-only profile identifies these static labels independently of the live raw code. Stable diagnostics keep that byte separate from reported boot policy and charger staging. Host-triggered application and restoration remain unqualified, so the profile enables zero preset writes.
 
 
 Both updated archives report no matched HID lighting device. The i9 owner reports working lighting. An OpenSense community probe on a PHN16-71 V1.20 reports four zones and valid Acer WMI keyboard lighting responses with no EC HID device, consistent with PreySense's existing SMBIOS and WMI-based zone discovery. The #91 i5 owner confirmed that PredatorSense presents zones only, that an individual zone change had no visible effect, and that PreySense can set a whole-keyboard color. The existing Acer WMI path discovers a keyboard and its zone count from SMBIOS type 172 and matches WMI signatures independently of HID. Whole-keyboard color does not establish independent zone behavior. The next targeted capture should include the lighting capability and zone declaration, matching WMI methods and statuses, and the visible response to changing one zone in the OEM UI. `BatteryStaticData` failure does not invalidate the separate charge-limit WMI interface. [OpenSense PHN16-71 probe](https://github.com/archivesteak/opensense/issues/10)

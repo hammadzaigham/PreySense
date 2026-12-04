@@ -72,7 +72,7 @@ public sealed class NativeFanArchitectureAndZpcTests
     }
 
     [TestMethod]
-    public void NativeFanTableLayout_Compass_ExposesIndependentOfflineCompilerAndNormalStage10()
+    public void NativeFanTableLayout_Compass_ExposesIndependentProductionWriterAndNormalStage10()
     {
         var layout = NativeFanTableLayout.Compass;
         Assert.AreEqual("PHN16-71-ZGRJ", layout.LayoutId);
@@ -87,11 +87,11 @@ public sealed class NativeFanArchitectureAndZpcTests
         Assert.IsTrue(layout.IndependentStages);
         Assert.IsFalse(layout.HasFilterFlag);
         Assert.IsFalse(layout.HasTerminalCustomCeiling);
-        Assert.AreEqual(0, layout.WritableRecordCount);
-        Assert.AreEqual(0, layout.EditableGraphBoundaries);
-        Assert.AreEqual(NativeWriteCapability.OfflineCompilableOnly, layout.WriteCapability);
-        Assert.AreEqual(NativeRestorationCapability.Unverified, layout.RestorationCapability);
-        Assert.IsFalse(layout.IsLiveWriteSupported);
+        Assert.AreEqual(11, layout.WritableRecordCount);
+        Assert.AreEqual(10, layout.EditableGraphBoundaries);
+        Assert.AreEqual(NativeWriteCapability.ProductionVerifiedWritable, layout.WriteCapability);
+        Assert.AreEqual(NativeRestorationCapability.VerifiedXramAndModeRestore, layout.RestorationCapability);
+        Assert.IsTrue(layout.IsLiveWriteSupported);
         Assert.IsTrue(layout.IsOfflineCompilationSupported);
 
         // 10-byte format has no filter byte across all roles.
@@ -99,8 +99,8 @@ public sealed class NativeFanArchitectureAndZpcTests
         {
             var perm = layout.GetStagePermissions(i);
             Assert.AreEqual(NativeFieldAccess.Unavailable, perm.FilterFlag);
-            Assert.AreEqual(NativeFieldAccess.Protected, perm.CpuTargetRpm);
-            Assert.AreEqual(NativeFieldAccess.Protected, perm.GpuTargetRpm);
+            Assert.AreEqual(NativeFieldAccess.Editable, perm.CpuTargetRpm);
+            Assert.AreEqual(NativeFieldAccess.Editable, perm.GpuTargetRpm);
         }
 
         // Stage 10 is reachable in normal cooling (not a Custom boost ceiling).
@@ -115,6 +115,8 @@ public sealed class NativeFanArchitectureAndZpcTests
     public void NativeFanTableLayout_Emira_ExposesOfflineCompilableDescriptorAndProtectedStage10()
     {
         var layout = NativeFanTableLayout.Emira;
+        var factory = ZpcFanReference.GetFactoryTable(0, 0).ToFactoryFanTable("Turbo", 0x05, 0, 0);
+        Assert.AreSame(layout, factory.Layout);
         Assert.AreEqual("PH16-73-ZPC", layout.LayoutId);
         Assert.AreEqual(11, layout.RecordCount);
         Assert.AreEqual(11, layout.RecordSize);
@@ -245,6 +247,72 @@ public sealed class NativeFanArchitectureAndZpcTests
         Assert.AreEqual(1, turbo.VariantBit);
         Assert.AreEqual(6000, turbo.TerminalCpuRpm);
         Assert.AreEqual(6100, turbo.TerminalGpuRpm);
+    }
+
+    [TestMethod]
+    public void ZpcExperimentalCandidate_ChangesOnlyRpmWordsAndPreservesTrailingBytes()
+    {
+        byte[] baseline = ZpcFanTableCompiler.EncodeTable(ZpcFanReference.GetFactoryTable(0, 1), padToSnapshot132: true);
+        baseline[^1] = 0xA5;
+        var snapshot = new ZpcFanProbeTransaction.Snapshot(0x05, 0, 1, 2, baseline);
+
+        Assert.IsTrue(ZpcFanTableCompiler.TryCompileExperimentalRpmCandidate(
+            snapshot, new Dictionary<int, (int, int)> { [2] = (2800, 3000) }, out var candidate, out var detail), detail);
+
+        const int rpmOffset = 2 * ZpcFanReference.RecordSize + 6;
+        CollectionAssert.AreEqual(baseline[..rpmOffset], candidate[..rpmOffset]);
+        CollectionAssert.AreEqual(new byte[] { 0x0A, 0xF0, 0x0B, 0xB8 }, candidate[rpmOffset..(rpmOffset + 4)]);
+        CollectionAssert.AreEqual(baseline[(rpmOffset + 4)..], candidate[(rpmOffset + 4)..]);
+        CollectionAssert.AreEqual(new byte[] { 0x09, 0xC4, 0x09, 0xC4 }, baseline[rpmOffset..(rpmOffset + 4)]);
+    }
+
+    [TestMethod]
+    [DataRow(0, 0, 0)]
+    [DataRow(2, 2499, 2800)]
+    [DataRow(2, 3101, 2800)]
+    [DataRow(2, 2800, 3101)]
+    [DataRow(10, 6000, 6100)]
+    public void ZpcExperimentalCandidate_RejectsProtectedOrOutOfRangeTargets(int stage, int cpuRpm, int gpuRpm)
+    {
+        byte[] baseline = ZpcFanTableCompiler.EncodeTable(ZpcFanReference.GetFactoryTable(0, 0), padToSnapshot132: true);
+        var snapshot = new ZpcFanProbeTransaction.Snapshot(0x05, 0, 0, 2, baseline);
+
+        Assert.IsFalse(ZpcFanTableCompiler.TryCompileExperimentalRpmCandidate(
+            snapshot, new Dictionary<int, (int, int)> { [stage] = (cpuRpm, gpuRpm) }, out var candidate, out var detail));
+        Assert.HasCount(0, candidate);
+        Assert.IsNotNull(detail);
+    }
+
+    [TestMethod]
+    public void ZpcExperimentalWmi_UsesIndependentStageTargetsAndRejectsUnachievableRpm()
+    {
+        byte[] baseline = ZpcFanTableCompiler.EncodeTable(ZpcFanReference.GetFactoryTable(0, 0), padToSnapshot132: true);
+        var snapshot = new ZpcFanProbeTransaction.Snapshot(0x05, 0, 0, 2, baseline);
+
+        Assert.IsTrue(ZpcFanTableCompiler.TryPlanExperimentalWmiTargets(
+            snapshot, gpuStage: 1, requestedCpuRpm: 3200, requestedGpuRpm: 3100, out var target, out var detail), detail);
+        Assert.AreEqual(new ZpcFanTableCompiler.ExperimentalWmiTarget(20, 25, 3200, 3100), target);
+
+        Assert.IsFalse(ZpcFanTableCompiler.TryPlanExperimentalWmiTargets(snapshot, 1, 2400, 3100, out _, out detail));
+        StringAssert.Contains(detail, "2500");
+        Assert.IsFalse(ZpcFanTableCompiler.TryPlanExperimentalWmiTargets(snapshot, 1, 3200, 6101, out _, out _));
+        Assert.IsFalse(ZpcFanTableCompiler.TryPlanExperimentalWmiTargets(snapshot, 0, 3200, 3100, out _, out _));
+    }
+
+    [TestMethod]
+    public void ZpcExperimentalCandidates_RequireVerifiedModeAndExactFactorySnapshot()
+    {
+        byte[] baseline = ZpcFanTableCompiler.EncodeTable(ZpcFanReference.GetFactoryTable(0, 0), padToSnapshot132: true);
+        var snapshot = new ZpcFanProbeTransaction.Snapshot(0x01, 0, 0, 2, baseline);
+        var stageTargets = new Dictionary<int, (int, int)> { [2] = (2800, 3000) };
+
+        Assert.IsFalse(ZpcFanTableCompiler.TryCompileExperimentalRpmCandidate(snapshot, stageTargets, out _, out _));
+        Assert.IsFalse(ZpcFanTableCompiler.TryPlanExperimentalWmiTargets(snapshot, 1, 3200, 3100, out _, out _));
+
+        baseline[10] = 0;
+        snapshot = snapshot with { WmiMode = 0x05 };
+        Assert.IsFalse(ZpcFanTableCompiler.TryCompileExperimentalRpmCandidate(snapshot, stageTargets, out _, out _));
+        Assert.IsFalse(ZpcFanTableCompiler.TryPlanExperimentalWmiTargets(snapshot, 1, 3200, 3100, out _, out _));
     }
 
     [TestMethod]

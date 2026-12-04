@@ -27,6 +27,9 @@ public readonly record struct FanControlAuthority(
     /// </summary>
     public bool RestrictToFactoryEnvelope => !HasCompleteControl;
 
+    public int SelectableMinRpm(bool gpu) => gpu ? SelectableMinGpuRpm : SelectableMinCpuRpm;
+    public int SelectableMaxRpm(bool gpu) => gpu ? SelectableMaxGpuRpm : SelectableMaxCpuRpm;
+
     public static FanControlAuthority None { get; } = new(
         HasCompleteControl: false,
         AbsoluteRpmSupported: false,

@@ -131,7 +131,10 @@ internal sealed class WindowsRawRmSession : IDisposable, IRawRmDispatcher
                 int rc = enumerate(handles, out uint count);
                 // This first qualified adapter requires an unambiguous single NVIDIA device.
                 // Multi-GPU mapping needs a complete domain/function native identity contract.
-                if (rc != 0 || count != 1) throw new NotSupportedException("Raw RM currently requires exactly one NVIDIA physical GPU.");
+                if (rc != 0)
+                    throw new IOException($"NVAPI physical GPU enumeration returned {rc}.");
+                if (count != 1)
+                    throw new NotSupportedException($"Raw RM requires exactly one NVIDIA physical GPU (found {count}).");
                 selected = Marshal.ReadIntPtr(handles);
                 string[] fields = adapter.Bdf.Split(':');
                 if (fields.Length != 3 || !uint.TryParse(fields[1],System.Globalization.NumberStyles.HexNumber,null,out uint bus) ||
@@ -243,7 +246,7 @@ internal sealed class WindowsRawRmSession : IDisposable, IRawRmDispatcher
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                return new(false, null, null, null, null, null, null, "PCF V2 GET failed: " + ex.Message);
+                return new(false, null, null, null, null, null, null, $"PCF V2 GET failed: {ex.GetType().Name} (0x{ex.HResult:X8}).");
             }
         }
     }
@@ -437,14 +440,19 @@ internal sealed class WindowsRawRmSession : IDisposable, IRawRmDispatcher
             if (modBase != IntPtr.Zero && _cachedImpl is { } cached && cached.BaseAddress == modBase)
                 return cached;
 
-            ProcessModule module = Process.GetCurrentProcess().Modules.Cast<ProcessModule>()
-                .Single(m => m.ModuleName.Equals("nvapi64_impl.dll", StringComparison.OrdinalIgnoreCase));
+            if (modBase == IntPtr.Zero)
+                throw new NotSupportedException("Raw RM requires a loaded nvapi64_impl.dll. This driver has not exposed the qualified PCF implementation module.");
+
+            using var process = Process.GetCurrentProcess();
+            using var module = process.Modules.Cast<ProcessModule>().FirstOrDefault(m => m.BaseAddress == modBase);
+            if (module is null)
+                throw new NotSupportedException("Raw RM could not map the loaded nvapi64_impl.dll to its driver image.");
             byte[] implBytes = File.ReadAllBytes(module.FileName);
             bool pcfResolved = ResolvePcfEntryPoints(implBytes, out int gateRva, out int acquireRva, out int refsRva);
             // PCF has its own resolved entry points and packet validation. Legacy RM is telemetry only.
             RawRmContract? contract = null;
             try { contract = RawRmAbi.Qualify(implBytes); }
-            catch (NotSupportedException) when (pcfResolved) { }
+            catch (NotSupportedException) { }
             var resolved = new CachedImplMetadata(module.BaseAddress, contract, pcfResolved, gateRva, acquireRva, refsRva);
             _cachedImpl = resolved;
             return resolved;

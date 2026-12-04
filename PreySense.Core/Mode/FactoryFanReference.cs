@@ -64,7 +64,7 @@ public static class FactoryFanReference
             }
             int mode = table % 5;
             tables[table] = new FactoryFanTable(names[mode], modes[mode], table / 5,
-                mode, 0x10190 + table * 132, Array.AsReadOnly(stages));
+                mode, 0x10190 + table * 132, Array.AsReadOnly(stages), NativeFanTableLayout.Neo16S);
         }
         return Array.AsReadOnly(tables);
     }
@@ -169,8 +169,35 @@ public static class FactoryFanReference
             6 => "Eco",
             _ => $"Mode 0x{wmiMode:X2}"
         };
-        table = new FactoryFanTable(modeName, wmiMode, variantBit, 0, 0x0800, Array.AsReadOnly(stages));
+        table = new FactoryFanTable(modeName, wmiMode, variantBit, 0, 0x0800, Array.AsReadOnly(stages), NativeFanTableLayout.Neo16S);
         return true;
+    }
+
+    public static FactoryFanTable CreateCompassTable(byte wmiMode, IReadOnlyList<CompassFanStage>? overrideStages = null)
+    {
+        int slot = CompassFanReference.FactorySlotForMode(wmiMode);
+        var compassStages = overrideStages ?? CompassFanReference.Tables[slot];
+        var stages = compassStages.Select(s => new FactoryFanStage(
+            s.Index,
+            s.TransitionCounter,
+            s.CpuRise,
+            s.CpuFall,
+            s.GpuRise,
+            s.GpuFall,
+            s.CpuTargetRpm,
+            s.GpuTargetRpm,
+            FilterFlagRaw: 0,
+            RawHex: string.Empty)).ToArray();
+        string modeName = wmiMode switch
+        {
+            5 => "Turbo",
+            4 => "Performance",
+            1 => "Balanced",
+            0 => "Quiet",
+            6 => "Eco",
+            _ => "Balanced"
+        };
+        return new FactoryFanTable(modeName, wmiMode, 0, slot, 0x0800, Array.AsReadOnly(stages), NativeFanTableLayout.Compass);
     }
 }
 
@@ -182,7 +209,7 @@ public sealed record FactoryFanStage(int Index, int TransitionCounterRaw,
 public sealed class FactoryFanTable
 {
     internal FactoryFanTable(string modeName, byte wmiMode, int variantBit, int ecModeCode,
-        int ecImageOffset, IReadOnlyList<FactoryFanStage> stages)
+        int ecImageOffset, IReadOnlyList<FactoryFanStage> stages, NativeFanTableLayout layout)
     {
         ModeName = modeName;
         WmiMode = wmiMode;
@@ -190,6 +217,7 @@ public sealed class FactoryFanTable
         EcModeCode = ecModeCode;
         EcImageOffset = ecImageOffset;
         Stages = stages;
+        Layout = layout;
     }
 
     public string ModeName { get; }
@@ -199,8 +227,9 @@ public sealed class FactoryFanTable
     public int EcImageOffset { get; }
     public IReadOnlyList<FactoryFanStage> Stages { get; }
 
-    public int EditablePointCapacity => Stages.Count == NativeFanTableLayout.Neo16S.RecordCount
-        ? NativeFanTableLayout.Neo16S.EditableGraphBoundaries : 0;
+    public NativeFanTableLayout Layout { get; }
+
+    public int EditablePointCapacity => Layout.EditableGraphBoundaries;
 
     public int MaxCpuRpm => Stages[^1].CpuTargetRpm;
     public int MaxGpuRpm => Stages[^1].GpuTargetRpm;

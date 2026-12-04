@@ -20,6 +20,8 @@ public static class ZpcFanValidation
     public const string ValidateFlag = "--validate-zpc-fan-write";
     public const string RecoverFlag = "--recover-zpc-fan-write";
     public const string DiagnoseActpFlag = "--diagnose-zpc-actp";
+    public const string ValidateActpWriteFlag = "--validate-zpc-actp-write";
+    public const string RecoverActpWriteFlag = "--recover-zpc-actp-write";
     public const string ConfirmFlag = "--confirm-experimental-write";
     public const ushort ExpectedChipId = 0x5570;
 
@@ -141,6 +143,140 @@ public static class ZpcFanValidation
         }
     }
 
+    public static bool IsActpWriteCommand(string? command) =>
+        string.Equals(command, ValidateActpWriteFlag, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(command, RecoverActpWriteFlag, StringComparison.OrdinalIgnoreCase);
+
+    public static int RunActpWriteCommand(string[] args, string? baseDirectory = null)
+    {
+        if (args.Length < 2 || !IsActpWriteCommand(args[0]) ||
+            !args[1].Equals(ConfirmFlag, StringComparison.OrdinalIgnoreCase))
+            return 2;
+
+        bool recovery = args[0].Equals(RecoverActpWriteFlag, StringComparison.OrdinalIgnoreCase);
+        int watts = 0;
+        if (recovery ? args.Length != 2 : args.Length != 3 ||
+            !int.TryParse(args[2], out watts) || watts is not (180 or 230 or 330))
+            return 2;
+
+        using var mutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool ownsMutex);
+        if (!ownsMutex)
+            return 3;
+
+        try
+        {
+            return RunActpWrite(recovery, watts, baseDirectory ?? AppContext.BaseDirectory);
+        }
+        finally
+        {
+            CpuDriverRuntime.Dispose();
+            mutex.ReleaseMutex();
+        }
+    }
+
+    private static int RunActpWrite(bool recovery, int watts, string directory)
+    {
+        const string board = "Emira_ARX";
+        string journalPath = Path.Combine(directory, "zpc-actp.recovery.json");
+        string reportPath = Path.Combine(directory, $"zpc-actp-validation-{Guid.NewGuid():N}.json");
+        var probe = new SystemHardwareDiagnosticsProbe();
+        var signature = new FanReferenceIdentity(
+            SanitizeText(probe.ReadModel()),
+            SanitizeText(probe.ReadBiosVersion()),
+            SanitizeText(probe.ReadEcFirmwareVersion()));
+        string motherboard = SanitizeText(probe.ReadMotherboard());
+        var observations = new List<ReadOnlyActpDiagnosticSnapshot>();
+
+        AdapterPowerLimitService.ZpcActpProbeResult result = Execute();
+
+        WriteJsonReport(reportPath, new
+        {
+            workflow = recovery ? "zpc-actp-recovery" : "zpc-actp-write-qualification",
+            timestampUtc = DateTime.UtcNow.ToString("O"),
+            signature,
+            motherboard,
+            requestedWatts = recovery ? (int?)null : watts,
+            result,
+            observations,
+            permanentWritesQualified = false
+        });
+
+        if (result.Restored)
+            TryDeleteFile(journalPath);
+
+        return result.Restored && (recovery || result.Applied) ? 0 : 1;
+
+        AdapterPowerLimitService.ZpcActpProbeResult Execute()
+        {
+            if (recovery != File.Exists(journalPath))
+                return new(false, false, recovery
+                    ? "No pending ZPC ACTP recovery journal."
+                    : "Recover the pending ZPC ACTP journal before starting another probe.");
+
+            if (!ZpcFanReference.Matches(signature) ||
+                !string.Equals(motherboard, board, StringComparison.OrdinalIgnoreCase))
+                return new(false, false, "Requires Predator PH16-73, Emira_ARX, BIOS V1.53 and ZPC EC 1.05.");
+
+            if (OtherControllersRunning())
+                return new(false, false, "Exit PreySense, PredatorSense and NitroSense before testing.");
+
+            var backend = CpuDriverRuntime.Backend;
+            if (backend is null)
+                return new(false, false, CpuDriverRuntime.Status);
+
+            if (!backend.TryReadIteEcChipId(out ushort chipId, out _, out _) || chipId != ExpectedChipId)
+                return new(false, false, $"Expected ITE EC chip 0x{ExpectedChipId:X4} (read 0x{chipId:X4}).");
+
+            using var wmi = new WmiController();
+
+            bool HasVerifiedMode() =>
+                wmi.TryGetPowerProfileWmi(out byte mode) && mode == ZpcFanProbeTransaction.TurboWmiMode &&
+                backend.TryReadIteEcXramByte(ZpcFanProbeTransaction.FanmAddress, out byte fanm, out _) &&
+                fanm == ZpcFanProbeTransaction.TurboFanmSlot;
+
+            if (!HasVerifiedMode())
+                return new(false, false, "Requires the verified Turbo WMI mode and FANM slot 0.");
+
+            ReadOnlyActpDiagnosticSnapshot? Read()
+            {
+                if (!HasVerifiedMode() ||
+                    !EcDiagnosticsReader.TryReadZpcActpDiagnostic(backend, signature.Model, out var snapshot))
+                    return null;
+
+                observations.Add(snapshot);
+                return snapshot;
+            }
+
+            static void WaitForStaging() => Thread.Sleep(100);
+
+            if (!recovery)
+                return AdapterPowerLimitService.ProbeZpcActp(backend, watts, Read, candidate =>
+                {
+                    using var stream = new FileStream(journalPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    JsonSerializer.Serialize(stream, new ActpRecoveryJournal(signature, candidate), JsonOptions);
+                    stream.Flush(flushToDisk: true);
+                }, WaitForStaging);
+
+            ActpRecoveryJournal? journal;
+            using (var stream = File.OpenRead(journalPath))
+            {
+                if (stream.Length is 0 or > MaxJournalBytes)
+                    return new(false, false, "Invalid ZPC ACTP recovery journal length.");
+
+                try { journal = JsonSerializer.Deserialize<ActpRecoveryJournal>(stream, JsonOptions); }
+                catch (JsonException) { return new(false, false, "Invalid ZPC ACTP recovery journal."); }
+            }
+
+            if (journal?.Probe is null || journal.Signature != signature)
+                return new(false, false, "ZPC ACTP recovery journal does not match the current hardware identity.");
+
+            return AdapterPowerLimitService.RecoverZpcActp(backend, journal.Probe, Read, WaitForStaging);
+        }
+    }
+
+    private sealed record ActpRecoveryJournal(
+        FanReferenceIdentity Signature, AdapterPowerLimitService.ZpcActpJournal Probe);
+
     /// <summary>
     /// Runs a strictly read-only PH16-73 (ZPC EC) ACTP &amp; adapter power diagnostic capture and writes a sanitized JSON report.
     /// Never writes to EC ERAM/XRAM or changes adapter limits.
@@ -157,7 +293,11 @@ public static class ZpcFanValidation
             SanitizeText(probe.ReadEcFirmwareVersion()));
 
         PreySenseDriverBackend? backend = CpuDriverRuntime.Backend;
-        bool hasReadOnlyProfile = AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile(model, out var readOnlyProfile);
+        ReadOnlyActpDiagnosticProfile? readOnlyProfile =
+            AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile(model, out var candidate)
+            && candidate.ModelId == "PH16-73"
+                ? candidate
+                : null;
         bool probed = false;
         ReadOnlyActpDiagnosticSnapshot? snapshot = null;
         string detail;
@@ -166,7 +306,7 @@ public static class ZpcFanValidation
         {
             detail = CpuDriverRuntime.Status;
         }
-        else if (!hasReadOnlyProfile || readOnlyProfile is null)
+        else if (readOnlyProfile is null)
         {
             detail = $"Model '{model}' does not match the read-only Predator PH16-73 ZPC ACTP diagnostic profile.";
         }
@@ -200,6 +340,8 @@ public static class ZpcFanValidation
                 liveActpAddress = $"0x{readOnlyProfile.ActpPhysicalAddress:X8}",
                 bootPolicyAddress = $"0x{readOnlyProfile.BootPolicyWattageXramAddress:X4}",
                 chargerStagingAddress = $"0x{readOnlyProfile.ChargerInputCurrentXramAddress:X4}",
+                readOnlyProfile.AllowWrites,
+                readOnlyProfile.NominalPresets,
                 readOnlyProfile.Notes
             },
             probed,

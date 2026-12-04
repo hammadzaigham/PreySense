@@ -112,6 +112,11 @@ public partial class FanCurveWindow
     private (int Cpu, int Gpu) NativeMaximumTargets(FactoryFanTable factory)
     {
         var authority = VerifiedFanAuthority;
+        if (!factory.Layout.HasTerminalCustomCeiling)
+        {
+            return (authority.SelectableMaxCpuRpm > 0 ? authority.SelectableMaxCpuRpm : factory.MaxCpuRpm,
+                authority.SelectableMaxGpuRpm > 0 ? authority.SelectableMaxGpuRpm : factory.MaxGpuRpm);
+        }
         int maxCpu = authority.SelectableMaxCpuRpm > 0 ? Math.Min(authority.SelectableMaxCpuRpm, factory.MaxCpuRpm) : factory.MaxCpuRpm;
         int maxGpu = authority.SelectableMaxGpuRpm > 0 ? Math.Min(authority.SelectableMaxGpuRpm, factory.MaxGpuRpm) : factory.MaxGpuRpm;
         if (_profile.NativeCustomCpuCeilingRpm is int cpuCeiling)
@@ -258,14 +263,15 @@ public partial class FanCurveWindow
     {
         if (_loading || _applying || ActiveFactoryTable is not { } factory) return;
         EnsureNativeAuthoritativeTable();
-        var layout = Vm?.GetFanReferenceResolution().Layout ?? NativeFanTableLayout.Neo16S;
+        var layout = factory.Layout;
         var editor = new NativeEcStageEditorWindow(
             _profile.NativeStages!,
             factory,
             () => Vm?.GetFanControlDiagnostics().CpuStage,
             layout,
             _profile.NativeCustomCpuCeilingRpm,
-            _profile.NativeCustomGpuCeilingRpm)
+            _profile.NativeCustomGpuCeilingRpm,
+            VerifiedFanAuthority)
         {
             Owner = this,
             DataContext = DataContext

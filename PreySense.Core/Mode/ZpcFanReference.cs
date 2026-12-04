@@ -127,6 +127,7 @@ public sealed class ZpcFanTable
     public FactoryFanTable ToFactoryFanTable(string modeName, byte wmiMode, int variantBit, byte fanm)
     {
         int slot = ZpcFanReference.GetFactorySlot(fanm, variantBit);
-        return new FactoryFanTable(modeName, wmiMode, variantBit, fanm, 0x10148 + slot * ZpcFanReference.TableSizeBytes, Stages);
+        return new FactoryFanTable(modeName, wmiMode, variantBit, fanm,
+            0x10148 + slot * ZpcFanReference.TableSizeBytes, Stages, NativeFanTableLayout.Emira);
     }
 }

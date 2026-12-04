@@ -18,9 +18,13 @@ namespace PreySense.Frontend
         private static CancellationTokenSource? _startupBackgroundCts;
         private static volatile bool _exiting;
         private static bool _ownsSingleInstanceMutex;
+        private IDisposable? _captureAutoHideScope;
         private bool _startupCompleted;
-        private bool _experimentalDiagnosticOnly;
+        private bool _diagnosticOnly;
         private const string SingleInstanceMutexName = "PreySenseApp_Unique_System_Mutex_999";
+
+        internal static bool IsCaptureSession { get; } =
+            string.Equals(Environment.GetEnvironmentVariable("PREYSENSE_CAPTURE_SESSION"), "1", StringComparison.Ordinal);
 
         public App()
         {
@@ -55,12 +59,14 @@ namespace PreySense.Frontend
             try
             {
                 string? command = e.Args.FirstOrDefault()?.ToLowerInvariant();
-                _experimentalDiagnosticOnly = Services.ExperimentalBuild.IsDiagnosticCommand(command);
+                bool experimentalDiagnostic = Services.ExperimentalBuild.IsDiagnosticCommand(command);
+                bool zpcActpWriteCommand = Core.Diagnostics.ZpcFanValidation.IsActpWriteCommand(command);
+                _diagnosticOnly = experimentalDiagnostic || zpcActpWriteCommand;
                 if (Services.ExperimentalBuild.IsEnabled &&
                     File.Exists(Path.Combine(AppContext.BaseDirectory, "PreySense.exe")))
                     throw new InvalidOperationException("Extract PreySense Experimental into a separate folder from your stable installation.");
 
-                if (_experimentalDiagnosticOnly && !Services.ExperimentalBuild.IsEnabled)
+                if (experimentalDiagnostic && !Services.ExperimentalBuild.IsEnabled)
                     throw new InvalidOperationException("Use the experimental executable for diagnostic commands.");
 
                 if (command == "--diagnose-gpu-power")
@@ -69,6 +75,15 @@ namespace PreySense.Frontend
                         throw new InvalidOperationException("Use the experimental executable with --diagnose-gpu-power only.");
                     ShutdownMode = ShutdownMode.OnExplicitShutdown;
                     _ = RunGpuPowerDiagnosticAsync();
+                    return;
+                }
+
+                if (command == "--diagnose-wmi-fans")
+                {
+                    if (e.Args.Length != 1)
+                        throw new InvalidOperationException("Use the experimental executable with --diagnose-wmi-fans only.");
+                    ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    _ = RunWmiFanDiagnosticAsync();
                     return;
                 }
 
@@ -96,7 +111,14 @@ namespace PreySense.Frontend
                     return;
                 }
 
-                if (_experimentalDiagnosticOnly)
+                if (zpcActpWriteCommand)
+                {
+                    ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                    Shutdown(Core.Diagnostics.ZpcFanValidation.RunActpWriteCommand(e.Args));
+                    return;
+                }
+
+                if (experimentalDiagnostic)
                 {
                     ShutdownMode = ShutdownMode.OnExplicitShutdown;
                     Core.Diagnostics.ZpcFanValidation.TryHandleCliArgs(e.Args, out int zpcExitCode);
@@ -139,6 +161,27 @@ namespace PreySense.Frontend
             }
         }
 
+        private async Task RunWmiFanDiagnosticAsync()
+        {
+            try
+            {
+                string report = Path.Combine(AppContext.BaseDirectory, $"wmi-fans-{Guid.NewGuid():N}.json");
+                await Task.Run(() =>
+                {
+                    using var controller = new Helpers.WmiController();
+                    using var output = new FileStream(report, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    controller.WriteFanCapabilityReport(output);
+                });
+                MessageBox.Show($"WMI fan capability report saved to {report}", "PreySense Experimental");
+                Shutdown();
+            }
+            catch (Exception ex)
+            {
+                ShowStartupFailure(ex);
+                Shutdown(1);
+            }
+        }
+
         private bool _failureReported;
         private void ShowStartupFailure(Exception exception)
         {
@@ -153,6 +196,8 @@ namespace PreySense.Frontend
         {
             base.OnStartup(e);
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            if (IsCaptureSession)
+                _captureAutoHideScope ??= Services.AutoHideScope.Enter();
             Deactivated += (_, _) =>
             {
                 if (MainWindow is MainWindow mainWindow) mainWindow.QueueAutoHide();
@@ -258,7 +303,7 @@ namespace PreySense.Frontend
 
         protected override void OnExit(ExitEventArgs e)
         {
-            if (_experimentalDiagnosticOnly)
+            if (_diagnosticOnly)
             {
                 AppLogger.Shutdown();
                 base.OnExit(e);
@@ -285,6 +330,8 @@ namespace PreySense.Frontend
                 try { _showAppThread?.Join(250); } catch { }
                 _startupBackgroundCts?.Dispose();
                 _startupBackgroundCts = null;
+                _captureAutoHideScope?.Dispose();
+                _captureAutoHideScope = null;
                 _showAppEvent?.Dispose();
                 if (_ownsSingleInstanceMutex) _singleInstanceMutex?.ReleaseMutex();
                 _singleInstanceMutex?.Dispose();

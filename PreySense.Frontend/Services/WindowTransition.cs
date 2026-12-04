@@ -43,7 +43,7 @@ public static class WindowTransition
 
     public static void PrepareEnter(Window window)
     {
-        if (!SystemParameters.ClientAreaAnimation || window.WindowState == WindowState.Minimized ||
+        if (App.IsCaptureSession || !SystemParameters.ClientAreaAnimation || window.WindowState == WindowState.Minimized ||
             window.IsVisible || window.Content is not FrameworkElement root)
             return;
 
@@ -88,7 +88,7 @@ public static class WindowTransition
         if (window.Content is not FrameworkElement root)
             return;
 
-        if (!SystemParameters.ClientAreaAnimation || window.WindowState == WindowState.Minimized)
+        if (App.IsCaptureSession || !SystemParameters.ClientAreaAnimation || window.WindowState == WindowState.Minimized)
         {
             Cancel(window);
             return;
@@ -137,7 +137,7 @@ public static class WindowTransition
 
     public static void PlayExit(Window window, Func<bool> shouldCommit, Action commitHide)
     {
-        if (!SystemParameters.ClientAreaAnimation || !window.IsVisible || window.WindowState == WindowState.Minimized)
+        if (App.IsCaptureSession || !SystemParameters.ClientAreaAnimation || !window.IsVisible || window.WindowState == WindowState.Minimized)
         {
             Cancel(window);
             if (shouldCommit())

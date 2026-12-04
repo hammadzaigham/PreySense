@@ -155,7 +155,7 @@ public class SharedTelemetryDemandTests
 
     private sealed class Sources : ITelemetrySources
     {
-        public int CpuTemperatures, GpuTemperatures, Fans;
+        public int CpuTemperatures, GpuTemperatures, Fans, CpuPower, CpuThrottle;
         public int? ReadCpuTemperature() { CpuTemperatures++; return 60; }
         public (int? Cpu, int? Gpu) ReadFanRpms(bool cpu, bool gpu) { Fans++; return (cpu ? 2500 : null, gpu ? 2300 : null); }
         public NvidiaGpuControl.Metrics ReadGpu(TelemetryMetrics metrics)
@@ -166,7 +166,9 @@ public class SharedTelemetryDemandTests
         }
         public CpuTelemetrySnapshot? ReadCpuUsage() => throw new AssertFailedException("Unrequested CPU usage read.");
         public float? ReadCpuVoltage() => throw new AssertFailedException("Unrequested CPU voltage read.");
-        public float? ReadCpuPower() => throw new AssertFailedException("Unrequested CPU power read.");
+        public float? ReadCpuPower() { CpuPower++; return 22f; }
+        public ulong? ReadCpuThrottleReasons() { CpuThrottle++; return 0UL; }
+        public int? ReadCpuPackageTjMaxCelsius() => 100;
         public (int? Performance, int? Efficiency) ReadCpuClocks() => throw new AssertFailedException("Unrequested CPU clock read.");
         public (int? Percent, int? UsedMb) ReadRamUsage() => throw new AssertFailedException("Unrequested RAM read.");
         public int? ReadRamSpeed() => throw new AssertFailedException("Unrequested RAM speed read.");

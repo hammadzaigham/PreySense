@@ -124,7 +124,8 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
             {
                 sessionError = ex.Message.StartsWith("Raw RM ", StringComparison.Ordinal) ||
                     ex.Message.StartsWith("NVAPI interface ", StringComparison.Ordinal) ||
-                    ex.Message.StartsWith("NVAPI initialization returned ", StringComparison.Ordinal)
+                    ex.Message.StartsWith("NVAPI initialization returned ", StringComparison.Ordinal) ||
+                    ex.Message.StartsWith("NVAPI physical GPU enumeration returned ", StringComparison.Ordinal)
                     ? ex.Message : $"{ex.GetType().Name} (0x{ex.HResult:X8})";
             }
         }
@@ -145,6 +146,7 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
             sessionError,
             setInterfacePresent,
             legacyRmQualified,
+            pcfDetails = pcf?.Details,
             pcfBank5Status = pcf?.Bank5Status,
             pcfBank5OverrideMw = pcf?.Bank5OverrideMw,
             pcfBank0Status = pcf?.Bank0Status,

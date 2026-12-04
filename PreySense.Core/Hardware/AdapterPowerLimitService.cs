@@ -30,9 +30,8 @@ public readonly record struct AdapterPowerLimitApplyResult(
     string Status);
 
 /// <summary>
-/// Read-only EC ACTP diagnostic descriptor for platforms whose ERAM/XRAM layout is partially
-/// documented for telemetry/diagnostics, but whose ACTP code-to-wattage table and write/restore
-/// semantics are not yet verified for live writes.
+/// Read-only EC ACTP descriptor. Nominal presets describe static firmware policy labels.
+/// They are independent of writable presets and live apply/restore qualification.
 /// </summary>
 public sealed record ReadOnlyActpDiagnosticProfile(
     string ModelId,
@@ -42,7 +41,11 @@ public sealed record ReadOnlyActpDiagnosticProfile(
     ulong ActpPhysicalAddress,
     ushort BootPolicyWattageXramAddress,
     ushort ChargerInputCurrentXramAddress,
-    string Notes);
+    string Notes)
+{
+    public bool AllowWrites => false;
+    public IReadOnlyList<AdapterPowerPreset> NominalPresets { get; init; } = [];
+}
 
 /// <summary>
 /// Whether the barrel ACTP/ProjectHook preset may be written right now.
@@ -150,9 +153,7 @@ public sealed class AdapterPowerLimitService
 
     public static IReadOnlyList<ReadOnlyActpDiagnosticProfile> ReadOnlyDiagnosticProfiles { get; } =
     [
-        // Predator PH16-73 (Emira_ARX, BIOS V1.53 / ZPC EC 1.05): ERAM ACTP 0xFE80056D initialized to 0x09,
-        // boot policy 0x012E, charger staging 0x05DE, and EUBC inlet are readable, but ACTP code-to-wattage
-        // lookup (0x175CA / 0x17825) and live write/restore behavior remain unverified.
+        // ZPC EC 1.05 uses the 330 W nominal default. Runtime apply and restoration need physical validation.
         new(
             ModelId: "PH16-73",
             PlatformName: "Predator ZPC EC (Emira_ARX)",
@@ -161,7 +162,32 @@ public sealed class AdapterPowerLimitService
             ActpPhysicalAddress: ActpPhysicalAddress,
             BootPolicyWattageXramAddress: 0x012E,
             ChargerInputCurrentXramAddress: 0x05DE,
-            Notes: "Read-only diagnostics only: live ERAM 0xFE80056D raw code, XRAM 0x012E boot policy, XRAM 0x05DE charger staging, and EUBC inlet are readable; ACTP code-to-wattage mapping and write/restore semantics remain unverified.")
+            Notes: "ACTP nominal labels are decoded from ZPC EC 1.05. Live preset application and restoration remain unverified.")
+        {
+            NominalPresets =
+            [
+                new(Preset180WCode, Preset180WWatts, IsExperimental: true),
+                new(Preset230WCode, FactoryDefaultWatts, IsExperimental: true),
+                new(Preset330WCode, Preset330WWatts, IsExperimental: true)
+            ]
+        },
+        // Both captured Compass DSDTs define ACTP in this ERAM window.
+        new(
+            ModelId: "PHN16-71",
+            PlatformName: "Predator ZGRJ EC (Compass_RTX)",
+            RegisterName: "ACTP (0x6D)",
+            EramBaseAddress: AcerEramRegion.Phn1671Base,
+            ActpPhysicalAddress: AcerEramRegion.Phn1671Base + AcerEramRegion.ActpOffset,
+            BootPolicyWattageXramAddress: 0x012E,
+            ChargerInputCurrentXramAddress: 0x05DE,
+            Notes: "ZGRJ EC 1.05 initializes ACTP to 0x08. Live preset application and restoration remain unverified.")
+        {
+            NominalPresets =
+            [
+                new(Preset230WCode, FactoryDefaultWatts, IsExperimental: true),
+                new(Preset330WCode, Preset330WWatts, IsExperimental: true)
+            ]
+        }
     ];
 
     private readonly Func<IPhysicalMemoryByteAccess?> _memoryProvider;
@@ -562,6 +588,130 @@ public sealed class AdapterPowerLimitService
         return new(true, watts, requestedCode, readbackWatts, readbackCode,
             $"EC accepted {watts} W preset (0x{requestedCode:X2}) at 0x{address:X8}. This confirms register write/readback only — not sustained electrical input power or PSYS/CPU/GPU limit changes.");
     }
+
+    internal sealed record ZpcActpJournal(byte BaselineCode, byte RequestedCode);
+
+    internal sealed record ZpcActpProbeResult(bool Applied, bool Restored, string Status);
+
+    internal static ZpcActpProbeResult ProbeZpcActp(
+        IPhysicalMemoryByteAccess memory,
+        int watts,
+        Func<ReadOnlyActpDiagnosticSnapshot?> read,
+        Action<ZpcActpJournal> saveJournal,
+        Action wait)
+    {
+        if (!TryGetReadOnlyDiagnosticProfile("PH16-73", out var profile) ||
+            !TryEncodeWatts(profile.NominalPresets, watts, out byte requested))
+            return new(false, false, "Choose an experimental nominal preset of 180, 230 or 330 W.");
+
+        var baseline = read();
+        if (!HasVerifiedZpcBarrelInlet(baseline) ||
+            baseline!.RawActpCode is not byte original ||
+            GetZpcChargerStaging(original) is not int originalStaging ||
+            baseline.ChargerInputCurrentRegister != originalStaging ||
+            baseline.BootPolicyAdapterWatts is not int bootWatts || bootWatts < watts)
+        {
+            return new(false, false,
+                "Requires matching ZPC barrel-inlet indicators, a recognized ACTP/staging pair and sufficient boot-policy capacity.");
+        }
+
+        if (requested == original)
+            return new(false, true, "The selected preset already matches the baseline. No transition was tested.");
+
+        var journal = new ZpcActpJournal(original, requested);
+        saveJournal(journal);
+
+        bool applied = false;
+        ZpcActpProbeResult restoration;
+        try
+        {
+            var current = read();
+            if (HasVerifiedZpcBarrelInlet(current) &&
+                current!.RawActpCode == original &&
+                current.ChargerInputCurrentRegister == originalStaging &&
+                current.BootPolicyAdapterWatts == bootWatts &&
+                TryReplaceZpcActpCode(memory, original, requested))
+            {
+                applied = VerifyZpcActpStaging(read, requested, wait);
+            }
+        }
+        finally
+        {
+            restoration = RecoverZpcActp(memory, journal, read, wait);
+        }
+
+        string status = applied
+            ? "Requested ACTP code and charger staging verified."
+            : "Requested ACTP code and charger staging did not verify.";
+        return new(applied, restoration.Restored, $"{status} {restoration.Status}");
+    }
+
+    internal static ZpcActpProbeResult RecoverZpcActp(
+        IPhysicalMemoryByteAccess memory,
+        ZpcActpJournal journal,
+        Func<ReadOnlyActpDiagnosticSnapshot?> read,
+        Action wait)
+    {
+        if (journal.BaselineCode == journal.RequestedCode ||
+            GetZpcChargerStaging(journal.BaselineCode) is null ||
+            GetZpcChargerStaging(journal.RequestedCode) is null)
+            return new(false, false, "Invalid ZPC ACTP recovery values.");
+
+        var current = read();
+        if (!HasVerifiedZpcBarrelInlet(current))
+            return new(false, false, "Restoration requires matching barrel-inlet indicators.");
+
+        if (current!.RawActpCode == journal.RequestedCode)
+        {
+            // The backend may report a failed write even after the byte changed. Verify the outcome.
+            TryReplaceZpcActpCode(memory, journal.RequestedCode, journal.BaselineCode);
+        }
+        else if (current.RawActpCode != journal.BaselineCode)
+        {
+            return new(false, false, "Live ACTP differs from both journal values. Possible ownership conflict.");
+        }
+
+        return VerifyZpcActpStaging(read, journal.BaselineCode, wait)
+            ? new(false, true, "Baseline ACTP code and charger staging restored.")
+            : new(false, false, "Baseline ACTP code and charger staging did not verify. Recovery journal retained.");
+    }
+
+    private static bool TryReplaceZpcActpCode(IPhysicalMemoryByteAccess memory, byte expected, byte desired) =>
+        memory.ReadPhysicalByte(ActpPhysicalAddress, out byte code) &&
+        code == expected &&
+        memory.WritePhysicalByte(ActpPhysicalAddress, desired);
+
+    private static bool VerifyZpcActpStaging(
+        Func<ReadOnlyActpDiagnosticSnapshot?> read, byte code, Action wait)
+    {
+        int consecutive = 0;
+        for (int attempt = 0; attempt < 30; attempt++)
+        {
+            var observed = read();
+            if (!HasVerifiedZpcBarrelInlet(observed) || observed!.RawActpCode != code)
+                return false;
+
+            consecutive = observed.ChargerInputCurrentRegister == GetZpcChargerStaging(code) ? consecutive + 1 : 0;
+            if (consecutive == 2)
+                return true;
+
+            wait();
+        }
+
+        return false;
+    }
+
+    private static bool HasVerifiedZpcBarrelInlet(ReadOnlyActpDiagnosticSnapshot? snapshot) =>
+        snapshot is { ModelId: "PH16-73", ActpPhysicalAddress: ActpPhysicalAddress,
+            PowerInlet: { Supported: true, Inlet: PowerInletKind.Barrel, SourceMirrorMatches: true } };
+
+    private static int? GetZpcChargerStaging(byte code) => code switch
+    {
+        Preset180WCode => 4480,
+        Preset230WCode => 5632,
+        Preset330WCode => 8064,
+        _ => null
+    };
 
     private static string[] FormatSupportedWatts(IReadOnlyList<AdapterPowerPreset> presets)
     {

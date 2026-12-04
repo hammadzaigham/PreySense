@@ -35,7 +35,11 @@ namespace PreySense.Core.Services
         bool IsAcConnected,
         int BatteryDischargeRateMw,
         float? CpuPkgPowerWatts = null,
-        PowerSourceKind PowerSource = PowerSourceKind.Ac
+        PowerSourceKind PowerSource = PowerSourceKind.Ac,
+        ulong? CpuThrottleReasons = null,
+        int? CpuTjMaxCelsius = null,
+        int? CpuEffectiveThermalLimitC = null,
+        PreySense.Gpu.GpuSensorSupply GpuSensorSupply = PreySense.Gpu.GpuSensorSupply.Unknown
     );
 
     /// <summary>

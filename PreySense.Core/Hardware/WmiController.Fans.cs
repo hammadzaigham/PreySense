@@ -32,18 +32,117 @@ public partial class WmiController : IDirectEcFanBoostWmiAdapter
             lock (_lock)
             {
                 if (_wmiFanBoostSupported is bool cached) return cached;
-                try
+                for (int attempt = 0; attempt < 2; attempt++)
                 {
-                    var instance = GetWmiObject();
-                    if (instance is null) return false;
-                    using var speed = instance.GetMethodParameters(AcerWmi.GamingMethods.SetFanSpeed);
-                    using var behavior = instance.GetMethodParameters(AcerWmi.GamingMethods.SetFanBehavior);
-                    return (_wmiFanBoostSupported = speed is not null && behavior is not null).Value;
+                    try
+                    {
+                        var instance = GetWmiObject();
+                        if (instance is null) continue;
+                        using var speed = instance.GetMethodParameters(AcerWmi.GamingMethods.SetFanSpeed);
+                        using var behavior = instance.GetMethodParameters(AcerWmi.GamingMethods.SetFanBehavior);
+                        if (speed is null || behavior is null) return false;
+                        _wmiFanBoostSupported = true;
+                        return true;
+                    }
+                    catch (ManagementException ex) when (ex.ErrorCode == ManagementStatus.MethodNotImplemented ||
+                                                        ex.ErrorCode == ManagementStatus.InvalidMethod)
+                    {
+                        return false;
+                    }
+                    catch (Exception ex) when (ex is ManagementException or System.Runtime.InteropServices.COMException)
+                    {
+                        InvalidateCache();
+                        if (attempt == 1)
+                            AppLogger.Debug(() => $"WMI fan capability probe failed (0x{ex.HResult:X8}).");
+                    }
                 }
-                catch (ManagementException) { return false; }
-                catch (System.Runtime.InteropServices.COMException) { return false; }
+                return false;
             }
         }
+    }
+
+    /// <summary>Collects WMI method metadata and fan telemetry without calling any setter.</summary>
+    public void WriteFanCapabilityReport(Stream output)
+    {
+        var identity = GetSystemIdentity();
+        lock (_lock)
+        {
+            ManagementObject? instance = null;
+            object? discoveryError = null;
+            try
+            {
+                instance = DiscoverGamingInstance();
+                if (instance is null)
+                    discoveryError = new { error = "NoInstance" };
+            }
+            catch (Exception ex) when (IsWmiDiscoveryError(ex))
+            {
+                discoveryError = DescribeError(ex);
+            }
+
+            var methods = new[] { AcerWmi.GamingMethods.SetFanBehavior, AcerWmi.GamingMethods.SetFanSpeed,
+                AcerWmi.GamingMethods.GetSystemInfo }.Select(name => DescribeMethod(instance, name)).ToArray();
+            var cpu = ReadRpm(instance, AcerWmi.Sensors.CpuFanRpm);
+            var gpu = ReadRpm(instance, AcerWmi.Sensors.GpuFanRpm);
+            System.Text.Json.JsonSerializer.Serialize(output, new
+            {
+                identity.Model, identity.BiosVersion, identity.EcVersion,
+                gamingInstancePresent = instance is not null,
+                discoveryError,
+                methods,
+                cpu,
+                gpu,
+                wmiBoostEligible = IsWmiFanBoostSupported,
+            }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+        }
+
+        object DescribeMethod(ManagementObject? instance, string name)
+        {
+            try
+            {
+                using var parameters = instance?.GetMethodParameters(name);
+                return new
+                {
+                    name,
+                    inputs = parameters?.Properties.Cast<PropertyData>()
+                        .Where(property => !property.Name.StartsWith("__", StringComparison.Ordinal))
+                        .Select(property => new { property.Name, type = property.Type.ToString() }).ToArray()
+                };
+            }
+            catch (Exception ex) when (IsWmiDiscoveryError(ex))
+            {
+                return new { name, error = DescribeError(ex) };
+            }
+        }
+
+        object ReadRpm(ManagementObject? instance, ulong sensor)
+        {
+            ulong selector = 0x0001ul | (sensor << 8);
+            string input = $"0x{selector:X4}";
+            if (instance is null)
+                return new { input, error = "NoInstance" };
+            try
+            {
+                ulong raw = InvokeGamingCommand(instance, AcerWmi.GamingMethods.GetSystemInfo, selector);
+                byte status = (byte)(raw & 0xFF);
+                int? rpm = status == 0 ? (int)((raw >> 8) & 0xFFFF) : null;
+                return new { input, rawResponse = $"0x{raw:X16}", firmwareStatus = $"0x{status:X2}", rpm };
+            }
+            catch (Exception ex) when (IsWmiDiscoveryError(ex) || ex is InvalidCastException or OverflowException or FormatException)
+            {
+                return new { input, error = DescribeError(ex) };
+            }
+        }
+
+        static bool IsWmiDiscoveryError(Exception ex) =>
+            ex is ManagementException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException;
+
+        static object DescribeError(Exception ex) => new
+        {
+            type = ex.GetType().Name,
+            hresult = $"0x{ex.HResult:X8}",
+            wmiStatus = (ex as ManagementException)?.ErrorCode.ToString()
+        };
     }
 
     public bool SetFanBehavior(byte mode)

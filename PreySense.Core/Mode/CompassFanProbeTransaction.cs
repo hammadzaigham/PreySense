@@ -4,7 +4,8 @@ namespace PreySense.Mode;
 internal static class CompassFanProbeTransaction
 {
     internal sealed record Snapshot(byte Mode, int CpuStage, byte[] Table);
-    internal sealed record Result(bool WriteVerified, bool SamplingCompleted, bool Restored, string Detail);
+    internal sealed record Result(bool WriteVerified, bool SamplingCompleted, bool Restored, string Detail,
+        bool WriteAccepted = false);
 
     internal static Result Run(Func<Snapshot?> readCoherent, Func<ushort, byte, byte[], bool?> writeByte,
         Func<byte[], bool> sampleWhileSafe)
@@ -24,7 +25,7 @@ internal static class CompassFanProbeTransaction
         if (!Matches(preflight, baseline) || preflight!.CpuStage != initial.CpuStage)
             return new(false, false, false, "The mode, stage, or table changed before the write.");
 
-        bool verified = false, sampled = false, restored = false;
+        bool writeAccepted = false, verified = false, sampled = false, restored = false;
         bool restorationNeeded = true;
         string detail;
         try
@@ -34,8 +35,9 @@ internal static class CompassFanProbeTransaction
             if (transportReportedSuccess is null)
             {
                 restorationNeeded = false;
-                return new(false, false, false, "Final preflight blocked the write.");
+                return new(false, false, false, "Final preflight blocked the write.", false);
             }
+            writeAccepted = transportReportedSuccess == true;
             verified = Matches(readCoherent(), expected);
             sampled = verified && sampleWhileSafe(expected) && Matches(readCoherent(), expected);
             detail = sampled ? "Write verified and sampling completed."
@@ -61,7 +63,7 @@ internal static class CompassFanProbeTransaction
             }
         }
 
-        return new(verified, sampled, restored, restored ? detail : detail + " Exact restoration could not be verified.");
+        return new(verified, sampled, restored, restored ? detail : detail + " Exact restoration could not be verified.", writeAccepted);
     }
 
     internal static Result RunResponseProbe(Func<Snapshot?> readCoherent, Func<ushort, byte, byte[], bool?> writeByte,

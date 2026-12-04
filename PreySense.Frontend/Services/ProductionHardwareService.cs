@@ -69,6 +69,8 @@ namespace PreySense.Frontend.Services
 
         private PreySense.Core.Hardware.EcThermalTelemetry? _cycleEcThermal;
         private bool _cycleEcThermalResolved;
+        private (int? TemperatureC, ulong? ThrottleReasons, int? TjMaxC, int? EffectiveThermalLimitC) _cyclePackageThermal;
+        private bool _cyclePackageThermalResolved;
         private PreySense.Core.Hardware.EcPowerInletTelemetry? _latestPowerInlet;
 
         internal PreySense.Core.Hardware.EcPowerInletTelemetry? LatestPowerInlet => _latestPowerInlet;
@@ -87,9 +89,11 @@ namespace PreySense.Frontend.Services
 
         private TelemetrySnapshot SampleTelemetrySnapshot(TelemetryMetrics requested, bool fanOnly)
         {
-            // One Direct EC thermal pass per telemetry cycle, shared by temp + RPM consumers.
+            // One Direct EC thermal pass and one MSR 0x1B1 pass per telemetry cycle, shared by consumers.
             _cycleEcThermal = null;
             _cycleEcThermalResolved = false;
+            _cyclePackageThermal = default;
+            _cyclePackageThermalResolved = false;
             if ((requested & TelemetryMetrics.BatteryPower) != 0)
                 _ = ReadPowerInletTelemetry();
             var snapshot = TelemetryCollector.Read(requested, this, fanOnly);
@@ -124,6 +128,17 @@ namespace PreySense.Frontend.Services
             return _cycleEcThermal;
         }
 
+        private (int? TemperatureC, ulong? ThrottleReasons, int? TjMaxC, int? EffectiveThermalLimitC) GetCyclePackageThermal()
+        {
+            if (_cyclePackageThermalResolved)
+                return _cyclePackageThermal;
+
+            _cyclePackageThermalResolved = true;
+            if (PreySense.Core.Hardware.CpuDriverRuntime.Telemetry is { } telemetry)
+                _cyclePackageThermal = telemetry.ReadPackageThermalStatus();
+            return _cyclePackageThermal;
+        }
+
         CpuTelemetrySnapshot? ITelemetrySources.ReadCpuUsage() => CpuUsageMonitor.GetSnapshot(aggregateOnly: true);
         int? ITelemetrySources.ReadCpuTemperature() => ReadCpuThermal(true, false).Temperature;
 
@@ -132,15 +147,18 @@ namespace PreySense.Frontend.Services
 
         private (int? Temperature, ulong? ThrottleReasons) ReadCpuThermal(bool temperature, bool throttleReasons)
         {
-            // Read package temperature and throttling together. Query EC only when the package temperature is unavailable.
-            var package = PreySense.Core.Hardware.CpuDriverRuntime.Telemetry
-                ?.ReadPackageThermal(temperature, throttleReasons) ?? default;
-            return (package.Temperature ?? (temperature ? GetCycleEcThermal()?.CpuTempC : null), package.ThrottleReasons);
+            var package = GetCyclePackageThermal();
+            int? temperatureC = temperature
+                ? package.TemperatureC ?? GetCycleEcThermal()?.CpuTempC
+                : null;
+            return (temperatureC, throttleReasons ? package.ThrottleReasons : null);
         }
 
         float? ITelemetrySources.ReadCpuVoltage() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadCoreVoltageVid();
         float? ITelemetrySources.ReadCpuPower() => PreySense.Core.Hardware.CpuDriverRuntime.Telemetry?.ReadPackagePowerWatts();
         ulong? ITelemetrySources.ReadCpuThrottleReasons() => ReadCpuThermal(false, true).ThrottleReasons;
+        int? ITelemetrySources.ReadCpuPackageTjMaxCelsius() => GetCyclePackageThermal().TjMaxC;
+        int? ITelemetrySources.ReadCpuEffectiveThermalLimitCelsius() => GetCyclePackageThermal().EffectiveThermalLimitC;
         int? ITelemetrySources.ReadRamSpeed() => _memorySpeed.Value;
         string? ITelemetrySources.ReadDisplayGpuName() => DisplayManager.GetPrimaryDisplayGpuName();
         BatteryPowerReading? ITelemetrySources.ReadBatteryPower() => _batteryPowerReader.Read();
@@ -279,6 +297,9 @@ namespace PreySense.Frontend.Services
             return _wmi.SetFanControl(cpuMode);
         }
 
+        private readonly object _compassEcGate = new();
+        private PreySense.Core.Hardware.PreySenseDriverBackend? _cachedCompassBackend;
+        private bool? _cachedCompassSupport;
         private string _activeFanBoostTransport = "WMI Boost";
 
         public bool IsDirectEcBoostSupported => _directEcFanBoost.IsDirectEcBoostSupported;
@@ -308,7 +329,31 @@ namespace PreySense.Frontend.Services
         public bool IsCoolBoostSupported => _wmi.ProbeCoolBoostSupport();
         public bool? GetCoolBoostEnabled() => _wmi.GetCoolBoostEnabled();
         public bool SetCoolBoostEnabled(bool enabled) => _wmi.SetCoolBoostEnabled(enabled);
-        public bool IsNativeFanTableSupported => IsDirectEcBoostSupported || _wmi.ProbeNativeFanTableSupport();
+        public bool IsCompassNativeFanTableSupported
+        {
+            get
+            {
+                var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
+                if (backend is null || !backend.IsInitialized)
+                {
+                    _cachedCompassSupport = null;
+                    _cachedCompassBackend = null;
+                    return false;
+                }
+                lock (_compassEcGate)
+                {
+                    if (_cachedCompassSupport.HasValue && ReferenceEquals(_cachedCompassBackend, backend))
+                        return _cachedCompassSupport.Value;
+                    bool supported = PreySense.Mode.CompassFanController.IsSupportedHardware(
+                        backend, _wmi.GetSystemIdentity(), out _);
+                    _cachedCompassBackend = backend;
+                    _cachedCompassSupport = supported;
+                    return supported;
+                }
+            }
+        }
+
+        public bool IsNativeFanTableSupported => IsDirectEcBoostSupported || IsCompassNativeFanTableSupported || _wmi.ProbeNativeFanTableSupport();
 
         public bool TryReadNativeFanStage(out int stage)
         {
@@ -325,6 +370,18 @@ namespace PreySense.Frontend.Services
 
         public bool TryApplyNativeEcFanTable(byte wmiMode, ReadOnlySpan<byte> table132, out string detail)
         {
+            var identity = _wmi.GetSystemIdentity();
+            if (PreySense.Mode.CompassFanReference.Matches(identity))
+            {
+                bool ok = PreySense.Mode.CompassFanController.TryApplyTable(
+                    PreySense.Core.Hardware.CpuDriverRuntime.Backend,
+                    identity,
+                    wmiMode,
+                    table132,
+                    out var result);
+                detail = result.Detail;
+                return ok;
+            }
             byte? expectedFanm = wmiMode switch { 5 => (byte)0, 4 => (byte)1, 1 => (byte)2, 0 => (byte)3, 6 => (byte)4, _ => null };
             if (expectedFanm is not byte fanm)
             {
@@ -333,18 +390,32 @@ namespace PreySense.Frontend.Services
             }
             return PreySense.Mode.NativeEcFanTableController.TryApplyNativeTable(
                 PreySense.Core.Hardware.CpuDriverRuntime.Backend,
-                _wmi.GetSystemIdentity(),
+                identity,
                 fanm,
                 table132,
                 out detail);
         }
 
-        public bool TryRestoreNativeEcFactoryTable(byte wmiMode, int variantBit, out string detail) =>
-            PreySense.Mode.NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(
+        public bool TryRestoreNativeEcFactoryTable(byte wmiMode, int variantBit, out string detail)
+        {
+            var identity = _wmi.GetSystemIdentity();
+            if (PreySense.Mode.CompassFanReference.Matches(identity))
+            {
+                bool ok = PreySense.Mode.CompassFanController.TryRestoreFactoryTable(
+                    PreySense.Core.Hardware.CpuDriverRuntime.Backend,
+                    identity,
+                    wmiMode,
+                    out var result);
+                detail = result.Detail;
+                return ok;
+            }
+            return PreySense.Mode.NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(
                 PreySense.Core.Hardware.CpuDriverRuntime.Backend,
-                _wmi.GetSystemIdentity(),
+                identity,
                 variantBit,
                 out detail);
+        }
+
         public bool TryVerifyNativeEcFactoryTable(int variantBit, out string detail) =>
             PreySense.Mode.NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(
                 PreySense.Core.Hardware.CpuDriverRuntime.Backend,
@@ -360,6 +431,21 @@ namespace PreySense.Frontend.Services
             var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
             if (backend is null || !backend.IsInitialized)
                 return false;
+
+            if (PreySense.Mode.CompassFanReference.Matches(_wmi.GetSystemIdentity()))
+            {
+                if (!PreySense.Mode.CompassFanController.TryReadCoherentSnapshot(backend, wmiMode, out var snap, out sourceDetail) ||
+                    snap is null)
+                    return false;
+                if (!PreySense.Mode.CompassFanReference.TryDecodeSnapshot(snap.Table132, out var decoded, out string? decodeError))
+                {
+                    sourceDetail = decodeError;
+                    return false;
+                }
+                table = PreySense.Mode.FactoryFanReference.CreateCompassTable(wmiMode, decoded);
+                sourceDetail = "Direct EC XRAM 0x0800..0x086D (ZGRJ)";
+                return true;
+            }
 
             int? expectedEcMode = wmiMode switch
             {

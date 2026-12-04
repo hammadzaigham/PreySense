@@ -16,12 +16,25 @@ public static class CompassFanReference
     internal const int ResponseProbeStage = 9;
     internal const ushort ResponseProbeAddress = 0x0860;
     internal const int ResponseProbeTargetRpm = 4350;
+    public const int SnapshotSizeBytes = 132;
+    public const ushort TableBaseAddress = 0x0800;
+    public const ushort FanmAddress = 0x0554;
+    public const ushort CpuStageAddress = 0x0555;
+    public const ushort ExpectedChipId = 0x5570;
+
+    // Broadest defensible bounds from verified ZGRJ factory tables (Turbo 6050/6100) and
+    // measured OEM Max peaks (6436 CPU / 6039 GPU).
+    public const int MinFactoryCpuRpm = 0;
+    public const int MinNonZeroFactoryCpuRpm = 1750;
+    public const int MinFactoryGpuRpm = 1750;
+    public const int MaxDefensibleCpuRpm = 6436;
+    public const int MaxDefensibleGpuRpm = 6100;
 
     public static IReadOnlyList<IReadOnlyList<CompassFanStage>> Tables { get; } = LoadTables();
 
     // Quiet and Eco match both duplicate slots. The selected slot supplies the curve,
     // independent of which selector value the firmware uses at runtime.
-    internal static int FactorySlotForMode(byte mode) => mode switch
+    public static int FactorySlotForMode(byte mode) => mode switch
     {
         0x00 => 1,
         0x01 => 0,
@@ -30,6 +43,32 @@ public static class CompassFanReference
         0x06 => 4,
         _ => throw new ArgumentOutOfRangeException(nameof(mode))
     };
+
+    public static bool TryFanmSlotForMode(byte mode, out byte fanmSlot)
+    {
+        switch (mode)
+        {
+            case 0x00: fanmSlot = 1; return true;
+            case 0x01: fanmSlot = 0; return true;
+            case 0x04: fanmSlot = 2; return true;
+            case 0x05: fanmSlot = 3; return true;
+            case 0x06: fanmSlot = 4; return true;
+            default: fanmSlot = 0; return false;
+        }
+    }
+
+    public static bool TryModeFromFanmSlot(byte fanmSlot, out byte mode)
+    {
+        switch (fanmSlot)
+        {
+            case 0: mode = 0x01; return true;
+            case 1: mode = 0x00; return true;
+            case 2: mode = 0x04; return true;
+            case 3: mode = 0x05; return true;
+            case 4: mode = 0x06; return true;
+            default: mode = 0; return false;
+        }
+    }
 
     public static (int[] Temperatures, int[] Targets, int LeadIn) GetRisingCurveForMode(byte mode, bool gpu) =>
         GetRisingCurve(FactorySlotForMode(mode), gpu);
@@ -66,30 +105,62 @@ public static class CompassFanReference
             ResponseProbeTargetRpm < stages[ResponseProbeStage + 1].CpuTargetRpm;
     }
 
+    /// <summary>
+    /// Qualifies the verified PHN16-71 ZGRJ EC firmware family without gating on an exact BIOS version.
+    /// Rejects unrelated models (e.g., PHN16S-71, PHN16-71S) and unverified EC versions.
+    /// </summary>
     public static bool Matches(FanReferenceIdentity? identity) =>
         identity?.Model?.Trim() is { } model &&
         (model.Equals("Predator PHN16-71", StringComparison.OrdinalIgnoreCase) ||
          model.Equals("PHN16-71", StringComparison.OrdinalIgnoreCase)) &&
-        identity.BiosVersion?.Trim() is { } bios &&
-        (bios.Equals("V1.20", StringComparison.OrdinalIgnoreCase) || bios == "1.20") &&
-        identity.EcVersion?.Trim() is "1.05" or "1.5";
+        identity.EcVersion?.Trim() is { } ec &&
+        (ec.Equals("1.05", StringComparison.OrdinalIgnoreCase) ||
+         ec.Equals("1.5", StringComparison.OrdinalIgnoreCase));
 
-    public static IReadOnlyList<CompassFanStage> DecodeTable(ReadOnlySpan<byte> source)
+    public static bool TryDecodeTable(ReadOnlySpan<byte> source, out IReadOnlyList<CompassFanStage> stages, out string? error)
     {
+        stages = Array.Empty<CompassFanStage>();
         if (source.Length != TableSizeBytes)
-            throw new ArgumentException("Expected eleven 10-byte ZGRJ stages.", nameof(source));
+        {
+            error = $"Expected {TableSizeBytes} bytes for eleven 10-byte ZGRJ stages, got {source.Length}.";
+            return false;
+        }
 
-        var stages = new CompassFanStage[StageCount];
-        for (int index = 0; index < stages.Length; index++)
+        var decoded = new CompassFanStage[StageCount];
+        for (int index = 0; index < decoded.Length; index++)
         {
             var row = source.Slice(index * RecordSize, RecordSize);
             if (row[0] != index || row[2] > 127 || row[3] > 127 || row[4] > 127 || row[5] > 127)
-                throw new ArgumentException($"Invalid ZGRJ stage {index}.", nameof(source));
+            {
+                error = $"Invalid ZGRJ stage {index}.";
+                return false;
+            }
 
-            stages[index] = new(row[0], row[1], row[2], row[3], row[4], row[5],
+            decoded[index] = new(row[0], row[1], row[2], row[3], row[4], row[5],
                 BinaryPrimitives.ReadUInt16BigEndian(row[6..8]), BinaryPrimitives.ReadUInt16BigEndian(row[8..10]));
         }
-        return Array.AsReadOnly(stages);
+
+        stages = Array.AsReadOnly(decoded);
+        error = null;
+        return true;
+    }
+
+    public static bool TryDecodeSnapshot(ReadOnlySpan<byte> snapshot132, out IReadOnlyList<CompassFanStage> stages, out string? error)
+    {
+        stages = Array.Empty<CompassFanStage>();
+        if (snapshot132.Length != SnapshotSizeBytes)
+        {
+            error = $"Expected {SnapshotSizeBytes}-byte ZGRJ snapshot, got {snapshot132.Length}.";
+            return false;
+        }
+        return TryDecodeTable(snapshot132[..TableSizeBytes], out stages, out error);
+    }
+
+    public static IReadOnlyList<CompassFanStage> DecodeTable(ReadOnlySpan<byte> source)
+    {
+        if (!TryDecodeTable(source, out var stages, out string? error))
+            throw new ArgumentException(error, nameof(source));
+        return stages;
     }
 
     /// <summary>Rising projection with the other sensor held below its transition threshold.</summary>

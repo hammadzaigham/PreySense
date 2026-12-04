@@ -568,7 +568,7 @@ public sealed class HardwareDiagnosticsService
             if (AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile(model, out var roProfile))
             {
                 return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Unsupported,
-                    $"Read-only diagnostics only ({roProfile.PlatformName}, {roProfile.RegisterName} @ 0x{roProfile.ActpPhysicalAddress:X8}, boot policy 0x{roProfile.BootPolicyWattageXramAddress:X4}, charger 0x{roProfile.ChargerInputCurrentXramAddress:X4}); ACTP wattage table and writes remain unverified");
+                    $"Read-only diagnostics only ({roProfile.PlatformName}, {roProfile.RegisterName} @ 0x{roProfile.ActpPhysicalAddress:X8}, boot policy 0x{roProfile.BootPolicyWattageXramAddress:X4}, charger 0x{roProfile.ChargerInputCurrentXramAddress:X4}); live ACTP apply and restoration remain unverified");
             }
 
             return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Unsupported,

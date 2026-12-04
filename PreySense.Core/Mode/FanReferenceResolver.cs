@@ -89,16 +89,26 @@ public sealed class FanReferenceResolution
         (HasVerifiedReference || HasReadOnlyPreview) && VariantSource == FanVariantSource.AssumedDefaultVariant0;
     public FanReferenceIdentity? Identity { get; }
     public string? VariantDetail { get; }
+    public bool IsCompass => Layout == NativeFanTableLayout.Compass;
 
-    // These are factory Custom boost ceilings, independent of observed OEM Max tachometer speeds.
-    public int? FirmwareMaxCpuRpm => HasVerifiedReference ? FactoryFanReference.GetTable(1, VariantBit).MaxCpuRpm : null;
-    public int? FirmwareMaxGpuRpm => HasVerifiedReference ? FactoryFanReference.GetTable(1, VariantBit).MaxGpuRpm : null;
+    public int? FirmwareMaxCpuRpm => !HasVerifiedReference
+        ? null
+        : IsCompass
+            ? FanHardwareCapabilities.Phn1671Ec105.MaxCpuRpm
+            : FactoryFanReference.GetTable(1, VariantBit).MaxCpuRpm;
+    public int? FirmwareMaxGpuRpm => !HasVerifiedReference
+        ? null
+        : IsCompass
+            ? FanHardwareCapabilities.Phn1671Ec105.MaxGpuRpm
+            : FactoryFanReference.GetTable(1, VariantBit).MaxGpuRpm;
 
     public FactoryFanTable? TryGetTable(byte mode) =>
-        HasVerifiedReference ? FactoryFanReference.GetTable(mode, VariantBit) : null;
+        !HasVerifiedReference ? null : GetTable(mode, VariantBit);
 
     public FactoryFanTable GetTable(byte mode, int? variantBit = null) =>
-        FactoryFanReference.GetTable(mode, variantBit ?? VariantBit);
+        IsCompass
+            ? FactoryFanReference.CreateCompassTable(mode)
+            : FactoryFanReference.GetTable(mode, variantBit ?? VariantBit);
 
     /// <summary>
     /// Resolves a read-only factory preview for <paramref name="wmiMode"/> on preview-capable models
@@ -228,15 +238,15 @@ public static class FanReferenceResolver
             return ResolvePh1673Preview(identity, directEcVariantBit, directEcDetail);
 
         if (CompassFanReference.Matches(identity))
-            return ResolveCompassPreview(identity);
+            return ResolveCompass(identity);
 
         return Unsupported(identity);
     }
 
-    private static FanReferenceResolution ResolveCompassPreview(FanReferenceIdentity identity) =>
+    private static FanReferenceResolution ResolveCompass(FanReferenceIdentity identity) =>
         new(
-            hasVerifiedReference: false,
-            referenceSource: "Predator PHN16-71 (ZGRJ EC 1.05 — read-only preview, percentage boost only)",
+            hasVerifiedReference: true,
+            referenceSource: "Predator PHN16-71 (ZGRJ EC 1.05)",
             variantBit: 0,
             variantSource: FanVariantSource.None,
             identity: identity,

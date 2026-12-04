@@ -1,5 +1,7 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 
 namespace PreySense.Mode;
@@ -18,6 +20,125 @@ public static class ZpcFanTableCompiler
     public const int WritableStageCount = StageCount - 1; // Stages 0..9; Stage 10 is protected Custom ceiling
     public const int WritableStageBytes = WritableStageCount * RecordSize; // 110
     public const int EditablePointCapacity = WritableStageCount - 1; // 9 rising boundaries -> stages 1..9
+
+    /// <summary>
+    /// Plans a Turbo RPM-only candidate relative to an exact factory snapshot. Stage 0, stage 10,
+    /// and trailing bytes are carried through untouched. This does not authorize a hardware write.
+    /// </summary>
+    public static bool TryCompileExperimentalRpmCandidate(
+        ZpcFanProbeTransaction.Snapshot snapshot,
+        IReadOnlyDictionary<int, (int CpuRpm, int GpuRpm)> stageTargets,
+        out byte[] candidate132,
+        out string? failureReason)
+    {
+        candidate132 = [];
+        if (!TryMatchExperimentalFactory(snapshot, out var factory, out failureReason))
+            return false;
+
+        byte[] candidate = snapshot.Snapshot132.ToArray();
+        foreach (var (stageIndex, targets) in stageTargets)
+        {
+            if (stageIndex is <= 0 or >= WritableStageCount)
+            {
+                failureReason = $"ZPC experimental RPM edits require a normal cooling stage (1–{WritableStageCount - 1}).";
+                return false;
+            }
+
+            var stage = factory.Stages[stageIndex];
+            var next = factory.Stages[stageIndex + 1];
+            int cpuMax = Math.Min(next.CpuTargetRpm, stage.CpuTargetRpm + ZpcFanProbeTransaction.PreferredResponseDeltaRpm);
+            int gpuMax = Math.Min(next.GpuTargetRpm, stage.GpuTargetRpm + ZpcFanProbeTransaction.PreferredResponseDeltaRpm);
+            if (targets.CpuRpm < stage.CpuTargetRpm || targets.CpuRpm > cpuMax ||
+                targets.GpuRpm < stage.GpuTargetRpm || targets.GpuRpm > gpuMax)
+            {
+                failureReason = $"ZPC stage {stageIndex} permits CPU {stage.CpuTargetRpm}–{cpuMax} and GPU {stage.GpuTargetRpm}–{gpuMax} RPM.";
+                return false;
+            }
+
+            int record = stageIndex * RecordSize;
+            BinaryPrimitives.WriteUInt16BigEndian(candidate.AsSpan(record + 6), (ushort)targets.CpuRpm);
+            BinaryPrimitives.WriteUInt16BigEndian(candidate.AsSpan(record + 8), (ushort)targets.GpuRpm);
+        }
+
+        if (!TryValidateCompiledTable(candidate.AsSpan(0, TableSizeBytes), factory, out failureReason))
+            return false;
+
+        candidate132 = candidate;
+        return true;
+    }
+
+    /// <summary>Planning estimate for bounded OEM Custom; the measured RPM can differ from the EC target.</summary>
+    public readonly record struct ExperimentalWmiTarget(
+        int CpuPercent, int GpuPercent, int EstimatedCpuRpm, int EstimatedGpuRpm);
+
+    /// <summary>
+    /// Estimates the two OEM WMI percentages for independently observed normal stages in a coherent,
+    /// factory-matched Turbo snapshot. Rejects targets outside the currently achievable range.
+    /// </summary>
+    public static bool TryPlanExperimentalWmiTargets(
+        ZpcFanProbeTransaction.Snapshot snapshot,
+        int gpuStage,
+        int requestedCpuRpm,
+        int requestedGpuRpm,
+        out ExperimentalWmiTarget target,
+        out string? failureReason)
+    {
+        target = default;
+        if (!TryMatchExperimentalFactory(snapshot, out var factory, out failureReason))
+            return false;
+
+        int cpuStage = snapshot.ActiveStage;
+        if (cpuStage is <= 0 or >= WritableStageCount || gpuStage is <= 0 or >= WritableStageCount)
+        {
+            failureReason = $"ZPC experimental WMI estimates require observed CPU and GPU stages 1–{WritableStageCount - 1}.";
+            return false;
+        }
+
+        int cpuBase = factory.Stages[cpuStage].CpuTargetRpm;
+        int gpuBase = factory.Stages[gpuStage].GpuTargetRpm;
+        if (requestedCpuRpm < cpuBase || requestedCpuRpm > factory.CpuCustomCeilingRpm ||
+            requestedGpuRpm < gpuBase || requestedGpuRpm > factory.GpuCustomCeilingRpm)
+        {
+            failureReason = $"ZPC current stages permit CPU {cpuBase}–{factory.CpuCustomCeilingRpm} and GPU {gpuBase}–{factory.GpuCustomCeilingRpm} RPM via OEM Custom.";
+            return false;
+        }
+
+        var targets = factory.ToFactoryFanTable("Turbo", snapshot.WmiMode, snapshot.VariantBit, snapshot.Fanm);
+        int cpuPercent = targets.EstimateBoostPercent(cpuStage, requestedCpuRpm);
+        int gpuPercent = targets.EstimateBoostPercent(gpuStage, requestedGpuRpm, gpu: true);
+        target = new(
+            cpuPercent, gpuPercent,
+            targets.EstimateCustomTargetRpm(cpuStage, cpuPercent),
+            targets.EstimateCustomTargetRpm(gpuStage, gpuPercent, gpu: true));
+        return true;
+    }
+
+    private static bool TryMatchExperimentalFactory(
+        ZpcFanProbeTransaction.Snapshot snapshot,
+        [NotNullWhen(true)] out ZpcFanTable? factory,
+        out string? failureReason)
+    {
+        factory = null;
+        if (snapshot.WmiMode != ZpcFanProbeTransaction.TurboWmiMode ||
+            snapshot.Fanm != ZpcFanProbeTransaction.TurboFanmSlot ||
+            snapshot.VariantBit is < 0 or > 1 ||
+            snapshot.Snapshot132.Length != SnapshotSizeBytes)
+        {
+            failureReason = "ZPC experimental planning requires a complete Turbo snapshot with a valid variant bit.";
+            return false;
+        }
+
+        var reference = ZpcFanReference.GetFactoryTable(snapshot.Fanm, snapshot.VariantBit);
+        if (!snapshot.Snapshot132.AsSpan(0, TableSizeBytes).SequenceEqual(EncodeTable(reference)))
+        {
+            failureReason = "ZPC snapshot does not match the exact Turbo factory table.";
+            return false;
+        }
+
+        factory = reference;
+        failureReason = null;
+        return true;
+    }
 
     public static byte[] EncodeTable(ZpcFanTable table, bool padToSnapshot132 = false)
     {

@@ -13,9 +13,10 @@ public class FanCurveFollowerTests
         var filter = new SoftwareCpuTempFilter();
 
         Assert.AreEqual(40, filter.Update(40, 1000));
+        // Missing RAPL always uses the conservative 3 s rise.
         Assert.AreEqual(59, filter.Update(70, 4000));
         Assert.AreEqual(59, filter.Update(null, 4100));
-        Assert.AreEqual(90, filter.Update(90, 4200));
+        Assert.AreEqual(96, filter.Update(96, 4200), "Immediate raw tracking at the default 95°C ceiling.");
 
         filter.Reset();
         Assert.AreEqual(48, filter.Update(48, 4300));
@@ -67,6 +68,137 @@ public class FanCurveFollowerTests
         Assert.AreEqual((75, 75, 1), follower.EvaluateProfile(69, 39, profile, nowMs: 4000));
         Assert.AreEqual((75, 75, 1), follower.EvaluateProfile(55, 25, profile, nowMs: 5000));
         Assert.AreEqual((38, 38, 1), follower.EvaluateProfile(55, 25, profile, nowMs: 7000));
+    }
+
+    [TestMethod]
+    public void SharedDemand_ExcludesGpuWhenConfirmedAsleep_AndResumesWhenValidGpuReturns()
+    {
+        var profile = new FanCurveProfile
+        {
+            HysteresisCelsius = 0,
+            DecreaseDelaySeconds = 0,
+            SoftwareCoolingPoints =
+            [
+                new() { CpuTempC = 40, GpuTempC = 30, CoolingPercent = 0 },
+                new() { CpuTempC = 80, GpuTempC = 70, CoolingPercent = 100 }
+            ]
+        };
+        var follower = new FanCurveFollower();
+
+        // CPU 70°C alone is 75% on the CPU axis. Feeding 70°C into the GPU axis would be 100%.
+        var asleep = follower.EvaluateProfile(
+            70, 0, profile, nowMs: 1000,
+            gpuThermalPolicy: SoftwareGpuThermalPolicy.ExcludeAsleep);
+        Assert.AreEqual((75, 75, 1), asleep, "Confirmed sleep must use CPU-only demand for both fans.");
+
+        // Missing GPU while not confirmed asleep keeps the conservative CPU substitution.
+        var failed = follower.EvaluateProfile(
+            70, 0, profile, nowMs: 2000,
+            gpuThermalPolicy: SoftwareGpuThermalPolicy.FallbackToCpuTemperature);
+        Assert.AreEqual((100, 100, 2), failed, "Genuine sensor failure must keep CPU→GPU fallback.");
+
+        // Valid awake GPU hotter than CPU drives shared max demand again.
+        var awake = follower.EvaluateProfile(
+            55, 70, profile, nowMs: 3000,
+            gpuThermalPolicy: SoftwareGpuThermalPolicy.UseMeasuredTemperature);
+        Assert.AreEqual((100, 100, 2), awake, "Active valid GPU temperature must rejoin coordinated demand.");
+    }
+
+    [TestMethod]
+    public void AbsoluteSharedDemand_ExcludesGpuAxisWhileAsleep()
+    {
+        var profile = new FanCurveProfile
+        {
+            HysteresisCelsius = 0,
+            DecreaseDelaySeconds = 0,
+            SoftwareCoolingPoints =
+            [
+                new() { CpuTempC = 40, GpuTempC = 30, CoolingPercent = 0 },
+                new() { CpuTempC = 80, GpuTempC = 70, CoolingPercent = 100 }
+            ]
+        };
+        var follower = new FanCurveFollower();
+        var (cpuRpm, gpuRpm, _) = follower.EvaluateAbsoluteRpmProfile(
+            70, 0, profile, 0, 6000, 0, 5000, nowMs: 1000,
+            gpuThermalPolicy: SoftwareGpuThermalPolicy.ExcludeAsleep);
+        Assert.AreEqual(4500, cpuRpm); // 75% of 6000
+        Assert.AreEqual(3750, gpuRpm); // 75% of 5000 — same CPU demand, not 100%
+    }
+
+    [TestMethod]
+    public void SoftwareGpuThermalPolicyResolver_DistinguishesSleepFromFailure()
+    {
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.ExcludeAsleep,
+            SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: null, nvidiaDisplayInD0: false));
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.ExcludeAsleep,
+            SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: 72, nvidiaDisplayInD0: false),
+            "Confirmed sleep wins even if a stale GPU sample is present.");
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.UseMeasuredTemperature,
+            SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: 72, nvidiaDisplayInD0: true));
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.FallbackToCpuTemperature,
+            SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: null, nvidiaDisplayInD0: true));
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.FallbackToCpuTemperature,
+            SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: null, nvidiaDisplayInD0: null));
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.FallbackToCpuTemperature,
+            SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: 0, nvidiaDisplayInD0: null),
+            "Non-positive GPU temperature with unknown power state must not be treated as asleep.");
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.UseMeasuredTemperature,
+            SoftwareGpuThermalPolicyResolver.Resolve(gpuTemperatureC: 55, nvidiaDisplayInD0: null),
+            "Measured GPU temperature remains usable when sleep cannot be confirmed.");
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.ExcludeAsleep,
+            SoftwareGpuThermalPolicyResolver.Resolve(
+                null, nvidiaDisplayInD0: true, PreySense.Gpu.GpuSensorSupply.IdleSuppressed),
+            "Intentional idle D0 suppression must not be treated as a sensor failure.");
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.ActiveSensorFailed,
+            SoftwareGpuThermalPolicyResolver.Resolve(
+                null, nvidiaDisplayInD0: true, PreySense.Gpu.GpuSensorSupply.ActiveMissingTemperature));
+        Assert.AreEqual(
+            SoftwareGpuThermalPolicy.FallbackToCpuTemperature,
+            SoftwareGpuThermalPolicyResolver.Resolve(
+                null, nvidiaDisplayInD0: true, PreySense.Gpu.GpuSensorSupply.Measured),
+            "Measured supply without a positive temperature must not claim UseMeasuredTemperature.");
+    }
+
+    [TestMethod]
+    public void DecodeDisplayDevicePowerState_NullSafeSleepContract()
+    {
+        // Confirmed D0 / non-D0 vs unavailable: Software must map only D1–D3 to ExcludeAsleep.
+        var d0 = new byte[56];
+        BitConverter.GetBytes(d0.Length).CopyTo(d0, 0);
+        BitConverter.GetBytes(1).CopyTo(d0, 4);
+        var d3 = new byte[56];
+        BitConverter.GetBytes(d3.Length).CopyTo(d3, 0);
+        BitConverter.GetBytes(3).CopyTo(d3, 4);
+        var unspecified = new byte[56];
+        BitConverter.GetBytes(unspecified.Length).CopyTo(unspecified, 0);
+        BitConverter.GetBytes(0).CopyTo(unspecified, 4);
+
+        Assert.AreEqual(1, PreySense.Helpers.DeviceHelper.DecodeDisplayDevicePowerState(d0));
+        Assert.AreEqual(3, PreySense.Helpers.DeviceHelper.DecodeDisplayDevicePowerState(d3));
+        Assert.IsNull(
+            PreySense.Helpers.DeviceHelper.DecodeDisplayDevicePowerState(unspecified),
+            "PowerDeviceUnspecified (0) must decode to null, never a sleep state.");
+        Assert.IsNull(PreySense.Helpers.DeviceHelper.DecodeDisplayDevicePowerState(ReadOnlySpan<byte>.Empty));
+
+        bool? AsD0(int? state) => state is int s
+            ? s == 1 ? true : s is >= 2 and <= 4 ? false : null
+            : null;
+        Assert.AreEqual(SoftwareGpuThermalPolicy.ExcludeAsleep,
+            SoftwareGpuThermalPolicyResolver.Resolve(null, AsD0(3)));
+        Assert.AreEqual(SoftwareGpuThermalPolicy.FallbackToCpuTemperature,
+            SoftwareGpuThermalPolicyResolver.Resolve(null, AsD0(null)));
+        Assert.AreEqual(SoftwareGpuThermalPolicy.FallbackToCpuTemperature,
+            SoftwareGpuThermalPolicyResolver.Resolve(null, AsD0(0)),
+            "Unspecified power state must not be treated as asleep.");
     }
 
     [TestMethod]

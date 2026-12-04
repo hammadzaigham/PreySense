@@ -46,6 +46,7 @@ public sealed class CpuTelemetryReader : IDisposable
     // Reference clock discovery
     private double? _referenceClockMhz;
     private ulong? _cachedTemperatureTargetRaw;
+    private IntelTccTempMasks? _tccTempMasks;
 
     // Per-processor state for APERF/MPERF/TSC tracking
     private sealed class ProcessorFrequencyState
@@ -204,8 +205,54 @@ public sealed class CpuTelemetryReader : IDisposable
             _lastEnergyStatus = currentEnergy;
             _lastEnergyTimestamp = currentTimestamp;
 
+            // Reject zero/stuck counters and non-finite or out-of-range power. No arbitrary universal PL.
+            if (energyDelta == 0)
+                return null;
+
             float watts = (float)Math.Round(joules / elapsedSeconds, 1);
-            return watts >= 0 && watts < 500f ? watts : null;
+            if (!float.IsFinite(watts) || watts <= 0f || watts >= 500f)
+                return null;
+            return watts;
+        }
+    }
+
+    /// <summary>
+    /// Live internal package thermal (bit 0) and critical (bit 4) status for Software smoothing bypass.
+    /// External PROCHOT (bit 2), power-limit, and threshold bits stay in diagnostic reporting only.
+    /// </summary>
+    public const ulong SoftwareSmoothingThermalStatusMask =
+        ThermStatusThermalBit | ThermStatusCriticalBit;
+
+    /// <summary>Deprecated alias — prefer <see cref="SoftwareSmoothingThermalStatusMask"/>.</summary>
+    public const ulong ActiveThermalStatusMask = SoftwareSmoothingThermalStatusMask;
+
+    /// <summary>
+    /// Reads package temperature, live throttle bits, TjMax, and verified PROCHOT activation (°C)
+    /// from one 0x1B1 pass plus a refreshed 0x1A2 temperature-target read.
+    /// </summary>
+    public (int? TemperatureC, ulong? ThrottleReasons, int? TjMaxC, int? EffectiveThermalLimitC) ReadPackageThermalStatus()
+    {
+        lock (_syncLock)
+        {
+            if (!_backend.IsInitialized) return (null, null, null, null);
+
+            if (!_backend.ReadMsr(MSR_PACKAGE_THERM_STAT, out ulong thermalRaw))
+                return (null, null, TryGetCachedTjMaxCelsiusUnlocked(), TryGetCachedEffectiveThermalLimitUnlocked());
+
+            ulong throttleReasons = DecodePackageThrottleReasons(thermalRaw);
+
+            // One 0x1A2 read per successful package cycle (no 0xCE). On miss, keep last-good cache.
+            // InvalidateTemperatureTargetCache() clears that last-good value after mode/AC/resume/tuning.
+            if (!_backend.ReadMsr(MSR_TEMPERATURE_TARGET, out ulong readTargetRaw))
+                return (null, throttleReasons, TryGetCachedTjMaxCelsiusUnlocked(), TryGetCachedEffectiveThermalLimitUnlocked());
+            _cachedTemperatureTargetRaw = readTargetRaw;
+            var masks = _tccTempMasks ??= IntelTccTempMasks.ResolveForCurrentCpu();
+
+            int? tjMax = IntelCpuTemperature.DecodeTjMaxCelsius(readTargetRaw);
+            // Read-only activation (TjMax − TCC offset). BIOS lock / 0xCE programmability do not gate reads.
+            int? effectiveLimit = CpuProchotReadback.TryDecode(readTargetRaw, masks)?.ActivationTemperatureCelsius;
+            int? pkgTemp = IntelCpuTemperature.DecodePackageTemperature(readTargetRaw, thermalRaw, masks);
+            return (pkgTemp, throttleReasons, tjMax, effectiveLimit);
         }
     }
 
@@ -215,9 +262,51 @@ public sealed class CpuTelemetryReader : IDisposable
     /// </summary>
     public int? ReadPackageTemperature() => ReadPackageThermal(true, false).Temperature;
 
+
+    /// <summary>Cached TjMax from MSR 0x1A2 when a prior package thermal read populated it.</summary>
+    public int? TryGetCachedTjMaxCelsius()
+    {
+        lock (_syncLock)
+            return TryGetCachedTjMaxCelsiusUnlocked();
+    }
+
+    /// <summary>Cached verified TCC activation temperature (TjMax − offset) from the last 0x1A2 read.</summary>
+    public int? TryGetCachedEffectiveThermalLimitCelsius()
+    {
+        lock (_syncLock)
+            return TryGetCachedEffectiveThermalLimitUnlocked();
+    }
+
+    /// <summary>Forces the next package thermal read to refresh 0x1A2 / TCC mask resolution.</summary>
+    public void InvalidateTemperatureTargetCache()
+    {
+        lock (_syncLock)
+        {
+            _cachedTemperatureTargetRaw = null;
+            _tccTempMasks = null;
+        }
+    }
+
+    private int? TryGetCachedTjMaxCelsiusUnlocked() =>
+        _cachedTemperatureTargetRaw is ulong raw
+            ? IntelCpuTemperature.DecodeTjMaxCelsius(raw)
+            : null;
+
+    private int? TryGetCachedEffectiveThermalLimitUnlocked()
+    {
+        if (_cachedTemperatureTargetRaw is not ulong raw)
+            return null;
+        var masks = _tccTempMasks ?? IntelTccTempMasks.ResolveForCurrentCpu();
+        return CpuProchotReadback.TryDecode(raw, masks)?.ActivationTemperatureCelsius;
+    }
+
     /// <summary>Extracts live (non-sticky) package throttle status bits from IA32_PACKAGE_THERM_STATUS (0x1B1).</summary>
     public static ulong DecodePackageThrottleReasons(ulong packageThermStatusRaw) =>
         packageThermStatusRaw & ActiveThrottleStatusMask;
+
+    /// <summary>True when live internal thermal or critical status should bypass Software rising smoothing.</summary>
+    public static bool HasActiveThermalStatus(ulong? throttleReasons) =>
+        throttleReasons is ulong reasons && (reasons & SoftwareSmoothingThermalStatusMask) != 0;
 
     public ulong? ReadPackageThrottleReasons() => ReadPackageThermal(false, true).ThrottleReasons;
 
@@ -496,6 +585,7 @@ public sealed class CpuTelemetryReader : IDisposable
         {
             _raplInitialized = false;
             _cachedTemperatureTargetRaw = null;
+            _tccTempMasks = null;
             _lastEnergyTimestamp = 0;
             Array.Clear(_perProcessorState, 0, _perProcessorState.Length);
             _currentProcessorState.LastTimestamp = 0;

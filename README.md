@@ -109,7 +109,8 @@ PreySense detects the laptop model, BIOS and EC versions, hardware interfaces an
 | Model / capability | Support |
 | --- | --- |
 | **PHN16S-71 — ZBJ-KQ EC 1.08** | Primary development platform; absolute Software and Firmware fan control and direct EC paths verified on matching hardware. |
-| **PHN16-71 — BIOS V1.20 / ZGRJ EC 1.05** | Experimental support: read-only factory curves for Eco, Quiet, Balanced, Performance and Turbo, plus compatible WMI controls. Direct tachometer support still needs live comparison with WMI. Absolute RPM control and native firmware writes await hardware validation. |
+| **PHN16-71 — ZGRJ EC 1.05** | Firmware Custom and Advanced Stage Editor for the 11-stage layout, plus Software Custom with separate CPU and GPU RPM targets. Zero-RPM targets remain gated. |
+| **PH16-73 — BIOS V1.53 / ZPC EC 1.05** | Turbo factory curve preview and compatible WMI controls. The experimental package includes fan-table qualification diagnostics and read-only ACTP diagnostics. |
 | **Other Predator and Nitro models** | Capability-based support for compatible WMI, lighting, power and display interfaces. Full support is not assumed. |
 
 See the [community compatibility matrix](docs/hardware_wmi_and_services.md#community-compatibility-matrix) for detailed model reports and limitations.

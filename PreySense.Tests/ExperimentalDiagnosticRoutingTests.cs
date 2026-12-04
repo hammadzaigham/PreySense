@@ -8,6 +8,7 @@ public class ExperimentalDiagnosticRoutingTests
 {
     [TestMethod]
     [DataRow("--diagnose-gpu-power")]
+    [DataRow("--diagnose-wmi-fans")]
     [DataRow("--validate-compass-ec")]
     [DataRow("--recover-compass-ec")]
     [DataRow(ZpcFanValidation.ValidateFlag)]

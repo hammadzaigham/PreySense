@@ -361,7 +361,7 @@ public class NativeLeadInAndStagePermissionsTests
         var compass = FanReferenceResolver.Resolve(new FanReferenceIdentity("Predator PHN16-71", "V1.20", "1.05"));
         Assert.IsFalse(compass.SupportsDirectEcVariantSelector);
         Assert.IsTrue(compass.HasReadOnlyPreview);
-        Assert.IsFalse(compass.HasVerifiedReference);
+        Assert.IsTrue(compass.HasVerifiedReference);
         Assert.IsNotNull(compass.TryGetReadOnlyPreview(0x01));
 
         var hw = new MockHardwareService

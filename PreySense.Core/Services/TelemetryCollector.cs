@@ -23,6 +23,10 @@ public interface ITelemetrySources
     ulong? ReadCpuThrottleReasons() => null;
     (int? Temperature, ulong? ThrottleReasons) ReadCpuThermal(bool temperature, bool throttleReasons) =>
         (temperature ? ReadCpuTemperature() : null, throttleReasons ? ReadCpuThrottleReasons() : null);
+    /// <summary>Cached package TjMax (°C) from MSR 0x1A2 when package thermal has been read this cycle.</summary>
+    int? ReadCpuPackageTjMaxCelsius() => null;
+    /// <summary>Verified PROCHOT/TCC activation (°C) when the temperature target can be decoded; distinct from TjMax.</summary>
+    int? ReadCpuEffectiveThermalLimitCelsius() => null;
     (int? Percent, int? UsedMb) ReadRamUsage();
     int? ReadRamSpeed();
     string? ReadDisplayGpuName() => null;
@@ -46,6 +50,13 @@ public static class TelemetryCollector
         var cpuVoltage = Wants(TelemetryMetrics.CpuVoltage) ? sources.ReadCpuVoltage() : null;
         var cpuPower = Wants(TelemetryMetrics.CpuPower) ? sources.ReadCpuPower() : null;
         var cpuLimits = Wants(TelemetryMetrics.CpuPowerLimit) ? sources.ReadCpuPowerLimits() : default;
+        // TjMax / effective thermal limit share the package thermal cycle with CPU temperature / throttle reasons.
+        int? cpuTjMax = Wants(TelemetryMetrics.CpuTemperature | TelemetryMetrics.CpuThrottleReasons)
+            ? sources.ReadCpuPackageTjMaxCelsius()
+            : null;
+        int? cpuEffectiveLimit = Wants(TelemetryMetrics.CpuTemperature | TelemetryMetrics.CpuThrottleReasons)
+            ? sources.ReadCpuEffectiveThermalLimitCelsius()
+            : null;
         var clocks = Wants(TelemetryMetrics.CpuClock | TelemetryMetrics.CpuEffectiveClock)
             ? sources.ReadCpuClockSnapshot(metrics) : default;
         var ram = Wants(TelemetryMetrics.RamUsage) ? sources.ReadRamUsage() : default;
@@ -79,6 +90,9 @@ public static class TelemetryCollector
             VramUsedMb = (int?)gpu.VramUsedMb, VramTotalMb = (int?)gpu.VramTotalMb,
             VramSpeedMhz = gpu.MemoryClockMhz, GpuThrottleReasons = gpu.ThrottleReasons, GpuInUse = gpu.InUse,
             CpuThrottleReasons = cpuThermal.ThrottleReasons,
+            CpuTjMaxCelsius = cpuTjMax,
+            CpuEffectiveThermalLimitC = cpuEffectiveLimit,
+            GpuSensorSupply = gpu.SensorSupply,
             BatteryPower = batteryPower,
             BatteryTemperatureC = batteryTempC,
             HybridPowerThrottled = hybridThrottle,

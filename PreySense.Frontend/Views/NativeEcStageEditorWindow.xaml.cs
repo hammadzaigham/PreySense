@@ -13,6 +13,7 @@ public partial class NativeEcStageEditorWindow : Window
 {
     private readonly FactoryFanTable? _factory;
     private readonly NativeFanTableLayout _layout;
+    private readonly FanControlAuthority? _authority;
     private readonly Func<int?> _activeStageProvider;
     private readonly List<NativeEcStageConfig> _stages;
     private readonly int _editableStageCount;
@@ -30,11 +31,13 @@ public partial class NativeEcStageEditorWindow : Window
         Func<int?>? activeStageProvider = null,
         NativeFanTableLayout? layout = null,
         int? customCpuCeilingRpm = null,
-        int? customGpuCeilingRpm = null)
+        int? customGpuCeilingRpm = null,
+        FanControlAuthority? authority = null)
     {
         InitializeComponent();
         _factory = factory;
-        _layout = layout ?? NativeFanTableLayout.Neo16S;
+        _layout = layout ?? factory?.Layout ?? NativeFanTableLayout.Neo16S;
+        _authority = authority;
         _activeStageProvider = activeStageProvider ?? (() => null);
         _stages = stages.Select(s => s.Copy()).ToList();
         // Include all hardware stages from the supplied factory table (e.g., Stage 11 Custom boost
@@ -178,7 +181,17 @@ public partial class NativeEcStageEditorWindow : Window
             return (Math.Clamp(terminal.CpuTargetRpm, 0, baseMaxCpu),
                 Math.Clamp(terminal.GpuTargetRpm, 0, baseMaxGpu));
         }
-        return (baseMaxCpu, baseMaxGpu);
+        return (_authority is { SelectableMaxCpuRpm: > 0 } cpu ? cpu.SelectableMaxCpuRpm : baseMaxCpu,
+            _authority is { SelectableMaxGpuRpm: > 0 } gpu ? gpu.SelectableMaxGpuRpm : baseMaxGpu);
+    }
+
+    private int NormalStageMinimumRpm(int index, bool gpu)
+    {
+        if (!ReferenceEquals(_layout, NativeFanTableLayout.Compass))
+            return _authority?.SelectableMinRpm(gpu) ?? 0;
+        // The factory CPU lead-in is the only qualified exception to the ZGRJ RPM floor.
+        if (gpu) return CompassFanReference.MinFactoryGpuRpm;
+        return index == 0 ? CompassFanReference.MinFactoryCpuRpm : CompassFanReference.MinNonZeroFactoryCpuRpm;
     }
 
     private void ClampNormalStagesToTerminalCeiling()
@@ -204,10 +217,10 @@ public partial class NativeEcStageEditorWindow : Window
         int maxGpu = permissions.IsTerminalCustomCeiling ? baseMaxGpu : normalMaxGpu;
         int minCpuRpm = permissions.IsTerminalCustomCeiling && IsEditable(permissions.CpuTargetRpm)
             ? NativeEcFanTableController.MinSafeCustomCeilingRpm
-            : 0;
+            : NormalStageMinimumRpm(index, gpu: false);
         int minGpuRpm = permissions.IsTerminalCustomCeiling && IsEditable(permissions.GpuTargetRpm)
             ? NativeEcFanTableController.MinSafeCustomCeilingRpm
-            : 0;
+            : NormalStageMinimumRpm(index, gpu: true);
         NativeCpuRiseRow.Value = Math.Clamp(s.CpuRiseC, 0, 127);
         NativeCpuFallRow.Value = Math.Clamp(s.CpuFallC, 0, 127);
         NativeGpuRiseRow.Value = Math.Clamp(s.GpuRiseC, 0, 127);
@@ -278,16 +291,18 @@ public partial class NativeEcStageEditorWindow : Window
         if (IsEditable(permissions.CpuTargetRpm))
         {
             int rpm = (int)Math.Round(NativeCpuRpmRow.Value);
+            if (ReferenceEquals(_layout, NativeFanTableLayout.Compass) && rpm > 0)
+                rpm = Math.Max(rpm, CompassFanReference.MinNonZeroFactoryCpuRpm);
             s.CpuTargetRpm = permissions.IsTerminalCustomCeiling && _factory is not null
                 ? Math.Clamp(rpm, NativeEcFanTableController.MinSafeCustomCeilingRpm, _factory.MaxCpuRpm)
-                : Math.Clamp(rpm, 0, normalMaxCpu);
+                : Math.Clamp(rpm, NormalStageMinimumRpm(idx, gpu: false), normalMaxCpu);
         }
         if (IsEditable(permissions.GpuTargetRpm))
         {
             int rpm = (int)Math.Round(NativeGpuRpmRow.Value);
             s.GpuTargetRpm = permissions.IsTerminalCustomCeiling && _factory is not null
                 ? Math.Clamp(rpm, NativeEcFanTableController.MinSafeCustomCeilingRpm, _factory.MaxGpuRpm)
-                : Math.Clamp(rpm, 0, normalMaxGpu);
+                : Math.Clamp(rpm, NormalStageMinimumRpm(idx, gpu: true), normalMaxGpu);
         }
         if (permissions.IsTerminalCustomCeiling)
             ClampNormalStagesToTerminalCeiling();
@@ -337,7 +352,7 @@ public partial class NativeEcStageEditorWindow : Window
 
     private void AlignStageFilter(int index)
     {
-        if (_factory is { } factory)
+        if (_factory is { } factory && factory.Layout.HasStageFilter)
         {
             var stage = _stages[index];
             stage.FilterEnabled = NativeEcFanTableController.ResolveFactoryAlignedFilter(

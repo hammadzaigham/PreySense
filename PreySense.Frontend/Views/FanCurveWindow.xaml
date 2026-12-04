@@ -168,8 +168,8 @@
             </ScrollViewer>
             <Border x:Name="FooterSurface" Grid.Row="2" Style="{DynamicResource WindowFooterSurfaceStyle}">
                 <UniformGrid x:Name="FooterPanel" Columns="2" Style="{StaticResource WindowFooterPanelStyle}">
-                    <Button Content="{loc:Translate Reset}" Click="Reset_Click" Style="{StaticResource WindowFooterButtonStyle}"/>
-                    <Button Content="{loc:Translate Save}" Click="Save_Click" Style="{DynamicResource PrimaryButtonStyle}"/>
+                    <Button Content="{loc:Translate Reset}" Click="Reset_Click" Style="{StaticResource WindowFooterButtonStyle}" AutomationProperties.AutomationId="Fans.ResetButton"/>
+                    <Button Content="{loc:Translate Save}" Click="Save_Click" Style="{DynamicResource PrimaryButtonStyle}" AutomationProperties.AutomationId="Fans.SaveButton"/>
                 </UniformGrid>
             </Border>
         </Grid>

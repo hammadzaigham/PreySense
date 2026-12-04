@@ -41,6 +41,7 @@ public static class Motion
     }
 
     internal static bool IsAllowed(FrameworkElement element) =>
+        !App.IsCaptureSession &&
         SystemParameters.ClientAreaAnimation && element.IsLoaded && element.IsVisible &&
         Window.GetWindow(element)?.WindowState != WindowState.Minimized;
 

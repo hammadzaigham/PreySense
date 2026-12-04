@@ -130,6 +130,10 @@ public class ZpcActpDiagnosticsTests
         Assert.AreEqual(0xFE80056DUL, roProfile.ActpPhysicalAddress);
         Assert.AreEqual((ushort)0x012E, roProfile.BootPolicyWattageXramAddress);
         Assert.AreEqual((ushort)0x05DE, roProfile.ChargerInputCurrentXramAddress);
+        Assert.IsFalse(roProfile.AllowWrites);
+        CollectionAssert.AreEqual(
+            new[] { new AdapterPowerPreset(0x07, 180, true), new AdapterPowerPreset(0x08, 230, true), new AdapterPowerPreset(0x09, 330, true) },
+            roProfile.NominalPresets.ToArray());
 
         using var mem = new FakePhysicalMemory();
         SeedPredatorErm4(mem);
@@ -154,6 +158,114 @@ public class ZpcActpDiagnosticsTests
         var usbCApplicability = service.GetBarrelPresetApplicability();
         Assert.IsFalse(usbCApplicability.CanApply);
         Assert.AreEqual(PowerInletKind.UsbCPd, usbCApplicability.Inlet);
+    }
+
+    [TestMethod]
+    public void ZpcActpWriteCommandsRequireExplicitConsentAndAcceptedPreset()
+    {
+        Assert.IsTrue(ZpcFanValidation.IsActpWriteCommand(ZpcFanValidation.ValidateActpWriteFlag));
+        Assert.IsTrue(ZpcFanValidation.IsActpWriteCommand(ZpcFanValidation.RecoverActpWriteFlag));
+        Assert.IsFalse(ZpcFanValidation.IsActpWriteCommand(ZpcFanValidation.DiagnoseActpFlag));
+        Assert.AreEqual(2, ZpcFanValidation.RunActpWriteCommand([ZpcFanValidation.ValidateActpWriteFlag, "180"]));
+        Assert.AreEqual(2, ZpcFanValidation.RunActpWriteCommand(
+            [ZpcFanValidation.ValidateActpWriteFlag, ZpcFanValidation.ConfirmFlag, "400"]));
+        Assert.AreEqual(2, ZpcFanValidation.RunActpWriteCommand([ZpcFanValidation.RecoverActpWriteFlag]));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void ExperimentalZpcActp_AlwaysRestoresAfterStagingVerification(bool stagingFollowsPreset)
+    {
+        using var memory = new FakePhysicalMemory();
+        const ulong address = 0xFE80056D;
+        memory.Bytes[address] = 0x09;
+        ReadOnlyActpDiagnosticSnapshot Read() => ZpcSnapshot(memory.Bytes[address],
+            memory.Bytes[address] == 0x07 && stagingFollowsPreset ? 4480 : 8064);
+        AdapterPowerLimitService.ZpcActpJournal? journal = null;
+
+        var result = AdapterPowerLimitService.ProbeZpcActp(
+            memory, 180, Read, saved =>
+            {
+                Assert.AreEqual(0, memory.WriteCount);
+                journal = saved;
+            }, () => { });
+
+        Assert.IsNotNull(journal);
+        Assert.AreEqual((byte)0x09, journal.BaselineCode);
+        Assert.AreEqual((byte)0x07, journal.RequestedCode);
+        Assert.AreEqual(stagingFollowsPreset, result.Applied);
+        Assert.IsTrue(result.Restored);
+        Assert.AreEqual(2, memory.WriteCount);
+        Assert.AreEqual((byte)0x09, memory.Bytes[address]);
+    }
+
+    [TestMethod]
+    public void ExperimentalZpcActp_SkipsRecoveryAfterAnotherOwnerChangesPreset()
+    {
+        using var memory = new FakePhysicalMemory();
+        const ulong address = 0xFE80056D;
+        memory.Bytes[address] = 0x08;
+
+        var result = AdapterPowerLimitService.RecoverZpcActp(
+            memory, new(0x09, 0x07), () => ZpcSnapshot(memory.Bytes[address], 5632), () => { });
+
+        Assert.IsFalse(result.Restored);
+        Assert.AreEqual(0, memory.WriteCount);
+    }
+
+    [TestMethod]
+    public void ExperimentalZpcActp_RequiresMatchingBarrelInlet()
+    {
+        using var memory = new FakePhysicalMemory();
+        var snapshot = ZpcSnapshot(0x09, 8064);
+        snapshot = snapshot with { PowerInlet = snapshot.PowerInlet!.Value with { SourceMirrorMatches = false } };
+        bool journalCreated = false;
+        var result = AdapterPowerLimitService.ProbeZpcActp(
+            memory, 180, () => snapshot, _ => journalCreated = true, () => { });
+
+        Assert.IsFalse(result.Applied);
+        Assert.IsFalse(journalCreated);
+        Assert.AreEqual(0, memory.WriteCount);
+    }
+
+    private static ReadOnlyActpDiagnosticSnapshot ZpcSnapshot(byte code, int staging) =>
+        new("PH16-73", "Emira_ARX", 0xFE80056D, code, 330, staging,
+            new(true, PowerInletKind.Barrel, 3, 3, true, null, false, false, default),
+            IsWritable: false, Status: string.Empty);
+
+    [TestMethod]
+    public void Phn1671_UsesCompassEramForReadOnlyActpDiagnostics()
+    {
+        const string model = "Predator PHN16-71";
+        const ulong eramBase = 0xFE708500UL;
+        const ulong actpAddress = eramBase + 0x6D;
+        using var mem = new FakePhysicalMemory();
+        mem.Bytes[actpAddress] = 0x08;
+        mem.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = 0x09;
+
+        Assert.IsTrue(AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile(model, out var profile));
+        Assert.AreEqual(eramBase, profile.EramBaseAddress);
+        Assert.AreEqual(actpAddress, profile.ActpPhysicalAddress);
+        Assert.IsFalse(profile.AllowWrites);
+
+        Assert.IsFalse(EcDiagnosticsReader.TryResolveVerifiedPredatorEramBase(mem, model, out _, out _));
+        ReadOnlySpan<byte> signature = "Predator"u8;
+        for (int i = 0; i < signature.Length; i++)
+            mem.Bytes[eramBase - 0x100 + (ulong)i] = signature[i];
+
+        Assert.IsTrue(EcDiagnosticsReader.TryResolveVerifiedPredatorEramBase(mem, model, out ulong resolvedBase, out _));
+        Assert.AreEqual(eramBase, resolvedBase);
+        var (code, watts) = EcDiagnosticsReader.ReadActpDiagnostic(mem, resolvedBase, model);
+        Assert.AreEqual((byte?)0x08, code);
+        Assert.IsNull(watts);
+
+        var service = new AdapterPowerLimitService(mem, model);
+        Assert.IsFalse(service.CheckCapability(out _));
+        Assert.IsFalse(service.GetBarrelPresetApplicability().CanApply);
+        Assert.IsFalse(service.ApplyPreset(230).Success);
+        Assert.IsFalse(service.TryReconcileConfiguredBarrelPreset(330).Success);
+        Assert.AreEqual(0, mem.WriteCount);
     }
 
     [TestMethod]

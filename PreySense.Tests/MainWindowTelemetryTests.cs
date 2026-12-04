@@ -66,9 +66,9 @@ public class MainWindowTelemetryTests
             TelemetryCoordinator.SetDemand(TelemetryDemand.Overlay, true);
             TelemetryCoordinator.SetDemand(TelemetryDemand.FanController, true);
             vm.SetMainWindowTelemetryVisible(true);
-            Assert.AreEqual(TelemetryCoordinator.MainWindowMetrics | TelemetryMetrics.CpuPower, TelemetryCoordinator.RequestedMetrics);
+            Assert.AreEqual(TelemetryCoordinator.MainWindowMetrics | TelemetryMetrics.CpuPower | TelemetryMetrics.CpuThrottleReasons, TelemetryCoordinator.RequestedMetrics);
             vm.SetMainWindowTelemetryVisible(false);
-            Assert.AreEqual(TelemetryMetrics.CpuPower | TelemetryMetrics.Temperatures, TelemetryCoordinator.RequestedMetrics);
+            Assert.AreEqual(TelemetryMetrics.CpuPower | TelemetryMetrics.Temperatures | TelemetryMetrics.CpuThrottleReasons, TelemetryCoordinator.RequestedMetrics);
         }
         finally { vm.SetMainWindowTelemetryVisible(false); TelemetryCoordinator.Reset(); }
     }

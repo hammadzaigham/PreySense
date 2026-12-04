@@ -19,7 +19,6 @@ namespace PreySense.Helpers
         private ManagementObject? _cachedApgeObj;
         private ManagementObject? _cachedBatteryObj;
         private readonly Dictionary<string, (ManagementBaseObject Params, string InputName, CimType InputType)> _cachedGamingMethodParams = new(StringComparer.Ordinal);
-        private ManagementBaseObject? _cachedGetGamingSysInfoParams;
         private ManagementBaseObject? _cachedApgeSetParams;
         private string? _cachedApgeSetParamName;
         private ManagementBaseObject? _cachedApgeGetParams;
@@ -83,12 +82,18 @@ namespace PreySense.Helpers
                 if (_cachedObj != null) return _cachedObj;
                 try
                 {
-                    using var searcher = new ManagementObjectSearcher(AcerWmi.Namespace, $"SELECT * FROM {AcerWmi.Classes.GamingFunction}");
-                    _cachedObj = FirstOrDefaultAndDisposeRest(searcher);
+                    return DiscoverGamingInstance();
                 }
                 catch { _cachedObj = null; }
                 return _cachedObj;
             }
+        }
+
+        private ManagementObject? DiscoverGamingInstance()
+        {
+            if (_cachedObj is not null) return _cachedObj;
+            using var searcher = new ManagementObjectSearcher(AcerWmi.Namespace, $"SELECT * FROM {AcerWmi.Classes.GamingFunction}");
+            return _cachedObj = FirstOrDefaultAndDisposeRest(searcher);
         }
 
         private ManagementObject? GetApgeObject()
@@ -130,8 +135,6 @@ namespace PreySense.Helpers
                     try { entry.Params.Dispose(); } catch { }
                 }
                 _cachedGamingMethodParams.Clear();
-                _cachedGetGamingSysInfoParams?.Dispose();
-                _cachedGetGamingSysInfoParams = null;
                 _cachedApgeSetParams?.Dispose();
                 _cachedApgeSetParams = null;
                 _cachedApgeSetParamName = null;
@@ -145,6 +148,7 @@ namespace PreySense.Helpers
                 _cachedBatteryObj?.Dispose();
                 _cachedBatteryObj = null;
                 _cachedSupportedPowerModes = null;
+                _wmiFanBoostSupported = null;
             }
         }
 
@@ -157,45 +161,7 @@ namespace PreySense.Helpers
                     var obj = GetWmiObject();
                     if (obj == null) return (false, 0);
 
-                    if (!_cachedGamingMethodParams.TryGetValue(method, out var cached))
-                    {
-                        var created = obj.GetMethodParameters(method);
-                        string inputName = "gmInput";
-                        foreach (var inProp in created.Properties.Cast<PropertyData>())
-                        {
-                            if (!inProp.Name.StartsWith("__"))
-                            {
-                                inputName = inProp.Name;
-                                break;
-                            }
-                        }
-                        var inputProp = created.Properties[inputName];
-                        cached = (created, inputName, inputProp.Type);
-                        _cachedGamingMethodParams[method] = cached;
-                    }
-
-                    object typedInput = cached.InputType switch
-                    {
-                        System.Management.CimType.UInt32 => Convert.ToUInt32(input),
-                        System.Management.CimType.UInt16 => Convert.ToUInt16(input),
-                        System.Management.CimType.SInt32 => Convert.ToInt32(input),
-                        System.Management.CimType.SInt64 => Convert.ToInt64(input),
-                        System.Management.CimType.UInt64 => Convert.ToUInt64(input),
-                        _ => input
-                    };
-                    cached.Params[cached.InputName] = typedInput;
-                    using var outParams = obj.InvokeMethod(method, cached.Params, null);
-                    // Dynamically discover the output parameter name
-                    string outputName = "gmOutput";
-                    foreach (var outProp in outParams.Properties.Cast<PropertyData>())
-                    {
-                        if (outProp.Name != "ReturnValue" && !outProp.Name.StartsWith("__"))
-                        {
-                            outputName = outProp.Name;
-                            break;
-                        }
-                    }
-                    ulong result = Convert.ToUInt64(outParams[outputName]);
+                    ulong result = InvokeGamingCommand(obj, method, input);
                     return ((result & 0xFF) == 0, result);
                 }
                 catch (Exception ex)
@@ -205,6 +171,50 @@ namespace PreySense.Helpers
                     return (false, 0);
                 }
             }
+        }
+
+        private ulong InvokeGamingCommand(ManagementObject obj, string method, ulong input)
+        {
+            if (!_cachedGamingMethodParams.TryGetValue(method, out var cached))
+            {
+                var created = obj.GetMethodParameters(method);
+                string inputName = "gmInput";
+                foreach (var inProp in created.Properties.Cast<PropertyData>())
+                {
+                    if (!inProp.Name.StartsWith("__"))
+                    {
+                        inputName = inProp.Name;
+                        break;
+                    }
+                }
+                var inputProp = created.Properties[inputName];
+                cached = (created, inputName, inputProp.Type);
+                _cachedGamingMethodParams[method] = cached;
+            }
+
+            object typedInput = cached.InputType switch
+            {
+                System.Management.CimType.UInt32 => Convert.ToUInt32(input),
+                System.Management.CimType.UInt16 => Convert.ToUInt16(input),
+                System.Management.CimType.SInt32 => Convert.ToInt32(input),
+                System.Management.CimType.SInt64 => Convert.ToInt64(input),
+                System.Management.CimType.UInt64 => Convert.ToUInt64(input),
+                _ => input
+            };
+            cached.Params[cached.InputName] = typedInput;
+            using var outParams = obj.InvokeMethod(method, cached.Params, null);
+            // Dynamically discover the output parameter name
+            string outputName = "gmOutput";
+            foreach (var outProp in outParams.Properties.Cast<PropertyData>())
+            {
+                if (outProp.Name != "ReturnValue" && !outProp.Name.StartsWith("__"))
+                {
+                    outputName = outProp.Name;
+                    break;
+                }
+            }
+            ulong result = Convert.ToUInt64(outParams[outputName]);
+            return result;
         }
 
         private readonly Lazy<EnekRgbClient> _enekRgbClient = new(() => new EnekRgbClient(), true);
@@ -447,12 +457,11 @@ namespace PreySense.Helpers
                     if (obj == null)
                         return new ThermalSnapshot(-1, -1, -1, -1);
 
-                    var inParams = _cachedGetGamingSysInfoParams ??= obj.GetMethodParameters(AcerWmi.GamingMethods.GetSystemInfo);
-                    int cpuTemp = includeTemperatures ? ReadSensor(ref obj, inParams, AcerWmi.Sensors.CpuTemperature) : -1;
+                    int cpuTemp = includeTemperatures ? ReadSensor(ref obj, AcerWmi.Sensors.CpuTemperature) : -1;
                     // GPU temperature comes from NVIDIA; avoid the stale EC GPU sensor.
                     int gpuTemp = 0;
-                    int cpuRpm = readCpuRpm && obj != null ? ReadSensor(ref obj, _cachedGetGamingSysInfoParams ??= obj.GetMethodParameters(AcerWmi.GamingMethods.GetSystemInfo), AcerWmi.Sensors.CpuFanRpm) : -1;
-                    int gpuRpm = readGpuRpm && obj != null ? ReadSensor(ref obj, _cachedGetGamingSysInfoParams ??= obj.GetMethodParameters(AcerWmi.GamingMethods.GetSystemInfo), AcerWmi.Sensors.GpuFanRpm) : -1;
+                    int cpuRpm = readCpuRpm && obj != null ? ReadSensor(ref obj, AcerWmi.Sensors.CpuFanRpm) : -1;
+                    int gpuRpm = readGpuRpm && obj != null ? ReadSensor(ref obj, AcerWmi.Sensors.GpuFanRpm) : -1;
                     return new ThermalSnapshot(cpuTemp, gpuTemp, cpuRpm, gpuRpm);
                 }
                 catch
@@ -472,8 +481,7 @@ namespace PreySense.Helpers
                     var obj = GetWmiObject();
                     if (obj == null) return -1;
 
-                    var inParams = _cachedGetGamingSysInfoParams ??= obj.GetMethodParameters(AcerWmi.GamingMethods.GetSystemInfo);
-                    return ReadSensor(ref obj, inParams, sensorId);
+                    return ReadSensor(ref obj, sensorId);
                 }
                 catch
                 {
@@ -483,15 +491,14 @@ namespace PreySense.Helpers
             }
         }
 
-        private int ReadSensor(ref ManagementObject? obj, ManagementBaseObject inParams, ulong sensorId)
+        private int ReadSensor(ref ManagementObject? obj, ulong sensorId)
         {
             if (obj == null) return -1;
             long started = Stopwatch.GetTimestamp();
             try
             {
-                inParams["gmInput"] = (ulong)(0x0001 | (sensorId << 8));
-                using var outParams = obj.InvokeMethod(AcerWmi.GamingMethods.GetSystemInfo, inParams, null);
-                var raw = (ulong)outParams["gmOutput"];
+                ulong raw = InvokeGamingCommand(obj, AcerWmi.GamingMethods.GetSystemInfo,
+                    0x0001ul | (sensorId << 8));
                 if ((raw & 0xFF) == 0) return (int)((raw >> 8) & 0xFFFF);
                 AppLogger.Error($"EC sensor 0x{sensorId:X} failed: firmware returned 0x{raw:X}.");
             }

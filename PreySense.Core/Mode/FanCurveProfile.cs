@@ -147,7 +147,7 @@ public sealed class FanCurveProfile
 
     public static List<NativeEcStageConfig> CreateDefaultNativeStages(FactoryFanTable? factory)
     {
-        int editableStages = Math.Max(0, (factory?.Stages.Count ?? 0) - 1);
+        int editableStages = factory is null ? 0 : Math.Min(factory.Stages.Count, factory.Layout.WritableRecordCount);
         var list = new List<NativeEcStageConfig>(editableStages);
         if (factory is not null)
         {
@@ -236,7 +236,12 @@ public sealed class FanCurveProfile
         var thresholds = factoryTable.GetEditableControlTemperatures(gpu);
         if (thresholds.Count == 0) return CreateGenericPoints();
 
-        int minRpm = capabilities?.SelectableMinRpm(gpu) ?? 0;
+        bool isCompassTable = factoryTable.Layout == NativeFanTableLayout.Compass;
+        int minRpm = capabilities is not null
+            ? capabilities.SelectableMinRpm(gpu)
+            : isCompassTable
+                ? (gpu ? CompassFanReference.MinFactoryGpuRpm : CompassFanReference.MinNonZeroFactoryCpuRpm)
+                : 0;
         int maxRpm = capabilities is not null && capabilities.SelectableMaxRpm(gpu) > 0
             ? capabilities.SelectableMaxRpm(gpu)
             : Math.Max(factoryTable.MaxRpm(gpu), 1);

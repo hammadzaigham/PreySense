@@ -9,6 +9,14 @@ Extract the experimental test build into a **separate writable folder** from you
 
 ---
 
+## Current qualification
+
+- The reporter confirmed OEM WMI Auto, Max and Custom and supplied a coherent native fan-table capture in Turbo. Its WMI mode is `0x05` and its EC selector is `FANM = 0`. Both variant slots for Turbo contain the same factory table. Quiet, Balanced, Performance and Eco retain WMI control. Their native factory preview is unavailable until the mode-to-selector relationship is established.
+- Firmware analysis shows that OEM percentage Custom interpolates from the active normal target to the protected Stage 10 ceiling of 6000 CPU / 6100 GPU RPM. The offline decoder and compiler cover the 11 × 11-byte table. Native Firmware Custom and Software absolute RPM, including below-factory and zero-RPM requests, remain gated pending write-back, tachometer, arbitration and restoration evidence. The experimental validation below tests one CPU target in Turbo under OEM Auto.
+- ENEK5130 per-target collection routing and read-only ACTP diagnostics are available to test. RGB writes await reporter confirmation on PH16-73. ACTP code `0x09` corresponds to the 330 W factory barrel adapter label. The staging value 8064 is in firmware units. ACTP preset writes remain disabled.
+
+[PH16-73 evidence and experimental checkpoint](https://github.com/hammadzaigham/PreySense/issues/94)
+
 ## Part 1: Read-Only HID RGB Diagnostic & `EnekRgbClient` Verification
 
 ### 1. Capture HID Lighting Descriptors (Read-Only)
