@@ -426,6 +426,22 @@ public class QuickGamingCardSyncTests
                 configureBtn, System.Windows.Automation.AutomationProperties.AutomationIdProperty));
             Assert.IsNotNull(coverBtn.GetBindingExpression(FrameworkElement.ToolTipProperty));
 
+            var size = new Size(160, 240);
+            card.Measure(size);
+            card.Arrange(new Rect(size));
+            card.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.DataBind);
+            Assert.AreEqual(0d, favoriteBtn.Opacity);
+            Assert.IsFalse(favoriteBtn.IsHitTestVisible);
+            var game = (GameCardItem)card.DataContext;
+            game.Profile.IsFavorite = true;
+            game.RefreshFavorite();
+            Assert.AreEqual(1d, favoriteBtn.Opacity);
+            Assert.IsTrue(favoriteBtn.IsHitTestVisible);
+            game.Profile.IsFavorite = false;
+            game.RefreshFavorite();
+            Assert.AreEqual(0d, favoriteBtn.Opacity);
+            Assert.IsFalse(favoriteBtn.IsHitTestVisible);
+
             configureBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, configureBtn));
             Assert.AreEqual(1, configures);
             Assert.AreEqual(0, launches);

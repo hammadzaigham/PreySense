@@ -598,6 +598,7 @@
     <Setter Property="HorizontalAlignment" Value="Right" />
     <Setter Property="VerticalAlignment" Value="Top" />
     <Setter Property="Opacity" Value="0" />
+    <Setter Property="IsHitTestVisible" Value="False" />
     <Setter Property="AutomationProperties.Name" Value="{loc:Translate Add_to_Favorites}" />
     <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=(AutomationProperties.Name)}" />
     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
@@ -622,14 +623,17 @@
       </Setter.Value>
     </Setter>
     <Style.Triggers>
-      <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=Grid}}" Value="True">
-        <Setter Property="services:Motion.HoverVisible" Value="True" />
+      <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=controls:PortraitGameCard}}" Value="True">
+        <Setter Property="Opacity" Value="1" />
+        <Setter Property="IsHitTestVisible" Value="True" />
       </DataTrigger>
-      <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=Grid}}" Value="True">
-        <Setter Property="services:Motion.HoverVisible" Value="True" />
+      <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=controls:PortraitGameCard}}" Value="True">
+        <Setter Property="Opacity" Value="1" />
+        <Setter Property="IsHitTestVisible" Value="True" />
       </DataTrigger>
       <DataTrigger Binding="{Binding IsFavorite}" Value="True">
-        <Setter Property="services:Motion.HoverVisible" Value="True" />
+        <Setter Property="Opacity" Value="1" />
+        <Setter Property="IsHitTestVisible" Value="True" />
         <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
         <Setter Property="AutomationProperties.Name" Value="{loc:Translate Remove_from_Favorites}" />
       </DataTrigger>
