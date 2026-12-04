@@ -26,6 +26,85 @@ public class GpuPowerCapTests
     }
 
     [TestMethod]
+    [TestCategory("UI")]
+    [DoNotParallelize]
+    public void DriverMaximumOf180WattsRemainsSelectableInTuning()
+    {
+        var observation = new RuntimeObservation("gpu0", "RTX Laptop", "driver", "vbios",
+            MaximumWatts: 180m, RawF7: null, F8: null, FE: null, EnforcedWatts: 70m,
+            DrawWatts: null, Temperature: null, Qualification: new RuntimeQualification(true, "ready"),
+            PcfRuntimeMw: 0, MinimumWatts: 5m);
+        var toState = typeof(GpuPowerCap).GetMethod("ToState", BindingFlags.NonPublic | BindingFlags.Static)!;
+        var state = (GpuPowerCapState)toState.Invoke(null, [observation, false])!;
+        Assert.AreEqual(180, state.MaximumWatts);
+
+        WpfTestApplication.Invoke(() =>
+        {
+            var app = System.Windows.Application.Current!;
+            var added = new List<System.Windows.ResourceDictionary>();
+            try
+            {
+                foreach (string name in new[] { "Colors", "Typography", "Spacing", "LucideIcons", "Controls" })
+                {
+                    var dictionary = (System.Windows.ResourceDictionary)System.Windows.Application.LoadComponent(
+                        new Uri($"/PreySense;component/Styles/{name}.xaml", UriKind.Relative));
+                    app.Resources.MergedDictionaries.Add(dictionary);
+                    added.Add(dictionary);
+                }
+
+                var window = new PreySense.Frontend.Views.ModeSettingsWindow();
+                try
+                {
+                    var vm = CreateGpuPowerViewModel();
+                    UpdateGpuPowerState(vm, state);
+                    var drafts = (Dictionary<int, ModeTuningConfig>)window.GetType()
+                        .GetField("_drafts", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(window)!;
+                    drafts.Add(2, new ModeTuningConfig { ApplyGpuLimits = true, GpuPowerCapWatts = 175 });
+                    window.GetType().GetMethod("LoadGpuPowerRows", BindingFlags.NonPublic | BindingFlags.Instance)!
+                        .Invoke(window, [vm]);
+                    var row = (PreySense.Frontend.Controls.SettingSliderRow)window.FindName("RowGpuPowerCap");
+                    Assert.AreEqual(180d, row.Maximum);
+                    Assert.AreEqual(175d, row.Value);
+                    row.Value = 180;
+                    Assert.AreEqual(180d, row.Value);
+                    Assert.AreEqual(180, GpuPowerCap.ClampRequestedWatts((int)row.Value, state.MinimumWatts, state.MaximumWatts));
+                }
+                finally { window.Close(); }
+            }
+            finally
+            {
+                foreach (var dictionary in added)
+                    app.Resources.MergedDictionaries.Remove(dictionary);
+            }
+        });
+    }
+
+    [TestMethod]
+    public void TemporaryDiscoveryFailureKeepsPreviouslyVerifiedCapability()
+    {
+        var vm = CreateGpuPowerViewModel();
+        Assert.AreEqual(GpuPowerLimitAvailability.Unsupported, vm.GetGpuPowerLimitAvailability(1));
+        var state = new GpuPowerCapState("gpu0", 180, 70_000, null, false);
+        UpdateGpuPowerState(vm, state);
+        Assert.AreEqual(GpuPowerLimitAvailability.Supported, vm.GetGpuPowerLimitAvailability(1));
+        UpdateGpuPowerState(vm, null);
+        Assert.AreEqual(GpuPowerLimitAvailability.Unavailable, vm.GetGpuPowerLimitAvailability(1));
+        UpdateGpuPowerState(vm, state);
+        Assert.AreEqual(GpuPowerLimitAvailability.Supported, vm.GetGpuPowerLimitAvailability(1));
+    }
+
+    private static MainViewModel CreateGpuPowerViewModel()
+    {
+        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+        vm.TuningConfigurationReader = () => new PreySenseConfig();
+        return vm;
+    }
+
+    private static void UpdateGpuPowerState(MainViewModel vm, GpuPowerCapState? state) =>
+        typeof(MainViewModel).GetMethod("UpdateGpuPowerCapState", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(vm, [state]);
+
+    [TestMethod]
     public void PcfBank5DiscoverySurvivesMissingLegacyQueries()
     {
         var reads = new List<string>();

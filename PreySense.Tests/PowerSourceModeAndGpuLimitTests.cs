@@ -226,9 +226,9 @@ public class PowerSourceModeAndGpuLimitTests
         typeof(MainViewModel).GetField("_currentPowerSource", BindingFlags.NonPublic | BindingFlags.Instance)!
             .SetValue(vm, PowerSourceKind.Battery);
 
-        var applyMethod = typeof(MainViewModel).GetMethod("ApplyModeGpuPowerCap", BindingFlags.NonPublic | BindingFlags.Instance, [typeof(int?), typeof(byte)])!;
+        var applyMethod = typeof(MainViewModel).GetMethod("ApplyModeGpuPowerCap", BindingFlags.NonPublic | BindingFlags.Instance, [typeof(int?), typeof(byte), typeof(bool)])!;
         // Must not throw or attempt NVPCF hardware write on battery
-        applyMethod.Invoke(vm, [100, (byte)0x06]);
-        applyMethod.Invoke(vm, [null, (byte)0x01]);
+        applyMethod.Invoke(vm, [100, (byte)0x06, true]);
+        applyMethod.Invoke(vm, [null, (byte)0x01, true]);
     }
 }
