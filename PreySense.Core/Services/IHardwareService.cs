@@ -119,6 +119,8 @@ namespace PreySense.Core.Services
         // NVIDIA Advanced Optimus (Dynamic Display Switch / DDS - Reboot-Free)
         bool IsDdsAvailable { get; }
         bool IsNvidiaGpuAwake() => false;
+        /// <summary>Reads the passive display power state (1 for D0, 2–4 for D1–D3, null if unavailable).</summary>
+        int? GetNvidiaDisplayPowerState() => null;
         void RefreshGpuAdapter() { }
         bool TryRefreshGpuAdapter() { RefreshGpuAdapter(); return true; }
         bool? ReadNvidiaDisplayDisabled() => null;

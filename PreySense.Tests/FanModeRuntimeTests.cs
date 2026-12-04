@@ -309,7 +309,7 @@ public class FanModeRuntimeTests
     [TestMethod]
     public void PersistentGpuSensorFailure_DoesNotFlapAutoAndSoftware()
     {
-        var hardware = new RecordingFans();
+        var hardware = new RecordingFans { NvidiaDisplayPowerState = 1 };
         var vm = Create(hardware);
         Select(vm, FanControlMode.Custom);
         var ok = hardware.GetCurrentTelemetry();
@@ -706,6 +706,8 @@ public class FanModeRuntimeTests
     {
         public bool IsDirectEcBoostSupported { get; set; } = true;
         public bool IsWmiFanBoostSupported { get; init; }
+        public int? NvidiaDisplayPowerState { get; init; }
+        public int? GetNvidiaDisplayPowerState() => NvidiaDisplayPowerState;
         public bool FailWmiBoost { get; init; }
         public bool SetWmiFanBoost(byte cpu, byte gpu) { Calls.Add($"wmi:{cpu}/{gpu}"); return !FailWmiBoost; }
         public List<string> Calls { get; } = new();

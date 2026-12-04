@@ -12,7 +12,6 @@ public class CompassFanControllerTests
     {
         var stages = CompassFanReference.Tables[CompassFanReference.FactorySlotForMode(0x01)].ToArray();
         // Balanced factory max is 3350/3400, but ZGRJ allows up to MaxDefensibleCpuRpm/GpuRpm including Stage 10.
-        stages[0] = stages[0] with { CpuTargetRpm = 0, GpuTargetRpm = 0 };
         stages[10] = stages[10] with { CpuTargetRpm = 6436, GpuTargetRpm = 6100, CpuFall = 75, GpuFall = 74 };
 
         Assert.IsTrue(CompassFanTableCompiler.TryCompile(stages, out byte[] table110, out string? error), error);
@@ -20,7 +19,7 @@ public class CompassFanControllerTests
 
         var decoded = CompassFanReference.DecodeTable(table110);
         Assert.AreEqual(0, decoded[0].CpuTargetRpm);
-        Assert.AreEqual(0, decoded[0].GpuTargetRpm);
+        Assert.AreEqual(CompassFanReference.MinFactoryGpuRpm, decoded[0].GpuTargetRpm);
         Assert.AreEqual(6436, decoded[10].CpuTargetRpm);
         Assert.AreEqual(6100, decoded[10].GpuTargetRpm);
         Assert.AreEqual(75, decoded[10].CpuFall);

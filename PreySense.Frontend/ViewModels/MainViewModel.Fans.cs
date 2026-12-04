@@ -900,9 +900,9 @@ public partial class MainViewModel
     /// Uses NvidiaGpuControl sensor supply plus the existing passive Windows CM_POWER_DATA check.
     /// Does not query or wake the dGPU.
     /// </summary>
-    private static SoftwareGpuThermalPolicy ResolveSoftwareGpuThermalPolicy(HardwareTelemetry telemetry)
+    private SoftwareGpuThermalPolicy ResolveSoftwareGpuThermalPolicy(HardwareTelemetry telemetry)
     {
-        int? powerState = DeviceHelper.GetDisplayDevicePowerState("VEN_10DE");
+        int? powerState = _hw.GetNvidiaDisplayPowerState();
         // Only D0 (1) is awake; D1–D3 (2–4) are asleep. Unspecified/null → unknown.
         bool? nvidiaDisplayInD0 = powerState is int state
             ? state == 1 ? true : state is >= 2 and <= 4 ? false : null
@@ -1028,7 +1028,7 @@ public partial class MainViewModel
         }
 
         // Recheck passive power before escalating — only D1–D3 count as confirmed sleep.
-        int? powerState = DeviceHelper.GetDisplayDevicePowerState("VEN_10DE");
+        int? powerState = _hw.GetNvidiaDisplayPowerState();
         if (powerState is >= 2 and <= 4)
         {
             gpuPolicy = SoftwareGpuThermalPolicy.ExcludeAsleep;

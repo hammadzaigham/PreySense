@@ -549,7 +549,8 @@ namespace PreySense.Frontend.Services
         }
 
         public bool IsDdsAvailable => NvidiaDdsService.Instance.IsAvailable;
-        public bool IsNvidiaGpuAwake() => DeviceHelper.GetDisplayDevicePowerState("VEN_10DE") == 1;
+        public bool IsNvidiaGpuAwake() => GetNvidiaDisplayPowerState() == 1;
+        public int? GetNvidiaDisplayPowerState() => DeviceHelper.GetDisplayDevicePowerState("VEN_10DE");
         public bool IsDdsSupported() => NvidiaDdsService.Instance.IsDdsSupported();
         public DdsStatus? GetDdsStatus() => NvidiaDdsService.Instance.GetStatus();
         public bool HasDdsBlockers() => NvidiaDdsService.Instance.HasBlockingApps();
