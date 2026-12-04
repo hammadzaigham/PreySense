@@ -8,6 +8,24 @@ namespace PreySense.Tests
     [TestClass]
     public class ConfigurationServiceTests
     {
+        [TestMethod]
+        public void UnreadableProtectedCredentialSurvivesUnrelatedUpdate()
+        {
+            string dir = System.IO.Directory.CreateTempSubdirectory().FullName;
+            try
+            {
+                using var store = new ConfigurationService(System.IO.Path.Combine(dir, "preysense.json"));
+                const string invalidCiphertext = "cHJvdGVjdGVk";
+                store.Update(c => c.Games.SteamGridDbApiKeyProtected = invalidCiphertext);
+                Assert.IsNull(store.GetCurrent().Games.SteamGridDbApiKey);
+                store.Update(c => c.General.DebugLogging = !c.General.DebugLogging);
+                Assert.AreEqual(invalidCiphertext, store.Reload().Games.SteamGridDbApiKeyProtected);
+                store.SetSteamGridDbApiKey(null);
+                Assert.IsNull(store.Reload().Games.SteamGridDbApiKeyProtected);
+            }
+            finally { System.IO.Directory.Delete(dir, recursive: true); }
+        }
+
         private string _testDir = null!;
         private string _testConfigPath = null!;
 

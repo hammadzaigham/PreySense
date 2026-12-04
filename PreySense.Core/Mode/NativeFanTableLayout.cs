@@ -366,7 +366,35 @@ public sealed record NativeFanTableLayout
             IsReachableInNormalCooling: false,
             Notes: "Stage 10 supplies the verified Custom boost ceiling (6000/6100 RPM at XRAM 0x0874/0x0876) and must remain protected."));
 
-    public static IReadOnlyList<NativeFanTableLayout> AllLayouts { get; } = [Neo16S, Compass, Emira];
+    /// <summary>Predator PHN16-73 (Macan_ARX EC 1.08): 12x11-byte coupled table, physically verified writable.</summary>
+    public static NativeFanTableLayout Macan { get; } = new(
+        layoutId: "PHN16-73-Macan",
+        modelFamily: "Predator PHN16-73 (Macan_ARX EC 1.08)",
+        recordCount: NativeEcFanTableController.StageCount,
+        recordSize: NativeEcFanTableController.RecordSize,
+        snapshotLength: StandardSnapshotLength,
+        bigEndianRpm: true,
+        stageCoupling: NativeStageCoupling.CoupledCpuGpu,
+        hasFilterFlag: true,
+        hasTerminalCustomCeiling: true,
+        writableRecordCount: NativeEcFanTableController.WritableStageCount,
+        leadInTargetEditable: true,
+        customCeilingSource: "Stage 11 terminal RPM words (XRAM 0x087F..0x0882; cooling-group specific).",
+        supportedControlMethods:
+            NativeFanControlMethods.WmiPercentageBoost |
+            NativeFanControlMethods.DirectEcBoost |
+            NativeFanControlMethods.NativeEcFanTable |
+            NativeFanControlMethods.OfflineTableCompilation,
+        writeCapability: NativeWriteCapability.ProductionVerifiedWritable,
+        restorationCapability: NativeRestorationCapability.VerifiedXramAndModeRestore,
+        leadInPermissions: Neo16S.LeadInPermissions,
+        normalPermissions: Neo16S.NormalPermissions,
+        terminalPermissions: Neo16S.TerminalPermissions with
+        {
+            Notes = "Stage 11 structural thresholds remain protected; CPU/GPU RPM ceiling words (0x087F..0x0882) may be overridden in Firmware Custom; Software Hybrid and Max retain factory ceilings."
+        });
+
+    public static IReadOnlyList<NativeFanTableLayout> AllLayouts { get; } = [Neo16S, Macan, Compass, Emira];
 
     public static NativeFanTableLayout? TryGetForIdentity(FanReferenceIdentity? identity)
     {
@@ -374,6 +402,8 @@ public sealed record NativeFanTableLayout
             return null;
         if (FanReferenceResolver.MatchesPhn16s71(identity))
             return Neo16S;
+        if (MacanFanReference.Matches(identity))
+            return Macan;
         if (CompassFanReference.Matches(identity))
             return Compass;
         if (ZpcFanReference.Matches(identity))

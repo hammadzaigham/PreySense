@@ -63,6 +63,7 @@ public partial class FanCurveWindow : Window
             if (_subscribedVm != null) _subscribedVm.PropertyChanged -= OnVmPropertyChanged;
             _subscribedVm = Vm;
             if (_subscribedVm != null) _subscribedVm.PropertyChanged += OnVmPropertyChanged;
+            UpdateSupportedModeItems();
         };
         IsVisibleChanged += (_, _) =>
         {
@@ -72,6 +73,7 @@ public partial class FanCurveWindow : Window
             if (IsVisible && IsLoaded && Vm != null && !_applying)
             {
                 _loading = true;
+                UpdateSupportedModeItems();
                 _mode = ResolveTargetMode(Vm.ActivePowerMode);
                 ProfileRow.SelectedItem = ProfileManager.ModeToProfileName(_mode);
                 _loading = false;
@@ -103,6 +105,7 @@ public partial class FanCurveWindow : Window
         {
             if (Vm is not { } vm) return;
             SetApplying(true);
+            UpdateSupportedModeItems();
             _mode = ResolveTargetMode(vm.ActivePowerMode);
             ProfileRow.SelectedItem = ProfileManager.ModeToProfileName(_mode);
             try
@@ -111,12 +114,14 @@ public partial class FanCurveWindow : Window
                 if (!IsLoaded || !ReferenceEquals(Vm, vm)) return;
 
                 _loading = true;
+                UpdateSupportedModeItems();
                 // Unknown hardware mode still opens an explicitly labelled Balanced editor.
                 _mode = ResolveTargetMode(vm.ActivePowerMode);
                 ProfileRow.SelectedItem = ProfileManager.ModeToProfileName(_mode);
                 _loading = false;
                 LoadProfile();
                 CoolBoostSwitch.Visibility = vm.IsCoolBoostSupported ? Visibility.Visible : Visibility.Collapsed;
+                UpdateFanSettingsVisibility();
                 bool hasCompassPreview = UpdateReadOnlyReference(vm.GetFanReferenceResolution());
                 if (ActiveFactoryTable is null && !hasCompassPreview)
                     ShowFactoryCurveUnavailable();
@@ -579,6 +584,8 @@ public partial class FanCurveWindow : Window
 
         if (!_applying && IsLoaded && Vm is { } vm && ReferenceEquals(sender, vm))
         {
+            if (e.PropertyName == nameof(MainViewModel.SupportedPowerModes))
+                UpdateSupportedModeItems();
             byte targetMode = ResolveTargetMode(vm.ActivePowerMode);
             if (targetMode != _mode)
             {
@@ -668,6 +675,39 @@ public partial class FanCurveWindow : Window
             FooterSurface.Visibility = showFooter ? Visibility.Visible : Visibility.Collapsed;
         if (FooterPanel != null)
             FooterPanel.Visibility = showFooter ? Visibility.Visible : Visibility.Collapsed;
+        UpdateFanSettingsVisibility();
+    }
+
+    private void UpdateSupportedModeItems()
+    {
+        if (ProfileRow == null)
+            return;
+
+        string[] items = SupportedModes.Select(ProfileManager.ModeToProfileName).ToArray();
+        if (ProfileRow.ItemsSource is string[] current && current.SequenceEqual(items))
+            return;
+
+        bool wasLoading = _loading;
+        _loading = true;
+        try
+        {
+            ProfileRow.ItemsSource = items;
+        }
+        finally
+        {
+            _loading = wasLoading;
+        }
+    }
+
+    private void UpdateFanSettingsVisibility()
+    {
+        if (FanSettingsCard == null)
+            return;
+
+        bool hasVisibleSettings = CustomMethodRow?.Visibility == Visibility.Visible
+            || SoftwareCurveSettingsPanel?.Visibility == Visibility.Visible
+            || CoolBoostSwitch?.Visibility == Visibility.Visible;
+        FanSettingsCard.Visibility = hasVisibleSettings ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private async void Profile_Changed(object sender, SelectionChangedEventArgs e)

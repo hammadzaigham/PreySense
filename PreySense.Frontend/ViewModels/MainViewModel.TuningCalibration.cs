@@ -101,6 +101,7 @@ public partial class MainViewModel
                     }
                     cfg.Tuning.FactoryStaticCpuPl1Watts = capture.StaticCpuPl1Watts;
                     cfg.Tuning.FactoryStaticCpuPl2Watts = capture.StaticCpuPl2Watts;
+                    cfg.General.HardwareTuningEnabled = true;
                 });
                 return TuningStore.GetCurrent();
             });
@@ -112,7 +113,7 @@ public partial class MainViewModel
                 LoadTuningProfilesFromJson(saved);
                 OnPropertyChanged(nameof(IsGpuProfileTuningAvailable));
                 OnPropertyChanged(nameof(IsModeGpuPowerTuningAvailable));
-                if (HasCompleteFactoryDefaults(saved.Tuning))
+                if (saved.General.HardwareTuningEnabled && HasCompleteFactoryDefaults(saved.Tuning))
                     SetTuningEnabledState(true);
             }
             if (_dispatcher == null || _dispatcher.CheckAccess())
@@ -146,7 +147,8 @@ public partial class MainViewModel
                 captureFailure = DiagnosticMessage;
         }
         if (_disposed) return;
-        SetTuningEnabledState(HasCompleteFactoryDefaults(TuningStore.GetCurrent().Tuning));
+        var config = TuningStore.GetCurrent();
+        SetTuningEnabledState(config.General.HardwareTuningEnabled && HasCompleteFactoryDefaults(config.Tuning));
         await InitializeSessionAsync();
         if (!_disposed && !string.IsNullOrEmpty(captureFailure))
             DiagnosticMessage = $"{DiagnosticMessage} {captureFailure}".Trim();

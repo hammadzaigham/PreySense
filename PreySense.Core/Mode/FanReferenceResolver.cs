@@ -85,7 +85,8 @@ public sealed class FanReferenceResolution
     /// </summary>
     public bool SupportsDirectEcVariantSelector { get; }
     public NativeFanTableLayout? Layout { get; }
-    public bool OemMaxUsesLiveTerminalCeiling => Layout == NativeFanTableLayout.Neo16S;
+    public bool OemMaxUsesLiveTerminalCeiling =>
+        Layout == NativeFanTableLayout.Neo16S || Layout == NativeFanTableLayout.Macan;
     public string ReferenceSource { get; }
     public int VariantBit { get; }
     public FanVariantSource VariantSource { get; }
@@ -94,17 +95,22 @@ public sealed class FanReferenceResolution
     public FanReferenceIdentity? Identity { get; }
     public string? VariantDetail { get; }
     public bool IsCompass => Layout == NativeFanTableLayout.Compass;
+    public bool IsMacan => Layout == NativeFanTableLayout.Macan;
 
     public int? FirmwareMaxCpuRpm => !HasVerifiedReference
         ? null
         : IsCompass
             ? FanHardwareCapabilities.Phn1671Ec105.MaxCpuRpm
-            : FactoryFanReference.GetTable(1, VariantBit).MaxCpuRpm;
+            : IsMacan
+                ? MacanFanReference.GetFactoryTable(1, VariantBit)?.MaxCpuRpm ?? FanHardwareCapabilities.Phn1673Ec108.MaxCpuRpm
+                : FactoryFanReference.GetTable(1, VariantBit).MaxCpuRpm;
     public int? FirmwareMaxGpuRpm => !HasVerifiedReference
         ? null
         : IsCompass
             ? FanHardwareCapabilities.Phn1671Ec105.MaxGpuRpm
-            : FactoryFanReference.GetTable(1, VariantBit).MaxGpuRpm;
+            : IsMacan
+                ? MacanFanReference.GetFactoryTable(1, VariantBit)?.MaxGpuRpm ?? FanHardwareCapabilities.Phn1673Ec108.MaxGpuRpm
+                : FactoryFanReference.GetTable(1, VariantBit).MaxGpuRpm;
 
     public FactoryFanTable? TryGetTable(byte mode) =>
         !HasVerifiedReference ? null : GetTable(mode, VariantBit);
@@ -112,7 +118,10 @@ public sealed class FanReferenceResolution
     public FactoryFanTable GetTable(byte mode, int? variantBit = null) =>
         IsCompass
             ? FactoryFanReference.CreateCompassTable(mode)
-            : FactoryFanReference.GetTable(mode, variantBit ?? VariantBit);
+            : IsMacan
+                ? MacanFanReference.GetFactoryTable(mode, variantBit ?? VariantBit)
+                    ?? MacanFanReference.GetFactoryTable(1, Math.Clamp(variantBit ?? VariantBit, 0, 3))!
+                : FactoryFanReference.GetTable(mode, variantBit ?? VariantBit);
 
     /// <summary>
     /// Resolves a read-only factory preview for <paramref name="wmiMode"/> on preview-capable models
@@ -197,8 +206,8 @@ public static class FanReferenceResolver
 
     internal static bool MatchesPhn16s71(FanReferenceIdentity? identity) =>
         identity is not null &&
-        !string.IsNullOrWhiteSpace(identity.Model) &&
-        identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
+        (string.Equals(identity.Model?.Trim(), "PHN16S-71", StringComparison.OrdinalIgnoreCase) ||
+         string.Equals(identity.Model?.Trim(), FactoryFanReference.Model, StringComparison.OrdinalIgnoreCase)) &&
         IsPhn16s71VerifiedEc(identity.EcVersion);
 
     public static FanReferenceResolution Resolve(
@@ -252,14 +261,15 @@ public static class FanReferenceResolver
             bool hasGroup = directEcVariantBit is >= 0 and < 4;
             int group = directEcVariantBit.GetValueOrDefault();
             return new(
-                hasVerifiedReference: false,
-                referenceSource: "Predator PHN16-73 (Macan EC 1.08, read-only factory reference)",
+                hasVerifiedReference: true,
+                referenceSource: "Predator PHN16-73 (Macan_ARX EC 1.08)",
                 variantBit: hasGroup ? group : 0,
-                variantSource: hasGroup ? FanVariantSource.DirectEcXramSelector : FanVariantSource.None,
+                variantSource: hasGroup ? FanVariantSource.DirectEcXramSelector : FanVariantSource.AssumedDefaultVariant0,
                 identity: identity,
                 variantDetail: directEcDetail,
                 hasReadOnlyPreview: hasGroup,
                 supportsDirectEcVariantSelector: true,
+                layout: NativeFanTableLayout.Macan,
                 previewProvider: hasGroup ? mode => MacanFanReference.GetPreview(mode, group) : null);
         }
 

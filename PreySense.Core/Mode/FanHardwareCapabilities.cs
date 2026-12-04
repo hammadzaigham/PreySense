@@ -68,6 +68,31 @@ public sealed record FanHardwareCapabilities
             "Stage 11 max-speed slot remains immutable under Firmware/Software hybrid ownership."
     };
 
+    /// <summary>PHN16-73 Macan_ARX EC 1.08 physically verified (Issue #97).</summary>
+    public static FanHardwareCapabilities Phn1673Ec108 { get; } = new()
+    {
+        Model = "Predator PHN16-73",
+        EcVersion = "1.08",
+        MaxCpuRpm = 6400,
+        MaxGpuRpm = 6150,
+        FactoryCpuLeadInZero = true,
+        FactoryGpuLeadInZero = true,
+        NativeCpuZeroRpm = true,
+        NativeGpuZeroRpm = true,
+        SoftwareCpuZeroRpm = true,
+        SoftwareGpuZeroRpm = true,
+        BelowFactorySupported = true,
+        AbsoluteRpmSupported = true,
+        HybridAbsoluteSoftwareSupported = true,
+        FirmwareTableSupported = true,
+        DirectEcBoostSupported = true,
+        DirectEcBoostLatencyMs = 0.03,
+        WmiBoostLatencyMs = 15.75,
+        Notes =
+            "Macan_ARX 12-stage coupled native EC fan table (0x0800..0x0883, 4 cooling groups) and direct EFN1/EFN2 boost. " +
+            "Group ceilings are resolved dynamically from the active factory table."
+    };
+
     public static FanHardwareCapabilities Ph1673Ec105 { get; } = new()
     {
         Model = "Predator PH16-73",
@@ -133,6 +158,8 @@ public sealed record FanHardwareCapabilities
         if (identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
             identity.EcVersion.Trim().Equals(Phn16s71EcVersion, StringComparison.Ordinal))
             return Phn16s71Ec108;
+        if (MacanFanReference.Matches(identity))
+            return Phn1673Ec108;
         if (CompassFanReference.Matches(identity))
             return Phn1671Ec105;
         return ZpcFanReference.Matches(identity) ? Ph1673Ec105 : null;

@@ -336,6 +336,8 @@ public partial class MainViewModel
 
         try
         {
+            byte? restoreMode = snapshot is null ? null :
+                ProfileManager.ResolveFallbackMode(snapshot.PowerMode, SupportedPowerModes, _currentPowerSource);
             foreach (var (scheme, owned) in _quickBoostWrites.ToArray())
             {
                 if (!await Task.Run(() => GameBoostPolicyRestorer?.Invoke(owned.Before) ??
@@ -354,7 +356,8 @@ public partial class MainViewModel
                     return false;
                 try
                 {
-                    if (PeekPendingOrActiveMode() != snapshot.PowerMode && !await SwitchGameModeAsync(snapshot.PowerMode, restoring: true))
+                    if (restoreMode is byte target && PeekPendingOrActiveMode() != target &&
+                        !await SwitchGameModeAsync(target, restoring: true))
                         throw new InvalidOperationException("Could not restore the previous power mode.");
                 }
                 finally { ExitModeSwitchGate(); }
@@ -362,7 +365,7 @@ public partial class MainViewModel
 
             if (snapshot != null)
             {
-                if (IsHardwareTuningEnabled)
+                if (IsHardwareTuningEnabled && restoreMode == snapshot.PowerMode)
                 {
                     var request = new DriverTuningRequest(
                         snapshot.PowerMode,
@@ -377,14 +380,19 @@ public partial class MainViewModel
                         throw new InvalidOperationException(result.Status);
                 }
 
-                await ApplyTemporaryFanModeAsync(snapshot.PowerMode, snapshot.FanMode, cancellationToken, snapshot);
-                await RunOnDispatcherAsync(() =>
+                if (restoreMode == snapshot.PowerMode)
                 {
-                    Pl1Watts = snapshot.CpuPl1Watts;
-                    Pl2Watts = snapshot.CpuPl2Watts;
-                    TauSeconds = snapshot.CpuTauSeconds;
-                    CpuBoostMode = snapshot.CpuBoostMode;
-                });
+                    await ApplyTemporaryFanModeAsync(snapshot.PowerMode, snapshot.FanMode, cancellationToken, snapshot);
+                    await RunOnDispatcherAsync(() =>
+                    {
+                        Pl1Watts = snapshot.CpuPl1Watts;
+                        Pl2Watts = snapshot.CpuPl2Watts;
+                        TauSeconds = snapshot.CpuTauSeconds;
+                        CpuBoostMode = snapshot.CpuBoostMode;
+                    });
+                }
+                else
+                    await Task.Run(RestoreFanMode, cancellationToken);
             }
 
             return true;
@@ -408,11 +416,13 @@ public partial class MainViewModel
             byte? restore = ignoreManualModeChange
                 ? (_exclusiveGameSession.CapturedGlobalConfig?.PowerMode ?? GameRestoreMode(current))
                 : GameModeSession.RestoreMode(current);
+            if (restore is byte requested)
+                restore = ProfileManager.ResolveFallbackMode(requested, SupportedPowerModes, _currentPowerSource);
             bool hadTuning = _activeGameTuning.HasValue;
             // A manual/AC mode takes precedence, but an inactive game GPU table still
             // needs its original bytes restored before leaving that mode behind.
             bool cleaned = await RestoreActiveGameTuningAsync(
-                ignoreManualModeChange ? (restore ?? current) : GameRestoreMode(current));
+                restore ?? ProfileManager.ResolveFallbackMode(GameRestoreMode(current), SupportedPowerModes, _currentPowerSource));
             if (!hadTuning && restore is byte mode) cleaned &= await SwitchGameModeAsync(mode, restoring: true);
             if (cleaned) { GameModeSession.End(current); GameModeStatus = ""; }
             return cleaned;

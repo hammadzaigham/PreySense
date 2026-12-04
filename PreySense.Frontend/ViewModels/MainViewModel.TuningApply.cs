@@ -74,13 +74,15 @@ public partial class MainViewModel
         {
             try
             {
-                // Hardware can fall back to its last successful Set/Get. The UI mode
-                // may already be the requested mode while the EC is still on another.
+                // This path requires the production service's live WMI readback.
                 return owner._hw.TryGetPowerMode(out mode) && mode is 0 or 1 or 4 or 5 or 6;
             }
             catch { mode = 0; return false; }
         }
         public bool SetAcerPowerMode(byte mode) => owner._hw.SetPowerMode(mode);
+        public bool SupportsAcerPowerMode(byte mode) => owner._hw.IsPowerModeSupported(mode);
+        public bool CanSelectAcerPowerMode(byte mode) => ProfileManager.IsModeAvailableForPowerSource(
+            mode, owner._hw.GetPowerSource(), owner._hw.GetSupportedPowerModes());
     }
 
     private DriverTuningResult ExecuteDriverTuning(DriverTuningRequest request)
@@ -127,6 +129,8 @@ public partial class MainViewModel
         int? gpuPowerCap = profile.GpuPowerCapWatts;
         if (!_hw.SetPowerMode(mode))
             return new(false, "Could not switch Acer mode.");
+        if (!_hw.TryGetPowerMode(out byte confirmed) || confirmed != mode)
+            return new(false, "Acer did not confirm the requested mode before tuning.");
         return ExecuteRequestedTuning(new(mode,
             profile.CpuPl1Watts ?? 0, profile.CpuPl2Watts ?? 0, profile.TauSeconds ?? 0,
             ApplyCpuLimits: applyCpuLimits, GpuPowerCapWatts: gpuPowerCap, ManageGpuPowerCap: gpuPowerCap.HasValue));

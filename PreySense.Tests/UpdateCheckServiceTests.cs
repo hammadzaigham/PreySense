@@ -133,11 +133,28 @@ public class UpdateCheckServiceTests
 
         var t1 = UpdateCheckService.CheckNowAsync(userInitiated: true);
         var t2 = UpdateCheckService.CheckNowAsync(userInitiated: true);
-        Assert.AreSame(t1, UpdateCheckService.DownloadUpdateAsync());
+        var download = UpdateCheckService.DownloadUpdateAsync();
+        Assert.AreNotSame(t1, download);
         var results = await Task.WhenAll(t1, t2);
         Assert.AreEqual(UpdateState.Failed, results[0]);
         Assert.AreEqual(UpdateState.Failed, results[1]);
         Assert.AreEqual(1, calls);
+        Assert.AreEqual(UpdateState.Failed, await download);
+    }
+
+    [TestMethod]
+    public void VerifyDownloadedPackageRejectsMissingDigest()
+    {
+        string path = Path.GetTempFileName();
+        try
+        {
+            byte[] bytes = new byte[8192];
+            bytes[0] = (byte)'M';
+            bytes[1] = (byte)'Z';
+            File.WriteAllBytes(path, bytes);
+            Assert.IsNotNull(UpdateCheckService.VerifyDownloadedPackage(path, null));
+        }
+        finally { File.Delete(path); }
     }
 
     [TestMethod]

@@ -56,8 +56,10 @@ namespace PreySense.Battery
         public static bool SetBatteryLimit(WmiController wmi, int mode)
         {
             int normalizedMode = NormalizeMode(mode);
+            if (!ApplyBatteryLimit(wmi, normalizedMode))
+                return false;
             SaveBatteryLimit(normalizedMode);
-            return ApplyBatteryLimit(wmi, normalizedMode);
+            return true;
         }
 
         private static int NormalizeMode(int mode) => mode == BatteryLimitEnabled ? BatteryLimitEnabled : BatteryLimitDisabled;

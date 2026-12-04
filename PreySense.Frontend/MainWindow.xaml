@@ -275,7 +275,9 @@
             </Grid>
           </StackPanel>
         </Border>
-        <Border x:Name="BatteryTelemetryCard" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
+        <Border x:Name="BatteryTelemetryCard" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0"
+                ToolTip="{Binding BatteryPowerSourceTooltip}"
+                ToolTipService.IsEnabled="{Binding HasBatteryPowerSourceTooltip}">
           <StackPanel>
             <Grid Margin="0" MinHeight="20">
               <Grid.ColumnDefinitions>

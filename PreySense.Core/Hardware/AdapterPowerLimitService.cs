@@ -70,6 +70,16 @@ public readonly record struct BarrelAdapterPresetApplicability(
 public sealed class AdapterPowerLimitService
 {
     private static readonly object ActpWriteGate = new();
+    private static readonly IReadOnlyList<AdapterPowerPreset> MacanPresets =
+    [
+        new(Preset230WCode, FactoryDefaultWatts, IsExperimental: false),
+        new(Preset330WCode, Preset330WWatts, IsExperimental: false)
+    ];
+
+    private static readonly AdapterPowerLimitProfile MacanProfile = new(
+        "PHN16-73", "Predator Quanta ACTP", "ACTP (0x6D)", ActpPhysicalAddress,
+        Preset330WWatts, "330 W", true, MacanPresets);
+
     private static readonly AdapterPowerLimitProfile ZpcProfile = new(
         "PH16-73", "Predator ZPC ACTP", "ACTP (0x6D)", ActpPhysicalAddress, Preset330WWatts, "330 W", false,
         [new(Preset180WCode, Preset180WWatts), new(Preset230WCode, FactoryDefaultWatts), new(Preset330WCode, Preset330WWatts)]);
@@ -253,9 +263,12 @@ public sealed class AdapterPowerLimitService
         {
             string model = _productNameProvider();
             if (TryGetProfile(model, out var profile))
-                return profile;
+                return profile.ModelId != "PHN16S-71" || _getIdentity is null ||
+                    FanReferenceResolver.MatchesPhn16s71(_getIdentity()) ? profile : null;
 
             var identity = _getIdentity?.Invoke();
+            if (MatchesModelToken(model, MacanProfile.ModelId) && MacanFanReference.Matches(identity))
+                return MacanProfile;
             if (MatchesModelToken(model, ZpcProfile.ModelId) && ZpcFanReference.Matches(identity))
                 return ZpcProfile;
             if (MatchesModelToken(model, ZgrjProfile.ModelId) && CompassFanReference.Matches(identity))
@@ -423,13 +436,11 @@ public sealed class AdapterPowerLimitService
 
         if (TryResolveRegisterAddress(out ulong address, out string evidence))
             status = $"{readiness} Address 0x{address:X8} ({evidence}).";
-        else if (UsesChargerStaging(profile))
+        else
         {
             status = evidence;
             return false;
         }
-        else
-            status = readiness;
         return true;
     }
 
@@ -439,7 +450,10 @@ public sealed class AdapterPowerLimitService
     /// </summary>
     public bool TryResolveRegisterAddress(out ulong address, out string evidence)
     {
-        if (_resolvedAddress is ulong cached)
+        if (_resolvedAddress is ulong cached && CurrentProfile is { } cachedProfile &&
+            _memoryProvider() is { } cachedMemory &&
+            cachedMemory.ReadPhysicalByte(cached, out byte cachedCode) &&
+            TryDecodeProfileOrFirmwareCode(cachedProfile, cachedCode, out _))
         {
             address = cached;
             evidence = _addressEvidence;
@@ -472,6 +486,13 @@ public sealed class AdapterPowerLimitService
             }
 
             address = profile.PhysicalAddress;
+            if (!memory.ReadPhysicalByte(address, out byte predatorCode) ||
+                !TryDecodeProfileOrFirmwareCode(profile, predatorCode, out _))
+            {
+                address = 0;
+                evidence = "ACTP register did not return a qualified firmware code.";
+                return false;
+            }
             _resolvedAddress = address;
             _addressEvidence = evidence;
             return true;
@@ -491,8 +512,9 @@ public sealed class AdapterPowerLimitService
         else if (!memory.ReadPhysicalByte(address, out byte code) ||
                  !TryDecodeProfileOrFirmwareCode(profile, code, out _))
         {
-            // Keep catalog address for Apply's existing pre-read abort, but report semantics gap.
             evidence = $"{evidence}; register semantics not confirmed on read";
+            address = 0;
+            return false;
         }
 
         _resolvedAddress = address;
@@ -703,7 +725,7 @@ public sealed class AdapterPowerLimitService
     }
 
     private static bool UsesChargerStaging(AdapterPowerLimitProfile profile) =>
-        ReferenceEquals(profile, ZpcProfile) || ReferenceEquals(profile, ZgrjProfile);
+        ReferenceEquals(profile, MacanProfile) || ReferenceEquals(profile, ZpcProfile) || ReferenceEquals(profile, ZgrjProfile);
 
     private static bool IsPredatorActp(AdapterPowerLimitProfile profile) =>
         UsesChargerStaging(profile) || profile.ModelId == "PHN16S-71";
@@ -771,7 +793,7 @@ public sealed class AdapterPowerLimitService
             int expected = code switch
             {
                 Preset230WCode when ReferenceEquals(profile, ZgrjProfile) => 5760,
-                0x0A when profile.ModelId == "PHN16S-71" => 8064,
+                0x09 or 0x0A when profile.ModelId == "PHN16S-71" => 8064,
                 _ => GetZpcChargerStaging(code) ?? -1
             };
             byte[] staging = new byte[2];

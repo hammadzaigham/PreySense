@@ -149,6 +149,8 @@ namespace PreySense.Helpers
                 _cachedBatteryObj = null;
                 _cachedSupportedPowerModes = null;
                 _wmiFanBoostSupported = null;
+                _cachedCoolBoostSupported = null;
+                _cachedNativeFanTableSupported = null;
             }
         }
 
@@ -543,8 +545,9 @@ namespace PreySense.Helpers
             IReadOnlyList<byte> detected = ProbeSupportedPowerModes();
             lock (_lock)
             {
-                _cachedSupportedPowerModes ??= detected;
-                return _cachedSupportedPowerModes;
+                if (detected.Count > 0)
+                    _cachedSupportedPowerModes ??= detected;
+                return _cachedSupportedPowerModes ?? detected;
             }
         }
 
@@ -568,7 +571,7 @@ namespace PreySense.Helpers
                 return ProfileManager.AllModes;
             }
 
-            return ProfileManager.AllModes;
+            return Array.Empty<byte>();
         }
 
         public bool SetPowerMode(byte mode)
@@ -590,8 +593,6 @@ namespace PreySense.Helpers
             lock (_lock)
             {
                 _lastSetFanMode = -1;
-                if (IsKnownOperatingMode(mode))
-                    _lastKnownPowerMode = mode;
             }
             SyncWindowsPowerMode(mode);
             return true;
@@ -876,7 +877,16 @@ namespace PreySense.Helpers
                     inParams["uReservedIn"] = new byte[] { 0, 0, 0, 0, 0 };
                     
                     using var outParams = obj.InvokeMethod(AcerWmi.BatteryMethods.SetHealthControl, inParams, null);
-                    return true;
+                    if (outParams is null)
+                        return false;
+                    object? ReadOutput(string name) => outParams.Properties.Cast<PropertyData>()
+                        .FirstOrDefault(property => property.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Value;
+                    var firmwareStatus = ReadOutput("uReturn");
+                    var returnValue = ReadOutput("ReturnValue");
+                    bool applied = IsBatteryModeAccepted(firmwareStatus, returnValue);
+                    if (!applied)
+                        AppLogger.Log($"WmiController: Battery mode rejected (uReturn={firmwareStatus}, ReturnValue={returnValue}).");
+                    return applied;
                 }
                 catch (Exception ex)
                 {
@@ -892,6 +902,10 @@ namespace PreySense.Helpers
         {
             return new LcdOverdriveControl(SendCommand).Set(enable);
         }
+
+        internal static bool IsBatteryModeAccepted(object? firmwareStatus, object? returnValue) =>
+            (firmwareStatus is null or (ushort)0) &&
+            (returnValue is true or (uint)0 || (returnValue is null && firmwareStatus is (ushort)0));
 
         public bool TryGetLcdOverdrive(out bool enabled) =>
             new LcdOverdriveControl(SendCommand).TryGet(out enabled);

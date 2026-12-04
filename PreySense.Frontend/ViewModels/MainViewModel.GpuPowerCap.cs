@@ -178,21 +178,15 @@ public partial class MainViewModel
             }
 
             // Releasing an AC-acquired cap on battery: only attempt if dGPU is already awake, never wake dGPU.
-            if (GpuPowerCapState is null)
-            {
-                _ownedGpuPowerCap = null;
-                return;
-            }
-
             try
             {
                 GpuPowerCap.Find().Release(_ownedGpuPowerCap);
+                _ownedGpuPowerCap = null;
             }
             catch (Exception ex)
             {
                 AppLogger.Log($"[GPU Power Cap] Release on battery skipped: {ex.Message}");
             }
-            _ownedGpuPowerCap = null;
             return;
         }
 

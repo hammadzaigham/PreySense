@@ -19,6 +19,7 @@ namespace PreySense.Frontend
         private WindowVisibilitySession _visibilitySession => _flyoutCoordinator.Dashboard;
         private readonly Dictionary<Type, Window> _toolWindows = new();
         private Window? _hiddenToolWindowWithDashboard;
+        private readonly List<Window> _hiddenOwnedChildrenWithDashboard = new();
         private ForegroundWindowEvents? _windowActivityEvents;
         private System.Windows.Interop.HwndSource? _hwndSource;
         private bool _sessionResourcesDisposed;
@@ -260,6 +261,7 @@ namespace PreySense.Frontend
                     return;
 
                 _hiddenToolWindowWithDashboard = null;
+                _hiddenOwnedChildrenWithDashboard.Clear();
 
                 if (!TryGetReusableToolWindow(typeof(TWindow), out Window? existing))
                 {
@@ -277,7 +279,10 @@ namespace PreySense.Frontend
                     {
                         existing.PreviewKeyDown -= OnSecondaryWindowPreviewKeyDown;
                         if (ReferenceEquals(_hiddenToolWindowWithDashboard, existing))
+                        {
                             _hiddenToolWindowWithDashboard = null;
+                            _hiddenOwnedChildrenWithDashboard.Clear();
+                        }
                         _toolWindows.Remove(typeof(TWindow));
                     };
                     PreySense.AppLogger.Log($"Created tool window {windowName}.");

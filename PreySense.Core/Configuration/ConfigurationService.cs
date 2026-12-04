@@ -232,7 +232,12 @@ namespace PreySense.Core.Configuration
 
         public void SetSteamGridDbApiKey(string? apiKey)
         {
-            Commit(cfg => cfg.Games.SteamGridDbApiKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey.Trim());
+            Update(cfg =>
+            {
+                cfg.Games.SteamGridDbApiKey = string.IsNullOrWhiteSpace(apiKey) ? null : apiKey.Trim();
+                if (cfg.Games.SteamGridDbApiKey is null)
+                    cfg.Games.SteamGridDbApiKeyProtected = null;
+            });
         }
 
         public static void Validate(PreySenseConfig config)
@@ -760,16 +765,13 @@ namespace PreySense.Core.Configuration
         }
 
         /// <summary>
-        /// After a hydrated mutator, plaintext is authoritative (including intentional clear).
+        /// Seal an available plaintext value. Explicit clearing clears the protected value too.
         /// </summary>
         private void ExtractCredentials(PreySenseConfig config)
         {
             if (string.IsNullOrWhiteSpace(config.Games.SteamGridDbApiKey))
             {
-                config.Games.SteamGridDbApiKeyProtected = null;
                 config.Games.SteamGridDbApiKey = null;
-                _cachedProtectedKey = null;
-                _cachedPlaintextKey = null;
                 return;
             }
 
@@ -832,6 +834,10 @@ namespace PreySense.Core.Configuration
             config.Games.SteamGridDbApiKey = null;
         }
 
+        private readonly object _notificationGate = new();
+        private long _nextNotification;
+        private long _lastNotification;
+
         private void RaiseChangedLocked(ConfigurationPersistKind kind, string? origin, Exception? error = null)
         {
             var args = new ConfigurationChangeEventArgs
@@ -844,10 +850,16 @@ namespace PreySense.Core.Configuration
                 Error = error
             };
             // Raise outside the lock to avoid reentrancy deadlocks.
+            long notification = ++_nextNotification;
             ThreadPool.QueueUserWorkItem(_ =>
             {
-                try { ConfigurationChanged?.Invoke(this, args); }
-                catch (Exception ex) { AppLogger.Error($"ConfigurationChanged handler failed: {ex}"); }
+                lock (_notificationGate)
+                {
+                    if (notification <= _lastNotification) return;
+                    _lastNotification = notification;
+                    try { ConfigurationChanged?.Invoke(this, args); }
+                    catch (Exception ex) { AppLogger.Error($"ConfigurationChanged handler failed: {ex}"); }
+                }
             });
         }
 

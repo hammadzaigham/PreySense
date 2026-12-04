@@ -91,10 +91,10 @@ public class PreySenseDriverExtractor : IPreySenseDriverExtractor
                         }
                     }
                 }
-                catch (IOException)
+                catch (IOException ex)
                 {
-                    extractedPath = _driverFilePath;
-                    return true;
+                    errorMessage = $"Could not verify the installed driver: {ex.Message}";
+                    return false;
                 }
             }
 

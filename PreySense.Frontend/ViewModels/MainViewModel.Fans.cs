@@ -373,6 +373,15 @@ public partial class MainViewModel
         }
         if (!_nativeEcTableApplied && !_hw.HasOwnedZpcFanTable)
             return true;
+        if (_resumeRequiresFanOwnershipProof)
+        {
+            if (!HasResumeFanOwnershipProof(mode))
+            {
+                _lastNativeRestoreStatus = "Could not establish fan table ownership after resume.";
+                return false;
+            }
+            _resumeRequiresFanOwnershipProof = false;
+        }
         // Restore against the current mode's factory reference. The hardware service verifies
         // FANM and the complete table, including when the EC has already reloaded ROM.
         // Leave Custom boost (Software hybrid) so FANM returns to Auto before factory table restore.
@@ -382,6 +391,7 @@ public partial class MainViewModel
             _nativeEcTableApplied = _nativeEcProfileApplied = false;
             _hybridAbsoluteBaselineActive = false;
             _nativeEcTableMode = 0xFF;
+            _ownedNeo16sTable = null;
             _liveTableMatchesFactory = true;
             _lastNativeRestoreStatus = "Restored to factory";
             return true;
@@ -661,6 +671,8 @@ public partial class MainViewModel
                     }
                     _lastFanWriteError = null;
                     _nativeEcTableApplied = _nativeEcProfileApplied = true;
+                    if (factory.Layout == NativeFanTableLayout.Neo16S || factory.Layout == NativeFanTableLayout.Macan)
+                        _ownedNeo16sTable = tableBytes;
                     _hybridAbsoluteBaselineActive = false;
                     _nativeEcTableMode = mode;
                     _liveTableMatchesFactory = false;
@@ -800,6 +812,7 @@ public partial class MainViewModel
                     }
                     _nativeEcTableApplied = true;
                     _hybridAbsoluteBaselineActive = true;
+                    _ownedNeo16sTable = hybrid;
                     _nativeEcTableMode = mode;
                     _liveTableMatchesFactory = false;
                     _lastNativeRestoreStatus = "Hybrid absolute baseline active";
@@ -964,6 +977,8 @@ public partial class MainViewModel
     {
         lock (_fanControlGate)
         {
+            if (_resumeRequiresFanOwnershipProof)
+                return;
             ResetFanFollower();
             if (!_hw.TryGetPowerMode(out byte mode))
             {
@@ -1016,6 +1031,46 @@ public partial class MainViewModel
             catch (Exception ex) { AppLogger.Error($"Fan table restoration on exit failed: {ex.Message}"); }
             finally { ReleaseCustomFans(); }
         }
+    }
+
+    private void ReconcileFanOwnershipAfterResume()
+    {
+        lock (_fanControlGate)
+        {
+            _hw.InvalidateFanTargets();
+            _sentCpuFan = _sentGpuFan = null;
+            _autoFanModeApplied = _sentMaxFanMode = false;
+            if (_nativeEcTableApplied || _hw.HasOwnedZpcFanTable || _zgrjSoftwareController?.IsTableOwned == true)
+            {
+                var resumeLayout = GetFanReferenceResolution().Layout;
+                _resumeRequiresFanOwnershipProof = _nativeEcTableApplied &&
+                    (resumeLayout == NativeFanTableLayout.Neo16S || resumeLayout == NativeFanTableLayout.Macan);
+                if (!TryRestoreFactoryAuto(out var detail))
+                {
+                    _fanRestoreRetries = 4;
+                    FanWriteFailed($"Resume could not verify factory fan restoration: {detail}");
+                    return;
+                }
+            }
+            _zgrjSoftwareController?.OnResume();
+            ResetFanFollower();
+        }
+    }
+
+    private byte[]? _ownedNeo16sTable;
+    private bool _resumeRequiresFanOwnershipProof;
+
+    private bool HasResumeFanOwnershipProof(byte mode)
+    {
+        if (!_hw.TryGetPowerMode(out byte liveMode))
+            return false;
+        int variant = GetFanReferenceResolution().VariantBit;
+        if (_hw.TryVerifyNativeEcFactoryTable(variant, out _))
+            return true;
+        return liveMode == mode && _ownedNeo16sTable is { } owned &&
+            _hw.TryReadLiveEcFanTable(mode, variant, out var table, out _) &&
+            table is { Layout: var layout } && (layout == NativeFanTableLayout.Neo16S || layout == NativeFanTableLayout.Macan) &&
+            NativeEcFanTableController.EncodeFactoryTable(table).AsSpan().SequenceEqual(owned);
     }
 
     private void ReleaseCustomFans()

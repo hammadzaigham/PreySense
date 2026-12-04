@@ -151,6 +151,8 @@ public partial class MainViewModel
     private async Task<bool> RestoreActiveGameTuningAsync(byte finalMode)
     {
         if (_activeGameTuning is not { } plan) return true;
+        if (!IsModeAvailable(plan.Restore.Mode))
+            plan = plan with { Restore = plan.Restore with { ApplyCpuLimits = false, GpuPowerCapWatts = null } };
         var cleanup = await Task.Run(() => RestoreGameTuningPlan(plan, _gameBoostBefore));
         if (_gameModeBoostWrite is { } modeBoost)
         {

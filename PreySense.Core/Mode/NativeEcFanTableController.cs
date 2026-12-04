@@ -504,9 +504,10 @@ public static partial class NativeEcFanTableController
     {
         // Retained model + EC + chip gates: fan-table stage/RPM layout cannot be inferred from a
         // writable XRAM window alone. Expand via verified firmware-family profiles when evidence exists.
-        if (!FanReferenceResolver.Resolve(identity).HasVerifiedReference)
+        if ((!FanReferenceResolver.MatchesPhn16s71(identity) && !MacanFanReference.Matches(identity)) ||
+            FanHardwareCapabilities.TryGetVerified(identity)?.FirmwareTableSupported != true)
         {
-            detail = "Native EC fan table requires verified Predator PHN16S-71 (EC 1.08) firmware family.";
+            detail = "Native EC fan table requires verified Predator PHN16S-71 or PHN16-73 (EC 1.08) firmware family.";
             return false;
         }
         if (backend is null || !backend.IsInitialized)
@@ -546,7 +547,14 @@ public static partial class NativeEcFanTableController
 
         if (!backend!.TryReadIteEcXramByte(0x054E, out byte selector, out detail))
             return false;
-        var factory = FactoryFanReference.GetTable(1, selector & 1);
+        var factory = MacanFanReference.Matches(identity)
+            ? MacanFanReference.GetFactoryTable(1, MacanFanReference.DecodeCoolingGroup(selector))
+            : FactoryFanReference.GetTable(1, selector & 1);
+        if (factory is null)
+        {
+            detail = "Could not resolve factory reference table for active cooling group.";
+            return false;
+        }
         if (candidate!.MaxCpuRpm > factory.MaxCpuRpm || candidate.MaxGpuRpm > factory.MaxGpuRpm)
         {
             detail = "Requested ceiling is above the verified cooling variant's factory limits.";
@@ -710,7 +718,14 @@ public static partial class NativeEcFanTableController
             detail = "Unrecognized active EC fan-table mode.";
             return false;
         }
-        var factory = FactoryFanReference.GetTable(wmiMode, Math.Clamp(variantBit, 0, 1));
+        var factory = MacanFanReference.Matches(identity)
+            ? MacanFanReference.GetFactoryTable(wmiMode, Math.Clamp(variantBit, 0, 3))
+            : FactoryFanReference.GetTable(wmiMode, Math.Clamp(variantBit, 0, 1));
+        if (factory is null)
+        {
+            detail = "Could not resolve factory reference table for active cooling group.";
+            return false;
+        }
         return TryRestoreFactoryTable(backend, identity, factory, out detail, allowWrite);
     }
 

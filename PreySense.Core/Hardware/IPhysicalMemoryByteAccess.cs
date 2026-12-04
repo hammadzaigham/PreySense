@@ -12,4 +12,6 @@ public interface IAcerPowerModeController
 {
     bool TryGetAcerPowerMode(out byte mode);
     bool SetAcerPowerMode(byte mode);
+    bool SupportsAcerPowerMode(byte mode) => true;
+    bool CanSelectAcerPowerMode(byte mode) => SupportsAcerPowerMode(mode);
 }

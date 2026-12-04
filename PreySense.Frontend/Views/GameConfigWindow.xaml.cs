@@ -612,7 +612,13 @@ public partial class GameConfigWindow : Window
         if (PerfModeDropdown.SelectedItem is string modeName)
         {
             int idx = Array.IndexOf(ProfileManager.SourceProfileNames, modeName);
-            if (idx >= 0) _draft.PowerMode = ProfileManager.SourceProfileMode(idx);
+            if (idx >= 0)
+            {
+                _draft.PowerMode = ProfileManager.SourceProfileMode(idx);
+                _updatingControls = true;
+                try { UpdateGpuPowerCapControls(); }
+                finally { _updatingControls = false; }
+            }
         }
     }
 

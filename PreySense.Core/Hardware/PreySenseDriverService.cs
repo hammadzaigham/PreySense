@@ -26,7 +26,6 @@ public class PreySenseDriverService : IPreySenseDriverService
 
     private DriverServiceOwnership _serviceOwnership = DriverServiceOwnership.Unknown;
     private Mutex? _instanceMutex;
-    private bool _hasInstanceOwnership;
     private bool _disposed;
 
     public string ServiceName => _serviceName;
@@ -63,20 +62,17 @@ public class PreySenseDriverService : IPreySenseDriverService
         try
         {
             string mutexName = @"Global\PreySense_DriverService_" + _serviceName;
-            _instanceMutex = new Mutex(initiallyOwned: false, name: mutexName, out bool createdNew);
-            _hasInstanceOwnership = createdNew;
+            _instanceMutex = new Mutex(initiallyOwned: false, name: mutexName);
         }
         catch
         {
             try
             {
                 string localMutexName = @"PreySense_DriverService_" + _serviceName;
-                _instanceMutex = new Mutex(initiallyOwned: false, name: localMutexName, out bool createdNew);
-                _hasInstanceOwnership = createdNew;
+                _instanceMutex = new Mutex(initiallyOwned: false, name: localMutexName);
             }
             catch
             {
-                _hasInstanceOwnership = false;
             }
         }
     }
@@ -103,10 +99,10 @@ public class PreySenseDriverService : IPreySenseDriverService
     private bool RegisterServiceAt(string extractedPath, out string? errorMessage)
     {
         errorMessage = null;
-        if (_deviceOps.ServiceExists(_serviceName))
-            _deviceOps.TryDeleteService(_serviceName, out _);
-
-        if (_deviceOps.TryCreateService(_serviceName, DefaultDisplayName, extractedPath, out string? createError))
+        bool registered = _deviceOps.ServiceExists(_serviceName)
+            ? _deviceOps.TryChangeServiceBinaryPath(_serviceName, extractedPath, out var createError)
+            : _deviceOps.TryCreateService(_serviceName, DefaultDisplayName, extractedPath, out createError);
+        if (registered)
             return true;
 
         errorMessage = $"Failed to register driver service '{_serviceName}' at '{extractedPath}': {createError}";
@@ -147,53 +143,76 @@ public class PreySenseDriverService : IPreySenseDriverService
 
 
             EnsureInstanceRegistration();
-
-            if (!_extractor.EnsureDriverExtracted(out string? extractedPath, out string? extractError) ||
-                string.IsNullOrWhiteSpace(extractedPath))
+            if (_instanceMutex is null)
             {
-                errorMessage = "Failed to extract bundled driver: " + extractError;
+                errorMessage = "Could not acquire the driver registration mutex.";
                 return false;
             }
-
-            if (ServiceRegistrationNeedsRepair(extractedPath))
+            bool entered;
+            try { entered = _instanceMutex.WaitOne(TimeSpan.FromSeconds(5)); }
+            catch (AbandonedMutexException) { entered = true; }
+            if (!entered)
             {
-                if (!RegisterServiceAt(extractedPath, out errorMessage))
-                    return false;
+                errorMessage = "Timed out waiting for driver registration.";
+                return false;
             }
-
-            if (!_deviceOps.TryStartService(_serviceName, out string? startError))
+            try
             {
-                // Common after upgrades / ProgramData cleanup: SCM still has PreySenseDriver but ImagePath is gone.
-                if (IsMissingDriverBinaryError(startError))
+                if (_deviceOps.IsServiceRunning(_serviceName, out _))
                 {
-                    if (!_extractor.EnsureDriverExtracted(out extractedPath, out extractError) ||
-                        string.IsNullOrWhiteSpace(extractedPath))
-                    {
-                        errorMessage = "Failed to re-extract bundled driver after ERROR_FILE_NOT_FOUND: " + extractError;
-                        return false;
-                    }
+                    if (_serviceOwnership == DriverServiceOwnership.Unknown)
+                        _serviceOwnership = DriverServiceOwnership.ExternalAttached;
+                    return true;
+                }
 
-                    if (!RegisterServiceAt(extractedPath, out errorMessage))
-                        return false;
-
-                    if (_deviceOps.TryStartService(_serviceName, out startError))
-                    {
-                        _serviceOwnership = DriverServiceOwnership.PreySenseOwned;
-                        return true;
-                    }
-
-                    errorMessage =
-                        $"Failed to start driver service '{_serviceName}' after repairing the ImagePath: {startError} " +
-                        $"Expected driver binary at '{extractedPath}'.";
+                if (!_extractor.EnsureDriverExtracted(out string? extractedPath, out string? extractError) ||
+                    string.IsNullOrWhiteSpace(extractedPath))
+                {
+                    errorMessage = "Failed to extract bundled driver: " + extractError;
                     return false;
                 }
 
-                errorMessage = $"Failed to start driver service '{_serviceName}': {startError}";
-                return false;
-            }
+                if (ServiceRegistrationNeedsRepair(extractedPath))
+                {
+                    if (!RegisterServiceAt(extractedPath, out errorMessage))
+                        return false;
+                }
 
-            _serviceOwnership = DriverServiceOwnership.PreySenseOwned;
-            return true;
+                if (!_deviceOps.TryStartService(_serviceName, out string? startError))
+                {
+                    // Common after upgrades / ProgramData cleanup: SCM still has PreySenseDriver but ImagePath is gone.
+                    if (IsMissingDriverBinaryError(startError))
+                    {
+                        if (!_extractor.EnsureDriverExtracted(out extractedPath, out extractError) ||
+                            string.IsNullOrWhiteSpace(extractedPath))
+                        {
+                            errorMessage = "Failed to re-extract bundled driver after ERROR_FILE_NOT_FOUND: " + extractError;
+                            return false;
+                        }
+
+                        if (!RegisterServiceAt(extractedPath, out errorMessage))
+                            return false;
+
+                        if (_deviceOps.TryStartService(_serviceName, out startError))
+                        {
+                            _serviceOwnership = DriverServiceOwnership.PreySenseOwned;
+                            return true;
+                        }
+
+                        errorMessage =
+                            $"Failed to start driver service '{_serviceName}' after repairing the ImagePath: {startError} " +
+                            $"Expected driver binary at '{extractedPath}'.";
+                        return false;
+                    }
+
+                    errorMessage = $"Failed to start driver service '{_serviceName}': {startError}";
+                    return false;
+                }
+
+                _serviceOwnership = DriverServiceOwnership.PreySenseOwned;
+                return true;
+            }
+            finally { _instanceMutex.ReleaseMutex(); }
         }
     }
 

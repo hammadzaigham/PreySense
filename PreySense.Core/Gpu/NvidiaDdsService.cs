@@ -352,7 +352,9 @@ namespace PreySense.Gpu
                             Thread.Sleep(delayMs);
                     }
 
-                    return (true, result.Message, status, confirmationAttempts > 0 && HasBlockingAppsLocked());
+                    if (confirmationAttempts == 0)
+                        return (true, "NVIDIA accepted the display switch request.", null, false);
+                    return (false, "GPU mode change was not confirmed.", status, HasBlockingAppsLocked());
                 }
                 finally
                 {

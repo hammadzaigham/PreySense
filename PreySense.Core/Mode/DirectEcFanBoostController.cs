@@ -78,18 +78,20 @@ public sealed class DirectEcFanBoostController
                     return _cachedDirectEcSupport.Value;
 
                 var identity = _wmi.GetSystemIdentity();
-                bool supported = NativeEcFanTableController.IsSupportedHardware(backend, identity, out _);
+                bool supported = FanHardwareCapabilities.TryGetVerified(identity)?.DirectEcBoostSupported == true &&
+                    NativeEcFanTableController.IsSupportedHardware(backend, identity, out _);
                 ulong? verifiedEramBase = null;
                 if (supported &&
-                    EcDiagnosticsReader.TryResolveVerifiedPredatorEramBase(backend, identity.Model, out ulong eramBase, out _))
+                    EcDiagnosticsReader.TryResolveVerifiedPredatorEramBase(backend, identity.Model, out ulong eramBase, out _) &&
+                    eramBase == EcDiagnosticsReader.Phn16s71EramBase)
                 {
                     verifiedEramBase = eramBase;
                 }
 
                 _cachedBackend = backend;
-                _cachedDirectEcSupport = supported;
+                _cachedDirectEcSupport = verifiedEramBase.HasValue;
                 _cachedVerifiedEramBase = verifiedEramBase;
-                return supported;
+                return verifiedEramBase.HasValue;
             }
         }
     }
@@ -125,7 +127,8 @@ public sealed class DirectEcFanBoostController
             var backend = _backendProvider();
             lock (_gate)
             {
-                if (backend is not null && backend.IsInitialized && _cachedVerifiedEramBase is ulong eramBase)
+                if (backend is not null && backend.IsInitialized && ReferenceEquals(_cachedBackend, backend) &&
+                    _cachedVerifiedEramBase is ulong eramBase)
                 {
                     bool wasAlreadyCustom = _wmi.TryGetLastCustomSpeeds(out int lastCpu, out int lastGpu);
                     bool entered = wasAlreadyCustom || _wmi.EnsureCustomFanBehavior();

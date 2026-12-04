@@ -42,6 +42,11 @@ public interface IPreySenseDriverDeviceOperations : IDisposable
     bool ServiceExists(string serviceName);
     bool IsServiceRunning(string serviceName, out string? statusDetail);
     bool TryCreateService(string serviceName, string displayName, string binaryPath, out string? errorDetail);
+    bool TryChangeServiceBinaryPath(string serviceName, string binaryPath, out string? errorDetail)
+    {
+        errorDetail = "The service backend does not support in-place registration repair.";
+        return false;
+    }
     bool TryStartService(string serviceName, out string? errorDetail);
     bool TryStopService(string serviceName, out string? errorDetail);
     bool TryDeleteService(string serviceName, out string? errorDetail);
@@ -336,6 +341,43 @@ public sealed class Win32PreySenseDriverDeviceOperations : IPreySenseDriverDevic
         {
             CloseServiceHandle(hSC);
         }
+    }
+
+    [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool ChangeServiceConfig(IntPtr service, uint serviceType, uint startType,
+        uint errorControl, string binaryPath, string? loadOrderGroup, IntPtr tagId,
+        string? dependencies, string? account, string? password, string? displayName);
+
+    public bool TryChangeServiceBinaryPath(string serviceName, string binaryPath, out string? errorDetail)
+    {
+        errorDetail = null;
+        IntPtr manager = OpenSCManager(null, null, SC_MANAGER_CONNECT);
+        if (manager == IntPtr.Zero)
+        {
+            errorDetail = FormatWin32ErrorMessage("OpenSCManager", Marshal.GetLastWin32Error());
+            return false;
+        }
+        try
+        {
+            const uint changeConfig = 0x0002;
+            const uint noChange = uint.MaxValue;
+            IntPtr service = OpenService(manager, serviceName, changeConfig);
+            if (service == IntPtr.Zero)
+            {
+                errorDetail = FormatWin32ErrorMessage("OpenService", Marshal.GetLastWin32Error());
+                return false;
+            }
+            try
+            {
+                if (ChangeServiceConfig(service, noChange, noChange, noChange, binaryPath,
+                    null, IntPtr.Zero, null, null, null, null))
+                    return true;
+                errorDetail = FormatWin32ErrorMessage("ChangeServiceConfig", Marshal.GetLastWin32Error());
+                return false;
+            }
+            finally { CloseServiceHandle(service); }
+        }
+        finally { CloseServiceHandle(manager); }
     }
 
     public bool TryStartService(string serviceName, out string? errorDetail)

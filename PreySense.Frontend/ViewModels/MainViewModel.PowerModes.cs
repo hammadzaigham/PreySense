@@ -55,7 +55,15 @@ namespace PreySense.Frontend.ViewModels
         private IReadOnlyList<byte>? _supportedPowerModes;
         private IReadOnlyList<string>? _supportedProfileNames;
 
-        public IReadOnlyList<byte> SupportedPowerModes => _supportedPowerModes ??= ResolveSupportedPowerModes();
+        public IReadOnlyList<byte> SupportedPowerModes
+        {
+            get
+            {
+                if (_supportedPowerModes is { } modes) return modes;
+                var detected = ResolveSupportedPowerModes();
+                return detected.Count == 0 ? detected : (_supportedPowerModes = detected);
+            }
+        }
 
         private IReadOnlyList<byte> ResolveSupportedPowerModes()
         {
@@ -103,7 +111,8 @@ namespace PreySense.Frontend.ViewModels
         public IReadOnlyList<byte> AvailablePowerModes => GetAvailablePowerModes();
 
         public IReadOnlyList<string> SourceProfileNames =>
-            _supportedProfileNames ??= ProfileManager.BuildProfileNames(SupportedPowerModes);
+            SupportedPowerModes.Count == 0 ? Array.Empty<string>() :
+                _supportedProfileNames ??= ProfileManager.BuildProfileNames(SupportedPowerModes);
 
         public IReadOnlyList<string> AvailableProfileNames =>
             ProfileManager.BuildAvailableProfileNames(SupportedPowerModes, _currentPowerSource);
@@ -234,15 +243,17 @@ namespace PreySense.Frontend.ViewModels
                 string s when byte.TryParse(s, out byte parsed) => parsed,
                 _ => 0xFF
             };
-            if (!IsModeAvailable(mode)) return;
+            if (_exclusiveGameSession?.IsActive == true || !IsModeAvailable(mode)) return;
             if (mode == PeekPendingOrActiveMode())
+            {
+                if (await Task.Run(() => _hw.TryGetPowerMode(out byte live) && live == mode))
+                {
+                    RememberSourceProfile(mode);
+                    QueuePersistSessionSettings();
+                }
                 return;
+            }
 
-            RememberSourceProfile(mode);
-
-            ActivePowerMode = mode;
-            UpdateModeName(mode);
-            NotifyModeSelectionsChanged();
             DiagnosticMessage = $"Switching to {GetModeTitle(mode)}...";
 
             bool applyNow;
@@ -267,7 +278,7 @@ namespace PreySense.Frontend.ViewModels
                 lock (_modeSwitchLock)
                     toApply = _pendingHardwareMode;
                 if (toApply == 0xFF) return;
-                bool applied = await ApplyModeSwitchCoreAsync(toApply);
+                bool applied = await ApplyManualModeAsync(toApply);
                 lock (_modeSwitchLock)
                 {
                     if (applied)
@@ -279,6 +290,28 @@ namespace PreySense.Frontend.ViewModels
             finally
             {
                 ExitModeSwitchGate();
+            }
+        }
+
+        private Task<bool> ApplyManualModeAsync(byte mode)
+        {
+            // The caller holds the mode gate. Game transitions acquire their session gate first.
+            // Never wait for the session gate here, since this would invert the ordering.
+            if (_exclusiveGameSession?.IsActive == true)
+                return Task.FromResult(false);
+            return ApplyAndRememberAsync();
+
+            async Task<bool> ApplyAndRememberAsync()
+            {
+                var source = _currentPowerSource;
+                bool applied = await ApplyModeSwitchCoreAsync(mode);
+                bool confirmed = applied || await Task.Run(() => _hw.TryGetPowerMode(out byte actual) && actual == mode);
+                if (confirmed && source == _currentPowerSource && IsModeAvailable(mode))
+                {
+                    RememberSourceProfile(mode);
+                    QueuePersistSessionSettings();
+                }
+                return applied;
             }
         }
 
@@ -334,7 +367,7 @@ namespace PreySense.Frontend.ViewModels
                     bool alreadyApplied;
                     lock (_modeSwitchLock)
                         alreadyApplied = toApply == _lastAppliedHardwareMode;
-                    bool applied = alreadyApplied || await ApplyModeSwitchCoreAsync(toApply);
+                    bool applied = alreadyApplied || await ApplyManualModeAsync(toApply);
 
                     bool morePending;
                     lock (_modeSwitchLock)
@@ -498,6 +531,11 @@ namespace PreySense.Frontend.ViewModels
                 {
                     DiagnosticMessage = $"Could not apply automatic tuning: {ex.Message}";
                     await RefreshModeAfterFailedSwitchAsync();
+                    if (IsModeAvailable(ActivePowerMode))
+                    {
+                        if (applyCpuBoost) await ApplyCpuBoostForModeAsync(ActivePowerMode);
+                        await Task.Run(RestoreFanMode);
+                    }
                     return false;
                 }
                 finally { IsBusy = false; }
@@ -520,6 +558,12 @@ namespace PreySense.Frontend.ViewModels
                     return false;
                 }
             }
+            if (!await Task.Run(() => _hw.TryGetPowerMode(out byte actual) && actual == mode))
+            {
+                DiagnosticMessage = "Acer mode request was not confirmed.";
+                await RefreshModeAfterFailedSwitchAsync();
+                return false;
+            }
             NotifyConfirmedPowerMode(mode);
             if (applyCpuBoost && !await ApplyCpuBoostForModeAsync(mode))
                 DiagnosticMessage = "Mode selected, but CPU boost failed.";
@@ -537,6 +581,7 @@ namespace PreySense.Frontend.ViewModels
             void UpdateUi()
             {
                 ActivePowerMode = actual ?? 0xFF;
+                OnPropertyChanged(nameof(ActivePowerMode));
                 UpdateModeName(ActivePowerMode);
                 NotifyModeSelectionsChanged();
             }
@@ -557,11 +602,36 @@ namespace PreySense.Frontend.ViewModels
                     ? ProfileManager.SourceProfileMode(AcPowerModeIndex)
                     : (byte)0x01);
             byte mode = ProfileManager.ResolveFallbackMode(requested, SupportedPowerModes, source);
-            if (PeekPendingOrActiveMode() == mode)
+            if (PeekPendingOrActiveMode() == mode &&
+                !(source == PowerSourceKind.Battery && _exclusiveGameSession?.IsActive == true))
                 return;
 
             CancelPendingModeSwitch();
-            _ = ApplyModeSwitchAsync(mode);
+            _ = ApplySourceModeAsync(source, mode);
+        }
+
+        private async Task ApplySourceModeAsync(PowerSourceKind source, byte mode)
+        {
+            try
+            {
+                if (_exclusiveGameSession is null) { await ApplyModeSwitchAsync(mode); return; }
+                await _exclusiveGameSession.ExecuteAsync(async () =>
+                {
+                    if (_disposed || source != _currentPowerSource) return false;
+                    if (_exclusiveGameSession.IsActive)
+                    {
+                        if (source != PowerSourceKind.Battery)
+                            return false;
+                        bool restored = await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None);
+                        if (!restored && IsModeAvailable(ActivePowerMode))
+                            return false;
+                        // An incompatible AC-only mode must still yield to the battery profile.
+                        // The session keeps its restoration state if cleanup failed.
+                    }
+                    return source == _currentPowerSource && await ApplyModeSwitchAsync(mode);
+                });
+            }
+            catch (Exception ex) { AppLogger.Error($"Power source transition failed: {ex.Message}"); }
         }
 
         private void RememberSourceProfile(byte mode)
@@ -585,23 +655,36 @@ namespace PreySense.Frontend.ViewModels
             _suppressPowerProfile = false;
         }
 
-        partial void OnAcPowerModeIndexChanged(int value)
+        partial void OnAcPowerModeIndexChanged(int oldValue, int value)
         {
             OnPropertyChanged(nameof(AcAvailableModeIndex));
             if (_suppressPowerProfile || value < 0 || value >= ProfileManager.SourceProfileNames.Length)
                 return;
 
-            QueuePersistSessionSettings();
             if (_currentPowerSource == PowerSourceKind.Ac)
-                ApplyPowerProfileForSource(_currentPowerSource);
+            {
+                _suppressPowerProfile = true;
+                AcPowerModeIndex = oldValue;
+                _suppressPowerProfile = false;
+                _ = SetModeAsync(ProfileManager.SourceProfileMode(value));
+            }
+            else QueuePersistSessionSettings();
         }
 
 
-        partial void OnBatteryPowerModeIndexChanged(int value)
+        partial void OnBatteryPowerModeIndexChanged(int oldValue, int value)
         {
             OnPropertyChanged(nameof(BatteryAvailableModeIndex));
             if (_suppressPowerProfile)
                 return;
+            if (_currentPowerSource == PowerSourceKind.Battery)
+            {
+                _suppressPowerProfile = true;
+                BatteryPowerModeIndex = oldValue;
+                _suppressPowerProfile = false;
+                _ = SetModeAsync(ProfileManager.BatterySourceProfileModeOrDefault(value));
+                return;
+            }
 
             if (value < 0 || value >= ProfileManager.SourceProfileNames.Length)
             {
@@ -611,14 +694,10 @@ namespace PreySense.Frontend.ViewModels
                 _suppressPowerProfile = false;
                 OnPropertyChanged(nameof(BatteryAvailableModeIndex));
                 QueuePersistSessionSettings();
-                if (_currentPowerSource == PowerSourceKind.Battery)
-                    ApplyPowerProfileForSource(PowerSourceKind.Battery);
                 return;
             }
 
             QueuePersistSessionSettings();
-            if (_currentPowerSource == PowerSourceKind.Battery)
-                ApplyPowerProfileForSource(PowerSourceKind.Battery);
         }
 
         private void NotifyModeSelectionsChanged()

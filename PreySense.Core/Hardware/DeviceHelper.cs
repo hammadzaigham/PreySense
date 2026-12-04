@@ -1,5 +1,6 @@
 using System;
 using System.Buffers;
+using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text;
 using PreySense;
@@ -11,9 +12,26 @@ namespace PreySense.Helpers
         private static readonly DisplayPowerStateCache PowerStateCache =
             new(QueryDisplayDevicePowerState, TimeProvider.System);
 
+        private static readonly ConcurrentDictionary<string, string> CachedInstanceIds =
+            new(StringComparer.OrdinalIgnoreCase);
+
         private const uint DIGCF_PRESENT = 0x00000002;
+        private const int CR_SUCCESS = 0;
 
         private static readonly Guid DisplayClassGuid = new Guid("4d36e968-e325-11ce-bfc1-08002be10318");
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DEVPROPKEY
+        {
+            public Guid fmtid;
+            public uint pid;
+        }
+
+        private static readonly DEVPROPKEY DEVPKEY_Device_PowerData = new()
+        {
+            fmtid = new Guid("540b947e-8b40-45bc-a8a2-6a0b894cbda2"),
+            pid = 30
+        };
 
         [StructLayout(LayoutKind.Sequential)]
         private struct SP_DEVINFO_DATA
@@ -53,6 +71,21 @@ namespace PreySense.Helpers
         [DllImport("cfgmgr32.dll")]
         private static extern int CM_Enable_DevNode(int device, uint flags);
 
+        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+        private static extern int CM_Locate_DevNodeW(out int devInst, string pDeviceID, uint ulFlags);
+
+        [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+        private static extern int CM_Get_Device_IDW(int dnDevInst, char[] buffer, int bufferLen, uint ulFlags);
+
+        [DllImport("cfgmgr32.dll")]
+        private static extern int CM_Get_DevNode_PropertyW(
+            int dnDevInst,
+            ref DEVPROPKEY propertyKey,
+            out uint propertyType,
+            ref byte propertyBuffer,
+            ref uint propertyBufferSize,
+            uint ulFlags);
+
         public static bool? ReadNvidiaDisplayDisabled() =>
             WithSingleNvidiaDisplay<bool>(device => CM_Get_DevNode_Status(out _, out uint problem, device, 0) == 0
                 ? problem switch { 0 => false, 22 => true, _ => null }
@@ -63,6 +96,7 @@ namespace PreySense.Helpers
 
         public static void InvalidateDisplayDevicePowerStateCache()
         {
+            CachedInstanceIds.Clear();
             PowerStateCache.Invalidate();
         }
 
@@ -125,6 +159,12 @@ namespace PreySense.Helpers
 
         private static int? QueryDisplayDevicePowerState(string hardwareIdSubstring)
         {
+            if (CachedInstanceIds.TryGetValue(hardwareIdSubstring, out string? cachedId) &&
+                TryReadPowerStateByInstanceId(cachedId, out int? cachedPower))
+            {
+                return cachedPower;
+            }
+
             Guid displayGuid = DisplayClassGuid;
             IntPtr devices = SetupDiGetClassDevs(ref displayGuid, null, IntPtr.Zero, DIGCF_PRESENT);
             if (devices == IntPtr.Zero || devices == new IntPtr(-1)) return null;
@@ -135,12 +175,38 @@ namespace PreySense.Helpers
                 for (int index = 0; SetupDiEnumDeviceInfo(devices, index, ref info); index++)
                 {
                     if (!ContainsHardwareId(devices, ref info, hardwareIdSubstring)) continue;
+                    char[] idBuf = new char[512];
+                    if (CM_Get_Device_IDW(info.devInst, idBuf, idBuf.Length, 0) == CR_SUCCESS)
+                    {
+                        int nul = Array.IndexOf(idBuf, '\0');
+                        string instanceId = new(idBuf, 0, nul >= 0 ? nul : idBuf.Length);
+                        if (!string.IsNullOrWhiteSpace(instanceId))
+                            CachedInstanceIds[hardwareIdSubstring] = instanceId;
+                    }
                     return ReadDevicePropertyRef(devices, ref info, 0x1E, out _, ref MemoryMarshal.GetReference(power), power.Length, out int size)
                         ? DecodeDisplayDevicePowerState(power.Slice(0, size)) : null;
                 }
+                CachedInstanceIds.TryRemove(hardwareIdSubstring, out _);
                 return null;
             }
             finally { SetupDiDestroyDeviceInfoList(devices); }
+        }
+
+        private static bool TryReadPowerStateByInstanceId(string instanceId, out int? powerState)
+        {
+            powerState = null;
+            if (CM_Locate_DevNodeW(out int devInst, instanceId, 0) != CR_SUCCESS)
+                return false;
+
+            Span<byte> power = stackalloc byte[256];
+            uint size = (uint)power.Length;
+            DEVPROPKEY key = DEVPKEY_Device_PowerData;
+            int status = CM_Get_DevNode_PropertyW(devInst, ref key, out _, ref MemoryMarshal.GetReference(power), ref size, 0);
+            if (status != CR_SUCCESS)
+                return false;
+
+            powerState = DecodeDisplayDevicePowerState(power.Slice(0, (int)size));
+            return true;
         }
 
         public static int? DecodeDisplayDevicePowerState(ReadOnlySpan<byte> powerData)

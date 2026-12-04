@@ -4,10 +4,12 @@ public partial class MainViewModel
 {
     private DriverTuningResult ExecuteRequestedTuning(DriverTuningRequest request)
     {
-        if (request.ManageGpuPowerCap && (request.GpuPowerCapWatts.HasValue || HasActiveGpuPowerCap))
+        if (HasActiveGpuPowerCap && !CanApplyGpuPowerLimitForPowerSource(_currentPowerSource, request.Mode))
+            ApplyModeGpuPowerCap(null, request.Mode, allowWake: false);
+        else if (request.ManageGpuPowerCap && (request.GpuPowerCapWatts.HasValue || HasActiveGpuPowerCap))
         {
-            if (request.GpuPowerCapWatts.HasValue || _hw.CurrentPowerMode == request.Mode)
-                ApplyModeGpuPowerCap(request.GpuPowerCapWatts, request.AllowGpuWake);
+            if (request.GpuPowerCapWatts.HasValue || (_hw.TryGetPowerMode(out byte confirmed) && confirmed == request.Mode))
+                ApplyModeGpuPowerCap(request.GpuPowerCapWatts, request.Mode, request.AllowGpuWake);
         }
         bool hasDriverWrites = request.ApplyCpuLimits;
         if (!hasDriverWrites)

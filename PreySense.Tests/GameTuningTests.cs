@@ -90,6 +90,25 @@ public class GameTuningTests
     }
 
     [TestMethod]
+    public async Task ManualModeDoesNotDisplaceGameAndBatteryExitUsesAvailableMode()
+    {
+        var (vm, _, select) = Create();
+        select(5);
+        var game = GameWithoutGpuCap();
+        game.PowerMode = 4;
+        game.ApplyCpuBoost = false;
+        vm.DriverTuningExecutor = _ => new(true, "ok");
+        Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(game, new(1234, null, null)));
+        await vm.SetModeAsync((byte)1);
+        Assert.AreEqual((byte)4, vm.ActivePowerMode);
+        typeof(MainViewModel).GetField("_currentPowerSource", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, PowerSourceKind.Battery);
+        Assert.IsTrue(await vm.EndExclusiveGameSessionAsync(), vm.GameModeStatus);
+        Assert.IsTrue(vm.IsModeAvailable(vm.ActivePowerMode));
+        Assert.IsFalse(vm.TryGetQuickTuningSession(out _, out _));
+    }
+
+    [TestMethod]
     public async Task DisabledProfileCannotActivateAutomaticTuning()
     {
         var (vm, _, _) = Create();

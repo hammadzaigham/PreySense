@@ -13,6 +13,7 @@ public static class CpuDriverRuntime
     public static CpuTelemetryReader? Telemetry { get { Initialize(); return _telemetry; } }
     public static CpuPowerLimitController? PowerLimits { get { Initialize(); return _powerLimits; } }
     public static PreySenseDriverBackend? Backend { get { Initialize(); return _backend; } }
+    public static PreySenseDriverBackend? InitializedBackend => Volatile.Read(ref _backend);
 
     private static void Initialize()
     {

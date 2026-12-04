@@ -23,6 +23,9 @@ public class AutomaticDriverTuningTests
         Set("_hw", new MockHardwareService());
         Set("_modeSwitchGate", new SemaphoreSlim(1, 1));
         Set("_modeSwitchLock", new object());
+        Set("_fanControlGate", new object());
+        Set("_fanFollower", new PreySense.Mode.FanCurveFollower());
+        Set("_softwareCpuTempFilter", new PreySense.Mode.SoftwareCpuTempFilter());
         Set("_isHardwareTuningEnabled", true);
         vm.TuningConfigurationReader = () => config;
         vm.CpuBoostWriter = _ => true; // Keep Windows power-policy writes inside the fake.

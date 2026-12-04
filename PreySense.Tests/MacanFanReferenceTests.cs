@@ -25,10 +25,17 @@ public sealed class MacanFanReferenceTests
         Assert.AreEqual(expectedGroup, group);
         var reference = FanReferenceResolver.Resolve(Identity, directEcVariantBit: group);
         Assert.IsTrue(reference.HasReadOnlyPreview);
-        Assert.IsFalse(reference.HasVerifiedReference);
-        Assert.IsNull(reference.Layout);
-        Assert.IsNull(FanHardwareCapabilities.TryGetVerified(Identity));
+        Assert.IsTrue(reference.HasVerifiedReference);
+        Assert.AreEqual(NativeFanTableLayout.Macan, reference.Layout);
+        var caps = FanHardwareCapabilities.TryGetVerified(Identity);
+        Assert.IsNotNull(caps);
+        Assert.IsTrue(caps.FirmwareTableSupported);
+        Assert.IsTrue(caps.DirectEcBoostSupported);
+        Assert.IsTrue(caps.HybridAbsoluteSoftwareSupported);
         Assert.IsFalse(AdapterPowerLimitService.IsSupportedHardware(Identity.Model));
+        var actp = new AdapterPowerLimitService(() => null, () => Identity.Model!, () => Identity);
+        Assert.IsNotNull(actp.CurrentProfile);
+        CollectionAssert.AreEqual(new byte[] { 0x08, 0x09 }, actp.GetSupportedPresets().Select(p => p.Code).ToArray());
 
         foreach (byte mode in new byte[] { 0x05, 0x04, 0x01, 0x00, 0x06 })
         {
@@ -39,7 +46,10 @@ public sealed class MacanFanReferenceTests
             Assert.AreEqual(gpuCeiling, curve.TerminalGpuRpm);
             Assert.IsNotEmpty(curve.CpuTemperatures);
             Assert.IsNotEmpty(curve.GpuTemperatures);
-            Assert.IsNull(reference.TryGetTable(mode));
+            var table = reference.TryGetTable(mode);
+            Assert.IsNotNull(table);
+            Assert.AreEqual(cpuCeiling, table.MaxCpuRpm);
+            Assert.AreEqual(gpuCeiling, table.MaxGpuRpm);
             Assert.IsNull(reference.TryGetZpcFactoryTable(mode));
         }
     }

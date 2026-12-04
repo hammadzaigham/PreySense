@@ -133,6 +133,8 @@ internal static class TuningCommandExecution
         }
 
         var tuning = ConfigurationService.Instance.GetCurrent().Tuning;
+        if (!tuning.HasFactoryStaticCpuLimits)
+            throw new InvalidOperationException("Complete PreySense factory CPU calibration before changing CPU power limits.");
         var result = controller.ExecuteCombinedTransaction(mchbar, pl1, pl2, current.Pl2Enabled || command.Pl2Watts.HasValue,
             tau, tuning.FactoryStaticCpuPl1Watts, tuning.FactoryStaticCpuPl2Watts);
         if (!result.Success)

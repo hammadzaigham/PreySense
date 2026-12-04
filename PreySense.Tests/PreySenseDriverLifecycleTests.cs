@@ -41,6 +41,7 @@ public class PreySenseDriverLifecycleTests
         public bool CreateServiceShouldSucceed { get; set; } = true;
         public string? CreateServiceErrorDetail { get; set; }
         public int CreateServiceCallCount { get; private set; }
+        public int ChangeServiceCallCount { get; private set; }
 
         public bool StartServiceShouldSucceed { get; set; } = true;
         public string? StartServiceErrorDetail { get; set; }
@@ -96,6 +97,14 @@ public class PreySenseDriverLifecycleTests
                 return true;
             }
             return false;
+        }
+
+        public bool TryChangeServiceBinaryPath(string serviceName, string binaryPath, out string? errorDetail)
+        {
+            ChangeServiceCallCount++;
+            errorDetail = null;
+            ServiceBinaryPath = binaryPath;
+            return true;
         }
 
         public virtual bool TryStartService(string serviceName, out string? errorDetail)
@@ -281,8 +290,9 @@ public class PreySenseDriverLifecycleTests
 
         bool started = svc.EnsureServiceRunning(out string? err);
         Assert.IsTrue(started, err);
-        Assert.AreEqual(1, mockOps.DeleteServiceCallCount, "Should delete obsolete service registration");
-        Assert.AreEqual(1, mockOps.CreateServiceCallCount, "Should recreate with updated binary path");
+        Assert.AreEqual(0, mockOps.DeleteServiceCallCount);
+        Assert.AreEqual(0, mockOps.CreateServiceCallCount);
+        Assert.AreEqual(1, mockOps.ChangeServiceCallCount);
         Assert.AreEqual(@"C:\NewPath\PreySenseDriver.sys", mockOps.ServiceBinaryPath);
     }
 
@@ -301,8 +311,9 @@ public class PreySenseDriverLifecycleTests
 
         bool started = svc.EnsureServiceRunning(out string? err);
         Assert.IsTrue(started, err);
-        Assert.AreEqual(1, mockOps.DeleteServiceCallCount);
-        Assert.AreEqual(1, mockOps.CreateServiceCallCount);
+        Assert.AreEqual(0, mockOps.DeleteServiceCallCount);
+        Assert.AreEqual(0, mockOps.CreateServiceCallCount);
+        Assert.AreEqual(1, mockOps.ChangeServiceCallCount);
         Assert.AreEqual(1, mockOps.StartServiceCallCount);
     }
 
@@ -321,7 +332,8 @@ public class PreySenseDriverLifecycleTests
             bool started = svc.EnsureServiceRunning(out string? err);
             Assert.IsTrue(started, err);
             Assert.AreEqual(2, ops.StartServiceCallCount);
-            Assert.IsGreaterThanOrEqualTo(1, ops.DeleteServiceCallCount);
+            Assert.AreEqual(0, ops.DeleteServiceCallCount);
+            Assert.IsGreaterThanOrEqualTo(1, ops.ChangeServiceCallCount);
             Assert.AreEqual(2, mockExt.ExtractionCallCount);
         }
         finally

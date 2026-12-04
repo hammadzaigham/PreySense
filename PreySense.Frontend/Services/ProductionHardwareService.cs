@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using PreySense.Battery;
+using PreySense.Core.Hardware;
 using PreySense.Core.Services;
 using PreySense.Gpu;
 using PreySense.Helpers;
@@ -42,7 +43,7 @@ namespace PreySense.Frontend.Services
         }
 
         private NvidiaGpuControl Gpu => NvidiaGpuControl.Shared;
-        public bool TryGetPowerMode(out byte mode) => _wmi.TryGetPowerProfile(out mode);
+        public bool TryGetPowerMode(out byte mode) => _wmi.TryGetPowerProfileWmi(out mode);
         public CustomLightingEffectsEngine LightingEngine => _lightingEngine.Value;
         public WmiController Wmi => _wmi;
 
@@ -182,6 +183,28 @@ namespace PreySense.Frontend.Services
         }
         NvidiaGpuControl.Metrics ITelemetrySources.ReadGpu(TelemetryMetrics metrics)
         {
+            // For temperature-only demand (e.g. background FanController), prefer verified EC GTMP/VGAF
+            // so we avoid touching NVAPI/NVML or enumerating display devices while still preserving
+            // conservative fallback if EC reports an active dGPU without a valid temperature.
+            if (metrics == TelemetryMetrics.GpuTemperature && GetCycleEcThermal() is { } ec)
+            {
+                if (ec.DgpuActive && ec.GpuTempC is int gtmp)
+                {
+                    NvmlHelper.Shutdown();
+                    return new NvidiaGpuControl.Metrics(
+                        true, gtmp, null, null, null, null, null, null, null,
+                        SensorSupply: GpuSensorSupply.Measured);
+                }
+
+                if (!ec.DgpuActive)
+                {
+                    NvmlHelper.Shutdown();
+                    return new NvidiaGpuControl.Metrics(
+                        false, null, null, null, null, null, null, null, null,
+                        SensorSupply: GpuSensorSupply.ConfirmedAsleep);
+                }
+            }
+
             // Passive CM_POWER_DATA before Shared/NVAPI: keep ConfirmedAsleep semantics and avoid
             // constructing the GPU client (which would enumerate PhysicalGPUs) while D1–D3.
             int? displayPower = DeviceHelper.GetDisplayDevicePowerState("VEN_10DE");
@@ -294,12 +317,19 @@ namespace PreySense.Frontend.Services
 
         public bool SetPowerMode(byte mode)
         {
-            bool ok = _wmi.SetPowerMode(mode);
-            if (ok)
+            if (!_wmi.SetPowerMode(mode)) return false;
+            long deadline = Environment.TickCount64 + AcerOperatingModeTiming.TransitionMilliseconds;
+            do
             {
-                PowerModeChanged?.Invoke(this, mode);
+                if (_wmi.TryGetPowerProfileWmi(out byte confirmed) && confirmed == mode)
+                {
+                    PowerModeChanged?.Invoke(this, confirmed);
+                    return true;
+                }
+                Thread.Sleep(100);
             }
-            return ok;
+            while (Environment.TickCount64 < deadline);
+            return false;
         }
 
         public bool SetFanMode(byte cpuMode, byte gpuMode)
@@ -343,21 +373,21 @@ namespace PreySense.Frontend.Services
         {
             get
             {
-                var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
-                if (backend is null || !backend.IsInitialized)
-                {
-                    _cachedCompassSupport = null;
-                    _cachedCompassBackend = null;
-                    return false;
-                }
                 lock (_compassEcGate)
                 {
+                    var backend = PreySense.Core.Hardware.CpuDriverRuntime.InitializedBackend;
+                    if (backend is null || !backend.IsInitialized)
+                    {
+                        _cachedCompassSupport = null;
+                        _cachedCompassBackend = null;
+                        return false;
+                    }
                     if (_cachedCompassSupport.HasValue && ReferenceEquals(_cachedCompassBackend, backend))
                         return _cachedCompassSupport.Value;
                     bool supported = PreySense.Mode.CompassFanController.IsSupportedHardware(
                         backend, _wmi.GetSystemIdentity(), out _);
                     _cachedCompassBackend = backend;
-                    _cachedCompassSupport = supported;
+                    _cachedCompassSupport = supported ? true : null;
                     return supported;
                 }
             }
@@ -433,13 +463,29 @@ namespace PreySense.Frontend.Services
                 out detail);
         }
 
-        public bool TryVerifyNativeEcFactoryTable(int variantBit, out string detail) =>
-            PreySense.Mode.NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(
-                PreySense.Core.Hardware.CpuDriverRuntime.Backend,
-                _wmi.GetSystemIdentity(),
+        public bool TryVerifyNativeEcFactoryTable(int variantBit, out string detail)
+        {
+            var identity = _wmi.GetSystemIdentity();
+            var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
+            if (CompassFanReference.Matches(identity))
+            {
+                detail = "Could not confirm the current Compass fan mode.";
+                if (!TryGetPowerMode(out byte mode) ||
+                    !CompassFanController.IsSupportedHardware(backend, identity, out detail) ||
+                    !CompassFanController.TryReadCoherentSnapshot(backend!, mode, out var current, out detail))
+                    return false;
+                byte[] expected = CompassFanTableCompiler.Compile(CompassFanReference.Tables[CompassFanReference.FactorySlotForMode(mode)]);
+                bool matched = current is not null && current.Table132.AsSpan(0, expected.Length).SequenceEqual(expected);
+                detail = matched ? "Compass factory table verified." : "Compass factory table did not match.";
+                return matched;
+            }
+            return PreySense.Mode.NativeEcFanTableController.TryRestoreFactoryTableForActiveMode(
+                backend,
+                identity,
                 variantBit,
                 out detail,
                 allowWrite: false);
+        }
 
         public bool TryReadLiveEcFanTable(byte wmiMode, int variantBit, out PreySense.Mode.FactoryFanTable? table, out string? sourceDetail)
         {

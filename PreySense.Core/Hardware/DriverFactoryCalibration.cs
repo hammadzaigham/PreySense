@@ -32,21 +32,26 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
     {
         if (!backend.IsInitialized)
             throw new InvalidOperationException("CPU driver is not ready.");
+        if (modes is not null && ModeList.Any(entry => !modes.SupportsAcerPowerMode(entry.Mode)))
+            throw new InvalidOperationException("Firmware did not confirm all required factory performance modes.");
 
         CaptureStaticCpu();
         bool? cpuBoost = backend.ReadMsr(0x1A0, out ulong miscEnable) ? (miscEnable & (1UL << 38)) == 0 : null;
 
         Dictionary<string, ModeTuningConfig> captured;
-        if (AcerErm4Table.EnsureResolved(memory, out _))
+        if (AcerErm4Table.EnsureResolved(memory, out ulong eramBase) &&
+            AcerErm4Table.HasPredatorSignature(memory, eramBase))
         {
             CapturedGpuProfiles = true;
-            captured = CaptureFromErm4(gpuBaselineWatts, cpuBoost);
+            captured = CaptureFromErm4(eramBase, gpuBaselineWatts, cpuBoost);
         }
         else
         {
             if (modes is null)
                 throw new InvalidOperationException(
                     "Could not read factory power limits. Acer mode switching is unavailable.");
+            if (ModeList.Any(entry => !modes.CanSelectAcerPowerMode(entry.Mode)))
+                throw new InvalidOperationException("Connect AC power before capturing live factory performance modes.");
             CapturedGpuProfiles = false;
             captured = CaptureFromLiveModes(modes, cpuBoost);
         }
@@ -65,12 +70,12 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
         StaticCpuPl2Watts = staticLimits.Pl2Watts;
     }
 
-    private Dictionary<string, ModeTuningConfig> CaptureFromErm4(int? gpuBaselineWatts, bool? cpuBoost)
+    private Dictionary<string, ModeTuningConfig> CaptureFromErm4(ulong eramBase, int? gpuBaselineWatts, bool? cpuBoost)
     {
         var captured = new Dictionary<string, ModeTuningConfig>();
         foreach (var (name, mode) in ModeList)
         {
-            ulong address = AcerErm4Table.ProfileAddress(mode);
+            ulong address = eramBase + AcerErm4Table.ModeDbOffset(mode);
             // ERM4 @ Mx base: P1, PM, PT, P2, DB, CT, CP (platform ATPP watts at record[6] / address+2).
             byte[] record = new byte[7];
             for (int i = 0; i < record.Length; i++)
@@ -79,6 +84,8 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
             for (int i = 0; i < record.Length; i++)
                 if (!memory.ReadPhysicalByte(address - 4 + (ulong)i, out byte verify) || verify != record[i])
                     throw new InvalidOperationException($"{name} changed while reading; try again.");
+            if (record[1] < 5 || record[3] < 5 || record.All(value => value == byte.MaxValue))
+                throw new InvalidOperationException($"Could not qualify the ERM4 CPU power limits for {name}.");
             int gpuDelta = SnapGpuDelta(record[5]);
             int gpuDynamicBoost = SnapGpuDynamicBoost(record[4]);
             captured[name] = new ModeTuningConfig

@@ -222,11 +222,11 @@ public partial class WmiController : IDirectEcFanBoostWmiAdapter
             bool force = mode != _lastSetFanMode;
             if (!force && (mode != 2 || cpuSpeed == _lastSetCpuSpeed && gpuSpeed == _lastSetGpuSpeed))
                 return true;
-            if (force && !SetFanBehavior((byte)mode)) return false;
+            if (force && !SetFanBehavior((byte)mode)) return InvalidateFailedFanTargets();
             if (mode == 2)
             {
-                if ((force || cpuSpeed != _lastSetCpuSpeed) && !SetCpuFanSpeed(cpuSpeed)) return false;
-                if ((force || gpuSpeed != _lastSetGpuSpeed) && !SetGpuFanSpeed(gpuSpeed)) return false;
+                if ((force || cpuSpeed != _lastSetCpuSpeed) && !SetCpuFanSpeed(cpuSpeed)) return InvalidateFailedFanTargets();
+                if ((force || gpuSpeed != _lastSetGpuSpeed) && !SetGpuFanSpeed(gpuSpeed)) return InvalidateFailedFanTargets();
             }
             _lastSetFanMode = mode;
             _lastSetCpuSpeed = cpuSpeed;
@@ -235,7 +235,18 @@ public partial class WmiController : IDirectEcFanBoostWmiAdapter
         }
     }
 
+    private bool InvalidateFailedFanTargets()
+    {
+        InvalidateFanTargets();
+        return false;
+    }
+
     public FanReferenceIdentity GetSystemIdentity()
+    {
+        lock (_lock) return GetSystemIdentityLocked();
+    }
+
+    private FanReferenceIdentity GetSystemIdentityLocked()
     {
         if (_cachedSystemIdentity is not null)
             return _cachedSystemIdentity;
@@ -288,6 +299,11 @@ public partial class WmiController : IDirectEcFanBoostWmiAdapter
 
     public bool ProbeCoolBoostSupport()
     {
+        lock (_lock) return ProbeCoolBoostSupportLocked();
+    }
+
+    private bool ProbeCoolBoostSupportLocked()
+    {
         if (_cachedCoolBoostSupported.HasValue)
             return _cachedCoolBoostSupported.Value;
 
@@ -334,6 +350,11 @@ public partial class WmiController : IDirectEcFanBoostWmiAdapter
     }
 
     public bool ProbeNativeFanTableSupport()
+    {
+        lock (_lock) return ProbeNativeFanTableSupportLocked();
+    }
+
+    private bool ProbeNativeFanTableSupportLocked()
     {
         if (_cachedNativeFanTableSupported.HasValue)
             return _cachedNativeFanTableSupported.Value;

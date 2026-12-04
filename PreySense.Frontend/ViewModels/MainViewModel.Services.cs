@@ -98,14 +98,24 @@ namespace PreySense.Frontend.ViewModels
             bool enabled = !IsBatteryLimitEnabled;
             try
             {
-                await Task.Run(() => _hw.SetBatteryChargeLimit(enabled ? 1 : 0));
+                bool applied = await Task.Run(() => _hw.SetBatteryChargeLimit(enabled ? 1 : 0));
                 if (_disposed) return;
+                if (!applied)
+                {
+                    OnPropertyChanged(nameof(IsBatteryLimitEnabled));
+                    DiagnosticMessage = "Battery limit update failed.";
+                    return;
+                }
                 IsBatteryLimitEnabled = enabled;
                 BatteryLimitPercent = enabled ? 80 : 100;
                 QueuePersistSessionSettings();
                 DiagnosticMessage = enabled ? "Battery Care Limit Active (80%)" : "Battery Charge Limit Disabled (100%)";
             }
-            catch (Exception ex) { DiagnosticMessage = $"Battery limit update failed: {ex.Message}"; }
+            catch (Exception ex)
+            {
+                OnPropertyChanged(nameof(IsBatteryLimitEnabled));
+                DiagnosticMessage = $"Battery limit update failed: {ex.Message}";
+            }
         }
 
     }

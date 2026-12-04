@@ -263,4 +263,91 @@ public class MainViewModelPersistenceRegressionTests
             store.Update(cfg => cfg.Games = originalGames);
         }
     }
+
+    private sealed class FailingBatteryHardwareService : MockHardwareService, IHardwareService
+    {
+        bool IHardwareService.SetBatteryChargeLimit(int limitMode) => false;
+    }
+
+    [TestMethod]
+    public async Task ToggleBatteryLimitAsync_DoesNotMutateStateOrConfig_WhenHardwareRejects()
+    {
+        var store = ConfigurationService.Instance;
+        var originalBattery = store.GetCurrent().Battery.Clone();
+        try
+        {
+            store.Update(cfg => cfg.Battery.ChargeLimitEnabled = false);
+            var hw = new FailingBatteryHardwareService();
+            using var vm = new MainViewModel(hw);
+            bool propertyNotified = false;
+            vm.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(MainViewModel.IsBatteryLimitEnabled))
+                    propertyNotified = true;
+            };
+
+            await vm.ToggleBatteryLimitAsync();
+
+            Assert.IsFalse(vm.IsBatteryLimitEnabled);
+            Assert.AreEqual(100, vm.BatteryLimitPercent);
+            Assert.IsTrue(propertyNotified);
+            vm.DrainSessionPersistence();
+            Assert.IsFalse(store.Reload().Battery.ChargeLimitEnabled);
+        }
+        finally
+        {
+            store.Update(cfg => cfg.Battery = originalBattery);
+        }
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
+    public void MainWindow_BatteryTelemetryCard_BindsPowerSourceTooltip()
+    {
+        string xamlPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "PreySense.Frontend", "MainWindow.xaml"));
+        string xaml = File.ReadAllText(xamlPath);
+        StringAssert.Contains(xaml, "ToolTip=\"{Binding BatteryPowerSourceTooltip}\"");
+        StringAssert.Contains(xaml, "ToolTipService.IsEnabled=\"{Binding HasBatteryPowerSourceTooltip}\"");
+    }
+
+    private sealed class SubsetModesHardwareService : MockHardwareService, IHardwareService
+    {
+        IReadOnlyList<byte> IHardwareService.GetSupportedPowerModes() => [0x06, 0x01, 0x04];
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
+    public void FanCurveWindow_EmptyFanSettingsCardIsCollapsed_AndProfileRowFiltersSupportedModes()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            var hw = new SubsetModesHardwareService();
+            using var vm = new MainViewModel(hw);
+            var window = new PreySense.Frontend.Views.FanCurveWindow { DataContext = vm };
+            try
+            {
+                var profileRow = (PreySense.Frontend.Controls.SettingDropdownRow)window.FindName("ProfileRow");
+                var card = (System.Windows.Controls.Border)window.FindName("FanSettingsCard");
+                var customMethod = (System.Windows.UIElement)window.FindName("CustomMethodRow");
+                var softwarePanel = (System.Windows.UIElement)window.FindName("SoftwareCurveSettingsPanel");
+                var coolBoost = (System.Windows.UIElement)window.FindName("CoolBoostSwitch");
+
+                customMethod.Visibility = System.Windows.Visibility.Collapsed;
+                softwarePanel.Visibility = System.Windows.Visibility.Collapsed;
+                coolBoost.Visibility = System.Windows.Visibility.Collapsed;
+                var updateVis = typeof(PreySense.Frontend.Views.FanCurveWindow)
+                    .GetMethod("UpdateFanSettingsVisibility", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                updateVis?.Invoke(window, null);
+
+                Assert.AreEqual(System.Windows.Visibility.Collapsed, card.Visibility);
+                var items = profileRow.ItemsSource as string[];
+                Assert.IsNotNull(items);
+                CollectionAssert.AreEqual(new[] { "Eco", "Balanced", "Performance" }, items);
+            }
+            finally
+            {
+                window.Close();
+            }
+        });
+    }
 }

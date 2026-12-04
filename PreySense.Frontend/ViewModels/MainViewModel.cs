@@ -155,7 +155,7 @@ namespace PreySense.Frontend.ViewModels
             {
                 initialConfig = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent();
                 var cfg = initialConfig;
-                _isHardwareTuningEnabled = HasCompleteFactoryDefaults(cfg.Tuning);
+                _isHardwareTuningEnabled = cfg.General.HardwareTuningEnabled && HasCompleteFactoryDefaults(cfg.Tuning);
             }
             catch
             {
@@ -281,7 +281,7 @@ namespace PreySense.Frontend.ViewModels
             if (ShouldIgnorePowerModeChange(mode)) return;
             bool confirmed = await Task.Run(() => _hw.TryGetPowerMode(out byte actual) && actual == mode);
             // A local selection or shutdown can happen while native readback is in flight.
-            if (!confirmed || ShouldIgnorePowerModeChange(mode)) return;
+            if (!confirmed || ShouldIgnorePowerModeChange(mode) || _exclusiveGameSession?.IsActive == true) return;
             if (IsHardwareTuningEnabled)
             {
                 // ApplyModeSwitchCoreAsync already calls RestoreFanMode after the switch.

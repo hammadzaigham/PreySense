@@ -320,7 +320,7 @@ namespace PreySense.Frontend.Views
             bool canAct = cpuActive || gpuPowerActive || cpuBoostActive;
             if (BtnApply != null) BtnApply.IsEnabled = canAct;
             if (BtnSave != null) BtnSave.IsEnabled = true;
-            if (BtnReset != null) BtnReset.IsEnabled = canAct;
+            if (BtnReset != null) BtnReset.IsEnabled = vm.IsHardwareTuningEnabled && !vm.IsBusy;
         }
 
         private void CommitSlider(System.Windows.Controls.Slider slider)
@@ -426,7 +426,6 @@ namespace PreySense.Frontend.Views
             if (!Draft.CpuPl1Watts.HasValue || !Draft.CpuPl2Watts.HasValue) return;
             var (pl1, pl2) = ReadClampedLimits();
             WriteClampedLimitsToEditor(pl1, pl2);
-            StoreModeLimits(pl1, pl2);
             Draft.CpuPl1Watts = pl1;
             Draft.CpuPl2Watts = pl2;
         }
@@ -446,7 +445,6 @@ namespace PreySense.Frontend.Views
             if (!_isUpdatingUi && DataContext is MainViewModel vm && vm.IsHardwareTuningEnabled)
             {
                 Draft.TauSeconds = val;
-                vm.SetTauForModeIndex(_selectedModeIndex, val);
             }
         }
 
@@ -632,10 +630,9 @@ namespace PreySense.Frontend.Views
 
         private void CpuBoostDropdown_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         {
-            if (_isUpdatingUi || DataContext is not MainViewModel vm)
+            if (_isUpdatingUi)
                 return;
             int boost = Math.Clamp(DropdownCpuBoost.SelectedIndex, 0, 6);
-            vm.SetCpuBoostForModeIndex(_selectedModeIndex, boost);
             Draft.CpuBoostMode = boost;
             Draft.CpuBoost = boost > 0;
         }

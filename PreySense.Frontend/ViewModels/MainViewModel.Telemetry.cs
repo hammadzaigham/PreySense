@@ -16,7 +16,10 @@ public partial class MainViewModel
     [ObservableProperty] private string _activeGpuDisplayMode = "—";
     [ObservableProperty] private string _batteryPowerText = "—";
     [ObservableProperty] private string _batteryStateText = "—";
-    [ObservableProperty] private string _batteryPowerSourceTooltip = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasBatteryPowerSourceTooltip))]
+    private string _batteryPowerSourceTooltip = string.Empty;
+    public bool HasBatteryPowerSourceTooltip => !string.IsNullOrEmpty(BatteryPowerSourceTooltip);
     [ObservableProperty] private string _batteryStatusSummaryText = "—";
     [ObservableProperty] private string _batteryPercentText = "—";
     [ObservableProperty] private double _batteryPercentValue;

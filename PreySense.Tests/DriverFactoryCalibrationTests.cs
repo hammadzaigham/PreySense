@@ -6,6 +6,15 @@ namespace PreySense.Tests;
 [DoNotParallelize]
 public class DriverFactoryCalibrationTests
 {
+    [TestMethod]
+    public void CaptureRejectsZeroedErm4Preset()
+    {
+        using var hardware = new Hardware();
+        ulong first = AcerErm4Table.Phn16s71Base + AcerErm4Table.ModeDbOffset(4) - 4;
+        for (ulong i = 0; i < 7; i++) hardware.Memory[first + i] = 0;
+        Assert.ThrowsExactly<InvalidOperationException>(() => new DriverFactoryCalibration(hardware, hardware).Capture(null));
+    }
+
     private sealed class Hardware : ICpuDriverBackend, IPhysicalMemoryByteAccess
     {
         public Dictionary<ulong, byte> Memory = new();

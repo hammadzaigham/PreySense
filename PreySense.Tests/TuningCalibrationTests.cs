@@ -112,7 +112,7 @@ public class TuningCalibrationTests
         await _vm.CaptureMissingFactoryDefaultsAsync();
         Assert.IsTrue(_store.Reload().Tuning.HasFactoryDefaults);
         Assert.IsTrue(_vm.IsHardwareTuningEnabled);
-        Assert.IsFalse(_store.GetCurrent().General.HardwareTuningEnabled);
+        Assert.IsTrue(_store.GetCurrent().General.HardwareTuningEnabled);
         _vm.CaptureTuningDefaults = () => throw new AssertFailedException("Existing defaults must be preserved.");
         await _vm.CaptureMissingFactoryDefaultsAsync();
     }
@@ -250,7 +250,7 @@ public class TuningCalibrationTests
         await _vm.CaptureMissingFactoryDefaultsAsync();
         Assert.IsTrue(_store.Reload().Tuning.HasFactoryDefaults);
         Assert.IsTrue(_vm.IsHardwareTuningEnabled);
-        Assert.IsFalse(_store.GetCurrent().General.HardwareTuningEnabled, "The obsolete preference is not rewritten.");
+        Assert.IsTrue(_store.GetCurrent().General.HardwareTuningEnabled, "The first completed calibration enables tuning durably.");
     }
 
     [TestMethod]

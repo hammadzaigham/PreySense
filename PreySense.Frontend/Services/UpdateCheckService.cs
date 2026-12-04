@@ -63,7 +63,8 @@ public static class UpdateCheckService
     private static readonly SemaphoreSlim OperationLock = new(1, 1);
     private static readonly object OperationStartGate = new();
     private static readonly object ScheduleGate = new();
-    private static Task<UpdateState>? _inFlightOperation;
+    private static Task<UpdateState>? _inFlightCheck;
+    private static Task<UpdateState>? _inFlightDownload;
     private static Views.UpdateWindow? _window;
     private static CancellationTokenSource? _activeCts;
     private static CancellationTokenSource? _scheduleCts;
@@ -269,18 +270,18 @@ public static class UpdateCheckService
     public static Task<UpdateState> CheckNowAsync(bool userInitiated = true, CancellationToken cancellationToken = default) =>
         ExperimentalBuild.IsEnabled
             ? Task.FromResult(Fail("Updates are disabled in this experimental build."))
-            : JoinOrStart(() => RunCheckCoreAsync(userInitiated, cancellationToken));
+            : JoinOrStart(ref _inFlightCheck, () => RunCheckCoreAsync(userInitiated, cancellationToken));
 
-    private static Task<UpdateState> JoinOrStart(Func<Task<UpdateState>> operation)
+    private static Task<UpdateState> JoinOrStart(ref Task<UpdateState>? pending, Func<Task<UpdateState>> operation)
     {
         TaskCompletionSource<UpdateState> result;
         lock (OperationStartGate)
         {
-            if (_inFlightOperation is { IsCompleted: false } existing)
+            if (pending is { IsCompleted: false } existing)
                 return existing;
 
             result = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            _inFlightOperation = result.Task;
+            pending = result.Task;
         }
         _ = CompleteOperationAsync();
         return result.Task;
@@ -383,17 +384,10 @@ public static class UpdateCheckService
     }
 
     public static Task<UpdateState> DownloadUpdateAsync(CancellationToken cancellationToken = default) =>
-        JoinOrStart(() => DownloadUpdateCoreAsync(cancellationToken));
+        JoinOrStart(ref _inFlightDownload, () => DownloadUpdateCoreAsync(cancellationToken));
 
     private static async Task<UpdateState> DownloadUpdateCoreAsync(CancellationToken cancellationToken)
     {
-        var release = AvailableRelease;
-        if (release is null)
-            return Fail(Loc("Update_Error_NoAsset", "No compatible release package was found."));
-
-        if (!IsTrustedGitHubUrl(release.DownloadUrl))
-            return Fail(Loc("Update_Error_UntrustedUrl", "Release download URL is not from a trusted GitHub HTTPS host."));
-
         await OperationLock.WaitAsync(cancellationToken);
         CancellationTokenSource? linkedCts = null;
         string? partPath = null;
@@ -401,6 +395,14 @@ public static class UpdateCheckService
         {
             if (State == UpdateState.Installing)
                 return State;
+
+            var release = AvailableRelease;
+            if (release is null)
+                return Fail(Loc("Update_Error_NoAsset", "No compatible release package was found."));
+            if (!IsTrustedGitHubUrl(release.DownloadUrl))
+                return Fail(Loc("Update_Error_UntrustedUrl", "Release download URL is not from a trusted GitHub HTTPS host."));
+            if (release.ExpectedSha256 is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit))
+                return Fail(Loc("Update_Error_VerifyFailed", "The GitHub release did not provide a valid SHA-256 digest."));
 
             _activeCts?.Dispose();
             _activeCts = new CancellationTokenSource();
@@ -838,12 +840,14 @@ public static class UpdateCheckService
         if (fs.Read(header) != 2 || header[0] != (byte)'M' || header[1] != (byte)'Z')
             return Loc("Update_Error_VerifyFailed", "Downloaded file is not a valid Windows executable.");
 
-        if (!string.IsNullOrWhiteSpace(release?.ExpectedSha256))
+        if (release?.ExpectedSha256 is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit))
+            return Loc("Update_Error_VerifyFailed", "The GitHub release did not provide a valid SHA-256 digest.");
+
         {
             fs.Position = 0;
             byte[] hash = SHA256.HashData(fs);
             string actual = Convert.ToHexString(hash).ToLowerInvariant();
-            if (!string.Equals(actual, release.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(actual, digest, StringComparison.OrdinalIgnoreCase))
                 return Loc("Update_Error_VerifyFailed", "Package checksum verification failed.");
         }
 
@@ -868,7 +872,8 @@ public static class UpdateCheckService
         EstimatedRemaining = null;
         ErrorMessage = null;
         State = UpdateState.Idle;
-        _inFlightOperation = null;
+        _inFlightCheck = null;
+        _inFlightDownload = null;
     }
 
     private static bool IsGameSessionActive()

@@ -236,10 +236,14 @@ public partial class MainWindow
         {
             if (!window.IsVisible) continue;
             _hiddenToolWindowWithDashboard = window;
+            _hiddenOwnedChildrenWithDashboard.Clear();
             foreach (Window child in window.OwnedWindows)
             {
                 if (child.IsVisible)
+                {
+                    _hiddenOwnedChildrenWithDashboard.Add(child);
                     child.Hide();
+                }
             }
             if (window.WindowState == WindowState.Minimized)
                 window.WindowState = WindowState.Normal;
@@ -252,6 +256,8 @@ public partial class MainWindow
     {
         if (_hiddenToolWindowWithDashboard is not { } window) return;
         _hiddenToolWindowWithDashboard = null;
+        var ownedChildren = _hiddenOwnedChildrenWithDashboard.ToArray();
+        _hiddenOwnedChildrenWithDashboard.Clear();
         if (!_toolWindows.ContainsValue(window)) return;
 
         try
@@ -261,9 +267,9 @@ public partial class MainWindow
                 window.WindowState = WindowState.Normal;
             if (!window.IsVisible)
                 window.Show();
-            foreach (Window child in window.OwnedWindows)
+            foreach (Window child in ownedChildren)
             {
-                if (!child.IsVisible)
+                if (ReferenceEquals(child.Owner, window) && !child.IsVisible)
                     child.Show();
             }
             RequestForeground(window);

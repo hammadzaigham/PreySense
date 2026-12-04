@@ -21,7 +21,7 @@
                 <Border Style="{StaticResource OriginalSectionPanelStyle}">
                     <StackPanel>
                         <controls:SettingDropdownRow x:Name="ProfileRow" Title="{loc:Translate Profile_Mode}"
-                            ItemsSource="{Binding FanCurveModeNames}" DropdownWidth="NaN" DropdownMinWidth="180" Margin="0,0,0,8" InputAutomationId="Fans.ProfileRow"/>
+                            DropdownWidth="NaN" DropdownMinWidth="180" Margin="0,0,0,8" InputAutomationId="Fans.ProfileRow"/>
 
                         <!-- Live CPU & GPU telemetry always visible regardless of Auto/Max/Custom -->
                         <UniformGrid Columns="2" Margin="0,0,0,10">
@@ -113,7 +113,7 @@
                 </Border>
 
                 <!-- Fan Calibration & Control Method (Merged from FanSettingsWindow, collapsed by default) -->
-                <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
+                <Border x:Name="FanSettingsCard" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
                     <Expander Header="{loc:Translate Fan_Settings}" IsExpanded="False"
                               AutomationProperties.AutomationId="Fans.ExpanderSettings">
                         <StackPanel>

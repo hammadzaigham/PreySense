@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Win32;
 using PreySense.Core.Driver;
@@ -46,6 +47,7 @@ namespace PreySense.Frontend.ViewModels
                 _suppressPowerProfile = true;
                 IsAutoRefreshRateEnabled = cfg.Display.AutoRefreshRate;
                 IsBatteryLimitEnabled = cfg.Battery.ChargeLimitEnabled;
+                BatteryLimitPercent = IsBatteryLimitEnabled ? 80 : 100;
                 _usbChargingCutoffPercent = cfg.Battery.UsbPowerOffChargingCutoffPercent;
 
                 if (cfg.Session.AcPowerMode is 0 or 1 or 4 or 5 or 6)
@@ -200,14 +202,52 @@ namespace PreySense.Frontend.ViewModels
             if (_disposed)
                 return;
 
-            if (string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase) && _gameLaunchWatcher != null)
-                await _gameLaunchWatcher.RecheckForegroundAfterResumeAsync();
-
-            if (string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase) && _exclusiveGameSession?.IsActive == true)
+            if (string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase))
             {
-                if (OverlayBridge.ShouldRun)
-                    await _dispatcher.InvokeAsync(OverlayBridge.StartIfNeeded);
-                return;
+                await Task.Run(ReconcileFanOwnershipAfterResume);
+                try { UpdatePowerSourceState(await Task.Run(_hw.GetPowerSource)); }
+                catch (Exception ex) { AppLogger.Error($"Could not read power source after resume: {ex.Message}"); }
+                RefreshSupportedPowerModes();
+                if (_gameLaunchWatcher is not null)
+                    await _gameLaunchWatcher.RecheckForegroundAfterResumeAsync();
+                if (_exclusiveGameSession?.IsActive == true)
+                {
+                    await _exclusiveGameSession.ExecuteAsync(ReconcileActiveGameAfterResumeAsync);
+                    if (_exclusiveGameSession.IsActive)
+                    {
+                        if (OverlayBridge.ShouldRun)
+                            await _dispatcher.InvokeAsync(OverlayBridge.StartIfNeeded);
+                        return;
+                    }
+                }
+            }
+
+            async Task<bool> ReconcileActiveGameAfterResumeAsync()
+            {
+                if (_disposed || !_exclusiveGameSession.IsActive)
+                    return true;
+                if (!IsModeAvailable(ActivePowerMode) || !await Task.Run(() =>
+                    _hw.TryGetPowerMode(out byte live) && live == ActivePowerMode))
+                    return await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None);
+                if (!await TryEnterModeSwitchGateAsync()) return false;
+                try
+                {
+                    var current = GetQuickTuningState(_exclusiveGameSession.Generation);
+                    if (current is null)
+                        return false;
+                    var request = new DriverTuningRequest(current.PowerMode, current.CpuPl1Watts, current.CpuPl2Watts,
+                        current.CpuTauSeconds, ApplyCpuLimits: current.ApplyCpuLimits,
+                        GpuPowerCapWatts: current.GpuPowerLimitWatts, ManageGpuPowerCap: current.ApplyGpuLimits);
+                    var result = await Task.Run(() => ExecuteRequestedTuning(request));
+                    if (!result.Success)
+                    {
+                        GameModeStatus = result.Status;
+                        return false;
+                    }
+                    await ApplyTemporaryFanModeAsync(current.PowerMode, current.FanMode, CancellationToken.None);
+                    return true;
+                }
+                finally { ExitModeSwitchGate(); }
             }
 
             bool gateHeld = false;
@@ -317,7 +357,8 @@ namespace PreySense.Frontend.ViewModels
             if (!ApplyCpuBoostForMode(mode)) failures.Add("CPU boost could not be applied by Windows");
             RestoreFanMode();
 
-            _hw.SetBatteryChargeLimit(IsBatteryLimitEnabled ? 1 : 0);
+            if (!_hw.SetBatteryChargeLimit(IsBatteryLimitEnabled ? 1 : 0))
+                failures.Add("Battery charge limit was not confirmed");
             try { ApplyUsbChargingCutoff(_usbChargingCutoffPercent); }
             catch (Exception ex) { failures.Add(ex.Message); }
             if (applyKbdTimeout)
