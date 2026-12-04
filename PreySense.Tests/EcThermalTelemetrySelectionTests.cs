@@ -107,7 +107,7 @@ public class EcThermalTelemetrySelectionTests
         Assert.IsFalse(EcThermalTelemetrySelection.TrySelectQualifiedEcGpuTemperature(
             ecGpuTempQualified: true, gpuTemperatureOnly: true, activeMissingTemp, out _));
 
-        // Unqualified firmware (e.g. Macan EC 1.08) must fall through to native NVIDIA.
+        // This VGAF-dependent route is independently qualified from Macan's raw GTMP path.
         Assert.IsFalse(EcThermalTelemetrySelection.TrySelectQualifiedEcGpuTemperature(
             ecGpuTempQualified: false, gpuTemperatureOnly: true, active, out _));
 

@@ -43,3 +43,8 @@ This document records the static binary and physical hardware evidence used to g
 
 - **Models:** `Nitro ANV16-41` (live-verified), `Nitro ANV16-61` (statically confirmed), and `Nitro ANV16-42` (candidate; early read timeout reported).
 - **Evidence:** Shared Compal ProjectHook EC offset `0x04` (`0xFC7E0804`, `0x06` = 135 W, `0x0A` = 230 W).
+
+## Issue #95 temperature-only GPU telemetry
+
+- PHN16-73 Macan_ARX V1.28 / EC 1.08 uses direct GTMP at physical address `0xFE800559` for temperature-only samples when Predator ERAM resolves at `0xFE800500`. The [reporter-tested fork](https://github.com/kaiizu/PreySense/commit/1ae5f27f3475b033459d728a05b4740c255d65bb) isolated the recurring NVIDIA query; a second PHN16-73 owner confirmed tray recovery with that fork. The [NVML follow-up](https://github.com/kaiizu/PreySense/commit/99ed2487c3261c00ebdc790563e931d602e534e6) releases an existing session when the EC takes over. An absent GTMP uses the existing conservative CPU thermal fallback without inferring GPU sleep from VGAF. Native telemetry still serves usage, power and other explicitly requested NVIDIA metrics.
+- PHN16S-71 ZBJ-KQ EC 1.08 retains its qualified VGAF/GTMP path and now skips the redundant power-state query by the fan consumer when that EC sample is available. PH16-73 ZPC and PHN16-71 ZGRJ retain the native GPU provider pending operation-specific GTMP evidence. The visible-dashboard WPF display-swap limitation and physical validation of this build remain separate.

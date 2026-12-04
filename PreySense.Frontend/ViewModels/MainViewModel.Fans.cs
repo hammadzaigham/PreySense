@@ -1171,6 +1171,9 @@ public partial class MainViewModel
     /// </summary>
     private SoftwareGpuThermalPolicy ResolveSoftwareGpuThermalPolicy(HardwareTelemetry telemetry)
     {
+        if (telemetry.GpuSensorSupply == PreySense.Gpu.GpuSensorSupply.EcTemperatureOnly)
+            return SoftwareGpuThermalPolicyResolver.Resolve(telemetry.GpuTemp, null, telemetry.GpuSensorSupply);
+
         int? powerState = _hw.GetNvidiaDisplayPowerState();
         // Only D0 (1) is awake; D1–D3 (2–4) are asleep. Unspecified/null → unknown.
         bool? nvidiaDisplayInD0 = powerState is int state
