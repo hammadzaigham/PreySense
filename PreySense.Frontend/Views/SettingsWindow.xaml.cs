@@ -17,11 +17,8 @@ namespace PreySense.Frontend.Views
             Services.UpdateCheckService.StateChanged += OnUpdateStateChanged;
             Closed += (_, _) => Services.UpdateCheckService.StateChanged -= OnUpdateStateChanged;
             ApplyLocalizedUpdateLabels();
-            Loaded += async (_, _) =>
-            {
-                if (DataContext is ViewModels.MainViewModel vm)
-                    await vm.RefreshStartupPreferenceAsync();
-            };
+            // First show fires Loaded and IsVisibleChanged; refresh only from visibility so the
+            // startup-task probe is not started twice on a cold Settings open.
             IsVisibleChanged += async (_, _) =>
             {
                 if (!IsVisible) return;

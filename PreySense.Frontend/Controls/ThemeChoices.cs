@@ -9,36 +9,61 @@ internal sealed record ThemeChoice(string Name, Brush Background, Brush Surface,
 
 internal static class ThemeChoices
 {
+    private static ThemeChoice[]? _applicationChoices;
+    private static string? _applicationLanguage;
+    private static ThemeChoice[]? _overlayChoices;
+    private static string? _overlayLanguage;
+    private static string? _overlayGeneralThemeKey;
+
     public static void ConfigureApplication(SettingDropdownRow row)
     {
-        Configure(row, Enum.GetValues<ApplicationTheme>().Select(theme =>
+        string language = LocalizationService.CurrentLanguage;
+        if (_applicationChoices is null ||
+            !string.Equals(_applicationLanguage, language, StringComparison.Ordinal))
         {
-            var palette = ThemePalettes.Application(theme);
-            return Create(theme.ToString(), palette.Background, palette.Surface, palette.Text, palette.Accent);
-        }));
+            _applicationChoices = Enum.GetValues<ApplicationTheme>().Select(theme =>
+            {
+                var palette = ThemePalettes.Application(theme);
+                return Create(theme.ToString(), palette.Background, palette.Surface, palette.Text, palette.Accent);
+            }).ToArray();
+            _applicationLanguage = language;
+        }
+
+        Configure(row, _applicationChoices);
     }
 
     public static void ConfigureOverlay(SettingDropdownRow row)
     {
         var config = ConfigurationService.Instance.GetCurrent();
-        Configure(row, Enum.GetValues<OverlayTheme>().Select(theme =>
+        string language = LocalizationService.CurrentLanguage;
+        string generalThemeKey = (config.General.Theme ?? GeneralConfig.DefaultTheme).ToString();
+        if (_overlayChoices is null ||
+            !string.Equals(_overlayLanguage, language, StringComparison.Ordinal) ||
+            !string.Equals(_overlayGeneralThemeKey, generalThemeKey, StringComparison.Ordinal))
         {
-            var palette = ThemePalettes.Overlay(theme, config.General);
-            if (palette is not null)
-                return Create(theme.ToString(), palette.Background, palette.Label, palette.Text, palette.Accent);
+            _overlayChoices = Enum.GetValues<OverlayTheme>().Select(theme =>
+            {
+                var palette = ThemePalettes.Overlay(theme, config.General);
+                if (palette is not null)
+                    return Create(theme.ToString(), palette.Background, palette.Label, palette.Text, palette.Accent);
 
-            var sample = new OverlayConfig();
-            sample.ApplyTheme(theme);
-            return Create(theme.ToString(), sample.BackgroundColorHex, sample.CpuTextColorHex, sample.CpuTextColorHex, sample.CpuTextColorHex);
-        }));
+                var sample = new OverlayConfig();
+                sample.ApplyTheme(theme);
+                return Create(theme.ToString(), sample.BackgroundColorHex, sample.CpuTextColorHex, sample.CpuTextColorHex, sample.CpuTextColorHex);
+            }).ToArray();
+            _overlayLanguage = language;
+            _overlayGeneralThemeKey = generalThemeKey;
+        }
+
+        Configure(row, _overlayChoices);
     }
 
-    private static void Configure(SettingDropdownRow row, IEnumerable<ThemeChoice> choices)
+    private static void Configure(SettingDropdownRow row, ThemeChoice[] choices)
     {
         int selected = row.SelectedIndex;
         row.ComboBox.ItemTemplate = (DataTemplate)row.FindResource("ThemeChoiceTemplate");
         System.Windows.Controls.TextSearch.SetTextPath(row.ComboBox, nameof(ThemeChoice.Name));
-        row.ItemsSource = choices.ToArray();
+        row.ItemsSource = choices;
         row.SetCurrentValue(SettingDropdownRow.SelectedIndexProperty, selected);
         System.Windows.Automation.AutomationProperties.SetName(row.ComboBox, row.Title);
     }

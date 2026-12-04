@@ -27,6 +27,7 @@ public partial class GamesWindow : Window
     private bool _isClosed;
     private bool _isLoadingSteamGridDbKey;
     private bool _librarySizingQueued;
+    private bool _libraryPrimed;
     private GameConfigWindow? _configurationWindow;
 
     public GamesWindow()
@@ -39,8 +40,13 @@ public partial class GamesWindow : Window
         Loaded += (_, _) =>
         {
             ApplyContentBasedHeight();
-            LoadSteamGridDbApiKey();
             RebuildLibraryItems();
+            _libraryPrimed = true;
+            if (IsVisible)
+            {
+                QueueLibrarySizing();
+                LoadSteamGridDbApiKey();
+            }
         };
         LocationChanged += (_, _) => QueueLibrarySizing();
         DpiChanged += (_, _) => QueueLibrarySizing();
@@ -51,9 +57,11 @@ public partial class GamesWindow : Window
         {
             if (IsVisible)
             {
+                if (!_libraryPrimed)
+                    return;
                 QueueLibrarySizing();
                 LoadSteamGridDbApiKey();
-                }
+            }
             else
             {
                 FlushSteamGridDbApiKey();
@@ -117,7 +125,9 @@ public partial class GamesWindow : Window
         _viewModel.GameProfiles.CollectionChanged += GameProfiles_CollectionChanged;
         _viewModel.GameFavoriteChanged += OnGameFavoriteChanged;
         _viewModel.GameLastPlayedChanged += OnGameLastPlayedChanged;
-        RebuildLibraryItems();
+        // First library materialization waits for Loaded so cold open does not rebuild twice.
+        if (_libraryPrimed)
+            RebuildLibraryItems();
     }
 
     private void DetachViewModel()
