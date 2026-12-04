@@ -5,7 +5,7 @@ This guide is for issue #94 on the **Predator PH16-73** (`Emira_ARX`, BIOS `V1.5
 1. Read-only HID RGB descriptor diagnostics and `EnekRgbClient` fix verification.
 2. An opt-in, bounded, self-restoring two-phase native EC fan-table write & physical RPM response validation for Turbo mode (`FANM = 0`).
 
-Extract the experimental test build into a **separate writable folder** from your stable PreySense installation. Exit stable PreySense from the tray before testing.
+Extract the experimental test build into a **separate writable folder** from your stable PreySense installation. The executable product name must be `PreySense Experimental`. Use the supplied wrappers to wait for the diagnostic process and report its exit code. Exit stable PreySense from the tray before testing.
 
 ---
 

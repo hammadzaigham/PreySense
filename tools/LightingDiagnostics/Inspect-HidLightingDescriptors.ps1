@@ -37,6 +37,7 @@ $ErrorActionPreference = 'Stop'
 $csharp = @"
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -77,10 +78,53 @@ public sealed class HidCollectionReport
     public string ReadOnlyReportA1Hex { get; set; }
     public List<string> AdvertisedTargets { get; set; }
     public int ReportA1Win32Error { get; set; }
+    public string LampArrayAttributesReportId { get; set; }
+    public int LampArrayAttributesWin32Error { get; set; }
+    public Dictionary<string, uint> LampArrayAttributes { get; set; }
 }
 
 public static class PreySenseHidDiagnostic
 {
+    private static void ReadLampArrayAttributes(SafeFileHandle handle, IntPtr preparsed,
+        ushort usagePage, HidCollectionReport collection)
+    {
+        // Require the complete six-field LampArray attributes descriptor before querying.
+        // The mirrored vendor page may return different data, so keep it as evidence only.
+        var groups = collection.FeatureFields.GroupBy(f => f.ReportId);
+        foreach (var group in groups)
+        {
+            bool matches = Enumerable.Range(3, 6).All(usage => group.Any(f =>
+                f.UsagePage == string.Format("0x{0:X4}", usagePage) &&
+                f.Usage == string.Format("0x{0:X4}", usage) && !f.IsRange &&
+                f.ReportCount == 1 && f.BitSize == (usage == 3 ? 16 : 32)));
+            if (!matches) continue;
+
+            byte id = Convert.ToByte(group.Key.Substring(2), 16);
+            collection.LampArrayAttributesReportId = group.Key;
+            byte[] report = new byte[collection.FeatureReportByteLength];
+            report[0] = id;
+            if (!HidD_GetFeature(handle, report, report.Length))
+            {
+                collection.LampArrayAttributesWin32Error = Marshal.GetLastWin32Error();
+                return;
+            }
+
+            if (report[0] != id) return;
+            string[] names = { "LampCount", "WidthMicrometers", "HeightMicrometers",
+                "DepthMicrometers", "ArrayKind", "MinUpdateIntervalMicroseconds" };
+            var values = new Dictionary<string, uint>();
+            for (int index = 0; index < names.Length; index++)
+            {
+                uint value;
+                if (HidP_GetUsageValue(2, usagePage, 0, (ushort)(index + 3),
+                    out value, preparsed, report, (uint)report.Length) < 0) return;
+                values.Add(names[index], value);
+            }
+            collection.LampArrayAttributes = values;
+            return;
+        }
+    }
+
     [StructLayout(LayoutKind.Sequential)]
     private struct SP_DEVICE_INTERFACE_DATA
     {
@@ -116,6 +160,10 @@ public static class PreySenseHidDiagnostic
 
     [DllImport("hid.dll", SetLastError = true)]
     private static extern int HidP_GetValueCaps(int reportType, [Out] byte[] valueCaps, ref ushort valueCapsLength, IntPtr data);
+
+    [DllImport("hid.dll")]
+    private static extern int HidP_GetUsageValue(int reportType, ushort usagePage, ushort linkCollection,
+        ushort usage, out uint value, IntPtr data, byte[] report, uint reportLength);
 
     [DllImport("hid.dll", SetLastError = true)]
     private static extern bool HidD_GetFeature(SafeFileHandle handle, [In, Out] byte[] report, int length);
@@ -287,6 +335,12 @@ public static class PreySenseHidDiagnostic
                                             foreach (byte r in sorted)
                                                 item.FeatureReportIds.Add(string.Format("0x{0:X2}", r));
                                         }
+                                    }
+
+                                    if ((usagePage == 0x0059 || usagePage == 0xFF59) &&
+                                        item.Usage == "0x0001" && item.FeatureReportByteLength == 51)
+                                    {
+                                        ReadLampArrayAttributes(handle, pp, usagePage, item);
                                     }
 
                                     // Strictly read-only A1 query on 0xFF5A collections

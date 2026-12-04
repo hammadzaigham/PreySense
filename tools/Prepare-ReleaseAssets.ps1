@@ -30,9 +30,16 @@ $exe = Join-Path $outputPath 'PreySense.exe'
 if (-not (Test-Path -LiteralPath $exe)) { throw "Missing $exe" }
 
 if ($Experimental) {
+    if ((Get-Item -LiteralPath $exe).VersionInfo.ProductName -cne 'PreySense Experimental') {
+        throw 'The build did not produce an experimental executable. Refusing to rename or package it.'
+    }
     $experimentalExe = Join-Path $outputPath 'PreySense-Experimental.exe'
     Move-Item -LiteralPath $exe -Destination $experimentalExe
     $exe = $experimentalExe
+    foreach ($name in @('Run-PH16-73-Diagnostic.ps1', 'Run-PH16-73-ReadOnly-Diagnostics.ps1',
+            'Run-PH16-73-FanWrite-Validation.ps1', 'Inspect-HidLightingDescriptors.ps1')) {
+        Copy-Item -LiteralPath (Join-Path $PSScriptRoot "LightingDiagnostics/$name") -Destination $outputPath
+    }
 }
 
 Write-Host ''

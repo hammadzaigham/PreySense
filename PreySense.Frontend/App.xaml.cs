@@ -67,7 +67,11 @@ namespace PreySense.Frontend
                     throw new InvalidOperationException("Extract PreySense Experimental into a separate folder from your stable installation.");
 
                 if (experimentalDiagnostic && !Services.ExperimentalBuild.IsEnabled)
-                    throw new InvalidOperationException("Use the experimental executable for diagnostic commands.");
+                {
+                    Console.Error.WriteLine("Use the experimental executable for diagnostic commands.");
+                    Shutdown(64);
+                    return;
+                }
 
                 if (command == "--diagnose-gpu-power")
                 {
@@ -121,7 +125,8 @@ namespace PreySense.Frontend
                 if (experimentalDiagnostic)
                 {
                     ShutdownMode = ShutdownMode.OnExplicitShutdown;
-                    Core.Diagnostics.ZpcFanValidation.TryHandleCliArgs(e.Args, out int zpcExitCode);
+                    if (!Core.Diagnostics.ZpcFanValidation.TryHandleCliArgs(e.Args, out int zpcExitCode))
+                        throw new InvalidOperationException("Recognized diagnostic command has no handler.");
                     Shutdown(zpcExitCode);
                     return;
                 }
@@ -137,6 +142,12 @@ namespace PreySense.Frontend
             }
             catch (Exception ex)
             {
+                if (_diagnosticOnly)
+                {
+                    Console.Error.WriteLine(ex.Message);
+                    Shutdown(1);
+                    return;
+                }
                 ShowStartupFailure(ex);
                 Shutdown(1);
             }
