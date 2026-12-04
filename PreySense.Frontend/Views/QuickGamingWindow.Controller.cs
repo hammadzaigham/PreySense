@@ -54,10 +54,15 @@ public partial class QuickGamingWindow
         }
         if ((pressed & back) != 0)
             Close();
-        else if ((pressed & favorite) != 0 && Keyboard.FocusedElement is Button { DataContext: GameCardItem card })
+        else if ((pressed & favorite) != 0 && Keyboard.FocusedElement is DependencyObject favFocus && FindCardDataContext(favFocus) is { } card)
             ToggleFavorite(card);
-        else if ((pressed & confirm) != 0 && Keyboard.FocusedElement is Button { IsEnabled: true } button)
-            (new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke) as IInvokeProvider)?.Invoke();
+        else if ((pressed & confirm) != 0)
+        {
+            if (Keyboard.FocusedElement is Controls.PortraitGameCard { DataContext: GameCardItem launchCard })
+                TryLaunchCard(launchCard);
+            else if (Keyboard.FocusedElement is Button { IsEnabled: true } button)
+                (new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke) as IInvokeProvider)?.Invoke();
+        }
         else if ((pressed & up) != 0)
             MoveCardFocus(-1, 0);
         else if ((pressed & down) != 0)
@@ -90,7 +95,7 @@ public partial class QuickGamingWindow
         }
 
         int row = 0, column = 0;
-        if (Keyboard.FocusedElement is Button { DataContext: GameCardItem selected })
+        if (Keyboard.FocusedElement is DependencyObject focused && FindCardDataContext(focused) is { } selected)
         {
             for (int i = 0; i < GameRows.Items.Count; i++)
             {
@@ -121,11 +126,24 @@ public partial class QuickGamingWindow
             FindVisualChild<ItemsControl>(container) is { } cards &&
             cards.ItemContainerGenerator.ContainerFromIndex(column) is DependencyObject card)
         {
-            string prefix = favoriteButton ? "QuickGaming.Favorite." : "QuickGaming.Launch.";
-            FindVisualChild<Button>(card, button =>
-                System.Windows.Automation.AutomationProperties.GetAutomationId(button).StartsWith(prefix, StringComparison.Ordinal))?.Focus();
+            if (favoriteButton)
+            {
+                FindVisualChild<Button>(card, button =>
+                    System.Windows.Automation.AutomationProperties.GetAutomationId(button).StartsWith("QuickGaming.Favorite.", StringComparison.Ordinal))?.Focus();
+            }
+            else
+            {
+                FindVisualChild<Controls.PortraitGameCard>(card)?.Focus();
+            }
         }
     }
+
+    private static GameCardItem? FindCardDataContext(DependencyObject element) => element switch
+    {
+        Controls.PortraitGameCard { DataContext: GameCardItem card } => card,
+        FrameworkElement { DataContext: GameCardItem card } => card,
+        _ => null
+    };
 
     private static T? FindVisualChild<T>(DependencyObject root, Predicate<T>? match = null) where T : DependencyObject
     {

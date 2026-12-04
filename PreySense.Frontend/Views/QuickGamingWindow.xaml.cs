@@ -438,24 +438,36 @@ public partial class QuickGamingWindow : Window
             TryLaunchCard(card);
     }
 
+    private bool _isLaunching;
+
     private async void TryLaunchCard(GameCardItem card)
     {
-        using var scope = AutoHideScope.Enter();
-        var result = _launcher.Launch(card.Profile);
-        if (result.Success)
+        if (_isLaunching)
+            return;
+        _isLaunching = true;
+        try
         {
-            _lastFailedCard = null;
-            RetryButton.Visibility = Visibility.Collapsed;
-            UpdateStatusBarVisibility();
-            await _viewModel.NotifyGameLaunchedAsync(card.Profile, result);
-            if (!_closed)
-                Close();
+            using var scope = AutoHideScope.Enter();
+            var result = _launcher.Launch(card.Profile);
+            if (result.Success)
+            {
+                _lastFailedCard = null;
+                RetryButton.Visibility = Visibility.Collapsed;
+                UpdateStatusBarVisibility();
+                await _viewModel.NotifyGameLaunchedAsync(card.Profile, result);
+                if (!_closed)
+                    Close();
+            }
+            else
+            {
+                _lastFailedCard = card;
+                RetryButton.Visibility = Visibility.Visible;
+                ShowStatus(result.WasCancelled ? "Game_Launch_Cancelled" : "Could_not_launch_0", card.DisplayName);
+            }
         }
-        else
+        finally
         {
-            _lastFailedCard = card;
-            RetryButton.Visibility = Visibility.Visible;
-            ShowStatus(result.WasCancelled ? "Game_Launch_Cancelled" : "Could_not_launch_0", card.DisplayName);
+            _isLaunching = false;
         }
     }
 

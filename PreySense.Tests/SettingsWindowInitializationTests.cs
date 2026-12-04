@@ -632,11 +632,13 @@ public class SettingsWindowInitializationTests
             cpuBoostSwitch.IsChecked = false;
             gpuLimitsSwitch.IsChecked = false;
             window.UpdateLayout();
-            var card = (System.Windows.Controls.Border)window.FindName("TuningControls");
+            var card = (System.Windows.Controls.StackPanel)window.FindName("TuningControls");
+            var fanCard = (System.Windows.Controls.Border)window.FindName("FanControlCard");
             var fan = (System.Windows.Controls.RadioButton)window.FindName("FanAutoOption");
             var save = (System.Windows.Controls.Button)window.FindName("Save");
             Assert.IsNotNull(fan);
             Assert.AreEqual(card.ActualWidth, save.ActualWidth, 1);
+            Assert.AreEqual(fanCard.ActualWidth, save.ActualWidth, 1);
             CaptureQuickGaming(window, "QuickTuning");
 
             try

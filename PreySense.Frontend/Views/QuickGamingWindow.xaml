@@ -120,7 +120,14 @@
                                                                            ConfigureRequested="ConfigureGame"
                                                                            FavoriteRequested="ToggleFavorite_Click"
                                                                            Loaded="ArtworkLoaded" Unloaded="ArtworkUnloaded"
-                                                                           DataContextChanged="ArtworkDataChanged" IsVisibleChanged="ArtworkVisibilityChanged"/>
+                                                                           DataContextChanged="ArtworkDataChanged" IsVisibleChanged="ArtworkVisibilityChanged">
+                                                    <controls:PortraitGameCard.ContextMenu>
+                                                        <ContextMenu>
+                                                            <MenuItem Header="{loc:Translate Launch}" Click="LaunchGame"/>
+                                                            <MenuItem Header="{loc:Translate Configure}" Click="ConfigureGame"/>
+                                                        </ContextMenu>
+                                                    </controls:PortraitGameCard.ContextMenu>
+                                                </controls:PortraitGameCard>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
@@ -181,36 +188,45 @@
                         </StackPanel>
                     </Button>
                     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <Border x:Name="TuningControls" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
-                            <StackPanel>
+                        <StackPanel x:Name="TuningControls">
+                            <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8">
                                 <controls:SettingDropdownRow x:Name="ModeRow" Title="{loc:Translate Performance_Mode}" DropdownMinWidth="152"
+                                                             Margin="0"
                                                              SelectionChanged="ModeChanged" InputAutomationId="QuickGaming.Mode"/>
-                                <StackPanel x:Name="CpuBoostSection">
-                                    <controls:SettingSwitchRow x:Name="CpuBoostSwitch" Title="{loc:Translate CPU_Boost_Tuning}"
-                                                               Icon="{StaticResource Lucide.Rocket}"
-                                                               ToggleButton.Checked="CpuBoostSwitch_Changed"
-                                                               ToggleButton.Unchecked="CpuBoostSwitch_Changed"
-                                                               InputAutomationId="QuickGaming.CpuBoostSwitch"/>
-                                    <controls:SettingDropdownRow x:Name="BoostRow" Title="{loc:Translate CPU_Boost}" DropdownMinWidth="152"
-                                                                 services:Motion.Reveal="True"
-                                                                 Visibility="{Binding IsChecked, ElementName=CpuBoostSwitch, Converter={StaticResource BoolToVis}}"
-                                                                 SelectionChanged="BoostChanged" InputAutomationId="QuickGaming.Boost"/>
-                                </StackPanel>
-                                <StackPanel x:Name="CpuLimitsSection">
-                                    <controls:SettingSwitchRow x:Name="CpuLimitsSwitch" Title="{loc:Translate CPU_Power_Limits}"
-                                                               Icon="{StaticResource Lucide.Cpu}"
-                                                               ToggleButton.Checked="CpuLimitsSwitch_Changed"
-                                                               ToggleButton.Unchecked="CpuLimitsSwitch_Changed"
-                                                               InputAutomationId="QuickGaming.CpuLimitsSwitch"/>
-                                    <StackPanel services:Motion.Reveal="True"
-                                                Visibility="{Binding IsChecked, ElementName=CpuLimitsSwitch, Converter={StaticResource BoolToVis}}">
-                                        <controls:CpuPowerLimitSliderRow x:Name="Pl1Row" Title="{loc:Translate Sustained_Long_Power_PL1}"
-                                                                         InputAutomationId="QuickGaming.Pl1"/>
-                                        <controls:CpuPowerLimitSliderRow x:Name="Pl2Row" Title="{loc:Translate Burst_Peak_Power_PL2}"
-                                                                         InputAutomationId="QuickGaming.Pl2"/>
+                            </Border>
+                            <Border x:Name="CpuCard" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8">
+                                <StackPanel>
+                                    <StackPanel x:Name="CpuBoostSection">
+                                        <controls:SettingSwitchRow x:Name="CpuBoostSwitch" Title="{loc:Translate CPU_Boost_Tuning}"
+                                                                   Icon="{StaticResource Lucide.Rocket}"
+                                                                   ToggleButton.Checked="CpuBoostSwitch_Changed"
+                                                                   ToggleButton.Unchecked="CpuBoostSwitch_Changed"
+                                                                   InputAutomationId="QuickGaming.CpuBoostSwitch"/>
+                                        <controls:SettingDropdownRow x:Name="BoostRow" Title="{loc:Translate CPU_Boost}" DropdownMinWidth="152"
+                                                                     services:Motion.Reveal="True"
+                                                                     Visibility="{Binding IsChecked, ElementName=CpuBoostSwitch, Converter={StaticResource BoolToVis}}"
+                                                                     SelectionChanged="BoostChanged" InputAutomationId="QuickGaming.Boost"/>
+                                    </StackPanel>
+                                    <Border x:Name="CpuSectionsSeparator" Height="1" Background="{DynamicResource ControlBorderBrush}" Opacity="0.4" Margin="0,6,0,10"/>
+                                    <StackPanel x:Name="CpuLimitsSection">
+                                        <controls:SettingSwitchRow x:Name="CpuLimitsSwitch" Title="{loc:Translate CPU_Power_Limits}"
+                                                                   Icon="{StaticResource Lucide.Cpu}"
+                                                                   ToggleButton.Checked="CpuLimitsSwitch_Changed"
+                                                                   ToggleButton.Unchecked="CpuLimitsSwitch_Changed"
+                                                                   InputAutomationId="QuickGaming.CpuLimitsSwitch"/>
+                                        <StackPanel services:Motion.Reveal="True"
+                                                    Visibility="{Binding IsChecked, ElementName=CpuLimitsSwitch, Converter={StaticResource BoolToVis}}">
+                                            <controls:CpuPowerLimitSliderRow x:Name="Pl1Row" Title="{loc:Translate Sustained_Long_Power_PL1}"
+                                                                             InputAutomationId="QuickGaming.Pl1"/>
+                                            <controls:CpuPowerLimitSliderRow x:Name="Pl2Row" Title="{loc:Translate Burst_Peak_Power_PL2}"
+                                                                             Margin="0"
+                                                                             InputAutomationId="QuickGaming.Pl2"/>
+                                        </StackPanel>
                                     </StackPanel>
                                 </StackPanel>
-                                <StackPanel x:Name="GpuLimitsSection">
+                            </Border>
+                            <Border x:Name="GpuLimitsSection" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0,0,0,8">
+                                <StackPanel>
                                     <controls:SettingSwitchRow x:Name="GpuLimitsSwitch" Title="{loc:Translate GPU_Power_Limit}"
                                                                Icon="{StaticResource Lucide.CircuitBoard}"
                                                                ToggleButton.Checked="GpuLimitsSwitch_Changed"
@@ -221,12 +237,14 @@
                                         <controls:SettingSliderRow x:Name="GpuRow" Title="{loc:Translate GPU_Power_Limit}"
                                                                    Minimum="5" Maximum="175" TickFrequency="5" SmallChange="5" LargeChange="5"
                                                                    IsSnapToTickEnabled="True" SliderSnapStep="5" StepIncrement="5" ShowStepper="True"
-                                                                   AllowNumericInput="True" Unit="W"
+                                                                   AllowNumericInput="True" Unit="W" Margin="0"
                                                                    DraftValueChanged="GpuDraftChanged"
                                                                    ValueChanged="GpuChanged" InputAutomationId="QuickGaming.GpuPower"/>
                                     </StackPanel>
                                 </StackPanel>
-                                <StackPanel Margin="{StaticResource StandardRowMargin}">
+                            </Border>
+                            <Border x:Name="FanControlCard" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
+                                <StackPanel>
                                     <controls:SettingSwitchRow x:Name="FanOverrideSwitch" Title="{loc:Translate Fan_Control}"
                                                                Icon="{StaticResource Lucide.Fan}"
                                                                ToggleButton.Checked="FanOverrideSwitch_Changed"
@@ -241,8 +259,8 @@
                                         </UniformGrid>
                                     </StackPanel>
                                 </StackPanel>
-                            </StackPanel>
-                        </Border>
+                            </Border>
+                        </StackPanel>
                     </ScrollViewer>
                 </DockPanel>
             </Grid>

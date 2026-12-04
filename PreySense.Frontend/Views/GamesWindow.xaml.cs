@@ -527,16 +527,28 @@ public partial class GamesWindow : Window
             LaunchProfile(item.Profile, runAsAdminOverride: null);
     }
 
+    private bool _isLaunching;
+
     private async void LaunchProfile(GameProfile profile, bool? runAsAdminOverride)
     {
-        var result = _gameLauncher.Launch(profile, runAsAdminOverride);
-        if (result.Success)
+        if (_isLaunching)
+            return;
+        _isLaunching = true;
+        try
         {
-            UpdateStatusBanner(LocalizationService.Format("Launched_0", profile.DisplayName));
-            if (DataContext is MainViewModel vm)
-                await vm.NotifyGameLaunchedAsync(profile, result);
+            var result = _gameLauncher.Launch(profile, runAsAdminOverride);
+            if (result.Success)
+            {
+                UpdateStatusBanner(LocalizationService.Format("Launched_0", profile.DisplayName));
+                if (DataContext is MainViewModel vm)
+                    await vm.NotifyGameLaunchedAsync(profile, result);
+            }
+            else if (!result.WasCancelled)
+                UpdateStatusBanner(result.ErrorMessage ?? LocalizationService.Format("Could_not_launch_0", profile.DisplayName));
         }
-        else if (!result.WasCancelled)
-            UpdateStatusBanner(result.ErrorMessage ?? LocalizationService.Format("Could_not_launch_0", profile.DisplayName));
+        finally
+        {
+            _isLaunching = false;
+        }
     }
 }

@@ -7,6 +7,7 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Xml.Linq;
@@ -395,10 +396,50 @@ public class QuickGamingCardSyncTests
         var frame = shared.Descendants().Single(e => e.Name.LocalName == "GameArtworkFrame");
         Assert.AreEqual("True", (string?)frame.Attribute("IsPortrait"));
         Assert.AreEqual("165", (string?)shared.Root!.Attribute("MaxWidth"));
-        Assert.IsFalse(frame.Descendants().Any(e => e.Name.LocalName == "TextBlock"));
-        var launch = frame.Descendants().Single(e => (string?)e.Attribute("Click") == "LaunchClicked" && e.Attribute("Width") is not null);
-        Assert.IsTrue(launch.Ancestors().Any(e => (string?)e.Attribute("VerticalAlignment") == "Bottom"));
-        Assert.IsTrue(frame.Descendants().Any(e => (string?)e.Attribute("Property") == "services:Motion.SlideUpVisible"));
+        var titleBlock = frame.Descendants().Single(e => e.Name.LocalName == "TextBlock");
+        Assert.AreEqual("{Binding DisplayName}", (string?)titleBlock.Attribute("Text"));
+        Assert.IsFalse(frame.Descendants().Any(e => (string?)e.Attribute("Click") == "LaunchClicked" && e.Attribute("Width") is not null));
+        Assert.IsFalse(frame.Descendants().Any(e => (string?)e.Attribute("Property") == "services:Motion.SlideUpVisible"));
+        Assert.IsTrue(frame.Descendants().Any(e => (string?)e.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml")) == "ConfigureButton"));
+    }
+
+    [TestMethod]
+    public void PortraitGameCard_ConfigureAndFavoriteDoNotTriggerLaunch()
+    {
+        RunIsolatedSta(nameof(PortraitGameCard_ConfigureAndFavoriteDoNotTriggerLaunch), () =>
+        {
+            var card = new PortraitGameCard { AutomationPrefix = "Games" };
+            int launches = 0, configures = 0, favorites = 0;
+            card.LaunchRequested += (_, _) => launches++;
+            card.ConfigureRequested += (_, _) => configures++;
+            card.FavoriteRequested += (_, _) => favorites++;
+
+            var configureBtn = (Button)card.FindName("ConfigureButton");
+            var favoriteBtn = (Button)card.FindName("FavoriteButton");
+            var coverBtn = (Button)card.FindName("CoverButton");
+
+            configureBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, configureBtn));
+            Assert.AreEqual(1, configures);
+            Assert.AreEqual(0, launches);
+
+            favoriteBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, favoriteBtn));
+            Assert.AreEqual(1, favorites);
+            Assert.AreEqual(0, launches);
+
+            coverBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, coverBtn));
+            Assert.AreEqual(1, launches);
+        });
+    }
+
+    [TestMethod]
+    public void QuickGamingWindow_GameTuningUsesFourSeparateSectionCards()
+    {
+        string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+        var xaml = XDocument.Load(Path.Combine(root, "PreySense.Frontend", "Views", "QuickGamingWindow.xaml"));
+        var tuningPanel = xaml.Descendants().Single(e => (string?)e.Attribute(XName.Get("Name", "http://schemas.microsoft.com/winfx/2006/xaml")) == "TuningControls");
+        Assert.AreEqual("StackPanel", tuningPanel.Name.LocalName);
+        var cards = tuningPanel.Elements().Where(e => e.Name.LocalName == "Border").ToList();
+        Assert.HasCount(4, cards);
     }
 
     [TestMethod]
@@ -772,7 +813,7 @@ public class QuickGamingCardSyncTests
                 Assert.IsTrue(settings.IsVisible);
                 int expandedRows = GamesLibraryViewport.FitVisibleRows(libraryViewport.ActualHeight, libraryViewport.RowHeight);
                 Assert.IsInRange(1, fittedRows, expandedRows);
-                Assert.IsTrue(gamesWin.ActualHeight <= gamesWin.MaxHeight);
+                Assert.IsLessThanOrEqualTo(gamesWin.MaxHeight, gamesWin.ActualHeight);
                 AssertCompleteGameRows(gamesScroll, rowsControl, expandedRows * 5);
                 AssertWheelMovesOneRow(gamesScroll);
 

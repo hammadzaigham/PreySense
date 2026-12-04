@@ -71,7 +71,29 @@ public partial class PortraitGameCard : UserControl
         frame.Clip = clip;
     }
 
+    protected override void OnPreviewKeyDown(KeyEventArgs e)
+    {
+        base.OnPreviewKeyDown(e);
+        if (IsPreview || e.Handled)
+            return;
+
+        if (e.Key is Key.Enter or Key.Space &&
+            e.OriginalSource is not Button)
+        {
+            e.Handled = true;
+            LaunchRequested?.Invoke(this, new RoutedEventArgs(Button.ClickEvent, this));
+        }
+    }
+
     private void LaunchClicked(object sender, RoutedEventArgs e) => LaunchRequested?.Invoke(this, e);
-    private void ConfigureClicked(object sender, RoutedEventArgs e) => ConfigureRequested?.Invoke(this, e);
-    private void FavoriteClicked(object sender, RoutedEventArgs e) => FavoriteRequested?.Invoke(this, e);
+    private void ConfigureClicked(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        ConfigureRequested?.Invoke(this, e);
+    }
+    private void FavoriteClicked(object sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        FavoriteRequested?.Invoke(this, e);
+    }
 }
