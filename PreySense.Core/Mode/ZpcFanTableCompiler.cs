@@ -87,15 +87,16 @@ public static class ZpcFanTableCompiler
         if (!TryMatchExperimentalFactory(snapshot, out var factory, out failureReason))
             return false;
 
-        int cpuStage = snapshot.ActiveStage;
-        if (cpuStage is <= 0 or >= WritableStageCount || gpuStage is <= 0 or >= WritableStageCount)
+        if (snapshot.ActiveStage is < 0 or > byte.MaxValue || gpuStage is < 0 or > byte.MaxValue ||
+            !ZpcFanReference.TryDecodeFanStages((byte)snapshot.ActiveStage, (byte)gpuStage, out var stages) ||
+            stages.Cpu is 0 or WritableStageCount || stages.Gpu is 0 or WritableStageCount)
         {
             failureReason = $"ZPC experimental WMI estimates require observed CPU and GPU stages 1–{WritableStageCount - 1}.";
             return false;
         }
 
-        int cpuBase = factory.Stages[cpuStage].CpuTargetRpm;
-        int gpuBase = factory.Stages[gpuStage].GpuTargetRpm;
+        int cpuBase = factory.Stages[stages.Cpu].CpuTargetRpm;
+        int gpuBase = factory.Stages[stages.Gpu].GpuTargetRpm;
         if (requestedCpuRpm < cpuBase || requestedCpuRpm > factory.CpuCustomCeilingRpm ||
             requestedGpuRpm < gpuBase || requestedGpuRpm > factory.GpuCustomCeilingRpm)
         {
@@ -104,12 +105,12 @@ public static class ZpcFanTableCompiler
         }
 
         var targets = factory.ToFactoryFanTable("Turbo", snapshot.WmiMode, snapshot.VariantBit, snapshot.Fanm);
-        int cpuPercent = targets.EstimateBoostPercent(cpuStage, requestedCpuRpm);
-        int gpuPercent = targets.EstimateBoostPercent(gpuStage, requestedGpuRpm, gpu: true);
+        int cpuPercent = targets.EstimateBoostPercent(stages.Cpu, requestedCpuRpm);
+        int gpuPercent = targets.EstimateBoostPercent(stages.Gpu, requestedGpuRpm, gpu: true);
         target = new(
             cpuPercent, gpuPercent,
-            targets.EstimateCustomTargetRpm(cpuStage, cpuPercent),
-            targets.EstimateCustomTargetRpm(gpuStage, gpuPercent, gpu: true));
+            targets.EstimateCustomTargetRpm(stages.Cpu, cpuPercent),
+            targets.EstimateCustomTargetRpm(stages.Gpu, gpuPercent, gpu: true));
         return true;
     }
 
@@ -165,7 +166,7 @@ public static class ZpcFanTableCompiler
 
     /// <summary>
     /// Returns true only when <paramref name="profile"/> can be compiled faithfully into the offline
-    /// 11×11 ZPC table (Custom, Stepped, monotonic non-decreasing, 1..9 boundaries, matching CPU/GPU curves).
+    /// 11×11 ZPC table (Custom, Stepped, monotonic non-decreasing with up to nine boundaries per sensor).
     /// </summary>
     public static bool CanRepresentOffline(FanCurveProfile? profile, ZpcFanTable? baseline = null)
     {
@@ -178,31 +179,25 @@ public static class ZpcFanTableCompiler
 
         var cpu = profile.CpuPoints?.OrderBy(p => p.TempC).ToList() ?? [];
         var gpu = profile.GpuPoints?.OrderBy(p => p.TempC).ToList() ?? [];
-        if (cpu.Count == 0 || cpu.Count > EditablePointCapacity)
-            return false;
+        return ValidCurve(cpu) && (gpu.Count == 0 || ValidCurve(gpu));
 
-        for (int i = 0; i < cpu.Count; i++)
+        static bool ValidCurve(IReadOnlyList<FanControlPoint> points)
         {
-            if (cpu[i].TempC is < 1 or >= FactoryFanReference.DisabledTransitionCelsius)
+            if (points.Count is 0 or > EditablePointCapacity)
                 return false;
-            if (cpu[i].BoostPercent is < 0 or > 100)
-                return false;
-            if (i > 0 && (cpu[i].TempC <= cpu[i - 1].TempC || cpu[i].BoostPercent < cpu[i - 1].BoostPercent))
-                return false;
-        }
 
-        if (gpu.Count > 0)
-        {
-            if (gpu.Count != cpu.Count)
-                return false;
-            for (int i = 0; i < cpu.Count; i++)
+            for (int i = 0; i < points.Count; i++)
             {
-                if (cpu[i].TempC != gpu[i].TempC || cpu[i].BoostPercent != gpu[i].BoostPercent)
+                var point = points[i];
+                if (point.TempC is < 1 or >= FactoryFanReference.DisabledTransitionCelsius ||
+                    point.BoostPercent is < 0 or > 100 ||
+                    (i > 0 && (point.TempC <= points[i - 1].TempC ||
+                               point.BoostPercent < points[i - 1].BoostPercent)))
                     return false;
             }
-        }
 
-        return true;
+            return true;
+        }
     }
 
     /// <summary>
@@ -226,7 +221,7 @@ public static class ZpcFanTableCompiler
         }
         if (profile is null || !CanRepresentOffline(profile, baseline))
         {
-            failureReason = $"Profile must be Custom, Stepped, monotonic, and contain 1..{EditablePointCapacity} matching CPU/GPU points.";
+            failureReason = $"Profile must be Custom, Stepped, monotonic, and contain 1..{EditablePointCapacity} points per supplied sensor curve.";
             return false;
         }
         if (profile.HysteresisCelsius is < 0 or > FanCurveProfile.MaxHysteresisCelsius)
@@ -236,6 +231,8 @@ public static class ZpcFanTableCompiler
         }
 
         var cpu = profile.CpuPoints.OrderBy(p => p.TempC).ToList();
+        var gpu = profile.GpuPoints?.OrderBy(p => p.TempC).ToList();
+        var gpuCurve = gpu is { Count: > 0 } ? gpu : cpu;
         int hysteresis = profile.HysteresisCelsius;
         byte transitionCounter = profile.DecreaseDelaySeconds <= 0
             ? (byte)0xFF
@@ -248,50 +245,38 @@ public static class ZpcFanTableCompiler
         var stage0 = baseline.Stages[0];
         int leadCpu = ScalePercent(cpuMax, profile.LeadInCpuBoostPercent);
         int leadGpu = ScalePercent(gpuMax, profile.LeadInGpuBoostPercent);
-        int firstRise = Math.Clamp(cpu[0].TempC, 1, FactoryFanReference.DisabledTransitionCelsius - 1);
 
         WriteStage(buffer, 0,
             (byte)stage0.TransitionCounterRaw,
-            (byte)firstRise, (byte)stage0.CpuFallC,
-            (byte)firstRise, (byte)stage0.GpuFallC,
+            (byte)cpu[0].TempC, (byte)stage0.CpuFallC,
+            (byte)gpuCurve[0].TempC, (byte)stage0.GpuFallC,
             (ushort)leadCpu, (ushort)leadGpu,
             (byte)(stage0.FilterFlagRaw == 0 ? 0 : 1));
 
         int lastCpuRpm = leadCpu;
         int lastGpuRpm = leadGpu;
-        for (int i = 0; i < cpu.Count; i++)
+        int curveLength = Math.Max(cpu.Count, gpuCurve.Count);
+        for (int stage = 1; stage < WritableStageCount; stage++)
         {
-            int stage = i + 1;
-            int tempC = Math.Clamp(cpu[i].TempC, 1, FactoryFanReference.DisabledTransitionCelsius - 1);
-            int boost = Math.Clamp(cpu[i].BoostPercent, 0, 100);
+            int pointIndex = stage - 1;
+            if (pointIndex < cpu.Count)
+                lastCpuRpm = Math.Max(ScalePercent(cpuMax, cpu[pointIndex].BoostPercent), lastCpuRpm);
+            if (pointIndex < gpuCurve.Count)
+                lastGpuRpm = Math.Max(ScalePercent(gpuMax, gpuCurve[pointIndex].BoostPercent), lastGpuRpm);
 
-            int cpuRpm = Math.Clamp(Math.Max(ScalePercent(cpuMax, boost), lastCpuRpm), 0, cpuMax);
-            int gpuRpm = Math.Clamp(Math.Max(ScalePercent(gpuMax, boost), lastGpuRpm), 0, gpuMax);
-            lastCpuRpm = cpuRpm;
-            lastGpuRpm = gpuRpm;
-
-            int nextRise = i + 1 < cpu.Count
-                ? Math.Clamp(cpu[i + 1].TempC, 1, FactoryFanReference.DisabledTransitionCelsius - 1)
-                : FactoryFanReference.DisabledTransitionCelsius;
-            int fall = Math.Clamp(tempC - hysteresis, 0, tempC);
-            byte filterFlag = (byte)(baseline.Stages[stage].FilterFlagRaw == 0 ? 0 : 1);
-
-            WriteStage(buffer, stage, transitionCounter,
-                (byte)nextRise, (byte)fall,
-                (byte)nextRise, (byte)fall,
-                (ushort)cpuRpm, (ushort)gpuRpm,
-                filterFlag);
-        }
-
-        // Pad unused stages (cpu.Count + 1 .. 9) with disabled 127°C sentinels and last reachable RPM.
-        for (int stage = cpu.Count + 1; stage < WritableStageCount; stage++)
-        {
-            WriteStage(buffer, stage, 0xFF,
-                FactoryFanReference.DisabledTransitionCelsius, FactoryFanReference.DisabledTransitionCelsius,
-                FactoryFanReference.DisabledTransitionCelsius, FactoryFanReference.DisabledTransitionCelsius,
+            WriteStage(buffer, stage, stage <= curveLength ? transitionCounter : (byte)0xFF,
+                Rise(cpu, stage), Fall(cpu, pointIndex, hysteresis),
+                Rise(gpuCurve, stage), Fall(gpuCurve, pointIndex, hysteresis),
                 (ushort)lastCpuRpm, (ushort)lastGpuRpm,
-                filterFlag: 0);
+                stage <= curveLength ? (byte)baseline.Stages[stage].FilterFlagRaw : (byte)0);
         }
+
+        static byte Rise(IReadOnlyList<FanControlPoint> points, int index) =>
+            (byte)(index < points.Count ? points[index].TempC : FactoryFanReference.DisabledTransitionCelsius);
+
+        static byte Fall(IReadOnlyList<FanControlPoint> points, int index, int hysteresis) =>
+            (byte)(index < points.Count ? Math.Max(0, points[index].TempC - hysteresis)
+                : FactoryFanReference.DisabledTransitionCelsius);
 
         // Stage 10 (bytes 110..120) remains verbatim from baseline.
         if (!TryValidateCompiledTable(buffer, baseline, out failureReason))

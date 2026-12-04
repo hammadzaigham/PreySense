@@ -12,7 +12,22 @@ public static class ZpcFanReference
     public const int VerifiedTerminalCpuRpm = 6000;
     public const int VerifiedTerminalGpuRpm = 6100;
     public const ushort VariantSelectorAddress = 0x054E;
+    public const ushort CpuStageAddress = 0x0555;
+    public const ushort GpuStageAddress = 0x054F;
     public const string CapsuleSha256 = "7a563b8a69821cd8bf239fc31a4fd69e7ffbd09723158929d256827b626c56cd";
+
+    public readonly record struct FanStages(int Cpu, int Gpu);
+
+    /// <summary>Decode the ZPC CPU and GPU indices from the same coherent register sample.</summary>
+    public static bool TryDecodeFanStages(byte cpuRegister, byte gpuRegister, out FanStages stages)
+    {
+        stages = default;
+        if (cpuRegister >= StageCount || gpuRegister >= StageCount)
+            return false;
+
+        stages = new(cpuRegister, gpuRegister);
+        return true;
+    }
 
     public static bool Matches(FanReferenceIdentity? identity) =>
         identity?.Model?.Trim() is { } model &&

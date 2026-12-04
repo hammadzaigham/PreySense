@@ -584,6 +584,31 @@ public sealed class ZpcFanValidationTests
     }
 
     [TestMethod]
+    [DataRow(0x05, 0, 0, false, true, DisplayName = "Factory reloaded in original mode")]
+    [DataRow(0x04, 1, 0, false, false, DisplayName = "Different active mode")]
+    [DataRow(0x05, 0, 1, false, false, DisplayName = "Variant changed despite identical Turbo records")]
+    [DataRow(0x05, 0, 0, true, false, DisplayName = "Unknown table mutation")]
+    public void RecoveryDoesNotWriteOverReloadedOrUnrecognizedTable(
+        int wmiMode, int fanm, int variant, bool unknownMutation, bool expectedRestored)
+    {
+        byte[] baseline = GetTurboBaseline132(0);
+        Assert.IsTrue(ZpcFanProbeTransaction.TryPlanTurboCpuResponseProbe(
+            baseline, 0x05, 0, 0, activeStage: 4, out var plan, out string error), error);
+        Assert.IsNotNull(plan);
+
+        byte[] live = baseline.ToArray();
+        if (unknownMutation)
+            live[^1] ^= 1;
+
+        bool restored = ZpcFanProbeTransaction.Restore(
+            () => new((byte)wmiMode, (byte)fanm, variant, 4, live),
+            (_, _, _, _) => throw new AssertFailedException("Recovery must leave a reloaded or foreign table untouched."),
+            plan);
+
+        Assert.AreEqual(expectedRestored, restored);
+    }
+
+    [TestMethod]
     public void RunPhase2_ExceptionAfterSecondByteLands_RecoversInStrictReverseOrder()
     {
         byte[] ecTable = GetTurboBaseline132(variantBit: 1);

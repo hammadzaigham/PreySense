@@ -250,6 +250,46 @@ public sealed class NativeFanArchitectureAndZpcTests
     }
 
     [TestMethod]
+    public void ZpcFanReference_DecodesSeparateCpuAndGpuStageRegisters()
+    {
+        Assert.IsTrue(ZpcFanReference.TryDecodeFanStages(3, 7, out var stages));
+        Assert.AreEqual(new ZpcFanReference.FanStages(3, 7), stages);
+        Assert.IsTrue(ZpcFanReference.TryDecodeFanStages(0, 10, out _));
+        Assert.IsFalse(ZpcFanReference.TryDecodeFanStages(11, 0, out _));
+        Assert.IsFalse(ZpcFanReference.TryDecodeFanStages(0, 255, out _));
+    }
+
+    [TestMethod]
+    public void ZpcFanTableCompiler_EncodesSeparateCpuAndGpuBoundariesAndTargets()
+    {
+        var baseline = ZpcFanReference.GetFactoryTable(0, 0);
+        var profile = new FanCurveProfile
+        {
+            ControlMode = FanControlMode.Custom,
+            InterpolationMode = FanCurveInterpolationMode.Stepped,
+            HysteresisCelsius = 4,
+            CpuPoints =
+            [
+                new FanControlPoint { TempC = 58, BoostPercent = 35 },
+                new FanControlPoint { TempC = 72, BoostPercent = 60 }
+            ],
+            GpuPoints = [new FanControlPoint { TempC = 52, BoostPercent = 40 }]
+        };
+
+        Assert.IsTrue(ZpcFanTableCompiler.TryCompile(profile, baseline, out var bytes, out var reason), reason);
+        var compiled = ZpcFanReference.DecodeTable(bytes);
+        Assert.AreEqual(58, compiled.Stages[0].CpuRiseC);
+        Assert.AreEqual(52, compiled.Stages[0].GpuRiseC);
+        Assert.AreEqual(72, compiled.Stages[1].CpuRiseC);
+        Assert.AreEqual(127, compiled.Stages[1].GpuRiseC);
+        Assert.AreEqual(54, compiled.Stages[1].CpuFallC);
+        Assert.AreEqual(48, compiled.Stages[1].GpuFallC);
+        Assert.AreEqual(3600, compiled.Stages[2].CpuTargetRpm);
+        Assert.AreEqual(2440, compiled.Stages[2].GpuTargetRpm);
+        Assert.AreEqual(baseline.Stages[10], compiled.Stages[10]);
+    }
+
+    [TestMethod]
     public void ZpcExperimentalCandidate_ChangesOnlyRpmWordsAndPreservesTrailingBytes()
     {
         byte[] baseline = ZpcFanTableCompiler.EncodeTable(ZpcFanReference.GetFactoryTable(0, 1), padToSnapshot132: true);
