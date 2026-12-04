@@ -25,9 +25,9 @@ public sealed class GpuPowerCap
 
     public static GpuPowerCap Find() => Instance;
 
-    public GpuPowerCapState Read()
+    public GpuPowerCapState Read(bool allowWake = false)
     {
-        using var transport = new NativeRuntimeTransport(authorizedExperiment: true);
+        using var transport = new NativeRuntimeTransport(authorizedExperiment: true, allowWake: allowWake);
         using var timeout = new CancellationTokenSource(OperationTimeout);
         return ToState(transport.ReadAsync(null, timeout.Token).GetAwaiter().GetResult(), managedCap: false);
     }
@@ -43,9 +43,9 @@ public sealed class GpuPowerCap
         return Math.Clamp(watts, lo, hi);
     }
 
-    public GpuPowerCapState Apply(int watts, Action<GpuPowerCapState>? onLimitsRead = null, GpuPowerCapState? owned = null)
+    public GpuPowerCapState Apply(int watts, Action<GpuPowerCapState>? onLimitsRead = null, GpuPowerCapState? owned = null, bool allowWake = false)
     {
-        using var transport = new NativeRuntimeTransport(authorizedExperiment: true);
+        using var transport = new NativeRuntimeTransport(authorizedExperiment: true, allowWake: allowWake);
         using var timeout = new CancellationTokenSource(OperationTimeout);
         var client = CreateClient(transport);
         var state = ToState(transport.ReadAsync(null, timeout.Token).GetAwaiter().GetResult(), managedCap: false);
@@ -59,10 +59,10 @@ public sealed class GpuPowerCap
         return ToState(result.Observation, managedCap: true);
     }
 
-    public void Release(GpuPowerCapState? owned = null)
+    public void Release(GpuPowerCapState? owned = null, bool allowWake = false)
     {
         _ = owned;
-        using var transport = new NativeRuntimeTransport(authorizedExperiment: true);
+        using var transport = new NativeRuntimeTransport(authorizedExperiment: true, allowWake: allowWake);
         using var timeout = new CancellationTokenSource(OperationTimeout);
         var client = CreateClient(transport);
         var state = ToState(transport.ReadAsync(null, timeout.Token).GetAwaiter().GetResult(), managedCap: false);

@@ -10,15 +10,18 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
     private readonly ReadOnlyReader reader = new();
     private bool disposed;
     private readonly bool authorizedExperiment;
-    public NativeRuntimeTransport(bool authorizedExperiment = false)
+    private readonly bool allowWake;
+
+    public NativeRuntimeTransport(bool authorizedExperiment = false, bool allowWake = false)
     {
         this.authorizedExperiment = authorizedExperiment;
+        this.allowWake = allowWake;
     }
 
     private async Task<PowerSnapshot> ReadSingleGpuAsync(string? identity, CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        var rows = await reader.ReadAsync(token);
+        var rows = await reader.ReadAsync(token, allowWake);
         var matches = rows.Where(row => row.Binding.Readable &&
             (identity == null || row.Binding.Physical?.InstanceHash == identity)).ToArray();
         if (matches.Length != 1)
@@ -105,7 +108,7 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
     public async Task WriteCapabilityReportAsync(Stream destination, CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        var rows = await reader.ReadAsync(token);
+        var rows = await reader.ReadAsync(token, allowWake);
         var bound = rows.Where(row => row.Binding.Readable).ToArray();
         PcfTelemetryReadout? pcf = null;
         bool? setInterfacePresent = null;
@@ -331,7 +334,7 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
         ObjectDisposedException.ThrowIf(disposed, this);
         if (!authorizedExperiment)
             throw new InvalidOperationException("Live PCF Runtime SET has not been authorized.");
-        var rows = await reader.ReadAsync(token);
+        var rows = await reader.ReadAsync(token, allowWake);
         var bound = rows.Single(row => row.Binding.Readable && row.Binding.Physical?.InstanceHash == identity);
         if (!HasOperatingRange(bound) || bound.ActiveMax is not decimal max ||
             bound.AdditionalMetrics?.GetValueOrDefault("PowerMinimumWatts") is not decimal minimum ||
@@ -347,7 +350,7 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
         ObjectDisposedException.ThrowIf(disposed, this);
         if (!authorizedExperiment)
             throw new InvalidOperationException("Live PCF Runtime clear has not been authorized.");
-        var rows = await reader.ReadAsync(token);
+        var rows = await reader.ReadAsync(token, allowWake);
         var bound = rows.Single(row => row.Binding.Readable && row.Binding.Physical?.InstanceHash == identity);
         token.ThrowIfCancellationRequested();
         using var native = new WindowsRawRmSession(new(bound.Binding.Physical!.Bdf, bound.Binding.Physical.DriverBinding ?? ""));

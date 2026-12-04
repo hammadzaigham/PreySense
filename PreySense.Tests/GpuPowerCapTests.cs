@@ -17,6 +17,15 @@ namespace PreySense.Tests;
 public class GpuPowerCapTests
 {
     [TestMethod]
+    public void SleepingGpuCanBeQueriedOnlyWhenWakeIsAllowed()
+    {
+        Assert.IsFalse(NativeGpuMetrics.CanQueryAdapter(4, allowWake: false));
+        Assert.IsFalse(NativeGpuMetrics.CanQueryAdapter(null, allowWake: false));
+        Assert.IsTrue(NativeGpuMetrics.CanQueryAdapter(1, allowWake: false));
+        Assert.IsTrue(NativeGpuMetrics.CanQueryAdapter(4, allowWake: true));
+    }
+
+    [TestMethod]
     public void PcfBank5DiscoverySurvivesMissingLegacyQueries()
     {
         var reads = new List<string>();

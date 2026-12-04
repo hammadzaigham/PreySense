@@ -69,15 +69,17 @@ public static class NativeGpuMetrics {
  static decimal? Metric(IntPtr gpu,UIntGet get,decimal scale=1){try{return get(gpu,out uint v)==0?v/scale:null;}catch{return null;}}
  static T? Read<T>(Func<T?> query) where T:struct {try{return query();}catch{return null;}}
  static string Text(Func<StringBuilder,int> get){try{var s=new StringBuilder(128);return get(s)==0?s.ToString():"N/A";}catch{return "N/A";}}
- public static IReadOnlyList<PowerSnapshot> ReadBatch(CancellationToken token) {
+ internal static bool CanQueryAdapter(int? powerState, bool allowWake) => powerState == 1 || allowWake;
+
+ public static IReadOnlyList<PowerSnapshot> ReadBatch(CancellationToken token, bool allowWake = false) {
   lock(Gate){token.ThrowIfCancellationRequested();var physical=WindowsAdapters.Read();var rows=new List<PowerSnapshot>();bool ml=initializedMl;PhysicalGPU[] devices=[];
    try {
-    if(physical.Any(p=>p.PowerState==1)){
+    if(physical.Any(p=>CanQueryAdapter(p.PowerState, allowWake))){
      try{_=Shim.Value;if(!initializedApi){NVIDIA.Initialize();initializedApi=true;}devices=PhysicalGPU.GetPhysicalGPUs();}catch(Exception ex){System.Diagnostics.Debug.WriteLine($"NativeGpuMetrics NVAPI init/enum failed: {ex.Message}");}
      try{if(!initializedMl)initializedMl=nvmlInit_v2()==0;ml=initializedMl;}catch(Exception ex){System.Diagnostics.Debug.WriteLine($"NativeGpuMetrics NVML init failed: {ex.Message}");}
     }
     string driver=ml?Text(s=>nvmlSystemGetDriverVersion(s,128)):"N/A";
-    foreach(var p in physical){token.ThrowIfCancellationRequested();if(p.PowerState!=1){rows.Add(new(DateTimeOffset.Now,p.Name,driver,"N/A",p.Identity.Bdf,p.Identity.Subsystem??"N/A",null,null,null,null,new(false,false,"GPU is asleep or Windows power state is unavailable; sensor queries skipped.",p.Identity,null),"Windows CM_POWER_DATA checked before initializing NVIDIA APIs."));continue;}
+    foreach(var p in physical){token.ThrowIfCancellationRequested();if(!CanQueryAdapter(p.PowerState, allowWake)){rows.Add(new(DateTimeOffset.Now,p.Name,driver,"N/A",p.Identity.Bdf,p.Identity.Subsystem??"N/A",null,null,null,null,new(false,false,"GPU is asleep or Windows power state is unavailable; sensor queries skipped.",p.Identity,null),"Windows CM_POWER_DATA checked before initializing NVIDIA APIs."));continue;}
      IntPtr gpu=IntPtr.Zero;PciInfo pci=default;bool linked=false;try{linked=ml&&!string.IsNullOrEmpty(p.Identity.Bdf)&&nvmlDeviceGetHandleByPciBusId_v2(p.Identity.Bdf,out gpu)==0&&nvmlDeviceGetPciInfo_v3(gpu,out pci)==0&&IdentityBinding.NormalizeBdf(pci.BusId)==IdentityBinding.NormalizeBdf(p.Identity.Bdf);}catch{}
      var candidates=devices.Where(d=>{try{return GPUApi.GetBusId(d.Handle)==pci.Bus&&(GPUApiExtensions.GetPCIIdentifiersDevice(d)==p.Identity.Device);}catch{return false;}}).ToArray();
      // NVAPI does not expose a complete domain/function tuple here: require a unique bus/device candidate.

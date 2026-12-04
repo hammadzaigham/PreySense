@@ -12,7 +12,7 @@ namespace PreySense.Frontend.ViewModels;
 public partial class MainViewModel
 {
     internal readonly record struct DriverTuningRequest(byte Mode, int Pl1, int Pl2, int Tau,
-        bool ApplyCpuLimits = true, bool RestoreMsrToStaticFloor = false, int? GpuPowerCapWatts = null, bool ManageGpuPowerCap = false);
+        bool ApplyCpuLimits = true, bool RestoreMsrToStaticFloor = false, int? GpuPowerCapWatts = null, bool ManageGpuPowerCap = false, bool AllowGpuWake = false);
     internal readonly record struct DriverTuningResult(bool Success, string Status);
     // Allows regression tests to exercise the same automatic/manual orchestration without hardware writes.
     internal Func<DriverTuningRequest, DriverTuningResult>? DriverTuningExecutor { get; set; }
@@ -246,7 +246,7 @@ public partial class MainViewModel
                 return false;
             }
             var applied = await Task.Run(() => ExecuteRequestedTuning(new(mode, pl1, pl2, tau,
-                applyCpuLimits, restoreMsrToStaticFloor, gpuPowerCapWatts, manageGpuPowerCap)));
+                applyCpuLimits, restoreMsrToStaticFloor, gpuPowerCapWatts, manageGpuPowerCap, AllowGpuWake: !IsGpuIgpuOnlyActive)));
             if (!applied.Success) throw new InvalidOperationException(applied.Status);
             ActivePowerMode = await Task.Run(() => _hw.CurrentPowerMode);
             UpdateModeName(ActivePowerMode);

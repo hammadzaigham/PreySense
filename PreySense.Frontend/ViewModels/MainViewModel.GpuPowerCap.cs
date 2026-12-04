@@ -87,9 +87,10 @@ public partial class MainViewModel
     {
         try
         {
+            bool allowWake = !IsGpuIgpuOnlyActive;
             var state = await Task.Run(() =>
             {
-                try { return GpuPowerCap.Find().Read(); }
+                try { return GpuPowerCap.Find().Read(allowWake); }
                 catch (Exception ex) { AppLogger.Log($"[GPU Power Cap] {ex.Message}"); return null; }
             });
             if (_disposed) return;
@@ -152,9 +153,9 @@ public partial class MainViewModel
 
     internal bool HasActiveGpuPowerCap => _ownedGpuPowerCap is not null || GpuPowerCapState?.CapMilliwatts is > 0;
 
-    private void ApplyModeGpuPowerCap(int? watts) => ApplyModeGpuPowerCap(watts, ActivePowerMode);
+    private void ApplyModeGpuPowerCap(int? watts, bool allowWake) => ApplyModeGpuPowerCap(watts, ActivePowerMode, allowWake);
 
-    private void ApplyModeGpuPowerCap(int? watts, byte mode)
+    private void ApplyModeGpuPowerCap(int? watts, byte mode, bool allowWake)
     {
         if (watts is null && !HasActiveGpuPowerCap) return;
         if (!CanApplyGpuPowerLimitForPowerSource(_currentPowerSource, mode))
@@ -187,14 +188,14 @@ public partial class MainViewModel
         var controller = GpuPowerCap.Find();
         if (watts is int target)
         {
-            _ownedGpuPowerCap = controller.Apply(target, PublishGpuPowerCapRange, _ownedGpuPowerCap);
+            _ownedGpuPowerCap = controller.Apply(target, PublishGpuPowerCapRange, _ownedGpuPowerCap, allowWake);
             PublishGpuPowerCapRange(_ownedGpuPowerCap);
         }
         else
         {
-            controller.Release(_ownedGpuPowerCap);
+            controller.Release(_ownedGpuPowerCap, allowWake);
             _ownedGpuPowerCap = null;
-            try { PublishGpuPowerCapRange(controller.Read()); }
+            try { PublishGpuPowerCapRange(controller.Read(allowWake)); }
             catch (Exception ex) { AppLogger.Log($"[GPU Power Cap] {ex.Message}"); }
         }
     }

@@ -7,7 +7,7 @@ public partial class MainViewModel
         if (request.ManageGpuPowerCap && (request.GpuPowerCapWatts.HasValue || HasActiveGpuPowerCap))
         {
             if (request.GpuPowerCapWatts.HasValue || _hw.CurrentPowerMode == request.Mode)
-                ApplyModeGpuPowerCap(request.GpuPowerCapWatts);
+                ApplyModeGpuPowerCap(request.GpuPowerCapWatts, request.AllowGpuWake);
         }
         bool hasDriverWrites = request.ApplyCpuLimits;
         if (!hasDriverWrites)
