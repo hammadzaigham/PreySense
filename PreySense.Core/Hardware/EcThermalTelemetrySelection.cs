@@ -27,6 +27,30 @@ public static class EcThermalTelemetrySelection
     }
 
     /// <summary>
+    /// Resolves whether a temperature-only GPU telemetry request can be satisfied directly from a
+    /// firmware-qualified EC thermal snapshot without treating <c>VGAF=false</c> alone as
+    /// <c>ConfirmedAsleep</c>. Returns <c>false</c> when the caller must fall back to passive
+    /// Windows <c>CM_POWER_DATA</c> and native NVIDIA metrics.
+    /// </summary>
+    public static bool TrySelectQualifiedEcGpuTemperature(
+        bool ecGpuTempQualified,
+        bool gpuTemperatureOnly,
+        EcThermalTelemetry? ec,
+        out int gpuTempC)
+    {
+        if (ecGpuTempQualified &&
+            gpuTemperatureOnly &&
+            ec is { DgpuActive: true, GpuTempC: int gtmp and > 0 })
+        {
+            gpuTempC = gtmp;
+            return true;
+        }
+
+        gpuTempC = 0;
+        return false;
+    }
+
+    /// <summary>
     /// Resolve CPU/GPU fan RPMs from a coherent EC snapshot, calling <paramref name="wmiFallback"/>
     /// only for channels that remain missing. Returns whether any EC channel was used and whether
     /// WMI was invoked.

@@ -1,0 +1,360 @@
+{
+  "total_inputs": 11,
+  "unique_ec_count": 11,
+  "ec_images": [
+    {
+      "ec_sha256": "8152e02dd2bb046ae363431f56ca82481cb6b78aa1646579d2dedcfee809ef11",
+      "family": "Quanta-ITE-IT5570",
+      "container": "ITE-EC-V",
+      "size_bytes": 159744,
+      "head_hex": "020100022800222200ffff022880ffff",
+      "markers": [
+        "ZBJ-KQ  $1.08 $2025/12/29$01$"
+      ],
+      "decoded_layout": "12x11",
+      "quanta_dptr_counts": {
+        "0x016f_loaded_slot": 1,
+        "0x0549_efn1_cpu_pct": 3,
+        "0x054a_efn2_gpu_pct": 3,
+        "0x054e_esid_vgaf_edts": 24,
+        "0x0554_fanm": 10,
+        "0x0558_ctmp": 16,
+        "0x0559_gtmp": 15,
+        "0x055c_cpuf": 9,
+        "0x056a_gpuf": 9,
+        "0x0563_max_ovr_odst": 40,
+        "0x0564_custom_flags_usbc": 28,
+        "0x056d_actp": 9,
+        "0x05de_charger_staging": 4,
+        "0x0a07_odm_0a07": 81,
+        "0x0af0_cached_mode": 3,
+        "0x0b4d_eubc_inlet": 68
+      },
+      "compal_dptr_counts": {},
+      "sources": [
+        {
+          "label": "PHN16S-71-ZBJ-KQ",
+          "file": "BIOS_V1.26.fd",
+          "offset": "0x1e6b50"
+        }
+      ]
+    },
+    {
+      "ec_sha256": "f87fdb1f2fe8593817b71fa0d6fbae25ffc716df9711e9dc99b479f737d0c1eb",
+      "family": "Quanta-ITE-IT5570",
+      "container": "ITE-EC-V",
+      "size_bytes": 159744,
+      "head_hex": "020100022800222200ffff022880ffff",
+      "markers": [
+        "ZPC     $1.05 $2025/06/11$0"
+      ],
+      "decoded_layout": "11x11",
+      "quanta_dptr_counts": {
+        "0x016f_loaded_slot": 1,
+        "0x0549_efn1_cpu_pct": 3,
+        "0x054a_efn2_gpu_pct": 3,
+        "0x054e_esid_vgaf_edts": 12,
+        "0x0554_fanm": 10,
+        "0x0558_ctmp": 14,
+        "0x0559_gtmp": 18,
+        "0x055c_cpuf": 9,
+        "0x056a_gpuf": 9,
+        "0x0563_max_ovr_odst": 40,
+        "0x0564_custom_flags_usbc": 28,
+        "0x056d_actp": 9,
+        "0x05de_charger_staging": 2,
+        "0x0a07_odm_0a07": 80,
+        "0x0af0_cached_mode": 3,
+        "0x0b4d_eubc_inlet": 76
+      },
+      "compal_dptr_counts": {},
+      "sources": [
+        {
+          "label": "PH16-73-ZPC",
+          "file": "BIOS_V1.53.fd",
+          "offset": "0x1e7e30"
+        }
+      ]
+    },
+    {
+      "ec_sha256": "266dca8621ac14f85efab40c01d38165237ae10f641f19df802d1510f9812c95",
+      "family": "Quanta-ITE-IT5570",
+      "container": "ITE-EC-V",
+      "size_bytes": 159744,
+      "head_hex": "020100022800222200ffff022880ffff",
+      "markers": [
+        "ZGRJ    $1.05 $2023/04/25$01"
+      ],
+      "decoded_layout": "11x10",
+      "quanta_dptr_counts": {
+        "0x016f_loaded_slot": 1,
+        "0x0549_efn1_cpu_pct": 1,
+        "0x054a_efn2_gpu_pct": 0,
+        "0x054e_esid_vgaf_edts": 13,
+        "0x0554_fanm": 3,
+        "0x0558_ctmp": 12,
+        "0x0559_gtmp": 9,
+        "0x055c_cpuf": 5,
+        "0x056a_gpuf": 5,
+        "0x0563_max_ovr_odst": 34,
+        "0x0564_custom_flags_usbc": 26,
+        "0x056d_actp": 9,
+        "0x05de_charger_staging": 2,
+        "0x0a07_odm_0a07": 58,
+        "0x0af0_cached_mode": 0,
+        "0x0b4d_eubc_inlet": 0
+      },
+      "compal_dptr_counts": {},
+      "sources": [
+        {
+          "label": "PHN16-71-ZGRJ",
+          "file": "BIOS_1.20.fd",
+          "offset": "0x1e77b0"
+        }
+      ]
+    },
+    {
+      "ec_sha256": "b2c8068152176da9a2947435802116debf03419749b31e6b2a35dca6bdf33c9d",
+      "family": "Compal-8051",
+      "container": "$_IFLASH_EC_IMG_",
+      "size_bytes": 163840,
+      "head_hex": "020f2790102de04408f0e490102af090",
+      "markers": [
+        "JH63T",
+        "JH83T"
+      ],
+      "decoded_layout": null,
+      "quanta_dptr_counts": {},
+      "compal_dptr_counts": {
+        "0x1028_compal_lpc_1028": 45,
+        "0x102b_compal_ec_102b": 36,
+        "0x102d_compal_ec_102d": 42,
+        "0x1427_compal_fan_1427": 21,
+        "0x1429_compal_fan_1429": 11,
+        "0xf201_compal_xram_f201": 31,
+        "0xf63c_compal_xram_f63c": 178,
+        "0xf6c1_ene_xram_f6c1": 0
+      },
+      "sources": [
+        {
+          "label": "PHN16-72",
+          "file": "1-abobios.bin",
+          "offset": "0x21f6150"
+        }
+      ]
+    },
+    {
+      "ec_sha256": "717924ff9ef7998ad9a91ef2cca75657c5de73591a59109e42a14b4a14992958",
+      "family": "Compal-8051",
+      "container": "$_IFLASH_EC_IMG_",
+      "size_bytes": 163840,
+      "head_hex": "020f2790102de04408f0e490102af090",
+      "markers": [
+        "JH6FH"
+      ],
+      "decoded_layout": null,
+      "quanta_dptr_counts": {},
+      "compal_dptr_counts": {
+        "0x1028_compal_lpc_1028": 45,
+        "0x102b_compal_ec_102b": 36,
+        "0x102d_compal_ec_102d": 42,
+        "0x1427_compal_fan_1427": 21,
+        "0x1429_compal_fan_1429": 11,
+        "0xf201_compal_xram_f201": 31,
+        "0xf63c_compal_xram_f63c": 168,
+        "0xf6c1_ene_xram_f6c1": 0
+      },
+      "sources": [
+        {
+          "label": "ANV16-41",
+          "file": "1-abobios.bin",
+          "offset": "0x21f56f0"
+        }
+      ]
+    },
+    {
+      "ec_sha256": "0bd32a6efbde88e775e50c48f08e1f17584b10ada9712833fd221d9fa033693b",
+      "family": "Quanta-ITE-IT5570",
+      "container": "ITE-EC-V",
+      "size_bytes": 159744,
+      "head_hex": "0200700203cf22025850220203d00258",
+      "markers": [
+        "Acer Covini CFLH Non-DSx"
+      ],
+      "decoded_layout": null,
+      "quanta_dptr_counts": {
+        "0x016f_loaded_slot": 0,
+        "0x0549_efn1_cpu_pct": 0,
+        "0x054a_efn2_gpu_pct": 0,
+        "0x054e_esid_vgaf_edts": 2,
+        "0x0554_fanm": 6,
+        "0x0558_ctmp": 6,
+        "0x0559_gtmp": 1,
+        "0x055c_cpuf": 10,
+        "0x056a_gpuf": 15,
+        "0x0563_max_ovr_odst": 0,
+        "0x0564_custom_flags_usbc": 2,
+        "0x056d_actp": 1,
+        "0x05de_charger_staging": 1,
+        "0x0a07_odm_0a07": 13,
+        "0x0af0_cached_mode": 6,
+        "0x0b4d_eubc_inlet": 0
+      },
+      "compal_dptr_counts": {},
+      "sources": [
+        {
+          "label": "PH315-52",
+          "file": "5-Covini112.fd",
+          "offset": "0x68a4b0"
+        }
+      ]
+    },
+    {
+      "ec_sha256": "708f866e6070bc8ac5aa0ce82212cf6f210b0f9e5770f29911dcbdff6128c956",
+      "family": "ENE-Haru-8051",
+      "container": "$_IFLASH_EC_IMG_",
+      "size_bytes": 131072,
+      "head_hex": "800e120020131114454e452048617275",
+      "markers": [
+        "ENE Haru\u0010$T\u0001p\u001e\u000f`\f\u0014\u000e"
+      ],
+      "decoded_layout": null,
+      "quanta_dptr_counts": {},
+      "compal_dptr_counts": {
+        "0x1028_compal_lpc_1028": 24,
+        "0x102b_compal_ec_102b": 24,
+        "0x102d_compal_ec_102d": 31,
+        "0x1427_compal_fan_1427": 16,
+        "0x1429_compal_fan_1429": 16,
+        "0xf201_compal_xram_f201": 7,
+        "0xf63c_compal_xram_f63c": 1,
+        "0xf6c1_ene_xram_f6c1": 176
+      },
+      "sources": [
+        {
+          "label": "PH315-53-FH53M",
+          "file": "5-FH53Mx64.fd",
+          "offset": "0x113fc90"
+        }
+      ]
+    },
+    {
+      "ec_sha256": "38e3e63a485db008fa5b5d58e6e100a56a013f6c92b01febcdec73ebac51fe18",
+      "family": "ENE-Haru-8051",
+      "container": "$_IFLASH_EC_IMG_",
+      "size_bytes": 131072,
+      "head_hex": "800e120020131114454e452048617275",
+      "markers": [
+        "ENE Haru\u0010$T\u0001p\u001e\u000f`\f\u0014\u000e"
+      ],
+      "decoded_layout": null,
+      "quanta_dptr_counts": {},
+      "compal_dptr_counts": {
+        "0x1028_compal_lpc_1028": 24,
+        "0x102b_compal_ec_102b": 24,
+        "0x102d_compal_ec_102d": 31,
+        "0x1427_compal_fan_1427": 16,
+        "0x1429_compal_fan_1429": 16,
+        "0xf201_compal_xram_f201": 7,
+        "0xf63c_compal_xram_f63c": 1,
+        "0xf6c1_ene_xram_f6c1": 174
+      },
+      "sources": [
+        {
+          "label": "PH315-53-GH53M",
+          "file": "6-GH53Mx64.fd",
+          "offset": "0x113fc70"
+        }
+      ]
+    },
+    {
+      "ec_sha256": "ace62f4f7f9ae55605e0fef79ccc0e90920c7038394efca08f81e6ce247497b2",
+      "family": "Compal-8051",
+      "container": "$_IFLASH_EC_IMG_",
+      "size_bytes": 915,
+      "head_hex": "020f3e90102de04408f0e490102af090",
+      "markers": [],
+      "decoded_layout": null,
+      "quanta_dptr_counts": {},
+      "compal_dptr_counts": {
+        "0x1028_compal_lpc_1028": 9,
+        "0x102b_compal_ec_102b": 9,
+        "0x102d_compal_ec_102d": 2,
+        "0x1427_compal_fan_1427": 0,
+        "0x1429_compal_fan_1429": 0,
+        "0xf201_compal_xram_f201": 0,
+        "0xf63c_compal_xram_f63c": 0,
+        "0xf6c1_ene_xram_f6c1": 0
+      },
+      "sources": [
+        {
+          "label": "PH315-54-NoPD",
+          "file": "5-GH5XGx64_NoPD.fd",
+          "offset": "0x113ffd0"
+        }
+      ]
+    },
+    {
+      "ec_sha256": "ff9191301a28da6cf06d9e578369aeba904b4ced2e744aaa5263fe9412d583e4",
+      "family": "Compal-8051",
+      "container": "$_IFLASH_EC_IMG_",
+      "size_bytes": 131072,
+      "head_hex": "020f3e90102de04408f0e490102af090",
+      "markers": [
+        "GH53G",
+        "GH57G",
+        "GH73G"
+      ],
+      "decoded_layout": null,
+      "quanta_dptr_counts": {},
+      "compal_dptr_counts": {
+        "0x1028_compal_lpc_1028": 37,
+        "0x102b_compal_ec_102b": 26,
+        "0x102d_compal_ec_102d": 32,
+        "0x1427_compal_fan_1427": 19,
+        "0x1429_compal_fan_1429": 11,
+        "0xf201_compal_xram_f201": 31,
+        "0xf63c_compal_xram_f63c": 155,
+        "0xf6c1_ene_xram_f6c1": 0
+      },
+      "sources": [
+        {
+          "label": "PH315-54-RTK",
+          "file": "6-GH5XGx64_RTK.fd",
+          "offset": "0x213ff30"
+        }
+      ]
+    },
+    {
+      "ec_sha256": "673bd5c1bea199b3ae1f9aad36855cddb3048b7018ce3a6484c53857dd57d154",
+      "family": "Compal-8051",
+      "container": "$_IFLASH_EC_IMG_",
+      "size_bytes": 131072,
+      "head_hex": "020f3e90102de04408f0e490102af090",
+      "markers": [
+        "GH53G",
+        "GH57G",
+        "GH73G"
+      ],
+      "decoded_layout": null,
+      "quanta_dptr_counts": {},
+      "compal_dptr_counts": {
+        "0x1028_compal_lpc_1028": 37,
+        "0x102b_compal_ec_102b": 26,
+        "0x102d_compal_ec_102d": 32,
+        "0x1427_compal_fan_1427": 19,
+        "0x1429_compal_fan_1429": 11,
+        "0xf201_compal_xram_f201": 31,
+        "0xf63c_compal_xram_f63c": 155,
+        "0xf6c1_ene_xram_f6c1": 0
+      },
+      "sources": [
+        {
+          "label": "PH315-54-TI",
+          "file": "7-GH5XGx64_TI.fd",
+          "offset": "0x213ff30"
+        }
+      ]
+    }
+  ]
+}

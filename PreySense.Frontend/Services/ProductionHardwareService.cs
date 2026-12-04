@@ -103,14 +103,17 @@ namespace PreySense.Frontend.Services
                 _ = ReadPowerInletTelemetry();
             var snapshot = TelemetryCollector.Read(requested, this, fanOnly);
 
-            // NVIDIA remains preferred for GPU °C; overlay EC GTMP only when NVAPI had no reading
-            // and the coherent Direct EC snapshot already gated on VGAF.
-            if ((requested & TelemetryMetrics.GpuTemperature) != 0 && snapshot.GpuTemp is null)
+            // NVIDIA remains preferred for GPU °C; overlay EC GTMP only on qualified firmware when
+            // NVAPI had no reading and sleep/idle-suppression was not confirmed.
+            if ((requested & TelemetryMetrics.GpuTemperature) != 0 &&
+                snapshot.GpuTemp is null &&
+                snapshot.GpuSensorSupply is not GpuSensorSupply.ConfirmedAsleep and not GpuSensorSupply.IdleSuppressed &&
+                IsEcGpuTempTelemetryQualified())
             {
                 var gtmp = PreySense.Core.Hardware.EcThermalTelemetrySelection.PreferGpuTemperature(
                     null, GetCycleEcThermal());
                 if (gtmp is int ecGpu)
-                    snapshot = snapshot with { GpuTemp = ecGpu };
+                    snapshot = snapshot with { GpuTemp = ecGpu, GpuInUse = true, GpuSensorSupply = GpuSensorSupply.Measured };
             }
 
             return snapshot with { NativeFanStage = _cycleEcThermal?.FanStage };
@@ -181,28 +184,28 @@ namespace PreySense.Frontend.Services
                 return _cachedSystemModel = identityModel;
             return _cachedSystemModel = string.Empty;
         }
+        private bool IsEcGpuTempTelemetryQualified() =>
+            PreySense.Mode.FanHardwareCapabilities.TryGetVerified(_wmi.GetSystemIdentity())?.EcGpuTempTelemetryQualified == true;
+
         NvidiaGpuControl.Metrics ITelemetrySources.ReadGpu(TelemetryMetrics metrics)
         {
-            // For temperature-only demand (e.g. background FanController), prefer verified EC GTMP/VGAF
-            // so we avoid touching NVAPI/NVML or enumerating display devices while still preserving
-            // conservative fallback if EC reports an active dGPU without a valid temperature.
-            if (metrics == TelemetryMetrics.GpuTemperature && GetCycleEcThermal() is { } ec)
+            // For temperature-only demand on qualified firmware (e.g. PHN16S-71 EC 1.08), prefer
+            // verified EC GTMP/VGAF when active so we avoid touching NVAPI/NVML. Do NOT treat
+            // VGAF=false alone as ConfirmedAsleep: fall through to passive CM_POWER_DATA and native
+            // NVIDIA metrics so ConfirmedAsleep (D1-D3) is distinguished from Unknown/inactive and
+            // ActiveMissingTemperature / IdleSuppressed / native metrics are preserved.
+            if (metrics == TelemetryMetrics.GpuTemperature &&
+                IsEcGpuTempTelemetryQualified() &&
+                PreySense.Core.Hardware.EcThermalTelemetrySelection.TrySelectQualifiedEcGpuTemperature(
+                    ecGpuTempQualified: true,
+                    gpuTemperatureOnly: true,
+                    GetCycleEcThermal(),
+                    out int gtmp))
             {
-                if (ec.DgpuActive && ec.GpuTempC is int gtmp)
-                {
-                    NvmlHelper.Shutdown();
-                    return new NvidiaGpuControl.Metrics(
-                        true, gtmp, null, null, null, null, null, null, null,
-                        SensorSupply: GpuSensorSupply.Measured);
-                }
-
-                if (!ec.DgpuActive)
-                {
-                    NvmlHelper.Shutdown();
-                    return new NvidiaGpuControl.Metrics(
-                        false, null, null, null, null, null, null, null, null,
-                        SensorSupply: GpuSensorSupply.ConfirmedAsleep);
-                }
+                NvmlHelper.Shutdown();
+                return new NvidiaGpuControl.Metrics(
+                    true, gtmp, null, null, null, null, null, null, null,
+                    SensorSupply: GpuSensorSupply.Measured);
             }
 
             // Passive CM_POWER_DATA before Shared/NVAPI: keep ConfirmedAsleep semantics and avoid

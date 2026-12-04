@@ -28,6 +28,13 @@ public sealed class DirectEcFanBoostController
     public const ushort CustomFlagsXramAddress = 0x0564;
     public const byte CustomOwnershipMask = 0x30;
 
+    // Macan_ARX (PHN16-73 BIOS V1.28) cached WMI Custom registers in the 0xFE800000 window (+0x5F0..+0x5F2 from ERAM 0xFE800500).
+    public const ulong FanModeMirrorEramOffset = 0x5F0UL;
+    public const ulong CachedCpuBoostEramOffset = 0x5F1UL;
+    public const ulong CachedGpuBoostEramOffset = 0x5F2UL;
+    public const byte FanModeMirrorAuto = 0x05;
+    public const byte FanModeMirrorCustom = 0x0F;
+
     private readonly object _gate = new();
     private readonly Func<PreySenseDriverBackend?> _backendProvider;
     private readonly IDirectEcFanBoostWmiAdapter _wmi;
@@ -35,6 +42,7 @@ public sealed class DirectEcFanBoostController
     private PreySenseDriverBackend? _cachedBackend;
     private bool? _cachedDirectEcSupport;
     private ulong? _cachedVerifiedEramBase;
+    private bool _cachedUsesCachedCustomRegisters;
     private string _activeTransport = "WMI Boost";
 
     public DirectEcFanBoostController(
@@ -91,6 +99,7 @@ public sealed class DirectEcFanBoostController
                 _cachedBackend = backend;
                 _cachedDirectEcSupport = verifiedEramBase.HasValue;
                 _cachedVerifiedEramBase = verifiedEramBase;
+                _cachedUsesCachedCustomRegisters = verifiedEramBase.HasValue && MacanFanReference.Matches(identity);
                 return verifiedEramBase.HasValue;
             }
         }
@@ -130,41 +139,12 @@ public sealed class DirectEcFanBoostController
                 if (backend is not null && backend.IsInitialized && ReferenceEquals(_cachedBackend, backend) &&
                     _cachedVerifiedEramBase is ulong eramBase)
                 {
-                    bool wasAlreadyCustom = _wmi.TryGetLastCustomSpeeds(out int lastCpu, out int lastGpu);
-                    bool entered = wasAlreadyCustom || _wmi.EnsureCustomFanBehavior();
-                    if (entered && TryReadCustomOwnershipFlags(backend, eramBase, out byte flags, out _))
+                    if (_cachedUsesCachedCustomRegisters
+                        ? TrySetMacanDirectFanSpeeds(backend, eramBase, cpu, gpu)
+                        : TrySetZbjDirectFanSpeeds(backend, eramBase, cpu, gpu))
                     {
-                        if ((flags & CustomOwnershipMask) != CustomOwnershipMask && wasAlreadyCustom)
-                        {
-                            // External OEM Auto/Max takeover cleared 0x0564 bits 4/5 while cached WMI state said Custom.
-                            // Re-initialize Custom once via WMI and re-verify before falling back to full WMI SetFanSpeed.
-                            _wmi.InvalidateFanTargets();
-                            wasAlreadyCustom = false;
-                            lastCpu = -1;
-                            lastGpu = -1;
-                            entered = _wmi.EnsureCustomFanBehavior()
-                                && TryReadCustomOwnershipFlags(backend, eramBase, out flags, out _);
-                        }
-
-                        if (entered && (flags & CustomOwnershipMask) == CustomOwnershipMask)
-                        {
-                            if (wasAlreadyCustom && lastCpu == cpu && lastGpu == gpu)
-                            {
-                                _activeTransport = "Direct EC Boost (ERAM)";
-                                return true;
-                            }
-
-                            bool cpuOk = (wasAlreadyCustom && lastCpu == cpu)
-                                || backend.WritePhysicalByte(eramBase + CpuBoostEramOffset, cpu);
-                            bool gpuOk = (wasAlreadyCustom && lastGpu == gpu)
-                                || backend.WritePhysicalByte(eramBase + GpuBoostEramOffset, gpu);
-                            if (cpuOk && gpuOk)
-                            {
-                                _wmi.NoteDirectFanSpeeds(cpu, gpu);
-                                _activeTransport = "Direct EC Boost (ERAM)";
-                                return true;
-                            }
-                        }
+                        _activeTransport = "Direct EC Boost (ERAM)";
+                        return true;
                     }
 
                     // Direct EC path failed or firmware exited Custom bits; invalidate cached WMI state before fallback.
@@ -175,5 +155,151 @@ public sealed class DirectEcFanBoostController
 
         _activeTransport = "WMI Boost";
         return _wmi.SetFanControlCustom(cpu, gpu);
+    }
+
+    private bool TrySetZbjDirectFanSpeeds(PreySenseDriverBackend backend, ulong eramBase, byte cpu, byte gpu)
+    {
+        bool wasAlreadyCustom = _wmi.TryGetLastCustomSpeeds(out int lastCpu, out int lastGpu);
+        bool entered = wasAlreadyCustom || _wmi.EnsureCustomFanBehavior();
+        if (!entered || !TryReadCustomOwnershipFlags(backend, eramBase, out byte flags, out _))
+            return false;
+
+        if ((flags & CustomOwnershipMask) != CustomOwnershipMask && wasAlreadyCustom)
+        {
+            // External OEM Auto/Max takeover cleared 0x0564 bits 4/5 while cached WMI state said Custom.
+            // Re-initialize Custom once via WMI and re-verify before falling back to full WMI SetFanSpeed.
+            _wmi.InvalidateFanTargets();
+            wasAlreadyCustom = false;
+            lastCpu = -1;
+            lastGpu = -1;
+            entered = _wmi.EnsureCustomFanBehavior()
+                && TryReadCustomOwnershipFlags(backend, eramBase, out flags, out _);
+        }
+
+        if (!entered || (flags & CustomOwnershipMask) != CustomOwnershipMask)
+            return false;
+
+        if (wasAlreadyCustom && lastCpu == cpu && lastGpu == gpu)
+            return true;
+
+        bool cpuOk = (wasAlreadyCustom && lastCpu == cpu)
+            || backend.WritePhysicalByte(eramBase + CpuBoostEramOffset, cpu);
+        bool gpuOk = (wasAlreadyCustom && lastGpu == gpu)
+            || backend.WritePhysicalByte(eramBase + GpuBoostEramOffset, gpu);
+        if (!cpuOk || !gpuOk)
+            return false;
+
+        _wmi.NoteDirectFanSpeeds(cpu, gpu);
+        return true;
+    }
+
+    private bool TrySetMacanDirectFanSpeeds(PreySenseDriverBackend backend, ulong eramBase, byte cpu, byte gpu)
+    {
+        bool wasAlreadyCustom = _wmi.TryGetLastCustomSpeeds(out int lastCpu, out int lastGpu);
+        if (!wasAlreadyCustom)
+            return TryActivateMacanCustom(backend, eramBase, cpu, gpu);
+
+        if (!TryReadMacanCustomOwnership(backend, eramBase, out bool isCustom, out byte modeMirror))
+            return false;
+
+        if (!isCustom)
+        {
+            // External OEM Auto/Max takeover cleared 0x0564 bits 4/5 or changed 0x0AF0 from 0x0F.
+            _wmi.InvalidateFanTargets();
+            return TryActivateMacanCustom(backend, eramBase, cpu, gpu, modeMirror);
+        }
+
+        if (lastCpu == cpu && lastGpu == gpu)
+            return true;
+
+        bool writeCpu = lastCpu != cpu;
+        bool writeGpu = lastGpu != gpu;
+        return TryWriteAndVerifyMacanRequests(backend, eramBase, cpu, gpu, writeCpu, writeGpu);
+    }
+
+    private bool TryActivateMacanCustom(
+        PreySenseDriverBackend backend,
+        ulong eramBase,
+        byte cpu,
+        byte gpu,
+        byte? knownModeMirror = null)
+    {
+        byte modeMirror;
+        if (knownModeMirror is byte mirror)
+        {
+            modeMirror = mirror;
+        }
+        else if (!backend.ReadPhysicalByte(eramBase + FanModeMirrorEramOffset, out modeMirror))
+        {
+            return false;
+        }
+
+        // On Macan BIOS V1.28, SetGamingFanBehavior loads cached 0x0AF1/0x0AF2 when entering Custom from Auto (0x0AF0 == 0x05).
+        bool stagedFromAuto = modeMirror == FanModeMirrorAuto &&
+            backend.WritePhysicalByte(eramBase + CachedCpuBoostEramOffset, cpu) &&
+            backend.WritePhysicalByte(eramBase + CachedGpuBoostEramOffset, gpu);
+
+        if (!_wmi.EnsureCustomFanBehavior())
+            return false;
+
+        if (!TryReadMacanCustomOwnership(backend, eramBase, out bool isCustom, out _) || !isCustom)
+            return false;
+
+        if (stagedFromAuto &&
+            backend.ReadPhysicalByte(eramBase + CpuBoostEramOffset, out byte appliedCpu) &&
+            backend.ReadPhysicalByte(eramBase + GpuBoostEramOffset, out byte appliedGpu) &&
+            appliedCpu == cpu && appliedGpu == gpu)
+        {
+            _wmi.NoteDirectFanSpeeds(cpu, gpu);
+            return true;
+        }
+
+        return TryWriteAndVerifyMacanRequests(backend, eramBase, cpu, gpu, writeCpu: true, writeGpu: true);
+    }
+
+    private bool TryWriteAndVerifyMacanRequests(
+        PreySenseDriverBackend backend,
+        ulong eramBase,
+        byte cpu,
+        byte gpu,
+        bool writeCpu,
+        bool writeGpu)
+    {
+        // Write cached requests (0x0AF1/0x0AF2) first so a firmware reload applies the same values,
+        // then write applied EFN1/EFN2 (0x0549/0x054A) and read them back to verify.
+        if (writeCpu && !backend.WritePhysicalByte(eramBase + CachedCpuBoostEramOffset, cpu))
+            return false;
+        if (writeGpu && !backend.WritePhysicalByte(eramBase + CachedGpuBoostEramOffset, gpu))
+            return false;
+
+        if (writeCpu && !backend.WritePhysicalByte(eramBase + CpuBoostEramOffset, cpu))
+            return false;
+        if (writeGpu && !backend.WritePhysicalByte(eramBase + GpuBoostEramOffset, gpu))
+            return false;
+
+        if (writeCpu && (!backend.ReadPhysicalByte(eramBase + CpuBoostEramOffset, out byte rbCpu) || rbCpu != cpu))
+            return false;
+        if (writeGpu && (!backend.ReadPhysicalByte(eramBase + GpuBoostEramOffset, out byte rbGpu) || rbGpu != gpu))
+            return false;
+
+        _wmi.NoteDirectFanSpeeds(cpu, gpu);
+        return true;
+    }
+
+    private static bool TryReadMacanCustomOwnership(
+        PreySenseDriverBackend backend,
+        ulong eramBase,
+        out bool isCustom,
+        out byte modeMirror)
+    {
+        isCustom = false;
+        modeMirror = 0;
+        if (!TryReadCustomOwnershipFlags(backend, eramBase, out byte flags, out _))
+            return false;
+        if (!backend.ReadPhysicalByte(eramBase + FanModeMirrorEramOffset, out modeMirror))
+            return false;
+
+        isCustom = (flags & CustomOwnershipMask) == CustomOwnershipMask && modeMirror == FanModeMirrorCustom;
+        return true;
     }
 }

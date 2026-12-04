@@ -160,7 +160,12 @@ public partial class WmiController : IDirectEcFanBoostWmiAdapter
 
     public void InvalidateFanTargets()
     {
-        lock (_lock) { _lastSetFanMode = -1; }
+        lock (_lock)
+        {
+            _lastSetFanMode = -1;
+            _lastSetCpuSpeed = -1;
+            _lastSetGpuSpeed = -1;
+        }
     }
 
     public bool SetCpuFanSpeed(int percent) => SetFanDuty(1, percent);

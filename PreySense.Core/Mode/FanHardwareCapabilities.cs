@@ -57,6 +57,7 @@ public sealed record FanHardwareCapabilities
         HybridAbsoluteSoftwareSupported = true,
         FirmwareTableSupported = true,
         DirectEcBoostSupported = true,
+        EcGpuTempTelemetryQualified = true,
         ObservedZeroStopMs = 2200,
         ObservedRestartMs = 6400,
         ObservedStartupRpm = 465,
@@ -133,6 +134,11 @@ public sealed record FanHardwareCapabilities
     public bool NativeTableSoftwareSupported { get; init; }
     public bool FirmwareTableSupported { get; init; }
     public bool DirectEcBoostSupported { get; init; }
+    /// <summary>
+    /// True when the model's EC ERAM GTMP/VGAF registers are physically verified for both
+    /// active and asleep dGPU states on the temperature-first GPU telemetry path.
+    /// </summary>
+    public bool EcGpuTempTelemetryQualified { get; init; }
     public int? ObservedZeroStopMs { get; init; }
     public int? ObservedRestartMs { get; init; }
     public int? ObservedStartupRpm { get; init; }

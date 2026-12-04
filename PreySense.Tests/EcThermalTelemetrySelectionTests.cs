@@ -1,4 +1,5 @@
 using PreySense.Core.Hardware;
+using PreySense.Mode;
 
 namespace PreySense.Tests;
 
@@ -85,5 +86,48 @@ public class EcThermalTelemetrySelectionTests
         Assert.IsNull(result.GpuRpm);
         Assert.IsFalse(result.UsedEc);
         Assert.IsTrue(result.UsedWmi);
+    }
+
+    [TestMethod]
+    public void TrySelectQualifiedEcGpuTemperature_RequiresQualifiedFirmwareAndTempOnlyAndActiveVgaf()
+    {
+        var active = new EcThermalTelemetry(60, 68, 2100, 2000, 2, true);
+        var vgafFalse = new EcThermalTelemetry(60, 68, 2100, 2000, 2, false);
+        var activeMissingTemp = new EcThermalTelemetry(60, null, 2100, 2000, 2, true);
+
+        Assert.IsTrue(EcThermalTelemetrySelection.TrySelectQualifiedEcGpuTemperature(
+            ecGpuTempQualified: true, gpuTemperatureOnly: true, active, out int temp));
+        Assert.AreEqual(68, temp);
+
+        // VGAF=false must NOT short-circuit; caller must fall through to CM_POWER_DATA / NVIDIA.
+        Assert.IsFalse(EcThermalTelemetrySelection.TrySelectQualifiedEcGpuTemperature(
+            ecGpuTempQualified: true, gpuTemperatureOnly: true, vgafFalse, out _));
+
+        // Active without valid GTMP must fall through to preserve ActiveMissingTemperature / IdleSuppressed.
+        Assert.IsFalse(EcThermalTelemetrySelection.TrySelectQualifiedEcGpuTemperature(
+            ecGpuTempQualified: true, gpuTemperatureOnly: true, activeMissingTemp, out _));
+
+        // Unqualified firmware (e.g. Macan EC 1.08) must fall through to native NVIDIA.
+        Assert.IsFalse(EcThermalTelemetrySelection.TrySelectQualifiedEcGpuTemperature(
+            ecGpuTempQualified: false, gpuTemperatureOnly: true, active, out _));
+
+        // Requests needing other GPU metrics (usage/power/clocks) must fall through to native NVIDIA.
+        Assert.IsFalse(EcThermalTelemetrySelection.TrySelectQualifiedEcGpuTemperature(
+            ecGpuTempQualified: true, gpuTemperatureOnly: false, active, out _));
+    }
+
+    [TestMethod]
+    public void FanHardwareCapabilities_EcGpuTempTelemetryQualified_OnlyEnabledForVerifiedPhn16s71()
+    {
+        var phn16s71 = FanHardwareCapabilities.TryGetVerified(
+            new FanReferenceIdentity("Predator PHN16S-71", null, "1.08"));
+        var macan = FanHardwareCapabilities.TryGetVerified(
+            new FanReferenceIdentity("Predator PHN16-73", "V1.28", "1.08") { BoardProduct = "Macan_ARX" });
+
+        Assert.IsNotNull(phn16s71);
+        Assert.IsTrue(phn16s71.EcGpuTempTelemetryQualified);
+
+        Assert.IsNotNull(macan);
+        Assert.IsFalse(macan.EcGpuTempTelemetryQualified);
     }
 }

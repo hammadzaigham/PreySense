@@ -1,0 +1,45 @@
+# Firmware Equivalence Evidence
+
+This document records the static binary and physical hardware evidence used to group Acer Predator and Nitro models by equivalent EC handlers. All static counts below were measured with `tools/hardware-research/analyze_ec_batch.py` against deduplicated EC images.
+
+## Group 1: Quanta ITE IT5570 `12x11` + Direct EFN1/EFN2 (`PHN16S-71` ↔ `PHN16-73`)
+
+- **Models:** `Predator PHN16S-71` (`ZBJ-KQ` EC 1.08, `sha256=8152e02dd2bb046ae363431f56ca82481cb6b78aa1646579d2dedcfee809ef11`) and `Predator PHN16-73` (`Macan_ARX` / `ZBJ-ACD` EC 1.08, live hardware).
+- **Shared Handler Semantics:**
+  - Same `0xFE800500` ERAM / `0xFE800400` ERM4 base.
+  - Same `12x11` coupled native fan table at XRAM `0x0800..0x0883` with immutable Stage 11 terminal ceiling, `0x054E` cooling-group selector (`ZBJ-KQ` bit 0; `Macan_ARX` bits 0..2), `0x016F` loaded-slot index, and `0x0554` `FANM`.
+  - Same Direct EC Boost path: `0x0549` (`EFN1`), `0x054A` (`EFN2`), `0x0564` mask `0x30` (Custom ownership), `0x0563` bit 4 (Max override), and cached request bytes `0x0AF0..0x0AF2`.
+  - Same telemetry & charging fields: `CTMP` (`0x0558`), `GTMP` (`0x0559`), `CPUF` (`0x055C`), `GPUF` (`0x056A`), `ACTP` (`0x056D`), and USB power-off charging (`0x0564` bit 7 / `0x05D2`).
+- **Qualification Impact:** `PHN16-73` (`Macan_ARX` EC 1.08) is **newly production-qualifiable** for `DirectEcBoostSupported`, `HybridAbsoluteSoftwareSupported`, `FirmwareTableSupported`, and `ACTP` (230/330 W). Note that `0x0563` bit 2 (`ODST`) is unreliable for LCD overdrive on `PHN16-73` (use UEFI variable) and `EcGpuTempTelemetryQualified` requires explicit `GTMP`/`VGAF` verification.
+
+## Group 2: Quanta ITE IT5570 Direct-EFN / EUBC / ACTP Parity (`PHN16S-71` ↔ `PH16-73`)
+
+- **Models:** `Predator PHN16S-71` (`ZBJ-KQ` EC 1.08) and `Predator PH16-73` (`Emira_ARX / ZPC` EC 1.05, `sha256=f87fdb1f2fe8593817b71fa0d6fbae25ffc716df9711e9dc99b479f737d0c1eb`).
+- **Static 8051 `MOV DPTR` Evidence (`analyze_ec_batch.py`):**
+  - `0x016F` (`loaded_slot`): `1` hit vs `1` hit
+  - `0x0549` (`efn1_cpu_pct`): `3` hits vs `3` hits
+  - `0x054A` (`efn2_gpu_pct`): `3` hits vs `3` hits
+  - `0x0554` (`fanm`): `10` hits vs `10` hits
+  - `0x0563` (`max_ovr_odst`): `40` hits vs `40` hits
+  - `0x0564` (`custom_flags_usbc`): `28` hits vs `28` hits
+  - `0x056D` (`actp`): `9` hits vs `9` hits
+  - `0x0AF0` (`cached_mode`): `3` hits vs `3` hits
+  - `0x0B4D` (`eubc_inlet`): `68` hits vs `76` hits
+- **Key Difference:** `ZPC` uses an `11x11` independent CPU/GPU fan table (`0x10148`, XRAM `0x0800..0x0878`, Stage 10 terminal ceiling `6000/6100` RPM) rather than `ZBJ-KQ`'s `12x11` coupled table.
+- **Qualification Impact:** `PH16-73` already runs `ZpcFirmwareFanController` (`NativeTableSoftwareSupported` + `FirmwareTableSupported`) and read-only `ACTP` diagnostics. `DirectEcBoostSupported` and `ACTP` writes have full static handler parity and are blocked only on physical Custom-override and barrel-inlet write validation.
+
+## Group 3: Quanta Nitro `0xFE70856D` ACTP Family
+
+- **Models (8):** `ANV15-41`, `ANV15-51`, `ANV15-52` (live-tested) and `ANV15-42`, `ANV15-A31`, `ANV16S-41`, `ANV16S-61`, `ANV16-72` (statically confirmed).
+- **Evidence:** Shared Quanta Nitro `ACTP` MMIO address `0xFE70856D` (XDATA `0x056D`, `0x02` = 135 W, `0x07` = 180 W). Fan tables and Direct EC Boost remain unverified due to protected SFX wrappers (`ZYQ_ZYP_V1_53.exe`) or missing offline capsules.
+
+## Group 4: Compal 8051 EC Family (`PHN16-72` ↔ `ANV16-41`)
+
+- **Models:** `Predator PHN16-72` (`JH63T/JH83T`, `sha256=b2c8068152176da9a2947435802116debf03419749b31e6b2a35dca6bdf33c9d`) and `Nitro ANV16-41` (`JH6FH`, `sha256=717924ff9ef7998ad9a91ef2cca75657c5de73591a59109e42a14b4a14992958`).
+- **Static Evidence:** Identical 163,840 B `$_IFLASH_EC_IMG_` layout, identical 32-byte 8051 reset/init stub (`020f2790102de04408f0e490102af0901029f012010f90ec03f090102be0645a`), shared `FAN_HEAD<board>` tag, and matching Compal XRAM DPTRs (`0xF63C`: 178 vs 168 hits; `0x1028`: 45 vs 45; `0x102D`: 42 vs 42; `0x102B`: 36 vs 36).
+- **Qualification Impact:** Both are **incompatible** with Quanta `0xFE800500` / `0x0800` / `0x0549` fan handlers.
+
+## Group 5: Compal ProjectHook `0xFC7E0804` (`ANV16-41` ↔ `ANV16-61` ↔ `ANV16-42`)
+
+- **Models:** `Nitro ANV16-41` (live-verified), `Nitro ANV16-61` (statically confirmed), and `Nitro ANV16-42` (candidate; early read timeout reported).
+- **Evidence:** Shared Compal ProjectHook EC offset `0x04` (`0xFC7E0804`, `0x06` = 135 W, `0x0A` = 230 W).

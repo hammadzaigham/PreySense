@@ -400,6 +400,7 @@ namespace PreySense.Frontend.ViewModels
             PreySense.Core.Services.TelemetryCoordinator.InvalidateCurrentSnapshot();
             InvalidateSoftwareCpuThermalLimitCache();
             PreySense.Helpers.DisplayManager.InvalidatePrimaryDisplayGpuNameCache();
+            PreySense.Helpers.DeviceHelper.InvalidateDisplayDevicePowerStateCache();
             _liveEcTables?.Clear();
             TriggerDisplayStateRefresh();
 

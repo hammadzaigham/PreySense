@@ -156,6 +156,7 @@ public class FanHotPathLatencyTests
         var reference = FactoryFanReference.GetTable(1, 0);
         byte[] factory = NativeEcFanTableController.EncodeFactoryTable(reference);
         ops.XramBytes[NativeEcFanTableController.FanmAddress] = 2;
+        ops.XramBytes[0x016F] = 2;
         for (int i = 0; i < factory.Length; i++)
             ops.XramBytes[(ushort)(0x0800 + i)] = factory[i];
 
@@ -184,6 +185,7 @@ public class FanHotPathLatencyTests
         var identity = new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08");
         var factory = NativeEcFanTableController.EncodeFactoryTable(FactoryFanReference.GetTable(1, 0));
         ops.XramBytes[NativeEcFanTableController.FanmAddress] = 2;
+        ops.XramBytes[0x016F] = 2;
         for (int i = 0; i < factory.Length; i++)
             ops.XramBytes[(ushort)(0x0800 + i)] = factory[i];
 
@@ -341,7 +343,7 @@ public class FanHotPathLatencyTests
         var wmi = new RecordingWmiAdapter();
         var controller = new DirectEcFanBoostController(() => backend, wmi);
 
-        Assert.IsTrue(controller.IsDirectEcBoostSupported);
+        Assert.IsFalse(controller.IsDirectEcBoostSupported);
         Assert.IsNull(controller.VerifiedEramBase, "ERAM base must stay null when Predator ERM4 signature is unverified.");
         ops.ResetCounters();
 

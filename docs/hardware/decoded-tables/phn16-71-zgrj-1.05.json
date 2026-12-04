@@ -1,0 +1,483 @@
+{
+  "model": "Predator PHN16-71",
+  "ec_version": "1.05",
+  "layout": "11x10",
+  "ec_sha256": "266dca8621ac14f85efab40c01d38165237ae10f641f19df802d1510f9812c95",
+  "profiles": [
+    {
+      "mode": "FANM 0",
+      "ec_mode_code": 0,
+      "ec_image_offset": "0x1017c",
+      "stages": [
+        {
+          "stage": 0,
+          "transition_byte": 255,
+          "threshold_bytes": "0f003a00",
+          "cpu_target_rpm": 0,
+          "gpu_target_rpm": 1750,
+          "raw_hex": "00ff0f003a00000006d6"
+        },
+        {
+          "stage": 1,
+          "transition_byte": 10,
+          "threshold_bytes": "37013d35",
+          "cpu_target_rpm": 1750,
+          "gpu_target_rpm": 1750,
+          "raw_hex": "010a37013d3506d606d6"
+        },
+        {
+          "stage": 2,
+          "transition_byte": 10,
+          "threshold_bytes": "3c324038",
+          "cpu_target_rpm": 1900,
+          "gpu_target_rpm": 1900,
+          "raw_hex": "020a3c324038076c076c"
+        },
+        {
+          "stage": 3,
+          "transition_byte": 10,
+          "threshold_bytes": "4037433b",
+          "cpu_target_rpm": 2000,
+          "gpu_target_rpm": 2050,
+          "raw_hex": "030a4037433b07d00802"
+        },
+        {
+          "stage": 4,
+          "transition_byte": 10,
+          "threshold_bytes": "443b463e",
+          "cpu_target_rpm": 2250,
+          "gpu_target_rpm": 2250,
+          "raw_hex": "040a443b463e08ca08ca"
+        },
+        {
+          "stage": 5,
+          "transition_byte": 10,
+          "threshold_bytes": "483f4941",
+          "cpu_target_rpm": 2550,
+          "gpu_target_rpm": 2550,
+          "raw_hex": "050a483f494109f609f6"
+        },
+        {
+          "stage": 6,
+          "transition_byte": 5,
+          "threshold_bytes": "7f434c44",
+          "cpu_target_rpm": 2700,
+          "gpu_target_rpm": 2750,
+          "raw_hex": "06057f434c440a8c0abe"
+        },
+        {
+          "stage": 7,
+          "transition_byte": 5,
+          "threshold_bytes": "7f7f4f47",
+          "cpu_target_rpm": 3050,
+          "gpu_target_rpm": 3050,
+          "raw_hex": "07057f7f4f470bea0bea"
+        },
+        {
+          "stage": 8,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f4a",
+          "cpu_target_rpm": 3350,
+          "gpu_target_rpm": 3400,
+          "raw_hex": "08ff7f7f7f4a0d160d48"
+        },
+        {
+          "stage": 9,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f7f",
+          "cpu_target_rpm": 3350,
+          "gpu_target_rpm": 3400,
+          "raw_hex": "09ff7f7f7f7f0d160d48"
+        },
+        {
+          "stage": 10,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f7f",
+          "cpu_target_rpm": 3350,
+          "gpu_target_rpm": 3400,
+          "raw_hex": "0aff7f7f7f7f0d160d48"
+        }
+      ]
+    },
+    {
+      "mode": "FANM 1",
+      "ec_mode_code": 1,
+      "ec_image_offset": "0x101ea",
+      "stages": [
+        {
+          "stage": 0,
+          "transition_byte": 255,
+          "threshold_bytes": "0f004000",
+          "cpu_target_rpm": 0,
+          "gpu_target_rpm": 1750,
+          "raw_hex": "00ff0f004000000006d6"
+        },
+        {
+          "stage": 1,
+          "transition_byte": 10,
+          "threshold_bytes": "3701443b",
+          "cpu_target_rpm": 1750,
+          "gpu_target_rpm": 1750,
+          "raw_hex": "010a3701443b06d606d6"
+        },
+        {
+          "stage": 2,
+          "transition_byte": 10,
+          "threshold_bytes": "3c32483f",
+          "cpu_target_rpm": 1900,
+          "gpu_target_rpm": 1900,
+          "raw_hex": "020a3c32483f076c076c"
+        },
+        {
+          "stage": 3,
+          "transition_byte": 10,
+          "threshold_bytes": "7f374b43",
+          "cpu_target_rpm": 2000,
+          "gpu_target_rpm": 2050,
+          "raw_hex": "030a7f374b4307d00802"
+        },
+        {
+          "stage": 4,
+          "transition_byte": 10,
+          "threshold_bytes": "7f7f4e46",
+          "cpu_target_rpm": 2250,
+          "gpu_target_rpm": 2250,
+          "raw_hex": "040a7f7f4e4608ca08ca"
+        },
+        {
+          "stage": 5,
+          "transition_byte": 10,
+          "threshold_bytes": "7f7f7f49",
+          "cpu_target_rpm": 2550,
+          "gpu_target_rpm": 2550,
+          "raw_hex": "050a7f7f7f4909f609f6"
+        },
+        {
+          "stage": 6,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f7f",
+          "cpu_target_rpm": 2550,
+          "gpu_target_rpm": 2550,
+          "raw_hex": "06ff7f7f7f7f09f609f6"
+        },
+        {
+          "stage": 7,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f7f",
+          "cpu_target_rpm": 2550,
+          "gpu_target_rpm": 2550,
+          "raw_hex": "07ff7f7f7f7f09f609f6"
+        },
+        {
+          "stage": 8,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f7f",
+          "cpu_target_rpm": 2550,
+          "gpu_target_rpm": 2550,
+          "raw_hex": "08ff7f7f7f7f09f609f6"
+        },
+        {
+          "stage": 9,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f7f",
+          "cpu_target_rpm": 2550,
+          "gpu_target_rpm": 2550,
+          "raw_hex": "09ff7f7f7f7f09f609f6"
+        },
+        {
+          "stage": 10,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f7f",
+          "cpu_target_rpm": 2550,
+          "gpu_target_rpm": 2550,
+          "raw_hex": "0aff7f7f7f7f09f609f6"
+        }
+      ]
+    },
+    {
+      "mode": "FANM 2",
+      "ec_mode_code": 2,
+      "ec_image_offset": "0x10258",
+      "stages": [
+        {
+          "stage": 0,
+          "transition_byte": 255,
+          "threshold_bytes": "0f003700",
+          "cpu_target_rpm": 0,
+          "gpu_target_rpm": 1750,
+          "raw_hex": "00ff0f003700000006d6"
+        },
+        {
+          "stage": 1,
+          "transition_byte": 10,
+          "threshold_bytes": "2f013a32",
+          "cpu_target_rpm": 1750,
+          "gpu_target_rpm": 1750,
+          "raw_hex": "010a2f013a3206d606d6"
+        },
+        {
+          "stage": 2,
+          "transition_byte": 10,
+          "threshold_bytes": "332b3d35",
+          "cpu_target_rpm": 1900,
+          "gpu_target_rpm": 1900,
+          "raw_hex": "020a332b3d35076c076c"
+        },
+        {
+          "stage": 3,
+          "transition_byte": 10,
+          "threshold_bytes": "362f4038",
+          "cpu_target_rpm": 2000,
+          "gpu_target_rpm": 2050,
+          "raw_hex": "030a362f403807d00802"
+        },
+        {
+          "stage": 4,
+          "transition_byte": 10,
+          "threshold_bytes": "3933433b",
+          "cpu_target_rpm": 2250,
+          "gpu_target_rpm": 2250,
+          "raw_hex": "040a3933433b08ca08ca"
+        },
+        {
+          "stage": 5,
+          "transition_byte": 10,
+          "threshold_bytes": "3c36463e",
+          "cpu_target_rpm": 2450,
+          "gpu_target_rpm": 2500,
+          "raw_hex": "050a3c36463e099209c4"
+        },
+        {
+          "stage": 6,
+          "transition_byte": 5,
+          "threshold_bytes": "3f394941",
+          "cpu_target_rpm": 2700,
+          "gpu_target_rpm": 2700,
+          "raw_hex": "06053f3949410a8c0a8c"
+        },
+        {
+          "stage": 7,
+          "transition_byte": 5,
+          "threshold_bytes": "423c4c44",
+          "cpu_target_rpm": 3050,
+          "gpu_target_rpm": 3050,
+          "raw_hex": "0705423c4c440bea0bea"
+        },
+        {
+          "stage": 8,
+          "transition_byte": 255,
+          "threshold_bytes": "453f4f47",
+          "cpu_target_rpm": 3350,
+          "gpu_target_rpm": 3400,
+          "raw_hex": "08ff453f4f470d160d48"
+        },
+        {
+          "stage": 9,
+          "transition_byte": 255,
+          "threshold_bytes": "7f42524a",
+          "cpu_target_rpm": 3800,
+          "gpu_target_rpm": 3800,
+          "raw_hex": "09ff7f42524a0ed80ed8"
+        },
+        {
+          "stage": 10,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f4d",
+          "cpu_target_rpm": 4450,
+          "gpu_target_rpm": 4500,
+          "raw_hex": "0aff7f7f7f4d11621194"
+        }
+      ]
+    },
+    {
+      "mode": "FANM 3",
+      "ec_mode_code": 3,
+      "ec_image_offset": "0x102c6",
+      "stages": [
+        {
+          "stage": 0,
+          "transition_byte": 255,
+          "threshold_bytes": "0f003400",
+          "cpu_target_rpm": 0,
+          "gpu_target_rpm": 1750,
+          "raw_hex": "00ff0f003400000006d6"
+        },
+        {
+          "stage": 1,
+          "transition_byte": 10,
+          "threshold_bytes": "2e01392f",
+          "cpu_target_rpm": 1750,
+          "gpu_target_rpm": 1750,
+          "raw_hex": "010a2e01392f06d606d6"
+        },
+        {
+          "stage": 2,
+          "transition_byte": 10,
+          "threshold_bytes": "342b3e34",
+          "cpu_target_rpm": 2000,
+          "gpu_target_rpm": 2050,
+          "raw_hex": "020a342b3e3407d00802"
+        },
+        {
+          "stage": 3,
+          "transition_byte": 10,
+          "threshold_bytes": "3a2e4339",
+          "cpu_target_rpm": 2550,
+          "gpu_target_rpm": 2550,
+          "raw_hex": "030a3a2e433909f609f6"
+        },
+        {
+          "stage": 4,
+          "transition_byte": 10,
+          "threshold_bytes": "3f34483e",
+          "cpu_target_rpm": 3050,
+          "gpu_target_rpm": 3050,
+          "raw_hex": "040a3f34483e0bea0bea"
+        },
+        {
+          "stage": 5,
+          "transition_byte": 10,
+          "threshold_bytes": "433a4d43",
+          "cpu_target_rpm": 3800,
+          "gpu_target_rpm": 3800,
+          "raw_hex": "050a433a4d430ed80ed8"
+        },
+        {
+          "stage": 6,
+          "transition_byte": 5,
+          "threshold_bytes": "473f7f4a",
+          "cpu_target_rpm": 4450,
+          "gpu_target_rpm": 4500,
+          "raw_hex": "0605473f7f4a11621194"
+        },
+        {
+          "stage": 7,
+          "transition_byte": 5,
+          "threshold_bytes": "7f437f7f",
+          "cpu_target_rpm": 6050,
+          "gpu_target_rpm": 6100,
+          "raw_hex": "07057f437f7f17a217d4"
+        },
+        {
+          "stage": 8,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f7f",
+          "cpu_target_rpm": 6050,
+          "gpu_target_rpm": 6100,
+          "raw_hex": "08ff7f7f7f7f17a217d4"
+        },
+        {
+          "stage": 9,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f7f",
+          "cpu_target_rpm": 6050,
+          "gpu_target_rpm": 6100,
+          "raw_hex": "09ff7f7f7f7f17a217d4"
+        },
+        {
+          "stage": 10,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f7f",
+          "cpu_target_rpm": 6050,
+          "gpu_target_rpm": 6100,
+          "raw_hex": "0aff7f7f7f7f17a217d4"
+        }
+      ]
+    },
+    {
+      "mode": "FANM 4",
+      "ec_mode_code": 4,
+      "ec_image_offset": "0x10334",
+      "stages": [
+        {
+          "stage": 0,
+          "transition_byte": 255,
+          "threshold_bytes": "0f004000",
+          "cpu_target_rpm": 0,
+          "gpu_target_rpm": 1750,
+          "raw_hex": "00ff0f004000000006d6"
+        },
+        {
+          "stage": 1,
+          "transition_byte": 10,
+          "threshold_bytes": "3701443b",
+          "cpu_target_rpm": 1750,
+          "gpu_target_rpm": 1750,
+          "raw_hex": "010a3701443b06d606d6"
+        },
+        {
+          "stage": 2,
+          "transition_byte": 10,
+          "threshold_bytes": "3c32483f",
+          "cpu_target_rpm": 1900,
+          "gpu_target_rpm": 1900,
+          "raw_hex": "020a3c32483f076c076c"
+        },
+        {
+          "stage": 3,
+          "transition_byte": 10,
+          "threshold_bytes": "7f374b43",
+          "cpu_target_rpm": 2000,
+          "gpu_target_rpm": 2050,
+          "raw_hex": "030a7f374b4307d00802"
+        },
+        {
+          "stage": 4,
+          "transition_byte": 10,
+          "threshold_bytes": "7f7f4e46",
+          "cpu_target_rpm": 2250,
+          "gpu_target_rpm": 2250,
+          "raw_hex": "040a7f7f4e4608ca08ca"
+        },
+        {
+          "stage": 5,
+          "transition_byte": 10,
+          "threshold_bytes": "7f7f7f49",
+          "cpu_target_rpm": 2550,
+          "gpu_target_rpm": 2550,
+          "raw_hex": "050a7f7f7f4909f609f6"
+        },
+        {
+          "stage": 6,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f7f",
+          "cpu_target_rpm": 2550,
+          "gpu_target_rpm": 2550,
+          "raw_hex": "06ff7f7f7f7f09f609f6"
+        },
+        {
+          "stage": 7,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f7f",
+          "cpu_target_rpm": 2550,
+          "gpu_target_rpm": 2550,
+          "raw_hex": "07ff7f7f7f7f09f609f6"
+        },
+        {
+          "stage": 8,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f7f",
+          "cpu_target_rpm": 2550,
+          "gpu_target_rpm": 2550,
+          "raw_hex": "08ff7f7f7f7f09f609f6"
+        },
+        {
+          "stage": 9,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f7f",
+          "cpu_target_rpm": 2550,
+          "gpu_target_rpm": 2550,
+          "raw_hex": "09ff7f7f7f7f09f609f6"
+        },
+        {
+          "stage": 10,
+          "transition_byte": 255,
+          "threshold_bytes": "7f7f7f7f",
+          "cpu_target_rpm": 2550,
+          "gpu_target_rpm": 2550,
+          "raw_hex": "0aff7f7f7f7f09f609f6"
+        }
+      ]
+    }
+  ]
+}

@@ -14,6 +14,8 @@ public static partial class NativeEcFanTableController
     public const ushort TableBaseAddress = 0x0800;
     public const ushort FanmAddress = 0x0554;
     public const ushort FanStageAddress = 0x0555;
+    public const ushort VariantSelectorAddress = MacanFanReference.VariantSelectorAddress; // 0x054E
+    public const ushort LoadedSlotAddress = MacanFanReference.LoadedSlotAddress; // 0x016F
     public const ushort ExpectedChipId = 0x5570;
     public const int StageCount = 12;
     public const int RecordSize = 11;
@@ -539,46 +541,44 @@ public static partial class NativeEcFanTableController
             detail = $"Invalid table length {compiled132.Length}.";
             return false;
         }
-        if (!FactoryFanReference.TryDecodeLiveXramTable(compiled132, 1, 0, out var candidate, out string? decodeError, allowCustomTerminalCeiling: true))
+
+        if (!TryReadAndVerifySelection(backend!, identity, expectedFanmMode,
+                out byte wmiMode, out int group, out byte expectedSlot, out var factory, out detail))
+        {
+            return false;
+        }
+
+        byte[] factoryBytes = EncodeFactoryTable(factory!);
+        if (!FactoryFanReference.TryDecodeLiveXramTable(compiled132, wmiMode, group, out var candidate, out string? decodeError, allowCustomTerminalCeiling: true))
         {
             detail = $"Invalid native EC fan table: {decodeError}";
             return false;
         }
-
-        if (!backend!.TryReadIteEcXramByte(0x054E, out byte selector, out detail))
-            return false;
-        var factory = MacanFanReference.Matches(identity)
-            ? MacanFanReference.GetFactoryTable(1, MacanFanReference.DecodeCoolingGroup(selector))
-            : FactoryFanReference.GetTable(1, selector & 1);
-        if (factory is null)
+        if (!MatchesTerminalStructure(compiled132, factoryBytes))
         {
-            detail = "Could not resolve factory reference table for active cooling group.";
+            detail = "Requested native EC fan table Stage 11 structure does not match the active factory layout.";
             return false;
         }
-        if (candidate!.MaxCpuRpm > factory.MaxCpuRpm || candidate.MaxGpuRpm > factory.MaxGpuRpm)
+        if (candidate!.MaxCpuRpm > factory!.MaxCpuRpm || candidate.MaxGpuRpm > factory.MaxGpuRpm)
         {
             detail = "Requested ceiling is above the verified cooling variant's factory limits.";
             return false;
         }
 
-        if (!backend!.TryReadIteEcXramByte(FanmAddress, out byte fanmBefore, out detail) || fanmBefore != expectedFanmMode)
-        {
-            detail = $"FANM mismatch before write (expected 0x{expectedFanmMode:X2}, got 0x{fanmBefore:X2}).";
-            return false;
-        }
-
-        if (!backend.TryReadIteEcXramByte(FanStageAddress, out byte stageBefore, out detail) || stageBefore >= StageCount)
+        if (!backend!.TryReadIteEcXramByte(FanStageAddress, out byte stageBefore, out detail) || stageBefore >= StageCount)
         {
             detail = $"Invalid active EC fan stage 0x{stageBefore:X2} before write.";
             return false;
         }
 
-        // Capture current live table for automatic rollback on partial write or verification failure.
+        // Capture current live table and require a coherent factory-matched baseline or PreySense-owned table.
         byte[] beforeBytes = new byte[TableSizeBytes];
         if (!backend.TryReadIteEcXramBytes(TableBaseAddress, beforeBytes, out detail) ||
-            !FactoryFanReference.TryDecodeLiveXramTable(beforeBytes, expectedFanmMode, 0, out _, out _, allowCustomTerminalCeiling: true))
+            !IsCoherentFactoryOrOwnedBaseline(beforeBytes, factory, factoryBytes, wmiMode, group, out detail))
         {
-            detail = "Could not capture valid live EC fan table before writing.";
+            detail = string.IsNullOrEmpty(detail)
+                ? "Could not capture valid live EC fan table before writing."
+                : detail;
             return false;
         }
 
@@ -588,15 +588,15 @@ public static partial class NativeEcFanTableController
             return false;
         }
 
-        if (!backend.TryReadIteEcXramByte(FanmAddress, out byte beforeWrite, out detail) || beforeWrite != expectedFanmMode)
+        if (!CheckActiveSelection(backend, identity, expectedFanmMode, group, expectedSlot, out detail))
         {
-            detail = "FANM changed while capturing the rollback baseline; skipped the write.";
+            detail = $"Selection changed while capturing the rollback baseline ({detail}); skipped the write.";
             return false;
         }
 
-        if (!TryWriteOrderedTable(backend, beforeBytes, compiled132, expectedFanmMode, out detail))
+        if (!TryWriteOrderedTable(backend, identity, beforeBytes, compiled132, expectedFanmMode, group, expectedSlot, out detail))
         {
-            bool rbOk = TryVerifiedRollback(backend, beforeBytes, expectedFanmMode);
+            bool rbOk = TryVerifiedRollback(backend, identity, beforeBytes, expectedFanmMode, group, expectedSlot);
             detail = $"EC fan-table write failed ({detail}); rollback {(rbOk ? "verified" : "FAILED")}.";
             return false;
         }
@@ -608,15 +608,15 @@ public static partial class NativeEcFanTableController
             !rb1.AsSpan().SequenceEqual(compiled132) ||
             !rb1.AsSpan().SequenceEqual(rb2))
         {
-            bool rbOk = TryVerifiedRollback(backend, beforeBytes, expectedFanmMode);
+            bool rbOk = TryVerifiedRollback(backend, identity, beforeBytes, expectedFanmMode, group, expectedSlot);
             detail = $"Coherent 132-byte EC fan-table readback verification failed; rollback {(rbOk ? "verified" : "FAILED")}.";
             return false;
         }
 
-        if (!backend.TryReadIteEcXramByte(FanmAddress, out byte fanmAfter, out detail) || fanmAfter != expectedFanmMode)
+        if (!CheckActiveSelection(backend, identity, expectedFanmMode, group, expectedSlot, out string selAfter))
         {
-            bool rbOk = TryVerifiedRollback(backend, beforeBytes, expectedFanmMode);
-            detail = $"FANM changed during write (0x{fanmBefore:X2} -> 0x{fanmAfter:X2}); rollback {(rbOk ? "verified" : "FAILED")}.";
+            bool rbOk = TryVerifiedRollback(backend, identity, beforeBytes, expectedFanmMode, group, expectedSlot);
+            detail = $"EC selection changed during write ({selAfter}); rollback {(rbOk ? "verified" : "FAILED")}.";
             return false;
         }
 
@@ -629,18 +629,202 @@ public static partial class NativeEcFanTableController
         live[WritableStageBytes..TerminalRpmCeilingOffset].SequenceEqual(reference[WritableStageBytes..TerminalRpmCeilingOffset]) &&
         live[^1] == reference[^1];
 
-    private static bool TryWriteOrderedTable(PreySenseDriverBackend backend, ReadOnlySpan<byte> before,
-        ReadOnlySpan<byte> desired, byte expectedFanm, out string detail)
+    private static bool TryMapFanmToWmiMode(byte fanm, out byte wmiMode)
+    {
+        wmiMode = fanm switch
+        {
+            0 => 5, // Turbo
+            1 => 4, // Performance
+            2 => 1, // Balanced
+            3 => 0, // Quiet
+            4 => 6, // Eco
+            _ => byte.MaxValue
+        };
+        return wmiMode != byte.MaxValue;
+    }
+
+    private static bool TryMapWmiModeToFanm(byte wmiMode, out byte fanm)
+    {
+        fanm = wmiMode switch
+        {
+            5 => 0,
+            4 => 1,
+            1 => 2,
+            0 => 3,
+            6 => 4,
+            _ => byte.MaxValue
+        };
+        return fanm != byte.MaxValue;
+    }
+
+    private static bool TryDecodeCoolingGroup(FanReferenceIdentity? identity, byte selector, out int group)
+    {
+        if (MacanFanReference.Matches(identity))
+        {
+            group = MacanFanReference.DecodeCoolingGroup(selector);
+            return true;
+        }
+        if (FanReferenceResolver.MatchesPhn16s71(identity))
+        {
+            group = selector & 1;
+            return true;
+        }
+        group = 0;
+        return false;
+    }
+
+    private static bool TryResolveFactoryForSelection(
+        FanReferenceIdentity? identity,
+        byte wmiMode,
+        byte selector,
+        out int group,
+        out FactoryFanTable? factory,
+        out string detail)
+    {
+        factory = null;
+        if (!TryDecodeCoolingGroup(identity, selector, out group))
+        {
+            detail = "Unrecognized native EC fan-table layout.";
+            return false;
+        }
+
+        factory = MacanFanReference.Matches(identity)
+            ? MacanFanReference.GetFactoryTable(wmiMode, group)
+            : FactoryFanReference.GetTable(wmiMode, group);
+        if (factory is null)
+        {
+            detail = "Could not resolve factory reference table for active cooling group.";
+            return false;
+        }
+
+        detail = string.Empty;
+        return true;
+    }
+
+    private static byte ExpectedLoadedSlot(int group, byte fanm) => (byte)(group * 5 + fanm);
+
+    private static bool TryReadAndVerifySelection(
+        PreySenseDriverBackend backend,
+        FanReferenceIdentity? identity,
+        byte expectedFanm,
+        out byte wmiMode,
+        out int group,
+        out byte expectedSlot,
+        out FactoryFanTable? factory,
+        out string detail)
+    {
+        group = 0;
+        expectedSlot = 0;
+        factory = null;
+        if (!TryMapFanmToWmiMode(expectedFanm, out wmiMode))
+        {
+            detail = $"Unrecognized active EC fan-table mode 0x{expectedFanm:X2}.";
+            return false;
+        }
+
+        if (!backend.TryReadIteEcXramByte(FanmAddress, out byte fanm, out detail))
+            return false;
+        if (fanm != expectedFanm)
+        {
+            detail = $"FANM mismatch (expected 0x{expectedFanm:X2}, got 0x{fanm:X2}).";
+            return false;
+        }
+
+        if (!backend.TryReadIteEcXramByte(VariantSelectorAddress, out byte selector, out detail))
+            return false;
+        if (!TryResolveFactoryForSelection(identity, wmiMode, selector, out group, out factory, out detail))
+            return false;
+
+        expectedSlot = ExpectedLoadedSlot(group, expectedFanm);
+        if (!backend.TryReadIteEcXramByte(LoadedSlotAddress, out byte loadedSlot, out detail))
+            return false;
+        if (loadedSlot != expectedSlot)
+        {
+            detail = $"Loaded EC fan-table slot mismatch (expected {expectedSlot} for FANM 0x{expectedFanm:X2} / group {group}, got {loadedSlot}).";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsCoherentFactoryOrOwnedBaseline(
+        ReadOnlySpan<byte> live132,
+        FactoryFanTable factory,
+        ReadOnlySpan<byte> factoryBytes,
+        byte wmiMode,
+        int group,
+        out string detail)
+    {
+        if (live132.SequenceEqual(factoryBytes))
+        {
+            detail = string.Empty;
+            return true;
+        }
+
+        if (!FactoryFanReference.TryDecodeLiveXramTable(live132, wmiMode, group, out var liveTable, out string? decodeError, allowCustomTerminalCeiling: true))
+        {
+            detail = $"Live EC fan table is not a valid factory or PreySense-owned layout: {decodeError}";
+            return false;
+        }
+
+        if (!MatchesTerminalStructure(live132, factoryBytes) ||
+            liveTable!.MaxCpuRpm > factory.MaxCpuRpm ||
+            liveTable.MaxGpuRpm > factory.MaxGpuRpm)
+        {
+            detail = "Live EC fan table does not match the active cooling group's factory or PreySense-owned layout.";
+            return false;
+        }
+
+        detail = string.Empty;
+        return true;
+    }
+
+    private static bool CheckActiveSelection(
+        PreySenseDriverBackend backend,
+        FanReferenceIdentity? identity,
+        byte expectedFanm,
+        int expectedGroup,
+        byte expectedSlot,
+        out string detail)
+    {
+        if (!CheckActiveMode(backend, expectedFanm, out detail))
+            return false;
+        if (!backend.TryReadIteEcXramByte(VariantSelectorAddress, out byte selector, out detail))
+            return false;
+        if (!TryDecodeCoolingGroup(identity, selector, out int liveGroup) || liveGroup != expectedGroup)
+        {
+            detail = $"Cooling group changed (expected {expectedGroup}, got {liveGroup} from 0x{selector:X2}).";
+            return false;
+        }
+        if (!backend.TryReadIteEcXramByte(LoadedSlotAddress, out byte loadedSlot, out detail))
+            return false;
+        if (loadedSlot != expectedSlot)
+        {
+            detail = $"Loaded slot changed (expected {expectedSlot}, got {loadedSlot}).";
+            return false;
+        }
+        return true;
+    }
+
+    private static bool TryWriteOrderedTable(
+        PreySenseDriverBackend backend,
+        FanReferenceIdentity? identity,
+        ReadOnlySpan<byte> before,
+        ReadOnlySpan<byte> desired,
+        byte expectedFanm,
+        int expectedGroup,
+        byte expectedSlot,
+        out string detail)
     {
         // Increase headroom before raising normal targets. Lower normal targets before reducing headroom.
         detail = string.Empty;
-        return TryWriteRpmWord(backend, before, desired, TerminalRpmCeilingOffset, expectedFanm, raising: true, out detail) &&
-            TryWriteRpmWord(backend, before, desired, TerminalRpmCeilingOffset + 2, expectedFanm, raising: true, out detail) &&
+        return TryWriteRpmWord(backend, identity, before, desired, TerminalRpmCeilingOffset, expectedFanm, expectedGroup, expectedSlot, raising: true, out detail) &&
+            TryWriteRpmWord(backend, identity, before, desired, TerminalRpmCeilingOffset + 2, expectedFanm, expectedGroup, expectedSlot, raising: true, out detail) &&
             (before[..WritableStageBytes].SequenceEqual(desired[..WritableStageBytes]) ||
-                (CheckActiveMode(backend, expectedFanm, out detail) &&
+                (CheckActiveSelection(backend, identity, expectedFanm, expectedGroup, expectedSlot, out detail) &&
                  backend.TryWriteIteEcXramBytes(TableBaseAddress, desired[..WritableStageBytes], out detail))) &&
-            TryWriteRpmWord(backend, before, desired, TerminalRpmCeilingOffset, expectedFanm, raising: false, out detail) &&
-            TryWriteRpmWord(backend, before, desired, TerminalRpmCeilingOffset + 2, expectedFanm, raising: false, out detail);
+            TryWriteRpmWord(backend, identity, before, desired, TerminalRpmCeilingOffset, expectedFanm, expectedGroup, expectedSlot, raising: false, out detail) &&
+            TryWriteRpmWord(backend, identity, before, desired, TerminalRpmCeilingOffset + 2, expectedFanm, expectedGroup, expectedSlot, raising: false, out detail);
     }
 
     private static bool CheckActiveMode(PreySenseDriverBackend backend, byte expected, out string detail)
@@ -653,7 +837,38 @@ public static partial class NativeEcFanTableController
     }
 
     private static bool TryWriteRpmWord(PreySenseDriverBackend backend, ReadOnlySpan<byte> before,
-        ReadOnlySpan<byte> desired, int offset, byte expectedFanm, bool raising, out string detail)
+        ReadOnlySpan<byte> desired, int offset, byte expectedFanm, bool raising, out string detail) =>
+        TryWriteRpmWordCore(backend, before, desired, offset, raising, () => CheckActiveMode(backend, expectedFanm, out _), out detail);
+
+    private static bool TryWriteRpmWord(
+        PreySenseDriverBackend backend,
+        FanReferenceIdentity? identity,
+        ReadOnlySpan<byte> before,
+        ReadOnlySpan<byte> desired,
+        int offset,
+        byte expectedFanm,
+        int expectedGroup,
+        byte expectedSlot,
+        bool raising,
+        out string detail)
+    {
+        string selectionDetail = string.Empty;
+        bool ok = TryWriteRpmWordCore(backend, before, desired, offset, raising,
+            () => CheckActiveSelection(backend, identity, expectedFanm, expectedGroup, expectedSlot, out selectionDetail),
+            out detail);
+        if (!ok && !string.IsNullOrEmpty(selectionDetail))
+            detail = selectionDetail;
+        return ok;
+    }
+
+    private static bool TryWriteRpmWordCore(
+        PreySenseDriverBackend backend,
+        ReadOnlySpan<byte> before,
+        ReadOnlySpan<byte> desired,
+        int offset,
+        bool raising,
+        Func<bool> checkSelection,
+        out string detail)
     {
         detail = string.Empty;
         int original = (before[offset] << 8) | before[offset + 1];
@@ -664,22 +879,43 @@ public static partial class NativeEcFanTableController
         int intermediateHighFirst = (desired[offset] << 8) | before[offset + 1];
         int first = intermediateHighFirst <= Math.Max(original, target) ? offset : offset + 1;
         int second = offset + (first == offset ? 1 : 0);
-        return (before[first] == desired[first] ||
-                (CheckActiveMode(backend, expectedFanm, out detail) &&
-                 backend.TryWriteIteEcXramBytes((ushort)(TableBaseAddress + first), desired.Slice(first, 1), out detail))) &&
-            (before[second] == desired[second] ||
-                (CheckActiveMode(backend, expectedFanm, out detail) &&
-                 backend.TryWriteIteEcXramBytes((ushort)(TableBaseAddress + second), desired.Slice(second, 1), out detail)));
+        if (before[first] != desired[first])
+        {
+            if (!checkSelection())
+            {
+                detail = "EC selection changed before writing ceiling high/low byte.";
+                return false;
+            }
+            if (!backend.TryWriteIteEcXramBytes((ushort)(TableBaseAddress + first), desired.Slice(first, 1), out detail))
+                return false;
+        }
+        if (before[second] != desired[second])
+        {
+            if (!checkSelection())
+            {
+                detail = "EC selection changed before writing ceiling second byte.";
+                return false;
+            }
+            if (!backend.TryWriteIteEcXramBytes((ushort)(TableBaseAddress + second), desired.Slice(second, 1), out detail))
+                return false;
+        }
+        return true;
     }
 
-    private static bool TryVerifiedRollback(PreySenseDriverBackend backend, byte[] beforeBytes, byte expectedFanm)
+    private static bool TryVerifiedRollback(
+        PreySenseDriverBackend backend,
+        FanReferenceIdentity? identity,
+        byte[] beforeBytes,
+        byte expectedFanm,
+        int expectedGroup,
+        byte expectedSlot)
     {
         byte[] current = new byte[TableSizeBytes];
-        return CheckActiveMode(backend, expectedFanm, out _) &&
+        return CheckActiveSelection(backend, identity, expectedFanm, expectedGroup, expectedSlot, out _) &&
             backend.TryReadIteEcXramBytes(TableBaseAddress, current, out _) &&
             MatchesTerminalStructure(current, beforeBytes) &&
-            TryWriteOrderedTable(backend, current, beforeBytes, expectedFanm, out _) &&
-            VerifyRestoredBytes(backend, beforeBytes, expectedFanm);
+            TryWriteOrderedTable(backend, identity, current, beforeBytes, expectedFanm, expectedGroup, expectedSlot, out _) &&
+            VerifyRestoredBytes(backend, identity, beforeBytes, expectedFanm, expectedGroup, expectedSlot);
     }
 
     private static bool VerifyRestoredBytes(PreySenseDriverBackend backend, ReadOnlySpan<byte> expected, byte expectedFanm)
@@ -690,6 +926,16 @@ public static partial class NativeEcFanTableController
             backend.TryReadIteEcXramBytes(TableBaseAddress, second, out _) && second.AsSpan().SequenceEqual(expected) &&
             backend.TryReadIteEcXramByte(FanmAddress, out byte fanm, out _) && fanm == expectedFanm;
     }
+
+    private static bool VerifyRestoredBytes(
+        PreySenseDriverBackend backend,
+        FanReferenceIdentity? identity,
+        ReadOnlySpan<byte> expected,
+        byte expectedFanm,
+        int expectedGroup,
+        byte expectedSlot) =>
+        VerifyRestoredBytes(backend, expected, expectedFanm) &&
+        CheckActiveSelection(backend, identity, expectedFanm, expectedGroup, expectedSlot, out _);
 
     public static bool TryRestoreFactoryTableForActiveMode(
         PreySenseDriverBackend? backend,
@@ -704,29 +950,34 @@ public static partial class NativeEcFanTableController
         if (!backend!.TryReadIteEcXramByte(FanmAddress, out byte activeFanm, out detail))
             return false;
 
-        byte wmiMode = activeFanm switch
-        {
-            0 => 5, // Turbo
-            1 => 4, // Performance
-            2 => 1, // Balanced
-            3 => 0, // Quiet
-            4 => 6, // Eco
-            _ => byte.MaxValue
-        };
-        if (wmiMode == byte.MaxValue)
+        if (!TryMapFanmToWmiMode(activeFanm, out byte wmiMode))
         {
             detail = "Unrecognized active EC fan-table mode.";
             return false;
         }
-        var factory = MacanFanReference.Matches(identity)
-            ? MacanFanReference.GetFactoryTable(wmiMode, Math.Clamp(variantBit, 0, 3))
-            : FactoryFanReference.GetTable(wmiMode, Math.Clamp(variantBit, 0, 1));
-        if (factory is null)
+
+        if (!backend.TryReadIteEcXramByte(VariantSelectorAddress, out byte selector, out detail))
+            return false;
+
+        if (!TryResolveFactoryForSelection(identity, wmiMode, selector, out int liveGroup, out var factory, out detail))
+            return false;
+
+        if (variantBit != liveGroup)
         {
-            detail = "Could not resolve factory reference table for active cooling group.";
+            detail = $"Cooling group selector mismatch (requested {variantBit}, live 0x{selector:X2} decoded group {liveGroup}); skipped restore.";
             return false;
         }
-        return TryRestoreFactoryTable(backend, identity, factory, out detail, allowWrite);
+
+        byte expectedSlot = ExpectedLoadedSlot(liveGroup, activeFanm);
+        if (!backend.TryReadIteEcXramByte(LoadedSlotAddress, out byte loadedSlot, out detail))
+            return false;
+        if (loadedSlot != expectedSlot)
+        {
+            detail = $"Loaded EC fan-table slot mismatch (expected {expectedSlot}, got {loadedSlot}); skipped restore.";
+            return false;
+        }
+
+        return TryRestoreFactoryTable(backend, identity, factory!, out detail, allowWrite);
     }
 
     public static bool TryRestoreFactoryTable(
@@ -738,53 +989,65 @@ public static partial class NativeEcFanTableController
     {
         if (!IsSupportedHardware(backend, identity, out detail))
             return false;
-        if (immutableFactory is null)
+        if (immutableFactory is null || immutableFactory.Stages.Count != StageCount)
         {
-            detail = "Immutable factory reference is null.";
+            detail = "Immutable factory reference is null or has an invalid stage count.";
             return false;
         }
 
-        byte? expectedFanm = immutableFactory.WmiMode switch
-        {
-            5 => (byte)0,
-            4 => (byte)1,
-            1 => (byte)2,
-            0 => (byte)3,
-            6 => (byte)4,
-            _ => null
-        };
-        if (expectedFanm is not byte expFanm)
+        if (!TryMapWmiModeToFanm(immutableFactory.WmiMode, out byte expFanm))
         {
             detail = "Unrecognized factory mode; skipped restore.";
             return false;
         }
 
+        if (!TryReadAndVerifySelection(backend!, identity, expFanm,
+                out _, out int liveGroup, out byte expectedSlot, out var verifiedFactory, out detail))
+        {
+            return false;
+        }
+
+        if (liveGroup != immutableFactory.VariantBit)
+        {
+            detail = $"Cooling group mismatch (factory group {immutableFactory.VariantBit}, live group {liveGroup}); never restore across groups.";
+            return false;
+        }
+
         byte[] factoryBytes = EncodeFactoryTable(immutableFactory);
+        byte[] verifiedFactoryBytes = EncodeFactoryTable(verifiedFactory!);
+        if (!factoryBytes.AsSpan().SequenceEqual(verifiedFactoryBytes))
+        {
+            detail = "Supplied factory table does not match the active cooling group's verified factory layout.";
+            return false;
+        }
+
         if (!allowWrite)
         {
-            bool verified = backend!.TryReadIteEcXramByte(FanmAddress, out byte before, out _) &&
-                before == expFanm && VerifyRestoredBytes(backend, factoryBytes, expFanm);
+            bool verified = VerifyRestoredBytes(backend!, identity, factoryBytes, expFanm, liveGroup, expectedSlot);
             detail = verified ? "Factory table verified." :
                 "The active factory fan table could not be verified. An unowned table was left unchanged.";
             return verified;
         }
+
         byte[] live = new byte[TableSizeBytes];
-        if (!backend!.TryReadIteEcXramByte(FanmAddress, out byte fanmBefore, out detail) || fanmBefore != expFanm ||
-            !backend.TryReadIteEcXramBytes(TableBaseAddress, live, out detail) ||
-            !MatchesTerminalStructure(live, factoryBytes))
+        if (!backend!.TryReadIteEcXramBytes(TableBaseAddress, live, out detail) ||
+            !IsCoherentFactoryOrOwnedBaseline(live, immutableFactory, factoryBytes, immutableFactory.WmiMode, liveGroup, out detail))
         {
-            detail = "Factory restore requires the matching mode and unchanged Stage 11 structural bytes.";
-            return false;
-        }
-        if (!TryWriteOrderedTable(backend, live, factoryBytes, expFanm, out detail))
-        {
-            detail = $"Factory table write did not complete in the original mode. {detail}";
+            detail = string.IsNullOrEmpty(detail)
+                ? "Factory restore requires a coherent factory-matched or PreySense-owned table."
+                : detail;
             return false;
         }
 
-        if (!VerifyRestoredBytes(backend, factoryBytes, expFanm))
+        if (!TryWriteOrderedTable(backend, identity, live, factoryBytes, expFanm, liveGroup, expectedSlot, out detail))
         {
-            detail = "Factory EC fan-table restoration did not verify all 132 bytes in the expected mode.";
+            detail = $"Factory table write did not complete in the original selection. {detail}";
+            return false;
+        }
+
+        if (!VerifyRestoredBytes(backend, identity, factoryBytes, expFanm, liveGroup, expectedSlot))
+        {
+            detail = "Factory EC fan-table restoration did not verify all 132 bytes and selectors in the expected mode.";
             return false;
         }
 

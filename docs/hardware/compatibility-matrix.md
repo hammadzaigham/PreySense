@@ -1,0 +1,37 @@
+# Acer Predator & Nitro Hardware Compatibility Matrix
+
+Generated from offline capsule extraction, SHA-256 EC deduplication, 8051 XRAM register-signature analysis, and physical hardware validation. See [compatibility-inventory.json](compatibility-inventory.json), [equivalence-evidence.md](equivalence-evidence.md), and [decoded-tables/ec-batch-dedup-summary.json](decoded-tables/ec-batch-dedup-summary.json).
+
+## Summary Counts
+
+| Metric | Count |
+| --- | ---: |
+| Retail models investigated | 22 |
+| Unique EC images acquired (SHA-256 deduplicated) | 11 |
+| Protected SFX packages blocked from offline EC extraction | 4 |
+| Decoded EC architectures (`Quanta-ITE-IT5570`, `Compal-8051`, `ENE-Haru-8051`) | 3 |
+| Decoded Quanta native fan-table layouts (`12x11`, `11x11`, `11x10`) | 3 |
+| Equivalent handler groups identified | 5 |
+| Newly production-qualifiable models (`PHN16-73` Macan_ARX EC 1.08) | 1 |
+| Partially qualified models pending live validation (`PH16-73` ZPC EC 1.05) | 1 |
+
+## Model Matrix
+
+| Model | Board / EC | EC SHA-256 (prefix) | Native Fan Table | Direct EC Boost | ACTP / Power | Qualification Status | Primary Blocker |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Predator PHN16S-71** | `ZBJ-KQ` 1.08 (Quanta ITE) | `8152e02d...` | `12x11` coupled (`0x0800..0x0883`) | Verified (`0x0549/4A`, `0x0564`, `0x0AF0`) | Verified (`0xFE80056D`, EUBC `0x0B4D`) | **Production Verified** | — |
+| **Predator PHN16-73** | `Macan_ARX` 1.08 (Quanta ITE) | *Live-only* | `12x11` coupled (4 groups `0x054E`) | Physically verified (`0x0549/4A`, `0x0AF0`) | Physically verified (`0xFE80056D`) | **Newly Production-Qualifiable** | Offline capsule; 180W ACTP; GTMP/VGAF check |
+| **Predator PH16-73** | `ZPC` 1.05 (Quanta ITE) | `f87fdb1f...` | `11x11` indep. (`0x0800..0x0878`) | Static parity (`0x0549/4A`, `0x0AF0`) | Read-only (`0xFE80056D`, EUBC `0x0B4D`) | **Partial (Static Parity)** | Live Custom-override, ACTP write, ENEK5130 IDs |
+| **Predator PHN16-71** | `ZGRJ` 1.05 (Quanta ITE) | `266dca86...` | `11x10` indep. (`0x0800..0x086D`) | **Incompatible** (`0x7D/0xCD` ODM) | Read-only (`0xFE70856D`) | **Production (Native Tables)** | No `0x0549/4A`; live ACTP/zero-RPM unverified |
+| **Predator PHN16-72** | `JH63T/JH83T` (Compal 8051) | `b2c80681...` | Compal `0x5EB5` / `FAN_HEAD` | **Incompatible** (Compal 8051) | Unverified | WMI Fallback Only | Non-Quanta Compal 8051 EC |
+| **Predator PH16-72** | `ZGWB` V1.11 | *Blocked* | Unverified | Unverified | Unverified | Blocked (Protected SFX) | Encrypted `ZGWB_V1_11.exe` wrapper |
+| **Predator PH16-71** | BIOS V1.16 | *Blocked* | Unverified | Unverified | Unverified | Blocked (Protected SFX) | Encrypted `BIOS_116.exe` wrapper |
+| **Predator PT14-52T** | `ZPS` V1.31 | *Blocked* | Unverified | Unverified | Unverified | Blocked (Protected SFX) | Encrypted `ZPS_V1_31.exe` wrapper |
+| **Predator PH315-54** | `GH5XG` (Compal 8051) | `ff919130...` (+2) | Compal `0x72F5` | **Incompatible** (Compal 8051) | Unverified | WMI Fallback Only | Legacy 2021 Compal 8051 EC |
+| **Predator PH315-53** | `FH53M/GH53M` (ENE Haru) | `708f866e...` (+1) | Legacy ENE Haru | **Incompatible** (ENE 8051) | Unverified | WMI Fallback Only | Legacy 2020 ENE Haru EC |
+| **Predator PH315-52** | `Covini` (Quanta ITE) | `9bdfbf83...` | Legacy `0x0800` | **Incompatible** (no `0x0549/4A`) | Unverified | WMI Fallback Only | Legacy 2019 CFLH firmware |
+| **Nitro ANV16-41** | `JH6FH` (Compal 8051) | `717924ff...` | Compal `0x5D39` / `FAN_HEAD` | **Incompatible** (Compal 8051) | Verified (`0xFC7E0804` ProjectHook) | ACTP Verified / WMI Fans | Non-Quanta Compal 8051 EC |
+| **Nitro ANV15-51** | Quanta Nitro V1.53 | *Blocked* | Unverified | Unverified | Verified (`0xFE70856D` ACTP) | ACTP Verified / WMI Fans | Protected `ZYQ_ZYP_V1_53.exe` wrapper |
+| **Nitro ANV15-41, ANV15-52** | Quanta Nitro | *No capsule* | Unverified | Unverified | Verified (`0xFE70856D` ACTP) | ACTP Verified / WMI Fans | No offline EC capsule acquired |
+| **Nitro ANV15-42, ANV15-A31, ANV16S-41, ANV16S-61, ANV16-72** | Quanta Nitro | *No capsule* | Unverified | Unverified | Static (`0xFE70856D` ACTP) | ACTP Static / WMI Fans | No offline EC capsule; live ACTP pending |
+| **Nitro ANV16-61, ANV16-42** | Compal ProjectHook | *No capsule* | Unverified | **Incompatible** (Compal 8051) | Static (`0xFC7E0804` / candidate) | ACTP Static / Candidate | No offline EC capsule; `ANV16-42` read timeout |
