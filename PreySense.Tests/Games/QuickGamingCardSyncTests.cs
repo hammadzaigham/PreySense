@@ -145,6 +145,24 @@ public class QuickGamingCardSyncTests
     }
 
     [TestMethod]
+    public void StartupLoadsSavedLibraryForGameDetection()
+    {
+        RunIsolatedSta(nameof(StartupLoadsSavedLibraryForGameDetection), () =>
+        {
+            var config = PreySense.Core.Configuration.ConfigurationService.Instance;
+            var original = config.GetCurrent();
+            try
+            {
+                config.Update(c => c.Games.Profiles =
+                    [new GameProfile { Id = "saved", ExecutablePath = @"C:\Games\saved.exe", Enabled = false }]);
+                using var vm = new MainViewModel(new MockHardwareService());
+                Assert.AreEqual("saved", vm.GameProfiles.Single().Id);
+            }
+            finally { config.Save(original); }
+        });
+    }
+
+    [TestMethod]
     public void QuickGamingWindow_SyncsCardsOnLibraryAndFavoriteChanges()
     {
         RunIsolatedSta(nameof(QuickGamingWindow_SyncsCardsOnLibraryAndFavoriteChanges), () =>

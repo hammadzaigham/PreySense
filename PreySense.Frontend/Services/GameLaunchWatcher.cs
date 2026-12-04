@@ -205,7 +205,7 @@ public sealed class GameLaunchWatcher : IDisposable
     /// Activates a known launched process without requiring it to already own the foreground.
     /// Used by Quick Launch so Game Tuning can open immediately after PreySense starts the game.
     /// </summary>
-    internal async Task<bool> TryActivateKnownProcessAsync(uint processId, string? executablePathHint = null)
+    internal async Task<bool> TryActivateKnownProcessAsync(uint processId)
     {
         if (processId == 0 || processId == 4 || Volatile.Read(ref _disposed) != 0 || !_enabled)
             return false;
@@ -216,10 +216,8 @@ public sealed class GameLaunchWatcher : IDisposable
             if (Volatile.Read(ref _disposed) != 0 || !_enabled || _activeProcess != null)
                 return IsSessionActive;
 
-            string? executablePath = _platform.GetProcessExecutablePath(processId) ?? executablePathHint;
+            string? executablePath = _platform.GetProcessExecutablePath(processId);
             GameProfile? profile = _matcher.Match(executablePath);
-            if (profile == null && !string.IsNullOrWhiteSpace(executablePathHint))
-                profile = _matcher.Match(executablePathHint);
             if (profile == null)
                 return false;
 
@@ -248,7 +246,7 @@ public sealed class GameLaunchWatcher : IDisposable
                 return false;
             }
 
-            var context = new GameLaunchContext(processId, _activeStartTimeUtc, executablePath ?? executablePathHint);
+            var context = new GameLaunchContext(processId, _activeStartTimeUtc, executablePath);
             await RunCallbackAsync(() => _onLaunch(profileCopy, context), $"known launch ({profileCopy.ExeName})").ConfigureAwait(false);
 
             if (ReferenceEquals(_activeProcess, process) && process.HasExited)

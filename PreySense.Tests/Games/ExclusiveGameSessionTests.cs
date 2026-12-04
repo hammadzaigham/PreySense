@@ -96,6 +96,26 @@ public class ExclusiveGameSessionTests
     }
 
     [TestMethod]
+    public async Task KnownLaunchWaitsForTheMatchingGameInsteadOfClaimingTheLauncher()
+    {
+        var platform = new FakeWatcherPlatform();
+        var profile = new GameProfile { Enabled = true, PowerMode = 1, ExecutablePath = @"C:\Games\game.exe" };
+        var launched = new TaskCompletionSource<uint>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watcher = new GameLaunchWatcher(() => [profile],
+            (_, context) => { launched.TrySetResult(context.ProcessId); return Task.CompletedTask; },
+            () => Task.CompletedTask, platform);
+
+        platform.RegisterProcess(100, @"C:\Client\launcher.exe", new FakeTrackedProcess(100, DateTime.UtcNow));
+        Assert.IsFalse(await watcher.TryActivateKnownProcessAsync(100));
+        Assert.IsFalse(watcher.IsSessionActive);
+
+        platform.RegisterProcess(200, profile.ExecutablePath, new FakeTrackedProcess(200, DateTime.UtcNow));
+        platform.ForegroundPid = 200;
+        platform.RaiseForegroundChanged();
+        Assert.AreEqual(200u, await launched.Task.WaitAsync(TimeSpan.FromSeconds(3)));
+    }
+
+    [TestMethod]
     public async Task ExternalUntunedGameIsRecordedOncePerProcessWithoutActivatingTuning()
     {
         var platform = new FakeWatcherPlatform();
@@ -330,7 +350,7 @@ public class ExclusiveGameSessionTests
         Assert.IsFalse(watcher.IsSessionActive);
         Assert.IsTrue(gameProc.Disposed);
         await watcher.EvaluateForegroundNowAsync();
-        Assert.IsFalse(await watcher.TryActivateKnownProcessAsync(300, game.ExecutablePath));
+        Assert.IsFalse(await watcher.TryActivateKnownProcessAsync(300));
         Assert.AreEqual(1, launchCount);
     }
 

@@ -488,7 +488,7 @@ public partial class QuickGamingWindow : Window
 
     private bool _isLaunching;
 
-    private async void TryLaunchCard(GameCardItem card)
+    private void TryLaunchCard(GameCardItem card)
     {
         if (_isLaunching)
             return;
@@ -502,7 +502,7 @@ public partial class QuickGamingWindow : Window
                 _lastFailedCard = null;
                 RetryButton.Visibility = Visibility.Collapsed;
                 UpdateStatusBarVisibility();
-                await _viewModel.NotifyGameLaunchedAsync(card.Profile, result);
+                _ = _viewModel.NotifyGameLaunchedAsync(card.Profile, result);
                 if (!_closed)
                     Close();
             }

@@ -529,7 +529,7 @@ public partial class GamesWindow : Window
 
     private bool _isLaunching;
 
-    private async void LaunchProfile(GameProfile profile, bool? runAsAdminOverride)
+    private void LaunchProfile(GameProfile profile, bool? runAsAdminOverride)
     {
         if (_isLaunching)
             return;
@@ -541,7 +541,7 @@ public partial class GamesWindow : Window
             {
                 UpdateStatusBanner(LocalizationService.Format("Launched_0", profile.DisplayName));
                 if (DataContext is MainViewModel vm)
-                    await vm.NotifyGameLaunchedAsync(profile, result);
+                    _ = vm.NotifyGameLaunchedAsync(profile, result);
             }
             else if (!result.WasCancelled)
                 UpdateStatusBanner(result.ErrorMessage ?? LocalizationService.Format("Could_not_launch_0", profile.DisplayName));

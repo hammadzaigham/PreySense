@@ -200,18 +200,22 @@ public partial class MainViewModel
         if (!result.Success || _disposed || _gameModeStopping)
             return;
 
-        MarkGamePlayed(profile, DateTimeOffset.UtcNow);
-        if (!_gameModeReady || _gameLaunchWatcher is null)
-            return;
-
-        if (result.ProcessId is > 0 and not 4)
+        try
         {
-            string? hint = string.IsNullOrWhiteSpace(profile.ExecutablePath) ? profile.LaunchTarget : profile.ExecutablePath;
-            if (await _gameLaunchWatcher.TryActivateKnownProcessAsync(result.ProcessId.Value, hint).ConfigureAwait(true))
+            MarkGamePlayed(profile, DateTimeOffset.UtcNow);
+            if (!_gameModeReady || _gameLaunchWatcher is not { } watcher)
                 return;
-        }
 
-        await _gameLaunchWatcher.EvaluateForegroundNowAsync().ConfigureAwait(true);
+            if (result.ProcessId is > 0 and not 4 &&
+                await watcher.TryActivateKnownProcessAsync(result.ProcessId.Value))
+                return;
+
+            await watcher.EvaluateForegroundNowAsync();
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Game launch follow-up failed: {ex}");
+        }
     }
 
     private async Task<bool> ActivateGameSessionAsync(GameProfile profile, GameLaunchContext context)
