@@ -144,10 +144,16 @@ public static class ZpcFanValidation
         }
     }
 
+    public const string ValidateMacanActpFlag = "--validate-macan-actp-write";
+    public const string RecoverMacanActpFlag = "--recover-macan-actp-write";
+    private const string ConfirmMacanAdapterFlag = "--confirm-factory-barrel-330w-or-higher";
+
     public static bool IsActpWriteCommand(string? command) =>
         string.Equals(command, ValidateActpWriteFlag, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(command, ApplyActpDownshiftFlag, StringComparison.OrdinalIgnoreCase) ||
-        string.Equals(command, RecoverActpWriteFlag, StringComparison.OrdinalIgnoreCase);
+        string.Equals(command, RecoverActpWriteFlag, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(command, ValidateMacanActpFlag, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(command, RecoverMacanActpFlag, StringComparison.OrdinalIgnoreCase);
 
     public static int RunActpWriteCommand(string[] args, string? baseDirectory = null)
     {
@@ -155,11 +161,20 @@ public static class ZpcFanValidation
             !args[1].Equals(ConfirmFlag, StringComparison.OrdinalIgnoreCase))
             return 2;
 
-        bool recovery = args[0].Equals(RecoverActpWriteFlag, StringComparison.OrdinalIgnoreCase);
+        bool macanRecovery = args[0].Equals(RecoverMacanActpFlag, StringComparison.OrdinalIgnoreCase);
+        bool macan = macanRecovery || args[0].Equals(ValidateMacanActpFlag, StringComparison.OrdinalIgnoreCase);
+#if !PREYSENSE_EXPERIMENTAL
+        if (macan) return 2;
+#endif
+        if (macan && (args.Length < 3 || args[^1] != ConfirmMacanAdapterFlag))
+            return 2;
+
+        bool recovery = macanRecovery || args[0].Equals(RecoverActpWriteFlag, StringComparison.OrdinalIgnoreCase);
         bool keepApplied = args[0].Equals(ApplyActpDownshiftFlag, StringComparison.OrdinalIgnoreCase);
         int watts = 0;
-        if (recovery ? args.Length != 2 : args.Length != 3 ||
-            !int.TryParse(args[2], out watts) || watts is not (180 or 230))
+        int count = args.Length - (macan ? 1 : 0);
+        if (recovery ? count != 2 : count != 3 ||
+            !int.TryParse(args[2], out watts) || watts is not (180 or 230) || (macan && watts != 230))
             return 2;
 
         using var mutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool ownsMutex);
@@ -168,7 +183,7 @@ public static class ZpcFanValidation
 
         try
         {
-            return RunActpWrite(recovery, keepApplied, watts, baseDirectory ?? AppContext.BaseDirectory);
+            return RunActpWrite(recovery, keepApplied, watts, macan, baseDirectory ?? AppContext.BaseDirectory);
         }
         finally
         {
@@ -177,17 +192,19 @@ public static class ZpcFanValidation
         }
     }
 
-    private static int RunActpWrite(bool recovery, bool keepApplied, int watts, string directory)
+    private static int RunActpWrite(bool recovery, bool keepApplied, int watts, bool macan, string directory)
     {
-        const string board = "Emira_ARX";
-        string journalPath = Path.Combine(directory, "zpc-actp.recovery.json");
-        string reportPath = Path.Combine(directory, $"zpc-actp-validation-{Guid.NewGuid():N}.json");
+        string platform = macan ? "macan" : "zpc";
+        var descriptor = macan ? AdapterPowerLimitService.MacanActpProfile : null;
+        string journalPath = Path.Combine(directory, $"{platform}-actp.recovery.json");
+        string reportPath = Path.Combine(directory, $"{platform}-actp-validation-{Guid.NewGuid():N}.json");
         var probe = new SystemHardwareDiagnosticsProbe();
         var signature = new FanReferenceIdentity(
             SanitizeText(probe.ReadModel()),
             SanitizeText(probe.ReadBiosVersion()),
             SanitizeText(probe.ReadEcFirmwareVersion()));
         string motherboard = SanitizeText(probe.ReadMotherboard());
+        if (macan) signature = signature with { BoardProduct = motherboard };
         var observations = new List<ReadOnlyActpDiagnosticSnapshot>();
         bool createdJournal = false;
 
@@ -195,8 +212,8 @@ public static class ZpcFanValidation
 
         WriteJsonReport(reportPath, new
         {
-            workflow = recovery ? "zpc-actp-recovery" :
-                keepApplied ? "zpc-actp-explicit-downshift" : "zpc-actp-write-qualification",
+            workflow = recovery ? $"{platform}-actp-recovery" :
+                keepApplied ? $"{platform}-actp-explicit-downshift" : $"{platform}-actp-write-qualification",
             timestampUtc = DateTime.UtcNow.ToString("O"),
             signature,
             motherboard,
@@ -217,12 +234,16 @@ public static class ZpcFanValidation
         {
             if (recovery != File.Exists(journalPath))
                 return new(false, false, recovery
-                    ? "No pending ZPC ACTP recovery journal."
+                    ? "No pending ACTP recovery journal."
                     : "Recover the pending ZPC ACTP journal before starting another probe.");
 
-            if (!ZpcFanReference.Matches(signature) ||
-                !string.Equals(motherboard, board, StringComparison.OrdinalIgnoreCase))
-                return new(false, false, "Requires Predator PH16-73, Emira_ARX, BIOS V1.53 and ZPC EC 1.05.");
+            bool matches = macan
+                ? MacanFanReference.Matches(signature)
+                : ZpcFanReference.Matches(signature) && string.Equals(motherboard, "Emira_ARX", StringComparison.OrdinalIgnoreCase);
+            if (!matches)
+                return new(false, false, macan
+                    ? "Requires Predator PHN16-73, Macan_ARX, BIOS V1.28 and EC 1.08."
+                    : "Requires Predator PH16-73, Emira_ARX and ZPC EC 1.05.");
 
             if (OtherControllersRunning())
                 return new(false, false, "Exit PreySense, PredatorSense and NitroSense before testing.");
@@ -236,7 +257,7 @@ public static class ZpcFanValidation
 
             ReadOnlyActpDiagnosticSnapshot? Read()
             {
-                if (!EcDiagnosticsReader.TryReadZpcActpDiagnostic(backend, signature.Model, out var snapshot))
+                if (!EcDiagnosticsReader.TryReadZpcActpDiagnostic(backend, signature.Model, out var snapshot, descriptor))
                     return null;
 
                 observations.Add(snapshot);
@@ -257,23 +278,23 @@ public static class ZpcFanValidation
 
                 return keepApplied
                     ? AdapterPowerLimitService.ApplyZpcActpDownshift(backend, watts, Read, SaveJournal, WaitForStaging)
-                    : AdapterPowerLimitService.ProbeZpcActp(backend, watts, Read, SaveJournal, WaitForStaging);
+                    : AdapterPowerLimitService.ProbeZpcActp(backend, watts, Read, SaveJournal, WaitForStaging, descriptor);
             }
 
             ActpRecoveryJournal? journal;
             using (var stream = File.OpenRead(journalPath))
             {
                 if (stream.Length is 0 or > MaxJournalBytes)
-                    return new(false, false, "Invalid ZPC ACTP recovery journal length.");
+                    return new(false, false, "Invalid ACTP recovery journal length.");
 
                 try { journal = JsonSerializer.Deserialize<ActpRecoveryJournal>(stream, JsonOptions); }
-                catch (JsonException) { return new(false, false, "Invalid ZPC ACTP recovery journal."); }
+                catch (JsonException) { return new(false, false, "Invalid ACTP recovery journal."); }
             }
 
             if (journal?.Probe is null || journal.Signature != signature)
-                return new(false, false, "ZPC ACTP recovery journal does not match the current hardware identity.");
+                return new(false, false, "ACTP recovery journal does not match the current hardware identity.");
 
-            return AdapterPowerLimitService.RecoverZpcActp(backend, journal.Probe, Read, WaitForStaging);
+            return AdapterPowerLimitService.RecoverZpcActp(backend, journal.Probe, Read, WaitForStaging, descriptor);
         }
     }
 

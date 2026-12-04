@@ -205,6 +205,29 @@ public class ZpcActpDiagnosticsTests
     }
 
     [TestMethod]
+    [DataRow(180, false)]
+    [DataRow(230, true)]
+    [DataRow(330, false)]
+    [DataRow(400, false)]
+    public void MacanProbeOnlyApplies230AndRestores330(int watts, bool expected)
+    {
+        using var memory = new FakePhysicalMemory();
+        const ulong address = 0xFE80056D;
+        memory.Bytes[address] = 0x09;
+        ReadOnlyActpDiagnosticSnapshot Read() => ZpcSnapshot(memory.Bytes[address],
+            memory.Bytes[address] == 0x08 ? 5632 : 8064) with { ModelId = "PHN16-73" };
+
+        var result = AdapterPowerLimitService.ProbeZpcActp(memory, watts, Read, _ => { }, () => { },
+            AdapterPowerLimitService.MacanActpProfile);
+
+        Assert.AreEqual(expected, result.Applied);
+        Assert.AreEqual(expected, result.Restored);
+        Assert.AreEqual(expected ? 2 : 0, memory.WriteCount);
+        Assert.AreEqual((byte)0x09, memory.Bytes[address]);
+        Assert.IsFalse(AdapterPowerLimitService.IsSupportedHardware("Predator PHN16-73"));
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void ExperimentalZpcActp_AlwaysRestoresAfterStagingVerification(bool stagingFollowsPreset)

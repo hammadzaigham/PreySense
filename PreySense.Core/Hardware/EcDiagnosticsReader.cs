@@ -148,7 +148,7 @@ public static class EcDiagnosticsReader
     public static bool TryReadZpcActpDiagnostic(
         PreySenseDriverBackend? backend,
         string? model,
-        out ReadOnlyActpDiagnosticSnapshot snapshot)
+        out ReadOnlyActpDiagnosticSnapshot snapshot, ReadOnlyActpDiagnosticProfile? descriptor = null)
     {
         if (backend is null || !backend.IsInitialized)
         {
@@ -173,7 +173,7 @@ public static class EcDiagnosticsReader
                     ? (true, (ushort)(buf[0] | (buf[1] << 8)))
                     : (false, (ushort)0);
             },
-            out snapshot);
+            out snapshot, descriptor);
     }
 
     public static bool TryReadZpcActpDiagnostic(
@@ -181,16 +181,17 @@ public static class EcDiagnosticsReader
         string? model,
         Func<ushort, (bool Ok, ushort Value)>? readXramBe16,
         Func<ushort, (bool Ok, ushort Value)>? readXramLe16,
-        out ReadOnlyActpDiagnosticSnapshot snapshot)
+        out ReadOnlyActpDiagnosticSnapshot snapshot, ReadOnlyActpDiagnosticProfile? descriptor = null)
     {
         snapshot = null!;
         if (memory is null ||
-            !AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile(model, out var profile) ||
-            !TryResolveVerifiedPredatorEramBase(memory, model, out ulong eramBase, out _))
+            (descriptor is null && !AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile(model, out descriptor)) ||
+            !TryResolveVerifiedPredatorEramBase(memory, model, out ulong eramBase, out _) || (descriptor == AdapterPowerLimitService.MacanActpProfile && eramBase != descriptor.EramBaseAddress))
         {
             return false;
         }
 
+        var profile = descriptor;
         ulong actpAddress = eramBase + EramActpOffset;
         byte? rawActp = memory.ReadPhysicalByte(actpAddress, out byte code) ? code : null;
 
