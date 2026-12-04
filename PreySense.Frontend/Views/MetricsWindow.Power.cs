@@ -80,7 +80,8 @@ public partial class MetricsWindow
 
     internal static LivePowerValues FormatLivePower(TelemetrySnapshot snapshot)
     {
-        static string Watts(double value) => $"{value:0.#} W";
+        static string Watts(double value) => $"{value:0.0} W";
+        static string LimitWatts(double value) => $"{value:0.#} W";
         static float? ValidWatts(float? value) => value is float watts && float.IsFinite(watts) && watts >= 0 ? watts : null;
         static double Fraction(float? watts, double? limit) =>
             watts is float value && limit is > 0 ? Math.Clamp(value / limit.Value, 0, 1) : 0;
@@ -90,9 +91,9 @@ public partial class MetricsWindow
         int? pl2 = snapshot.CpuPl2Watts > 0 ? snapshot.CpuPl2Watts : null;
         string cpuLimits = (pl1, pl2) switch
         {
-            (int a, int b) => $"PL1 {Watts(a)} · PL2 {Watts(b)}",
-            (int a, null) => $"PL1 {Watts(a)}",
-            (null, int b) => $"PL2 {Watts(b)}",
+            (int a, int b) => $"PL1 {LimitWatts(a)} · PL2 {LimitWatts(b)}",
+            (int a, null) => $"PL1 {LimitWatts(a)}",
+            (null, int b) => $"PL2 {LimitWatts(b)}",
             _ => "—"
         };
 
@@ -106,7 +107,7 @@ public partial class MetricsWindow
         return new(
             cpu is float c ? Watts(c) : "—", cpuLimits, FormatLiveLimitReason(snapshot.CpuThrottleReasons, gpu: false),
             Fraction(cpu, pl2 ?? pl1), pl1 is int p1 && pl2 is int p2 ? Math.Clamp(p1 / (double)p2, 0, 1) : null,
-            gpu is float g ? Watts(g) : "—", gpuLimit is float l ? $"{LocalizationService.Get("Power_Limit")} {Watts(l)}" : "—",
+            gpu is float g ? Watts(g) : "—", gpuLimit is float l ? $"{LocalizationService.Get("Power_Limit")} {LimitWatts(l)}" : "—",
             gpuReason, Fraction(gpu, gpuLimit));
     }
 
