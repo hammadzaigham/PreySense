@@ -155,7 +155,7 @@ namespace PreySense.Frontend.ViewModels
             {
                 initialConfig = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent();
                 var cfg = initialConfig;
-                _isHardwareTuningEnabled = cfg.General.HardwareTuningEnabled && HasCompleteFactoryDefaults(cfg.Tuning);
+                _isHardwareTuningEnabled = HasCompleteFactoryDefaults(cfg.Tuning);
             }
             catch
             {

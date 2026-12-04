@@ -148,7 +148,8 @@ public partial class MainViewModel
         }
         if (_disposed) return;
         var config = TuningStore.GetCurrent();
-        SetTuningEnabledState(config.General.HardwareTuningEnabled && HasCompleteFactoryDefaults(config.Tuning));
+        // Older releases enabled the calibrated editor without persisting the legacy enable flag.
+        SetTuningEnabledState(HasCompleteFactoryDefaults(config.Tuning));
         await InitializeSessionAsync();
         if (!_disposed && !string.IsNullOrEmpty(captureFailure))
             DiagnosticMessage = $"{DiagnosticMessage} {captureFailure}".Trim();

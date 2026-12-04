@@ -43,3 +43,9 @@ This document records the static binary and physical hardware evidence used to g
 
 - **Models:** `Nitro ANV16-41` (live-verified), `Nitro ANV16-61` (statically confirmed), and `Nitro ANV16-42` (candidate; early read timeout reported).
 - **Evidence:** Shared Compal ProjectHook EC offset `0x04` (`0xFC7E0804`, `0x06` = 135 W, `0x0A` = 230 W).
+
+## Factory tuning calibration availability
+
+The startup tuning editor uses complete mode and static CPU defaults, including schema-4 captures from v3.3.5.x. Those releases could leave the legacy `General.HardwareTuningEnabled` flag false while allowing tuning, so startup derives availability from calibration across all families. Per-mode apply settings and the existing write qualification still govern changes.
+
+Stored factory records on a Predator-signature-qualified ERM4 path are read and verified without consulting live WMI mode support. This is the same path for compatible Quanta Predator records on ZBJ-KQ, Macan, ZPC and ZGRJ when the existing resolver and reads qualify the layout. Other boards, including Compal and ENE, keep the existing live capture fallback with AC, all supported modes, verified mode switching and restoration required. Neither path introduces new write eligibility. Fixture tests cover the legacy saved capture and stored ERM4 capture while WMI mode selection is unavailable. Live reproduction on the issue reporter's system remains pending.

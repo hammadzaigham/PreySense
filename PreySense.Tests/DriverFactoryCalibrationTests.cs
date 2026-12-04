@@ -15,6 +15,28 @@ public class DriverFactoryCalibrationTests
         Assert.ThrowsExactly<InvalidOperationException>(() => new DriverFactoryCalibration(hardware, hardware).Capture(null));
     }
 
+    [TestMethod]
+    public void QualifiedErm4CaptureDoesNotRequireSelectableWmiModes()
+    {
+        using var hardware = new Hardware();
+        try
+        {
+            var calibration = new DriverFactoryCalibration(hardware, hardware);
+            var profiles = calibration.Capture(60, new NonSelectableModes());
+            Assert.HasCount(5, profiles);
+            Assert.AreEqual(50, profiles["Turbo"].CpuPl1Watts);
+            Assert.AreEqual(55, calibration.StaticCpuPl1Watts);
+        }
+        finally { AcerErm4Table.Reset(); }
+    }
+
+    private sealed class NonSelectableModes : IAcerPowerModeController
+    {
+        public bool SupportsAcerPowerMode(byte mode) => false;
+        public bool TryGetAcerPowerMode(out byte mode) => throw new AssertFailedException("ERM4 should not read live modes.");
+        public bool SetAcerPowerMode(byte mode) => throw new AssertFailedException("ERM4 should not switch modes.");
+    }
+
     private sealed class Hardware : ICpuDriverBackend, IPhysicalMemoryByteAccess
     {
         public Dictionary<ulong, byte> Memory = new();

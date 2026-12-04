@@ -32,8 +32,6 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
     {
         if (!backend.IsInitialized)
             throw new InvalidOperationException("CPU driver is not ready.");
-        if (modes is not null && ModeList.Any(entry => !modes.SupportsAcerPowerMode(entry.Mode)))
-            throw new InvalidOperationException("Firmware did not confirm all required factory performance modes.");
 
         CaptureStaticCpu();
         bool? cpuBoost = backend.ReadMsr(0x1A0, out ulong miscEnable) ? (miscEnable & (1UL << 38)) == 0 : null;
@@ -50,6 +48,8 @@ public sealed class DriverFactoryCalibration(ICpuDriverBackend backend, IPhysica
             if (modes is null)
                 throw new InvalidOperationException(
                     "Could not read factory power limits. Acer mode switching is unavailable.");
+            if (ModeList.Any(entry => !modes.SupportsAcerPowerMode(entry.Mode)))
+                throw new InvalidOperationException("Firmware did not confirm all required factory performance modes.");
             if (ModeList.Any(entry => !modes.CanSelectAcerPowerMode(entry.Mode)))
                 throw new InvalidOperationException("Connect AC power before capturing live factory performance modes.");
             CapturedGpuProfiles = false;

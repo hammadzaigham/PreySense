@@ -32,6 +32,37 @@ public class TuningCalibrationTests
     [TestCleanup] public void Cleanup() => Directory.Delete(_directory, recursive: true);
 
     [TestMethod]
+    public async Task StartupWithLegacyDisabledFlagAndCompleteCaptureEnablesTuning()
+    {
+        _store.Update(cfg =>
+        {
+            cfg.General.HardwareTuningEnabled = false;
+            cfg.Tuning.FactoryDefaults = Defaults();
+            cfg.Tuning.FactoryStaticCpuPl1Watts = 55;
+            cfg.Tuning.FactoryStaticCpuPl2Watts = 80;
+            cfg.Tuning.Balanced.CpuPl1Watts = 65;
+        });
+        _vm.CaptureTuningDefaults = () => throw new AssertFailedException("A complete capture must be reused.");
+        var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(MainViewModel).GetField("_hw", flags)!.SetValue(_vm, new PreySense.Core.Services.MockHardwareService());
+        var applicationReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        typeof(MainViewModel).GetField("_applicationReady", flags)!.SetValue(_vm, applicationReady);
+
+        var startup = (Task)typeof(MainViewModel).GetMethod("InitializeTuningAndSessionAsync", flags)!.Invoke(_vm, null)!;
+        try
+        {
+            Assert.IsTrue(_vm.IsHardwareTuningEnabled);
+            Assert.AreEqual(65, _store.GetCurrent().Tuning.Balanced.CpuPl1Watts);
+        }
+        finally
+        {
+            applicationReady.SetCanceled();
+            try { await startup; }
+            catch (OperationCanceledException) { }
+        }
+    }
+
+    [TestMethod]
     public async Task EnableWithMissingStaticLimits_RemainsOffWithoutStartingCapture()
     {
         _store.Update(cfg => cfg.Tuning.FactoryDefaults = Defaults());
