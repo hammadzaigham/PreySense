@@ -118,8 +118,8 @@ function Get-TagCommit {
 $tagCommit = Get-TagCommit
 if ($tagCommit -and $tagCommit -ne $SourceCommit) { throw "Remote $tag points to a different commit." }
 
-$filter = '.[] | select(.tag_name == "' + $tag + '") | .id'
-$id = @(Invoke-CheckedGitHub api --paginate "repos/$repo/releases?per_page=100" --jq $filter)
+$releases = @(Invoke-CheckedGitHub api --paginate "repos/$repo/releases?per_page=100" | ConvertFrom-Json)
+$id = @($releases | Where-Object { $_.tag_name -ceq $tag } | ForEach-Object { $_.id })
 if ($id.Count -gt 1) { throw "Several releases claim $tag." }
 $release = $null
 if ($id.Count) {
