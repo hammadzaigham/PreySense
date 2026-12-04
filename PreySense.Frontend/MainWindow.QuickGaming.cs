@@ -60,7 +60,8 @@ public partial class MainWindow
         Topmost = false;
         Rect work = PrepareQuickGamingPlacement(window, foreground);
         WindowSystemShadow.RefreshAfterRestore(window);
-        WindowTransition.PrepareEnter(window);
+        // Keep the search, caption, and cover titles at their native scale during the entrance.
+        WindowTransition.PrepareEnter(window, scaleContent: false);
         ShowQuickGamingCentered(window, work);
         WindowTransition.PlayEnter(window);
         RequestForegroundFromHotkey(window);

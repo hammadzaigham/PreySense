@@ -41,7 +41,7 @@ public static class WindowTransition
         }
     }
 
-    public static void PrepareEnter(Window window)
+    public static void PrepareEnter(Window window, bool scaleContent = true)
     {
         if (App.IsCaptureSession || !SystemParameters.ClientAreaAnimation || window.WindowState == WindowState.Minimized ||
             window.IsVisible || window.Content is not FrameworkElement root)
@@ -55,8 +55,8 @@ public static class WindowTransition
         // Keep content fully opaque. Fading from ~0.78 against a late CompositionTarget
         // clear color is the intermittent white first-frame flash.
         root.Opacity = 1.0;
-        transforms.Scale.ScaleX = HiddenScale;
-        transforms.Scale.ScaleY = HiddenScale;
+        transforms.Scale.ScaleX = scaleContent ? HiddenScale : 1.0;
+        transforms.Scale.ScaleY = transforms.Scale.ScaleX;
         transforms.Translate.Y = EnterOffsetY;
         window.SetValue(PreparedEnterProperty, true);
     }
@@ -130,8 +130,11 @@ public static class WindowTransition
         };
 
         root.BeginAnimation(UIElement.OpacityProperty, null);
-        transforms.Scale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleXAnim, HandoffBehavior.SnapshotAndReplace);
-        transforms.Scale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleYAnim, HandoffBehavior.SnapshotAndReplace);
+        if (transforms.Scale.ScaleX != 1.0 || transforms.Scale.ScaleY != 1.0)
+        {
+            transforms.Scale.BeginAnimation(ScaleTransform.ScaleXProperty, scaleXAnim, HandoffBehavior.SnapshotAndReplace);
+            transforms.Scale.BeginAnimation(ScaleTransform.ScaleYProperty, scaleYAnim, HandoffBehavior.SnapshotAndReplace);
+        }
         transforms.Translate.BeginAnimation(TranslateTransform.YProperty, translateAnim, HandoffBehavior.SnapshotAndReplace);
     }
 
