@@ -88,7 +88,7 @@ namespace PreySense.Frontend.Views
         private async void AdapterPowerLimit_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
         {
             if (!IsLoaded || DataContext is not MainViewModel vm) return;
-            await vm.SetAdapterPowerLimitPresetIndexAsync((int)Math.Round(e.NewValue));
+            await vm.SetAdapterPowerLimitPresetIndexAsync((int)Math.Round(e.NewValue), this);
         }
 
         private void OnTuningVmPropertyChanged(object? sender, PropertyChangedEventArgs e)

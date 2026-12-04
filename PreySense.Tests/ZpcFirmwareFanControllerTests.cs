@@ -135,6 +135,22 @@ public sealed class ZpcFirmwareFanControllerTests
     }
 
     [TestMethod]
+    public void SoftwareReplacement_BoundsFullSnapshotsAndWmiChecks()
+    {
+        var fixture = new Fixture(useFastReplacement: true);
+        Assert.IsTrue(fixture.Controller.TryApply(0x04,
+            ZpcFanTableCompiler.BuildSoftwareTargets(1, 0, 1450, 1650), out string detail), detail);
+        int snapshots = fixture.Snapshots;
+        int autoChecks = fixture.AutoChecks;
+        byte[] next = ZpcFanTableCompiler.BuildSoftwareTargets(1, 0, 1500, 1650);
+        Assert.IsTrue(fixture.Controller.TryApply(0x04, next, out detail), detail);
+        Assert.AreEqual(9, fixture.FastWrites);
+        Assert.AreEqual(3, fixture.Snapshots - snapshots);
+        Assert.AreEqual(2, fixture.AutoChecks - autoChecks);
+        CollectionAssert.AreEqual(next, fixture.Live);
+    }
+
+    [TestMethod]
     public void Replacement_ReloadDuringWriteStopsAndAcceptsExactFactory()
     {
         var fixture = new Fixture();
@@ -164,12 +180,16 @@ public sealed class ZpcFirmwareFanControllerTests
 
     private sealed class Fixture
     {
-        public Fixture()
+        public Fixture(bool useFastReplacement = false)
         {
             var table = ZpcFanReference.GetFactoryTable(1, 0);
             Factory = ZpcFanTableCompiler.EncodeTable(table, padToSnapshot132: true);
             Live = Factory.ToArray();
-            Controller = new(Read, Write, () => OemAuto);
+            Controller = new(Read, Write, () =>
+            {
+                AutoChecks++;
+                return OemAuto;
+            }, writeSoftwareTarget: useFastReplacement ? CompareWrite : null);
             var stage = table.Stages[2];
             Assert.IsTrue(ZpcFanTableCompiler.TryCompileExperimentalRpmCandidate(
                 Read(), new Dictionary<int, (int, int)> { [2] = (stage.CpuTargetRpm + 50, stage.GpuTargetRpm) },
@@ -187,7 +207,24 @@ public sealed class ZpcFirmwareFanControllerTests
         public int Variant { get; set; }
         public int ReloadOnWrite { get; set; }
 
-        private ZpcFanProbeTransaction.Snapshot Read() => new(0x04, 1, Variant, 2, Live.ToArray());
+        public int Snapshots { get; private set; }
+        public int AutoChecks { get; private set; }
+        public int FastWrites { get; private set; }
+
+        private ZpcFanProbeTransaction.Snapshot Read()
+        {
+            Snapshots++;
+            return new(0x04, 1, Variant, 2, Live.ToArray());
+        }
+
+        private bool CompareWrite(ZpcFanProbeTransaction.RpmTableByteStep step, ZpcFanProbeTransaction.Snapshot expected)
+        {
+            if (!OemAuto || Variant != expected.VariantBit || Live[2] != 0 ||
+                Live[step.Address - ZpcFanProbeTransaction.TableBaseAddress] != step.Before)
+                return false;
+            FastWrites++;
+            return Write(step.Address, step.After);
+        }
 
         private bool Write(ushort address, byte value)
         {

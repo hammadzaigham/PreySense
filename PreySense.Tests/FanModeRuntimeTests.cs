@@ -137,6 +137,11 @@ public class FanModeRuntimeTests
             CollectionAssert.AreEqual(ZpcFanTableCompiler.BuildSoftwareTargets(0, 0, 1250, 1850), hardware.NativeTables[0]);
             Assert.IsFalse(hardware.Calls.Any(call => call.StartsWith("wmi:", StringComparison.Ordinal)));
 
+            Set(vm, "_lastZpcOwnershipCheckMs", Environment.TickCount64 - 5_000);
+            Run(vm, "ProcessFanCurves", sample);
+            Assert.HasCount(2, hardware.NativeTables, "The guard must reacquire after a reload at steady demand.");
+            CollectionAssert.AreEqual(hardware.NativeTables[0], hardware.NativeTables[1]);
+
             profile.ControlMode = FanControlMode.Auto;
             Run(vm, "ApplyRunningFanProfile", (byte)5, profile);
             CollectionAssert.AreEqual(new byte[] { 5 }, hardware.RestoredModes.ToArray());

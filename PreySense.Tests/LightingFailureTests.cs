@@ -12,18 +12,18 @@ public class LightingFailureTests
         using var wmi = new WmiController();
         using var engine = new CustomLightingEffectsEngine(wmi);
         int frames = 0;
-        using var started = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
         // Fails before the physical dispatch; this regression never writes lighting hardware.
         engine.FrameUpdated += _ =>
         {
             Interlocked.Increment(ref frames);
-            started.Set();
+            started.SetResult();
             release.Wait(TimeSpan.FromSeconds(3));
             throw new InvalidOperationException("Simulated frame consumer failure.");
         };
         engine.StartEffect(CustomEffectMode.RainbowCycle, 50, 50);
-        Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(3)));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(3));
         var task = (Task)typeof(CustomLightingEffectsEngine)
             .GetField("_animationTask", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .GetValue(engine)!;

@@ -384,6 +384,21 @@ public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryB
         }
     }
 
+    internal bool TryCompareWriteIteEcXramByte(ushort address, byte before, byte after, ushort chipId, Func<bool> guard)
+    {
+        lock (_lock)
+        {
+            if (!guard() || !TryReadIteEcXramByteFast(address, out byte observed) || observed != before ||
+                !TryGetOrDetectIteEcChipUnsafe(out ushort foundChipId, out ushort index, out ushort data) ||
+                foundChipId != chipId)
+                return false;
+
+            // The preceding byte read selected the address and left EC2I on its data register.
+            return WriteSuperIoByte(index, data, 0x2F, after) &&
+                TryReadSuperIoByte(index, data, 0x2F, out byte readback) && readback == after;
+        }
+    }
+
     private bool TryDetectIteEcChipUnsafe(out ushort chipId, out ushort indexPort, out ushort dataPort)
     {
         if (TryProbeIteSuperIoPairUnsafe(0x2E, 0x2F, out chipId))

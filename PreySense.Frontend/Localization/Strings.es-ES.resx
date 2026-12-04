@@ -1948,4 +1948,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Native_Stage_Editable_Terminal_Note" xml:space="preserve">
     <value>Solo para el modo Personalizado de firmware. Los objetivos de las etapas normales no pueden superar estos valores. Máximo y Software usan los límites de fábrica.</value>
   </data>
+  <data name="AdapterPreset_ConfirmRatedAdapter" xml:space="preserve">
+    <value>Confirma que el adaptador de CA conectado tiene una potencia nominal de al menos {0} W antes de aplicar este ajuste.</value>
+  </data>
 </root>

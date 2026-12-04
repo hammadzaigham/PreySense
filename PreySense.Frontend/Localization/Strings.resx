@@ -1944,4 +1944,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Native_Stage_Editable_Terminal_Note" xml:space="preserve">
     <value>Firmware Custom only. Normal stage targets must stay at or below these values. Max and Software use factory limits.</value>
   </data>
+  <data name="AdapterPreset_ConfirmRatedAdapter" xml:space="preserve">
+    <value>Confirm that the connected AC adapter is rated for at least {0} W before applying this nominal preset.</value>
+  </data>
 </root>

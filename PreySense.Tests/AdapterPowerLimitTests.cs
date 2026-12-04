@@ -187,7 +187,14 @@ public class AdapterPowerLimitTests
         Assert.AreEqual(1, memory.WriteCount, "Invalid wattage must not write to EC.");
 
         memory.ForcedReadbackOverride = 0x08;
-        var mismatch = service.ApplyPreset(330);
+        var unconfirmed = service.ApplyPreset(330);
+        Assert.IsTrue(unconfirmed.RequiresRatedAdapterConfirmation);
+        Assert.IsFalse(unconfirmed.Success);
+        Assert.AreEqual(1, memory.WriteCount);
+        Assert.IsFalse(service.TryReconcileConfiguredBarrelPreset(330).Success);
+        Assert.AreEqual(1, memory.WriteCount);
+
+        var mismatch = service.ApplyPreset(330, ratedAdapterConfirmed: true);
         Assert.IsFalse(mismatch.Success);
         Assert.AreEqual(330, mismatch.RequestedWatts);
         Assert.AreEqual(230, mismatch.ReadbackWatts);
@@ -333,7 +340,7 @@ public class AdapterPowerLimitTests
         Assert.AreEqual((byte)0x0A, read.RawCode);
         Assert.AreEqual(140, read.Watts);
 
-        var apply = svc.ApplyPreset(230);
+        var apply = svc.ApplyPreset(230, ratedAdapterConfirmed: true);
         Assert.IsTrue(apply.Success);
         Assert.AreEqual((byte)0x08, apply.ReadbackCode);
         Assert.AreEqual(230, apply.ReadbackWatts);

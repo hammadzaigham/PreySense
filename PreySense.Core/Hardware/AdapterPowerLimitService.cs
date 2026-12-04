@@ -29,7 +29,10 @@ public readonly record struct AdapterPowerLimitApplyResult(
     byte? RequestedCode,
     int? ReadbackWatts,
     byte? ReadbackCode,
-    string Status);
+    string Status)
+{
+    public bool RequiresRatedAdapterConfirmation { get; init; }
+}
 
 /// <summary>
 /// Read-only EC ACTP descriptor. Nominal presets describe static firmware policy labels.
@@ -552,13 +555,24 @@ public sealed class AdapterPowerLimitService
                 "No verified writable ACTP / ProjectHook profile for this model.");
         }
 
-        if (UsesChargerStaging(profile) && (!hasInlet || inlet.Inlet != PowerInletKind.Barrel))
+        return EvaluateBarrelPresetApplicability(profile, hasInlet ? inlet : null);
+    }
+
+    public static BarrelAdapterPresetApplicability EvaluateBarrelPresetApplicability(
+        AdapterPowerLimitProfile? profile, EcPowerInletTelemetry? telemetry)
+    {
+        PowerInletKind inletKind = telemetry is { Supported: true } current ? current.Inlet : PowerInletKind.Unknown;
+        if (profile is null)
+            return new(false, inletKind, "No verified writable ACTP / ProjectHook profile for this model.");
+
+        if (UsesChargerStaging(profile) &&
+            (inletKind != PowerInletKind.Barrel || telemetry?.SourceMirrorMatches != true))
         {
-            return new(false, hasInlet ? inlet.Inlet : PowerInletKind.Unknown,
+            return new(false, inletKind,
                 "This firmware requires a verified active barrel inlet to check ACTP charger staging.");
         }
 
-        if (!hasInlet)
+        if (telemetry is not { Supported: true } inlet)
         {
             return new(true, PowerInletKind.Unknown,
                 "EC USB-C inlet telemetry unavailable; barrel ACTP writes follow existing capability checks only.");
@@ -592,13 +606,13 @@ public sealed class AdapterPowerLimitService
         return ApplyPreset(configuredWatts);
     }
 
-    public AdapterPowerLimitApplyResult ApplyPreset(int watts)
+    public AdapterPowerLimitApplyResult ApplyPreset(int watts, bool ratedAdapterConfirmed = false)
     {
         lock (ActpWriteGate)
-            return ApplyPresetUnsafe(watts);
+            return ApplyPresetUnsafe(watts, ratedAdapterConfirmed);
     }
 
-    private AdapterPowerLimitApplyResult ApplyPresetUnsafe(int watts)
+    private AdapterPowerLimitApplyResult ApplyPresetUnsafe(int watts, bool ratedAdapterConfirmed)
     {
         if (!CheckCapability(out string capabilityStatus))
         {
@@ -640,6 +654,14 @@ public sealed class AdapterPowerLimitService
         if (beforeCode == requestedCode)
             return new(true, watts, requestedCode, beforeWatts, beforeCode,
                 $"EC already reports the configured {watts} W preset.");
+
+        if (!ratedAdapterConfirmed && watts > beforeWatts &&
+            (UsesChargerStaging(profile) || profile.ModelId == "PHN16S-71"))
+            return new(false, watts, requestedCode, beforeWatts, beforeCode,
+                "Confirm the connected adapter is rated for the higher nominal preset before applying it.")
+            {
+                RequiresRatedAdapterConfirmation = true
+            };
 
         if (UsesChargerStaging(profile))
             return ApplyStagedPreset(profile, memory, address, watts, beforeCode, requestedCode);

@@ -1948,4 +1948,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Native_Stage_Editable_Terminal_Note" xml:space="preserve">
     <value>Yalnızca ürün yazılımının Özel modu için. Normal kademe hedefleri bu değerleri aşamaz. Maksimum ve Yazılım fabrika sınırlarını kullanır.</value>
   </data>
+  <data name="AdapterPreset_ConfirmRatedAdapter" xml:space="preserve">
+    <value>Bu ön ayarı uygulamadan önce bağlı AC adaptörünün en az {0} W anma gücüne sahip olduğunu doğrulayın.</value>
+  </data>
 </root>

@@ -1948,4 +1948,7 @@
   <data name="Native_Stage_Editable_Terminal_Note" xml:space="preserve">
     <value>केवल फ़र्मवेयर कस्टम मोड के लिए। सामान्य चरणों के लक्ष्य इन मानों से अधिक नहीं हो सकते। अधिकतम और सॉफ़्टवेयर फ़ैक्टरी सीमाओं का उपयोग करते हैं।</value>
   </data>
+  <data name="AdapterPreset_ConfirmRatedAdapter" xml:space="preserve">
+    <value>यह प्रीसेट लागू करने से पहले पुष्टि करें कि कनेक्ट किया गया AC अडैप्टर कम से कम {0} W के लिए रेट किया गया है।</value>
+  </data>
 </root>

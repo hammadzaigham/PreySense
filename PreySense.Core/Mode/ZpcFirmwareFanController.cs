@@ -11,6 +11,8 @@ public sealed class ZpcFirmwareFanController
     private readonly Func<ZpcFanProbeTransaction.Snapshot?> _read;
     private readonly Func<ushort, byte, bool> _write;
     private readonly Func<bool> _readBothFansAuto;
+    private readonly Func<ZpcFanProbeTransaction.Snapshot, bool>? _checkSoftwareOwnership;
+    private readonly Func<ZpcFanProbeTransaction.RpmTableByteStep, ZpcFanProbeTransaction.Snapshot, bool>? _writeSoftwareTarget;
     private ZpcFanProbeTransaction.RpmTablePlan? _ownedPlan;
     private ZpcFanProbeTransaction.Snapshot? _ownedBaseline;
     private int _attemptedSteps;
@@ -24,22 +26,40 @@ public sealed class ZpcFirmwareFanController
             () => ReadHardware(getBackend(), getIdentity(), tryGetMode),
             (address, value) => getBackend()?.TryWriteIteEcXramBytes(
                 address, [value], out _, requiredChipId: 0x5570) == true,
-            readBothFansAuto)
+            readBothFansAuto,
+            expected => CheckSoftwareOwnership(getBackend(), expected),
+            (step, expected) => WriteSoftwareTarget(getBackend(), step, expected))
     {
     }
 
     internal ZpcFirmwareFanController(
         Func<ZpcFanProbeTransaction.Snapshot?> read,
-        Func<ushort, byte, bool> write, Func<bool> readBothFansAuto)
+        Func<ushort, byte, bool> write, Func<bool> readBothFansAuto,
+        Func<ZpcFanProbeTransaction.Snapshot, bool>? checkSoftwareOwnership = null,
+        Func<ZpcFanProbeTransaction.RpmTableByteStep, ZpcFanProbeTransaction.Snapshot, bool>? writeSoftwareTarget = null)
     {
         _read = read;
         _write = write;
         _readBothFansAuto = readBothFansAuto;
+        _checkSoftwareOwnership = checkSoftwareOwnership;
+        _writeSoftwareTarget = writeSoftwareTarget;
     }
 
     public bool HasOwnedTable
     {
         get { lock (_gate) return _ownedPlan is not null; }
+    }
+
+    public bool CheckSoftwareTableOwnership()
+    {
+        lock (_gate)
+        {
+            if (_ownedPlan is not { } plan || _ownedBaseline is not { } baseline || _pendingReplacement is not null)
+                return false;
+            return _checkSoftwareOwnership is not null && baseline.Snapshot132[2] > 0
+                ? _checkSoftwareOwnership(baseline)
+                : plan.MatchState(_read()) == plan.StepCount;
+        }
     }
 
     public bool TryReadFactoryBaseline(byte wmiMode, out ZpcFanProbeTransaction.Snapshot? baseline, out string detail)
@@ -112,13 +132,20 @@ public sealed class ZpcFirmwareFanController
                 bool replaced = false;
                 try
                 {
-                    replaced = ZpcFanProbeTransaction.ApplyRpmTable(replacement, _read, (step, expected) =>
+                    if (_writeSoftwareTarget is not null && IsSoftwareRpmReplacement(baseline, current, replacement))
                     {
-                        if (!MatchesBeforeWrite(expected))
-                            return false;
-                        _attemptedReplacementSteps++;
-                        return _write(step.Address, step.After);
-                    });
+                        replaced = ApplySoftwareReplacement(replacement, current);
+                    }
+                    else
+                    {
+                        replaced = ZpcFanProbeTransaction.ApplyRpmTable(replacement, _read, (step, expected) =>
+                        {
+                            if (!MatchesBeforeWrite(expected))
+                                return false;
+                            _attemptedReplacementSteps++;
+                            return _write(step.Address, step.After);
+                        });
+                    }
                     if (replaced)
                     {
                         _ownedPlan = plan;
@@ -221,6 +248,52 @@ public sealed class ZpcFirmwareFanController
             return state >= 0 && state <= _attemptedSteps ? snapshot : null;
         }
     }
+
+    private static bool IsSoftwareRpmReplacement(ZpcFanProbeTransaction.Snapshot factory,
+        ZpcFanProbeTransaction.Snapshot current, ZpcFanProbeTransaction.RpmTablePlan replacement)
+    {
+        if (factory.Snapshot132[2] == 0 || current.Snapshot132[2] != 0)
+            return false;
+
+        for (int i = 0; i < replacement.StepCount; i++)
+        {
+            int offset = replacement.GetWrite(i).Address - ZpcFanProbeTransaction.TableBaseAddress;
+            if (offset < ZpcFanReference.RecordSize || offset % ZpcFanReference.RecordSize is < 6 or > 9)
+                return false;
+        }
+
+        return true;
+    }
+
+    private bool ApplySoftwareReplacement(ZpcFanProbeTransaction.RpmTablePlan replacement,
+        ZpcFanProbeTransaction.Snapshot initial)
+    {
+        // Both WMI controls and the complete coherent table are verified at the transaction
+        // boundary. Per byte, check the hardware selectors, Auto state and the lead-in
+        // witness that a factory reload resets, then compare and verify the actual byte.
+        for (int i = 0; i < replacement.StepCount; i++)
+        {
+            _attemptedReplacementSteps++;
+            if (!_writeSoftwareTarget!(replacement.GetWrite(i), initial))
+                return false;
+        }
+
+        return _readBothFansAuto() && replacement.MatchState(_read()) == replacement.StepCount;
+    }
+
+    private static bool CheckSoftwareOwnership(PreySenseDriverBackend? backend, ZpcFanProbeTransaction.Snapshot expected) =>
+        backend is not null &&
+        backend.TryReadIteEcXramByteFast(ZpcFanProbeTransaction.FanmAddress, out byte fanm) && fanm == expected.Fanm &&
+        backend.TryReadIteEcXramByteFast(ZpcFanReference.VariantSelectorAddress, out byte variant) &&
+        (variant & 1) == expected.VariantBit &&
+        backend.TryReadIteEcXramByteFast(0x0564, out byte custom) && (custom & 0x30) == 0 &&
+        backend.TryReadIteEcXramByteFast(0x0563, out byte fullPwm) && (fullPwm & 0x10) == 0 &&
+        backend.TryReadIteEcXramByteFast(ZpcFanProbeTransaction.TableBaseAddress + 2, out byte leadInRise) && leadInRise == 0;
+
+    private static bool WriteSoftwareTarget(PreySenseDriverBackend? backend,
+        ZpcFanProbeTransaction.RpmTableByteStep step, ZpcFanProbeTransaction.Snapshot expected) =>
+        backend?.TryCompareWriteIteEcXramByte(step.Address, step.Before, step.After, 0x5570,
+            () => CheckSoftwareOwnership(backend, expected)) == true;
 
     private bool MatchesBeforeWrite(ZpcFanProbeTransaction.Snapshot expected)
     {

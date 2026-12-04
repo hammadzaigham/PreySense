@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
+using System.Windows;
 using PreySense.Core.Hardware;
 using PreySense.Frontend.Services;
 
@@ -18,7 +19,7 @@ public partial class MainViewModel
     private bool _isAdapterPowerLimitAvailable;
     private bool _adapterPowerLimitBusy;
     private string _adapterPowerLimitStatus = string.Empty;
-    private bool _barrelAdapterPresetCanApply = true;
+    private bool _barrelAdapterPresetCanApply;
     private string _barrelAdapterPresetStatus = string.Empty;
     private PowerInletKind _barrelAdapterPresetInlet = PowerInletKind.Unknown;
     private EcPowerInletTelemetry? _currentPowerInlet;
@@ -26,7 +27,7 @@ public partial class MainViewModel
     internal Func<AdapterPowerLimitService>? AdapterPowerLimitServiceFactory { get; set; }
 
     private AdapterPowerLimitService CreateAdapterPowerLimitService() =>
-        AdapterPowerLimitServiceFactory?.Invoke() ?? new AdapterPowerLimitService(_hw.GetFanReferenceIdentity);
+        AdapterPowerLimitServiceFactory?.Invoke() ?? new AdapterPowerLimitService(() => _cachedFanIdentity ?? _hw?.GetFanReferenceIdentity());
 
     public int AdapterPowerLimitPresetIndex => _adapterPowerLimitPresetIndex;
     public int AdapterPowerLimitMaxIndex => Math.Max(0, _adapterPowerLimitPresets.Count - 1);
@@ -187,16 +188,7 @@ public partial class MainViewModel
         if (Equals(previous, inlet))
             return;
 
-        if (inlet is { Supported: true } ecInlet)
-        {
-            _barrelAdapterPresetInlet = ecInlet.Inlet;
-            _barrelAdapterPresetCanApply = ecInlet.Inlet != PowerInletKind.UsbCPd;
-        }
-        else if (previous is { Supported: true })
-        {
-            _barrelAdapterPresetInlet = PowerInletKind.Unknown;
-            _barrelAdapterPresetCanApply = true;
-        }
+        UpdateBarrelApplicability(AdapterPowerLimitService.EvaluateBarrelPresetApplicability(_adapterPowerLimitProfile, inlet));
 
         OnPropertyChanged(nameof(IsUsbCPowerDeliveryActive));
         OnPropertyChanged(nameof(UsbCPowerDeliveryTitle));
@@ -205,6 +197,7 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(CanChangeAdapterPowerLimit));
         OnPropertyChanged(nameof(IsBarrelAdapterPresetWritable));
         OnPropertyChanged(nameof(ActivePowerInletKind));
+        OnPropertyChanged(nameof(BarrelAdapterPresetStatus));
     }
 
     private void UpdateBarrelApplicability(BarrelAdapterPresetApplicability applicability)
@@ -304,20 +297,19 @@ public partial class MainViewModel
         }
     }
 
-    public Task SetAdapterPowerLimitPresetIndexAsync(int index)
+    public Task SetAdapterPowerLimitPresetIndexAsync(int index, Window? owner = null)
     {
         int clamped = Math.Clamp(index, 0, AdapterPowerLimitMaxIndex);
         int watts = AdapterPowerLimitService.PresetIndexToWatts(_adapterPowerLimitPresets, clamped);
-        return SetAdapterPowerLimitWattsAsync(watts);
+        return SetAdapterPowerLimitWattsAsync(watts, owner);
     }
 
-    public async Task SetAdapterPowerLimitWattsAsync(int watts)
+    public async Task SetAdapterPowerLimitWattsAsync(int watts, Window? owner = null)
     {
         if (_disposed || _adapterPowerLimitBusy || !AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, watts))
             return;
 
         _adapterPowerLimitBusy = true;
-        _adapterPowerLimitRequestedWatts = watts;
         SetAdapterPowerLimitPresetIndexCore(AdapterPowerLimitService.WattsToPresetIndex(_adapterPowerLimitPresets, watts));
         OnPropertyChanged(nameof(CanChangeAdapterPowerLimit));
         OnPropertyChanged(nameof(AdapterPowerLimitRequestedWatts));
@@ -325,28 +317,36 @@ public partial class MainViewModel
 
         try
         {
-            var result = await Task.Run(() =>
-            {
-                var service = CreateAdapterPowerLimitService();
-                var apply = service.ApplyPreset(watts);
-                if (apply.Success)
-                {
-                    TuningStore.Update(cfg => cfg.Tuning.AdapterPowerLimitWatts = watts);
-                }
-                return apply;
-            });
-
+            var result = await Task.Run(() => Apply(ratedAdapterConfirmed: false));
             if (_disposed) return;
 
-            _adapterPowerLimitReadbackCode = result.ReadbackCode;
-            _adapterPowerLimitReadbackWatts = result.ReadbackWatts;
-            _adapterPowerLimitStatus = result.Success ? string.Empty : result.Status;
+            if (result.Result.RequiresRatedAdapterConfirmation && owner is { IsVisible: true } &&
+                Application.Current is App app && ReferenceEquals(_dispatcher, app.Dispatcher) &&
+                new Views.CustomModalDialog
+                {
+                    Owner = owner,
+                    Title = AdapterPowerLimitTitle,
+                    Message = LocalizationService.Format("AdapterPreset_ConfirmRatedAdapter", watts),
+                    ConfirmText = LocalizationService.Get("Apply")
+                }.ShowDialog() == true)
+            {
+                result = await Task.Run(() => Apply(ratedAdapterConfirmed: true));
+                if (_disposed) return;
+            }
 
-            if (result.Success && result.ReadbackWatts is int readWatts &&
+            UpdateBarrelApplicability(result.Applicability);
+            var applied = result.Result;
+            if (applied.Success)
+                _adapterPowerLimitRequestedWatts = watts;
+            _adapterPowerLimitReadbackCode = applied.ReadbackCode;
+            _adapterPowerLimitReadbackWatts = applied.ReadbackWatts;
+            _adapterPowerLimitStatus = applied.Success ? string.Empty : applied.Status;
+
+            if (applied.Success && applied.ReadbackWatts is int readWatts &&
                 AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, readWatts))
             {
                 SetAdapterPowerLimitPresetIndexCore(AdapterPowerLimitService.WattsToPresetIndex(_adapterPowerLimitPresets, readWatts));
-                DiagnosticMessage = result.Status;
+                DiagnosticMessage = applied.Status;
             }
             else
             {
@@ -355,7 +355,7 @@ public partial class MainViewModel
                     ? rb
                     : _adapterPowerLimitFactoryDefaultWatts;
                 SetAdapterPowerLimitPresetIndexCore(ResolvePresetIndexOrDefault(fallbackWatts));
-                DiagnosticMessage = result.Status;
+                DiagnosticMessage = applied.Status;
             }
         }
         catch (Exception ex)
@@ -368,6 +368,15 @@ public partial class MainViewModel
         {
             _adapterPowerLimitBusy = false;
             RaiseAdapterPowerLimitProperties();
+        }
+
+        (AdapterPowerLimitApplyResult Result, BarrelAdapterPresetApplicability Applicability) Apply(bool ratedAdapterConfirmed)
+        {
+            var service = CreateAdapterPowerLimitService();
+            var apply = service.ApplyPreset(watts, ratedAdapterConfirmed);
+            if (apply.Success)
+                TuningStore.Update(cfg => cfg.Tuning.AdapterPowerLimitWatts = watts);
+            return (apply, service.GetBarrelPresetApplicability());
         }
     }
 

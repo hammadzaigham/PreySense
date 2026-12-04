@@ -25,6 +25,13 @@ public class ZpcActpDiagnosticsTests
         CollectionAssert.AreEqual(new byte[] { 7, 8, 9 }, zpc.GetSupportedPresets().Select(p => p.Code).ToArray());
         CollectionAssert.AreEqual(new byte[] { 8, 9 }, compass.GetSupportedPresets().Select(p => p.Code).ToArray());
         Assert.IsNull(unknown.CurrentProfile);
+
+        var unverifiedBarrel = new EcPowerInletTelemetry(true, PowerInletKind.Barrel, 3, 2,
+            false, null, false, false, default);
+        Assert.IsFalse(AdapterPowerLimitService.EvaluateBarrelPresetApplicability(zpc.CurrentProfile, null).CanApply);
+        Assert.IsFalse(AdapterPowerLimitService.EvaluateBarrelPresetApplicability(zpc.CurrentProfile, unverifiedBarrel).CanApply);
+        Assert.IsTrue(AdapterPowerLimitService.EvaluateBarrelPresetApplicability(zpc.CurrentProfile,
+            unverifiedBarrel with { RawSourceMirror = 3, SourceMirrorMatches = true }).CanApply);
     }
 
     [TestInitialize]

@@ -833,6 +833,9 @@ public partial class MainViewModel
         }
     }
 
+    private const long ZpcOwnershipCheckIntervalMs = 4000;
+    private long _lastZpcOwnershipCheckMs;
+
     private void ApplyZpcSoftwareTargets(byte mode, FactoryFanTable factory, int cpuTemp, int gpuTemp,
         long nowMs, SoftwareGpuThermalPolicy gpuPolicy, bool preserveCoolingDemand, bool waitingForCpu)
     {
@@ -841,7 +844,17 @@ public partial class MainViewModel
         (cpu, gpu) = ApplySoftwareGraceDemandFloor(cpu, gpu, preserveCoolingDemand);
         _fanControllerState = waitingForCpu ? FanControllerState.WaitingForCpuTemperature : FanControllerState.Following;
         if (_nativeEcTableApplied && _nativeEcTableMode == mode && _sentCpuFan == cpu && _sentGpuFan == gpu)
-            return;
+        {
+            if (nowMs - _lastZpcOwnershipCheckMs < ZpcOwnershipCheckIntervalMs)
+                return;
+
+            _lastZpcOwnershipCheckMs = nowMs;
+            if (_hw.CheckZpcSoftwareTableOwnership())
+                return;
+
+            // Reacquire through the normal factory and OEM Auto checks. A conflicting
+            // fan owner or unrecognized table still refuses writes.
+        }
 
         if (!_autoFanModeApplied && !_hw.SetFanMode(0, 0))
         {
@@ -861,6 +874,7 @@ public partial class MainViewModel
         _nativeEcProfileApplied = _hybridAbsoluteBaselineActive = false;
         _liveTableMatchesFactory = false;
         _lastNativeRestoreStatus = "ZPC Software absolute targets active";
+        _lastZpcOwnershipCheckMs = nowMs;
         _lastFanWriteError = null;
         _fanOverrideActive = _sentMaxFanMode = false;
         _autoFanModeApplied = true;

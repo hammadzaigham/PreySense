@@ -65,14 +65,14 @@ public class AdapterPowerLimitHardwareTests
             int target = presets[0].Watts;
             try
             {
-                var applied = service.ApplyPreset(target);
+                var applied = service.ApplyPreset(target, ratedAdapterConfirmed: true);
                 Assert.IsTrue(applied.Success, applied.Status);
                 Assert.AreEqual(target, applied.ReadbackWatts);
                 Console.WriteLine($"Applied {target} W: {applied.Status}");
             }
             finally
             {
-                var restored = service.ApplyPreset(startWatts);
+                var restored = service.ApplyPreset(startWatts, ratedAdapterConfirmed: true);
                 Assert.IsTrue(restored.Success, restored.Status);
                 Assert.AreEqual(startWatts, restored.ReadbackWatts);
                 Console.WriteLine($"Restored {startWatts} W: {restored.Status}");

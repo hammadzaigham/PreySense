@@ -25,6 +25,6 @@ public partial class TuningSettingsWindow : Window
     private async void AdapterPowerLimit_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (!IsLoaded || DataContext is not ViewModels.MainViewModel vm) return;
-        await vm.SetAdapterPowerLimitPresetIndexAsync((int)Math.Round(e.NewValue));
+        await vm.SetAdapterPowerLimitPresetIndexAsync((int)Math.Round(e.NewValue), this);
     }
 }

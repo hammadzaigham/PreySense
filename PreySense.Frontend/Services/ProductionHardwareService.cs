@@ -359,6 +359,7 @@ namespace PreySense.Frontend.Services
 
         public bool IsNativeFanTableSupported => IsDirectEcBoostSupported || IsCompassNativeFanTableSupported || _wmi.ProbeNativeFanTableSupport();
         public bool IsZpcFirmwareFanTableSupported => ZpcFanReference.Matches(_wmi.GetSystemIdentity());
+        public bool CheckZpcSoftwareTableOwnership() => _zpcFirmwareFans.CheckSoftwareTableOwnership();
         public bool HasOwnedZpcFanTable => _zpcFirmwareFans.HasOwnedTable;
 
         public bool TryReadNativeFanStage(out int stage)

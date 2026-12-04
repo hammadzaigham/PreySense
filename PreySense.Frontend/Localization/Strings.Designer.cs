@@ -23,6 +23,7 @@ public static class Strings
 
     public static string AC_Adapter_Power_Limit => Get(nameof(AC_Adapter_Power_Limit));
     public static string Active => Get(nameof(Active));
+    public static string AdapterPreset_ConfirmRatedAdapter => Get(nameof(AdapterPreset_ConfirmRatedAdapter));
     public static string Add => Get(nameof(Add));
     public static string Add_Executable => Get(nameof(Add_Executable));
     public static string Add_Folder => Get(nameof(Add_Folder));

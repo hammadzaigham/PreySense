@@ -16,7 +16,7 @@ public class LatestBackgroundWorkerTests
     [TestMethod]
     public async Task SlowWork_DoesNotBlockCallerAndOnlyLatestPendingStateRuns()
     {
-        using var started = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
         var values = new ConcurrentQueue<int>();
         bool released = false;
@@ -25,14 +25,14 @@ public class LatestBackgroundWorkerTests
             values.Enqueue(value);
             if (value == 1)
             {
-                started.Set();
+                started.SetResult();
                 released = release.Wait(TimeSpan.FromSeconds(5));
             }
         }, (_, latest) => latest);
         Task first = worker.Submit(1);
         try
         {
-            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(5)));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
             _ = worker.Submit(2);
             Task last = worker.Submit(3);
             Assert.IsFalse(first.IsCompleted, "The slow write should remain active while new requests return.");
@@ -47,20 +47,20 @@ public class LatestBackgroundWorkerTests
     [TestMethod]
     public async Task StopDropsPendingWritesAndWaitsForTheActiveWrite()
     {
-        using var started = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
         var values = new ConcurrentQueue<int>();
         bool released = false;
         var worker = new LatestBackgroundWorker<int>(value =>
         {
             values.Enqueue(value);
-            started.Set();
+            started.SetResult();
             released = release.Wait(TimeSpan.FromSeconds(5));
         }, (_, latest) => latest);
         _ = worker.Submit(1);
         try
         {
-            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(5)));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
             _ = worker.Submit(2);
             Task stopped = worker.StopAsync();
             Assert.IsFalse(stopped.IsCompleted);
@@ -76,20 +76,20 @@ public class LatestBackgroundWorkerTests
     [TestMethod]
     public async Task StopWithDrain_CompletesTheNewestPendingWriteBeforeReturning()
     {
-        using var started = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
         var values = new ConcurrentQueue<int>();
         var worker = new LatestBackgroundWorker<int>(value =>
         {
             values.Enqueue(value);
             if (value != 1) return;
-            started.Set();
+            started.SetResult();
             release.Wait(TimeSpan.FromSeconds(5));
         }, (_, latest) => latest);
         _ = worker.Submit(1);
         try
         {
-            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(5)));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
             _ = worker.Submit(2);
             _ = worker.Submit(3);
             Task stopped = worker.StopAsync(drainPending: true);
@@ -105,21 +105,21 @@ public class LatestBackgroundWorkerTests
     [TestMethod]
     public async Task FailedWrite_DoesNotDropTheNewestPendingUpdateOrRetryTheFailure()
     {
-        using var started = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
         var values = new ConcurrentQueue<int>();
         var worker = new LatestBackgroundWorker<int>(value =>
         {
             values.Enqueue(value);
             if (value != 1) return;
-            started.Set();
+            started.SetResult();
             release.Wait(TimeSpan.FromSeconds(5));
             throw new InvalidOperationException("Simulated lighting write failure.");
         }, (_, latest) => latest);
         _ = worker.Submit(1);
         try
         {
-            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(5)));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
             _ = worker.Submit(2);
             Task latest = worker.Submit(3);
             release.Set();
@@ -257,20 +257,20 @@ public class LatestBackgroundWorkerTests
     [TestMethod]
     public async Task PendingLightingUpdates_KeepDirtyComponentsAndUseTheLatestSnapshot()
     {
-        using var started = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var release = new ManualResetEventSlim();
         var requests = new ConcurrentQueue<MainViewModel.LightingRequest>();
         var worker = CreateLightingWorker(request =>
         {
             requests.Enqueue(request);
             if (request.Keyboard.Brightness != 10) return;
-            started.Set();
+            started.SetResult();
             release.Wait(TimeSpan.FromSeconds(5));
         });
         _ = worker.Submit(new(new() { Brightness = 10 }, new(), MainViewModel.LightingWork.Keyboard));
         try
         {
-            Assert.IsTrue(started.Wait(TimeSpan.FromSeconds(5)));
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
             _ = worker.Submit(new(new() { Brightness = 50 }, new(), MainViewModel.LightingWork.Keyboard));
             Task latest = worker.Submit(new(new() { Brightness = 50 }, new() { ColorHex = "#123456" }, MainViewModel.LightingWork.Cover));
             release.Set();

@@ -612,7 +612,7 @@ public class PreySenseDriverBackendTests
     {
         private readonly byte _chipIdHigh;
         private readonly byte _chipIdLow;
-        private readonly byte _xram054E;
+        private readonly Dictionary<ushort, byte> _xram = new();
         private byte _index2e;
         private byte _d2Adr;
         private byte _addrHi;
@@ -622,7 +622,7 @@ public class PreySenseDriverBackendTests
         {
             _chipIdHigh = chipIdHigh;
             _chipIdLow = chipIdLow;
-            _xram054E = xram054E;
+            _xram[0x054E] = xram054E;
         }
 
         public bool IsOpen { get; private set; }
@@ -650,6 +650,7 @@ public class PreySenseDriverBackendTests
                     {
                         if (_d2Adr == 0x11) _addrHi = data;
                         else if (_d2Adr == 0x10) _addrLo = data;
+                        else if (_d2Adr == 0x12) _xram[(ushort)((_addrHi << 8) | _addrLo)] = data;
                     }
                 }
                 return true;
@@ -663,7 +664,7 @@ public class PreySenseDriverBackendTests
                     {
                         0x20 => _chipIdHigh,
                         0x21 => _chipIdLow,
-                        0x2F when _d2Adr == 0x12 => (ushort)((_addrHi << 8) | _addrLo) == 0x054E ? _xram054E : (byte)0,
+                        0x2F when _d2Adr == 0x12 => _xram.GetValueOrDefault((ushort)((_addrHi << 8) | _addrLo)),
                         _ => 0xFF
                     };
                 }
@@ -677,6 +678,26 @@ public class PreySenseDriverBackendTests
             return false;
         }
         public void Dispose() => CloseDevice();
+    }
+
+    [TestMethod]
+    public void CompareWriteEcXram_ChecksGuardChipAndExpectedByte()
+    {
+        using var ops = new FakeSuperIoDeviceOps(0x55, 0x70, 1);
+        using var backend = new PreySenseDriverBackend("PreySenseDriver", deviceOps: ops);
+        Assert.IsTrue(backend.Initialize(out string? error), error);
+        const ushort address = 0x0811;
+
+        Assert.IsFalse(backend.TryCompareWriteIteEcXramByte(address, 0, 9, 0x5570, () => false));
+        Assert.IsFalse(backend.TryCompareWriteIteEcXramByte(address, 0, 9, 0x5571, () => true));
+        Assert.IsFalse(backend.TryCompareWriteIteEcXramByte(address, 1, 9, 0x5570, () => true));
+        Assert.IsTrue(backend.TryReadIteEcXramByte(address, out byte before, out _));
+        Assert.AreEqual((byte)0, before);
+
+        Assert.IsTrue(backend.TryCompareWriteIteEcXramByte(address, 0, 9, 0x5570,
+            () => backend.TryReadIteEcXramByteFast(0x054E, out byte variant) && variant == 1));
+        Assert.IsTrue(backend.TryReadIteEcXramByte(address, out byte after, out _));
+        Assert.AreEqual((byte)9, after);
     }
 
     [TestMethod]

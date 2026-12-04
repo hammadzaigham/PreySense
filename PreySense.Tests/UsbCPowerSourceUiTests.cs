@@ -70,6 +70,7 @@ public class UsbCPowerSourceUiTests
     public void UpdatePowerInletState_TransitionsLiveBetweenBarrelAndUsbCPdWithoutClearingPreference()
     {
         using var vm = new MainViewModel(new MockHardwareService());
+        vm.AdapterPowerLimitServiceFactory = () => new AdapterPowerLimitService(null, "Predator PHN16S-71");
         vm.LoadAdapterPowerLimitFromConfig(230);
 
         var usbC = new EcPowerInletTelemetry(
