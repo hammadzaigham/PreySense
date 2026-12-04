@@ -164,7 +164,7 @@ Shipped as **read-only** PreySense.Core telemetry (not deferred to v3.4.0):
    - Existing `PowerSourceKind` mode policy unchanged; inlet is additive detail.
 3. **Barrel ACTP gating**
    - `AdapterPowerLimitService.GetBarrelPresetApplicability` / `ApplyPreset` refuse ACTP writes while USB-C is the active inlet.
-   - Configured barrel preference in `preysense.json` is preserved for reapply when barrel returns.
+   - Configured barrel preference in `preysense.json` survives an inlet transition. The inlet and slider refresh paths observe that transition without reapplying ACTP.
 4. **Hardware Diagnostics**
    - Distinguishes active inlet, USB-C contract, barrel ACTP preset, EC-requested CPU PL, host MSR `0x65C`, GPU limits, and battery supplementation.
 5. **Antigravity UI contract:** `artifacts/antigravity-usbc-power-contract.md`.

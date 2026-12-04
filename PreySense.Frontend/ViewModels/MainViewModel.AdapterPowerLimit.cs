@@ -136,7 +136,7 @@ public partial class MainViewModel
     }
 
     /// <summary>
-    /// Reapplies the persisted EC adapter preset on startup, resume, AC reconnect, and USB-C→barrel return.
+    /// Reapplies the persisted EC adapter preset on startup, resume, and AC reconnect.
     /// Confirms register readback only — not electrical draw or PSYS/CPU/GPU limit changes.
     /// Does not modify <c>Tuning.AdapterPowerLimitWatts</c> when USB-C blocks ACTP writes.
     /// </summary>
@@ -191,8 +191,6 @@ public partial class MainViewModel
         {
             _barrelAdapterPresetInlet = ecInlet.Inlet;
             _barrelAdapterPresetCanApply = ecInlet.Inlet != PowerInletKind.UsbCPd;
-            if (previous is { Supported: true, Inlet: PowerInletKind.UsbCPd } && ecInlet.Inlet == PowerInletKind.Barrel)
-                _ = Task.Run(ApplyPersistedAdapterPowerLimit);
         }
         else if (previous is { Supported: true })
         {
@@ -231,7 +229,6 @@ public partial class MainViewModel
 
         try
         {
-            bool wasWritable = _barrelAdapterPresetCanApply;
             var result = await Task.Run(() =>
             {
                 var service = CreateAdapterPowerLimitService();
@@ -293,9 +290,6 @@ public partial class MainViewModel
                 SetAdapterPowerLimitPresetIndexCore(ResolvePresetIndexOrDefault(_adapterPowerLimitFactoryDefaultWatts));
             }
 
-            // USB-C → barrel often stays on Windows AC, so reconcile on demand-driven refresh.
-            if (!wasWritable && result.applicability.CanApply && result.available)
-                ApplyPersistedAdapterPowerLimit();
         }
         catch (Exception ex)
         {

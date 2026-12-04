@@ -591,7 +591,7 @@ public sealed class AdapterPowerLimitService
 
     internal sealed record ZpcActpJournal(byte BaselineCode, byte RequestedCode);
 
-    internal sealed record ZpcActpProbeResult(bool Applied, bool Restored, string Status);
+    internal sealed record ZpcActpProbeResult(bool Applied, bool Restored, string Status, bool WriteAttempted = false);
 
     internal static ZpcActpProbeResult ProbeZpcActp(
         IPhysicalMemoryByteAccess memory,
@@ -601,49 +601,41 @@ public sealed class AdapterPowerLimitService
         Action wait)
     {
         if (!TryGetReadOnlyDiagnosticProfile("PH16-73", out var profile) ||
-            !TryEncodeWatts(profile.NominalPresets, watts, out byte requested))
-            return new(false, false, "Choose an experimental nominal preset of 180, 230 or 330 W.");
+            !TryEncodeWatts(profile.NominalPresets, watts, out byte requested) ||
+            !IsZpcDownshiftCode(requested))
+            return new(false, false, "Choose a lower nominal preset of 180 or 230 W.");
 
         var baseline = read();
-        if (!HasVerifiedZpcBarrelInlet(baseline) ||
-            baseline!.RawActpCode is not byte original ||
-            GetZpcChargerStaging(original) is not int originalStaging ||
-            baseline.ChargerInputCurrentRegister != originalStaging ||
-            baseline.BootPolicyAdapterWatts is not int bootWatts || bootWatts < watts)
-        {
-            return new(false, false,
-                "Requires matching ZPC barrel-inlet indicators, a recognized ACTP/staging pair and sufficient boot-policy capacity.");
-        }
+        if (!IsZpcFactoryBarrelBaseline(baseline))
+            return new(false, false, "Requires matching barrel-inlet indicators and the ZPC factory 0x09/8064/330 W policy baseline.");
 
-        if (requested == original)
-            return new(false, true, "The selected preset already matches the baseline. No transition was tested.");
-
-        var journal = new ZpcActpJournal(original, requested);
+        var journal = new ZpcActpJournal(Preset330WCode, requested);
         saveJournal(journal);
 
         bool applied = false;
+        bool writeAttempted = false;
         ZpcActpProbeResult restoration;
         try
         {
-            var current = read();
-            if (HasVerifiedZpcBarrelInlet(current) &&
-                current!.RawActpCode == original &&
-                current.ChargerInputCurrentRegister == originalStaging &&
-                current.BootPolicyAdapterWatts == bootWatts &&
-                TryReplaceZpcActpCode(memory, original, requested))
-            {
-                applied = VerifyZpcActpStaging(read, requested, wait);
-            }
+            if (!IsZpcFactoryBarrelBaseline(read()) ||
+                !memory.ReadPhysicalByte(ActpPhysicalAddress, out byte code) || code != Preset330WCode)
+                return new(false, false, "The baseline changed before the ACTP write.");
+
+            writeAttempted = true;
+            bool reportedSuccess = memory.WritePhysicalByte(ActpPhysicalAddress, requested);
+            applied = reportedSuccess && VerifyZpcActpStaging(read, requested, wait);
         }
         finally
         {
-            restoration = RecoverZpcActp(memory, journal, read, wait);
+            restoration = writeAttempted
+                ? RecoverZpcActp(memory, journal, read, wait)
+                : new(false, false, "No ACTP write was attempted.");
         }
 
         string status = applied
             ? "Requested ACTP code and charger staging verified."
             : "Requested ACTP code and charger staging did not verify.";
-        return new(applied, restoration.Restored, $"{status} {restoration.Status}");
+        return new(applied, restoration.Restored, $"{status} {restoration.Status}", writeAttempted);
     }
 
     internal static ZpcActpProbeResult RecoverZpcActp(
@@ -652,9 +644,7 @@ public sealed class AdapterPowerLimitService
         Func<ReadOnlyActpDiagnosticSnapshot?> read,
         Action wait)
     {
-        if (journal.BaselineCode == journal.RequestedCode ||
-            GetZpcChargerStaging(journal.BaselineCode) is null ||
-            GetZpcChargerStaging(journal.RequestedCode) is null)
+        if (journal.BaselineCode != Preset330WCode || !IsZpcDownshiftCode(journal.RequestedCode))
             return new(false, false, "Invalid ZPC ACTP recovery values.");
 
         var current = read();
@@ -703,7 +693,14 @@ public sealed class AdapterPowerLimitService
 
     private static bool HasVerifiedZpcBarrelInlet(ReadOnlyActpDiagnosticSnapshot? snapshot) =>
         snapshot is { ModelId: "PH16-73", ActpPhysicalAddress: ActpPhysicalAddress,
+            BootPolicyAdapterWatts: Preset330WWatts,
             PowerInlet: { Supported: true, Inlet: PowerInletKind.Barrel, SourceMirrorMatches: true } };
+
+    private static bool IsZpcFactoryBarrelBaseline(ReadOnlyActpDiagnosticSnapshot? snapshot) =>
+        HasVerifiedZpcBarrelInlet(snapshot) &&
+        snapshot is { RawActpCode: Preset330WCode, ChargerInputCurrentRegister: 8064 };
+
+    private static bool IsZpcDownshiftCode(byte code) => code is Preset180WCode or Preset230WCode;
 
     private static int? GetZpcChargerStaging(byte code) => code switch
     {

@@ -156,7 +156,7 @@ public static class ZpcFanValidation
         bool recovery = args[0].Equals(RecoverActpWriteFlag, StringComparison.OrdinalIgnoreCase);
         int watts = 0;
         if (recovery ? args.Length != 2 : args.Length != 3 ||
-            !int.TryParse(args[2], out watts) || watts is not (180 or 230 or 330))
+            !int.TryParse(args[2], out watts) || watts is not (180 or 230))
             return 2;
 
         using var mutex = new Mutex(initiallyOwned: true, SingleInstanceMutexName, out bool ownsMutex);
@@ -186,6 +186,7 @@ public static class ZpcFanValidation
             SanitizeText(probe.ReadEcFirmwareVersion()));
         string motherboard = SanitizeText(probe.ReadMotherboard());
         var observations = new List<ReadOnlyActpDiagnosticSnapshot>();
+        bool createdJournal = false;
 
         AdapterPowerLimitService.ZpcActpProbeResult result = Execute();
 
@@ -201,7 +202,7 @@ public static class ZpcFanValidation
             permanentWritesQualified = false
         });
 
-        if (result.Restored)
+        if (result.Restored || (createdJournal && !result.WriteAttempted))
             TryDeleteFile(journalPath);
 
         return result.Restored && (recovery || result.Applied) ? 0 : 1;
@@ -255,6 +256,7 @@ public static class ZpcFanValidation
                     using var stream = new FileStream(journalPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                     JsonSerializer.Serialize(stream, new ActpRecoveryJournal(signature, candidate), JsonOptions);
                     stream.Flush(flushToDisk: true);
+                    createdJournal = true;
                 }, WaitForStaging);
 
             ActpRecoveryJournal? journal;

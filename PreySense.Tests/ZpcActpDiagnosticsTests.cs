@@ -169,6 +169,8 @@ public class ZpcActpDiagnosticsTests
         Assert.AreEqual(2, ZpcFanValidation.RunActpWriteCommand([ZpcFanValidation.ValidateActpWriteFlag, "180"]));
         Assert.AreEqual(2, ZpcFanValidation.RunActpWriteCommand(
             [ZpcFanValidation.ValidateActpWriteFlag, ZpcFanValidation.ConfirmFlag, "400"]));
+        Assert.AreEqual(2, ZpcFanValidation.RunActpWriteCommand(
+            [ZpcFanValidation.ValidateActpWriteFlag, ZpcFanValidation.ConfirmFlag, "330"]));
         Assert.AreEqual(2, ZpcFanValidation.RunActpWriteCommand([ZpcFanValidation.RecoverActpWriteFlag]));
     }
 
@@ -198,6 +200,39 @@ public class ZpcActpDiagnosticsTests
         Assert.IsTrue(result.Restored);
         Assert.AreEqual(2, memory.WriteCount);
         Assert.AreEqual((byte)0x09, memory.Bytes[address]);
+    }
+
+    [TestMethod]
+    public void ExperimentalZpcActp_DoesNotRestoreWhenOtherOwnerChangesPresetBeforeWrite()
+    {
+        using var memory = new FakePhysicalMemory();
+        const ulong address = 0xFE80056D;
+        memory.Bytes[address] = 0x09;
+        ReadOnlyActpDiagnosticSnapshot Read() => ZpcSnapshot(memory.Bytes[address],
+            memory.Bytes[address] == 0x09 ? 8064 : 4480);
+
+        var result = AdapterPowerLimitService.ProbeZpcActp(
+            memory, 180, Read, _ => memory.Bytes[address] = 0x07, () => { });
+
+        Assert.IsFalse(result.Applied);
+        Assert.IsFalse(result.WriteAttempted);
+        Assert.IsFalse(result.Restored);
+        Assert.AreEqual((byte)0x07, memory.Bytes[address]);
+        Assert.AreEqual(0, memory.WriteCount);
+    }
+
+    [TestMethod]
+    public void ExperimentalZpcActp_DoesNotRestoreWithoutFactoryPolicyContext()
+    {
+        using var memory = new FakePhysicalMemory();
+        const ulong address = 0xFE80056D;
+        memory.Bytes[address] = 0x07;
+        var result = AdapterPowerLimitService.RecoverZpcActp(
+            memory, new(0x09, 0x07),
+            () => ZpcSnapshot(0x07, 4480) with { BootPolicyAdapterWatts = 230 }, () => { });
+
+        Assert.IsFalse(result.Restored);
+        Assert.AreEqual(0, memory.WriteCount);
     }
 
     [TestMethod]
