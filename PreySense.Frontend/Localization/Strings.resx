@@ -1944,28 +1944,28 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Windows_Power_Unchanged" xml:space="preserve"><value>Don't change</value></data>
   <data name="Battery_Live_Information" xml:space="preserve"><value>Live Battery Information</value></data>
   <data name="Battery_Information" xml:space="preserve"><value>Battery Information</value></data>
-  <data name="Battery_Wear" xml:space="preserve"><value>Battery wear</value></data>
-  <data name="Battery_Design_Capacity" xml:space="preserve"><value>Design capacity</value></data>
-  <data name="Battery_Full_Charge_Capacity" xml:space="preserve"><value>Full-charge capacity</value></data>
+  <data name="Battery_Wear" xml:space="preserve"><value>Battery Wear</value></data>
+  <data name="Battery_Design_Capacity" xml:space="preserve"><value>Design Capacity</value></data>
+  <data name="Battery_Full_Charge_Capacity" xml:space="preserve"><value>Full-Charge Capacity</value></data>
   <data name="Battery_Charge" xml:space="preserve"><value>Charge</value></data>
-  <data name="Battery_Remaining_Energy" xml:space="preserve"><value>Remaining energy</value></data>
+  <data name="Battery_Remaining_Energy" xml:space="preserve"><value>Remaining Energy</value></data>
   <data name="Battery_State" xml:space="preserve"><value>State</value></data>
   <data name="Battery_Voltage" xml:space="preserve"><value>Voltage</value></data>
   <data name="Battery_Current" xml:space="preserve"><value>Current</value></data>
-  <data name="Battery_Runtime" xml:space="preserve"><value>Estimated time remaining</value></data>
+  <data name="Battery_Runtime" xml:space="preserve"><value>Estimated Time Remaining</value></data>
   <data name="Battery_Manufacturer" xml:space="preserve"><value>Manufacturer</value></data>
   <data name="Battery_Model" xml:space="preserve"><value>Model</value></data>
   <data name="Battery_Chemistry" xml:space="preserve"><value>Chemistry</value></data>
-  <data name="Metrics_Live_Power" xml:space="preserve"><value>Live power</value></data>
-  <data name="Metrics_Throttled_By" xml:space="preserve"><value>Limiting reason</value></data>
+  <data name="Metrics_Live_Power" xml:space="preserve"><value>Live Power</value></data>
+  <data name="Metrics_Throttled_By" xml:space="preserve"><value>Limiting Reason</value></data>
   <data name="Metrics_No_Active_Limit" xml:space="preserve"><value>No active limit</value></data>
   <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>GPU idle</value></data>
-  <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Critical temperature</value></data>
-  <data name="Metrics_Power_Brake" xml:space="preserve"><value>Power brake</value></data>
-  <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Hardware slowdown</value></data>
+  <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Critical Temperature</value></data>
+  <data name="Metrics_Power_Brake" xml:space="preserve"><value>Power Brake</value></data>
+  <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Hardware Slowdown</value></data>
   <data name="Metrics_Other_Limit" xml:space="preserve"><value>Other</value></data>
-  <data name="Metrics_Clock_Limit" xml:space="preserve"><value>Clock limit</value></data>
-  <data name="Metrics_Voltage_Limit" xml:space="preserve"><value>Voltage limit</value></data>
+  <data name="Metrics_Clock_Limit" xml:space="preserve"><value>Clock Limit</value></data>
+  <data name="Metrics_Voltage_Limit" xml:space="preserve"><value>Voltage Limit</value></data>
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>Keep this refresh rate? The previous rate will return after 15 seconds.</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Revert</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Keep</value></data>
