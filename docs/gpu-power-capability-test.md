@@ -36,3 +36,18 @@ The first PCF read-only Bank 5 GET and the current NVML qualification path each 
 Using the production qualification read with the adapter already in D0, the PHN16S-71's GeForce RTX 5070 Ti Laptop GPU (driver 621.47) reported an original Bank 5 value of 0 mW and a direct NVML range of 5–180 W. Under elevation, the transport reported that PCF V2 Type 4 Bank 5 runtime control was ready. This was a read-only qualification check.
 
 The Windows power property reports D3 without distinguishing D3hot from D3cold. The existing firmware VGAF evidence identifies the platform's GPU-active state but does not independently measure main-rail power during this experiment. The production writer also requires fresh bounds and Bank 5 verification, and the read-only experiment observed that the requisite Bank 5 GET wakes this GPU. No SET or CLEAR ran. The original policy was never changed. [Windows device low-power states](https://learn.microsoft.com/en-us/windows-hardware/drivers/kernel/device-sleeping-states)
+
+
+### Isolated Bank 5 SET and CLEAR in measured D3
+
+A separate elevated run on the same PHN16S-71 used the verified awake baseline of 0 mW and 5–180 W, then prepared a 100 W Bank 5 packet using the existing packet validator. PreySense was closed. The observer required four consecutive Windows D3 samples before each isolated command. It recorded the low-power interval before starting an independent, seven-second Windows D3D11 graphics workload on the NVIDIA adapter. The observer could identify D3 but could not distinguish D3hot from D3cold or rule out a brief wake between samples.
+
+| Operation | Driver status | Passive samples before graphics activation | Awake verification |
+| --- | --- | --- | --- |
+| SET 100 W | 0 | Stayed in D3 until the graphics workload started 7.4 seconds after SET | Bank 5 read 100000 mW. NVML reported an enforced limit of 100 W. |
+| CLEAR the verified 100 W override | 0 | Stayed in D3 until the second graphics workload started 6.8 seconds after CLEAR | Bank 5 read 0 mW. The readback matched the original Bank 5 packet outside the override field. |
+
+An earlier attempt could not establish stable D3 with PreySense still running and stopped before writing. In another attempt, the isolated SET returned 0 and all 80 samples remained in D3 for 35 seconds, but the external game launch did not provide a D0 observation. Cleanup readback showed 0 mW, so that attempt did not prove the override took effect. The final run verified both mutations using separate graphics activations. It tested an already prepared and qualified command in the same process. Production still needs fresh qualification and readback, which independently demonstrated a GPU wake on this laptop. Production behavior was unchanged.
+
+
+A production design would need to qualify the already-awake adapter and its range before preparing a request, then bind that request to the same adapter, driver, power source, Acer mode, profile revision, original policy and owned override. It would need a bounded lifetime and cancellation when any of those inputs become stale. A D3 status-0 result remains pending until the next independently observed D0, when the existing readback can confirm both Bank 5 and the enforced limit. Clearing requires known ownership and the same original policy checks. A stale or unverified operation falls back to the established D0 transaction. This single-host experiment does not yet qualify those ownership and lifecycle conditions, other GPUs or driver versions, nor an asleep preparation path.

@@ -17,7 +17,7 @@
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{Binding Label}" Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
-                <TextBlock Grid.Column="1" Margin="14,0,0,0" MaxWidth="185" Text="{Binding Value}"
+                <TextBlock Grid.Column="1" Margin="14,0,0,0" MaxWidth="220" Text="{Binding Value}"
                            TextWrapping="Wrap" TextAlignment="Right" FontWeight="SemiBold"/>
             </Grid>
         </DataTemplate>

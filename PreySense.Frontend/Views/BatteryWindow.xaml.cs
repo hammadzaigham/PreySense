@@ -124,7 +124,7 @@ public partial class BatteryWindow : Window
         Add(info, "Battery_Model", _details?.Model);
         Add(info, "Battery_Chemistry", _details?.Chemistry);
         if (ec.CellsMv.Count > 0)
-            Add(info, "Diag_Label_CellVoltages", string.Join(" · ", ec.CellsMv.Select(cell => $"{cell / 1000.0:F3} V")));
+            Add(info, "Diag_Label_CellVoltages", string.Join(" · ", ec.CellsMv.Select(cell => $"{cell / 1000.0:F3}\u00a0V")));
         if (ec.CellsMv.Count > 1)
             Add(info, "Diag_CellVoltageDelta", $"{ec.CellsMv.Max() - ec.CellsMv.Min()} mV");
 
