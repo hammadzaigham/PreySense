@@ -307,6 +307,7 @@ public class MainViewModelPersistenceRegressionTests
         string xamlPath = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "PreySense.Frontend", "MainWindow.xaml"));
         string xaml = File.ReadAllText(xamlPath);
         StringAssert.Contains(xaml, "Click=\"BatteryDetails_Click\"");
+        StringAssert.Contains(xaml, "Height=\"Auto\" Click=\"BatteryDetails_Click\"");
         Assert.DoesNotContain("BatteryPowerSourceTooltip", xaml);
     }
 
