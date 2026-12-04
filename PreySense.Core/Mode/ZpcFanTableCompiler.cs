@@ -45,9 +45,8 @@ public static class ZpcFanTableCompiler
             }
 
             var stage = factory.Stages[stageIndex];
-            var next = factory.Stages[stageIndex + 1];
-            int cpuMax = Math.Min(next.CpuTargetRpm, stage.CpuTargetRpm + ZpcFanProbeTransaction.PreferredResponseDeltaRpm);
-            int gpuMax = Math.Min(next.GpuTargetRpm, stage.GpuTargetRpm + ZpcFanProbeTransaction.PreferredResponseDeltaRpm);
+            int cpuMax = Math.Min(factory.CpuCustomCeilingRpm, stage.CpuTargetRpm + ZpcFanProbeTransaction.PreferredResponseDeltaRpm);
+            int gpuMax = Math.Min(factory.GpuCustomCeilingRpm, stage.GpuTargetRpm + ZpcFanProbeTransaction.PreferredResponseDeltaRpm);
             if (targets.CpuRpm < stage.CpuTargetRpm || targets.CpuRpm > cpuMax ||
                 targets.GpuRpm < stage.GpuTargetRpm || targets.GpuRpm > gpuMax)
             {
@@ -166,7 +165,7 @@ public static class ZpcFanTableCompiler
 
     /// <summary>
     /// Returns true only when <paramref name="profile"/> can be compiled faithfully into the offline
-    /// 11×11 ZPC table (Custom, Stepped, monotonic non-decreasing with up to nine boundaries per sensor).
+    /// 11×11 ZPC table (Custom, Stepped, strictly ascending temperature boundaries, with up to nine boundaries per sensor).
     /// </summary>
     public static bool CanRepresentOffline(FanCurveProfile? profile, ZpcFanTable? baseline = null)
     {
@@ -191,8 +190,7 @@ public static class ZpcFanTableCompiler
                 var point = points[i];
                 if (point.TempC is < 1 or >= FactoryFanReference.DisabledTransitionCelsius ||
                     point.BoostPercent is < 0 or > 100 ||
-                    (i > 0 && (point.TempC <= points[i - 1].TempC ||
-                               point.BoostPercent < points[i - 1].BoostPercent)))
+                    (i > 0 && point.TempC <= points[i - 1].TempC))
                     return false;
             }
 
@@ -221,7 +219,7 @@ public static class ZpcFanTableCompiler
         }
         if (profile is null || !CanRepresentOffline(profile, baseline))
         {
-            failureReason = $"Profile must be Custom, Stepped, monotonic, and contain 1..{EditablePointCapacity} points per supplied sensor curve.";
+            failureReason = $"Profile must be Custom, Stepped, and contain 1..{EditablePointCapacity} points per supplied sensor curve.";
             return false;
         }
         if (profile.HysteresisCelsius is < 0 or > FanCurveProfile.MaxHysteresisCelsius)
@@ -260,9 +258,9 @@ public static class ZpcFanTableCompiler
         {
             int pointIndex = stage - 1;
             if (pointIndex < cpu.Count)
-                lastCpuRpm = Math.Max(ScalePercent(cpuMax, cpu[pointIndex].BoostPercent), lastCpuRpm);
+                lastCpuRpm = ScalePercent(cpuMax, cpu[pointIndex].BoostPercent);
             if (pointIndex < gpuCurve.Count)
-                lastGpuRpm = Math.Max(ScalePercent(gpuMax, gpuCurve[pointIndex].BoostPercent), lastGpuRpm);
+                lastGpuRpm = ScalePercent(gpuMax, gpuCurve[pointIndex].BoostPercent);
 
             WriteStage(buffer, stage, stage <= curveLength ? transitionCounter : (byte)0xFF,
                 Rise(cpu, stage), Fall(cpu, pointIndex, hysteresis),
@@ -288,7 +286,7 @@ public static class ZpcFanTableCompiler
 
     /// <summary>
     /// Offline-compiles explicit Stages 0..9 against a PH16-73 <see cref="ZpcFanTable"/> baseline,
-    /// preserving Stage 10 verbatim and validating monotonic stages, hysteresis, and transition counters.
+    /// preserving Stage 10 verbatim and validating RPM ceilings, temperature ordering, hysteresis, and transition counters.
     /// </summary>
     public static bool TryCompileStages(
         IReadOnlyList<NativeEcStageConfig>? stages,
@@ -315,8 +313,6 @@ public static class ZpcFanTableCompiler
         int cpuMax = baseline.CpuCustomCeilingRpm;
         int gpuMax = baseline.GpuCustomCeilingRpm;
         bool trailingDisabled = false;
-        int lastCpuRpm = 0;
-        int lastGpuRpm = 0;
 
         for (int stage = 0; stage < WritableStageCount; stage++)
         {
@@ -350,13 +346,9 @@ public static class ZpcFanTableCompiler
             {
                 cpuRise = FactoryFanReference.DisabledTransitionCelsius;
                 gpuRise = FactoryFanReference.DisabledTransitionCelsius;
-                cpuRpm = Math.Clamp(Math.Max(cpuRpm, lastCpuRpm), 0, cpuMax);
-                gpuRpm = Math.Clamp(Math.Max(gpuRpm, lastGpuRpm), 0, gpuMax);
             }
             else
             {
-                lastCpuRpm = Math.Max(lastCpuRpm, cpuRpm);
-                lastGpuRpm = Math.Max(lastGpuRpm, gpuRpm);
                 if (cpuRise >= FactoryFanReference.DisabledTransitionCelsius &&
                     gpuRise >= FactoryFanReference.DisabledTransitionCelsius)
                 {
@@ -381,7 +373,7 @@ public static class ZpcFanTableCompiler
 
     /// <summary>
     /// Validates an offline-compiled 121-byte or 132-byte ZPC table by round-trip decoding, verifying
-    /// Stage 10 terminal ceiling preservation, monotonic stages, hysteresis, and transition counters.
+    /// Stage 10 terminal ceiling preservation, RPM limits, temperature ordering, hysteresis, and transition counters.
     /// </summary>
     public static bool TryValidateCompiledTable(
         ReadOnlySpan<byte> tableBytes,
@@ -415,7 +407,6 @@ public static class ZpcFanTableCompiler
 
         int maxCpu = baseline.CpuCustomCeilingRpm;
         int maxGpu = baseline.GpuCustomCeilingRpm;
-        int prevCpuRpm = 0, prevGpuRpm = 0;
         int prevCpuRise = 0, prevGpuRise = 0;
 
         for (int i = 0; i < WritableStageCount; i++)
@@ -426,10 +417,9 @@ public static class ZpcFanTableCompiler
                 failureReason = $"Stage {i} transition counter ({s.TransitionCounterRaw}) is outside 1..255.";
                 return false;
             }
-            if (s.CpuTargetRpm < prevCpuRpm || s.GpuTargetRpm < prevGpuRpm ||
-                s.CpuTargetRpm > maxCpu || s.GpuTargetRpm > maxGpu)
+            if (s.CpuTargetRpm > maxCpu || s.GpuTargetRpm > maxGpu)
             {
-                failureReason = $"Stage {i} RPM ordering inconsistent ({s.CpuTargetRpm}/{s.GpuTargetRpm} vs ceiling {maxCpu}/{maxGpu}).";
+                failureReason = $"Stage {i} RPM target ({s.CpuTargetRpm}/{s.GpuTargetRpm}) exceeds terminal ceiling ({maxCpu}/{maxGpu}).";
                 return false;
             }
             if (s.CpuRiseC < prevCpuRise || s.GpuRiseC < prevGpuRise)
@@ -455,8 +445,6 @@ public static class ZpcFanTableCompiler
                 }
             }
 
-            prevCpuRpm = s.CpuTargetRpm;
-            prevGpuRpm = s.GpuTargetRpm;
             prevCpuRise = s.CpuRiseC;
             prevGpuRise = s.GpuRiseC;
         }

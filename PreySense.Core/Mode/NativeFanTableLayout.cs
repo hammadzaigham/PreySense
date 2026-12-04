@@ -309,7 +309,7 @@ public sealed record NativeFanTableLayout
         recordSize: ZpcFanReference.RecordSize,
         snapshotLength: StandardSnapshotLength,
         bigEndianRpm: true,
-        stageCoupling: NativeStageCoupling.Unknown,
+        stageCoupling: NativeStageCoupling.IndependentCpuGpu,
         hasFilterFlag: true,
         hasTerminalCustomCeiling: true,
         writableRecordCount: 0,
@@ -345,7 +345,7 @@ public sealed record NativeFanTableLayout
             FilterFlag: NativeFieldAccess.Constrained,
             IsTerminalCustomCeiling: false,
             IsReachableInNormalCooling: true,
-            Notes: "Stages 1..9 are offline-compilable only; live EC writes and stage coupling remain unverified/gated."),
+            Notes: "Separate CPU and GPU stage indices select their RPM words. The stages are offline-compilable only."),
         terminalPermissions: new NativeStageFieldPermissions(
             Role: NativeStageRole.Terminal,
             CpuRise: NativeFieldAccess.Protected,

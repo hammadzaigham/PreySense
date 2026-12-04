@@ -850,6 +850,171 @@ public static class ZpcFanProbeTransaction
         return true;
     }
 
+    public sealed record RpmTableByteStep(ushort Address, byte Before, byte After);
+
+    public sealed class RpmTablePlan
+    {
+        private readonly Snapshot _baseline;
+        private readonly List<(RpmTableByteStep Write, byte[] State)> _steps;
+
+        internal RpmTablePlan(Snapshot baseline, List<(RpmTableByteStep Write, byte[] State)> steps)
+        {
+            _baseline = baseline;
+            _steps = steps;
+        }
+
+        public int StepCount => _steps.Count;
+
+        public RpmTableByteStep GetWrite(int stepIndex) => _steps[stepIndex].Write;
+
+        public int MatchState(Snapshot? current)
+        {
+            if (current is null || current.WmiMode != _baseline.WmiMode ||
+                current.Fanm != _baseline.Fanm || current.VariantBit != _baseline.VariantBit)
+                return -1;
+
+            if (current.Snapshot132.AsSpan().SequenceEqual(_baseline.Snapshot132))
+                return 0;
+
+            for (int i = 0; i < _steps.Count; i++)
+            {
+                if (current.Snapshot132.AsSpan().SequenceEqual(_steps[i].State))
+                    return i + 1;
+            }
+
+            return -1;
+        }
+    }
+
+    /// <summary>Plans bounded RPM-only changes on a factory Turbo snapshot without any hardware access.</summary>
+    public static bool TryPlanRpmTable(Snapshot baseline, ReadOnlySpan<byte> candidate,
+        out RpmTablePlan? plan, out string? detail)
+    {
+        plan = null;
+        if (candidate.Length != SnapshotSizeBytes || baseline.Snapshot132.Length != SnapshotSizeBytes)
+        {
+            detail = "Requires complete 132-byte snapshots.";
+            return false;
+        }
+
+        var targets = new Dictionary<int, (int CpuRpm, int GpuRpm)>();
+        for (int stage = 1; stage < TerminalStageIndex; stage++)
+        {
+            int offset = stage * RecordSize + CpuTargetRpmHighByteOffset;
+            targets.Add(stage, (BinaryPrimitives.ReadUInt16BigEndian(candidate[offset..]),
+                BinaryPrimitives.ReadUInt16BigEndian(candidate[(offset + 2)..])));
+        }
+
+        if (!ZpcFanTableCompiler.TryCompileExperimentalRpmCandidate(baseline, targets,
+                out byte[] checkedCandidate, out detail))
+            return false;
+
+        if (!candidate.SequenceEqual(checkedCandidate))
+        {
+            detail = "Candidate modifies protected stage, non-RPM, or padding bytes.";
+            return false;
+        }
+
+        byte[] original = baseline.Snapshot132.ToArray();
+        byte[] running = original.ToArray();
+        var steps = new List<(RpmTableByteStep Write, byte[] State)>();
+        // Visit rows in descending index and CPU before GPU for deterministic recovery.
+        for (int stage = TerminalStageIndex - 1; stage >= 1; stage--)
+        {
+            for (int fan = 0; fan < 2; fan++)
+            {
+                int offset = stage * RecordSize + CpuTargetRpmHighByteOffset + fan * 2;
+                int originalRpm = BinaryPrimitives.ReadUInt16BigEndian(original.AsSpan(offset));
+                int finalRpm = BinaryPrimitives.ReadUInt16BigEndian(checkedCandidate.AsSpan(offset));
+                if (originalRpm == finalRpm)
+                    continue;
+
+                int lowFirst = (original[offset] << 8) | checkedCandidate[offset + 1];
+                int highFirst = (checkedCandidate[offset] << 8) | original[offset + 1];
+                bool lowIsSafe = originalRpm <= lowFirst && lowFirst <= finalRpm;
+                bool highIsSafe = originalRpm <= highFirst && highFirst <= finalRpm;
+                if (!lowIsSafe && !highIsSafe)
+                {
+                    detail = $"Stage {stage} has no byte order whose intermediate target stays within {originalRpm}–{finalRpm} RPM.";
+                    return false;
+                }
+
+                int first = lowIsSafe ? offset + 1 : offset;
+                int second = lowIsSafe ? offset : offset + 1;
+                AddStep(first);
+                AddStep(second);
+            }
+        }
+
+        if (steps.Count == 0)
+        {
+            detail = "Candidate matches the factory snapshot.";
+            return false;
+        }
+
+        plan = new(baseline with { Snapshot132 = original }, steps);
+        return true;
+
+        void AddStep(int offset)
+        {
+            byte before = running[offset];
+            byte after = checkedCandidate[offset];
+            if (before == after)
+                return;
+
+            running[offset] = after;
+            steps.Add((new((ushort)(TableBaseAddress + offset), before, after), running.ToArray()));
+        }
+    }
+
+    /// <summary>Restores a recognized prefix in reverse order and verifies each whole-table readback.</summary>
+    /// <remarks>The transport must compare the full expected table and selectors immediately before each write.</remarks>
+    public static bool RestoreRpmTable(RpmTablePlan plan, Func<Snapshot?> read,
+        Func<RpmTableByteStep, Snapshot, bool> compareAndRestore)
+    {
+        Snapshot? current = read();
+        int state = plan.MatchState(current);
+        if (state < 0)
+            return false;
+
+        for (; state > 0; state--)
+        {
+            // A transport failure can still have committed the byte. Exact readback is authoritative.
+            compareAndRestore(plan.GetWrite(state - 1), current!);
+            current = read();
+            if (plan.MatchState(current) != state - 1)
+                return false;
+        }
+
+        return true;
+    }
+
+    /// <summary>Verifies each step of a multi-record plan using a coherent read after each byte.</summary>
+    /// <remarks>
+    /// The transport must compare the full expected table and selectors immediately before each write.
+    /// Call <see cref="RestoreRpmTable"/> after an unsuccessful or interrupted apply. This operation can
+    /// leave a partial table and does not itself provide transport atomicity or authorize live EC writes.
+    /// </remarks>
+    public static bool ApplyRpmTable(RpmTablePlan plan, Func<Snapshot?> read,
+        Func<RpmTableByteStep, Snapshot, bool> compareAndWrite)
+    {
+        Snapshot? current = read();
+        if (plan.MatchState(current) != 0)
+            return false;
+
+        for (int step = 0; step < plan.StepCount; step++)
+        {
+            if (!compareAndWrite(plan.GetWrite(step), current!))
+                return false;
+
+            current = read();
+            if (plan.MatchState(current) != step + 1)
+                return false;
+        }
+
+        return true;
+    }
+
     private static bool MatchesPlanSnapshot(Snapshot? snapshot, ProbePlan plan, byte[] expectedSnapshot132) =>
         snapshot is not null &&
         snapshot.WmiMode == plan.WmiMode &&

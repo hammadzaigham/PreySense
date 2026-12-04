@@ -25,6 +25,105 @@ public sealed class ZpcFanValidationTests
     }
 
     [TestMethod]
+    [DataRow("success")]
+    [DataRow("partial-write")]
+    [DataRow("reload")]
+    [DataRow("external-mutation")]
+    [DataRow("mode-change")]
+    [DataRow("variant-change")]
+    public void RpmTablePlan_VerifiesWritesAndRestoresOnlyRecognizedStates(string scenario)
+    {
+        var baseline = new ZpcFanProbeTransaction.Snapshot(0x05, 0, 0, 2, GetTurboBaseline132());
+        byte[] candidate = (byte[])baseline.Snapshot132.Clone();
+        // Raise CPU from 2100 to 2200 in Stage 1 and GPU from its factory target by 10 in Stage 2.
+        candidate[18] = 0x98;
+        candidate[31] += 10;
+        Assert.IsTrue(ZpcFanProbeTransaction.TryPlanRpmTable(baseline, candidate, out var plan, out string? error), error);
+        Assert.IsNotNull(plan);
+        Assert.AreEqual(2, plan.StepCount);
+
+        var current = baseline with { Snapshot132 = (byte[])baseline.Snapshot132.Clone() };
+        var reverseOrder = new List<ushort>();
+        int writes = 0;
+        bool success = ZpcFanProbeTransaction.ApplyRpmTable(plan, () => current, (step, expected) =>
+        {
+            Assert.AreSame(expected, current);
+            current.Snapshot132[step.Address - ZpcFanProbeTransaction.TableBaseAddress] = step.After;
+            if (++writes == 2)
+            {
+                if (scenario == "partial-write")
+                    return false;
+                if (scenario == "reload")
+                    current = baseline with { Snapshot132 = (byte[])baseline.Snapshot132.Clone() };
+                if (scenario == "external-mutation")
+                    current.Snapshot132[131] ^= 1;
+                if (scenario == "mode-change")
+                    current = current with { WmiMode = 1, Fanm = 1 };
+                if (scenario == "variant-change")
+                    current = current with { VariantBit = 1 };
+            }
+            return true;
+        });
+
+        Assert.AreEqual(scenario == "success", success);
+        bool restored = ZpcFanProbeTransaction.RestoreRpmTable(plan, () => current, (step, expected) =>
+        {
+            Assert.AreSame(expected, current);
+            reverseOrder.Add(step.Address);
+            current.Snapshot132[step.Address - ZpcFanProbeTransaction.TableBaseAddress] = step.Before;
+            return true;
+        });
+
+        Assert.AreEqual(scenario is "success" or "partial-write" or "reload", restored);
+        if (restored)
+            CollectionAssert.AreEqual(baseline.Snapshot132, current.Snapshot132);
+        if (scenario is "success" or "partial-write")
+            CollectionAssert.AreEqual(new ushort[] { 0x0812, 0x081F }, reverseOrder);
+        else
+            Assert.IsEmpty(reverseOrder);
+    }
+
+    [TestMethod]
+    [DataRow(32)]
+    [DataRow(110)]
+    [DataRow(121)]
+    public void RpmTablePlan_RejectsChangesToProtectedBytes(int offset)
+    {
+        var baseline = new ZpcFanProbeTransaction.Snapshot(0x05, 0, 0, 2, GetTurboBaseline132());
+        byte[] candidate = (byte[])baseline.Snapshot132.Clone();
+        candidate[18] = 0x98;
+        candidate[offset] ^= 1;
+        Assert.IsFalse(ZpcFanProbeTransaction.TryPlanRpmTable(baseline, candidate, out _, out _));
+    }
+
+    [TestMethod]
+    public void RpmTablePlan_PreservesIntermediateWordOnTwoByteChange()
+    {
+        var baseline = new ZpcFanProbeTransaction.Snapshot(0x05, 0, 0, 2, GetTurboBaseline132());
+        byte[] candidate = (byte[])baseline.Snapshot132.Clone();
+        // 2500 (0x09C4) to 2800 (0x0AF0) via 2544 (0x09F0).
+        candidate[28] = 0x0A;
+        candidate[29] = 0xF0;
+        Assert.IsTrue(ZpcFanProbeTransaction.TryPlanRpmTable(baseline, candidate, out var plan, out string? error), error);
+        Assert.IsNotNull(plan);
+        Assert.AreEqual(2, plan.StepCount);
+        Assert.AreEqual(new ZpcFanProbeTransaction.RpmTableByteStep(0x081D, 0xC4, 0xF0), plan.GetWrite(0));
+        Assert.AreEqual(new ZpcFanProbeTransaction.RpmTableByteStep(0x081C, 0x09, 0x0A), plan.GetWrite(1));
+    }
+
+    [TestMethod]
+    public void RpmTablePlan_RejectsUnsafeIntermediateRpmWord()
+    {
+        var baseline = new ZpcFanProbeTransaction.Snapshot(0x05, 0, 0, 2, GetTurboBaseline132());
+        byte[] candidate = (byte[])baseline.Snapshot132.Clone();
+        // 2500 (0x09C4) to 2600 (0x0A28): low-first falls below 2500 and high-first overshoots 2600.
+        candidate[28] = 0x0A;
+        candidate[29] = 0x28;
+        Assert.IsFalse(ZpcFanProbeTransaction.TryPlanRpmTable(baseline, candidate, out _, out string? error));
+        StringAssert.Contains(error, "intermediate target");
+    }
+
+    [TestMethod]
     public void TryPlanTurboCpuProbe_PlansSafeSingleByteLowByteProbesForStages1To6_BothVariants()
     {
         var expectedTargets = new (int Stage, ushort Address, byte OriginalByte, byte ProposedByte, int OrigRpm, int PropRpm, int NextRpm)[]

@@ -125,8 +125,8 @@ public sealed class NativeFanArchitectureAndZpcTests
         Assert.AreEqual(11, layout.SnapshotPaddingBytes);
         Assert.IsTrue(layout.BigEndianRpm);
         Assert.IsFalse(layout.CoupledCpuGpuStages);
-        Assert.IsFalse(layout.IndependentCpuGpuStages);
-        Assert.IsNull(layout.IndependentStages);
+        Assert.IsTrue(layout.IndependentCpuGpuStages);
+        Assert.IsTrue(layout.IndependentStages);
         Assert.IsTrue(layout.HasFilterFlag);
         Assert.IsTrue(layout.HasTerminalCustomCeiling);
         Assert.AreEqual(0, layout.WritableRecordCount);
@@ -297,11 +297,11 @@ public sealed class NativeFanArchitectureAndZpcTests
         var snapshot = new ZpcFanProbeTransaction.Snapshot(0x05, 0, 1, 2, baseline);
 
         Assert.IsTrue(ZpcFanTableCompiler.TryCompileExperimentalRpmCandidate(
-            snapshot, new Dictionary<int, (int, int)> { [2] = (2800, 3000) }, out var candidate, out var detail), detail);
+            snapshot, new Dictionary<int, (int, int)> { [2] = (3200, 3000) }, out var candidate, out var detail), detail);
 
         const int rpmOffset = 2 * ZpcFanReference.RecordSize + 6;
         CollectionAssert.AreEqual(baseline[..rpmOffset], candidate[..rpmOffset]);
-        CollectionAssert.AreEqual(new byte[] { 0x0A, 0xF0, 0x0B, 0xB8 }, candidate[rpmOffset..(rpmOffset + 4)]);
+        CollectionAssert.AreEqual(new byte[] { 0x0C, 0x80, 0x0B, 0xB8 }, candidate[rpmOffset..(rpmOffset + 4)]);
         CollectionAssert.AreEqual(baseline[(rpmOffset + 4)..], candidate[(rpmOffset + 4)..]);
         CollectionAssert.AreEqual(new byte[] { 0x09, 0xC4, 0x09, 0xC4 }, baseline[rpmOffset..(rpmOffset + 4)]);
     }
@@ -309,8 +309,8 @@ public sealed class NativeFanArchitectureAndZpcTests
     [TestMethod]
     [DataRow(0, 0, 0)]
     [DataRow(2, 2499, 2800)]
-    [DataRow(2, 3101, 2800)]
-    [DataRow(2, 2800, 3101)]
+    [DataRow(2, 3501, 2800)]
+    [DataRow(2, 2800, 3501)]
     [DataRow(10, 6000, 6100)]
     public void ZpcExperimentalCandidate_RejectsProtectedOrOutOfRangeTargets(int stage, int cpuRpm, int gpuRpm)
     {
@@ -460,15 +460,22 @@ public sealed class NativeFanArchitectureAndZpcTests
         };
         Assert.IsFalse(ZpcFanTableCompiler.TryCompile(linear, baseline, out _, out _));
 
-        // Non-monotonic profile rejected.
-        var nonMonotonic = new FanCurveProfile
+        // Descending targets retain their exact RPM values in both fans.
+        var descendingTargets = new FanCurveProfile
         {
             ControlMode = FanControlMode.Custom,
             InterpolationMode = FanCurveInterpolationMode.Stepped,
             CpuPoints = [new FanControlPoint { TempC = 55, BoostPercent = 60 }, new FanControlPoint { TempC = 70, BoostPercent = 30 }],
             GpuPoints = [new FanControlPoint { TempC = 55, BoostPercent = 60 }, new FanControlPoint { TempC = 70, BoostPercent = 30 }]
         };
-        Assert.IsFalse(ZpcFanTableCompiler.TryCompile(nonMonotonic, baseline, out _, out _));
+        Assert.IsTrue(ZpcFanTableCompiler.TryCompile(descendingTargets, baseline, out var descending, out var error), error);
+        var table = ZpcFanReference.DecodeTable(descending);
+        Assert.AreEqual(3600, table.Stages[1].CpuTargetRpm);
+        Assert.AreEqual(3660, table.Stages[1].GpuTargetRpm);
+        Assert.AreEqual(1800, table.Stages[2].CpuTargetRpm);
+        Assert.AreEqual(1830, table.Stages[2].GpuTargetRpm);
+        Assert.AreEqual(1800, table.Stages[3].CpuTargetRpm);
+        Assert.AreEqual(baseline.Stages[10], table.Stages[10]);
 
         // More than 9 editable boundaries rejected (11 stages = 1 lead-in + 9 boundaries + 1 protected ceiling).
         var tooMany = new FanCurveProfile
