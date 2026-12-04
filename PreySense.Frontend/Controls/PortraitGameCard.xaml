@@ -11,7 +11,6 @@
             <Setter Property="IsTabStop" Value="True"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Style.Triggers>
-                <Trigger Property="Tag" Value="Preview"/>
                 <DataTrigger Binding="{Binding IsPreview, RelativeSource={RelativeSource Self}}" Value="True">
                     <Setter Property="Focusable" Value="False"/>
                     <Setter Property="IsTabStop" Value="False"/>
@@ -19,7 +18,7 @@
             </Style.Triggers>
         </Style>
     </UserControl.Style>
-    <controls:GameArtworkFrame IsPortrait="True" x:Name="ArtworkFrame" CornerRadius="8" SizeChanged="FrameSizeChanged"
+    <controls:GameArtworkFrame IsPortrait="True" x:Name="ArtworkFrame" CornerRadius="10" SizeChanged="FrameSizeChanged"
                                RenderTransformOrigin="0.5,0.5">
         <controls:GameArtworkFrame.Style>
             <Style TargetType="controls:GameArtworkFrame">
@@ -35,14 +34,7 @@
             <ScaleTransform x:Name="CardScaleTransform" ScaleX="1" ScaleY="1"/>
         </controls:GameArtworkFrame.RenderTransform>
         <Grid>
-            <Grid IsHitTestVisible="False">
-                <Grid.Background>
-                    <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                        <GradientStop Color="#14FFFFFF" Offset="0"/>
-                        <GradientStop Color="#00000000" Offset="0.55"/>
-                        <GradientStop Color="#26000000" Offset="1"/>
-                    </LinearGradientBrush>
-                </Grid.Background>
+            <Grid IsHitTestVisible="False" Background="#242629">
                 <controls:ThemedIcon Data="{StaticResource Lucide.Gamepad2}" Width="32" Height="32"
                                      HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0.38">
                     <controls:ThemedIcon.Style>
@@ -51,12 +43,25 @@
                                 <DataTrigger Binding="{Binding HasAppIcon}" Value="True">
                                     <Setter Property="Visibility" Value="Collapsed"/>
                                 </DataTrigger>
+                                <DataTrigger Binding="{Binding HasArtwork}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </controls:ThemedIcon.Style>
                 </controls:ThemedIcon>
                 <Image Source="{Binding AppIcon}" MaxWidth="44" MaxHeight="44"
-                       Margin="8" Stretch="Uniform" StretchDirection="DownOnly"/>
+                       Margin="8" Stretch="Uniform" StretchDirection="DownOnly">
+                    <Image.Style>
+                        <Style TargetType="Image">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasArtwork}" Value="True">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Image.Style>
+                </Image>
                 <Image Source="{Binding Artwork}" Stretch="UniformToFill"
                        RenderOptions.BitmapScalingMode="HighQuality"/>
             </Grid>
@@ -73,7 +78,7 @@
                 </Grid.Style>
                 <Button x:Name="CoverButton" Click="LaunchClicked" ClickMode="Release"
                         Cursor="Hand" Focusable="False" IsTabStop="False"
-                        ToolTip="{Binding DisplayName}"
+                        ToolTip="{Binding DisplayName}" ToolTipOpening="CoverToolTipOpening"
                         AutomationProperties.Name="{Binding DisplayName}"
                         AutomationProperties.HelpText="{services:Translate Launch}">
                     <Button.Template>
@@ -82,28 +87,23 @@
                         </ControlTemplate>
                     </Button.Template>
                 </Button>
-                <Border VerticalAlignment="Bottom" Height="60" IsHitTestVisible="False">
-                    <Border.Background>
-                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                            <GradientStop Color="#00000000" Offset="0"/>
-                            <GradientStop Color="#24000000" Offset="0.25"/>
-                            <GradientStop Color="#96000000" Offset="0.5"/>
-                            <GradientStop Color="#C0000000" Offset="1"/>
-                        </LinearGradientBrush>
-                    </Border.Background>
-                </Border>
+                <Border Background="{StaticResource GameCoverTitleGradient}" IsHitTestVisible="False"/>
                 <TextBlock x:Name="CardTitle" Text="{Binding DisplayName}"
                            VerticalAlignment="Bottom" Margin="12,0,12,12" TextAlignment="Left"
-                           Foreground="#FFF5F5F5" FontSize="15" FontWeight="SemiBold"
-                           TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"
+                           FontFamily="Segoe UI Variable Display, Segoe UI"
+                           Foreground="White" FontSize="16" FontWeight="SemiBold"
+                           LineStackingStrategy="BlockLineHeight" LineHeight="20" MaxHeight="40"
+                           TextTrimming="CharacterEllipsis" TextWrapping="Wrap"
                            IsHitTestVisible="False"/>
-                <Button x:Name="ConfigureButton" Width="26" Height="26" Padding="0"
-                        HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6"
+                <Button x:Name="ConfigureButton" Width="30" Height="30" Padding="0"
+                        HorizontalAlignment="Right" VerticalAlignment="Top" Margin="10"
                         Click="ConfigureClicked"
                         AutomationProperties.Name="{services:Translate Configure}"
                         ToolTip="{services:Translate Configure}">
                     <Button.Style>
                         <Style TargetType="Button" BasedOn="{StaticResource OriginalRButtonActionStyle}">
+                            <Setter Property="Background" Value="#CC181818"/>
+                            <Setter Property="Foreground" Value="White"/>
                             <Setter Property="Opacity" Value="0"/>
                             <Setter Property="IsHitTestVisible" Value="False"/>
                             <Style.Triggers>
@@ -111,6 +111,12 @@
                                     <Setter Property="services:Motion.HoverVisible" Value="True"/>
                                     <Setter Property="IsHitTestVisible" Value="True"/>
                                 </DataTrigger>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                </Trigger>
+                                <Trigger Property="IsPressed" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
+                                </Trigger>
                                 <DataTrigger Binding="{Binding IsKeyboardFocusWithin, ElementName=Card}" Value="True">
                                     <Setter Property="services:Motion.HoverVisible" Value="True"/>
                                     <Setter Property="IsHitTestVisible" Value="True"/>
@@ -124,9 +130,11 @@
                             <Binding Path="Profile.Id"/>
                         </MultiBinding>
                     </AutomationProperties.AutomationId>
-                    <controls:ThemedIcon Data="{StaticResource Lucide.Settings}" Width="13" Height="13"/>
+                    <controls:ThemedIcon Data="{StaticResource Lucide.Settings}" Width="14" Height="14"
+                                         Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
                 </Button>
-                <Button x:Name="FavoriteButton" Style="{StaticResource GameFavoriteButtonStyle}" Click="FavoriteClicked">
+                <Button x:Name="FavoriteButton" Style="{StaticResource GameFavoriteButtonStyle}" Click="FavoriteClicked"
+                        HorizontalAlignment="Left" Margin="10">
                     <AutomationProperties.AutomationId>
                         <MultiBinding StringFormat="{}{0}.Favorite.{1}">
                             <Binding ElementName="Card" Path="AutomationPrefix"/>
@@ -136,10 +144,11 @@
                 </Button>
             </Grid>
 
-            <Border IsHitTestVisible="False" CornerRadius="8" BorderThickness="1.5">
+            <Border IsHitTestVisible="False" CornerRadius="{Binding CornerRadius, ElementName=ArtworkFrame}">
                 <Border.Style>
                     <Style TargetType="Border">
                         <Setter Property="BorderBrush" Value="Transparent"/>
+                        <Setter Property="BorderThickness" Value="1"/>
                         <Setter Property="Opacity" Value="0"/>
                         <Style.Triggers>
                             <MultiDataTrigger>
@@ -148,7 +157,7 @@
                                     <Condition Binding="{Binding IsMouseOver, ElementName=Card}" Value="True"/>
                                 </MultiDataTrigger.Conditions>
                                 <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
-                                <Setter Property="Opacity" Value="0.6"/>
+                                <Setter Property="Opacity" Value="0.55"/>
                             </MultiDataTrigger>
                             <MultiDataTrigger>
                                 <MultiDataTrigger.Conditions>
@@ -156,6 +165,7 @@
                                     <Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=Card}" Value="True"/>
                                 </MultiDataTrigger.Conditions>
                                 <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+                                <Setter Property="BorderThickness" Value="2"/>
                                 <Setter Property="Opacity" Value="1"/>
                             </MultiDataTrigger>
                         </Style.Triggers>

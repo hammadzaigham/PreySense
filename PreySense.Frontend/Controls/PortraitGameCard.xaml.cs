@@ -1,8 +1,10 @@
+using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
+using PreySense.Frontend.Services;
 
 namespace PreySense.Frontend.Controls;
 
@@ -44,9 +46,8 @@ public partial class PortraitGameCard : UserControl
     private void UpdateCardScale()
     {
         if (IsPreview || CardScaleTransform is null) return;
-        double target = _isPressed ? 0.97 : (IsMouseOver ? 1.025 : 1.0);
-        int durationMs = _isPressed ? 80 : 160;
-        if (!SystemParameters.ClientAreaAnimation)
+        double target = _isPressed ? 0.98 : (IsMouseOver ? 1.025 : 1.0);
+        if (!Motion.IsAllowed(this))
         {
             CardScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
             CardScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);
@@ -54,12 +55,28 @@ public partial class PortraitGameCard : UserControl
             CardScaleTransform.ScaleY = target;
             return;
         }
-        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
-        var duration = TimeSpan.FromMilliseconds(durationMs);
-        var animX = new DoubleAnimation(target, duration) { EasingFunction = ease };
-        var animY = new DoubleAnimation(target, duration) { EasingFunction = ease };
-        CardScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, animX, HandoffBehavior.SnapshotAndReplace);
-        CardScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, animY, HandoffBehavior.SnapshotAndReplace);
+        var animation = new DoubleAnimation(target, _isPressed ? Motion.Press : Motion.Hover) { EasingFunction = Motion.EaseOut };
+        CardScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, animation, HandoffBehavior.SnapshotAndReplace);
+        CardScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, animation, HandoffBehavior.SnapshotAndReplace);
+    }
+
+    private void CoverToolTipOpening(object sender, ToolTipEventArgs e)
+    {
+        if (CardTitle.ActualWidth <= 0 || string.IsNullOrEmpty(CardTitle.Text))
+        {
+            e.Handled = true;
+            return;
+        }
+
+        var title = new FormattedText(CardTitle.Text, CultureInfo.CurrentUICulture, CardTitle.FlowDirection,
+            new Typeface(CardTitle.FontFamily, CardTitle.FontStyle, CardTitle.FontWeight, CardTitle.FontStretch),
+            CardTitle.FontSize, Brushes.White, VisualTreeHelper.GetDpi(CardTitle).PixelsPerDip)
+        {
+            MaxTextWidth = CardTitle.ActualWidth,
+            LineHeight = CardTitle.LineHeight,
+            Trimming = TextTrimming.None
+        };
+        e.Handled = title.Height <= CardTitle.MaxHeight;
     }
 
     private void FrameSizeChanged(object sender, SizeChangedEventArgs e)

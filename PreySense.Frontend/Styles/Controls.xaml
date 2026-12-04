@@ -3,12 +3,19 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
                     xmlns:services="clr-namespace:PreySense.Frontend.Services"
-                    xmlns:loc="clr-namespace:PreySense.Frontend.Services">
+                    xmlns:loc="clr-namespace:PreySense.Frontend.Services"
+                    xmlns:options="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options">
   <Thickness x:Key="StandardRowMargin">0,5,0,5</Thickness>
   <Thickness x:Key="StandardSectionMargin">0,0,0,10</Thickness>
   <BooleanToVisibilityConverter x:Key="BoolToVis" />
   <services:TranslateConverter x:Key="TranslateConverter" />
   <controls:HexRgbColorConverter x:Key="DeviceHexColorConverter" />
+  <LinearGradientBrush x:Key="GameCoverTitleGradient" options:Freeze="True" StartPoint="0,0" EndPoint="0,1">
+    <GradientStop Color="#00000000" Offset="0.56" />
+    <GradientStop Color="#33000000" Offset="0.714" />
+    <GradientStop Color="#B3000000" Offset="0.868" />
+    <GradientStop Color="#E6000000" Offset="1" />
+  </LinearGradientBrush>
 
   <Style x:Key="KeyboardFocusVisualStyle">
     <Setter Property="Control.Template">
