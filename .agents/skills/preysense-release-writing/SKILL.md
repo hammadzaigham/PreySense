@@ -13,7 +13,7 @@ Use `tools/Get-ReleaseChanges.ps1` to group paths, then inspect the net changes 
 
 Check interface and themes, hardware tuning, fans, lighting, game management, the overlay, localization, configuration reliability, installation and updates, removed functionality, and hardware compatibility. Include only areas with meaningful changes from the stable release. Check whether a removed feature was present in a published build. Omit experiments that were introduced and removed within the same development cycle.
 
-Lead with the most consequential user-facing changes. Group related behavior and consolidate small fixes. Explain architecture through its practical effect. Describe compatibility constraints and migration steps where users need them. Keep the notes proportional to the release. Avoid commit dumps, internal identifiers, test counts, exaggerated language, and performance or compatibility claims without evidence. Check each item against the net diff and the candidate's tests or runtime evidence.
+Lead with the most consequential user-facing changes. Group related behavior and consolidate small fixes. Explain architecture through its practical effect. Describe compatibility constraints where users need them. Never add a routine Upgrading section. Include essential migration instructions only when the release requires user action. Never include a Full Changelog section or a comparison link in published release notes. Keep the notes proportional to the release. Avoid commit dumps, internal identifiers, test counts, exaggerated language, and performance or compatibility claims without evidence. Check each item against the net diff and the candidate's tests or runtime evidence.
 
 ## Validate the release
 
