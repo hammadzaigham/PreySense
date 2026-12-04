@@ -1,6 +1,5 @@
 using System;
 using System.Buffers;
-using System.Management;
 using System.Runtime.InteropServices;
 using System.Text;
 using PreySense;
@@ -150,42 +149,60 @@ namespace PreySense.Helpers
             return state is >= 1 and <= 4 ? state : null;
         }
 
+        private const uint DN_STARTED = 0x00000008;
+
         /// <summary>
         /// True when NVIDIA is the running display adapter and the Intel or AMD GPU is not.
-        /// A BIOS dGPU-only boot leaves the iGPU in Device Manager with Availability Off Line.
+        /// Uses passive Configuration Manager devnode status so D3-asleep dGPUs are not woken.
         /// </summary>
         public static bool IsDiscreteGpuOnlyDisplay()
         {
+            Guid displayGuid = DisplayClassGuid;
+            IntPtr devices = SetupDiGetClassDevs(ref displayGuid, null, IntPtr.Zero, DIGCF_PRESENT);
+            if (devices == IntPtr.Zero || devices == new IntPtr(-1))
+                return false;
+
             try
             {
                 bool integratedRunning = false;
                 bool discreteRunning = false;
-                using var searcher = new ManagementObjectSearcher("SELECT PNPDeviceID, Availability FROM Win32_VideoController");
-                using var results = searcher.Get();
-                foreach (ManagementBaseObject item in results)
+                bool hasIntegrated = false;
+                bool hasDiscrete = false;
+                var info = new SP_DEVINFO_DATA { cbSize = Marshal.SizeOf<SP_DEVINFO_DATA>() };
+                for (int index = 0; SetupDiEnumDeviceInfo(devices, index, ref info); index++)
                 {
-                    using (item)
+                    bool isIntegrated = ContainsHardwareId(devices, ref info, "VEN_8086") ||
+                                        ContainsHardwareId(devices, ref info, "VEN_1002");
+                    bool isDiscrete = !isIntegrated && ContainsHardwareId(devices, ref info, "VEN_10DE");
+                    if (!isIntegrated && !isDiscrete)
+                        continue;
+
+                    hasIntegrated |= isIntegrated;
+                    hasDiscrete |= isDiscrete;
+
+                    if (CM_Get_DevNode_Status(out uint status, out uint problem, info.devInst, 0) == 0 &&
+                        problem == 0 &&
+                        (status & DN_STARTED) != 0)
                     {
-                        string id = (item["PNPDeviceID"] as string ?? "").ToUpperInvariant();
-                        bool running = Convert.ToInt32(item["Availability"] ?? 0) == 3;
-                        if (id.Contains("VEN_8086") || id.Contains("VEN_1002"))
-                            integratedRunning |= running;
-                        else if (id.Contains("VEN_10DE"))
-                            discreteRunning |= running;
+                        integratedRunning |= isIntegrated;
+                        discreteRunning |= isDiscrete;
                     }
                 }
 
                 if (discreteRunning || integratedRunning)
                     return discreteRunning && !integratedRunning;
+
+                return hasDiscrete && !hasIntegrated;
             }
             catch (Exception ex)
             {
                 AppLogger.Log($"IsDiscreteGpuOnlyDisplay failed: {ex.Message}");
+                return false;
             }
-
-            bool hasIntegrated = HasPresentDisplayDevice("VEN_8086") || HasPresentDisplayDevice("VEN_1002");
-            bool hasDiscrete = HasPresentDisplayDevice("VEN_10DE");
-            return hasDiscrete && !hasIntegrated;
+            finally
+            {
+                SetupDiDestroyDeviceInfoList(devices);
+            }
         }
 
         public static bool HasPresentDisplayDevice(string hardwareIdSubstring)

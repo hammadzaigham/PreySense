@@ -747,21 +747,29 @@ namespace PreySense.Frontend.ViewModels
             var previousRenderMode = System.Windows.Media.RenderOptions.ProcessRenderMode;
             try
             {
-                using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
-                var current = await Task.Run(() => ReadGpuDisplayState(passive: false));
-                if (current.biosDiscrete || current.nvidiaDisabled != false || !HasKnownDdsSelection(current.dds))
+                (bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled) current;
+                GpuProcessSnapshot? processSnapshot = null;
+                using (await HardwareOperationGate.EnterDisplaySwitchAsync())
                 {
-                    DiagnosticMessage = "iGPU Only requires a working NVIDIA Advanced Optimus connection.";
-                    return;
+                    current = await Task.Run(() => ReadGpuDisplayState(passive: false));
+                    if (current.biosDiscrete || current.nvidiaDisabled != false || !HasKnownDdsSelection(current.dds))
+                    {
+                        DiagnosticMessage = "iGPU Only requires a working NVIDIA Advanced Optimus connection.";
+                        return;
+                    }
+                    if (await Task.Run(_hw.HasDdsBlockers))
+                    {
+                        DiagnosticMessage = "Close apps blocking the GPU switch, then try again.";
+                        return;
+                    }
+                    if (_hw is ProductionHardwareService || GpuChangeRequestConfirmer is not null)
+                    {
+                        processSnapshot = await Task.Run(DetectActiveNvidiaGpuProcesses);
+                    }
                 }
-                if (await Task.Run(_hw.HasDdsBlockers))
+
+                if (processSnapshot is not null)
                 {
-                    DiagnosticMessage = "Close apps blocking the GPU switch, then try again.";
-                    return;
-                }
-                if (_hw is ProductionHardwareService || GpuChangeRequestConfirmer is not null)
-                {
-                    var processSnapshot = await Task.Run(DetectActiveNvidiaGpuProcesses);
                     var request = BuildGpuChangeConfirmationRequest(
                         LocalizeOrFallback("GpuMode_IgpuOnly_ConfirmMessage",
                             "Switching to iGPU Only disables the NVIDIA GPU to reduce power consumption.\n\nYou can re-enable it at any time by selecting Auto. No restart is required."),
@@ -772,6 +780,8 @@ namespace PreySense.Frontend.ViewModels
                     if (!ConfirmGpuChange(request))
                         return;
                 }
+
+                using var hardwareLease = await HardwareOperationGate.EnterDisplaySwitchAsync();
 
                 System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
                 if (System.Windows.Application.Current is App app &&

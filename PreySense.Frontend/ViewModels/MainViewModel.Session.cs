@@ -184,8 +184,6 @@ namespace PreySense.Frontend.ViewModels
 
                 IsBatteryLimitEnabled = batteryLimit == 1;
             });
-
-            TriggerDisplayStateRefresh();
         }
 
         public async Task RestoreSessionSettingsAsync(string reason)
