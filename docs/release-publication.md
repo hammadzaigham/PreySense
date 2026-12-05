@@ -51,3 +51,14 @@ CI runs separately on branch changes and pull requests with read-only repository
 The local route removes runner setup, testing and packaging from the publication critical path. The completed legacy run spent 188 seconds in the test/build and packaging steps. The new upload path has not been timed against a real publication, so these are avoided legacy step durations rather than an end-to-end speedup measurement. [v3.3.3 run](https://github.com/hammadzaigham/PreySense/actions/runs/46984241481) · [Cancelled v3.3.4 run](https://github.com/hammadzaigham/PreySense/actions/runs/47063074393)
 
 References: [GitHub CLI release creation](https://cli.github.com/manual/gh_release_create), [release asset metadata](https://docs.github.com/en/rest/releases/assets), [Actions cache](https://github.com/actions/cache), and [manual workflow dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
+
+## Known CI baseline failures (v3.3.6.2 / v3.3.6.3)
+
+The full Release CI run ([run 47455183191](https://github.com/hammadzaigham/PreySense/actions/runs/47455183191): 1,341 passed, 12 failed, 12 skipped, plus a test-host hang) reflects pre-existing test-fixture/environment failures that reproduce identically on both the `v3.3.6.2` baseline (`3c8786f`) and `v3.3.6.3`:
+
+- `AdapterPowerLimitTests` (6 failures): `HardwareCapabilityCheck_RejectsUnsupportedOrExcludedModelsAndMissingDriver` fails because `FakePhysicalMemory` does not populate the Quanta ERAM ACTP byte/semantics required by `CheckCapability`.
+- `PreySenseDriverBackendTests` (2 failures): `Initialize_ServiceNotRunning_AttemptStartEnabled_StartsServiceAndOpens` and `ServiceOwnership_PreySenseOwnedService_IsStoppedOnDispose` fail because `MockDriverDeviceOps` does not implement in-place service registration repair.
+- `GameFanInheritanceTests` (4 failures): `WmiGameCustomUsesSavedSlidersForSelectedMode`, `BalancedToTurboGame_InheritFalse_FollowsTurboCustomCurve_AndRestoresOnExit`, and `ExplicitFanOverrides_ApplyAutoMaxCustom_AndDisableRestoresInherited` (`Software` / `NativeEc`) fail in `EndExclusiveGameSessionAsync` with `ArgumentNullException` (`Parameter 'source'`) identically on `3c8786f` and `HEAD` (`MainViewModel.Games.cs` and `MainViewModel.GameSessionHelpers.cs` are unchanged since `3c8786f`).
+- `GpuProcessWarningTests` (test-host timeout): `ApplyIgpuOnlyAsync_FormatsConfirmationForDetectedEmptyAndUnavailableStates` hits the 30s hang timeout identically on `3c8786f` and `HEAD`.
+
+These tests remain enabled so they can be investigated and fixed separately without masking failures.
