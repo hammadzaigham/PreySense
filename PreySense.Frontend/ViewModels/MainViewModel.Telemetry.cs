@@ -15,6 +15,7 @@ public partial class MainViewModel
     [ObservableProperty] private string _gpuFanText = "—";
     [ObservableProperty] private string _activeGpuDisplayMode = "—";
     [ObservableProperty] private string _batteryPowerText = "—";
+    [ObservableProperty] private string _batteryInletText = "—";
     [ObservableProperty] private string _batteryStateText = "—";
     [ObservableProperty] private string _batteryStatusSummaryText = "—";
     [ObservableProperty] private string _batteryPercentText = "—";
@@ -35,7 +36,7 @@ public partial class MainViewModel
         TelemetryCoordinator.SetDemand(TelemetryDemand.MainWindow, visible);
         // Reopening waits for a new shared sample rather than displaying stale readings.
         CpuTemperatureText = GpuTemperatureText = CpuFanText = GpuFanText = ActiveGpuDisplayMode =
-            BatteryPowerText = BatteryStateText = BatteryStatusSummaryText = BatteryPercentText = "—";
+            BatteryPowerText = BatteryInletText = BatteryStateText = BatteryStatusSummaryText = BatteryPercentText = "—";
         BatteryPercentValue = 0;
         BatteryPowerState = BatteryPowerState.Unavailable;
     }
@@ -73,6 +74,7 @@ public partial class MainViewModel
         var battery = FormatBatteryTelemetry(snapshot.IsValid ? snapshot.BatteryPower : null, inlet);
         BatteryPowerText = battery.PowerText;
         BatteryStateText = battery.StateText;
+        BatteryInletText = battery.InletText;
         BatteryStatusSummaryText = battery.SummaryText;
         BatteryPercentText = battery.PercentText;
         BatteryPercentValue = battery.PercentValue;
@@ -81,12 +83,12 @@ public partial class MainViewModel
 
     internal Func<EcPowerInletTelemetry?>? PowerInletReader { get; set; }
 
-    internal static (string PowerText, string StateText, string SummaryText, string PercentText, double PercentValue, BatteryPowerState State) FormatBatteryTelemetry(
+    internal static (string PowerText, string StateText, string SummaryText, string PercentText, double PercentValue, BatteryPowerState State, string InletText) FormatBatteryTelemetry(
         BatteryPowerReading? reading,
         EcPowerInletTelemetry? inlet = null)
     {
         if (reading is not { } bp)
-            return ("—", LocalizationService.Get("Battery_Unavailable"), "—", "—", 0, BatteryPowerState.Unavailable);
+            return ("—", LocalizationService.Get("Battery_Unavailable"), "—", "—", 0, BatteryPowerState.Unavailable, "—");
 
         string inletLabel = !bp.IsAcConnected ? LocalizationService.Get("Battery") :
             inlet is { Supported: true, Inlet: PowerInletKind.UsbCPd } usb
@@ -127,6 +129,6 @@ public partial class MainViewModel
             summaryText = "—";
         }
 
-        return (powerText, stateText, summaryText, percentText, percentValue, bp.State);
+        return (powerText, stateText, summaryText, percentText, percentValue, bp.State, inletLabel);
     }
 }
