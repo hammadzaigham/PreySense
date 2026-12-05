@@ -172,12 +172,14 @@ namespace PreySense.Gpu
                 }
 
                 if (log || verboseLog) AppLogger.Log($"GPU Temp: {gpuSensor?.CurrentTemperature}C");
-                return gpuSensor?.CurrentTemperature;
+                if (gpuSensor?.CurrentTemperature is int nvapiTemp and > 0 and <= 125)
+                    return nvapiTemp;
             }
             catch
             {
-                return null;
             }
+
+            return NvmlHelper.GetGpuTemperature() is int nvmlTemp and > 0 and <= 125 ? nvmlTemp : null;
         }
 
         private readonly object _resourceLock = new();
@@ -341,6 +343,8 @@ namespace PreySense.Gpu
                     SensorSupply: GpuSensorSupply.IdleSuppressed);
             }
             var temperature = Wants(TelemetryMetrics.GpuTemperature) ? ReadAwakeTemperature() : null;
+            if (!Wants(TelemetryMetrics.GpuUsage | TelemetryMetrics.GpuActiveClock | TelemetryMetrics.GpuPower | TelemetryMetrics.GpuMemory | TelemetryMetrics.GpuMemoryClock | TelemetryMetrics.GpuThrottleReasons | TelemetryMetrics.GpuPowerLimit))
+                NvmlHelper.Shutdown();
             var supply = temperature is > 0 and <= 125
                 ? GpuSensorSupply.Measured
                 : (Wants(TelemetryMetrics.GpuTemperature)

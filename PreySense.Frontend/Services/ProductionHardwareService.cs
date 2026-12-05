@@ -187,52 +187,67 @@ namespace PreySense.Frontend.Services
         private bool IsEcGpuTempTelemetryQualified() =>
             PreySense.Mode.FanHardwareCapabilities.TryGetVerified(_wmi.GetSystemIdentity())?.EcGpuTempTelemetryQualified == true;
 
-        NvidiaGpuControl.Metrics ITelemetrySources.ReadGpu(TelemetryMetrics metrics)
+        private int? TryReadFallbackEcGpuTemperature()
         {
-            // The reported PHN16-73 tray fix reads GTMP directly for temperature-only demand.
-            // A missing EC value must not reintroduce the recurring NVIDIA query after game exit.
-            if (metrics == TelemetryMetrics.GpuTemperature &&
-                PreySense.Core.Hardware.EcDiagnosticsReader.TryReadMacanGpuTemperature(
+            if (PreySense.Core.Hardware.EcDiagnosticsReader.TryReadMacanGpuTemperature(
                     PreySense.Core.Hardware.CpuDriverRuntime.Backend, _wmi.GetSystemIdentity(), out int? macanGtmp))
             {
-                NvmlHelper.Shutdown();
-                return new NvidiaGpuControl.Metrics(
-                    macanGtmp.HasValue, macanGtmp, null, null, null, null, null, null, null,
-                    SensorSupply: GpuSensorSupply.EcTemperatureOnly);
+                return macanGtmp;
             }
 
-            // For temperature-only demand on qualified firmware (e.g. PHN16S-71 EC 1.08), prefer
-            // verified EC GTMP/VGAF when active so we avoid touching NVAPI/NVML. Do NOT treat
-            // VGAF=false alone as ConfirmedAsleep: fall through to passive CM_POWER_DATA and native
-            // NVIDIA metrics so ConfirmedAsleep (D1-D3) is distinguished from Unknown/inactive and
-            // ActiveMissingTemperature / IdleSuppressed / native metrics are preserved.
-            if (metrics == TelemetryMetrics.GpuTemperature &&
-                IsEcGpuTempTelemetryQualified() &&
+            if (IsEcGpuTempTelemetryQualified() &&
                 PreySense.Core.Hardware.EcThermalTelemetrySelection.TrySelectQualifiedEcGpuTemperature(
                     ecGpuTempQualified: true,
                     gpuTemperatureOnly: true,
                     GetCycleEcThermal(),
                     out int gtmp))
             {
-                NvmlHelper.Shutdown();
-                return new NvidiaGpuControl.Metrics(
-                    true, gtmp, null, null, null, null, null, null, null,
-                    SensorSupply: GpuSensorSupply.EcTemperatureOnly);
+                return gtmp;
             }
 
-            // Passive CM_POWER_DATA before Shared/NVAPI: keep ConfirmedAsleep semantics and avoid
-            // constructing the GPU client (which would enumerate PhysicalGPUs) while D1–D3.
+            return null;
+        }
+
+        NvidiaGpuControl.Metrics ITelemetrySources.ReadGpu(TelemetryMetrics metrics)
+        {
+            // Passive CM_POWER_DATA before NVAPI/NVML: keep ConfirmedAsleep semantics and avoid
+            // waking a sleeping (D1–D3) or unknown-state dGPU.
             int? displayPower = DeviceHelper.GetDisplayDevicePowerState("VEN_10DE");
             if (displayPower != 1)
             {
-                NvmlHelper.Shutdown();
+                Gpu.ReleaseResources();
+                if ((metrics & TelemetryMetrics.GpuTemperature) != 0 &&
+                    TryReadFallbackEcGpuTemperature() is int ecGtmp and > 0)
+                {
+                    return new NvidiaGpuControl.Metrics(
+                        true, ecGtmp, null, null, null, null, null, null, null,
+                        SensorSupply: GpuSensorSupply.EcTemperatureOnly);
+                }
+
                 return new NvidiaGpuControl.Metrics(
                     false, null, null, null, null, null, null, null, null,
                     SensorSupply: displayPower is >= 2 and <= 4
                         ? GpuSensorSupply.ConfirmedAsleep
                         : GpuSensorSupply.Unknown);
             }
-            return Gpu.ReadMetrics(metrics);
+
+            // Confirmed awake (D0): prefer native NVIDIA GPU temperature, then fall back to EC
+            // only if native temperature is unavailable and the GPU is not intentionally idle-suppressed.
+            var native = Gpu.ReadMetrics(metrics);
+            if ((metrics & TelemetryMetrics.GpuTemperature) != 0 &&
+                native.Temperature is not (> 0 and <= 125) &&
+                native.SensorSupply != GpuSensorSupply.IdleSuppressed &&
+                TryReadFallbackEcGpuTemperature() is int fallbackGtmp and > 0)
+            {
+                return native with
+                {
+                    InUse = true,
+                    Temperature = fallbackGtmp,
+                    SensorSupply = GpuSensorSupply.EcTemperatureOnly
+                };
+            }
+
+            return native;
         }
 
         CpuClockSnapshot ITelemetrySources.ReadCpuClockSnapshot(TelemetryMetrics requested) => ReadDriverClocks(requested);
