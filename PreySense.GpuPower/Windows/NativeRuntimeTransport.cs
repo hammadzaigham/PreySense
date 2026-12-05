@@ -79,7 +79,9 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
             MinimumWatts: minWatts,
             UnoverriddenBaselineMw: unoverriddenBaselineMw,
             Bank6OverrideMw: bank6OverrideMw,
-            Bank7OverrideMw: bank7OverrideMw);
+            Bank7OverrideMw: bank7OverrideMw,
+            Bdf: gpu.Binding.Physical?.Bdf,
+            DriverBinding: gpu.Binding.Physical?.DriverBinding);
     }
 
     internal static (PcfTelemetryReadout Pcf, uint? F7, uint? F8, uint? FE) ProbePcf(
@@ -355,6 +357,65 @@ public sealed class NativeRuntimeTransport : IRuntimeTransport
         token.ThrowIfCancellationRequested();
         using var native = new WindowsRawRmSession(new(bound.Binding.Physical!.Bdf, bound.Binding.Physical.DriverBinding ?? ""));
         _ = native.ClearPcfBank5RuntimeOverride(authorizedExperiment, expectedExistingOverrideMw: null);
+    }
+
+    public Task<SleepSafeWriteResult> SetPcfRuntimeSleepSafeAsync(SleepSafePcfContext context, uint targetMw, CancellationToken token) =>
+        ExecutePcfRuntimeSleepSafeAsync(context, targetMw, isClear: false, token);
+
+    public Task<SleepSafeWriteResult> ClearPcfRuntimeSleepSafeAsync(SleepSafePcfContext context, CancellationToken token) =>
+        ExecutePcfRuntimeSleepSafeAsync(context, targetMw: null, isClear: true, token);
+
+    private Task<SleepSafeWriteResult> ExecutePcfRuntimeSleepSafeAsync(
+        SleepSafePcfContext context, uint? targetMw, bool isClear, CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        token.ThrowIfCancellationRequested();
+        if (!authorizedExperiment)
+            return Task.FromResult(new SleepSafeWriteResult(RuntimeState.RejectedNoMutation,
+                "Live PCF Runtime write has not been authorized.", targetMw, AppliedInD3: false, AdapterAwake: false));
+        if (!IsElevated())
+            return Task.FromResult(new SleepSafeWriteResult(RuntimeState.RejectedNoMutation,
+                "Administrator elevation is required to apply or clear.", targetMw, AppliedInD3: false, AdapterAwake: false));
+        if (!isClear && (targetMw is not uint mw || mw / 1000m < context.MinimumWatts || mw / 1000m > context.MaximumWatts))
+            return Task.FromResult(new SleepSafeWriteResult(RuntimeState.ExternalConstraint,
+                "Runtime target exceeds the qualified GPU limits.", targetMw, AppliedInD3: false, AdapterAwake: false));
+
+        // Passive Windows SetupAPI check only (no NVML, no PCF GET, no wake).
+        var adapters = WindowsAdapters.Read();
+        var matches = adapters.Where(a => a.Identity.InstanceHash == context.Identity).ToArray();
+        if (matches.Length != 1)
+            return Task.FromResult(new SleepSafeWriteResult(RuntimeState.ExternalStateChanged,
+                "Bound NVIDIA adapter is no longer uniquely present.", targetMw, AppliedInD3: false, AdapterAwake: false));
+
+        var match = matches[0];
+        if (!string.Equals(match.Identity.Bdf, context.Bdf, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(match.Identity.DriverBinding ?? "", context.DriverBinding, StringComparison.OrdinalIgnoreCase))
+            return Task.FromResult(new SleepSafeWriteResult(RuntimeState.ExternalStateChanged,
+                "Adapter PCI location or driver binding changed since qualification.", targetMw, AppliedInD3: false, AdapterAwake: false));
+
+        if (match.PowerState == 1)
+            return Task.FromResult(new SleepSafeWriteResult(RuntimeState.RejectedNoMutation,
+                "NVIDIA adapter is awake in D0; use verified D0 transaction.", targetMw, AppliedInD3: false, AdapterAwake: true));
+
+        if (match.PowerState is not (>= 2 and <= 4))
+            return Task.FromResult(new SleepSafeWriteResult(RuntimeState.RejectedNoMutation,
+                $"NVIDIA adapter power state ({match.PowerState?.ToString() ?? "unknown"}) is not a sleeping D-state.",
+                targetMw, AppliedInD3: false, AdapterAwake: false));
+
+        token.ThrowIfCancellationRequested();
+        if (isClear)
+            _ = WindowsRawRmSession.ClearPcfBank5RuntimeOverrideSleepSafe(authorizedExperiment);
+        else
+            _ = WindowsRawRmSession.SetPcfBank5RuntimeOverrideSleepSafe(targetMw!.Value, authorizedExperiment);
+
+        return Task.FromResult(new SleepSafeWriteResult(
+            RuntimeState.Verified,
+            isClear
+                ? "Sleep-safe PCF Bank 5 CLEAR dispatched in D3 (D0 verification pending)."
+                : $"Sleep-safe PCF Bank 5 SET ({targetMw} mW) dispatched in D3 (D0 verification pending).",
+            targetMw,
+            AppliedInD3: true,
+            AdapterAwake: false));
     }
 
     public Task SetRawF7Async(string identity, uint target, CancellationToken token) =>

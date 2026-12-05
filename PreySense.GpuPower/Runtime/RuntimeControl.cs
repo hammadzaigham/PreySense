@@ -23,7 +23,26 @@ public sealed record RuntimeObservation(
     uint? RawF7, uint? F8, uint? FE, decimal? EnforcedWatts, decimal? DrawWatts,
     decimal? Temperature, RuntimeQualification Qualification, string Details = "",
     uint? PcfRuntimeMw = null, decimal? MinimumWatts = null,
-    uint? UnoverriddenBaselineMw = null, uint? Bank6OverrideMw = null, uint? Bank7OverrideMw = null);
+    uint? UnoverriddenBaselineMw = null, uint? Bank6OverrideMw = null, uint? Bank7OverrideMw = null,
+    string? Bdf = null, string? DriverBinding = null);
+
+public sealed record SleepSafePcfContext(
+    string Identity,
+    string Bdf,
+    string DriverBinding,
+    string Driver,
+    string Vbios,
+    decimal MinimumWatts,
+    decimal MaximumWatts,
+    uint OriginalBank5OverrideMw,
+    DateTimeOffset QualifiedUtc);
+
+public sealed record SleepSafeWriteResult(
+    RuntimeState State,
+    string Details,
+    uint? RequestedMw,
+    bool AppliedInD3,
+    bool AdapterAwake);
 
 public sealed record RuntimeResult(RuntimeState State, string Details, decimal? RequestedWatts,
     RuntimeObservation? Observation = null)
@@ -288,6 +307,16 @@ public static class RuntimePcfPacket
         ValidateBank5Baseline(bank5Get, expectedExistingOverrideMw);
         return BuildMinimalBank5Type4Write(ClearOverrideSentinel);
     }
+
+    public static byte[] PrepareSleepSafeBank5RuntimeOverride(uint targetMw)
+    {
+        if (targetMw is 0 or ClearOverrideSentinel)
+            throw new ArgumentOutOfRangeException(nameof(targetMw), "Runtime GPU target must be finite milliwatts.");
+        return BuildMinimalBank5Type4Write(targetMw);
+    }
+
+    public static byte[] PrepareSleepSafeBank5RuntimeClear() =>
+        BuildMinimalBank5Type4Write(ClearOverrideSentinel);
 
     public static void VerifyBank5Mutation(ReadOnlySpan<byte> bank5Before, ReadOnlySpan<byte> bank5After,
         uint expectedOverrideMw)

@@ -37,6 +37,10 @@ public interface IRuntimeTransport : IDisposable
     Task SetRawF7Async(string identity, uint target, CancellationToken token);
     Task ClearPcfRuntimeAsync(string identity, CancellationToken token) =>
         throw new NotSupportedException("PCF Runtime clear is unavailable on this transport.");
+    Task<SleepSafeWriteResult> SetPcfRuntimeSleepSafeAsync(SleepSafePcfContext context, uint targetMw, CancellationToken token) =>
+        Task.FromResult(new SleepSafeWriteResult(RuntimeState.UnsupportedDriver, "Sleep-safe PCF SET is unavailable on this transport.", targetMw, false, false));
+    Task<SleepSafeWriteResult> ClearPcfRuntimeSleepSafeAsync(SleepSafePcfContext context, CancellationToken token) =>
+        Task.FromResult(new SleepSafeWriteResult(RuntimeState.UnsupportedDriver, "Sleep-safe PCF CLEAR is unavailable on this transport.", null, false, false));
 }
 
 public interface IRuntimeRecovery
@@ -129,6 +133,52 @@ public sealed class RuntimeCoordinator
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             return Result(RuntimeState.TransportUnavailable, ex.Message);
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task<SleepSafeWriteResult> ApplySleepSafeAsync(SleepSafePcfContext context, decimal watts, CancellationToken token)
+    {
+        await gate.WaitAsync(token);
+        try
+        {
+            if (watts <= 0 || watts * 1000m != decimal.Truncate(watts * 1000m) ||
+                watts < context.MinimumWatts || watts > context.MaximumWatts || watts > uint.MaxValue / 1000m)
+            {
+                return new(RuntimeState.ExternalConstraint,
+                    "Enter a whole-milliwatt target within the qualified GPU minimum and maximum limits.",
+                    null, AppliedInD3: false, AdapterAwake: false);
+            }
+            uint target = (uint)(watts * 1000m);
+            token.ThrowIfCancellationRequested();
+            return await transport.SetPcfRuntimeSleepSafeAsync(context, target, token);
+        }
+        catch (OperationCanceledException)
+        {
+            return new(RuntimeState.Cancelled, "Cancelled.", null, AppliedInD3: false, AdapterAwake: false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new(RuntimeState.TransportUnavailable, ex.Message, null, AppliedInD3: false, AdapterAwake: false);
+        }
+        finally { gate.Release(); }
+    }
+
+    public async Task<SleepSafeWriteResult> ClearSleepSafeAsync(SleepSafePcfContext context, CancellationToken token)
+    {
+        await gate.WaitAsync(token);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            return await transport.ClearPcfRuntimeSleepSafeAsync(context, token);
+        }
+        catch (OperationCanceledException)
+        {
+            return new(RuntimeState.Cancelled, "Cancelled.", null, AppliedInD3: false, AdapterAwake: false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new(RuntimeState.TransportUnavailable, ex.Message, null, AppliedInD3: false, AdapterAwake: false);
         }
         finally { gate.Release(); }
     }

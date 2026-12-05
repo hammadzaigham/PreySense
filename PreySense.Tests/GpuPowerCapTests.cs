@@ -2,7 +2,9 @@ using System.Buffers.Binary;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Windows.Threading;
+using Color = System.Drawing.Color;
 using PreySense.Core.Configuration;
+using PreySense.Core.Services;
 using PreySense.Frontend.ViewModels;
 using PreySense.Gpu;
 using PreySense.GpuPower.Core;
@@ -534,6 +536,229 @@ public class GpuPowerCapTests
         Assert.Contains("nameof(MainViewModel.GpuPowerCapState)", cs);
     }
 
+    [TestMethod]
+    public void RuntimePcfPacket_SleepSafePacketsHaveValidHeaderAndTarget()
+    {
+        byte[] setPacket = RuntimePcfPacket.PrepareSleepSafeBank5RuntimeOverride(100_000);
+        Assert.HasCount(RuntimePcfPacket.V2Bytes, setPacket);
+        Assert.AreEqual(1u, BinaryPrimitives.ReadUInt32LittleEndian(setPacket));
+        Assert.AreEqual(RuntimePcfPacket.V2Version, BinaryPrimitives.ReadUInt32LittleEndian(setPacket.AsSpan(4)));
+        Assert.AreEqual((byte)1, setPacket[RuntimePcfPacket.V2HeaderBytes]);
+        Assert.AreEqual(RuntimePcfPacket.V2Bank5Type, setPacket[RuntimePcfPacket.V2HeaderBytes + 0x22]);
+        Assert.AreEqual(100_000u, RuntimePcfPacket.ReadBank5RuntimeOverrideMw(setPacket));
+
+        byte[] clearPacket = RuntimePcfPacket.PrepareSleepSafeBank5RuntimeClear();
+        Assert.HasCount(RuntimePcfPacket.V2Bytes, clearPacket);
+        Assert.AreEqual(RuntimePcfPacket.ClearOverrideSentinel, RuntimePcfPacket.ReadBank5RuntimeOverrideMw(clearPacket));
+
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => RuntimePcfPacket.PrepareSleepSafeBank5RuntimeOverride(0));
+        Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => RuntimePcfPacket.PrepareSleepSafeBank5RuntimeOverride(uint.MaxValue));
+    }
+
+    [TestMethod]
+    public async Task RuntimeClient_SleepSafeSetAndClearNeverCallReadAsync()
+    {
+        var initial = new RuntimeObservation("gpu0", "RTX Laptop", "621.47", "95.00",
+            180m, null, null, null, 115m, null, null, new RuntimeQualification(true, "qualified"),
+            "fixture", PcfRuntimeMw: 0u, MinimumWatts: 5m, Bdf: "00000000:01:00.0", DriverBinding: "nvlddmkm");
+        using var transport = new FakeSleepSafeRuntimeTransport(initial, throwOnRead: true);
+        var client = new RuntimeClient(transport, new FakeRuntimeRecovery(), RuntimePath.PcfUpstream);
+        var context = new SleepSafePcfContext("gpu0", "00000000:01:00.0", "nvlddmkm", "621.47", "95.00",
+            5m, 180m, 0u, DateTimeOffset.UtcNow);
+
+        var setResult = await client.ApplySleepSafeAuthorizedAsync(context, 100m, CancellationToken.None);
+        Assert.AreEqual(RuntimeState.Verified, setResult.State);
+        Assert.IsTrue(setResult.AppliedInD3);
+        Assert.AreEqual(100_000u, setResult.RequestedMw);
+        Assert.AreEqual(1, transport.SleepSafeSetCalls);
+        Assert.AreEqual(0, transport.ReadCalls);
+
+        var clearResult = await client.ClearSleepSafeAuthorizedAsync(context, CancellationToken.None);
+        Assert.AreEqual(RuntimeState.Verified, clearResult.State);
+        Assert.IsTrue(clearResult.AppliedInD3);
+        Assert.AreEqual(1, transport.SleepSafeClearCalls);
+        Assert.AreEqual(0, transport.ReadCalls);
+
+        var outOfRange = await client.ApplySleepSafeAuthorizedAsync(context, 200m, CancellationToken.None);
+        Assert.AreEqual(RuntimeState.ExternalConstraint, outOfRange.State);
+        Assert.IsFalse(outOfRange.AppliedInD3);
+    }
+
+    [TestMethod]
+    public void GpuPowerCap_QualifiesInD0AppliesAndClearsInD3AndExpiresOnLifetime()
+    {
+        var initial = new RuntimeObservation("gpu0", "RTX Laptop", "621.47", "95.00",
+            180m, null, null, null, 115m, null, null, new RuntimeQualification(true, "qualified"),
+            "fixture", PcfRuntimeMw: 0u, MinimumWatts: 5m, Bdf: "00000000:01:00.0", DriverBinding: "nvlddmkm");
+        var clock = new TestTimeProvider(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
+        var transport = new FakeSleepSafeRuntimeTransport(initial);
+        var controller = new GpuPowerCap(allowWake =>
+        {
+            transport.ThrowOnRead = !allowWake;
+            return transport;
+        }, clock);
+
+        var readState = controller.Read(allowWake: true);
+        Assert.AreEqual("gpu0", readState.AdapterId);
+        Assert.IsNotNull(controller.QualifiedContext);
+        Assert.AreEqual(0u, controller.QualifiedContext.OriginalBank5OverrideMw);
+
+        var d3Applied = controller.TryApplySleepSafe(100, out bool awake, out bool stale);
+        Assert.IsNotNull(d3Applied);
+        Assert.IsFalse(awake);
+        Assert.IsFalse(stale);
+        Assert.IsTrue(d3Applied.ManagedCap);
+        Assert.AreEqual(100_000, d3Applied.CapMilliwatts);
+        Assert.AreEqual(1, transport.SleepSafeSetCalls);
+
+        bool d3Cleared = controller.TryReleaseSleepSafe(d3Applied, out awake, out stale);
+        Assert.IsTrue(d3Cleared);
+        Assert.IsFalse(awake);
+        Assert.IsFalse(stale);
+        Assert.AreEqual(1, transport.SleepSafeClearCalls);
+
+        clock.Advance(GpuPowerCap.QualifiedContextLifetime + TimeSpan.FromMinutes(1));
+        Assert.IsNull(controller.QualifiedContext);
+        Assert.IsNull(controller.TryApplySleepSafe(100, out _, out stale));
+        Assert.IsTrue(stale);
+    }
+
+    [TestMethod]
+    public void GpuPowerCap_NonZeroOriginalBaselineBlocksSleepSafeClear()
+    {
+        var initial = new RuntimeObservation("gpu0", "RTX Laptop", "621.47", "95.00",
+            180m, null, null, null, 95m, null, null, new RuntimeQualification(true, "qualified"),
+            "fixture", PcfRuntimeMw: 95_000u, MinimumWatts: 5m, Bdf: "00000000:01:00.0", DriverBinding: "nvlddmkm");
+        var transport = new FakeSleepSafeRuntimeTransport(initial);
+        var controller = new GpuPowerCap(_ => transport);
+
+        var readState = controller.Read(allowWake: true);
+        Assert.AreEqual(95_000u, controller.QualifiedContext!.OriginalBank5OverrideMw);
+        Assert.IsFalse(controller.TryReleaseSleepSafe(readState, out _, out bool stale));
+        Assert.IsTrue(stale);
+        Assert.AreEqual(0, transport.SleepSafeClearCalls);
+    }
+
+    [TestMethod]
+    public void MainViewModel_SleepSafeD3SetAndClearVerifyOnNaturalD0()
+    {
+        var obs = new RuntimeObservation("gpu0", "RTX Laptop", "621.47", "95.00",
+            180m, null, null, null, 115m, null, null, new RuntimeQualification(true, "qualified"),
+            "fixture", PcfRuntimeMw: 0u, MinimumWatts: 5m, Bdf: "00000000:01:00.0", DriverBinding: "nvlddmkm");
+        var transport = new FakeSleepSafeRuntimeTransport(obs);
+        var controller = new GpuPowerCap(_ => transport);
+        var hw = new FakeSleepSafeHardwareService { PowerState = 1, PowerMode = 0x01 };
+        var vm = CreateSleepSafeViewModel(hw, controller);
+
+        // 1. Qualify in D0
+        var initial = controller.Read(allowWake: true);
+        UpdateGpuPowerState(vm, initial);
+
+        // 2. GPU enters D3; apply 100 W without waking
+        hw.PowerState = 4;
+        transport.ThrowOnRead = true;
+        InvokeApplyModeGpuPowerCap(vm, 100, mode: 0x01, allowWake: false);
+
+        Assert.AreEqual(1, transport.SleepSafeSetCalls);
+        Assert.IsTrue(vm.HasActiveGpuPowerCap);
+        Assert.IsNotNull(vm.PendingD0Verification);
+        Assert.AreEqual(100_000, vm.PendingD0Verification.ExpectedCapMilliwatts);
+        Assert.IsFalse(vm.VerifyPendingD0Once()); // still in D3
+
+        // 3. GPU naturally wakes to D0; verify Bank 5 + enforced readback
+        hw.PowerState = 1;
+        transport.ThrowOnRead = false;
+        transport.CurrentObservation = obs with { PcfRuntimeMw = 100_000u, EnforcedWatts = 100m };
+        Assert.IsTrue(vm.VerifyPendingD0Once());
+        Assert.IsNull(vm.PendingD0Verification);
+        Assert.AreEqual(100_000, vm.GpuPowerCapState?.CapMilliwatts);
+
+        // 4. GPU returns to D3; clear override on mode/source change without waking
+        hw.PowerState = 4;
+        transport.ThrowOnRead = true;
+        InvokeApplyModeGpuPowerCap(vm, null, mode: 0x01, allowWake: false);
+
+        Assert.AreEqual(1, transport.SleepSafeClearCalls);
+        Assert.IsFalse(vm.HasActiveGpuPowerCap);
+        Assert.IsNotNull(vm.PendingD0Verification);
+        Assert.IsTrue(vm.PendingD0Verification.IsClear);
+
+        // 5. GPU naturally wakes to D0; verify clear
+        hw.PowerState = 1;
+        transport.ThrowOnRead = false;
+        transport.CurrentObservation = obs with { PcfRuntimeMw = 0u, EnforcedWatts = 115m };
+        Assert.IsTrue(vm.VerifyPendingD0Once());
+        Assert.IsNull(vm.PendingD0Verification);
+        Assert.IsNull(vm.GpuPowerCapState?.CapMilliwatts);
+    }
+
+    [TestMethod]
+    public void MainViewModel_SleepSafeMismatchOnNaturalD0ReAppliesInD0()
+    {
+        var obs = new RuntimeObservation("gpu0", "RTX Laptop", "621.47", "95.00",
+            180m, null, null, null, 115m, null, null, new RuntimeQualification(true, "qualified"),
+            "fixture", PcfRuntimeMw: 0u, MinimumWatts: 5m, Bdf: "00000000:01:00.0", DriverBinding: "nvlddmkm");
+        var transport = new FakeSleepSafeRuntimeTransport(obs);
+        var controller = new GpuPowerCap(_ => transport);
+        var hw = new FakeSleepSafeHardwareService { PowerState = 1, PowerMode = 0x01 };
+        var vm = CreateSleepSafeViewModel(hw, controller);
+
+        UpdateGpuPowerState(vm, controller.Read(allowWake: true));
+        hw.PowerState = 4;
+        InvokeApplyModeGpuPowerCap(vm, 100, mode: 0x01, allowWake: false);
+        Assert.AreEqual(1, transport.SleepSafeSetCalls);
+
+        // Natural D0 sees 0 mW (driver reset across D3cold) -> must re-apply in D0
+        hw.PowerState = 1;
+        transport.CurrentObservation = obs with { PcfRuntimeMw = 0u, EnforcedWatts = 115m };
+        transport.AfterWrite = obs with { PcfRuntimeMw = 100_000u, EnforcedWatts = 100m };
+
+        Assert.IsTrue(vm.VerifyPendingD0Once());
+        Assert.AreEqual(1, transport.D0SetCalls);
+        Assert.IsNull(vm.PendingD0Verification);
+        Assert.AreEqual(100_000, vm.GpuPowerCapState?.CapMilliwatts);
+    }
+
+    [TestMethod]
+    public void MainViewModel_DisplayRevisionChangeInvalidatesSleepSafeContext()
+    {
+        var obs = new RuntimeObservation("gpu0", "RTX Laptop", "621.47", "95.00",
+            180m, null, null, null, 115m, null, null, new RuntimeQualification(true, "qualified"),
+            "fixture", PcfRuntimeMw: 0u, MinimumWatts: 5m, Bdf: "00000000:01:00.0", DriverBinding: "nvlddmkm");
+        var transport = new FakeSleepSafeRuntimeTransport(obs);
+        var controller = new GpuPowerCap(_ => transport);
+        var hw = new FakeSleepSafeHardwareService { PowerState = 1, PowerMode = 0x01 };
+        var vm = CreateSleepSafeViewModel(hw, controller);
+
+        UpdateGpuPowerState(vm, controller.Read(allowWake: true));
+        typeof(MainViewModel).GetField("_gpuDisplayRevision", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, 42);
+        hw.PowerState = 4;
+
+        InvokeApplyModeGpuPowerCap(vm, 100, mode: 0x01, allowWake: false);
+
+        Assert.AreEqual(0, transport.SleepSafeSetCalls);
+        Assert.IsNull(vm.PendingD0Verification);
+    }
+
+    private static MainViewModel CreateSleepSafeViewModel(FakeSleepSafeHardwareService hw, GpuPowerCap controller)
+    {
+        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+        typeof(MainViewModel).GetField("_hw", BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(vm, hw);
+        typeof(MainViewModel).GetField("_dispatcher", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, Dispatcher.CurrentDispatcher);
+        typeof(MainViewModel).GetField("_currentPowerSource", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, PowerSourceKind.Ac);
+        vm.TuningConfigurationReader = () => new PreySenseConfig();
+        vm.GpuPowerCapProvider = () => controller;
+        return vm;
+    }
+
+    private static void InvokeApplyModeGpuPowerCap(MainViewModel vm, int? watts, byte mode, bool allowWake) =>
+        typeof(MainViewModel).GetMethod("ApplyModeGpuPowerCap", BindingFlags.NonPublic | BindingFlags.Instance,
+                null, [typeof(int?), typeof(byte), typeof(bool)], null)!
+            .Invoke(vm, [watts, mode, allowWake]);
+
     private static string SolutionRoot()
     {
         var dir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -561,5 +786,99 @@ public class GpuPowerCapTests
         public RecoveryAssessment Inspect() => new(default, "ok");
         public void Prepare(string identity, uint target, RuntimeObservation original) { }
         public void Record(RuntimeState state, string details) { }
+    }
+
+    private sealed class TestTimeProvider(DateTimeOffset utcNow) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = utcNow;
+        public void Advance(TimeSpan delta) => _utcNow = _utcNow.Add(delta);
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+    }
+
+    private sealed class FakeSleepSafeRuntimeTransport(RuntimeObservation initial, bool throwOnRead = false) : IRuntimeTransport
+    {
+        public RuntimeObservation CurrentObservation { get; set; } = initial;
+        public RuntimeObservation? AfterWrite { get; set; }
+        public bool ThrowOnRead { get; set; } = throwOnRead;
+        public bool SimulateAdapterAwakeInD3 { get; set; }
+        public int ReadCalls { get; private set; }
+        public int D0SetCalls { get; private set; }
+        public int SleepSafeSetCalls { get; private set; }
+        public int SleepSafeClearCalls { get; private set; }
+
+        public Task<RuntimeObservation> ReadAsync(string? identity, CancellationToken token)
+        {
+            ReadCalls++;
+            if (ThrowOnRead)
+                throw new InvalidOperationException("ReadAsync must not be called during sleep-safe D3 write.");
+            return Task.FromResult(CurrentObservation);
+        }
+
+        public Task SetPcfRuntimeAsync(string identity, uint target, CancellationToken token)
+        {
+            D0SetCalls++;
+            CurrentObservation = AfterWrite ?? CurrentObservation with { PcfRuntimeMw = target, EnforcedWatts = target / 1000m };
+            return Task.CompletedTask;
+        }
+
+        public Task ClearPcfRuntimeAsync(string identity, CancellationToken token)
+        {
+            CurrentObservation = AfterWrite ?? CurrentObservation with { PcfRuntimeMw = 0u };
+            return Task.CompletedTask;
+        }
+
+        public Task<SleepSafeWriteResult> SetPcfRuntimeSleepSafeAsync(SleepSafePcfContext context, uint targetMw, CancellationToken token)
+        {
+            if (SimulateAdapterAwakeInD3)
+                return Task.FromResult(new SleepSafeWriteResult(RuntimeState.RejectedNoMutation, "awake", targetMw, false, true));
+            SleepSafeSetCalls++;
+            return Task.FromResult(new SleepSafeWriteResult(RuntimeState.Verified, "applied in D3", targetMw, true, false));
+        }
+
+        public Task<SleepSafeWriteResult> ClearPcfRuntimeSleepSafeAsync(SleepSafePcfContext context, CancellationToken token)
+        {
+            if (SimulateAdapterAwakeInD3)
+                return Task.FromResult(new SleepSafeWriteResult(RuntimeState.RejectedNoMutation, "awake", null, false, true));
+            SleepSafeClearCalls++;
+            return Task.FromResult(new SleepSafeWriteResult(RuntimeState.Verified, "cleared in D3", null, true, false));
+        }
+
+        public Task SetRawF7Async(string identity, uint target, CancellationToken token) => Task.CompletedTask;
+        public void Dispose() { }
+    }
+
+    private sealed class FakeSleepSafeHardwareService : IHardwareService
+    {
+        public int? PowerState { get; set; } = 1;
+        public byte PowerMode { get; set; } = 0x01;
+        public PowerSourceKind GetPowerSource() => PowerSourceKind.Ac;
+        public int? GetNvidiaDisplayPowerState() => PowerState;
+        public byte CurrentPowerMode => PowerMode;
+        public bool TryGetPowerMode(out byte mode) { mode = PowerMode; return true; }
+        public bool SetPowerMode(byte mode) { PowerMode = mode; return true; }
+        public event EventHandler<byte>? PowerModeChanged { add { } remove { } }
+        public bool SetFanMode(byte cpuMode, byte gpuMode) => true;
+        public bool SetFanSpeeds(byte cpuPercentage, byte gpuPercentage) => true;
+        public int GetBatteryChargeLimit() => 1;
+        public bool SetBatteryChargeLimit(int limitMode) => true;
+        public int? GetGpuMuxMode() => 1;
+        public bool SetGpuMuxMode(int muxMode) => true;
+        public bool IsBiosDiscreteGpuActive => false;
+        public bool IsDdsAvailable => true;
+        public bool IsDdsSupported() => true;
+        public DdsStatus? GetDdsStatus() => null;
+        public bool HasDdsBlockers() => false;
+        public (bool Success, string Message) SetDdsMode(DdsDisplayMode mode) => (true, string.Empty);
+        public void SetRgbAllZones(Color z1, Color z2, Color z3, Color z4) { }
+        public void SetRgbAllZones(Color z1, Color z2, Color z3, Color z4, byte brightness) { }
+        public void SetRgbHardwareEffect(int mode, byte r, byte g, byte b, byte brightness, byte speed, byte direction) { }
+        public void SetCoverLogoLighting(int mode, Color color, byte brightness, byte speed, bool enabled = true) { }
+        public bool SetLcdOverdrive(bool enable) => true;
+        public void SetKbdBacklightTimeoutSeconds(int seconds) { }
+        public int GetUsbChargingLevel() => 0;
+        public void SetUsbChargingLevel(int percent) { }
+        public int GetDisplayRefreshRate() => 240;
+        public bool SetDisplayRefreshRate(int hz) => true;
+        public List<int> GetSupportedRefreshRates() => [60, 240];
     }
 }

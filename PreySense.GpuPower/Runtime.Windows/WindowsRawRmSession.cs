@@ -45,6 +45,14 @@ public sealed record PcfWriteReport(
     string Bank0BeforeHex,
     string Bank0AfterHex);
 
+public sealed record PcfSleepSafeWriteReport(
+    uint? RequestedMw,
+    bool IsClear,
+    bool AcquiredPrivateReference,
+    int? AcquireStatus,
+    int PcfSetStatus,
+    string Bank5RequestHex);
+
 // Original transport implementation of the independently verified native ABI.
 internal sealed class WindowsRawRmSession : IDisposable, IRawRmDispatcher
 {
@@ -176,6 +184,12 @@ internal sealed class WindowsRawRmSession : IDisposable, IRawRmDispatcher
         lock (sync)
             return ExecutePcfBank5WriteCore(null, isClear: true, explicitlyAuthorized, expectedExistingOverrideMw);
     }
+
+    public static PcfSleepSafeWriteReport SetPcfBank5RuntimeOverrideSleepSafe(uint targetMw, bool explicitlyAuthorized) =>
+        ExecutePcfBank5SleepSafeWriteStatic(targetMw, isClear: false, explicitlyAuthorized);
+
+    public static PcfSleepSafeWriteReport ClearPcfBank5RuntimeOverrideSleepSafe(bool explicitlyAuthorized) =>
+        ExecutePcfBank5SleepSafeWriteStatic(null, isClear: true, explicitlyAuthorized);
 
     public PcfTelemetryReadout TryReadPcfTelemetrySummary()
     {
@@ -345,6 +359,78 @@ internal sealed class WindowsRawRmSession : IDisposable, IRawRmDispatcher
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
             throw WithReport(ex, report);
+        }
+        return report;
+    }
+
+    private static PcfSleepSafeWriteReport ExecutePcfBank5SleepSafeWriteStatic(uint? targetMw, bool isClear, bool explicitlyAuthorized)
+    {
+        if (!explicitlyAuthorized)
+            throw new InvalidOperationException("PCF Bank 5 write is not authorized.");
+
+        QueryInterface qi;
+        CachedImplMetadata metadata;
+        lock (NvApiInitGate)
+        {
+            if (!_sharedInitialized || _sharedQuery is null || _cachedImpl is null)
+                throw new InvalidOperationException("Sleep-safe PCF write requires prior D0 session qualification.");
+            qi = _sharedQuery;
+            metadata = _cachedImpl;
+        }
+
+        if (!metadata.PcfResolved)
+            throw new NotSupportedException("PCF entry points could not be resolved in nvapi64_impl.dll.");
+        var gate = Marshal.GetDelegateForFunctionPointer<PcfGate>(metadata.BaseAddress + metadata.GateRva);
+        var acquire = Marshal.GetDelegateForFunctionPointer<PcfReference>(metadata.BaseAddress + metadata.AcquireRva);
+        IntPtr setEntry = qi(0xB78734AB);
+        if (setEntry == IntPtr.Zero)
+            throw new NotSupportedException("PCF SET NVAPI interface is unavailable.");
+        var set = Marshal.GetDelegateForFunctionPointer<PcfSet>(setEntry);
+
+        bool acquired = false;
+        int? acquireStatus = null;
+        if (gate(1) == 0)
+        {
+            int rc = acquire(1);
+            acquireStatus = rc;
+            acquired = rc == 0 && gate(1) != 0;
+            if (!acquired)
+                throw new IOException($"Private PCF initialization returned {rc}.");
+        }
+        if (gate(1) == 0)
+            throw new IOException("PCF gate remained closed.");
+
+        byte[] request = isClear
+            ? RuntimePcfPacket.PrepareSleepSafeBank5RuntimeClear()
+            : RuntimePcfPacket.PrepareSleepSafeBank5RuntimeOverride(targetMw!.Value);
+
+        byte[] output = new byte[request.Length];
+        IntPtr memory = Marshal.AllocHGlobal(request.Length);
+        int setStatus;
+        try
+        {
+            Marshal.Copy(request, 0, memory, request.Length);
+            setStatus = set(memory);
+            Marshal.Copy(memory, output, 0, output.Length);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(memory);
+        }
+
+        var report = new PcfSleepSafeWriteReport(
+            targetMw,
+            isClear,
+            acquired,
+            acquireStatus,
+            setStatus,
+            Convert.ToHexString(request));
+
+        if (setStatus != 0)
+        {
+            var ex = new IOException($"Sleep-safe PCF V2 SET returned status {setStatus}.");
+            ex.Data["PcfSleepSafeWriteReport"] = report;
+            throw ex;
         }
         return report;
     }

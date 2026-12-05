@@ -24,4 +24,10 @@ public sealed class RuntimeClient
 
     public Task<RuntimeResult> ClearAuthorizedAsync(string identity, CancellationToken token = default) =>
         coordinator.ClearAuthorizedAsync(identity, token);
+
+    public Task<SleepSafeWriteResult> ApplySleepSafeAuthorizedAsync(SleepSafePcfContext context, decimal watts, CancellationToken token = default) =>
+        coordinator.ApplySleepSafeAsync(context, watts, token);
+
+    public Task<SleepSafeWriteResult> ClearSleepSafeAuthorizedAsync(SleepSafePcfContext context, CancellationToken token = default) =>
+        coordinator.ClearSleepSafeAsync(context, token);
 }

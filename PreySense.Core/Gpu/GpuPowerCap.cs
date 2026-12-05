@@ -19,17 +19,49 @@ public sealed record GpuPowerCapState(
 public sealed class GpuPowerCap
 {
     private static readonly TimeSpan OperationTimeout = TimeSpan.FromSeconds(15);
+    internal static readonly TimeSpan QualifiedContextLifetime = TimeSpan.FromHours(12);
     private static readonly GpuPowerCap Instance = new();
 
-    private GpuPowerCap() { }
+    private readonly Func<bool, IRuntimeTransport> _transportFactory;
+    private readonly TimeProvider _timeProvider;
+    private readonly object _contextGate = new();
+    private SleepSafePcfContext? _qualifiedContext;
+
+    private GpuPowerCap()
+        : this(allowWake => new NativeRuntimeTransport(authorizedExperiment: true, allowWake: allowWake), TimeProvider.System)
+    {
+    }
+
+    internal GpuPowerCap(Func<bool, IRuntimeTransport> transportFactory, TimeProvider? timeProvider = null)
+    {
+        _transportFactory = transportFactory;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
 
     public static GpuPowerCap Find() => Instance;
 
+    public SleepSafePcfContext? QualifiedContext
+    {
+        get
+        {
+            lock (_contextGate)
+                return GetValidQualifiedContextLocked();
+        }
+    }
+
+    public void InvalidateQualification()
+    {
+        lock (_contextGate)
+            _qualifiedContext = null;
+    }
+
     public GpuPowerCapState Read(bool allowWake = false)
     {
-        using var transport = new NativeRuntimeTransport(authorizedExperiment: true, allowWake: allowWake);
+        using var transport = _transportFactory(allowWake);
         using var timeout = new CancellationTokenSource(OperationTimeout);
-        return ToState(transport.ReadAsync(null, timeout.Token).GetAwaiter().GetResult(), managedCap: false);
+        var observation = transport.ReadAsync(null, timeout.Token).GetAwaiter().GetResult();
+        UpdateQualificationFromObservation(observation);
+        return ToState(observation, managedCap: false);
     }
 
     /// <summary>
@@ -45,10 +77,12 @@ public sealed class GpuPowerCap
 
     public GpuPowerCapState Apply(int watts, Action<GpuPowerCapState>? onLimitsRead = null, GpuPowerCapState? owned = null, bool allowWake = false)
     {
-        using var transport = new NativeRuntimeTransport(authorizedExperiment: true, allowWake: allowWake);
+        using var transport = _transportFactory(allowWake);
         using var timeout = new CancellationTokenSource(OperationTimeout);
         var client = CreateClient(transport);
-        var state = ToState(transport.ReadAsync(null, timeout.Token).GetAwaiter().GetResult(), managedCap: false);
+        var observation = transport.ReadAsync(null, timeout.Token).GetAwaiter().GetResult();
+        UpdateQualificationFromObservation(observation);
+        var state = ToState(observation, managedCap: false);
         onLimitsRead?.Invoke(state);
         if (watts < state.MinimumWatts || watts > state.MaximumWatts)
             throw new InvalidOperationException($"GPU power cap must be between {state.MinimumWatts} and {state.MaximumWatts} W.");
@@ -56,6 +90,7 @@ public sealed class GpuPowerCap
         var result = client.ApplyAuthorizedAsync(state.AdapterId, watts, timeout.Token).GetAwaiter().GetResult();
         if (!result.Success || result.Observation is null)
             throw new InvalidOperationException(result.Details);
+        UpdateQualificationFromObservation(result.Observation);
         return ToState(result.Observation, managedCap: true);
     }
 
@@ -63,10 +98,12 @@ public sealed class GpuPowerCap
     {
         if (owned is null && !explicitReset)
             return;
-        using var transport = new NativeRuntimeTransport(authorizedExperiment: true, allowWake: allowWake);
+        using var transport = _transportFactory(allowWake);
         using var timeout = new CancellationTokenSource(OperationTimeout);
         var client = CreateClient(transport);
-        var state = ToState(transport.ReadAsync(null, timeout.Token).GetAwaiter().GetResult(), managedCap: false);
+        var observation = transport.ReadAsync(null, timeout.Token).GetAwaiter().GetResult();
+        UpdateQualificationFromObservation(observation);
+        var state = ToState(observation, managedCap: false);
         if (!state.CapMilliwatts.HasValue || (owned is not null &&
             (state.AdapterId != owned.AdapterId || state.CapMilliwatts != owned.CapMilliwatts)))
             return;
@@ -74,9 +111,138 @@ public sealed class GpuPowerCap
         var result = client.ClearAuthorizedAsync(state.AdapterId, timeout.Token).GetAwaiter().GetResult();
         if (!result.Success)
             throw new InvalidOperationException(result.Details);
+        if (result.Observation is not null)
+            UpdateQualificationFromObservation(result.Observation, clearedToOriginal: true);
     }
 
-    private static RuntimeClient CreateClient(NativeRuntimeTransport transport) =>
+    public GpuPowerCapState? TryApplySleepSafe(int watts, out bool adapterAwake, out bool contextStale)
+    {
+        adapterAwake = false;
+        contextStale = false;
+        SleepSafePcfContext? ctx;
+        lock (_contextGate)
+            ctx = GetValidQualifiedContextLocked();
+
+        if (ctx is null || watts < ctx.MinimumWatts || watts > ctx.MaximumWatts)
+        {
+            contextStale = true;
+            return null;
+        }
+
+        using var transport = _transportFactory(false);
+        using var timeout = new CancellationTokenSource(OperationTimeout);
+        var client = CreateClient(transport);
+        var result = client.ApplySleepSafeAuthorizedAsync(ctx, watts, timeout.Token).GetAwaiter().GetResult();
+        if (result.AppliedInD3)
+        {
+            int lower = (int)Math.Max(5, Math.Ceiling(ctx.MinimumWatts));
+            int upper = (int)Math.Min(999, Math.Floor(ctx.MaximumWatts));
+            return new GpuPowerCapState(ctx.Identity, upper, EnforcedMilliwatts: null, CapMilliwatts: watts * 1000,
+                ManagedCap: true, MinimumWatts: lower);
+        }
+
+        adapterAwake = result.AdapterAwake;
+        if (!adapterAwake)
+        {
+            if (result.State == RuntimeState.ExternalStateChanged)
+                InvalidateQualification();
+            contextStale = true;
+        }
+        return null;
+    }
+
+    public bool TryReleaseSleepSafe(GpuPowerCapState owned, out bool adapterAwake, out bool contextStale)
+    {
+        adapterAwake = false;
+        contextStale = false;
+        SleepSafePcfContext? ctx;
+        lock (_contextGate)
+            ctx = GetValidQualifiedContextLocked();
+
+        if (ctx is null || ctx.Identity != owned.AdapterId || ctx.OriginalBank5OverrideMw != 0)
+        {
+            contextStale = true;
+            return false;
+        }
+
+        using var transport = _transportFactory(false);
+        using var timeout = new CancellationTokenSource(OperationTimeout);
+        var client = CreateClient(transport);
+        var result = client.ClearSleepSafeAuthorizedAsync(ctx, timeout.Token).GetAwaiter().GetResult();
+        if (result.AppliedInD3)
+            return true;
+
+        adapterAwake = result.AdapterAwake;
+        if (!adapterAwake)
+        {
+            if (result.State == RuntimeState.ExternalStateChanged)
+                InvalidateQualification();
+            contextStale = true;
+        }
+        return false;
+    }
+
+    private SleepSafePcfContext? GetValidQualifiedContextLocked()
+    {
+        if (_qualifiedContext is not { } ctx)
+            return null;
+        if (_timeProvider.GetUtcNow() - ctx.QualifiedUtc > QualifiedContextLifetime)
+        {
+            _qualifiedContext = null;
+            return null;
+        }
+        return ctx;
+    }
+
+    private void UpdateQualificationFromObservation(RuntimeObservation obs, bool clearedToOriginal = false)
+    {
+        lock (_contextGate)
+        {
+            if (!obs.Qualification.CanWrite ||
+                string.IsNullOrWhiteSpace(obs.Identity) ||
+                string.IsNullOrWhiteSpace(obs.Bdf) ||
+                obs.MinimumWatts is not (> 0 and decimal min) ||
+                obs.MaximumWatts is not decimal max || max < min ||
+                obs.PcfRuntimeMw is not uint pcfMw)
+            {
+                _qualifiedContext = null;
+                return;
+            }
+
+            string binding = obs.DriverBinding ?? "";
+            uint originalOverrideMw;
+            if (clearedToOriginal || pcfMw == 0 || pcfMw == uint.MaxValue)
+            {
+                originalOverrideMw = 0;
+            }
+            else if (_qualifiedContext is { } existing &&
+                     existing.Identity == obs.Identity &&
+                     string.Equals(existing.Bdf, obs.Bdf, StringComparison.OrdinalIgnoreCase) &&
+                     string.Equals(existing.DriverBinding, binding, StringComparison.OrdinalIgnoreCase) &&
+                     existing.Driver == obs.Driver &&
+                     existing.Vbios == obs.Vbios)
+            {
+                originalOverrideMw = existing.OriginalBank5OverrideMw;
+            }
+            else
+            {
+                originalOverrideMw = pcfMw;
+            }
+
+            _qualifiedContext = new SleepSafePcfContext(
+                obs.Identity,
+                obs.Bdf,
+                binding,
+                obs.Driver,
+                obs.Vbios,
+                min,
+                max,
+                originalOverrideMw,
+                _timeProvider.GetUtcNow());
+        }
+    }
+
+    private static RuntimeClient CreateClient(IRuntimeTransport transport) =>
         new(transport, new RuntimeRecovery(currentBootSession: BootSession.GetId), RuntimePath.PcfUpstream);
 
     private static GpuPowerCapState ToState(RuntimeObservation observation, bool managedCap)
