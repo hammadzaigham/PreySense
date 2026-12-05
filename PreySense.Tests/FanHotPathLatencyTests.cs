@@ -340,7 +340,7 @@ public class FanHotPathLatencyTests
         Assert.AreEqual(0, ops.PortReadCount + ops.PortWriteCount);
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void ZbjAppliedEfnReadbackFailure_InvalidatesAndFallsBackWithoutRecordingDirectSuccess(bool failRead)

@@ -30,7 +30,7 @@ public class ZpcActpDiagnosticsTests
 
         StringAssert.Contains(report.EcCompatibilityProfile, "ZPC");
         Assert.AreEqual(230, report.BatteryAc!.EcActpPowerClassWatts);
-        Assert.AreEqual(true, report.BatteryAc.BarrelAdapterPresetWritable);
+        Assert.IsTrue(report.BatteryAc.BarrelAdapterPresetWritable);
         Assert.AreEqual(DiagnosticCapabilityStatus.Supported,
             report.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
         StringAssert.Contains(HardwareDiagnosticsService.FormatMarkdownReport(report),
