@@ -26,8 +26,6 @@ public partial class MainViewModel
     [ObservableProperty] private bool _showGameCpuPowerLimitControl = true;
     [ObservableProperty] private bool _showGameGpuPowerLimitControl = true;
     [ObservableProperty] private GameProfile? _selectedGameProfile;
-    [ObservableProperty] private string _selectedGameModeName = "";
-    [ObservableProperty] private bool _selectedGameEnabled = true;
     [ObservableProperty] private string _gameModeStatus = "";
     public bool HasSelectedGameProfile => SelectedGameProfile != null;
     private GameLaunchWatcher? _gameLaunchWatcher;
@@ -37,7 +35,6 @@ public partial class MainViewModel
     internal GameSessionCoordinator ExclusiveGameSession => _exclusiveGameSession;
     private readonly GameSessionCoordinator _exclusiveGameSession = new();
     internal event Action? GameLastPlayedChanged;
-    private bool _loadingGameProfile;
     private bool _gameModeReady;
     private bool _gameModeStopping;
     private readonly SemaphoreSlim _gameWatcherGate = new(1, 1);
@@ -472,25 +469,6 @@ public partial class MainViewModel
     partial void OnSelectedGameProfileChanged(GameProfile? value)
     {
         OnPropertyChanged(nameof(HasSelectedGameProfile));
-        if (value == null)
-        {
-            SelectedGameModeName = "";
-            return;
-        }
-        _loadingGameProfile = true;
-        try { SelectedGameModeName = value.ModeTitle; SelectedGameEnabled = value.Enabled; }
-        finally { _loadingGameProfile = false; }
-    }
-
-    partial void OnSelectedGameModeNameChanged(string value)
-    {
-        if (_loadingGameProfile || SelectedGameProfile == null) return;
-        int index = Array.IndexOf(ProfileManager.SourceProfileNames, value);
-        if (index >= 0) SelectedGameProfile.PowerMode = ProfileManager.SourceProfileMode(index);
-    }
-    partial void OnSelectedGameEnabledChanged(bool value)
-    {
-        if (!_loadingGameProfile && SelectedGameProfile != null) SelectedGameProfile.Enabled = value;
     }
 
     private void SaveGameProfiles(IEnumerable<GameProfile>? profiles = null) => ConfigurationService.Instance.Update(config =>

@@ -115,7 +115,6 @@ public class TelemetryAndBoostRegressionTests
             CpuMaxCoreUsage = 15,
             CpuPCoreUsage = 12,
             CpuECoreUsage = 8,
-            GpuClockMhz = 1500,
             GpuPowerWatts = 30f,
             RamUsage = 40,
             BatteryPercent = 90,

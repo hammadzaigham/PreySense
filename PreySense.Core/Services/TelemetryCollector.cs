@@ -81,7 +81,7 @@ public static class TelemetryCollector
             CpuActiveFrequencyMhz = clocks.ActiveMhz,
             CpuEffectiveFrequencyMhz = clocks.EffectiveMhz,
             RamUsage = ram.Percent, RamUsedMb = ram.UsedMb, RamSpeedMhz = ramSpeed,
-            GpuTemp = gpu.Temperature, GpuHotspotTemp = gpu.HotspotTemperature, GpuMemoryTemp = gpu.MemoryTemperature, GpuUsage = gpu.Usage, GpuClockMhz = gpu.ClockMhz,
+            GpuTemp = gpu.Temperature, GpuHotspotTemp = gpu.HotspotTemperature, GpuMemoryTemp = gpu.MemoryTemperature, GpuUsage = gpu.Usage,
             GpuActiveClockMhz = gpu.ActiveClockMhz,
             GpuVoltage = gpu.Voltage, GpuPowerWatts = gpu.PowerWatts, GpuPowerLimitWatts = gpu.PowerLimitWatts,
             VramUsedMb = (int?)gpu.VramUsedMb, VramTotalMb = (int?)gpu.VramTotalMb,

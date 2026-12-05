@@ -245,12 +245,10 @@ public class BatteryPowerTelemetryTests
 
             Assert.AreEqual("−14.3 W", vm.BatteryPowerText);
             Assert.AreEqual(BatteryPowerState.DischargingOnAc, vm.BatteryPowerState);
-            Assert.IsFalse(string.IsNullOrWhiteSpace(vm.BatteryStateText));
             Assert.Contains("85%", vm.BatteryStatusSummaryText);
 
             vm.SetMainWindowTelemetryVisible(false);
             Assert.AreEqual("—", vm.BatteryPowerText);
-            Assert.AreEqual("—", vm.BatteryStateText);
             Assert.AreEqual(BatteryPowerState.Unavailable, vm.BatteryPowerState);
         }
         finally

@@ -15,7 +15,6 @@ public enum TelemetryMetrics
     RamUsage = 1 << 8,
     RamSpeed = 1 << 9,
     GpuUsage = 1 << 10,
-    GpuClock = 1 << 11,
     GpuVoltage = 1 << 12,
     GpuPower = 1 << 13,
     GpuMemory = 1 << 14,

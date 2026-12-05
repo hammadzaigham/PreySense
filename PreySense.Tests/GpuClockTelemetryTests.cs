@@ -40,7 +40,7 @@ public class GpuClockTelemetryTests
     {
         var snapshot = TelemetrySnapshot.Empty with
         {
-            GpuActiveClockMhz = 2070, GpuClockMhz = 1980,
+            GpuActiveClockMhz = 2070,
             CpuActiveFrequencyMhz = 4800, CpuEffectiveFrequencyMhz = 3200,
             GpuPowerWatts = 88.5f
         };
@@ -57,14 +57,13 @@ public class GpuClockTelemetryTests
     }
 
     [TestMethod]
-    public void StaleTelemetry_ExpiresBothGpuClockSources()
+    public void StaleTelemetry_ExpiresGpuActiveClockSource()
     {
         var snapshot = TelemetrySnapshot.Empty with
         {
-            TimestampTicks = 1, GpuActiveClockMhz = 2070, GpuClockMhz = 1980
+            TimestampTicks = 1, GpuActiveClockMhz = 2070
         };
         var expired = snapshot.ExpireFullTelemetryIfStale(System.Diagnostics.Stopwatch.Frequency * 10);
         Assert.IsNull(expired.GpuActiveClockMhz);
-        Assert.IsNull(expired.GpuClockMhz);
     }
 }

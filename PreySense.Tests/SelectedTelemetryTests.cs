@@ -233,7 +233,6 @@ public class SelectedTelemetryTests
         Assert.AreEqual(TelemetryMetrics.GpuActiveClock, sources.GpuRequest);
         Assert.AreEqual(TelemetryMetrics.None, sources.GpuRequest & TelemetryMetrics.GpuPower);
         Assert.AreEqual(2070, snapshot.GpuActiveClockMhz);
-        Assert.AreEqual(1980, snapshot.GpuClockMhz);
         Assert.AreEqual(TelemetryMetrics.GpuActiveClock, TelemetrySelection.Gpu("Clock"));
         Assert.AreEqual(TelemetryMetrics.None, TelemetrySelection.Gpu("Effective Clock"));
         CollectionAssert.AreEqual(new[] { "gpu" }, sources.Calls);
