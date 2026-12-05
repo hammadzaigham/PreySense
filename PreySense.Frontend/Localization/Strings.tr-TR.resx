@@ -1967,11 +1967,9 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Kritik sıcaklık</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>Güç freni</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Donanım yavaşlatması</value></data>
-  <data name="Metrics_Other_Limit" xml:space="preserve"><value>Diğer</value></data>
   <data name="Metrics_Clock_Limit" xml:space="preserve"><value>Frekans sınırı</value></data>
   <data name="Metrics_Voltage_Limit" xml:space="preserve"><value>Voltaj sınırı</value></data>
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>Bu yenileme hızı korunsun mu? Önceki hız 15 saniye sonra geri yüklenir.</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Geri al</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Koru</value></data>
-  <data name="Overlay_Master_Description" xml:space="preserve"><value>Seçilen ölçümleri oyun içi katmanda göster</value></data>
 </root>

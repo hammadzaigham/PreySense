@@ -1967,11 +1967,9 @@
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>临界温度</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>外部功率限制</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>硬件降速</value></data>
-  <data name="Metrics_Other_Limit" xml:space="preserve"><value>其他</value></data>
   <data name="Metrics_Clock_Limit" xml:space="preserve"><value>频率限制</value></data>
   <data name="Metrics_Voltage_Limit" xml:space="preserve"><value>电压限制</value></data>
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>保留此刷新率吗？15 秒后将恢复先前的刷新率。</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>还原</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>保留</value></data>
-  <data name="Overlay_Master_Description" xml:space="preserve"><value>在游戏内叠加层显示所选指标</value></data>
 </root>

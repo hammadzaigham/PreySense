@@ -45,7 +45,7 @@
                                         <ProgressBar x:Name="LiveCpuBar" Style="{StaticResource ReadOnlySliderMeterStyle}" Maximum="1"
                                                      AutomationProperties.Name="CPU"/>
                                         <Border x:Name="LiveCpuPl1Marker" Width="2" HorizontalAlignment="Left"
-                                                Background="{DynamicResource TextPrimaryBrush}" Visibility="Collapsed" IsHitTestVisible="False"/>
+                                                Background="{DynamicResource TextMutedBrush}" Opacity="0.65" Visibility="Collapsed" IsHitTestVisible="False"/>
                                     </Grid>
                                     <TextBlock x:Name="LiveCpuLimits" Text="—" Style="{DynamicResource SettingLabelStyle}"
                                                Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
@@ -71,16 +71,12 @@
 
                     <!-- Master Toggle (always visible across both tabs) -->
                     <Border Style="{StaticResource OriginalSectionPanelStyle}">
-                        <StackPanel>
-                            <controls:SettingSwitchRow x:Name="CheckEnableOverlay"
-                                                   Margin="0"
-                                                   Title="{loc:Translate Enable_Metrics_Overlay}"
-                                                   ToggleButton.Checked="OverlayToggle_Changed"
-                                                   ToggleButton.Unchecked="OverlayToggle_Changed"
-                                                   InputAutomationId="Overlay.CheckEnableOverlay"/>
-                            <TextBlock Text="{loc:Translate Overlay_Master_Description}" Margin="0,3,0,0" TextWrapping="Wrap"
-                                       Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{DynamicResource FontSizeCaption}"/>
-                        </StackPanel>
+                        <controls:SettingSwitchRow x:Name="CheckEnableOverlay"
+                                               Margin="0"
+                                               Title="{loc:Translate Enable_Metrics_Overlay}"
+                                               ToggleButton.Checked="OverlayToggle_Changed"
+                                               ToggleButton.Unchecked="OverlayToggle_Changed"
+                                               InputAutomationId="Overlay.CheckEnableOverlay"/>
                     </Border>
 
                     <!-- Tab Switcher: Metric Slots | Appearance & Layout -->

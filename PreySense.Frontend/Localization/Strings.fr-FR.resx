@@ -1967,11 +1967,9 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Température critique</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>Frein de puissance</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Ralentissement matériel</value></data>
-  <data name="Metrics_Other_Limit" xml:space="preserve"><value>Autre</value></data>
   <data name="Metrics_Clock_Limit" xml:space="preserve"><value>Limite de fréquence</value></data>
   <data name="Metrics_Voltage_Limit" xml:space="preserve"><value>Limite de tension</value></data>
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>Conserver cette fréquence de rafraîchissement ? La fréquence précédente sera rétablie après 15 secondes.</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Rétablir</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Conserver</value></data>
-  <data name="Overlay_Master_Description" xml:space="preserve"><value>Afficher les mesures sélectionnées dans la superposition en jeu</value></data>
 </root>

@@ -1967,11 +1967,9 @@
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>गंभीर तापमान</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>पावर ब्रेक</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>हार्डवेयर मंदी</value></data>
-  <data name="Metrics_Other_Limit" xml:space="preserve"><value>अन्य</value></data>
   <data name="Metrics_Clock_Limit" xml:space="preserve"><value>क्लॉक सीमा</value></data>
   <data name="Metrics_Voltage_Limit" xml:space="preserve"><value>वोल्टेज सीमा</value></data>
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>यह रीफ़्रेश दर रखें? पिछली दर 15 सेकंड बाद बहाल हो जाएगी।</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>बहाल करें</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>रखें</value></data>
-  <data name="Overlay_Master_Description" xml:space="preserve"><value>चुने हुए मेट्रिक गेम के ओवरले में दिखाएँ</value></data>
 </root>

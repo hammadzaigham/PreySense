@@ -79,4 +79,73 @@ public class MetricsPowerTests
         Assert.AreEqual(((int?)85, (int?)140), ProductionHardwareService.ResolveObservedCpuPowerLimits(msr, default));
         Assert.AreEqual(((int?)65, (int?)null), ProductionHardwareService.ResolveObservedCpuPowerLimits(default, mmio));
     }
+
+    [TestMethod]
+    public void UnknownActiveThrottleFlagsNeverShowNoActiveLimitOrOther()
+    {
+        var values = MetricsWindow.FormatLivePower(TelemetrySnapshot.Empty with
+        {
+            CpuThrottleReasons = 0x8000,
+            GpuThrottleReasons = 0x8000
+        });
+
+        Assert.AreEqual(string.Empty, values.CpuReason);
+        Assert.AreEqual(string.Empty, values.GpuReason);
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
+    [DoNotParallelize]
+    public void MetricsWindow_CollapsesUnknownThrottleReasonsAndUsesSubtlePl1Marker()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            var app = System.Windows.Application.Current!;
+            string assemblyName = typeof(PreySense.Frontend.App).Assembly.GetName().Name!;
+            var added = new List<System.Windows.ResourceDictionary>();
+            foreach (string path in new[]
+            {
+                "Styles/Colors.xaml",
+                "Styles/Typography.xaml",
+                "Styles/Spacing.xaml",
+                "Styles/LucideIcons.xaml",
+                "Styles/Controls.xaml"
+            })
+            {
+                var dict = (System.Windows.ResourceDictionary)System.Windows.Application.LoadComponent(
+                    new Uri($"/{assemblyName};component/{path}", UriKind.Relative));
+                app.Resources.MergedDictionaries.Add(dict);
+                added.Add(dict);
+            }
+
+            MetricsWindow? window = null;
+            try
+            {
+                window = new MetricsWindow();
+                window.RenderLivePower(MetricsWindow.FormatLivePower(TelemetrySnapshot.Empty with
+                {
+                    CpuPkgPowerWatts = 45,
+                    CpuPl1Watts = 55,
+                    CpuPl2Watts = 110,
+                    CpuThrottleReasons = 0x8000,
+                    GpuPowerWatts = 30,
+                    GpuPowerLimitWatts = 80,
+                    GpuThrottleReasons = 0x8000
+                }));
+
+                Assert.AreEqual(System.Windows.Visibility.Collapsed, window.LiveCpuReason.Visibility);
+                Assert.AreEqual(System.Windows.Visibility.Collapsed, window.LiveGpuReason.Visibility);
+                Assert.AreEqual(0.65, window.LiveCpuPl1Marker.Opacity, 0.001);
+                Assert.AreSame(
+                    window.TryFindResource("TextMutedBrush"),
+                    window.LiveCpuPl1Marker.Background);
+            }
+            finally
+            {
+                window?.Close();
+                foreach (var dict in added)
+                    app.Resources.MergedDictionaries.Remove(dict);
+            }
+        });
+    }
 }

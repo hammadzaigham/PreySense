@@ -11,6 +11,7 @@ public partial class BatteryWindow : Window
 {
     private CancellationTokenSource? _sampling;
     private BatteryDetails? _details;
+    private bool _hasInitialRender;
     public sealed record Row(string Label, string Value);
 
     public BatteryWindow()
@@ -46,12 +47,37 @@ public partial class BatteryWindow : Window
         TelemetryCoordinator.SetDemand(TelemetryDemand.BatteryWindow, false);
     }
 
+    internal async Task PreloadAsync(CancellationToken token = default)
+    {
+        if (_hasInitialRender)
+            return;
+
+        try
+        {
+            _details ??= await Task.Run(BatteryDetails.Read, token);
+            var ec = await Task.Run(() => EcDiagnosticsReader.ReadBatteryDetails(
+                CpuDriverRuntime.Backend, AcerModel.ProductName), token);
+            if (token.IsCancellationRequested)
+                return;
+            Render(TelemetryCoordinator.CurrentSnapshot.BatteryPower, ec);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Battery details preload failed: {ex.Message}");
+            if (!token.IsCancellationRequested)
+                Unavailable.Visibility = Visibility.Visible;
+        }
+    }
+
     private async Task SampleAsync(CancellationToken token)
     {
         try
         {
             _details ??= await Task.Run(BatteryDetails.Read, token);
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(2));
+            if (_hasInitialRender && !await timer.WaitForNextTickAsync(token))
+                return;
             do
             {
                 var ec = await Task.Run(() => EcDiagnosticsReader.ReadBatteryDetails(
@@ -73,7 +99,7 @@ public partial class BatteryWindow : Window
         }
     }
 
-    private void Render(BatteryPowerReading? battery,
+    internal void Render(BatteryPowerReading? battery,
         (double? TemperatureC, int? VoltageMv, int? CurrentMa, IReadOnlyList<int> CellsMv) ec)
     {
         var health = new List<Row>();
@@ -137,5 +163,6 @@ public partial class BatteryWindow : Window
         LiveSection.Visibility = live.Count + electrical.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         InfoSection.Visibility = info.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         Unavailable.Visibility = health.Count + live.Count + electrical.Count + info.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        _hasInitialRender = true;
     }
 }

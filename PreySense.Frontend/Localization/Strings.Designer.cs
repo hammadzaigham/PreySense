@@ -413,7 +413,6 @@ public static class Strings
     public static string Metrics_Hardware_Slowdown => Get(nameof(Metrics_Hardware_Slowdown));
     public static string Metrics_Live_Power => Get(nameof(Metrics_Live_Power));
     public static string Metrics_No_Active_Limit => Get(nameof(Metrics_No_Active_Limit));
-    public static string Metrics_Other_Limit => Get(nameof(Metrics_Other_Limit));
     public static string Metrics_Power_Brake => Get(nameof(Metrics_Power_Brake));
     public static string Metrics_Throttled_By => Get(nameof(Metrics_Throttled_By));
     public static string Metrics_Voltage_Limit => Get(nameof(Metrics_Voltage_Limit));
@@ -476,7 +475,6 @@ public static class Strings
     public static string Optional => Get(nameof(Optional));
     public static string Orientation => Get(nameof(Orientation));
     public static string Overlay => Get(nameof(Overlay));
-    public static string Overlay_Master_Description => Get(nameof(Overlay_Master_Description));
     public static string Overlay_Metric_Slots => Get(nameof(Overlay_Metric_Slots));
     public static string Overlay_Settings => Get(nameof(Overlay_Settings));
     public static string Paint_on_Drag => Get(nameof(Paint_on_Drag));

@@ -263,8 +263,51 @@ namespace PreySense.Frontend
             ShowToolWindow<Views.SettingsWindow>();
         }
 
-        private void BatteryDetails_Click(object sender, RoutedEventArgs e) =>
-            ShowToolWindow<Views.BatteryWindow>();
+        private bool _isPreloadingBatteryWindow;
+
+        private async void BatteryDetails_Click(object sender, RoutedEventArgs e)
+        {
+            if (_isExplicitExit || _isPreloadingBatteryWindow)
+                return;
+
+            if (TryGetReusableToolWindow(typeof(Views.BatteryWindow), out _))
+            {
+                ShowToolWindow<Views.BatteryWindow>();
+                return;
+            }
+
+            _isPreloadingBatteryWindow = true;
+            Views.BatteryWindow? preloaded = null;
+            try
+            {
+                preloaded = new Views.BatteryWindow
+                {
+                    DataContext = DataContext,
+                    ShowInTaskbar = true,
+                    Topmost = false,
+                    WindowStartupLocation = WindowStartupLocation.CenterScreen
+                };
+                await preloaded.PreloadAsync();
+                if (_isExplicitExit)
+                    return;
+
+                ShowToolWindow(preloaded);
+                if (preloaded.IsVisible)
+                    preloaded = null;
+            }
+            catch (Exception ex)
+            {
+                PreySense.AppLogger.Error($"Failed to open BatteryWindow: {ex}");
+            }
+            finally
+            {
+                _isPreloadingBatteryWindow = false;
+                if (preloaded is not null)
+                {
+                    try { preloaded.Close(); } catch { }
+                }
+            }
+        }
 
         private void ModeSettingsButton_Click(object sender, RoutedEventArgs e)
         {
@@ -289,7 +332,7 @@ namespace PreySense.Frontend
             ShowToolWindow<Views.MetricsWindow>();
         }
 
-        private void ShowToolWindow<TWindow>() where TWindow : Window, new()
+        private void ShowToolWindow<TWindow>(TWindow? preloaded = null) where TWindow : Window, new()
         {
             if (_isExplicitExit) return;
             _flyoutCoordinator.PrepareShowGroupA(() => DismissQuickGaming(instant: true, restoreFocus: false));
@@ -308,14 +351,12 @@ namespace PreySense.Frontend
 
                 if (!TryGetReusableToolWindow(typeof(TWindow), out Window? existing))
                 {
-                    existing = new TWindow
-                    {
-                        DataContext = DataContext,
-                        ShowInTaskbar = true,
-                        Topmost = false,
-                        // Native placement for independent desktop windows; Dashboard keeps custom tray/hotkey logic.
-                        WindowStartupLocation = WindowStartupLocation.CenterScreen
-                    };
+                    existing = preloaded ?? new TWindow();
+                    existing.DataContext = DataContext;
+                    existing.ShowInTaskbar = true;
+                    existing.Topmost = false;
+                    // Native placement for independent desktop windows; Dashboard keeps custom tray/hotkey logic.
+                    existing.WindowStartupLocation = WindowStartupLocation.CenterScreen;
                     existing.PreviewKeyDown += OnSecondaryWindowPreviewKeyDown;
                     _toolWindows[typeof(TWindow)] = existing;
                     existing.Closed += (_, _) =>

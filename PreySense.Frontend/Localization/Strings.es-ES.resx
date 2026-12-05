@@ -1967,11 +1967,9 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Temperatura crítica</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>Freno de potencia</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Ralentización de hardware</value></data>
-  <data name="Metrics_Other_Limit" xml:space="preserve"><value>Otro</value></data>
   <data name="Metrics_Clock_Limit" xml:space="preserve"><value>Límite de frecuencia</value></data>
   <data name="Metrics_Voltage_Limit" xml:space="preserve"><value>Límite de voltaje</value></data>
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>¿Mantener esta frecuencia de actualización? Se restaurará la anterior después de 15 segundos.</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Revertir</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Mantener</value></data>
-  <data name="Overlay_Master_Description" xml:space="preserve"><value>Muestra las métricas seleccionadas en la superposición del juego</value></data>
 </root>

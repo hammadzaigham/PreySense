@@ -2,6 +2,7 @@
 
 ## Engineering
 
+- **Maintenance-only development policy (permanent):** Prioritize correctness, reliability, working functionality, and consistent UI/responsiveness. Avoid speculative hardware research, broad audits, and 1–2% micro-optimizations without a concrete user-facing defect or regression. Keep issues #93, #94, #95, and #99 open unless explicitly resolved and verified.
 - Maintenance-focused development: prioritize reproducible bugs, verified hardware compatibility, reliability and useful simplification. Do not reopen completed audits or add speculative features, configuration layers, telemetry or UI controls without a concrete need.
 - Inspect the latest public release and current branch/worktree before editing; use isolated worktrees for concurrent agents. Assign one owner per shared file and one release owner. Use a single agent by default; delegate only independent, bounded tasks and integrate their results before validation.
 
@@ -65,7 +66,7 @@
 - Synchronize Dashboard and active primary feature subwindow visibility centrally via `MainWindow` (at most one primary feature subwindow open at a time; hiding/minimizing the Dashboard hides the active subwindow without discarding unsaved edits and restoring the Dashboard restores it; closing a subwindow independently never closes the Dashboard; native metrics overlay remains independent).
 - Use existing UiDebouncer for hardware writes.
 - Keep the approved Games, Game Launcher and Game Tuning behavior.
-- **System tray scope:** The tray menu has exactly two actions: **PreySense** shows and activates the Dashboard, and **Quit** gracefully shuts down the application. Mouse and keyboard activation of the tray icon always show the Dashboard. Do not add metric icons, feature shortcuts, nested menus or duplicate controls. Expose new functionality through the existing Dashboard or relevant feature window.
+- **System tray scope:** The tray menu has exactly two actions: **PreySense** shows and activates the Dashboard, and **Quit** gracefully shuts down the application. Mouse and keyboard activation of the tray icon always show and activate the Dashboard (never toggle it hidden). Do not add metric icons, feature shortcuts, nested menus or duplicate controls. Expose new functionality through the existing Dashboard or relevant feature window.
 - **Shared Interface Convention**: Related interfaces (e.g., Games, Game Launcher, Game Configuration, Game Tuning) must share reusable components, semantic resources, artwork resolvers (canonical 2:3 portrait pipeline), and interaction conventions. Changes to one representation must be evaluated across every related interface to prevent design drift.
 - Do not reintroduce Xbox Game Bar widgets or IPC.
 - **Window Closing and Dismissal**: Use the existing top-right `X` (`WindowTitleBar`) as the single close/dismiss control on dialogs, popups, and secondary windows, with consistent appearance, hover state, tooltip, and accessible name. Do not add standalone `Close` buttons in footers or action bars on existing or new windows/dialogs; preserve meaningful functional action buttons (`Save`, `Apply`, `Cancel`, `Discard`, `Later`, `Retry`, `OK`).

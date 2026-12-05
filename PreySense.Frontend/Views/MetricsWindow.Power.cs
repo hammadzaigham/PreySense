@@ -49,11 +49,12 @@ public partial class MetricsWindow
         }));
     }
 
-    private void RenderLivePower(LivePowerValues values)
+    internal void RenderLivePower(LivePowerValues values)
     {
         LiveCpuWatts.Text = values.CpuPower;
         LiveCpuLimits.Text = values.CpuLimits;
         LiveCpuReason.Text = values.CpuReason;
+        LiveCpuReason.Visibility = values.CpuReason.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         LiveCpuBar.Value = values.CpuFraction;
         _pl1MarkerFraction = values.Pl1Fraction;
         PositionPl1Marker();
@@ -139,7 +140,6 @@ public partial class MetricsWindow
             labels.Add(key == "PROCHOT" ? key : LocalizationService.Get(key));
             reasons &= ~flags;
         }
-        if (reasons != 0) labels.Add(LocalizationService.Get("Metrics_Other_Limit"));
-        return string.Join(" · ", labels);
+        return labels.Count > 0 ? string.Join(" · ", labels) : string.Empty;
     }
 }
