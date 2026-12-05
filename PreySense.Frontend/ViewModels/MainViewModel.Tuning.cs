@@ -30,8 +30,6 @@ namespace PreySense.Frontend.ViewModels
         // Power Limits (PL1/PL2/Turbo Time Limit - Informational / Mode Target)
         [ObservableProperty] private int _pl1Watts = 55;
         [ObservableProperty] private int _pl2Watts = 130;
-        [ObservableProperty] private int _pl1Max = CpuPowerLimitConfiguration.MaxPowerLimitWatts;
-        [ObservableProperty] private int _pl2Max = CpuPowerLimitConfiguration.MaxPowerLimitWatts;
         [ObservableProperty] private int _tauSeconds = CpuPowerLimitConfiguration.FactoryTauSeconds; // Active window written to hardware
         [ObservableProperty] private int _customQuietTau = CpuPowerLimitConfiguration.FactoryTauSeconds;
         [ObservableProperty] private int _customEcoTau = CpuPowerLimitConfiguration.FactoryTauSeconds;

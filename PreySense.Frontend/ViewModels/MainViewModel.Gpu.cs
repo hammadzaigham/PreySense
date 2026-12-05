@@ -45,11 +45,6 @@ namespace PreySense.Frontend.ViewModels
 
         // GPU Power Target & Driver Hardware Controls
         [ObservableProperty] private int? _gpuBasePowerWatts;
-
-
-
-        [ObservableProperty] private string _gpuStateDescription = "—";
-        [ObservableProperty] private string _activeGpuPowerCeiling = "—";
         [ObservableProperty]
         [NotifyPropertyChangedFor(nameof(IsGpuOptimusActive))]
         [NotifyPropertyChangedFor(nameof(IsGpuAutoActive))]

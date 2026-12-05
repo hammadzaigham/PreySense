@@ -20,7 +20,6 @@ public class SelectedTelemetryTests
     [DataRow(TelemetryMetrics.CpuFanRpm, "fans")]
     [DataRow(TelemetryMetrics.GpuFanRpm, "fans")]
     [DataRow(TelemetryMetrics.GpuTemperature, "gpu")]
-    [DataRow(TelemetryMetrics.DisplayAdapter, "displayGpu")]
     [DataRow(TelemetryMetrics.GpuUsage, "gpu")]
     [DataRow(TelemetryMetrics.GpuActiveClock, "gpu")]
     [DataRow(TelemetryMetrics.GpuVoltage, "gpu")]
@@ -207,7 +206,6 @@ public class SelectedTelemetryTests
         public CpuClockSnapshot ClockResult = new(4000, 2500, 4000, 2000);
         public CpuClockSnapshot ReadCpuClockSnapshot(TelemetryMetrics requested) { Calls.Add("cpuClock"); return ClockResult; }
         public CpuTelemetrySnapshot? ReadCpuUsage() { Calls.Add("cpuUsage"); return new(10, 20, 10, 5, 8); }
-        public string? ReadDisplayGpuName() { Calls.Add("displayGpu"); return "Intel Graphics"; }
         public int? ReadCpuTemperature() { Calls.Add("cpuTemp"); return 60; }
         public float? ReadCpuVoltage() { Calls.Add("cpuVoltage"); return 1; }
         public float? ReadCpuPower() { Calls.Add("cpuPower"); return 15; }

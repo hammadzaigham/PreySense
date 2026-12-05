@@ -13,7 +13,6 @@ public partial class MainViewModel
     [ObservableProperty] private string _gpuTemperatureText = "—";
     [ObservableProperty] private string _cpuFanText = "—";
     [ObservableProperty] private string _gpuFanText = "—";
-    [ObservableProperty] private string _activeGpuDisplayMode = "—";
     [ObservableProperty] private string _batteryPowerText = "—";
     [ObservableProperty] private string _batteryInletText = "—";
     [ObservableProperty] private string _batteryStateText = "—";
@@ -35,7 +34,7 @@ public partial class MainViewModel
         else TelemetryCoordinator.SnapshotAvailable -= OnMainWindowTelemetrySnapshot;
         TelemetryCoordinator.SetDemand(TelemetryDemand.MainWindow, visible);
         // Reopening waits for a new shared sample rather than displaying stale readings.
-        CpuTemperatureText = GpuTemperatureText = CpuFanText = GpuFanText = ActiveGpuDisplayMode =
+        CpuTemperatureText = GpuTemperatureText = CpuFanText = GpuFanText =
             BatteryPowerText = BatteryInletText = BatteryStateText = BatteryStatusSummaryText = BatteryPercentText = "—";
         BatteryPercentValue = 0;
         BatteryPowerState = BatteryPowerState.Unavailable;
@@ -64,8 +63,6 @@ public partial class MainViewModel
         GpuTemperatureText = Format(snapshot.IsValid ? snapshot.GpuTemp : null, "°C");
         CpuFanText = Format(snapshot.IsValid ? snapshot.CpuRpm : null, " RPM");
         GpuFanText = Format(snapshot.IsValid ? snapshot.GpuRpm : null, " RPM");
-        ActiveGpuDisplayMode = snapshot.IsValid && !string.IsNullOrWhiteSpace(snapshot.DisplayGpuName)
-            ? snapshot.DisplayGpuName : "—";
 
         var inlet = PowerInletReader is not null
             ? PowerInletReader()

@@ -68,7 +68,6 @@ namespace PreySense.Frontend.ViewModels
         [ObservableProperty] private string _coverModeName = "Mode";
 
         // Keyboard Backlight Timeout
-        [ObservableProperty] private bool _isKbdBacklightTimeoutEnabled = false;
         [NotifyPropertyChangedFor(nameof(KbdTimeoutDisplay))]
         [ObservableProperty] private int _kbdTimeoutSeconds = 30; // 0 = ON, 10..120
         public string KbdTimeoutDisplay => KbdTimeoutSeconds == 0 ? "OFF" : $"{KbdTimeoutSeconds}s";
@@ -211,7 +210,6 @@ namespace PreySense.Frontend.ViewModels
 
         partial void OnKbdTimeoutSecondsChanged(int value)
         {
-            IsKbdBacklightTimeoutEnabled = value > 0;
             ScheduleLightingCommit(LightingWork.Timeout);
         }
 

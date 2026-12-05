@@ -18,7 +18,6 @@ namespace PreySense.Frontend.ViewModels
         [ObservableProperty] private bool _is60HzSupported = false;
         [ObservableProperty] private bool _is120HzSupported = false;
         [ObservableProperty] private bool _is240HzSupported;
-        [ObservableProperty] private bool _isAutoRefreshRateVisible = true;
 
         public ObservableCollection<string> AvailableRefreshRates { get; } = new();
         [ObservableProperty] private string? _selectedRefreshRateOption;

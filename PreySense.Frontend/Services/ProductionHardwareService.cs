@@ -168,7 +168,6 @@ namespace PreySense.Frontend.Services
         int? ITelemetrySources.ReadCpuPackageTjMaxCelsius() => GetCyclePackageThermal().TjMaxC;
         int? ITelemetrySources.ReadCpuEffectiveThermalLimitCelsius() => GetCyclePackageThermal().EffectiveThermalLimitC;
         int? ITelemetrySources.ReadRamSpeed() => _memorySpeed.Value;
-        string? ITelemetrySources.ReadDisplayGpuName() => DisplayManager.GetInternalDisplayGpuName();
         BatteryPowerReading? ITelemetrySources.ReadBatteryPower() => _batteryPowerReader.Read();
         double? ITelemetrySources.ReadBatteryTemperatureC() =>
             PreySense.Core.Hardware.EcDiagnosticsReader.TryReadBatteryTemperatureC(PreySense.Core.Hardware.CpuDriverRuntime.Backend, GetSystemModelCached());

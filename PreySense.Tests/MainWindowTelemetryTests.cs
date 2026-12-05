@@ -38,10 +38,9 @@ public class MainWindowTelemetryTests
             vm.SetMainWindowTelemetryVisible(true);
             vm.ApplyMainWindowTelemetry(TelemetrySnapshot.Empty with
             {
-                IsValid = true, CpuTemp = 67, GpuTemp = null, CpuRpm = 0, GpuRpm = 3500, DisplayGpuName = "Intel Graphics"
+                IsValid = true, CpuTemp = 67, GpuTemp = null, CpuRpm = 0, GpuRpm = 3500
             });
             Assert.AreEqual("67°C", vm.CpuTemperatureText);
-            Assert.AreEqual("Intel Graphics", vm.ActiveGpuDisplayMode);
             Assert.AreEqual("—", vm.GpuTemperatureText);
             Assert.AreEqual("0 RPM", vm.CpuFanText);
             Assert.AreEqual("3500 RPM", vm.GpuFanText);
@@ -50,7 +49,6 @@ public class MainWindowTelemetryTests
             Assert.AreEqual("—", vm.CpuTemperatureText);
             vm.SetMainWindowTelemetryVisible(true);
             Assert.AreEqual("—", vm.GpuFanText);
-            Assert.AreEqual("—", vm.ActiveGpuDisplayMode);
         }
         finally { vm.SetMainWindowTelemetryVisible(false); TelemetryCoordinator.Reset(); }
     }

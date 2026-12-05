@@ -35,7 +35,6 @@ public class FanWindowTelemetryTests
             Assert.AreEqual(1, samples);
             Assert.AreEqual(1, delivered, "Repeated visibility notifications must not duplicate subscriptions.");
             Assert.AreEqual(TelemetryCoordinator.RequestedMetrics, requested);
-            Assert.AreEqual(TelemetryMetrics.None, requested & TelemetryMetrics.DisplayAdapter);
             readouts.SetVisible(false);
             Assert.AreEqual(TelemetryDemand.FanController, TelemetryCoordinator.ActiveDemand);
             Assert.AreEqual(TelemetryMetrics.Temperatures | TelemetryMetrics.CpuPower | TelemetryMetrics.CpuThrottleReasons, TelemetryCoordinator.RequestedMetrics);

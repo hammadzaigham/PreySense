@@ -45,8 +45,6 @@ namespace PreySense.Frontend.ViewModels
         // Power Profiles (0=Quiet, 1=Balanced, 4=Performance, 5=Turbo, 6=Eco)
         [ObservableProperty] private byte _activePowerMode = 0x01; // Balanced
         [ObservableProperty] private string _powerModeName = "Balanced";
-        [ObservableProperty] private string _activeModeWattageInfo = "PL1: 55W | PL2: 115W (Factory EC)";
-
         public bool IsEcoActive => ActivePowerMode == 6;
         public bool IsQuietActive => ActivePowerMode == 0;
         public bool IsBalancedActive => ActivePowerMode == 1;
@@ -752,7 +750,6 @@ namespace PreySense.Frontend.ViewModels
         private void UpdateModeName(byte mode)
         {
             PowerModeName = GetModeTitle(mode);
-            ActiveModeWattageInfo = "—";
         }
 
         internal static string GetCpuBoostModeName(int boostMode) =>

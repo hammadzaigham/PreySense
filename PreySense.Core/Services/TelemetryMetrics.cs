@@ -30,12 +30,11 @@ public enum TelemetryMetrics
     Temperatures = CpuTemperature | GpuTemperature,
     Gpu = GpuTemperature | GpuUsage | GpuActiveClock | GpuVoltage | GpuPower | GpuMemory | GpuMemoryClock | GpuThrottleReasons | GpuPowerLimit,
     FrameRate = 1 << 23,
-    DisplayAdapter = 1 << 24,
     CpuThrottleReasons = 1 << 25,
     BatteryPower = 1 << 26,
     EcBatteryTemperature = 1 << 27,
     EcHybridThrottle = 1 << 28,
-    Hardware = 0x7FFFFF | DisplayAdapter | CpuThrottleReasons | BatteryPower | EcBatteryTemperature | EcHybridThrottle,
+    Hardware = 0x7FFFFF | CpuThrottleReasons | BatteryPower | EcBatteryTemperature | EcHybridThrottle,
     All = Hardware | FrameRate
 }
 
