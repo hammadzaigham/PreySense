@@ -401,7 +401,7 @@ namespace PreySense.Frontend.ViewModels
 
         private async Task ApplyRefreshRateAsync(object? hzParam, TimeSpan? previewTimeout)
         {
-            var manualTarget = previewTimeout.HasValue ? DashboardDisplay : null;
+            var manualTarget = previewTimeout.HasValue ? ActiveDisplayTarget : null;
             int hz = hzParam switch
             {
                 int i => i,

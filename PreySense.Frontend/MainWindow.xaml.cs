@@ -29,7 +29,7 @@ namespace PreySense.Frontend
         private PreySense.Helpers.DisplayTarget? _refreshDropDownTarget;
 
         private void RefreshRateDropDownOpened(object sender, EventArgs e) =>
-            _refreshDropDownTarget = (DataContext as MainViewModel)?.DashboardDisplay;
+            _refreshDropDownTarget = (DataContext as MainViewModel)?.ActiveDisplayTarget;
 
         private void RefreshRatePreviewKeyDown(object sender, KeyEventArgs e)
         {
@@ -53,7 +53,7 @@ namespace PreySense.Frontend
                 return selected;
             });
             if (!_isExplicitExit && rate is not null && DataContext is MainViewModel vm &&
-                ReferenceEquals(originalTarget, vm.DashboardDisplay) && rate != vm.SelectedRefreshRateOption)
+                MainViewModel.AreDisplayTargetsEqual(originalTarget, vm.ActiveDisplayTarget) && rate != vm.SelectedRefreshRateOption)
                 await vm.PreviewRefreshRateAsync(rate);
         }
 

@@ -43,13 +43,65 @@ public partial class MainViewModel
         SyncRefreshRateUiFromAuthoritative(target);
     }
 
+    internal DisplayTarget? ActiveDisplayTarget => DashboardDisplay ?? ResolveDashboardDisplay();
+
+    internal void ApplyDisplayTargetsSnapshot(IReadOnlyList<DisplayTarget>? targets)
+    {
+        _displayTargets = targets;
+        if (!_refreshRateUiActive)
+        {
+            _refreshRateUiDeferred = true;
+            return;
+        }
+        SyncRefreshRateUiFromAuthoritative();
+    }
+
+    internal static bool AreDisplayTargetsEqual(DisplayTarget? a, DisplayTarget? b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a is null || b is null) return false;
+        return a.Binding == b.Binding
+            && string.Equals(a.Name, b.Name, System.StringComparison.Ordinal)
+            && a.IsInternal == b.IsInternal
+            && string.Equals(a.GpuName, b.GpuName, System.StringComparison.Ordinal)
+            && a.IsPrimary == b.IsPrimary
+            && a.CurrentRate == b.CurrentRate
+            && a.WriteBlock == b.WriteBlock
+            && a.CompatibleRates.SequenceEqual(b.CompatibleRates);
+    }
+
+    internal static bool AreDisplayTargetListsEqual(IReadOnlyList<DisplayTarget> a, IReadOnlyList<DisplayTarget> b)
+    {
+        if (ReferenceEquals(a, b)) return true;
+        if (a.Count != b.Count) return false;
+        for (int i = 0; i < a.Count; i++)
+        {
+            if (!AreDisplayTargetsEqual(a[i], b[i])) return false;
+        }
+        return true;
+    }
+
     private void SyncDashboardDisplayTargets(DisplayTarget? selection)
     {
         if (_displayTargets is null) return;
-        if (!DashboardDisplays.SequenceEqual(_displayTargets)) DashboardDisplays = _displayTargets;
-        DashboardDisplay = selection is null ? null : DashboardDisplays.FirstOrDefault(target =>
-            target.Binding is not null && target.Binding == selection.Binding) ?? selection;
-        ShowDashboardDisplaySelector = DashboardDisplays.Count > 1;
+        bool multiDisplay = _displayTargets.Count > 1;
+        ShowDashboardDisplaySelector = multiDisplay;
+
+        if (!multiDisplay)
+        {
+            if (DashboardDisplays.Count != 0) DashboardDisplays = [];
+            if (DashboardDisplay is not null) DashboardDisplay = null;
+        }
+        else
+        {
+            if (!AreDisplayTargetListsEqual(DashboardDisplays, _displayTargets))
+                DashboardDisplays = _displayTargets;
+
+            var matched = selection is null ? null : DashboardDisplays.FirstOrDefault(target =>
+                target.Binding is not null && target.Binding == selection.Binding) ?? selection;
+            if (!AreDisplayTargetsEqual(DashboardDisplay, matched))
+                DashboardDisplay = matched;
+        }
         ShowDashboardAutoRefresh = selection?.IsInternal == true;
         CanPreviewDashboardRefreshRate = selection?.WriteBlock == DisplayWriteBlock.None;
         DashboardDisplayGpu = selection?.GpuName ?? "—";

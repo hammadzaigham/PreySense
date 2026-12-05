@@ -1,3 +1,8 @@
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using PreySense.Frontend.ViewModels;
 using PreySense.Helpers;
 
 namespace PreySense.Tests;
@@ -59,5 +64,123 @@ public sealed class DisplayTargetingBaselineTests
         string? knownPanel = null;
 
         Assert.IsNull(DisplayManager.SelectInternalSource([panel, unidentifiedClone], ref knownPanel));
+    }
+
+    private static DisplayTarget MakeTarget(string path, string name, bool isInternal, string gpu, int currentRate, params int[] rates) =>
+        new(new DisplayRouteBinding(path, 1, 1, isInternal ? @"\\.\DISPLAY1" : @"\\.\DISPLAY2", 1, isInternal ? 1u : 2u),
+            name, isInternal, gpu, isInternal, currentRate, new ReadOnlyCollection<int>(new List<int>(rates)), DisplayWriteBlock.None);
+
+    private static MainViewModel CreateViewModel()
+    {
+        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+        void Set(string field, object value) => typeof(MainViewModel).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(vm, value);
+        Set("_authoritativeSupportedRates", new List<int> { 240, 120, 60 });
+        Set("_authoritativeCurrentRate", 240);
+        Set("_dashboardDisplays", Array.Empty<DisplayTarget>());
+        Set("<AvailableRefreshRates>k__BackingField", new ObservableCollection<string>());
+        return vm;
+    }
+
+    [TestMethod]
+    public void StructurallyIdenticalSnapshotsPreserveCollectionAndSelectionInstances()
+    {
+        var vm = CreateViewModel();
+        vm.SetRefreshRateUiActive(true);
+
+        var snap1 = new[]
+        {
+            MakeTarget("internal-path", "Built-In Display", true, "Intel(R) Graphics", 240, 240, 120, 60),
+            MakeTarget("external-path", "LG UltraGear", false, "NVIDIA RTX 5070 Ti", 144, 144, 120, 60)
+        };
+        vm.ApplyDisplayTargetsSnapshot(snap1);
+
+        var initialCollection = vm.DashboardDisplays;
+        var initialSelection = vm.DashboardDisplay;
+        Assert.IsTrue(vm.ShowDashboardDisplaySelector);
+        Assert.IsNotNull(initialSelection);
+
+        int collectionChanges = 0;
+        int selectionChanges = 0;
+        vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(vm.DashboardDisplays)) collectionChanges++;
+            if (args.PropertyName == nameof(vm.DashboardDisplay)) selectionChanges++;
+        };
+
+        var snap2 = new[]
+        {
+            MakeTarget("internal-path", "Built-In Display", true, "Intel(R) Graphics", 240, 240, 120, 60),
+            MakeTarget("external-path", "LG UltraGear", false, "NVIDIA RTX 5070 Ti", 144, 144, 120, 60)
+        };
+        vm.ApplyDisplayTargetsSnapshot(snap2);
+
+        Assert.AreSame(initialCollection, vm.DashboardDisplays);
+        Assert.AreSame(initialSelection, vm.DashboardDisplay);
+        Assert.AreEqual(0, collectionChanges);
+        Assert.AreEqual(0, selectionChanges);
+    }
+
+    [TestMethod]
+    public void SingleDisplayOperationLeavesSelectorEmptyAndResolvesActiveTarget()
+    {
+        var vm = CreateViewModel();
+        vm.SetRefreshRateUiActive(true);
+
+        var single = new[] { MakeTarget("internal-path", "Built-In Display", true, "Intel(R) Graphics", 240, 240, 120, 60) };
+        vm.ApplyDisplayTargetsSnapshot(single);
+
+        Assert.IsFalse(vm.ShowDashboardDisplaySelector);
+        Assert.HasCount(0, vm.DashboardDisplays);
+        Assert.IsNull(vm.DashboardDisplay);
+        Assert.AreEqual("Intel(R) Graphics", vm.DashboardDisplayGpu);
+        Assert.IsNotNull(vm.ActiveDisplayTarget);
+        Assert.IsTrue(vm.ActiveDisplayTarget.IsInternal);
+    }
+
+    [TestMethod]
+    public void HiddenDashboardDefersSelectorUpdatesAndAppliesLatestOnReopen()
+    {
+        var vm = CreateViewModel();
+        vm.SetRefreshRateUiActive(true);
+
+        var multi = new[]
+        {
+            MakeTarget("internal-path", "Built-In Display", true, "Intel(R) Graphics", 240, 240, 120, 60),
+            MakeTarget("external-path", "LG UltraGear", false, "NVIDIA RTX 5070 Ti", 144, 144, 120, 60)
+        };
+        vm.ApplyDisplayTargetsSnapshot(multi);
+        Assert.HasCount(2, vm.DashboardDisplays);
+
+        int hiddenMutations = 0;
+        vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is nameof(vm.DashboardDisplays) or nameof(vm.DashboardDisplay) or nameof(vm.ShowDashboardDisplaySelector))
+                hiddenMutations++;
+        };
+
+        vm.SetRefreshRateUiActive(false);
+
+        var singleDuringGame = new[] { MakeTarget("internal-path", "Built-In Display", true, "NVIDIA RTX 5070 Ti", 240, 240, 120, 100) };
+        vm.ApplyDisplayTargetsSnapshot(singleDuringGame);
+        var returnedToIntel = new[]
+        {
+            MakeTarget("internal-path", "Built-In Display", true, "Intel(R) Graphics", 240, 240, 120, 60),
+            MakeTarget("external-path", "Dell Monitor", false, "NVIDIA RTX 5070 Ti", 120, 120, 60)
+        };
+        vm.ApplyDisplayTargetsSnapshot(returnedToIntel);
+
+        Assert.AreEqual(0, hiddenMutations);
+
+        vm.SetRefreshRateUiActive(true);
+        Assert.IsTrue(vm.ShowDashboardDisplaySelector);
+        Assert.AreEqual("Dell Monitor", vm.DashboardDisplays[1].Name);
+        Assert.AreEqual("Intel(R) Graphics", vm.DashboardDisplayGpu);
+
+        vm.SetRefreshRateUiActive(false);
+        vm.ApplyDisplayTargetsSnapshot(singleDuringGame);
+        vm.SetRefreshRateUiActive(true);
+        Assert.IsFalse(vm.ShowDashboardDisplaySelector);
+        Assert.HasCount(0, vm.DashboardDisplays);
+        Assert.IsNull(vm.DashboardDisplay);
     }
 }
