@@ -48,7 +48,7 @@ public partial class MainViewModel
         int revision = System.Threading.Volatile.Read(ref _mainWindowTelemetryRevision);
         System.Threading.Volatile.Write(ref _latestUiSnapshotRevision, revision);
         if (System.Threading.Interlocked.Exchange(ref _telemetryUiUpdateQueued, 1) != 0) return;
-        _dispatcher.BeginInvoke(() =>
+        _dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.Background, () =>
         {
             System.Threading.Interlocked.Exchange(ref _telemetryUiUpdateQueued, 0);
             if (System.Threading.Volatile.Read(ref _latestUiSnapshotRevision) == _mainWindowTelemetryRevision)

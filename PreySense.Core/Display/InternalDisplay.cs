@@ -81,6 +81,12 @@ public static partial class DisplayManager
         [DllImport("user32.dll", EntryPoint = "DisplayConfigGetDeviceInfo")]
         private static extern int DisplayConfigGetTargetBaseType(ref DisplayConfigTargetBaseType request);
 
+        public static string? TryGetCachedInternalDisplayGpuName()
+        {
+            lock (PrimaryGpuNameGate)
+                return _cachedPanelGpuName;
+        }
+
         public static string? GetInternalDisplayGpuName()
         {
             int revision;

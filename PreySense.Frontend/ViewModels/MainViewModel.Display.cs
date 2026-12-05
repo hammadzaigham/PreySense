@@ -63,9 +63,11 @@ namespace PreySense.Frontend.ViewModels
                 return true;
             if (Volatile.Read(ref _committedDisplaySnapshotGeneration) != Volatile.Read(ref _expectedDisplaySnapshotGeneration))
                 return true;
-            string? currentPanelGpu = PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName();
-            if (!string.IsNullOrEmpty(currentPanelGpu) &&
-                !string.Equals(_authoritativePanelGpu, currentPanelGpu, StringComparison.OrdinalIgnoreCase))
+            // Restrict UI-thread check to cached metadata; cache misses trigger background refresh.
+            string? cachedPanelGpu = PreySense.Helpers.DisplayManager.TryGetCachedInternalDisplayGpuName();
+            if (string.IsNullOrEmpty(cachedPanelGpu))
+                return true;
+            if (!string.Equals(_authoritativePanelGpu, cachedPanelGpu, StringComparison.OrdinalIgnoreCase))
                 return true;
             return false;
         }

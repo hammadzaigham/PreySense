@@ -30,8 +30,9 @@ namespace PreySense.Frontend
 
         public App()
         {
-            // Default WPF hardware-accelerated rendering. Manual DDS/iGPU switches still
-            // bracket ProcessRenderMode=SoftwareOnly around the transition only.
+            // SoftwareOnly avoids the ~109–202 ms/frame Intel D3D9Ex (igd9trinity32.dll) presentation
+            // stall observed under RenderMode.Default while preserving zero D3D9 GPU surface footprint.
+            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
             // Install before InitializeComponent/OnStartup can load resources or configuration.
             DispatcherUnhandledException += (_, args) =>
             {

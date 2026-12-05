@@ -15,6 +15,9 @@ namespace PreySense.Frontend.Services;
 /// </summary>
 public static class WindowSystemShadow
 {
+    private sealed record AppliedSurfaceState(IntPtr Hwnd, bool Glass, bool LightTheme, Color SolidBg, double DpiX, double DpiY);
+    private static readonly DependencyProperty AppliedSurfaceProperty = DependencyProperty.RegisterAttached(
+        "AppliedSurface", typeof(AppliedSurfaceState), typeof(WindowSystemShadow));
     private static readonly DependencyProperty PendingRefreshProperty = DependencyProperty.RegisterAttached(
         "PendingRefresh", typeof(DispatcherOperation), typeof(WindowSystemShadow));
     private static readonly DependencyProperty NativeHookProperty = DependencyProperty.RegisterAttached(
@@ -74,6 +77,7 @@ public static class WindowSystemShadow
     public static void RefreshTheme(Window window)
     {
         if (!GetEnable(window) || new WindowInteropHelper(window).Handle == IntPtr.Zero) return;
+        window.ClearValue(AppliedSurfaceProperty);
         // A visible theme change applies once, after WPF has updated its themed surface.
         if (ThemeManager.IsGlassTheme && window.IsVisible) QueueGlassRefresh(window);
         else { CancelRefresh(window); EnsureSurface(window); }
@@ -104,6 +108,7 @@ public static class WindowSystemShadow
         var window = (Window)sender!;
         CancelRefresh(window);
         DetachNativeHook(window);
+        window.ClearValue(AppliedSurfaceProperty);
         window.Loaded -= Window_Loaded;
         window.IsVisibleChanged -= Window_IsVisibleChanged;
         window.Closed -= Window_Closed;
@@ -151,6 +156,8 @@ public static class WindowSystemShadow
                     && (Marshal.PtrToStructure<WindowPosition>(lParam).Flags & SwpShowWindow) != 0;
             if (nativeShow || message is WmDwmCompositionChanged or WmThemeChanged or WmDpiChanged)
             {
+                if (message is WmDwmCompositionChanged or WmThemeChanged or WmDpiChanged)
+                    window.ClearValue(AppliedSurfaceProperty);
                 if (message == WmDpiChanged)
                     window.Dispatcher.InvokeAsync(() => ApplyWorkAreaBounds(window));
                 EnsureSurface(window);
@@ -222,10 +229,17 @@ public static class WindowSystemShadow
             return;
         if (HwndSource.FromHwnd(hwnd) is not { } source) return;
         AttachNativeHook(window, source);
+        Color solidBg = NativeWindowBackdrop.SolidBackground;
+        DpiScale dpi = VisualTreeHelper.GetDpi(window);
+        var nextState = new AppliedSurfaceState(hwnd, glass, ThemeManager.IsLightTheme, solidBg, dpi.DpiScaleX, dpi.DpiScaleY);
+        if (!glass && Equals(window.GetValue(AppliedSurfaceProperty), nextState) &&
+            source.CompositionTarget?.BackgroundColor == solidBg)
+            return;
         // Never ClearValue to SystemColors.WindowBrush (white): entrance opacity would flash it.
         window.SetCurrentValue(Window.BackgroundProperty, glass ? Brushes.Transparent : ResolveHostBackground());
         if (!NativeWindowBackdrop.Apply(source, glass))
-            window.SetCurrentValue(Window.BackgroundProperty, CreateSolidBrush(NativeWindowBackdrop.SolidBackground));
+            window.SetCurrentValue(Window.BackgroundProperty, CreateSolidBrush(solidBg));
+        window.SetValue(AppliedSurfaceProperty, nextState);
     }
 
     private static Brush ResolveHostBackground()
