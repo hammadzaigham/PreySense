@@ -229,6 +229,7 @@ namespace PreySense.Frontend.ViewModels
 
         private async Task InitializeHardwareDiscoveryAsync()
         {
+            int displayGeneration = System.Threading.Volatile.Read(ref _displayReadGeneration);
             var gpuTask = InitializeGpuCapabilitiesAsync();
             var refreshTask = Task.Run(() =>
             {
@@ -240,15 +241,18 @@ namespace PreySense.Frontend.ViewModels
                     refreshRate = _hw.GetDisplayRefreshRate();
                 }
                 catch { }
-                return (rates, refreshRate);
+                return (rates, refreshRate, targets: ReadDashboardDisplayTargets());
             });
             var refresh = await refreshTask.ConfigureAwait(false);
             if (!_disposed && !_dispatcher.HasShutdownStarted)
             {
                 await _dispatcher.InvokeAsync(() =>
                 {
-                    if (!_disposed)
+                    if (!_disposed && displayGeneration == System.Threading.Volatile.Read(ref _displayReadGeneration))
+                    {
+                        _displayTargets = refresh.targets;
                         ApplyRefreshRateOptions(refresh.rates, refresh.refreshRate);
+                    }
                 });
             }
             await gpuTask.ConfigureAwait(false);

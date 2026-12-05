@@ -255,11 +255,16 @@ public static class Strings
     public static string Discovery_Found_One => Get(nameof(Discovery_Found_One));
     public static string Discovery_No_Installed_Games => Get(nameof(Discovery_No_Installed_Games));
     public static string Display => Get(nameof(Display));
+    public static string Display_ChangeUnconfirmed => Get(nameof(Display_ChangeUnconfirmed));
+    public static string Display_IdentityUnavailable => Get(nameof(Display_IdentityUnavailable));
     public static string Display_KeepRefreshRate => Get(nameof(Display_KeepRefreshRate));
     public static string Display_Name => Get(nameof(Display_Name));
     public static string Display_Name_cannot_be_empty => Get(nameof(Display_Name_cannot_be_empty));
+    public static string Display_RatesUnavailable => Get(nameof(Display_RatesUnavailable));
     public static string Display_RefreshRateConfirmation => Get(nameof(Display_RefreshRateConfirmation));
+    public static string Display_RestoreSkipped => Get(nameof(Display_RestoreSkipped));
     public static string Display_RevertRefreshRate => Get(nameof(Display_RevertRefreshRate));
+    public static string Display_SharedSource => Get(nameof(Display_SharedSource));
     public static string Down => Get(nameof(Down));
     public static string Download => Get(nameof(Download));
     public static string Driver_Status => Get(nameof(Driver_Status));

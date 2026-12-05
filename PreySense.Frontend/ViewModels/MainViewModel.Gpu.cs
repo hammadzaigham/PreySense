@@ -421,7 +421,7 @@ namespace PreySense.Frontend.ViewModels
         {
             if (muxParam is string mode && mode == "igpu")
             {
-                await RevertRefreshRateAsync();
+                await RevertInternalRefreshRatePreviewAsync();
                 await ApplyIgpuOnlyAsync();
                 return;
             }
@@ -447,7 +447,7 @@ namespace PreySense.Frontend.ViewModels
                 return;
             }
 
-            await RevertRefreshRateAsync();
+            await RevertInternalRefreshRatePreviewAsync();
 
             if (IsBiosDiscreteGpuActive)
             {

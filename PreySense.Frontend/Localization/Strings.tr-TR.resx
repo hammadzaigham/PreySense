@@ -1971,4 +1971,9 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>Bu yenileme hızı korunsun mu? Önceki hız 15 saniye sonra geri yüklenir.</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Geri al</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Koru</value></data>
+  <data name="Display_SharedSource" xml:space="preserve"><value>Paylaşılan ekran kaynağında yenileme hızı değiştirilemez.</value></data>
+  <data name="Display_IdentityUnavailable" xml:space="preserve"><value>Bu monitör güvenilir biçimde tanımlanamadı.</value></data>
+  <data name="Display_RatesUnavailable" xml:space="preserve"><value>Etkin ekran için yenileme hızları kullanılamıyor.</value></data>
+  <data name="Display_ChangeUnconfirmed" xml:space="preserve"><value>Yenileme hızı değişikliği doğrulanamadı.</value></data>
+  <data name="Display_RestoreSkipped" xml:space="preserve"><value>Önceki yenileme hızı geri yüklenemedi.</value></data>
 </root>

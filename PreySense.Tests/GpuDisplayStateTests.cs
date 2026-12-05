@@ -283,6 +283,7 @@ public class GpuDisplayStateTests
     {
         var hardware = new ReorderedDisplayReads();
         var vm = CreateDdsViewModel(hardware);
+        vm.SetRefreshRateUiActive(true);
         var first = vm.RefreshDisplayAndDdsStateAsync();
         try
         {

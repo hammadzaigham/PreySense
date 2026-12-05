@@ -1971,4 +1971,9 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>¿Mantener esta frecuencia de actualización? Se restaurará la anterior después de 15 segundos.</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Revertir</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Mantener</value></data>
+  <data name="Display_SharedSource" xml:space="preserve"><value>No se puede cambiar la frecuencia de actualización en una fuente de pantalla compartida.</value></data>
+  <data name="Display_IdentityUnavailable" xml:space="preserve"><value>No se pudo identificar este monitor con seguridad.</value></data>
+  <data name="Display_RatesUnavailable" xml:space="preserve"><value>Las frecuencias de actualización no están disponibles para la pantalla activa.</value></data>
+  <data name="Display_ChangeUnconfirmed" xml:space="preserve"><value>No se pudo confirmar el cambio de frecuencia de actualización.</value></data>
+  <data name="Display_RestoreSkipped" xml:space="preserve"><value>No se pudo restaurar la frecuencia de actualización anterior.</value></data>
 </root>

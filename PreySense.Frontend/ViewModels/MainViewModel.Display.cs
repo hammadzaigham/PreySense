@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
+using PreySense.Helpers;
 using CommunityToolkit.Mvvm.Input;
 using PreySense.Gpu;
 
@@ -36,7 +37,7 @@ namespace PreySense.Frontend.ViewModels
         private System.Collections.Generic.List<int> _authoritativeSupportedRates = new();
         private int _authoritativeCurrentRate;
 
-        private sealed record RefreshRatePreview(int Previous, int Applied);
+        private sealed record RefreshRatePreview(int Previous, int Applied, DisplayRouteBinding? Target = null, bool External = false);
 
         /// <summary>Enables ComboBox-bound refresh-rate presentation while the Dashboard is visible.</summary>
         internal void SetRefreshRateUiActive(bool active)
@@ -233,7 +234,7 @@ namespace PreySense.Frontend.ViewModels
                     AppLogger.Error($"Display refresh rate read failed: {ex.Message}");
                 }
 
-                return (biosDiscrete, dds, nvidiaDisabled, supportedRates, currentRate, deferred);
+                return (biosDiscrete, dds, nvidiaDisabled, supportedRates, currentRate, deferred, targets: ReadDashboardDisplayTargets());
             });
 
             if (_disposed || ShouldDeferDisplayRefresh() ||
@@ -244,7 +245,7 @@ namespace PreySense.Frontend.ViewModels
             if (result.deferred)
                 TriggerDisplayStateRefresh(delayMs: 1000);
 
-            var displayResult = (result.biosDiscrete, result.dds, result.nvidiaDisabled, result.supportedRates, result.currentRate);
+            var displayResult = (result.biosDiscrete, result.dds, result.nvidiaDisabled, result.supportedRates, result.currentRate, result.targets);
             if (_dispatcher == null || _dispatcher.CheckAccess())
             {
                 ApplyDisplayAndDdsState(displayResult, revision, readGeneration);
@@ -256,7 +257,8 @@ namespace PreySense.Frontend.ViewModels
         }
 
         private void ApplyDisplayAndDdsState(
-            (bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled, System.Collections.Generic.List<int>? supportedRates, int currentRate) result,
+            (bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled, System.Collections.Generic.List<int>? supportedRates,
+                int currentRate, System.Collections.Generic.IReadOnlyList<DisplayTarget>? targets) result,
             int revision, int readGeneration)
         {
             if (_disposed || ShouldDeferDisplayRefresh() ||
@@ -265,6 +267,7 @@ namespace PreySense.Frontend.ViewModels
                 return;
 
             ApplyGpuDisplayState(result.biosDiscrete, result.dds, result.nvidiaDisabled);
+            _displayTargets = result.targets;
 
             ApplyRefreshRateOptions(result.supportedRates, result.currentRate);
         }
@@ -328,10 +331,15 @@ namespace PreySense.Frontend.ViewModels
         }
 
         /// <summary>Pushes the authoritative rate snapshot into ComboBox-bound properties. Never writes display hardware.</summary>
-        private void SyncRefreshRateUiFromAuthoritative()
+        private void SyncRefreshRateUiFromAuthoritative() => SyncRefreshRateUiFromAuthoritative(ResolveDashboardDisplay());
+
+        private void SyncRefreshRateUiFromAuthoritative(DisplayTarget? target)
         {
             _authoritativeSupportedRates ??= new System.Collections.Generic.List<int>();
-            string[] nextRates = _authoritativeSupportedRates.Select(static r => $"{r} Hz").ToArray();
+            SyncDashboardDisplayTargets(target);
+            var rates = _displayTargets is null ? _authoritativeSupportedRates : target?.CompatibleRates ?? [];
+            int current = _displayTargets is null ? _authoritativeCurrentRate : target?.CurrentRate ?? 0;
+            string[] nextRates = rates.OrderByDescending(static r => r).Select(static r => $"{r} Hz").ToArray();
             bool optionsChanged = !AvailableRefreshRates.SequenceEqual(nextRates);
             if (optionsChanged)
             {
@@ -340,7 +348,7 @@ namespace PreySense.Frontend.ViewModels
                     AvailableRefreshRates.Add(rate);
             }
 
-            string selection = _authoritativeCurrentRate > 0 ? $"{_authoritativeCurrentRate} Hz" : "—";
+            string selection = current > 0 ? $"{current} Hz" : "—";
             bool selectionUnchanged = SelectedRefreshRateOption == selection;
             SelectedRefreshRateOption = selection;
             // Clearing ItemsSource also clears the ComboBox selection, even when the
@@ -393,6 +401,7 @@ namespace PreySense.Frontend.ViewModels
 
         private async Task ApplyRefreshRateAsync(object? hzParam, TimeSpan? previewTimeout)
         {
+            var manualTarget = previewTimeout.HasValue ? DashboardDisplay : null;
             int hz = hzParam switch
             {
                 int i => i,
@@ -403,7 +412,15 @@ namespace PreySense.Frontend.ViewModels
             try
             {
                 using var hardwareLease = await PreySense.Core.Services.HardwareOperationGate.EnterDisplaySwitchAsync();
-                if (_disposed || _refreshRateStopping || HasPendingRefreshRate || Volatile.Read(ref _gpuSwitchInProgress) != 0) return;
+                if (_disposed || _refreshRateStopping ||
+                    (HasPendingRefreshRate && (previewTimeout.HasValue || _refreshRatePreview?.External != true)) ||
+                    Volatile.Read(ref _gpuSwitchInProgress) != 0) return;
+                if (previewTimeout is { } manualTimeout && _hw is PreySense.Frontend.Services.ProductionHardwareService)
+                {
+                    if (manualTarget is not null)
+                        await PreviewBoundRefreshRateAsync(manualTarget, hz, manualTimeout);
+                    return;
+                }
                 var result = await Task.Run(() =>
                 {
                     int previous = _hw.GetDisplayRefreshRate();
@@ -454,6 +471,9 @@ namespace PreySense.Frontend.ViewModels
         [RelayCommand]
         internal Task RevertRefreshRateAsync() => RevertRefreshRateAsync(_refreshRatePreview);
 
+        private Task RevertInternalRefreshRatePreviewAsync() =>
+            _refreshRatePreview?.External == true ? Task.CompletedTask : RevertRefreshRateAsync();
+
         internal async Task PrepareRefreshRateShutdownAsync()
         {
             _refreshRateStopping = true;
@@ -469,6 +489,21 @@ namespace PreySense.Frontend.ViewModels
                 using var lease = await PreySense.Core.Services.HardwareOperationGate.EnterDisplaySwitchAsync();
                 if (_disposed || !ReferenceEquals(preview, _refreshRatePreview)) return;
                 _refreshRatePreview = null;
+                if (preview.Target is { } target)
+                {
+                    int actual = await Task.Run(() =>
+                    {
+                        DisplayManager.SetBoundDisplayRate(target, preview.Previous, preview.Applied);
+                        return DisplayManager.ReadBoundDisplayRate(target);
+                    });
+                    if (!_disposed)
+                    {
+                        UpdateBoundRate(target, actual);
+                        if (actual != preview.Previous)
+                            DiagnosticMessage = PreySense.Frontend.Services.LocalizationService.Get("Display_RestoreSkipped");
+                    }
+                    return;
+                }
                 var result = await Task.Run(() =>
                 {
                     int rate = _hw.GetDisplayRefreshRate();
@@ -514,7 +549,7 @@ namespace PreySense.Frontend.ViewModels
 
         private async Task ApplyAutoRefreshAsync(bool onExternalPower)
         {
-            await RevertRefreshRateAsync();
+            await RevertInternalRefreshRatePreviewAsync();
             if (!IsAutoRefreshRateEnabled || _disposed) return;
 
             // Use authoritative backend rates — never a potentially deferred ComboBox collection.

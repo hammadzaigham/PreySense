@@ -1971,4 +1971,9 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>Conserver cette fréquence de rafraîchissement ? La fréquence précédente sera rétablie après 15 secondes.</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Rétablir</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Conserver</value></data>
+  <data name="Display_SharedSource" xml:space="preserve"><value>La fréquence de rafraîchissement ne peut pas être modifiée sur une source partagée.</value></data>
+  <data name="Display_IdentityUnavailable" xml:space="preserve"><value>Ce moniteur n’a pas pu être identifié de manière fiable.</value></data>
+  <data name="Display_RatesUnavailable" xml:space="preserve"><value>Les fréquences de rafraîchissement sont indisponibles pour l’écran actif.</value></data>
+  <data name="Display_ChangeUnconfirmed" xml:space="preserve"><value>Le changement de fréquence de rafraîchissement n’a pas pu être confirmé.</value></data>
+  <data name="Display_RestoreSkipped" xml:space="preserve"><value>La fréquence de rafraîchissement précédente n’a pas pu être rétablie.</value></data>
 </root>

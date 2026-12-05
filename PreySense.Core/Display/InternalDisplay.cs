@@ -102,16 +102,31 @@ public static partial class DisplayManager
         {
             string? source = GetBuiltInPanelDeviceName();
             if (source is null) return null;
+            return ReadDisplaySource(source).Name;
+        }
+
+        private static (string? Name, bool Primary) ReadDisplaySource(string source)
+        {
             for (uint index = 0; ; index++)
             {
                 var device = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
-                if (!EnumDisplayDevices(null, index, ref device, 0)) return null;
+                if (!EnumDisplayDevices(null, index, ref device, 0)) return default;
                 if (string.Equals(device.DeviceName, source, StringComparison.OrdinalIgnoreCase))
-                    return device.DeviceString?.Trim();
+                    return (device.DeviceString?.Trim(), (device.StateFlags & 4) != 0);
             }
         }
 
-        internal readonly record struct PanelRoute(string? Source, uint Technology, uint BaseTechnology, string? DevicePath);
+        internal readonly record struct PanelRoute(string? Source, uint Technology, uint BaseTechnology, string? DevicePath)
+        {
+            public string? FriendlyName { get; init; }
+            public ulong SourceAdapter { get; init; }
+            public uint SourceId { get; init; }
+            public ulong TargetAdapter { get; init; }
+            public uint TargetId { get; init; }
+            public bool TargetAvailable { get; init; }
+        }
+
+        private static ulong AdapterKey(Luid adapter) => ((ulong)(uint)adapter.HighPart << 32) | adapter.LowPart;
 
         internal static string? SelectInternalSource(IReadOnlyList<PanelRoute> routes, ref string? knownPanelPath)
         {
@@ -136,8 +151,10 @@ public static partial class DisplayManager
         private static bool IsEmbedded(uint technology) => technology is 0x80000000u or 6u or 11u or 13u;
 
         private static string? GetBuiltInPanelDeviceName()
+            => GetBuiltInPanelDeviceName(ReadPanelRoutes());
+
+        private static string? GetBuiltInPanelDeviceName(IReadOnlyList<PanelRoute> active)
         {
-            var active = ReadPanelRoutes();
             string? direct = SelectInternalSource(active, ref _builtInPanelPath);
             if (direct is not null || active.Any(IsEmbeddedRoute) || !active.Any(route => route.Technology == ExternalDisplayPort))
                 return direct;
@@ -241,8 +258,17 @@ public static partial class DisplayManager
                     };
                     uint baseTechnology = technology == ExternalDisplayPort &&
                         DisplayConfigGetTargetBaseType(ref baseType) == ErrorSuccess ? baseType.OutputTechnology : technology;
+                    bool targetNamed = DisplayConfigGetTargetName(ref target) == ErrorSuccess;
                     routes[i] = new PanelRoute(source.ViewGdiDeviceName, technology, baseTechnology,
-                        DisplayConfigGetTargetName(ref target) == ErrorSuccess ? target.MonitorDevicePath : null);
+                        targetNamed ? target.MonitorDevicePath : null)
+                    {
+                        FriendlyName = targetNamed ? target.MonitorFriendlyDeviceName : null,
+                        SourceAdapter = AdapterKey(path.SourceInfo.AdapterId),
+                        SourceId = path.SourceInfo.Id,
+                        TargetAdapter = AdapterKey(path.TargetInfo.AdapterId),
+                        TargetId = path.TargetInfo.Id,
+                        TargetAvailable = path.TargetInfo.TargetAvailable != 0
+                    };
                 }
                 return routes;
             }

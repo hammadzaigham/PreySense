@@ -1971,4 +1971,9 @@
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>保留此刷新率吗？15 秒后将恢复先前的刷新率。</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>还原</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>保留</value></data>
+  <data name="Display_SharedSource" xml:space="preserve"><value>共享显示源无法更改刷新率。</value></data>
+  <data name="Display_IdentityUnavailable" xml:space="preserve"><value>无法可靠识别此显示器。</value></data>
+  <data name="Display_RatesUnavailable" xml:space="preserve"><value>无法获取当前显示器的刷新率。</value></data>
+  <data name="Display_ChangeUnconfirmed" xml:space="preserve"><value>无法确认刷新率更改。</value></data>
+  <data name="Display_RestoreSkipped" xml:space="preserve"><value>无法恢复之前的刷新率。</value></data>
 </root>

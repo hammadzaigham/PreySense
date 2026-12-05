@@ -137,10 +137,13 @@ namespace PreySense.Helpers
         }
 
         public static bool SetRefreshRate(int hz)
+            => SetRefreshRateForSource(GetBuiltInPanelDeviceName(), hz, source =>
+                string.Equals(source, GetBuiltInPanelDeviceName(), StringComparison.OrdinalIgnoreCase));
+
+        private static bool SetRefreshRateForSource(string? devName, int hz, Func<string, bool> validateSource)
         {
             try
             {
-                string? devName = GetBuiltInPanelDeviceName();
                 if (devName is null) return false;
                 DEVMODE currentDm = new();
                 currentDm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODE));
@@ -171,7 +174,7 @@ namespace PreySense.Helpers
                 if (!found)
                     return false;
 
-                if (!string.Equals(devName, GetBuiltInPanelDeviceName(), StringComparison.OrdinalIgnoreCase))
+                if (!validateSource(devName))
                     return false;
 
                 const int displayFrequencyField = 0x00400000;

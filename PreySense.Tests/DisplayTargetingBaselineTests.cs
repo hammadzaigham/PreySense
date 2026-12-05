@@ -6,6 +6,26 @@ namespace PreySense.Tests;
 public sealed class DisplayTargetingBaselineTests
 {
     [TestMethod]
+    public void ExplicitBindingRejectsDisconnectedReassignedAndSharedRoutes()
+    {
+        var external = new DisplayManager.PanelRoute(@"\\.\DISPLAY2", 10, 10, "external")
+        {
+            SourceAdapter = 17, SourceId = 2, TargetAdapter = 17, TargetId = 8, TargetAvailable = true
+        };
+        var binding = new DisplayRouteBinding("external", 17, 2, @"\\.\DISPLAY2", 17, 8);
+
+        Assert.IsTrue(DisplayManager.IsExclusiveBinding([external], binding));
+        Assert.IsFalse(DisplayManager.IsExclusiveBinding([], binding));
+        Assert.IsFalse(DisplayManager.IsExclusiveBinding([external with { DevicePath = "replacement" }], binding));
+        Assert.IsFalse(DisplayManager.IsExclusiveBinding([external with { Source = @"\\.\DISPLAY1" }], binding));
+        Assert.IsFalse(DisplayManager.IsExclusiveBinding([external with { TargetAvailable = false }], binding));
+        Assert.IsFalse(DisplayManager.IsExclusiveBinding([external, external with
+        {
+            Source = @"\\.\DISPLAY3", DevicePath = null, TargetId = 9
+        }], binding));
+    }
+
+    [TestMethod]
     [DataRow(false)]
     [DataRow(true)]
     public void InternalPolicySelectsPanelRegardlessOfActivePathOrder(bool externalFirst)

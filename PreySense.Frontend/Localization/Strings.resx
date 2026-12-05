@@ -1967,4 +1967,9 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>Keep this refresh rate? The previous rate will return after 15 seconds.</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Revert</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Keep</value></data>
+  <data name="Display_SharedSource" xml:space="preserve"><value>Refresh rate changes are unavailable on a shared display source.</value></data>
+  <data name="Display_IdentityUnavailable" xml:space="preserve"><value>This monitor could not be identified reliably.</value></data>
+  <data name="Display_RatesUnavailable" xml:space="preserve"><value>Refresh rates are unavailable for the active display.</value></data>
+  <data name="Display_ChangeUnconfirmed" xml:space="preserve"><value>The refresh rate change could not be confirmed.</value></data>
+  <data name="Display_RestoreSkipped" xml:space="preserve"><value>The previous refresh rate could not be restored.</value></data>
 </root>

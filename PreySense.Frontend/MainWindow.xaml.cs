@@ -26,6 +26,10 @@ namespace PreySense.Frontend
         private ForegroundWindowEvents? _windowActivityEvents;
         private System.Windows.Interop.HwndSource? _hwndSource;
         private bool _sessionResourcesDisposed;
+        private PreySense.Helpers.DisplayTarget? _refreshDropDownTarget;
+
+        private void RefreshRateDropDownOpened(object sender, EventArgs e) =>
+            _refreshDropDownTarget = (DataContext as MainViewModel)?.DashboardDisplay;
 
         private void RefreshRatePreviewKeyDown(object sender, KeyEventArgs e)
         {
@@ -39,6 +43,8 @@ namespace PreySense.Frontend
         private async void RefreshRateDropDownClosed(object sender, EventArgs e)
         {
             var combo = (ComboBox)sender;
+            var originalTarget = _refreshDropDownTarget;
+            _refreshDropDownTarget = null;
             // WPF commits the highlighted keyboard item after closing the popup.
             string? rate = await Dispatcher.InvokeAsync(() =>
             {
@@ -46,8 +52,17 @@ namespace PreySense.Frontend
                 combo.GetBindingExpression(ComboBox.SelectedItemProperty)?.UpdateTarget();
                 return selected;
             });
-            if (!_isExplicitExit && rate is not null && DataContext is MainViewModel vm && rate != vm.SelectedRefreshRateOption)
+            if (!_isExplicitExit && rate is not null && DataContext is MainViewModel vm &&
+                ReferenceEquals(originalTarget, vm.DashboardDisplay) && rate != vm.SelectedRefreshRateOption)
                 await vm.PreviewRefreshRateAsync(rate);
+        }
+
+        private async void DashboardDisplayDropDownClosed(object sender, EventArgs e)
+        {
+            var combo = (ComboBox)sender;
+            var selected = await Dispatcher.InvokeAsync(() => combo.SelectedItem as PreySense.Helpers.DisplayTarget);
+            if (!_isExplicitExit && DataContext is MainViewModel vm)
+                vm.SelectDashboardDisplay(selected);
         }
 
         private void RefreshRateConfirmationVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)

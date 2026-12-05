@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using PreySense.Core.Services;
 using PreySense.Frontend.ViewModels;
+using PreySense.Helpers;
 
 namespace PreySense.Tests;
 
@@ -19,6 +20,7 @@ public class RefreshRateReadbackTests
         Set("_authoritativeCurrentRate", 240);
         Set("_authoritativeSupportedRates", new List<int> { 240, 120, 60 });
         Set("_refreshRateUiActive", true);
+        Set("_dashboardDisplays", Array.Empty<DisplayTarget>());
         Set("<AvailableRefreshRates>k__BackingField", new ObservableCollection<string> { "240 Hz", "120 Hz", "60 Hz" });
         return vm;
     }
@@ -179,6 +181,41 @@ public class RefreshRateReadbackTests
         vm.SetRefreshRateUiActive(true);
         CollectionAssert.AreEqual(new[] { "240 Hz", "120 Hz", "100 Hz" }, vm.AvailableRefreshRates.ToArray());
         Assert.AreEqual("240 Hz", vm.SelectedRefreshRateOption);
+    }
+
+    [TestMethod]
+    public async Task ExternalSelectionFlushesOnlyWhileVisibleAndAutoStillUsesInternalRates()
+    {
+        var hardware = new DisplayHardware { Rate = 60 };
+        var vm = Create(hardware);
+        var panel = new DisplayTarget(new("panel", 17, 1, "DISPLAY1", 17, 1), "Panel",
+            true, "Intel", false, 60, [60, 240], DisplayWriteBlock.None);
+        var external = new DisplayTarget(new("external", 17, 2, "DISPLAY2", 17, 2), "Monitor",
+            false, "Intel", true, 120, [120, 144], DisplayWriteBlock.None);
+        var targets = typeof(MainViewModel).GetField("_displayTargets", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var apply = typeof(MainViewModel).GetMethod("ApplyRefreshRateOptions", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+        vm.SetRefreshRateUiActive(false);
+        targets.SetValue(vm, new[] { external, panel });
+        apply.Invoke(vm, [new List<int> { 60, 240 }, 60]);
+        Assert.HasCount(0, vm.DashboardDisplays);
+        vm.SetRefreshRateUiActive(true);
+        Assert.AreSame(panel, vm.DashboardDisplay);
+        vm.SelectDashboardDisplay(external);
+        Assert.IsFalse(vm.ShowDashboardAutoRefresh);
+        CollectionAssert.AreEqual(new[] { "144 Hz", "120 Hz" }, vm.AvailableRefreshRates.ToArray());
+
+        var previewField = typeof(MainViewModel).GetField("_refreshRatePreview", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var preview = Activator.CreateInstance(previewField.FieldType, [120, 144, external.Binding, true]);
+        previewField.SetValue(vm, preview);
+        vm.HasPendingRefreshRate = true;
+        typeof(MainViewModel).GetField("_isAutoRefreshRateEnabled", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, true);
+        await (Task)typeof(MainViewModel).GetMethod("ApplyAutoRefreshAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(vm, [true])!;
+        CollectionAssert.AreEqual(new[] { 240 }, hardware.Requests);
+        Assert.AreEqual("120 Hz", vm.SelectedRefreshRateOption);
+        Assert.AreSame(preview, previewField.GetValue(vm));
     }
 
     [TestMethod]
