@@ -229,6 +229,7 @@ namespace PreySense.Frontend.ViewModels
 
         private async Task InitializeHardwareDiscoveryAsync()
         {
+            int expectedSnapshotGen = System.Threading.Volatile.Read(ref _expectedDisplaySnapshotGeneration);
             int displayGeneration = System.Threading.Volatile.Read(ref _displayReadGeneration);
             var gpuTask = InitializeGpuCapabilitiesAsync();
             var refreshTask = Task.Run(() =>
@@ -241,7 +242,10 @@ namespace PreySense.Frontend.ViewModels
                     refreshRate = _hw.GetDisplayRefreshRate();
                 }
                 catch { }
-                return (rates, refreshRate, targets: ReadDashboardDisplayTargets());
+                string? panelGpu = _hw is PreySense.Frontend.Services.ProductionHardwareService
+                    ? PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName()
+                    : null;
+                return (rates, refreshRate, targets: ReadDashboardDisplayTargets(), panelGpu);
             });
             var refresh = await refreshTask.ConfigureAwait(false);
             if (!_disposed && !_dispatcher.HasShutdownStarted)
@@ -251,6 +255,8 @@ namespace PreySense.Frontend.ViewModels
                     if (!_disposed && displayGeneration == System.Threading.Volatile.Read(ref _displayReadGeneration))
                     {
                         _displayTargets = refresh.targets;
+                        _authoritativePanelGpu = refresh.panelGpu;
+                        System.Threading.Volatile.Write(ref _committedDisplaySnapshotGeneration, expectedSnapshotGen);
                         ApplyRefreshRateOptions(refresh.rates, refresh.refreshRate);
                     }
                 });

@@ -39,6 +39,10 @@ namespace PreySense.Frontend.ViewModels
 
         private sealed record RefreshRatePreview(int Previous, int Applied, DisplayRouteBinding? Target = null, bool External = false);
 
+        private int _expectedDisplaySnapshotGeneration;
+        private int _committedDisplaySnapshotGeneration;
+        private string? _authoritativePanelGpu;
+
         /// <summary>Enables ComboBox-bound refresh-rate presentation while the Dashboard is visible.</summary>
         internal void SetRefreshRateUiActive(bool active)
         {
@@ -48,10 +52,22 @@ namespace PreySense.Frontend.ViewModels
             if (active)
             {
                 FlushDeferredRefreshRateUi();
-                if (_hw is PreySense.Frontend.Services.ProductionHardwareService &&
-                    (_authoritativeCurrentRate <= 1 || _authoritativeSupportedRates.Count == 0))
-                    TriggerDisplayStateRefresh(50);
+                if (_hw is PreySense.Frontend.Services.ProductionHardwareService && IsAuthoritativeDisplaySnapshotStale())
+                    _ = RefreshWindowsDisplayStateAsync();
             }
+        }
+
+        private bool IsAuthoritativeDisplaySnapshotStale()
+        {
+            if (_authoritativeCurrentRate <= 1 || _authoritativeSupportedRates.Count == 0)
+                return true;
+            if (Volatile.Read(ref _committedDisplaySnapshotGeneration) != Volatile.Read(ref _expectedDisplaySnapshotGeneration))
+                return true;
+            string? currentPanelGpu = PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName();
+            if (!string.IsNullOrEmpty(currentPanelGpu) &&
+                !string.Equals(_authoritativePanelGpu, currentPanelGpu, StringComparison.OrdinalIgnoreCase))
+                return true;
+            return false;
         }
 
         private void FlushDeferredRefreshRateUi()
@@ -133,6 +149,7 @@ namespace PreySense.Frontend.ViewModels
         private void OnDisplaySettingsChanged(object? sender, EventArgs e)
         {
             if (_disposed) return;
+            Interlocked.Increment(ref _expectedDisplaySnapshotGeneration);
             PreySense.Helpers.DisplayManager.InvalidatePrimaryDisplayGpuNameCache();
             TriggerDisplayStateRefresh();
         }
@@ -191,6 +208,7 @@ namespace PreySense.Frontend.ViewModels
             if (_disposed) return;
             int revision = Volatile.Read(ref _gpuDisplayRevision);
             if (ShouldDeferDisplayRefresh()) return;
+            int expectedSnapshotGen = Volatile.Read(ref _expectedDisplaySnapshotGeneration);
             int readGeneration = Interlocked.Increment(ref _displayReadGeneration);
             bool awaitingReturn = _hw is PreySense.Frontend.Services.ProductionHardwareService &&
                                   Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0;
@@ -239,7 +257,10 @@ namespace PreySense.Frontend.ViewModels
                     AppLogger.Error($"Display refresh rate read failed: {ex.Message}");
                 }
 
-                return (biosDiscrete, dds, nvidiaDisabled, supportedRates, currentRate, deferred, targets: ReadDashboardDisplayTargets());
+                string? panelGpu = _hw is PreySense.Frontend.Services.ProductionHardwareService
+                    ? PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName()
+                    : null;
+                return (biosDiscrete, dds, nvidiaDisabled, supportedRates, currentRate, deferred, targets: ReadDashboardDisplayTargets(), panelGpu);
             });
 
             if (_disposed || ShouldDeferDisplayRefresh() ||
@@ -250,21 +271,67 @@ namespace PreySense.Frontend.ViewModels
             if (result.deferred)
                 TriggerDisplayStateRefresh(delayMs: 1000);
 
-            var displayResult = (result.biosDiscrete, result.dds, result.nvidiaDisabled, result.supportedRates, result.currentRate, result.targets);
+            var displayResult = (result.biosDiscrete, result.dds, result.nvidiaDisabled, result.supportedRates, result.currentRate, result.targets, result.panelGpu);
             if (_dispatcher == null || _dispatcher.CheckAccess())
             {
-                ApplyDisplayAndDdsState(displayResult, revision, readGeneration);
+                ApplyDisplayAndDdsState(displayResult, revision, readGeneration, expectedSnapshotGen);
             }
             else
             {
-                await _dispatcher.InvokeAsync(() => ApplyDisplayAndDdsState(displayResult, revision, readGeneration));
+                await _dispatcher.InvokeAsync(() => ApplyDisplayAndDdsState(displayResult, revision, readGeneration, expectedSnapshotGen));
             }
+        }
+
+        private async Task RefreshWindowsDisplayStateAsync()
+        {
+            if (_disposed || Volatile.Read(ref _gpuSwitchInProgress) != 0) return;
+            int revision = Volatile.Read(ref _gpuDisplayRevision);
+            int expectedSnapshotGen = Volatile.Read(ref _expectedDisplaySnapshotGeneration);
+            int readGeneration = Interlocked.Increment(ref _displayReadGeneration);
+
+            var result = await Task.Run(() =>
+            {
+                System.Collections.Generic.List<int>? supportedRates = null;
+                int currentRate = 0;
+                try
+                {
+                    (supportedRates, currentRate) = ReadRefreshRateOptionsWithRetry();
+                }
+                catch (Exception ex)
+                {
+                    AppLogger.Error($"Lightweight display refresh rate read failed: {ex.Message}");
+                }
+                string? panelGpu = PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName();
+                return (supportedRates, currentRate, targets: ReadDashboardDisplayTargets(), panelGpu);
+            });
+
+            if (_disposed || Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
+                revision != Volatile.Read(ref _gpuDisplayRevision) ||
+                readGeneration != Volatile.Read(ref _displayReadGeneration))
+                return;
+
+            void Apply()
+            {
+                if (_disposed || Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
+                    revision != Volatile.Read(ref _gpuDisplayRevision) ||
+                    readGeneration != Volatile.Read(ref _displayReadGeneration))
+                    return;
+                _displayTargets = result.targets;
+                _authoritativePanelGpu = result.panelGpu;
+                Volatile.Write(ref _committedDisplaySnapshotGeneration, expectedSnapshotGen);
+                ApplyRefreshRateOptions(result.supportedRates, result.currentRate);
+            }
+
+            if (_dispatcher == null || _dispatcher.CheckAccess())
+                Apply();
+            else
+                await _dispatcher.InvokeAsync(Apply);
         }
 
         private void ApplyDisplayAndDdsState(
             (bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled, System.Collections.Generic.List<int>? supportedRates,
-                int currentRate, System.Collections.Generic.IReadOnlyList<DisplayTarget>? targets) result,
-            int revision, int readGeneration)
+                int currentRate, System.Collections.Generic.IReadOnlyList<DisplayTarget>? targets, string? panelGpu) result,
+            int revision, int readGeneration, int expectedSnapshotGen)
         {
             if (_disposed || ShouldDeferDisplayRefresh() ||
                 revision != Volatile.Read(ref _gpuDisplayRevision) ||
@@ -273,6 +340,8 @@ namespace PreySense.Frontend.ViewModels
 
             ApplyGpuDisplayState(result.biosDiscrete, result.dds, result.nvidiaDisabled);
             _displayTargets = result.targets;
+            _authoritativePanelGpu = result.panelGpu;
+            Volatile.Write(ref _committedDisplaySnapshotGeneration, expectedSnapshotGen);
 
             ApplyRefreshRateOptions(result.supportedRates, result.currentRate);
         }
