@@ -467,6 +467,29 @@ namespace PreySense.Frontend.ViewModels
             return (rates, current);
         }
 
+        private (System.Collections.Generic.List<int> Rates, int Current, System.Collections.Generic.IReadOnlyList<DisplayTarget>? Targets, string? PanelGpu, int ExpectedSnapshotGen)
+            ReadPostSwitchDisplaySnapshot(bool applyAutoOrPrevious = false, int previousRate = 0, bool autoRefresh = false, bool onAc = false)
+        {
+            int expectedSnapshotGen = Volatile.Read(ref _expectedDisplaySnapshotGeneration);
+            PreySense.Helpers.DisplayManager.InvalidatePrimaryDisplayGpuNameCache();
+            var (rates, current) = applyAutoOrPrevious
+                ? ReadRefreshAfterDdsSwitch(previousRate, autoRefresh, onAc)
+                : ReadRefreshRateOptionsWithRetry();
+            string? panelGpu = _hw is PreySense.Frontend.Services.ProductionHardwareService
+                ? PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName()
+                : null;
+            return (rates, current, ReadDashboardDisplayTargets(), panelGpu, expectedSnapshotGen);
+        }
+
+        private void ApplyPostSwitchDisplaySnapshot(
+            (System.Collections.Generic.List<int> Rates, int Current, System.Collections.Generic.IReadOnlyList<DisplayTarget>? Targets, string? PanelGpu, int ExpectedSnapshotGen) snapshot)
+        {
+            _displayTargets = snapshot.Targets;
+            _authoritativePanelGpu = snapshot.PanelGpu;
+            Volatile.Write(ref _committedDisplaySnapshotGeneration, snapshot.ExpectedSnapshotGen);
+            ApplyRefreshRateOptions(snapshot.Rates, snapshot.Current);
+        }
+
         [RelayCommand]
         public Task SetRefreshRateAsync(object? hzParam) => ApplyRefreshRateAsync(hzParam, null);
 

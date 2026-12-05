@@ -557,8 +557,8 @@ namespace PreySense.Frontend.ViewModels
                 if (restoringNvidia)
                 {
                     await RefreshGpuAdapterAfterRestoreAsync();
-                    var display = await Task.Run(ReadRefreshRateOptionsWithRetry);
-                    ApplyRefreshRateOptions(display.Item1, display.Item2);
+                    var display = await Task.Run(() => ReadPostSwitchDisplaySnapshot());
+                    ApplyPostSwitchDisplaySnapshot(display);
                     refresh = true;
                 }
                 if (persistPreference) SaveGpuModePreference(muxVal);
@@ -604,8 +604,8 @@ namespace PreySense.Frontend.ViewModels
                 DiagnosticMessage = $"GPU mode set to {GetGpuModeName(muxVal)}.";
                 bool autoRefresh = IsAutoRefreshRateEnabled;
                 bool onAc = IsAcConnected;
-                var display = await Task.Run(() => ReadRefreshAfterDdsSwitch(previousRate, autoRefresh, onAc));
-                ApplyRefreshRateOptions(display.Item1, display.Item2);
+                var display = await Task.Run(() => ReadPostSwitchDisplaySnapshot(applyAutoOrPrevious: true, previousRate, autoRefresh, onAc));
+                ApplyPostSwitchDisplaySnapshot(display);
                 return (true, false);
             }
             finally { System.Windows.Media.RenderOptions.ProcessRenderMode = prevRenderMode; }
@@ -695,8 +695,7 @@ namespace PreySense.Frontend.ViewModels
                 bool applied = false;
                 string? failureMessage = null;
                 DdsStatus? finalStatus = readyStatus;
-                System.Collections.Generic.List<int>? supportedRates = null;
-                int currentRate = 0;
+                (System.Collections.Generic.List<int> Rates, int Current, System.Collections.Generic.IReadOnlyList<DisplayTarget>? Targets, string? PanelGpu, int ExpectedSnapshotGen)? displaySnapshot = null;
 
                 using (await HardwareOperationGate.EnterDisplaySwitchAsync().ConfigureAwait(false))
                 {
@@ -732,8 +731,8 @@ namespace PreySense.Frontend.ViewModels
                         {
                             bool autoRefresh = IsAutoRefreshRateEnabled;
                             bool onAc = IsAcConnected;
-                            (supportedRates, currentRate) = await Task.Run(() =>
-                                ReadRefreshAfterDdsSwitch(previousRate, autoRefresh, onAc)).ConfigureAwait(false);
+                            displaySnapshot = await Task.Run(() =>
+                                ReadPostSwitchDisplaySnapshot(applyAutoOrPrevious: true, previousRate, autoRefresh, onAc)).ConfigureAwait(false);
                         }
                         catch { }
                     }
@@ -747,8 +746,8 @@ namespace PreySense.Frontend.ViewModels
                     {
                         if (persistPreference) SaveGpuModePreference(muxVal);
                         DiagnosticMessage = $"GPU mode set to {GetGpuModeName(muxVal)}.";
-                        if (supportedRates != null)
-                            ApplyRefreshRateOptions(supportedRates, currentRate);
+                        if (displaySnapshot is { } snapshot)
+                            ApplyPostSwitchDisplaySnapshot(snapshot);
                     }
                     else if (failureMessage != null)
                     {
@@ -885,9 +884,9 @@ namespace PreySense.Frontend.ViewModels
                 }
                 ApplyGpuDisplayState(false, null, true);
                 DiagnosticMessage = "GPU mode set to iGPU Only.";
-                var display = await Task.Run(ReadRefreshRateOptionsWithRetry);
+                var display = await Task.Run(() => ReadPostSwitchDisplaySnapshot());
                 if (!_disposed)
-                    ApplyRefreshRateOptions(display.Rates, display.Current);
+                    ApplyPostSwitchDisplaySnapshot(display);
             }
             catch (Exception ex) { DiagnosticMessage = $"GPU mode error: {ex.Message}"; }
             finally
