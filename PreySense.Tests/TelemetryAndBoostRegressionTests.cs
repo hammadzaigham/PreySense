@@ -131,18 +131,23 @@ public class TelemetryAndBoostRegressionTests
     }
 
     [TestMethod]
+    [TestCategory("UI")]
     public async Task EventDrivenRefreshUpdatesDisplayAndDdsState()
     {
-        var hardware = new RecordingHardware();
-        var vm = Create(hardware);
+        var dispatcher = WpfTestApplication.Ensure().Dispatcher;
+        await dispatcher.InvokeAsync(async () =>
+        {
+            var hardware = new RecordingHardware();
+            var vm = Create(hardware);
 
-        hardware.DdsReads = 0;
-        hardware.RefreshRateReads = 0;
+            hardware.DdsReads = 0;
+            hardware.RefreshRateReads = 0;
 
-        await vm.RefreshDisplayAndDdsStateAsync();
+            await vm.RefreshDisplayAndDdsStateAsync();
 
-        Assert.IsGreaterThanOrEqualTo(1, hardware.DdsReads, "RefreshDisplayAndDdsStateAsync must query DDS status.");
-        Assert.IsGreaterThanOrEqualTo(1, hardware.RefreshRateReads, "RefreshDisplayAndDdsStateAsync must query display refresh rate.");
+            Assert.IsGreaterThanOrEqualTo(1, hardware.DdsReads, "RefreshDisplayAndDdsStateAsync must query DDS status.");
+            Assert.IsGreaterThanOrEqualTo(1, hardware.RefreshRateReads, "RefreshDisplayAndDdsStateAsync must query display refresh rate.");
+        }).Task.Unwrap();
     }
 
     private sealed class RecordingHardware : MockHardwareService, IHardwareService
