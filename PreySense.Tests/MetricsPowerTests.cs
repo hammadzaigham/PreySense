@@ -119,6 +119,8 @@ public class MetricsPowerTests
             }
 
             MetricsWindow? window = null;
+            var previousTheme = ThemeManager.CurrentTheme;
+            var previousLanguage = LocalizationService.CurrentLanguage;
             try
             {
                 window = new MetricsWindow();
@@ -139,10 +141,47 @@ public class MetricsPowerTests
                 Assert.AreSame(
                     window.TryFindResource("TextMutedBrush"),
                     window.LiveCpuPl1Marker.Background);
+
+                var surface = (System.Windows.FrameworkElement)window.Content;
+                foreach (var theme in Enum.GetValues<PreySense.Core.Configuration.ApplicationTheme>())
+                {
+                    ThemeManager.Apply(theme, persist: false);
+                    foreach (string language in LocalizationService.Languages)
+                    {
+                        LocalizationService.SetLanguage(language, persist: false);
+                        var values = MetricsWindow.FormatLivePower(TelemetrySnapshot.Empty with
+                        {
+                            CpuPkgPowerWatts = 85.4f, CpuPl1Watts = 120, CpuPl2Watts = 180,
+                            GpuPowerWatts = 126.8f, GpuPowerLimitWatts = 130,
+                            CpuThrottleReasons = 0x7ff, GpuThrottleReasons = 0x1ff
+                        });
+                        window.RenderLivePower(values);
+                        foreach (double scale in new[] { 1.0, 1.25, 1.5, 2.0 })
+                        {
+                            System.Windows.Media.VisualTreeHelper.SetRootDpi(window, new(scale, scale));
+                            var size = new System.Windows.Size(window.MinWidth, 600);
+                            surface.Measure(size);
+                            surface.Arrange(new System.Windows.Rect(size));
+                            Assert.AreEqual(window.LiveCpuTrack.ActualWidth, window.LiveGpuBar.ActualWidth, 1.0);
+                            foreach (var reason in new[] { window.LiveCpuReason, window.LiveGpuReason })
+                            {
+                                Assert.AreEqual(System.Windows.Visibility.Visible, reason.Visibility);
+                                Assert.AreEqual(System.Windows.TextAlignment.Right, reason.TextAlignment);
+                                Assert.AreEqual(System.Windows.TextTrimming.CharacterEllipsis, reason.TextTrimming);
+                                Assert.AreEqual(System.Windows.TextWrapping.NoWrap, reason.TextWrapping);
+                                Assert.AreEqual(reason.Text, reason.ToolTip);
+                                Assert.AreSame(window.TryFindResource("TextSecondaryBrush"), reason.Foreground);
+                                Assert.IsGreaterThan(0.0, reason.ActualWidth);
+                            }
+                        }
+                    }
+                }
             }
             finally
             {
                 window?.Close();
+                LocalizationService.SetLanguage(previousLanguage, persist: false);
+                ThemeManager.Apply(previousTheme, persist: false);
                 foreach (var dict in added)
                     app.Resources.MergedDictionaries.Remove(dict);
             }

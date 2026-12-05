@@ -38,7 +38,22 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
-                                    <TextBlock Text="CPU" Style="{DynamicResource SettingLabelStyle}" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <controls:ThemedIcon Data="{StaticResource Lucide.Cpu}" Width="12" Height="12" Margin="0,0,4,0"
+                                                                 Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="CPU" Style="{DynamicResource SettingLabelStyle}" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="LiveCpuReason" Grid.Column="1" Text="—" Margin="8,0,0,0"
+                                                   TextAlignment="Right" VerticalAlignment="Center" TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{DynamicResource FontSizeCaption}"
+                                                   AutomationProperties.HelpText="{loc:Translate Metrics_Throttled_By}"/>
+                                    </Grid>
                                     <TextBlock x:Name="LiveCpuWatts" Text="—" Margin="0,1,0,0" HorizontalAlignment="Left"
                                                FontSize="{DynamicResource FontSizeTitle}" Style="{DynamicResource SettingValueStyle}"/>
                                     <Grid x:Name="LiveCpuTrack" Margin="0,5,0,5" ClipToBounds="True" SizeChanged="LiveCpuTrack_SizeChanged">
@@ -49,21 +64,30 @@
                                     </Grid>
                                     <TextBlock x:Name="LiveCpuLimits" Text="—" Style="{DynamicResource SettingLabelStyle}"
                                                Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
-                                    <TextBlock x:Name="LiveCpuReason" Text="—" Margin="0,3,0,0" TextWrapping="Wrap"
-                                               Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{DynamicResource FontSizeCaption}"
-                                               AutomationProperties.HelpText="{loc:Translate Metrics_Throttled_By}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
-                                    <TextBlock Text="GPU" Style="{DynamicResource SettingLabelStyle}" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <controls:ThemedIcon Data="{StaticResource Lucide.CircuitBoard}" Width="12" Height="12" Margin="0,0,4,0"
+                                                                 Foreground="{DynamicResource TextMutedBrush}" VerticalAlignment="Center"/>
+                                            <TextBlock Text="GPU" Style="{DynamicResource SettingLabelStyle}" Foreground="{DynamicResource TextSecondaryBrush}"/>
+                                        </StackPanel>
+                                        <TextBlock x:Name="LiveGpuReason" Grid.Column="1" Text="—" Margin="8,0,0,0"
+                                                   TextAlignment="Right" VerticalAlignment="Center" TextWrapping="NoWrap"
+                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{DynamicResource FontSizeCaption}"
+                                                   AutomationProperties.HelpText="{loc:Translate Metrics_Throttled_By}"/>
+                                    </Grid>
                                     <TextBlock x:Name="LiveGpuWatts" Text="—" Margin="0,1,0,0" HorizontalAlignment="Left"
                                                FontSize="{DynamicResource FontSizeTitle}" Style="{DynamicResource SettingValueStyle}"/>
                                     <ProgressBar x:Name="LiveGpuBar" Style="{StaticResource ReadOnlySliderMeterStyle}" Margin="0,5,0,5" Maximum="1"
                                                  AutomationProperties.Name="GPU"/>
                                     <TextBlock x:Name="LiveGpuLimit" Text="—" Style="{DynamicResource SettingLabelStyle}"
                                                Foreground="{DynamicResource TextSecondaryBrush}" TextWrapping="Wrap"/>
-                                    <TextBlock x:Name="LiveGpuReason" Text="—" Margin="0,3,0,0" TextWrapping="Wrap"
-                                               Foreground="{DynamicResource TextSecondaryBrush}" FontSize="{DynamicResource FontSizeCaption}"
-                                               AutomationProperties.HelpText="{loc:Translate Metrics_Throttled_By}"/>
                                 </StackPanel>
                             </Grid>
                         </StackPanel>
