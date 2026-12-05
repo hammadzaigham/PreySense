@@ -674,10 +674,10 @@ namespace PreySense.Frontend.ViewModels
             _suppressPowerProfile = false;
         }
 
-        partial void OnAcPowerModeIndexChanged(int oldValue, int value)
+        partial void OnAcPowerModeIndexChanged(int oldValue, int newValue)
         {
             OnPropertyChanged(nameof(AcAvailableModeIndex));
-            if (_suppressPowerProfile || value < 0 || value >= ProfileManager.SourceProfileNames.Length)
+            if (_suppressPowerProfile || newValue < 0 || newValue >= ProfileManager.SourceProfileNames.Length)
                 return;
 
             if (_currentPowerSource == PowerSourceKind.Ac)
@@ -685,13 +685,13 @@ namespace PreySense.Frontend.ViewModels
                 _suppressPowerProfile = true;
                 AcPowerModeIndex = oldValue;
                 _suppressPowerProfile = false;
-                _ = SetModeAsync(ProfileManager.SourceProfileMode(value));
+                _ = SetModeAsync(ProfileManager.SourceProfileMode(newValue));
             }
             else QueuePersistSessionSettings();
         }
 
 
-        partial void OnBatteryPowerModeIndexChanged(int oldValue, int value)
+        partial void OnBatteryPowerModeIndexChanged(int oldValue, int newValue)
         {
             OnPropertyChanged(nameof(BatteryAvailableModeIndex));
             if (_suppressPowerProfile)
@@ -701,11 +701,11 @@ namespace PreySense.Frontend.ViewModels
                 _suppressPowerProfile = true;
                 BatteryPowerModeIndex = oldValue;
                 _suppressPowerProfile = false;
-                _ = SetModeAsync(ProfileManager.BatterySourceProfileModeOrDefault(value));
+                _ = SetModeAsync(ProfileManager.BatterySourceProfileModeOrDefault(newValue));
                 return;
             }
 
-            if (value < 0 || value >= ProfileManager.SourceProfileNames.Length)
+            if (newValue < 0 || newValue >= ProfileManager.SourceProfileNames.Length)
             {
                 _suppressPowerProfile = true;
                 byte fallback = ProfileManager.ResolveFallbackMode(ProfileManager.DefaultBatterySourceMode, SupportedPowerModes, PowerSourceKind.Battery);
