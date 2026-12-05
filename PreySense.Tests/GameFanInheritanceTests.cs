@@ -61,6 +61,7 @@ public class GameFanInheritanceTests
         Set("_fanFollower", new FanCurveFollower());
         Set("_softwareCpuTempFilter", new SoftwareCpuTempFilter());
         Set("_quickTuningEdits", new MainViewModel.QuickTuningChange());
+        Set("_quickBoostWrites", new Dictionary<Guid, (CpuBoostPolicySnapshot Before, CpuBoostPolicySnapshot Applied)>());
         Set("_isHardwareTuningEnabled", true);
         Set("_pendingHardwareMode", (byte)0xFF);
         void Select(byte mode)

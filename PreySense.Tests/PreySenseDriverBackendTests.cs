@@ -206,6 +206,13 @@ public class PreySenseDriverBackendTests
 
         public string? QueryServiceBinaryPath(string serviceName) => ServiceBinaryPath;
 
+        public bool TryChangeServiceBinaryPath(string serviceName, string binaryPath, out string? errorDetail)
+        {
+            errorDetail = null;
+            ServiceBinaryPath = binaryPath;
+            return true;
+        }
+
         public void Dispose()
         {
             DisposeCallCount++;

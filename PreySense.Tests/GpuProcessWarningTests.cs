@@ -93,7 +93,14 @@ public sealed class GpuProcessWarningTests
     }
 
     [TestMethod]
+    [TestCategory("UI")]
     public async Task ApplyIgpuOnlyAsync_FormatsConfirmationForDetectedEmptyAndUnavailableStates()
+    {
+        var dispatcher = WpfTestApplication.Ensure().Dispatcher;
+        await dispatcher.InvokeAsync(VerifyIgpuConfirmationAsync).Task.Unwrap();
+    }
+
+    private static async Task VerifyIgpuConfirmationAsync()
     {
         var hw = new IgpuReadyMockHardwareService();
         using var vm = new MainViewModel(hw);

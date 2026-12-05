@@ -149,6 +149,7 @@ public class AdapterPowerLimitTests
         var missingDriver = new AdapterPowerLimitService(null, "Predator PHN16S-71");
         Assert.IsFalse(missingDriver.CheckCapability(out _));
 
+        memory.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = AdapterPowerLimitService.Preset230WCode;
         var valid = new AdapterPowerLimitService(memory, "Predator PHN16S-71");
         Assert.IsTrue(valid.CheckCapability(out _));
     }
