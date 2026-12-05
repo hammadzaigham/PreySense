@@ -259,10 +259,12 @@ namespace PreySense.Frontend.ViewModels
                     AppLogger.Error($"Display refresh rate read failed: {ex.Message}");
                 }
 
-                string? panelGpu = _hw is PreySense.Frontend.Services.ProductionHardwareService
-                    ? PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName()
-                    : null;
-                return (biosDiscrete, dds, nvidiaDisabled, supportedRates, currentRate, deferred, targets: ReadDashboardDisplayTargets(), panelGpu);
+                var targets = ReadDashboardDisplayTargets();
+                string? panelGpu = targets?.FirstOrDefault(t => t.IsInternal)?.GpuName
+                    ?? (_hw is PreySense.Frontend.Services.ProductionHardwareService
+                        ? PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName()
+                        : null);
+                return (biosDiscrete, dds, nvidiaDisabled, supportedRates, currentRate, deferred, targets, panelGpu);
             });
 
             if (_disposed || ShouldDeferDisplayRefresh() ||
@@ -303,8 +305,10 @@ namespace PreySense.Frontend.ViewModels
                 {
                     AppLogger.Error($"Lightweight display refresh rate read failed: {ex.Message}");
                 }
-                string? panelGpu = PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName();
-                return (supportedRates, currentRate, targets: ReadDashboardDisplayTargets(), panelGpu);
+                var targets = ReadDashboardDisplayTargets();
+                string? panelGpu = targets?.FirstOrDefault(t => t.IsInternal)?.GpuName
+                    ?? PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName();
+                return (supportedRates, currentRate, targets, panelGpu);
             });
 
             if (_disposed || Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
@@ -477,10 +481,12 @@ namespace PreySense.Frontend.ViewModels
             var (rates, current) = applyAutoOrPrevious
                 ? ReadRefreshAfterDdsSwitch(previousRate, autoRefresh, onAc)
                 : ReadRefreshRateOptionsWithRetry();
-            string? panelGpu = _hw is PreySense.Frontend.Services.ProductionHardwareService
-                ? PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName()
-                : null;
-            return (rates, current, ReadDashboardDisplayTargets(), panelGpu, expectedSnapshotGen);
+            var targets = ReadDashboardDisplayTargets();
+            string? panelGpu = targets?.FirstOrDefault(t => t.IsInternal)?.GpuName
+                ?? (_hw is PreySense.Frontend.Services.ProductionHardwareService
+                    ? PreySense.Helpers.DisplayManager.GetInternalDisplayGpuName()
+                    : null);
+            return (rates, current, targets, panelGpu, expectedSnapshotGen);
         }
 
         private void ApplyPostSwitchDisplaySnapshot(

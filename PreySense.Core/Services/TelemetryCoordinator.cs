@@ -253,7 +253,7 @@ public static class TelemetryCoordinator
     public static event Action? Heartbeat;
     private static volatile bool _overlayActive;
     private static TelemetryMetrics _overlayMetrics;
-    public const TelemetryMetrics MainWindowMetrics = TelemetryMetrics.Temperatures | TelemetryMetrics.CpuFanRpm | TelemetryMetrics.GpuFanRpm | TelemetryMetrics.DisplayAdapter | TelemetryMetrics.BatteryPower;
+    public const TelemetryMetrics MainWindowMetrics = TelemetryMetrics.Temperatures | TelemetryMetrics.CpuFanRpm | TelemetryMetrics.GpuFanRpm | TelemetryMetrics.BatteryPower;
     public const TelemetryMetrics MetricsWindowMetrics = TelemetryMetrics.CpuPower | TelemetryMetrics.CpuPowerLimit
         | TelemetryMetrics.CpuThrottleReasons | TelemetryMetrics.GpuPower | TelemetryMetrics.GpuPowerLimit
         | TelemetryMetrics.GpuThrottleReasons;

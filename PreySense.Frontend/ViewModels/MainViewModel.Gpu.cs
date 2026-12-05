@@ -565,50 +565,44 @@ namespace PreySense.Frontend.ViewModels
                 DiagnosticMessage = $"GPU mode already set to {GetGpuModeName(muxVal)}.";
                 return (refresh, false);
             }
-            var prevRenderMode = System.Windows.Media.RenderOptions.ProcessRenderMode;
-            try
+            if (System.Windows.Application.Current is App app &&
+                ReferenceEquals(_dispatcher, app.Dispatcher) &&
+                !_dispatcher.HasShutdownStarted)
             {
-                System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
-                if (System.Windows.Application.Current is App app &&
-                    ReferenceEquals(_dispatcher, app.Dispatcher) &&
-                    !_dispatcher.HasShutdownStarted)
-                {
-                    await _dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
-                }
-                if (_hw is ProductionHardwareService) await Task.Run(NvmlHelper.Shutdown);
-                int previousRate = await Task.Run(_hw.GetDisplayRefreshRate);
-                var (ok, msg, confirmed, blocked) = await SwitchDdsAndConfirmAsync(
-                    targetDdsMode, GpuModeConfirmMaxAttempts, NvidiaRestorePollDelayMs);
-                ApplyDdsStatus(confirmed);
-                if (!ok)
-                {
-                    if (restoringNvidia) await RefreshGpuAdapterAfterRestoreAsync();
-                    DiagnosticMessage = $"Could not switch GPU mode: {msg}";
-                    return (restoringNvidia, false);
-                }
-                if (confirmed?.Matches(targetDdsMode) != true)
-                {
-                    if (restoringNvidia) await RefreshGpuAdapterAfterRestoreAsync();
-                    DiagnosticMessage = blocked
-                        ? "GPU switch blocked by an app. Close it and try again."
-                        : "GPU mode change was not confirmed.";
-                    return (restoringNvidia, false);
-                }
-                // Adapter handles acquired before re-enable may still be invalid.
-                if (restoringNvidia)
-                    await RefreshGpuAdapterAfterRestoreAsync();
-                else
-                    await Task.Run(() => _hw.TryRefreshGpuAdapter());
-                if (persistPreference)
-                    SaveGpuModePreference(muxVal);
-                DiagnosticMessage = $"GPU mode set to {GetGpuModeName(muxVal)}.";
-                bool autoRefresh = IsAutoRefreshRateEnabled;
-                bool onAc = IsAcConnected;
-                var display = await Task.Run(() => ReadPostSwitchDisplaySnapshot(applyAutoOrPrevious: true, previousRate, autoRefresh, onAc));
-                ApplyPostSwitchDisplaySnapshot(display);
-                return (true, false);
+                await _dispatcher.InvokeAsync(() => { }, System.Windows.Threading.DispatcherPriority.ContextIdle);
             }
-            finally { System.Windows.Media.RenderOptions.ProcessRenderMode = prevRenderMode; }
+            if (_hw is ProductionHardwareService) await Task.Run(NvmlHelper.Shutdown);
+            int previousRate = await Task.Run(_hw.GetDisplayRefreshRate);
+            var (ok, msg, confirmed, blocked) = await SwitchDdsAndConfirmAsync(
+                targetDdsMode, GpuModeConfirmMaxAttempts, NvidiaRestorePollDelayMs);
+            ApplyDdsStatus(confirmed);
+            if (!ok)
+            {
+                if (restoringNvidia) await RefreshGpuAdapterAfterRestoreAsync();
+                DiagnosticMessage = $"Could not switch GPU mode: {msg}";
+                return (restoringNvidia, false);
+            }
+            if (confirmed?.Matches(targetDdsMode) != true)
+            {
+                if (restoringNvidia) await RefreshGpuAdapterAfterRestoreAsync();
+                DiagnosticMessage = blocked
+                    ? "GPU switch blocked by an app. Close it and try again."
+                    : "GPU mode change was not confirmed.";
+                return (restoringNvidia, false);
+            }
+            // Adapter handles acquired before re-enable may still be invalid.
+            if (restoringNvidia)
+                await RefreshGpuAdapterAfterRestoreAsync();
+            else
+                await Task.Run(() => _hw.TryRefreshGpuAdapter());
+            if (persistPreference)
+                SaveGpuModePreference(muxVal);
+            DiagnosticMessage = $"GPU mode set to {GetGpuModeName(muxVal)}.";
+            bool autoRefresh = IsAutoRefreshRateEnabled;
+            bool onAc = IsAcConnected;
+            var postSwitchDisplay = await Task.Run(() => ReadPostSwitchDisplaySnapshot(applyAutoOrPrevious: true, previousRate, autoRefresh, onAc));
+            ApplyPostSwitchDisplaySnapshot(postSwitchDisplay);
+            return (true, false);
         }
 
         private async Task<(bool Success, string Message, DdsStatus? Status, bool Blocked)> SwitchDdsAndConfirmAsync(
@@ -804,7 +798,6 @@ namespace PreySense.Frontend.ViewModels
             System.Threading.Interlocked.Increment(ref _gpuDisplayRevision);
             IsBusy = true;
             NotifyGpuCapabilitiesChanged();
-            var previousRenderMode = System.Windows.Media.RenderOptions.ProcessRenderMode;
             try
             {
                 (bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled) current;
@@ -847,7 +840,6 @@ namespace PreySense.Frontend.ViewModels
                     return;
                 }
 
-                System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
                 if (System.Windows.Application.Current is App app &&
                     ReferenceEquals(_dispatcher, app.Dispatcher) &&
                     !_dispatcher.HasShutdownStarted)
@@ -896,7 +888,6 @@ namespace PreySense.Frontend.ViewModels
                     try { NvidiaDdsService.Instance.Dispose(); }
                     catch { }
                 }
-                System.Windows.Media.RenderOptions.ProcessRenderMode = previousRenderMode;
                 IsBusy = false;
                 CompleteGpuSwitchAndFlushPendingDisplayRefresh();
                 NotifyGpuCapabilitiesChanged();
