@@ -156,15 +156,22 @@ public partial class MainViewModel
                 {
                     _liveEcTables[activeMode] = liveTable;
                 }
-                AppLogger.Info($"Live EC fan table verified for mode 0x{activeMode:X2} (matchesFactory={matchesFactory}): {liveDetail}.");
+                if (!matchesFactory)
+                    AppLogger.Info($"Live EC fan table verified for mode 0x{activeMode:X2} (matchesFactory=False): {liveDetail}.");
+                else if (AppLogger.IsDebugEnabled)
+                    AppLogger.Debug($"Live EC fan table verified for mode 0x{activeMode:X2} (matchesFactory=True): {liveDetail}.");
             }
             _coolBoostSupported = coolSupported;
             _coolBoostEnabled = coolEnabled;
             _fanCapabilitiesProbed = true;
 
-            AppLogger.Info(
+            string FormatReferenceResolution() =>
                 $"Fan reference resolved: model='{identity.Model ?? "Unknown"}', bios='{identity.BiosVersion ?? "Unknown"}', " +
-                $"ec='{identity.EcVersion ?? "Unknown"}', source='{resolved.ReferenceSource}', variant={resolved.VariantBit} ({resolved.VariantSource}).");
+                $"ec='{identity.EcVersion ?? "Unknown"}', source='{resolved.ReferenceSource}', variant={resolved.VariantBit} ({resolved.VariantSource}).";
+            if (!resolved.HasVerifiedReference)
+                AppLogger.Info(FormatReferenceResolution());
+            else if (AppLogger.IsDebugEnabled)
+                AppLogger.Debug(FormatReferenceResolution());
 
             _dispatcher.InvokeAsync(() =>
             {
