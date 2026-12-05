@@ -286,7 +286,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
                    where IsPlottable(point, gpu)
                    let distance = (HandlePosition(point, gpu) - mouse).LengthSquared
                    where distance <= 100
-                   orderby distance
+                   orderby distance, point.Stage != _selected
                    select (Point: point, Gpu: gpu)).FirstOrDefault();
         if (hit.Point is null) return false;
         StageSelected?.Invoke(hit.Point.Stage);

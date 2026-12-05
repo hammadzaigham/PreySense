@@ -526,6 +526,28 @@ public sealed class FanZeroRpmAnchorTests
 
     [TestMethod]
     [TestCategory("UI")]
+    public void NativeFanStageGraph_DragsSelectedStageWhenHandlesCoincide()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            EnsureFrontendResources();
+            var graph = new NativeFanStageGraph();
+            graph.Measure(new Size(462, 238));
+            graph.Arrange(new Rect(0, 0, 462, 238));
+            NativeFanPlotPoint[] stages = [new(0, -1, 0, 0), new(1, 0, 0, 0)];
+            graph.Update(stages, stages, maximumRpm: 6000, selected: 1);
+            int draggedStage = -1;
+            graph.StageDragged += (stage, _, _, _, _, _) => draggedStage = stage;
+
+            Point position = graph.Position(stages[1], gpu: false);
+            Assert.IsTrue(graph.BeginDragAt(position));
+            Assert.IsTrue(graph.MoveDragTo(new Point(position.X, position.Y - 20), snapOverride: false));
+            Assert.AreEqual(1, draggedStage);
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
     public void NativeFanStageGraph_ShiftSnapsGridIntersection_AndLeadInSnapsRpmOnly()
     {
         WpfTestApplication.Invoke(() =>

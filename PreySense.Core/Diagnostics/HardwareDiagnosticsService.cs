@@ -390,8 +390,10 @@ public sealed class HardwareDiagnosticsService
         {
             var applicability = AdapterPowerLimitService.EvaluateBarrelPresetApplicability(
                 adapterProfile, ec.PowerInlet);
-            barrelWritable = applicability.CanApply;
-            barrelStatus = applicability.Reason;
+            barrelWritable = context?.IsAdapterPowerLimitAvailable != false && applicability.CanApply;
+            barrelStatus = context?.IsAdapterPowerLimitAvailable == false
+                ? "ACTP register access is unavailable to the runtime."
+                : applicability.Reason;
         }
 
         return new BatteryAcDiagnosticsSection(
@@ -593,10 +595,11 @@ public sealed class HardwareDiagnosticsService
 
         string profileDetail =
             $"{profile.PlatformName} ({profile.RegisterName} @ 0x{profile.PhysicalAddress:X8}); EC preset register only — electrical draw / PSYS not verified";
-        if (context?.IsAdapterPowerLimitAvailable == true || driverInfo.IsInitialized)
+        if (context?.IsAdapterPowerLimitAvailable ?? driverInfo.IsInitialized)
             return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Supported, profileDetail);
 
-        return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Unavailable, $"{profileDetail}; driver unavailable");
+        return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Unavailable,
+            $"{profileDetail}; {(driverInfo.IsInitialized ? "runtime ACTP access unavailable" : "driver unavailable")}");
     }
 
     private static DiagnosticCapabilityItem EvaluateFanControl(bool? hasGamingWmi, DiagnosticHardwareContext? context)
