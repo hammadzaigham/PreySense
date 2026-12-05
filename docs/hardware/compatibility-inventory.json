@@ -78,7 +78,7 @@
       "model": "Predator PH16-73",
       "family": "Predator",
       "board_id": "Emira_ARX / ZPC",
-      "bios_version": "V1.53 (MUC capsule)",
+      "bios_version": "V1.53 (MUC capsule and physical report)",
       "ec_version": "1.05",
       "ec_architecture": "Quanta-ITE-IT5570 (0x5570)",
       "ec_sha256": "f87fdb1f2fe8593817b71fa0d6fbae25ffc716df9711e9dc99b479f737d0c1eb",
@@ -87,16 +87,16 @@
       "fan_table_layout": "11x11 independent CPU/GPU (10 tables @ 0x10148; XRAM 0x0800..0x0878 + 11 zero pad; Stage 10 ceiling 6000/6100)",
       "cooling_groups_and_selectors": "2 groups via 0x054E bit 0 (ESID); FANM 0x0554; loaded slot 0x016F",
       "direct_ec_boost": "statically_equivalent_gated (0x0549/0x054A 3 hits each, 0x0564 28 hits, 0x0563 40 hits; BIOS SMM 0xFE800AF0..0xFE800AF2 unverified live)",
-      "software_fan_control": "Native-table Software Custom (ApplyZpcSoftwareTargets + ZpcFirmwareFanController) in OEM Auto; avoids recurring WMI calls",
-      "firmware_fan_control": "Turbo (WMI 0x05 -> FANM 0) verified; Quiet/Balanced/Performance/Eco mode-to-FANM mapping unverified",
+      "software_fan_control": "Native-table Software Custom curve and factory restoration via Auto physically confirmed in the Turbo/AC report series",
+      "firmware_fan_control": "Turbo/AC (WMI 0x05 -> FANM 0) physically verified: independent CPU response, both fans stopped at 0 RPM, restarted and restored via Auto; non-Turbo slots unverified",
       "telemetry_registers": "CTMP 0x0558 (14 hits), GTMP 0x0559 (18 hits), CPUF 0x055C (9 hits), GPUF 0x056A (9 hits)",
-      "actp_status": "read_only_diagnostic (0xFE80056D 9 hits; 0x09=330W/8064; EUBC 0x0B4D 76 hits)",
+      "actp_status": "Physical barrel register/staging verification: 330 W (0x09 / 8064) -> 230 W (0x08 / 5632) -> 330 W; 180 W and electrical enforcement outside this evidence",
       "charging_gpu_display_lighting": "EUBC 0x0B4D present; ENEK5130 collections 1-4 (FF59/FF5A:0001) + 1025174B",
-      "qualification_status": "partially_qualified_static_parity",
+      "qualification_status": "physical_turbo_ac_fans_and_barrel_actp_230_330",
       "blockers": [
         "Physical Custom/override entry & release validation needed before enabling DirectEcBoostSupported",
-        "Physical ACTP barrel-inlet write/restore validation needed",
-        "Physical ENEK5130 HID feature report IDs/lengths needed for RGB"
+        "Physical non-Turbo FANM and loaded-slot mapping",
+        "Sunrex 667B OFF/WAVE/NEON confirmation with OEM report capture; ENEK5130 lid/side target mapping"
       ]
     },
     {

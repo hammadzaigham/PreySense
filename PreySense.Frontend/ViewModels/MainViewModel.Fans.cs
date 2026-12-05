@@ -229,9 +229,10 @@ public partial class MainViewModel
             : FanControlBackend.PercentageBoost;
 
         var caps = FanHardwareCapabilities.TryGetVerified(identity);
+        bool firmwareTableSupported = SupportsFirmwareFanCurve(ActivePowerMode);
         var mechanisms = new System.Collections.Generic.List<string>();
         if (_hw.IsDirectEcBoostSupported) mechanisms.Add("Direct EC Boost (ERAM)");
-        if (_hw.IsNativeFanTableSupported) mechanisms.Add("Firmware Table");
+        if (firmwareTableSupported) mechanisms.Add("Firmware Table");
         if (caps?.HybridAbsoluteSoftwareSupported == true) mechanisms.Add("Hybrid Absolute Software");
         if (resolved.HasVerifiedReference || resolved.HasReadOnlyPreview) mechanisms.Add("Factory Reference (display)");
         mechanisms.Add("Percentage Boost");
@@ -294,7 +295,7 @@ public partial class MainViewModel
                 RpmEditorAvailable = resolved.HasVerifiedReference,
                 CoolBoostSupported = _coolBoostSupported,
                 CoolBoostEnabled = _coolBoostSupported ? _coolBoostEnabled : null,
-                NativeFanTableSupported = _hw.IsNativeFanTableSupported,
+                NativeFanTableSupported = firmwareTableSupported,
                 ZeroRpmSupported = caps?.ZeroRpmSupported == true,
                 FactoryCpuLeadInZero = caps?.FactoryCpuLeadInZero == true || resolved.Layout == NativeFanTableLayout.Emira,
                 FactoryGpuLeadInZero = caps?.FactoryGpuLeadInZero == true || resolved.Layout == NativeFanTableLayout.Emira,

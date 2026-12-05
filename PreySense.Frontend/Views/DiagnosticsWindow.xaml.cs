@@ -342,7 +342,7 @@ public partial class DiagnosticsWindow : Window
             SupportedFanModes = fanDiag.RpmEditorAvailable ? "Auto, Max, Custom (Curve & Slider)" : "Auto, Max, Custom (Percentage)",
             CoolBoostSupported = fanDiag.CoolBoostSupported,
             CoolBoostEnabled = fanDiag.CoolBoostEnabled,
-            BundledFanTable = fanReference.TryGetTable(vm.ActivePowerMode),
+            BundledFanTable = vm.TryGetFactoryFanTable(vm.ActivePowerMode),
             LiveFanTable = liveFanTable,
             FanAppliedCpuPercent = fanDiag.CpuRequestPercent,
             FanAppliedGpuPercent = fanDiag.GpuRequestPercent,

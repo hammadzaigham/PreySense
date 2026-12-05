@@ -6,6 +6,26 @@ namespace PreySense.Tests;
 public sealed class NativeFanArchitectureAndZpcTests
 {
     [TestMethod]
+    public void EmiraGraphDragUpdatesOnlySelectedFanAndKeepsTerminalProtected()
+    {
+        var factory = ZpcFanReference.GetFactoryTable(0, 0).ToFactoryFanTable("Turbo", 5, 0, 0);
+        var stages = FanCurveProfile.CreateDefaultNativeStages(factory);
+        int originalGpu = stages[1].GpuTargetRpm;
+        int originalGpuThreshold = stages[0].GpuRiseC;
+        int originalCeiling = stages[^1].CpuTargetRpm;
+
+        PreySense.Frontend.Views.FanCurveWindow.EditZpcGraphPoint(stages, 1,
+            stages[0].CpuRiseC, false, stages[1].CpuTargetRpm, 9000, factory);
+        Assert.AreEqual(factory.MaxCpuRpm, stages[1].CpuTargetRpm);
+        Assert.AreEqual(originalGpu, stages[1].GpuTargetRpm);
+        Assert.AreEqual(originalGpuThreshold, stages[0].GpuRiseC);
+
+        PreySense.Frontend.Views.FanCurveWindow.EditZpcGraphPoint(stages, 10,
+            0, false, originalCeiling, -originalCeiling, factory);
+        Assert.AreEqual(originalCeiling, stages[^1].CpuTargetRpm);
+    }
+
+    [TestMethod]
     public void NativeFanTableLayout_Neo16S_ExposesProductionWritableCoupledDescriptorAndPermissions()
     {
         var layout = NativeFanTableLayout.Neo16S;
