@@ -223,12 +223,6 @@
   <data name="Dynamic_Bar_Front" xml:space="preserve">
     <value>Barra dinámica (Frontal)</value>
   </data>
-  <data name="Dynamic_Bar_Left" xml:space="preserve">
-    <value>Barra dinámica (Izquierda)</value>
-  </data>
-  <data name="Dynamic_Bar_Right" xml:space="preserve">
-    <value>Barra dinámica (Derecha)</value>
-  </data>
   <data name="Eco" xml:space="preserve">
     <value>Eco</value>
   </data>
@@ -262,17 +256,8 @@
   <data name="English" xml:space="preserve">
     <value>Inglés</value>
   </data>
-  <data name="Entry_Gap" xml:space="preserve">
-    <value>Espacio entre entradas</value>
-  </data>
-  <data name="Estimated_RPM" xml:space="preserve">
-    <value>RPM estimados</value>
-  </data>
   <data name="Fall" xml:space="preserve">
     <value>Caída</value>
-  </data>
-  <data name="Fan_Mode" xml:space="preserve">
-    <value>Modo de ventilador</value>
   </data>
   <data name="Fan_Settings" xml:space="preserve">
     <value>Ajustes de ventiladores</value>
@@ -439,12 +424,6 @@
   <data name="Max" xml:space="preserve">
     <value>Máximo</value>
   </data>
-  <data name="Max_CPU_Fan_RPM" xml:space="preserve">
-    <value>RPM máximas del ventilador de CPU</value>
-  </data>
-  <data name="Max_GPU_Fan_RPM" xml:space="preserve">
-    <value>RPM máximas del ventilador de GPU</value>
-  </data>
   <data name="Measure" xml:space="preserve">
     <value>Medir</value>
   </data>
@@ -456,9 +435,6 @@
   </data>
   <data name="Mode" xml:space="preserve">
     <value>Modo</value>
-  </data>
-  <data name="N_0_Fan_Boost" xml:space="preserve">
-    <value>Refuerzo del ventilador de {0}</value>
   </data>
   <data name="Name" xml:space="preserve">
     <value>Nombre</value>
@@ -546,9 +522,6 @@
   </data>
   <data name="Preset_Themes" xml:space="preserve">
     <value>Temas predefinidos</value>
-  </data>
-  <data name="Primary_Executable" xml:space="preserve">
-    <value>Ejecutable principal</value>
   </data>
   <data name="Profile" xml:space="preserve">
     <value>Perfil</value>
@@ -775,9 +748,6 @@
   <data name="USB_Power_Off_Charging" xml:space="preserve">
     <value>Carga USB con el equipo apagado</value>
   </data>
-  <data name="USB_charging" xml:space="preserve">
-    <value>Carga USB: —.</value>
-  </data>
   <data name="Up" xml:space="preserve">
     <value>Arriba</value>
   </data>
@@ -873,9 +843,6 @@
   </data>
   <data name="Tooltip_Clear_Search" xml:space="preserve">
     <value>Borrar búsqueda</value>
-  </data>
-  <data name="Tooltip_Launch_Game" xml:space="preserve">
-    <value>Iniciar juego</value>
   </data>
   <data name="Added_0" xml:space="preserve">
     <value>Se añadió {0}.</value>
@@ -1105,15 +1072,6 @@
   <data name="Update_Error_VerifyFailed" xml:space="preserve">
     <value>La verificación del paquete descargado falló.</value>
   </data>
-  <data name="Games_Count_Singular_0" xml:space="preserve">
-    <value>{0} juego</value>
-  </data>
-  <data name="Games_Count_Plural_0" xml:space="preserve">
-    <value>{0} juegos</value>
-  </data>
-  <data name="Games_Count_Filtered_0_of_1" xml:space="preserve">
-    <value>{0} de {1}</value>
-  </data>
   <data name="No_matching_games" xml:space="preserve">
     <value>No hay juegos coincidentes</value>
   </data>
@@ -1186,9 +1144,6 @@
   <data name="Display_Name_cannot_be_empty" xml:space="preserve">
     <value>El nombre para mostrar no puede estar vacío.</value>
   </data>
-  <data name="Failed_to_launch_game" xml:space="preserve">
-    <value>No se pudo iniciar el juego.</value>
-  </data>
   <data name="Invalid_power_mode" xml:space="preserve">
     <value>Modo de energía no válido.</value>
   </data>
@@ -1213,9 +1168,6 @@
   <data name="Game_Tuning" xml:space="preserve">
     <value>Ajustes del juego</value>
   </data>
-  <data name="Open_Games" xml:space="preserve">
-    <value>Abrir Juegos</value>
-  </data>
   <data name="Save_To_Game_Profile" xml:space="preserve">
     <value>Guardar en el perfil del juego</value>
   </data>
@@ -1225,20 +1177,11 @@
   <data name="Game_Launch_Cancelled" xml:space="preserve">
     <value>Se canceló el inicio de {0}.</value>
   </data>
-  <data name="Game_Detection" xml:space="preserve">
-    <value>Detección de juego</value>
-  </data>
-  <data name="Launch_Options" xml:space="preserve">
-    <value>Opciones de inicio</value>
-  </data>
   <data name="Additional_Executables" xml:space="preserve">
     <value>Ejecutables adicionales</value>
   </data>
   <data name="Add_Executable" xml:space="preserve">
     <value>Añadir ejecutable</value>
-  </data>
-  <data name="Use_Primary_Executable" xml:space="preserve">
-    <value>Usar ejecutable principal</value>
   </data>
   <data name="Optional" xml:space="preserve">
     <value>Opcional</value>
@@ -1363,9 +1306,6 @@
   <data name="System_Information" xml:space="preserve">
     <value>Información del sistema</value>
   </data>
-  <data name="Interfaces_and_Capabilities" xml:space="preserve">
-    <value>Interfaces y capacidades</value>
-  </data>
   <data name="Initialization_Failures" xml:space="preserve">
     <value>Fallos de inicialización</value>
   </data>
@@ -1393,33 +1333,6 @@
   <data name="Supported_Performance_Modes" xml:space="preserve">
     <value>Modos de rendimiento compatibles</value>
   </data>
-  <data name="Embedded_Controller" xml:space="preserve">
-    <value>Controlador integrado (EC)</value>
-  </data>
-  <data name="CPU_Boost_and_Power_Limits" xml:space="preserve">
-    <value>Turbo y límites de potencia de CPU</value>
-  </data>
-  <data name="MUX_DDS" xml:space="preserve">
-    <value>MUX / DDS</value>
-  </data>
-  <data name="Status_Supported" xml:space="preserve">
-    <value>Compatible</value>
-  </data>
-  <data name="Status_Unsupported" xml:space="preserve">
-    <value>No compatible</value>
-  </data>
-  <data name="Status_Unavailable" xml:space="preserve">
-    <value>No disponible</value>
-  </data>
-  <data name="Status_Unknown" xml:space="preserve">
-    <value>Desconocido</value>
-  </data>
-  <data name="Copy_Report" xml:space="preserve">
-    <value>Copiar informe</value>
-  </data>
-  <data name="Copied_to_Clipboard" xml:space="preserve">
-    <value>Copiado</value>
-  </data>
   <data name="Collecting_Diagnostics" xml:space="preserve">
     <value>Recopilando diagnóstico de hardware…</value>
   </data>
@@ -1428,9 +1341,6 @@
   </data>
   <data name="Fan_Control" xml:space="preserve">
     <value>Control de ventiladores</value>
-  </data>
-  <data name="Keyboard_Lighting" xml:space="preserve">
-    <value>Iluminación del teclado</value>
   </data>
   <data name="Logging" xml:space="preserve">
     <value>Registro</value>
@@ -1450,14 +1360,8 @@
   <data name="Clear" xml:space="preserve">
     <value>Borrar</value>
   </data>
-  <data name="Target_RPM" xml:space="preserve">
-    <value>RPM objetivo</value>
-  </data>
   <data name="Factory" xml:space="preserve">
     <value>Fábrica</value>
-  </data>
-  <data name="Factory_Reference_At_N_0" xml:space="preserve">
-    <value>Referencia de fábrica a {0}°C</value>
   </data>
   <data name="CoolBoost" xml:space="preserve">
     <value>CoolBoost</value>
@@ -1468,9 +1372,6 @@
   <data name="Fan_Speed_Decrease_Delay" xml:space="preserve">
     <value>Retardo de reducción de ventilador</value>
   </data>
-  <data name="Remove_Point" xml:space="preserve">
-    <value>Quitar punto</value>
-  </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
     <value>Cambiar a Solo iGPU desactiva la GPU NVIDIA para reducir el consumo de energía.
 
@@ -1479,17 +1380,8 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / MUX de BIOS</value>
   </data>
-  <data name="Diag_Label_UmasFlag" xml:space="preserve">
-    <value>Indicador UMAS (solo lectura)</value>
-  </data>
-  <data name="Diag_Label_EcVgaf" xml:space="preserve">
-    <value>Estado dGPU EC (VGAF)</value>
-  </data>
   <data name="Diag_Section_CpuPower" xml:space="preserve">
     <value>CPU y límites de potencia</value>
-  </data>
-  <data name="Diag_Label_DetectedAdapter" xml:space="preserve">
-    <value>Potencia del adaptador detectada</value>
   </data>
   <data name="Diag_Label_AvailableGpuModes" xml:space="preserve">
     <value>Modos disponibles</value>
@@ -1509,26 +1401,14 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Diag_Section_BatteryAc" xml:space="preserve">
     <value>Batería y adaptador CA</value>
   </data>
-  <data name="Diag_Label_EcRequestedLimits" xml:space="preserve">
-    <value>PL1 / PL2 solicitados por EC</value>
-  </data>
   <data name="Diag_Section_GpuDisplay" xml:space="preserve">
     <value>GPU y pantalla</value>
-  </data>
-  <data name="Diag_Label_EnforcedLimits" xml:space="preserve">
-    <value>PL1 / PL2 aplicados</value>
-  </data>
-  <data name="Diag_Label_ConfiguredLimits" xml:space="preserve">
-    <value>PL1 / PL2 / Tau configurados</value>
   </data>
   <data name="Diag_Label_BatteryHealth" xml:space="preserve">
     <value>Salud de la batería</value>
   </data>
   <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
     <value>Temperaturas</value>
-  </data>
-  <data name="Diag_Label_SupportedTauRange" xml:space="preserve">
-    <value>Rango Tau compatible</value>
   </data>
   <data name="Diag_Label_CycleCount" xml:space="preserve">
     <value>Conteo de ciclos</value>
@@ -1545,9 +1425,6 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Diag_Label_CurrentGpuMode" xml:space="preserve">
     <value>Modo de GPU actual</value>
   </data>
-  <data name="Diag_Label_PowerInterfaces" xml:space="preserve">
-    <value>Interfaces de límite de potencia</value>
-  </data>
   <data name="Diag_Label_CellVoltages" xml:space="preserve">
     <value>Voltajes de celda</value>
   </data>
@@ -1563,26 +1440,17 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Diag_Label_GpuPowerRange" xml:space="preserve">
     <value>Rango de potencia GPU</value>
   </data>
-  <data name="Diag_Label_GpuPowerLimits" xml:space="preserve">
-    <value>Fábrica / Configurado / Aplicado</value>
-  </data>
   <data name="Diag_Label_Motherboard" xml:space="preserve">
     <value>Placa base</value>
   </data>
   <data name="Diag_Label_FactoryMaxRpm" xml:space="preserve">
     <value>Velocidad máxima de los ventiladores</value>
   </data>
-  <data name="Diag_Label_SupportedPl1Pl2Range" xml:space="preserve">
-    <value>Rango PL1 / PL2 compatible</value>
-  </data>
   <data name="Diag_Label_CpuBoostPolicy" xml:space="preserve">
     <value>Política de impulso de CPU</value>
   </data>
   <data name="Diag_Label_EcChip" xml:space="preserve">
     <value>ID de chip EC</value>
-  </data>
-  <data name="Diag_Label_RefreshRates" xml:space="preserve">
-    <value>Tasas de refresco compatibles</value>
   </data>
   <data name="Diag_Label_BatteryCapacity" xml:space="preserve">
     <value>Capacidad de diseño / carga completa</value>
@@ -1592,9 +1460,6 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   </data>
   <data name="Diag_Label_ConfiguredAdapterLimit" xml:space="preserve">
     <value>Límite del adaptador configurado</value>
-  </data>
-  <data name="Diag_Label_EcAccess" xml:space="preserve">
-    <value>Mecanismo de acceso EC</value>
   </data>
   <data name="Diag_Section_FansThermal" xml:space="preserve">
     <value>Ventiladores y térmica</value>
@@ -1650,9 +1515,6 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Diag_GpuAsleep" xml:space="preserve">
     <value>GPU dedicada en reposo</value>
   </data>
-  <data name="Diag_BundledFirmware" xml:space="preserve">
-    <value>Tablas de firmware incluidas</value>
-  </data>
   <data name="Diag_LiveEc" xml:space="preserve">
     <value>XRAM del EC en vivo</value>
   </data>
@@ -1704,9 +1566,6 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Diag_On" xml:space="preserve">
     <value>Activado</value>
   </data>
-  <data name="Diag_Countdown" xml:space="preserve">
-    <value>Tiempo restante</value>
-  </data>
   <data name="Diag_ModeAndPower" xml:space="preserve">
     <value>Modo activo / Fuente de alimentación</value>
   </data>
@@ -1734,12 +1593,6 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Diag_Label_TelemetryBackend" xml:space="preserve">
     <value>Backend de telemetría</value>
   </data>
-  <data name="Diag_Label_PowerLimitEnables" xml:space="preserve">
-    <value>Habilitación PL1 / PL2 (MSR / MMIO)</value>
-  </data>
-  <data name="Diag_Label_MsrMmioTau" xml:space="preserve">
-    <value>Tau MSR / MMIO</value>
-  </data>
   <data name="Diag_GpuAwake" xml:space="preserve">
     <value>Activa</value>
   </data>
@@ -1758,14 +1611,8 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Fan_Curve_Edit_Hint" xml:space="preserve">
     <value>Arrastra los puntos para ajustar. Mantén Shift para ajustar a 5°C / 5%. Doble clic para añadir, clic derecho para quitar.</value>
   </data>
-  <data name="Native_Stage_Selector" xml:space="preserve">
-    <value>Etapa EC</value>
-  </data>
   <data name="Native_Transition_Delay" xml:space="preserve">
     <value>Retardo de transición</value>
-  </data>
-  <data name="Native_Temp_Filtering" xml:space="preserve">
-    <value>Suavizado de temperatura</value>
   </data>
   <data name="Native_Cpu_Rise" xml:space="preserve">
     <value>CPU ↑</value>
@@ -1788,62 +1635,20 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Artwork_NoReplacement" xml:space="preserve">
     <value>No se encontró una imagen de reemplazo. Se conservó la imagen actual.</value>
   </data>
-  <data name="Native_Active_Stage" xml:space="preserve">
-    <value>Etapa EC activa: {0}</value>
-  </data>
-  <data name="Native_Immediate_Transition" xml:space="preserve">
-    <value>Transición inmediata</value>
-  </data>
   <data name="Native_Stage_Row_Format" xml:space="preserve">
     <value>Etapa {0}</value>
-  </data>
-  <data name="Advanced_Settings" xml:space="preserve">
-    <value>Configuración avanzada</value>
-  </data>
-  <data name="Native_Unified_Speed" xml:space="preserve">
-    <value>Velocidad del ventilador</value>
-  </data>
-  <data name="Native_Cpu_Target" xml:space="preserve">
-    <value>Objetivo CPU</value>
-  </data>
-  <data name="Native_Gpu_Target" xml:space="preserve">
-    <value>Objetivo GPU</value>
   </data>
   <data name="Advanced_Stage_Editor" xml:space="preserve">
     <value>Editor avanzado de etapas</value>
   </data>
-  <data name="Temperature_Smoothing" xml:space="preserve">
-    <value>Suavizado de temperatura</value>
-  </data>
-  <data name="Native_Target_Rpm_Summary" xml:space="preserve">
-    <value>CPU: {0} RPM · GPU: {1} RPM</value>
-  </data>
   <data name="Native_Stage_Header" xml:space="preserve">
     <value>Etapa</value>
-  </data>
-  <data name="Native_Cpu_Threshold_Header" xml:space="preserve">
-    <value>CPU ↑ / ↓</value>
-  </data>
-  <data name="Native_Gpu_Threshold_Header" xml:space="preserve">
-    <value>GPU ↑ / ↓</value>
-  </data>
-  <data name="Firmware_Link_Fans" xml:space="preserve">
-    <value>Vincular objetivos de CPU y GPU</value>
-  </data>
-  <data name="Firmware_Temperature_Reference" xml:space="preserve">
-    <value>Referencia de temperatura</value>
-  </data>
-  <data name="Firmware_Point_Count" xml:space="preserve">
-    <value>{0}/{1} puntos</value>
   </data>
   <data name="Artwork_Refreshing" xml:space="preserve">
     <value>Actualizando carátula...</value>
   </data>
   <data name="Mode_Requires_Ac_Power" xml:space="preserve">
     <value>Requiere alimentación de CA.</value>
-  </data>
-  <data name="Native_Counter_Header" xml:space="preserve">
-    <value>Retardo</value>
   </data>
   <data name="Native_Transition_Counter" xml:space="preserve">
     <value>Retardo de transición</value>
@@ -1961,13 +1766,11 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Battery_Chemistry" xml:space="preserve"><value>Química</value></data>
   <data name="Metrics_Live_Power" xml:space="preserve"><value>Potencia en directo</value></data>
   <data name="Metrics_Throttled_By" xml:space="preserve"><value>Motivo del límite</value></data>
-  <data name="Metrics_No_Active_Limit" xml:space="preserve"><value>Sin límite activo</value></data>
   <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>GPU inactiva</value></data>
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Temperatura crítica</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>Freno de potencia</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Ralentización de hardware</value></data>
   <data name="Metrics_Clock_Limit" xml:space="preserve"><value>Límite de frecuencia</value></data>
-  <data name="Metrics_Voltage_Limit" xml:space="preserve"><value>Límite de voltaje</value></data>
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>¿Mantener esta frecuencia de actualización? Se restaurará la anterior después de 15 segundos.</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Revertir</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Mantener</value></data>

@@ -33,7 +33,7 @@ public class GpuBaselineAndSummaryTests
     public void ConfirmedAsleepSupply_ExcludesGpuWithoutRequiringTemperature()
     {
         var asleep = new NvidiaGpuControl.Metrics(
-            false, null, null, null, null, null, null, null, null,
+            false, null, null, null, null, null, null, null,
             SensorSupply: GpuSensorSupply.ConfirmedAsleep);
         Assert.AreEqual(
             SoftwareGpuThermalPolicy.ExcludeAsleep,

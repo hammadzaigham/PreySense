@@ -226,7 +226,7 @@ public class SelectedTelemetryTests
     {
         var sources = new RecordingSources
         {
-            GpuResult = new(true, null, null, 1980, null, null, null, null, null, ActiveClockMhz: 2070)
+            GpuResult = new(true, null, null, null, null, null, null, null, ActiveClockMhz: 2070)
         };
         var selected = TelemetrySelection.Gpu("Clock");
         var snapshot = TelemetryCollector.Read(selected, sources);

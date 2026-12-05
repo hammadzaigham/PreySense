@@ -298,7 +298,7 @@ namespace PreySense.Gpu
         }
 
         public readonly record struct Metrics(bool InUse, int? Temperature, int? Usage,
-            int? ClockMhz, int? MemoryClockMhz, float? Voltage, float? PowerWatts,
+            int? MemoryClockMhz, float? Voltage, float? PowerWatts,
             long? VramUsedMb, long? VramTotalMb, float? HotspotTemperature = null,
             ulong? ThrottleReasons = null, float? PowerLimitWatts = null, float? MemoryTemperature = null,
             int? ActiveClockMhz = null,
@@ -315,7 +315,7 @@ namespace PreySense.Gpu
             {
                 ReleaseResources();
                 return new Metrics(
-                    false, null, null, null, null, null, null, null, null,
+                    false, null, null, null, null, null, null, null,
                     SensorSupply: displayPower is >= 2 and <= 4
                         ? GpuSensorSupply.ConfirmedAsleep
                         : GpuSensorSupply.Unknown);
@@ -331,7 +331,7 @@ namespace PreySense.Gpu
             {
                 ReleaseResources();
                 return new Metrics(
-                    false, null, null, null, null, null, null, null, null,
+                    false, null, null, null, null, null, null, null,
                     SensorSupply: state == GpuState.Asleep ? GpuSensorSupply.ConfirmedAsleep : GpuSensorSupply.Unknown);
             }
             // Idle P-state with no other client: skip all sensor reads and release NVML/NVAPI so RTD3 and Optimus can sleep.
@@ -339,7 +339,7 @@ namespace PreySense.Gpu
             {
                 ReleaseResources();
                 return new Metrics(
-                    false, null, null, null, null, null, null, null, null,
+                    false, null, null, null, null, null, null, null,
                     SensorSupply: GpuSensorSupply.IdleSuppressed);
             }
             var temperature = Wants(TelemetryMetrics.GpuTemperature) ? ReadAwakeTemperature() : null;
@@ -351,7 +351,7 @@ namespace PreySense.Gpu
                     ? GpuSensorSupply.ActiveMissingTemperature
                     : GpuSensorSupply.Unknown);
             if ((requested & ~TelemetryMetrics.GpuTemperature) == 0)
-                return new Metrics(true, temperature, null, null, null, null, null, null, null, SensorSupply: supply);
+                return new Metrics(true, temperature, null, null, null, null, null, null, SensorSupply: supply);
             var activeClock = Wants(TelemetryMetrics.GpuActiveClock) ? GetGpuActiveClock(true) : null;
             var usage = Wants(TelemetryMetrics.GpuUsage) ? GetGpuUse(true) : null;
             var memoryClock = Wants(TelemetryMetrics.GpuMemoryClock) ? GetGpuMemoryClock(true) : null;
@@ -364,7 +364,7 @@ namespace PreySense.Gpu
                 : ((float? HotspotC, float? MemoryC))(null, null);
             var throttleReasons = Wants(TelemetryMetrics.GpuThrottleReasons) ? GetThrottleReasons(true) : null;
             var powerLimit = Wants(TelemetryMetrics.GpuPowerLimit) ? GetGpuPowerLimit(true) : null;
-            return new Metrics(true, temperature, usage, null, memoryClock, voltage, power,
+            return new Metrics(true, temperature, usage, memoryClock, voltage, power,
                 memory?.usedMb, memory?.totalMb, thermal.HotspotC, throttleReasons, powerLimit, thermal.MemoryC, activeClock, supply);
         }
 

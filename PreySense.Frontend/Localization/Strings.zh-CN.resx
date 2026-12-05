@@ -223,12 +223,6 @@
   <data name="Dynamic_Bar_Front" xml:space="preserve">
     <value>动态灯条 (前部)</value>
   </data>
-  <data name="Dynamic_Bar_Left" xml:space="preserve">
-    <value>动态灯条 (左侧)</value>
-  </data>
-  <data name="Dynamic_Bar_Right" xml:space="preserve">
-    <value>动态灯条 (右侧)</value>
-  </data>
   <data name="Eco" xml:space="preserve">
     <value>节能</value>
   </data>
@@ -262,17 +256,8 @@
   <data name="English" xml:space="preserve">
     <value>英语</value>
   </data>
-  <data name="Entry_Gap" xml:space="preserve">
-    <value>条目间距</value>
-  </data>
-  <data name="Estimated_RPM" xml:space="preserve">
-    <value>预计 RPM</value>
-  </data>
   <data name="Fall" xml:space="preserve">
     <value>下降</value>
-  </data>
-  <data name="Fan_Mode" xml:space="preserve">
-    <value>风扇模式</value>
   </data>
   <data name="Fan_Settings" xml:space="preserve">
     <value>风扇设置</value>
@@ -439,12 +424,6 @@
   <data name="Max" xml:space="preserve">
     <value>最大</value>
   </data>
-  <data name="Max_CPU_Fan_RPM" xml:space="preserve">
-    <value>CPU 风扇最大转速</value>
-  </data>
-  <data name="Max_GPU_Fan_RPM" xml:space="preserve">
-    <value>GPU 风扇最大转速</value>
-  </data>
   <data name="Measure" xml:space="preserve">
     <value>测量</value>
   </data>
@@ -456,9 +435,6 @@
   </data>
   <data name="Mode" xml:space="preserve">
     <value>模式</value>
-  </data>
-  <data name="N_0_Fan_Boost" xml:space="preserve">
-    <value>{0} 风扇增强</value>
   </data>
   <data name="Name" xml:space="preserve">
     <value>名称</value>
@@ -546,9 +522,6 @@
   </data>
   <data name="Preset_Themes" xml:space="preserve">
     <value>预设主题</value>
-  </data>
-  <data name="Primary_Executable" xml:space="preserve">
-    <value>主可执行文件</value>
   </data>
   <data name="Profile" xml:space="preserve">
     <value>配置</value>
@@ -775,9 +748,6 @@
   <data name="USB_Power_Off_Charging" xml:space="preserve">
     <value>USB 关机充电</value>
   </data>
-  <data name="USB_charging" xml:space="preserve">
-    <value>USB 充电：—。</value>
-  </data>
   <data name="Up" xml:space="preserve">
     <value>上</value>
   </data>
@@ -873,9 +843,6 @@
   </data>
   <data name="Tooltip_Clear_Search" xml:space="preserve">
     <value>清除搜索</value>
-  </data>
-  <data name="Tooltip_Launch_Game" xml:space="preserve">
-    <value>启动游戏</value>
   </data>
   <data name="Added_0" xml:space="preserve">
     <value>已添加 {0}。</value>
@@ -1105,15 +1072,6 @@
   <data name="Update_Error_VerifyFailed" xml:space="preserve">
     <value>已下载的安装包验证失败。</value>
   </data>
-  <data name="Games_Count_Singular_0" xml:space="preserve">
-    <value>{0} 个游戏</value>
-  </data>
-  <data name="Games_Count_Plural_0" xml:space="preserve">
-    <value>{0} 个游戏</value>
-  </data>
-  <data name="Games_Count_Filtered_0_of_1" xml:space="preserve">
-    <value>{0} / {1}</value>
-  </data>
   <data name="No_matching_games" xml:space="preserve">
     <value>没有匹配的游戏</value>
   </data>
@@ -1186,9 +1144,6 @@
   <data name="Display_Name_cannot_be_empty" xml:space="preserve">
     <value>显示名称不能为空。</value>
   </data>
-  <data name="Failed_to_launch_game" xml:space="preserve">
-    <value>启动游戏失败。</value>
-  </data>
   <data name="Invalid_power_mode" xml:space="preserve">
     <value>无效的电源模式。</value>
   </data>
@@ -1213,9 +1168,6 @@
   <data name="Game_Tuning" xml:space="preserve">
     <value>游戏调校</value>
   </data>
-  <data name="Open_Games" xml:space="preserve">
-    <value>打开游戏库</value>
-  </data>
   <data name="Save_To_Game_Profile" xml:space="preserve">
     <value>保存到游戏配置</value>
   </data>
@@ -1225,20 +1177,11 @@
   <data name="Game_Launch_Cancelled" xml:space="preserve">
     <value>已取消启动 {0}。</value>
   </data>
-  <data name="Game_Detection" xml:space="preserve">
-    <value>游戏检测</value>
-  </data>
-  <data name="Launch_Options" xml:space="preserve">
-    <value>启动选项</value>
-  </data>
   <data name="Additional_Executables" xml:space="preserve">
     <value>附加可执行文件</value>
   </data>
   <data name="Add_Executable" xml:space="preserve">
     <value>添加可执行文件</value>
-  </data>
-  <data name="Use_Primary_Executable" xml:space="preserve">
-    <value>使用主可执行文件</value>
   </data>
   <data name="Optional" xml:space="preserve">
     <value>可选</value>
@@ -1363,9 +1306,6 @@
   <data name="System_Information" xml:space="preserve">
     <value>系统信息</value>
   </data>
-  <data name="Interfaces_and_Capabilities" xml:space="preserve">
-    <value>接口与功能</value>
-  </data>
   <data name="Initialization_Failures" xml:space="preserve">
     <value>初始化失败</value>
   </data>
@@ -1393,33 +1333,6 @@
   <data name="Supported_Performance_Modes" xml:space="preserve">
     <value>支持的性能模式</value>
   </data>
-  <data name="Embedded_Controller" xml:space="preserve">
-    <value>嵌入式控制器 (EC)</value>
-  </data>
-  <data name="CPU_Boost_and_Power_Limits" xml:space="preserve">
-    <value>CPU 睿频与功耗限制</value>
-  </data>
-  <data name="MUX_DDS" xml:space="preserve">
-    <value>MUX / DDS</value>
-  </data>
-  <data name="Status_Supported" xml:space="preserve">
-    <value>支持</value>
-  </data>
-  <data name="Status_Unsupported" xml:space="preserve">
-    <value>不支持</value>
-  </data>
-  <data name="Status_Unavailable" xml:space="preserve">
-    <value>不可用</value>
-  </data>
-  <data name="Status_Unknown" xml:space="preserve">
-    <value>未知</value>
-  </data>
-  <data name="Copy_Report" xml:space="preserve">
-    <value>复制报告</value>
-  </data>
-  <data name="Copied_to_Clipboard" xml:space="preserve">
-    <value>已复制</value>
-  </data>
   <data name="Collecting_Diagnostics" xml:space="preserve">
     <value>正在收集硬件诊断信息…</value>
   </data>
@@ -1428,9 +1341,6 @@
   </data>
   <data name="Fan_Control" xml:space="preserve">
     <value>风扇控制</value>
-  </data>
-  <data name="Keyboard_Lighting" xml:space="preserve">
-    <value>键盘灯效</value>
   </data>
   <data name="Logging" xml:space="preserve">
     <value>日志记录</value>
@@ -1450,14 +1360,8 @@
   <data name="Clear" xml:space="preserve">
     <value>清除</value>
   </data>
-  <data name="Target_RPM" xml:space="preserve">
-    <value>目标转速</value>
-  </data>
   <data name="Factory" xml:space="preserve">
     <value>出厂默认</value>
-  </data>
-  <data name="Factory_Reference_At_N_0" xml:space="preserve">
-    <value>{0}°C 出厂参考</value>
   </data>
   <data name="CoolBoost" xml:space="preserve">
     <value>CoolBoost</value>
@@ -1468,9 +1372,6 @@
   <data name="Fan_Speed_Decrease_Delay" xml:space="preserve">
     <value>降速延迟</value>
   </data>
-  <data name="Remove_Point" xml:space="preserve">
-    <value>移除控制点</value>
-  </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
     <value>切换到仅核显会禁用 NVIDIA GPU 以降低功耗。
 
@@ -1479,17 +1380,8 @@
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / BIOS MUX</value>
   </data>
-  <data name="Diag_Label_UmasFlag" xml:space="preserve">
-    <value>UMAS 标志（只读）</value>
-  </data>
-  <data name="Diag_Label_EcVgaf" xml:space="preserve">
-    <value>EC 独显电源状态 (VGAF)</value>
-  </data>
   <data name="Diag_Section_CpuPower" xml:space="preserve">
     <value>CPU 与功耗限制</value>
-  </data>
-  <data name="Diag_Label_DetectedAdapter" xml:space="preserve">
-    <value>检测到的适配器功率</value>
   </data>
   <data name="Diag_Label_AvailableGpuModes" xml:space="preserve">
     <value>可用模式</value>
@@ -1509,26 +1401,14 @@
   <data name="Diag_Section_BatteryAc" xml:space="preserve">
     <value>电池与交流适配器</value>
   </data>
-  <data name="Diag_Label_EcRequestedLimits" xml:space="preserve">
-    <value>EC 请求 PL1 / PL2</value>
-  </data>
   <data name="Diag_Section_GpuDisplay" xml:space="preserve">
     <value>GPU 与显示</value>
-  </data>
-  <data name="Diag_Label_EnforcedLimits" xml:space="preserve">
-    <value>实际生效 PL1 / PL2</value>
-  </data>
-  <data name="Diag_Label_ConfiguredLimits" xml:space="preserve">
-    <value>已配置 PL1 / PL2 / Tau</value>
   </data>
   <data name="Diag_Label_BatteryHealth" xml:space="preserve">
     <value>电池健康度</value>
   </data>
   <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
     <value>温度</value>
-  </data>
-  <data name="Diag_Label_SupportedTauRange" xml:space="preserve">
-    <value>支持的 Tau 范围</value>
   </data>
   <data name="Diag_Label_CycleCount" xml:space="preserve">
     <value>循环次数</value>
@@ -1545,9 +1425,6 @@
   <data name="Diag_Label_CurrentGpuMode" xml:space="preserve">
     <value>当前 GPU 模式</value>
   </data>
-  <data name="Diag_Label_PowerInterfaces" xml:space="preserve">
-    <value>功耗限制接口</value>
-  </data>
   <data name="Diag_Label_CellVoltages" xml:space="preserve">
     <value>电芯电压</value>
   </data>
@@ -1563,26 +1440,17 @@
   <data name="Diag_Label_GpuPowerRange" xml:space="preserve">
     <value>GPU 功耗范围</value>
   </data>
-  <data name="Diag_Label_GpuPowerLimits" xml:space="preserve">
-    <value>出厂 / 已配置 / 实际生效</value>
-  </data>
   <data name="Diag_Label_Motherboard" xml:space="preserve">
     <value>主板</value>
   </data>
   <data name="Diag_Label_FactoryMaxRpm" xml:space="preserve">
     <value>最高风扇转速</value>
   </data>
-  <data name="Diag_Label_SupportedPl1Pl2Range" xml:space="preserve">
-    <value>支持的 PL1 / PL2 范围</value>
-  </data>
   <data name="Diag_Label_CpuBoostPolicy" xml:space="preserve">
     <value>CPU 加速策略</value>
   </data>
   <data name="Diag_Label_EcChip" xml:space="preserve">
     <value>EC 芯片 ID</value>
-  </data>
-  <data name="Diag_Label_RefreshRates" xml:space="preserve">
-    <value>支持的刷新率</value>
   </data>
   <data name="Diag_Label_BatteryCapacity" xml:space="preserve">
     <value>设计 / 满充容量</value>
@@ -1592,9 +1460,6 @@
   </data>
   <data name="Diag_Label_ConfiguredAdapterLimit" xml:space="preserve">
     <value>已配置适配器限制</value>
-  </data>
-  <data name="Diag_Label_EcAccess" xml:space="preserve">
-    <value>EC 访问方式</value>
   </data>
   <data name="Diag_Section_FansThermal" xml:space="preserve">
     <value>风扇与散热</value>
@@ -1650,9 +1515,6 @@
   <data name="Diag_GpuAsleep" xml:space="preserve">
     <value>独立 GPU 休眠</value>
   </data>
-  <data name="Diag_BundledFirmware" xml:space="preserve">
-    <value>内置固件表</value>
-  </data>
   <data name="Diag_LiveEc" xml:space="preserve">
     <value>实时 EC XRAM</value>
   </data>
@@ -1704,9 +1566,6 @@
   <data name="Diag_On" xml:space="preserve">
     <value>开启</value>
   </data>
-  <data name="Diag_Countdown" xml:space="preserve">
-    <value>剩余倒计时</value>
-  </data>
   <data name="Diag_ModeAndPower" xml:space="preserve">
     <value>活动模式 / 电源</value>
   </data>
@@ -1734,12 +1593,6 @@
   <data name="Diag_Label_TelemetryBackend" xml:space="preserve">
     <value>遥测后端</value>
   </data>
-  <data name="Diag_Label_PowerLimitEnables" xml:space="preserve">
-    <value>PL1 / PL2 启用状态 (MSR / MMIO)</value>
-  </data>
-  <data name="Diag_Label_MsrMmioTau" xml:space="preserve">
-    <value>MSR / MMIO Tau</value>
-  </data>
   <data name="Diag_GpuAwake" xml:space="preserve">
     <value>唤醒</value>
   </data>
@@ -1758,14 +1611,8 @@
   <data name="Fan_Curve_Edit_Hint" xml:space="preserve">
     <value>拖动控制点进行调整。按住 Shift 吸附至 5°C / 5%。双击添加，右键删除。</value>
   </data>
-  <data name="Native_Stage_Selector" xml:space="preserve">
-    <value>EC 阶段</value>
-  </data>
   <data name="Native_Transition_Delay" xml:space="preserve">
     <value>切换延迟</value>
-  </data>
-  <data name="Native_Temp_Filtering" xml:space="preserve">
-    <value>温度平滑</value>
   </data>
   <data name="Native_Cpu_Rise" xml:space="preserve">
     <value>CPU ↑</value>
@@ -1788,62 +1635,20 @@
   <data name="Artwork_NoReplacement" xml:space="preserve">
     <value>未找到替换封面，已保留现有图片。</value>
   </data>
-  <data name="Native_Active_Stage" xml:space="preserve">
-    <value>当前 EC 阶段：{0}</value>
-  </data>
-  <data name="Native_Immediate_Transition" xml:space="preserve">
-    <value>立即切换</value>
-  </data>
   <data name="Native_Stage_Row_Format" xml:space="preserve">
     <value>阶段 {0}</value>
-  </data>
-  <data name="Advanced_Settings" xml:space="preserve">
-    <value>高级设置</value>
-  </data>
-  <data name="Native_Unified_Speed" xml:space="preserve">
-    <value>风扇转速</value>
-  </data>
-  <data name="Native_Cpu_Target" xml:space="preserve">
-    <value>CPU 目标</value>
-  </data>
-  <data name="Native_Gpu_Target" xml:space="preserve">
-    <value>GPU 目标</value>
   </data>
   <data name="Advanced_Stage_Editor" xml:space="preserve">
     <value>高级阶段编辑器</value>
   </data>
-  <data name="Temperature_Smoothing" xml:space="preserve">
-    <value>温度平滑</value>
-  </data>
-  <data name="Native_Target_Rpm_Summary" xml:space="preserve">
-    <value>CPU：{0} RPM · GPU：{1} RPM</value>
-  </data>
   <data name="Native_Stage_Header" xml:space="preserve">
     <value>阶段</value>
-  </data>
-  <data name="Native_Cpu_Threshold_Header" xml:space="preserve">
-    <value>CPU ↑ / ↓</value>
-  </data>
-  <data name="Native_Gpu_Threshold_Header" xml:space="preserve">
-    <value>GPU ↑ / ↓</value>
-  </data>
-  <data name="Firmware_Link_Fans" xml:space="preserve">
-    <value>关联 CPU 与 GPU 目标</value>
-  </data>
-  <data name="Firmware_Temperature_Reference" xml:space="preserve">
-    <value>温度参考</value>
-  </data>
-  <data name="Firmware_Point_Count" xml:space="preserve">
-    <value>{0}/{1} 个点</value>
   </data>
   <data name="Artwork_Refreshing" xml:space="preserve">
     <value>正在刷新封面...</value>
   </data>
   <data name="Mode_Requires_Ac_Power" xml:space="preserve">
     <value>需要连接交流电源。</value>
-  </data>
-  <data name="Native_Counter_Header" xml:space="preserve">
-    <value>延迟</value>
   </data>
   <data name="Native_Transition_Counter" xml:space="preserve">
     <value>切换延迟</value>
@@ -1961,13 +1766,11 @@
   <data name="Battery_Chemistry" xml:space="preserve"><value>电池化学类型</value></data>
   <data name="Metrics_Live_Power" xml:space="preserve"><value>实时功率</value></data>
   <data name="Metrics_Throttled_By" xml:space="preserve"><value>限制原因</value></data>
-  <data name="Metrics_No_Active_Limit" xml:space="preserve"><value>无限制生效</value></data>
   <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>GPU 空闲</value></data>
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>临界温度</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>外部功率限制</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>硬件降速</value></data>
   <data name="Metrics_Clock_Limit" xml:space="preserve"><value>频率限制</value></data>
-  <data name="Metrics_Voltage_Limit" xml:space="preserve"><value>电压限制</value></data>
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>保留此刷新率吗？15 秒后将恢复先前的刷新率。</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>还原</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>保留</value></data>

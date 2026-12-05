@@ -223,12 +223,6 @@
   <data name="Dynamic_Bar_Front" xml:space="preserve">
     <value>Dinamik Çubuk (Ön)</value>
   </data>
-  <data name="Dynamic_Bar_Left" xml:space="preserve">
-    <value>Dinamik Çubuk (Sol)</value>
-  </data>
-  <data name="Dynamic_Bar_Right" xml:space="preserve">
-    <value>Dinamik Çubuk (Sağ)</value>
-  </data>
   <data name="Eco" xml:space="preserve">
     <value>Eko</value>
   </data>
@@ -262,17 +256,8 @@
   <data name="English" xml:space="preserve">
     <value>İngilizce</value>
   </data>
-  <data name="Entry_Gap" xml:space="preserve">
-    <value>Girdi Boşluğu</value>
-  </data>
-  <data name="Estimated_RPM" xml:space="preserve">
-    <value>Tahmini RPM</value>
-  </data>
   <data name="Fall" xml:space="preserve">
     <value>Düşüş</value>
-  </data>
-  <data name="Fan_Mode" xml:space="preserve">
-    <value>Fan Modu</value>
   </data>
   <data name="Fan_Settings" xml:space="preserve">
     <value>Fan Ayarları</value>
@@ -439,12 +424,6 @@
   <data name="Max" xml:space="preserve">
     <value>Maks</value>
   </data>
-  <data name="Max_CPU_Fan_RPM" xml:space="preserve">
-    <value>Maks. CPU Fan RPM</value>
-  </data>
-  <data name="Max_GPU_Fan_RPM" xml:space="preserve">
-    <value>Maks. GPU Fan RPM</value>
-  </data>
   <data name="Measure" xml:space="preserve">
     <value>Ölç</value>
   </data>
@@ -456,9 +435,6 @@
   </data>
   <data name="Mode" xml:space="preserve">
     <value>Mod</value>
-  </data>
-  <data name="N_0_Fan_Boost" xml:space="preserve">
-    <value>{0} fan artışı</value>
   </data>
   <data name="Name" xml:space="preserve">
     <value>Ad</value>
@@ -546,9 +522,6 @@
   </data>
   <data name="Preset_Themes" xml:space="preserve">
     <value>Hazır Temalar</value>
-  </data>
-  <data name="Primary_Executable" xml:space="preserve">
-    <value>Birincil Yürütülebilir Dosya</value>
   </data>
   <data name="Profile" xml:space="preserve">
     <value>Profil</value>
@@ -775,9 +748,6 @@
   <data name="USB_Power_Off_Charging" xml:space="preserve">
     <value>Kapalıyken USB Şarjı</value>
   </data>
-  <data name="USB_charging" xml:space="preserve">
-    <value>USB şarjı: —.</value>
-  </data>
   <data name="Up" xml:space="preserve">
     <value>Yukarı</value>
   </data>
@@ -873,9 +843,6 @@
   </data>
   <data name="Tooltip_Clear_Search" xml:space="preserve">
     <value>Aramayı temizle</value>
-  </data>
-  <data name="Tooltip_Launch_Game" xml:space="preserve">
-    <value>Oyunu başlat</value>
   </data>
   <data name="Added_0" xml:space="preserve">
     <value>{0} eklendi.</value>
@@ -1105,15 +1072,6 @@
   <data name="Update_Error_VerifyFailed" xml:space="preserve">
     <value>İndirilen paket doğrulaması başarısız oldu.</value>
   </data>
-  <data name="Games_Count_Singular_0" xml:space="preserve">
-    <value>{0} oyun</value>
-  </data>
-  <data name="Games_Count_Plural_0" xml:space="preserve">
-    <value>{0} oyun</value>
-  </data>
-  <data name="Games_Count_Filtered_0_of_1" xml:space="preserve">
-    <value>{0} / {1}</value>
-  </data>
   <data name="No_matching_games" xml:space="preserve">
     <value>Eşleşen oyun yok</value>
   </data>
@@ -1186,9 +1144,6 @@
   <data name="Display_Name_cannot_be_empty" xml:space="preserve">
     <value>Görünen Ad boş olamaz.</value>
   </data>
-  <data name="Failed_to_launch_game" xml:space="preserve">
-    <value>Oyun başlatılamadı.</value>
-  </data>
   <data name="Invalid_power_mode" xml:space="preserve">
     <value>Geçersiz güç modu.</value>
   </data>
@@ -1213,9 +1168,6 @@
   <data name="Game_Tuning" xml:space="preserve">
     <value>Oyun Ayarları</value>
   </data>
-  <data name="Open_Games" xml:space="preserve">
-    <value>Oyunları Aç</value>
-  </data>
   <data name="Save_To_Game_Profile" xml:space="preserve">
     <value>Oyun Profiline Kaydet</value>
   </data>
@@ -1225,20 +1177,11 @@
   <data name="Game_Launch_Cancelled" xml:space="preserve">
     <value>{0} başlatma işlemi iptal edildi.</value>
   </data>
-  <data name="Game_Detection" xml:space="preserve">
-    <value>Oyun Algılama</value>
-  </data>
-  <data name="Launch_Options" xml:space="preserve">
-    <value>Başlatma Seçenekleri</value>
-  </data>
   <data name="Additional_Executables" xml:space="preserve">
     <value>Ek çalıştırılabilir dosyalar</value>
   </data>
   <data name="Add_Executable" xml:space="preserve">
     <value>Çalıştırılabilir ekle</value>
-  </data>
-  <data name="Use_Primary_Executable" xml:space="preserve">
-    <value>Birincil çalıştırılabilir dosyayı kullan</value>
   </data>
   <data name="Optional" xml:space="preserve">
     <value>İsteğe bağlı</value>
@@ -1363,9 +1306,6 @@
   <data name="System_Information" xml:space="preserve">
     <value>Sistem Bilgileri</value>
   </data>
-  <data name="Interfaces_and_Capabilities" xml:space="preserve">
-    <value>Arayüzler ve Özellikler</value>
-  </data>
   <data name="Initialization_Failures" xml:space="preserve">
     <value>Başlatma Hataları</value>
   </data>
@@ -1393,33 +1333,6 @@
   <data name="Supported_Performance_Modes" xml:space="preserve">
     <value>Desteklenen Performans Modları</value>
   </data>
-  <data name="Embedded_Controller" xml:space="preserve">
-    <value>Gömülü Denetleyici (EC)</value>
-  </data>
-  <data name="CPU_Boost_and_Power_Limits" xml:space="preserve">
-    <value>CPU Boost ve Güç Sınırları</value>
-  </data>
-  <data name="MUX_DDS" xml:space="preserve">
-    <value>MUX / DDS</value>
-  </data>
-  <data name="Status_Supported" xml:space="preserve">
-    <value>Destekleniyor</value>
-  </data>
-  <data name="Status_Unsupported" xml:space="preserve">
-    <value>Desteklenmiyor</value>
-  </data>
-  <data name="Status_Unavailable" xml:space="preserve">
-    <value>Kullanılamıyor</value>
-  </data>
-  <data name="Status_Unknown" xml:space="preserve">
-    <value>Bilinmiyor</value>
-  </data>
-  <data name="Copy_Report" xml:space="preserve">
-    <value>Raporu Kopyala</value>
-  </data>
-  <data name="Copied_to_Clipboard" xml:space="preserve">
-    <value>Kopyalandı</value>
-  </data>
   <data name="Collecting_Diagnostics" xml:space="preserve">
     <value>Donanım tanılama toplanıyor…</value>
   </data>
@@ -1428,9 +1341,6 @@
   </data>
   <data name="Fan_Control" xml:space="preserve">
     <value>Fan Kontrolü</value>
-  </data>
-  <data name="Keyboard_Lighting" xml:space="preserve">
-    <value>Klavye Aydınlatması</value>
   </data>
   <data name="Logging" xml:space="preserve">
     <value>Günlükleme</value>
@@ -1450,14 +1360,8 @@
   <data name="Clear" xml:space="preserve">
     <value>Temizle</value>
   </data>
-  <data name="Target_RPM" xml:space="preserve">
-    <value>Hedef RPM</value>
-  </data>
   <data name="Factory" xml:space="preserve">
     <value>Fabrika</value>
-  </data>
-  <data name="Factory_Reference_At_N_0" xml:space="preserve">
-    <value>{0}°C fabrika referansı</value>
   </data>
   <data name="CoolBoost" xml:space="preserve">
     <value>CoolBoost</value>
@@ -1468,9 +1372,6 @@
   <data name="Fan_Speed_Decrease_Delay" xml:space="preserve">
     <value>Fan Hızı Düşüş Gecikmesi</value>
   </data>
-  <data name="Remove_Point" xml:space="preserve">
-    <value>Noktayı Kaldır</value>
-  </data>
   <data name="GpuMode_IgpuOnly_ConfirmMessage" xml:space="preserve">
     <value>Yalnızca iGPU moduna geçmek güç tüketimini azaltmak için NVIDIA GPU'yu devre dışı bırakır.
 
@@ -1479,17 +1380,8 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Diag_Label_DdsMux" xml:space="preserve">
     <value>DDS / BIOS MUX</value>
   </data>
-  <data name="Diag_Label_UmasFlag" xml:space="preserve">
-    <value>UMAS Bayrağı (Salt Okunur)</value>
-  </data>
-  <data name="Diag_Label_EcVgaf" xml:space="preserve">
-    <value>EC dGPU Güç Durumu (VGAF)</value>
-  </data>
   <data name="Diag_Section_CpuPower" xml:space="preserve">
     <value>CPU ve Güç Sınırları</value>
-  </data>
-  <data name="Diag_Label_DetectedAdapter" xml:space="preserve">
-    <value>Algılanan Adaptör Gücü</value>
   </data>
   <data name="Diag_Label_AvailableGpuModes" xml:space="preserve">
     <value>Kullanılabilir Modlar</value>
@@ -1509,26 +1401,14 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Diag_Section_BatteryAc" xml:space="preserve">
     <value>Pil ve AC Adaptörü</value>
   </data>
-  <data name="Diag_Label_EcRequestedLimits" xml:space="preserve">
-    <value>EC Tarafından İstenen PL1 / PL2</value>
-  </data>
   <data name="Diag_Section_GpuDisplay" xml:space="preserve">
     <value>GPU ve Ekran</value>
-  </data>
-  <data name="Diag_Label_EnforcedLimits" xml:space="preserve">
-    <value>Uygulanan PL1 / PL2</value>
-  </data>
-  <data name="Diag_Label_ConfiguredLimits" xml:space="preserve">
-    <value>Yapılandırılmış PL1 / PL2 / Tau</value>
   </data>
   <data name="Diag_Label_BatteryHealth" xml:space="preserve">
     <value>Pil Sağlığı</value>
   </data>
   <data name="Diag_Label_VerifiedTemps" xml:space="preserve">
     <value>Sıcaklıklar</value>
-  </data>
-  <data name="Diag_Label_SupportedTauRange" xml:space="preserve">
-    <value>Desteklenen Tau Aralığı</value>
   </data>
   <data name="Diag_Label_CycleCount" xml:space="preserve">
     <value>Döngü Sayısı</value>
@@ -1545,9 +1425,6 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Diag_Label_CurrentGpuMode" xml:space="preserve">
     <value>Geçerli GPU Modu</value>
   </data>
-  <data name="Diag_Label_PowerInterfaces" xml:space="preserve">
-    <value>Güç Sınırı Arayüzleri</value>
-  </data>
   <data name="Diag_Label_CellVoltages" xml:space="preserve">
     <value>Hücre Voltajları</value>
   </data>
@@ -1563,26 +1440,17 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Diag_Label_GpuPowerRange" xml:space="preserve">
     <value>GPU Güç Aralığı</value>
   </data>
-  <data name="Diag_Label_GpuPowerLimits" xml:space="preserve">
-    <value>Fabrika / Yapılandırılmış / Uygulanan</value>
-  </data>
   <data name="Diag_Label_Motherboard" xml:space="preserve">
     <value>Anakart</value>
   </data>
   <data name="Diag_Label_FactoryMaxRpm" xml:space="preserve">
     <value>En yüksek fan hızı</value>
   </data>
-  <data name="Diag_Label_SupportedPl1Pl2Range" xml:space="preserve">
-    <value>Desteklenen PL1 / PL2 Aralığı</value>
-  </data>
   <data name="Diag_Label_CpuBoostPolicy" xml:space="preserve">
     <value>CPU Boost İlkesi</value>
   </data>
   <data name="Diag_Label_EcChip" xml:space="preserve">
     <value>EC Çip Kimliği</value>
-  </data>
-  <data name="Diag_Label_RefreshRates" xml:space="preserve">
-    <value>Desteklenen Yenileme Hızları</value>
   </data>
   <data name="Diag_Label_BatteryCapacity" xml:space="preserve">
     <value>Tasarım / Tam Şarj Kapasitesi</value>
@@ -1592,9 +1460,6 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   </data>
   <data name="Diag_Label_ConfiguredAdapterLimit" xml:space="preserve">
     <value>Yapılandırılmış Adaptör Sınırı</value>
-  </data>
-  <data name="Diag_Label_EcAccess" xml:space="preserve">
-    <value>EC Erişim Mekanizması</value>
   </data>
   <data name="Diag_Section_FansThermal" xml:space="preserve">
     <value>Fanlar ve Termal</value>
@@ -1650,9 +1515,6 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Diag_GpuAsleep" xml:space="preserve">
     <value>dGPU uykuda</value>
   </data>
-  <data name="Diag_BundledFirmware" xml:space="preserve">
-    <value>Paketlenmiş üretici yazılımı tabloları</value>
-  </data>
   <data name="Diag_LiveEc" xml:space="preserve">
     <value>Canlı EC XRAM</value>
   </data>
@@ -1704,9 +1566,6 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Diag_On" xml:space="preserve">
     <value>Açık</value>
   </data>
-  <data name="Diag_Countdown" xml:space="preserve">
-    <value>Kalan süre</value>
-  </data>
   <data name="Diag_ModeAndPower" xml:space="preserve">
     <value>Etkin mod / Güç kaynağı</value>
   </data>
@@ -1734,12 +1593,6 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Diag_Label_TelemetryBackend" xml:space="preserve">
     <value>Telemetri Arka Ucu</value>
   </data>
-  <data name="Diag_Label_PowerLimitEnables" xml:space="preserve">
-    <value>PL1 / PL2 Etkinleştirme (MSR / MMIO)</value>
-  </data>
-  <data name="Diag_Label_MsrMmioTau" xml:space="preserve">
-    <value>MSR / MMIO Tau</value>
-  </data>
   <data name="Diag_GpuAwake" xml:space="preserve">
     <value>Aktif</value>
   </data>
@@ -1758,14 +1611,8 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Fan_Curve_Edit_Hint" xml:space="preserve">
     <value>Ayarlamak için noktaları sürükleyin. 5°C / %5 adımlarına sabitlemek için Shift tuşunu basılı tutun. Eklemek için çift tıklayın, kaldırmak için sağ tıklayın.</value>
   </data>
-  <data name="Native_Stage_Selector" xml:space="preserve">
-    <value>EC Aşaması</value>
-  </data>
   <data name="Native_Transition_Delay" xml:space="preserve">
     <value>Geçiş Gecikmesi</value>
-  </data>
-  <data name="Native_Temp_Filtering" xml:space="preserve">
-    <value>Sıcaklık Yumuşatma</value>
   </data>
   <data name="Native_Cpu_Rise" xml:space="preserve">
     <value>CPU ↑</value>
@@ -1788,62 +1635,20 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Artwork_NoReplacement" xml:space="preserve">
     <value>Yeni görsel bulunamadı. Mevcut görsel korundu.</value>
   </data>
-  <data name="Native_Active_Stage" xml:space="preserve">
-    <value>Etkin EC Aşaması: {0}</value>
-  </data>
-  <data name="Native_Immediate_Transition" xml:space="preserve">
-    <value>Anında Geçiş</value>
-  </data>
   <data name="Native_Stage_Row_Format" xml:space="preserve">
     <value>Aşama {0}</value>
-  </data>
-  <data name="Advanced_Settings" xml:space="preserve">
-    <value>Gelişmiş ayarlar</value>
-  </data>
-  <data name="Native_Unified_Speed" xml:space="preserve">
-    <value>Fan hızı</value>
-  </data>
-  <data name="Native_Cpu_Target" xml:space="preserve">
-    <value>CPU hedefi</value>
-  </data>
-  <data name="Native_Gpu_Target" xml:space="preserve">
-    <value>GPU hedefi</value>
   </data>
   <data name="Advanced_Stage_Editor" xml:space="preserve">
     <value>Gelişmiş Aşama Düzenleyici</value>
   </data>
-  <data name="Temperature_Smoothing" xml:space="preserve">
-    <value>Sıcaklık Yumuşatma</value>
-  </data>
-  <data name="Native_Target_Rpm_Summary" xml:space="preserve">
-    <value>CPU: {0} RPM · GPU: {1} RPM</value>
-  </data>
   <data name="Native_Stage_Header" xml:space="preserve">
     <value>Kademe</value>
-  </data>
-  <data name="Native_Cpu_Threshold_Header" xml:space="preserve">
-    <value>CPU ↑ / ↓</value>
-  </data>
-  <data name="Native_Gpu_Threshold_Header" xml:space="preserve">
-    <value>GPU ↑ / ↓</value>
-  </data>
-  <data name="Firmware_Link_Fans" xml:space="preserve">
-    <value>CPU ve GPU hedeflerini bağla</value>
-  </data>
-  <data name="Firmware_Temperature_Reference" xml:space="preserve">
-    <value>Sıcaklık referansı</value>
-  </data>
-  <data name="Firmware_Point_Count" xml:space="preserve">
-    <value>{0}/{1} nokta</value>
   </data>
   <data name="Artwork_Refreshing" xml:space="preserve">
     <value>Kapak görseli yenileniyor...</value>
   </data>
   <data name="Mode_Requires_Ac_Power" xml:space="preserve">
     <value>AC gücü gerektirir.</value>
-  </data>
-  <data name="Native_Counter_Header" xml:space="preserve">
-    <value>Gecikme</value>
   </data>
   <data name="Native_Transition_Counter" xml:space="preserve">
     <value>Geçiş Gecikmesi</value>
@@ -1961,13 +1766,11 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Battery_Chemistry" xml:space="preserve"><value>Kimya</value></data>
   <data name="Metrics_Live_Power" xml:space="preserve"><value>Canlı güç</value></data>
   <data name="Metrics_Throttled_By" xml:space="preserve"><value>Sınırlama nedeni</value></data>
-  <data name="Metrics_No_Active_Limit" xml:space="preserve"><value>Etkin sınır yok</value></data>
   <data name="Metrics_Gpu_Idle" xml:space="preserve"><value>GPU boşta</value></data>
   <data name="Metrics_Critical_Temperature" xml:space="preserve"><value>Kritik sıcaklık</value></data>
   <data name="Metrics_Power_Brake" xml:space="preserve"><value>Güç freni</value></data>
   <data name="Metrics_Hardware_Slowdown" xml:space="preserve"><value>Donanım yavaşlatması</value></data>
   <data name="Metrics_Clock_Limit" xml:space="preserve"><value>Frekans sınırı</value></data>
-  <data name="Metrics_Voltage_Limit" xml:space="preserve"><value>Voltaj sınırı</value></data>
   <data name="Display_RefreshRateConfirmation" xml:space="preserve"><value>Bu yenileme hızı korunsun mu? Önceki hız 15 saniye sonra geri yüklenir.</value></data>
   <data name="Display_RevertRefreshRate" xml:space="preserve"><value>Geri al</value></data>
   <data name="Display_KeepRefreshRate" xml:space="preserve"><value>Koru</value></data>

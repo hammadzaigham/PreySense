@@ -219,12 +219,12 @@ namespace PreySense.Frontend.Services
                     TryReadFallbackEcGpuTemperature() is int ecGtmp and > 0)
                 {
                     return new NvidiaGpuControl.Metrics(
-                        true, ecGtmp, null, null, null, null, null, null, null,
+                        true, ecGtmp, null, null, null, null, null, null,
                         SensorSupply: GpuSensorSupply.EcTemperatureOnly);
                 }
 
                 return new NvidiaGpuControl.Metrics(
-                    false, null, null, null, null, null, null, null, null,
+                    false, null, null, null, null, null, null, null,
                     SensorSupply: displayPower is >= 2 and <= 4
                         ? GpuSensorSupply.ConfirmedAsleep
                         : GpuSensorSupply.Unknown);
