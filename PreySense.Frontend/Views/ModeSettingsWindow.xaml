@@ -58,6 +58,34 @@
                 <ScrollViewer x:Name="TuningScroll" Grid.Row="1" VerticalAlignment="Stretch" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel Margin="14,0,14,4">
 
+                        <!-- WINDOWS POWER MODE -->
+                        <Border x:Name="BorderWindowsPowerMode" Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource StandardSectionMargin}">
+                            <StackPanel>
+                                <Grid Margin="0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <controls:ThemedIcon Data="{StaticResource Lucide.Zap}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                        <TextBlock Text="{loc:Translate Windows_Power_Mode}" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                                    </StackPanel>
+                                    <controls:RectangularSwitch x:Name="SwitchApplyWindowsPowerMode" Grid.Column="1"
+                                        Width="56" Height="26" VerticalAlignment="Center"
+                                        AutomationProperties.AutomationId="EnableWindowsPowerMode"
+                                        AutomationProperties.Name="Apply Windows Power Mode"
+                                        Checked="ApplyLimitsToggle_Changed" Unchecked="ApplyLimitsToggle_Changed"/>
+                                </Grid>
+
+                                <StackPanel x:Name="WindowsPowerModePanel" Margin="0,6,0,0" services:Motion.Reveal="True"
+                                            Visibility="{Binding IsChecked, ElementName=SwitchApplyWindowsPowerMode, Converter={StaticResource BoolToVis}}">
+                                    <controls:SettingDropdownRow x:Name="DropdownWindowsPowerMode" Title="{loc:Translate Windows_Power_Mode}" DropdownMinWidth="220"
+                                        InputAutomationId="Tuning.DropdownWindowsPowerMode"/>
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+
                         <!-- UNIFIED CPU CARD -->
                         <Border x:Name="BorderCpuCard" Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource StandardSectionMargin}">
                             <StackPanel>
@@ -165,33 +193,6 @@
                                                    Foreground="{DynamicResource WarningTextBrush}"
                                                    TextWrapping="Wrap"/>
                                     </Border>
-                                </StackPanel>
-                            </StackPanel>
-                        </Border>
-
-                        <!-- WINDOWS POWER MODE -->
-                        <Border x:Name="BorderWindowsPowerMode" Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource StandardSectionMargin}">
-                            <StackPanel>
-                                <Grid Margin="0">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                        <controls:ThemedIcon Data="{StaticResource Lucide.Zap}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                        <TextBlock Text="{loc:Translate Windows_Power_Mode}" Style="{StaticResource OriginalSectionTitleStyle}"/>
-                                    </StackPanel>
-                                    <controls:RectangularSwitch x:Name="SwitchApplyWindowsPowerMode" Grid.Column="1"
-                                        Width="56" Height="26" VerticalAlignment="Center"
-                                        AutomationProperties.AutomationId="EnableWindowsPowerMode"
-                                        AutomationProperties.Name="Apply Windows Power Mode"
-                                        Checked="ApplyLimitsToggle_Changed" Unchecked="ApplyLimitsToggle_Changed"/>
-                                </Grid>
-
-                                <StackPanel x:Name="WindowsPowerModePanel" Margin="0,6,0,0" services:Motion.Reveal="True"
-                                            Visibility="{Binding IsChecked, ElementName=SwitchApplyWindowsPowerMode, Converter={StaticResource BoolToVis}}">
-                                    <controls:SettingDropdownRow x:Name="DropdownWindowsPowerMode" Title="{loc:Translate Windows_Power_Mode}" DropdownMinWidth="220"
-                                        InputAutomationId="Tuning.DropdownWindowsPowerMode"/>
                                 </StackPanel>
                             </StackPanel>
                         </Border>
