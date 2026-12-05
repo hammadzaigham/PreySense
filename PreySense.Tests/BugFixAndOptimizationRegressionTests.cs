@@ -309,7 +309,7 @@ public class MainViewModelPersistenceRegressionTests
         StringAssert.Contains(xaml, "Click=\"BatteryDetails_Click\"");
         StringAssert.Contains(xaml, "Height=\"Auto\" Click=\"BatteryDetails_Click\"");
         Assert.DoesNotContain("BatteryPowerSourceTooltip", xaml);
-        StringAssert.Contains(xaml, "ToolTip=\"{Binding BatteryStateText, Mode=OneWay}\"");
+        Assert.DoesNotContain("ToolTip=\"{Binding BatteryStateText", xaml);
         StringAssert.Contains(xaml, "Text=\"{Binding BatteryInletText, Mode=OneWay}\"");
         Assert.DoesNotContain("Dashboard.BatteryPowerState", xaml);
     }

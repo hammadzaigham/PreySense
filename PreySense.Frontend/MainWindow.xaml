@@ -363,7 +363,6 @@
         <Button x:Name="DashboardBatterySection" Grid.Row="2" Style="{x:Null}" Margin="14,0,14,0" Height="Auto" Click="BatteryDetails_Click" Cursor="Hand" Background="Transparent"
                 AutomationProperties.AutomationId="Dashboard.BatteryDetails"
                 AutomationProperties.Name="{loc:Translate Battery_Information}"
-                ToolTip="{Binding BatteryStateText, Mode=OneWay}"
                 FocusVisualStyle="{StaticResource KeyboardFocusVisualStyle}"
                 HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch">
           <Button.Template>
