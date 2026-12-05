@@ -129,10 +129,42 @@ public class RefreshRateReadbackTests
         CollectionAssert.AreEqual(new[] { 120, 240 }, hardware.Requests);
     }
 
+    [TestMethod]
+    public async Task RefreshOptionsRecoverAfterTemporaryPanelEnumerationFailure()
+    {
+        var hardware = new DisplayHardware { MissingRateReads = 2 };
+        var vm = Create(hardware);
+        var result = await Task.Run(vm.ReadRefreshRateOptionsWithRetry);
+        CollectionAssert.AreEqual(new[] { 60, 120, 240 }, result.Rates);
+        Assert.AreEqual(240, result.Current);
+        Assert.AreEqual(3, hardware.RateListReads);
+        Assert.HasCount(0, hardware.Requests);
+    }
+
+    [TestMethod]
+    public void RebuiltOptionsNotifySelectionEvenWhenRefreshRateIsUnchanged()
+    {
+        var vm = Create(new DisplayHardware());
+        vm.SelectedRefreshRateOption = "240 Hz";
+        int notifications = 0;
+        vm.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(vm.SelectedRefreshRateOption)) notifications++;
+        };
+        typeof(MainViewModel).GetMethod("ApplyRefreshRateOptions", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(vm, [new List<int> { 60, 240 }, 240]);
+        CollectionAssert.AreEqual(new[] { "240 Hz", "60 Hz" }, vm.AvailableRefreshRates.ToArray());
+        Assert.AreEqual("240 Hz", vm.SelectedRefreshRateOption);
+        Assert.AreEqual(1, notifications);
+    }
+
     private sealed class DisplayHardware : MockHardwareService, IHardwareService
     {
         public bool Accept = true, Change = true, Throw;
         public int Rate = 240;
+        public int MissingRateReads, RateListReads;
+        public new List<int> GetSupportedRefreshRates() =>
+            ++RateListReads <= MissingRateReads ? new() : new() { 60, 120, 240 };
         public List<int> Requests = new();
         public new int GetDisplayRefreshRate() => Rate;
         public new bool SetDisplayRefreshRate(int hz)

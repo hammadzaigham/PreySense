@@ -185,8 +185,7 @@ namespace PreySense.Frontend.ViewModels
                 int currentRate = 0;
                 try
                 {
-                    supportedRates = _hw.GetSupportedRefreshRates();
-                    currentRate = _hw.GetDisplayRefreshRate();
+                    (supportedRates, currentRate) = ReadRefreshRateOptionsWithRetry();
                 }
                 catch (Exception ex)
                 {
@@ -247,7 +246,8 @@ namespace PreySense.Frontend.ViewModels
             if (CurrentRefreshRate > 0 && !orderedRates.Contains(CurrentRefreshRate))
                 orderedRates.Add(CurrentRefreshRate);
             string[] nextRates = orderedRates.OrderByDescending(r => r).Select(r => $"{r} Hz").ToArray();
-            if (!AvailableRefreshRates.SequenceEqual(nextRates))
+            bool optionsChanged = !AvailableRefreshRates.SequenceEqual(nextRates);
+            if (optionsChanged)
             {
                 AvailableRefreshRates.Clear();
                 foreach (string rate in nextRates)
@@ -258,16 +258,39 @@ namespace PreySense.Frontend.ViewModels
             Is120HzSupported = supportedRates.Contains(120);
             Is240HzSupported = supportedRates.Contains(240);
 
-            SelectedRefreshRateOption = CurrentRefreshRate > 0 ? $"{CurrentRefreshRate} Hz" : "—";
+            string selection = CurrentRefreshRate > 0 ? $"{CurrentRefreshRate} Hz" : "—";
+            bool selectionUnchanged = SelectedRefreshRateOption == selection;
+            SelectedRefreshRateOption = selection;
+            // Clearing ItemsSource also clears the ComboBox selection, even when the
+            // current refresh rate has not changed. Refresh the one-way binding.
+            if (optionsChanged && selectionUnchanged)
+                OnPropertyChanged(nameof(SelectedRefreshRateOption));
 
             NotifyRefreshRateChanged();
+        }
+
+        // Called on a worker thread. Display routes can briefly be unavailable even
+        // after DDS confirms the switch; retry only Windows internal-panel reads.
+        internal (System.Collections.Generic.List<int> Rates, int Current) ReadRefreshRateOptionsWithRetry()
+        {
+            System.Collections.Generic.List<int> rates = new();
+            int current = 0;
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                if (_disposed) break;
+                rates = _hw.GetSupportedRefreshRates();
+                current = _hw.GetDisplayRefreshRate();
+                if (current > 1 && rates.Contains(current))
+                    break;
+                if (attempt < 4) Thread.Sleep(250);
+            }
+            return (rates, current);
         }
 
         private (System.Collections.Generic.List<int> Rates, int Current) ReadRefreshAfterDdsSwitch(
             int previousRate, bool autoRefresh, bool onAc)
         {
-            var rates = _hw.GetSupportedRefreshRates();
-            int current = _hw.GetDisplayRefreshRate();
+            var (rates, current) = ReadRefreshRateOptionsWithRetry();
             if (current > 0 && rates.Count > 0)
             {
                 int desired = autoRefresh ? (onAc ? rates.Max() : 60) : previousRate;

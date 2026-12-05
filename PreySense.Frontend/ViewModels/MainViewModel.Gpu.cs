@@ -557,7 +557,7 @@ namespace PreySense.Frontend.ViewModels
                 if (restoringNvidia)
                 {
                     await RefreshGpuAdapterAfterRestoreAsync();
-                    var display = await Task.Run(() => (_hw.GetSupportedRefreshRates(), _hw.GetDisplayRefreshRate()));
+                    var display = await Task.Run(ReadRefreshRateOptionsWithRetry);
                     ApplyRefreshRateOptions(display.Item1, display.Item2);
                     refresh = true;
                 }
@@ -885,6 +885,9 @@ namespace PreySense.Frontend.ViewModels
                 }
                 ApplyGpuDisplayState(false, null, true);
                 DiagnosticMessage = "GPU mode set to iGPU Only.";
+                var display = await Task.Run(ReadRefreshRateOptionsWithRetry);
+                if (!_disposed)
+                    ApplyRefreshRateOptions(display.Rates, display.Current);
             }
             catch (Exception ex) { DiagnosticMessage = $"GPU mode error: {ex.Message}"; }
             finally
