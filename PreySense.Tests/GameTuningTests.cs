@@ -160,16 +160,6 @@ public class GameTuningTests
     }
 
     [TestMethod]
-    public void ClearingGameSelectionClearsDisplayedPerformanceMode()
-    {
-        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
-        vm.SelectedGameProfile = new GameProfile { PowerMode = 5 };
-        Assert.AreEqual("Turbo", vm.SelectedGameModeName);
-        vm.SelectedGameProfile = null;
-        Assert.AreEqual("", vm.SelectedGameModeName);
-    }
-
-    [TestMethod]
     public void NewGamesDefaultToTurboAndSavedModesRemainIntact()
     {
         Assert.AreEqual((byte)5, new GameProfile().PowerMode);

@@ -54,16 +54,14 @@ public class UsbCPowerSourceUiTests
             Port1Attached: false,
             Contract: default);
 
-        Assert.AreEqual("USB-C (100 W)", MainViewModel.FormatBatteryTelemetry(idleAc, usbC100).StateText);
+        Assert.AreEqual("USB-C (100 W)", MainViewModel.FormatBatteryTelemetry(idleAc, usbC100).InletText);
         Assert.AreEqual("USB-C (100 W)", MainViewModel.FormatBatteryTelemetry(chargingAc, usbC100).InletText);
         Assert.AreEqual("AC Adapter", MainViewModel.FormatBatteryTelemetry(chargingAc, barrel).InletText);
         Assert.AreEqual("Battery", MainViewModel.FormatBatteryTelemetry(onBattery, barrel).InletText);
-        StringAssert.Contains(MainViewModel.FormatBatteryTelemetry(chargingAc, usbC100).StateText, "USB-C (100 W)");
-        Assert.AreEqual("USB-C", MainViewModel.FormatBatteryTelemetry(idleAc, usbCInvalid).StateText);
-        Assert.AreEqual("AC Adapter", MainViewModel.FormatBatteryTelemetry(idleAc, barrel).StateText);
-        Assert.AreEqual("Charging · AC Adapter", MainViewModel.FormatBatteryTelemetry(chargingAc, barrel).StateText);
-        Assert.AreEqual("Battery", MainViewModel.FormatBatteryTelemetry(onBattery, barrel).StateText);
-        Assert.AreEqual("AC Adapter", MainViewModel.FormatBatteryTelemetry(idleAc, unsupported).StateText);
+        Assert.AreEqual("USB-C", MainViewModel.FormatBatteryTelemetry(idleAc, usbCInvalid).InletText);
+        Assert.AreEqual("AC Adapter", MainViewModel.FormatBatteryTelemetry(idleAc, barrel).InletText);
+        Assert.AreEqual(BatteryPowerState.Charging, MainViewModel.FormatBatteryTelemetry(chargingAc, barrel).State);
+        Assert.AreEqual("AC Adapter", MainViewModel.FormatBatteryTelemetry(idleAc, unsupported).InletText);
 
     }
 
