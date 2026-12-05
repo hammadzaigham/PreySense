@@ -449,14 +449,7 @@ public partial class GamesWindow : Window
 
     private void ConfigureCard_Click(object sender, RoutedEventArgs e)
     {
-        GameCardItem? item = sender switch
-        {
-            Button { CommandParameter: GameCardItem buttonItem } => buttonItem,
-            MenuItem { CommandParameter: GameCardItem menuItem } => menuItem,
-            FrameworkElement { DataContext: GameCardItem dcItem } => dcItem,
-            _ => null
-        };
-        if (item is not null)
+        if (sender is FrameworkElement { DataContext: GameCardItem item })
         {
             e.Handled = true;
             OpenConfigForCard(item);

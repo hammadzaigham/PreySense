@@ -18,6 +18,29 @@ public partial class PortraitGameCard : UserControl
     public static readonly DependencyProperty AutomationPrefixProperty = DependencyProperty.Register(
         nameof(AutomationPrefix), typeof(string), typeof(PortraitGameCard));
 
+    public static readonly DependencyProperty IsCardHoveredProperty = DependencyProperty.Register(
+        nameof(IsCardHovered), typeof(bool), typeof(PortraitGameCard),
+        new PropertyMetadata(false, (sender, args) =>
+        {
+            var card = (PortraitGameCard)sender;
+            if (!(bool)args.NewValue) card._isPressed = false;
+            card.UpdateCardScale();
+        }));
+
+    public static readonly DependencyProperty IsCardNavigationFocusedProperty = DependencyProperty.Register(
+        nameof(IsCardNavigationFocused), typeof(bool), typeof(PortraitGameCard));
+
+    public bool IsCardHovered
+    {
+        get => (bool)GetValue(IsCardHoveredProperty);
+        set => SetValue(IsCardHoveredProperty, value);
+    }
+    public bool IsCardNavigationFocused
+    {
+        get => (bool)GetValue(IsCardNavigationFocusedProperty);
+        set => SetValue(IsCardNavigationFocusedProperty, value);
+    }
+
     public bool IsPreview
     {
         get => (bool)GetValue(IsPreviewProperty);
@@ -37,17 +60,27 @@ public partial class PortraitGameCard : UserControl
     public PortraitGameCard()
     {
         InitializeComponent();
-        MouseEnter += (_, _) => UpdateCardScale();
-        MouseLeave += (_, _) => { _isPressed = false; UpdateCardScale(); };
-        PreviewMouseLeftButtonDown += (_, _) => { if (!IsPreview) { _isPressed = true; UpdateCardScale(); } };
+        PreviewMouseLeftButtonDown += (_, _) => { if (IsCardHovered) { _isPressed = true; UpdateCardScale(); } };
         PreviewMouseLeftButtonUp += (_, _) => { if (_isPressed) { _isPressed = false; UpdateCardScale(); } };
+        LostMouseCapture += (_, _) => { if (_isPressed) { _isPressed = false; UpdateCardScale(); } };
+        Loaded += (_, _) => UpdateCardScale(immediate: true);
+        DataContextChanged += (_, _) => ResetCardScale();
+        Unloaded += (_, _) => ResetCardScale(isUnloading: true);
     }
 
-    private void UpdateCardScale()
+    private void ResetCardScale(bool isUnloading = false)
     {
-        if (IsPreview || ArtworkScaleTransform is null) return;
-        double target = _isPressed ? 0.98 : (IsMouseOver ? 1.025 : 1.0);
-        if (!Motion.IsAllowed(this))
+        _isPressed = false;
+        UpdateCardScale(immediate: true, isUnloading: isUnloading);
+    }
+
+    private void UpdateCardScale(bool immediate = false, bool isUnloading = false)
+    {
+        if (ArtworkScaleTransform is null) return;
+        bool isWindowActive = Window.GetWindow(this)?.IsActive == true;
+        bool hovered = !isUnloading && IsLoaded && IsCardHovered && isWindowActive;
+        double target = hovered ? (_isPressed ? 0.98 : 1.025) : 1.0;
+        if (immediate || !isWindowActive || !Motion.IsAllowed(this))
         {
             ArtworkScaleTransform.BeginAnimation(ScaleTransform.ScaleXProperty, null);
             ArtworkScaleTransform.BeginAnimation(ScaleTransform.ScaleYProperty, null);

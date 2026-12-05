@@ -120,14 +120,7 @@
                                                                            ConfigureRequested="ConfigureGame"
                                                                            FavoriteRequested="ToggleFavorite_Click"
                                                                            Loaded="ArtworkLoaded" Unloaded="ArtworkUnloaded"
-                                                                           DataContextChanged="ArtworkDataChanged" IsVisibleChanged="ArtworkVisibilityChanged">
-                                                    <controls:PortraitGameCard.ContextMenu>
-                                                        <ContextMenu>
-                                                            <MenuItem Header="{loc:Translate Launch}" Click="LaunchGame"/>
-                                                            <MenuItem Header="{loc:Translate Configure}" Click="ConfigureGame"/>
-                                                        </ContextMenu>
-                                                    </controls:PortraitGameCard.ContextMenu>
-                                                </controls:PortraitGameCard>
+                                                                           DataContextChanged="ArtworkDataChanged" IsVisibleChanged="ArtworkVisibilityChanged"/>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>

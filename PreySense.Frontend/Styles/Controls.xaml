@@ -641,11 +641,11 @@
       </Setter.Value>
     </Setter>
     <Style.Triggers>
-      <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=controls:PortraitGameCard}}" Value="True">
+      <DataTrigger Binding="{Binding IsCardHovered, RelativeSource={RelativeSource AncestorType=controls:PortraitGameCard}}" Value="True">
         <Setter Property="Opacity" Value="1" />
         <Setter Property="IsHitTestVisible" Value="True" />
       </DataTrigger>
-      <DataTrigger Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource AncestorType=controls:PortraitGameCard}}" Value="True">
+      <DataTrigger Binding="{Binding IsCardNavigationFocused, RelativeSource={RelativeSource AncestorType=controls:PortraitGameCard}}" Value="True">
         <Setter Property="Opacity" Value="1" />
         <Setter Property="IsHitTestVisible" Value="True" />
       </DataTrigger>

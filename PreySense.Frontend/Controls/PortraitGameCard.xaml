@@ -12,6 +12,23 @@
             <Setter Property="IsTabStop" Value="True"/>
             <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
             <Style.Triggers>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsPreview, RelativeSource={RelativeSource Self}}" Value="False"/>
+                        <Condition Binding="{Binding IsActive, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"/>
+                        <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="controls:PortraitGameCard.IsCardHovered" Value="True"/>
+                </MultiDataTrigger>
+                <MultiDataTrigger>
+                    <MultiDataTrigger.Conditions>
+                        <Condition Binding="{Binding IsPreview, RelativeSource={RelativeSource Self}}" Value="False"/>
+                        <Condition Binding="{Binding IsActive, RelativeSource={RelativeSource AncestorType=Window}}" Value="True"/>
+                        <Condition Binding="{Binding IsKeyboardFocusWithin, RelativeSource={RelativeSource Self}}" Value="True"/>
+                        <Condition Binding="{Binding Path=(services:DashboardNavigationFocus.IsKeyboardNavigationActive)}" Value="True"/>
+                    </MultiDataTrigger.Conditions>
+                    <Setter Property="controls:PortraitGameCard.IsCardNavigationFocused" Value="True"/>
+                </MultiDataTrigger>
                 <DataTrigger Binding="{Binding IsPreview, RelativeSource={RelativeSource Self}}" Value="True">
                     <Setter Property="Focusable" Value="False"/>
                     <Setter Property="IsTabStop" Value="False"/>
@@ -109,7 +126,7 @@
                             <Setter Property="Opacity" Value="0"/>
                             <Setter Property="IsHitTestVisible" Value="False"/>
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding IsMouseOver, ElementName=Card}" Value="True">
+                                <DataTrigger Binding="{Binding IsCardHovered, ElementName=Card}" Value="True">
                                     <Setter Property="services:Motion.HoverVisible" Value="True"/>
                                     <Setter Property="IsHitTestVisible" Value="True"/>
                                 </DataTrigger>
@@ -119,7 +136,7 @@
                                 <Trigger Property="IsPressed" Value="True">
                                     <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}"/>
                                 </Trigger>
-                                <DataTrigger Binding="{Binding IsKeyboardFocusWithin, ElementName=Card}" Value="True">
+                                <DataTrigger Binding="{Binding IsCardNavigationFocused, ElementName=Card}" Value="True">
                                     <Setter Property="services:Motion.HoverVisible" Value="True"/>
                                     <Setter Property="IsHitTestVisible" Value="True"/>
                                 </DataTrigger>
@@ -153,23 +170,15 @@
                         <Setter Property="BorderThickness" Value="1"/>
                         <Setter Property="Opacity" Value="0"/>
                         <Style.Triggers>
-                            <MultiDataTrigger>
-                                <MultiDataTrigger.Conditions>
-                                    <Condition Binding="{Binding IsPreview, ElementName=Card}" Value="False"/>
-                                    <Condition Binding="{Binding IsMouseOver, ElementName=Card}" Value="True"/>
-                                </MultiDataTrigger.Conditions>
+                            <DataTrigger Binding="{Binding IsCardHovered, ElementName=Card}" Value="True">
                                 <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
                                 <Setter Property="Opacity" Value="0.55"/>
-                            </MultiDataTrigger>
-                            <MultiDataTrigger>
-                                <MultiDataTrigger.Conditions>
-                                    <Condition Binding="{Binding IsPreview, ElementName=Card}" Value="False"/>
-                                    <Condition Binding="{Binding IsKeyboardFocusWithin, ElementName=Card}" Value="True"/>
-                                </MultiDataTrigger.Conditions>
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsCardNavigationFocused, ElementName=Card}" Value="True">
                                 <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
                                 <Setter Property="BorderThickness" Value="2"/>
                                 <Setter Property="Opacity" Value="1"/>
-                            </MultiDataTrigger>
+                            </DataTrigger>
                         </Style.Triggers>
                     </Style>
                 </Border.Style>

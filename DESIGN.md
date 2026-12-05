@@ -214,6 +214,6 @@ PL1 and PL2 use the same shared slider interaction in mode tuning, Game Configur
 ### Games library
 
 - Default Games window sizing fits **exactly three complete rows of five** 2:3 portrait covers (content-based height, Launcher-matched row slots). Prefer whole-row scrolling with a normal Auto scrollbar. On smaller work areas, fit fewer complete rows rather than clipping a partial row. Preserve card dimensions, spacing, virtualization and artwork.
-- `PortraitGameCard` must not show a card-level hover tooltip. Keep hover animations, favorites, context menus, icon-only action-button tooltips, and `AutomationProperties.Name` for screen readers. Do not add replacement hover labels or overlays.
+- `PortraitGameCard` must not show a card-level hover tooltip. Keep hover animations, favorites, icon-only action-button tooltips, and `AutomationProperties.Name` for screen readers. Do not add replacement hover labels or overlays.
 
 For public screenshots, prefer Graphite with authentic live readings and a genuine green charging battery bar when charging. Use actual artwork in the Games and Game Launcher cards, not blank or gradient-only placeholders. Use current native application captures, sanitized data, and isolated demonstration entries only when needed. Do not change the application to make a screenshot look better.

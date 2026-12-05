@@ -461,10 +461,30 @@ public class QuickGamingCardSyncTests
         foreach (string view in new[] { "GamesWindow", "QuickGamingWindow", "GameConfigWindow" })
         {
             var document = XDocument.Load(Path.Combine(frontend, "Views", view + ".xaml"));
-            Assert.IsTrue(document.Descendants().Any(e => e.Name.LocalName == "PortraitGameCard"), view);
+            var cards = document.Descendants().Where(e => e.Name.LocalName == "PortraitGameCard").ToArray();
+            Assert.IsNotEmpty(cards, view);
+            Assert.IsFalse(cards.Any(card => card.Attribute("ContextMenu") is not null ||
+                card.Elements().Any(e => e.Name.LocalName == "PortraitGameCard.ContextMenu")), view);
+            if (view != "GameConfigWindow")
+            {
+                XNamespace xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
+                Assert.IsTrue(document.Descendants().Any(e => e.Name.LocalName == "ContextMenu" &&
+                    (string?)e.Attribute(xaml + "Key") == "LibraryImportMenu"), view);
+            }
         }
 
         var shared = XDocument.Load(Path.Combine(frontend, "Controls", "PortraitGameCard.xaml"));
+        foreach (string state in new[] { "IsCardHovered", "IsCardNavigationFocused" })
+        {
+            var trigger = shared.Descendants().Single(e => e.Name.LocalName == "MultiDataTrigger" &&
+                e.Elements().Any(setter => (string?)setter.Attribute("Property") == "controls:PortraitGameCard." + state));
+            var conditions = trigger.Descendants().Where(e => e.Name.LocalName == "Condition")
+                .Select(e => (string?)e.Attribute("Binding") ?? string.Empty).ToArray();
+            Assert.IsTrue(conditions.Any(binding => binding.Contains("IsActive") && binding.Contains("AncestorType=Window")), state);
+            if (state == "IsCardNavigationFocused")
+                Assert.IsTrue(conditions.Any(binding => binding.Contains("DashboardNavigationFocus.IsKeyboardNavigationActive")), state);
+        }
+
         var frame = shared.Descendants().Single(e => e.Name.LocalName == "GameArtworkFrame");
         Assert.AreEqual("True", (string?)frame.Attribute("IsPortrait"));
         Assert.AreEqual("165", (string?)shared.Root!.Attribute("MaxWidth"));
