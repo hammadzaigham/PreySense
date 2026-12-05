@@ -290,7 +290,7 @@
         </Border>
       </StackPanel>
       </ScrollViewer>
-        <Button Grid.Row="2" Margin="14,8,14,0" Height="Auto" Click="BatteryDetails_Click" Cursor="Hand" Background="Transparent"
+        <Button Grid.Row="2" Margin="14,0,14,0" Height="Auto" Click="BatteryDetails_Click" Cursor="Hand" Background="Transparent"
                 AutomationProperties.AutomationId="Dashboard.BatteryDetails"
                 AutomationProperties.Name="{loc:Translate Battery_Information}"
                 FocusVisualStyle="{StaticResource KeyboardFocusVisualStyle}"
@@ -393,7 +393,7 @@
           </StackPanel>
           </Border>
         </Button>
-      <Border Grid.Row="3" Style="{DynamicResource WindowFooterSurfaceStyle}" Margin="14,8,14,14" Padding="8,12">
+      <Border Grid.Row="3" Style="{DynamicResource WindowFooterSurfaceStyle}" Margin="14,10,14,14" Padding="8,12">
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
