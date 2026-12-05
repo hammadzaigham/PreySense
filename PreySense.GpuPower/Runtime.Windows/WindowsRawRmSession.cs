@@ -141,13 +141,24 @@ internal sealed class WindowsRawRmSession : IDisposable, IRawRmDispatcher
                 // Multi-GPU mapping needs a complete domain/function native identity contract.
                 if (rc != 0)
                     throw new IOException($"NVAPI physical GPU enumeration returned {rc}.");
-                if (count != 1)
-                    throw new NotSupportedException($"Raw RM requires exactly one NVIDIA physical GPU (found {count}).");
-                selected = Marshal.ReadIntPtr(handles);
+                if (count == 0 || count > 64)
+                    throw new NotSupportedException($"Raw RM found no NVIDIA physical GPUs (count={count}).");
                 string[] fields = adapter.Bdf.Split(':');
-                if (fields.Length != 3 || !uint.TryParse(fields[1],System.Globalization.NumberStyles.HexNumber,null,out uint bus) ||
-                    busId(selected,out uint observedBus) != 0 || observedBus != bus)
-                    throw new IOException("Raw RM handle does not match the selected physical PCI bus.");
+                if (fields.Length != 3 || !uint.TryParse(fields[1], System.Globalization.NumberStyles.HexNumber, null, out uint bus))
+                    throw new IOException($"Invalid PCI BDF '{adapter.Bdf}' for Raw RM handle binding.");
+                selected = IntPtr.Zero;
+                int matched = 0;
+                for (int i = 0; i < (int)count; i++)
+                {
+                    IntPtr candidate = Marshal.ReadIntPtr(handles, i * IntPtr.Size);
+                    if (candidate != IntPtr.Zero && busId(candidate, out uint observedBus) == 0 && observedBus == bus)
+                    {
+                        selected = candidate;
+                        matched++;
+                    }
+                }
+                if (matched != 1 || selected == IntPtr.Zero)
+                    throw new IOException($"Raw RM could not uniquely bind PCI bus 0x{bus:X} (matched {matched} of {count} handles).");
                 long value = selected.ToInt64();
                 if (value <= 0 || value > uint.MaxValue)
                     throw new NotSupportedException("GPU handle cannot be represented by this RM envelope.");
@@ -523,11 +534,13 @@ internal sealed class WindowsRawRmSession : IDisposable, IRawRmDispatcher
         lock (NvApiInitGate)
         {
             IntPtr modBase = GetModuleHandle("nvapi64_impl.dll");
+            if (modBase == IntPtr.Zero)
+                modBase = GetModuleHandle("nvapi64.dll");
             if (modBase != IntPtr.Zero && _cachedImpl is { } cached && cached.BaseAddress == modBase)
                 return cached;
 
             if (modBase == IntPtr.Zero)
-                throw new NotSupportedException("Raw RM requires a loaded nvapi64_impl.dll. This driver has not exposed the qualified PCF implementation module.");
+                throw new NotSupportedException("Raw RM requires a loaded nvapi64_impl.dll or nvapi64.dll module.");
 
             using var process = Process.GetCurrentProcess();
             using var module = process.Modules.Cast<ProcessModule>().FirstOrDefault(m => m.BaseAddress == modBase);
