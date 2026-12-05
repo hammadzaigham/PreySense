@@ -90,3 +90,22 @@ On the affected PHN16-73, collect the internal route and rates before launch, af
 - An immediate tray follow-up started before Intel had reacquired the panel and was excluded as a route comparison. Windows reported D0 throughout its 90-second tray sample. Windows canceled elevation for the clean-baseline follow-up, so natural tray D3, the actual Dashboard dropdown after automatic return, and iGPU Only → Automatic remain unverified in this pass. The earlier tray run independently confirmed the seven Intel rates through GDI.
 - The candidate exited gracefully. The original configuration matched byte-for-byte, and final readback confirmed DDS Automatic with Intel driving the internal panel at 240 Hz and the NVIDIA adapter enabled.
 - The configured REA launch command returned MCP identity 7.0.0, and the live Codex tool call was served with the same launch configuration. Ghidra 12.2 and the configured 16 GB GUI and headless heaps were preserved.
+
+### 3.6 First Dashboard open versus tray-only startup
+
+The same 7e6b485 candidate, disposable overlay-disabled configuration and Steel Nomad Light invocation were used on PHN16S-71. Both fresh processes started in the tray. The internal panel was on Intel before each invocation, and the Dashboard stayed hidden throughout the workload and return observation. In B the Dashboard was opened for three seconds and then hidden using its normal close-to-tray path.
+
+| Condition | Time to NVIDIA | Automatic return after workload exit |
+| --- | --- | --- |
+| A: Dashboard never shown before or during measurement | 5.02 s | 10.82 s; Intel exposed all seven factory refresh rates |
+| B: Dashboard opened once, then hidden | 5.09 s | Still NVIDIA at +40 s and after the following 90-second tray sample |
+
+Before launch, both app processes had loaded WPF graphics, DXGI, Direct3D, NVML, NVAPI and NvCpl modules. B additionally loaded DirectComposition, WARP support, text/input and Windows composition modules. A had 673 handles before launch and 680 after Intel return. B had 726 before launch and 696 while still on NVIDIA. The GPU Engine counter query yielded no PID rows for either process at the four sampled points. Module mappings, total handle counts and sampled engine counters do not establish which adapter or live context a process owns. The post-workload NVIDIA versus Intel user-mode driver module differences were measured on different display routes.
+
+In a valid reversed-order repeat with DDS Automatic independently read before each workload, B moved to NVIDIA at 6.60 seconds and stayed there through the 40-second post-exit window. A moved to NVIDIA at 4.72 seconds and returned to Intel 10.73 seconds after exit. The intermediate attempts that never engaged the NVIDIA route were excluded. A fixed Optimus selection was detected during follow-up and was corrected and verified before the valid repeat.
+
+The final DxgKrnl Resource trace recorded zero lost events and buffers. For both candidate PIDs it showed one device create/destroy pair on the same adapter, both events during the same second at process startup. No resource-event context lifecycle was attributed to either candidate PID. The trace did not establish the adapter's vendor, ongoing GPU queue activity, or resource ownership inside another process. The candidate sets WPF to SoftwareOnly at startup. Its visibility event removes Dashboard telemetry demand when hidden and conditionally retries GPU discovery when shown if the mode is unknown. The comparison did not identify retained NVML activity, a surviving DDS transaction, or a Dashboard-dependent task as the blocker. No resource-lifetime change or diagnostic build was justified.
+
+- **Natural sleep:** Windows CM_POWER_DATA reported D3 with the untouched tray-started candidate still running and Intel driving the panel. This is a Windows D3 observation, with no D3hot/D3cold distinction.
+- **Refresh dropdown:** After the valid A return, Windows enumerated seven Intel modes. The first Dashboard dropdown inspection in that same process exposed only 100/120/240 Hz. Route and UI were sampled sequentially, so the result did not establish whether the UI still held a stale list or the route changed again on opening. In a separate steady Intel observation the actual dropdown showed all seven rates.
+- **iGPU Only → Automatic:** Invoking the two GPU mode tiles through the Dashboard disabled and then re-enabled the NVIDIA device. DDS reported Automatic with the Intel panel at 240 Hz and KmdResponse 0. The original portable configuration was unchanged.
