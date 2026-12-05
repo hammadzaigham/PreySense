@@ -2,7 +2,7 @@
 
 ## Engineering
 
-- **Maintenance-only development policy (permanent):** Prioritize correctness, reliability, working functionality, and consistent UI/responsiveness. Avoid speculative hardware research, broad audits, and 1–2% micro-optimizations without a concrete user-facing defect or regression. Keep issues #93, #94, #95, and #99 open unless explicitly resolved and verified.
+- **Maintenance-only development policy (permanent):** Prioritize correctness, reliability, working functionality, and consistent UI/responsiveness. Avoid speculative hardware research, broad audits, and 1–2% micro-optimizations without a concrete user-facing defect or regression. Keep issues #93, #94, #95, #99, and #101 open unless explicitly resolved and verified.
 - Maintenance-focused development: prioritize reproducible bugs, verified hardware compatibility, reliability and useful simplification. Do not reopen completed audits or add speculative features, configuration layers, telemetry or UI controls without a concrete need.
 - Inspect the latest public release and current branch/worktree before editing; use isolated worktrees for concurrent agents. Assign one owner per shared file and one release owner. Use a single agent by default; delegate only independent, bounded tasks and integrate their results before validation.
 

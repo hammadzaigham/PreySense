@@ -53,7 +53,7 @@ public partial class MainWindow
             && !_visibilitySession.IsClosing)
         {
             Topmost = true;
-            if (reason is DashboardShowReason.Hotkey or DashboardShowReason.SecondInstance)
+            if (reason is DashboardShowReason.Hotkey or DashboardShowReason.SecondInstance or DashboardShowReason.TrayActivation)
                 RequestForegroundFromHotkey(this);
             else
                 RequestForeground(this);
@@ -103,7 +103,7 @@ public partial class MainWindow
                 entering = true;
             }
 
-            if (reason is DashboardShowReason.Hotkey or DashboardShowReason.SecondInstance)
+            if (reason is DashboardShowReason.Hotkey or DashboardShowReason.SecondInstance or DashboardShowReason.TrayActivation)
                 RequestForegroundFromHotkey(this);
             else
                 RequestForeground(this);
@@ -311,7 +311,7 @@ public partial class MainWindow
                 _visibilitySession.RecordForeground(true);
                 return;
             }
-            if (_visibilitySession.ShouldAutoHide(dashboardRevision, preySenseForeground, requirePriorForeground: false))
+            if (_visibilitySession.ShouldAutoHide(dashboardRevision, preySenseForeground))
                 HideDashboard();
         });
     }
