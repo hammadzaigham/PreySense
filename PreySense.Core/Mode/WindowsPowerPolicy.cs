@@ -57,9 +57,17 @@ namespace PreySense.Mode
             _ => null
         };
 
-        /// <summary>What to apply for a mode: its saved choice, else the default; unknown modes leave Windows alone.</summary>
-        public static WindowsPowerMode Resolve(TuningConfig tuning, byte acerMode) =>
-            !IsKnownMode(acerMode) ? WindowsPowerMode.Unchanged
-            : SettingsFor(tuning, acerMode)?.WindowsPowerMode ?? DefaultFor(acerMode);
+        /// <summary>What to apply for a mode: Unchanged when disabled or unknown; otherwise its saved choice or default.</summary>
+        public static WindowsPowerMode Resolve(TuningConfig tuning, byte acerMode)
+        {
+            if (!IsKnownMode(acerMode))
+                return WindowsPowerMode.Unchanged;
+
+            var settings = SettingsFor(tuning, acerMode);
+            if (settings is { ApplyWindowsPowerMode: false })
+                return WindowsPowerMode.Unchanged;
+
+            return settings?.WindowsPowerMode ?? DefaultFor(acerMode);
+        }
     }
 }

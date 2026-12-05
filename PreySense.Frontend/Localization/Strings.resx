@@ -1941,7 +1941,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Windows_Power_Mode" xml:space="preserve"><value>Windows Power Mode</value></data>
   <data name="Windows_Power_Efficiency" xml:space="preserve"><value>Best Power Efficiency</value></data>
   <data name="Windows_Power_Performance" xml:space="preserve"><value>Best Performance</value></data>
-  <data name="Windows_Power_Unchanged" xml:space="preserve"><value>Don't Change</value></data>
   <data name="Battery_Live_Information" xml:space="preserve"><value>Live Battery Information</value></data>
   <data name="Battery_Information" xml:space="preserve"><value>Battery Information</value></data>
   <data name="Battery_Wear" xml:space="preserve"><value>Battery Wear</value></data>

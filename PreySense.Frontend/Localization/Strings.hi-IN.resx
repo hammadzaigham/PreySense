@@ -1945,7 +1945,6 @@
   <data name="Windows_Power_Mode" xml:space="preserve"><value>Windows पावर मोड</value></data>
   <data name="Windows_Power_Efficiency" xml:space="preserve"><value>सर्वोत्तम ऊर्जा दक्षता</value></data>
   <data name="Windows_Power_Performance" xml:space="preserve"><value>सर्वोत्तम प्रदर्शन</value></data>
-  <data name="Windows_Power_Unchanged" xml:space="preserve"><value>न बदलें</value></data>
   <data name="Battery_Live_Information" xml:space="preserve"><value>लाइव बैटरी जानकारी</value></data>
   <data name="Battery_Information" xml:space="preserve"><value>बैटरी जानकारी</value></data>
   <data name="Battery_Wear" xml:space="preserve"><value>बैटरी घिसाव</value></data>

@@ -22,6 +22,7 @@ namespace PreySense.Tests
         public void WindowsPowerPolicy_ResolvesDefaultsAndPersistedChoices()
         {
             var config = new PreySenseConfig();
+            Assert.IsTrue(config.Tuning.Eco.ApplyWindowsPowerMode);
             Assert.AreEqual(WindowsPowerMode.Efficiency, WindowsPowerPolicy.Resolve(config.Tuning, 0x06));
             Assert.AreEqual(WindowsPowerMode.Efficiency, WindowsPowerPolicy.Resolve(config.Tuning, 0x00));
             Assert.AreEqual(WindowsPowerMode.Balanced, WindowsPowerPolicy.Resolve(config.Tuning, 0x01));
@@ -29,10 +30,11 @@ namespace PreySense.Tests
             Assert.AreEqual(WindowsPowerMode.Performance, WindowsPowerPolicy.Resolve(config.Tuning, 0x05));
             Assert.IsNull(PreySense.Core.Hardware.WindowsPowerModeService.GuidFor(WindowsPowerMode.Unchanged));
 
-            config.Tuning.Eco.WindowsPowerMode = WindowsPowerMode.Unchanged;
+            config.Tuning.Eco.ApplyWindowsPowerMode = false;
             config.Tuning.Turbo.WindowsPowerMode = WindowsPowerMode.Balanced;
             string json = System.Text.Json.JsonSerializer.Serialize(config);
             var reloaded = System.Text.Json.JsonSerializer.Deserialize<PreySenseConfig>(json)!;
+            Assert.IsFalse(reloaded.Tuning.Eco.ApplyWindowsPowerMode);
             Assert.AreEqual(WindowsPowerMode.Unchanged, WindowsPowerPolicy.Resolve(reloaded.Tuning, 0x06));
             Assert.AreEqual(WindowsPowerMode.Balanced, WindowsPowerPolicy.Resolve(reloaded.Tuning, 0x05));
         }
@@ -96,7 +98,7 @@ namespace PreySense.Tests
             Assert.DoesNotContain("SwitchCpuBoost", xaml);
             Assert.DoesNotContain("ComboCpuBoost", xaml);
             Assert.DoesNotContain("CPU Turbo Boost", xaml);
-            Assert.DoesNotContain("Windows Power", xaml);
+            Assert.Contains("DropdownWindowsPowerMode", xaml);
             Assert.DoesNotContain("ApplyOverlayScheme", xaml);
             Assert.DoesNotContain("GpuCoreOffset", xaml);
             Assert.DoesNotContain("GpuMemoryOffset", xaml);

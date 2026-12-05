@@ -1945,7 +1945,6 @@
   <data name="Windows_Power_Mode" xml:space="preserve"><value>Windows 电源模式</value></data>
   <data name="Windows_Power_Efficiency" xml:space="preserve"><value>最佳能效</value></data>
   <data name="Windows_Power_Performance" xml:space="preserve"><value>最佳性能</value></data>
-  <data name="Windows_Power_Unchanged" xml:space="preserve"><value>不更改</value></data>
   <data name="Battery_Live_Information" xml:space="preserve"><value>实时电池信息</value></data>
   <data name="Battery_Information" xml:space="preserve"><value>电池信息</value></data>
   <data name="Battery_Wear" xml:space="preserve"><value>电池损耗</value></data>

@@ -67,10 +67,7 @@ public class SettingsWindowInitializationTests
                     try
                     {
                         Assert.AreEqual("Settings.Window", System.Windows.Automation.AutomationProperties.GetAutomationId(window));
-                        var ecoPolicy = (SettingDropdownRow)window.FindName("PowerModeEco");
-                        CollectionAssert.AreEqual(
-                            new[] { "Best Power Efficiency", "Balanced", "Best Performance", "Don't Change" },
-                            ((IEnumerable<string>)ecoPolicy.ItemsSource).ToArray());
+                        Assert.IsNull(window.FindName("PowerModeEco"));
                         var battery = new BatteryWindow();
                         try
                         {

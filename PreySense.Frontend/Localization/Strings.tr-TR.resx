@@ -1945,7 +1945,6 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Windows_Power_Mode" xml:space="preserve"><value>Windows güç modu</value></data>
   <data name="Windows_Power_Efficiency" xml:space="preserve"><value>En iyi güç verimliliği</value></data>
   <data name="Windows_Power_Performance" xml:space="preserve"><value>En iyi performans</value></data>
-  <data name="Windows_Power_Unchanged" xml:space="preserve"><value>Değiştirme</value></data>
   <data name="Battery_Live_Information" xml:space="preserve"><value>Canlı pil bilgileri</value></data>
   <data name="Battery_Information" xml:space="preserve"><value>Pil bilgileri</value></data>
   <data name="Battery_Wear" xml:space="preserve"><value>Pil yıpranması</value></data>

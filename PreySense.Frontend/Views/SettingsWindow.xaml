@@ -110,29 +110,6 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Style="{StaticResource OriginalSectionPanelStyle}">
-                        <StackPanel>
-                            <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}">
-                                <TextBlock Text="{loc:Translate Windows_Power_Mode}" Style="{StaticResource OriginalSectionTitleStyle}"/>
-                            </Grid>
-                            <controls:SettingDropdownRow x:Name="PowerModeEco" Title="{loc:Translate Eco}" Tag="06"
-                                                         DropdownMinWidth="170" SelectionChanged="WindowsPowerMode_SelectionChanged"
-                                                         InputAutomationId="Settings.PowerMode.Eco"/>
-                            <controls:SettingDropdownRow x:Name="PowerModeQuiet" Title="{loc:Translate Quiet}" Tag="00"
-                                                         DropdownMinWidth="170" SelectionChanged="WindowsPowerMode_SelectionChanged"
-                                                         InputAutomationId="Settings.PowerMode.Quiet"/>
-                            <controls:SettingDropdownRow x:Name="PowerModeBalanced" Title="{loc:Translate Balanced}" Tag="01"
-                                                         DropdownMinWidth="170" SelectionChanged="WindowsPowerMode_SelectionChanged"
-                                                         InputAutomationId="Settings.PowerMode.Balanced"/>
-                            <controls:SettingDropdownRow x:Name="PowerModePerformance" Title="{loc:Translate Performance}" Tag="04"
-                                                         DropdownMinWidth="170" SelectionChanged="WindowsPowerMode_SelectionChanged"
-                                                         InputAutomationId="Settings.PowerMode.Performance"/>
-                            <controls:SettingDropdownRow x:Name="PowerModeTurbo" Title="{loc:Translate Turbo}" Tag="05"
-                                                         DropdownMinWidth="170" SelectionChanged="WindowsPowerMode_SelectionChanged"
-                                                         InputAutomationId="Settings.PowerMode.Turbo"/>
-                        </StackPanel>
-                    </Border>
-
                     <!-- Section: Hardware Diagnostics -->
                     <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
                         <controls:SettingActionRow x:Name="BtnHardwareDiagnostics"

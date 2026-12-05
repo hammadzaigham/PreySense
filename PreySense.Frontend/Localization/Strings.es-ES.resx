@@ -1945,7 +1945,6 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Windows_Power_Mode" xml:space="preserve"><value>Modo de energía de Windows</value></data>
   <data name="Windows_Power_Efficiency" xml:space="preserve"><value>Máxima eficiencia energética</value></data>
   <data name="Windows_Power_Performance" xml:space="preserve"><value>Máximo rendimiento</value></data>
-  <data name="Windows_Power_Unchanged" xml:space="preserve"><value>No cambiar</value></data>
   <data name="Battery_Live_Information" xml:space="preserve"><value>Información de batería en directo</value></data>
   <data name="Battery_Information" xml:space="preserve"><value>Información de la batería</value></data>
   <data name="Battery_Wear" xml:space="preserve"><value>Desgaste de la batería</value></data>

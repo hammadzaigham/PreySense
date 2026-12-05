@@ -256,11 +256,11 @@ namespace PreySense.Core.Configuration
                     throw new ArgumentOutOfRangeException("Fans.Calibration.GpuMeasuredMaxRpm", "GPU measured maximum fan RPM must be between 1 and 65535.");
             }
 
-            ValidateModeTuning("Quiet", config.Tuning.Quiet);
-            ValidateModeTuning("Eco", config.Tuning.Eco);
-            ValidateModeTuning("Balanced", config.Tuning.Balanced);
-            ValidateModeTuning("Performance", config.Tuning.Performance);
-            ValidateModeTuning("Turbo", config.Tuning.Turbo);
+            ValidateModeTuning("Quiet", config.Tuning.Quiet, 0x00);
+            ValidateModeTuning("Eco", config.Tuning.Eco, 0x06);
+            ValidateModeTuning("Balanced", config.Tuning.Balanced, 0x01);
+            ValidateModeTuning("Performance", config.Tuning.Performance, 0x04);
+            ValidateModeTuning("Turbo", config.Tuning.Turbo, 0x05);
             config.Tuning.FactoryDefaults ??= new();
             if (config.Tuning.FactoryDefaults is { Count: > 0 })
             {
@@ -383,9 +383,9 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException(name, $"{name} must be 0, 1, 4, 5, or 6.");
         }
 
-        private static void ValidateModeTuning(string modeName, ModeTuningConfig mode, bool allowMeasuredLimits = false)
+        private static void ValidateModeTuning(string modeName, ModeTuningConfig mode, byte? acerMode = null, bool allowMeasuredLimits = false)
         {
-            NormalizeModeTuning(mode);
+            NormalizeModeTuning(mode, acerMode);
 
             int maxWatts = allowMeasuredLimits ? 1000 : Driver.CpuPowerLimitConfiguration.MaxPowerLimitWatts;
             if (mode.CpuPl1Watts is < Driver.CpuPowerLimitConfiguration.MinPowerLimitWatts || mode.CpuPl1Watts > maxWatts)
@@ -421,7 +421,7 @@ namespace PreySense.Core.Configuration
                 mode.CpuPl2Watts = Driver.CpuPowerLimitConfiguration.MaxPowerLimitWatts;
         }
 
-        private static void NormalizeModeTuning(ModeTuningConfig mode)
+        private static void NormalizeModeTuning(ModeTuningConfig mode, byte? acerMode = null)
         {
             if (mode.CpuBoostMode is null && mode.CpuBoost is bool legacyBoost)
                 mode.CpuBoostMode = legacyBoost ? 1 : 0;
@@ -429,6 +429,13 @@ namespace PreySense.Core.Configuration
             {
                 mode.CpuBoostMode = Math.Clamp(boost, 0, 6);
                 mode.CpuBoost = mode.CpuBoostMode > 0;
+            }
+            if (mode.WindowsPowerMode == PreySense.Mode.WindowsPowerMode.Unchanged)
+            {
+                mode.ApplyWindowsPowerMode = false;
+                mode.WindowsPowerMode = acerMode is byte m && PreySense.Mode.WindowsPowerPolicy.IsKnownMode(m)
+                    ? PreySense.Mode.WindowsPowerPolicy.DefaultFor(m)
+                    : null;
             }
         }
 
@@ -561,11 +568,11 @@ namespace PreySense.Core.Configuration
             NormalizeLoadedModeCpuLimits(loaded.Tuning.Balanced);
             NormalizeLoadedModeCpuLimits(loaded.Tuning.Performance);
             NormalizeLoadedModeCpuLimits(loaded.Tuning.Turbo);
-            NormalizeModeTuning(loaded.Tuning.Quiet);
-            NormalizeModeTuning(loaded.Tuning.Eco);
-            NormalizeModeTuning(loaded.Tuning.Balanced);
-            NormalizeModeTuning(loaded.Tuning.Performance);
-            NormalizeModeTuning(loaded.Tuning.Turbo);
+            NormalizeModeTuning(loaded.Tuning.Quiet, 0x00);
+            NormalizeModeTuning(loaded.Tuning.Eco, 0x06);
+            NormalizeModeTuning(loaded.Tuning.Balanced, 0x01);
+            NormalizeModeTuning(loaded.Tuning.Performance, 0x04);
+            NormalizeModeTuning(loaded.Tuning.Turbo, 0x05);
             if (loaded.Tuning.FactoryDefaults is { Count: > 0 })
             {
                 foreach (var entry in loaded.Tuning.FactoryDefaults.Values)

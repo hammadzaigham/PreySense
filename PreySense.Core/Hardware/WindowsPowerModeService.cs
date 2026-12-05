@@ -24,10 +24,11 @@ namespace PreySense.Core.Hardware
             _ => null
         };
 
-        /// <summary>Applies the Windows power mode saved for an Acer mode, or its default.</summary>
+        /// <summary>Applies the Windows power mode saved for an Acer mode, or its default. No-op when disabled.</summary>
         public static bool ApplyForMode(byte acerMode, PowerSourceKind source)
         {
             var mode = WindowsPowerPolicy.Resolve(ConfigurationService.Instance.GetCurrent().Tuning, acerMode);
+            if (mode == WindowsPowerMode.Unchanged) return true;
             bool applied = Apply(mode, source);
             if (!applied) AppLogger.Log($"Windows power mode for 0x{acerMode:X2}: {mode} failed.");
             return applied;

@@ -1945,7 +1945,6 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Windows_Power_Mode" xml:space="preserve"><value>Mode d’alimentation Windows</value></data>
   <data name="Windows_Power_Efficiency" xml:space="preserve"><value>Meilleure efficacité énergétique</value></data>
   <data name="Windows_Power_Performance" xml:space="preserve"><value>Performances optimales</value></data>
-  <data name="Windows_Power_Unchanged" xml:space="preserve"><value>Ne pas modifier</value></data>
   <data name="Battery_Live_Information" xml:space="preserve"><value>Données de batterie en direct</value></data>
   <data name="Battery_Information" xml:space="preserve"><value>Informations sur la batterie</value></data>
   <data name="Battery_Wear" xml:space="preserve"><value>Usure de la batterie</value></data>

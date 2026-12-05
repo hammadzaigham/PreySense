@@ -685,7 +685,6 @@ public static class Strings
     public static string Windows_Power_Efficiency => Get(nameof(Windows_Power_Efficiency));
     public static string Windows_Power_Mode => Get(nameof(Windows_Power_Mode));
     public static string Windows_Power_Performance => Get(nameof(Windows_Power_Performance));
-    public static string Windows_Power_Unchanged => Get(nameof(Windows_Power_Unchanged));
     public static string Windows_Version => Get(nameof(Windows_Version));
     public static string Working_Directory => Get(nameof(Working_Directory));
     public static string Zone_Keyboard => Get(nameof(Zone_Keyboard));

@@ -5,9 +5,12 @@ using System.Windows;
 using System.Windows.Media;
 using PreySense.Core.Configuration;
 using PreySense.Core.Driver;
+using PreySense.Core.Hardware;
+using PreySense.Core.Services;
 using PreySense.Frontend.Controls;
 using PreySense.Frontend.ViewModels;
 using PreySense.Helpers;
+using PreySense.Mode;
 
 namespace PreySense.Frontend.Views
 {
@@ -36,12 +39,17 @@ namespace PreySense.Frontend.Views
             foreach (string name in MainViewModel.CpuBoostModeNames)
                 DropdownCpuBoost.Items.Add(name);
             DropdownCpuBoost.SelectionChanged += CpuBoostDropdown_Changed;
+            PopulateWindowsPowerModeChoices();
+            DropdownWindowsPowerMode.SelectionChanged += WindowsPowerModeDropdown_Changed;
+            Services.LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
             Closed += (_, _) =>
             {
                 _verificationTimer.Stop();
                 if (DataContext is MainViewModel vm)
                     vm.PropertyChanged -= OnTuningVmPropertyChanged;
                 DropdownCpuBoost.SelectionChanged -= CpuBoostDropdown_Changed;
+                DropdownWindowsPowerMode.SelectionChanged -= WindowsPowerModeDropdown_Changed;
+                Services.LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
                 DataContext = null;
             };
         }
@@ -266,6 +274,17 @@ namespace PreySense.Frontend.Views
             if (SwitchApplyCpuLimits != null)
                 SwitchApplyCpuLimits.IsChecked = Draft.ApplyCpuLimits;
 
+            byte currentMode = ModeIndexToByte(_selectedModeIndex);
+            if (SwitchApplyWindowsPowerMode != null)
+                SwitchApplyWindowsPowerMode.IsChecked = Draft.ApplyWindowsPowerMode;
+            if (DropdownWindowsPowerMode != null)
+            {
+                var resolved = Draft.WindowsPowerMode is WindowsPowerMode.Efficiency or WindowsPowerMode.Balanced or WindowsPowerMode.Performance
+                    ? Draft.WindowsPowerMode.Value
+                    : WindowsPowerPolicy.DefaultFor(currentMode);
+                DropdownWindowsPowerMode.SelectedIndex = (int)resolved;
+            }
+
             UpdateApplyLimitPanels();
             UpdateActionButtonsEnabled();
             _isUpdatingUi = false;
@@ -277,6 +296,7 @@ namespace PreySense.Frontend.Views
             Draft.ApplyCpuBoost = SwitchApplyCpuBoost?.IsChecked == true;
             Draft.ApplyCpuLimits = SwitchApplyCpuLimits?.IsChecked == true;
             Draft.ApplyGpuLimits = SwitchApplyGpuLimits?.IsChecked == true;
+            Draft.ApplyWindowsPowerMode = SwitchApplyWindowsPowerMode?.IsChecked == true;
             UpdateApplyLimitPanels();
             UpdateActionButtonsEnabled();
         }
@@ -303,6 +323,8 @@ namespace PreySense.Frontend.Views
                 CpuBoostPanel.IsEnabled = SwitchApplyCpuBoost?.IsChecked == true;
             if (CpuLimitsPanel != null)
                 CpuLimitsPanel.IsEnabled = SwitchApplyCpuLimits?.IsChecked == true;
+            if (WindowsPowerModePanel != null)
+                WindowsPowerModePanel.IsEnabled = SwitchApplyWindowsPowerMode?.IsChecked == true;
             if (DataContext is not MainViewModel vm || !_drafts.ContainsKey(_selectedModeIndex)) return;
             if (RowGpuPowerCap != null)
                 RowGpuPowerCap.IsEnabled = SwitchApplyGpuLimits?.IsChecked == true &&
@@ -317,7 +339,8 @@ namespace PreySense.Frontend.Views
             bool gpuPowerActive = hasDraft && draft!.ApplyGpuLimits &&
                 vm.GetGpuPowerLimitAvailability(ModeIndexToByte(_selectedModeIndex), draft.GpuPowerCapWatts.HasValue) == GpuPowerLimitAvailability.Supported;
             bool cpuBoostActive = SwitchApplyCpuBoost?.IsChecked == true;
-            bool canAct = cpuActive || gpuPowerActive || cpuBoostActive;
+            bool winPowerActive = SwitchApplyWindowsPowerMode?.IsChecked == true;
+            bool canAct = cpuActive || gpuPowerActive || cpuBoostActive || winPowerActive;
             if (BtnApply != null) BtnApply.IsEnabled = canAct;
             if (BtnSave != null) BtnSave.IsEnabled = true;
             if (BtnReset != null) BtnReset.IsEnabled = vm.IsHardwareTuningEnabled && !vm.IsBusy;
@@ -482,6 +505,8 @@ namespace PreySense.Frontend.Views
             Draft.ApplyCpuLimits = false;
             Draft.ApplyCpuBoost = false;
             Draft.ApplyGpuLimits = false;
+            Draft.ApplyWindowsPowerMode = true;
+            Draft.WindowsPowerMode = WindowsPowerPolicy.DefaultFor(ModeIndexToByte(_selectedModeIndex));
             _isUpdatingUi = false;
             LoadModeData();
 
@@ -497,7 +522,18 @@ namespace PreySense.Frontend.Views
                     persist: true,
                     applyCpuLimits: true, persistApplySwitches: false, restoreMsrToStaticFloor: true,
                     manageGpuPowerCap: resetGpuCap);
+                ConfigurationService.Instance.Update(cfg =>
+                {
+                    if (WindowsPowerPolicy.SettingsFor(cfg.Tuning, mode) is { } profile)
+                    {
+                        profile.ApplyWindowsPowerMode = true;
+                        profile.WindowsPowerMode = null;
+                    }
+                });
+                await vm.ApplyWindowsPowerPolicyAsync(mode);
                 Draft.ApplyCpuLimits = false;
+                Draft.ApplyWindowsPowerMode = true;
+                Draft.WindowsPowerMode = WindowsPowerPolicy.DefaultFor(mode);
                 LoadModeData();
                 string message = verified
                     ? Services.LocalizationService.Get("Applied_and_read_back_successfully")
@@ -551,7 +587,14 @@ namespace PreySense.Frontend.Views
             Draft.ApplyGpuLimits = SwitchApplyGpuLimits.IsChecked == true;
             bool applyGpuPower = Draft.ApplyGpuLimits;
             int? gpuPowerCapWatts = manageGpuCap && applyGpuPower ? (int)RowGpuPowerCap.Value : null;
-            if (!persist && !applyCpuLimits && gpuPowerCapWatts is null && !applyCpuBoost)
+            bool applyWindowsPowerMode = SwitchApplyWindowsPowerMode?.IsChecked == true;
+            Draft.ApplyWindowsPowerMode = applyWindowsPowerMode;
+            WindowsPowerMode selectedWinPowerMode = DropdownWindowsPowerMode?.SelectedIndex is int wpIdx and >= 0 and <= 2
+                ? (WindowsPowerMode)wpIdx
+                : WindowsPowerPolicy.DefaultFor(selectedMode);
+            Draft.WindowsPowerMode = selectedWinPowerMode;
+
+            if (!persist && !applyCpuLimits && gpuPowerCapWatts is null && !applyCpuBoost && !applyWindowsPowerMode)
             {
                 SetVerificationText(Services.LocalizationService.Get("Turn_on_CPU_limits_GPU_limits_or_CPU_boost_first"),
                     TryFindResource("WarningTextBrush") as Brush);
@@ -569,13 +612,40 @@ namespace PreySense.Frontend.Views
             ComboModeSelect.IsEnabled = TuningScroll.IsEnabled = false;
             try
             {
-                bool verified = await vm.ApplyTuningProfileAsync(mode, pl1, pl2, tau,
-                    persist,
-                    applyCpuLimits,
-                    applyCpuBoost: applyCpuBoost,
-                    gpuPowerCapWatts: gpuPowerCapWatts, manageGpuPowerCap: manageGpuCap);
+                bool verified;
+                if (!persist && !applyCpuLimits && gpuPowerCapWatts is null && !applyCpuBoost)
+                {
+                    verified = vm.ActivePowerMode != mode || await System.Threading.Tasks.Task.Run(() =>
+                        WindowsPowerModeService.Apply(selectedWinPowerMode, vm.IsAcConnected ? PowerSourceKind.Ac : PowerSourceKind.Battery));
+                }
+                else
+                {
+                    verified = await vm.ApplyTuningProfileAsync(mode, pl1, pl2, tau,
+                        persist,
+                        applyCpuLimits,
+                        applyCpuBoost: applyCpuBoost,
+                        gpuPowerCapWatts: gpuPowerCapWatts, manageGpuPowerCap: manageGpuCap);
+                    if (persist)
+                    {
+                        ConfigurationService.Instance.Update(cfg =>
+                        {
+                            if (WindowsPowerPolicy.SettingsFor(cfg.Tuning, mode) is { } profile)
+                            {
+                                profile.ApplyWindowsPowerMode = applyWindowsPowerMode;
+                                profile.WindowsPowerMode = selectedWinPowerMode;
+                            }
+                        });
+                        if (applyWindowsPowerMode)
+                            await vm.ApplyWindowsPowerPolicyAsync(mode);
+                    }
+                    else if (verified && applyWindowsPowerMode && vm.ActivePowerMode == mode)
+                    {
+                        verified = await System.Threading.Tasks.Task.Run(() =>
+                            WindowsPowerModeService.Apply(selectedWinPowerMode, vm.IsAcConnected ? PowerSourceKind.Ac : PowerSourceKind.Battery));
+                    }
+                }
                 string message = verified
-                    ? Services.LocalizationService.Get(!applyCpuLimits && gpuPowerCapWatts is null && !applyCpuBoost
+                    ? Services.LocalizationService.Get(!applyCpuLimits && gpuPowerCapWatts is null && !applyCpuBoost && !applyWindowsPowerMode
                         ? "Saved_Disabled_tuning_sections_were_skipped" : "Applied_and_read_back_successfully")
                     : (string.IsNullOrWhiteSpace(vm.DiagnosticMessage)
                         ? Services.LocalizationService.Get("Could_not_apply")
@@ -635,6 +705,43 @@ namespace PreySense.Frontend.Views
             int boost = Math.Clamp(DropdownCpuBoost.SelectedIndex, 0, 6);
             Draft.CpuBoostMode = boost;
             Draft.CpuBoost = boost > 0;
+        }
+
+        private void OnLanguageChanged(object? sender, EventArgs e)
+        {
+            PopulateWindowsPowerModeChoices();
+        }
+
+        private void PopulateWindowsPowerModeChoices()
+        {
+            if (DropdownWindowsPowerMode == null) return;
+            bool wasUpdating = _isUpdatingUi;
+            _isUpdatingUi = true;
+            try
+            {
+                int selected = DropdownWindowsPowerMode.SelectedIndex;
+                DropdownWindowsPowerMode.ItemsSource = new[]
+                {
+                    Services.LocalizationService.Get("Windows_Power_Efficiency"),
+                    Services.LocalizationService.Get("Balanced"),
+                    Services.LocalizationService.Get("Windows_Power_Performance")
+                };
+                if (selected is >= 0 and <= 2)
+                    DropdownWindowsPowerMode.SelectedIndex = selected;
+            }
+            finally
+            {
+                _isUpdatingUi = wasUpdating;
+            }
+        }
+
+        private void WindowsPowerModeDropdown_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        {
+            if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex))
+                return;
+            int index = DropdownWindowsPowerMode.SelectedIndex;
+            if (index is >= 0 and <= 2)
+                Draft.WindowsPowerMode = (WindowsPowerMode)index;
         }
 
         private static byte ModeIndexToByte(int modeIndex) => MainViewModel.ModeIndexToByte(modeIndex);
