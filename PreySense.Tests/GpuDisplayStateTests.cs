@@ -279,6 +279,24 @@ public class GpuDisplayStateTests
     }
 
     [TestMethod]
+    public async Task DisplayNotificationDeferredDuringSwitchIsReplayedAfterCompletion()
+    {
+        var hardware = new UnavailableDds();
+        var vm = CreateDdsViewModel(hardware);
+        var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        var switchInProgress = typeof(MainViewModel).GetField("_gpuSwitchInProgress", flags)!;
+        var complete = typeof(MainViewModel).GetMethod("CompleteGpuSwitchAndFlushPendingDisplayRefresh", flags)!;
+
+        switchInProgress.SetValue(vm, 1);
+        await vm.RefreshDisplayAndDdsStateAsync();
+        Assert.AreEqual(0, hardware.Reads);
+        complete.Invoke(vm, null);
+        for (int i = 0; i < 100 && Volatile.Read(ref hardware.Reads) == 0; i++)
+            await Task.Delay(20);
+        Assert.AreEqual(1, Volatile.Read(ref hardware.Reads));
+    }
+
+    [TestMethod]
     public async Task FailedBackgroundStatusReadPreservesSelectionWithoutWriting()
     {
         var hardware = new UnavailableDds();

@@ -480,7 +480,7 @@ namespace PreySense.Frontend.ViewModels
             finally
             {
                 IsBusy = false;
-                System.Threading.Volatile.Write(ref _gpuSwitchInProgress, 0);
+                CompleteGpuSwitchAndFlushPendingDisplayRefresh();
                 NotifyGpuCapabilitiesChanged();
             }
 
@@ -899,8 +899,21 @@ namespace PreySense.Frontend.ViewModels
                 }
                 System.Windows.Media.RenderOptions.ProcessRenderMode = previousRenderMode;
                 IsBusy = false;
-                System.Threading.Volatile.Write(ref _gpuSwitchInProgress, 0);
+                CompleteGpuSwitchAndFlushPendingDisplayRefresh();
                 NotifyGpuCapabilitiesChanged();
+            }
+        }
+
+        private void CompleteGpuSwitchAndFlushPendingDisplayRefresh()
+        {
+            lock (_displaySettingsDebounceLock ?? this)
+            {
+                System.Threading.Volatile.Write(ref _gpuSwitchInProgress, 0);
+                if (!_pendingDisplayRefreshAfterSwitch)
+                    return;
+                _pendingDisplayRefreshAfterSwitch = false;
+                if (!_disposed)
+                    TriggerDisplayStateRefresh(150);
             }
         }
 

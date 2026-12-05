@@ -140,11 +140,26 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
+        private bool _pendingDisplayRefreshAfterSwitch;
+        private int _displayReadGeneration;
+
+        private bool ShouldDeferDisplayRefresh()
+        {
+            lock (_displaySettingsDebounceLock ?? this)
+            {
+                if (Volatile.Read(ref _gpuSwitchInProgress) == 0)
+                    return false;
+                _pendingDisplayRefreshAfterSwitch = true;
+                return true;
+            }
+        }
+
         public async Task RefreshDisplayAndDdsStateAsync()
         {
-            if (_disposed || Volatile.Read(ref _gpuSwitchInProgress) != 0) return;
-
+            if (_disposed) return;
             int revision = Volatile.Read(ref _gpuDisplayRevision);
+            if (ShouldDeferDisplayRefresh()) return;
+            int readGeneration = Interlocked.Increment(ref _displayReadGeneration);
             bool awaitingReturn = _hw is PreySense.Frontend.Services.ProductionHardwareService &&
                                   Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0;
 
@@ -195,30 +210,32 @@ namespace PreySense.Frontend.ViewModels
                 return (biosDiscrete, dds, nvidiaDisabled, supportedRates, currentRate, deferred);
             });
 
-            if (result.deferred && !_disposed)
-                TriggerDisplayStateRefresh(delayMs: 1000);
-
-            if (_disposed || Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
-                revision != Volatile.Read(ref _gpuDisplayRevision))
+            if (_disposed || ShouldDeferDisplayRefresh() ||
+                revision != Volatile.Read(ref _gpuDisplayRevision) ||
+                readGeneration != Volatile.Read(ref _displayReadGeneration))
                 return;
+
+            if (result.deferred)
+                TriggerDisplayStateRefresh(delayMs: 1000);
 
             var displayResult = (result.biosDiscrete, result.dds, result.nvidiaDisabled, result.supportedRates, result.currentRate);
             if (_dispatcher == null || _dispatcher.CheckAccess())
             {
-                ApplyDisplayAndDdsState(displayResult, revision);
+                ApplyDisplayAndDdsState(displayResult, revision, readGeneration);
             }
             else
             {
-                _ = _dispatcher.InvokeAsync(() => ApplyDisplayAndDdsState(displayResult, revision));
+                await _dispatcher.InvokeAsync(() => ApplyDisplayAndDdsState(displayResult, revision, readGeneration));
             }
         }
 
         private void ApplyDisplayAndDdsState(
             (bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled, System.Collections.Generic.List<int>? supportedRates, int currentRate) result,
-            int revision)
+            int revision, int readGeneration)
         {
-            if (_disposed || Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
-                revision != Volatile.Read(ref _gpuDisplayRevision))
+            if (_disposed || ShouldDeferDisplayRefresh() ||
+                revision != Volatile.Read(ref _gpuDisplayRevision) ||
+                readGeneration != Volatile.Read(ref _displayReadGeneration))
                 return;
 
             ApplyGpuDisplayState(result.biosDiscrete, result.dds, result.nvidiaDisabled);

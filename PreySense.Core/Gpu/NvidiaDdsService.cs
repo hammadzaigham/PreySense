@@ -289,6 +289,9 @@ namespace PreySense.Gpu
         internal static string DescribeStatusReadFailure(int result) => result switch
         {
             1 => "general NVIDIA API failure",
+            3 => "NVIDIA API not initialized",
+            7 => "not implemented in NVIDIA API",
+            8 => "invalid argument in NVIDIA API",
             9 => "access denied in NVIDIA API",
             _ => "unclassified NVIDIA API failure"
         };
