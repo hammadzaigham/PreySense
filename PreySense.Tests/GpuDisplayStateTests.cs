@@ -279,6 +279,44 @@ public class GpuDisplayStateTests
     }
 
     [TestMethod]
+    public async Task OlderDisplayReadCannotOverwriteNewerRateOptions()
+    {
+        var hardware = new ReorderedDisplayReads();
+        var vm = CreateDdsViewModel(hardware);
+        var first = vm.RefreshDisplayAndDdsStateAsync();
+        try
+        {
+            await hardware.FirstEntered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+            await vm.RefreshDisplayAndDdsStateAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        }
+        finally
+        {
+            hardware.ReleaseFirst.TrySetResult();
+        }
+        await first.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.AreEqual(120, vm.CurrentRefreshRate);
+        CollectionAssert.AreEqual(new[] { "120 Hz" }, vm.AvailableRefreshRates.ToArray());
+    }
+
+    private sealed class ReorderedDisplayReads : MockHardwareService, IHardwareService
+    {
+        public readonly TaskCompletionSource FirstEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource ReleaseFirst = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _reads;
+
+        int IHardwareService.GetDisplayRefreshRate() => 120;
+
+        List<int> IHardwareService.GetSupportedRefreshRates()
+        {
+            if (Interlocked.Increment(ref _reads) != 1)
+                return [120];
+            FirstEntered.TrySetResult();
+            ReleaseFirst.Task.GetAwaiter().GetResult();
+            return [120, 60];
+        }
+    }
+
+    [TestMethod]
     public async Task DisplayNotificationDeferredDuringSwitchIsReplayedAfterCompletion()
     {
         var hardware = new UnavailableDds();

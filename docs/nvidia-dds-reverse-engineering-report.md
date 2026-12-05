@@ -58,12 +58,27 @@
 
 ### 3.2 Advanced Optimus Return Blockers (#95)
 
-- **Confirmed:** PreySense cannot trigger `0x333` (`SettingIdBlockingApps`), sets `RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly`, uses ETW/GDI for the overlay, and closes `nvcpl.dll` after every call.
+- **Confirmed:** PreySense queries `0x333` (`SettingIdBlockingApps`) on demand, sets `RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly`, uses ETW/GDI for the overlay, and closes the operation-scoped `nvcpl.dll` session. The blocker response covers the observed user-mode scan.
 - **Confirmed Code Observation:** `ShouldDeferDdsProbeDuringGameExit` (`MainViewModel.Display.cs`) only defers `nvcpl.dll` probes for tracked games (`_awaitingDisplayReturnAfterGameExit != 0`), so exiting an untracked 3D app still triggers `RefreshDisplayAndDdsStateAsync` 300 ms after `WM_DISPLAYCHANGE`.
 - **Remaining Unknown (Unverified):** `WindowsRawRmSession.cs` retains process-wide `NvAPI_Initialize` (`nvapi64_impl.dll`) without `NvAPI_Unload` and calls PCF `acquire(1)` without a matching release. Whether `nvlddmkm.sys` (not decompiled) ever defers automatic display return due to an open `NvAPI_Initialize` / RM handle—versus only active D3D/DXGI/CUDA/NVENC/display contexts—remains unverified without controlled live comparison when not gaming.
 
 ### 3.3 Handoff validation
 
 - Publishing the deferred display notification and clearing the switch flag share the display debounce lock. DDS and iGPU Only already use the same completion routine in their `finally` paths. A read generation independently prevents overlapping passive display reads from publishing out of order.
-- Focused automated coverage passed (66 tests), including replay of a display notification deferred during a switch. A manual PHN16S-71 route test observed NVIDIA at 240 Hz (100/120/240 Hz available) and Intel at 240 Hz (60/75/100/120/144/165/240 Hz available), then restored the original Automatic selection. This does not establish game-triggered return.
+- Focused automated coverage passed (67 tests), including replay of a display notification deferred during a switch and rejection of an older snapshot after a newer refresh completes. A manual PHN16S-71 route test observed NVIDIA at 240 Hz (100/120/240 Hz available) and Intel at 240 Hz (60/75/100/120/144/165/240 Hz available), then restored the original Automatic selection.
 - Local DLL entry points and matching initialization references do not establish who owns the relevant kernel resources during automatic switching. The Phase A resource lifetimes are preserved. The earlier isolated [PCF SET/CLEAR experiment](gpu-power-capability-test.md) demonstrated accepted writes from measured D3 and verified restoration after wake. It did not test display ownership.
+
+### 3.4 Automatic route comparison on PHN16S-71
+
+Steel Nomad Light confirmed NVIDIA activation in every condition. The candidate used a disposable configuration with the overlay disabled. Windows CCD and GDI reported the internal route and available modes independently of DDS probes.
+
+| Condition | Time to NVIDIA | Return after 3DMark command exit |
+| --- | --- | --- |
+| PreySense closed | 5.5 s | 10.3 s |
+| Candidate in the tray | 5.0 s | 10.8 s |
+| Candidate Dashboard held visible with capture-session auto-hide suppression | 5.4 s | Still NVIDIA at the 40 s observation limit. Intel was observed after graceful application exit. |
+| Isolated read-only process retaining a qualified RawRM/PCF session, PreySense closed | 5.1 s | 12.0 s while the process still held the session |
+
+In the tray and retained-session runs the available list returned from 100/120/240 Hz to 60/75/100/120/144/165/240 Hz. The Windows power property reported D0 around the sampled transitions. Display return and device sleep are separate checks. A retained qualified session by itself did not block the return on this unit. The visible-dashboard experiment used capture-session suppression to maintain the condition, and the result does not identify which resource or operation held the route.
+
+The next isolating check is to minimize the Dashboard after the blocked return while keeping the same PreySense process alive. Windows canceled elevation for that follow-up, so neither that comparison nor its pre-minimize blocker query ran. On the affected PHN16-73, collect the internal route and rates before launch, after workload exit and after minimizing or quitting PreySense, together with selected DDS mode, return timing and whether the overlay or GPU tuning is active. Do not treat an empty blocker list as proof that the driver has no resource holding the route.
