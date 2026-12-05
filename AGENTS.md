@@ -58,7 +58,7 @@
 
 ## UI
 
-- **Internal display only:** PreySense must manage only the laptop's built-in panel. Never change external monitor refresh rates, resolution, display modes, HDR, brightness, or other settings, even when an external monitor is the Windows primary display. Do not add external monitor selectors or controls. Resolve the internal panel reliably across GPU/MUX/DDS transitions; if it is absent, inactive, or cannot be identified unambiguously, disable or skip the display operation rather than falling back to an external or primary monitor. This applies to manual changes, automatic policies, restoration, and diagnostics that perform writes.
+- **Display targeting:** PreySense may enumerate internal and external displays and change the refresh rate of the active display selected in the Dashboard. Default to the built-in panel when it is identifiable and active. Bind manual preview and revert to the same monitor identity and validated CCD source/target, and revalidate before every write. Disable ambiguous or shared-source writes and never redirect a pending operation after a topology change. Automatic AC/battery refresh policy and DDS refresh restoration target only the verified built-in panel. Skip those operations when the panel is ineligible, regardless of the selected or primary display. External support is limited to manual refresh rate; do not add resolution, HDR, brightness, display arrangement, or external automation controls. Keep hidden Dashboard monitor and refresh bindings synchronized through the visibility-aware presentation path.
 
 - Read DESIGN.md before UI changes.
 - Reuse shared controls, semantic theme resources, Lucide icons and Motion.
