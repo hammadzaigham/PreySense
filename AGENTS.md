@@ -4,7 +4,7 @@
 
 - **Maintenance-only development policy (permanent):** Prioritize correctness, reliability, working functionality, and consistent UI/responsiveness. Avoid speculative hardware research, broad audits, and 1–2% micro-optimizations without a concrete user-facing defect or regression. Keep issues #93, #94, #95, and #101 open unless explicitly resolved and verified. Issue #99 is closed.
 - Maintenance-focused development: prioritize reproducible bugs, verified hardware compatibility, reliability and useful simplification. Do not reopen completed audits or add speculative features, configuration layers, telemetry or UI controls without a concrete need.
-- **Dead-code cleanup (complete):** The `cleanup/dead-code-audit` pass ending at `0eec167` is finished and merged. Do not perform additional cleanup passes. The published **v3.3.6.5** tag and executable remain the public baseline until the next functional release, which must include this cleanup. Verification evidence is summarized in `docs/releases/upcoming.md`.
+- **Dead-code cleanup (complete):** The `cleanup/dead-code-audit` pass ending at `0eec167` shipped in published **v3.3.6.6**. Do not perform additional cleanup passes without a concrete defect. The published **v3.3.6.6** tag and executable are the public baseline; see `docs/releases/upcoming.md`.
 - Inspect the latest public release and current branch/worktree before editing; use isolated worktrees for concurrent agents. Assign one owner per shared file and one release owner. Use a single agent by default; delegate only independent, bounded tasks and integrate their results before validation.
 
 - Follow reference-driven-development for substantial changes. Consult docs/engineering-references.md before researching again.

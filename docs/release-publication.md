@@ -52,6 +52,10 @@ The local route removes runner setup, testing and packaging from the publication
 
 References: [GitHub CLI release creation](https://cli.github.com/manual/gh_release_create), [release asset metadata](https://docs.github.com/en/rest/releases/assets), [Actions cache](https://github.com/actions/cache), and [manual workflow dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow).
 
+## Known CI baseline failures (ACL descriptors on v3.3.6.5 / v3.3.6.6)
+
+GitHub-hosted CI is independent from the verified local publication path. As of the v3.3.6.6 maintenance release, two ACL descriptor test failures reproduce on the published **v3.3.6.5** baseline and therefore are not treated as regressions introduced by the dead-code cleanup. Do not claim GitHub-hosted CI as passing for releases that reuse that baseline until those fixture issues are fixed separately.
+
 ## Known CI baseline failures (v3.3.6.2 / v3.3.6.3)
 
 The full Release CI run ([run 47455183191](https://github.com/hammadzaigham/PreySense/actions/runs/47455183191): 1,341 passed, 12 failed, 12 skipped, plus a test-host hang) reflects pre-existing test-fixture/environment failures that reproduce identically on both the `v3.3.6.2` baseline (`3c8786f`) and `v3.3.6.3`:

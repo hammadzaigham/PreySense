@@ -2,20 +2,14 @@
 
 ## Published
 
-- [v3.3.6.5 — NVIDIA Telemetry, GPU Power Control & Display Reliability](https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.6.5) is the current published baseline (`8fc1c64544e60f16da6f16879f16daf7ae5e325c`). The release tag and `PreySense.exe` asset remain immutable (`SHA-256` `12907500e97578562018f4f815c7c5a91edc2773e3ab52c8b1760f3722338d1d`). Release verification: **1,621** Release tests passed, **0** failed (`release-tests.trx`).
-
-## Queued for the next functional release
-
-- Dead-code cleanup from `cleanup/dead-code-audit` @ `0eec167` (merged to `main` after verification; **no** interim release):
-  - Removed unused DisplayAdapter telemetry chain, dead ViewModel properties (`BatteryStateText`, `SelectedGameEnabled`/`ModeName`, `GpuClockMhz`), unused `NvidiaGpuControl.Metrics.ClockMhz`, and **67** unused RESX keys across all six locales with matching `Strings.Designer.cs` regeneration.
-  - Localization audit: **610** keys identical across `en` / `zh-CN` / `hi-IN` / `es-ES` / `fr-FR` / `tr-TR`; Designer matches regenerated output; no remaining references to removed keys; LocalizationTests and runtime language switching covered.
-  - Post-cleanup verification: prior cleanup suite **1,619** passed / **0** failed; targeted localization + configuration + telemetry regressions **229** passed / **3** Hardware-gated skipped; non-Hardware regression suite **1,619** passed / **0** failed; elevated live hardware control **4** passed (`IntegratedFanControl` sanity, adapter power limit read/apply/restore, GPU/display smoke, GPU power-state latency) / **2** skipped (scenario-gated); packaged single-file `PreySense.exe` started successfully (`3.3.6.5+0eec167…`).
-- Do not run further dead-code cleanup passes before that release.
+- [v3.3.6.6 — Maintenance Cleanup & Localization Reliability](https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.6.6) is the current published baseline (`229afaf901d59297b807c650d0de8358abd68c43`). The release tag and `PreySense.exe` asset remain immutable (`SHA-256` `f8477f046f7bd5c8b6ec28c4026584cdf8d7970e42a9997323e8257796969368`). Local validation reused the completed dead-code cleanup evidence (**1,619** non-Hardware tests passed / **0** failed; **4** live hardware validations passed / **2** scenario-gated skipped) plus packaged smoke and updater compatibility tests. GitHub-hosted CI was **not** claimed as passing: its two ACL descriptor test failures reproduce on the published v3.3.6.5 baseline.
+- [v3.3.6.5](https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.6.5) remains published and unmodified.
 
 ## Maintenance priorities
 
 - Reproducible bugs, practical usability improvements, evidence-based hardware compatibility and community contributions.
 - Keep current fan and power controls simple; do not reopen completed performance or firmware audits without a concrete issue.
+- Do not perform additional dead-code cleanup passes without a concrete defect.
 - Continue model-specific community validation using the existing diagnostic packages. Keep unverified write capabilities gated.
 - Use the verified local release workflow and keep screenshots and documentation current.
 
