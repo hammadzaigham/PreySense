@@ -1976,4 +1976,6 @@
   <data name="Display_RatesUnavailable" xml:space="preserve"><value>无法获取当前显示器的刷新率。</value></data>
   <data name="Display_ChangeUnconfirmed" xml:space="preserve"><value>无法确认刷新率更改。</value></data>
   <data name="Display_RestoreSkipped" xml:space="preserve"><value>无法恢复之前的刷新率。</value></data>
+  <data name="Display_BuiltInDisplay" xml:space="preserve"><value>内置显示屏</value></data>
+  <data name="Display_ExternalMonitor" xml:space="preserve"><value>外接显示器</value></data>
 </root>

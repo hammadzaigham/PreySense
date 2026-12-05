@@ -1976,4 +1976,6 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Display_RatesUnavailable" xml:space="preserve"><value>Las frecuencias de actualización no están disponibles para la pantalla activa.</value></data>
   <data name="Display_ChangeUnconfirmed" xml:space="preserve"><value>No se pudo confirmar el cambio de frecuencia de actualización.</value></data>
   <data name="Display_RestoreSkipped" xml:space="preserve"><value>No se pudo restaurar la frecuencia de actualización anterior.</value></data>
+  <data name="Display_BuiltInDisplay" xml:space="preserve"><value>Pantalla Integrada</value></data>
+  <data name="Display_ExternalMonitor" xml:space="preserve"><value>Monitor Externo</value></data>
 </root>

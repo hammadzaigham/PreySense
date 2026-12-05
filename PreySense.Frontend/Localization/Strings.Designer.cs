@@ -255,7 +255,9 @@ public static class Strings
     public static string Discovery_Found_One => Get(nameof(Discovery_Found_One));
     public static string Discovery_No_Installed_Games => Get(nameof(Discovery_No_Installed_Games));
     public static string Display => Get(nameof(Display));
+    public static string Display_BuiltInDisplay => Get(nameof(Display_BuiltInDisplay));
     public static string Display_ChangeUnconfirmed => Get(nameof(Display_ChangeUnconfirmed));
+    public static string Display_ExternalMonitor => Get(nameof(Display_ExternalMonitor));
     public static string Display_IdentityUnavailable => Get(nameof(Display_IdentityUnavailable));
     public static string Display_KeepRefreshRate => Get(nameof(Display_KeepRefreshRate));
     public static string Display_Name => Get(nameof(Display_Name));

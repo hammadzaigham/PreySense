@@ -19,8 +19,6 @@ public partial class MainViewModel
     [ObservableProperty] private string? _dashboardDisplayStatus;
     [ObservableProperty] private string? _dashboardDisplayGpu;
     [ObservableProperty] private bool _showDashboardDisplayStatus;
-    [ObservableProperty] private bool _showDashboardSingleDisplayName;
-    [ObservableProperty] private string? _dashboardSingleDisplayName;
 
     private IReadOnlyList<DisplayTarget>? ReadDashboardDisplayTargets() =>
         _hw is ProductionHardwareService ? DisplayManager.ReadDisplayTargets() : null;
@@ -63,8 +61,6 @@ public partial class MainViewModel
             _ => LocalizationService.Get("Display_RatesUnavailable")
         };
         ShowDashboardDisplayStatus = DashboardDisplayStatus is not null;
-        ShowDashboardSingleDisplayName = DashboardDisplays.Count == 1;
-        DashboardSingleDisplayName = ShowDashboardSingleDisplayName ? selection?.Name : null;
     }
 
     private void UpdateBoundRate(DisplayRouteBinding binding, int rate)

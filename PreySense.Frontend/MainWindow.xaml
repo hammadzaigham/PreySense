@@ -239,7 +239,11 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Text="{loc:Translate Display}" Style="{StaticResource OriginalSectionTitleStyle}" VerticalAlignment="Center" />
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <controls:ThemedIcon Data="{StaticResource Lucide.Monitor}" Foreground="{DynamicResource TextMutedBrush}"
+                                     Width="14" Height="14" Margin="0,0,6,0"/>
+                <TextBlock Text="{loc:Translate Display}" Style="{StaticResource OriginalSectionTitleStyle}" VerticalAlignment="Center"/>
+              </StackPanel>
               <Border x:Name="DashboardActiveAdapterPill" Grid.Column="1" Style="{StaticResource DashboardTelemetryPillStyle}">
                 <TextBlock x:Name="DashboardActiveAdapterText" Text="{Binding DashboardDisplayGpu, Mode=OneWay}" Style="{StaticResource TelemetryValueTextStyle}"
                            MaxWidth="300" TextTrimming="CharacterEllipsis"/>
@@ -247,12 +251,33 @@
             </Grid>
             <ComboBox ItemsSource="{Binding DashboardDisplays}" SelectedItem="{Binding DashboardDisplay, Mode=OneWay}"
                       AutomationProperties.Name="{loc:Translate Display}" Height="{StaticResource CompactSelectionHeight}"
-                      Margin="3,0,3,4" FontSize="{DynamicResource FontSizeTile}" DisplayMemberPath="Name"
+                      Margin="3,0,3,4" FontSize="{DynamicResource FontSizeTile}"
                       Visibility="{Binding ShowDashboardDisplaySelector, Converter={StaticResource BoolToVis}}"
-                      PreviewKeyDown="RefreshRatePreviewKeyDown" DropDownClosed="DashboardDisplayDropDownClosed"/>
-            <TextBlock Margin="3,0,3,4" Text="{Binding DashboardSingleDisplayName}" TextTrimming="CharacterEllipsis"
-                       ToolTip="{Binding DashboardSingleDisplayName}" Foreground="{DynamicResource TextSecondaryBrush}"
-                       Visibility="{Binding ShowDashboardSingleDisplayName, Converter={StaticResource BoolToVis}}"/>
+                      PreviewKeyDown="RefreshRatePreviewKeyDown" DropDownClosed="DashboardDisplayDropDownClosed">
+              <ComboBox.ItemTemplate>
+                <DataTemplate>
+                  <TextBlock TextTrimming="CharacterEllipsis">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock">
+                        <Setter Property="Text" Value="{Binding Name}"/>
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding Name}" Value="{x:Null}">
+                            <Setter Property="Text" Value="{loc:Translate Display_ExternalMonitor}"/>
+                          </DataTrigger>
+                          <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                              <Condition Binding="{Binding Name}" Value="{x:Null}"/>
+                              <Condition Binding="{Binding IsInternal}" Value="True"/>
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Text" Value="{loc:Translate Display_BuiltInDisplay}"/>
+                          </MultiDataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
             <Grid x:Name="DashboardRefreshControlsGrid" Margin="0,2,0,0">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="Auto" />

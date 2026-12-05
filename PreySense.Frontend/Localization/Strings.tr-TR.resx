@@ -1976,4 +1976,6 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Display_RatesUnavailable" xml:space="preserve"><value>Etkin ekran için yenileme hızları kullanılamıyor.</value></data>
   <data name="Display_ChangeUnconfirmed" xml:space="preserve"><value>Yenileme hızı değişikliği doğrulanamadı.</value></data>
   <data name="Display_RestoreSkipped" xml:space="preserve"><value>Önceki yenileme hızı geri yüklenemedi.</value></data>
+  <data name="Display_BuiltInDisplay" xml:space="preserve"><value>Yerleşik Ekran</value></data>
+  <data name="Display_ExternalMonitor" xml:space="preserve"><value>Harici Monitör</value></data>
 </root>

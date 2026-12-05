@@ -10,10 +10,10 @@ public sealed record DisplayRouteBinding(string MonitorPath, ulong SourceAdapter
 
 public enum DisplayWriteBlock { None, IdentityUnavailable, SharedSource, ModeUnavailable }
 
-public sealed record DisplayTarget(DisplayRouteBinding? Binding, string Name, bool IsInternal, string? GpuName,
+public sealed record DisplayTarget(DisplayRouteBinding? Binding, string? Name, bool IsInternal, string? GpuName,
     bool IsPrimary, int CurrentRate, IReadOnlyList<int> CompatibleRates, DisplayWriteBlock WriteBlock)
 {
-    public override string ToString() => Name;
+    public override string ToString() => Name ?? string.Empty;
 }
 
 public static partial class DisplayManager
@@ -23,7 +23,7 @@ public static partial class DisplayManager
         var routes = ReadPanelRoutes();
         string? internalSource = GetBuiltInPanelDeviceName(routes);
         var sourceModes = new Dictionary<string, (DEVMODE Mode, IReadOnlyList<int> Rates)>(StringComparer.OrdinalIgnoreCase);
-        var targets = routes.Select(route =>
+        return routes.Select(route =>
         {
             string source = route.Source!;
             var (gpu, primary) = ReadDisplaySource(source);
@@ -45,13 +45,12 @@ public static partial class DisplayManager
                 : binding is null || !IsExclusiveBinding(routes, binding) ? DisplayWriteBlock.IdentityUnavailable
                 : current < 2 || rates.Count == 0 ? DisplayWriteBlock.ModeUnavailable
                 : DisplayWriteBlock.None;
-            return new DisplayTarget(binding, string.IsNullOrWhiteSpace(route.FriendlyName) ? source : route.FriendlyName,
+            string? name = route.FriendlyName?.Trim();
+            if (string.IsNullOrEmpty(name) || name.StartsWith(@"\\.\DISPLAY", StringComparison.OrdinalIgnoreCase))
+                name = null;
+            return new DisplayTarget(binding, name,
                 internalPanel, gpu, primary, current, rates, block);
         }).ToArray();
-        return targets.Select(target => targets.Count(other => string.Equals(other.Name, target.Name,
-                StringComparison.CurrentCultureIgnoreCase)) > 1 && target.Binding is { } binding
-                ? target with { Name = $"{target.Name} ({binding.SourceName})" }
-                : target).ToArray();
     }
 
     private static bool HasSharedSource(IReadOnlyList<PanelRoute> routes, PanelRoute candidate) =>

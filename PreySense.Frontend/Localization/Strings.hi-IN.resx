@@ -1976,4 +1976,6 @@
   <data name="Display_RatesUnavailable" xml:space="preserve"><value>सक्रिय डिस्प्ले की रीफ़्रेश दरें उपलब्ध नहीं हैं।</value></data>
   <data name="Display_ChangeUnconfirmed" xml:space="preserve"><value>रीफ़्रेश दर में बदलाव की पुष्टि नहीं हो सकी।</value></data>
   <data name="Display_RestoreSkipped" xml:space="preserve"><value>पिछली रीफ़्रेश दर बहाल नहीं हो सकी।</value></data>
+  <data name="Display_BuiltInDisplay" xml:space="preserve"><value>अंतर्निर्मित डिस्प्ले</value></data>
+  <data name="Display_ExternalMonitor" xml:space="preserve"><value>बाहरी मॉनिटर</value></data>
 </root>
