@@ -131,7 +131,7 @@ public partial class MetricsWindow
         if (raw is not ulong reasons) return "—";
         if (gpu && reasons == 1) return LocalizationService.Get("Metrics_Gpu_Idle");
         if (gpu) reasons &= ~1UL;
-        if (reasons == 0) return LocalizationService.Get("Metrics_No_Active_Limit");
+        if (reasons == 0) return LocalizationService.Get("None");
 
         var labels = new List<string>();
         foreach (var (flags, key) in gpu ? GpuLimitReasons : CpuLimitReasons)
@@ -140,6 +140,6 @@ public partial class MetricsWindow
             labels.Add(key == "PROCHOT" ? key : LocalizationService.Get(key));
             reasons &= ~flags;
         }
-        return labels.Count > 0 ? string.Join(" · ", labels) : string.Empty;
+        return labels.Count > 0 ? string.Join(" · ", labels) : "—";
     }
 }

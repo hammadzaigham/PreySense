@@ -26,7 +26,11 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Text="{loc:Translate Performance_Mode}" Style="{StaticResource OriginalSectionTitleStyle}" VerticalAlignment="Center" />
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <controls:ThemedIcon Data="{StaticResource Lucide.Gauge}" Foreground="{DynamicResource TextMutedBrush}"
+                                     Width="14" Height="14" Margin="0,0,6,0"/>
+                <TextBlock Text="{loc:Translate Performance_Mode}" Style="{StaticResource OriginalSectionTitleStyle}" VerticalAlignment="Center" />
+              </StackPanel>
               <Border Grid.Column="1" Style="{StaticResource DashboardTelemetryPillStyle}">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                   <TextBlock Style="{StaticResource OriginalStatusTextStyle}"><Run Text="CPU"/><Run Text=": "/></TextBlock>
@@ -123,7 +127,11 @@
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
-              <TextBlock Text="{loc:Translate GPU_Mode}" Style="{StaticResource OriginalSectionTitleStyle}" VerticalAlignment="Center" />
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <controls:ThemedIcon Data="{StaticResource Lucide.CircuitBoard}" Foreground="{DynamicResource TextMutedBrush}"
+                                     Width="14" Height="14" Margin="0,0,6,0"/>
+                <TextBlock Text="{loc:Translate GPU_Mode}" Style="{StaticResource OriginalSectionTitleStyle}" VerticalAlignment="Center" />
+              </StackPanel>
               <Border Grid.Column="1" Style="{StaticResource DashboardTelemetryPillStyle}">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                   <TextBlock Style="{StaticResource OriginalStatusTextStyle}"><Run Text="GPU"/><Run Text=": "/></TextBlock>
@@ -280,11 +288,22 @@
             </ComboBox>
             <Grid x:Name="DashboardRefreshControlsGrid" Margin="0,2,0,0">
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="*" />
+                <ColumnDefinition>
+                  <ColumnDefinition.Style>
+                    <Style TargetType="ColumnDefinition">
+                      <Setter Property="Width" Value="1*" />
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding ShowDashboardAutoRefresh}" Value="False">
+                          <Setter Property="Width" Value="0" />
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </ColumnDefinition.Style>
+                </ColumnDefinition>
+                <ColumnDefinition Width="2*" />
               </Grid.ColumnDefinitions>
 
-              <Button x:Name="DashboardAutoRefreshButton" Grid.Column="0" Padding="20,0" HorizontalAlignment="Stretch" Margin="3,0,6,0"
+              <Button x:Name="DashboardAutoRefreshButton" Grid.Column="0" Padding="12,0" HorizontalAlignment="Stretch" Margin="3,0,6,0"
                       Visibility="{Binding ShowDashboardAutoRefresh, Converter={StaticResource BoolToVis}}"
                       IsEnabled="{Binding CanPreviewDashboardRefreshRate}" Command="{Binding ToggleAutoRefreshRateCommand}">
                 <FrameworkElement.Style>
@@ -299,7 +318,7 @@
                 <TextBlock Text="{loc:Translate Auto}" FontSize="{DynamicResource FontSizeTile}" />
               </Button>
 
-              <ComboBox x:Name="DashboardRefreshRateComboBox" Grid.Column="1" Height="{StaticResource CompactSelectionHeight}" Margin="0,0,3,0"
+              <ComboBox x:Name="DashboardRefreshRateComboBox" Grid.Column="1" Height="{StaticResource CompactSelectionHeight}"
                         HorizontalAlignment="Stretch"
                         HorizontalContentAlignment="Center"
                         VerticalContentAlignment="Center"
@@ -311,7 +330,18 @@
                         IsTextSearchEnabled="False"
                         PreviewKeyDown="RefreshRatePreviewKeyDown"
                         DropDownOpened="RefreshRateDropDownOpened"
-                        DropDownClosed="RefreshRateDropDownClosed"/>
+                        DropDownClosed="RefreshRateDropDownClosed">
+                <ComboBox.Style>
+                  <Style TargetType="{x:Type ComboBox}" BasedOn="{StaticResource {x:Type ComboBox}}">
+                    <Setter Property="Margin" Value="0,0,3,0" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding ShowDashboardAutoRefresh}" Value="False">
+                        <Setter Property="Margin" Value="3,0,3,0" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </ComboBox.Style>
+              </ComboBox>
             </Grid>
             <TextBlock Text="{Binding DashboardDisplayStatus}" TextWrapping="Wrap" Margin="3,4,3,0"
                        Visibility="{Binding ShowDashboardDisplayStatus, Converter={StaticResource BoolToVis}}"
@@ -330,7 +360,7 @@
         </Border>
       </StackPanel>
       </ScrollViewer>
-        <Button x:Name="DashboardBatterySection" Grid.Row="2" Margin="14,0,14,0" Height="Auto" Click="BatteryDetails_Click" Cursor="Hand" Background="Transparent"
+        <Button x:Name="DashboardBatterySection" Grid.Row="2" Style="{x:Null}" Margin="14,0,14,0" Height="Auto" Click="BatteryDetails_Click" Cursor="Hand" Background="Transparent"
                 AutomationProperties.AutomationId="Dashboard.BatteryDetails"
                 AutomationProperties.Name="{loc:Translate Battery_Information}"
                 ToolTip="{Binding BatteryStateText, Mode=OneWay}"
@@ -382,24 +412,27 @@
                 </TextBlock>
               </StackPanel>
               <Border Grid.Column="1" Style="{StaticResource DashboardTelemetryPillStyle}">
-                <TextBlock AutomationProperties.AutomationId="Dashboard.BatteryPowerValue" TextTrimming="CharacterEllipsis">
-                  <TextBlock.Style>
-                    <Style TargetType="TextBlock" BasedOn="{StaticResource TelemetryValueTextStyle}">
-                      <Style.Triggers>
-                        <DataTrigger Binding="{Binding BatteryPowerState}" Value="Charging">
-                          <Setter Property="Foreground" Value="{DynamicResource SuccessTextBrush}"/>
-                        </DataTrigger>
-                        <DataTrigger Binding="{Binding BatteryPowerState}" Value="DischargingOnAc">
-                          <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
-                        </DataTrigger>
-                        <DataTrigger Binding="{Binding BatteryPowerState}" Value="Unavailable">
-                          <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
-                        </DataTrigger>
-                      </Style.Triggers>
-                    </Style>
-                  </TextBlock.Style>
-                  <Run Text="{Binding BatteryInletText, Mode=OneWay}"/><Run Text=" · "/><Run Text="{Binding BatteryPowerText, Mode=OneWay}"/>
-                </TextBlock>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding BatteryInletText, Mode=OneWay}" Style="{StaticResource OriginalStatusTextStyle}" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Text="  •  " Foreground="{DynamicResource TextMutedBrush}" FontSize="{StaticResource FontSizeControl}" VerticalAlignment="Center"/>
+                  <TextBlock AutomationProperties.AutomationId="Dashboard.BatteryPowerValue" Text="{Binding BatteryPowerText, Mode=OneWay}">
+                    <TextBlock.Style>
+                      <Style TargetType="TextBlock" BasedOn="{StaticResource TelemetryValueTextStyle}">
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding BatteryPowerState}" Value="Charging">
+                            <Setter Property="Foreground" Value="{DynamicResource SuccessTextBrush}"/>
+                          </DataTrigger>
+                          <DataTrigger Binding="{Binding BatteryPowerState}" Value="DischargingOnAc">
+                            <Setter Property="Foreground" Value="{DynamicResource WarningTextBrush}"/>
+                          </DataTrigger>
+                          <DataTrigger Binding="{Binding BatteryPowerState}" Value="Unavailable">
+                            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}"/>
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
+                </StackPanel>
               </Border>
             </Grid>
             <ProgressBar AutomationProperties.AutomationId="Dashboard.BatteryLevelBar"

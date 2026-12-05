@@ -89,8 +89,16 @@ public class MetricsPowerTests
             GpuThrottleReasons = 0x8000
         });
 
-        Assert.AreEqual(string.Empty, values.CpuReason);
-        Assert.AreEqual(string.Empty, values.GpuReason);
+        Assert.AreEqual("—", values.CpuReason);
+        Assert.AreEqual("—", values.GpuReason);
+
+        var none = MetricsWindow.FormatLivePower(TelemetrySnapshot.Empty with
+        {
+            CpuThrottleReasons = 0,
+            GpuThrottleReasons = 0
+        });
+        Assert.AreEqual(LocalizationService.Get("None"), none.CpuReason);
+        Assert.AreEqual(LocalizationService.Get("None"), none.GpuReason);
     }
 
     [TestMethod]
@@ -135,8 +143,10 @@ public class MetricsPowerTests
                     GpuThrottleReasons = 0x8000
                 }));
 
-                Assert.AreEqual(System.Windows.Visibility.Collapsed, window.LiveCpuReason.Visibility);
-                Assert.AreEqual(System.Windows.Visibility.Collapsed, window.LiveGpuReason.Visibility);
+                Assert.AreEqual(System.Windows.Visibility.Visible, window.LiveCpuReason.Visibility);
+                Assert.AreEqual("—", window.LiveCpuReason.Text);
+                Assert.AreEqual(System.Windows.Visibility.Visible, window.LiveGpuReason.Visibility);
+                Assert.AreEqual("—", window.LiveGpuReason.Text);
                 Assert.AreEqual(0.65, window.LiveCpuPl1Marker.Opacity, 0.001);
                 Assert.AreSame(
                     window.TryFindResource("TextMutedBrush"),

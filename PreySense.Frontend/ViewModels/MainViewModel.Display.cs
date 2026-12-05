@@ -46,7 +46,12 @@ namespace PreySense.Frontend.ViewModels
             if (_refreshRateUiActive == active) return;
             _refreshRateUiActive = active;
             if (active)
+            {
                 FlushDeferredRefreshRateUi();
+                if (_hw is PreySense.Frontend.Services.ProductionHardwareService &&
+                    (_authoritativeCurrentRate <= 1 || _authoritativeSupportedRates.Count == 0))
+                    TriggerDisplayStateRefresh(50);
+            }
         }
 
         private void FlushDeferredRefreshRateUi()

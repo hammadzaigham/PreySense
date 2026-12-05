@@ -177,7 +177,7 @@ public partial class MetricsWindow : Window
                 FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
                 MinWidth = 56,
-                Margin = new Thickness(0, 0, 10, 0)
+                Margin = new Thickness(0, 0, 8, 0)
             };
             slotLabel.SetResourceReference(StyleProperty, "SettingLabelStyle");
             Grid.SetColumn(slotLabel, 0);
@@ -188,7 +188,7 @@ public partial class MetricsWindow : Window
                 SelectedItem = OverlayMetricCoupling.All.FirstOrDefault(x => x.Id == couple.Id) ?? OverlayMetricCoupling.All[0],
                 MinWidth = 180.0,
                 Height = 30.0,
-                Margin = new Thickness(0, 0, 10, 0),
+                Margin = new Thickness(0, 0, 8, 0),
                 FontSize = fontSize,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 VerticalAlignment = VerticalAlignment.Center
@@ -260,7 +260,7 @@ public partial class MetricsWindow : Window
 
             Border cellBorder = new Border
             {
-                Padding = new Thickness(0, 5, 0, 5),
+                Padding = new Thickness(0, 7, 0, 7),
                 Margin = new Thickness(0),
                 BorderThickness = new Thickness(0, 0, 0, c < slots.Count - 1 ? 1 : 0),
                 Background = System.Windows.Media.Brushes.Transparent,
