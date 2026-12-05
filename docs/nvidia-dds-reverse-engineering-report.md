@@ -58,7 +58,7 @@
 
 ### 3.2 Advanced Optimus Return Blockers (#95)
 
-- **Confirmed:** PreySense queries `0x333` (`SettingIdBlockingApps`) on demand, sets `RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly`, uses ETW/GDI for the overlay, and closes the operation-scoped `nvcpl.dll` session. The blocker response covers the observed user-mode scan.
+- **Confirmed:** PreySense queries `0x333` (`SettingIdBlockingApps`) on demand, uses ETW/GDI for the overlay, and closes the operation-scoped `nvcpl.dll` session. Process-wide `RenderMode.SoftwareOnly` was an earlier mitigation and is no longer forced at startup after the refresh-rate ComboBox deferral fix; manual DDS/iGPU switches still bracket SoftwareOnly around the transition. The blocker response covers the observed user-mode scan.
 - **Confirmed Code Observation:** `ShouldDeferDdsProbeDuringGameExit` (`MainViewModel.Display.cs`) only defers `nvcpl.dll` probes for tracked games (`_awaitingDisplayReturnAfterGameExit != 0`), so exiting an untracked 3D app still triggers `RefreshDisplayAndDdsStateAsync` 300 ms after `WM_DISPLAYCHANGE`.
 - **Remaining Unknown (Unverified):** `WindowsRawRmSession.cs` retains process-wide `NvAPI_Initialize` (`nvapi64_impl.dll`) without `NvAPI_Unload` and calls PCF `acquire(1)` without a matching release. Whether `nvlddmkm.sys` (not decompiled) ever defers automatic display return due to an open `NvAPI_Initialize` / RM handle—versus only active D3D/DXGI/CUDA/NVENC/display contexts—remains unverified without controlled live comparison when not gaming.
 
@@ -109,3 +109,36 @@ The final DxgKrnl Resource trace recorded zero lost events and buffers. For both
 - **Natural sleep:** Windows CM_POWER_DATA reported D3 with the untouched tray-started candidate still running and Intel driving the panel. This is a Windows D3 observation, with no D3hot/D3cold distinction.
 - **Refresh dropdown:** After the valid A return, Windows enumerated seven Intel modes. The first Dashboard dropdown inspection in that same process exposed only 100/120/240 Hz. Route and UI were sampled sequentially, so the result did not establish whether the UI still held a stale list or the route changed again on opening. In a separate steady Intel observation the actual dropdown showed all seven rates.
 - **iGPU Only → Automatic:** Invoking the two GPU mode tiles through the Dashboard disabled and then re-enabled the NVIDIA device. DDS reported Automatic with the Intel panel at 240 Hz and KmdResponse 0. The original portable configuration was unchanged.
+
+### 3.7 Independent window-surface harness (post-eb993ba)
+
+A disposable harness under `.artifacts/dev/issue-95-window-harness` ran Steel Nomad Light with independent fresh processes and no NVIDIA / NVML / NVAPI / RawRM / PCF / nvcpl usage. The observer verified DDS Automatic and an Intel CCD/GDI panel route before every trial.
+
+| Condition | Automatic return |
+| --- | --- |
+| No window | ~11 s |
+| Win32 HWND shown then hidden | ~11 s |
+| SoftwareOnly WPF HWND never shown | ~11 s |
+| SoftwareOnly WPF shown then hidden | ~11 s |
+| SoftwareOnly WPF shown then closed (process alive) | ~11 s |
+| Default WPF render shown then hidden | ~11 s |
+| SoftwareOnly WPF with PreySense-like DWM backdrop shown then hidden | ~11 s |
+
+Forward and reverse retests of the show/hide and backdrop conditions also returned. Standalone window lifetime therefore does **not** reproduce the PreySense first-Dashboard-show block on PHN16S-71. Destroying versus hiding a standalone WPF window did not differ, so Dashboard lifetime separation stays gated.
+
+### 3.8 B-only instrumentation and grouped isolation (PHN16S-71)
+
+B-only Steel Nomad trials (fresh process, Automatic, Intel panel, 3 s Dashboard show then hide) with `PREYSENSE_DIAG_OPTIMUS` instrumentation:
+
+- **`RetryGpuDiscoveryIfUnknown` did not run on show** (`ActiveGpuMuxMode` already known). Suppressing it alone would be wasted.
+- MainWindow telemetry demand activated for the visible interval (Temperatures/fans/DisplayAdapter/BatteryPower) and cleared to `None` after hide.
+- External Steel Nomad raised `OnDisplaySettingsChanged` with **`awaitingReturn=False`**, so native `ReadLiveDdsStatus` ran during the transition (one ~5 s call). That path is real but not sufficient alone.
+- **Suspend directional test:** after B stuck, `NtSuspendProcess` left the panel on NVIDIA for 40 s; graceful exit restored Intel in 3.56 s → retained process resources preferred over live execution (directional; differs from the PHN16-73 suspend report).
+- Grouped suppressions **`DASHBOARD_HW`**, **`COMPOSITION`**, and **`BOTH`** still stuck.
+- Replacing the Dashboard visual tree with an empty stub (`PREYSENSE_DIAG_EMPTY_DASHBOARD` / `CONTENT_ONLY`) **restored automatic return** (~11–12 s) with and without the other suppressions; **`BOTH` without emptying content still failed**.
+
+**Content bisection (B-only):** empty stub and chrome-only content returned; Group A / Display section / refresh-rate ComboBox with both production bindings failed. ItemsSource alone and SelectedItem alone returned; static/stock ComboBox content returned.
+
+**Causal mechanism:** while the Dashboard is hidden, display-change handling calls `ApplyRefreshRateOptions`, which `Clear()`s `AvailableRefreshRates` and republishes `SelectedRefreshRateOption`. With both ComboBox bindings active that drives `SelectionChanged` (clear then restore) during the Automatic Optimus NVIDIA interval and blocks iGPU return. No unintended `SetDisplayRefreshRate` write was observed. Freezing ComboBox collection/selection mutation after hide restored return (~11 s); a synthetic unbound collection also returned.
+
+**Production fix:** keep authoritative supported-rates / current-rate snapshots updating while hidden; defer ComboBox-bound presentation until `SetRefreshRateUiActive(true)` on Dashboard show; automatic refresh-rate policy reads the authoritative snapshot (not the deferred UI collection). Temporary `PREYSENSE_DIAG_*` suppressions and content profiles were removed from production code. Process-wide WPF `SoftwareOnly` was removed so the Dashboard uses default hardware-accelerated rendering; manual DDS/iGPU switches still bracket SoftwareOnly around the transition only. Issue #95 remains open pending broader confirmation.

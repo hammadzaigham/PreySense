@@ -19,7 +19,7 @@ Concise reference library for PreySense development. Consult this file before re
 | **UI Automation** | [FlaUI](https://github.com/FlaUI/FlaUI) | Elevated PowerShell UIA toolkit in `test_tools/UiAutomation.ps1`. |
 | **Icons** | [Lucide](https://github.com/lucide-icons/lucide) | Vector geometry in `PreySense.Frontend/Styles/LucideIcons.xaml`. |
 | **Predator / Nitro key & HID** | [Win11-Key-Remapper-Acer-Nitrosense](https://github.com/Ricardokraus/Win11-Key-Remapper-Acer-Nitrosense) (`MIT`), [Div-Acer-Manager-Max](https://github.com/PXDiv/Div-Acer-Manager-Max) (`GPL-3.0`, pattern inspection only), [nitrous](https://github.com/jeremyaliparo/nitrous) (`MIT`), [AeroForge](https://github.com/Faxcon/aeroforge-nitrosense-alternative-testing), [predator-sense](https://github.com/cleyton1986/predator-sense) (`GPL-3.0`, pattern inspection only) | `KeyboardHook` matches raw `scanCode == 0x75` (`E0 75`); `HidModeKeyWatcher` handles Chicony `0x04F2` `0x0088` `04 81 FF` Mode key (`PHN16-71`), `1025174B` Mode key (`PHN16S-71`), and non-Chicony `0x0088`/`0x0001` `81 FF` NitroSense Dashboard HID reports with cross-path deduplication. |
-| **Native Windows APIs** | [.NET WPF](https://github.com/dotnet/wpf), Microsoft Win32 / DWM docs | Used for `WM_ERASEBKGND`, `CompositionTarget.BackgroundColor`, DPAPI `CurrentUser`, `RenderMode.SoftwareOnly`, and `WindowPlacement`. |
+| **Native Windows APIs** | [.NET WPF](https://github.com/dotnet/wpf), Microsoft Win32 / DWM docs | Used for `WM_ERASEBKGND`, `CompositionTarget.BackgroundColor`, DPAPI `CurrentUser`, default WPF hardware rendering (SoftwareOnly only around manual DDS/iGPU switches), and `WindowPlacement`. |
 
 ---
 
@@ -71,7 +71,7 @@ Concise reference library for PreySense development. Consult this file before re
 - **Validation:** `HidModeKeyWatcherTests`, `KeyboardHookTests`, `ChiconySpecialKeyTests`, and `HotkeyModeFilterTests`.
 
 ### WPF Rendering, Lifecycle & Native Overlay Efficiency
-- **Problem:** Eliminate per-frame GDI+ and WPF software-rendering allocations, redundant layout/text passes, and lingering window event handlers while preserving `RenderMode.SoftwareOnly` and `DESIGN.md` tokens.
+- **Problem:** Eliminate per-frame GDI+ and WPF rendering allocations, redundant layout/text passes, and lingering window event handlers while preserving default hardware-accelerated WPF rendering and `DESIGN.md` tokens.
 - **Sources:**
   - [.NET WPF](https://github.com/dotnet/wpf) / Microsoft WPF Performance docs (`MIT`) — avoiding `VisualBrush`/`OpacityMask` offscreen render targets, freezing `Pen`/`Transform`/`EasingFunction`, and `HwndSourceHook` cleanup.
   - [EarTrumpet](https://github.com/File-New-Project/EarTrumpet) (`MIT` with excluded entities) & [WPF UI](https://github.com/lepoco/wpfui) (`MIT`) — deferred non-critical startup work and lightweight control rendering.

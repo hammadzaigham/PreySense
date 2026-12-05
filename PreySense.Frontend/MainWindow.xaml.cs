@@ -73,8 +73,12 @@ namespace PreySense.Frontend
             {
                 if (DataContext is MainViewModel viewModel)
                 {
+                    // Issue #95: keep authoritative refresh-rate state live while hidden;
+                    // sync ComboBox presentation only while the Dashboard is visible.
+                    viewModel.SetRefreshRateUiActive(IsVisible);
                     viewModel.SetMainWindowTelemetryVisible(IsVisible);
-                    if (IsVisible) viewModel.RetryGpuDiscoveryIfUnknown();
+                    if (IsVisible)
+                        viewModel.RetryGpuDiscoveryIfUnknown();
                 }
                 UpdateForegroundActivityTracking();
             };
@@ -253,9 +257,13 @@ namespace PreySense.Frontend
 
         private void OnUpdateStateChanged(object? sender, EventArgs e)
         {
-            RunOnUi(() => UpdateIndicatorDot.Visibility = Services.UpdateCheckService.IsUpdateAvailable
-                ? Visibility.Visible
-                : Visibility.Collapsed);
+            RunOnUi(() =>
+            {
+                if (UpdateIndicatorDot is null) return;
+                UpdateIndicatorDot.Visibility = Services.UpdateCheckService.IsUpdateAvailable
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            });
         }
 
         private void SettingsButton_Click(object sender, RoutedEventArgs e)

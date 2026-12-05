@@ -28,7 +28,33 @@ namespace PreySense.Frontend.ViewModels
         private bool _refreshRateStopping;
         [ObservableProperty] private bool _hasPendingRefreshRate;
 
+        // Issue #95: ComboBox ItemsSource+SelectedItem Clear/republish while the Dashboard
+        // is hidden during Automatic Optimus transitions blocks iGPU return. Authoritative
+        // backend rates stay live; ComboBox-bound presentation syncs only while visible.
+        private volatile bool _refreshRateUiActive;
+        private bool _refreshRateUiDeferred;
+        private System.Collections.Generic.List<int> _authoritativeSupportedRates = new();
+        private int _authoritativeCurrentRate;
+
         private sealed record RefreshRatePreview(int Previous, int Applied);
+
+        /// <summary>Enables ComboBox-bound refresh-rate presentation while the Dashboard is visible.</summary>
+        internal void SetRefreshRateUiActive(bool active)
+        {
+            if (_disposed) active = false;
+            if (_refreshRateUiActive == active) return;
+            _refreshRateUiActive = active;
+            if (active)
+                FlushDeferredRefreshRateUi();
+        }
+
+        private void FlushDeferredRefreshRateUi()
+        {
+            if (!_refreshRateUiDeferred || !_refreshRateUiActive || _disposed) return;
+            _refreshRateUiDeferred = false;
+            // Presentation-only: never issues SetDisplayRefreshRate.
+            SyncRefreshRateUiFromAuthoritative();
+        }
 
 
         public bool Is240HzActive => CurrentRefreshRate == 240;
@@ -245,11 +271,30 @@ namespace PreySense.Frontend.ViewModels
 
         private void UpdateLiveRefreshRate(int hz)
         {
-            CurrentRefreshRate = hz;
-            string option = $"{hz} Hz";
-            if (!AvailableRefreshRates.Contains(option)) AvailableRefreshRates.Add(option);
-            SelectedRefreshRateOption = option;
-            NotifyRefreshRateChanged();
+            CurrentRefreshRate = Math.Max(0, hz);
+            _authoritativeCurrentRate = CurrentRefreshRate;
+            _authoritativeSupportedRates ??= new System.Collections.Generic.List<int>();
+            if (CurrentRefreshRate > 0 && !_authoritativeSupportedRates.Contains(CurrentRefreshRate))
+            {
+                _authoritativeSupportedRates = _authoritativeSupportedRates
+                    .Append(CurrentRefreshRate)
+                    .Distinct()
+                    .OrderByDescending(static r => r)
+                    .ToList();
+            }
+
+            Is60HzSupported = _authoritativeSupportedRates.Contains(60);
+            Is120HzSupported = _authoritativeSupportedRates.Contains(120);
+            Is240HzSupported = _authoritativeSupportedRates.Contains(240);
+
+            if (!_refreshRateUiActive)
+            {
+                _refreshRateUiDeferred = true;
+                NotifyRefreshRateChanged();
+                return;
+            }
+
+            SyncRefreshRateUiFromAuthoritative();
         }
 
         private void ApplyRefreshRateOptions(System.Collections.Generic.List<int>? supportedRates, int hwRate)
@@ -262,7 +307,31 @@ namespace PreySense.Frontend.ViewModels
             var orderedRates = supportedRates.Distinct().ToList();
             if (CurrentRefreshRate > 0 && !orderedRates.Contains(CurrentRefreshRate))
                 orderedRates.Add(CurrentRefreshRate);
-            string[] nextRates = orderedRates.OrderByDescending(r => r).Select(r => $"{r} Hz").ToArray();
+            orderedRates = orderedRates.OrderByDescending(static r => r).ToList();
+
+            _authoritativeSupportedRates = orderedRates;
+            _authoritativeCurrentRate = CurrentRefreshRate;
+            Is60HzSupported = orderedRates.Contains(60);
+            Is120HzSupported = orderedRates.Contains(120);
+            Is240HzSupported = orderedRates.Contains(240);
+
+            // Authoritative backend snapshot stays live while hidden; ComboBox presentation
+            // is deferred until the Dashboard is visible again (Issue #95).
+            if (!_refreshRateUiActive)
+            {
+                _refreshRateUiDeferred = true;
+                NotifyRefreshRateChanged();
+                return;
+            }
+
+            SyncRefreshRateUiFromAuthoritative();
+        }
+
+        /// <summary>Pushes the authoritative rate snapshot into ComboBox-bound properties. Never writes display hardware.</summary>
+        private void SyncRefreshRateUiFromAuthoritative()
+        {
+            _authoritativeSupportedRates ??= new System.Collections.Generic.List<int>();
+            string[] nextRates = _authoritativeSupportedRates.Select(static r => $"{r} Hz").ToArray();
             bool optionsChanged = !AvailableRefreshRates.SequenceEqual(nextRates);
             if (optionsChanged)
             {
@@ -271,11 +340,7 @@ namespace PreySense.Frontend.ViewModels
                     AvailableRefreshRates.Add(rate);
             }
 
-            Is60HzSupported = supportedRates.Contains(60);
-            Is120HzSupported = supportedRates.Contains(120);
-            Is240HzSupported = supportedRates.Contains(240);
-
-            string selection = CurrentRefreshRate > 0 ? $"{CurrentRefreshRate} Hz" : "—";
+            string selection = _authoritativeCurrentRate > 0 ? $"{_authoritativeCurrentRate} Hz" : "—";
             bool selectionUnchanged = SelectedRefreshRateOption == selection;
             SelectedRefreshRateOption = selection;
             // Clearing ItemsSource also clears the ComboBox selection, even when the
@@ -451,8 +516,19 @@ namespace PreySense.Frontend.ViewModels
         {
             await RevertRefreshRateAsync();
             if (!IsAutoRefreshRateEnabled || _disposed) return;
-            int highest = AvailableRefreshRates.Select(r => int.TryParse(r.Replace("Hz", "", StringComparison.OrdinalIgnoreCase).Trim(), out int val) ? val : 0)
-                .DefaultIfEmpty(0).Max();
+
+            // Use authoritative backend rates — never a potentially deferred ComboBox collection.
+            System.Collections.Generic.List<int> rates =
+                _authoritativeSupportedRates ?? new System.Collections.Generic.List<int>();
+            if (rates.Count == 0)
+            {
+                var fresh = await Task.Run(ReadRefreshRateOptionsWithRetry);
+                if (_disposed || !IsAutoRefreshRateEnabled) return;
+                ApplyRefreshRateOptions(fresh.Rates, fresh.Current);
+                rates = _authoritativeSupportedRates ?? new System.Collections.Generic.List<int>();
+            }
+
+            int highest = rates.DefaultIfEmpty(0).Max();
             await SetRefreshRateAsync(onExternalPower ? highest : 60);
         }
 
