@@ -9,6 +9,17 @@ namespace PreySense.Tests;
 [TestClass]
 public class HardwareDiagnosticsTests
 {
+    [TestMethod]
+    public void AdapterCapabilityDoesNotOverrideFailedRuntimeRegisterQualification()
+    {
+        var report = new HardwareDiagnosticsService(new FakeDiagnosticsProbe()).Collect(
+            new DiagnosticHardwareContext { IsAdapterPowerLimitAvailable = false });
+
+        Assert.AreEqual(DiagnosticCapabilityStatus.Unavailable,
+            report.Capabilities.Single(capability => capability.Key == "AcAdapterPowerLimit").Status);
+        Assert.IsFalse(report.BatteryAc?.BarrelAdapterPresetWritable);
+    }
+
     private sealed class FakeDiagnosticsProbe : IHardwareDiagnosticsProbe
     {
         public string Manufacturer { get; set; } = "Acer";

@@ -67,12 +67,13 @@ public partial class FanCurveWindow
         _selectedNativeStage = count == 0 ? 0 : Math.Clamp(_selectedNativeStage, 0, count);
         bool structuralEditing = canEdit && factory!.Layout != NativeFanTableLayout.Emira;
         NativeStageGraph.CanAdd = structuralEditing && count < factory!.EditablePointCapacity && count + 1 < stages!.Count;
+        NativeStageGraph.CanRemove = structuralEditing;
         NativeStageGraph.Update(
             canEdit ? NativePlot(stages!, factory!) : [],
             canEdit ? NativePlot(FanCurveProfile.CreateDefaultNativeStages(factory), factory!) : [],
             factory is null ? 1 : gpu ? authorityMaxGpu : authorityMaxCpu,
             _selectedNativeStage);
-        NativeStageGraph.IsEnabled = structuralEditing;
+        NativeStageGraph.IsEnabled = canEdit;
     }
 
     private void SelectNativeStage(int stage)
@@ -150,7 +151,13 @@ public partial class FanCurveWindow
     internal void DragNativeStage(int index, int temperature, bool gpu, int startCpu, int startGpu, int delta)
     {
         if (_applying || ActiveFactoryTable is not { } factory || _profile.NativeStages is not { } stages
-            || index < 0 || index >= stages.Count) return;
+            || index < 0 || index >= stages.Count || index >= factory.Layout.WritableRecordCount) return;
+        if (factory.Layout == NativeFanTableLayout.Emira)
+        {
+            EditZpcGraphPoint(stages, index, temperature, gpu, gpu ? startGpu : startCpu, delta, factory);
+            FinishNativeStageEdit();
+            return;
+        }
         if (index == 0)
         {
             if (delta == 0)
@@ -182,9 +189,34 @@ public partial class FanCurveWindow
         FinishNativeStageEdit();
     }
 
+    internal static void EditZpcGraphPoint(IReadOnlyList<NativeEcStageConfig> stages,
+        int index, int temperature, bool gpu, int startRpm, int delta, FactoryFanTable factory)
+    {
+        var layout = factory.Layout;
+        if (layout != NativeFanTableLayout.Emira || index < 0 ||
+            index >= Math.Min(layout.WritableRecordCount, stages.Count)) return;
+
+        if (index > 0 && temperature >= 0)
+        {
+            var previous = layout.GetStagePermissions(index - 1);
+            var current = layout.GetStagePermissions(index);
+            if ((gpu ? previous.GpuRise : previous.CpuRise) == NativeFieldAccess.Editable &&
+                (gpu ? current.GpuFall : current.CpuFall) == NativeFieldAccess.Editable)
+                SetNativeTrigger(stages, index, gpu, temperature);
+        }
+
+        var stage = stages[index];
+        var permissions = layout.GetStagePermissions(index);
+        if (gpu && permissions.GpuTargetRpm == NativeFieldAccess.Editable)
+            stage.GpuTargetRpm = Math.Clamp(startRpm + delta, 0, factory.MaxGpuRpm);
+        else if (!gpu && permissions.CpuTargetRpm == NativeFieldAccess.Editable)
+            stage.CpuTargetRpm = Math.Clamp(startRpm + delta, 0, factory.MaxCpuRpm);
+    }
+
     private void AddNativeStage(int temperature)
     {
-        if (_applying || ActiveFactoryTable is not { } factory || _profile.NativeStages is not { } stages) return;
+        if (_applying || ActiveFactoryTable is not { } factory || factory.Layout == NativeFanTableLayout.Emira ||
+            _profile.NativeStages is not { } stages) return;
         int inserted = InsertNativeStage(stages, factory, NativeStageGraph.IsGpu, temperature,
             _profile.NativeHysteresisCelsius, _profile.NativeTransitionCounter);
         if (inserted < 0) return;
@@ -239,7 +271,8 @@ public partial class FanCurveWindow
 
     private void RemoveNativeStage(int index)
     {
-        if (_applying || ActiveFactoryTable is not { } factory || _profile.NativeStages is not { } stages
+        if (_applying || ActiveFactoryTable is not { } factory || factory.Layout == NativeFanTableLayout.Emira ||
+            _profile.NativeStages is not { } stages
             || index <= 0 || index > NativePointCountFor(stages, factory)) return;
         var removed = stages[index];
         stages[index - 1].CpuRiseC = removed.CpuRiseC;

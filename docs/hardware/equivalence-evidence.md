@@ -26,7 +26,7 @@ This document records the static binary and physical hardware evidence used to g
   - `0x0AF0` (`90 0A F0` byte sequence): `3` hits vs `3` hits (both are `90 90 0A F0` = `MOV DPTR, #0x900A; MOVX @DPTR, A` in 8051 EC; `0xFE800AF0..0xFE800AF2` are BIOS SMM/ACPI registers, physically verified on `PHN16S-71` and pending live verification on `PH16-73`)
   - `0x0B4D` (`eubc_inlet`): `68` hits vs `76` hits
 - **Key Difference:** `ZPC` uses an `11x11` independent CPU/GPU fan table (`0x10148`, XRAM `0x0800..0x0878`, Stage 10 terminal ceiling `6000/6100` RPM) rather than `ZBJ-KQ`'s `12x11` coupled table.
-- **Qualification Impact:** `PH16-73` already runs `ZpcFirmwareFanController` (`NativeTableSoftwareSupported` + `FirmwareTableSupported`) and read-only `ACTP` diagnostics. `DirectEcBoostSupported` and `ACTP` writes have full static handler parity and are blocked only on physical Custom-override and barrel-inlet write validation.
+- **Qualification Impact:** The Emira_ARX BIOS V1.53 / ZPC 1.05 reports physically verify Turbo/AC Firmware Custom, independent CPU response, fan stop and restart, Software Custom and Auto restoration. The same report series verifies barrel ACTP 330 → 230 → 330 W and charger staging 8064 → 5632 → 8064. These captures establish the register transition and staging, with electrical enforcement and untested presets outside their scope. Direct boost and non-Turbo slots remain unqualified. The graph change is limited to editing existing ZPC records. Neo16S and Compass already permit graph interaction; Macan retains its existing capability gates. [Issue #94 physical reports](https://github.com/hammadzaigham/PreySense/issues/94#issuecomment-7430247046)
 
 ## Group 3: Quanta Nitro `0xFE70856D` ACTP Family
 

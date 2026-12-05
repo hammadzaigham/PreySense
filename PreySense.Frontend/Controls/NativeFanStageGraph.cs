@@ -48,6 +48,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
     internal event Action<int>? StageRemoved;
     internal event Action<int, int, bool, int, int, int>? StageDragged;
     internal bool CanAdd { get; set; }
+    internal bool CanRemove { get; set; } = true;
     internal int MaximumRpm { get; private set; } = 6800;
 
     public NativeFanStageGraph() => Focusable = true;
@@ -285,7 +286,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
                    where IsPlottable(point, gpu)
                    let distance = (HandlePosition(point, gpu) - mouse).LengthSquared
                    where distance <= 100
-                   orderby distance
+                   orderby distance, point.Stage != _selected
                    select (Point: point, Gpu: gpu)).FirstOrDefault();
         if (hit.Point is null) return false;
         StageSelected?.Invoke(hit.Point.Stage);
@@ -356,6 +357,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
     protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseRightButtonUp(e);
+        if (!CanRemove) return;
         Point mouse = e.GetPosition(this);
         var point = _stages.Where(p => p.Stage >= 0 && IsPlottable(p, IsGpu))
             .OrderBy(p => (HandlePosition(p, IsGpu) - mouse).LengthSquared).FirstOrDefault();
@@ -458,7 +460,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
                 : (tempPoints[tempIndex].TemperatureFor(gpu) + tempPoints[tempIndex + 1].TemperatureFor(gpu)) / 2;
             StageAdded?.Invoke(temperature);
         }
-        else if (e.Key == Key.Delete && index >= 0 && editable[index].Stage > 0)
+        else if (e.Key == Key.Delete && CanRemove && index >= 0 && editable[index].Stage > 0)
             StageRemoved?.Invoke(_selected);
         else if (e.Key is Key.Left or Key.Right)
             StageSelected?.Invoke(editable[Math.Clamp(index + (e.Key == Key.Left ? -1 : 1), 0, editable.Length - 1)].Stage);

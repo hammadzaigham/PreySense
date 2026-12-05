@@ -12,6 +12,32 @@ namespace PreySense.Tests;
 public class ZpcActpDiagnosticsTests
 {
     [TestMethod]
+    public void ReportUsesQualifiedZpcProfileForPresetDecodeAndNativeControlStatus()
+    {
+        var service = new AdapterPowerLimitService(() => null, () => "Predator PH16-73",
+            () => new FanReferenceIdentity("Predator PH16-73", "V1.53", "1.05") { BoardProduct = "Emira_ARX" });
+        var probe = new FakePh1673DiagnosticsProbe
+        {
+            AdapterProfile = service.CurrentProfile,
+            EcSnapshot = new EcDiagnosticsSnapshot(BatteryCellVoltagesMv: [], RawActpCode: 0x08)
+        };
+        var report = new HardwareDiagnosticsService(probe).Collect(new DiagnosticHardwareContext
+        {
+            IsAdapterPowerLimitAvailable = true,
+            NativeFanTableSupported = true,
+            NativeFanTableActive = true
+        });
+
+        StringAssert.Contains(report.EcCompatibilityProfile, "ZPC");
+        Assert.AreEqual(230, report.BatteryAc!.EcActpPowerClassWatts);
+        Assert.AreEqual(true, report.BatteryAc.BarrelAdapterPresetWritable);
+        Assert.AreEqual(DiagnosticCapabilityStatus.Supported,
+            report.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
+        StringAssert.Contains(HardwareDiagnosticsService.FormatMarkdownReport(report),
+            "Native table active (snapshot unavailable) / Enabled");
+    }
+
+    [TestMethod]
     public void ProductionProfiles_UseQualifiedFamilyAndDistinctPresetMappings()
     {
         var zpc = new AdapterPowerLimitService(() => null, () => "Predator PH16-73",

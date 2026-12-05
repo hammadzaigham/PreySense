@@ -123,7 +123,7 @@ public sealed class HardwareDiagnosticsService
         var gpuDisplayDetails = _probe.ReadGpuDisplayDetails(dgpuActive);
         var ecHidKbd = context?.IsMockHardware == true ? null : _probe.ReadEcHidKeyboardBacklightStatus();
         string telemetryBackend = BuildTelemetryBackendSummary(ecSnap, hasGamingWmi, hasNvidia, driverInfo.IsInitialized);
-        string ecProfile = ResolveEcCompatibilityProfile(model, biosVersion, ecFwVersion, context);
+        string ecProfile = ResolveEcCompatibilityProfile(model, motherboard, biosVersion, ecFwVersion, context);
 
         var capabilities = new List<DiagnosticCapabilityItem>
         {
@@ -291,7 +291,9 @@ public sealed class HardwareDiagnosticsService
         var live = context?.LiveFanTable;
         int? stage = ec.ActiveFanStage;
         bool stageKnown = stage is >= 0 and < 12;
-        string liveStatus = live is not null ? "Live EC XRAM" : "Unavailable";
+        string liveStatus = live is not null ? "Live EC XRAM"
+            : context?.NativeFanTableActive == true ? "Native table active (snapshot unavailable)"
+            : "Unavailable";
         string? nativeStatus = context?.NativeFanTableSupported switch
         {
             true => context.NativeFanTableActive ? "Enabled" : "Disabled",
@@ -388,15 +390,19 @@ public sealed class HardwareDiagnosticsService
         {
             var applicability = AdapterPowerLimitService.EvaluateBarrelPresetApplicability(
                 adapterProfile, ec.PowerInlet);
-            barrelWritable = applicability.CanApply;
-            barrelStatus = applicability.Reason;
+            barrelWritable = context?.IsAdapterPowerLimitAvailable != false && applicability.CanApply;
+            barrelStatus = context?.IsAdapterPowerLimitAvailable == false
+                ? "ACTP register access is unavailable to the runtime."
+                : applicability.Reason;
         }
 
         return new BatteryAcDiagnosticsSection(
             FactoryAdapterWatts: adapterProfile?.FactoryDefaultWatts,
             ConfiguredAdapterLimitWatts: context?.ConfiguredAdapterLimitWatts,
             RawActpCode: ec.RawActpCode,
-            EcActpPowerClassWatts: ec.AdapterWattageWatts,
+            EcActpPowerClassWatts: adapterProfile is not null && ec.RawActpCode is byte code &&
+                AdapterPowerLimitService.TryDecodeCode(adapterProfile.Presets, code, out int watts)
+                    ? watts : ec.AdapterWattageWatts,
             FirmwareCalculatedAdapterWatts: ec.FirmwareCalculatedAdapterWatts,
             ChargerInputCurrentRegister: ec.ChargerInputCurrentRegister,
             PlatformPeciLimit08C2Raw: ec.PlatformPeciLimit08C2Raw,
@@ -445,6 +451,7 @@ public sealed class HardwareDiagnosticsService
 
     private static string ResolveEcCompatibilityProfile(
         string model,
+        string motherboard,
         string biosVersion,
         string ecFwVersion,
         DiagnosticHardwareContext? context)
@@ -452,8 +459,9 @@ public sealed class HardwareDiagnosticsService
         if (!string.IsNullOrWhiteSpace(context?.EcCompatibilityProfile))
             return context.EcCompatibilityProfile;
         var resolution = PreySense.Mode.FanReferenceResolver.Resolve(
-            new PreySense.Mode.FanReferenceIdentity(model, biosVersion, ecFwVersion));
-        return resolution.HasVerifiedReference ? resolution.ReferenceSource : "Unverified / Generic";
+            new PreySense.Mode.FanReferenceIdentity(model, biosVersion, ecFwVersion) { BoardProduct = motherboard });
+        return resolution.HasVerifiedReference || resolution.HasReadOnlyPreview
+            ? resolution.ReferenceSource : "Unverified / Generic";
     }
 
     private static LightingEcDiagnosticsSection BuildLightingEcSection(
@@ -587,10 +595,11 @@ public sealed class HardwareDiagnosticsService
 
         string profileDetail =
             $"{profile.PlatformName} ({profile.RegisterName} @ 0x{profile.PhysicalAddress:X8}); EC preset register only — electrical draw / PSYS not verified";
-        if (context?.IsAdapterPowerLimitAvailable == true || driverInfo.IsInitialized)
+        if (context?.IsAdapterPowerLimitAvailable ?? driverInfo.IsInitialized)
             return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Supported, profileDetail);
 
-        return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Unavailable, $"{profileDetail}; driver unavailable");
+        return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Unavailable,
+            $"{profileDetail}; {(driverInfo.IsInitialized ? "runtime ACTP access unavailable" : "driver unavailable")}");
     }
 
     private static DiagnosticCapabilityItem EvaluateFanControl(bool? hasGamingWmi, DiagnosticHardwareContext? context)
@@ -1168,7 +1177,11 @@ internal sealed class SystemHardwareDiagnosticsProbe : IHardwareDiagnosticsProbe
     public bool ReadCpuBoostPolicyAvailable() => WindowsCpuBoostPolicy.Read() is not null;
 
     public AdapterPowerLimitProfile? ReadAdapterPowerLimitProfile(string model) =>
-        AdapterPowerLimitService.TryGetProfile(model, out var profile) ? profile : null;
+        new AdapterPowerLimitService(() => CpuDriverRuntime.Backend, () => model,
+            () => new FanReferenceIdentity(model, ReadBiosVersion(), ReadEcFirmwareVersion())
+            {
+                BoardProduct = ReadMotherboard()
+            }).CurrentProfile;
 
     public bool HasNvidiaDisplayAdapter() => DeviceHelper.HasPresentDisplayDevice("VEN_10DE");
 

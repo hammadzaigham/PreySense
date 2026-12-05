@@ -334,7 +334,7 @@ public static class FanReferenceResolver
 
         return new FanReferenceResolution(
             hasVerifiedReference: false,
-            referenceSource: "Predator PH16-73 (ZPC EC 1.05 — read-only preview, percentage boost only)",
+            referenceSource: "Predator PH16-73 (ZPC EC 1.05 — mode-specific factory reference)",
             variantBit: variantBit,
             variantSource: variantSource,
             identity: identity,

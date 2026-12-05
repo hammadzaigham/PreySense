@@ -13,7 +13,7 @@ Generated from offline capsule extraction, SHA-256 EC deduplication, 8051 XRAM r
 | Decoded Quanta native fan-table layouts (`12x11`, `11x11`, `11x10`) | 3 |
 | Equivalent handler groups identified | 5 |
 | Newly production-qualifiable models (`PHN16-73` Macan_ARX EC 1.08) | 1 |
-| Partially qualified models pending live validation (`PH16-73` ZPC EC 1.05) | 1 |
+| ZPC models with physically verified Turbo fan control and ACTP restoration | 1 |
 
 ## Model Matrix
 
@@ -21,7 +21,7 @@ Generated from offline capsule extraction, SHA-256 EC deduplication, 8051 XRAM r
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | **Predator PHN16S-71** | `ZBJ-KQ` 1.08 (Quanta ITE) | `8152e02d...` | `12x11` coupled (`0x0800..0x0883`) | Verified (`0x0549/4A`, `0x0564`, `0x0AF0`) | Verified (`0xFE80056D`, EUBC `0x0B4D`) | **Production Verified** | — |
 | **Predator PHN16-73** | `Macan_ARX` 1.08 (Quanta ITE) | *Live-only* | `12x11` coupled (4 groups `0x054E`) | Physically verified (`0x0549/4A`, `0x0AF0`) | Physically verified (`0xFE80056D`) | **Newly Production-Qualifiable** | Offline capsule; 180W ACTP; GTMP/VGAF check |
-| **Predator PH16-73** | `ZPC` 1.05 (Quanta ITE) | `f87fdb1f...` | `11x11` indep. (`0x0800..0x0878`) | Static parity (`0x0549/4A`, `0x0AF0`) | Read-only (`0xFE80056D`, EUBC `0x0B4D`) | **Partial (Static Parity)** | Live Custom-override, ACTP write, ENEK5130 IDs |
+| **Predator PH16-73** | `Emira_ARX` / `ZPC` 1.05, BIOS V1.53 | `f87fdb1f...` | `11x11` independent. Turbo Firmware Custom, Software Custom, zero RPM, restart and Auto restoration physically verified | Gated. Static parity only | Barrel 330 → 230 → 330 W and charger staging physically verified | **Physical (Qualified Operations)** | Direct boost, non-Turbo fan slots, remaining lighting effects and zones |
 | **Predator PHN16-71** | `ZGRJ` 1.05 (Quanta ITE) | `266dca86...` | `11x10` indep. (`0x0800..0x086D`) | **Incompatible** (`0x7D/0xCD` ODM) | Read-only (`0xFE70856D`) | **Production (Native Tables)** | No `0x0549/4A`; live ACTP/zero-RPM unverified |
 | **Predator PHN16-72** | `JH63T/JH83T` (Compal 8051) | `b2c80681...` | Compal `0x5EB5` / `FAN_HEAD` | **Incompatible** (Compal 8051) | Unverified | WMI Fallback Only | Non-Quanta Compal 8051 EC |
 | **Predator PH16-72** | `ZGWB` V1.11 | *Blocked* | Unverified | Unverified | Unverified | Blocked (Protected SFX) | Encrypted `ZGWB_V1_11.exe` wrapper |

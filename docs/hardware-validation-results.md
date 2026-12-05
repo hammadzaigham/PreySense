@@ -2,6 +2,12 @@
 
 Branch: `experimental/hardware-validation` (rebased/fast-forwarded from `experimental/hardware-support` @ `4c95cda6`)
 Scope: Physical hardware validation on Predator PHN16S-71, PH16-73 RGB/EC/ACTP compatibility, generalized native fan-control architecture, Firmware fan stage editing (lead-in & field-level permissions), EC Probe RGB/HID diagnostics, and desktop regression verification.
+
+## PH16-73 Physical Qualification
+
+Five v3.3.6.3 reports cover Emira_ARX, BIOS V1.53, ZPC EC 1.05, Core Ultra 9 275HX and RTX 5090 Laptop GPU. All captures identify Turbo on AC and record no initialization failure. The first three captures show barrel ACTP 330 → 230 → 330 W, with live class bytes `0x09 → 0x08 → 0x09` and charger staging `8064 → 5632 → 8064`. Electrical enforcement was outside the test.
+
+The last two reports identify NativeEc / NativeFanTable. With the Stage 1 CPU target set to 3,000 RPM, measured CPU and GPU speeds were 2,933 and 2,145 RPM. The zero-target capture measured both at zero. The reporter confirmed restart, Software Custom curve tracking and restoration via Auto. This supersedes the earlier read-only and pending descriptions below for the tested operations. Direct boost, other mode slots and the 180 W ACTP preset were outside the submitted test. [Issue #94 physical reports](https://github.com/hammadzaigham/PreySense/issues/94#issuecomment-7430247046)
 Codex boundary preserved: `CompassFanValidation.cs`, `CompassFanProbeTransaction.cs`, and `docs/phn16-71-test-build.md` remain Codex-owned and untouched.
 
 ---

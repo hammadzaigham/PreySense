@@ -7,6 +7,52 @@ namespace PreySense.Tests;
 public class OemUsbLightingModeTests
 {
     [TestMethod]
+    public void Ph1673RowWaveSerializesOemParametersWithoutDirectionOrColor()
+    {
+        var mode = OemUsbLightingProtocol.GetSupportedModes(OemUsbKeyboardFamily.Sunrex, 0x667b)
+            .Single(mode => mode.Id == 0x31);
+        Assert.AreEqual("ROWWAVE", mode.Name);
+        Assert.IsFalse(mode.SupportsDirection);
+        Assert.IsFalse(mode.SupportsColor);
+        Assert.IsFalse(mode.SupportsRandomColors);
+        var steps = OemUsbLightingProtocol.BuildModeTransfer(
+            OemUsbKeyboardFamily.Sunrex, 0x667b, 0x31, Color.Red, 60);
+
+        Assert.HasCount(4, steps);
+        CollectionAssert.AreEqual(new byte[] { 0, 0xb1, 0, 0, 0, 0, 0, 0, 0x4e }, steps[0].Report);
+        CollectionAssert.AreEqual(new byte[] { 0, 8, 2, 0, 0, 0, 0, 0, 0xf5 }, steps[1].Report);
+        CollectionAssert.AreEqual(new byte[] { 0, 8, 2, 0x31, 5, 30, 0, 0, 0xa1 }, steps[2].Report);
+        CollectionAssert.AreEqual(new byte[] { 0, 0x14, 0, 0, 0, 0, 0, 0, 0xeb }, steps[3].Report);
+        CollectionAssert.AreEqual(new[] { 15, 15, 15, 0 }, steps.Select(step => step.DelayAfterMs).ToArray());
+    }
+
+    [TestMethod]
+    public void RowWaveRejectsDirectionRandomColorAndOutOfRangeSpeed()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => OemUsbLightingProtocol.BuildModeTransfer(
+            OemUsbKeyboardFamily.Sunrex, 0x667b, 0x31, Color.Black, 100, direction: 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => OemUsbLightingProtocol.BuildModeTransfer(
+            OemUsbKeyboardFamily.Sunrex, 0x667b, 0x31, Color.Black, 100, speed: 10));
+        Assert.Throws<ArgumentException>(() => OemUsbLightingProtocol.BuildModeTransfer(
+            OemUsbKeyboardFamily.Sunrex, 0x667b, 0x31, Color.Black, 100, randomColors: true));
+    }
+
+    [TestMethod]
+    [DataRow(0x667b)]
+    [DataRow(0x767a)]
+    public void RuntimeCatalogKeepsOrdinarySunrexWaveSeparateFromRowWave(int productId)
+    {
+        ushort pid = (ushort)productId;
+        var wave = OemUsbLightingProtocol.GetSupportedModes(OemUsbKeyboardFamily.Sunrex, pid)
+            .Single(mode => mode.Name == "WAVE");
+        Assert.AreEqual((byte)3, wave.Id);
+        Assert.IsTrue(wave.SupportsDirection);
+        var steps = OemUsbLightingProtocol.BuildModeTransfer(
+            OemUsbKeyboardFamily.Sunrex, pid, wave.Id, Color.Black, 60, direction: 2);
+        CollectionAssert.AreEqual(new byte[] { 0, 8, 2, 3, 5, 30, 0, 3, 0xcc }, steps[2].Report);
+    }
+
+    [TestMethod]
     public void BrightnessPercentMapsToRecoveredFiftyStepRange()
     {
         Assert.AreEqual((byte)0, OemUsbLightingProtocol.MapBrightnessPercent(0));
