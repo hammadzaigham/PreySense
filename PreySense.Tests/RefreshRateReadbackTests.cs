@@ -16,6 +16,9 @@ public class RefreshRateReadbackTests
         void Set(string field, object value) => typeof(MainViewModel).GetField(field, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(vm, value);
         Set("_hw", hardware);
         Set("_currentRefreshRate", 240);
+        Set("_authoritativeCurrentRate", 240);
+        Set("_authoritativeSupportedRates", new List<int> { 240, 120, 60 });
+        Set("_refreshRateUiActive", true);
         Set("<AvailableRefreshRates>k__BackingField", new ObservableCollection<string> { "240 Hz", "120 Hz", "60 Hz" });
         return vm;
     }
@@ -156,6 +159,49 @@ public class RefreshRateReadbackTests
         CollectionAssert.AreEqual(new[] { "240 Hz", "60 Hz" }, vm.AvailableRefreshRates.ToArray());
         Assert.AreEqual("240 Hz", vm.SelectedRefreshRateOption);
         Assert.AreEqual(1, notifications);
+    }
+
+    [TestMethod]
+    public void HiddenDashboardDefersComboBoxCollectionMutationUntilShown()
+    {
+        var vm = Create(new DisplayHardware());
+        vm.SelectedRefreshRateOption = "240 Hz";
+        var apply = typeof(MainViewModel).GetMethod("ApplyRefreshRateOptions", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+        vm.SetRefreshRateUiActive(false);
+        apply.Invoke(vm, [new List<int> { 240, 120, 100 }, 240]);
+
+        // Authoritative backend rate tracking updates; ComboBox-bound collection stays put while hidden.
+        Assert.AreEqual(240, vm.CurrentRefreshRate);
+        CollectionAssert.AreEqual(new[] { "240 Hz", "120 Hz", "60 Hz" }, vm.AvailableRefreshRates.ToArray());
+        Assert.AreEqual("240 Hz", vm.SelectedRefreshRateOption);
+
+        vm.SetRefreshRateUiActive(true);
+        CollectionAssert.AreEqual(new[] { "240 Hz", "120 Hz", "100 Hz" }, vm.AvailableRefreshRates.ToArray());
+        Assert.AreEqual("240 Hz", vm.SelectedRefreshRateOption);
+    }
+
+    [TestMethod]
+    public async Task AutoRefreshWhileHiddenUsesAuthoritativeRatesNotFrozenUiCollection()
+    {
+        var hardware = new DisplayHardware { Rate = 60 };
+        var vm = Create(hardware);
+        var apply = typeof(MainViewModel).GetMethod("ApplyRefreshRateOptions", BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+        // UI still shows the pre-transition Intel list while authoritative rates collapse to NVIDIA's three.
+        vm.SetRefreshRateUiActive(false);
+        apply.Invoke(vm, [new List<int> { 240, 120, 100 }, 100]);
+        CollectionAssert.AreEqual(new[] { "240 Hz", "120 Hz", "60 Hz" }, vm.AvailableRefreshRates.ToArray());
+
+        typeof(MainViewModel).GetField("_isAutoRefreshRateEnabled", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, true);
+        var applyAuto = (Task)typeof(MainViewModel)
+            .GetMethod("ApplyAutoRefreshAsync", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(vm, [true])!;
+        await applyAuto;
+
+        Assert.Contains(240, hardware.Requests);
+        Assert.DoesNotContain(60, hardware.Requests);
     }
 
     private sealed class DisplayHardware : MockHardwareService, IHardwareService

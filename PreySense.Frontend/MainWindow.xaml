@@ -8,18 +8,18 @@
       <Setter Property="Margin" Value="0,0,0,4" />
     </Style>
   </Window.Resources>
-  <Border Style="{DynamicResource AppWindowShellStyle}">
-    <Grid>
+  <Border x:Name="DashboardShell" Style="{DynamicResource AppWindowShellStyle}">
+    <Grid x:Name="DashboardRootGrid">
       <Grid.RowDefinitions>
         <RowDefinition Height="Auto" />
         <RowDefinition Height="*" />
         <RowDefinition Height="Auto" />
         <RowDefinition Height="Auto" />
       </Grid.RowDefinitions>
-      <controls:WindowTitleBar xmlns:services="clr-namespace:PreySense.Frontend.Services" Grid.Row="0" Subtitle="{x:Static services:UpdateCheckService.DisplayVersion}" />
-      <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-      <StackPanel Margin="14,8,14,0">
-        <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="{DynamicResource MainSectionMargin}">
+      <controls:WindowTitleBar x:Name="DashboardTitleBar" xmlns:services="clr-namespace:PreySense.Frontend.Services" Grid.Row="0" Subtitle="{x:Static services:UpdateCheckService.DisplayVersion}" />
+      <ScrollViewer x:Name="DashboardBodyScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <StackPanel x:Name="DashboardBodyStack" Margin="14,8,14,0">
+        <Border x:Name="DashboardPerformanceSection" Style="{StaticResource OriginalSectionPanelStyle}" Margin="{DynamicResource MainSectionMargin}">
           <StackPanel>
             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}">
               <Grid.ColumnDefinitions>
@@ -115,7 +115,7 @@
             </UniformGrid>
           </StackPanel>
         </Border>
-        <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="{DynamicResource MainSectionMargin}"
+        <Border x:Name="DashboardGpuModeSection" Style="{StaticResource OriginalSectionPanelStyle}" Margin="{DynamicResource MainSectionMargin}"
                 Visibility="{Binding ShowGpuModeSection, Converter={StaticResource BoolToVis}}">
           <StackPanel>
             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}">
@@ -232,7 +232,7 @@
             </UniformGrid>
           </StackPanel>
         </Border>
-        <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="{DynamicResource MainSectionMargin}">
+        <Border x:Name="DashboardDisplaySection" Style="{StaticResource OriginalSectionPanelStyle}" Margin="{DynamicResource MainSectionMargin}">
           <StackPanel>
             <Grid Style="{StaticResource OriginalSectionTitlePanelStyle}">
               <Grid.ColumnDefinitions>
@@ -240,18 +240,18 @@
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
               <TextBlock Text="{loc:Translate Display}" Style="{StaticResource OriginalSectionTitleStyle}" VerticalAlignment="Center" />
-              <Border Grid.Column="1" Style="{StaticResource DashboardTelemetryPillStyle}">
-                <TextBlock Text="{Binding ActiveGpuDisplayMode, Mode=OneWay}" Style="{StaticResource TelemetryValueTextStyle}"
+              <Border x:Name="DashboardActiveAdapterPill" Grid.Column="1" Style="{StaticResource DashboardTelemetryPillStyle}">
+                <TextBlock x:Name="DashboardActiveAdapterText" Text="{Binding ActiveGpuDisplayMode, Mode=OneWay}" Style="{StaticResource TelemetryValueTextStyle}"
                            MaxWidth="300" TextTrimming="CharacterEllipsis"/>
               </Border>
             </Grid>
-            <Grid Margin="0,2,0,0">
+            <Grid x:Name="DashboardRefreshControlsGrid" Margin="0,2,0,0">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="1*" />
                 <ColumnDefinition Width="2*" />
               </Grid.ColumnDefinitions>
 
-              <Button Grid.Column="0" Padding="12,0" HorizontalAlignment="Stretch" Margin="3,0,6,0" Command="{Binding ToggleAutoRefreshRateCommand}">
+              <Button x:Name="DashboardAutoRefreshButton" Grid.Column="0" Padding="12,0" HorizontalAlignment="Stretch" Margin="3,0,6,0" Command="{Binding ToggleAutoRefreshRateCommand}">
                 <FrameworkElement.Style>
                   <Style BasedOn="{StaticResource DashboardCompactSelectionButtonStyle}" TargetType="{x:Type Button}">
                     <Style.Triggers>
@@ -264,7 +264,7 @@
                 <TextBlock Text="{loc:Translate Auto}" FontSize="{DynamicResource FontSizeTile}" />
               </Button>
 
-              <ComboBox Grid.Column="1" Height="{StaticResource CompactSelectionHeight}" Margin="0,0,3,0"
+              <ComboBox x:Name="DashboardRefreshRateComboBox" Grid.Column="1" Height="{StaticResource CompactSelectionHeight}" Margin="0,0,3,0"
                         HorizontalAlignment="Stretch"
                         HorizontalContentAlignment="Center"
                         VerticalContentAlignment="Center"
@@ -276,7 +276,7 @@
                         PreviewKeyDown="RefreshRatePreviewKeyDown"
                         DropDownClosed="RefreshRateDropDownClosed"/>
             </Grid>
-            <StackPanel Margin="0,8,0,0" Visibility="{Binding HasPendingRefreshRate, Converter={StaticResource BoolToVis}}">
+            <StackPanel x:Name="DashboardRefreshConfirmPanel" Margin="0,8,0,0" Visibility="{Binding HasPendingRefreshRate, Converter={StaticResource BoolToVis}}">
               <TextBlock Text="{loc:Translate Display_RefreshRateConfirmation}" TextWrapping="Wrap" IsVisibleChanged="RefreshRateConfirmationVisibilityChanged"
                          AutomationProperties.LiveSetting="Polite" Foreground="{DynamicResource TextMutedBrush}"/>
               <WrapPanel HorizontalAlignment="Right" Margin="0,6,0,0">
@@ -290,7 +290,7 @@
         </Border>
       </StackPanel>
       </ScrollViewer>
-        <Button Grid.Row="2" Margin="14,8,14,0" Height="Auto" Click="BatteryDetails_Click" Cursor="Hand" Background="Transparent"
+        <Button x:Name="DashboardBatterySection" Grid.Row="2" Margin="14,8,14,0" Height="Auto" Click="BatteryDetails_Click" Cursor="Hand" Background="Transparent"
                 AutomationProperties.AutomationId="Dashboard.BatteryDetails"
                 AutomationProperties.Name="{loc:Translate Battery_Information}"
                 FocusVisualStyle="{StaticResource KeyboardFocusVisualStyle}"
@@ -393,7 +393,7 @@
           </StackPanel>
           </Border>
         </Button>
-      <Border Grid.Row="3" Style="{DynamicResource WindowFooterSurfaceStyle}" Margin="14,8,14,14" Padding="8,12">
+      <Border x:Name="DashboardNavFooter" Grid.Row="3" Style="{DynamicResource WindowFooterSurfaceStyle}" Margin="14,8,14,14" Padding="8,12">
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*"/>
