@@ -2,7 +2,15 @@
 
 ## Published
 
-- [v3.3.4.3 — Fan Curve & Telemetry Refinements](https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.4.3) is the current published baseline. The release tag and assets remain immutable.
+- [v3.3.6.5 — NVIDIA Telemetry, GPU Power Control & Display Reliability](https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.6.5) is the current published baseline (`8fc1c64544e60f16da6f16879f16daf7ae5e325c`). The release tag and `PreySense.exe` asset remain immutable (`SHA-256` `12907500e97578562018f4f815c7c5a91edc2773e3ab52c8b1760f3722338d1d`). Release verification: **1,621** Release tests passed, **0** failed (`release-tests.trx`).
+
+## Queued for the next functional release
+
+- Dead-code cleanup from `cleanup/dead-code-audit` @ `0eec167` (merged to `main` after verification; **no** interim release):
+  - Removed unused DisplayAdapter telemetry chain, dead ViewModel properties (`BatteryStateText`, `SelectedGameEnabled`/`ModeName`, `GpuClockMhz`), unused `NvidiaGpuControl.Metrics.ClockMhz`, and **67** unused RESX keys across all six locales with matching `Strings.Designer.cs` regeneration.
+  - Localization audit: **610** keys identical across `en` / `zh-CN` / `hi-IN` / `es-ES` / `fr-FR` / `tr-TR`; Designer matches regenerated output; no remaining references to removed keys; LocalizationTests and runtime language switching covered.
+  - Post-cleanup verification: prior cleanup suite **1,619** passed / **0** failed; targeted localization + configuration + telemetry regressions **229** passed / **3** Hardware-gated skipped; non-Hardware regression suite **1,619** passed / **0** failed; elevated live hardware control **4** passed (`IntegratedFanControl` sanity, adapter power limit read/apply/restore, GPU/display smoke, GPU power-state latency) / **2** skipped (scenario-gated); packaged single-file `PreySense.exe` started successfully (`3.3.6.5+0eec167…`).
+- Do not run further dead-code cleanup passes before that release.
 
 ## Maintenance priorities
 
