@@ -1847,4 +1847,22 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>Pil kalibrasyonu iptal edildi.</value>
   </data>
+  <data name="Battery_Calibration_ShortDescription" xml:space="preserve">
+    <value>Pil şarj tahminini yeniden kalibre edin.</value>
+  </data>
+  <data name="Battery_Calibration_InProgressDescription" xml:space="preserve">
+    <value>Piliniz bellenim tarafından yeniden kalibre ediliyor.</value>
+  </data>
+  <data name="Battery_Calibration_StatusLabel" xml:space="preserve">
+    <value>Kalibrasyon durumu</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Optimized" xml:space="preserve">
+    <value>Optimize · %80</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Full" xml:space="preserve">
+    <value>Tam · %100</value>
+  </data>
+  <data name="Battery_Calibration_Badge_InProgress" xml:space="preserve">
+    <value>Devam ediyor</value>
+  </data>
 </root>

@@ -115,15 +115,20 @@ public class BatteryWindowTests
     });
 
     [TestMethod]
-    [DataRow(BatteryHealthControlState.Optimized, false, Visibility.Visible, false, Visibility.Collapsed)]
-    [DataRow(BatteryHealthControlState.Optimized, true, Visibility.Visible, true, Visibility.Collapsed)]
-    [DataRow(BatteryHealthControlState.Calibration, true, Visibility.Collapsed, false, Visibility.Visible)]
-    public void RenderMaintenance_UpdatesStartAndStopButtonsByFirmwareState(
+    [DataRow(BatteryHealthControlState.Optimized, false, Visibility.Visible, Visibility.Collapsed, Visibility.Visible, false, Visibility.Collapsed, "Optimized · 80%")]
+    [DataRow(BatteryHealthControlState.Optimized, true, Visibility.Visible, Visibility.Collapsed, Visibility.Visible, true, Visibility.Collapsed, "Optimized · 80%")]
+    [DataRow(BatteryHealthControlState.Full, true, Visibility.Visible, Visibility.Collapsed, Visibility.Visible, true, Visibility.Collapsed, "Full · 100%")]
+    [DataRow(BatteryHealthControlState.Calibration, true, Visibility.Collapsed, Visibility.Visible, Visibility.Collapsed, false, Visibility.Visible, "In progress")]
+    [DataRow(BatteryHealthControlState.Unsupported, false, Visibility.Visible, Visibility.Collapsed, Visibility.Visible, false, Visibility.Collapsed, "Unsupported")]
+    public void RenderMaintenance_UpdatesCompactCalibrationCardByFirmwareState(
         BatteryHealthControlState state,
         bool writeQualified,
+        Visibility expectedStatusRowVisibility,
+        Visibility expectedActiveBadgeVisibility,
         Visibility expectedStartVisibility,
         bool expectedStartEnabled,
-        Visibility expectedStopVisibility) => RunWithResources(() =>
+        Visibility expectedStopVisibility,
+        string expectedBadgeText) => RunWithResources(() =>
     {
         var window = new BatteryWindow();
         try
@@ -134,16 +139,27 @@ public class BatteryWindowTests
                 IsUnsupported: false, HasBattery: true,
                 RemainingMwh: 60_000, VoltageMv: 15_400, RuntimeSeconds: null);
             var health = new BatteryHealthControlReading(
-                state, (byte)state, 0, IsWmiClassPresent: true, state.ToString(), writeQualified ? (byte)3 : (byte)1);
+                state,
+                (byte)state,
+                0,
+                IsWmiClassPresent: state != BatteryHealthControlState.Unsupported,
+                state.ToString(),
+                writeQualified ? (byte)3 : (byte)1);
             var cap = BatteryCalibrationService.EvaluateCapability(health, isCalibrationWriteQualified: writeQualified);
 
             window.Render(power, (30.0, 15_400, 0, [3_850, 3_850]), health, cap);
 
             Assert.AreEqual(Visibility.Visible, window.MaintenanceSection.Visibility);
-            Assert.HasCount(1, window.CalibrationRows.Items);
+            Assert.AreEqual(expectedStatusRowVisibility, window.CalibrationStatusRow.Visibility);
+            Assert.AreEqual(expectedActiveBadgeVisibility, window.CalibrationActiveBadge.Visibility);
             Assert.AreEqual(expectedStartVisibility, window.StartCalibrationButton.Visibility);
             Assert.AreEqual(expectedStartEnabled, window.StartCalibrationButton.IsEnabled);
             Assert.AreEqual(expectedStopVisibility, window.StopCalibrationButton.Visibility);
+            Assert.AreEqual(
+                expectedBadgeText,
+                state == BatteryHealthControlState.Calibration
+                    ? window.CalibrationActiveBadgeText.Text
+                    : window.CalibrationStatusBadgeText.Text);
         }
         finally
         {

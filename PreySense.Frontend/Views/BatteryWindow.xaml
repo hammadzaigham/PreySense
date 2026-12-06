@@ -57,32 +57,61 @@
                     </Border>
                     <Border x:Name="MaintenanceSection" Style="{StaticResource OriginalSectionPanelStyle}" Visibility="Collapsed">
                         <StackPanel>
-                            <TextBlock Text="{loc:Translate Battery_Maintenance}" Style="{StaticResource OriginalSectionTitleStyle}"/>
-                            <TextBlock Text="{loc:Translate Battery_Calibration_Description}"
+                            <DockPanel LastChildFill="True">
+                                <Border x:Name="CalibrationActiveBadge" DockPanel.Dock="Right"
+                                        Style="{StaticResource DashboardTelemetryPillStyle}" Visibility="Collapsed">
+                                    <TextBlock x:Name="CalibrationActiveBadgeText"
+                                               Style="{StaticResource TelemetryValueTextStyle}"
+                                               Foreground="{DynamicResource WarningTextBrush}"
+                                               Text="{loc:Translate Battery_Calibration_Badge_InProgress}"/>
+                                </Border>
+                                <TextBlock Text="{loc:Translate Battery_Calibration}" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                            </DockPanel>
+                            <TextBlock x:Name="CalibrationDescriptionText"
+                                       Text="{loc:Translate Battery_Calibration_ShortDescription}"
                                        Foreground="{DynamicResource TextSecondaryBrush}"
                                        FontSize="{DynamicResource FontSizeCaption}"
-                                       TextWrapping="Wrap" Margin="0,0,0,6"/>
-                            <ItemsControl x:Name="CalibrationRows" ItemTemplate="{StaticResource BatteryRowTemplate}"/>
-                            <TextBlock x:Name="CalibrationStatusText"
-                                       Foreground="{DynamicResource TextMutedBrush}"
-                                       FontSize="{DynamicResource FontSizeCaption}"
-                                       TextWrapping="Wrap" Margin="0,6,0,8" Visibility="Collapsed"/>
+                                       TextWrapping="Wrap" Margin="0,2,0,0"/>
+                            <Grid x:Name="CalibrationStatusRow" Margin="0,8,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{loc:Translate Battery_Calibration_StatusLabel}"
+                                           Foreground="{DynamicResource TextSecondaryBrush}"
+                                           VerticalAlignment="Center"/>
+                                <Border x:Name="CalibrationStatusBadge" Grid.Column="1"
+                                        Style="{StaticResource DashboardTelemetryPillStyle}">
+                                    <TextBlock x:Name="CalibrationStatusBadgeText"
+                                               Style="{StaticResource TelemetryValueTextStyle}"
+                                               AutomationProperties.AutomationId="Battery.CalibrationStatusBadge"/>
+                                </Border>
+                            </Grid>
                             <Button x:Name="StartCalibrationButton"
                                     Content="{loc:Translate Battery_Calibration_Start}"
-                                    Style="{DynamicResource WindowFooterButtonStyle}"
+                                    Style="{DynamicResource PrimaryButtonStyle}"
                                     Height="{StaticResource StandardActionHeight}"
                                     HorizontalAlignment="Stretch"
+                                    Margin="0,10,0,0"
                                     IsEnabled="False"
                                     Click="StartCalibration_Click"
                                     AutomationProperties.AutomationId="Battery.StartCalibration"/>
                             <Button x:Name="StopCalibrationButton"
                                     Content="{loc:Translate Battery_Calibration_Stop}"
-                                    Style="{DynamicResource WindowFooterButtonStyle}"
+                                    Style="{DynamicResource SubtleDangerButtonStyle}"
+                                    Foreground="{DynamicResource DangerBrush}"
+                                    BorderBrush="{DynamicResource DangerBrush}"
+                                    BorderThickness="1"
                                     Height="{StaticResource StandardActionHeight}"
                                     HorizontalAlignment="Stretch"
+                                    Margin="0,10,0,0"
                                     Visibility="Collapsed"
                                     Click="StopCalibration_Click"
                                     AutomationProperties.AutomationId="Battery.StopCalibration"/>
+                            <TextBlock x:Name="CalibrationStatusText"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       FontSize="{DynamicResource FontSizeCaption}"
+                                       TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
                         </StackPanel>
                     </Border>
                     <TextBlock x:Name="Unavailable" Text="{loc:Translate Battery_Unavailable}"

@@ -1843,4 +1843,22 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>Battery calibration cancelled.</value>
   </data>
+  <data name="Battery_Calibration_ShortDescription" xml:space="preserve">
+    <value>Recalibrate your battery's charge estimate.</value>
+  </data>
+  <data name="Battery_Calibration_InProgressDescription" xml:space="preserve">
+    <value>Your battery is being recalibrated by the firmware.</value>
+  </data>
+  <data name="Battery_Calibration_StatusLabel" xml:space="preserve">
+    <value>Calibration status</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Optimized" xml:space="preserve">
+    <value>Optimized · 80%</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Full" xml:space="preserve">
+    <value>Full · 100%</value>
+  </data>
+  <data name="Battery_Calibration_Badge_InProgress" xml:space="preserve">
+    <value>In progress</value>
+  </data>
 </root>

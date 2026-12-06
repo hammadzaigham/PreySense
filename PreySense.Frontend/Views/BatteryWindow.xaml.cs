@@ -222,14 +222,23 @@ public partial class BatteryWindow : Window
             return;
         }
 
-        var rows = new List<Row>
-        {
-            new(LocalizationService.Get("Battery_Calibration_State"), FormatHealthControlState(healthReading.State))
-        };
-        CalibrationRows.ItemsSource = rows;
-
         var preflight = BatteryCalibrationService.EvaluatePreflight(battery, healthReading, capability);
         bool isCalibrating = healthReading.State == BatteryHealthControlState.Calibration;
+
+        CalibrationActiveBadge.Visibility = isCalibrating ? Visibility.Visible : Visibility.Collapsed;
+        CalibrationStatusRow.Visibility = isCalibrating ? Visibility.Collapsed : Visibility.Visible;
+        CalibrationDescriptionText.Text = LocalizationService.Get(isCalibrating
+            ? "Battery_Calibration_InProgressDescription"
+            : "Battery_Calibration_ShortDescription");
+
+        if (!isCalibrating)
+        {
+            CalibrationStatusBadgeText.Text = FormatHealthControlState(healthReading.State);
+            CalibrationStatusBadgeText.SetResourceReference(
+                System.Windows.Controls.TextBlock.ForegroundProperty,
+                GetHealthControlBadgeBrushKey(healthReading.State));
+        }
+
         StartCalibrationButton.Visibility = isCalibrating ? Visibility.Collapsed : Visibility.Visible;
         StartCalibrationButton.IsEnabled = !isCalibrating && preflight.CanStart;
         StopCalibrationButton.Visibility = isCalibrating ? Visibility.Visible : Visibility.Collapsed;
@@ -242,7 +251,7 @@ public partial class BatteryWindow : Window
         }
         else if (!capability.IsCalibrationWriteQualified)
         {
-            statusText = LocalizationService.Get("Battery_Calibration_WriteUnverified");
+            statusText = capability.Reason;
         }
         else if (!preflight.CanStart && !isCalibrating)
         {
@@ -257,12 +266,20 @@ public partial class BatteryWindow : Window
 
     private static string FormatHealthControlState(BatteryHealthControlState state) => state switch
     {
-        BatteryHealthControlState.Full => LocalizationService.Get("Battery_Calibration_State_Full"),
-        BatteryHealthControlState.Optimized => LocalizationService.Get("Battery_Calibration_State_Optimized"),
-        BatteryHealthControlState.Calibration => LocalizationService.Get("Battery_Calibration_State_Active"),
+        BatteryHealthControlState.Full => LocalizationService.Get("Battery_Calibration_Badge_Full"),
+        BatteryHealthControlState.Optimized => LocalizationService.Get("Battery_Calibration_Badge_Optimized"),
+        BatteryHealthControlState.Calibration => LocalizationService.Get("Battery_Calibration_Badge_InProgress"),
         BatteryHealthControlState.Unsupported => LocalizationService.Get("Battery_Calibration_State_Unsupported"),
         BatteryHealthControlState.TemporarilyInaccessible => LocalizationService.Get("Battery_Calibration_State_Inaccessible"),
         _ => LocalizationService.Get("Battery_Calibration_State_Unknown")
+    };
+
+    private static string GetHealthControlBadgeBrushKey(BatteryHealthControlState state) => state switch
+    {
+        BatteryHealthControlState.Optimized => "SuccessTextBrush",
+        BatteryHealthControlState.Full => "TextSecondaryBrush",
+        BatteryHealthControlState.Calibration => "WarningTextBrush",
+        _ => "TextMutedBrush"
     };
 
     private async void StartCalibration_Click(object sender, RoutedEventArgs e)

@@ -1847,4 +1847,22 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>Étalonnage de la batterie annulé.</value>
   </data>
+  <data name="Battery_Calibration_ShortDescription" xml:space="preserve">
+    <value>Recalibrer l’estimation de charge de votre batterie.</value>
+  </data>
+  <data name="Battery_Calibration_InProgressDescription" xml:space="preserve">
+    <value>Le micrologiciel recalibre actuellement votre batterie.</value>
+  </data>
+  <data name="Battery_Calibration_StatusLabel" xml:space="preserve">
+    <value>État de l’étalonnage</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Optimized" xml:space="preserve">
+    <value>Optimisé · 80 %</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Full" xml:space="preserve">
+    <value>Complet · 100 %</value>
+  </data>
+  <data name="Battery_Calibration_Badge_InProgress" xml:space="preserve">
+    <value>En cours</value>
+  </data>
 </root>

@@ -1847,4 +1847,22 @@
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>बैटरी कैलिब्रेशन रद्द कर दिया गया।</value>
   </data>
+  <data name="Battery_Calibration_ShortDescription" xml:space="preserve">
+    <value>अपनी बैटरी के चार्ज अनुमान को पुनः कैलिब्रेट करें।</value>
+  </data>
+  <data name="Battery_Calibration_InProgressDescription" xml:space="preserve">
+    <value>फ़र्मवेयर द्वारा आपकी बैटरी को पुनः कैलिब्रेट किया जा रहा है।</value>
+  </data>
+  <data name="Battery_Calibration_StatusLabel" xml:space="preserve">
+    <value>कैलिब्रेशन स्थिति</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Optimized" xml:space="preserve">
+    <value>अनुकूलित · 80%</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Full" xml:space="preserve">
+    <value>पूर्ण · 100%</value>
+  </data>
+  <data name="Battery_Calibration_Badge_InProgress" xml:space="preserve">
+    <value>प्रगति पर</value>
+  </data>
 </root>

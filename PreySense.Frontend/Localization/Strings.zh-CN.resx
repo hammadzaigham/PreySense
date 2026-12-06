@@ -1847,4 +1847,22 @@
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>已取消电池校准。</value>
   </data>
+  <data name="Battery_Calibration_ShortDescription" xml:space="preserve">
+    <value>重新校准电池电量估算值。</value>
+  </data>
+  <data name="Battery_Calibration_InProgressDescription" xml:space="preserve">
+    <value>固件正在重新校准您的电池。</value>
+  </data>
+  <data name="Battery_Calibration_StatusLabel" xml:space="preserve">
+    <value>校准状态</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Optimized" xml:space="preserve">
+    <value>优化 · 80%</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Full" xml:space="preserve">
+    <value>完全 · 100%</value>
+  </data>
+  <data name="Battery_Calibration_Badge_InProgress" xml:space="preserve">
+    <value>进行中</value>
+  </data>
 </root>
