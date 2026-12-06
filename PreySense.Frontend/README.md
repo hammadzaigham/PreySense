@@ -20,7 +20,7 @@ WPF shell (`assembly name PreySense`). Hardware logic belongs in `PreySense.Core
 5. Any timer, hook, event subscription, or native-backed service must have an explicit shutdown path.
 6. Mode and lighting commits must not re-apply unrelated subsystems (no RGB rewrite on mode switch).
 7. User-facing text must use RESX localization (`{loc:Translate Key}` or `LocalizationService.Get`/`Format`). See [Localization/README.md](Localization/README.md).
-8. Dashboard is a tray flyout (`ShowInTaskbar=false`). It stays visible while PreySense feature windows are active and auto-hides only for external focus loss. Feature windows are independent (`ShowInTaskbar=true`, no Owner→Dashboard, no permanent Topmost). Use nestable `AutoHideScope` for native dialogs that leave process foreground. See DESIGN.md / AGENTS.md.
+8. Dashboard (`ShowInTaskbar=true` when visible; hidden from taskbar when dismissed to tray) stays visible while PreySense feature windows are active and auto-hides only for external focus loss. Feature windows are independent (`ShowInTaskbar=true`, no Owner→Dashboard, no permanent Topmost). Use nestable `AutoHideScope` for native dialogs that leave process foreground. See DESIGN.md / AGENTS.md.
 
 ## Validation
 

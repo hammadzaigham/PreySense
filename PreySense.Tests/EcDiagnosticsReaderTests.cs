@@ -206,6 +206,31 @@ public class EcDiagnosticsReaderTests
         }
     }
 
+    [TestMethod]
+    public void AcerEramRegionAndEcDiagnosticsReader_AgreeOnVerifiedPredatorBasesAndRejectUnsignedEram()
+    {
+        foreach (ulong expectedBase in new[] { AcerEramRegion.Phn16s71Base, AcerEramRegion.Phn1671Base })
+        {
+            AcerEramRegion.Reset();
+            var mem = new FakeEramMemory();
+            mem.WritePhysicalByte(expectedBase + AcerEramRegion.ActpOffset, 0x08);
+            WritePredatorSignature(mem, expectedBase - 0x100UL);
+
+            Assert.IsTrue(AcerEramRegion.TryResolve(mem, out ulong regionBase, out _));
+            Assert.IsTrue(EcDiagnosticsReader.TryResolveVerifiedPredatorEramBase(mem, null, out ulong diagBase, out _));
+            Assert.AreEqual(expectedBase, regionBase);
+            Assert.AreEqual(regionBase, diagBase);
+        }
+
+        // Without Predator ERM4 signature, AcerEramRegion may resolve a readable candidate but EcDiagnosticsReader must reject it.
+        AcerEramRegion.Reset();
+        var unsignedMem = new FakeEramMemory();
+        unsignedMem.WritePhysicalByte(AcerEramRegion.Phn16s71Base + AcerEramRegion.ActpOffset, 0x08);
+        Assert.IsTrue(AcerEramRegion.TryResolve(unsignedMem, out ulong fallbackBase, out _));
+        Assert.AreEqual(AcerEramRegion.Phn16s71Base, fallbackBase);
+        Assert.IsFalse(EcDiagnosticsReader.TryResolveVerifiedPredatorEramBase(unsignedMem, null, out _, out _));
+    }
+
     private static void WritePredatorSignature(FakeEramMemory mem, ulong erm4Base)
     {
         // "Predator" ASCII at ERM4 base — AcerErm4Table.HasPredatorSignature scans this region.

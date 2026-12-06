@@ -222,4 +222,51 @@ public class ConfigurationJsonUsabilityTests
         using var saved = JsonDocument.Parse(File.ReadAllText(_path));
         Assert.IsFalse(saved.RootElement.GetProperty("General").TryGetProperty("AutoCheckUpdates", out _));
     }
+
+    [TestMethod]
+    public void Schema4Normalization_NormalizesPlBoundsLegacyActpAndThemesTogether()
+    {
+        File.WriteAllText(_path, """
+            {
+              "SchemaVersion": 4,
+              "General": {
+                "Theme": "Dark"
+              },
+              "Overlay": {
+                "Theme": "NonExistentOverlayTheme"
+              },
+              "Tuning": {
+                "AdapterPowerLimitWatts": 330,
+                "Balanced": {
+                  "CpuPl1Watts": 400,
+                  "CpuPl2Watts": 350
+                }
+              },
+              "Games": {
+                "Profiles": [
+                  {
+                    "DisplayName": "Override Game",
+                    "ExecutablePath": "C:\\Games\\Override\\game.exe",
+                    "ApplyFanOverride": true,
+                    "FanMode": 2
+                  }
+                ]
+              }
+            }
+            """);
+
+        using var service = new ConfigurationService(_path);
+        var config = service.GetCurrent();
+
+        Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, config.SchemaVersion);
+        Assert.AreEqual(ApplicationTheme.Dark, config.General.Theme);
+        Assert.AreEqual(OverlayTheme.MatchApplication, config.Overlay.Theme);
+        Assert.IsNull(config.Tuning.AdapterPowerLimitWatts);
+        Assert.AreEqual(1, config.Tuning.AdapterPowerPresetVersion);
+        Assert.AreEqual(250, config.Tuning.Balanced.CpuPl1Watts!.Value);
+        Assert.AreEqual(250, config.Tuning.Balanced.CpuPl2Watts!.Value);
+        var profile = config.Games.Profiles.Single();
+        Assert.IsTrue(profile.ApplyFanOverride);
+        Assert.AreEqual(Mode.FanControlMode.Custom, profile.FanMode);
+    }
 }

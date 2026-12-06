@@ -49,6 +49,8 @@ After a successful set, PreySense applies a Windows overlay scheme:
 
 ## Fans
 
+Legacy WMI fan controls (`SetGamingFanBehavior` / `SetGamingFanSpeed`) are retained only for OEM Auto/Max mode transitions and diagnostics; WMI fan-percentage headroom is not a primary custom fan-curve fallback.
+
 `SetGamingFanBehavior`:
 
 | UI | Payload |
