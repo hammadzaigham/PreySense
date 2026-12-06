@@ -148,12 +148,12 @@ public sealed record FanHardwareCapabilities
     public string Notes { get; init; } = "";
 
     /// <summary>
-    /// Complete custom-curve authority: absolute RPM, below-factory (incl. zero when supported),
-    /// and at least one programming path. Factory ladders are references only.
+    /// Complete custom-curve authority: absolute RPM with at least one programming path.
+    /// Below-factory and zero requests are permitted whenever absolute RPM control is available;
+    /// factory ladders remain references only.
     /// </summary>
     public bool HasCompleteCustomControlAuthority =>
         AbsoluteRpmSupported &&
-        BelowFactorySupported &&
         (FirmwareTableSupported || HybridAbsoluteSoftwareSupported || NativeTableSoftwareSupported);
 
     public FanControlAuthority ToAuthority() => FanControlAuthority.FromCapabilities(this);
@@ -186,8 +186,10 @@ public sealed record FanHardwareCapabilities
 
     public bool IsNativeTargetRpmQualified(int stage, int rpm, bool gpu) =>
         rpm == 0
-            ? AbsoluteRpmSupported && FirmwareTableSupported
-            : rpm >= QualifiedNonZeroFloorRpm(gpu) && rpm <= SelectableMaxRpm(gpu);
+            // Zero is a valid request on every absolute-RPM backend; firmware may still refuse it thermally.
+            ? AbsoluteRpmSupported && (FirmwareTableSupported || HybridAbsoluteSoftwareSupported || NativeTableSoftwareSupported)
+            // Selectable range is 0..qualified max; research floors are informational only.
+            : rpm > 0 && rpm <= SelectableMaxRpm(gpu);
 
     public FanHardwareCapabilities ForFactoryTable(FactoryFanTable table)
     {

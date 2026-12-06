@@ -54,7 +54,7 @@ CPU writes snapshot register state, validate finite time windows and power range
 No laptop-model or BIOS-version name check is required. Tuning still needs:
 
 - Driver initialization
-- A supported Raptor Lake host bridge / MCHBAR layout (including `7D1C`, `4637`, `463B`)
+- A catalogued Intel host bridge / MCHBAR layout (`IntelMchbarLayouts`; includes Raptor/Arrow/Panther IDs such as `A702`, `7D1C`, `4637`, `463B`, `B002`)
 - Either live ERM4 discovery (`OperationRegion(ERM4)` / `"Predator"` signature at known bases such as `0xFE800400` / `0xFE708400`) **or** Acer mode switching plus readable MCHBAR package limits for CPU-only factory capture
 
 CPU tuning works without ERM4. ERM4 provides per-mode GPU wattage baselines when present, while a supported NVIDIA adapter enables the GPU power limit independently of ERM4.

@@ -98,6 +98,7 @@ public sealed class DiscoveryFanReferenceTests
             Assert.AreEqual(0, caps.SelectableNativeMinRpm(gpu));
             Assert.AreEqual(0, caps.SelectableSoftwareMinRpm(gpu));
             Assert.IsTrue(caps.IsNativeTargetRpmQualified(5, 0, gpu));
+            Assert.IsTrue(caps.IsNativeTargetRpmQualified(5, 1, gpu), "Research floors must not clamp selectable RPM.");
             Assert.IsFalse(caps.IsNativeTargetRpmQualified(5, -1, gpu));
         }
     }

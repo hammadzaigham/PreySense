@@ -326,6 +326,7 @@ public partial class MainViewModel
                 BelowFactorySupported = caps?.BelowFactorySupported == true,
                 AbsoluteRpmSupported = caps?.AbsoluteRpmSupported == true,
                 HybridAbsoluteSoftwareSupported = caps?.HybridAbsoluteSoftwareSupported == true && IsSoftwareHybridAbsoluteSupported,
+                NativeTableSoftwareSupported = caps?.NativeTableSoftwareSupported == true && IsNativeTableSoftwareSupported,
                 MinContinuousCpuRpm = caps?.MinContinuousCpuRpm,
                 MinContinuousGpuRpm = caps?.MinContinuousGpuRpm,
                 SelectableMinCpuRpm = caps?.SelectableMinRpm(gpu: false) ?? 0,

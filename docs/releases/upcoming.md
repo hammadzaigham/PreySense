@@ -13,4 +13,15 @@
 - Continue model-specific community validation using the existing diagnostic packages. Keep unverified write capabilities gated.
 - Use the verified local release workflow and keep screenshots and documentation current.
 
+## Architecture backlog (after PR #109 / #110)
+
+Deferred until current hardware PR integration and Probe 1.3.1 publication finish. Goal: model-specific hardware differences only—not model-specific product policy.
+
+1. Finish redundant fan-capability policy removal (research measurements out of production objects; lead-in zero from factory tables).
+2. Centralize native fan hardware-profile registration so a new laptop is mostly a profile, not ViewModel/UI edits.
+3. Unify native fan table transaction machinery (snapshot / ownership / restore) across Neo16S, Compass, ZPC and Discovery encodings.
+4. Collapse runtime capability states to available / unavailable / temporarily inaccessible; keep research qualification in docs.
+5. Share build-time hardware definitions between PreySense and the Probe without a runtime dependency.
+6. Audit ACTP, ERAM discovery, lighting and hotkeys for the same capability-first pattern (NBFC-Linux / Linuwu-Sense / CapFrameX as research references; check licenses before any source reuse).
+
 For existing research, use [engineering references](../engineering-references.md), [fan maximum evidence](../fan-maximum-evidence.md), [telemetry provider benchmarks](../telemetry-provider-benchmarks-elevated.md) and [diagnostic distribution](../diagnostic-distribution.md). Historical investigations are evidence, not an active task queue.

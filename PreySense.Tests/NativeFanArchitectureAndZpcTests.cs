@@ -180,18 +180,22 @@ public sealed class NativeFanArchitectureAndZpcTests
     }
 
     [TestMethod]
-    public void NativeFanTableLayout_TryGetForIdentity_ResolvesAllThreeFamiliesAndRejectsUnknown()
+    public void NativeFanTableLayout_TryGetForIdentity_ResolvesKnownFamiliesAndRejectsUnknown()
     {
         Assert.AreEqual(NativeFanTableLayout.Neo16S,
             NativeFanTableLayout.TryGetForIdentity(new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08")));
         Assert.AreEqual(NativeFanTableLayout.Compass,
             NativeFanTableLayout.TryGetForIdentity(new FanReferenceIdentity("Predator PHN16-71", "V1.20", "1.05")));
+        Assert.AreEqual(NativeFanTableLayout.Discovery,
+            NativeFanTableLayout.TryGetForIdentity(new FanReferenceIdentity("Predator PH16-71", "V1.16", "1.06")
+            { BoardProduct = "Discovery_RTX" }));
         Assert.AreEqual(NativeFanTableLayout.Emira,
             NativeFanTableLayout.TryGetForIdentity(new FanReferenceIdentity("Predator PH16-73", "V1.53", "1.05")));
         Assert.AreEqual(NativeFanTableLayout.Emira,
             NativeFanTableLayout.TryGetForIdentity(new FanReferenceIdentity("Predator PH16-73", "V1.54", "1.05")));
         Assert.IsNull(
             NativeFanTableLayout.TryGetForIdentity(new FanReferenceIdentity("Nitro AN515-57", "V1.19", "1.02")));
+        Assert.IsTrue(NativeFanTableLayout.AllLayouts.Contains(NativeFanTableLayout.Discovery));
     }
 
     [TestMethod]

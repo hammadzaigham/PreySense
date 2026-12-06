@@ -617,14 +617,11 @@ public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryB
             }
             bool ReadConfig(byte offset, out uint value) => TryReadHostBridgeConfig(offset, out value);
             // Supported Intel bridges expose MCHBAR at config 0x48/0x4C.
-            // Arrow Lake HX and Panther Lake use address bits 41:17 (Intel 835538 / 872351).
-            if (!ReadConfig(0, out uint id) || !IsSupportedHostBridge(id) ||
-                !ReadConfig(0x48, out uint low) || !ReadConfig(0x4C, out uint high) || (low & 1) == 0)
+            // Layout/mask comes from IntelMchbarLayouts (per-PCI-ID catalog); enable bit stays required.
+            if (!ReadConfig(0, out uint id) ||
+                !ReadConfig(0x48, out uint low) || !ReadConfig(0x4C, out uint high) ||
+                !IntelMchbarLayouts.TryDecodeBase(id, low, high, out address))
                 return false;
-            ushort device = (ushort)(id >> 16);
-            ulong mask = device is 0x7D1C or 0x7D2D or 0x7D2F or 0xB002 ? 0x3FFFFFE0000UL : ~0x7FFFUL;
-            address = ((ulong)high << 32 | low) & mask;
-            if (address == 0) return false;
             _cachedMchbar = address;
             return true;
         }
@@ -717,18 +714,9 @@ public sealed class PreySenseDriverBackend : ICpuDriverBackend, IPhysicalMemoryB
         }
     }
 
-    /// <summary>Known Intel host bridges with the supported MCHBAR power-limit layout.</summary>
-    public static bool IsSupportedHostBridge(uint configId)
-    {
-        if ((configId & 0xFFFF) != 0x8086) return false;
-        ushort device = (ushort)(configId >> 16);
-        // Intel 832586, Host Device IDs: 200HX 8P+16E / 8P+12E / 6P+8E.
-        // Panther Lake B002 is observed on PHN16S-I51; Intel 872351 documents the same RAPL layout.
-        return device is 0xB002 or 0x7D1C or 0x7D2D or 0x7D2F or 0x4637 or 0x463B or 0x4647 or 0x4649
-            or 0x4641 or 0x4621 or 0x4601 or 0x4660 or 0x4668
-            or 0xA702 or 0xA729 or 0xA728 or 0xA72A or 0xA719
-            or 0xA700 or 0xA701 or 0xA703 or 0xA704 or 0xA705;
-    }
+    /// <summary>Known Intel host bridges with a catalogued MCHBAR address layout.</summary>
+    public static bool IsSupportedHostBridge(uint configId) =>
+        IntelMchbarLayouts.TryGetLayoutFromConfigId(configId, out _, out _);
     /// <summary>
     /// Checks whether an MSR register address falls within a restricted kernel range.
     /// </summary>

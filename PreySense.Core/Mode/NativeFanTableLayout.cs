@@ -420,7 +420,7 @@ public sealed record NativeFanTableLayout
             Notes = "Stage 11 structural thresholds remain protected; CPU/GPU RPM ceiling words (0x087F..0x0882) may be overridden in Firmware Custom; Software Hybrid and Max retain factory ceilings."
         });
 
-    public static IReadOnlyList<NativeFanTableLayout> AllLayouts { get; } = [Neo16S, Macan, Compass, Emira];
+    public static IReadOnlyList<NativeFanTableLayout> AllLayouts { get; } = [Neo16S, Macan, Compass, Discovery, Emira];
 
     public static NativeFanTableLayout? TryGetForIdentity(FanReferenceIdentity? identity)
     {
@@ -432,6 +432,8 @@ public sealed record NativeFanTableLayout
             return Macan;
         if (CompassFanReference.Matches(identity))
             return Compass;
+        if (DiscoveryFanReference.Matches(identity))
+            return Discovery;
         if (ZpcFanReference.Matches(identity))
             return Emira;
         return null;

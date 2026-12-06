@@ -304,6 +304,53 @@ public class PreySenseDriverBackendTests
     }
 
     [TestMethod]
+    public void MchbarCatalog_UsesThreeDocumentedLayoutsAndRejectsUnknownIntelIds()
+    {
+        Assert.AreEqual(86, IntelMchbarLayouts.CatalogCount);
+        Assert.IsTrue(IntelMchbarLayouts.TryGetLayout(0x9B54, out var comet));
+        Assert.AreEqual(IntelMchbarAddressLayout.Bits39To15, comet);
+        Assert.AreEqual(IntelMchbarLayouts.MaskBits39To15, IntelMchbarLayouts.GetAddressMask(comet));
+        Assert.IsTrue(IntelMchbarLayouts.TryGetLayout(0x9A14, out var tiger));
+        Assert.AreEqual(IntelMchbarAddressLayout.Bits39To17, tiger);
+        Assert.IsTrue(IntelMchbarLayouts.TryGetLayout(0x4601, out var alder));
+        Assert.AreEqual(IntelMchbarAddressLayout.Bits42To17, alder);
+        Assert.IsTrue(IntelMchbarLayouts.TryGetLayout(0xB002, out var panther));
+        Assert.AreEqual(IntelMchbarAddressLayout.Bits42To17, panther);
+        Assert.IsFalse(IntelMchbarLayouts.TryGetLayout(0xB0FF, out _));
+        Assert.IsFalse(PreySenseDriverBackend.IsSupportedHostBridge(0x12348086u));
+        Assert.IsTrue(PreySenseDriverBackend.IsSupportedHostBridge(0xA7028086u));
+    }
+
+    [TestMethod]
+    public void MchbarDiscovery_TigerLakeUsesBits39To17Mask()
+    {
+        var ops = new MockDriverDeviceOps();
+        ops.PciRegisters[0] = 0x9A148086u;
+        // Keep enable bit; clear reserved bits below bit 17 under the Tiger Lake mask.
+        ops.PciRegisters[0x48UL << 32] = 0xFEDC8001u;
+        ops.PciRegisters[0x4CUL << 32] = 0u;
+        using var backend = new PreySenseDriverBackend("PreySenseDriver", ops);
+        Assert.IsTrue(backend.Initialize(out var error), error);
+        Assert.IsTrue(backend.TryReadMchbar(out ulong address));
+        Assert.AreEqual(0xFEDC0000UL, address);
+    }
+
+    [TestMethod]
+    public void MchbarDiscovery_AlderLakeClearsReservedBitsBelowBit17()
+    {
+        var ops = new MockDriverDeviceOps();
+        ops.PciRegisters[0] = 0x46018086u;
+        // Old ~0x7FFF fallback would retain bit 16; Bits42To17 must clear it.
+        ops.PciRegisters[0x48UL << 32] = 0xFEDD0001u;
+        ops.PciRegisters[0x4CUL << 32] = 0u;
+        using var backend = new PreySenseDriverBackend("PreySenseDriver", ops);
+        Assert.IsTrue(backend.Initialize(out var error), error);
+        Assert.IsTrue(backend.TryReadMchbar(out ulong address));
+        Assert.AreEqual(0xFEDC0000UL, address);
+        Assert.AreNotEqual(0xFEDD0000UL, address);
+    }
+
+    [TestMethod]
     public void Constructor_NormalizesDeviceAndServiceNames()
     {
         using var backend1 = new PreySenseDriverBackend("PreySenseDriver", new MockDriverDeviceOps());
