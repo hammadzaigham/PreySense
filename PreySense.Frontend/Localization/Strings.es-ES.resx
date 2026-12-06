@@ -1842,7 +1842,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Cancelar calibración</value>
   </data>
   <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
-    <value>Al cancelar se interrumpe el ciclo activo de calibración de la batería y la carga vuelve al modo configurado.</value>
+    <value>Al cancelar la calibración se interrumpe el ciclo activo y la carga vuelve al modo configurado.</value>
   </data>
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>Calibración de la batería cancelada.</value>

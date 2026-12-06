@@ -1838,7 +1838,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Cancel Calibration</value>
   </data>
   <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
-    <value>Cancelling interrupts the active battery calibration cycle and returns charging to your configured mode.</value>
+    <value>Cancelling calibration interrupts the active calibration cycle and returns charging to your configured mode.</value>
   </data>
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>Battery calibration cancelled.</value>

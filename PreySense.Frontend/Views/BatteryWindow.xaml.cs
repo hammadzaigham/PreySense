@@ -345,7 +345,8 @@ public partial class BatteryWindow : Window
         Message = LocalizationService.Get("Battery_Calibration_ConfirmStop"),
         ConfirmText = LocalizationService.Get("Battery_Calibration_Stop"),
         CancelText = LocalizationService.Get("Cancel"),
-        ShowCancelButton = true
+        ShowCancelButton = true,
+        IsDestructiveConfirm = true
     };
 
     private async void StartCalibration_Click(object sender, RoutedEventArgs e)

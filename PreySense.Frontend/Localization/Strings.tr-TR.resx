@@ -1842,7 +1842,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>Kalibrasyonu İptal Et</value>
   </data>
   <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
-    <value>İptal etmek etkin pil kalibrasyonu döngüsünü keser ve şarjı yapılandırılan moda döndürür.</value>
+    <value>Kalibrasyonu iptal etmek etkin kalibrasyon döngüsünü keser ve şarjı yapılandırılan moda döndürür.</value>
   </data>
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>Pil kalibrasyonu iptal edildi.</value>

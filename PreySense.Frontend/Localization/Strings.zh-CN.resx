@@ -1842,7 +1842,7 @@
     <value>取消校准</value>
   </data>
   <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
-    <value>取消将中断当前电池校准周期并恢复为您配置的充电模式。</value>
+    <value>取消校准将中断当前校准周期并恢复为您配置的充电模式。</value>
   </data>
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>已取消电池校准。</value>

@@ -176,14 +176,17 @@ public class BatteryWindowTests
             Assert.AreEqual("Cancel", start.CancelText);
             Assert.AreEqual("Start Calibration", start.ConfirmText);
             Assert.IsTrue(start.ShowCancelButton);
+            Assert.IsFalse(start.IsDestructiveConfirm);
             Assert.AreEqual(2, start.ButtonsPanel.Columns);
             Assert.AreEqual(start.CancelButton.Height, start.ConfirmButton.Height);
 
             Assert.AreEqual("Cancel Calibration", stop.Title);
-            Assert.Contains("interrupts", stop.Message);
+            Assert.AreEqual("Cancelling calibration interrupts the active calibration cycle and returns charging to your configured mode.", stop.Message);
             Assert.AreEqual("Cancel", stop.CancelText);
             Assert.AreEqual("Cancel Calibration", stop.ConfirmText);
             Assert.IsTrue(stop.ShowCancelButton);
+            Assert.IsTrue(stop.IsDestructiveConfirm);
+            Assert.AreSame(Application.Current!.FindResource("SubtleDangerButtonStyle"), stop.ConfirmButton.Style);
             Assert.AreEqual(2, stop.ButtonsPanel.Columns);
             Assert.AreEqual(stop.CancelButton.Height, stop.ConfirmButton.Height);
         }

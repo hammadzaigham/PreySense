@@ -1842,7 +1842,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Annuler l’étalonnage</value>
   </data>
   <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
-    <value>L’annulation interrompt le cycle d’étalonnage actif et rétablit le mode de charge configuré.</value>
+    <value>L’annulation de l’étalonnage interrompt le cycle actif et rétablit le mode de charge configuré.</value>
   </data>
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>Étalonnage de la batterie annulé.</value>

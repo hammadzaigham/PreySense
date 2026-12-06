@@ -1842,7 +1842,7 @@
     <value>कैलिब्रेशन रद्द करें</value>
   </data>
   <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
-    <value>रद्द करने से सक्रिय बैटरी कैलिब्रेशन चक्र रुक जाएगा और चार्जिंग आपके कॉन्फ़िगर किए गए मोड पर लौट आएगी।</value>
+    <value>कैलिब्रेशन रद्द करने से सक्रिय कैलिब्रेशन चक्र रुक जाएगा और चार्जिंग आपके कॉन्फ़िगर किए गए मोड पर लौट आएगी।</value>
   </data>
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>बैटरी कैलिब्रेशन रद्द कर दिया गया।</value>
