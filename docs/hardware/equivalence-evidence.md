@@ -60,3 +60,4 @@ Stored factory records on a Predator-signature-qualified ERM4 path are read and 
 - Internal-panel targeting, refresh-rate confirmation and Windows power-mode policy use Windows APIs and apply across compatible Quanta, Compal and ENE systems. External-only and ambiguous topologies are intentionally excluded from refresh-rate control.
 - Battery Details uses the same Windows battery and demand-driven sampling across families. Pack temperature, current and cell voltages reuse the existing read-only ERAM battery block only where the Predator resolver qualifies it. Unsupported layouts continue to use the Windows battery data alone. No firmware tables or write permissions are extended.
 - Live Metrics uses the existing CPU and GPU providers. GPU power and limiting reasons are obtained only on the active NVIDIA telemetry path, and idle GPU telemetry remains passive.
+
