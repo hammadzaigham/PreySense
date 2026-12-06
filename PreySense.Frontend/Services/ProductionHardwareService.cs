@@ -443,10 +443,11 @@ namespace PreySense.Frontend.Services
         }
 
         public bool IsNativeFanTableSupported =>
-            DiscoveryFanReference.Matches(_wmi.GetSystemIdentity())
+            FanHardwareProfileRegistry.TryResolve(_wmi.GetSystemIdentity())?.Family == FanFamilyId.Discovery
                 ? _discoveryQualifiedBackend is { IsInitialized: true } && ReferenceEquals(_discoveryQualifiedBackend, CpuDriverRuntime.InitializedBackend)
                 : IsDirectEcBoostSupported || IsCompassNativeFanTableSupported || _wmi.ProbeNativeFanTableSupport();
-        public bool IsZpcFirmwareFanTableSupported => ZpcFanReference.Matches(_wmi.GetSystemIdentity());
+        public bool IsZpcFirmwareFanTableSupported =>
+            FanHardwareProfileRegistry.TryResolve(_wmi.GetSystemIdentity())?.Family == FanFamilyId.Zpc;
         public bool CheckZpcSoftwareTableOwnership() => _zpcFirmwareFans.CheckSoftwareTableOwnership();
         public bool HasOwnedZpcFanTable => _zpcFirmwareFans.HasOwnedTable;
         public bool HasOwnedDiscoveryFanTable => _discoveryFirmwareFans.HasOwnedTable;
@@ -468,20 +469,23 @@ namespace PreySense.Frontend.Services
         public bool TryApplyNativeEcFanTable(byte wmiMode, ReadOnlySpan<byte> table132, out string detail)
         {
             var identity = _wmi.GetSystemIdentity();
-            if (DiscoveryFanReference.Matches(identity))
-                return _discoveryFirmwareFans.TryApply(wmiMode, table132, out detail);
-            if (ZpcFanReference.Matches(identity))
-                return _zpcFirmwareFans.TryApply(wmiMode, table132.ToArray(), out detail);
-            if (PreySense.Mode.CompassFanReference.Matches(identity))
+            switch (FanHardwareProfileRegistry.TryResolve(identity)?.Family)
             {
-                bool ok = PreySense.Mode.CompassFanController.TryApplyTable(
-                    PreySense.Core.Hardware.CpuDriverRuntime.Backend,
-                    identity,
-                    wmiMode,
-                    table132,
-                    out var result);
-                detail = result.Detail;
-                return ok;
+                case FanFamilyId.Discovery:
+                    return _discoveryFirmwareFans.TryApply(wmiMode, table132, out detail);
+                case FanFamilyId.Zpc:
+                    return _zpcFirmwareFans.TryApply(wmiMode, table132.ToArray(), out detail);
+                case FanFamilyId.Compass:
+                {
+                    bool ok = PreySense.Mode.CompassFanController.TryApplyTable(
+                        PreySense.Core.Hardware.CpuDriverRuntime.Backend,
+                        identity,
+                        wmiMode,
+                        table132,
+                        out var result);
+                    detail = result.Detail;
+                    return ok;
+                }
             }
             byte? expectedFanm = wmiMode switch { 5 => (byte)0, 4 => (byte)1, 1 => (byte)2, 0 => (byte)3, 6 => (byte)4, _ => null };
             if (expectedFanm is not byte fanm)
@@ -500,11 +504,12 @@ namespace PreySense.Frontend.Services
         public bool TryRestoreNativeEcFactoryTable(byte wmiMode, int variantBit, out string detail)
         {
             var identity = _wmi.GetSystemIdentity();
-            if (DiscoveryFanReference.Matches(identity) || _discoveryFirmwareFans.HasOwnedTable)
+            var family = FanHardwareProfileRegistry.TryResolve(identity)?.Family;
+            if (family == FanFamilyId.Discovery || _discoveryFirmwareFans.HasOwnedTable)
                 return _discoveryFirmwareFans.TryRestore(out detail);
-            if (ZpcFanReference.Matches(identity))
+            if (family == FanFamilyId.Zpc)
                 return _zpcFirmwareFans.TryRestore(out detail);
-            if (PreySense.Mode.CompassFanReference.Matches(identity))
+            if (family == FanFamilyId.Compass)
             {
                 bool ok = PreySense.Mode.CompassFanController.TryRestoreFactoryTable(
                     PreySense.Core.Hardware.CpuDriverRuntime.Backend,
@@ -525,14 +530,15 @@ namespace PreySense.Frontend.Services
         {
             var identity = _wmi.GetSystemIdentity();
             var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
-            if (DiscoveryFanReference.Matches(identity))
+            var family = FanHardwareProfileRegistry.TryResolve(identity)?.Family;
+            if (family == FanFamilyId.Discovery)
             {
                 bool ok = !_discoveryFirmwareFans.HasOwnedTable && TryGetPowerMode(out byte discoveryMode) &&
                     _discoveryFirmwareFans.TryGetFactory(discoveryMode, out _);
                 detail = ok ? "Discovery factory table verified." : "Discovery factory table unverified.";
                 return ok;
             }
-            if (CompassFanReference.Matches(identity))
+            if (family == FanFamilyId.Compass)
             {
                 detail = "Could not confirm the current Compass fan mode.";
                 if (!TryGetPowerMode(out byte mode) ||
@@ -561,29 +567,31 @@ namespace PreySense.Frontend.Services
                 return false;
 
             var identity = _wmi.GetSystemIdentity();
-            if (DiscoveryFanReference.Matches(identity))
+            switch (FanHardwareProfileRegistry.TryResolve(identity)?.Family)
             {
-                bool ok = _discoveryFirmwareFans.TryGetFactory(wmiMode, out table);
-                if (ok) _discoveryQualifiedBackend = backend;
-                sourceDetail = ok ? "Coherent Discovery native factory/owned table." : "Discovery native table did not qualify.";
-                return ok;
-            }
-            if (ZpcFanReference.Matches(identity))
-                return TryReadZpcFactoryCapture(wmiMode, backend, out table, out sourceDetail);
-
-            if (PreySense.Mode.CompassFanReference.Matches(identity))
-            {
-                if (!PreySense.Mode.CompassFanController.TryReadCoherentSnapshot(backend, wmiMode, out var snap, out sourceDetail) ||
-                    snap is null)
-                    return false;
-                if (!PreySense.Mode.CompassFanReference.TryDecodeSnapshot(snap.Table132, out var decoded, out string? decodeError))
+                case FanFamilyId.Discovery:
                 {
-                    sourceDetail = decodeError;
-                    return false;
+                    bool ok = _discoveryFirmwareFans.TryGetFactory(wmiMode, out table);
+                    if (ok) _discoveryQualifiedBackend = backend;
+                    sourceDetail = ok ? "Coherent Discovery native factory/owned table." : "Discovery native table did not qualify.";
+                    return ok;
                 }
-                table = PreySense.Mode.FactoryFanReference.CreateCompassTable(wmiMode, decoded);
-                sourceDetail = "Direct EC XRAM 0x0800..0x086D (ZGRJ)";
-                return true;
+                case FanFamilyId.Zpc:
+                    return TryReadZpcFactoryCapture(wmiMode, backend, out table, out sourceDetail);
+                case FanFamilyId.Compass:
+                {
+                    if (!PreySense.Mode.CompassFanController.TryReadCoherentSnapshot(backend, wmiMode, out var snap, out sourceDetail) ||
+                        snap is null)
+                        return false;
+                    if (!PreySense.Mode.CompassFanReference.TryDecodeSnapshot(snap.Table132, out var decoded, out string? decodeError))
+                    {
+                        sourceDetail = decodeError;
+                        return false;
+                    }
+                    table = PreySense.Mode.FactoryFanReference.CreateCompassTable(wmiMode, decoded);
+                    sourceDetail = "Direct EC XRAM 0x0800..0x086D (ZGRJ)";
+                    return true;
+                }
             }
 
             int? expectedEcMode = wmiMode switch

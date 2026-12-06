@@ -158,20 +158,8 @@ public sealed record FanHardwareCapabilities
 
     public FanControlAuthority ToAuthority() => FanControlAuthority.FromCapabilities(this);
 
-    public static FanHardwareCapabilities? TryGetVerified(FanReferenceIdentity? identity)
-    {
-        if (identity?.Model is null || identity.EcVersion is null)
-            return null;
-        if (identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
-            identity.EcVersion.Trim().Equals(Phn16s71EcVersion, StringComparison.Ordinal))
-            return Phn16s71Ec108;
-        if (MacanFanReference.Matches(identity))
-            return Phn1673Ec108;
-        if (CompassFanReference.Matches(identity))
-            return Phn1671Ec105;
-        if (DiscoveryFanReference.Matches(identity)) return DiscoveryEc106;
-        return ZpcFanReference.Matches(identity) ? Ph1673Ec105 : null;
-    }
+    public static FanHardwareCapabilities? TryGetVerified(FanReferenceIdentity? identity) =>
+        FanHardwareProfileRegistry.TryResolve(identity)?.Capabilities;
 
     public bool HasFactoryLeadInZero(bool gpu) => gpu ? FactoryGpuLeadInZero : FactoryCpuLeadInZero;
     public bool SupportsNativeZeroRpm(bool gpu) => gpu ? NativeGpuZeroRpm : NativeCpuZeroRpm;

@@ -226,78 +226,103 @@ public static class FanReferenceResolver
         if (identity is null || string.IsNullOrWhiteSpace(identity.Model))
             return Unsupported(identity);
 
-        if (identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase))
+        var profile = FanHardwareProfileRegistry.TryResolve(identity);
+        if (profile is not null)
         {
-            if (!IsPhn16s71VerifiedEc(identity.EcVersion))
-            {
-                string ecLabel = string.IsNullOrWhiteSpace(identity.EcVersion) ? "unknown" : identity.EcVersion.Trim();
-                return Unsupported(identity, $"Unverified EC version '{ecLabel}' (percentage boost only)");
-            }
-
-            if (directEcVariantBit is 0 or 1)
-            {
-                return new(
-                    hasVerifiedReference: true,
-                    referenceSource: $"{FactoryFanReference.Model} (ZBJ-KQ EC {FactoryFanReference.EcVersion})",
-                    variantBit: directEcVariantBit.Value,
-                    variantSource: FanVariantSource.DirectEcXramSelector,
-                    identity: identity,
-                    variantDetail: directEcDetail,
-                    supportsDirectEcVariantSelector: true,
-                    layout: NativeFanTableLayout.Neo16S);
-            }
-
-            var (variantBit, variantSource) = InferPhn16s71Variant(measuredCpuMaxRpm, measuredGpuMaxRpm);
-            return new(
-                hasVerifiedReference: true,
-                referenceSource: $"{FactoryFanReference.Model} (ZBJ-KQ EC {FactoryFanReference.EcVersion})",
-                variantBit: variantBit,
-                variantSource: variantSource,
-                identity: identity,
-                supportsDirectEcVariantSelector: true,
-                layout: NativeFanTableLayout.Neo16S);
+            return profile.ResolveReference(
+                identity,
+                measuredCpuMaxRpm,
+                measuredGpuMaxRpm,
+                directEcVariantBit,
+                directEcDetail,
+                observedFactoryTable);
         }
 
-        if (ZpcFanReference.Matches(identity))
-            return ResolvePh1673Preview(identity, directEcVariantBit, directEcDetail, observedFactoryTable);
-
-        if (MacanFanReference.Matches(identity))
+        if (identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
+            !IsPhn16s71VerifiedEc(identity.EcVersion))
         {
-            bool hasGroup = directEcVariantBit is >= 0 and < 4;
-            int group = directEcVariantBit.GetValueOrDefault();
-            return new(
-                hasVerifiedReference: true,
-                referenceSource: "Predator PHN16-73 (Macan_ARX EC 1.08)",
-                variantBit: hasGroup ? group : 0,
-                variantSource: hasGroup ? FanVariantSource.DirectEcXramSelector : FanVariantSource.AssumedDefaultVariant0,
-                identity: identity,
-                variantDetail: directEcDetail,
-                hasReadOnlyPreview: hasGroup,
-                supportsDirectEcVariantSelector: true,
-                layout: NativeFanTableLayout.Macan,
-                previewProvider: hasGroup ? mode => MacanFanReference.GetPreview(mode, group) : null);
-        }
-
-        if (CompassFanReference.Matches(identity))
-            return ResolveCompass(identity);
-
-        if (DiscoveryFanReference.Matches(identity))
-        {
-            bool groupKnown = directEcVariantBit is >= 0 and < 4;
-            return new FanReferenceResolution(
-                hasVerifiedReference: groupKnown,
-                referenceSource: groupKnown ? "Predator PH16-71 (Discovery_RTX ZGRB-E EC 1.06)"
-                    : "Discovery_RTX native reference; live factory qualification pending",
-                variantBit: directEcVariantBit.GetValueOrDefault(),
-                variantSource: groupKnown ? FanVariantSource.DirectEcXramSelector : FanVariantSource.None,
-                identity: identity, variantDetail: directEcDetail,
-                supportsDirectEcVariantSelector: true, layout: NativeFanTableLayout.Discovery);
+            string ecLabel = string.IsNullOrWhiteSpace(identity.EcVersion) ? "unknown" : identity.EcVersion.Trim();
+            return Unsupported(identity, $"Unverified EC version '{ecLabel}' (percentage boost only)");
         }
 
         return Unsupported(identity);
     }
 
-    private static FanReferenceResolution ResolveCompass(FanReferenceIdentity identity) =>
+    internal static FanReferenceResolution ResolveNeo16S(
+        FanReferenceIdentity identity,
+        int? measuredCpuMaxRpm,
+        int? measuredGpuMaxRpm,
+        int? directEcVariantBit,
+        string? directEcDetail,
+        FactoryFanTable? observedFactoryTable)
+    {
+        if (directEcVariantBit is 0 or 1)
+        {
+            return new(
+                hasVerifiedReference: true,
+                referenceSource: $"{FactoryFanReference.Model} (ZBJ-KQ EC {FactoryFanReference.EcVersion})",
+                variantBit: directEcVariantBit.Value,
+                variantSource: FanVariantSource.DirectEcXramSelector,
+                identity: identity,
+                variantDetail: directEcDetail,
+                supportsDirectEcVariantSelector: true,
+                layout: NativeFanTableLayout.Neo16S);
+        }
+
+        var (variantBit, variantSource) = InferPhn16s71Variant(measuredCpuMaxRpm, measuredGpuMaxRpm);
+        return new(
+            hasVerifiedReference: true,
+            referenceSource: $"{FactoryFanReference.Model} (ZBJ-KQ EC {FactoryFanReference.EcVersion})",
+            variantBit: variantBit,
+            variantSource: variantSource,
+            identity: identity,
+            supportsDirectEcVariantSelector: true,
+            layout: NativeFanTableLayout.Neo16S);
+    }
+
+    internal static FanReferenceResolution ResolveMacan(
+        FanReferenceIdentity identity,
+        int? measuredCpuMaxRpm,
+        int? measuredGpuMaxRpm,
+        int? directEcVariantBit,
+        string? directEcDetail,
+        FactoryFanTable? observedFactoryTable)
+    {
+        bool hasGroup = directEcVariantBit is >= 0 and < 4;
+        int group = directEcVariantBit.GetValueOrDefault();
+        return new(
+            hasVerifiedReference: true,
+            referenceSource: "Predator PHN16-73 (Macan_ARX EC 1.08)",
+            variantBit: hasGroup ? group : 0,
+            variantSource: hasGroup ? FanVariantSource.DirectEcXramSelector : FanVariantSource.AssumedDefaultVariant0,
+            identity: identity,
+            variantDetail: directEcDetail,
+            hasReadOnlyPreview: hasGroup,
+            supportsDirectEcVariantSelector: true,
+            layout: NativeFanTableLayout.Macan,
+            previewProvider: hasGroup ? mode => MacanFanReference.GetPreview(mode, group) : null);
+    }
+
+    internal static FanReferenceResolution ResolveDiscovery(
+        FanReferenceIdentity identity,
+        int? measuredCpuMaxRpm,
+        int? measuredGpuMaxRpm,
+        int? directEcVariantBit,
+        string? directEcDetail,
+        FactoryFanTable? observedFactoryTable)
+    {
+        bool groupKnown = directEcVariantBit is >= 0 and < 4;
+        return new FanReferenceResolution(
+            hasVerifiedReference: groupKnown,
+            referenceSource: groupKnown ? "Predator PH16-71 (Discovery_RTX ZGRB-E EC 1.06)"
+                : "Discovery_RTX native reference; live factory qualification pending",
+            variantBit: directEcVariantBit.GetValueOrDefault(),
+            variantSource: groupKnown ? FanVariantSource.DirectEcXramSelector : FanVariantSource.None,
+            identity: identity, variantDetail: directEcDetail,
+            supportsDirectEcVariantSelector: true, layout: NativeFanTableLayout.Discovery);
+    }
+
+    internal static FanReferenceResolution ResolveCompass(FanReferenceIdentity identity) =>
         new(
             hasVerifiedReference: true,
             referenceSource: "Predator PHN16-71 (ZGRJ EC 1.05)",
@@ -332,7 +357,7 @@ public static class FanReferenceResolver
             ZpcTable: null);
     }
 
-    private static FanReferenceResolution ResolvePh1673Preview(
+    internal static FanReferenceResolution ResolvePh1673Preview(
         FanReferenceIdentity identity,
         int? directEcVariantBit,
         string? directEcDetail,

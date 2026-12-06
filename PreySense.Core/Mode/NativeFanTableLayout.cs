@@ -422,20 +422,6 @@ public sealed record NativeFanTableLayout
 
     public static IReadOnlyList<NativeFanTableLayout> AllLayouts { get; } = [Neo16S, Macan, Compass, Discovery, Emira];
 
-    public static NativeFanTableLayout? TryGetForIdentity(FanReferenceIdentity? identity)
-    {
-        if (identity is null)
-            return null;
-        if (FanReferenceResolver.MatchesPhn16s71(identity))
-            return Neo16S;
-        if (MacanFanReference.Matches(identity))
-            return Macan;
-        if (CompassFanReference.Matches(identity))
-            return Compass;
-        if (DiscoveryFanReference.Matches(identity))
-            return Discovery;
-        if (ZpcFanReference.Matches(identity))
-            return Emira;
-        return null;
-    }
+    public static NativeFanTableLayout? TryGetForIdentity(FanReferenceIdentity? identity) =>
+        FanHardwareProfileRegistry.TryResolve(identity)?.Layout;
 }
