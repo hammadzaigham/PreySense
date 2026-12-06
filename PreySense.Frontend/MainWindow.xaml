@@ -403,7 +403,7 @@
                   </controls:ThemedIcon.Style>
                 </controls:ThemedIcon>
                 <TextBlock Style="{StaticResource OriginalSectionTitleStyle}" VerticalAlignment="Center">
-                  <Run Text="{loc:Translate Battery}"/><Run Text=" · "/><Run Text="{Binding BatteryPercentText, Mode=OneWay}"
+                  <Run Text="{loc:Translate Battery}"/><Run Text=" • " Foreground="{DynamicResource TextMutedBrush}" FontWeight="Normal"/><Run Text="{Binding BatteryPercentText, Mode=OneWay}"
                        Foreground="{DynamicResource TextSecondaryBrush}" FontWeight="Normal"/>
                 </TextBlock>
               </StackPanel>
@@ -424,7 +424,7 @@
                       </Style.Triggers>
                     </Style>
                   </TextBlock.Style>
-                  <Run Text="{Binding BatteryInletText, Mode=OneWay}"/><Run Text="  •  "/><Run Text="{Binding BatteryPowerText, Mode=OneWay}"/>
+                  <Run Text="{Binding BatteryInletText, Mode=OneWay}"/><Run Text="  •  " Foreground="{DynamicResource TextMutedBrush}"/><Run Text="{Binding BatteryPowerText, Mode=OneWay}"/>
                 </TextBlock>
               </Border>
               <controls:ThemedIcon Grid.Column="2" Data="{StaticResource Lucide.ChevronRight}"
