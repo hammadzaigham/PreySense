@@ -164,6 +164,72 @@ public class BatteryWindowTests
     });
 
     [TestMethod]
+    public void CalibrationDialogs_ShareConsistentLayoutButtonsAndCopy() => RunWithResources(() =>
+    {
+        var start = BatteryWindow.CreateStartCalibrationDialog(owner: null);
+        var stop = BatteryWindow.CreateStopCalibrationDialog(owner: null);
+        try
+        {
+            Assert.AreEqual("Battery Calibration", start.Title);
+            Assert.Contains("AC adapter", start.Message);
+            Assert.AreEqual("Cancel", start.CancelText);
+            Assert.AreEqual("Start Calibration", start.ConfirmText);
+            Assert.IsTrue(start.ShowCancelButton);
+            Assert.AreEqual(2, start.ButtonsPanel.Columns);
+            Assert.AreEqual(start.CancelButton.Height, start.ConfirmButton.Height);
+
+            Assert.AreEqual("Cancel Calibration", stop.Title);
+            Assert.Contains("interrupts", stop.Message);
+            Assert.AreEqual("Cancel", stop.CancelText);
+            Assert.AreEqual("Cancel Calibration", stop.ConfirmText);
+            Assert.IsTrue(stop.ShowCancelButton);
+            Assert.AreEqual(2, stop.ButtonsPanel.Columns);
+            Assert.AreEqual(stop.CancelButton.Height, stop.ConfirmButton.Height);
+        }
+        finally
+        {
+            start.Close();
+            stop.Close();
+        }
+    });
+
+    [TestMethod]
+    [DataRow("Themes/Graphite.xaml")]
+    [DataRow("Themes/OledBlack.xaml")]
+    [DataRow("Themes/Paper.xaml")]
+    public void CalibrationButtons_ResolveDistinctContrastAcrossThemes(string themePath) => RunWithResources(() =>
+    {
+        var app = Application.Current!;
+        string assemblyName = typeof(PreySense.Frontend.App).Assembly.GetName().Name!;
+        var themeDict = (ResourceDictionary)Application.LoadComponent(
+            new Uri($"/{assemblyName};component/{themePath}", UriKind.Relative));
+        app.Resources.MergedDictionaries.Add(themeDict);
+        var window = new BatteryWindow();
+        try
+        {
+            window.ApplyTemplate();
+            var startBg = (window.StartCalibrationButton.Background as SolidColorBrush)?.Color;
+            var startFg = (window.StartCalibrationButton.Foreground as SolidColorBrush)?.Color;
+            var stopBg = (window.StopCalibrationButton.Background as SolidColorBrush)?.Color;
+            var stopFg = (window.StopCalibrationButton.Foreground as SolidColorBrush)?.Color;
+
+            Assert.IsNotNull(startBg);
+            Assert.IsNotNull(startFg);
+            Assert.AreNotEqual(startBg, startFg);
+
+            Assert.IsNotNull(stopBg);
+            Assert.IsNotNull(stopFg);
+            Assert.AreNotEqual(stopBg, stopFg);
+            Assert.IsFalse(string.IsNullOrWhiteSpace(window.StopCalibrationButton.Content?.ToString()));
+        }
+        finally
+        {
+            window.Close();
+            app.Resources.MergedDictionaries.Remove(themeDict);
+        }
+    });
+
+    [TestMethod]
     public async Task ReadFirmwareCalibrationState_RunsSafelyOffUiThread()
     {
         var (reading, cap) = await System.Threading.Tasks.Task.Run(

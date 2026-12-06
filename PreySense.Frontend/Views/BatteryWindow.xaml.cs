@@ -301,6 +301,26 @@ public partial class BatteryWindow : Window
         }
     }
 
+    internal static CustomModalDialog CreateStartCalibrationDialog(Window? owner) => new()
+    {
+        Owner = owner,
+        Title = LocalizationService.Get("Battery_Calibration"),
+        Message = LocalizationService.Get("Battery_Calibration_Confirm"),
+        ConfirmText = LocalizationService.Get("Battery_Calibration_Start"),
+        CancelText = LocalizationService.Get("Cancel"),
+        ShowCancelButton = true
+    };
+
+    internal static CustomModalDialog CreateStopCalibrationDialog(Window? owner) => new()
+    {
+        Owner = owner,
+        Title = LocalizationService.Get("Battery_Calibration_Stop"),
+        Message = LocalizationService.Get("Battery_Calibration_ConfirmStop"),
+        ConfirmText = LocalizationService.Get("Battery_Calibration_Stop"),
+        CancelText = LocalizationService.Get("Cancel"),
+        ShowCancelButton = true
+    };
+
     private async void StartCalibration_Click(object sender, RoutedEventArgs e)
     {
         if (_lastCalibrationCapability is null || !_lastCalibrationCapability.IsCalibrationWriteQualified)
@@ -313,16 +333,7 @@ public partial class BatteryWindow : Window
             return;
         }
 
-        bool confirmed = new CustomModalDialog
-        {
-            Owner = this,
-            Title = LocalizationService.Get("Battery_Calibration"),
-            Message = LocalizationService.Get("Battery_Calibration_Confirm"),
-            ConfirmText = LocalizationService.Get("Battery_Calibration_Start"),
-            CancelText = LocalizationService.Get("Cancel"),
-            ShowCancelButton = true
-        }.ShowDialog() == true;
-        if (!confirmed)
+        if (CreateStartCalibrationDialog(this).ShowDialog() != true)
             return;
 
         StartCalibrationButton.IsEnabled = false;
@@ -347,16 +358,7 @@ public partial class BatteryWindow : Window
         if (DataContext is not MainViewModel vm)
             return;
 
-        bool confirmed = new CustomModalDialog
-        {
-            Owner = this,
-            Title = LocalizationService.Get("Battery_Calibration"),
-            Message = LocalizationService.Get("Battery_Calibration_ConfirmStop"),
-            ConfirmText = LocalizationService.Get("Battery_Calibration_Stop"),
-            CancelText = LocalizationService.Get("Cancel"),
-            ShowCancelButton = true
-        }.ShowDialog() == true;
-        if (!confirmed)
+        if (CreateStopCalibrationDialog(this).ShowDialog() != true)
             return;
 
         StopCalibrationButton.IsEnabled = false;

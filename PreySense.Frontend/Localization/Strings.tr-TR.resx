@@ -1821,7 +1821,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>Geçici Olarak Erişilemiyor</value>
   </data>
   <data name="Battery_Calibration_Confirm" xml:space="preserve">
-    <value>Pil kalibrasyonu uzun bir şarj ve deşarj döngüsü gerektirebilir. Çalışmanızı kaydedin ve AC gücünü bağlı tutun.</value>
+    <value>Kalibrasyon birkaç saat sürebilir. İşlem boyunca AC adaptörünü bağlı tutun.</value>
   </data>
   <data name="Forest" xml:space="preserve">
     <value>Orman</value>
@@ -1842,7 +1842,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>Kalibrasyonu İptal Et</value>
   </data>
   <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
-    <value>Etkin pil kalibrasyonu döngüsü iptal edilsin ve yapılandırılan şarj moduna dönülsün mü?</value>
+    <value>İptal etmek etkin pil kalibrasyonu döngüsünü keser ve şarjı yapılandırılan moda döndürür.</value>
   </data>
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>Pil kalibrasyonu iptal edildi.</value>

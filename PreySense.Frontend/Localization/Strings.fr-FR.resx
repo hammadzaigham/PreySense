@@ -1821,7 +1821,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Temporairement inaccessible</value>
   </data>
   <data name="Battery_Calibration_Confirm" xml:space="preserve">
-    <value>Le calibrage peut nécessiter un cycle prolongé de charge et de décharge. Enregistrez votre travail et laissez le secteur branché.</value>
+    <value>L’étalonnage peut prendre plusieurs heures. Laissez votre adaptateur secteur branché tout au long du processus.</value>
   </data>
   <data name="Forest" xml:space="preserve">
     <value>Forêt</value>
@@ -1842,7 +1842,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Annuler l’étalonnage</value>
   </data>
   <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
-    <value>Annuler le cycle d’étalonnage de la batterie en cours et revenir au mode de charge configuré ?</value>
+    <value>L’annulation interrompt le cycle d’étalonnage actif et rétablit le mode de charge configuré.</value>
   </data>
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>Étalonnage de la batterie annulé.</value>

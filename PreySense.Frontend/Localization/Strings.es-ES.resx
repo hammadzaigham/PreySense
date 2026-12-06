@@ -1821,7 +1821,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Temporalmente inaccesible</value>
   </data>
   <data name="Battery_Calibration_Confirm" xml:space="preserve">
-    <value>La calibración puede requerir un ciclo prolongado de carga y descarga. Guarde su trabajo y mantenga la alimentación de CA conectada.</value>
+    <value>La calibración puede tardar varias horas. Mantén conectado el adaptador de CA durante todo el proceso.</value>
   </data>
   <data name="Forest" xml:space="preserve">
     <value>Bosque</value>
@@ -1842,7 +1842,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Cancelar calibración</value>
   </data>
   <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
-    <value>¿Cancelar el ciclo activo de calibración de la batería y volver al modo de carga configurado?</value>
+    <value>Al cancelar se interrumpe el ciclo activo de calibración de la batería y la carga vuelve al modo configurado.</value>
   </data>
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>Calibración de la batería cancelada.</value>

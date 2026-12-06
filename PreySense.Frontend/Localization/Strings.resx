@@ -1817,7 +1817,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Temporarily Inaccessible</value>
   </data>
   <data name="Battery_Calibration_Confirm" xml:space="preserve">
-    <value>Battery calibration may involve an extended charging and discharging cycle. Save your work and keep AC power connected as instructed by firmware.</value>
+    <value>Calibration may take several hours. Keep your AC adapter connected throughout the process.</value>
   </data>
   <data name="Forest" xml:space="preserve">
     <value>Forest</value>
@@ -1838,7 +1838,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Cancel Calibration</value>
   </data>
   <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
-    <value>Cancel the active battery calibration cycle and return to your configured charging mode?</value>
+    <value>Cancelling interrupts the active battery calibration cycle and returns charging to your configured mode.</value>
   </data>
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>Battery calibration cancelled.</value>

@@ -1821,7 +1821,7 @@
     <value>暂时不可访问</value>
   </data>
   <data name="Battery_Calibration_Confirm" xml:space="preserve">
-    <value>电池校准可能需要较长时间的充放电周期。请保存您的工作并保持连接交流电源。</value>
+    <value>校准可能需要数小时。请在整个过程中保持交流电源适配器连接。</value>
   </data>
   <data name="Forest" xml:space="preserve">
     <value>森林</value>
@@ -1842,7 +1842,7 @@
     <value>取消校准</value>
   </data>
   <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
-    <value>是否取消当前电池校准周期并返回已配置的充电模式？</value>
+    <value>取消将中断当前电池校准周期并恢复为您配置的充电模式。</value>
   </data>
   <data name="Battery_Calibration_Stopped" xml:space="preserve">
     <value>已取消电池校准。</value>
