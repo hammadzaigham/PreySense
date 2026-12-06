@@ -289,8 +289,6 @@ public partial class FanCurveWindow : Window
         CustomOption.IsChecked = customAvailable && _profile.ControlMode == FanControlMode.Custom;
         if (!customAvailable && _profile.ControlMode == FanControlMode.Custom)
             AutoOption.IsChecked = true;
-        WmiCpuBoost.Value = Math.Clamp(_profile.WmiCpuBoostPercent ?? 0, 0, 100);
-        WmiGpuBoost.Value = Math.Clamp(_profile.WmiGpuBoostPercent ?? 0, 0, 100);
         bool nativeSupported = Vm?.SupportsFirmwareFanCurve(_mode) == true;
         bool isNative = nativeSupported && _profile.CustomMethod == CustomFanControlMethod.NativeEc;
         if (SoftwareMethodOption is not null) SoftwareMethodOption.IsChecked = !isNative;
@@ -326,8 +324,7 @@ public partial class FanCurveWindow : Window
     private FactoryFanTable? ActiveFactoryTable =>
         Vm?.TryGetFactoryFanTable(_mode);
 
-    private FactoryFanTable? SoftwareFactoryTable =>
-        Vm?.SupportsZpcWmiCurve(_mode, _profile) == true ? null : ActiveFactoryTable;
+    private FactoryFanTable? SoftwareFactoryTable => ActiveFactoryTable;
 
     private FanHardwareCapabilities? VerifiedFanCapabilities => Vm?.GetVerifiedFanHardwareCapabilities();
 
@@ -629,30 +626,14 @@ public partial class FanCurveWindow : Window
         finally { SetApplying(false); }
     }
 
-    private void WmiBoost_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-    {
-        if (_loading || _applying || Vm?.SupportsFanBoostSlidersFor(_mode, _profile) != true || CustomOption.IsChecked != true) return;
-        CaptureWmiBoost();
-        SaveDraft();
-    }
-
-    private void CaptureWmiBoost()
-    {
-        _profile.WmiCpuBoostPercent = (int)Math.Round(WmiCpuBoost.Value);
-        _profile.WmiGpuBoostPercent = (int)Math.Round(WmiGpuBoost.Value);
-    }
-
     private void UpdateEditor()
     {
         if (CurveEditor == null) return;
         bool isCustom = CustomOption.IsChecked == true;
         bool nativeSupported = Vm?.SupportsFirmwareFanCurve(_mode) == true;
         bool curves = Vm is null || Vm.SupportsFanCurvesFor(_mode, _profile);
-        bool sliders = Vm?.SupportsFanBoostSlidersFor(_mode, _profile) == true;
-        CustomOption.Visibility = curves || sliders ? Visibility.Visible : Visibility.Collapsed;
+        CustomOption.Visibility = curves ? Visibility.Visible : Visibility.Collapsed;
         bool isNative = nativeSupported && _profile.CustomMethod == CustomFanControlMethod.NativeEc;
-        WmiBoostEditor.Visibility = isCustom && sliders ? Visibility.Visible : Visibility.Collapsed;
-        WmiBoostEditor.IsEnabled = !_applying;
         if (CustomContent != null)
             CustomContent.Visibility = isCustom ? Visibility.Visible : Visibility.Collapsed;
         if (CustomMethodRow != null)
@@ -776,8 +757,7 @@ public partial class FanCurveWindow : Window
     {
         if (_applying) return;
         var factory = ActiveFactoryTable;
-        if (factory is null && Vm?.SupportsZpcWmiCurve(_mode, _profile) != true &&
-            Vm?.SupportsFanBoostSlidersFor(_mode, _profile) != true)
+        if (factory is null)
         {
             ShowFactoryCurveUnavailable();
             return;
@@ -788,12 +768,7 @@ public partial class FanCurveWindow : Window
         var updated = _profile.Copy();
         updated.ControlMode = _profile.ControlMode;
         updated.CustomMethod = _profile.CustomMethod;
-        if (Vm?.SupportsFanBoostSlidersFor(_mode, _profile) == true)
-        {
-            updated.WmiCpuBoostPercent = 0;
-            updated.WmiGpuBoostPercent = 0;
-        }
-        else if (updated.CustomMethod == CustomFanControlMethod.NativeEc)
+        if (updated.CustomMethod == CustomFanControlMethod.NativeEc)
         {
             updated.NativeStages = defaultProfile.NativeStages;
             updated.UnifiedNativePoints = defaultProfile.UnifiedNativePoints;
@@ -877,8 +852,6 @@ public partial class FanCurveWindow : Window
     private async void Save_Click(object sender, RoutedEventArgs e)
     {
         if (_applying) return;
-        if (Vm?.SupportsFanBoostSlidersFor(_mode, _profile) == true && CustomOption.IsChecked == true)
-            CaptureWmiBoost();
         SetApplying(true);
         try { await SaveAllAsync(); }
         catch (Exception ex) { ReportFailure(ex); }

@@ -90,17 +90,15 @@ public class GameFanInheritanceTests
     private static FanCurveProfile? GetRunningFanProfile(MainViewModel vm) =>
         (FanCurveProfile?)typeof(MainViewModel).GetField("_runningFanProfile", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm);
 
-    private sealed class WmiFans : MockHardwareService, IHardwareService
+    private sealed class WmiOnlyFans : MockHardwareService, IHardwareService
     {
         public bool IsDirectEcBoostSupported => false;
-        public bool IsWmiFanBoostSupported => true;
-        public bool SetWmiFanBoost(byte cpuPercent, byte gpuPercent) => true;
     }
 
     [TestMethod]
-    public async Task WmiGameCustomUsesSavedSlidersForSelectedMode()
+    public async Task WmiOnlyGameCustom_FallsBackToAutoWithoutApplyingSliders()
     {
-        var (vm, _, original) = CreateTestHarness(hardwareOverride: new WmiFans());
+        var (vm, _, original) = CreateTestHarness(hardwareOverride: new WmiOnlyFans());
         try
         {
             var config = ConfigurationService.Instance.GetCurrent().Clone();
@@ -116,8 +114,8 @@ public class GameFanInheritanceTests
 
             Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, null, null)));
             Assert.AreEqual((byte)5, vm.ActivePowerMode);
-            Assert.AreEqual(24, vm.AppliedCpuFanPercent);
-            Assert.AreEqual(37, vm.AppliedGpuFanPercent);
+            Assert.IsNull(vm.AppliedCpuFanPercent);
+            Assert.IsNull(vm.AppliedGpuFanPercent);
             Assert.IsTrue(await vm.EndExclusiveGameSessionAsync(), vm.GameModeStatus);
             Assert.IsNull(vm.AppliedCpuFanPercent);
             Assert.IsNull(vm.AppliedGpuFanPercent);
