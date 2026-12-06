@@ -71,6 +71,8 @@ namespace PreySense.Core.Services
         bool IsZpcFirmwareFanTableSupported => false;
         bool CheckZpcSoftwareTableOwnership() => false;
         bool HasOwnedZpcFanTable => false;
+        bool HasOwnedDiscoveryFanTable => false;
+        bool CheckDiscoverySoftwareTableOwnership() => false;
         bool IsWmiFanBoostSupported => false;
         bool SetWmiFanBoost(byte cpu, byte gpu) => false;
         bool TryReadNativeFanStage(out int stage)

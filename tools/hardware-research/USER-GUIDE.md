@@ -91,3 +91,20 @@ Pass `-AcquireOfficialFirmware` to the collector to look up the detected Acer mo
 Packages are downloaded from Acer or Microsoft Update Catalog and inspected offline. The manifest records the package URL, declared BIOS version, component sizes and SHA-256 hashes. Standard 7-Zip updater containers can be inspected with Python 3.10+ and Windows `tar.exe`. Completeness labels refer to the evidence available for each component. The collector never runs updater executables.
 
 When the manifest reports `manual_lookup`, use the listed Acer support page and exact BIOS version. For Windows Update-only versions, match the firmware resource ID in the manifest to Microsoft Update Catalog. Obtain the package for offline inspection.
+
+
+## EC research when normal extraction fails
+
+For an EC investigation, leave the existing PreySenseDriver service running, select OEM Auto fans, and avoid changing performance modes during collection. Close other hardware tools accessing the same EC ports. The Probe does not start a stopped driver or unlock an unknown controller.
+
+Run the collector from an elevated Windows PowerShell or PowerShell 7 session:
+
+```powershell
+.\Collect-HardwareReport.ps1 -IncludeUnrecognizedFirmware
+```
+
+The opt-in includes a copy of a bounded existing Insyde .fd/.cap update file when no EC payload was recognized, together with its SHA-256. It is not an SPI dump or NVRAM extraction. Review the ZIP before sharing; the copied binary is not text-redacted.
+
+The collector reports raw ITE chip-ID observations (including failures), active XRAM fan table bytes where the existing EC2I interface is available, and independent read-only ERAM power bytes / ERM4 profile-window captures for the DSDT-confirmed Discovery_RTX and FPACE_PTB boards. Stable mode and matching double-read evidence are recorded separately. An unsuccessful ITE probe does not prove there is no EC. A successful XRAM capture is live data, not the entire EC program image.
+
+For multiple modes, collect one report per manually selected mode. Do not run fan-control writes or firmware updates during collection.

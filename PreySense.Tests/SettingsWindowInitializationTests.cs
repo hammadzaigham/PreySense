@@ -169,12 +169,21 @@ public class SettingsWindowInitializationTests
                                     var pillBrush = (System.Windows.Media.SolidColorBrush)app.FindResource("ElevatedCardBgBrush");
                                     Assert.AreEqual(footerBrush.Color, ((System.Windows.Media.SolidColorBrush)footerSurface.Background).Color, theme.ToString());
                                     Assert.AreEqual(pillBrush.Color, ((System.Windows.Media.SolidColorBrush)pill.Background).Color, theme.ToString());
-                                    if (theme == PreySense.Core.Configuration.ApplicationTheme.Light)
+                                    if (theme is PreySense.Core.Configuration.ApplicationTheme.Light
+                                        or PreySense.Core.Configuration.ApplicationTheme.Graphite)
                                     {
                                         var card = (System.Windows.Media.SolidColorBrush)app.FindResource("CardBgBrush");
                                         var shell = (System.Windows.Media.SolidColorBrush)app.FindResource("WindowShellBgBrush");
-                                        Assert.AreNotEqual(card.Color, pillBrush.Color);
-                                        Assert.AreNotEqual(shell.Color, footerBrush.Color);
+                                        Assert.AreNotEqual(card.Color, pillBrush.Color, theme.ToString());
+                                        if (theme == PreySense.Core.Configuration.ApplicationTheme.Light)
+                                            Assert.AreNotEqual(shell.Color, footerBrush.Color);
+                                    }
+                                    if (theme == PreySense.Core.Configuration.ApplicationTheme.Graphite)
+                                    {
+                                        // Control face (#2E2E2E), not the near-card Mix(surface, control, 0.45).
+                                        Assert.AreEqual(
+                                            ((System.Windows.Media.SolidColorBrush)app.FindResource("ButtonMainBrush")).Color,
+                                            pillBrush.Color);
                                     }
                                 }
                             }

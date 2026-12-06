@@ -306,6 +306,32 @@ public sealed record NativeFanTableLayout
             IsReachableInNormalCooling: true,
             Notes: "Stage 10 is the highest normal cooling stage (Performance carries a meaningful 77 °C GPU fall threshold)."));
 
+    /// <summary>Discovery_RTX ZGRB-E EC 1.06: twelve ten-byte native records, with a common thermal stage.</summary>
+    public static NativeFanTableLayout Discovery { get; } = new(
+        layoutId: "PH16-71-ZGRB-E",
+        modelFamily: "Predator PH16-71 (Discovery_RTX EC 1.06)",
+        recordCount: DiscoveryFanReference.StageCount,
+        recordSize: DiscoveryFanReference.RecordSize,
+        snapshotLength: StandardSnapshotLength,
+        bigEndianRpm: true,
+        stageCoupling: NativeStageCoupling.CoupledCpuGpu,
+        hasFilterFlag: false,
+        hasTerminalCustomCeiling: false,
+        writableRecordCount: DiscoveryFanReference.StageCount,
+        leadInTargetEditable: true,
+        customCeilingSource: "Highest normal stage; no separate custom ceiling established.",
+        supportedControlMethods: NativeFanControlMethods.NativeEcFanTable | NativeFanControlMethods.OfflineTableCompilation,
+        writeCapability: NativeWriteCapability.FactoryQualifiedRpmTargets,
+        restorationCapability: NativeRestorationCapability.Unverified,
+        leadInPermissions: Compass.LeadInPermissions,
+        normalPermissions: Compass.NormalPermissions,
+        terminalPermissions: Compass.TerminalPermissions with
+        {
+            CpuRise = NativeFieldAccess.Protected,
+            GpuRise = NativeFieldAccess.Protected,
+            Notes = "Stage 11 is reachable; its disabled rising transitions are preserved."
+        });
+
     /// <summary>Predator PH16-73 (ZPC EC 1.05): 11x11-byte table with a protected Custom ceiling.</summary>
     public static NativeFanTableLayout Emira { get; } = new(
         layoutId: "PH16-73-ZPC",
@@ -394,7 +420,7 @@ public sealed record NativeFanTableLayout
             Notes = "Stage 11 structural thresholds remain protected; CPU/GPU RPM ceiling words (0x087F..0x0882) may be overridden in Firmware Custom; Software Hybrid and Max retain factory ceilings."
         });
 
-    public static IReadOnlyList<NativeFanTableLayout> AllLayouts { get; } = [Neo16S, Macan, Compass, Emira];
+    public static IReadOnlyList<NativeFanTableLayout> AllLayouts { get; } = [Neo16S, Macan, Compass, Discovery, Emira];
 
     public static NativeFanTableLayout? TryGetForIdentity(FanReferenceIdentity? identity)
     {
@@ -406,6 +432,8 @@ public sealed record NativeFanTableLayout
             return Macan;
         if (CompassFanReference.Matches(identity))
             return Compass;
+        if (DiscoveryFanReference.Matches(identity))
+            return Discovery;
         if (ZpcFanReference.Matches(identity))
             return Emira;
         return null;

@@ -20,10 +20,6 @@ public sealed record FanHardwareCapabilities
         EcVersion = Phn1671EcVersion,
         MaxCpuRpm = CompassFanReference.MaxDefensibleCpuRpm,
         MaxGpuRpm = CompassFanReference.MaxDefensibleGpuRpm,
-        NativeCpuZeroRpm = true,
-        NativeGpuZeroRpm = true,
-        SoftwareCpuZeroRpm = true,
-        SoftwareGpuZeroRpm = true,
         FactoryCpuLeadInZero = true,
         BelowFactorySupported = true,
         AbsoluteRpmSupported = true,
@@ -48,10 +44,6 @@ public sealed record FanHardwareCapabilities
         MinContinuousGpuRpm = 1330,
         FactoryCpuLeadInZero = true,
         FactoryGpuLeadInZero = true,
-        NativeCpuZeroRpm = true,
-        NativeGpuZeroRpm = true,
-        SoftwareCpuZeroRpm = true,
-        SoftwareGpuZeroRpm = true,
         BelowFactorySupported = true,
         AbsoluteRpmSupported = true,
         HybridAbsoluteSoftwareSupported = true,
@@ -78,10 +70,6 @@ public sealed record FanHardwareCapabilities
         MaxGpuRpm = 6150,
         FactoryCpuLeadInZero = true,
         FactoryGpuLeadInZero = true,
-        NativeCpuZeroRpm = true,
-        NativeGpuZeroRpm = true,
-        SoftwareCpuZeroRpm = true,
-        SoftwareGpuZeroRpm = true,
         BelowFactorySupported = true,
         AbsoluteRpmSupported = true,
         HybridAbsoluteSoftwareSupported = true,
@@ -102,15 +90,26 @@ public sealed record FanHardwareCapabilities
         MaxGpuRpm = ZpcFanReference.VerifiedTerminalGpuRpm,
         FactoryCpuLeadInZero = true,
         FactoryGpuLeadInZero = true,
-        NativeCpuZeroRpm = true,
-        NativeGpuZeroRpm = true,
-        SoftwareCpuZeroRpm = true,
-        SoftwareGpuZeroRpm = true,
         BelowFactorySupported = true,
         AbsoluteRpmSupported = true,
         NativeTableSoftwareSupported = true,
         FirmwareTableSupported = true,
         Notes = "Firmware-derived zero targets use the EC stop and restart paths. Cold restart and running minimum remain physically unverified."
+    };
+
+    public static FanHardwareCapabilities DiscoveryEc106 { get; } = new()
+    {
+        Model = "Predator PH16-71",
+        EcVersion = "1.06",
+        MaxCpuRpm = DiscoveryFanReference.MaxCpuRpm,
+        MaxGpuRpm = DiscoveryFanReference.MaxGpuRpm,
+        FactoryCpuLeadInZero = true,
+        FactoryGpuLeadInZero = true,
+        BelowFactorySupported = true,
+        AbsoluteRpmSupported = true,
+        NativeTableSoftwareSupported = true,
+        FirmwareTableSupported = true,
+        Notes = "Firmware-derived 12 x 10 native table with a common thermal stage and separate RPM words. Runtime factory match required; physical response and restoration not yet tested."
     };
 
     public string Model { get; init; } = "";
@@ -121,10 +120,12 @@ public sealed record FanHardwareCapabilities
     public int? MinContinuousGpuRpm { get; init; }
     public bool FactoryCpuLeadInZero { get; init; }
     public bool FactoryGpuLeadInZero { get; init; }
-    public bool NativeCpuZeroRpm { get; init; }
-    public bool NativeGpuZeroRpm { get; init; }
-    public bool SoftwareCpuZeroRpm { get; init; }
-    public bool SoftwareGpuZeroRpm { get; init; }
+    // Zero is a valid requested RPM on every absolute-RPM backend.
+    // These derived diagnostic properties describe command eligibility, not measured stop/restart.
+    public bool NativeCpuZeroRpm => AbsoluteRpmSupported && FirmwareTableSupported;
+    public bool NativeGpuZeroRpm => NativeCpuZeroRpm;
+    public bool SoftwareCpuZeroRpm => AbsoluteRpmSupported && (HybridAbsoluteSoftwareSupported || NativeTableSoftwareSupported);
+    public bool SoftwareGpuZeroRpm => SoftwareCpuZeroRpm;
     public int QualifiedNonZeroCpuFloorRpm { get; init; }
     public int QualifiedNonZeroGpuFloorRpm { get; init; }
     public bool ZeroRpmSupported => SoftwareCpuZeroRpm && SoftwareGpuZeroRpm;
@@ -147,12 +148,12 @@ public sealed record FanHardwareCapabilities
     public string Notes { get; init; } = "";
 
     /// <summary>
-    /// Complete custom-curve authority: absolute RPM, below-factory (incl. zero when supported),
-    /// and at least one programming path. Factory ladders are references only.
+    /// Complete custom-curve authority: absolute RPM with at least one programming path.
+    /// Below-factory and zero requests are permitted whenever absolute RPM control is available;
+    /// factory ladders remain references only.
     /// </summary>
     public bool HasCompleteCustomControlAuthority =>
         AbsoluteRpmSupported &&
-        BelowFactorySupported &&
         (FirmwareTableSupported || HybridAbsoluteSoftwareSupported || NativeTableSoftwareSupported);
 
     public FanControlAuthority ToAuthority() => FanControlAuthority.FromCapabilities(this);
@@ -168,6 +169,7 @@ public sealed record FanHardwareCapabilities
             return Phn1673Ec108;
         if (CompassFanReference.Matches(identity))
             return Phn1671Ec105;
+        if (DiscoveryFanReference.Matches(identity)) return DiscoveryEc106;
         return ZpcFanReference.Matches(identity) ? Ph1673Ec105 : null;
     }
 
@@ -176,18 +178,18 @@ public sealed record FanHardwareCapabilities
     public bool SupportsSoftwareZeroRpm(bool gpu) => gpu ? SoftwareGpuZeroRpm : SoftwareCpuZeroRpm;
     public int QualifiedNonZeroFloorRpm(bool gpu) => gpu ? QualifiedNonZeroGpuFloorRpm : QualifiedNonZeroCpuFloorRpm;
 
-    public int SelectableNativeMinRpm(bool gpu) =>
-        SupportsNativeZeroRpm(gpu) ? 0 : QualifiedNonZeroFloorRpm(gpu);
+    public int SelectableNativeMinRpm(bool gpu) => 0;
 
-    public int SelectableSoftwareMinRpm(bool gpu) =>
-        SupportsSoftwareZeroRpm(gpu) ? 0 : QualifiedNonZeroFloorRpm(gpu);
+    public int SelectableSoftwareMinRpm(bool gpu) => 0;
 
     public int SelectableMinRpm(bool gpu) => SelectableSoftwareMinRpm(gpu);
 
     public bool IsNativeTargetRpmQualified(int stage, int rpm, bool gpu) =>
         rpm == 0
-            ? SupportsNativeZeroRpm(gpu) || (stage == 0 && HasFactoryLeadInZero(gpu))
-            : rpm >= QualifiedNonZeroFloorRpm(gpu) && rpm <= SelectableMaxRpm(gpu);
+            // Zero is a valid request on every absolute-RPM backend; firmware may still refuse it thermally.
+            ? AbsoluteRpmSupported && (FirmwareTableSupported || HybridAbsoluteSoftwareSupported || NativeTableSoftwareSupported)
+            // Selectable range is 0..qualified max; research floors are informational only.
+            : rpm > 0 && rpm <= SelectableMaxRpm(gpu);
 
     public FanHardwareCapabilities ForFactoryTable(FactoryFanTable table)
     {

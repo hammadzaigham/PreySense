@@ -19,6 +19,8 @@ namespace PreySense.Frontend.Services
         private readonly WmiController _wmi;
         private readonly DirectEcFanBoostController _directEcFanBoost;
         private readonly ZpcFirmwareFanController _zpcFirmwareFans;
+        private readonly DiscoveryFirmwareFanController _discoveryFirmwareFans;
+        private PreySenseDriverBackend? _discoveryQualifiedBackend;
         private readonly BatteryPowerReader _batteryPowerReader = new();
         private readonly Lazy<CustomLightingEffectsEngine> _lightingEngine;
         private readonly Lazy<int?> _memorySpeed = new(ReadMemorySpeed);
@@ -53,6 +55,9 @@ namespace PreySense.Frontend.Services
             _zpcFirmwareFans = new ZpcFirmwareFanController(
                 () => PreySense.Core.Hardware.CpuDriverRuntime.Backend,
                 _wmi.GetSystemIdentity, _wmi.TryGetPowerProfileWmi, _wmi.BothFansReadBackAuto);
+            _discoveryFirmwareFans = new DiscoveryFirmwareFanController(
+                () => CpuDriverRuntime.Backend, _wmi.GetSystemIdentity,
+                _wmi.TryGetPowerProfileWmi, _wmi.BothFansReadBackAuto);
             _directEcFanBoost = new DirectEcFanBoostController(
                 () => PreySense.Core.Hardware.CpuDriverRuntime.Backend,
                 _wmi);
@@ -437,10 +442,15 @@ namespace PreySense.Frontend.Services
             }
         }
 
-        public bool IsNativeFanTableSupported => IsDirectEcBoostSupported || IsCompassNativeFanTableSupported || _wmi.ProbeNativeFanTableSupport();
+        public bool IsNativeFanTableSupported =>
+            DiscoveryFanReference.Matches(_wmi.GetSystemIdentity())
+                ? _discoveryQualifiedBackend is { IsInitialized: true } && ReferenceEquals(_discoveryQualifiedBackend, CpuDriverRuntime.InitializedBackend)
+                : IsDirectEcBoostSupported || IsCompassNativeFanTableSupported || _wmi.ProbeNativeFanTableSupport();
         public bool IsZpcFirmwareFanTableSupported => ZpcFanReference.Matches(_wmi.GetSystemIdentity());
         public bool CheckZpcSoftwareTableOwnership() => _zpcFirmwareFans.CheckSoftwareTableOwnership();
         public bool HasOwnedZpcFanTable => _zpcFirmwareFans.HasOwnedTable;
+        public bool HasOwnedDiscoveryFanTable => _discoveryFirmwareFans.HasOwnedTable;
+        public bool CheckDiscoverySoftwareTableOwnership() => _discoveryFirmwareFans.CheckOwnership();
 
         public bool TryReadNativeFanStage(out int stage)
         {
@@ -458,6 +468,8 @@ namespace PreySense.Frontend.Services
         public bool TryApplyNativeEcFanTable(byte wmiMode, ReadOnlySpan<byte> table132, out string detail)
         {
             var identity = _wmi.GetSystemIdentity();
+            if (DiscoveryFanReference.Matches(identity))
+                return _discoveryFirmwareFans.TryApply(wmiMode, table132, out detail);
             if (ZpcFanReference.Matches(identity))
                 return _zpcFirmwareFans.TryApply(wmiMode, table132.ToArray(), out detail);
             if (PreySense.Mode.CompassFanReference.Matches(identity))
@@ -488,6 +500,8 @@ namespace PreySense.Frontend.Services
         public bool TryRestoreNativeEcFactoryTable(byte wmiMode, int variantBit, out string detail)
         {
             var identity = _wmi.GetSystemIdentity();
+            if (DiscoveryFanReference.Matches(identity) || _discoveryFirmwareFans.HasOwnedTable)
+                return _discoveryFirmwareFans.TryRestore(out detail);
             if (ZpcFanReference.Matches(identity))
                 return _zpcFirmwareFans.TryRestore(out detail);
             if (PreySense.Mode.CompassFanReference.Matches(identity))
@@ -511,6 +525,13 @@ namespace PreySense.Frontend.Services
         {
             var identity = _wmi.GetSystemIdentity();
             var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
+            if (DiscoveryFanReference.Matches(identity))
+            {
+                bool ok = !_discoveryFirmwareFans.HasOwnedTable && TryGetPowerMode(out byte discoveryMode) &&
+                    _discoveryFirmwareFans.TryGetFactory(discoveryMode, out _);
+                detail = ok ? "Discovery factory table verified." : "Discovery factory table unverified.";
+                return ok;
+            }
             if (CompassFanReference.Matches(identity))
             {
                 detail = "Could not confirm the current Compass fan mode.";
@@ -540,6 +561,13 @@ namespace PreySense.Frontend.Services
                 return false;
 
             var identity = _wmi.GetSystemIdentity();
+            if (DiscoveryFanReference.Matches(identity))
+            {
+                bool ok = _discoveryFirmwareFans.TryGetFactory(wmiMode, out table);
+                if (ok) _discoveryQualifiedBackend = backend;
+                sourceDetail = ok ? "Coherent Discovery native factory/owned table." : "Discovery native table did not qualify.";
+                return ok;
+            }
             if (ZpcFanReference.Matches(identity))
                 return TryReadZpcFactoryCapture(wmiMode, backend, out table, out sourceDetail);
 
@@ -661,6 +689,18 @@ namespace PreySense.Frontend.Services
             var backend = PreySense.Core.Hardware.CpuDriverRuntime.Backend;
             if (backend is null || !backend.IsInitialized)
                 return false;
+            if (DiscoveryFanReference.Matches(_wmi.GetSystemIdentity()))
+            {
+                if (TryGetPowerMode(out byte mode) && _discoveryFirmwareFans.TryGetFactory(mode, out var factory) && factory is not null)
+                {
+                    variantBit = factory.VariantBit;
+                    _discoveryQualifiedBackend = backend;
+                    sourceDetail = $"Discovery factory-qualified cooling group {variantBit}.";
+                    return true;
+                }
+                sourceDetail = "Discovery factory qualification unavailable.";
+                return false;
+            }
             if (MacanFanReference.Matches(_wmi.GetSystemIdentity()))
                 return MacanFanReference.TryReadCoolingGroup(backend, out variantBit, out sourceDetail);
             if (!backend.TryReadIteEcXramByte(0x054E, out byte raw, out string detail))
