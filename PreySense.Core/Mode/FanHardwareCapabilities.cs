@@ -113,6 +113,25 @@ public sealed record FanHardwareCapabilities
         Notes = "Firmware-derived zero targets use the EC stop and restart paths. Cold restart and running minimum remain physically unverified."
     };
 
+    public static FanHardwareCapabilities DiscoveryEc106 { get; } = new()
+    {
+        Model = "Predator PH16-71",
+        EcVersion = "1.06",
+        MaxCpuRpm = DiscoveryFanReference.MaxCpuRpm,
+        MaxGpuRpm = DiscoveryFanReference.MaxGpuRpm,
+        FactoryCpuLeadInZero = true,
+        FactoryGpuLeadInZero = true,
+        NativeCpuZeroRpm = true,
+        NativeGpuZeroRpm = true,
+        SoftwareCpuZeroRpm = true,
+        SoftwareGpuZeroRpm = true,
+        BelowFactorySupported = true,
+        AbsoluteRpmSupported = true,
+        NativeTableSoftwareSupported = true,
+        FirmwareTableSupported = true,
+        Notes = "Firmware-derived 12 x 10 native table with a common thermal stage and separate RPM words. Runtime factory match required; physical response and restoration not yet tested."
+    };
+
     public string Model { get; init; } = "";
     public string EcVersion { get; init; } = "";
     public int MaxCpuRpm { get; init; }
@@ -168,6 +187,7 @@ public sealed record FanHardwareCapabilities
             return Phn1673Ec108;
         if (CompassFanReference.Matches(identity))
             return Phn1671Ec105;
+        if (DiscoveryFanReference.Matches(identity)) return DiscoveryEc106;
         return ZpcFanReference.Matches(identity) ? Ph1673Ec105 : null;
     }
 
