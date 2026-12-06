@@ -2365,6 +2365,42 @@ public static class PreySenseEcProbe
         }
     }
 
+    // Bounded reads of the ACPI-declared EC power fields and ERM4 profile window.
+    public static bool TryReadAcpiRange(ulong address, int length, out byte[] bytes, out string detail)
+    {
+        bytes = null;
+        detail = "Address not qualified";
+        if (!((length == 4 && (address == 0xFE800514UL || address == 0xFE708514UL)) ||
+              (length == 256 && (address == 0xFE800400UL || address == 0xFE708400UL)))) return false;
+        IntPtr h = CreateFileW("\\\\.\\PreySenseDriver", GENERIC_READ | GENERIC_WRITE, 0,
+            IntPtr.Zero, OPEN_EXISTING, 0, IntPtr.Zero);
+        if (h == IntPtr.Zero || h == new IntPtr(-1))
+        {
+            detail = "Driver open failed (Win32=" + Marshal.GetLastWin32Error() + ")";
+            return false;
+        }
+        try
+        {
+            byte[] data = new byte[length];
+            byte[] one = new byte[1];
+            for (int i = 0; i < length; i++)
+            {
+                int ret;
+                byte[] input = BitConverter.GetBytes(address + (ulong)i);
+                if (!DeviceIoControl(h, 0x80006498, input, input.Length, one, 1, out ret, IntPtr.Zero) || ret != 1)
+                {
+                    detail = "Physical read failed at offset " + i + " (Win32=" + Marshal.GetLastWin32Error() + ")";
+                    return false;
+                }
+                data[i] = one[0];
+            }
+            bytes = data;
+            detail = "Read-only ACPI memory capture";
+            return true;
+        }
+        finally { CloseHandle(h); }
+    }
+
     private static bool ReadXramByte(IntPtr h, ushort idxPort, ushort datPort, ushort addr, out byte val)
     {
         val = 0;
@@ -2438,6 +2474,56 @@ public static class PreySenseEcProbe
             detail = $_.Exception.Message
         }
     }
+}
+
+# Independent of EC2I availability: inspect only DSDT-confirmed, model-qualified regions.
+$CpuReport['acpiEcMemory'] = [ordered]@{ status = 'unavailable'; detail = 'No qualified ACPI capture' }
+if ($CpuReport.preySenseDriver.status -eq 'supported' -and ('PreySenseEcProbe' -as [type])) {
+    try {
+        $model = [string]$SystemInfo.computerSystem.model
+        $board = [string]$SystemInfo.baseBoard.product
+        $base = $null
+        if ($model -match '^(Predator\s+)?PHN16S-I51$' -and $board -eq 'FPACE_PTB') { $base = [uint64]4269802496 }
+        elseif ($model -match '^(Predator\s+)?PH16-71$' -and $board -eq 'Discovery_RTX') { $base = [uint64]4268786688 }
+        if ($null -ne $base) {
+            $confirmed = $false
+            foreach ($file in @(Get-ChildItem -LiteralPath $AcpiDir -Filter 'DSDT_*.bin' -File)) {
+                $hex = [BitConverter]::ToString([IO.File]::ReadAllBytes($file.FullName)).Replace('-', '')
+                $eram = [BitConverter]::ToString([BitConverter]::GetBytes([uint32]($base + 0x100))).Replace('-', '')
+                $erm4 = [BitConverter]::ToString([BitConverter]::GetBytes([uint32]$base)).Replace('-', '')
+                if ($hex.Contains('5B804552414D000C' + $eram + '0B0001') -and
+                    $hex.Contains('5B8045524D34000C' + $erm4 + '0B0001')) { $confirmed = $true; break }
+            }
+            if ($confirmed) {
+                $before = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingMiscSetting' -InputValue 0x000B
+                [byte[]]$power = $null; [byte[]]$power2 = $null; [byte[]]$erm = $null; [byte[]]$erm2 = $null
+                [string]$detail = ''; [string]$detail2 = ''; [string]$profileDetail = ''; [string]$profileDetail2 = ''
+                $powerOk = [PreySenseEcProbe]::TryReadAcpiRange(($base + 0x114), 4, [ref]$power, [ref]$detail)
+                $powerOk2 = [PreySenseEcProbe]::TryReadAcpiRange(($base + 0x114), 4, [ref]$power2, [ref]$detail2)
+                $ermOk = [PreySenseEcProbe]::TryReadAcpiRange($base, 256, [ref]$erm, [ref]$profileDetail)
+                $ermOk2 = [PreySenseEcProbe]::TryReadAcpiRange($base, 256, [ref]$erm2, [ref]$profileDetail2)
+                $after = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingMiscSetting' -InputValue 0x000B
+                $modeStable = $before.ok -and $after.ok -and (($before.outputU64 -shr 8) -band 0xFF) -eq (($after.outputU64 -shr 8) -band 0xFF)
+                $powerHex = if ($powerOk) { [BitConverter]::ToString($power) } else { $null }
+                $powerHex2 = if ($powerOk2) { [BitConverter]::ToString($power2) } else { $null }
+                $ermHex = if ($ermOk) { [BitConverter]::ToString($erm) } else { $null }
+                $ermHex2 = if ($ermOk2) { [BitConverter]::ToString($erm2) } else { $null }
+                $CpuReport['acpiEcMemory'] = [ordered]@{
+                    status = $(if ($powerOk -or $ermOk) { 'unverified' } else { 'unavailable' })
+                    detail = 'Static DSDT addresses confirmed; raw observations only'
+                    eramPl1Pl2Hex = $powerHex
+                    eramPl1Pl2SecondHex = $powerHex2
+                    eramPowerCoherent = ($modeStable -and $powerOk -and $powerOk2 -and $powerHex -eq $powerHex2)
+                    eramReadDetail = @($detail, $detail2)
+                    erm4Hex = $ermHex
+                    erm4SecondHex = $ermHex2
+                    erm4Coherent = ($modeStable -and $ermOk -and $ermOk2 -and $ermHex -eq $ermHex2)
+                    erm4ReadDetail = @($profileDetail, $profileDetail2)
+                    stableWmiMode = $(if ($modeStable) { '0x{0:X2}' -f (($before.outputU64 -shr 8) -band 0xFF) })
+                }
+            } else { $CpuReport.acpiEcMemory.detail = 'Expected static ERAM/ERM4 declarations were not found' }
+        }
+    } catch { $CpuReport.acpiEcMemory.detail = $_.Exception.Message }
 }
 
 Write-SafeJson -Data $HardwareJson -Path (Join-Path $ReportDir 'hardware.json')
