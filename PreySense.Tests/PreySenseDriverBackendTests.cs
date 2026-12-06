@@ -284,6 +284,26 @@ public class PreySenseDriverBackendTests
     }
 
     [TestMethod]
+    [DataRow(0xB0028086u, 0xFEDC8001u, 0x80000002u, true, 0x2FEDC0000UL)]
+    [DataRow(0xB0028086u, 0xFEDC8000u, 0x00000002u, false, 0UL)]
+    [DataRow(0xB0028086u, 0x00008001u, 0x80000000u, false, 0UL)]
+    [DataRow(0xB0021234u, 0xFEDC0001u, 0u, false, 0UL)]
+    [DataRow(0xB0FF8086u, 0xFEDC0001u, 0u, false, 0UL)]
+    public void MchbarDiscovery_PantherLakeB002UsesDocumentedAddressBits(
+        uint id, uint low, uint high, bool expected, ulong expectedAddress)
+    {
+        var ops = new MockDriverDeviceOps();
+        ops.PciRegisters[0] = id;
+        ops.PciRegisters[0x48UL << 32] = low;
+        ops.PciRegisters[0x4CUL << 32] = high;
+        using var backend = new PreySenseDriverBackend("PreySenseDriver", ops);
+        Assert.IsTrue(backend.Initialize(out var error), error);
+        Assert.AreEqual(expected, backend.TryReadMchbar(out ulong address));
+        Assert.AreEqual(expectedAddress, address);
+        Assert.IsFalse(ops.RecordedIoctls.Any(call => call.Code == PreySenseDriverBackend.IOCTL_PHYS_WRITE));
+    }
+
+    [TestMethod]
     public void Constructor_NormalizesDeviceAndServiceNames()
     {
         using var backend1 = new PreySenseDriverBackend("PreySenseDriver", new MockDriverDeviceOps());
