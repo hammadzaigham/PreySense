@@ -103,6 +103,37 @@ namespace PreySense.Frontend.ViewModels
             });
         }
 
+        public event EventHandler<PreySense.Battery.BatteryCalibrationEventOutcome>? BatteryCalibrationChanged;
+
+        private void OnBatteryCalibrationEventReceived(object? sender, PreySense.Battery.BatteryCalibrationEventOutcome outcome)
+        {
+            PreySense.Battery.BatteryCalibrationService.HandleCalibrationEvent(outcome, DateTimeOffset.UtcNow);
+            if (_disposed) return;
+            _dispatcher.BeginInvoke(() =>
+            {
+                if (!_disposed)
+                    BatteryCalibrationChanged?.Invoke(this, outcome);
+            });
+        }
+
+        private async Task ReconcileBatteryCalibrationOnStartupAsync()
+        {
+            try
+            {
+                bool persistedInProgress = false;
+                try { persistedInProgress = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent().Battery.CalibrationInProgress; }
+                catch { }
+
+                var reading = await Task.Run(() => _hw.ReadBatteryHealthControlStatus());
+                if (_disposed) return;
+                PreySense.Battery.BatteryCalibrationService.ReconcileFirmwareState(reading.State, persistedInProgress);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Log($"Battery calibration startup reconciliation skipped: {ex.Message}");
+            }
+        }
+
         private void ApplyPowerSourceTransition(PowerSourceKind source)
         {
             bool onAc = UpdatePowerSourceState(source);
@@ -139,9 +170,11 @@ namespace PreySense.Frontend.ViewModels
             _turboKeyWatcher = new TurboKeyWatcher();
             _turboKeyWatcher.TurboKeyPressed += OnTurboKeyPressed;
             _turboKeyWatcher.PowerSourceReceived += OnAcerPowerSourceReceived;
+            _turboKeyWatcher.BatteryCalibrationEventReceived += OnBatteryCalibrationEventReceived;
             if (_hw is not MockHardwareService)
             {
                 _turboKeyWatcher.Start();
+                _ = ReconcileBatteryCalibrationOnStartupAsync();
             }
             // Firmware changes illumination; mirror Fn steps into the editor and saved profile.
             _hidModeKeyWatcher = new HidModeKeyWatcher(HandleModeKeyPressed,
@@ -356,7 +389,9 @@ namespace PreySense.Frontend.ViewModels
             DisposeDisplaySettingsWatcher();
             _turboKeyWatcher.TurboKeyPressed -= OnTurboKeyPressed;
             _turboKeyWatcher.PowerSourceReceived -= OnAcerPowerSourceReceived;
+            _turboKeyWatcher.BatteryCalibrationEventReceived -= OnBatteryCalibrationEventReceived;
             _turboKeyWatcher.Dispose();
+            PreySense.Battery.BatteryCalibrationService.ReleaseSleepGuard();
             LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
             _hidModeKeyWatcher.Dispose();
             _lightingDebouncer.Dispose();

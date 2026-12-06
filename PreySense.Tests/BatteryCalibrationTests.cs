@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
@@ -235,5 +237,94 @@ public sealed class BatteryCalibrationTests
         Assert.IsTrue(await first);
         Assert.IsTrue(await second);
         Assert.AreEqual(1, maxConcurrent);
+    }
+
+    [TestMethod]
+    [DataRow((byte)0x0B, (byte)1, true, BatteryCalibrationEventOutcome.Succeeded)]
+    [DataRow((byte)0x0B, (byte)0, true, BatteryCalibrationEventOutcome.FailedOrInterrupted)]
+    [DataRow((byte)0x0B, (byte)2, false, default(BatteryCalibrationEventOutcome))]
+    [DataRow((byte)0x08, (byte)1, false, default(BatteryCalibrationEventOutcome))]
+    public void TryParseCalibrationEvent_DecodesAcerWmiEvent0x0B(
+        byte category,
+        byte subEventId,
+        bool expectedParsed,
+        BatteryCalibrationEventOutcome expectedOutcome)
+    {
+        bool parsed = BatteryCalibrationService.TryParseCalibrationEvent(category, subEventId, out var outcome);
+        Assert.AreEqual(expectedParsed, parsed);
+        if (expectedParsed)
+            Assert.AreEqual(expectedOutcome, outcome);
+    }
+
+    [TestMethod]
+    public void CalibrationLifecycle_HandlesSuccessFailureRestartCancellationAndSleepGuard()
+    {
+        var recordedFlags = new List<uint>();
+        var previousSetter = BatteryCalibrationService.ExecutionStateSetter;
+        BatteryCalibrationService.ExecutionStateSetter = flags => recordedFlags.Add(flags);
+        try
+        {
+            BatteryCalibrationService.ReleaseSleepGuard();
+            recordedFlags.Clear();
+
+            var cfg = new PreySenseConfig();
+            var completedAt = new DateTimeOffset(2026, 12, 6, 18, 0, 0, TimeSpan.Zero);
+
+            // Start -> CalibrationInProgress=true + ES_CONTINUOUS|ES_SYSTEM_REQUIRED|ES_DISPLAY_REQUIRED
+            BatteryCalibrationService.RecordCalibrationStarted(u => u(cfg));
+            Assert.IsTrue(cfg.Battery.CalibrationInProgress);
+            Assert.IsNull(cfg.Battery.LastCalibratedUtc);
+            Assert.IsTrue(BatteryCalibrationService.IsSleepGuardActive);
+            CollectionAssert.AreEqual(new[] { BatteryCalibrationService.CalibrationExecutionStateFlags }, recordedFlags);
+
+            // Restart while firmware still calibrating -> re-acquires sleep guard, preserves LastCalibratedUtc=null
+            BatteryCalibrationService.ReleaseSleepGuard();
+            recordedFlags.Clear();
+            BatteryCalibrationService.ReconcileFirmwareState(
+                BatteryHealthControlState.Calibration, cfg.Battery.CalibrationInProgress, u => u(cfg));
+            Assert.IsTrue(cfg.Battery.CalibrationInProgress);
+            Assert.IsNull(cfg.Battery.LastCalibratedUtc);
+            CollectionAssert.AreEqual(new[] { BatteryCalibrationService.CalibrationExecutionStateFlags }, recordedFlags);
+
+            // Active flag clears without 0x0B success event -> clears CalibrationInProgress, releases sleep guard, does NOT set LastCalibratedUtc
+            BatteryCalibrationService.ReconcileFirmwareState(
+                BatteryHealthControlState.Optimized, cfg.Battery.CalibrationInProgress, u => u(cfg));
+            Assert.IsFalse(cfg.Battery.CalibrationInProgress);
+            Assert.IsNull(cfg.Battery.LastCalibratedUtc);
+            Assert.IsFalse(BatteryCalibrationService.IsSleepGuardActive);
+            Assert.AreEqual(BatteryCalibrationService.RestoreExecutionStateFlags, recordedFlags[^1]);
+
+            // Failure event (0x0B, byte1=0) -> clears CalibrationInProgress, releases sleep guard, does NOT set LastCalibratedUtc
+            BatteryCalibrationService.RecordCalibrationStarted(u => u(cfg));
+            BatteryCalibrationService.HandleCalibrationEvent(
+                BatteryCalibrationEventOutcome.FailedOrInterrupted, completedAt, u => u(cfg));
+            Assert.IsFalse(cfg.Battery.CalibrationInProgress);
+            Assert.IsNull(cfg.Battery.LastCalibratedUtc);
+            Assert.IsFalse(BatteryCalibrationService.IsSleepGuardActive);
+
+            // Cancellation -> clears CalibrationInProgress, releases sleep guard, does NOT set LastCalibratedUtc
+            BatteryCalibrationService.RecordCalibrationStarted(u => u(cfg));
+            BatteryCalibrationService.HandleCalibrationCancelled(u => u(cfg));
+            Assert.IsFalse(cfg.Battery.CalibrationInProgress);
+            Assert.IsNull(cfg.Battery.LastCalibratedUtc);
+            Assert.IsFalse(BatteryCalibrationService.IsSleepGuardActive);
+
+            // Confirmed success event (0x0B, byte1=1) -> persists LastCalibratedUtc, clears CalibrationInProgress, releases sleep guard
+            BatteryCalibrationService.RecordCalibrationStarted(u => u(cfg));
+            BatteryCalibrationService.HandleCalibrationEvent(
+                BatteryCalibrationEventOutcome.Succeeded, completedAt, u => u(cfg));
+            Assert.IsFalse(cfg.Battery.CalibrationInProgress);
+            Assert.AreEqual(completedAt, cfg.Battery.LastCalibratedUtc);
+            Assert.IsFalse(BatteryCalibrationService.IsSleepGuardActive);
+            Assert.AreEqual("Dec 6, 2026", BatteryCalibrationService.FormatLastCalibrated(
+                cfg.Battery.LastCalibratedUtc, "Never", CultureInfo.GetCultureInfo("en-US")));
+            Assert.AreEqual("Never", BatteryCalibrationService.FormatLastCalibrated(
+                null, "Never", CultureInfo.GetCultureInfo("en-US")));
+        }
+        finally
+        {
+            BatteryCalibrationService.ReleaseSleepGuard();
+            BatteryCalibrationService.ExecutionStateSetter = previousSetter;
+        }
     }
 }

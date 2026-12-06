@@ -1,7 +1,17 @@
 using System;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using PreySense.Core.Configuration;
 using PreySense.Core.Services;
 
 namespace PreySense.Battery;
+
+/// <summary>Outcome reported by Acer WMI event <c>0x0B</c> (<c>byte1</c>).</summary>
+public enum BatteryCalibrationEventOutcome
+{
+    FailedOrInterrupted = 0,
+    Succeeded = 1
+}
 
 /// <summary>Firmware-reported state from <c>root\WMI:BatteryControl.GetBatteryHealthControlStatus</c>.</summary>
 public enum BatteryHealthControlState
@@ -61,6 +71,130 @@ public sealed record BatteryCalibrationStartResult(
 public static class BatteryCalibrationService
 {
     private static readonly object OperationGate = new();
+    private static int _sleepGuardActive;
+
+    private const uint EsContinuous = 0x80000000;
+    private const uint EsSystemRequired = 0x00000001;
+    private const uint EsDisplayRequired = 0x00000002;
+    internal const uint CalibrationExecutionStateFlags = EsContinuous | EsSystemRequired | EsDisplayRequired; // 0x80000003
+    internal const uint RestoreExecutionStateFlags = EsContinuous; // 0x80000000
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern uint SetThreadExecutionState(uint esFlags);
+
+    internal static Action<uint> ExecutionStateSetter { get; set; } = flags => SetThreadExecutionState(flags);
+
+    public static bool IsSleepGuardActive => System.Threading.Volatile.Read(ref _sleepGuardActive) == 1;
+
+    public static void AcquireSleepGuard()
+    {
+        if (System.Threading.Interlocked.Exchange(ref _sleepGuardActive, 1) == 0)
+            ExecutionStateSetter(CalibrationExecutionStateFlags);
+    }
+
+    public static void ReleaseSleepGuard()
+    {
+        if (System.Threading.Interlocked.Exchange(ref _sleepGuardActive, 0) == 1)
+            ExecutionStateSetter(RestoreExecutionStateFlags);
+    }
+
+    public static bool TryParseCalibrationEvent(
+        byte category,
+        byte subEventId,
+        out BatteryCalibrationEventOutcome outcome)
+    {
+        if (category == 0x0B && subEventId <= 1)
+        {
+            outcome = subEventId == 1
+                ? BatteryCalibrationEventOutcome.Succeeded
+                : BatteryCalibrationEventOutcome.FailedOrInterrupted;
+            return true;
+        }
+
+        outcome = default;
+        return false;
+    }
+
+    public static void RecordCalibrationStarted(
+        Action<Action<PreySenseConfig>>? updateConfig = null,
+        Action? acquireSleepGuard = null)
+    {
+        updateConfig ??= cfg => ConfigurationService.Instance.Update(cfg);
+        acquireSleepGuard ??= AcquireSleepGuard;
+        updateConfig(cfg => cfg.Battery.CalibrationInProgress = true);
+        acquireSleepGuard();
+    }
+
+    public static void HandleCalibrationEvent(
+        BatteryCalibrationEventOutcome outcome,
+        DateTimeOffset timestampUtc,
+        Action<Action<PreySenseConfig>>? updateConfig = null,
+        Action? releaseSleepGuard = null)
+    {
+        updateConfig ??= cfg => ConfigurationService.Instance.Update(cfg);
+        releaseSleepGuard ??= ReleaseSleepGuard;
+
+        ExecuteSerialized(() =>
+        {
+            updateConfig(cfg =>
+            {
+                cfg.Battery.CalibrationInProgress = false;
+                if (outcome == BatteryCalibrationEventOutcome.Succeeded)
+                    cfg.Battery.LastCalibratedUtc = timestampUtc;
+            });
+            releaseSleepGuard();
+            return true;
+        });
+    }
+
+    public static void HandleCalibrationCancelled(
+        Action<Action<PreySenseConfig>>? updateConfig = null,
+        Action? releaseSleepGuard = null)
+    {
+        updateConfig ??= cfg => ConfigurationService.Instance.Update(cfg);
+        releaseSleepGuard ??= ReleaseSleepGuard;
+        updateConfig(cfg => cfg.Battery.CalibrationInProgress = false);
+        releaseSleepGuard();
+    }
+
+    /// <summary>
+    /// Reconciles persisted <c>CalibrationInProgress</c> against live firmware state.
+    /// Clearing the active flag without a confirmed <c>0x0B (byte1=1)</c> event never updates <c>LastCalibratedUtc</c>.
+    /// </summary>
+    public static void ReconcileFirmwareState(
+        BatteryHealthControlState currentState,
+        bool persistedCalibrationInProgress,
+        Action<Action<PreySenseConfig>>? updateConfig = null,
+        Action? acquireSleepGuard = null,
+        Action? releaseSleepGuard = null)
+    {
+        updateConfig ??= cfg => ConfigurationService.Instance.Update(cfg);
+        acquireSleepGuard ??= AcquireSleepGuard;
+        releaseSleepGuard ??= ReleaseSleepGuard;
+
+        if (currentState == BatteryHealthControlState.Calibration)
+        {
+            if (!persistedCalibrationInProgress)
+                updateConfig(cfg => cfg.Battery.CalibrationInProgress = true);
+            acquireSleepGuard();
+            return;
+        }
+
+        if (persistedCalibrationInProgress &&
+            currentState is BatteryHealthControlState.Full or BatteryHealthControlState.Optimized or BatteryHealthControlState.Unsupported)
+        {
+            updateConfig(cfg => cfg.Battery.CalibrationInProgress = false);
+        }
+        releaseSleepGuard();
+    }
+
+    public static string FormatLastCalibrated(
+        DateTimeOffset? lastCalibratedUtc,
+        string neverText,
+        CultureInfo? culture = null) =>
+        lastCalibratedUtc is { } utc
+            ? utc.ToLocalTime().ToString("MMM d, yyyy", culture ?? CultureInfo.CurrentUICulture)
+            : neverText;
 
     /// <summary>
     /// Serializes battery charge-limit and calibration operations so concurrent calls cannot interleave.

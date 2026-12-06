@@ -57,35 +57,20 @@
                     </Border>
                     <Border x:Name="MaintenanceSection" Style="{StaticResource OriginalSectionPanelStyle}" Visibility="Collapsed">
                         <StackPanel>
-                            <DockPanel LastChildFill="True">
-                                <Border x:Name="CalibrationActiveBadge" DockPanel.Dock="Right"
-                                        Style="{StaticResource DashboardTelemetryPillStyle}" Visibility="Collapsed">
-                                    <TextBlock x:Name="CalibrationActiveBadgeText"
-                                               Style="{StaticResource TelemetryValueTextStyle}"
-                                               Foreground="{DynamicResource WarningTextBrush}"
-                                               Text="{loc:Translate Battery_Calibration_Badge_InProgress}"/>
-                                </Border>
-                                <TextBlock Text="{loc:Translate Battery_Calibration}" Style="{StaticResource OriginalSectionTitleStyle}"/>
-                            </DockPanel>
-                            <TextBlock x:Name="CalibrationDescriptionText"
-                                       Text="{loc:Translate Battery_Calibration_ShortDescription}"
-                                       Foreground="{DynamicResource TextSecondaryBrush}"
-                                       FontSize="{DynamicResource FontSizeCaption}"
-                                       TextWrapping="Wrap" Margin="0,2,0,0"/>
-                            <Grid x:Name="CalibrationStatusRow" Margin="0,8,0,0">
+                            <TextBlock Text="{loc:Translate Battery_Calibration}" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                            <Grid Margin="0,4,0,0">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="{loc:Translate Battery_Calibration_StatusLabel}"
+                                <TextBlock Text="{loc:Translate Battery_Calibration_LastCalibrated}"
                                            Foreground="{DynamicResource TextSecondaryBrush}"
                                            VerticalAlignment="Center"/>
-                                <Border x:Name="CalibrationStatusBadge" Grid.Column="1"
-                                        Style="{StaticResource DashboardTelemetryPillStyle}">
-                                    <TextBlock x:Name="CalibrationStatusBadgeText"
-                                               Style="{StaticResource TelemetryValueTextStyle}"
-                                               AutomationProperties.AutomationId="Battery.CalibrationStatusBadge"/>
-                                </Border>
+                                <TextBlock x:Name="LastCalibratedValueText" Grid.Column="1"
+                                           Margin="14,0,0,0"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center"
+                                           AutomationProperties.AutomationId="Battery.LastCalibrated"/>
                             </Grid>
                             <Button x:Name="StartCalibrationButton"
                                     Content="{loc:Translate Battery_Calibration_Start}"
@@ -108,10 +93,6 @@
                                     Visibility="Collapsed"
                                     Click="StopCalibration_Click"
                                     AutomationProperties.AutomationId="Battery.StopCalibration"/>
-                            <TextBlock x:Name="CalibrationStatusText"
-                                       Foreground="{DynamicResource TextMutedBrush}"
-                                       FontSize="{DynamicResource FontSizeCaption}"
-                                       TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"/>
                         </StackPanel>
                     </Border>
                     <TextBlock x:Name="Unavailable" Text="{loc:Translate Battery_Unavailable}"

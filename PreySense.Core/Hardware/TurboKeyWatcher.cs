@@ -45,6 +45,7 @@ namespace PreySense
         public event EventHandler<HotKeyEventArgs>? TurboKeyPressed;
         public event EventHandler<HotKeyEventArgs>? HotKeyReceived;
         public event EventHandler<PreySense.Core.Services.PowerSourceKind>? PowerSourceReceived;
+        public event EventHandler<PreySense.Battery.BatteryCalibrationEventOutcome>? BatteryCalibrationEventReceived;
 
         public TurboKeyWatcher() : this(Core.Hardware.HotkeyCoordinator.Shared) { }
 
@@ -223,6 +224,11 @@ namespace PreySense
                         AppLogger.Log($"TurboKey: ACPI power source event: {source}.");
                         PowerSourceReceived?.Invoke(this, source);
                     }
+                }
+                else if (PreySense.Battery.BatteryCalibrationService.TryParseCalibrationEvent(category, subEventId, out var calibrationOutcome))
+                {
+                    AppLogger.Log($"TurboKey: ACPI battery calibration event: {calibrationOutcome}.");
+                    BatteryCalibrationEventReceived?.Invoke(this, calibrationOutcome);
                 }
                 else if (IsPhysicalModeKey(category, subEventId, param))
                 {

@@ -1865,4 +1865,10 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Battery_Calibration_Badge_InProgress" xml:space="preserve">
     <value>En cours</value>
   </data>
+  <data name="Battery_Calibration_LastCalibrated" xml:space="preserve">
+    <value>Dernier étalonnage</value>
+  </data>
+  <data name="Battery_Calibration_Never" xml:space="preserve">
+    <value>Jamais</value>
+  </data>
 </root>

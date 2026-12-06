@@ -1861,4 +1861,10 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Battery_Calibration_Badge_InProgress" xml:space="preserve">
     <value>In progress</value>
   </data>
+  <data name="Battery_Calibration_LastCalibrated" xml:space="preserve">
+    <value>Last calibrated</value>
+  </data>
+  <data name="Battery_Calibration_Never" xml:space="preserve">
+    <value>Never</value>
+  </data>
 </root>

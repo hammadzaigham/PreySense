@@ -559,17 +559,25 @@ namespace PreySense.Frontend.Services
         public BatteryCalibrationStartResult StartBatteryCalibration(BatteryPowerReading? powerReading)
         {
             var initial = ReadBatteryHealthControlStatus();
-            return BatteryCalibrationService.TryStartCalibration(
+            var result = BatteryCalibrationService.TryStartCalibration(
                 ReadBatteryHealthControlStatus,
                 powerReading,
                 () => _wmi.SetBatteryCalibration(true),
                 isCalibrationWriteQualified: initial.IsCalibrationSupported);
+            if (result.Started)
+                BatteryCalibrationService.RecordCalibrationStarted();
+            return result;
         }
 
-        public BatteryCalibrationStartResult StopBatteryCalibration() =>
-            BatteryCalibrationService.TryStopCalibration(
+        public BatteryCalibrationStartResult StopBatteryCalibration()
+        {
+            var result = BatteryCalibrationService.TryStopCalibration(
                 ReadBatteryHealthControlStatus,
                 () => _wmi.SetBatteryCalibration(false));
+            if (result.Started)
+                BatteryCalibrationService.HandleCalibrationCancelled();
+            return result;
+        }
 
         public int? GetGpuMuxMode()
         {

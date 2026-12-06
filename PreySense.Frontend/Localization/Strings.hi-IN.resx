@@ -1865,4 +1865,10 @@
   <data name="Battery_Calibration_Badge_InProgress" xml:space="preserve">
     <value>प्रगति पर</value>
   </data>
+  <data name="Battery_Calibration_LastCalibrated" xml:space="preserve">
+    <value>अंतिम कैलिब्रेशन</value>
+  </data>
+  <data name="Battery_Calibration_Never" xml:space="preserve">
+    <value>कभी नहीं</value>
+  </data>
 </root>

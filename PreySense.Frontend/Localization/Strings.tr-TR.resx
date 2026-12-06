@@ -1865,4 +1865,10 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Battery_Calibration_Badge_InProgress" xml:space="preserve">
     <value>Devam ediyor</value>
   </data>
+  <data name="Battery_Calibration_LastCalibrated" xml:space="preserve">
+    <value>Son kalibrasyon</value>
+  </data>
+  <data name="Battery_Calibration_Never" xml:space="preserve">
+    <value>Hiç</value>
+  </data>
 </root>

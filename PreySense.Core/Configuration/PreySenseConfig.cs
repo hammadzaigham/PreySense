@@ -194,6 +194,12 @@ namespace PreySense.Core.Configuration
         /// <summary>80% battery charge limiter enabled.</summary>
         public bool ChargeLimitEnabled { get; set; } = true;
 
+        /// <summary>UTC timestamp of the last firmware-confirmed battery calibration completion (WMI event 0x0B, byte1=1).</summary>
+        public DateTimeOffset? LastCalibratedUtc { get; set; }
+
+        /// <summary>True while a PreySense-initiated battery calibration cycle is awaiting completion or cancellation.</summary>
+        public bool CalibrationInProgress { get; set; }
+
         public BatteryConfig Clone() => (BatteryConfig)MemberwiseClone();
     }
 

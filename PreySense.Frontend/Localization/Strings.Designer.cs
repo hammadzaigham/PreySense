@@ -87,6 +87,8 @@ public static class Strings
     public static string Battery_Calibration_ConfirmStop => Get(nameof(Battery_Calibration_ConfirmStop));
     public static string Battery_Calibration_Description => Get(nameof(Battery_Calibration_Description));
     public static string Battery_Calibration_InProgressDescription => Get(nameof(Battery_Calibration_InProgressDescription));
+    public static string Battery_Calibration_LastCalibrated => Get(nameof(Battery_Calibration_LastCalibrated));
+    public static string Battery_Calibration_Never => Get(nameof(Battery_Calibration_Never));
     public static string Battery_Calibration_ShortDescription => Get(nameof(Battery_Calibration_ShortDescription));
     public static string Battery_Calibration_Start => Get(nameof(Battery_Calibration_Start));
     public static string Battery_Calibration_State => Get(nameof(Battery_Calibration_State));
