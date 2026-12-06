@@ -298,7 +298,7 @@ public partial class WmiController : IDirectEcFanBoostWmiAdapter
 
         return _cachedSystemIdentity = new FanReferenceIdentity(model, bios, ec)
         {
-            BoardProduct = MacanFanReference.IsModel(model) ? AcerModel.BoardProduct : null
+            BoardProduct = MacanFanReference.IsModel(model) || DiscoveryFanReference.IsModel(model) ? AcerModel.BoardProduct : null
         };
     }
 
