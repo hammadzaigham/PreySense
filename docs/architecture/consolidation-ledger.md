@@ -39,7 +39,7 @@
 |---|---|---|---|
 | **#104 Panther Lake invalid ERAM power readings** (`1536.2 / 4096.2 W`) | High | **Implemented** | `31bbe41` (`EramPowerReadingStatus`, `5.0..500.0 W` bounds, raw bytes preserved in diagnostics; hardware writes still gated) |
 | **#108 Passive dGPU regression investigation** (`e66e997` startup probe vs `v3.3.5.3`) | High | **Investigated + Tests Added** | `8619f0e` (confirmed `e66e997` is one-shot startup probe, recurring paths passively gated; added `NvidiaGpuControl` seam + passive-dGPU mock tests; lifetimes untouched) |
-| **Tests & Docs consolidation + Production footprint** | Medium | **Implemented** | `a08c383`, `0d5f8c2` (`BatteryControlTests`, Schema 4 alignment, ERAM parity test, `[DoNotParallelize]` audit, `docs/architecture/production-footprint.md`) |
+| **Tests & Docs consolidation + Production footprint** | Medium | **Implemented** | `a08c383`, `0d5f8c2`, `2a21809` (`BatteryControlTests`, Schema 4 alignment, ERAM parity test, `[DoNotParallelize]` audit, `docs/architecture/production-footprint.md`; `FanWindowTelemetryTests` retains `[DoNotParallelize]` for `TelemetryCoordinator.ActiveDemand`) |
 | **Phase C — Capability-state consolidation** (`Available` / `Unavailable` / `TemporarilyInaccessible`) | Medium | Queued (after Phase B review) | Separate runtime availability, HW support, and write qualification |
 | **Phase D — Core / Probe shared hardware definitions** | Medium | Queued (after Phase B review) | Build-time generation, zero Probe runtime dependency |
 | **Phase G — Lighting capability descriptors** | Medium | Queued (after Phase B review) | Remove `Leds.Count` / `Name.Contains("logo")` VM heuristics |

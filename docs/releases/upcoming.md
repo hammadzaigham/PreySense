@@ -13,15 +13,18 @@
 - Continue model-specific community validation using the existing diagnostic packages. Keep unverified write capabilities gated.
 - Use the verified local release workflow and keep screenshots and documentation current.
 
-## Architecture backlog (after PR #109 / #110)
+## Architecture consolidation status (after PR #109 / #110)
 
-Deferred until current hardware PR integration and Probe 1.3.1 publication finish. Goal: model-specific hardware differences only—not model-specific product policy.
+Goal: model-specific hardware differences only—not model-specific product policy.
 
-1. Finish redundant fan-capability policy removal (research measurements out of production objects; lead-in zero from factory tables).
-2. Centralize native fan hardware-profile registration so a new laptop is mostly a profile, not ViewModel/UI edits.
-3. Unify native fan table transaction machinery (snapshot / ownership / restore) across Neo16S, Compass, ZPC and Discovery encodings.
-4. Collapse runtime capability states to available / unavailable / temporarily inaccessible; keep research qualification in docs.
-5. Share build-time hardware definitions between PreySense and the Probe without a runtime dependency.
-6. Audit ACTP, ERAM discovery, lighting and hotkeys for the same capability-first pattern (NBFC-Linux / Linuwu-Sense / CapFrameX as research references; check licenses before any source reuse).
+1. **Completed (Phase B + #104 / #108 / Tests & Docs):**
+   - Centralized native fan hardware-profile registration (`FanHardwareProfile` / `FanHardwareProfileRegistry`), unified `IFanHardwareAdapter` / `FanControlCoordinator` transaction & restoration machinery, and thin per-family adapters (`Neo16SMacanFanAdapter`, `CompassFanAdapter`, `ZpcFanAdapter`, `DiscoveryFanAdapter`) with all unverified write/restoration gates preserved.
+   - Enforced universal 0-RPM and coupled CPU/GPU fan policy; removed redundant 0-RPM capability distinctions, research-only measurements from production capability objects, and WMI fan-percentage fallback.
+   - Guarded Panther Lake (`FPACE_PTB`) out-of-range ERAM power readings (`1536.2 / 4096.2 W`, #104), verified `#108` passive dGPU gating with regression tests, and documented production executable footprint (`docs/architecture/production-footprint.md`).
+2. **Queued / In Progress:**
+   - Collapse runtime capability states to `Available` / `Unavailable` / `TemporarilyInaccessible` while keeping write-qualification in hardware profiles/evidence.
+   - Share build-time hardware definitions between PreySense and PreySense Probe without a runtime dependency.
+   - Align ACTP, ERAM discovery, Lighting, and Hotkeys on the capability-first pattern (NBFC-Linux / Linuwu-Sense / CapFrameX as research references; check licenses before any source reuse).
+   - Continue physical validation for `#94` (`PH16-73`), `#104` (`PHN16S-I51`), `#106` (`PH16-71`), `#108`, and `#111`.
 
 For existing research, use [engineering references](../engineering-references.md), [fan maximum evidence](../fan-maximum-evidence.md), [telemetry provider benchmarks](../telemetry-provider-benchmarks-elevated.md) and [diagnostic distribution](../diagnostic-distribution.md). Historical investigations are evidence, not an active task queue.

@@ -57,6 +57,8 @@ No laptop-model or BIOS-version name check is required. Tuning still needs:
 - A catalogued Intel host bridge / MCHBAR layout (`IntelMchbarLayouts`; includes Raptor/Arrow/Panther IDs such as `A702`, `7D1C`, `4637`, `463B`, `B002`)
 - Either live ERM4 discovery (`OperationRegion(ERM4)` / `"Predator"` signature at known bases such as `0xFE800400` / `0xFE708400`) **or** Acer mode switching plus readable MCHBAR package limits for CPU-only factory capture
 
+EC ERAM requested PL1/PL2 diagnostics (`EcDiagnosticsReader`) validate `5.0..500.0 W` bounds (`EramPowerReadingStatus.OutOfRange` preserves raw 16-bit words without treating values such as `1536.2 / 4096.2 W` on unverified Panther Lake `FPACE_PTB` layouts as valid power measurements). No speculative EC writes are performed on unverified platforms.
+
 CPU tuning works without ERM4. ERM4 provides per-mode GPU wattage baselines when present, while a supported NVIDIA adapter enables the GPU power limit independently of ERM4.
 
 GPU thermal-trip editing and injected ACPI controls are removed. Temperature telemetry and NVIDIA thermal-throttle reporting are unchanged.
