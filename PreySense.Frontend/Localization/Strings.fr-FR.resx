@@ -1822,5 +1822,19 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Battery_Calibration_Confirm" xml:space="preserve">
     <value>Le calibrage peut nécessiter un cycle prolongé de charge et de décharge. Enregistrez votre travail et laissez le secteur branché.</value>
+  <data name="Forest" xml:space="preserve">
+    <value>Forêt</value>
+  </data>
+  <data name="Obsidian" xml:space="preserve">
+    <value>Obsidienne</value>
+  </data>
+  <data name="Paper" xml:space="preserve">
+    <value>Papier</value>
+  </data>
+  <data name="OledBlack" xml:space="preserve">
+    <value>Noir OLED</value>
+  </data>
+  <data name="Ember" xml:space="preserve">
+    <value>Braise</value>
   </data>
 </root>

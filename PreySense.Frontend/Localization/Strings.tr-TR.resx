@@ -1822,5 +1822,19 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   </data>
   <data name="Battery_Calibration_Confirm" xml:space="preserve">
     <value>Pil kalibrasyonu uzun bir şarj ve deşarj döngüsü gerektirebilir. Çalışmanızı kaydedin ve AC gücünü bağlı tutun.</value>
+  <data name="Forest" xml:space="preserve">
+    <value>Orman</value>
+  </data>
+  <data name="Obsidian" xml:space="preserve">
+    <value>Obsidyen</value>
+  </data>
+  <data name="Paper" xml:space="preserve">
+    <value>Kağıt</value>
+  </data>
+  <data name="OledBlack" xml:space="preserve">
+    <value>OLED Siyah</value>
+  </data>
+  <data name="Ember" xml:space="preserve">
+    <value>Kor</value>
   </data>
 </root>

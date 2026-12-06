@@ -1822,5 +1822,19 @@
   </data>
   <data name="Battery_Calibration_Confirm" xml:space="preserve">
     <value>电池校准可能需要较长时间的充放电周期。请保存您的工作并保持连接交流电源。</value>
+  <data name="Forest" xml:space="preserve">
+    <value>森林</value>
+  </data>
+  <data name="Obsidian" xml:space="preserve">
+    <value>黑曜石</value>
+  </data>
+  <data name="Paper" xml:space="preserve">
+    <value>纸张</value>
+  </data>
+  <data name="OledBlack" xml:space="preserve">
+    <value>OLED 纯黑</value>
+  </data>
+  <data name="Ember" xml:space="preserve">
+    <value>余烬</value>
   </data>
 </root>

@@ -1822,5 +1822,19 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   </data>
   <data name="Battery_Calibration_Confirm" xml:space="preserve">
     <value>La calibración puede requerir un ciclo prolongado de carga y descarga. Guarde su trabajo y mantenga la alimentación de CA conectada.</value>
+  <data name="Forest" xml:space="preserve">
+    <value>Bosque</value>
+  </data>
+  <data name="Obsidian" xml:space="preserve">
+    <value>Obsidiana</value>
+  </data>
+  <data name="Paper" xml:space="preserve">
+    <value>Papel</value>
+  </data>
+  <data name="OledBlack" xml:space="preserve">
+    <value>Negro OLED</value>
+  </data>
+  <data name="Ember" xml:space="preserve">
+    <value>Brasa</value>
   </data>
 </root>

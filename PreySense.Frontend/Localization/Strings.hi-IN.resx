@@ -1822,5 +1822,19 @@
   </data>
   <data name="Battery_Calibration_Confirm" xml:space="preserve">
     <value>बैटरी कैलिब्रेशन में लंबा चार्ज/डिस्चार्ज चक्र शामिल हो सकता है। अपना कार्य सहेजें और AC पावर जुड़ा रखें।</value>
+  <data name="Forest" xml:space="preserve">
+    <value>फॉरेस्ट</value>
+  </data>
+  <data name="Obsidian" xml:space="preserve">
+    <value>ओब्सीडियन</value>
+  </data>
+  <data name="Paper" xml:space="preserve">
+    <value>पेपर</value>
+  </data>
+  <data name="OledBlack" xml:space="preserve">
+    <value>OLED ब्लैक</value>
+  </data>
+  <data name="Ember" xml:space="preserve">
+    <value>एम्बर</value>
   </data>
 </root>

@@ -106,7 +106,7 @@ namespace PreySense.Core.Configuration
     }
 
     [JsonConverter(typeof(ApplicationThemeJsonConverter))]
-    public enum ApplicationTheme { Dark, Light, Glass, Charcoal, Graphite, Midnight, Predator, Nord, Mocha }
+    public enum ApplicationTheme { Dark, Light, Glass, Charcoal, Graphite, Midnight, Predator, Nord, Mocha, OledBlack, Obsidian, Ember, Forest, Paper }
 
     public sealed class ApplicationThemeJsonConverter : JsonConverter<ApplicationTheme>
     {
