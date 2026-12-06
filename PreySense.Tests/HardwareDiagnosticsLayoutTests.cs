@@ -93,6 +93,39 @@ public sealed class HardwareDiagnosticsLayoutTests
                     Assert.AreEqual(5, factory.Items.Count);
                     var mismatch = Descendants<TextBox>(limits).First(value => value.Text == "45 W");
                     Assert.AreEqual(TextAlignment.Right, mismatch.TextAlignment);
+
+                    Assert.IsNull(window.FindName("TextLoading"));
+                    var statusText = (TextBlock)window.FindName("TextLastCollected");
+                    var refreshBtn = (Button)window.FindName("BtnRefresh");
+                    var diagScroll = (ScrollViewer)window.FindName("DiagnosticsScroll");
+
+                    double completedScrollTop = diagScroll.TranslatePoint(new Point(0, 0), root).Y;
+                    double completedRefreshLeft = refreshBtn.TranslatePoint(new Point(0, 0), root).X;
+                    Assert.IsTrue(refreshBtn.IsEnabled);
+                    Assert.StartsWith("Last collected:", statusText.Text);
+
+                    window.SetCollectionStatus(isCollecting: true);
+                    root.UpdateLayout();
+                    Assert.AreEqual(LocalizationService.Get("Collecting_Diagnostics"), statusText.Text);
+                    Assert.IsFalse(refreshBtn.IsEnabled);
+                    Assert.AreEqual(completedScrollTop, diagScroll.TranslatePoint(new Point(0, 0), root).Y, 0.5);
+                    Assert.AreEqual(completedRefreshLeft, refreshBtn.TranslatePoint(new Point(0, 0), root).X, 0.5);
+
+                    var narrow = new Size(360, 735);
+                    root.Measure(narrow);
+                    root.Arrange(new Rect(narrow));
+                    root.UpdateLayout();
+                    double narrowStatusRight = statusText.TranslatePoint(new Point(statusText.ActualWidth, 0), root).X;
+                    double narrowRefreshLeft = refreshBtn.TranslatePoint(new Point(0, 0), root).X;
+                    Assert.IsLessThanOrEqualTo(narrowRefreshLeft, narrowStatusRight);
+
+                    root.Measure(size);
+                    root.Arrange(new Rect(size));
+                    root.UpdateLayout();
+
+                    window.SetCollectionStatus(isCollecting: false, DateTimeOffset.UtcNow);
+                    Assert.IsTrue(refreshBtn.IsEnabled);
+                    Assert.StartsWith("Last collected:", statusText.Text);
                     Assert.AreEqual(FontWeights.SemiBold, mismatch.FontWeight);
                     Assert.AreEqual("Configured: 65 W", mismatch.ToolTip);
                     var activeMode = Descendants<TextBlock>(factory).Single(label => label.Text == "Balanced");

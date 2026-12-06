@@ -143,6 +143,8 @@
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="TextLastCollected"
                                    Grid.Column="0"
+                                   Margin="0,0,12,0"
+                                   TextTrimming="CharacterEllipsis"
                                    FontSize="{DynamicResource FontSizeCaption}"
                                    Foreground="{DynamicResource TextSecondaryBrush}"
                                    VerticalAlignment="Center"/>
@@ -159,13 +161,6 @@
                             </StackPanel>
                         </Button>
                     </Grid>
-
-                    <TextBlock x:Name="TextLoading"
-                               Text="{loc:Translate Collecting_Diagnostics}"
-                               FontSize="{DynamicResource FontSizeBody}"
-                               Foreground="{DynamicResource TextSecondaryBrush}"
-                               Margin="4,0,4,10"
-                               Visibility="Collapsed"/>
                 </StackPanel>
             </StackPanel>
 

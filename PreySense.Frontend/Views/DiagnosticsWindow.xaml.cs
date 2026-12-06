@@ -168,7 +168,7 @@ public partial class DiagnosticsWindow : Window
         _isCollecting = true;
         _refreshPending = false;
         BtnGenerateReport.IsEnabled = !_isGeneratingReport && _currentReport is not null;
-        TextLoading.Visibility = Visibility.Visible;
+        SetCollectionStatus(isCollecting: true);
 
         _loadCts?.Cancel();
         _loadCts?.Dispose();
@@ -201,7 +201,7 @@ public partial class DiagnosticsWindow : Window
             _isCollecting = false;
             if (IsLoaded)
             {
-                TextLoading.Visibility = Visibility.Collapsed;
+                SetCollectionStatus(isCollecting: false, _currentReport?.GeneratedAtUtc);
                 BtnGenerateReport.IsEnabled = !_isGeneratingReport;
                 if (_refreshPending)
                 {
@@ -212,8 +212,29 @@ public partial class DiagnosticsWindow : Window
         }
     }
 
-    private async void RefreshButton_Click(object sender, RoutedEventArgs e) =>
+    internal void SetCollectionStatus(bool isCollecting, DateTimeOffset? lastCollectedUtc = null)
+    {
+        BtnRefresh.IsEnabled = !isCollecting;
+        if (isCollecting)
+        {
+            TextLastCollected.Text = LocalizationService.Get("Collecting_Diagnostics");
+        }
+        else if (lastCollectedUtc is { } timestamp)
+        {
+            TextLastCollected.Text = LocalizationService.Format("Diag_LastCollected", timestamp.ToLocalTime());
+        }
+        else
+        {
+            TextLastCollected.Text = string.Empty;
+        }
+    }
+
+    private async void RefreshButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isCollecting)
+            return;
         await RefreshDiagnosticsAsync();
+    }
 
     private DiagnosticHardwareContext? BuildHardwareContext()
     {
