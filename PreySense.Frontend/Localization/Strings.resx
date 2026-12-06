@@ -1818,6 +1818,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Battery_Calibration_Confirm" xml:space="preserve">
     <value>Battery calibration may involve an extended charging and discharging cycle. Save your work and keep AC power connected as instructed by firmware.</value>
+  </data>
   <data name="Forest" xml:space="preserve">
     <value>Forest</value>
   </data>

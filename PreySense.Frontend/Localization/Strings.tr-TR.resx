@@ -1822,6 +1822,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   </data>
   <data name="Battery_Calibration_Confirm" xml:space="preserve">
     <value>Pil kalibrasyonu uzun bir şarj ve deşarj döngüsü gerektirebilir. Çalışmanızı kaydedin ve AC gücünü bağlı tutun.</value>
+  </data>
   <data name="Forest" xml:space="preserve">
     <value>Orman</value>
   </data>

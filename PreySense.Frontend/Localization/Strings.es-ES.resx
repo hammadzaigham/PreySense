@@ -1822,6 +1822,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   </data>
   <data name="Battery_Calibration_Confirm" xml:space="preserve">
     <value>La calibración puede requerir un ciclo prolongado de carga y descarga. Guarde su trabajo y mantenga la alimentación de CA conectada.</value>
+  </data>
   <data name="Forest" xml:space="preserve">
     <value>Bosque</value>
   </data>

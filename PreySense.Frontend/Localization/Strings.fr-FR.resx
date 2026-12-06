@@ -1822,6 +1822,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Battery_Calibration_Confirm" xml:space="preserve">
     <value>Le calibrage peut nécessiter un cycle prolongé de charge et de décharge. Enregistrez votre travail et laissez le secteur branché.</value>
+  </data>
   <data name="Forest" xml:space="preserve">
     <value>Forêt</value>
   </data>
