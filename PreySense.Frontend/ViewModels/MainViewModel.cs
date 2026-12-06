@@ -19,6 +19,7 @@ namespace PreySense.Frontend.ViewModels
     public partial class MainViewModel : ObservableObject, IDisposable
     {
         private readonly IHardwareService _hw;
+        internal IHardwareService HardwareService => _hw;
         private readonly Dispatcher _dispatcher;
         private readonly TurboKeyWatcher _turboKeyWatcher;
         private readonly HidModeKeyWatcher _hidModeKeyWatcher;

@@ -78,6 +78,19 @@ public static class Strings
     public static string Balanced => Get(nameof(Balanced));
     public static string Battery => Get(nameof(Battery));
     public static string Battery_AC => Get(nameof(Battery_AC));
+    public static string Battery_Calibration => Get(nameof(Battery_Calibration));
+    public static string Battery_Calibration_Completed => Get(nameof(Battery_Calibration_Completed));
+    public static string Battery_Calibration_Confirm => Get(nameof(Battery_Calibration_Confirm));
+    public static string Battery_Calibration_Description => Get(nameof(Battery_Calibration_Description));
+    public static string Battery_Calibration_Start => Get(nameof(Battery_Calibration_Start));
+    public static string Battery_Calibration_State => Get(nameof(Battery_Calibration_State));
+    public static string Battery_Calibration_State_Active => Get(nameof(Battery_Calibration_State_Active));
+    public static string Battery_Calibration_State_Full => Get(nameof(Battery_Calibration_State_Full));
+    public static string Battery_Calibration_State_Inaccessible => Get(nameof(Battery_Calibration_State_Inaccessible));
+    public static string Battery_Calibration_State_Optimized => Get(nameof(Battery_Calibration_State_Optimized));
+    public static string Battery_Calibration_State_Unknown => Get(nameof(Battery_Calibration_State_Unknown));
+    public static string Battery_Calibration_State_Unsupported => Get(nameof(Battery_Calibration_State_Unsupported));
+    public static string Battery_Calibration_WriteUnverified => Get(nameof(Battery_Calibration_WriteUnverified));
     public static string Battery_Charge => Get(nameof(Battery_Charge));
     public static string Battery_Charge_Limit => Get(nameof(Battery_Charge_Limit));
     public static string Battery_Charging => Get(nameof(Battery_Charging));
@@ -90,6 +103,7 @@ public static class Strings
     public static string Battery_Idle => Get(nameof(Battery_Idle));
     public static string Battery_Information => Get(nameof(Battery_Information));
     public static string Battery_Live_Information => Get(nameof(Battery_Live_Information));
+    public static string Battery_Maintenance => Get(nameof(Battery_Maintenance));
     public static string Battery_Manufacturer => Get(nameof(Battery_Manufacturer));
     public static string Battery_Model => Get(nameof(Battery_Model));
     public static string Battery_Power => Get(nameof(Battery_Power));

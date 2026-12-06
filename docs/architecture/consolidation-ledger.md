@@ -44,5 +44,6 @@
 | **Phase D — Core / Probe shared hardware definitions** | Medium | **Implemented** | `673d9609` (`HardwareDefinitions.json`, MSBuild codegen `GeneratedHardwareDefinitions.g.cs`, standalone `probe-definitions.json`, cross-language parity tests) |
 | **Phase G — Cross-subsystem simplification** (ERAM, ACTP, Lighting descriptors, Hotkeys) | Medium | **Implemented** | `886a7cd6` (`AcerEramRegion.TryResolveVerified`, `AdapterPowerLimitSliderHelper`, `LightingEditorKind`, `HotkeyCodeTable` + `HotkeyCoordinator`) |
 | **#111 Battery power, GPU mode, and 240/100 Hz reporting triage** | High | **Triaged (No HW defect)** | `02f23a70` (`docs/hardware/issue-111-triage.md`; #111 kept open pending battery evidence) |
+| **Native Acer Battery Calibration (`BatteryWindow` + Core)** | Medium | **Read-Only + Gated UI Implemented** | `GetBatteryHealthControlStatus` (`0`/`1`/`2`/unknown/inaccessible) + `BatteryCalibrationService` + `BatteryWindow` Maintenance section (`Start Calibration` gated pending setter verification) |
 | **Workstreams E & F — Test consolidation & Docs** | Medium | **Implemented** | `deaa04fd` (`[DoNotParallelize]` audit at 69 files; `upcoming.md`, `driver_tuning.md`, `diagnostic-distribution.md` updated) |
 | **#94 (`PH16-73`) & #106 (`PH16-71`) hardware validation** | Ongoing | Waiting physical evidence | Keep unverified writes gated |

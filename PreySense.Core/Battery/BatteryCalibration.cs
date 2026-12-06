@@ -1,0 +1,244 @@
+using System;
+using PreySense.Core.Services;
+
+namespace PreySense.Battery;
+
+/// <summary>Firmware-reported state from <c>root\WMI:BatteryControl.GetBatteryHealthControlStatus</c>.</summary>
+public enum BatteryHealthControlState
+{
+    Full = 0,
+    Optimized = 1,
+    Calibration = 2,
+    Unsupported = 3,
+    Unknown = 4,
+    TemporarilyInaccessible = 5
+}
+
+/// <summary>
+/// Separates WMI class presence, read capability, calibration write qualification,
+/// and runtime availability for Acer Battery Calibration.
+/// </summary>
+public sealed record BatteryCalibrationCapability(
+    bool HasBatteryControlWmiClass,
+    bool CanReadHealthControlStatus,
+    bool IsCalibrationWriteQualified,
+    RuntimeCapabilityState RuntimeState,
+    string Reason);
+
+/// <summary>Read-only firmware battery-control status snapshot.</summary>
+public sealed record BatteryHealthControlReading(
+    BatteryHealthControlState State,
+    byte? RawStatusByte,
+    ushort? ReturnCode,
+    bool IsWmiClassPresent,
+    string Detail);
+
+/// <summary>Result of a pre-flight check or calibration start attempt.</summary>
+public sealed record BatteryCalibrationPreflightResult(
+    bool CanStart,
+    string Reason);
+
+/// <summary>Result of a calibration start request.</summary>
+public sealed record BatteryCalibrationStartResult(
+    bool Started,
+    BatteryCalibrationCapability Capability,
+    BatteryHealthControlReading? Reading,
+    string Message);
+
+/// <summary>
+/// Dedicated Acer firmware Battery Calibration service.
+/// Keeps calibration isolated from <see cref="BatteryControl"/> charge-limit persistence
+/// and gates writes until firmware setter parameters and lifecycle are verified.
+/// </summary>
+public static class BatteryCalibrationService
+{
+    private static readonly object OperationGate = new();
+
+    /// <summary>
+    /// Serializes battery charge-limit and calibration operations so concurrent calls cannot interleave.
+    /// </summary>
+    internal static T ExecuteSerialized<T>(Func<T> action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        lock (OperationGate)
+            return action();
+    }
+
+    public static BatteryHealthControlReading DecodeHealthControlStatus(
+        object? uFunctionStatus,
+        object? uReturn,
+        object? returnValue,
+        bool isWmiClassPresent = true)
+    {
+        ushort? firmwareReturn = uReturn switch
+        {
+            ushort us => us,
+            byte b => b,
+            int i when i is >= 0 and <= ushort.MaxValue => (ushort)i,
+            uint ui when ui <= ushort.MaxValue => (ushort)ui,
+            _ => null
+        };
+
+        bool wmiAccepted = returnValue is null or true or (uint)0 or 0;
+        if (!wmiAccepted || (firmwareReturn is not null && firmwareReturn != 0))
+        {
+            return new(
+                BatteryHealthControlState.Unknown,
+                RawStatusByte: null,
+                ReturnCode: firmwareReturn,
+                IsWmiClassPresent: isWmiClassPresent,
+                Detail: $"GetBatteryHealthControlStatus returned uReturn={firmwareReturn?.ToString() ?? "null"}, ReturnValue={returnValue ?? "null"}.");
+        }
+
+        byte? statusByte = uFunctionStatus switch
+        {
+            byte[] bytes when bytes.Length > 0 => bytes[0],
+            ushort[] ushorts when ushorts.Length > 0 && ushorts[0] <= byte.MaxValue => (byte)ushorts[0],
+            byte b => b,
+            int i when i is >= 0 and <= byte.MaxValue => (byte)i,
+            _ => null
+        };
+
+        if (statusByte is null)
+        {
+            return new(
+                BatteryHealthControlState.Unknown,
+                RawStatusByte: null,
+                ReturnCode: firmwareReturn,
+                IsWmiClassPresent: isWmiClassPresent,
+                Detail: "GetBatteryHealthControlStatus returned no status byte.");
+        }
+
+        var state = statusByte.Value switch
+        {
+            0 => BatteryHealthControlState.Full,
+            1 => BatteryHealthControlState.Optimized,
+            2 => BatteryHealthControlState.Calibration,
+            _ => BatteryHealthControlState.Unknown
+        };
+
+        string detail = state switch
+        {
+            BatteryHealthControlState.Full => "Firmware reports Full (100%) mode.",
+            BatteryHealthControlState.Optimized => "Firmware reports Optimized (80%) charge-limit mode.",
+            BatteryHealthControlState.Calibration => "Firmware reports Battery Calibration mode active.",
+            _ => $"Firmware returned unrecognized BatteryControl status byte 0x{statusByte.Value:X2}."
+        };
+
+        return new(state, statusByte.Value, firmwareReturn, isWmiClassPresent, detail);
+    }
+
+    public static BatteryCalibrationCapability EvaluateCapability(
+        BatteryHealthControlReading reading,
+        bool isCalibrationWriteQualified = false)
+    {
+        ArgumentNullException.ThrowIfNull(reading);
+
+        if (!reading.IsWmiClassPresent || reading.State == BatteryHealthControlState.Unsupported)
+        {
+            return new(
+                HasBatteryControlWmiClass: false,
+                CanReadHealthControlStatus: false,
+                IsCalibrationWriteQualified: false,
+                RuntimeState: RuntimeCapabilityState.Unavailable,
+                Reason: reading.Detail);
+        }
+
+        if (reading.State == BatteryHealthControlState.TemporarilyInaccessible)
+        {
+            return new(
+                HasBatteryControlWmiClass: true,
+                CanReadHealthControlStatus: false,
+                IsCalibrationWriteQualified: false,
+                RuntimeState: RuntimeCapabilityState.TemporarilyInaccessible,
+                Reason: reading.Detail);
+        }
+
+        bool canRead = reading.State is BatteryHealthControlState.Full
+            or BatteryHealthControlState.Optimized
+            or BatteryHealthControlState.Calibration;
+
+        if (!isCalibrationWriteQualified)
+        {
+            return new(
+                HasBatteryControlWmiClass: true,
+                CanReadHealthControlStatus: canRead,
+                IsCalibrationWriteQualified: false,
+                RuntimeState: canRead ? RuntimeCapabilityState.Available : RuntimeCapabilityState.Unavailable,
+                Reason: "Calibration write is gated pending firmware SetBatteryHealthControl parameter and lifecycle verification.");
+        }
+
+        return new(
+            HasBatteryControlWmiClass: true,
+            CanReadHealthControlStatus: canRead,
+            IsCalibrationWriteQualified: true,
+            RuntimeState: canRead ? RuntimeCapabilityState.Available : RuntimeCapabilityState.TemporarilyInaccessible,
+            Reason: reading.Detail);
+    }
+
+    public static BatteryCalibrationPreflightResult EvaluatePreflight(
+        BatteryPowerReading? powerReading,
+        BatteryHealthControlReading? healthReading,
+        BatteryCalibrationCapability capability)
+    {
+        ArgumentNullException.ThrowIfNull(capability);
+
+        if (!capability.HasBatteryControlWmiClass)
+            return new(false, "BatteryControl WMI interface is not present on this system.");
+        if (capability.RuntimeState == RuntimeCapabilityState.TemporarilyInaccessible)
+            return new(false, "BatteryControl WMI interface is temporarily inaccessible.");
+        if (!capability.CanReadHealthControlStatus || healthReading is null)
+            return new(false, "Firmware battery-control state could not be read.");
+        if (healthReading.State == BatteryHealthControlState.Calibration)
+            return new(false, "Battery calibration is already active in firmware.");
+        if (!capability.IsCalibrationWriteQualified)
+            return new(false, capability.Reason);
+        if (powerReading is not { } power || power.IsUnsupported || !power.HasBattery)
+            return new(false, "No battery detected.");
+        if (!power.IsAcConnected)
+            return new(false, "Connect AC power before starting battery calibration.");
+
+        return new(true, "Pre-flight checks passed.");
+    }
+
+    /// <summary>
+    /// Detects whether firmware has exited Calibration mode since the previous snapshot.
+    /// Does not claim battery health improved when only the gauge state transitioned.
+    /// </summary>
+    public static bool HasExitedCalibration(
+        BatteryHealthControlState previousState,
+        BatteryHealthControlState currentState) =>
+        previousState == BatteryHealthControlState.Calibration &&
+        currentState is BatteryHealthControlState.Full or BatteryHealthControlState.Optimized;
+
+    /// <summary>
+    /// Attempts to start firmware battery calibration. Refuses unless write qualification and
+    /// pre-flight checks both pass; never mutates saved <c>Battery.ChargeLimitEnabled</c>.
+    /// </summary>
+    public static BatteryCalibrationStartResult TryStartCalibration(
+        Func<BatteryHealthControlReading> readStatus,
+        BatteryPowerReading? powerReading,
+        Func<bool>? invokeQualifiedCalibrationWrite = null,
+        bool isCalibrationWriteQualified = false)
+    {
+        ArgumentNullException.ThrowIfNull(readStatus);
+
+        return ExecuteSerialized<BatteryCalibrationStartResult>(() =>
+        {
+            var initial = readStatus();
+            var capability = EvaluateCapability(initial, isCalibrationWriteQualified);
+            var preflight = EvaluatePreflight(powerReading, initial, capability);
+            if (!preflight.CanStart)
+                return new(false, capability, initial, preflight.Reason);
+
+            if (invokeQualifiedCalibrationWrite is null || !invokeQualifiedCalibrationWrite())
+                return new(false, capability, initial, "Firmware rejected the battery calibration request.");
+
+            var confirmed = readStatus();
+            if (confirmed.State != BatteryHealthControlState.Calibration)
+                return new(false, capability, confirmed, "Firmware did not confirm entry into calibration mode.");
+
+            return new(true, capability, confirmed, "Firmware entered battery calibration mode.");
+        });
+    }
+}

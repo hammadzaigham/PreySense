@@ -1781,4 +1781,46 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Display_RestoreSkipped" xml:space="preserve"><value>Önceki yenileme hızı geri yüklenemedi.</value></data>
   <data name="Display_BuiltInDisplay" xml:space="preserve"><value>Yerleşik Ekran</value></data>
   <data name="Display_ExternalMonitor" xml:space="preserve"><value>Harici Monitör</value></data>
+  <data name="Battery_Calibration_State_Full" xml:space="preserve">
+    <value>Tam (%100)</value>
+  </data>
+  <data name="Battery_Calibration_Completed" xml:space="preserve">
+    <value>Aygıt yazılımı kalibrasyon modundan çıktı ve pil bilgileri yenilendi.</value>
+  </data>
+  <data name="Battery_Calibration_State_Active" xml:space="preserve">
+    <value>Kalibrasyon Modu</value>
+  </data>
+  <data name="Battery_Calibration_Description" xml:space="preserve">
+    <value>Aygıt yazılımı pil göstergesi tahminini yeniden kalibre eder. Aşınmış hücreleri onarmaz.</value>
+  </data>
+  <data name="Battery_Calibration" xml:space="preserve">
+    <value>Pil Kalibrasyonu</value>
+  </data>
+  <data name="Battery_Calibration_State" xml:space="preserve">
+    <value>Aygıt Yazılımı Durumu</value>
+  </data>
+  <data name="Battery_Calibration_State_Unsupported" xml:space="preserve">
+    <value>Desteklenmiyor</value>
+  </data>
+  <data name="Battery_Calibration_WriteUnverified" xml:space="preserve">
+    <value>Salt okunur: kalibrasyon başlatma, aygıt yazılımı yazma parametreleri doğrulanana kadar kapalıdır.</value>
+  </data>
+  <data name="Battery_Calibration_State_Optimized" xml:space="preserve">
+    <value>Optimize (%80)</value>
+  </data>
+  <data name="Battery_Calibration_State_Unknown" xml:space="preserve">
+    <value>Bilinmiyor</value>
+  </data>
+  <data name="Battery_Maintenance" xml:space="preserve">
+    <value>Pil Bakımı</value>
+  </data>
+  <data name="Battery_Calibration_Start" xml:space="preserve">
+    <value>Kalibrasyonu Başlat</value>
+  </data>
+  <data name="Battery_Calibration_State_Inaccessible" xml:space="preserve">
+    <value>Geçici Olarak Erişilemiyor</value>
+  </data>
+  <data name="Battery_Calibration_Confirm" xml:space="preserve">
+    <value>Pil kalibrasyonu uzun bir şarj ve deşarj döngüsü gerektirebilir. Çalışmanızı kaydedin ve AC gücünü bağlı tutun.</value>
+  </data>
 </root>

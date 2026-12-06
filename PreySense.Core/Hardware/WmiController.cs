@@ -4,6 +4,7 @@ using System.Management;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using PreySense;
+using PreySense.Battery;
 using PreySense.Core.Configuration;
 using PreySense.Core.Hardware;
 using PreySense.Core.Services;
@@ -828,6 +829,83 @@ namespace PreySense.Helpers
             if (!SendApgeCommand(AcerWmi.ApgeMethods.SetFunction, EncodeUsbChargingLevel(percent)).HasValue)
                 throw new InvalidOperationException("USB power-off charging: —.");
             AppLogger.Log($"USB power-off charging cutoff: {percent}%");
+        }
+
+        public BatteryHealthControlReading ReadBatteryHealthControlStatus()
+        {
+            lock (_lock)
+            {
+                try
+                {
+                    var obj = GetBatteryObject();
+                    if (obj == null)
+                    {
+                        return new(
+                            BatteryHealthControlState.Unsupported,
+                            RawStatusByte: null,
+                            ReturnCode: null,
+                            IsWmiClassPresent: false,
+                            Detail: "BatteryControl WMI class is not present.");
+                    }
+
+                    using var inParams = obj.GetMethodParameters(AcerWmi.BatteryMethods.GetHealthControlStatus);
+                    if (inParams is null)
+                    {
+                        return new(
+                            BatteryHealthControlState.Unsupported,
+                            RawStatusByte: null,
+                            ReturnCode: null,
+                            IsWmiClassPresent: true,
+                            Detail: "GetBatteryHealthControlStatus WMI method is unavailable.");
+                    }
+
+                    inParams["uBatteryNo"] = (byte)1;
+                    inParams["uFunctionMask"] = (byte)1;
+                    inParams["uReservedIn"] = new byte[] { 0, 0 };
+
+                    using var outParams = obj.InvokeMethod(AcerWmi.BatteryMethods.GetHealthControlStatus, inParams, null);
+                    if (outParams is null)
+                    {
+                        return new(
+                            BatteryHealthControlState.TemporarilyInaccessible,
+                            RawStatusByte: null,
+                            ReturnCode: null,
+                            IsWmiClassPresent: true,
+                            Detail: "GetBatteryHealthControlStatus returned no output.");
+                    }
+
+                    object? ReadOutput(string name) => outParams.Properties.Cast<PropertyData>()
+                        .FirstOrDefault(property => property.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Value;
+
+                    return BatteryCalibrationService.DecodeHealthControlStatus(
+                        ReadOutput("uFunctionStatus"),
+                        ReadOutput("uReturn"),
+                        ReadOutput("ReturnValue"),
+                        isWmiClassPresent: true);
+                }
+                catch (ManagementException ex) when (ex.ErrorCode is ManagementStatus.InvalidClass
+                    or ManagementStatus.NotFound
+                    or ManagementStatus.InvalidMethod
+                    or ManagementStatus.MethodNotImplemented)
+                {
+                    return new(
+                        BatteryHealthControlState.Unsupported,
+                        RawStatusByte: null,
+                        ReturnCode: null,
+                        IsWmiClassPresent: false,
+                        Detail: $"BatteryControl WMI query unsupported ({ex.ErrorCode}).");
+                }
+                catch (Exception ex) when (ex is ManagementException or System.Runtime.InteropServices.COMException or UnauthorizedAccessException)
+                {
+                    InvalidateCache();
+                    return new(
+                        BatteryHealthControlState.TemporarilyInaccessible,
+                        RawStatusByte: null,
+                        ReturnCode: null,
+                        IsWmiClassPresent: true,
+                        Detail: $"BatteryControl WMI query failed temporarily (0x{ex.HResult:X8}).");
+                }
+            }
         }
 
         public bool SetBatteryMode(int mode)

@@ -114,6 +114,34 @@ public class BatteryWindowTests
         }
     });
 
+    [TestMethod]
+    public void RenderMaintenance_ShowsFirmwareStateAndDisablesStartWhenWriteUnqualified() => RunWithResources(() =>
+    {
+        var window = new BatteryWindow();
+        try
+        {
+            var power = new BatteryPowerReading(
+                PowerWatts: 0.0, RateMilliwatts: 0, IsAcConnected: true, BatteryPercent: 78f,
+                State: BatteryPowerState.Idle, IsRelativeUnits: false,
+                IsUnsupported: false, HasBattery: true,
+                RemainingMwh: 60_000, VoltageMv: 15_400, RuntimeSeconds: null);
+            var health = new BatteryHealthControlReading(
+                BatteryHealthControlState.Optimized, 1, 0, IsWmiClassPresent: true, "Optimized");
+            var cap = BatteryCalibrationService.EvaluateCapability(health, isCalibrationWriteQualified: false);
+
+            window.Render(power, (30.0, 15_400, 0, [3_850, 3_850]), health, cap);
+
+            Assert.AreEqual(Visibility.Visible, window.MaintenanceSection.Visibility);
+            Assert.HasCount(1, window.CalibrationRows.Items);
+            Assert.IsFalse(window.StartCalibrationButton.IsEnabled);
+            Assert.AreEqual(Visibility.Visible, window.CalibrationStatusText.Visibility);
+        }
+        finally
+        {
+            window.Close();
+        }
+    });
+
     private static void CollectVisuals(DependencyObject root, Action<DependencyObject> visit)
     {
         visit(root);

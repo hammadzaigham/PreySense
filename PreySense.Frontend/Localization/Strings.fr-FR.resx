@@ -1781,4 +1781,46 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Display_RestoreSkipped" xml:space="preserve"><value>La fréquence de rafraîchissement précédente n’a pas pu être rétablie.</value></data>
   <data name="Display_BuiltInDisplay" xml:space="preserve"><value>Écran Intégré</value></data>
   <data name="Display_ExternalMonitor" xml:space="preserve"><value>Moniteur Externe</value></data>
+  <data name="Battery_Calibration_State_Full" xml:space="preserve">
+    <value>Complète (100%)</value>
+  </data>
+  <data name="Battery_Calibration_Completed" xml:space="preserve">
+    <value>Le microprogramme a quitté le mode calibrage et les détails de la batterie ont été actualisés.</value>
+  </data>
+  <data name="Battery_Calibration_State_Active" xml:space="preserve">
+    <value>Mode calibrage</value>
+  </data>
+  <data name="Battery_Calibration_Description" xml:space="preserve">
+    <value>Recalibre l&apos;estimation de la jauge du microprogramme. Ne répare pas les cellules usées.</value>
+  </data>
+  <data name="Battery_Calibration" xml:space="preserve">
+    <value>Calibrage de la batterie</value>
+  </data>
+  <data name="Battery_Calibration_State" xml:space="preserve">
+    <value>État du microprogramme</value>
+  </data>
+  <data name="Battery_Calibration_State_Unsupported" xml:space="preserve">
+    <value>Non pris en charge</value>
+  </data>
+  <data name="Battery_Calibration_WriteUnverified" xml:space="preserve">
+    <value>Lecture seule : le démarrage du calibrage est bloqué tant que les paramètres d&apos;écriture ne sont pas vérifiés.</value>
+  </data>
+  <data name="Battery_Calibration_State_Optimized" xml:space="preserve">
+    <value>Optimisée (80%)</value>
+  </data>
+  <data name="Battery_Calibration_State_Unknown" xml:space="preserve">
+    <value>Inconnu</value>
+  </data>
+  <data name="Battery_Maintenance" xml:space="preserve">
+    <value>Maintenance de la batterie</value>
+  </data>
+  <data name="Battery_Calibration_Start" xml:space="preserve">
+    <value>Démarrer le calibrage</value>
+  </data>
+  <data name="Battery_Calibration_State_Inaccessible" xml:space="preserve">
+    <value>Temporairement inaccessible</value>
+  </data>
+  <data name="Battery_Calibration_Confirm" xml:space="preserve">
+    <value>Le calibrage peut nécessiter un cycle prolongé de charge et de décharge. Enregistrez votre travail et laissez le secteur branché.</value>
+  </data>
 </root>

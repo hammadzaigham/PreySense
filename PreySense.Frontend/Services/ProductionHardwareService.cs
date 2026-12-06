@@ -547,6 +547,12 @@ namespace PreySense.Frontend.Services
             return BatteryControl.SetBatteryLimit(_wmi, limitMode);
         }
 
+        public BatteryHealthControlReading ReadBatteryHealthControlStatus() =>
+            _wmi.ReadBatteryHealthControlStatus();
+
+        public BatteryCalibrationCapability GetBatteryCalibrationCapability() =>
+            BatteryCalibrationService.EvaluateCapability(ReadBatteryHealthControlStatus(), isCalibrationWriteQualified: false);
+
         public int? GetGpuMuxMode()
         {
             return _wmi.GetGpuMuxModeWmi();

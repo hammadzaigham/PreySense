@@ -12,6 +12,10 @@ public partial class BatteryWindow : Window
     private CancellationTokenSource? _sampling;
     private BatteryDetails? _details;
     private bool _hasInitialRender;
+    private BatteryHealthControlState? _lastHealthControlState;
+    private BatteryPowerReading? _lastPowerReading;
+    private BatteryHealthControlReading? _lastHealthReading;
+    private BatteryCalibrationCapability? _lastCalibrationCapability;
     public sealed record Row(string Label, string Value);
 
     public BatteryWindow()
@@ -57,9 +61,10 @@ public partial class BatteryWindow : Window
             _details ??= await Task.Run(BatteryDetails.Read, token);
             var ec = await Task.Run(() => EcDiagnosticsReader.ReadBatteryDetails(
                 CpuDriverRuntime.Backend, AcerModel.ProductName), token);
+            var (healthReading, calibrationCap) = await Task.Run(ReadFirmwareCalibrationState, token);
             if (token.IsCancellationRequested)
                 return;
-            Render(TelemetryCoordinator.CurrentSnapshot.BatteryPower, ec);
+            Render(TelemetryCoordinator.CurrentSnapshot.BatteryPower, ec, healthReading, calibrationCap);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex)
@@ -82,9 +87,15 @@ public partial class BatteryWindow : Window
             {
                 var ec = await Task.Run(() => EcDiagnosticsReader.ReadBatteryDetails(
                     CpuDriverRuntime.Backend, AcerModel.ProductName), token);
+                var (healthReading, calibrationCap) = await Task.Run(ReadFirmwareCalibrationState, token);
                 if (token.IsCancellationRequested)
                     return;
-                Render(TelemetryCoordinator.CurrentSnapshot.BatteryPower, ec);
+                if (_lastHealthControlState is { } prev &&
+                    BatteryCalibrationService.HasExitedCalibration(prev, healthReading.State))
+                {
+                    _details = await Task.Run(BatteryDetails.Read, token);
+                }
+                Render(TelemetryCoordinator.CurrentSnapshot.BatteryPower, ec, healthReading, calibrationCap);
             } while (await timer.WaitForNextTickAsync(token));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -99,9 +110,34 @@ public partial class BatteryWindow : Window
         }
     }
 
-    internal void Render(BatteryPowerReading? battery,
-        (double? TemperatureC, int? VoltageMv, int? CurrentMa, IReadOnlyList<int> CellsMv) ec)
+    private (BatteryHealthControlReading Reading, BatteryCalibrationCapability Capability) ReadFirmwareCalibrationState()
     {
+        if (DataContext is MainViewModel vm)
+        {
+            var reading = vm.HardwareService.ReadBatteryHealthControlStatus();
+            var cap = vm.HardwareService.GetBatteryCalibrationCapability();
+            return (reading, cap);
+        }
+        var fallback = new BatteryHealthControlReading(
+            BatteryHealthControlState.Unsupported, null, null, false, "Hardware service unavailable.");
+        return (fallback, BatteryCalibrationService.EvaluateCapability(fallback, isCalibrationWriteQualified: false));
+    }
+
+    internal void Render(BatteryPowerReading? battery,
+        (double? TemperatureC, int? VoltageMv, int? CurrentMa, IReadOnlyList<int> CellsMv) ec) =>
+        Render(battery, ec, healthReading: null, calibrationCapability: null);
+
+    internal void Render(BatteryPowerReading? battery,
+        (double? TemperatureC, int? VoltageMv, int? CurrentMa, IReadOnlyList<int> CellsMv) ec,
+        BatteryHealthControlReading? healthReading,
+        BatteryCalibrationCapability? calibrationCapability)
+    {
+        _lastPowerReading = battery;
+        var prevHealthState = _lastHealthControlState;
+        if (healthReading is not null)
+            _lastHealthControlState = healthReading.State;
+        _lastHealthReading = healthReading;
+        _lastCalibrationCapability = calibrationCapability;
         var health = new List<Row>();
         var live = new List<Row>();
         var electrical = new List<Row>();
@@ -162,7 +198,96 @@ public partial class BatteryWindow : Window
         HealthSection.Visibility = health.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         LiveSection.Visibility = live.Count + electrical.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         InfoSection.Visibility = info.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        Unavailable.Visibility = health.Count + live.Count + electrical.Count + info.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        RenderMaintenance(battery, healthReading, calibrationCapability, prevHealthState);
+        Unavailable.Visibility = health.Count + live.Count + electrical.Count + info.Count == 0 &&
+            MaintenanceSection.Visibility != Visibility.Visible
+            ? Visibility.Visible : Visibility.Collapsed;
         _hasInitialRender = true;
+    }
+
+    private void RenderMaintenance(
+        BatteryPowerReading? battery,
+        BatteryHealthControlReading? healthReading,
+        BatteryCalibrationCapability? capability,
+        BatteryHealthControlState? previousState)
+    {
+        if (healthReading is null || capability is null)
+        {
+            MaintenanceSection.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var rows = new List<Row>
+        {
+            new(LocalizationService.Get("Battery_Calibration_State"), FormatHealthControlState(healthReading.State))
+        };
+        CalibrationRows.ItemsSource = rows;
+
+        var preflight = BatteryCalibrationService.EvaluatePreflight(battery, healthReading, capability);
+        StartCalibrationButton.IsEnabled = preflight.CanStart;
+
+        string statusText = string.Empty;
+        if (previousState is { } prev && BatteryCalibrationService.HasExitedCalibration(prev, healthReading.State))
+        {
+            statusText = LocalizationService.Get("Battery_Calibration_Completed");
+        }
+        else if (!capability.IsCalibrationWriteQualified)
+        {
+            statusText = LocalizationService.Get("Battery_Calibration_WriteUnverified");
+        }
+        else if (!preflight.CanStart)
+        {
+            statusText = preflight.Reason;
+        }
+
+        CalibrationStatusText.Text = statusText;
+        CalibrationStatusText.Visibility = string.IsNullOrWhiteSpace(statusText) ? Visibility.Collapsed : Visibility.Visible;
+        StartCalibrationButton.ToolTip = string.IsNullOrWhiteSpace(statusText) ? null : statusText;
+        MaintenanceSection.Visibility = Visibility.Visible;
+    }
+
+    private static string FormatHealthControlState(BatteryHealthControlState state) => state switch
+    {
+        BatteryHealthControlState.Full => LocalizationService.Get("Battery_Calibration_State_Full"),
+        BatteryHealthControlState.Optimized => LocalizationService.Get("Battery_Calibration_State_Optimized"),
+        BatteryHealthControlState.Calibration => LocalizationService.Get("Battery_Calibration_State_Active"),
+        BatteryHealthControlState.Unsupported => LocalizationService.Get("Battery_Calibration_State_Unsupported"),
+        BatteryHealthControlState.TemporarilyInaccessible => LocalizationService.Get("Battery_Calibration_State_Inaccessible"),
+        _ => LocalizationService.Get("Battery_Calibration_State_Unknown")
+    };
+
+    private async void StartCalibration_Click(object sender, RoutedEventArgs e)
+    {
+        if (_lastCalibrationCapability is null || !_lastCalibrationCapability.IsCalibrationWriteQualified)
+            return;
+
+        var preflight = BatteryCalibrationService.EvaluatePreflight(_lastPowerReading, _lastHealthReading, _lastCalibrationCapability);
+        if (!preflight.CanStart)
+        {
+            CalibrationStatusText.Text = preflight.Reason;
+            CalibrationStatusText.Visibility = Visibility.Visible;
+            return;
+        }
+
+        bool confirmed = new CustomModalDialog
+        {
+            Owner = this,
+            Title = LocalizationService.Get("Battery_Calibration"),
+            Message = LocalizationService.Get("Battery_Calibration_Confirm"),
+            ConfirmText = LocalizationService.Get("Battery_Calibration_Start"),
+            CancelText = LocalizationService.Get("Cancel"),
+            ShowCancelButton = true
+        }.ShowDialog() == true;
+        if (!confirmed)
+            return;
+
+        StartCalibrationButton.IsEnabled = false;
+        var result = await Task.Run(() => BatteryCalibrationService.TryStartCalibration(
+            () => ReadFirmwareCalibrationState().Reading,
+            _lastPowerReading,
+            invokeQualifiedCalibrationWrite: null,
+            isCalibrationWriteQualified: _lastCalibrationCapability.IsCalibrationWriteQualified));
+        CalibrationStatusText.Text = result.Message;
+        CalibrationStatusText.Visibility = Visibility.Visible;
     }
 }

@@ -55,6 +55,28 @@
                             <ItemsControl x:Name="InfoRows" ItemTemplate="{StaticResource BatteryRowTemplate}"/>
                         </StackPanel>
                     </Border>
+                    <Border x:Name="MaintenanceSection" Style="{StaticResource OriginalSectionPanelStyle}" Visibility="Collapsed">
+                        <StackPanel>
+                            <TextBlock Text="{loc:Translate Battery_Maintenance}" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                            <TextBlock Text="{loc:Translate Battery_Calibration_Description}"
+                                       Foreground="{DynamicResource TextSecondaryBrush}"
+                                       FontSize="{DynamicResource FontSizeCaption}"
+                                       TextWrapping="Wrap" Margin="0,0,0,6"/>
+                            <ItemsControl x:Name="CalibrationRows" ItemTemplate="{StaticResource BatteryRowTemplate}"/>
+                            <TextBlock x:Name="CalibrationStatusText"
+                                       Foreground="{DynamicResource TextMutedBrush}"
+                                       FontSize="{DynamicResource FontSizeCaption}"
+                                       TextWrapping="Wrap" Margin="0,6,0,8" Visibility="Collapsed"/>
+                            <Button x:Name="StartCalibrationButton"
+                                    Content="{loc:Translate Battery_Calibration_Start}"
+                                    Style="{DynamicResource WindowFooterButtonStyle}"
+                                    Height="{StaticResource StandardActionHeight}"
+                                    HorizontalAlignment="Stretch"
+                                    IsEnabled="False"
+                                    Click="StartCalibration_Click"
+                                    AutomationProperties.AutomationId="Battery.StartCalibration"/>
+                        </StackPanel>
+                    </Border>
                     <TextBlock x:Name="Unavailable" Text="{loc:Translate Battery_Unavailable}"
                                Foreground="{DynamicResource TextMutedBrush}" Visibility="Collapsed"/>
                 </StackPanel>

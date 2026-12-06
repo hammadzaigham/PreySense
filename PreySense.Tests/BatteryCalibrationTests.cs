@@ -1,0 +1,175 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Microsoft.VisualStudio.TestTools.UnitTesting;
+using PreySense.Battery;
+using PreySense.Core.Configuration;
+using PreySense.Core.Services;
+
+namespace PreySense.Tests;
+
+[TestClass]
+public sealed class BatteryCalibrationTests
+{
+    private static BatteryPowerReading MakeAcBatteryReading(bool acConnected = true, bool hasBattery = true) =>
+        new(
+            PowerWatts: 0.0,
+            RateMilliwatts: 0,
+            IsAcConnected: acConnected,
+            BatteryPercent: 78f,
+            State: BatteryPowerState.Idle,
+            IsRelativeUnits: false,
+            IsUnsupported: !hasBattery,
+            HasBattery: hasBattery,
+            RemainingMwh: 60_000,
+            VoltageMv: 15_400,
+            RuntimeSeconds: null);
+
+    [TestMethod]
+    [DataRow((byte)0, BatteryHealthControlState.Full, RuntimeCapabilityState.Available)]
+    [DataRow((byte)1, BatteryHealthControlState.Optimized, RuntimeCapabilityState.Available)]
+    [DataRow((byte)2, BatteryHealthControlState.Calibration, RuntimeCapabilityState.Available)]
+    [DataRow((byte)99, BatteryHealthControlState.Unknown, RuntimeCapabilityState.Unavailable)]
+    public void DecodeHealthControlStatus_MapsFirmwareBytesAccurately(
+        byte rawByte,
+        BatteryHealthControlState expectedState,
+        RuntimeCapabilityState expectedRuntimeState)
+    {
+        var reading = BatteryCalibrationService.DecodeHealthControlStatus(
+            new byte[] { rawByte, 0 }, (ushort)0, (uint)0, isWmiClassPresent: true);
+
+        Assert.AreEqual(expectedState, reading.State);
+        Assert.AreEqual(rawByte, reading.RawStatusByte);
+        Assert.AreEqual((ushort)0, reading.ReturnCode);
+
+        var cap = BatteryCalibrationService.EvaluateCapability(reading, isCalibrationWriteQualified: false);
+        Assert.IsTrue(cap.HasBatteryControlWmiClass);
+        Assert.IsFalse(cap.IsCalibrationWriteQualified);
+        Assert.AreEqual(expectedRuntimeState, cap.RuntimeState);
+    }
+
+    [TestMethod]
+    public void EvaluateCapability_SeparatesUnsupportedAndTemporarilyInaccessible()
+    {
+        var unsupported = new BatteryHealthControlReading(
+            BatteryHealthControlState.Unsupported, null, null, IsWmiClassPresent: false, "Missing BatteryControl");
+        var unsupportedCap = BatteryCalibrationService.EvaluateCapability(unsupported, isCalibrationWriteQualified: true);
+        Assert.IsFalse(unsupportedCap.HasBatteryControlWmiClass);
+        Assert.IsFalse(unsupportedCap.CanReadHealthControlStatus);
+        Assert.IsFalse(unsupportedCap.IsCalibrationWriteQualified);
+        Assert.AreEqual(RuntimeCapabilityState.Unavailable, unsupportedCap.RuntimeState);
+
+        var transient = new BatteryHealthControlReading(
+            BatteryHealthControlState.TemporarilyInaccessible, null, null, IsWmiClassPresent: true, "COM timeout");
+        var transientCap = BatteryCalibrationService.EvaluateCapability(transient, isCalibrationWriteQualified: true);
+        Assert.IsTrue(transientCap.HasBatteryControlWmiClass);
+        Assert.IsFalse(transientCap.CanReadHealthControlStatus);
+        Assert.IsFalse(transientCap.IsCalibrationWriteQualified);
+        Assert.AreEqual(RuntimeCapabilityState.TemporarilyInaccessible, transientCap.RuntimeState);
+    }
+
+    [TestMethod]
+    public void TryStartCalibration_RejectsUnqualifiedWritesAndDoesNotTouchConfig()
+    {
+        bool previousChargeLimit = ConfigurationService.Instance.GetCurrent().Battery.ChargeLimitEnabled;
+        int writeCalls = 0;
+
+        var result = BatteryCalibrationService.TryStartCalibration(
+            () => new BatteryHealthControlReading(BatteryHealthControlState.Optimized, 1, 0, true, "Optimized"),
+            MakeAcBatteryReading(acConnected: true, hasBattery: true),
+            invokeQualifiedCalibrationWrite: () => { writeCalls++; return true; },
+            isCalibrationWriteQualified: false);
+
+        Assert.IsFalse(result.Started);
+        Assert.AreEqual(0, writeCalls);
+        Assert.IsFalse(result.Capability.IsCalibrationWriteQualified);
+        Assert.AreEqual(previousChargeLimit, ConfigurationService.Instance.GetCurrent().Battery.ChargeLimitEnabled);
+    }
+
+    [TestMethod]
+    public void TryStartCalibration_HandlesPreflightAcceptedRejectedAndDuplicateStarts()
+    {
+        // Duplicate start prevented when firmware already reports Calibration
+        int writeCalls = 0;
+        var alreadyRunning = BatteryCalibrationService.TryStartCalibration(
+            () => new BatteryHealthControlReading(BatteryHealthControlState.Calibration, 2, 0, true, "Active"),
+            MakeAcBatteryReading(),
+            () => { writeCalls++; return true; },
+            isCalibrationWriteQualified: true);
+        Assert.IsFalse(alreadyRunning.Started);
+        Assert.AreEqual(0, writeCalls);
+
+        // On battery -> rejected before write
+        var onBattery = BatteryCalibrationService.TryStartCalibration(
+            () => new BatteryHealthControlReading(BatteryHealthControlState.Full, 0, 0, true, "Full"),
+            MakeAcBatteryReading(acConnected: false),
+            () => { writeCalls++; return true; },
+            isCalibrationWriteQualified: true);
+        Assert.IsFalse(onBattery.Started);
+        Assert.AreEqual(0, writeCalls);
+
+        // Firmware rejects write
+        var rejected = BatteryCalibrationService.TryStartCalibration(
+            () => new BatteryHealthControlReading(BatteryHealthControlState.Full, 0, 0, true, "Full"),
+            MakeAcBatteryReading(),
+            () => false,
+            isCalibrationWriteQualified: true);
+        Assert.IsFalse(rejected.Started);
+
+        // Firmware accepts and confirms state 2
+        int readStep = 0;
+        var accepted = BatteryCalibrationService.TryStartCalibration(
+            () => (readStep++) == 0
+                ? new BatteryHealthControlReading(BatteryHealthControlState.Optimized, 1, 0, true, "Optimized")
+                : new BatteryHealthControlReading(BatteryHealthControlState.Calibration, 2, 0, true, "Calibration"),
+            MakeAcBatteryReading(),
+            () => true,
+            isCalibrationWriteQualified: true);
+        Assert.IsTrue(accepted.Started);
+        Assert.AreEqual(BatteryHealthControlState.Calibration, accepted.Reading?.State);
+    }
+
+    [TestMethod]
+    public void HasExitedCalibration_DetectsFirmwareCompletionTransitions()
+    {
+        Assert.IsTrue(BatteryCalibrationService.HasExitedCalibration(BatteryHealthControlState.Calibration, BatteryHealthControlState.Full));
+        Assert.IsTrue(BatteryCalibrationService.HasExitedCalibration(BatteryHealthControlState.Calibration, BatteryHealthControlState.Optimized));
+        Assert.IsFalse(BatteryCalibrationService.HasExitedCalibration(BatteryHealthControlState.Calibration, BatteryHealthControlState.Calibration));
+        Assert.IsFalse(BatteryCalibrationService.HasExitedCalibration(BatteryHealthControlState.Optimized, BatteryHealthControlState.Full));
+    }
+
+    [TestMethod]
+    public async Task ExecuteSerialized_PreventsConcurrentBatteryOperations()
+    {
+        using var entered = new ManualResetEventSlim(false);
+        using var release = new ManualResetEventSlim(false);
+        int active = 0;
+        int maxConcurrent = 0;
+
+        var first = Task.Run(() => BatteryCalibrationService.ExecuteSerialized(() =>
+        {
+            int now = Interlocked.Increment(ref active);
+            maxConcurrent = Math.Max(maxConcurrent, now);
+            entered.Set();
+            release.Wait(TimeSpan.FromSeconds(5));
+            Interlocked.Decrement(ref active);
+            return true;
+        }));
+
+        Assert.IsTrue(entered.Wait(TimeSpan.FromSeconds(5)));
+        var second = Task.Run(() => BatteryCalibrationService.ExecuteSerialized(() =>
+        {
+            int now = Interlocked.Increment(ref active);
+            maxConcurrent = Math.Max(maxConcurrent, now);
+            Interlocked.Decrement(ref active);
+            return true;
+        }));
+
+        await Task.Delay(50);
+        Assert.IsFalse(second.IsCompleted);
+        release.Set();
+        Assert.IsTrue(await first);
+        Assert.IsTrue(await second);
+        Assert.AreEqual(1, maxConcurrent);
+    }
+}

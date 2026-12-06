@@ -1781,4 +1781,46 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Display_RestoreSkipped" xml:space="preserve"><value>No se pudo restaurar la frecuencia de actualización anterior.</value></data>
   <data name="Display_BuiltInDisplay" xml:space="preserve"><value>Pantalla Integrada</value></data>
   <data name="Display_ExternalMonitor" xml:space="preserve"><value>Monitor Externo</value></data>
+  <data name="Battery_Calibration_State_Full" xml:space="preserve">
+    <value>Completa (100%)</value>
+  </data>
+  <data name="Battery_Calibration_Completed" xml:space="preserve">
+    <value>El firmware salió del modo de calibración y se actualizaron los datos de la batería.</value>
+  </data>
+  <data name="Battery_Calibration_State_Active" xml:space="preserve">
+    <value>Modo de calibración</value>
+  </data>
+  <data name="Battery_Calibration_Description" xml:space="preserve">
+    <value>Recalibra la estimación del medidor de firmware. No repara celdas desgastadas ni restaura capacidad.</value>
+  </data>
+  <data name="Battery_Calibration" xml:space="preserve">
+    <value>Calibración de batería</value>
+  </data>
+  <data name="Battery_Calibration_State" xml:space="preserve">
+    <value>Estado del firmware</value>
+  </data>
+  <data name="Battery_Calibration_State_Unsupported" xml:space="preserve">
+    <value>No compatible</value>
+  </data>
+  <data name="Battery_Calibration_WriteUnverified" xml:space="preserve">
+    <value>Solo lectura: el inicio de la calibración está bloqueado hasta verificar los parámetros de escritura del firmware.</value>
+  </data>
+  <data name="Battery_Calibration_State_Optimized" xml:space="preserve">
+    <value>Optimizada (80%)</value>
+  </data>
+  <data name="Battery_Calibration_State_Unknown" xml:space="preserve">
+    <value>Desconocido</value>
+  </data>
+  <data name="Battery_Maintenance" xml:space="preserve">
+    <value>Mantenimiento de la batería</value>
+  </data>
+  <data name="Battery_Calibration_Start" xml:space="preserve">
+    <value>Iniciar calibración</value>
+  </data>
+  <data name="Battery_Calibration_State_Inaccessible" xml:space="preserve">
+    <value>Temporalmente inaccesible</value>
+  </data>
+  <data name="Battery_Calibration_Confirm" xml:space="preserve">
+    <value>La calibración puede requerir un ciclo prolongado de carga y descarga. Guarde su trabajo y mantenga la alimentación de CA conectada.</value>
+  </data>
 </root>

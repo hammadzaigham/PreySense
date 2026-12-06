@@ -1777,4 +1777,46 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Display_RestoreSkipped" xml:space="preserve"><value>The previous refresh rate could not be restored.</value></data>
   <data name="Display_BuiltInDisplay" xml:space="preserve"><value>Built-in Display</value></data>
   <data name="Display_ExternalMonitor" xml:space="preserve"><value>External Monitor</value></data>
+  <data name="Battery_Calibration_State_Full" xml:space="preserve">
+    <value>Full (100%)</value>
+  </data>
+  <data name="Battery_Calibration_Completed" xml:space="preserve">
+    <value>Firmware exited calibration mode and battery details were refreshed.</value>
+  </data>
+  <data name="Battery_Calibration_State_Active" xml:space="preserve">
+    <value>Calibration Mode</value>
+  </data>
+  <data name="Battery_Calibration_Description" xml:space="preserve">
+    <value>Recalibrates the firmware battery gauge estimate. Does not repair worn cells or restore lost capacity.</value>
+  </data>
+  <data name="Battery_Calibration" xml:space="preserve">
+    <value>Battery Calibration</value>
+  </data>
+  <data name="Battery_Calibration_State" xml:space="preserve">
+    <value>Firmware Status</value>
+  </data>
+  <data name="Battery_Calibration_State_Unsupported" xml:space="preserve">
+    <value>Unsupported</value>
+  </data>
+  <data name="Battery_Calibration_WriteUnverified" xml:space="preserve">
+    <value>Read-only status: starting calibration is gated until firmware write parameters are verified.</value>
+  </data>
+  <data name="Battery_Calibration_State_Optimized" xml:space="preserve">
+    <value>Optimized (80%)</value>
+  </data>
+  <data name="Battery_Calibration_State_Unknown" xml:space="preserve">
+    <value>Unknown</value>
+  </data>
+  <data name="Battery_Maintenance" xml:space="preserve">
+    <value>Battery Maintenance</value>
+  </data>
+  <data name="Battery_Calibration_Start" xml:space="preserve">
+    <value>Start Calibration</value>
+  </data>
+  <data name="Battery_Calibration_State_Inaccessible" xml:space="preserve">
+    <value>Temporarily Inaccessible</value>
+  </data>
+  <data name="Battery_Calibration_Confirm" xml:space="preserve">
+    <value>Battery calibration may involve an extended charging and discharging cycle. Save your work and keep AC power connected as instructed by firmware.</value>
+  </data>
 </root>

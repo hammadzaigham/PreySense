@@ -82,9 +82,11 @@ The editor separates last sent requests from measured RPM and software-controlle
 
 ---
 
-## Battery charge limit
+## Battery charge limit and calibration
 
-`BatteryControl.SetBatteryLimit`: status **1** = 80% cap, **0** = 100%. Preference stored as `Battery.ChargeLimitEnabled` in `preysense.json`.
+`BatteryControl.SetBatteryLimit`: status **1** = 80% cap (`Optimized`), **0** = 100% (`Full`). Preference stored as `Battery.ChargeLimitEnabled` in `preysense.json`.
+
+`BatteryCalibrationService` / `WmiController.ReadBatteryHealthControlStatus`: queries `root\WMI:BatteryControl.GetBatteryHealthControlStatus(1, 1, [0, 0])` (`uFunctionStatus[0]`: `0` = Full, `1` = Optimized, `2` = Calibration Mode) and separates WMI class presence, read capability, write qualification, and `RuntimeCapabilityState`. Writing status `2` via `SetBatteryHealthControl` remains gated (`IsCalibrationWriteQualified = false`) until setter parameters, completion signaling, and per-model firmware behavior are physically verified.
 
 ---
 

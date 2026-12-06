@@ -1781,4 +1781,46 @@
   <data name="Display_RestoreSkipped" xml:space="preserve"><value>无法恢复之前的刷新率。</value></data>
   <data name="Display_BuiltInDisplay" xml:space="preserve"><value>内置显示屏</value></data>
   <data name="Display_ExternalMonitor" xml:space="preserve"><value>外接显示器</value></data>
+  <data name="Battery_Calibration_State_Full" xml:space="preserve">
+    <value>完全充电 (100%)</value>
+  </data>
+  <data name="Battery_Calibration_Completed" xml:space="preserve">
+    <value>固件已退出校准模式，电池详细信息已刷新。</value>
+  </data>
+  <data name="Battery_Calibration_State_Active" xml:space="preserve">
+    <value>校准模式</value>
+  </data>
+  <data name="Battery_Calibration_Description" xml:space="preserve">
+    <value>使用固件功能重新校准电池电量计估算。不会修复老化电芯或恢复已损失容量。</value>
+  </data>
+  <data name="Battery_Calibration" xml:space="preserve">
+    <value>电池校准</value>
+  </data>
+  <data name="Battery_Calibration_State" xml:space="preserve">
+    <value>固件状态</value>
+  </data>
+  <data name="Battery_Calibration_State_Unsupported" xml:space="preserve">
+    <value>不支持</value>
+  </data>
+  <data name="Battery_Calibration_WriteUnverified" xml:space="preserve">
+    <value>只读状态：在验证固件写入参数前，已禁用启动校准。</value>
+  </data>
+  <data name="Battery_Calibration_State_Optimized" xml:space="preserve">
+    <value>优化充电 (80%)</value>
+  </data>
+  <data name="Battery_Calibration_State_Unknown" xml:space="preserve">
+    <value>未知</value>
+  </data>
+  <data name="Battery_Maintenance" xml:space="preserve">
+    <value>电池维护</value>
+  </data>
+  <data name="Battery_Calibration_Start" xml:space="preserve">
+    <value>开始校准</value>
+  </data>
+  <data name="Battery_Calibration_State_Inaccessible" xml:space="preserve">
+    <value>暂时不可访问</value>
+  </data>
+  <data name="Battery_Calibration_Confirm" xml:space="preserve">
+    <value>电池校准可能需要较长时间的充放电周期。请保存您的工作并保持连接交流电源。</value>
+  </data>
 </root>

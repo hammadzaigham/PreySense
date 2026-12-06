@@ -113,6 +113,10 @@ namespace PreySense.Core.Services
         // Battery Control
         int GetBatteryChargeLimit();
         bool SetBatteryChargeLimit(int limitMode);
+        PreySense.Battery.BatteryHealthControlReading ReadBatteryHealthControlStatus() =>
+            new(PreySense.Battery.BatteryHealthControlState.Unsupported, null, null, false, "BatteryControl WMI unavailable.");
+        PreySense.Battery.BatteryCalibrationCapability GetBatteryCalibrationCapability() =>
+            PreySense.Battery.BatteryCalibrationService.EvaluateCapability(ReadBatteryHealthControlStatus(), isCalibrationWriteQualified: false);
 
         // GPU Limits (power limits are governed via NVPCF / driver)
         int? GetGpuMuxMode();
