@@ -267,8 +267,11 @@ function ConvertFrom-AcerFanTable {
         $SystemInfo.bios.smbiosBiosVersion -match '^V?1\.20$' -and $SystemInfo.ecVersion -match '^1\.(05|5)$' -and $chipId -eq 0x5570
     $isEmira = $SystemInfo.computerSystem.model -match '^(Predator\s+)?PH16-73$' -and
         $SystemInfo.bios.smbiosBiosVersion -match '^V?1\.53$' -and $SystemInfo.ecVersion -match '^1\.(05|5)$' -and $chipId -eq 0x5570
+    # Prefer BoardProduct when present (matches app Discovery_RTX gate); allow decode if board is unknown.
     $isDiscovery = $SystemInfo.computerSystem.model -match '^(Predator\s+)?PH16-71$' -and
-        $SystemInfo.ecVersion -match '^1\.(06|6)$' -and $chipId -eq 0x5570
+        $SystemInfo.ecVersion -match '^1\.(06|6)$' -and $chipId -eq 0x5570 -and
+        ($null -eq $SystemInfo.baseBoard -or [string]::IsNullOrWhiteSpace([string]$SystemInfo.baseBoard.product) -or
+         [string]$SystemInfo.baseBoard.product -eq 'Discovery_RTX')
     $recordSize = if ($isCompass -or $isDiscovery) { 10 } else { 11 }
     $stageCount = if ($isCompass -or $isEmira) { 11 } else { 12 }
     $stages = New-Object System.Collections.Generic.List[object]

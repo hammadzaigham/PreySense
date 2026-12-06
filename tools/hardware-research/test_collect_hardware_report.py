@@ -24,6 +24,7 @@ $function = $ast.Find({
 . ([scriptblock]::Create($function.Extent.Text))
 $identity = @{
     computerSystem = @{model = 'Predator PH16-71'}
+    baseBoard = @{product = 'Discovery_RTX'}
     bios = @{smbiosBiosVersion = 'V1.16'}
     ecVersion = '1.06'
 }
@@ -49,6 +50,41 @@ $decoded | ConvertTo-Json -Depth 5 -Compress
         self.assertEqual(len(decoded["stages"]), 12)
         self.assertEqual(decoded["terminalCpuTargetRpm"], 5900)
         self.assertEqual(decoded["terminalGpuTargetRpm"], 6100)
+
+    def test_discovery_decode_rejects_mismatched_board_product(self):
+        script = r"""
+$ErrorActionPreference = 'Stop'
+$ast = [System.Management.Automation.Language.Parser]::ParseFile(
+    (Join-Path (Get-Location) 'Collect-HardwareReport.ps1'), [ref]$null, [ref]$null)
+$function = $ast.Find({
+    param($node)
+    $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+        $node.Name -eq 'ConvertFrom-AcerFanTable'
+}, $true)
+. ([scriptblock]::Create($function.Extent.Text))
+$identity = @{
+    computerSystem = @{model = 'Predator PH16-71'}
+    baseBoard = @{product = 'Other_Board'}
+    bios = @{smbiosBiosVersion = 'V1.16'}
+    ecVersion = '1.06'
+}
+$raw = New-Object byte[] 132
+for ($i = 0; $i -lt 12; $i++) {
+    $p = $i * 10
+    $raw[$p] = $i
+    $raw[$p+1] = 255
+    $raw[$p+2] = 127
+    $raw[$p+4] = 127
+    $raw[$p+6] = 0x17
+    $raw[$p+7] = 0x0C
+    $raw[$p+8] = 0x17
+    $raw[$p+9] = 0xD4
+}
+$decoded = ConvertFrom-AcerFanTable $raw $identity 0x5570
+if ($null -eq $decoded) { 'null' } else { $decoded | ConvertTo-Json -Depth 5 -Compress }
+"""
+        result = self.run_collector_fixture(script)
+        self.assertEqual(result.stdout.strip(), "null")
 
     def test_max_fan_measurement_skips_when_starting_mode_is_unknown(self):
         script = r"""
