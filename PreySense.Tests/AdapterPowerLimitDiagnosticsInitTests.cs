@@ -87,7 +87,8 @@ public class AdapterPowerLimitDiagnosticsInitTests
 
         Assert.IsTrue(vm.HasProbedAdapterPowerLimitCapability);
         Assert.IsTrue(vm.IsAdapterPowerLimitAvailable);
-        Assert.IsTrue(vm.AdapterPowerLimitCapabilityState is true);
+        Assert.IsNotNull(vm.AdapterPowerLimitCapabilityState);
+        Assert.IsTrue(vm.AdapterPowerLimitCapabilityState.Value);
         Assert.AreEqual((byte)0x08, vm.AdapterPowerLimitReadbackCode);
         Assert.AreEqual(230, vm.AdapterPowerLimitReadbackWatts);
         Assert.AreEqual(0, memory.WriteCount, "Diagnostics-first probe must be read-only.");
@@ -120,7 +121,8 @@ public class AdapterPowerLimitDiagnosticsInitTests
 
         Assert.AreEqual(DiagnosticCapabilityStatus.Supported,
             report.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
-        Assert.IsTrue(report.BatteryAc?.BarrelAdapterPresetWritable is true);
+        Assert.IsNotNull(report.BatteryAc?.BarrelAdapterPresetWritable);
+        Assert.IsTrue(report.BatteryAc.BarrelAdapterPresetWritable.Value);
         Assert.AreEqual(230, report.BatteryAc?.EcActpPowerClassWatts);
         Assert.AreEqual((byte?)0x08, report.BatteryAc?.RawActpCode);
         Assert.AreEqual(0, memory.WriteCount);
@@ -189,7 +191,8 @@ public class AdapterPowerLimitDiagnosticsInitTests
         });
         Assert.AreEqual(DiagnosticCapabilityStatus.Unavailable,
             failed.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
-        Assert.IsTrue(failed.BatteryAc?.BarrelAdapterPresetWritable is false);
+        Assert.IsNotNull(failed.BatteryAc?.BarrelAdapterPresetWritable);
+        Assert.IsFalse(failed.BatteryAc.BarrelAdapterPresetWritable.Value);
         StringAssert.Contains(failed.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Details,
             "ACTP register access is unavailable to the runtime");
 
@@ -199,7 +202,8 @@ public class AdapterPowerLimitDiagnosticsInitTests
         });
         Assert.AreEqual(DiagnosticCapabilityStatus.Supported,
             ok.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
-        Assert.IsTrue(ok.BatteryAc?.BarrelAdapterPresetWritable is true);
+        Assert.IsNotNull(ok.BatteryAc?.BarrelAdapterPresetWritable);
+        Assert.IsTrue(ok.BatteryAc.BarrelAdapterPresetWritable.Value);
     }
 
     [TestMethod]
@@ -231,31 +235,39 @@ public class AdapterPowerLimitDiagnosticsInitTests
             new DiagnosticHardwareContext { IsAdapterPowerLimitAvailable = null });
         Assert.AreEqual(DiagnosticCapabilityStatus.Unsupported,
             withNullCapability.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
-        Assert.IsTrue(withNullCapability.BatteryAc?.BarrelAdapterPresetWritable is false);
+        Assert.IsNotNull(withNullCapability.BatteryAc?.BarrelAdapterPresetWritable);
+        Assert.IsFalse(withNullCapability.BatteryAc.BarrelAdapterPresetWritable.Value);
 
         var withFalseCapability = await new HardwareDiagnosticsService(probe).CollectAsync(
             new DiagnosticHardwareContext { IsAdapterPowerLimitAvailable = false });
         Assert.AreEqual(DiagnosticCapabilityStatus.Unsupported,
             withFalseCapability.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
-        Assert.IsTrue(withFalseCapability.BatteryAc?.BarrelAdapterPresetWritable is false);
+        Assert.IsNotNull(withFalseCapability.BatteryAc?.BarrelAdapterPresetWritable);
+        Assert.IsFalse(withFalseCapability.BatteryAc.BarrelAdapterPresetWritable.Value);
     }
 
     [TestMethod]
-    public async Task EnsureAdapterPowerLimitProbedAsync_AccessFailure_DoesNotClaimSupported()
+    public async Task EnsureAdapterPowerLimitProbedAsync_AccessFailure_RemainsRetryableWithoutOpeningTuning()
     {
         using var memory = new FakePhysicalMemory();
-        // No ACTP byte seeded → register semantics fail.
+        // No ACTP byte seeded → register read fails while the model profile is still qualified.
+        IPhysicalMemoryByteAccess? provider = null;
 
         using var vm = new MainViewModel(new MockHardwareService());
-        vm.AdapterPowerLimitServiceFactory = () => new AdapterPowerLimitService(memory, "Predator PHN16S-71");
+        vm.AdapterPowerLimitServiceFactory = () => new AdapterPowerLimitService(
+            () => provider,
+            () => "Predator PHN16S-71",
+            () => new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08") { BoardProduct = "FTYPE_ARX" });
 
         await vm.EnsureAdapterPowerLimitProbedAsync();
 
-        Assert.IsTrue(vm.HasProbedAdapterPowerLimitCapability);
+        Assert.IsFalse(vm.HasProbedAdapterPowerLimitCapability,
+            "Transient access failures must not permanently cache the ACTP probe.");
         Assert.IsFalse(vm.IsAdapterPowerLimitAvailable);
+        Assert.IsNull(vm.AdapterPowerLimitCapabilityState);
         Assert.AreEqual(0, memory.WriteCount);
 
-        var report = await new HardwareDiagnosticsService(new FakeDiagnosticsProbe
+        var softFailReport = await new HardwareDiagnosticsService(new FakeDiagnosticsProbe
         {
             AdapterProfile = AdapterPowerLimitService.SupportedProfiles[0],
             DriverInfo = (true, true, "CPU driver is ready.", null)
@@ -263,9 +275,67 @@ public class AdapterPowerLimitDiagnosticsInitTests
         {
             IsAdapterPowerLimitAvailable = vm.AdapterPowerLimitCapabilityState
         });
+        Assert.AreEqual(DiagnosticCapabilityStatus.Unknown,
+            softFailReport.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
 
-        Assert.AreEqual(DiagnosticCapabilityStatus.Unavailable,
-            report.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
-        Assert.IsTrue(report.BatteryAc?.BarrelAdapterPresetWritable is false);
+        // Driver/memory becomes available — Diagnostics Ensure must recover without Tuning.
+        memory.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = AdapterPowerLimitService.Preset230WCode;
+        provider = memory;
+
+        await vm.EnsureAdapterPowerLimitProbedAsync();
+
+        Assert.IsTrue(vm.HasProbedAdapterPowerLimitCapability);
+        Assert.IsTrue(vm.IsAdapterPowerLimitAvailable);
+        Assert.IsNotNull(vm.AdapterPowerLimitCapabilityState);
+        Assert.IsTrue(vm.AdapterPowerLimitCapabilityState.Value);
+        Assert.AreEqual((byte)0x08, vm.AdapterPowerLimitReadbackCode);
+        Assert.AreEqual(0, memory.WriteCount);
+
+        var recovered = await new HardwareDiagnosticsService(new FakeDiagnosticsProbe
+        {
+            AdapterProfile = AdapterPowerLimitService.SupportedProfiles[0],
+            EcSnapshot = new EcDiagnosticsSnapshot(
+                RawActpCode: 0x08,
+                AdapterWattageWatts: 230,
+                BatteryCellVoltagesMv: Array.Empty<int>(),
+                PowerInlet: new EcPowerInletTelemetry(
+                    Supported: true,
+                    Inlet: PowerInletKind.Barrel,
+                    RawSourceCode: 3,
+                    RawSourceMirror: 3,
+                    SourceMirrorMatches: true,
+                    DecisionTraceCode: 0x17,
+                    Port0Attached: false,
+                    Port1Attached: false,
+                    Contract: default))
+        }).CollectAsync(new DiagnosticHardwareContext
+        {
+            IsAdapterPowerLimitAvailable = vm.AdapterPowerLimitCapabilityState,
+            ConfiguredAdapterLimitWatts = 230
+        });
+        Assert.AreEqual(DiagnosticCapabilityStatus.Supported,
+            recovered.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
+    }
+
+    [TestMethod]
+    public async Task EnsureAdapterPowerLimitProbedAsync_UnsupportedModel_CachesDefinitiveFailure()
+    {
+        using var vm = new MainViewModel(new MockHardwareService());
+        vm.AdapterPowerLimitServiceFactory = () => new AdapterPowerLimitService(
+            () => null,
+            () => "Generic Laptop",
+            () => null);
+
+        await vm.EnsureAdapterPowerLimitProbedAsync();
+
+        Assert.IsTrue(vm.HasProbedAdapterPowerLimitCapability);
+        Assert.IsFalse(vm.IsAdapterPowerLimitAvailable);
+        Assert.IsNotNull(vm.AdapterPowerLimitCapabilityState);
+        Assert.IsFalse(vm.AdapterPowerLimitCapabilityState.Value);
+
+        var again = vm.EnsureAdapterPowerLimitProbedAsync();
+        Assert.IsTrue(again.IsCompleted);
+        await again;
+        Assert.IsFalse(vm.IsAdapterPowerLimitAvailable);
     }
 }

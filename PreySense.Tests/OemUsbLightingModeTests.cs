@@ -65,6 +65,31 @@ public class OemUsbLightingModeTests
     }
 
     [TestMethod]
+    public void Ph1673LegacySavedRowWaveNormalizesToEditorWaveAndStillWiresAsRowWave()
+    {
+        // Users could save ROWWAVE 0x31 when GetSupportedModes exposed it before GetEditorModes hid it.
+        byte savedRowWave = OemUsbLightingProtocol.RowWaveModeId;
+        byte logical = OemUsbLightingProtocol.NormalizeLogicalModeId(
+            OemUsbKeyboardFamily.Sunrex, OemUsbLightingProtocol.Ph1673SunrexProductId, savedRowWave);
+        Assert.AreEqual(OemUsbLightingProtocol.OrdinaryWaveModeId, logical);
+
+        var editor = OemUsbLightingProtocol.GetEditorModes(
+            OemUsbKeyboardFamily.Sunrex, OemUsbLightingProtocol.Ph1673SunrexProductId);
+        var mode = editor.FirstOrDefault(m => m.Id == logical);
+        Assert.IsNotNull(mode);
+        Assert.AreEqual("WAVE", mode.Name);
+
+        var steps = OemUsbLightingProtocol.BuildModeTransfer(
+            OemUsbKeyboardFamily.Sunrex, OemUsbLightingProtocol.Ph1673SunrexProductId,
+            logical, Color.Red, 60);
+        CollectionAssert.AreEqual(new byte[] { 0, 8, 2, 0x31, 5, 30, 0, 0, 0xa1 }, steps[2].Report);
+
+        // Other Sunrex PIDs keep a raw ROWWAVE selection as ROWWAVE.
+        Assert.AreEqual(savedRowWave, OemUsbLightingProtocol.NormalizeLogicalModeId(
+            OemUsbKeyboardFamily.Sunrex, 0x767a, savedRowWave));
+    }
+
+    [TestMethod]
     public void OtherSunrexKeyboardsKeepOrdinaryWaveSeparateFromRowWave()
     {
         ushort pid = 0x767a;

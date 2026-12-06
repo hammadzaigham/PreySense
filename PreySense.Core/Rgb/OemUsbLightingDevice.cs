@@ -66,7 +66,9 @@ public sealed partial class OemUsbLightingDevice : IDisposable
                     if (HidP_GetCaps(preparsed, out caps) != 0x00110000) continue;
                 }
                 finally { HidD_FreePreparsedData(preparsed); }
-                if (caps.UsagePage != expectedPage || caps.OutputReportByteLength != 65 || caps.FeatureReportByteLength != 9)
+                // Lighting collections use vendor Usage 0x0001 (e.g. Sunrex 05AF:667B FF02:0001).
+                if (caps.UsagePage != expectedPage || caps.Usage != 0x0001 ||
+                    caps.OutputReportByteLength != 65 || caps.FeatureReportByteLength != 9)
                     continue;
                 devices.Add(new OemUsbLightingDevice(path, handle, family, attributes.ProductId));
                 handle = null; // Ownership transferred.

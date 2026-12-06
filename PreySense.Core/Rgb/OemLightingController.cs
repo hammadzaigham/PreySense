@@ -114,10 +114,12 @@ public sealed class OemLightingController : IDisposable
                 {
                     if (settings.Mode != -1 && settings.Mode != ModeKeyLighting.FollowOperatingMode)
                     {
-                        var mode = usb.GetEditorModes().FirstOrDefault(m => m.Id == settings.Mode)
+                        byte logicalModeId = OemUsbLightingProtocol.NormalizeLogicalModeId(
+                            usb.Family, usb.ProductId, unchecked((byte)settings.Mode));
+                        var mode = usb.GetEditorModes().FirstOrDefault(m => m.Id == logicalModeId)
                             ?? throw new InvalidOperationException("The selected hardware effect is unavailable.");
                         byte speed = (byte)ResolveAnimationSpeed(settings, mode.SpeedMin, mode.SpeedMax);
-                        int direction = info.Modes.FirstOrDefault(m => m.Value == settings.Mode)?.ResolveDirection(settings.Direction)
+                        int direction = info.Modes.FirstOrDefault(m => m.Value == mode.Id)?.ResolveDirection(settings.Direction)
                             ?? mode.DefaultDirection;
                         if (!usb.TryApplyMode(mode.Id, ColorTranslator.FromHtml(settings.ColorHex), (byte)settings.Brightness, speed,
                             direction: (byte)direction,

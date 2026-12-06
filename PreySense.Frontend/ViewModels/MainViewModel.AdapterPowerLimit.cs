@@ -39,7 +39,10 @@ public partial class MainViewModel
     public int? AdapterPowerLimitReadbackWatts => _adapterPowerLimitReadbackWatts;
     public byte? AdapterPowerLimitReadbackCode => _adapterPowerLimitReadbackCode;
     public bool IsAdapterPowerLimitAvailable => _isAdapterPowerLimitAvailable;
-    /// <summary>True after a completed ACTP capability probe (success or definitive failure).</summary>
+    /// <summary>
+    /// True after a settled ACTP probe: register access succeeded, or the model has no qualified profile.
+    /// Transient access failures do not set this, so Diagnostics can retry without opening Tuning.
+    /// </summary>
     public bool HasProbedAdapterPowerLimitCapability
     {
         get { lock (_adapterPowerLimitGate) return _adapterPowerLimitProbed; }
@@ -167,7 +170,9 @@ public partial class MainViewModel
                 return;
             bool available = service.CheckCapability(out string capStatus);
             _isAdapterPowerLimitAvailable = available;
-            MarkAdapterPowerLimitProbed();
+            // Cache success or definitively unsupported hardware; allow runtime-access failures to retry.
+            if (available || service.CurrentProfile is null)
+                MarkAdapterPowerLimitProbed();
             if (!available)
             {
                 _adapterPowerLimitStatus = capStatus;
@@ -237,7 +242,8 @@ public partial class MainViewModel
     }
 
     /// <summary>
-    /// Ensures a read-only ACTP capability probe has completed at least once this session.
+    /// Ensures a settled read-only ACTP capability probe for this session (success or unsupported model).
+    /// Transient access failures do not settle the probe, so Diagnostics can retry without opening Tuning.
     /// Diagnostics must call this before building <see cref="PreySense.Core.Diagnostics.DiagnosticHardwareContext"/>.
     /// Does not apply configured presets or perform ACTP writes.
     /// </summary>
@@ -341,14 +347,19 @@ public partial class MainViewModel
                 SetAdapterPowerLimitPresetIndexCore(ResolvePresetIndexOrDefault(_adapterPowerLimitFactoryDefaultWatts));
             }
 
-            MarkAdapterPowerLimitProbed();
+            // Cache successful access or a definitive unsupported profile. Transient access
+            // failures (driver/memory/register not ready) must remain retryable via Ensure.
+            if (result.available || result.profile is null)
+                MarkAdapterPowerLimitProbed();
+            else
+                ClearTransientAdapterPowerLimitProbe();
         }
         catch (Exception ex)
         {
             if (_disposed) return;
             _isAdapterPowerLimitAvailable = false;
             _adapterPowerLimitStatus = ex.Message;
-            MarkAdapterPowerLimitProbed();
+            ClearTransientAdapterPowerLimitProbe();
         }
         finally
         {
@@ -361,6 +372,17 @@ public partial class MainViewModel
     {
         lock (_adapterPowerLimitGate)
             _adapterPowerLimitProbed = true;
+    }
+
+    /// <summary>Drops a completed soft-fail probe so the next Ensure can retry runtime access.</summary>
+    private void ClearTransientAdapterPowerLimitProbe()
+    {
+        lock (_adapterPowerLimitGate)
+        {
+            _adapterPowerLimitProbed = false;
+            if (_adapterPowerLimitProbe is { IsCompleted: true })
+                _adapterPowerLimitProbe = null;
+        }
     }
 
     public Task SetAdapterPowerLimitPresetIndexAsync(int index, Window? owner = null)

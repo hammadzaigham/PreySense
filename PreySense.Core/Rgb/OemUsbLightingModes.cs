@@ -40,6 +40,16 @@ public static partial class OemUsbLightingProtocol
             : logicalModeId;
 
     /// <summary>
+    /// Maps a persisted effect id into the editor-facing logical id. On PH16-73 Sunrex,
+    /// legacy saved ROWWAVE (<c>0x31</c>) becomes WAVE (<c>0x03</c>) so restoration matches
+    /// <see cref="GetEditorModes"/> after the raw ROWWAVE catalog entry is hidden.
+    /// </summary>
+    public static byte NormalizeLogicalModeId(OemUsbKeyboardFamily family, ushort productId, byte savedModeId) =>
+        UsesWaveToRowWaveTranslation(family, productId) && savedModeId == RowWaveModeId
+            ? OrdinaryWaveModeId
+            : savedModeId;
+
+    /// <summary>
     /// Editor-facing modes: on PH16-73 Sunrex, keep the displayed name WAVE while projecting
     /// ROWWAVE capability flags, and hide the raw ROWWAVE catalog entry.
     /// </summary>
