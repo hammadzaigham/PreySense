@@ -28,7 +28,7 @@
             <!-- Main Content -->
             <ScrollViewer x:Name="OverlaySettingsScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Margin="{StaticResource WindowContentMargin}">
-                    <Border Style="{StaticResource OriginalSectionPanelStyle}">
+                    <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
                         <StackPanel>
                             <controls:SettingDropdownRow x:Name="DropdownOverlayTheme" Title="{loc:Translate Theme}"
                                                          DropdownWidth="NaN" DropdownMinWidth="220"

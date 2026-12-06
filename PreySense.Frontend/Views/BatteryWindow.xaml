@@ -55,7 +55,7 @@
                             <ItemsControl x:Name="InfoRows" ItemTemplate="{StaticResource BatteryRowTemplate}"/>
                         </StackPanel>
                     </Border>
-                    <Border x:Name="MaintenanceSection" Style="{StaticResource OriginalSectionPanelStyle}" Visibility="Collapsed">
+                    <Border x:Name="MaintenanceSection" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0" Visibility="Collapsed">
                         <StackPanel>
                             <Grid>
                                 <Grid.ColumnDefinitions>

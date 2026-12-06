@@ -152,6 +152,7 @@ public class BatteryWindowTests
             window.RenderMaintenance(power, health, cap, previousState: null, lastCalibrated);
 
             Assert.AreEqual(Visibility.Visible, window.MaintenanceSection.Visibility);
+            Assert.AreEqual(0d, window.MaintenanceSection.Margin.Bottom);
             Assert.AreEqual(expectedStartVisibility, window.StartCalibrationButton.Visibility);
             Assert.AreEqual(expectedStartEnabled, window.StartCalibrationButton.IsEnabled);
             Assert.AreEqual(expectedStopVisibility, window.StopCalibrationButton.Visibility);

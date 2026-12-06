@@ -258,6 +258,7 @@ public partial class BatteryWindow : Window
         if (healthReading is null || capability is null)
         {
             MaintenanceSection.Visibility = Visibility.Collapsed;
+            NormalizeVisibleSectionBottomMargins();
             return;
         }
 
@@ -287,6 +288,32 @@ public partial class BatteryWindow : Window
         StopCalibrationButton.IsEnabled = isCalibrating && DataContext is MainViewModel;
         StartCalibrationButton.ToolTip = !isCalibrating && !preflight.CanStart ? preflight.Reason : null;
         MaintenanceSection.Visibility = Visibility.Visible;
+        NormalizeVisibleSectionBottomMargins();
+    }
+
+    private void NormalizeVisibleSectionBottomMargins()
+    {
+        var sectionMargin = TryFindResource("StandardSectionMargin") is Thickness t
+            ? t
+            : new Thickness(0, 0, 0, 10);
+        System.Windows.Controls.Border[] sections =
+        [
+            HealthSection,
+            LiveSection,
+            InfoSection,
+            MaintenanceSection
+        ];
+        System.Windows.Controls.Border? lastVisible = null;
+        foreach (var section in sections)
+        {
+            if (section.Visibility == Visibility.Visible)
+                lastVisible = section;
+        }
+        foreach (var section in sections)
+        {
+            if (section.Visibility == Visibility.Visible)
+                section.Margin = ReferenceEquals(section, lastVisible) ? new Thickness(0) : sectionMargin;
+        }
     }
 
     private static DateTimeOffset? GetPersistedLastCalibratedUtc()
