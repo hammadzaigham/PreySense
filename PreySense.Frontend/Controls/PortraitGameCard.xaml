@@ -99,11 +99,25 @@
                         ToolTip="{Binding DisplayName}" ToolTipOpening="CoverToolTipOpening"
                         AutomationProperties.Name="{Binding DisplayName}"
                         AutomationProperties.HelpText="{services:Translate Launch}">
-                    <Button.Template>
-                        <ControlTemplate TargetType="Button">
-                            <Border Background="Transparent"/>
-                        </ControlTemplate>
-                    </Button.Template>
+                    <!-- Override the implicit action-button Height so the launch target fills the card. -->
+                    <Button.Style>
+                        <Style TargetType="Button">
+                            <Setter Property="Height" Value="Auto"/>
+                            <Setter Property="MinHeight" Value="0"/>
+                            <Setter Property="Padding" Value="0"/>
+                            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+                            <Setter Property="VerticalAlignment" Value="Stretch"/>
+                            <Setter Property="Background" Value="Transparent"/>
+                            <Setter Property="BorderThickness" Value="0"/>
+                            <Setter Property="Template">
+                                <Setter.Value>
+                                    <ControlTemplate TargetType="Button">
+                                        <Border Background="Transparent"/>
+                                    </ControlTemplate>
+                                </Setter.Value>
+                            </Setter>
+                        </Style>
+                    </Button.Style>
                 </Button>
                 <Border Background="{StaticResource GameCoverTitleGradient}" IsHitTestVisible="False"/>
                 <TextBlock x:Name="CardTitle" Text="{Binding DisplayName}"

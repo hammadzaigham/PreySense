@@ -522,6 +522,10 @@ public class QuickGamingCardSyncTests
             card.Measure(size);
             card.Arrange(new Rect(size));
             card.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.DataBind);
+            Assert.AreEqual(card.ActualWidth, coverBtn.ActualWidth, 0.5,
+                "Launch hit target must span the full card width.");
+            Assert.AreEqual(card.ActualHeight, coverBtn.ActualHeight, 0.5,
+                "Launch hit target must span the full card height (not the 34px action-button default).");
             Assert.AreEqual(0d, favoriteBtn.Opacity);
             Assert.IsFalse(favoriteBtn.IsHitTestVisible);
             var game = (GameCardItem)card.DataContext;
