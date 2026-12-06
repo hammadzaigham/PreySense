@@ -2,8 +2,8 @@
 
 ## Published
 
-- [v3.3.6.6 — Maintenance Cleanup & Localization Reliability](https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.6.6) is the current published baseline (`229afaf901d59297b807c650d0de8358abd68c43`). The release tag and `PreySense.exe` asset remain immutable (`SHA-256` `f8477f046f7bd5c8b6ec28c4026584cdf8d7970e42a9997323e8257796969368`). Local validation reused the completed dead-code cleanup evidence (**1,619** non-Hardware tests passed / **0** failed; **4** live hardware validations passed / **2** scenario-gated skipped) plus packaged smoke and updater compatibility tests. GitHub-hosted CI was **not** claimed as passing: its two ACL descriptor test failures reproduce on the published v3.3.6.5 baseline.
-- [v3.3.6.5](https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.6.5) remains published and unmodified.
+- [v3.3.6.7 — Game Launcher, ACTP & Lighting Improvements](https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.6.7) is the current published baseline once this release completes. It includes the full-card Game Launcher hit target, ACTP diagnostics-first probing with retryable soft failures, PH16-73 WAVE→ROWWAVE routing with legacy ROWWAVE restore, AC Adapter status text contrast, semantic updater DACL test comparisons, and related regression coverage. PH16-73 physical WAVE acceptance remains reporter-side confirmation and is not claimed as verified here.
+- [v3.3.6.6 — Maintenance Cleanup & Localization Reliability](https://github.com/hammadzaigham/PreySense/releases/tag/v3.3.6.6) remains published and unmodified (`229afaf901d59297b807c650d0de8358abd68c43`, `SHA-256` `f8477f046f7bd5c8b6ec28c4026584cdf8d7970e42a9997323e8257796969368`).
 
 ## Maintenance priorities
 

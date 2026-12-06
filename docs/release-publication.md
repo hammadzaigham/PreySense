@@ -54,7 +54,7 @@ References: [GitHub CLI release creation](https://cli.github.com/manual/gh_relea
 
 ## Known CI baseline failures (ACL descriptors on v3.3.6.5 / v3.3.6.6)
 
-GitHub-hosted CI is independent from the verified local publication path. As of the v3.3.6.6 maintenance release, two ACL descriptor test failures reproduce on the published **v3.3.6.5** baseline and therefore are not treated as regressions introduced by the dead-code cleanup. Do not claim GitHub-hosted CI as passing for releases that reuse that baseline until those fixture issues are fixed separately.
+GitHub-hosted CI is independent from the verified local publication path. Through **v3.3.6.6**, two ACL descriptor tests failed on hosted runners because exact SDDL string comparisons diverged when Windows re-serialized the same DACL with an auto-inherited (`AI`) control flag. **v3.3.6.7** compares protection, principals, access masks and inheritance semantically in those tests; treat that baseline note as historical for builds at or after v3.3.6.7.
 
 ## Known CI baseline failures (v3.3.6.2 / v3.3.6.3)
 

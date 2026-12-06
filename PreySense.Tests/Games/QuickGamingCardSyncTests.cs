@@ -518,14 +518,25 @@ public class QuickGamingCardSyncTests
                 configureBtn, System.Windows.Automation.AutomationProperties.AutomationIdProperty));
             Assert.IsNotNull(coverBtn.GetBindingExpression(FrameworkElement.ToolTipProperty));
 
-            var size = new Size(160, 240);
-            card.Measure(size);
-            card.Arrange(new Rect(size));
-            card.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.DataBind);
-            Assert.AreEqual(card.ActualWidth, coverBtn.ActualWidth, 0.5,
-                "Launch hit target must span the full card width.");
-            Assert.AreEqual(card.ActualHeight, coverBtn.ActualHeight, 0.5,
-                "Launch hit target must span the full card height (not the 34px action-button default).");
+            foreach (var size in new[] { new Size(120, 180), new Size(160, 240), new Size(165, 248) })
+            {
+                card.Measure(size);
+                card.Arrange(new Rect(size));
+                card.UpdateLayout();
+                card.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.DataBind);
+                Assert.AreEqual(card.ActualWidth, coverBtn.ActualWidth, 0.5,
+                    $"Launch hit target must span the full card width at {size.Width}x{size.Height}.");
+                Assert.AreEqual(card.ActualHeight, coverBtn.ActualHeight, 0.5,
+                    $"Launch hit target must span the full card height at {size.Width}x{size.Height} (not the 34px action-button default).");
+                var coverOrigin = coverBtn.TranslatePoint(new Point(), card);
+                Assert.AreEqual(0d, coverOrigin.X, 0.5, $"Cover must start at the left edge for {size.Width}x{size.Height}.");
+                Assert.AreEqual(0d, coverOrigin.Y, 0.5, $"Cover must start at the top edge for {size.Width}x{size.Height}.");
+                Assert.AreEqual(card.ActualWidth, coverOrigin.X + coverBtn.ActualWidth, 0.5,
+                    $"Cover must reach the right edge for {size.Width}x{size.Height}.");
+                Assert.AreEqual(card.ActualHeight, coverOrigin.Y + coverBtn.ActualHeight, 0.5,
+                    $"Cover must reach the bottom edge for {size.Width}x{size.Height}.");
+            }
+
             Assert.AreEqual(0d, favoriteBtn.Opacity);
             Assert.IsFalse(favoriteBtn.IsHitTestVisible);
             var game = (GameCardItem)card.DataContext;
@@ -548,6 +559,8 @@ public class QuickGamingCardSyncTests
 
             coverBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, coverBtn));
             Assert.AreEqual(1, launches);
+            coverBtn.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent, coverBtn));
+            Assert.AreEqual(2, launches, "Each cover activation must request launch exactly once.");
         });
     }
 
