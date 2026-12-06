@@ -14,6 +14,13 @@ public sealed record EcBacklightRegisters(
     int RemainingCountdownSeconds,
     bool WakeReloadFlag);
 
+public enum EramPowerReadingStatus
+{
+    Unavailable = 0,
+    Valid = 1,
+    OutOfRange = 2
+}
+
 public sealed record EcDiagnosticsSnapshot(
     bool? VgafDgpuActive = null,
     bool? UmasFlag = null,
@@ -44,7 +51,11 @@ public sealed record EcDiagnosticsSnapshot(
     string? EcChipId = null,
     string? AccessMechanism = null,
     EcBacklightRegisters? BacklightRegisters = null,
-    EcPowerInletTelemetry? PowerInlet = null);
+    EcPowerInletTelemetry? PowerInlet = null,
+    ushort? EcRequestedPl1Raw = null,
+    ushort? EcRequestedPl2Raw = null,
+    EramPowerReadingStatus EcRequestedPl1Status = EramPowerReadingStatus.Unavailable,
+    EramPowerReadingStatus EcRequestedPl2Status = EramPowerReadingStatus.Unavailable);
 
 /// <summary>
 /// Strictly read-only ACTP diagnostic probe for Predator ZPC EC platforms (e.g. PH16-73 / Emira_ARX).
@@ -93,6 +104,8 @@ public static class EcDiagnosticsReader
     private const byte VgafBit = 0x10;
     private const byte EramPl1Offset = 0x14;
     private const byte EramPl2Offset = 0x16;
+    public const double MinPlausibleEramPowerWatts = 5.0;
+    public const double MaxPlausibleEramPowerWatts = 500.0;
     private const byte EramCell1Offset = 0x22;
     private const byte EramBacklightFlagsOffset = 0x48;
     private const byte EramFlagsOffset = 0x4E;
@@ -336,6 +349,10 @@ public static class EcDiagnosticsReader
         int? chargerInputCurrent = null;
         double? ecPl1 = null;
         double? ecPl2 = null;
+        ushort? ecPl1Raw = null;
+        ushort? ecPl2Raw = null;
+        EramPowerReadingStatus ecPl1Status = EramPowerReadingStatus.Unavailable;
+        EramPowerReadingStatus ecPl2Status = EramPowerReadingStatus.Unavailable;
         int? platform08C2 = null;
         int? platform08C4 = null;
         int? platform08C6 = null;
@@ -380,11 +397,11 @@ public static class EcDiagnosticsReader
 
             (rawActp, adapterWatts) = ReadActpDiagnostic(backend, eramBase, model);
 
-            if (TryReadEramUInt16Be(backend, eramBase + EramPl1Offset, out ushort rawPl1))
-                ecPl1 = Math.Round(rawPl1 * 0.125, 1);
+            ecPl1Raw = TryReadEramUInt16Be(backend, eramBase + EramPl1Offset, out ushort rawPl1) ? rawPl1 : null;
+            ecPl1Status = TryDecodeEramPowerWatts(ecPl1Raw, out ecPl1);
 
-            if (TryReadEramUInt16Be(backend, eramBase + EramPl2Offset, out ushort rawPl2))
-                ecPl2 = Math.Round(rawPl2 * 0.125, 1);
+            ecPl2Raw = TryReadEramUInt16Be(backend, eramBase + EramPl2Offset, out ushort rawPl2) ? rawPl2 : null;
+            ecPl2Status = TryDecodeEramPowerWatts(ecPl2Raw, out ecPl2);
 
             // Hybrid / ACTP PECI staging live in ERAM (read-only diagnostics; do not write).
             if (TryReadEramUInt16Be(backend, eramBase + EramHybridPeciLimitOffset, out ushort raw05A4) && raw05A4 > 0)
@@ -461,7 +478,11 @@ public static class EcDiagnosticsReader
             EcChipId: chipId,
             AccessMechanism: mechanisms.Count > 0 ? string.Join(" + ", mechanisms) : null,
             BacklightRegisters: TryReadBacklightRegisters(backend, model, eramSupported),
-            PowerInlet: powerInlet);
+            PowerInlet: powerInlet,
+            EcRequestedPl1Raw: ecPl1Raw,
+            EcRequestedPl2Raw: ecPl2Raw,
+            EcRequestedPl1Status: ecPl1Status,
+            EcRequestedPl2Status: ecPl2Status);
     }
 
     /// <summary>
@@ -673,6 +694,25 @@ public static class EcDiagnosticsReader
         return backend.TryReadIteEcXramByte(XramHybridThrottle, out byte val, out _)
             ? (val & HybridThrottleBit) != 0
             : null;
+    }
+
+    public static EramPowerReadingStatus TryDecodeEramPowerWatts(ushort? rawWord, out double? watts)
+    {
+        if (rawWord is not ushort raw)
+        {
+            watts = null;
+            return EramPowerReadingStatus.Unavailable;
+        }
+
+        double decoded = Math.Round(raw * 0.125, 1);
+        if (decoded is < MinPlausibleEramPowerWatts or > MaxPlausibleEramPowerWatts)
+        {
+            watts = null;
+            return EramPowerReadingStatus.OutOfRange;
+        }
+
+        watts = decoded;
+        return EramPowerReadingStatus.Valid;
     }
 
     internal static bool TryReadEramUInt16Be(IPhysicalMemoryByteAccess memory, ulong address, out ushort value)

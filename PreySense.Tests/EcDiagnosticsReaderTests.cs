@@ -184,6 +184,28 @@ public class EcDiagnosticsReaderTests
         Assert.IsFalse(telemetry.Supported);
     }
 
+    [TestMethod]
+    public void TryDecodeEramPowerWatts_DistinguishesValidOutOfRangeAndUnavailable()
+    {
+        Assert.AreEqual(EramPowerReadingStatus.Unavailable, EcDiagnosticsReader.TryDecodeEramPowerWatts(null, out double? missing));
+        Assert.IsNull(missing);
+
+        Assert.AreEqual(EramPowerReadingStatus.Valid, EcDiagnosticsReader.TryDecodeEramPowerWatts(0x02D0, out double? pl1Valid));
+        Assert.AreEqual(90.0, pl1Valid);
+
+        Assert.AreEqual(EramPowerReadingStatus.Valid, EcDiagnosticsReader.TryDecodeEramPowerWatts(0x0500, out double? pl2Valid));
+        Assert.AreEqual(160.0, pl2Valid);
+
+        // Panther Lake PHN16S-I51 unverified 0x3002 / 0x8002 (1536.2 / 4096.2 W) and 0xFFFF / 0x0000 must be OutOfRange.
+        foreach (ushort invalidRaw in new ushort[] { 0x0000, 0x3002, 0x8002, 0xFFFF })
+        {
+            Assert.AreEqual(EramPowerReadingStatus.OutOfRange,
+                EcDiagnosticsReader.TryDecodeEramPowerWatts(invalidRaw, out double? rejected),
+                $"Expected OutOfRange for 0x{invalidRaw:X4}");
+            Assert.IsNull(rejected);
+        }
+    }
+
     private static void WritePredatorSignature(FakeEramMemory mem, ulong erm4Base)
     {
         // "Predator" ASCII at ERM4 base — AcerErm4Table.HasPredatorSignature scans this region.
