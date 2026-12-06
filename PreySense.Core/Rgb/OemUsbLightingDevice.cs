@@ -66,9 +66,15 @@ public sealed partial class OemUsbLightingDevice : IDisposable
                     if (HidP_GetCaps(preparsed, out caps) != 0x00110000) continue;
                 }
                 finally { HidD_FreePreparsedData(preparsed); }
-                // Lighting collections use vendor Usage 0x0001 (e.g. Sunrex 05AF:667B FF02:0001).
-                if (caps.UsagePage != expectedPage || caps.Usage != 0x0001 ||
-                    caps.OutputReportByteLength != 65 || caps.FeatureReportByteLength != 9)
+                if (caps.UsagePage != expectedPage ||
+                    caps.OutputReportByteLength != 65 ||
+                    caps.FeatureReportByteLength != 9)
+                    continue;
+                // PH16-73 Sunrex WAVE→ROWWAVE is qualified to FF02:0001 only. Do not require
+                // Usage 0x0001 for Acer/Darfon/other Sunrex products without matching descriptors.
+                if (family == OemUsbKeyboardFamily.Sunrex &&
+                    attributes.ProductId == OemUsbLightingProtocol.Ph1673SunrexProductId &&
+                    caps.Usage != 0x0001)
                     continue;
                 devices.Add(new OemUsbLightingDevice(path, handle, family, attributes.ProductId));
                 handle = null; // Ownership transferred.

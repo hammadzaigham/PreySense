@@ -277,6 +277,26 @@ public sealed class AdapterPowerLimitService
         }
     }
 
+    /// <summary>
+    /// True when the product name matches a known ACTP/ProjectHook family token, even if
+    /// fan-reference identity has not yet qualified <see cref="CurrentProfile"/>.
+    /// Used so startup probes do not permanently cache a transient identity miss as unsupported.
+    /// </summary>
+    public bool IsKnownActpModelCandidate
+    {
+        get
+        {
+            string model = _productNameProvider();
+            if (string.IsNullOrWhiteSpace(model))
+                return false;
+            if (TryGetProfile(model, out _))
+                return true;
+            return MatchesModelToken(model, MacanProfile.ModelId) ||
+                   MatchesModelToken(model, ZpcProfile.ModelId) ||
+                   MatchesModelToken(model, ZgrjProfile.ModelId);
+        }
+    }
+
     public IReadOnlyList<AdapterPowerPreset> GetSupportedPresets() =>
         CurrentProfile?.Presets ?? SupportedPresets;
 

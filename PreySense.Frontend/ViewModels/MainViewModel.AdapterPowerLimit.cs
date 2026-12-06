@@ -170,9 +170,13 @@ public partial class MainViewModel
                 return;
             bool available = service.CheckCapability(out string capStatus);
             _isAdapterPowerLimitAvailable = available;
-            // Cache success or definitively unsupported hardware; allow runtime-access failures to retry.
-            if (available || service.CurrentProfile is null)
+            // Cache success or unknown models only. Identity-gated candidates that are not ready yet
+            // (and runtime access failures) must remain retryable — do not treat CurrentProfile==null
+            // as definitive unsupported when the product name still matches a known ACTP family.
+            if (available || !service.IsKnownActpModelCandidate)
                 MarkAdapterPowerLimitProbed();
+            else
+                ClearTransientAdapterPowerLimitProbe();
             if (!available)
             {
                 _adapterPowerLimitStatus = capStatus;
@@ -300,7 +304,8 @@ public partial class MainViewModel
                 var read = available
                     ? service.ReadPreset()
                     : new AdapterPowerLimitReadResult(false, null, null, capStatus);
-                return (profile, presets, defaultWatts, available, capStatus, read, applicability, inlet);
+                bool modelCandidate = service.IsKnownActpModelCandidate;
+                return (profile, presets, defaultWatts, available, capStatus, read, applicability, inlet, modelCandidate);
             });
 
             if (_disposed) return;
@@ -347,9 +352,8 @@ public partial class MainViewModel
                 SetAdapterPowerLimitPresetIndexCore(ResolvePresetIndexOrDefault(_adapterPowerLimitFactoryDefaultWatts));
             }
 
-            // Cache successful access or a definitive unsupported profile. Transient access
-            // failures (driver/memory/register not ready) must remain retryable via Ensure.
-            if (result.available || result.profile is null)
+            // Cache success or unknown models. Known ACTP families that failed access/identity stay retryable.
+            if (result.available || !result.modelCandidate)
                 MarkAdapterPowerLimitProbed();
             else
                 ClearTransientAdapterPowerLimitProbe();

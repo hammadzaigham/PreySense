@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using PreySense.Core.Configuration;
 using PreySense.Core.Diagnostics;
 using PreySense.Core.Hardware;
 using PreySense.Core.Services;
@@ -337,5 +338,50 @@ public class AdapterPowerLimitDiagnosticsInitTests
         Assert.IsTrue(again.IsCompleted);
         await again;
         Assert.IsFalse(vm.IsAdapterPowerLimitAvailable);
+    }
+
+    [TestMethod]
+    public async Task ApplyPersistedAdapterPowerLimit_IdentityMiss_DoesNotPermanentlyCacheUnsupported()
+    {
+        using var memory = new FakePhysicalMemory();
+        memory.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = AdapterPowerLimitService.Preset230WCode;
+        FanReferenceIdentity? identity = null; // startup before fan/EC identity is ready
+
+        string path = Path.Combine(Path.GetTempPath(), $"PreySense-Actp-{Guid.NewGuid():N}.json");
+        try
+        {
+            var store = new ConfigurationService(path);
+            store.Update(cfg => cfg.Tuning.AdapterPowerLimitWatts = 230);
+
+            using var vm = new MainViewModel(new MockHardwareService());
+            vm.TuningConfigurationStore = store;
+            vm.AdapterPowerLimitServiceFactory = () => new AdapterPowerLimitService(
+                () => memory,
+                () => "Predator PHN16S-71",
+                () => identity);
+
+            vm.ApplyPersistedAdapterPowerLimit();
+
+            Assert.IsFalse(vm.HasProbedAdapterPowerLimitCapability,
+                "Persisted ACTP restore must not treat a transient identity miss as definitive unsupported.");
+            Assert.IsFalse(vm.IsAdapterPowerLimitAvailable);
+            Assert.IsNull(vm.AdapterPowerLimitCapabilityState);
+            Assert.AreEqual(0, memory.WriteCount);
+
+            identity = new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08") { BoardProduct = "FTYPE_ARX" };
+
+            await vm.EnsureAdapterPowerLimitProbedAsync();
+
+            Assert.IsTrue(vm.HasProbedAdapterPowerLimitCapability);
+            Assert.IsTrue(vm.IsAdapterPowerLimitAvailable);
+            Assert.IsNotNull(vm.AdapterPowerLimitCapabilityState);
+            Assert.IsTrue(vm.AdapterPowerLimitCapabilityState.Value);
+            Assert.AreEqual((byte)0x08, vm.AdapterPowerLimitReadbackCode);
+            Assert.AreEqual(0, memory.WriteCount);
+        }
+        finally
+        {
+            try { File.Delete(path); } catch { /* best-effort temp cleanup */ }
+        }
     }
 }
