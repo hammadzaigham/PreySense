@@ -38,3 +38,46 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s tools/hardware-research -p 'test_*.py'
+      - name: Build and verify the standalone Probe package
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          $sourceScript = Get-Content -LiteralPath 'tools/hardware-research/Collect-HardwareReport.ps1' -Raw
+          if ($sourceScript -notmatch "(?m)^\\$ScriptVersion = '1\\.3\\.2'$") {
+            throw 'Collector source is not version 1.3.2.'
+          }
+          if ($sourceScript -notmatch '\\(\\?<!\\[0-9A-Fa-f\\]\\[:-\\]\\).*\\(\\?!\\[:-\\]\\[0-9A-Fa-f\\]\\)') {
+            throw 'Collector is missing the ERM4/XRAM-safe MAC redaction expression.'
+          }
+          ./tools/Prepare-ProbePackage.ps1 -Output ./dist/probe
+          $zipPath = 'dist/probe/PreySense-Probe.zip'
+          if (!(Test-Path -LiteralPath $zipPath)) { throw 'Probe ZIP was not created.' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $archive = [IO.Compression.ZipFile]::OpenRead($zipPath)
+          try {
+            $entry = $archive.GetEntry('Collect-HardwareReport.ps1')
+            if ($null -eq $entry) { throw 'Collector script is missing from the package.' }
+            $reader = [IO.StreamReader]::new($entry.Open())
+            try { $packaged = $reader.ReadToEnd() } finally { $reader.Dispose() }
+            if ($packaged -notmatch "(?m)^\\$ScriptVersion = '1\\.3\\.2'$") { throw 'Packaged collector version mismatch.' }
+            if ($packaged -notmatch '\\(\\?<!\\[0-9A-Fa-f\\]\\[:-\\]\\).*\\(\\?!\\[:-\\]\\[0-9A-Fa-f\\]\\)') {
+              throw 'Packaged collector is missing the ERM4/XRAM-safe redaction fix.'
+            }
+          }
+          finally { $archive.Dispose() }
+          $versioned = 'dist/probe/PreySense-Probe-v1.3.2.zip'
+          Copy-Item -LiteralPath $zipPath -Destination $versioned
+          $hash = (Get-FileHash -LiteralPath $versioned -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -LiteralPath "$versioned.sha256" -Value "$hash  PreySense-Probe-v1.3.2.zip" -Encoding ascii
+      - name: Upload standalone Probe v1.3.2 package
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: PreySense-Probe-v1.3.2
+          path: |
+            dist/probe/PreySense-Probe.zip
+            dist/probe/PreySense-Probe.zip.sha256
+            dist/probe/PreySense-Probe-v1.3.2.zip
+            dist/probe/PreySense-Probe-v1.3.2.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
