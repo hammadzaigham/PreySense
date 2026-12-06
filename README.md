@@ -144,7 +144,7 @@ For a software bug, include the exact laptop model, PreySense version, BIOS/EC v
 
 ### Hardware Probe
 
-1. Download [PreySense-EC-Probe.zip](https://github.com/hammadzaigham/PreySense/releases/latest/download/PreySense-EC-Probe.zip) and extract it to a local folder.
+1. Download [PreySense-Probe.zip](https://github.com/hammadzaigham/PreySense-Diagnostics/releases/latest/download/PreySense-Probe.zip) and extract it to a local folder.
 2. Open PowerShell in that folder and approve the Administrator elevation prompt when requested.
 3. Run:
 
