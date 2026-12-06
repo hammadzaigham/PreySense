@@ -253,23 +253,26 @@ public static class CompassFanTableCompiler
     public static IReadOnlyList<(ushort Address, byte Value)> BuildSafeWriteOrder(
         ReadOnlySpan<byte> currentTable110,
         ReadOnlySpan<byte> targetTable110,
-        int activeCpuStage = -1)
+        int activeCpuStage = -1) =>
+        BuildTenByteRecordWriteOrder(currentTable110, targetTable110, CompassFanReference.StageCount, activeCpuStage);
+
+    // Discovery uses the same field offsets and RPM word order, but twelve records.
+    internal static IReadOnlyList<(ushort Address, byte Value)> BuildTenByteRecordWriteOrder(
+        ReadOnlySpan<byte> current, ReadOnlySpan<byte> target, int stageCount, int activeCpuStage)
     {
-        if (currentTable110.Length != CompassFanReference.TableSizeBytes)
-            throw new ArgumentException($"Expected {CompassFanReference.TableSizeBytes}-byte ZGRJ table.", nameof(currentTable110));
-        if (targetTable110.Length != CompassFanReference.TableSizeBytes)
-            throw new ArgumentException($"Expected {CompassFanReference.TableSizeBytes}-byte ZGRJ table.", nameof(targetTable110));
+        if (stageCount is not (11 or 12) || current.Length != stageCount * 10 || target.Length != current.Length)
+            throw new ArgumentException("Invalid ten-byte native fan record span.");
 
         var writes = new List<(ushort Address, byte Value)>();
 
-        for (int stage = 0; stage < CompassFanReference.StageCount; stage++)
+        for (int stage = 0; stage < stageCount; stage++)
         {
             if (stage != activeCpuStage)
-                AppendStageWrites(writes, stage, currentTable110, targetTable110);
+                AppendStageWrites(writes, stage, current, target);
         }
 
-        if (activeCpuStage is >= 0 and < CompassFanReference.StageCount)
-            AppendStageWrites(writes, activeCpuStage, currentTable110, targetTable110);
+        if (activeCpuStage >= 0 && activeCpuStage < stageCount)
+            AppendStageWrites(writes, activeCpuStage, current, target);
 
         return writes;
     }

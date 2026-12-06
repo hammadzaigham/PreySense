@@ -303,7 +303,7 @@ public sealed class FanCurveProfile
 
     public void Normalize() => Normalize(1);
 
-    public void Normalize(byte mode)
+    public void Normalize(byte mode, int? nativeStageCount = null)
     {
         if (!Enum.IsDefined(ControlMode)) ControlMode = FanControlMode.Auto;
         if (!Enum.IsDefined(CustomMethod)) CustomMethod = CustomFanControlMethod.Software;
@@ -315,8 +315,9 @@ public sealed class FanCurveProfile
         DecreaseDelaySeconds = Math.Clamp(DecreaseDelaySeconds, 0, MaxDecreaseDelaySeconds);
         NativeTransitionCounter = Math.Clamp(NativeTransitionCounter, 1, MaxNativeTransitionCounter);
         // Firmware: Stage 0..10 editable staging (11 entries); Stage 11 stays immutable outside this list.
-        if (NativeStages is { Count: > MaxFirmwareUserStages + 1 })
-            NativeStages = NativeStages.Take(MaxFirmwareUserStages + 1).ToList();
+        int stageLimit = nativeStageCount ?? MaxFirmwareUserStages + 1;
+        if (NativeStages is { } native && native.Count > stageLimit)
+            NativeStages = native.Take(stageLimit).ToList();
         if (NativeCustomCpuCeilingRpm is int cpuCeil)
             NativeCustomCpuCeilingRpm = Math.Clamp(cpuCeil, NativeEcFanTableController.MinSafeCustomCeilingRpm, ushort.MaxValue);
         if (NativeCustomGpuCeilingRpm is int gpuCeil)
@@ -615,14 +616,14 @@ public static class FanCurveStorage
         {
             AppLogger.Log($"FanCurveProfile.Load(0x{mode:X2}) error: {ex.Message}");
         }
-        profile.Normalize(mode);
+        profile.Normalize(mode, factoryTable?.Layout == NativeFanTableLayout.Discovery ? DiscoveryFanReference.StageCount : null);
         return profile;
     }
 
-    public static void Save(byte mode, FanCurveProfile profile)
+    public static void Save(byte mode, FanCurveProfile profile, FactoryFanTable? factoryTable = null)
     {
         var saved = profile.Copy();
-        saved.Normalize(mode);
+        saved.Normalize(mode, factoryTable?.Layout == NativeFanTableLayout.Discovery ? DiscoveryFanReference.StageCount : null);
         PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg =>
         {
             var fanMode = GetModeFanConfig(cfg, mode);
