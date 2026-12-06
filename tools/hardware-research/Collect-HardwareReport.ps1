@@ -103,8 +103,8 @@ function Protect-RedactedText {
     # Redact IPv4 addresses (excluding version-like 0.0.0.0 / 127.0.0.1 is still safe to redact)
     $result = [regex]::Replace($result, '\b(?:(?:25[0-5]|2[0-4]\d|1?\d\d?)\.){3}(?:25[0-5]|2[0-4]\d|1?\d\d?)\b', '<REDACTED_IP>')
 
-    # Redact MAC addresses
-    $result = [regex]::Replace($result, '\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b', '<REDACTED_MAC>')
+    # Redact MAC addresses without matching 6-byte slices inside longer hex dumps (e.g. ERM4/XRAM dumps)
+    $result = [regex]::Replace($result, '(?<![0-9A-Fa-f][:-])\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b(?![:-][0-9A-Fa-f])', '<REDACTED_MAC>')
 
     # Redact UUIDs
     $result = [regex]::Replace($result, '\b[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\b', '<REDACTED_UUID>')
