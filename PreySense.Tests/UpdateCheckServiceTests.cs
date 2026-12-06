@@ -1,11 +1,13 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Runtime.ExceptionServices;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -34,6 +36,59 @@ public class UpdateCheckServiceTests
         UpdateCheckService.TestIsGameSessionActiveProvider = null;
         UpdateCheckService.TestLauncher = null;
         UpdateCheckService.ResetForTests();
+    }
+
+    private readonly record struct AccessRuleSnapshot(
+        string PrincipalSid,
+        FileSystemRights Rights,
+        AccessControlType ControlType,
+        InheritanceFlags Inheritance,
+        PropagationFlags Propagation,
+        bool IsInherited);
+
+    private readonly record struct AccessControlSnapshot(
+        bool AreAccessRulesProtected,
+        AccessRuleSnapshot[] Rules);
+
+    /// <summary>
+    /// Captures DACL protection and explicit/inherited ACEs by SID. Ignores SDDL control-flag
+    /// serialization differences such as the auto-inherited (AI) marker on hosted runners.
+    /// </summary>
+    private static AccessControlSnapshot SnapshotAccessControl(FileSecurity security)
+    {
+        var rules = security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier))
+            .Cast<FileSystemAccessRule>()
+            .Select(rule => new AccessRuleSnapshot(
+                rule.IdentityReference.Value,
+                rule.FileSystemRights,
+                rule.AccessControlType,
+                rule.InheritanceFlags,
+                rule.PropagationFlags,
+                rule.IsInherited))
+            .OrderBy(rule => rule.PrincipalSid, StringComparer.Ordinal)
+            .ThenBy(rule => (int)rule.Rights)
+            .ThenBy(rule => (int)rule.ControlType)
+            .ThenBy(rule => (int)rule.Inheritance)
+            .ThenBy(rule => (int)rule.Propagation)
+            .ThenBy(rule => rule.IsInherited)
+            .ToArray();
+        return new AccessControlSnapshot(security.AreAccessRulesProtected, rules);
+    }
+
+    private static void AssertAccessControlEquivalent(
+        AccessControlSnapshot expected,
+        AccessControlSnapshot actual,
+        string context)
+    {
+        Assert.AreEqual(expected.AreAccessRulesProtected, actual.AreAccessRulesProtected,
+            $"DACL protection mismatch. {context}");
+        Assert.HasCount(expected.Rules.Length, actual.Rules,
+            $"DACL ACE count mismatch. {context}");
+        for (int i = 0; i < expected.Rules.Length; i++)
+        {
+            Assert.AreEqual(expected.Rules[i], actual.Rules[i],
+                $"DACL ACE[{i}] mismatch (principal/rights/type/inheritance). {context}");
+        }
     }
 
     [TestMethod]
@@ -410,8 +465,9 @@ public class UpdateCheckServiceTests
                 access.SetAccessRuleProtection(isProtected: true, preserveInheritance: true);
                 targetInfo.SetAccessControl(access);
             }
-            string originalDacl = targetInfo.GetAccessControl(AccessControlSections.Access)
-                .GetSecurityDescriptorSddlForm(AccessControlSections.Access);
+            // Snapshot semantic DACL state. Hosted runners may re-serialize the same ACL with an
+            // extra SDDL AI (auto-inherited) control flag, so exact string equality is unreliable.
+            var originalAccess = SnapshotAccessControl(targetInfo.GetAccessControl(AccessControlSections.Access));
             byte[] payload = launchable
                 ? File.ReadAllBytes(Path.Combine(Environment.SystemDirectory, "whoami.exe"))
                 : Encoding.UTF8.GetBytes("Intentionally invalid portable executable");
@@ -441,8 +497,11 @@ public class UpdateCheckServiceTests
             Assert.AreEqual(expectedExitCode, helper.ExitCode, errors);
             bool installed = expectedExitCode == 0;
             CollectionAssert.AreEqual(installed ? payload : original, File.ReadAllBytes(target), errors);
-            Assert.AreEqual(originalDacl, targetInfo.GetAccessControl(AccessControlSections.Access)
-                .GetSecurityDescriptorSddlForm(AccessControlSections.Access));
+            targetInfo.Refresh();
+            AssertAccessControlEquivalent(
+                originalAccess,
+                SnapshotAccessControl(targetInfo.GetAccessControl(AccessControlSections.Access)),
+                errors);
             Assert.AreEqual("""{"SchemaVersion":3}""", File.ReadAllText(config));
             Assert.AreEqual(!installed, File.Exists(source));
             Assert.IsFalse(Directory.EnumerateFiles(staging, "*.update*").Any());
