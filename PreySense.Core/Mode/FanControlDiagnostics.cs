@@ -44,15 +44,8 @@ public sealed record FanControlDiagnostics(
     public bool NativeFanTableSupported { get; init; }
     /// <summary>User-facing Firmware table backend (persisted as NativeEc).</summary>
     public bool FirmwareTableSupported => NativeFanTableSupported;
-    public bool ZeroRpmSupported { get; init; }
     public bool FactoryCpuLeadInZero { get; init; }
     public bool FactoryGpuLeadInZero { get; init; }
-    public bool NativeCpuZeroRpm { get; init; }
-    public bool NativeGpuZeroRpm { get; init; }
-    public bool SoftwareCpuZeroRpm { get; init; }
-    public bool SoftwareGpuZeroRpm { get; init; }
-    public int? QualifiedNonZeroCpuFloorRpm { get; init; }
-    public int? QualifiedNonZeroGpuFloorRpm { get; init; }
     public bool BelowFactorySupported { get; init; }
     public bool AbsoluteRpmSupported { get; init; }
     public bool HybridAbsoluteSoftwareSupported { get; init; }
@@ -64,8 +57,6 @@ public sealed record FanControlDiagnostics(
     public bool HasCompleteCustomControlAuthority =>
         AbsoluteRpmSupported &&
         (FirmwareTableSupported || HybridAbsoluteSoftwareSupported || NativeTableSoftwareSupported);
-    public int? MinContinuousCpuRpm { get; init; }
-    public int? MinContinuousGpuRpm { get; init; }
     public int SelectableMinCpuRpm { get; init; }
     public int SelectableMinGpuRpm { get; init; }
     public string ActiveBoostTransport { get; init; } = "WMI Boost";

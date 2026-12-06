@@ -184,17 +184,10 @@ public class Phn1671IntegrationTests
             Assert.IsTrue(caps.FirmwareTableSupported);
             Assert.IsTrue(caps.NativeTableSoftwareSupported);
             Assert.IsFalse(caps.HybridAbsoluteSoftwareSupported);
-            Assert.IsTrue(caps.ZeroRpmSupported);
             Assert.IsTrue(caps.HasFactoryLeadInZero(gpu: false));
             Assert.IsFalse(caps.HasFactoryLeadInZero(gpu: true));
-            Assert.IsTrue(caps.SupportsNativeZeroRpm(gpu: false));
-            Assert.IsTrue(caps.SupportsNativeZeroRpm(gpu: true));
-            Assert.IsTrue(caps.SupportsSoftwareZeroRpm(gpu: false));
-            Assert.IsTrue(caps.SupportsSoftwareZeroRpm(gpu: true));
             Assert.AreEqual(0, caps.SelectableNativeMinRpm(gpu: false));
             Assert.AreEqual(0, caps.SelectableNativeMinRpm(gpu: true));
-            Assert.IsNull(caps.MinContinuousCpuRpm);
-            Assert.IsNull(caps.MinContinuousGpuRpm);
             Assert.AreEqual(0, caps.SelectableMinRpm(gpu: false));
             Assert.AreEqual(0, caps.SelectableMinRpm(gpu: true));
             Assert.AreEqual(6436, caps.SelectableMaxRpm(gpu: false));
@@ -332,7 +325,7 @@ public class Phn1671IntegrationTests
         Assert.IsNotNull(s71Caps);
         Assert.IsTrue(s71Caps.HybridAbsoluteSoftwareSupported);
         Assert.IsFalse(s71Caps.NativeTableSoftwareSupported);
-        Assert.IsTrue(s71Caps.ZeroRpmSupported);
+        Assert.IsTrue(s71Caps.HasCompleteCustomControlAuthority);
 
         // Unqualified hardware stays read-only / unsupported
         foreach (var unqualified in new[]

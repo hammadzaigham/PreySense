@@ -13,7 +13,6 @@ public sealed class FanCurveAutonomyTests
 
         Assert.IsTrue(authority.HasCompleteControl);
         Assert.IsFalse(authority.RestrictToFactoryEnvelope);
-        Assert.IsTrue(authority.ZeroRpmSupported);
         Assert.AreEqual(0, authority.SelectableMinCpuRpm);
         Assert.AreEqual(0, authority.SelectableMinGpuRpm);
         Assert.AreEqual(FanHardwareCapabilities.Phn16s71Ec108.MaxCpuRpm, authority.SelectableMaxCpuRpm);
