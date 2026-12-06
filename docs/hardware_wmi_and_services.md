@@ -49,6 +49,8 @@ After a successful set, PreySense applies a Windows overlay scheme:
 
 ## Fans
 
+Legacy WMI fan controls (`SetGamingFanBehavior` / `SetGamingFanSpeed`) are retained only for OEM Auto/Max mode transitions and diagnostics; WMI fan-percentage headroom is not a primary custom fan-curve fallback.
+
 `SetGamingFanBehavior`:
 
 | UI | Payload |
@@ -80,9 +82,16 @@ The editor separates last sent requests from measured RPM and software-controlle
 
 ---
 
-## Battery charge limit
+## Battery charge limit and calibration
 
-`BatteryControl.SetBatteryLimit`: status **1** = 80% cap, **0** = 100%. Preference stored as `Battery.ChargeLimitEnabled` in `preysense.json`.
+`BatteryControl.SetBatteryLimit`: status **1** = 80% cap (`Optimized`), **0** = 100% (`Full`). Preference stored as `Battery.ChargeLimitEnabled` in `preysense.json`.
+
+`BatteryCalibrationService` / `WmiController.ReadBatteryHealthControlStatus` / `WmiController.SetBatteryCalibration`:
+- **Query (`root\WMI:BatteryControl.GetBatteryHealthControlStatus`):** passes `uBatteryNo = 1`, `uFunctionQuery = 1` (with `uFunctionMask` fallback for legacy MOFs), `uReserved = [0, 0]`. Returns `uReturn` (`[0, 0]` / `0` = success), `uFunctionList` bitmask (`bit 0` = 80% Optimized charge limit, `bit 1` = Battery Calibration, `bit 2` = Boundary Charging), and `uFunctionStatus` bytes (`[0]`: `0` = Full 100%, `1` = Optimized 80%, `2` = legacy Calibration; `[1]`: `1` = Battery Calibration active).
+- **Write (`root\WMI:BatteryControl.SetBatteryHealthControl`):** verified from official Acer PredatorSense 5.2.109 (`AcerCCAgent.exe`):
+  - Charge limit (`uFunctionMask = 1`): `uFunctionStatus = 0` (Full) or `1` (Optimized), `uReservedIn = [0, 0, 0, 0, 0]`.
+  - Battery calibration (`uFunctionMask = 2`): `uFunctionStatus = 1` (Start) or `0` (Cancel/Abort), `uReservedIn = [0, 0, 0, 0, 0]`, `uReturn == 0` accepted.
+- **Lifecycle & Safety:** Calibration requires `(uFunctionList & 0x02) != 0` and AC power connected, is serialized with `BatteryControl` via `BatteryCalibrationService.ExecuteSerialized`, does not mutate saved `Battery.ChargeLimitEnabled` in `preysense.json`, and relies on firmware/EC execution (no forced software discharge or fabricated percentage progress). Firmware without `uFunctionList` bit 1 keeps calibration gated.
 
 ---
 

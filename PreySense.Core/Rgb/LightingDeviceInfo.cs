@@ -2,6 +2,16 @@ using PreySense.Core.Configuration;
 
 namespace PreySense.Rgb;
 
+public enum LightingEditorKind
+{
+    Generic,
+    FourZoneKeyboard,
+    PerKeyKeyboard,
+    LightBar,
+    CoverLogo,
+    ModeKey
+}
+
 public sealed record LightingLedInfo(int Index, string Name);
 public sealed record LightingDirectionInfo(int Value, string Name)
 {
@@ -11,6 +21,24 @@ public sealed record LightingModeInfo(int Value, string Name, bool SupportsSpeed
     bool SupportsColor = true, bool SupportsRandomColors = false, int SpeedMinimum = 1, int SpeedMaximum = 9,
     uint DirectionFlags = 0, int DefaultDirection = 0)
 {
+    private readonly bool? _supportsColorFields;
+    private readonly bool? _supportsColorWheel;
+
+    public bool SupportsColorFields
+    {
+        get => _supportsColorFields ?? (SupportsColor
+            && !ModeKeyLighting.IsFollowMode(Value)
+            && !Name.Equals("Neon", StringComparison.OrdinalIgnoreCase));
+        init => _supportsColorFields = value;
+    }
+
+    public bool SupportsColorWheel
+    {
+        get => _supportsColorWheel ?? (SupportsColorFields
+            && (Name.Equals("Static", StringComparison.OrdinalIgnoreCase)
+                || Name.Equals("Breathing", StringComparison.OrdinalIgnoreCase)));
+        init => _supportsColorWheel = value;
+    }
     // OEM service/USB metadata uses the OpenRGB direction capability bits and values.
     public IReadOnlyList<LightingDirectionInfo> Directions => DirectionsForFlags(DirectionFlags);
     public bool SupportsDirection => Directions.Count > 0;
@@ -35,6 +63,33 @@ public sealed record LightingDeviceInfo(string Id, string Name, string Kind,
     IReadOnlyList<LightingLedInfo> Leds, IReadOnlyList<LightingModeInfo> Modes,
     string Details)
 {
+    private readonly LightingEditorKind? _editorKind;
+    private readonly bool? _isCoverLogo;
+    private readonly bool? _isModeKey;
+
+    public bool IsCoverLogo
+    {
+        get => _isCoverLogo ?? (Kind.Equals("Logo", StringComparison.OrdinalIgnoreCase)
+            || Name.Contains("logo", StringComparison.OrdinalIgnoreCase));
+        init => _isCoverLogo = value;
+    }
+
+    public bool IsModeKey
+    {
+        get => _isModeKey ?? Kind.Equals("Hotkey", StringComparison.OrdinalIgnoreCase);
+        init => _isModeKey = value;
+    }
+
+    public LightingEditorKind EditorKind
+    {
+        get => _editorKind ?? (IsModeKey ? LightingEditorKind.ModeKey
+            : IsCoverLogo ? LightingEditorKind.CoverLogo
+            : HasNamedKeys ? LightingEditorKind.PerKeyKeyboard
+            : Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase) && Leds.Count == 4 ? LightingEditorKind.FourZoneKeyboard
+            : IsLightBar ? LightingEditorKind.LightBar
+            : LightingEditorKind.Generic);
+        init => _editorKind = value;
+    }
     /// <summary>Choose one editor for each physical laptop target while retaining transport IDs.</summary>
     public static IReadOnlyList<LightingDeviceInfo> UniqueTargets(IEnumerable<LightingDeviceInfo> devices) => devices
         .GroupBy(PhysicalTarget, StringComparer.OrdinalIgnoreCase)

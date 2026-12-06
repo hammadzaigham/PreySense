@@ -11,6 +11,7 @@ using PreySense.Rgb;
 namespace PreySense.Tests;
 
 [TestClass]
+[DoNotParallelize]
 public class LatestBackgroundWorkerTests
 {
     [TestMethod]

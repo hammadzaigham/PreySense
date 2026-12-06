@@ -64,14 +64,6 @@
                             <controls:WpfFanCurveControl x:Name="Curve" Height="360" ToolTip="{loc:Translate Fan_Curve_Edit_Hint}"/>
                         </StackPanel>
 
-                        <StackPanel x:Name="WmiBoostEditor" Visibility="Collapsed">
-                            <controls:SettingSliderRow x:Name="WmiCpuBoost" Title="{loc:Translate CPU_Fan_Boost}"
-                                Minimum="0" Maximum="100" TickFrequency="1" Unit="%" IsSnapToTickEnabled="True"
-                                ValueChanged="WmiBoost_ValueChanged" InputAutomationId="Fans.WmiCpuBoost"/>
-                            <controls:SettingSliderRow x:Name="WmiGpuBoost" Title="{loc:Translate GPU_Fan_Boost}"
-                                Minimum="0" Maximum="100" TickFrequency="1" Unit="%" IsSnapToTickEnabled="True"
-                                ValueChanged="WmiBoost_ValueChanged" InputAutomationId="Fans.WmiGpuBoost"/>
-                        </StackPanel>
                         <StackPanel x:Name="NativeEcEditor" Visibility="Collapsed">
                             <StackPanel.Resources>
                                 <Thickness x:Key="StandardRowMargin">0</Thickness>

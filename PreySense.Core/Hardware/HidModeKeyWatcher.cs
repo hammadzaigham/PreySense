@@ -133,6 +133,7 @@ namespace PreySense
         private readonly Action<int>? _onBrightnessDelta;
         private readonly Action? _onDashboardKeyPressed;
         private readonly DashboardActivationDeduplicator _dashboardDeduplicator;
+        private readonly Core.Hardware.HotkeyCoordinator? _hotkeyCoordinator;
         private readonly CancellationTokenSource _cts = new();
         private readonly HashSet<string> _seenReports = new(StringComparer.Ordinal);
         private readonly HashSet<string> _activePaths = new(StringComparer.OrdinalIgnoreCase);
@@ -147,7 +148,7 @@ namespace PreySense
             Action onModeKeyPressed,
             Action<int>? onBrightnessDelta = null,
             Action? onDashboardKeyPressed = null)
-            : this(onModeKeyPressed, onBrightnessDelta, onDashboardKeyPressed, DashboardActivationDeduplicator.Shared, startWatchers: true)
+            : this(onModeKeyPressed, onBrightnessDelta, onDashboardKeyPressed, DashboardActivationDeduplicator.Shared, startWatchers: true, Core.Hardware.HotkeyCoordinator.Shared)
         {
         }
 
@@ -156,12 +157,14 @@ namespace PreySense
             Action<int>? onBrightnessDelta,
             Action? onDashboardKeyPressed,
             DashboardActivationDeduplicator? dashboardDeduplicator,
-            bool startWatchers)
+            bool startWatchers,
+            Core.Hardware.HotkeyCoordinator? hotkeyCoordinator = null)
         {
             _onModeKeyPressed = onModeKeyPressed ?? throw new ArgumentNullException(nameof(onModeKeyPressed));
             _onBrightnessDelta = onBrightnessDelta;
             _onDashboardKeyPressed = onDashboardKeyPressed;
             _dashboardDeduplicator = dashboardDeduplicator ?? DashboardActivationDeduplicator.Shared;
+            _hotkeyCoordinator = hotkeyCoordinator;
 
             if (!startWatchers)
                 return;
@@ -348,9 +351,9 @@ namespace PreySense
             // Fn+F11 / Fn+F12 and keyboard brightness events:
             // Check brightness FIRST so brightness reports are never misinterpreted as Mode.
             bool vendorKey = id == 0x04 && length >= 3 && buffer[2] == 0xFF;
-            if (vendorKey && payload is 0x11 or 0x1A or 0x44 or 0x57 or 0x78 or 0x7A or 0x7D or 0x8B or 0xC5)
+            if (vendorKey && Core.Hardware.HotkeyCodeTable.IsBrightnessDownCode(payload))
                 return HotkeyKind.BrightnessDown;
-            if (vendorKey && payload is 0x12 or 0x1B or 0x45 or 0x58 or 0x07 or 0x79 or 0x7C or 0x8C or 0xC4)
+            if (vendorKey && Core.Hardware.HotkeyCodeTable.IsBrightnessUpCode(payload))
                 return HotkeyKind.BrightnessUp;
 
             // Consumer-control collection: Keyboard Brightness Decrement/Increment.
@@ -512,6 +515,11 @@ namespace PreySense
                         return false;
                     _lastModeTimestamp = nowMs;
                 }
+                if (_hotkeyCoordinator is not null &&
+                    !_hotkeyCoordinator.TryAcceptModeKey(Core.Hardware.HotkeyTransportSource.Hid, nowMs))
+                {
+                    return false;
+                }
                 AppLogger.Debug(() => $"TurboKey: chassis Mode / Turbo HID ({source}) report {ToHex(buffer, length)}.");
                 try { _onModeKeyPressed(); }
                 catch (Exception ex) { AppLogger.Error($"TurboKey: Mode callback failed: {ex.Message}"); }
@@ -547,6 +555,11 @@ namespace PreySense
                     _lastBrightnessTimestamp = nowMs;
                 }
                 int delta = kind == HotkeyKind.BrightnessUp ? 1 : -1;
+                if (_hotkeyCoordinator is not null &&
+                    !_hotkeyCoordinator.TryAcceptBrightness(Core.Hardware.HotkeyTransportSource.Hid, delta, nowMs))
+                {
+                    return false;
+                }
                 AppLogger.Debug(() => $"TurboKey: Fn brightness HID report {ToHex(buffer, length)} delta={delta}.");
                 try { _onBrightnessDelta(delta); }
                 catch (Exception ex) { AppLogger.Error($"TurboKey: Brightness callback failed: {ex.Message}"); }

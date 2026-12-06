@@ -86,7 +86,7 @@ public partial class MainViewModel
         if (SelectedLightingDevice == null) return;
         if (SelectedLightingDevice.Kind.Equals("Keyboard", StringComparison.OrdinalIgnoreCase))
             SelectedLightingTab = 0;
-        else if (IsLogoLightingKind(SelectedLightingDevice))
+        else if (SelectedLightingDevice.IsCoverLogo)
             SelectedLightingTab = 1;
     }
 
@@ -180,16 +180,15 @@ public partial class MainViewModel
     public bool ShowIndividualLightingEditors => IsDirectLightingDeviceMode;
     public bool ShowDeviceIndividualColors =>
         IsDirectLightingDeviceMode && (SelectedLightingDevice?.Leds.Count ?? 0) > 1;
-    public bool IsPerKeyKeyboard => SelectedLightingDevice?.HasNamedKeys == true;
-    public bool ShowLegacyLightingControls => !LightingDevices.Any(d => d.Kind == "Keyboard"
-        && d.Leds.Count(l => l.Name.Length == 1 && char.IsLetter(l.Name[0])) >= 20);
+    public bool IsPerKeyKeyboard => SelectedLightingDevice?.EditorKind == LightingEditorKind.PerKeyKeyboard;
+    public bool ShowLegacyLightingControls => !LightingDevices.Any(d => d.EditorKind == LightingEditorKind.PerKeyKeyboard);
     public bool ShowLightingDeviceTabs => HasLightingDevices;
     public int LightingDeviceTabColumns => Math.Max(1, LightingDevices.Count);
     public bool ShowLegacyTargetTabs => !HasLightingDevices && HasCoverLighting;
-    public bool IsLogoLightingDevice => SelectedLightingDevice != null && IsLogoLightingKind(SelectedLightingDevice);
+    public bool IsLogoLightingDevice => SelectedLightingDevice?.IsCoverLogo == true;
     public bool IsLegacyKeyboardEditorVisible =>
         (!HasLightingDevices && IsKeyboardTabSelected)
-        || (ShowLegacyLightingControls && SelectedLightingDevice is { Kind: "Keyboard", Leds.Count: 4 });
+        || (ShowLegacyLightingControls && SelectedLightingDevice?.EditorKind == LightingEditorKind.FourZoneKeyboard);
     public bool IsLegacyCoverEditorVisible =>
         (!HasLightingDevices && IsCoverTabSelected)
         || (ShowLegacyLightingControls && IsLogoLightingDevice && HasCoverLighting);
@@ -208,8 +207,7 @@ public partial class MainViewModel
     public int DeviceLightingBrightnessStep => 5;
     // Static and Breathing take a base color. Neon is a hardware color cycle — no color UI.
     // Mode uses the five performance-mode color slots instead.
-    public bool IsModeKeyLightingDevice =>
-        SelectedLightingDevice?.Kind.Equals("Hotkey", StringComparison.OrdinalIgnoreCase) == true;
+    public bool IsModeKeyLightingDevice => SelectedLightingDevice?.IsModeKey == true;
     private bool _isModeKeySyncWithKeyboard;
     public bool IsModeKeySyncWithKeyboard
     {
@@ -238,21 +236,13 @@ public partial class MainViewModel
     public bool ShowDeviceColorFields =>
         !IsModeKeySyncWithKeyboard
         && !ShowKeyboardLayout
-        && SelectedLightingDeviceMode != null
-        && !IsModeKeyFollowMode
-        && !SelectedLightingDeviceMode.Name.Equals("Neon", StringComparison.OrdinalIgnoreCase);
+        && SelectedLightingDeviceMode?.SupportsColorFields == true;
     public bool ShowDeviceColorWheel =>
         ShowDeviceColorFields
         && !ShowIndividualLedGrid
-        && !IsModeKeyFollowMode
-        && (SelectedLightingDeviceMode!.Name.Equals("Static", StringComparison.OrdinalIgnoreCase)
-            || SelectedLightingDeviceMode.Name.Equals("Breathing", StringComparison.OrdinalIgnoreCase));
+        && SelectedLightingDeviceMode?.SupportsColorWheel == true;
     public bool ShowKeyboardLayout => IsPerKeyKeyboard && IsDirectLightingDeviceMode;
     public bool ShowIndividualLedGrid => ShowIndividualLightingEditors && !IsPerKeyKeyboard;
-
-    private static bool IsLogoLightingKind(LightingDeviceInfo device) =>
-        device.Kind.Equals("Logo", StringComparison.OrdinalIgnoreCase)
-        || device.Name.Contains("logo", StringComparison.OrdinalIgnoreCase);
     private LightingLedEditor? _selectedLightingKey;
     public bool HasSelectedLightingKey => SelectedLightingKey != null;
     public LightingLedEditor? SelectedLightingKey
@@ -503,7 +493,7 @@ public partial class MainViewModel
             DeviceLightingIndividualColors = SelectedLightingDeviceMode?.Value == -1 || settings.IndividualColors;
             DeviceLightingRandomColors = settings.RandomColors;
             SyncAllBarLeds = device.IsLightBar && settings.SyncLeds;
-            IsModeKeySyncWithKeyboard = device.Kind.Equals("Hotkey", StringComparison.OrdinalIgnoreCase) && settings.SyncWithKeyboard;
+            IsModeKeySyncWithKeyboard = device.IsModeKey && settings.SyncWithKeyboard;
             foreach (var led in device.Leds)
             {
                 var editor = new LightingLedEditor(led, settings.LedColors.TryGetValue(led.Index, out var color) ? color : settings.ColorHex);
@@ -639,7 +629,7 @@ public partial class MainViewModel
             // Discover() is a cached snapshot after the one-time startup probe (no HID re-scan).
             foreach (var device in hardware.DiscoverLightingDevices())
             {
-                if (!device.Kind.Equals("Hotkey", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!device.IsModeKey) continue;
                 profiles.TryGetValue(device.Id, out var saved);
                 bool sync = saved?.SyncWithKeyboard == true
                     || (SelectedLightingDevice?.Id == device.Id && IsModeKeySyncWithKeyboard);
@@ -668,7 +658,7 @@ public partial class MainViewModel
         var profiles = ConfigurationService.Instance.GetCurrent().Lighting.Devices;
         foreach (var device in hardware.DiscoverLightingDevices())
         {
-            if (!device.Kind.Equals("Hotkey", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!device.IsModeKey) continue;
             if (profiles.TryGetValue(device.Id, out var saved) && saved.SyncWithKeyboard)
                 return true;
         }

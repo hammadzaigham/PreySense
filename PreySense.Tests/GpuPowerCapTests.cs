@@ -741,6 +741,34 @@ public class GpuPowerCapTests
         Assert.IsNull(vm.PendingD0Verification);
     }
 
+    [TestMethod]
+    public void ApplyModeGpuPowerCap_AllowWakeFalse_DoesNotInvokeTransportWhenAsleepAndUnqualified()
+    {
+        var obs = new RuntimeObservation("gpu0", "RTX Laptop", "621.47", "95.00",
+            180m, null, null, null, 115m, null, null, new RuntimeQualification(true, "qualified"),
+            "fixture", PcfRuntimeMw: 0u, MinimumWatts: 5m, Bdf: "00000000:01:00.0", DriverBinding: "nvlddmkm");
+        var transport = new FakeSleepSafeRuntimeTransport(obs, throwOnRead: true);
+        bool? requestedAllowWake = null;
+        var controller = new GpuPowerCap(allowWake =>
+        {
+            requestedAllowWake = allowWake;
+            return transport;
+        });
+        var hw = new FakeSleepSafeHardwareService { PowerState = 4, PowerMode = 0x01 };
+        var vm = CreateSleepSafeViewModel(hw, controller);
+
+        InvokeApplyModeGpuPowerCap(vm, 100, mode: 0x01, allowWake: false);
+        typeof(MainViewModel).GetField("_ownedGpuPowerCap", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, new GpuPowerCapState("gpu0", 180, 100000, 100000, true));
+        InvokeApplyModeGpuPowerCap(vm, null, mode: 0x01, allowWake: false);
+
+        Assert.IsNull(requestedAllowWake);
+        Assert.AreEqual(0, transport.ReadCalls);
+        Assert.AreEqual(0, transport.D0SetCalls);
+        Assert.AreEqual(0, transport.SleepSafeSetCalls);
+        Assert.AreEqual(0, transport.SleepSafeClearCalls);
+    }
+
     private static MainViewModel CreateSleepSafeViewModel(FakeSleepSafeHardwareService hw, GpuPowerCap controller)
     {
         var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));

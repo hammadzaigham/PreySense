@@ -764,6 +764,11 @@ public static partial class NativeEcFanTableController
     private static readonly object OwnershipGate = new();
     private static readonly Dictionary<(byte Slot, int Group), OwnedSlotRecord> OwnedSlotRecords = new();
 
+    internal static bool HasOwnedTable
+    {
+        get { lock (OwnershipGate) return OwnedSlotRecords.Count > 0; }
+    }
+
     internal static void ClearTrackedOwnershipForTests()
     {
         lock (OwnershipGate)

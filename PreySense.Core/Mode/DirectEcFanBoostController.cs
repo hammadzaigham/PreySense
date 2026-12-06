@@ -93,8 +93,8 @@ public sealed class DirectEcFanBoostController
                     NativeEcFanTableController.IsSupportedHardware(backend, identity, out _);
                 ulong? verifiedEramBase = null;
                 if (supported &&
-                    EcDiagnosticsReader.TryResolveVerifiedPredatorEramBase(backend, identity.Model, out ulong eramBase, out _) &&
-                    eramBase == EcDiagnosticsReader.Phn16s71EramBase)
+                    AcerEramRegion.TryResolveVerified(backend, identity.Model, out ulong eramBase, out _) &&
+                    eramBase == AcerEramRegion.Phn16s71Base)
                 {
                     verifiedEramBase = eramBase;
                 }

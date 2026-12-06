@@ -88,17 +88,11 @@ namespace PreySense.Frontend.Views
             }
         }
 
-        private void AdapterPowerLimit_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-        {
-            if (DataContext is MainViewModel vm)
-                vm.PreviewAdapterPowerLimitPresetIndex((int)Math.Round(e.NewValue));
-        }
+        private void AdapterPowerLimit_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
+            PreySense.Frontend.Services.AdapterPowerLimitSliderHelper.OnDraftValueChanged(this, e);
 
-        private async void AdapterPowerLimit_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
-        {
-            if (!IsLoaded || DataContext is not MainViewModel vm) return;
-            await vm.SetAdapterPowerLimitPresetIndexAsync((int)Math.Round(e.NewValue), this);
-        }
+        private async void AdapterPowerLimit_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
+            await PreySense.Frontend.Services.AdapterPowerLimitSliderHelper.OnValueChangedAsync(this, e);
 
         private void OnTuningVmPropertyChanged(object? sender, PropertyChangedEventArgs e)
         {

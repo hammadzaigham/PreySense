@@ -429,21 +429,14 @@ public class NativeEcFanTableTests
     public void FanHardwareCapabilities_Phn16s71_ExposesVerifiedAbsoluteAndZeroRpmLimits()
     {
         var caps = FanHardwareCapabilities.Phn16s71Ec108;
-        Assert.IsTrue(caps.ZeroRpmSupported);
         Assert.IsTrue(caps.HasFactoryLeadInZero(gpu: false));
         Assert.IsTrue(caps.HasFactoryLeadInZero(gpu: true));
-        Assert.IsTrue(caps.SupportsNativeZeroRpm(gpu: false));
-        Assert.IsTrue(caps.SupportsNativeZeroRpm(gpu: true));
-        Assert.IsTrue(caps.SupportsSoftwareZeroRpm(gpu: false));
-        Assert.IsTrue(caps.SupportsSoftwareZeroRpm(gpu: true));
         Assert.IsTrue(caps.BelowFactorySupported);
         Assert.IsTrue(caps.AbsoluteRpmSupported);
         Assert.IsTrue(caps.HasCompleteCustomControlAuthority);
         Assert.AreEqual(0, caps.SelectableMinRpm(gpu: false));
         Assert.AreEqual(6800, caps.SelectableMaxRpm(gpu: false));
         Assert.AreEqual(6400, caps.SelectableMaxRpm(gpu: true));
-        Assert.AreEqual(1980, caps.MinContinuousCpuRpm);
-        Assert.AreEqual(1330, caps.MinContinuousGpuRpm);
 
         var matched = FanHardwareCapabilities.TryGetVerified(new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08"));
         Assert.IsNotNull(matched);

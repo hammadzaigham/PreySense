@@ -65,7 +65,6 @@ public class ZgrjSoftwareFanControllerTests
         var caps = FanHardwareCapabilities.Phn1671Ec105;
         Assert.IsTrue(caps.AbsoluteRpmSupported);
         Assert.IsTrue(caps.BelowFactorySupported);
-        Assert.IsTrue(caps.ZeroRpmSupported);
         Assert.IsFalse(caps.DirectEcBoostSupported);
         Assert.IsFalse(caps.HybridAbsoluteSoftwareSupported);
         Assert.IsTrue(caps.NativeTableSoftwareSupported);

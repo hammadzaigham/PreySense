@@ -1,3 +1,4 @@
+using PreySense.Core.Hardware;
 using PreySense.Core.Services;
 
 namespace PreySense.Core.Diagnostics;
@@ -13,7 +14,10 @@ public enum DiagnosticCapabilityStatus
 public sealed record DiagnosticCapabilityItem(
     string Key,
     DiagnosticCapabilityStatus Status,
-    string? Details = null);
+    string? Details = null)
+{
+    public RuntimeCapabilityState RuntimeState => Status.ToRuntimeState();
+}
 
 public sealed record FactoryModePowerLimit(string Mode, int? Pl1Watts, int? Pl2Watts);
 
@@ -41,7 +45,11 @@ public sealed record CpuPowerDiagnosticsSection(
     bool? MsrPl1Enabled = null,
     bool? MsrPl2Enabled = null,
     bool? MmioPl1Enabled = null,
-    bool? MmioPl2Enabled = null)
+    bool? MmioPl2Enabled = null,
+    ushort? EcRequestedPl1Raw = null,
+    ushort? EcRequestedPl2Raw = null,
+    EramPowerReadingStatus EcRequestedPl1Status = EramPowerReadingStatus.Unavailable,
+    EramPowerReadingStatus EcRequestedPl2Status = EramPowerReadingStatus.Unavailable)
 {
     // Backward-compatible aliases for existing consumers/tests.
     public int? EnforcedPl1Watts => MsrPl1Watts;
@@ -127,7 +135,11 @@ public sealed record BatteryAcDiagnosticsSection(
     bool? BarrelAdapterPresetWritable = null,
     string? BarrelAdapterPresetStatus = null,
     double? EcRequestedPl1Watts = null,
-    double? EcRequestedPl2Watts = null);
+    double? EcRequestedPl2Watts = null,
+    ushort? EcRequestedPl1Raw = null,
+    ushort? EcRequestedPl2Raw = null,
+    EramPowerReadingStatus EcRequestedPl1Status = EramPowerReadingStatus.Unavailable,
+    EramPowerReadingStatus EcRequestedPl2Status = EramPowerReadingStatus.Unavailable);
 
 public sealed record LightingEcDiagnosticsSection(
     string? EcChipId = null,

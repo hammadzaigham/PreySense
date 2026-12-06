@@ -728,7 +728,7 @@ public class NativeLeadInAndStagePermissionsTests
     private static void EnsureFrontendResources()
     {
         var app = Application.Current;
-        if (app is null || app.Resources.MergedDictionaries.Count > 0)
+        if (app is null || app.TryFindResource("WindowContentMargin") is not null)
             return;
         foreach (string name in new[] { "Colors", "Typography", "Spacing", "LucideIcons", "Controls" })
         {

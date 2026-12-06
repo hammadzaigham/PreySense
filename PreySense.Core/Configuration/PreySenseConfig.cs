@@ -106,7 +106,7 @@ namespace PreySense.Core.Configuration
     }
 
     [JsonConverter(typeof(ApplicationThemeJsonConverter))]
-    public enum ApplicationTheme { Dark, Light, Glass, Charcoal, Graphite, Midnight, Predator, Nord, Mocha }
+    public enum ApplicationTheme { Dark, Light, Glass, Charcoal, Graphite, Midnight, Predator, Nord, Mocha, OledBlack, Obsidian, Ember, Forest, Paper }
 
     public sealed class ApplicationThemeJsonConverter : JsonConverter<ApplicationTheme>
     {
@@ -193,6 +193,12 @@ namespace PreySense.Core.Configuration
 
         /// <summary>80% battery charge limiter enabled.</summary>
         public bool ChargeLimitEnabled { get; set; } = true;
+
+        /// <summary>UTC timestamp of the last firmware-confirmed battery calibration completion (WMI event 0x0B, byte1=1).</summary>
+        public DateTimeOffset? LastCalibratedUtc { get; set; }
+
+        /// <summary>True while a PreySense-initiated battery calibration cycle is awaiting completion or cancellation.</summary>
+        public bool CalibrationInProgress { get; set; }
 
         public BatteryConfig Clone() => (BatteryConfig)MemberwiseClone();
     }

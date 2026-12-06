@@ -505,6 +505,8 @@ $samples = [ordered]@{
     userPathJson     = Protect-RedactedText '"C:\\Users\\alice\\Desktop\\PreySense-report.zip"'
     userPathSlash    = Protect-RedactedText 'C:/Users/alice/report.zip'
     hostAndSerial    = Protect-RedactedText 'Host PREDATOR-HOST01 serial NHQTESTSERIAL99 share \\FILESRV01\logs ip 10.0.0.42 mac AA:BB:CC:DD:EE:FF oem Default string'
+    dashMac          = Protect-RedactedText 'mac AA-BB-CC-DD-EE-FF'
+    erm4HexDump      = Protect-RedactedText '01-02-03-04-05-06-07-08-FF-FF-BB-BB'
 }
 ConvertTo-Json -InputObject $samples -Compress
 """
@@ -544,6 +546,8 @@ ConvertTo-Json -InputObject $samples -Compress
         self.assertIn("<REDACTED_IP>", host_line)
         self.assertIn("<REDACTED_MAC>", host_line)
         self.assertIn("Default string", host_line)
+        self.assertEqual(redacted["dashMac"], "mac <REDACTED_MAC>")
+        self.assertEqual(redacted["erm4HexDump"], "01-02-03-04-05-06-07-08-FF-FF-BB-BB")
 
     def run_collector_fixture(self, script):
         result = subprocess.run(

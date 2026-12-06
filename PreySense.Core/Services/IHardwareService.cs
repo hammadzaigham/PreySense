@@ -73,8 +73,6 @@ namespace PreySense.Core.Services
         bool HasOwnedZpcFanTable => false;
         bool HasOwnedDiscoveryFanTable => false;
         bool CheckDiscoverySoftwareTableOwnership() => false;
-        bool IsWmiFanBoostSupported => false;
-        bool SetWmiFanBoost(byte cpu, byte gpu) => false;
         bool TryReadNativeFanStage(out int stage)
         {
             stage = -1;
@@ -115,6 +113,25 @@ namespace PreySense.Core.Services
         // Battery Control
         int GetBatteryChargeLimit();
         bool SetBatteryChargeLimit(int limitMode);
+        PreySense.Battery.BatteryHealthControlReading ReadBatteryHealthControlStatus() =>
+            new(PreySense.Battery.BatteryHealthControlState.Unsupported, null, null, false, "BatteryControl WMI unavailable.");
+        PreySense.Battery.BatteryCalibrationCapability GetBatteryCalibrationCapability()
+        {
+            var reading = ReadBatteryHealthControlStatus();
+            return PreySense.Battery.BatteryCalibrationService.EvaluateCapability(reading, reading.IsCalibrationSupported);
+        }
+        PreySense.Battery.BatteryCalibrationStartResult StartBatteryCalibration(PreySense.Battery.BatteryPowerReading? powerReading)
+        {
+            var reading = ReadBatteryHealthControlStatus();
+            var cap = PreySense.Battery.BatteryCalibrationService.EvaluateCapability(reading, reading.IsCalibrationSupported);
+            return new(false, cap, reading, "Battery calibration is unavailable.");
+        }
+        PreySense.Battery.BatteryCalibrationStartResult StopBatteryCalibration()
+        {
+            var reading = ReadBatteryHealthControlStatus();
+            var cap = PreySense.Battery.BatteryCalibrationService.EvaluateCapability(reading, reading.IsCalibrationSupported);
+            return new(false, cap, reading, "Battery calibration stop is unavailable.");
+        }
 
         // GPU Limits (power limits are governed via NVPCF / driver)
         int? GetGpuMuxMode();
@@ -139,6 +156,7 @@ namespace PreySense.Core.Services
         // RGB Keyboard Lighting
         bool IsRgbAvailable => true;
         CapabilitySupportState KeyboardLightingCapabilityState => IsRgbAvailable ? CapabilitySupportState.Supported : CapabilitySupportState.Unsupported;
+        RuntimeCapabilityDescriptor KeyboardLightingCapability => KeyboardLightingCapabilityState.ToRuntimeCapability(reason: null);
         IReadOnlyList<LightingDeviceInfo> CachedLightingDevices => Array.Empty<LightingDeviceInfo>();
         Task EnsureLightingCapabilitiesDiscoveredAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         event EventHandler? CapabilitiesChanged { add { } remove { } }

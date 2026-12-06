@@ -1,28 +1,29 @@
 using System;
+using PreySense.Core.Hardware;
 
 namespace PreySense.Helpers
 {
     public static class AcerWmi
     {
-        public const string Namespace = @"root\WMI";
+        public const string Namespace = HardwareDefinitions.Wmi.Namespace;
 
         public static class Classes
         {
-            public const string GamingFunction = "AcerGamingFunction";
-            public const string ApgeAction = "APGeAction";
-            public const string BatteryControl = "BatteryControl";
+            public const string GamingFunction = HardwareDefinitions.Wmi.ClassGamingFunction;
+            public const string ApgeAction = HardwareDefinitions.Wmi.ClassApgeAction;
+            public const string BatteryControl = HardwareDefinitions.Wmi.ClassBatteryControl;
         }
 
         public static class GamingMethods
         {
-            public const string GetMiscSetting = "GetGamingMiscSetting";
-            public const string SetMiscSetting = "SetGamingMiscSetting";
-            public const string GetSystemInfo = "GetGamingSysInfo";
-            public const string SetFanSpeed = "SetGamingFanSpeed";
-            public const string SetFanBehavior = "SetGamingFanBehavior";
-            public const string GetFanTable = "GetGamingFanTable";
-            public const string SetFanTable = "SetGamingFanTable";
-            public const string SetProfile = "SetGamingProfile";
+            public const string GetMiscSetting = HardwareDefinitions.Wmi.MethodGetMiscSetting;
+            public const string SetMiscSetting = HardwareDefinitions.Wmi.MethodSetMiscSetting;
+            public const string GetSystemInfo = HardwareDefinitions.Wmi.MethodGetSystemInfo;
+            public const string SetFanSpeed = HardwareDefinitions.Wmi.MethodSetFanSpeed;
+            public const string SetFanBehavior = HardwareDefinitions.Wmi.MethodSetFanBehavior;
+            public const string GetFanTable = HardwareDefinitions.Wmi.MethodGetFanTable;
+            public const string SetFanTable = HardwareDefinitions.Wmi.MethodSetFanTable;
+            public const string SetProfile = HardwareDefinitions.Wmi.MethodSetProfile;
         }
 
         public static class ApgeMethods
@@ -43,22 +44,23 @@ namespace PreySense.Helpers
 
         public static class BatteryMethods
         {
+            public const string GetHealthControlStatus = "GetBatteryHealthControlStatus";
             public const string SetHealthControl = "SetBatteryHealthControl";
         }
 
         public static class GpuMux
         {
-            public const int Optimus = 0;
-            public const int Automatic = 1;
-            public const int Discrete = 2;
+            public const int Optimus = HardwareDefinitions.Wmi.GpuMuxOptimus;
+            public const int Automatic = HardwareDefinitions.Wmi.GpuMuxAutomatic;
+            public const int Discrete = HardwareDefinitions.Wmi.GpuMuxDiscrete;
         }
 
         public static class Sensors
         {
-            public const ulong CpuTemperature = 0x01;
-            public const ulong CpuFanRpm = 0x02;
-            public const ulong GpuFanRpm = 0x06;
-            public const ulong GpuTemperature = 0x0A;
+            public const ulong CpuTemperature = HardwareDefinitions.Wmi.SensorCpuTemperature;
+            public const ulong CpuFanRpm = HardwareDefinitions.Wmi.SensorCpuFanRpm;
+            public const ulong GpuFanRpm = HardwareDefinitions.Wmi.SensorGpuFanRpm;
+            public const ulong GpuTemperature = HardwareDefinitions.Wmi.SensorGpuTemperature;
         }
 
         public static readonly Guid WindowsPowerOverlayEfficiency = new("961cc777-2547-4f9d-8174-7d86181b8a7a");

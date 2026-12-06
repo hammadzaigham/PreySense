@@ -1777,4 +1777,94 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Display_RestoreSkipped" xml:space="preserve"><value>The previous refresh rate could not be restored.</value></data>
   <data name="Display_BuiltInDisplay" xml:space="preserve"><value>Built-in Display</value></data>
   <data name="Display_ExternalMonitor" xml:space="preserve"><value>External Monitor</value></data>
+  <data name="Battery_Calibration_State_Full" xml:space="preserve">
+    <value>Full (100%)</value>
+  </data>
+  <data name="Battery_Calibration_Completed" xml:space="preserve">
+    <value>Firmware exited calibration mode and battery details were refreshed.</value>
+  </data>
+  <data name="Battery_Calibration_State_Active" xml:space="preserve">
+    <value>Calibration Mode</value>
+  </data>
+  <data name="Battery_Calibration_Description" xml:space="preserve">
+    <value>Recalibrates the firmware battery gauge estimate. Does not repair worn cells or restore lost capacity.</value>
+  </data>
+  <data name="Battery_Calibration" xml:space="preserve">
+    <value>Battery Calibration</value>
+  </data>
+  <data name="Battery_Calibration_State" xml:space="preserve">
+    <value>Firmware Status</value>
+  </data>
+  <data name="Battery_Calibration_State_Unsupported" xml:space="preserve">
+    <value>Unsupported</value>
+  </data>
+  <data name="Battery_Calibration_WriteUnverified" xml:space="preserve">
+    <value>Read-only status: starting calibration is gated until firmware write parameters are verified.</value>
+  </data>
+  <data name="Battery_Calibration_State_Optimized" xml:space="preserve">
+    <value>Optimized (80%)</value>
+  </data>
+  <data name="Battery_Calibration_State_Unknown" xml:space="preserve">
+    <value>Unknown</value>
+  </data>
+  <data name="Battery_Maintenance" xml:space="preserve">
+    <value>Battery Maintenance</value>
+  </data>
+  <data name="Battery_Calibration_Start" xml:space="preserve">
+    <value>Start Calibration</value>
+  </data>
+  <data name="Battery_Calibration_State_Inaccessible" xml:space="preserve">
+    <value>Temporarily Inaccessible</value>
+  </data>
+  <data name="Battery_Calibration_Confirm" xml:space="preserve">
+    <value>Calibration may take several hours. Keep your AC adapter connected throughout the process.</value>
+  </data>
+  <data name="Forest" xml:space="preserve">
+    <value>Forest</value>
+  </data>
+  <data name="Obsidian" xml:space="preserve">
+    <value>Obsidian</value>
+  </data>
+  <data name="Paper" xml:space="preserve">
+    <value>Paper</value>
+  </data>
+  <data name="OledBlack" xml:space="preserve">
+    <value>OLED Black</value>
+  </data>
+  <data name="Ember" xml:space="preserve">
+    <value>Ember</value>
+  </data>
+  <data name="Battery_Calibration_Stop" xml:space="preserve">
+    <value>Cancel Calibration</value>
+  </data>
+  <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
+    <value>Cancelling calibration interrupts the active calibration cycle and returns charging to your configured mode.</value>
+  </data>
+  <data name="Battery_Calibration_Stopped" xml:space="preserve">
+    <value>Battery calibration cancelled.</value>
+  </data>
+  <data name="Battery_Calibration_ShortDescription" xml:space="preserve">
+    <value>Recalibrate your battery's charge estimate.</value>
+  </data>
+  <data name="Battery_Calibration_InProgressDescription" xml:space="preserve">
+    <value>Your battery is being recalibrated by the firmware.</value>
+  </data>
+  <data name="Battery_Calibration_StatusLabel" xml:space="preserve">
+    <value>Calibration status</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Optimized" xml:space="preserve">
+    <value>Optimized · 80%</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Full" xml:space="preserve">
+    <value>Full · 100%</value>
+  </data>
+  <data name="Battery_Calibration_Badge_InProgress" xml:space="preserve">
+    <value>In progress</value>
+  </data>
+  <data name="Battery_Calibration_LastCalibrated" xml:space="preserve">
+    <value>Last calibrated</value>
+  </data>
+  <data name="Battery_Calibration_Never" xml:space="preserve">
+    <value>Never</value>
+  </data>
 </root>

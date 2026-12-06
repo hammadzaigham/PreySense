@@ -10,15 +10,12 @@ public readonly record struct FanControlAuthority(
     bool HasCompleteControl,
     bool AbsoluteRpmSupported,
     bool BelowFactorySupported,
-    bool ZeroRpmSupported,
     bool FirmwareTableSupported,
     bool HybridAbsoluteSoftwareSupported,
     int SelectableMinCpuRpm,
     int SelectableMaxCpuRpm,
     int SelectableMinGpuRpm,
     int SelectableMaxGpuRpm,
-    int? MinContinuousCpuRpm,
-    int? MinContinuousGpuRpm,
     string Source)
 {
     /// <summary>
@@ -36,15 +33,12 @@ public readonly record struct FanControlAuthority(
         HasCompleteControl: false,
         AbsoluteRpmSupported: false,
         BelowFactorySupported: false,
-        ZeroRpmSupported: false,
         FirmwareTableSupported: false,
         HybridAbsoluteSoftwareSupported: false,
         SelectableMinCpuRpm: 0,
         SelectableMaxCpuRpm: 0,
         SelectableMinGpuRpm: 0,
         SelectableMaxGpuRpm: 0,
-        MinContinuousCpuRpm: null,
-        MinContinuousGpuRpm: null,
         Source: "Unverified");
 
     public static FanControlAuthority FromCapabilities(FanHardwareCapabilities? caps)
@@ -57,15 +51,12 @@ public readonly record struct FanControlAuthority(
             HasCompleteControl: complete,
             AbsoluteRpmSupported: caps.AbsoluteRpmSupported,
             BelowFactorySupported: caps.BelowFactorySupported,
-            ZeroRpmSupported: caps.ZeroRpmSupported,
             FirmwareTableSupported: caps.FirmwareTableSupported,
             HybridAbsoluteSoftwareSupported: caps.HybridAbsoluteSoftwareSupported,
             SelectableMinCpuRpm: caps.SelectableMinRpm(gpu: false),
             SelectableMaxCpuRpm: caps.SelectableMaxRpm(gpu: false),
             SelectableMinGpuRpm: caps.SelectableMinRpm(gpu: true),
             SelectableMaxGpuRpm: caps.SelectableMaxRpm(gpu: true),
-            MinContinuousCpuRpm: caps.MinContinuousCpuRpm,
-            MinContinuousGpuRpm: caps.MinContinuousGpuRpm,
             Source: string.IsNullOrWhiteSpace(caps.Model)
                 ? "Verified capabilities"
                 : $"{caps.Model} EC {caps.EcVersion}")

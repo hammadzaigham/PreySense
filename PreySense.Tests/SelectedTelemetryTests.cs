@@ -4,7 +4,6 @@ using PreySense.Gpu;
 namespace PreySense.Tests;
 
 [TestClass]
-[DoNotParallelize]
 public class SelectedTelemetryTests
 {
     [TestMethod]
@@ -254,5 +253,29 @@ public class SelectedTelemetryTests
         Assert.AreEqual("None", TelemetrySelection.NormalizeCpu("Hybrid Throttle"));
         Assert.IsTrue(TelemetryMetrics.Hardware.HasFlag(TelemetryMetrics.EcBatteryTemperature));
         Assert.IsTrue(TelemetryMetrics.Hardware.HasFlag(TelemetryMetrics.EcHybridThrottle));
+    }
+
+    [TestMethod]
+    [DataRow(4, GpuSensorSupply.ConfirmedAsleep)]
+    [DataRow(2, GpuSensorSupply.ConfirmedAsleep)]
+    [DataRow(null, GpuSensorSupply.Unknown)]
+    public void PassiveGpuTelemetry_DoesNotInitializeNvapiWhenDisplayPowerStateIsAsleepOrUnknown(
+        int? powerState, GpuSensorSupply expectedSupply)
+    {
+        int powerStateReads = 0;
+        using var gpu = new NvidiaGpuControl(_ =>
+        {
+            powerStateReads++;
+            return powerState;
+        });
+
+        var metrics = gpu.ReadMetrics(TelemetryMetrics.Gpu);
+
+        Assert.AreEqual(1, powerStateReads);
+        Assert.IsFalse(metrics.InUse);
+        Assert.IsFalse(gpu.IsValid);
+        Assert.AreEqual(expectedSupply, metrics.SensorSupply);
+        Assert.IsNull(metrics.Temperature);
+        Assert.IsNull(metrics.PowerWatts);
     }
 }

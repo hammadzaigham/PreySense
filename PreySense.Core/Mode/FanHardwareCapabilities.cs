@@ -40,8 +40,6 @@ public sealed record FanHardwareCapabilities
         EcVersion = Phn16s71EcVersion,
         MaxCpuRpm = 6800,
         MaxGpuRpm = 6400,
-        MinContinuousCpuRpm = 1980,
-        MinContinuousGpuRpm = 1330,
         FactoryCpuLeadInZero = true,
         FactoryGpuLeadInZero = true,
         BelowFactorySupported = true,
@@ -50,11 +48,6 @@ public sealed record FanHardwareCapabilities
         FirmwareTableSupported = true,
         DirectEcBoostSupported = true,
         EcGpuTempTelemetryQualified = true,
-        ObservedZeroStopMs = 2200,
-        ObservedRestartMs = 6400,
-        ObservedStartupRpm = 465,
-        DirectEcBoostLatencyMs = 0.03,
-        WmiBoostLatencyMs = 32.6,
         Notes =
             "Absolute RPM accurate ~1600–3000 under idle; higher targets may not fully reach Max without load. " +
             "Sub-minimum non-zero requests may undershoot. Zero-RPM stop/restart verified. " +
@@ -75,8 +68,6 @@ public sealed record FanHardwareCapabilities
         HybridAbsoluteSoftwareSupported = true,
         FirmwareTableSupported = true,
         DirectEcBoostSupported = true,
-        DirectEcBoostLatencyMs = 0.03,
-        WmiBoostLatencyMs = 15.75,
         Notes =
             "Macan_ARX 12-stage coupled native EC fan table (0x0800..0x0883, 4 cooling groups) and direct EFN1/EFN2 boost. " +
             "Group ceilings are resolved dynamically from the active factory table."
@@ -116,19 +107,8 @@ public sealed record FanHardwareCapabilities
     public string EcVersion { get; init; } = "";
     public int MaxCpuRpm { get; init; }
     public int MaxGpuRpm { get; init; }
-    public int? MinContinuousCpuRpm { get; init; }
-    public int? MinContinuousGpuRpm { get; init; }
     public bool FactoryCpuLeadInZero { get; init; }
     public bool FactoryGpuLeadInZero { get; init; }
-    // Zero is a valid requested RPM on every absolute-RPM backend.
-    // These derived diagnostic properties describe command eligibility, not measured stop/restart.
-    public bool NativeCpuZeroRpm => AbsoluteRpmSupported && FirmwareTableSupported;
-    public bool NativeGpuZeroRpm => NativeCpuZeroRpm;
-    public bool SoftwareCpuZeroRpm => AbsoluteRpmSupported && (HybridAbsoluteSoftwareSupported || NativeTableSoftwareSupported);
-    public bool SoftwareGpuZeroRpm => SoftwareCpuZeroRpm;
-    public int QualifiedNonZeroCpuFloorRpm { get; init; }
-    public int QualifiedNonZeroGpuFloorRpm { get; init; }
-    public bool ZeroRpmSupported => SoftwareCpuZeroRpm && SoftwareGpuZeroRpm;
     public bool BelowFactorySupported { get; init; }
     public bool AbsoluteRpmSupported { get; init; }
     public bool HybridAbsoluteSoftwareSupported { get; init; }
@@ -140,11 +120,6 @@ public sealed record FanHardwareCapabilities
     /// active and asleep dGPU states on the temperature-first GPU telemetry path.
     /// </summary>
     public bool EcGpuTempTelemetryQualified { get; init; }
-    public int? ObservedZeroStopMs { get; init; }
-    public int? ObservedRestartMs { get; init; }
-    public int? ObservedStartupRpm { get; init; }
-    public double? DirectEcBoostLatencyMs { get; init; }
-    public double? WmiBoostLatencyMs { get; init; }
     public string Notes { get; init; } = "";
 
     /// <summary>
@@ -158,25 +133,10 @@ public sealed record FanHardwareCapabilities
 
     public FanControlAuthority ToAuthority() => FanControlAuthority.FromCapabilities(this);
 
-    public static FanHardwareCapabilities? TryGetVerified(FanReferenceIdentity? identity)
-    {
-        if (identity?.Model is null || identity.EcVersion is null)
-            return null;
-        if (identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
-            identity.EcVersion.Trim().Equals(Phn16s71EcVersion, StringComparison.Ordinal))
-            return Phn16s71Ec108;
-        if (MacanFanReference.Matches(identity))
-            return Phn1673Ec108;
-        if (CompassFanReference.Matches(identity))
-            return Phn1671Ec105;
-        if (DiscoveryFanReference.Matches(identity)) return DiscoveryEc106;
-        return ZpcFanReference.Matches(identity) ? Ph1673Ec105 : null;
-    }
+    public static FanHardwareCapabilities? TryGetVerified(FanReferenceIdentity? identity) =>
+        FanHardwareProfileRegistry.TryResolve(identity)?.Capabilities;
 
     public bool HasFactoryLeadInZero(bool gpu) => gpu ? FactoryGpuLeadInZero : FactoryCpuLeadInZero;
-    public bool SupportsNativeZeroRpm(bool gpu) => gpu ? NativeGpuZeroRpm : NativeCpuZeroRpm;
-    public bool SupportsSoftwareZeroRpm(bool gpu) => gpu ? SoftwareGpuZeroRpm : SoftwareCpuZeroRpm;
-    public int QualifiedNonZeroFloorRpm(bool gpu) => gpu ? QualifiedNonZeroGpuFloorRpm : QualifiedNonZeroCpuFloorRpm;
 
     public int SelectableNativeMinRpm(bool gpu) => 0;
 

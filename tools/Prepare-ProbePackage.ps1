@@ -29,6 +29,7 @@ $files = [ordered]@{
     'extract_factory_fans.py'      = 'tools/extract_factory_fans.py'
     'extract_sfx_firmware.py'      = 'tools/hardware-research/extract_sfx_firmware.py'
     'analyze_reports.py'            = 'tools/hardware-research/analyze_reports.py'
+    'probe-definitions.json'        = 'tools/hardware-research/probe-definitions.json'
 }
 foreach ($source in $files.Values) {
     if (!(Test-Path -LiteralPath (Join-Path $root $source) -PathType Leaf)) {

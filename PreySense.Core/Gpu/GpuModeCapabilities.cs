@@ -1,4 +1,5 @@
 using System;
+using PreySense.Core.Services;
 
 namespace PreySense.Gpu;
 
@@ -24,6 +25,35 @@ public sealed record GpuModeState(GpuModeAvailability Availability, string? Reas
 {
     public bool IsVisible => true;
     public bool IsEnabled => Availability == GpuModeAvailability.Supported;
+
+    public RuntimeCapabilityState RuntimeState => Availability switch
+    {
+        GpuModeAvailability.Supported => RuntimeCapabilityState.Available,
+        GpuModeAvailability.Pending or GpuModeAvailability.Unavailable => RuntimeCapabilityState.TemporarilyInaccessible,
+        _ => RuntimeCapabilityState.Unavailable
+    };
+
+    public RuntimeCapabilityDescriptor ToDescriptor(bool isWriteQualified = true) => Availability switch
+    {
+        GpuModeAvailability.Supported => RuntimeCapabilityDescriptor.Available(isWriteQualified, Reason),
+        GpuModeAvailability.Pending => RuntimeCapabilityDescriptor.TemporarilyInaccessible(
+            isSupportedHardware: false, isWriteQualified: false, reason: Reason, isDetecting: true),
+        GpuModeAvailability.Unavailable => RuntimeCapabilityDescriptor.TemporarilyInaccessible(
+            isSupportedHardware: true, isWriteQualified: isWriteQualified, reason: Reason, isDetecting: false),
+        _ => RuntimeCapabilityDescriptor.Unavailable(isSupportedHardware: false, isWriteQualified: false, reason: Reason)
+    };
+
+    public static GpuModeAvailability FromRuntimeState(RuntimeCapabilityDescriptor descriptor)
+    {
+        if (descriptor.IsDetecting)
+            return GpuModeAvailability.Pending;
+        return descriptor.State switch
+        {
+            RuntimeCapabilityState.Available => GpuModeAvailability.Supported,
+            RuntimeCapabilityState.TemporarilyInaccessible => GpuModeAvailability.Unavailable,
+            _ => GpuModeAvailability.Unsupported
+        };
+    }
 }
 
 /// <summary>

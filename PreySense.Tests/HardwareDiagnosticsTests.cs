@@ -496,4 +496,33 @@ public class HardwareDiagnosticsTests
         Assert.IsTrue(markdown.Contains("Fw Barrel Label (0x012E", StringComparison.Ordinal));
         Assert.IsTrue(markdown.Contains("EC-Requested CPU PL1 / PL2", StringComparison.Ordinal));
     }
+
+    [TestMethod]
+    public async Task CollectAsync_OutOfRangeEramPower_PreservesRawBytesAndOmitsInvalidWatts()
+    {
+        var probe = new FakeDiagnosticsProbe
+        {
+            EcSnapshot = new(
+                EcRequestedPl1Watts: null,
+                EcRequestedPl2Watts: null,
+                EcRequestedPl1Raw: 0x3002,
+                EcRequestedPl2Raw: 0x8002,
+                EcRequestedPl1Status: EramPowerReadingStatus.OutOfRange,
+                EcRequestedPl2Status: EramPowerReadingStatus.OutOfRange)
+        };
+        var service = new HardwareDiagnosticsService(probe);
+        var report = await service.CollectAsync();
+
+        Assert.IsNull(report.CpuPower?.EcRequestedPl1Watts);
+        Assert.IsNull(report.CpuPower?.EcRequestedPl2Watts);
+        Assert.AreEqual((ushort)0x3002, report.CpuPower?.EcRequestedPl1Raw);
+        Assert.AreEqual((ushort)0x8002, report.CpuPower?.EcRequestedPl2Raw);
+        Assert.AreEqual(EramPowerReadingStatus.OutOfRange, report.CpuPower?.EcRequestedPl1Status);
+        Assert.AreEqual(EramPowerReadingStatus.OutOfRange, report.CpuPower?.EcRequestedPl2Status);
+
+        string markdown = HardwareDiagnosticsService.FormatMarkdownReport(report);
+        Assert.IsTrue(markdown.Contains("Out of range (raw 0x3002) / Out of range (raw 0x8002)", StringComparison.Ordinal));
+        Assert.IsFalse(markdown.Contains("1536", StringComparison.Ordinal));
+        Assert.IsFalse(markdown.Contains("4096", StringComparison.Ordinal));
+    }
 }

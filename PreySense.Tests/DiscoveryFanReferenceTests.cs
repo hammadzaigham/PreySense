@@ -89,9 +89,7 @@ public sealed class DiscoveryFanReferenceTests
             FirmwareTableSupported = true,
             NativeTableSoftwareSupported = true,
             MaxCpuRpm = 6000,
-            MaxGpuRpm = 6100,
-            QualifiedNonZeroCpuFloorRpm = 1600,
-            QualifiedNonZeroGpuFloorRpm = 1800
+            MaxGpuRpm = 6100
         };
         foreach (bool gpu in new[] { false, true })
         {

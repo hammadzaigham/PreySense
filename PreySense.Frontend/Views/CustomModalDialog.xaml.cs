@@ -7,6 +7,7 @@ namespace PreySense.Frontend.Views
     public partial class CustomModalDialog : Window
     {
         private bool? _result;
+        private bool _isDestructiveConfirm;
         private IReadOnlyList<string> _warningItems = Array.Empty<string>();
         public bool AllowClose { get; set; } = true;
 
@@ -123,6 +124,16 @@ namespace PreySense.Frontend.Views
         {
             get => CancelButton.Content?.ToString() ?? string.Empty;
             set => CancelButton.Content = value;
+        }
+
+        public bool IsDestructiveConfirm
+        {
+            get => _isDestructiveConfirm;
+            set
+            {
+                _isDestructiveConfirm = value;
+                ConfirmButton.SetResourceReference(StyleProperty, value ? "SubtleDangerButtonStyle" : "PrimaryButtonStyle");
+            }
         }
 
         public bool ShowCancelButton

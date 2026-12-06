@@ -53,11 +53,11 @@ public class UpdateCheckFrequencyTests
     }
 
     [TestMethod]
-    public void Config_MissingFrequencyInSchemaV3_DefaultsToDaily_AndRoundTripsAllValues()
+    public void Config_MissingFrequencyInSchemaV4_DefaultsToDaily_AndRoundTripsAllValues()
     {
-        const string legacyV3Json = """
+        const string schemaV4WithoutFreq = """
         {
-          "SchemaVersion": 3,
+          "SchemaVersion": 4,
           "General": {
             "Language": "en-US",
             "Theme": "Dark"
@@ -65,33 +65,41 @@ public class UpdateCheckFrequencyTests
         }
         """;
 
-        var deserialized = JsonSerializer.Deserialize<PreySenseConfig>(legacyV3Json);
-        Assert.IsNotNull(deserialized);
-        Assert.AreEqual(3, deserialized.SchemaVersion);
-        Assert.AreEqual(UpdateCheckFrequency.Daily, deserialized.General.UpdateCheckFrequency);
-
-        foreach (var freq in Enum.GetValues<UpdateCheckFrequency>())
+        string tempDir = Path.Combine(Path.GetTempPath(), "PreySenseUpdateFreq_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
         {
-            var cfg = new PreySenseConfig();
-            cfg.General.UpdateCheckFrequency = freq;
-            string json = JsonSerializer.Serialize(cfg);
-            var roundTripped = JsonSerializer.Deserialize<PreySenseConfig>(json);
-            Assert.IsNotNull(roundTripped);
-            Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, roundTripped.SchemaVersion);
-            Assert.AreEqual(freq, roundTripped.General.UpdateCheckFrequency);
-        }
+            string configPath = Path.Combine(tempDir, ConfigurationService.ConfigFileName);
+            File.WriteAllText(configPath, schemaV4WithoutFreq);
+            using var service = new ConfigurationService(configPath);
+            var loaded = service.GetCurrent();
+            Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, loaded.SchemaVersion);
+            Assert.AreEqual(UpdateCheckFrequency.Daily, loaded.General.UpdateCheckFrequency);
 
-        const string invalidFreqJson = """
-        {
-          "SchemaVersion": 3,
-          "General": {
-            "UpdateCheckFrequency": "Hourly"
-          }
+            foreach (var freq in Enum.GetValues<UpdateCheckFrequency>())
+            {
+                service.Update(c => c.General.UpdateCheckFrequency = freq);
+                var reloaded = service.Reload();
+                Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion, reloaded.SchemaVersion);
+                Assert.AreEqual(freq, reloaded.General.UpdateCheckFrequency);
+            }
+
+            const string invalidFreqJson = """
+            {
+              "SchemaVersion": 4,
+              "General": {
+                "UpdateCheckFrequency": "Hourly"
+              }
+            }
+            """;
+            File.WriteAllText(configPath, invalidFreqJson);
+            var fallback = service.Reload();
+            Assert.AreEqual(UpdateCheckFrequency.Daily, fallback.General.UpdateCheckFrequency);
         }
-        """;
-        var fallback = JsonSerializer.Deserialize<PreySenseConfig>(invalidFreqJson);
-        Assert.IsNotNull(fallback);
-        Assert.AreEqual(UpdateCheckFrequency.Daily, fallback.General.UpdateCheckFrequency);
+        finally
+        {
+            try { Directory.Delete(tempDir, true); } catch { }
+        }
     }
 
     [TestMethod]

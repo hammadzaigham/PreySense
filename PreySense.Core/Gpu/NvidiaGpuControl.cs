@@ -18,14 +18,21 @@ namespace PreySense.Gpu
         private static readonly Lazy<NvidiaGpuControl> SharedLazy = new(() => new NvidiaGpuControl(), true);
         public static NvidiaGpuControl Shared => SharedLazy.Value;
 
+        private readonly Func<string, int?> _getDisplayPowerState;
         private PhysicalGPU? _internalGpu;
         private long _lastSelfRefreshTicks;
         private static readonly long SelfRefreshCooldownTicks = Stopwatch.Frequency * 2;
 
         public NvidiaGpuControl()
+            : this(PreySense.Helpers.DeviceHelper.GetDisplayDevicePowerState)
         {
             // Defer NVAPI PhysicalGPU enumeration until a confirmed D0 sample needs it.
             // Constructing Shared at tray/startup must not wake a sleeping dGPU.
+        }
+
+        internal NvidiaGpuControl(Func<string, int?> getDisplayPowerState)
+        {
+            _getDisplayPowerState = getDisplayPowerState ?? throw new ArgumentNullException(nameof(getDisplayPowerState));
         }
 
         public void RefreshDevice()
@@ -309,7 +316,7 @@ namespace PreySense.Gpu
         {
             bool Wants(TelemetryMetrics metric) => (requested & metric) != 0;
             if (!Wants(TelemetryMetrics.Gpu)) return default;
-            int? displayPower = PreySense.Helpers.DeviceHelper.GetDisplayDevicePowerState("VEN_10DE");
+            int? displayPower = _getDisplayPowerState("VEN_10DE");
             // DEVICE_POWER_STATE: 1=D0, 2..4=D1..D3. 0 (Unspecified) is normalized to null by DeviceHelper.
             if (displayPower != 1)
             {

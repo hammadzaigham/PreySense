@@ -1781,4 +1781,94 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Display_RestoreSkipped" xml:space="preserve"><value>Önceki yenileme hızı geri yüklenemedi.</value></data>
   <data name="Display_BuiltInDisplay" xml:space="preserve"><value>Yerleşik Ekran</value></data>
   <data name="Display_ExternalMonitor" xml:space="preserve"><value>Harici Monitör</value></data>
+  <data name="Battery_Calibration_State_Full" xml:space="preserve">
+    <value>Tam (%100)</value>
+  </data>
+  <data name="Battery_Calibration_Completed" xml:space="preserve">
+    <value>Aygıt yazılımı kalibrasyon modundan çıktı ve pil bilgileri yenilendi.</value>
+  </data>
+  <data name="Battery_Calibration_State_Active" xml:space="preserve">
+    <value>Kalibrasyon Modu</value>
+  </data>
+  <data name="Battery_Calibration_Description" xml:space="preserve">
+    <value>Aygıt yazılımı pil göstergesi tahminini yeniden kalibre eder. Aşınmış hücreleri onarmaz.</value>
+  </data>
+  <data name="Battery_Calibration" xml:space="preserve">
+    <value>Pil Kalibrasyonu</value>
+  </data>
+  <data name="Battery_Calibration_State" xml:space="preserve">
+    <value>Aygıt Yazılımı Durumu</value>
+  </data>
+  <data name="Battery_Calibration_State_Unsupported" xml:space="preserve">
+    <value>Desteklenmiyor</value>
+  </data>
+  <data name="Battery_Calibration_WriteUnverified" xml:space="preserve">
+    <value>Salt okunur: kalibrasyon başlatma, aygıt yazılımı yazma parametreleri doğrulanana kadar kapalıdır.</value>
+  </data>
+  <data name="Battery_Calibration_State_Optimized" xml:space="preserve">
+    <value>Optimize (%80)</value>
+  </data>
+  <data name="Battery_Calibration_State_Unknown" xml:space="preserve">
+    <value>Bilinmiyor</value>
+  </data>
+  <data name="Battery_Maintenance" xml:space="preserve">
+    <value>Pil Bakımı</value>
+  </data>
+  <data name="Battery_Calibration_Start" xml:space="preserve">
+    <value>Kalibrasyonu Başlat</value>
+  </data>
+  <data name="Battery_Calibration_State_Inaccessible" xml:space="preserve">
+    <value>Geçici Olarak Erişilemiyor</value>
+  </data>
+  <data name="Battery_Calibration_Confirm" xml:space="preserve">
+    <value>Kalibrasyon birkaç saat sürebilir. İşlem boyunca AC adaptörünü bağlı tutun.</value>
+  </data>
+  <data name="Forest" xml:space="preserve">
+    <value>Orman</value>
+  </data>
+  <data name="Obsidian" xml:space="preserve">
+    <value>Obsidyen</value>
+  </data>
+  <data name="Paper" xml:space="preserve">
+    <value>Kağıt</value>
+  </data>
+  <data name="OledBlack" xml:space="preserve">
+    <value>OLED Siyah</value>
+  </data>
+  <data name="Ember" xml:space="preserve">
+    <value>Kor</value>
+  </data>
+  <data name="Battery_Calibration_Stop" xml:space="preserve">
+    <value>Kalibrasyonu İptal Et</value>
+  </data>
+  <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
+    <value>Kalibrasyonu iptal etmek etkin kalibrasyon döngüsünü keser ve şarjı yapılandırılan moda döndürür.</value>
+  </data>
+  <data name="Battery_Calibration_Stopped" xml:space="preserve">
+    <value>Pil kalibrasyonu iptal edildi.</value>
+  </data>
+  <data name="Battery_Calibration_ShortDescription" xml:space="preserve">
+    <value>Pil şarj tahminini yeniden kalibre edin.</value>
+  </data>
+  <data name="Battery_Calibration_InProgressDescription" xml:space="preserve">
+    <value>Piliniz bellenim tarafından yeniden kalibre ediliyor.</value>
+  </data>
+  <data name="Battery_Calibration_StatusLabel" xml:space="preserve">
+    <value>Kalibrasyon durumu</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Optimized" xml:space="preserve">
+    <value>Optimize · %80</value>
+  </data>
+  <data name="Battery_Calibration_Badge_Full" xml:space="preserve">
+    <value>Tam · %100</value>
+  </data>
+  <data name="Battery_Calibration_Badge_InProgress" xml:space="preserve">
+    <value>Devam ediyor</value>
+  </data>
+  <data name="Battery_Calibration_LastCalibrated" xml:space="preserve">
+    <value>Son kalibrasyon</value>
+  </data>
+  <data name="Battery_Calibration_Never" xml:space="preserve">
+    <value>Hiç</value>
+  </data>
 </root>

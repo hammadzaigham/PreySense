@@ -10,13 +10,16 @@ namespace PreySense.Core.Hardware;
 /// </summary>
 public static class AcerEramRegion
 {
-    public const ulong Phn16s71Base = 0xFE800500UL;
-    public const ulong Phn1671Base = 0xFE708500UL;
+    public const ulong Phn16s71Base = HardwareDefinitions.Eram.Phn16s71Base;
+    public const ulong Phn1671Base = HardwareDefinitions.Eram.Phn1671Base;
     public static readonly ulong[] CandidateBases = [Phn16s71Base, Phn1671Base];
-    public const byte ActpOffset = 0x6D;
+    public const byte ActpOffset = HardwareDefinitions.Eram.ActpOffset;
+
+    private sealed record VerifiedEramCacheEntry(ulong EramBase, string Evidence, string? ModelHint);
 
     private static readonly object Gate = new();
     private static ulong? _resolvedBase;
+    private static System.Runtime.CompilerServices.ConditionalWeakTable<IPhysicalMemoryByteAccess, VerifiedEramCacheEntry> _verifiedCache = new();
 
     public static ulong? ResolvedBase
     {
@@ -25,8 +28,11 @@ public static class AcerEramRegion
 
     public static void Reset()
     {
-        lock (Gate) _resolvedBase = null;
-        EcDiagnosticsReader.ResetVerifiedEramCache();
+        lock (Gate)
+        {
+            _resolvedBase = null;
+            _verifiedCache = new();
+        }
     }
 
     public static void SetBase(ulong baseAddress)
@@ -86,6 +92,63 @@ public static class AcerEramRegion
         actpAddress = eramBase + ActpOffset;
         evidence = $"{evidence}; ACTP @ +0x{ActpOffset:X2} = 0x{actpAddress:X8}";
         return true;
+    }
+
+    /// <summary>
+    /// Resolve the ERAM SystemMemory base and verify the neighboring Predator ERM4 signature.
+    /// Positive verified results are cached per memory backend (reset with <see cref="Reset"/>).
+    /// </summary>
+    public static bool TryResolveVerified(
+        IPhysicalMemoryByteAccess memory,
+        string? model,
+        out ulong eramBase,
+        out string evidence)
+    {
+        lock (Gate)
+        {
+            if (_verifiedCache.TryGetValue(memory, out var cached) &&
+                (cached.ModelHint is null || string.Equals(cached.ModelHint, model, StringComparison.OrdinalIgnoreCase)))
+            {
+                eramBase = cached.EramBase;
+                evidence = cached.Evidence;
+                return true;
+            }
+        }
+
+        if (TryResolve(memory, out ulong resolved, out string discEvidence) &&
+            AcerErm4Table.HasPredatorSignature(memory, resolved - 0x100UL))
+        {
+            eramBase = resolved;
+            evidence = $"{discEvidence}; Predator ERM4 signature verified at 0x{resolved - 0x100UL:X8}";
+            lock (Gate)
+                _verifiedCache.AddOrUpdate(memory, new VerifiedEramCacheEntry(eramBase, evidence, ModelHint: null));
+            return true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(model) &&
+            model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
+            AcerErm4Table.HasPredatorSignature(memory, AcerErm4Table.Phn16s71Base))
+        {
+            eramBase = Phn16s71Base;
+            evidence = "PHN16S-71 model hint + catalog ERAM 0xFE800500 with Predator signature";
+            lock (Gate)
+                _verifiedCache.AddOrUpdate(memory, new VerifiedEramCacheEntry(eramBase, evidence, ModelHint: model));
+            return true;
+        }
+
+        if (AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile(model, out var roProfile) &&
+            AcerErm4Table.HasPredatorSignature(memory, roProfile.EramBaseAddress - 0x100UL))
+        {
+            eramBase = roProfile.EramBaseAddress;
+            evidence = $"{roProfile.ModelId} read-only diagnostic hint + catalog ERAM 0x{roProfile.EramBaseAddress:X8} with Predator signature";
+            lock (Gate)
+                _verifiedCache.AddOrUpdate(memory, new VerifiedEramCacheEntry(eramBase, evidence, ModelHint: model));
+            return true;
+        }
+
+        eramBase = 0;
+        evidence = "Predator Quanta ERAM unverified";
+        return false;
     }
 
     /// <summary>

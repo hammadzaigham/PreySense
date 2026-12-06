@@ -55,6 +55,40 @@
                             <ItemsControl x:Name="InfoRows" ItemTemplate="{StaticResource BatteryRowTemplate}"/>
                         </StackPanel>
                     </Border>
+                    <Border x:Name="MaintenanceSection" Style="{StaticResource OriginalSectionPanelStyle}" Margin="0" Visibility="Collapsed">
+                        <StackPanel>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{loc:Translate Battery_Calibration}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0"/>
+                                <TextBlock x:Name="LastCalibratedValueText" Grid.Column="1"
+                                           Margin="14,0,0,0"
+                                           FontWeight="SemiBold"
+                                           VerticalAlignment="Center"
+                                           AutomationProperties.AutomationId="Battery.LastCalibrated"/>
+                            </Grid>
+                            <Button x:Name="StartCalibrationButton"
+                                    Content="{loc:Translate Battery_Calibration_Start}"
+                                    Style="{DynamicResource PrimaryButtonStyle}"
+                                    Height="{StaticResource StandardActionHeight}"
+                                    HorizontalAlignment="Stretch"
+                                    Margin="0,10,0,0"
+                                    IsEnabled="False"
+                                    Click="StartCalibration_Click"
+                                    AutomationProperties.AutomationId="Battery.StartCalibration"/>
+                            <Button x:Name="StopCalibrationButton"
+                                    Content="{loc:Translate Battery_Calibration_Stop}"
+                                    Style="{DynamicResource SubtleDangerButtonStyle}"
+                                    Height="{StaticResource StandardActionHeight}"
+                                    HorizontalAlignment="Stretch"
+                                    Margin="0,10,0,0"
+                                    Visibility="Collapsed"
+                                    Click="StopCalibration_Click"
+                                    AutomationProperties.AutomationId="Battery.StopCalibration"/>
+                        </StackPanel>
+                    </Border>
                     <TextBlock x:Name="Unavailable" Text="{loc:Translate Battery_Unavailable}"
                                Foreground="{DynamicResource TextMutedBrush}" Visibility="Collapsed"/>
                 </StackPanel>

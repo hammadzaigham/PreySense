@@ -233,7 +233,11 @@ public sealed class HardwareDiagnosticsService
             MsrPl1Enabled: msrLimits.Pl1Enabled,
             MsrPl2Enabled: msrLimits.Pl2Enabled,
             MmioPl1Enabled: mmioLimits.Pl1Enabled,
-            MmioPl2Enabled: mmioLimits.Pl2Enabled);
+            MmioPl2Enabled: mmioLimits.Pl2Enabled,
+            EcRequestedPl1Raw: ec.EcRequestedPl1Raw,
+            EcRequestedPl2Raw: ec.EcRequestedPl2Raw,
+            EcRequestedPl1Status: ec.EcRequestedPl1Status,
+            EcRequestedPl2Status: ec.EcRequestedPl2Status);
     }
 
     private static GpuDisplayDiagnosticsSection BuildGpuDisplaySection(
@@ -441,7 +445,11 @@ public sealed class HardwareDiagnosticsService
             BarrelAdapterPresetWritable: barrelWritable,
             BarrelAdapterPresetStatus: barrelStatus,
             EcRequestedPl1Watts: ec.EcRequestedPl1Watts,
-            EcRequestedPl2Watts: ec.EcRequestedPl2Watts);
+            EcRequestedPl2Watts: ec.EcRequestedPl2Watts,
+            EcRequestedPl1Raw: ec.EcRequestedPl1Raw,
+            EcRequestedPl2Raw: ec.EcRequestedPl2Raw,
+            EcRequestedPl1Status: ec.EcRequestedPl1Status,
+            EcRequestedPl2Status: ec.EcRequestedPl2Status);
     }
 
     private static string BuildTelemetryBackendSummary(
@@ -856,7 +864,7 @@ public sealed class HardwareDiagnosticsService
             sb.AppendLine("| Field | Value |");
             sb.AppendLine("| --- | --- |");
             sb.AppendLine($"| Configured PL1 / PL2 / Tau | {FmtWatts(cpu.ConfiguredPl1Watts)} / {FmtWatts(cpu.ConfiguredPl2Watts)} / {(cpu.ConfiguredTauSeconds is int t ? CpuPowerLimitConfiguration.FormatTauSelection(t) : "Unavailable")} |");
-            sb.AppendLine($"| EC-Requested PL1 / PL2 | {FmtWattsD(cpu.EcRequestedPl1Watts)} / {FmtWattsD(cpu.EcRequestedPl2Watts)} |");
+            sb.AppendLine($"| EC-Requested PL1 / PL2 | {FormatEcRequestedPower(cpu.EcRequestedPl1Watts, cpu.EcRequestedPl1Raw, cpu.EcRequestedPl1Status)} / {FormatEcRequestedPower(cpu.EcRequestedPl2Watts, cpu.EcRequestedPl2Raw, cpu.EcRequestedPl2Status)} |");
             sb.AppendLine($"| MSR PL1 / PL2 / Tau (Enabled / Lock) | {FmtWatts(cpu.MsrPl1Watts)} / {FmtWatts(cpu.MsrPl2Watts)} / {(cpu.MsrTauSeconds is double mt ? $"{mt:0.##} s" : "—")} ({FmtEnablePair(cpu.MsrPl1Enabled, cpu.MsrPl2Enabled)} / {(cpu.MsrLocked is bool ml ? (ml ? "Locked" : "Unlocked") : "—")}) |");
             sb.AppendLine($"| MMIO PL1 / PL2 / Tau (Enabled / Lock) | {FmtWatts(cpu.MmioPl1Watts)} / {FmtWatts(cpu.MmioPl2Watts)} / {(cpu.MmioTauSeconds is double mmt ? $"{mmt:0.##} s" : "—")} ({FmtEnablePair(cpu.MmioPl1Enabled, cpu.MmioPl2Enabled)} / {(cpu.MmioLocked is bool mml ? (mml ? "Locked" : "Unlocked") : "—")}) |");
             sb.AppendLine($"| CPU Boost Policy | {EscapeMarkdownCell(cpu.CpuBoostPolicy ?? "—")} |");
@@ -940,7 +948,7 @@ public sealed class HardwareDiagnosticsService
                     : "—";
             sb.AppendLine($"| EC ACTP Class / Fw Barrel Label (0x012E boot/policy; not live ACTP) | {actpClassText} ({(bat.RawActpCode is byte rc ? $"0x{rc:X2}" : "—")}) / {FmtWatts(bat.FirmwareCalculatedAdapterWatts)} |");
             sb.AppendLine($"| Charger InputCurrent staging (0x05DE) | {(bat.ChargerInputCurrentRegister is int ic ? $"{ic} (firmware table units; not proven wall amps)" : "—")} |");
-            sb.AppendLine($"| EC-Requested CPU PL1 / PL2 | {FmtWattsD(bat.EcRequestedPl1Watts)} / {FmtWattsD(bat.EcRequestedPl2Watts)} |");
+            sb.AppendLine($"| EC-Requested CPU PL1 / PL2 | {FormatEcRequestedPower(bat.EcRequestedPl1Watts, bat.EcRequestedPl1Raw, bat.EcRequestedPl1Status)} / {FormatEcRequestedPower(bat.EcRequestedPl2Watts, bat.EcRequestedPl2Raw, bat.EcRequestedPl2Status)} |");
             static string FmtPeciStaging(int? raw) =>
                 raw is int r ? $"{r * 0.125:0.#} W (raw 0x{r:X4}; EC staging only)" : "—";
             sb.AppendLine($"| Platform PECI staging 0x08C2 / 0x08C4 / 0x08C6 (requested by EC) | {FmtPeciStaging(bat.PlatformPeciLimit08C2Raw)} / {FmtPeciStaging(bat.PlatformPeciLimit08C4Raw)} / {FmtPeciStaging(bat.PlatformPeciLimit08C6Raw)} |");
@@ -1028,6 +1036,15 @@ public sealed class HardwareDiagnosticsService
         value.Replace("|", "\\|", StringComparison.Ordinal)
              .Replace("\r", " ", StringComparison.Ordinal)
              .Replace("\n", " ", StringComparison.Ordinal);
+
+    private static string FormatEcRequestedPower(double? watts, ushort? raw, EramPowerReadingStatus status)
+    {
+        if (watts is double w)
+            return $"{w:0.#} W";
+        if (status == EramPowerReadingStatus.OutOfRange || raw is not null)
+            return raw is ushort r ? $"Out of range (raw 0x{r:X4})" : "Out of range";
+        return "—";
+    }
 
     private static string FmtWatts(int? watts) => watts is int w ? $"{w} W" : "—";
     private static string FmtEnablePair(bool? pl1, bool? pl2) =>

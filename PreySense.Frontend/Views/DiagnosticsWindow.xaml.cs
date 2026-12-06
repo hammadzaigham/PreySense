@@ -12,6 +12,7 @@ using System.Windows.Media;
 using Microsoft.Win32;
 using PreySense.Core.Configuration;
 using PreySense.Core.Diagnostics;
+using PreySense.Core.Hardware;
 using PreySense.Core.Services;
 using PreySense.Frontend.Services;
 using PreySense.Frontend.ViewModels;
@@ -167,7 +168,7 @@ public partial class DiagnosticsWindow : Window
         _isCollecting = true;
         _refreshPending = false;
         BtnGenerateReport.IsEnabled = !_isGeneratingReport && _currentReport is not null;
-        TextLoading.Visibility = Visibility.Visible;
+        SetCollectionStatus(isCollecting: true);
 
         _loadCts?.Cancel();
         _loadCts?.Dispose();
@@ -200,7 +201,7 @@ public partial class DiagnosticsWindow : Window
             _isCollecting = false;
             if (IsLoaded)
             {
-                TextLoading.Visibility = Visibility.Collapsed;
+                SetCollectionStatus(isCollecting: false, _currentReport?.GeneratedAtUtc);
                 BtnGenerateReport.IsEnabled = !_isGeneratingReport;
                 if (_refreshPending)
                 {
@@ -211,8 +212,29 @@ public partial class DiagnosticsWindow : Window
         }
     }
 
-    private async void RefreshButton_Click(object sender, RoutedEventArgs e) =>
+    internal void SetCollectionStatus(bool isCollecting, DateTimeOffset? lastCollectedUtc = null)
+    {
+        BtnRefresh.IsEnabled = !isCollecting;
+        if (isCollecting)
+        {
+            TextLastCollected.Text = LocalizationService.Get("Collecting_Diagnostics");
+        }
+        else if (lastCollectedUtc is { } timestamp)
+        {
+            TextLastCollected.Text = LocalizationService.Format("Diag_LastCollected", timestamp.ToLocalTime());
+        }
+        else
+        {
+            TextLastCollected.Text = string.Empty;
+        }
+    }
+
+    private async void RefreshButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isCollecting)
+            return;
         await RefreshDiagnosticsAsync();
+    }
 
     private DiagnosticHardwareContext? BuildHardwareContext()
     {
@@ -396,7 +418,7 @@ public partial class DiagnosticsWindow : Window
             CpuLimitsTable.ItemsSource = new PowerLimitRow[]
             {
                 new(L("Diag_Configured"), configuredPl1, configuredPl2, IsConfigured: true),
-                ReportedLimitRow(L("Diag_EcRequested"), cpu.EcRequestedPl1Watts, cpu.EcRequestedPl2Watts, configuredPl1, configuredPl2),
+                ReportedEcRequestedLimitRow(L("Diag_EcRequested"), cpu, configuredPl1, configuredPl2),
                 ReportedLimitRow("MSR", cpu.MsrPl1Watts, cpu.MsrPl2Watts, configuredPl1, configuredPl2),
                 ReportedLimitRow("MMIO", cpu.MmioPl1Watts, cpu.MmioPl2Watts, configuredPl1, configuredPl2)
             };
@@ -530,6 +552,25 @@ public partial class DiagnosticsWindow : Window
             RuntimeWarningsList.Visibility = Visibility.Collapsed;
             RuntimeWarningsList.ItemsSource = null;
         }
+    }
+
+    private static PowerLimitRow ReportedEcRequestedLimitRow(string label, CpuPowerDiagnosticsSection cpu,
+        string configuredPl1, string configuredPl2)
+    {
+        string pl1Text = FmtEcRequestedLimit(cpu.EcRequestedPl1Watts, cpu.EcRequestedPl1Raw, cpu.EcRequestedPl1Status);
+        string pl2Text = FmtEcRequestedLimit(cpu.EcRequestedPl2Watts, cpu.EcRequestedPl2Raw, cpu.EcRequestedPl2Status);
+        return new(label, pl1Text, pl2Text,
+            Pl1Reference: cpu.EcRequestedPl1Watts is not null ? ConfiguredReference(pl1Text, configuredPl1) : null,
+            Pl2Reference: cpu.EcRequestedPl2Watts is not null ? ConfiguredReference(pl2Text, configuredPl2) : null);
+    }
+
+    private static string FmtEcRequestedLimit(double? watts, ushort? raw, EramPowerReadingStatus status)
+    {
+        if (watts is double w)
+            return $"{w:0.#} W";
+        if (status == EramPowerReadingStatus.OutOfRange || raw is not null)
+            return raw is ushort r ? $"Out of range (0x{r:X4})" : "Out of range";
+        return Unavailable;
     }
 
     private static PowerLimitRow ReportedLimitRow(string label, double? pl1, double? pl2,

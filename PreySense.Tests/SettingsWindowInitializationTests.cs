@@ -113,9 +113,9 @@ public class SettingsWindowInitializationTests
                     Assert.AreEqual("Settings.Theme", themePeer.GetAutomationId());
                     Assert.IsInstanceOfType<IExpandCollapseProvider>(themePeer.GetPattern(PatternInterface.ExpandCollapse));
                     Assert.IsInstanceOfType<ISelectionProvider>(themePeer.GetPattern(PatternInterface.Selection));
-                    Assert.AreEqual(Enum.GetValues<PreySense.Core.Configuration.ApplicationTheme>().Length, themes.Items.Count);
-                    Assert.AreEqual("Dark", ((ThemeChoice)themes.Items[0]).Name);
-                    Assert.AreEqual("Mocha", ((ThemeChoice)themes.Items[themes.Items.Count - 1]).Name);
+                    Assert.AreEqual(ThemeChoices.ApplicationThemeOrder.Length, themes.Items.Count);
+                    Assert.AreEqual("Graphite", ((ThemeChoice)themes.Items[0]).Name);
+                    Assert.AreEqual("Predator", ((ThemeChoice)themes.Items[themes.Items.Count - 1]).Name);
                     VerifyCenteredCompactSelection(app);
                     VerifySliderGeometry(app);
                     VerifyGameConfigurationNavigation(app);

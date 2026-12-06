@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Threading;
+using PreySense.Core.Hardware;
 
 namespace PreySense.Frontend.Services
 {
@@ -23,6 +24,7 @@ namespace PreySense.Frontend.Services
         private readonly Action<int>? _onBrightnessDelta;
         private readonly Action? _onPredatorGPressed;
         private readonly HidModeKeyWatcher.DashboardActivationDeduplicator? _dashboardDeduplicator;
+        private readonly HotkeyCoordinator? _hotkeyCoordinator;
         private bool _gDown;
         private readonly LowLevelKeyboardProc _proc;
         private IntPtr _hookId = IntPtr.Zero;
@@ -50,7 +52,7 @@ namespace PreySense.Frontend.Services
             Action<int>? onBrightnessDelta = null,
             Action? onPredatorGPressed = null,
             HidModeKeyWatcher.DashboardActivationDeduplicator? dashboardDeduplicator = null)
-            : this(onPredatorSensePressed, onPredatorNumberPressed, onPredatorRPressed, onModeKeyPressed, onBrightnessDelta, onPredatorGPressed, startHook: true, dashboardDeduplicator ?? HidModeKeyWatcher.DashboardActivationDeduplicator.Shared)
+            : this(onPredatorSensePressed, onPredatorNumberPressed, onPredatorRPressed, onModeKeyPressed, onBrightnessDelta, onPredatorGPressed, startHook: true, dashboardDeduplicator ?? HidModeKeyWatcher.DashboardActivationDeduplicator.Shared, HotkeyCoordinator.Shared)
         {
         }
 
@@ -62,7 +64,8 @@ namespace PreySense.Frontend.Services
             Action<int>? onBrightnessDelta,
             Action? onPredatorGPressed,
             bool startHook,
-            HidModeKeyWatcher.DashboardActivationDeduplicator? dashboardDeduplicator = null)
+            HidModeKeyWatcher.DashboardActivationDeduplicator? dashboardDeduplicator = null,
+            HotkeyCoordinator? hotkeyCoordinator = null)
         {
             _onPredatorSensePressed = onPredatorSensePressed ?? throw new ArgumentNullException(nameof(onPredatorSensePressed));
             _onPredatorNumberPressed = onPredatorNumberPressed;
@@ -71,6 +74,7 @@ namespace PreySense.Frontend.Services
             _onBrightnessDelta = onBrightnessDelta;
             _onPredatorGPressed = onPredatorGPressed;
             _dashboardDeduplicator = dashboardDeduplicator;
+            _hotkeyCoordinator = hotkeyCoordinator;
             _proc = HookCallback;
             if (startHook)
             {
@@ -138,30 +142,14 @@ namespace PreySense.Frontend.Services
             if (vkCode is not (0xFF or 0x00 or 0x08))
                 return false;
 
-            // Known brightness / backlight scancodes on Acer laptops
-            if (scanCode is 0x11 or 0x12 or 0x02 or 0x1A or 0x1B or 0x44 or 0x45 or
-                0x57 or 0x58 or 0x78 or 0x07 or 0x79 or 0x7A or 0x7C or 0x7D or
-                0x84 or 0x8B or 0x8C or 0xC4 or 0xC5)
-            {
-                return true;
-            }
-
-            return TryGetBrightnessDelta(vkCode, scanCode, out _);
+            return HotkeyCodeTable.IsKnownBrightnessScanCode(scanCode);
         }
 
         public static bool IsChassisModeKey(uint vkCode, uint scanCode)
         {
-            // Acer Copilot firmware may expose this as the unknown 0x6E
-            // keyboard usage. It is not the chassis/Turbo key.
-            if (scanCode == 0x6E)
-                return false;
-            if (scanCode == SC_PREDATOR)
-                return false;
             if (IsBrightnessKey(vkCode, scanCode))
                 return false;
-            if (scanCode == SC_MODE_KEY || scanCode == 0x6A || scanCode == 0x6B || scanCode == 0x7E)
-                return true;
-            return false;
+            return HotkeyCodeTable.IsChassisModeScanCode(scanCode);
         }
 
         public static bool TryGetBrightnessDelta(uint vkCode, uint scanCode, out int delta)
@@ -172,17 +160,7 @@ namespace PreySense.Frontend.Services
             // keyboard-illum usages 0x7A/0x79.
             if (vkCode is not (0xFF or 0x00 or 0x08))
                 return false;
-            if (scanCode is 0x11 or 0x1A or 0x44 or 0x57 or 0x78 or 0x7A or 0x7D or 0x8B or 0xC5)
-            {
-                delta = -1;
-                return true;
-            }
-            if (scanCode is 0x12 or 0x1B or 0x45 or 0x58 or 0x07 or 0x79 or 0x7C or 0x8C or 0xC4)
-            {
-                delta = 1;
-                return true;
-            }
-            return false;
+            return HotkeyCodeTable.TryGetBrightnessDelta(scanCode, out delta);
         }
 
         private static bool IsChassisModeKey(KBDLLHOOKSTRUCT hookStruct) =>
@@ -236,8 +214,11 @@ namespace PreySense.Frontend.Services
                     {
                         _brightnessKeyDown = true;
                         _brightnessDownTick = now;
-                        PreySense.AppLogger.Debug(() => $"KeyboardHook: Fn brightness (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}, delta={brightnessDelta}).");
-                        SafeInvoke(() => _onBrightnessDelta(brightnessDelta));
+                        if (_hotkeyCoordinator?.TryAcceptBrightness(HotkeyTransportSource.KeyboardHook, brightnessDelta, now) ?? true)
+                        {
+                            PreySense.AppLogger.Debug(() => $"KeyboardHook: Fn brightness (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}, delta={brightnessDelta}).");
+                            SafeInvoke(() => _onBrightnessDelta(brightnessDelta));
+                        }
                     }
                     else if (isKeyUp)
                     {
@@ -254,8 +235,11 @@ namespace PreySense.Frontend.Services
                 {
                     _modeKeyDown = true;
                     _modeDownTick = now;
-                    PreySense.AppLogger.Debug(() => $"KeyboardHook: chassis Mode key (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}).");
-                    SafeInvoke(_onModeKeyPressed);
+                    if (_hotkeyCoordinator?.TryAcceptModeKey(HotkeyTransportSource.KeyboardHook, now) ?? true)
+                    {
+                        PreySense.AppLogger.Debug(() => $"KeyboardHook: chassis Mode key (vk=0x{vkCode:X2}, scan=0x{scanCode:X2}).");
+                        SafeInvoke(_onModeKeyPressed);
+                    }
                 }
                 else if (isKeyUp)
                 {

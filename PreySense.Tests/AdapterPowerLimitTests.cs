@@ -455,7 +455,7 @@ public class AdapterPowerLimitTests
             mirror: EcPowerInletTelemetrySelection.SourceUsbCPort1,
             pd0: 0,
             pd1: 0x89);
-        ulong eubc = EcDiagnosticsReader.Phn16s71EramBase + EcDiagnosticsReader.EubcOffsetFromEram;
+        ulong eubc = AcerEramRegion.Phn16s71Base + EcDiagnosticsReader.EubcOffsetFromEram;
         mem.Bytes[eubc + 0x42] = (byte)(currentRaw >> 8);
         mem.Bytes[eubc + 0x43] = (byte)(currentRaw & 0xFF);
         mem.Bytes[eubc + 0x46] = (byte)(voltageRaw >> 8);
@@ -472,7 +472,7 @@ public class AdapterPowerLimitTests
 
     private static void SeedEubcSource(FakePhysicalMemory mem, byte source, byte mirror, byte pd0, byte pd1)
     {
-        ulong eubc = EcDiagnosticsReader.Phn16s71EramBase + EcDiagnosticsReader.EubcOffsetFromEram;
+        ulong eubc = AcerEramRegion.Phn16s71Base + EcDiagnosticsReader.EubcOffsetFromEram;
         mem.Bytes[eubc + 0x4D] = source;
         mem.Bytes[eubc + 0x4A] = mirror;
         mem.Bytes[eubc + 0x16] = pd0;
@@ -524,7 +524,7 @@ public class AdapterPowerLimitTests
 
         public void SeedEubc(byte source, byte mirror, byte pd0 = 0, byte pd1 = 0)
         {
-            ulong eubc = EcDiagnosticsReader.Phn16s71EramBase + EcDiagnosticsReader.EubcOffsetFromEram;
+            ulong eubc = AcerEramRegion.Phn16s71Base + EcDiagnosticsReader.EubcOffsetFromEram;
             _phys[eubc + 0x4D] = source;
             _phys[eubc + 0x4A] = mirror;
             _phys[eubc + 0x16] = pd0;
@@ -541,7 +541,7 @@ public class AdapterPowerLimitTests
                 EcPowerInletTelemetrySelection.SourceUsbCPort1,
                 pd0: 0,
                 pd1: 0x89);
-            ulong eubc = EcDiagnosticsReader.Phn16s71EramBase + EcDiagnosticsReader.EubcOffsetFromEram;
+            ulong eubc = AcerEramRegion.Phn16s71Base + EcDiagnosticsReader.EubcOffsetFromEram;
             _phys[eubc + 0x42] = (byte)(currentRaw >> 8);
             _phys[eubc + 0x43] = (byte)(currentRaw & 0xFF);
             _phys[eubc + 0x46] = (byte)(voltageRaw >> 8);

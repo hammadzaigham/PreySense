@@ -8,7 +8,6 @@ using PreySense.Helpers;
 namespace PreySense.Tests;
 
 [TestClass]
-[DoNotParallelize]
 public class RefreshRateReadbackTests
 {
     private static MainViewModel Create(DisplayHardware hardware)

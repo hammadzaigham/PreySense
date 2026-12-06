@@ -1,0 +1,16 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Color x:Key="WindowBgColor">#0F1014</Color>
+    <Color x:Key="CardBgColor">#171920</Color>
+    <Color x:Key="ElevatedCardBgColor">#222530</Color>
+    <Color x:Key="ButtonMainColor">#222530</Color>
+    <Color x:Key="BorderMainColor">#343948</Color>
+    <Color x:Key="TextPrimaryColor">#F0F2F7</Color>
+    <Color x:Key="TextSecondaryColor">#A9B1C2</Color>
+    <Color x:Key="TextMutedColor">#A9B1C2</Color>
+    <Color x:Key="AccentColor">#A78BFA</Color>
+    <Color x:Key="ChartCpuColor">#A78BFA</Color>
+    <Color x:Key="ChartGpuColor">#38BDF8</Color>
+    <SolidColorBrush x:Key="ChartCpuBrush" Color="#A78BFA"/>
+    <SolidColorBrush x:Key="ChartGpuBrush" Color="#38BDF8"/>
+</ResourceDictionary>
