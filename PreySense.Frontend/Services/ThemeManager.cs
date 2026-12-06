@@ -189,7 +189,9 @@ public static class ThemeManager
         return new()
         {
             ["WindowBgColor"] = background, ["CardBgColor"] = surface,
-            ["ElevatedCardBgColor"] = Mix(surface, control, 0.45),
+            // Telemetry pills sit on cards; use the control face so chips stay distinct (Graphite
+            // Mix(surface, control, 0.45) was only ~#282828 on #232323 and read as the card).
+            ["ElevatedCardBgColor"] = control,
             ["ButtonMainColor"] = control, ["ButtonSecondColor"] = Mix(surface, control, 0.4),
             ["ButtonHoverColor"] = hover, ["BorderMainColor"] = border,
             ["BorderSecondColor"] = Mix(surface, border, 0.65),
