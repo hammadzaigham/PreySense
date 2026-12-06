@@ -177,7 +177,10 @@ public partial class DiagnosticsWindow : Window
         try
         {
             if (DataContext is MainViewModel vm)
+            {
                 await vm.EnsureFanCapabilitiesProbedAsync();
+                await vm.EnsureAdapterPowerLimitProbedAsync();
+            }
             var context = BuildHardwareContext();
             var report = await _diagnosticsService.CollectAsync(context, ct);
             if (ct.IsCancellationRequested || !IsLoaded)
@@ -297,7 +300,7 @@ public partial class DiagnosticsWindow : Window
                 false => "MMIO",
                 _ => null
             },
-            IsAdapterPowerLimitAvailable = vm.IsAdapterPowerLimitAvailable,
+            IsAdapterPowerLimitAvailable = vm.AdapterPowerLimitCapabilityState,
             ConfiguredAdapterLimitWatts = cfg.Tuning.AdapterPowerLimitWatts,
             IsModeGpuPowerTuningAvailable = vm.IsModeGpuPowerTuningAvailable,
             GpuPowerCapSummary = gpuCapSummary,

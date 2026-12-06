@@ -412,8 +412,8 @@
               </StackPanel>
               <Border Grid.Column="1" Style="{StaticResource DashboardTelemetryPillStyle}">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                  <TextBlock Text="{Binding BatteryInletText, Mode=OneWay}" Style="{StaticResource OriginalStatusTextStyle}" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock Text="  •  " Foreground="{DynamicResource TextMutedBrush}" FontSize="{StaticResource FontSizeControl}" VerticalAlignment="Center"/>
+                  <TextBlock Text="{Binding BatteryInletText, Mode=OneWay}" Style="{StaticResource TelemetryValueTextStyle}" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Text="  •  " Foreground="{DynamicResource TextPrimaryBrush}" FontSize="{StaticResource FontSizeControl}" VerticalAlignment="Center"/>
                   <TextBlock AutomationProperties.AutomationId="Dashboard.BatteryPowerValue" Text="{Binding BatteryPowerText, Mode=OneWay}">
                     <TextBlock.Style>
                       <Style TargetType="TextBlock" BasedOn="{StaticResource TelemetryValueTextStyle}">

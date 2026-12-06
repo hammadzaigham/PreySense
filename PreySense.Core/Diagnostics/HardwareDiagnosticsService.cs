@@ -386,14 +386,27 @@ public sealed class HardwareDiagnosticsService
                     : "No verified ACTP / ProjectHook profile for this model (read-only)";
             }
         }
+        else if (context is null || context.IsAdapterPowerLimitAvailable is null)
+        {
+            // Standalone Collect, or UI-backed collection before EnsureAdapterPowerLimitProbedAsync.
+            // Never treat a missing probe as writable.
+            barrelWritable = null;
+            barrelStatus = context is null
+                ? "ACTP runtime capability not supplied"
+                : "ACTP capability has not been probed yet";
+        }
+        else if (context.IsAdapterPowerLimitAvailable == false)
+        {
+            barrelWritable = false;
+            barrelStatus = "ACTP register access is unavailable to the runtime";
+        }
         else
         {
+            // Available == true after a completed ACTP register probe.
             var applicability = AdapterPowerLimitService.EvaluateBarrelPresetApplicability(
                 adapterProfile, ec.PowerInlet);
-            barrelWritable = context?.IsAdapterPowerLimitAvailable != false && applicability.CanApply;
-            barrelStatus = context?.IsAdapterPowerLimitAvailable == false
-                ? "ACTP register access is unavailable to the runtime."
-                : applicability.Reason;
+            barrelWritable = applicability.CanApply;
+            barrelStatus = applicability.Reason;
         }
 
         return new BatteryAcDiagnosticsSection(
@@ -595,11 +608,28 @@ public sealed class HardwareDiagnosticsService
 
         string profileDetail =
             $"{profile.PlatformName} ({profile.RegisterName} @ 0x{profile.PhysicalAddress:X8}); EC preset register only — electrical draw / PSYS not verified";
-        if (context?.IsAdapterPowerLimitAvailable ?? driverInfo.IsInitialized)
+
+        // ACTP support requires verified register access, not merely a generic PreySense driver.
+        if (context?.IsAdapterPowerLimitAvailable == true)
             return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Supported, profileDetail);
 
-        return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Unavailable,
-            $"{profileDetail}; {(driverInfo.IsInitialized ? "runtime ACTP access unavailable" : "driver unavailable")}");
+        if (context?.IsAdapterPowerLimitAvailable == false)
+        {
+            string reason = driverInfo.IsInitialized
+                ? "ACTP register access is unavailable to the runtime"
+                : "driver unavailable";
+            return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Unavailable, $"{profileDetail}; {reason}");
+        }
+
+        if (context is not null)
+        {
+            return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Unknown,
+                $"{profileDetail}; ACTP capability has not been probed");
+        }
+
+        // Standalone Collect without ViewModel context: do not infer support from driver init alone.
+        return new("AcAdapterPowerLimit", DiagnosticCapabilityStatus.Unknown,
+            $"{profileDetail}; ACTP runtime capability not supplied");
     }
 
     private static DiagnosticCapabilityItem EvaluateFanControl(bool? hasGamingWmi, DiagnosticHardwareContext? context)

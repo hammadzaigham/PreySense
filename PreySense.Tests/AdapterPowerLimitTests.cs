@@ -151,7 +151,8 @@ public class AdapterPowerLimitTests
 
         memory.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = AdapterPowerLimitService.Preset230WCode;
         var valid = new AdapterPowerLimitService(memory, "Predator PHN16S-71");
-        Assert.IsTrue(valid.CheckCapability(out _));
+        Assert.IsTrue(valid.CheckCapability(out _),
+            "Qualified PHN16S-71 profile with readable ACTP semantics must report capability.");
     }
 
     [TestMethod]

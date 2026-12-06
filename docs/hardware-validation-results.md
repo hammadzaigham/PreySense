@@ -24,7 +24,7 @@ Codex boundary preserved: `CompassFanValidation.cs`, `CompassFanProbeTransaction
 | **B3** | PHN16S-71 live OEM Max, WMI Custom 100%, Hybrid Software Custom 100% & unrounded WMI sweep | Completed (measured below; `Delta=0`) | `Phn16s71HardwareValidationTests.cs`, `WmiController.cs` |
 | **C** | Generalized `NativeFanTableLayout` architecture | Completed | `NativeFanTableLayout.cs`, `NativeEcFanTableController.cs` |
 | **D1 / D2** | PH16-73 factory previews, offline 11×11 compiler & bounded validation workflow | Completed (live writes gated behind `--validate-zpc-fan-write --confirm-experimental-write`) | `ZpcFanReference.cs`, `FanReferenceResolver.cs`, `ZpcFanTableCompiler.cs`, `ZpcFanProbeTransaction.cs`, `ZpcFanValidation.cs`, `docs/ph16-73-test-build.md`, `ZpcFanValidationTests.cs` |
-| **D3** | PH16-73 (ZPC) ACTP / adapter power diagnostics & read-only gating | Completed (read-only profile + unverified decode/write gating) | `AdapterPowerLimitService.cs`, `EcDiagnosticsReader.cs`, `HardwareDiagnosticsService.cs`, `ZpcActpDiagnosticsTests.cs` |
+| **D3** | PH16-73 (ZPC) ACTP / adapter power | Register apply/restore verified on Emira_ARX (230↔330 W); electrical enforcement & 180 W still open | `AdapterPowerLimitService.cs`, `EcDiagnosticsReader.cs`, `HardwareDiagnosticsService.cs`, `ZpcActpDiagnosticsTests.cs` |
 | **E** | PH16-73 RGB (`EnekRgbClient` Win32 error 1) & read-only HID tool | Completed (4/4 unit tests + live PHN16S-71 pass) | `EnekRgbClient.cs`, `EnekRgbSelectionTests.cs`, `tools/LightingDiagnostics/Inspect-HidLightingDescriptors.ps1` |
 | **F** | EC Probe RGB & HID descriptor reporting validation | Completed (15/15 Python tests pass, 0 pwsh errors) | `tools/hardware-research/Collect-HardwareReport.ps1`, `test_collect_hardware_report.py` |
 | **G** | Full physical regression, Release test suite & desktop visual check | Completed (1,281/1,281 Release tests + live PHN16S-71 + screenshots) | `Phn16s71HardwareValidationTests.cs`, `dist/experimental-validation/` |
@@ -110,11 +110,13 @@ Live read-only HID descriptor inspection on our **Predator PHN16S-71 (BIOS V1.28
 - **ZPC EC 1.05 firmware**: Live `ACTP` initialized to `0x09` at image `0xAA51`; lookup table at `0x175CA`; dispatch at `0x17825`.
 - **Issue #94 Diagnostics**: Boot/policy barrel label `0x012E` reports `330 W (0x09)`, charger `InputCurrent` staging `0x05DE = 8064` (firmware table units, not proven wall amps).
 
-### Why Writable ACTP Remains Gated (Blockers)
-An independently verified writable ACTP profile for PH16-73 **cannot** be enabled yet without live Emira_ARX verification:
-1. No live `0xFE80056D` read/write/readback/restore trace on Emira_ARX (EC 1.05).
-2. Unverified mapping of `ACTP` codes `0x07`–`0x0A` in ZPC `0x175CA`/`0x17825` to actual wattage presets and `0x05DE`/`0x05A4` response.
-3. No USB-C active-inlet capture on PH16-73 confirming ACTP gating when PD is the active source.
+### Physical ACTP register status (supersedes earlier “unverified write” wording)
+Issue #94 Emira_ARX reports confirmed live barrel ACTP class/readback and charger staging for factory 330 W (`0x09` / 8064), applied 230 W (`0x08` / 5632), and restored 330 W (`0x09` / 8064). That is EC register / staging evidence only — not electrical draw, PSYS enforcement, or CPU/GPU limit proof. The identity-qualified ZPC writable profile remains the production path for matching PH16-73 hardware.
+
+### Remaining ACTP open items
+1. 180 W (`0x07`) preset behavior on Emira_ARX is still outside the submitted physical test.
+2. Electrical / wall-power enforcement under sustained load remains unverified.
+3. USB-C active-inlet ACTP gating on PH16-73 still needs a dedicated capture.
 
 ---
 

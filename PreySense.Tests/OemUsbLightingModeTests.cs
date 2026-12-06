@@ -38,15 +38,44 @@ public class OemUsbLightingModeTests
     }
 
     [TestMethod]
-    [DataRow(0x667b)]
-    [DataRow(0x767a)]
-    public void RuntimeCatalogKeepsOrdinarySunrexWaveSeparateFromRowWave(int productId)
+    public void Ph1673EditorWaveProjectsRowWaveFlagsAndSerializesAsRowWave()
     {
-        ushort pid = (ushort)productId;
+        Assert.IsTrue(OemUsbLightingProtocol.UsesWaveToRowWaveTranslation(
+            OemUsbKeyboardFamily.Sunrex, OemUsbLightingProtocol.Ph1673SunrexProductId));
+        Assert.AreEqual(OemUsbLightingProtocol.RowWaveModeId,
+            OemUsbLightingProtocol.ResolveWireModeId(
+                OemUsbKeyboardFamily.Sunrex, OemUsbLightingProtocol.Ph1673SunrexProductId,
+                OemUsbLightingProtocol.OrdinaryWaveModeId));
+
+        var editor = OemUsbLightingProtocol.GetEditorModes(
+            OemUsbKeyboardFamily.Sunrex, OemUsbLightingProtocol.Ph1673SunrexProductId);
+        Assert.IsFalse(editor.Any(mode => mode.Id == OemUsbLightingProtocol.RowWaveModeId));
+        var wave = editor.Single(mode => mode.Name == "WAVE");
+        Assert.AreEqual(OemUsbLightingProtocol.OrdinaryWaveModeId, wave.Id);
+        Assert.IsFalse(wave.SupportsDirection);
+        Assert.IsFalse(wave.SupportsColor);
+        Assert.IsFalse(wave.SupportsRandomColors);
+
+        // Saved WAVE (0x03) with a retained direction preference still wires as ROWWAVE 0x31.
+        var steps = OemUsbLightingProtocol.BuildModeTransfer(
+            OemUsbKeyboardFamily.Sunrex, OemUsbLightingProtocol.Ph1673SunrexProductId,
+            OemUsbLightingProtocol.OrdinaryWaveModeId, Color.Red, 60, direction: 2);
+        CollectionAssert.AreEqual(new byte[] { 0, 8, 2, 0x31, 5, 30, 0, 0, 0xa1 }, steps[2].Report);
+        CollectionAssert.AreEqual(new byte[] { 0, 0x14, 0, 0, 0, 0, 0, 0, 0xeb }, steps[3].Report);
+    }
+
+    [TestMethod]
+    public void OtherSunrexKeyboardsKeepOrdinaryWaveSeparateFromRowWave()
+    {
+        ushort pid = 0x767a;
+        Assert.IsFalse(OemUsbLightingProtocol.UsesWaveToRowWaveTranslation(OemUsbKeyboardFamily.Sunrex, pid));
         var wave = OemUsbLightingProtocol.GetSupportedModes(OemUsbKeyboardFamily.Sunrex, pid)
             .Single(mode => mode.Name == "WAVE");
         Assert.AreEqual((byte)3, wave.Id);
         Assert.IsTrue(wave.SupportsDirection);
+        var editorWave = OemUsbLightingProtocol.GetEditorModes(OemUsbKeyboardFamily.Sunrex, pid)
+            .Single(mode => mode.Name == "WAVE");
+        Assert.IsTrue(editorWave.SupportsDirection);
         var steps = OemUsbLightingProtocol.BuildModeTransfer(
             OemUsbKeyboardFamily.Sunrex, pid, wave.Id, Color.Black, 60, direction: 2);
         CollectionAssert.AreEqual(new byte[] { 0, 8, 2, 3, 5, 30, 0, 3, 0xcc }, steps[2].Report);

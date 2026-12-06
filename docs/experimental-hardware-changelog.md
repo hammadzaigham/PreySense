@@ -17,10 +17,10 @@ This build is for compatibility testing alongside stable v3.3.3. Extract it into
 ## Experimental
 
 - PHN16-71 with ZGRJ EC 1.05 has named factory previews, an offline compiler, and a simulator with independent CPU/GPU stage state. The consent-only direct EC probe includes recovery from an exact, mode-bound snapshot. The prior stage 5 probe verified a physical EC write, sampled persistence, and exact factory restoration. A new stage 9 probe targets a more distinguishable RPM response.
-- PH16-73 with ZPC EC 1.05 has an offline compiler, a verified Turbo factory preview, read-only ACTP diagnostics, and a consent-only native fan probe with recovery. Physical probe results and ENEK RGB behavior on this model remain pending.
+- PH16-73 with ZPC EC 1.05 has an offline compiler, a verified Turbo factory preview, identity-qualified ACTP register control (physical 230↔330 W class/staging on Emira_ARX; electrical enforcement and 180 W still open), and a consent-only native fan probe with recovery. Sunrex `05AF:667B` WAVE→ROWWAVE translation is implemented in software and awaits reporter physical validation. OFF/NEON and lid/side-bar FF59 banks remain evidence-gated.
 - The GPU Power Limit diagnostic is available for issue #93. Editable power bounds still require verified direct NVML constraints and PCF discovery.
 
 ## Unsupported
 
 - Production absolute Software RPM and native Firmware writes remain gated for PHN16-71 and PH16-73. Factory references and offline compilation do not authorize hardware writes.
-- PH16-73 writable ACTP control and its unverified factory preview mode mappings remain gated.
+- PH16-73 ACTP electrical enforcement, the 180 W preset, and USB-C inlet ACTP gating remain open. Unverified factory fan preview mode mappings stay gated.

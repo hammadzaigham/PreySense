@@ -475,7 +475,8 @@ public class HardwareDiagnosticsTests
         var service = new HardwareDiagnosticsService(probe);
         var report = await service.CollectAsync(new DiagnosticHardwareContext
         {
-            ConfiguredAdapterLimitWatts = 230
+            ConfiguredAdapterLimitWatts = 230,
+            IsAdapterPowerLimitAvailable = true
         });
 
         Assert.AreEqual("USB-C PD (Port 1, 100 W contract)", report.BatteryAc?.ActivePowerInlet);

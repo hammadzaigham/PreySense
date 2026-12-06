@@ -9,6 +9,7 @@ namespace PreySense.Frontend.ViewModels;
 
 public partial class MainViewModel
 {
+    private readonly object _adapterPowerLimitGate = new();
     private AdapterPowerLimitProfile? _adapterPowerLimitProfile;
     private IReadOnlyList<AdapterPowerPreset> _adapterPowerLimitPresets = AdapterPowerLimitService.SupportedPresets;
     private int _adapterPowerLimitFactoryDefaultWatts = AdapterPowerLimitService.FactoryDefaultWatts;
@@ -17,6 +18,8 @@ public partial class MainViewModel
     private int? _adapterPowerLimitReadbackWatts;
     private byte? _adapterPowerLimitReadbackCode;
     private bool _isAdapterPowerLimitAvailable;
+    private bool _adapterPowerLimitProbed;
+    private Task? _adapterPowerLimitProbe;
     private bool _adapterPowerLimitBusy;
     private int _confirmedAdapterCapacityWatts;
     private string _adapterPowerLimitStatus = string.Empty;
@@ -36,6 +39,14 @@ public partial class MainViewModel
     public int? AdapterPowerLimitReadbackWatts => _adapterPowerLimitReadbackWatts;
     public byte? AdapterPowerLimitReadbackCode => _adapterPowerLimitReadbackCode;
     public bool IsAdapterPowerLimitAvailable => _isAdapterPowerLimitAvailable;
+    /// <summary>True after a completed ACTP capability probe (success or definitive failure).</summary>
+    public bool HasProbedAdapterPowerLimitCapability
+    {
+        get { lock (_adapterPowerLimitGate) return _adapterPowerLimitProbed; }
+    }
+    /// <summary>Null until probed; otherwise mirrors <see cref="IsAdapterPowerLimitAvailable"/>.</summary>
+    public bool? AdapterPowerLimitCapabilityState =>
+        HasProbedAdapterPowerLimitCapability ? _isAdapterPowerLimitAvailable : null;
     /// <summary>True when hardware capability and current inlet applicability allow ACTP writes.</summary>
     public bool CanChangeAdapterPowerLimit =>
         _isAdapterPowerLimitAvailable && _barrelAdapterPresetCanApply && !_adapterPowerLimitBusy;
@@ -154,8 +165,13 @@ public partial class MainViewModel
             SyncProfileFromService(service);
             if (!AdapterPowerLimitService.IsSupportedWatts(_adapterPowerLimitPresets, target))
                 return;
-            if (!service.CheckCapability(out string capStatus))
+            bool available = service.CheckCapability(out string capStatus);
+            _isAdapterPowerLimitAvailable = available;
+            MarkAdapterPowerLimitProbed();
+            if (!available)
             {
+                _adapterPowerLimitStatus = capStatus;
+                RaiseAdapterPowerLimitProperties();
                 AppLogger.Log($"Adapter power limit restore skipped: {capStatus}");
                 return;
             }
@@ -175,6 +191,8 @@ public partial class MainViewModel
             {
                 AppLogger.Log($"Adapter power limit restore deferred/failed: {result.Status}");
             }
+
+            RaiseAdapterPowerLimitProperties();
         }
         catch (Exception ex)
         {
@@ -216,6 +234,42 @@ public partial class MainViewModel
         int clamped = Math.Clamp(index, 0, AdapterPowerLimitMaxIndex);
         if (clamped == _adapterPowerLimitPresetIndex) return;
         SetAdapterPowerLimitPresetIndexCore(clamped);
+    }
+
+    /// <summary>
+    /// Ensures a read-only ACTP capability probe has completed at least once this session.
+    /// Diagnostics must call this before building <see cref="PreySense.Core.Diagnostics.DiagnosticHardwareContext"/>.
+    /// Does not apply configured presets or perform ACTP writes.
+    /// </summary>
+    public Task EnsureAdapterPowerLimitProbedAsync()
+    {
+        if (_disposed)
+            return Task.CompletedTask;
+
+        lock (_adapterPowerLimitGate)
+        {
+            if (_adapterPowerLimitProbed)
+                return _adapterPowerLimitProbe ?? Task.CompletedTask;
+
+            if (_adapterPowerLimitProbe is { IsCompleted: false })
+                return _adapterPowerLimitProbe;
+
+            _adapterPowerLimitProbe = RefreshAdapterPowerLimitAsync();
+            return _adapterPowerLimitProbe;
+        }
+    }
+
+    /// <summary>
+    /// Clears cached ACTP probe state so the next Ensure/Refresh re-queries hardware.
+    /// Used after resume and on disposal; does not write ACTP registers.
+    /// </summary>
+    internal void InvalidateAdapterPowerLimitProbe()
+    {
+        lock (_adapterPowerLimitGate)
+        {
+            _adapterPowerLimitProbed = false;
+            _adapterPowerLimitProbe = null;
+        }
     }
 
     public async Task RefreshAdapterPowerLimitAsync()
@@ -287,18 +341,26 @@ public partial class MainViewModel
                 SetAdapterPowerLimitPresetIndexCore(ResolvePresetIndexOrDefault(_adapterPowerLimitFactoryDefaultWatts));
             }
 
+            MarkAdapterPowerLimitProbed();
         }
         catch (Exception ex)
         {
             if (_disposed) return;
             _isAdapterPowerLimitAvailable = false;
             _adapterPowerLimitStatus = ex.Message;
+            MarkAdapterPowerLimitProbed();
         }
         finally
         {
             _adapterPowerLimitBusy = false;
             RaiseAdapterPowerLimitProperties();
         }
+    }
+
+    private void MarkAdapterPowerLimitProbed()
+    {
+        lock (_adapterPowerLimitGate)
+            _adapterPowerLimitProbed = true;
     }
 
     public Task SetAdapterPowerLimitPresetIndexAsync(int index, Window? owner = null)
@@ -402,6 +464,8 @@ public partial class MainViewModel
     private void RaiseAdapterPowerLimitProperties()
     {
         OnPropertyChanged(nameof(IsAdapterPowerLimitAvailable));
+        OnPropertyChanged(nameof(HasProbedAdapterPowerLimitCapability));
+        OnPropertyChanged(nameof(AdapterPowerLimitCapabilityState));
         OnPropertyChanged(nameof(CanChangeAdapterPowerLimit));
         OnPropertyChanged(nameof(IsBarrelAdapterPresetWritable));
         OnPropertyChanged(nameof(ActivePowerInletKind));

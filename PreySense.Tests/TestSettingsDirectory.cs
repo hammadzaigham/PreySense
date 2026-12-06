@@ -25,9 +25,35 @@ public sealed class TestSettingsDirectory
         // Only remove this run's explicitly created directory, never an app settings folder.
         string tempRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
         string settingsPath = Path.GetFullPath(_settingsDirectory);
-        if (settingsPath.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase) &&
-            Path.GetFileName(settingsPath).StartsWith("PreySenseTests-", StringComparison.Ordinal) &&
-            Directory.Exists(settingsPath))
-            Directory.Delete(settingsPath, recursive: true);
+        if (!settingsPath.StartsWith(tempRoot, StringComparison.OrdinalIgnoreCase) ||
+            !Path.GetFileName(settingsPath).StartsWith("PreySenseTests-", StringComparison.Ordinal) ||
+            !Directory.Exists(settingsPath))
+            return;
+
+        // Windows may briefly keep log/config handles after MainViewModel disposal; retry then allow orphan temps.
+        for (int attempt = 0; attempt < 10; attempt++)
+        {
+            try
+            {
+                Directory.Delete(settingsPath, recursive: true);
+                return;
+            }
+            catch (IOException) when (attempt < 9)
+            {
+                Thread.Sleep(50);
+            }
+            catch (UnauthorizedAccessException) when (attempt < 9)
+            {
+                Thread.Sleep(50);
+            }
+            catch (IOException)
+            {
+                return;
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return;
+            }
+        }
     }
 }

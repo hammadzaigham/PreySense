@@ -1,0 +1,271 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading.Tasks;
+using PreySense.Core.Diagnostics;
+using PreySense.Core.Hardware;
+using PreySense.Core.Services;
+using PreySense.Frontend.ViewModels;
+using PreySense.Mode;
+
+namespace PreySense.Tests;
+
+[TestClass]
+[DoNotParallelize]
+public class AdapterPowerLimitDiagnosticsInitTests
+{
+    [TestInitialize]
+    public void ResetEramDiscoveryCache() => AcerEramRegion.Reset();
+
+    private sealed class FakePhysicalMemory : IPhysicalMemoryByteAccess
+    {
+        public Dictionary<ulong, byte> Bytes { get; } = new();
+        public int WriteCount { get; private set; }
+
+        public bool ReadPhysicalByte(ulong physicalAddress, out byte value) =>
+            Bytes.TryGetValue(physicalAddress, out value);
+
+        public bool WritePhysicalByte(ulong physicalAddress, byte value)
+        {
+            WriteCount++;
+            Bytes[physicalAddress] = value;
+            return true;
+        }
+
+        public void Dispose() { }
+    }
+
+    private sealed class FakeDiagnosticsProbe : IHardwareDiagnosticsProbe
+    {
+        public string Model { get; set; } = "Predator PHN16S-71";
+        public AdapterPowerLimitProfile? AdapterProfile { get; set; }
+        public EcDiagnosticsSnapshot EcSnapshot { get; set; } = new(BatteryCellVoltagesMv: Array.Empty<int>());
+        public (bool IsInitialized, bool ServiceRunning, string Status, string? Error) DriverInfo { get; set; } =
+            (true, true, "CPU driver is ready.", null);
+
+        public string ReadManufacturer() => "Acer";
+        public string ReadModel() => Model;
+        public string ReadBiosVersion() => "V1.28";
+        public string ReadWindowsVersion() => "Windows 11";
+        public (string Version, string Commit) ReadApplicationVersion() => ("test", "deadbeef");
+        public string ReadCpuModel() => "Test CPU";
+        public IReadOnlyList<string> ReadGpuModels() => ["Test GPU"];
+        public (bool IsInitialized, bool ServiceRunning, string Status, string? Error) ReadDriverInfo() => DriverInfo;
+        public bool? ProbeWmiClassExists(string wmiClass) => true;
+        public bool ReadCpuBoostPolicyAvailable() => true;
+        public AdapterPowerLimitProfile? ReadAdapterPowerLimitProfile(string model) => AdapterProfile;
+        public bool HasNvidiaDisplayAdapter() => false;
+        public int? ReadNvidiaDisplayPowerState() => null;
+        public int ReadConfiguredBatteryLimitPercent() => 100;
+        public IReadOnlyList<string> ReadRecentHardwareErrors() => Array.Empty<string>();
+        public string ReadMotherboard() => "FTYPE_ARX";
+        public string ReadEcFirmwareVersion() => "1.08";
+        public EcDiagnosticsSnapshot ReadEcDiagnostics(string model) => EcSnapshot;
+    }
+
+    [TestMethod]
+    public async Task EnsureAdapterPowerLimitProbedAsync_DiagnosticsFirst_ReportsSupportedWithoutOpeningTuning()
+    {
+        using var memory = new FakePhysicalMemory();
+        memory.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = AdapterPowerLimitService.Preset230WCode;
+
+        using var vm = new MainViewModel(new MockHardwareService());
+        vm.AdapterPowerLimitServiceFactory = () => new AdapterPowerLimitService(
+            () => memory,
+            () => "Predator PHN16S-71",
+            () => new FanReferenceIdentity("Predator PHN16S-71", "V1.28", "1.08") { BoardProduct = "FTYPE_ARX" });
+
+        // Fresh session: config load only — no Tuning / Mode Settings refresh.
+        Assert.IsFalse(vm.HasProbedAdapterPowerLimitCapability);
+        Assert.IsNull(vm.AdapterPowerLimitCapabilityState);
+        vm.LoadAdapterPowerLimitFromConfig(230);
+        Assert.IsFalse(vm.HasProbedAdapterPowerLimitCapability,
+            "LoadAdapterPowerLimitFromConfig must not claim ACTP register capability.");
+
+        // Same path Diagnostics uses before BuildHardwareContext.
+        await vm.EnsureAdapterPowerLimitProbedAsync();
+
+        Assert.IsTrue(vm.HasProbedAdapterPowerLimitCapability);
+        Assert.IsTrue(vm.IsAdapterPowerLimitAvailable);
+        Assert.IsTrue(vm.AdapterPowerLimitCapabilityState is true);
+        Assert.AreEqual((byte)0x08, vm.AdapterPowerLimitReadbackCode);
+        Assert.AreEqual(230, vm.AdapterPowerLimitReadbackWatts);
+        Assert.AreEqual(0, memory.WriteCount, "Diagnostics-first probe must be read-only.");
+
+        var probe = new FakeDiagnosticsProbe
+        {
+            AdapterProfile = AdapterPowerLimitService.SupportedProfiles[0],
+            EcSnapshot = new EcDiagnosticsSnapshot(
+                RawActpCode: 0x08,
+                AdapterWattageWatts: 230,
+                BatteryCellVoltagesMv: Array.Empty<int>(),
+                PowerInlet: new EcPowerInletTelemetry(
+                    Supported: true,
+                    Inlet: PowerInletKind.Barrel,
+                    RawSourceCode: 3,
+                    RawSourceMirror: 3,
+                    SourceMirrorMatches: true,
+                    DecisionTraceCode: 0x17,
+                    Port0Attached: false,
+                    Port1Attached: false,
+                    Contract: default))
+        };
+
+        var context = new DiagnosticHardwareContext
+        {
+            IsAdapterPowerLimitAvailable = vm.AdapterPowerLimitCapabilityState,
+            ConfiguredAdapterLimitWatts = 230
+        };
+        var report = await new HardwareDiagnosticsService(probe).CollectAsync(context);
+
+        Assert.AreEqual(DiagnosticCapabilityStatus.Supported,
+            report.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
+        Assert.IsTrue(report.BatteryAc?.BarrelAdapterPresetWritable is true);
+        Assert.AreEqual(230, report.BatteryAc?.EcActpPowerClassWatts);
+        Assert.AreEqual((byte?)0x08, report.BatteryAc?.RawActpCode);
+        Assert.AreEqual(0, memory.WriteCount);
+    }
+
+    [TestMethod]
+    public async Task EnsureAdapterPowerLimitProbedAsync_IsSingleFlightAndTuningRefreshStaysConsistent()
+    {
+        using var memory = new FakePhysicalMemory();
+        memory.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = AdapterPowerLimitService.Preset230WCode;
+
+        using var vm = new MainViewModel(new MockHardwareService());
+        vm.AdapterPowerLimitServiceFactory = () => new AdapterPowerLimitService(memory, "Predator PHN16S-71");
+
+        var first = vm.EnsureAdapterPowerLimitProbedAsync();
+        Assert.AreSame(first, vm.EnsureAdapterPowerLimitProbedAsync());
+        await first;
+
+        bool availableBeforeTuning = vm.IsAdapterPowerLimitAvailable;
+        byte? codeBefore = vm.AdapterPowerLimitReadbackCode;
+
+        // Opening Tuning refreshes without changing the ACTP slider.
+        await vm.RefreshAdapterPowerLimitAsync();
+
+        Assert.AreEqual(availableBeforeTuning, vm.IsAdapterPowerLimitAvailable);
+        Assert.AreEqual(codeBefore, vm.AdapterPowerLimitReadbackCode);
+        Assert.AreEqual(0, memory.WriteCount);
+    }
+
+    [TestMethod]
+    public async Task EvaluateAcAdapterPowerLimit_UsesTriStateAndIgnoresGenericDriverInit()
+    {
+        var profile = AdapterPowerLimitService.SupportedProfiles[0];
+        var probe = new FakeDiagnosticsProbe
+        {
+            AdapterProfile = profile,
+            DriverInfo = (true, true, "CPU driver is ready.", null),
+            EcSnapshot = new EcDiagnosticsSnapshot(
+                RawActpCode: 0x08,
+                BatteryCellVoltagesMv: Array.Empty<int>(),
+                PowerInlet: new EcPowerInletTelemetry(
+                    Supported: true,
+                    Inlet: PowerInletKind.Barrel,
+                    RawSourceCode: 3,
+                    RawSourceMirror: 3,
+                    SourceMirrorMatches: true,
+                    DecisionTraceCode: 0,
+                    Port0Attached: false,
+                    Port1Attached: false,
+                    Contract: default))
+        };
+        var service = new HardwareDiagnosticsService(probe);
+
+        var unprobed = await service.CollectAsync(new DiagnosticHardwareContext
+        {
+            IsAdapterPowerLimitAvailable = null
+        });
+        Assert.AreEqual(DiagnosticCapabilityStatus.Unknown,
+            unprobed.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
+        Assert.IsNull(unprobed.BatteryAc?.BarrelAdapterPresetWritable);
+        StringAssert.Contains(unprobed.BatteryAc?.BarrelAdapterPresetStatus, "not been probed");
+
+        var failed = await service.CollectAsync(new DiagnosticHardwareContext
+        {
+            IsAdapterPowerLimitAvailable = false
+        });
+        Assert.AreEqual(DiagnosticCapabilityStatus.Unavailable,
+            failed.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
+        Assert.IsTrue(failed.BatteryAc?.BarrelAdapterPresetWritable is false);
+        StringAssert.Contains(failed.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Details,
+            "ACTP register access is unavailable to the runtime");
+
+        var ok = await service.CollectAsync(new DiagnosticHardwareContext
+        {
+            IsAdapterPowerLimitAvailable = true
+        });
+        Assert.AreEqual(DiagnosticCapabilityStatus.Supported,
+            ok.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
+        Assert.IsTrue(ok.BatteryAc?.BarrelAdapterPresetWritable is true);
+    }
+
+    [TestMethod]
+    public async Task ReadOnlyPh1673Profile_CannotBecomeWritableThroughMissingContextOrDriverFallback()
+    {
+        Assert.IsTrue(AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile("Predator PH16-73", out _));
+
+        var probe = new FakeDiagnosticsProbe
+        {
+            Model = "Predator PH16-73",
+            AdapterProfile = null,
+            DriverInfo = (true, true, "CPU driver is ready.", null),
+            EcSnapshot = new EcDiagnosticsSnapshot(
+                RawActpCode: 0x09,
+                BatteryCellVoltagesMv: Array.Empty<int>(),
+                PowerInlet: new EcPowerInletTelemetry(
+                    Supported: true,
+                    Inlet: PowerInletKind.Barrel,
+                    RawSourceCode: 3,
+                    RawSourceMirror: 3,
+                    SourceMirrorMatches: true,
+                    DecisionTraceCode: 0,
+                    Port0Attached: false,
+                    Port1Attached: false,
+                    Contract: default))
+        };
+
+        var withNullCapability = await new HardwareDiagnosticsService(probe).CollectAsync(
+            new DiagnosticHardwareContext { IsAdapterPowerLimitAvailable = null });
+        Assert.AreEqual(DiagnosticCapabilityStatus.Unsupported,
+            withNullCapability.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
+        Assert.IsTrue(withNullCapability.BatteryAc?.BarrelAdapterPresetWritable is false);
+
+        var withFalseCapability = await new HardwareDiagnosticsService(probe).CollectAsync(
+            new DiagnosticHardwareContext { IsAdapterPowerLimitAvailable = false });
+        Assert.AreEqual(DiagnosticCapabilityStatus.Unsupported,
+            withFalseCapability.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
+        Assert.IsTrue(withFalseCapability.BatteryAc?.BarrelAdapterPresetWritable is false);
+    }
+
+    [TestMethod]
+    public async Task EnsureAdapterPowerLimitProbedAsync_AccessFailure_DoesNotClaimSupported()
+    {
+        using var memory = new FakePhysicalMemory();
+        // No ACTP byte seeded → register semantics fail.
+
+        using var vm = new MainViewModel(new MockHardwareService());
+        vm.AdapterPowerLimitServiceFactory = () => new AdapterPowerLimitService(memory, "Predator PHN16S-71");
+
+        await vm.EnsureAdapterPowerLimitProbedAsync();
+
+        Assert.IsTrue(vm.HasProbedAdapterPowerLimitCapability);
+        Assert.IsFalse(vm.IsAdapterPowerLimitAvailable);
+        Assert.AreEqual(0, memory.WriteCount);
+
+        var report = await new HardwareDiagnosticsService(new FakeDiagnosticsProbe
+        {
+            AdapterProfile = AdapterPowerLimitService.SupportedProfiles[0],
+            DriverInfo = (true, true, "CPU driver is ready.", null)
+        }).CollectAsync(new DiagnosticHardwareContext
+        {
+            IsAdapterPowerLimitAvailable = vm.AdapterPowerLimitCapabilityState
+        });
+
+        Assert.AreEqual(DiagnosticCapabilityStatus.Unavailable,
+            report.Capabilities.Single(c => c.Key == "AcAdapterPowerLimit").Status);
+        Assert.IsTrue(report.BatteryAc?.BarrelAdapterPresetWritable is false);
+    }
+}

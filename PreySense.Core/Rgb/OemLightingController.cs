@@ -105,7 +105,7 @@ public sealed class OemLightingController : IDisposable
                 var leds = usb.Keys.Select(k => new LightingLedInfo(k.Index, k.Name)).ToArray();
                 if (leds.Length == 0) continue;
                 var modes = new List<LightingModeInfo> { new(ModeKeyLighting.FollowOperatingMode, "Mode"), new(-1, "Static / individual keys") };
-                modes.AddRange(usb.GetSupportedModes().Select(m => new LightingModeInfo(m.Id, m.Name,
+                modes.AddRange(usb.GetEditorModes().Select(m => new LightingModeInfo(m.Id, m.Name,
                     m.SupportsSpeed, m.SupportsColor, m.SupportsRandomColors, m.SpeedMin, m.SpeedMax,
                     m.Flags & 0x0e, m.DefaultDirection)));
                 var info = new LightingDeviceInfo("usb:" + StableId(usb.Id), usb.Name, "Keyboard", leds,
@@ -114,7 +114,7 @@ public sealed class OemLightingController : IDisposable
                 {
                     if (settings.Mode != -1 && settings.Mode != ModeKeyLighting.FollowOperatingMode)
                     {
-                        var mode = usb.GetSupportedModes().FirstOrDefault(m => m.Id == settings.Mode)
+                        var mode = usb.GetEditorModes().FirstOrDefault(m => m.Id == settings.Mode)
                             ?? throw new InvalidOperationException("The selected hardware effect is unavailable.");
                         byte speed = (byte)ResolveAnimationSpeed(settings, mode.SpeedMin, mode.SpeedMax);
                         int direction = info.Modes.FirstOrDefault(m => m.Value == settings.Mode)?.ResolveDirection(settings.Direction)

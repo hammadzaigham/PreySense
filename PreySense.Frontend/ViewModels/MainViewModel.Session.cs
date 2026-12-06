@@ -262,6 +262,8 @@ namespace PreySense.Frontend.ViewModels
                 string restoreWarning = string.Empty;
                 await EnsureFanCapabilitiesProbedAsync();
                 if (_disposed) return;
+                if (string.Equals(reason, "resume", StringComparison.OrdinalIgnoreCase))
+                    InvalidateAdapterPowerLimitProbe();
                 await Task.Run(() =>
                 {
                     try
