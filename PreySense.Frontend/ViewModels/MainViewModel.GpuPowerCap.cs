@@ -17,6 +17,7 @@ public partial class MainViewModel
     public GpuPowerCapState? GpuPowerCapState { get; private set; }
     public bool IsModeGpuPowerTuningAvailable => GpuPowerCapState is not null || IsGpuProfileTuningAvailable;
     public bool IsGpuPowerLimitDetecting => _gpuPowerCapRefreshTask is { IsCompleted: false } && GpuPowerCapState is null;
+    public RuntimeCapabilityDescriptor ActiveGpuPowerLimitCapability => GetGpuPowerLimitCapability(ActivePowerMode);
     public GpuPowerLimitAvailability ActiveGpuPowerLimitAvailability => GetGpuPowerLimitAvailability(ActivePowerMode);
     public bool IsGpuPowerLimitSupported => ActiveGpuPowerLimitAvailability != GpuPowerLimitAvailability.Unsupported;
     public bool IsGpuPowerLimitAvailable => ActiveGpuPowerLimitAvailability == GpuPowerLimitAvailability.Supported;
@@ -59,24 +60,61 @@ public partial class MainViewModel
     internal PendingSleepSafeVerification? PendingD0Verification => _pendingD0Verification;
     private GpuPowerCap GetGpuPowerCapController() => (GpuPowerCapProvider ?? GpuPowerCap.Find)();
 
-    public GpuPowerLimitAvailability GetGpuPowerLimitAvailability(byte mode, bool hasSavedOverride = false)
+    public RuntimeCapabilityDescriptor GetGpuPowerLimitCapability(byte mode, bool hasSavedOverride = false)
     {
-        if (IsGpuIgpuOnlyActive)
-            return GpuPowerLimitAvailability.Unavailable;
-        if (IsGpuPowerLimitDetecting)
-            return GpuPowerLimitAvailability.Pending;
-
-        bool batteryRestricted = _currentPowerSource == PowerSourceKind.Battery || mode == 0x06;
-        if (GpuPowerCapState is not null)
-            return batteryRestricted ? GpuPowerLimitAvailability.Unavailable : GpuPowerLimitAvailability.Supported;
-
         bool knownSupported = _hasKnownGpuPowerCapSupport
+            || GpuPowerCapState is not null
             || IsGpuProfileTuningAvailable
             || hasSavedOverride
             || _isDdsAvailable == true
             || IsBiosDiscreteGpuActive;
 
-        return knownSupported ? GpuPowerLimitAvailability.Unavailable : GpuPowerLimitAvailability.Unsupported;
+        if (IsGpuIgpuOnlyActive)
+            return RuntimeCapabilityDescriptor.TemporarilyInaccessible(
+                isSupportedHardware: knownSupported,
+                isWriteQualified: knownSupported,
+                reason: "NVIDIA display adapter is disabled (iGPU Only).");
+
+        if (IsGpuPowerLimitDetecting)
+            return RuntimeCapabilityDescriptor.TemporarilyInaccessible(
+                isSupportedHardware: knownSupported,
+                isWriteQualified: false,
+                reason: "Detecting GPU power limit capabilities...",
+                isDetecting: true);
+
+        bool batteryRestricted = _currentPowerSource == PowerSourceKind.Battery || mode == 0x06;
+        if (GpuPowerCapState is not null)
+        {
+            return batteryRestricted
+                ? RuntimeCapabilityDescriptor.TemporarilyInaccessible(
+                    isSupportedHardware: true,
+                    isWriteQualified: true,
+                    reason: "GPU power limit control is restricted on battery or Eco mode.")
+                : RuntimeCapabilityDescriptor.Available(isWriteQualified: true);
+        }
+
+        return knownSupported
+            ? RuntimeCapabilityDescriptor.TemporarilyInaccessible(
+                isSupportedHardware: true,
+                isWriteQualified: true,
+                reason: "GPU power limit baseline is temporarily unavailable.")
+            : RuntimeCapabilityDescriptor.Unavailable(
+                isSupportedHardware: false,
+                isWriteQualified: false,
+                reason: "GPU power limit control is not supported on this hardware.");
+    }
+
+    public GpuPowerLimitAvailability GetGpuPowerLimitAvailability(byte mode, bool hasSavedOverride = false)
+    {
+        var cap = GetGpuPowerLimitCapability(mode, hasSavedOverride);
+        if (cap.IsDetecting)
+            return GpuPowerLimitAvailability.Pending;
+        return cap.State switch
+        {
+            RuntimeCapabilityState.Available => GpuPowerLimitAvailability.Supported,
+            RuntimeCapabilityState.TemporarilyInaccessible => GpuPowerLimitAvailability.Unavailable,
+            _ => GpuPowerLimitAvailability.Unsupported
+        };
     }
 
     public string? GetGpuPowerLimitUnavailableTooltip(byte mode, bool hasSavedOverride = false) =>
@@ -183,6 +221,7 @@ public partial class MainViewModel
         if (_disposed) return;
         void Notify()
         {
+            OnPropertyChanged(nameof(ActiveGpuPowerLimitCapability));
             OnPropertyChanged(nameof(IsGpuPowerLimitDetecting));
             OnPropertyChanged(nameof(ActiveGpuPowerLimitAvailability));
             OnPropertyChanged(nameof(IsGpuPowerLimitSupported));

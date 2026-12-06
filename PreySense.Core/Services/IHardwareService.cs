@@ -137,6 +137,7 @@ namespace PreySense.Core.Services
         // RGB Keyboard Lighting
         bool IsRgbAvailable => true;
         CapabilitySupportState KeyboardLightingCapabilityState => IsRgbAvailable ? CapabilitySupportState.Supported : CapabilitySupportState.Unsupported;
+        RuntimeCapabilityDescriptor KeyboardLightingCapability => KeyboardLightingCapabilityState.ToRuntimeCapability(reason: null);
         IReadOnlyList<LightingDeviceInfo> CachedLightingDevices => Array.Empty<LightingDeviceInfo>();
         Task EnsureLightingCapabilitiesDiscoveredAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
         event EventHandler? CapabilitiesChanged { add { } remove { } }

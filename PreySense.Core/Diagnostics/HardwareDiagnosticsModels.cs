@@ -14,7 +14,10 @@ public enum DiagnosticCapabilityStatus
 public sealed record DiagnosticCapabilityItem(
     string Key,
     DiagnosticCapabilityStatus Status,
-    string? Details = null);
+    string? Details = null)
+{
+    public RuntimeCapabilityState RuntimeState => Status.ToRuntimeState();
+}
 
 public sealed record FactoryModePowerLimit(string Mode, int? Pl1Watts, int? Pl2Watts);
 

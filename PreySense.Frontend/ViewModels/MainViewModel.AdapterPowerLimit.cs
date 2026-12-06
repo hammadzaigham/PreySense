@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Windows;
 using PreySense.Core.Hardware;
+using PreySense.Core.Services;
 using PreySense.Frontend.Services;
 
 namespace PreySense.Frontend.ViewModels;
@@ -50,6 +51,55 @@ public partial class MainViewModel
     /// <summary>Null until probed; otherwise mirrors <see cref="IsAdapterPowerLimitAvailable"/>.</summary>
     public bool? AdapterPowerLimitCapabilityState =>
         HasProbedAdapterPowerLimitCapability ? _isAdapterPowerLimitAvailable : null;
+
+    /// <summary>
+    /// Unified runtime capability descriptor separating hardware support, runtime accessibility,
+    /// and write qualification for ACTP/ProjectHook adapter power limits.
+    /// </summary>
+    public RuntimeCapabilityDescriptor AdapterPowerLimitCapability
+    {
+        get
+        {
+            bool probing = false;
+            bool probed;
+            lock (_adapterPowerLimitGate)
+            {
+                probed = _adapterPowerLimitProbed;
+                probing = _adapterPowerLimitProbe is { IsCompleted: false };
+            }
+
+            if (!probed)
+            {
+                bool knownProfile = _adapterPowerLimitProfile is not null;
+                return RuntimeCapabilityDescriptor.TemporarilyInaccessible(
+                    isSupportedHardware: knownProfile,
+                    isWriteQualified: knownProfile,
+                    reason: string.IsNullOrEmpty(_adapterPowerLimitStatus)
+                        ? (probing ? "Probing ACTP capability..." : "ACTP capability has not been probed.")
+                        : _adapterPowerLimitStatus,
+                    isDetecting: probing);
+            }
+
+            if (_isAdapterPowerLimitAvailable)
+            {
+                return _barrelAdapterPresetCanApply
+                    ? RuntimeCapabilityDescriptor.Available(isWriteQualified: true)
+                    : RuntimeCapabilityDescriptor.TemporarilyInaccessible(
+                        isSupportedHardware: true,
+                        isWriteQualified: true,
+                        reason: string.IsNullOrEmpty(_barrelAdapterPresetStatus)
+                            ? "Barrel adapter preset writes are currently restricted."
+                            : _barrelAdapterPresetStatus);
+            }
+
+            return RuntimeCapabilityDescriptor.Unavailable(
+                isSupportedHardware: false,
+                isWriteQualified: false,
+                reason: string.IsNullOrEmpty(_adapterPowerLimitStatus)
+                    ? "No qualified ACTP profile."
+                    : _adapterPowerLimitStatus);
+        }
+    }
     /// <summary>True when hardware capability and current inlet applicability allow ACTP writes.</summary>
     public bool CanChangeAdapterPowerLimit =>
         _isAdapterPowerLimitAvailable && _barrelAdapterPresetCanApply && !_adapterPowerLimitBusy;
@@ -492,6 +542,7 @@ public partial class MainViewModel
         OnPropertyChanged(nameof(IsAdapterPowerLimitAvailable));
         OnPropertyChanged(nameof(HasProbedAdapterPowerLimitCapability));
         OnPropertyChanged(nameof(AdapterPowerLimitCapabilityState));
+        OnPropertyChanged(nameof(AdapterPowerLimitCapability));
         OnPropertyChanged(nameof(CanChangeAdapterPowerLimit));
         OnPropertyChanged(nameof(IsBarrelAdapterPresetWritable));
         OnPropertyChanged(nameof(ActivePowerInletKind));
