@@ -45,6 +45,7 @@ param(
     [switch]$AcquireOfficialFirmware,
 
     [switch]$IncludeComparisonFirmware,
+    [switch]$IncludeUnrecognizedFirmware,
 
     [Parameter()]
     [ValidateRange(5, 60)]
@@ -204,6 +205,7 @@ if (-not (Test-IsAdministrator)) {
     if ($ValidateCompassBoost) { $arguments += ' -ValidateCompassBoost' }
     if ($AcquireOfficialFirmware) { $arguments += " -AcquireOfficialFirmware" }
     if ($IncludeComparisonFirmware) { $arguments += " -IncludeComparisonFirmware" }
+    if ($IncludeUnrecognizedFirmware) { $arguments += " -IncludeUnrecognizedFirmware" }
     try {
         $child = Start-Process -FilePath (Join-Path $PSHOME $hostExe) -ArgumentList $arguments -Verb RunAs -Wait -PassThru -ErrorAction Stop
     }
@@ -217,7 +219,7 @@ if (-not (Test-IsAdministrator)) {
     return
 }
 
-$ScriptVersion = '1.3.0'
+$ScriptVersion = '1.3.1'
 $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $ReportName = "PreySense-HardwareReport-$Timestamp"
 
@@ -265,11 +267,13 @@ function ConvertFrom-AcerFanTable {
         $SystemInfo.bios.smbiosBiosVersion -match '^V?1\.20$' -and $SystemInfo.ecVersion -match '^1\.(05|5)$' -and $chipId -eq 0x5570
     $isEmira = $SystemInfo.computerSystem.model -match '^(Predator\s+)?PH16-73$' -and
         $SystemInfo.bios.smbiosBiosVersion -match '^V?1\.53$' -and $SystemInfo.ecVersion -match '^1\.(05|5)$' -and $chipId -eq 0x5570
-    $recordSize = if ($isCompass) { 10 } else { 11 }
+    $isDiscovery = $SystemInfo.computerSystem.model -match '^(Predator\s+)?PH16-71$' -and
+        $SystemInfo.ecVersion -match '^1\.(06|6)$' -and $chipId -eq 0x5570
+    $recordSize = if ($isCompass -or $isDiscovery) { 10 } else { 11 }
     $stageCount = if ($isCompass -or $isEmira) { 11 } else { 12 }
     $stages = New-Object System.Collections.Generic.List[object]
     $recordBytes = $recordSize * $stageCount
-    $validStages = $recordBytes -eq 132 -or @($table132[$recordBytes..131] | Where-Object { $_ -ne 0 }).Count -eq 0
+    $validStages = $recordBytes -eq 132 -or $isDiscovery -or @($table132[$recordBytes..131] | Where-Object { $_ -ne 0 }).Count -eq 0
     for ($i = 0; $validStages -and $i -lt $stageCount; $i++) {
         $p = $i * $recordSize
         if ($table132[$p] -ne $i) { $validStages = $false; break }
@@ -341,9 +345,9 @@ function Invoke-CompassBoostValidation {
         $gpu = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingFanBehavior' -InputValue 8
         $mode = Invoke-AcerWmiMethod -ClassName 'AcerGamingFunction' -MethodName 'GetGamingMiscSetting' -InputValue 0x0B
         [ordered]@{
-            cpuBehavior = if ($cpu.ok) { ($cpu.outputU64 -shr 8) -band 3 }
-            gpuBehavior = if ($gpu.ok) { ($gpu.outputU64 -shr 14) -band 3 }
-            mode = if ($mode.ok) { ($mode.outputU64 -shr 8) -band 0xFF }
+            cpuBehavior = $(if ($cpu.ok) { ($cpu.outputU64 -shr 8) -band 3 })
+            gpuBehavior = $(if ($gpu.ok) { ($gpu.outputU64 -shr 14) -band 3 })
+            mode = $(if ($mode.ok) { ($mode.outputU64 -shr 8) -band 0xFF })
         }
     }
     function Read-CompassFanSample {
@@ -1262,7 +1266,7 @@ try {
 
     $isIntel = @($CpuReport.processors | Where-Object { $_.manufacturer -match 'GenuineIntel' }).Count -gt 0
     if ($isIntel) {
-        $CpuReport.mchbarCapability = if ($CpuReport.preySenseDriver.status -eq 'supported' -and $PSVersionTable.PSVersion.Major -ge 7) { 'supported' } else { 'unverified' }
+        $CpuReport.mchbarCapability = 'unverified' # Presence is not actual register readback
         $Capabilities.Add((New-ProbeResult -Name 'CpuPowerLimitsMchbar' -Status $CpuReport.mchbarCapability -Detail "Intel CPU + HostBridge present; PreySenseDriver=$($CpuReport.preySenseDriver.status)" -Source 'Win32_Processor, Win32_SystemDriver'))
     }
     else {
@@ -2157,6 +2161,7 @@ if (Test-Path -LiteralPath $ExtractScript) {
         $fwParams['PassThru'] = $true
         $fwParams['AcquireOfficialFirmware'] = $AcquireOfficialFirmware
         $fwParams['IncludeComparisonFirmware'] = $IncludeComparisonFirmware
+        $fwParams['IncludeUnrecognizedFirmware'] = $IncludeUnrecognizedFirmware
         $manifest = & $ExtractScript @fwParams
         $FirmwareReport.status = if ($manifest.local_images_found -gt 0) { 'unverified' } else { 'unavailable' }
         $FirmwareReport.detail = "Source images found: $($manifest.local_images_found). See firmware-manifest.json for acquisition and extraction status."
@@ -2264,6 +2269,7 @@ public static class PreySenseEcProbe
         {
             ushort idxPort = 0, datPort = 0;
             ushort[] pairs = new ushort[] { 0x2E, 0x2F, 0x4E, 0x4F };
+            string detection = "";
             for (int p = 0; p < pairs.Length; p += 2)
             {
                 byte hi, lo;
@@ -2271,6 +2277,7 @@ public static class PreySenseEcProbe
                     WritePortByte(h, pairs[p], 0x21) && ReadPortByte(h, pairs[p + 1], out lo))
                 {
                     ushort id = (ushort)((hi << 8) | lo);
+                    detection += string.Format(" 0x{0:X2}/0x{1:X2}=0x{2:X4};", pairs[p], pairs[p+1], id);
                     if (id != 0xFFFF && id != 0x0000 && (hi == 0x55 || hi == 0x85 || hi == 0x89 || hi == 0x82))
                     {
                         idxPort = pairs[p];
@@ -2279,10 +2286,11 @@ public static class PreySenseEcProbe
                         break;
                     }
                 }
+                else detection += string.Format(" 0x{0:X2}/0x{1:X2}=I/O failed (Win32={2});", pairs[p], pairs[p+1], Marshal.GetLastWin32Error());
             }
             if (idxPort == 0)
             {
-                detail = "No supported ITE Super I/O chip detected at 0x2E/0x2F or 0x4E/0x4F.";
+                detail = "No supported ITE Super I/O chip detected. Raw probe:" + detection;
                 return false;
             }
 
@@ -2406,7 +2414,7 @@ public static class PreySenseEcProbe
         $modeBeforeHex = if ($modeBefore.ok) { '0x{0:X2}' -f (($modeBefore.outputU64 -shr 8) -band 0xFF) } else { $null }
         $modeAfterHex = if ($modeAfter.ok) { '0x{0:X2}' -f (($modeAfter.outputU64 -shr 8) -band 0xFF) } else { $null }
 
-        $decodedObj = if ($okEc -and $coherent) { ConvertFrom-AcerFanTable $table132 $SystemInfo $chipId }
+        $decodedObj = if ($okEc -and $coherent -and $modeBeforeHex -and $modeBeforeHex -eq $modeAfterHex) { ConvertFrom-AcerFanTable $table132 $SystemInfo $chipId }
 
         $FansReport['liveEcXram'] = [ordered]@{
             status        = if ($okEc) { 'supported' } else { 'unavailable' }
@@ -2419,7 +2427,7 @@ public static class PreySenseEcProbe
             wmiModeBefore = $modeBeforeHex
             wmiModeAfter  = $modeAfterHex
             stableWmiMode = if ($okEc -and $coherent -and $modeBeforeHex -and $modeBeforeHex -eq $modeAfterHex) { $modeBeforeHex } else { $null }
-            raw0800Hex    = if ($okEc -and $coherent) { [System.BitConverter]::ToString($table132).Replace('-', '').ToLowerInvariant() } else { $null }
+            raw0800Hex    = if ($okEc) { [System.BitConverter]::ToString($table132).Replace('-', '').ToLowerInvariant() } else { $null }
             decodedTable  = $decodedObj
         }
         $Capabilities.Add((New-ProbeResult -Name 'LiveEcXramFanTable' -Status $FansReport['liveEcXram'].status -Detail "$ecDetail; 0x054E=$(('0x{0:X2}' -f $xram054E)); coherent=$coherent" -Source 'PreySenseDriver EC2I'))
