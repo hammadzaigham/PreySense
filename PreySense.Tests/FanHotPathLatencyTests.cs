@@ -286,21 +286,21 @@ public class FanHotPathLatencyTests
     {
         var ops = new CountingDriverDeviceOps();
         ops.SeedPredatorSignature(AcerErm4Table.Phn16s71Base);
-        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + AcerEramRegion.ActpOffset] = 0x08;
-        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.CustomFlagsEramOffset] = 0x41; // Auto initially
-        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorAuto;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + AcerEramRegion.ActpOffset] = 0x08;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + DirectEcFanBoostController.CustomFlagsEramOffset] = 0x41; // Auto initially
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorAuto;
 
         using var backend = CreateInitializedBackend(ops);
         var wmi = new RecordingWmiAdapter(() =>
         {
-            ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.CustomFlagsEramOffset] = 0x71;
-            ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorCustom;
+            ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + DirectEcFanBoostController.CustomFlagsEramOffset] = 0x71;
+            ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorCustom;
         });
         var controller = new DirectEcFanBoostController(() => backend, wmi);
 
         // One-time capability & ERAM base probe
         Assert.IsTrue(controller.IsDirectEcBoostSupported);
-        Assert.AreEqual(EcDiagnosticsReader.Phn16s71EramBase, controller.VerifiedEramBase);
+        Assert.AreEqual(AcerEramRegion.Phn16s71Base, controller.VerifiedEramBase);
         ops.ResetCounters();
 
         // 1. Initial Custom entry: read 0x0AF0 + stage 0x0AF1/0x0AF2 + WMI EnsureCustom + ownership (0x0564, 0x0AF0) + write 0x0AF1/0x0AF2 & 0x0549/0x054A + 2 EFN readbacks
@@ -346,7 +346,7 @@ public class FanHotPathLatencyTests
     public void ZbjAppliedEfnReadbackFailure_InvalidatesAndFallsBackWithoutRecordingDirectSuccess(bool failRead)
     {
         var ops = new CountingDriverDeviceOps();
-        ulong eram = EcDiagnosticsReader.Phn16s71EramBase;
+        ulong eram = AcerEramRegion.Phn16s71Base;
         ulong gpuAddress = eram + DirectEcFanBoostController.GpuBoostEramOffset;
         ops.SeedPredatorSignature(AcerErm4Table.Phn16s71Base);
         ops.PhysicalBytes[eram + AcerEramRegion.ActpOffset] = 0x08;
@@ -375,8 +375,8 @@ public class FanHotPathLatencyTests
     {
         var ops = new CountingDriverDeviceOps();
         // No Predator ERM4 signature seeded! Only ACTP byte present.
-        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + AcerEramRegion.ActpOffset] = 0x08;
-        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorCustom;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + AcerEramRegion.ActpOffset] = 0x08;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorCustom;
         ops.XramBytes[DirectEcFanBoostController.CustomFlagsXramAddress] = 0x71;
 
         using var backend = CreateInitializedBackend(ops);
@@ -399,8 +399,8 @@ public class FanHotPathLatencyTests
     {
         var ops = new CountingDriverDeviceOps();
         ops.SeedPredatorSignature(AcerErm4Table.Phn16s71Base);
-        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + AcerEramRegion.ActpOffset] = 0x08;
-        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorCustom;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + AcerEramRegion.ActpOffset] = 0x08;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorCustom;
         ops.XramBytes[DirectEcFanBoostController.CustomFlagsXramAddress] = 0x71;
         // Make only the 0xFE800564 MMIO read fail while writes to 0xFE800549/0xFE80054A succeed.
         ops.FailPhysicalReadAddresses.Add(0xFE800564UL);
@@ -410,7 +410,7 @@ public class FanHotPathLatencyTests
         var controller = new DirectEcFanBoostController(() => backend, wmi);
 
         Assert.IsTrue(controller.IsDirectEcBoostSupported);
-        Assert.AreEqual(EcDiagnosticsReader.Phn16s71EramBase, controller.VerifiedEramBase);
+        Assert.AreEqual(AcerEramRegion.Phn16s71Base, controller.VerifiedEramBase);
         ops.ResetCounters();
 
         // Direct read helper falls back to EC2I when 0xFE800564 MMIO read fails
@@ -434,15 +434,15 @@ public class FanHotPathLatencyTests
     {
         var ops = new CountingDriverDeviceOps();
         ops.SeedPredatorSignature(AcerErm4Table.Phn16s71Base);
-        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + AcerEramRegion.ActpOffset] = 0x08;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + AcerEramRegion.ActpOffset] = 0x08;
         ops.PhysicalBytes[0xFE800564UL] = 0x41;
-        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorAuto;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorAuto;
 
         using var backend = CreateInitializedBackend(ops);
         var wmi = new RecordingWmiAdapter(() =>
         {
             ops.PhysicalBytes[0xFE800564UL] = 0x71;
-            ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorCustom;
+            ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorCustom;
         });
         var controller = new DirectEcFanBoostController(() => backend, wmi);
 
@@ -452,7 +452,7 @@ public class FanHotPathLatencyTests
 
         // Simulate external OEM Auto takeover clearing bits 4/5 (0x71 -> 0x41) and 0x0AF0 (0x0F -> 0x05)
         ops.PhysicalBytes[0xFE800564UL] = 0x41;
-        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorAuto;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorAuto;
         ops.ResetCounters();
 
         // Even with the same target speeds (40, 30), takeover must be detected and both channels re-applied!
@@ -465,7 +465,7 @@ public class FanHotPathLatencyTests
         Assert.AreEqual(2, ops.PhysWriteCount, "Auto-staged 0x0AF1/0x0AF2 already matched applied 0x0549/0x054A.");
 
         // Simulate external OEM Max takeover (0x0564 remains 0x71, only 0x0AF0 flips 0x0F -> 0x0A)
-        ops.PhysicalBytes[EcDiagnosticsReader.Phn16s71EramBase + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorMax;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorMax;
         ops.ResetCounters();
         Assert.IsTrue(controller.SetFanSpeeds(40, 30));
         Assert.AreEqual("Direct EC Boost (ERAM)", controller.ActiveTransport);
@@ -487,7 +487,7 @@ public class FanHotPathLatencyTests
     {
         var ops = new CountingDriverDeviceOps();
         ops.SeedPredatorSignature(AcerErm4Table.Phn16s71Base);
-        ulong eram = EcDiagnosticsReader.Phn16s71EramBase;
+        ulong eram = AcerEramRegion.Phn16s71Base;
         ops.PhysicalBytes[eram + AcerEramRegion.ActpOffset] = 0x08;
         ops.PhysicalBytes[eram + 0x4E] = 0x30; // VGAF=1
         ops.PhysicalBytes[eram + 0x58] = 60;   // CTMP

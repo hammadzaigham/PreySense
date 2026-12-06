@@ -40,7 +40,7 @@ public class EcDiagnosticsReaderTests
         Assert.IsFalse(EcDiagnosticsReader.IsPhn16s71EramSupported(mem, "Nitro ANV15-41"));
 
         // Catalog Predator ERAM without signature remains gated.
-        mem.WritePhysicalByte(EcDiagnosticsReader.Phn16s71EramBase + AcerEramRegion.ActpOffset, 0x08);
+        mem.WritePhysicalByte(AcerEramRegion.Phn16s71Base + AcerEramRegion.ActpOffset, 0x08);
         Assert.IsFalse(EcDiagnosticsReader.IsPhn16s71EramSupported(mem, "Predator PHN16S-71"));
     }
 
@@ -76,17 +76,17 @@ public class EcDiagnosticsReaderTests
     public void TryReadEramUInt16BeAndLe_DecodesPl1AndBatteryFields()
     {
         var mem = new FakeEramMemory();
-        mem.WriteBe16(EcDiagnosticsReader.Phn16s71EramBase + 0x14, 0x02D0); // 90.0 W (720 * 0.125)
-        mem.WriteLe16(EcDiagnosticsReader.Phn16s71EramBase + 0x7A, 3042);   // 31.05 -> 31.1 C
-        mem.WriteLe16(EcDiagnosticsReader.Phn16s71EramBase + 0x82, 15392);  // 15392 mV
+        mem.WriteBe16(AcerEramRegion.Phn16s71Base + 0x14, 0x02D0); // 90.0 W (720 * 0.125)
+        mem.WriteLe16(AcerEramRegion.Phn16s71Base + 0x7A, 3042);   // 31.05 -> 31.1 C
+        mem.WriteLe16(AcerEramRegion.Phn16s71Base + 0x82, 15392);  // 15392 mV
 
-        Assert.IsTrue(EcDiagnosticsReader.TryReadEramUInt16Be(mem, EcDiagnosticsReader.Phn16s71EramBase + 0x14, out ushort pl1Raw));
+        Assert.IsTrue(EcDiagnosticsReader.TryReadEramUInt16Be(mem, AcerEramRegion.Phn16s71Base + 0x14, out ushort pl1Raw));
         Assert.AreEqual(90.0, pl1Raw * 0.125, 0.01);
 
-        Assert.IsTrue(EcDiagnosticsReader.TryReadEramUInt16Le(mem, EcDiagnosticsReader.Phn16s71EramBase + 0x7A, out ushort tempRaw));
+        Assert.IsTrue(EcDiagnosticsReader.TryReadEramUInt16Le(mem, AcerEramRegion.Phn16s71Base + 0x7A, out ushort tempRaw));
         Assert.AreEqual(31.1, Math.Round(tempRaw / 10.0 - 273.15, 1), 0.1);
 
-        Assert.IsTrue(EcDiagnosticsReader.TryReadEramUInt16Le(mem, EcDiagnosticsReader.Phn16s71EramBase + 0x82, out ushort mvRaw));
+        Assert.IsTrue(EcDiagnosticsReader.TryReadEramUInt16Le(mem, AcerEramRegion.Phn16s71Base + 0x82, out ushort mvRaw));
         Assert.AreEqual((ushort)15392, mvRaw);
     }
 
@@ -94,7 +94,7 @@ public class EcDiagnosticsReaderTests
     public void TryReadThermalTelemetryEram_RequiresPredatorSignature_AndOmitsGtmpWhenVgafClear()
     {
         var mem = new FakeEramMemory();
-        ulong baseAddr = EcDiagnosticsReader.Phn16s71EramBase;
+        ulong baseAddr = AcerEramRegion.Phn16s71Base;
         // Without Predator ERM4 signature, thermal ERAM reads stay gated.
         mem.WritePhysicalByte(baseAddr + 0x4E, 0x20); // VGAF=0
         mem.WritePhysicalByte(baseAddr + 0x58, 62);
@@ -149,7 +149,7 @@ public class EcDiagnosticsReaderTests
         Assert.IsFalse(EcDiagnosticsReader.TryReadPowerInletTelemetry(mem, "Predator PHN16S-71", out _));
 
         WritePredatorSignature(mem, AcerErm4Table.Phn16s71Base);
-        ulong eubc = EcDiagnosticsReader.Phn16s71EramBase + EcDiagnosticsReader.EubcOffsetFromEram;
+        ulong eubc = AcerEramRegion.Phn16s71Base + EcDiagnosticsReader.EubcOffsetFromEram;
         // Live-verified USB-C Port1 20 V / 5 A / 100 W snapshot shape.
         mem.WritePhysicalByte(eubc + 0x4D, EcPowerInletTelemetrySelection.SourceUsbCPort1);
         mem.WritePhysicalByte(eubc + 0x4A, EcPowerInletTelemetrySelection.SourceUsbCPort1);
@@ -177,7 +177,7 @@ public class EcDiagnosticsReaderTests
     public void TryReadPowerInletTelemetry_UnsupportedWithoutVerifiedPredatorEram()
     {
         var mem = new FakeEramMemory();
-        ulong eubc = EcDiagnosticsReader.Phn16s71EramBase + EcDiagnosticsReader.EubcOffsetFromEram;
+        ulong eubc = AcerEramRegion.Phn16s71Base + EcDiagnosticsReader.EubcOffsetFromEram;
         mem.WritePhysicalByte(eubc + 0x4D, 2);
         mem.WritePhysicalByte(eubc + 0x4A, 2);
         Assert.IsFalse(EcDiagnosticsReader.TryReadPowerInletTelemetry(mem, "Nitro ANV15-41", out var telemetry));

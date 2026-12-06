@@ -15,7 +15,16 @@ public sealed record AdapterPowerLimitProfile(
     int FactoryDefaultWatts,
     string FactoryAdapterSpecSummary,
     bool IsLiveTested,
-    IReadOnlyList<AdapterPowerPreset> Presets);
+    IReadOnlyList<AdapterPowerPreset> Presets)
+{
+    public int? DetailedWarningWatts { get; init; }
+    public string? DetailedWarningText { get; init; }
+
+    public string FormatExperimentalWarning(int presetWatts) =>
+        DetailedWarningText is not null && DetailedWarningWatts == presetWatts
+            ? DetailedWarningText
+            : $"Experimental: {ModelId} factory limit is {FactoryAdapterSpecSummary}. Selecting {presetWatts} W exceeds the stock adapter spec — use an appropriately rated OEM power adapter.";
+}
 
 public readonly record struct AdapterPowerLimitReadResult(
     bool Success,
@@ -155,7 +164,11 @@ public sealed class AdapterPowerLimitService
     public static IReadOnlyList<AdapterPowerLimitProfile> SupportedProfiles { get; } =
     [
         // Verified on Predator PHN16S-71 (FTYPE_ARX, BIOS V1.28, ERAM ACTP at 0xFE80056D).
-        new("PHN16S-71", "Predator Quanta ACTP", "ACTP (0x6D)", ActpPhysicalAddress, FactoryDefaultWatts, "230 W (19.5 V, 11.8 A)", true, SupportedPresets),
+        new("PHN16S-71", "Predator Quanta ACTP", "ACTP (0x6D)", ActpPhysicalAddress, FactoryDefaultWatts, "230 W (19.5 V, 11.8 A)", true, SupportedPresets)
+        {
+            DetailedWarningWatts = Preset330WWatts,
+            DetailedWarningText = "Experimental: PHN16S-71 factory adapter specification is 230 W (19.5 V, 11.8 A). Selecting 330 W (~16.9 A) exceeds the factory power supply rating and has not been validated under sustained load."
+        },
 
         // Live-tested Quanta Nitro ACTP models (EC XDATA 0x056D / MMIO 0xFE70856D).
         new("ANV15-41", "Nitro Quanta ACTP", "ACTP (0x6D)", QuantaNitroActpPhysicalAddress, Preset135WWatts, "135 W", true, QuantaNitroPresets),
@@ -175,7 +188,7 @@ public sealed class AdapterPowerLimitService
     ];
 
     internal static readonly ReadOnlyActpDiagnosticProfile MacanActpProfile = new(
-        "PHN16-73", "Predator Macan_ARX EC 1.08", "ACTP (0x6D)", EcDiagnosticsReader.Phn16s71EramBase,
+        "PHN16-73", "Predator Macan_ARX EC 1.08", "ACTP (0x6D)", AcerEramRegion.Phn16s71Base,
         ActpPhysicalAddress, 0x012E, 0x05DE, "330 W factory barrel baseline; experimental 230 W validation only.")
     {
         NominalPresets = [new(Preset230WCode, FactoryDefaultWatts), new(Preset330WCode, Preset330WWatts)]
@@ -188,7 +201,7 @@ public sealed class AdapterPowerLimitService
             ModelId: "PH16-73",
             PlatformName: "Predator ZPC EC (Emira_ARX)",
             RegisterName: "ACTP (0x6D)",
-            EramBaseAddress: EcDiagnosticsReader.Phn16s71EramBase,
+            EramBaseAddress: AcerEramRegion.Phn16s71Base,
             ActpPhysicalAddress: ActpPhysicalAddress,
             BootPolicyWattageXramAddress: 0x012E,
             ChargerInputCurrentXramAddress: 0x05DE,
@@ -497,7 +510,7 @@ public sealed class AdapterPowerLimitService
 
         if (UsesChargerStaging(profile))
         {
-            if (!EcDiagnosticsReader.TryResolveVerifiedPredatorEramBase(memory, profile.ModelId, out ulong eram, out evidence) ||
+            if (!AcerEramRegion.TryResolveVerified(memory, profile.ModelId, out ulong eram, out evidence) ||
                 eram + AcerEramRegion.ActpOffset != profile.PhysicalAddress)
             {
                 address = 0;

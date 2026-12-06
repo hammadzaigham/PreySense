@@ -132,7 +132,7 @@ namespace PreySense.Frontend.ViewModels
             }
             else if (value == 1)
             {
-                var logo = LightingDevices.FirstOrDefault(IsLogoLightingKind);
+                var logo = LightingDevices.FirstOrDefault(d => d.IsCoverLogo);
                 if (logo != null && !ReferenceEquals(SelectedLightingDevice, logo))
                     SelectedLightingDevice = logo;
             }

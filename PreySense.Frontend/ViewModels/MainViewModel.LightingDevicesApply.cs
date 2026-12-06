@@ -147,14 +147,14 @@ public partial class MainViewModel
     private static bool IsAcerHidLightingDevice(string id) => id.StartsWith("acer-hid-", StringComparison.OrdinalIgnoreCase);
 
     private bool UsesFourZoneKeyboardEditor(IReadOnlyList<LightingDeviceInfo> devices) =>
-        !devices.Any(device => device.HasNamedKeys) && HasFourZoneKeyboard(devices);
+        !devices.Any(device => device.EditorKind == LightingEditorKind.PerKeyKeyboard) && HasFourZoneKeyboard(devices);
 
     private bool HasFourZoneKeyboard(IReadOnlyList<LightingDeviceInfo> devices) =>
-        devices.Any(device => device is { Kind: "Keyboard", Leds.Count: 4 }) && _hw.IsRgbAvailable;
+        devices.Any(device => device.EditorKind == LightingEditorKind.FourZoneKeyboard) && _hw.IsRgbAvailable;
 
     private bool ShouldSkipDeviceForLegacyEditor(LightingDeviceInfo device, bool useLegacyEditors, CoverLightingConfig cover) =>
-        (useLegacyEditors && device is { Kind: "Keyboard", Leds.Count: 4 } && _hw.IsRgbAvailable)
-        || (IsLogoLightingKind(device) && _hw.IsCoverLightingAvailable
+        (useLegacyEditors && device.EditorKind == LightingEditorKind.FourZoneKeyboard && _hw.IsRgbAvailable)
+        || (device.IsCoverLogo && _hw.IsCoverLightingAvailable
             && (useLegacyEditors || (cover.SyncWithKeyboard && IsAcerHidLightingDevice(device.Id)
                 && device.Id.EndsWith("-83", StringComparison.OrdinalIgnoreCase))));
 

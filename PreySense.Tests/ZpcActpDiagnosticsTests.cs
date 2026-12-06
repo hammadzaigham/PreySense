@@ -122,7 +122,7 @@ public class ZpcActpDiagnosticsTests
 
     private static void SeedEubcSource(FakePhysicalMemory mem, byte source, byte mirror, byte pd0, byte pd1)
     {
-        ulong eubc = EcDiagnosticsReader.Phn16s71EramBase + EcDiagnosticsReader.EubcOffsetFromEram;
+        ulong eubc = AcerEramRegion.Phn16s71Base + EcDiagnosticsReader.EubcOffsetFromEram;
         mem.Bytes[eubc + 0x4D] = source;
         mem.Bytes[eubc + 0x4A] = mirror;
         mem.Bytes[eubc + 0x16] = pd0;
@@ -142,7 +142,7 @@ public class ZpcActpDiagnosticsTests
             mirror: EcPowerInletTelemetrySelection.SourceUsbCPort1,
             pd0: 0,
             pd1: 0x89);
-        ulong eubc = EcDiagnosticsReader.Phn16s71EramBase + EcDiagnosticsReader.EubcOffsetFromEram;
+        ulong eubc = AcerEramRegion.Phn16s71Base + EcDiagnosticsReader.EubcOffsetFromEram;
         mem.Bytes[eubc + 0x42] = (byte)(currentRaw >> 8);
         mem.Bytes[eubc + 0x43] = (byte)(currentRaw & 0xFF);
         mem.Bytes[eubc + 0x46] = (byte)(voltageRaw >> 8);
@@ -157,17 +157,17 @@ public class ZpcActpDiagnosticsTests
         mem.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = 0x09;
 
         // PH16-73 (ZPC EC 1.05): raw code 0x09 is preserved, wattage decode stays null (unverified).
-        var ph1673 = EcDiagnosticsReader.ReadActpDiagnostic(mem, EcDiagnosticsReader.Phn16s71EramBase, "Predator PH16-73");
+        var ph1673 = EcDiagnosticsReader.ReadActpDiagnostic(mem, AcerEramRegion.Phn16s71Base, "Predator PH16-73");
         Assert.AreEqual((byte?)0x09, ph1673.Code);
         Assert.IsNull(ph1673.Watts, "PH16-73 must not claim PHN16S-71 ACTP wattage decode as verified.");
 
         // PHN16-71 (Compass): also remains unverified.
-        var compass = EcDiagnosticsReader.ReadActpDiagnostic(mem, EcDiagnosticsReader.Phn16s71EramBase, "Predator PHN16-71");
+        var compass = EcDiagnosticsReader.ReadActpDiagnostic(mem, AcerEramRegion.Phn16s71Base, "Predator PHN16-71");
         Assert.AreEqual((byte?)0x09, compass.Code);
         Assert.IsNull(compass.Watts);
 
         // PHN16S-71: verified Quanta ACTP table still decodes 0x09 -> 330 W with zero regression.
-        var phn16s71 = EcDiagnosticsReader.ReadActpDiagnostic(mem, EcDiagnosticsReader.Phn16s71EramBase, "Predator PHN16S-71");
+        var phn16s71 = EcDiagnosticsReader.ReadActpDiagnostic(mem, AcerEramRegion.Phn16s71Base, "Predator PHN16S-71");
         Assert.AreEqual((byte?)0x09, phn16s71.Code);
         Assert.AreEqual(330, phn16s71.Watts);
     }

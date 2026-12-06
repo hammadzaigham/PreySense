@@ -111,7 +111,7 @@ public sealed class MacanFanReferenceTests
         AcerErm4Table.Reset();
         var ops = new MockMacanOps();
         ops.SeedPredatorSignature();
-        ulong eram = EcDiagnosticsReader.Phn16s71EramBase;
+        ulong eram = AcerEramRegion.Phn16s71Base;
         ops.PhysicalBytes[eram + AcerEramRegion.ActpOffset] = 0x09;
         ops.PhysicalBytes[eram + DirectEcFanBoostController.CustomFlagsEramOffset] = 0x41; // Auto
         ops.PhysicalBytes[eram + DirectEcFanBoostController.FanModeMirrorEramOffset] = DirectEcFanBoostController.FanModeMirrorAuto;

@@ -91,7 +91,6 @@ public readonly record struct EcThermalTelemetry(
 /// </summary>
 public static class EcDiagnosticsReader
 {
-    public const ulong Phn16s71EramBase = 0xFE800500UL;
     // Boot/EC policy rating, separate from the live ACTP preset and the physical adapter.
     private const ushort XramAdapterWattage = 0x012E;
     private const ushort XramHybridThrottle = 0x013C;
@@ -265,74 +264,16 @@ public static class EcDiagnosticsReader
         return false;
     }
 
-    private sealed record VerifiedEramCacheEntry(ulong EramBase, string Evidence, string? ModelHint);
-
-    private static readonly object VerifiedEramCacheGate = new();
-    private static System.Runtime.CompilerServices.ConditionalWeakTable<IPhysicalMemoryByteAccess, VerifiedEramCacheEntry> _verifiedEramCache = new();
-
-    internal static void ResetVerifiedEramCache()
-    {
-        lock (VerifiedEramCacheGate)
-            _verifiedEramCache = new();
-    }
-
     /// <summary>
     /// Resolve the ERAM SystemMemory base used for Predator Quanta field layout (ACTP, fans, PL*).
-    /// Positive verified results are cached per memory backend (reset with <see cref="AcerEramRegion.Reset"/>)
-    /// to avoid re-reading the 8-byte ERM4 "Predator" signature on every telemetry tick.
+    /// Delegates to <see cref="AcerEramRegion.TryResolveVerified"/>.
     /// </summary>
     public static bool TryResolveVerifiedPredatorEramBase(
         IPhysicalMemoryByteAccess memory,
         string? model,
         out ulong eramBase,
-        out string evidence)
-    {
-        lock (VerifiedEramCacheGate)
-        {
-            if (_verifiedEramCache.TryGetValue(memory, out var cached) &&
-                (cached.ModelHint is null || string.Equals(cached.ModelHint, model, StringComparison.OrdinalIgnoreCase)))
-            {
-                eramBase = cached.EramBase;
-                evidence = cached.Evidence;
-                return true;
-            }
-        }
-
-        if (AcerEramRegion.TryResolve(memory, out ulong resolved, out string discEvidence) &&
-            AcerErm4Table.HasPredatorSignature(memory, resolved - 0x100UL))
-        {
-            eramBase = resolved;
-            evidence = $"{discEvidence}; Predator ERM4 signature verified at 0x{resolved - 0x100UL:X8}";
-            lock (VerifiedEramCacheGate)
-                _verifiedEramCache.AddOrUpdate(memory, new VerifiedEramCacheEntry(eramBase, evidence, ModelHint: null));
-            return true;
-        }
-
-        if (!string.IsNullOrWhiteSpace(model) &&
-            model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
-            AcerErm4Table.HasPredatorSignature(memory, AcerErm4Table.Phn16s71Base))
-        {
-            eramBase = Phn16s71EramBase;
-            evidence = "PHN16S-71 model hint + catalog ERAM 0xFE800500 with Predator signature";
-            lock (VerifiedEramCacheGate)
-                _verifiedEramCache.AddOrUpdate(memory, new VerifiedEramCacheEntry(eramBase, evidence, ModelHint: model));
-            return true;
-        }
-
-        if (AdapterPowerLimitService.TryGetReadOnlyDiagnosticProfile(model, out var roProfile) &&
-            AcerErm4Table.HasPredatorSignature(memory, roProfile.EramBaseAddress - 0x100UL))
-        {
-            eramBase = roProfile.EramBaseAddress;
-            evidence = $"{roProfile.ModelId} read-only diagnostic hint + catalog ERAM 0x{roProfile.EramBaseAddress:X8} with Predator signature";
-            lock (VerifiedEramCacheGate)
-                _verifiedEramCache.AddOrUpdate(memory, new VerifiedEramCacheEntry(eramBase, evidence, ModelHint: model));
-            return true;
-        }
-
-        eramBase = 0;
-        evidence = "Predator Quanta ERAM unverified";
-        return false;
-    }
+        out string evidence) =>
+        AcerEramRegion.TryResolveVerified(memory, model, out eramBase, out evidence);
 
     public static EcDiagnosticsSnapshot ReadSnapshot(PreySenseDriverBackend? backend, string? model)
     {
@@ -625,7 +566,7 @@ public static class EcDiagnosticsReader
         if (!eramSupported)
             return null;
         if (!resolved)
-            eramBase = Phn16s71EramBase;
+            eramBase = AcerEramRegion.Phn16s71Base;
 
         if (!backend.ReadPhysicalByte(eramBase + EramBacklightFlagsOffset, out byte kbdFlags) ||
             !backend.ReadPhysicalByte(eramBase + EramBacklightTimeoutOffset, out byte kbdTimeout) ||
