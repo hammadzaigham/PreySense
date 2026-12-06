@@ -5,7 +5,6 @@ using PreySense.Mode;
 namespace PreySense.Tests;
 
 [TestClass]
-[DoNotParallelize]
 public class FanMaxRpmTests
 {
     [TestMethod]
