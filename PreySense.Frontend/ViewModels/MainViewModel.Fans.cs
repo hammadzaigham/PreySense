@@ -67,12 +67,15 @@ public partial class MainViewModel
 
     private bool HasOwnedNativeTable => _hw.HasOwnedZpcFanTable || _hw.HasOwnedDiscoveryFanTable;
 
-    internal bool SupportsFirmwareFanCurve(byte mode) =>
-        GetFanReferenceResolution() is { Layout: var layout } reference && layout == NativeFanTableLayout.Emira
-            ? _hw.IsZpcFirmwareFanTableSupported && TryGetFactoryFanTable(mode) is not null
-            : layout == NativeFanTableLayout.Discovery
-                ? _hw.IsNativeFanTableSupported && TryGetFactoryFanTable(mode) is not null
-                : _hw.IsNativeFanTableSupported;
+    internal bool SupportsFirmwareFanCurve(byte mode)
+    {
+        var layout = GetFanReferenceResolution().Layout;
+        if (layout == NativeFanTableLayout.Emira)
+            return _hw.IsZpcFirmwareFanTableSupported && TryGetFactoryFanTable(mode) is not null;
+        if (layout == NativeFanTableLayout.Discovery)
+            return _hw.IsNativeFanTableSupported && TryGetFactoryFanTable(mode) is not null;
+        return _hw.IsNativeFanTableSupported;
+    }
 
     public PreySense.Core.Configuration.FanCalibrationConfig? GetValidFanCalibration(FanReferenceIdentity? identity = null)
     {
