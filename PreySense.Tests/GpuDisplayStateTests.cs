@@ -711,6 +711,36 @@ public class GpuDisplayStateTests
         Assert.IsFalse(NvidiaGpuControl.Shared.IsValid);
     }
 
+    [TestMethod]
+    public void ReadGpuDisplayState_Passive_DoesNotInvokeDdsWhenNvidiaAsleep()
+    {
+        var hardware = new SleepingPassiveDds();
+        var vm = CreateDdsViewModel(hardware);
+        var cachedDds = new DdsStatus(true, true, DdsActiveMux.Optimus, 0, 0);
+        typeof(MainViewModel).GetField("_lastDdsStatus", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(vm, cachedDds);
+
+        var readMethod = typeof(MainViewModel).GetMethod("ReadGpuDisplayState", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        var result = ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled))readMethod.Invoke(vm, [true])!;
+
+        Assert.AreEqual(1, hardware.WakeChecks);
+        Assert.AreEqual(0, hardware.SupportChecks);
+        Assert.AreEqual(0, hardware.StatusReads);
+        Assert.IsFalse(result.biosDiscrete);
+        Assert.AreEqual(cachedDds, result.dds);
+        Assert.IsFalse(result.nvidiaDisabled);
+    }
+
+    private sealed class SleepingPassiveDds : MockHardwareService, IHardwareService
+    {
+        public int WakeChecks, SupportChecks, StatusReads;
+        public new bool IsBiosDiscreteGpuActive => false;
+        public bool? ReadNvidiaDisplayDisabled() => false;
+        public new bool IsNvidiaGpuAwake() { WakeChecks++; return false; }
+        public new bool IsDdsAvailable { get { SupportChecks++; return true; } }
+        public new DdsStatus? GetDdsStatus() { StatusReads++; return new(true, false, DdsActiveMux.Optimus, 0, 0); }
+    }
+
     private sealed class BlockerDuringConfirmationDds(DdsStatus status) : MockHardwareService, IHardwareService
     {
         public bool? NvidiaDisabled = false;
