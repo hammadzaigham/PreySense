@@ -18,10 +18,13 @@ public static class DiscoveryFanReference
     public const int MaxGpuRpm = 6100;
     public const ushort ExpectedChipId = 0x5570;
 
-    public static bool Matches(FanReferenceIdentity? identity) =>
-        identity?.Model?.Trim() is { } model &&
+    public static bool IsModel(string? value) =>
+        value?.Trim() is { } model &&
         (model.Equals("Predator PH16-71", StringComparison.OrdinalIgnoreCase) ||
-         model.Equals("PH16-71", StringComparison.OrdinalIgnoreCase)) &&
+         model.Equals("PH16-71", StringComparison.OrdinalIgnoreCase));
+
+    public static bool Matches(FanReferenceIdentity? identity) =>
+        identity is not null && IsModel(identity.Model) &&
         identity.BoardProduct?.Trim().Equals("Discovery_RTX", StringComparison.OrdinalIgnoreCase) == true &&
         identity.EcVersion?.Trim() is "1.06" or "1.6";
 
