@@ -151,6 +151,16 @@ public class BatteryWindowTests
         }
     });
 
+    [TestMethod]
+    public async Task ReadFirmwareCalibrationState_RunsSafelyOffUiThread()
+    {
+        var (reading, cap) = await System.Threading.Tasks.Task.Run(
+            () => BatteryWindow.ReadFirmwareCalibrationState(hardwareService: null));
+
+        Assert.AreEqual(BatteryHealthControlState.Unsupported, reading.State);
+        Assert.IsFalse(cap.HasBatteryControlWmiClass);
+    }
+
     private static void CollectVisuals(DependencyObject root, Action<DependencyObject> visit)
     {
         visit(root);

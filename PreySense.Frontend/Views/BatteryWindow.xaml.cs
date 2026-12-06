@@ -58,10 +58,12 @@ public partial class BatteryWindow : Window
 
         try
         {
+            var hardwareService = (DataContext as MainViewModel)?.HardwareService;
             _details ??= await Task.Run(BatteryDetails.Read, token);
             var ec = await Task.Run(() => EcDiagnosticsReader.ReadBatteryDetails(
                 CpuDriverRuntime.Backend, AcerModel.ProductName), token);
-            var (healthReading, calibrationCap) = await Task.Run(ReadFirmwareCalibrationState, token);
+            var (healthReading, calibrationCap) = await Task.Run(
+                () => ReadFirmwareCalibrationState(hardwareService), token);
             if (token.IsCancellationRequested)
                 return;
             Render(TelemetryCoordinator.CurrentSnapshot.BatteryPower, ec, healthReading, calibrationCap);
@@ -85,9 +87,11 @@ public partial class BatteryWindow : Window
                 return;
             do
             {
+                var hardwareService = (DataContext as MainViewModel)?.HardwareService;
                 var ec = await Task.Run(() => EcDiagnosticsReader.ReadBatteryDetails(
                     CpuDriverRuntime.Backend, AcerModel.ProductName), token);
-                var (healthReading, calibrationCap) = await Task.Run(ReadFirmwareCalibrationState, token);
+                var (healthReading, calibrationCap) = await Task.Run(
+                    () => ReadFirmwareCalibrationState(hardwareService), token);
                 if (token.IsCancellationRequested)
                     return;
                 if (_lastHealthControlState is { } prev &&
@@ -110,12 +114,13 @@ public partial class BatteryWindow : Window
         }
     }
 
-    private (BatteryHealthControlReading Reading, BatteryCalibrationCapability Capability) ReadFirmwareCalibrationState()
+    internal static (BatteryHealthControlReading Reading, BatteryCalibrationCapability Capability) ReadFirmwareCalibrationState(
+        IHardwareService? hardwareService)
     {
-        if (DataContext is MainViewModel vm)
+        if (hardwareService is not null)
         {
-            var reading = vm.HardwareService.ReadBatteryHealthControlStatus();
-            var cap = vm.HardwareService.GetBatteryCalibrationCapability();
+            var reading = hardwareService.ReadBatteryHealthControlStatus();
+            var cap = hardwareService.GetBatteryCalibrationCapability();
             return (reading, cap);
         }
         var fallback = new BatteryHealthControlReading(
@@ -287,11 +292,12 @@ public partial class BatteryWindow : Window
 
         StartCalibrationButton.IsEnabled = false;
         var vm = DataContext as MainViewModel;
-        var result = vm is not null
-            ? await Task.Run(() => vm.HardwareService.StartBatteryCalibration(_lastPowerReading))
+        var hardwareService = vm?.HardwareService;
+        var result = hardwareService is not null
+            ? await Task.Run(() => hardwareService.StartBatteryCalibration(_lastPowerReading))
             : new BatteryCalibrationStartResult(
                 false, _lastCalibrationCapability, _lastHealthReading, "Hardware service unavailable.");
-        var (healthReading, calibrationCap) = await Task.Run(ReadFirmwareCalibrationState);
+        var (healthReading, calibrationCap) = await Task.Run(() => ReadFirmwareCalibrationState(hardwareService));
         var prevHealthState = _lastHealthControlState;
         _lastHealthControlState = healthReading.State;
         _lastHealthReading = healthReading;
@@ -319,8 +325,9 @@ public partial class BatteryWindow : Window
             return;
 
         StopCalibrationButton.IsEnabled = false;
-        var result = await Task.Run(() => vm.HardwareService.StopBatteryCalibration());
-        var (healthReading, calibrationCap) = await Task.Run(ReadFirmwareCalibrationState);
+        var hardwareService = vm.HardwareService;
+        var result = await Task.Run(() => hardwareService.StopBatteryCalibration());
+        var (healthReading, calibrationCap) = await Task.Run(() => ReadFirmwareCalibrationState(hardwareService));
         var prevHealthState = _lastHealthControlState;
         _lastHealthControlState = healthReading.State;
         _lastHealthReading = healthReading;
