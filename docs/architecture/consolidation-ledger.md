@@ -25,23 +25,24 @@
 
 ## 3. Phase B — Fan Architecture Consolidation Sequence
 
-1. [x] **Step 1 — Branch, `AGENTS.md` policy alignment, and task ledger** (`architecture/fan-control-consolidation` off `e43f5b5`)
-2. [ ] **Step 2 — Extract fan hardware profiles**: Centralize `FanHardwareProfile` / `FanHardwareProfileRegistry` keyed by `FanReferenceIdentity`; eliminate duplicate `Matches*` dispatchers; move research-only fields out of production capability policy.
-3. [ ] **Step 3 — Build shared fan coordinator**: Introduce `FanControlCoordinator` + `IFanHardwareAdapter` unifying snapshot, ownership, write verification, rollback, resume proof, and factory restoration.
-4. [ ] **Step 4 — Migrate hardware adapters**: Wrap Neo16S, Macan, Compass, ZPC, and Discovery in thin adapters preserving hardware-specific encodings, write ordering, and unverified gates.
-5. [ ] **Step 5 — Simplify ViewModel & remove WMI fan fallback**: Thin `MainViewModel.Fans.cs` to project coordinator state; remove `SetWmiFanBoost` / `WmiBoostEditor` after verifying all consumers (preserving unrelated WMI and Schema 4 config compatibility).
-6. [ ] **Step 6 — Remove redundant policies**: Universal 0-RPM support (remove artificial minimums and redundant 0-RPM capability flags) and coupled CPU/GPU fan operation.
-7. [ ] **Step 7 — Validate every family**: Cross-family coordinator tests (factory restoration, partial failures, shutdown, mode switching, config persistence) + full Release suite.
+1. [x] **Step 1 — Branch, `AGENTS.md` policy alignment, and task ledger** (`1c58efd`, `architecture/fan-control-consolidation` off `e43f5b5`)
+2. [x] **Step 2 — Extract fan hardware profiles**: Centralized `FanHardwareProfile` / `FanHardwareProfileRegistry` (`dbde3e5`), eliminated duplicate `Matches*` dispatchers across Core & `ProductionHardwareService`, added `FanHardwareProfileRegistryTests`.
+3. [x] **Step 3 — Build shared fan coordinator**: Added `IFanHardwareAdapter` & `FanControlCoordinator` (`e62a8f3`) unifying snapshot, ownership, write verification, rollback, resume proof, and shutdown restoration, with `FanControlCoordinatorTests`.
+4. [x] **Step 4 — Migrate hardware adapters**: Added `Neo16SMacanFanAdapter`, `CompassFanAdapter`, `ZpcFanAdapter`, and `DiscoveryFanAdapter` (`bd294e5`), removing inline XRAM loops from `ProductionHardwareService` while preserving all family encodings and unverified gates, with `FanHardwareAdaptersTests`.
+5. [x] **Step 5 — Simplify ViewModel & remove WMI fan fallback**: Routed `MainViewModel.TryEncodeFirmwareProfile` & `SupportsFirmwareFanCurve` through adapters/capabilities and removed obsolete `SetWmiFanBoost` / `WmiBoostEditor` / `SupportsFanBoostSliders` / `SupportsZpcWmiCurve` (`e630d89`), preserving Schema 4 config fields and unrelated WMI.
+6. [x] **Step 6 — Remove redundant policies**: Enforced universal 0-RPM and coupled CPU/GPU fan policy, removing redundant `ZeroRpmSupported` / `SupportsNativeZeroRpm` / `SupportsSoftwareZeroRpm` / `QualifiedNonZero*` and research-only latency/floor fields from `FanHardwareCapabilities`, `FanControlAuthority`, and `FanControlDiagnostics` (`4bfe356`).
+7. [x] **Step 7 — Validate every family**: Cross-family parameterized tests (`FanHardwareProfileRegistryTests`, `FanControlCoordinatorTests`, `FanHardwareAdaptersTests`) + full Release suite & Probe Python tests.
 
-## 4. Separate Tracked Tasks (Do Not Mix Into Phase B)
+## 4. Integrated Separate Tasks (Cherry-Picked onto `architecture/fan-control-consolidation`)
 
-| Task | Priority | Status | Owner / Notes |
+| Task | Priority | Status | Commit / Notes |
 |---|---|---|---|
-| **#104 Panther Lake invalid ERAM power readings** (`1536.2 / 4096.2 W`) | High | Investigating | Bounds check + `Invalid` vs `Unavailable`, preserve raw bytes |
-| **#108 Passive dGPU regression investigation** (`e66e997` startup probe vs `v3.3.5.3`) | High | Investigating | Establish whether startup probe wakes dGPU; no lifetime changes without evidence |
-| **Phase C — Capability-state consolidation** (`Available` / `Unavailable` / `TemporarilyInaccessible`) | Medium | Queued (after Phase B) | Separate runtime availability, HW support, and write qualification |
-| **Phase D — Core / Probe shared hardware definitions** | Medium | Queued (after Phase B) | Build-time generation, zero Probe runtime dependency |
-| **Phase G — Lighting capability descriptors** | Medium | Queued (after Phase B) | Remove `Leds.Count` / `Name.Contains("logo")` VM heuristics |
-| **Phase G — Hotkey coordinator & shared code table** | Medium | Queued (after Phase B) | Unify `KeyboardHook`, `HidModeKeyWatcher`, `TurboKeyWatcher` |
-| **Phase G — Adapter power-limit UI duplication** | Low | Queued (after Phase B) | Deduplicate `TuningSettingsWindow` / `ModeSettingsWindow` ACTP slider |
+| **#104 Panther Lake invalid ERAM power readings** (`1536.2 / 4096.2 W`) | High | **Implemented** | `31bbe41` (`EramPowerReadingStatus`, `5.0..500.0 W` bounds, raw bytes preserved in diagnostics; hardware writes still gated) |
+| **#108 Passive dGPU regression investigation** (`e66e997` startup probe vs `v3.3.5.3`) | High | **Investigated + Tests Added** | `8619f0e` (confirmed `e66e997` is one-shot startup probe, recurring paths passively gated; added `NvidiaGpuControl` seam + passive-dGPU mock tests; lifetimes untouched) |
+| **Tests & Docs consolidation + Production footprint** | Medium | **Implemented** | `a08c383`, `0d5f8c2` (`BatteryControlTests`, Schema 4 alignment, ERAM parity test, `[DoNotParallelize]` audit, `docs/architecture/production-footprint.md`) |
+| **Phase C — Capability-state consolidation** (`Available` / `Unavailable` / `TemporarilyInaccessible`) | Medium | Queued (after Phase B review) | Separate runtime availability, HW support, and write qualification |
+| **Phase D — Core / Probe shared hardware definitions** | Medium | Queued (after Phase B review) | Build-time generation, zero Probe runtime dependency |
+| **Phase G — Lighting capability descriptors** | Medium | Queued (after Phase B review) | Remove `Leds.Count` / `Name.Contains("logo")` VM heuristics |
+| **Phase G — Hotkey coordinator & shared code table** | Medium | Queued (after Phase B review) | Unify `KeyboardHook`, `HidModeKeyWatcher`, `TurboKeyWatcher` |
+| **Phase G — Adapter power-limit UI duplication** | Low | Queued (after Phase B review) | Deduplicate `TuningSettingsWindow` / `ModeSettingsWindow` ACTP slider |
 | **#94 (`PH16-73`) & #106 (`PH16-71`) hardware validation** | Ongoing | Waiting physical evidence | Keep unverified writes gated |

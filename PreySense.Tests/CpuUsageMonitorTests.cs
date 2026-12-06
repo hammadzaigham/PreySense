@@ -4,6 +4,7 @@ using PreySense.Core.Services;
 namespace PreySense.Tests;
 
 [TestClass]
+[DoNotParallelize]
 public class CpuUsageMonitorTests
 {
     [TestCleanup]
