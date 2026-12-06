@@ -99,6 +99,18 @@ public static class DiscoveryFanReference
         return true;
     }
 
+    public static byte[] BuildSoftwareTargets(FactoryFanTable factory, int cpu, int gpu)
+    {
+        if (factory.Layout != NativeFanTableLayout.Discovery) throw new ArgumentException("Expected Discovery table.", nameof(factory));
+        byte[] bytes = GetRawSlot(factory.VariantBit * 5 + factory.EcModeCode);
+        for (int i = 0; i < StageCount; i++)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(i * RecordSize + 6, 2), (ushort)Math.Clamp(cpu, 0, MaxCpuRpm));
+            BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(i * RecordSize + 8, 2), (ushort)Math.Clamp(gpu, 0, MaxGpuRpm));
+        }
+        return bytes;
+    }
+
     public static bool IsValidCandidate(ReadOnlySpan<byte> bytes)
     {
         if (bytes.Length != TableSizeBytes) return false;
