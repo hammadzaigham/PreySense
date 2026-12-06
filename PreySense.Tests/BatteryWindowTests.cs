@@ -115,7 +115,15 @@ public class BatteryWindowTests
     });
 
     [TestMethod]
-    public void RenderMaintenance_ShowsFirmwareStateAndDisablesStartWhenWriteUnqualified() => RunWithResources(() =>
+    [DataRow(BatteryHealthControlState.Optimized, false, Visibility.Visible, false, Visibility.Collapsed)]
+    [DataRow(BatteryHealthControlState.Optimized, true, Visibility.Visible, true, Visibility.Collapsed)]
+    [DataRow(BatteryHealthControlState.Calibration, true, Visibility.Collapsed, false, Visibility.Visible)]
+    public void RenderMaintenance_UpdatesStartAndStopButtonsByFirmwareState(
+        BatteryHealthControlState state,
+        bool writeQualified,
+        Visibility expectedStartVisibility,
+        bool expectedStartEnabled,
+        Visibility expectedStopVisibility) => RunWithResources(() =>
     {
         var window = new BatteryWindow();
         try
@@ -126,15 +134,16 @@ public class BatteryWindowTests
                 IsUnsupported: false, HasBattery: true,
                 RemainingMwh: 60_000, VoltageMv: 15_400, RuntimeSeconds: null);
             var health = new BatteryHealthControlReading(
-                BatteryHealthControlState.Optimized, 1, 0, IsWmiClassPresent: true, "Optimized");
-            var cap = BatteryCalibrationService.EvaluateCapability(health, isCalibrationWriteQualified: false);
+                state, (byte)state, 0, IsWmiClassPresent: true, state.ToString(), writeQualified ? (byte)3 : (byte)1);
+            var cap = BatteryCalibrationService.EvaluateCapability(health, isCalibrationWriteQualified: writeQualified);
 
             window.Render(power, (30.0, 15_400, 0, [3_850, 3_850]), health, cap);
 
             Assert.AreEqual(Visibility.Visible, window.MaintenanceSection.Visibility);
             Assert.HasCount(1, window.CalibrationRows.Items);
-            Assert.IsFalse(window.StartCalibrationButton.IsEnabled);
-            Assert.AreEqual(Visibility.Visible, window.CalibrationStatusText.Visibility);
+            Assert.AreEqual(expectedStartVisibility, window.StartCalibrationButton.Visibility);
+            Assert.AreEqual(expectedStartEnabled, window.StartCalibrationButton.IsEnabled);
+            Assert.AreEqual(expectedStopVisibility, window.StopCalibrationButton.Visibility);
         }
         finally
         {

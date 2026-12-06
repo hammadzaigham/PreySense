@@ -1838,4 +1838,13 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Ember" xml:space="preserve">
     <value>Kor</value>
   </data>
+  <data name="Battery_Calibration_Stop" xml:space="preserve">
+    <value>Kalibrasyonu İptal Et</value>
+  </data>
+  <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
+    <value>Etkin pil kalibrasyonu döngüsü iptal edilsin ve yapılandırılan şarj moduna dönülsün mü?</value>
+  </data>
+  <data name="Battery_Calibration_Stopped" xml:space="preserve">
+    <value>Pil kalibrasyonu iptal edildi.</value>
+  </data>
 </root>

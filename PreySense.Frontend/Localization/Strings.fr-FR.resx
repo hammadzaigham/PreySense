@@ -1838,4 +1838,13 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Ember" xml:space="preserve">
     <value>Braise</value>
   </data>
+  <data name="Battery_Calibration_Stop" xml:space="preserve">
+    <value>Annuler l’étalonnage</value>
+  </data>
+  <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
+    <value>Annuler le cycle d’étalonnage de la batterie en cours et revenir au mode de charge configuré ?</value>
+  </data>
+  <data name="Battery_Calibration_Stopped" xml:space="preserve">
+    <value>Étalonnage de la batterie annulé.</value>
+  </data>
 </root>

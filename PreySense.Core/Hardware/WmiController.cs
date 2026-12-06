@@ -860,8 +860,8 @@ namespace PreySense.Helpers
                     }
 
                     inParams["uBatteryNo"] = (byte)1;
-                    inParams["uFunctionMask"] = (byte)1;
-                    inParams["uReservedIn"] = new byte[] { 0, 0 };
+                    SetOptionalParameter(inParams, "uFunctionQuery", "uFunctionMask", (byte)1);
+                    SetOptionalParameter(inParams, "uReserved", "uReservedIn", new byte[] { 0, 0 });
 
                     using var outParams = obj.InvokeMethod(AcerWmi.BatteryMethods.GetHealthControlStatus, inParams, null);
                     if (outParams is null)
@@ -881,7 +881,8 @@ namespace PreySense.Helpers
                         ReadOutput("uFunctionStatus"),
                         ReadOutput("uReturn"),
                         ReadOutput("ReturnValue"),
-                        isWmiClassPresent: true);
+                        isWmiClassPresent: true,
+                        uFunctionList: ReadOutput("uFunctionList"));
                 }
                 catch (ManagementException ex) when (ex.ErrorCode is ManagementStatus.InvalidClass
                     or ManagementStatus.NotFound
@@ -908,7 +909,23 @@ namespace PreySense.Helpers
             }
         }
 
-        public bool SetBatteryMode(int mode)
+        internal static (byte BatteryNo, byte FunctionMask, byte FunctionStatus, byte[] ReservedIn) BuildSetBatteryHealthControlArgs(
+            byte functionMask,
+            byte functionStatus) =>
+            (BatteryNo: 1, FunctionMask: functionMask, FunctionStatus: functionStatus, ReservedIn: new byte[] { 0, 0, 0, 0, 0 });
+
+        public bool SetBatteryMode(int mode) =>
+            InvokeSetBatteryHealthControl(functionMask: 1, functionStatus: (byte)(mode == 1 ? 1 : 0), "battery mode");
+
+        /// <summary>
+        /// Starts (<paramref name="enable"/> = <see langword="true"/>) or cancels (<see langword="false"/>)
+        /// firmware Battery Calibration using the verified PredatorSense <c>SetBatteryHealthControl</c>
+        /// contract (<c>uBatteryNo = 1</c>, <c>uFunctionMask = 2</c>, <c>uFunctionStatus = 1/0</c>, <c>uReservedIn = byte[5]</c>).
+        /// </summary>
+        public bool SetBatteryCalibration(bool enable) =>
+            InvokeSetBatteryHealthControl(functionMask: 2, functionStatus: (byte)(enable ? 1 : 0), "battery calibration");
+
+        private bool InvokeSetBatteryHealthControl(byte functionMask, byte functionStatus, string operationLabel)
         {
             lock (_lock)
             {
@@ -921,13 +938,13 @@ namespace PreySense.Helpers
                         return false;
                     }
 
-                    byte normalizedMode = (byte)(mode == 1 ? 1 : 0);
+                    var args = BuildSetBatteryHealthControlArgs(functionMask, functionStatus);
                     using var inParams = obj.GetMethodParameters(AcerWmi.BatteryMethods.SetHealthControl);
-                    inParams["uBatteryNo"] = (byte)1;
-                    inParams["uFunctionMask"] = (byte)1;
-                    inParams["uFunctionStatus"] = normalizedMode; // 1 = Limited, 0 = Full
-                    inParams["uReservedIn"] = new byte[] { 0, 0, 0, 0, 0 };
-                    
+                    inParams["uBatteryNo"] = args.BatteryNo;
+                    inParams["uFunctionMask"] = args.FunctionMask;
+                    inParams["uFunctionStatus"] = args.FunctionStatus;
+                    inParams["uReservedIn"] = args.ReservedIn;
+
                     using var outParams = obj.InvokeMethod(AcerWmi.BatteryMethods.SetHealthControl, inParams, null);
                     if (outParams is null)
                         return false;
@@ -937,17 +954,25 @@ namespace PreySense.Helpers
                     var returnValue = ReadOutput("ReturnValue");
                     bool applied = IsBatteryModeAccepted(firmwareStatus, returnValue);
                     if (!applied)
-                        AppLogger.Log($"WmiController: Battery mode rejected (uReturn={firmwareStatus}, ReturnValue={returnValue}).");
+                        AppLogger.Log($"WmiController: {operationLabel} rejected (mask={functionMask}, status={functionStatus}, uReturn={firmwareStatus}, ReturnValue={returnValue}).");
                     return applied;
                 }
                 catch (Exception ex)
                 {
-                    AppLogger.Log($"WmiController: Failed to set battery mode: {ex.Message}");
-                    System.Diagnostics.Debug.WriteLine($"Failed to set battery mode: {ex.Message}");
+                    AppLogger.Log($"WmiController: Failed to set {operationLabel}: {ex.Message}");
+                    System.Diagnostics.Debug.WriteLine($"Failed to set {operationLabel}: {ex.Message}");
                     InvalidateCache();
                     return false;
                 }
             }
+        }
+
+        private static void SetOptionalParameter(ManagementBaseObject inParams, string primaryName, string fallbackName, object value)
+        {
+            if (inParams.Properties.Cast<PropertyData>().Any(p => p.Name.Equals(primaryName, StringComparison.OrdinalIgnoreCase)))
+                inParams[primaryName] = value;
+            else
+                inParams[fallbackName] = value;
         }
 
         public bool SetLcdOverdrive(bool enable)

@@ -31,7 +31,15 @@ public sealed record BatteryHealthControlReading(
     byte? RawStatusByte,
     ushort? ReturnCode,
     bool IsWmiClassPresent,
-    string Detail);
+    string Detail,
+    byte? FunctionListMask = null)
+{
+    /// <summary>
+    /// True when <c>GetBatteryHealthControlStatus.uFunctionList</c> advertises bit 1 (<c>0x02</c>),
+    /// matching Acer <c>AcerCCAgent</c>'s Battery Calibration capability check.
+    /// </summary>
+    public bool IsCalibrationSupported => FunctionListMask is { } mask && (mask & 0x02) != 0;
+}
 
 /// <summary>Result of a pre-flight check or calibration start attempt.</summary>
 public sealed record BatteryCalibrationPreflightResult(
@@ -68,14 +76,27 @@ public static class BatteryCalibrationService
         object? uFunctionStatus,
         object? uReturn,
         object? returnValue,
-        bool isWmiClassPresent = true)
+        bool isWmiClassPresent = true,
+        object? uFunctionList = null)
     {
         ushort? firmwareReturn = uReturn switch
         {
             ushort us => us,
             byte b => b,
+            byte[] bytes when bytes.Length >= 2 => (ushort)(bytes[0] | (bytes[1] << 8)),
+            byte[] bytes when bytes.Length == 1 => bytes[0],
             int i when i is >= 0 and <= ushort.MaxValue => (ushort)i,
             uint ui when ui <= ushort.MaxValue => (ushort)ui,
+            _ => null
+        };
+
+        byte? functionListMask = uFunctionList switch
+        {
+            byte b => b,
+            ushort us when us <= byte.MaxValue => (byte)us,
+            int i when i is >= 0 and <= byte.MaxValue => (byte)i,
+            uint ui when ui <= byte.MaxValue => (byte)ui,
+            byte[] bytes when bytes.Length > 0 => bytes[0],
             _ => null
         };
 
@@ -87,12 +108,15 @@ public static class BatteryCalibrationService
                 RawStatusByte: null,
                 ReturnCode: firmwareReturn,
                 IsWmiClassPresent: isWmiClassPresent,
-                Detail: $"GetBatteryHealthControlStatus returned uReturn={firmwareReturn?.ToString() ?? "null"}, ReturnValue={returnValue ?? "null"}.");
+                Detail: $"GetBatteryHealthControlStatus returned uReturn={firmwareReturn?.ToString() ?? "null"}, ReturnValue={returnValue ?? "null"}.",
+                FunctionListMask: functionListMask);
         }
 
         byte? statusByte = uFunctionStatus switch
         {
+            byte[] bytes when bytes.Length > 1 && bytes[1] == 1 => 2,
             byte[] bytes when bytes.Length > 0 => bytes[0],
+            ushort[] ushorts when ushorts.Length > 1 && ushorts[1] == 1 => 2,
             ushort[] ushorts when ushorts.Length > 0 && ushorts[0] <= byte.MaxValue => (byte)ushorts[0],
             byte b => b,
             int i when i is >= 0 and <= byte.MaxValue => (byte)i,
@@ -106,7 +130,8 @@ public static class BatteryCalibrationService
                 RawStatusByte: null,
                 ReturnCode: firmwareReturn,
                 IsWmiClassPresent: isWmiClassPresent,
-                Detail: "GetBatteryHealthControlStatus returned no status byte.");
+                Detail: "GetBatteryHealthControlStatus returned no status byte.",
+                FunctionListMask: functionListMask);
         }
 
         var state = statusByte.Value switch
@@ -125,7 +150,7 @@ public static class BatteryCalibrationService
             _ => $"Firmware returned unrecognized BatteryControl status byte 0x{statusByte.Value:X2}."
         };
 
-        return new(state, statusByte.Value, firmwareReturn, isWmiClassPresent, detail);
+        return new(state, statusByte.Value, firmwareReturn, isWmiClassPresent, detail, functionListMask);
     }
 
     public static BatteryCalibrationCapability EvaluateCapability(
@@ -160,12 +185,15 @@ public static class BatteryCalibrationService
 
         if (!isCalibrationWriteQualified)
         {
+            string reason = reading.FunctionListMask is { } mask && (mask & 0x02) == 0
+                ? $"Firmware BatteryControl uFunctionList (0x{mask:X2}) does not advertise Battery Calibration support."
+                : "Battery Calibration is not supported or verified on this firmware.";
             return new(
                 HasBatteryControlWmiClass: true,
                 CanReadHealthControlStatus: canRead,
                 IsCalibrationWriteQualified: false,
                 RuntimeState: canRead ? RuntimeCapabilityState.Available : RuntimeCapabilityState.Unavailable,
-                Reason: "Calibration write is gated pending firmware SetBatteryHealthControl parameter and lifecycle verification.");
+                Reason: reason);
         }
 
         return new(
@@ -239,6 +267,35 @@ public static class BatteryCalibrationService
                 return new(false, capability, confirmed, "Firmware did not confirm entry into calibration mode.");
 
             return new(true, capability, confirmed, "Firmware entered battery calibration mode.");
+        });
+    }
+
+    /// <summary>
+    /// Attempts to cancel an active firmware battery calibration cycle via
+    /// <c>SetBatteryHealthControl(1, 2, 0, [0,0,0,0,0])</c>. Never mutates saved <c>Battery.ChargeLimitEnabled</c>.
+    /// </summary>
+    public static BatteryCalibrationStartResult TryStopCalibration(
+        Func<BatteryHealthControlReading> readStatus,
+        Func<bool>? invokeCalibrationStop = null)
+    {
+        ArgumentNullException.ThrowIfNull(readStatus);
+
+        return ExecuteSerialized<BatteryCalibrationStartResult>(() =>
+        {
+            var initial = readStatus();
+            var capability = EvaluateCapability(initial, initial.IsCalibrationSupported);
+            if (!capability.HasBatteryControlWmiClass)
+                return new(false, capability, initial, "BatteryControl WMI interface is not present on this system.");
+            if (initial.State != BatteryHealthControlState.Calibration)
+                return new(false, capability, initial, "Battery calibration is not currently active in firmware.");
+            if (invokeCalibrationStop is null || !invokeCalibrationStop())
+                return new(false, capability, initial, "Firmware rejected the battery calibration stop request.");
+
+            var confirmed = readStatus();
+            if (confirmed.State == BatteryHealthControlState.Calibration)
+                return new(false, capability, confirmed, "Firmware reported calibration still active after stop request.");
+
+            return new(true, capability, confirmed, "Battery calibration cancelled.");
         });
     }
 }

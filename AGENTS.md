@@ -50,6 +50,7 @@
 
 - SchemaVersion 4 / public v3.3.3 is the minimum supported upgrade baseline. Reject missing, older and future schemas without modifying their files; preserve current valid settings and required same-schema normalization. Do not reintroduce historical migrations or remove real hardware fallbacks and recovery paths.
 - User PL1 and PL2 requests are independently configurable from 5–250 W; normalize saved requests above 250 W, preserve nullable inheritance, and never clamp measured hardware or captured factory calibration to the user-input envelope. Factory Reset restores verified factory state. Unknown overlay themes use Match Application.
+- Battery Calibration uses the verified Acer `SetBatteryHealthControl(1, 2, 1/0, [0, 0, 0, 0, 0])` contract gated by `GetBatteryHealthControlStatus.uFunctionList & 0x02` and AC power, serialized with `BatteryControl`, without mutating saved `Battery.ChargeLimitEnabled`.
 
 - Use ConfigurationService and one preysense.json beside the executable.
 - Preserve atomic persistence, coalesced writes and DPAPI-protected credentials.

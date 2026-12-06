@@ -1838,4 +1838,13 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Ember" xml:space="preserve">
     <value>Brasa</value>
   </data>
+  <data name="Battery_Calibration_Stop" xml:space="preserve">
+    <value>Cancelar calibración</value>
+  </data>
+  <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
+    <value>¿Cancelar el ciclo activo de calibración de la batería y volver al modo de carga configurado?</value>
+  </data>
+  <data name="Battery_Calibration_Stopped" xml:space="preserve">
+    <value>Calibración de la batería cancelada.</value>
+  </data>
 </root>

@@ -1838,4 +1838,13 @@
   <data name="Ember" xml:space="preserve">
     <value>एम्बर</value>
   </data>
+  <data name="Battery_Calibration_Stop" xml:space="preserve">
+    <value>कैलिब्रेशन रद्द करें</value>
+  </data>
+  <data name="Battery_Calibration_ConfirmStop" xml:space="preserve">
+    <value>क्या सक्रिय बैटरी कैलिब्रेशन चक्र को रद्द करें और कॉन्फ़िगर किए गए चार्जिंग मोड पर लौटें?</value>
+  </data>
+  <data name="Battery_Calibration_Stopped" xml:space="preserve">
+    <value>बैटरी कैलिब्रेशन रद्द कर दिया गया।</value>
+  </data>
 </root>

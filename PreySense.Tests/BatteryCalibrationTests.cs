@@ -5,6 +5,7 @@ using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PreySense.Battery;
 using PreySense.Core.Configuration;
 using PreySense.Core.Services;
+using PreySense.Helpers;
 
 namespace PreySense.Tests;
 
@@ -46,6 +47,48 @@ public sealed class BatteryCalibrationTests
         Assert.IsTrue(cap.HasBatteryControlWmiClass);
         Assert.IsFalse(cap.IsCalibrationWriteQualified);
         Assert.AreEqual(expectedRuntimeState, cap.RuntimeState);
+    }
+
+    [TestMethod]
+    [DataRow(new byte[] { 0, 0, 0, 0, 0 }, (byte)3, BatteryHealthControlState.Full, true)]
+    [DataRow(new byte[] { 1, 0, 0, 0, 0 }, (byte)3, BatteryHealthControlState.Optimized, true)]
+    [DataRow(new byte[] { 1, 1, 0, 0, 0 }, (byte)3, BatteryHealthControlState.Calibration, true)]
+    [DataRow(new byte[] { 1, 0, 0, 0, 0 }, (byte)1, BatteryHealthControlState.Optimized, false)]
+    public void DecodeHealthControlStatus_MultiByteStatusAndFunctionList_QualifiesCalibration(
+        byte[] functionStatus,
+        byte functionList,
+        BatteryHealthControlState expectedState,
+        bool expectedCalibrationSupported)
+    {
+        var reading = BatteryCalibrationService.DecodeHealthControlStatus(
+            functionStatus,
+            new byte[] { 0, 0 },
+            (uint)0,
+            isWmiClassPresent: true,
+            uFunctionList: functionList);
+
+        Assert.AreEqual(expectedState, reading.State);
+        Assert.AreEqual((ushort)0, reading.ReturnCode);
+        Assert.AreEqual(expectedCalibrationSupported, reading.IsCalibrationSupported);
+
+        var cap = BatteryCalibrationService.EvaluateCapability(reading, reading.IsCalibrationSupported);
+        Assert.AreEqual(expectedCalibrationSupported, cap.IsCalibrationWriteQualified);
+    }
+
+    [TestMethod]
+    [DataRow((byte)1, (byte)0)]
+    [DataRow((byte)1, (byte)1)]
+    [DataRow((byte)2, (byte)1)]
+    [DataRow((byte)2, (byte)0)]
+    public void BuildSetBatteryHealthControlArgs_UsesVerifiedPredatorSenseContract(
+        byte expectedMask,
+        byte expectedStatus)
+    {
+        var args = WmiController.BuildSetBatteryHealthControlArgs(expectedMask, expectedStatus);
+        Assert.AreEqual((byte)1, args.BatteryNo);
+        Assert.AreEqual(expectedMask, args.FunctionMask);
+        Assert.AreEqual(expectedStatus, args.FunctionStatus);
+        CollectionAssert.AreEqual(new byte[] { 0, 0, 0, 0, 0 }, args.ReservedIn);
     }
 
     [TestMethod]
@@ -120,13 +163,34 @@ public sealed class BatteryCalibrationTests
         int readStep = 0;
         var accepted = BatteryCalibrationService.TryStartCalibration(
             () => (readStep++) == 0
-                ? new BatteryHealthControlReading(BatteryHealthControlState.Optimized, 1, 0, true, "Optimized")
-                : new BatteryHealthControlReading(BatteryHealthControlState.Calibration, 2, 0, true, "Calibration"),
+                ? new BatteryHealthControlReading(BatteryHealthControlState.Optimized, 1, 0, true, "Optimized", 3)
+                : new BatteryHealthControlReading(BatteryHealthControlState.Calibration, 2, 0, true, "Calibration", 3),
             MakeAcBatteryReading(),
             () => true,
             isCalibrationWriteQualified: true);
         Assert.IsTrue(accepted.Started);
         Assert.AreEqual(BatteryHealthControlState.Calibration, accepted.Reading?.State);
+    }
+
+    [TestMethod]
+    public void TryStopCalibration_CancelsActiveCalibrationAndPreservesChargeLimit()
+    {
+        bool previousChargeLimit = ConfigurationService.Instance.GetCurrent().Battery.ChargeLimitEnabled;
+
+        var notActive = BatteryCalibrationService.TryStopCalibration(
+            () => new BatteryHealthControlReading(BatteryHealthControlState.Optimized, 1, 0, true, "Optimized", 3),
+            () => true);
+        Assert.IsFalse(notActive.Started);
+
+        int step = 0;
+        var cancelled = BatteryCalibrationService.TryStopCalibration(
+            () => (step++) == 0
+                ? new BatteryHealthControlReading(BatteryHealthControlState.Calibration, 2, 0, true, "Calibration", 3)
+                : new BatteryHealthControlReading(BatteryHealthControlState.Optimized, 1, 0, true, "Optimized", 3),
+            () => true);
+        Assert.IsTrue(cancelled.Started);
+        Assert.AreEqual(BatteryHealthControlState.Optimized, cancelled.Reading?.State);
+        Assert.AreEqual(previousChargeLimit, ConfigurationService.Instance.GetCurrent().Battery.ChargeLimitEnabled);
     }
 
     [TestMethod]

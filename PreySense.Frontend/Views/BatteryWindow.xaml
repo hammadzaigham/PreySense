@@ -75,6 +75,14 @@
                                     IsEnabled="False"
                                     Click="StartCalibration_Click"
                                     AutomationProperties.AutomationId="Battery.StartCalibration"/>
+                            <Button x:Name="StopCalibrationButton"
+                                    Content="{loc:Translate Battery_Calibration_Stop}"
+                                    Style="{DynamicResource WindowFooterButtonStyle}"
+                                    Height="{StaticResource StandardActionHeight}"
+                                    HorizontalAlignment="Stretch"
+                                    Visibility="Collapsed"
+                                    Click="StopCalibration_Click"
+                                    AutomationProperties.AutomationId="Battery.StopCalibration"/>
                         </StackPanel>
                     </Border>
                     <TextBlock x:Name="Unavailable" Text="{loc:Translate Battery_Unavailable}"

@@ -81,6 +81,7 @@ public static class Strings
     public static string Battery_Calibration => Get(nameof(Battery_Calibration));
     public static string Battery_Calibration_Completed => Get(nameof(Battery_Calibration_Completed));
     public static string Battery_Calibration_Confirm => Get(nameof(Battery_Calibration_Confirm));
+    public static string Battery_Calibration_ConfirmStop => Get(nameof(Battery_Calibration_ConfirmStop));
     public static string Battery_Calibration_Description => Get(nameof(Battery_Calibration_Description));
     public static string Battery_Calibration_Start => Get(nameof(Battery_Calibration_Start));
     public static string Battery_Calibration_State => Get(nameof(Battery_Calibration_State));
@@ -90,6 +91,8 @@ public static class Strings
     public static string Battery_Calibration_State_Optimized => Get(nameof(Battery_Calibration_State_Optimized));
     public static string Battery_Calibration_State_Unknown => Get(nameof(Battery_Calibration_State_Unknown));
     public static string Battery_Calibration_State_Unsupported => Get(nameof(Battery_Calibration_State_Unsupported));
+    public static string Battery_Calibration_Stop => Get(nameof(Battery_Calibration_Stop));
+    public static string Battery_Calibration_Stopped => Get(nameof(Battery_Calibration_Stopped));
     public static string Battery_Calibration_WriteUnverified => Get(nameof(Battery_Calibration_WriteUnverified));
     public static string Battery_Charge => Get(nameof(Battery_Charge));
     public static string Battery_Charge_Limit => Get(nameof(Battery_Charge_Limit));

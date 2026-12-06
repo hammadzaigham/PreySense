@@ -115,8 +115,23 @@ namespace PreySense.Core.Services
         bool SetBatteryChargeLimit(int limitMode);
         PreySense.Battery.BatteryHealthControlReading ReadBatteryHealthControlStatus() =>
             new(PreySense.Battery.BatteryHealthControlState.Unsupported, null, null, false, "BatteryControl WMI unavailable.");
-        PreySense.Battery.BatteryCalibrationCapability GetBatteryCalibrationCapability() =>
-            PreySense.Battery.BatteryCalibrationService.EvaluateCapability(ReadBatteryHealthControlStatus(), isCalibrationWriteQualified: false);
+        PreySense.Battery.BatteryCalibrationCapability GetBatteryCalibrationCapability()
+        {
+            var reading = ReadBatteryHealthControlStatus();
+            return PreySense.Battery.BatteryCalibrationService.EvaluateCapability(reading, reading.IsCalibrationSupported);
+        }
+        PreySense.Battery.BatteryCalibrationStartResult StartBatteryCalibration(PreySense.Battery.BatteryPowerReading? powerReading)
+        {
+            var reading = ReadBatteryHealthControlStatus();
+            var cap = PreySense.Battery.BatteryCalibrationService.EvaluateCapability(reading, reading.IsCalibrationSupported);
+            return new(false, cap, reading, "Battery calibration is unavailable.");
+        }
+        PreySense.Battery.BatteryCalibrationStartResult StopBatteryCalibration()
+        {
+            var reading = ReadBatteryHealthControlStatus();
+            var cap = PreySense.Battery.BatteryCalibrationService.EvaluateCapability(reading, reading.IsCalibrationSupported);
+            return new(false, cap, reading, "Battery calibration stop is unavailable.");
+        }
 
         // GPU Limits (power limits are governed via NVPCF / driver)
         int? GetGpuMuxMode();
