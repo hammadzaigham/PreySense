@@ -24,12 +24,12 @@ public enum IntelMchbarAddressLayout
 
 public static class IntelMchbarLayouts
 {
-    public const ulong MaskBits39To15 = 0x7FFFFF8000UL;
-    public const ulong MaskBits39To17 = 0x7FFFFE0000UL;
-    public const ulong MaskBits42To17 = 0x3FFFFFE0000UL;
+    public const ulong MaskBits39To15 = HardwareDefinitions.Pci.MchbarMaskBits39To15;
+    public const ulong MaskBits39To17 = HardwareDefinitions.Pci.MchbarMaskBits39To17;
+    public const ulong MaskBits42To17 = HardwareDefinitions.Pci.MchbarMaskBits42To17;
 
     /// <summary>Intel vendor ID in PCI config dword 0 (low 16 bits).</summary>
-    public const ushort IntelVendorId = 0x8086;
+    public const ushort IntelVendorId = HardwareDefinitions.Pci.IntelVendorId;
 
     private static readonly FrozenDictionary<ushort, IntelMchbarAddressLayout> LayoutsByDeviceId =
         new Dictionary<ushort, IntelMchbarAddressLayout>

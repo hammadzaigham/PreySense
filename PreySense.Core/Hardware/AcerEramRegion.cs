@@ -10,10 +10,10 @@ namespace PreySense.Core.Hardware;
 /// </summary>
 public static class AcerEramRegion
 {
-    public const ulong Phn16s71Base = 0xFE800500UL;
-    public const ulong Phn1671Base = 0xFE708500UL;
+    public const ulong Phn16s71Base = HardwareDefinitions.Eram.Phn16s71Base;
+    public const ulong Phn1671Base = HardwareDefinitions.Eram.Phn1671Base;
     public static readonly ulong[] CandidateBases = [Phn16s71Base, Phn1671Base];
-    public const byte ActpOffset = 0x6D;
+    public const byte ActpOffset = HardwareDefinitions.Eram.ActpOffset;
 
     private static readonly object Gate = new();
     private static ulong? _resolvedBase;

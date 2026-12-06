@@ -1,0 +1,186 @@
+{
+  "schemaVersion": 1,
+  "pci": {
+    "intelVendorId": 32902,
+    "nvidiaVendorToken": "VEN_10DE",
+    "mchbarLayouts": {
+      "Bits39To15": "0x7FFFFF8000",
+      "Bits39To17": "0x7FFFFE0000",
+      "Bits42To17": "0x3FFFFFE0000"
+    },
+    "pantherLakeHostBridgeId": 45058
+  },
+  "ecFamilies": {
+    "ZBJ-KQ": {
+      "model": "Predator PHN16S-71",
+      "ecVersion": "1.08",
+      "architecture": "Quanta-ITE-IT5570",
+      "expectedChipId": 21872,
+      "stageCount": 12,
+      "recordSize": 11,
+      "eramBase": "0xFE800500",
+      "erm4Base": "0xFE800400",
+      "eubcBase": "0xFE800B00",
+      "fanTableBase": "0x0800",
+      "fanm": "0x0554",
+      "loadedSlot": "0x016F",
+      "variantSelector": "0x054E",
+      "actp": "0x056D"
+    },
+    "Macan_ARX": {
+      "model": "Predator PHN16-73",
+      "ecVersion": "1.08",
+      "architecture": "Quanta-ITE-IT5570",
+      "expectedChipId": 21872,
+      "stageCount": 12,
+      "recordSize": 11,
+      "eramBase": "0xFE800500",
+      "erm4Base": "0xFE800400",
+      "eubcBase": "0xFE800B00",
+      "fanTableBase": "0x0800",
+      "fanm": "0x0554",
+      "loadedSlot": "0x016F",
+      "variantSelector": "0x054E",
+      "actp": "0x056D"
+    },
+    "ZGRJ": {
+      "model": "Predator PHN16-71",
+      "ecVersion": "1.05",
+      "architecture": "Quanta-ITE-IT5570",
+      "expectedChipId": 21872,
+      "stageCount": 11,
+      "recordSize": 10,
+      "eramBase": "0xFE708500",
+      "erm4Base": "0xFE708400",
+      "eubcBase": null,
+      "fanTableBase": "0x0800",
+      "fanm": "0x0554",
+      "loadedSlot": "0x016F",
+      "variantSelector": "0x054E",
+      "actp": "0x056D"
+    },
+    "ZPC": {
+      "model": "Predator PH16-73",
+      "ecVersion": "1.05",
+      "architecture": "Quanta-ITE-IT5570",
+      "expectedChipId": 21872,
+      "stageCount": 11,
+      "recordSize": 11,
+      "eramBase": "0xFE800500",
+      "erm4Base": "0xFE800400",
+      "eubcBase": "0xFE800B00",
+      "fanTableBase": "0x0800",
+      "fanm": "0x0554",
+      "loadedSlot": "0x016F",
+      "variantSelector": "0x054E",
+      "actp": "0x056D"
+    },
+    "ZGRB-E": {
+      "model": "Predator PH16-71",
+      "ecVersion": "1.06",
+      "architecture": "Quanta-ITE-IT5570",
+      "expectedChipId": 21872,
+      "stageCount": 12,
+      "recordSize": 10,
+      "eramBase": "0xFE708500",
+      "erm4Base": "0xFE708400",
+      "eubcBase": null,
+      "fanTableBase": "0x0800",
+      "fanm": "0x0554",
+      "loadedSlot": "0x016F",
+      "variantSelector": "0x054E",
+      "actp": "0x056D"
+    }
+  },
+  "registers": {
+    "eram": {
+      "phn16s71Base": "0xFE800500",
+      "phn1671Base": "0xFE708500",
+      "pl1Offset": "0x14",
+      "pl2Offset": "0x16",
+      "flagsOffset": "0x4E",
+      "fanStageOffset": "0x55",
+      "cpuTempOffset": "0x58",
+      "gpuTempOffset": "0x59",
+      "cpuFanRpmOffset": "0x5C",
+      "gpuFanRpmOffset": "0x6A",
+      "actpOffset": "0x6D",
+      "eubcOffsetFromEram": "0x600"
+    },
+    "xram": {
+      "loadedSlot": "0x016F",
+      "efn1CpuPct": "0x0549",
+      "efn2GpuPct": "0x054A",
+      "variantSelector": "0x054E",
+      "fanm": "0x0554",
+      "stage": "0x0555",
+      "maxOverrideOdst": "0x0563",
+      "customFlagsUsbc": "0x0564",
+      "actp": "0x056D",
+      "chargerStaging": "0x05DE",
+      "fanTableBase": "0x0800",
+      "cachedMode": "0x0AF0",
+      "eubcInlet": "0x0B4D"
+    }
+  },
+  "wmi": {
+    "namespace": "root\\WMI",
+    "classes": {
+      "gamingFunction": "AcerGamingFunction",
+      "apgeAction": "APGeAction",
+      "batteryControl": "BatteryControl"
+    },
+    "gamingMethods": {
+      "getMiscSetting": "GetGamingMiscSetting",
+      "setMiscSetting": "SetGamingMiscSetting",
+      "getSystemInfo": "GetGamingSysInfo",
+      "setFanSpeed": "SetGamingFanSpeed",
+      "setFanBehavior": "SetGamingFanBehavior",
+      "getFanTable": "GetGamingFanTable",
+      "setFanTable": "SetGamingFanTable",
+      "setProfile": "SetGamingProfile"
+    },
+    "sensors": {
+      "cpuTemperature": 1,
+      "cpuFanRpm": 2,
+      "gpuFanRpm": 6,
+      "gpuTemperature": 10
+    },
+    "powerModes": {
+      "quiet": 0,
+      "balanced": 1,
+      "performance": 4,
+      "turbo": 5,
+      "eco": 6
+    },
+    "gpuMux": {
+      "optimus": 0,
+      "automatic": 1,
+      "discrete": 2
+    }
+  },
+  "smbiosAndLighting": {
+    "smbiosType": 172,
+    "smbiosFieldKeyboardZones": 8,
+    "smbiosFieldRgbKeyboard": 10,
+    "smbiosFieldLightbars": 23,
+    "acerEcHardwareId": "1025174B",
+    "enekHardwareId": "ENEK5130",
+    "enekUsagePage": 65370,
+    "chiconyVendorId": 1266,
+    "chiconySpecialKeyUsagePage": 136,
+    "nitroSpecialKeyUsage": 1,
+    "chiconyModeKeyProductIds": [279, 282, 281],
+    "usbLighting": {
+      "acerVendorId": 1266,
+      "acerUsagePage": 65282,
+      "darfonVendorId": 3426,
+      "darfonUsagePage": 65281,
+      "sunrexVendorId": 1455,
+      "sunrexUsagePage": 65282,
+      "ph1673SunrexProductId": 26235,
+      "ordinaryWaveModeId": 3,
+      "rowWaveModeId": 49
+    }
+  }
+}

@@ -34,4 +34,11 @@
     <PackageReference Include="System.ServiceProcess.ServiceController" Version="10.0.0" />
   </ItemGroup>
 
+  <Target Name="GenerateHardwareDefinitions"
+          BeforeTargets="CoreCompile"
+          Inputs="Resources\HardwareDefinitions.json;..\tools\Generate-HardwareDefinitions.ps1"
+          Outputs="Hardware\GeneratedHardwareDefinitions.g.cs;..\tools\hardware-research\probe-definitions.json">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\tools\Generate-HardwareDefinitions.ps1&quot;" />
+  </Target>
+
 </Project>
