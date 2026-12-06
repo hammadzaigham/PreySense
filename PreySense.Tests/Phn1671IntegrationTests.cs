@@ -369,7 +369,7 @@ public class Phn1671IntegrationTests
         WpfTestApplication.Invoke(() =>
         {
             var app = System.Windows.Application.Current;
-            if (app is not null && app.Resources.MergedDictionaries.Count == 0)
+            if (app is not null && app.TryFindResource("WindowContentMargin") is null)
             {
                 foreach (string name in new[] { "Colors", "Typography", "Spacing", "LucideIcons", "Controls" })
                 {

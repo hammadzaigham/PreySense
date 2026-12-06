@@ -52,7 +52,7 @@ public sealed class ResourceDrivenThemeTests
     [TestCategory("UI")]
     public void ThemeManager_SwitchesAllThemes_PreservingGraphiteDefaultAndPaperLightState()
     {
-        Assert.AreEqual(ApplicationTheme.Graphite, GeneralConfig.DefaultTheme);
+        Assert.AreEqual(ApplicationTheme.Graphite, ThemeManager.ResolveTheme(new GeneralConfig()));
 
         WpfTestApplication.Invoke(() =>
         {
