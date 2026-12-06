@@ -219,7 +219,7 @@ if (-not (Test-IsAdministrator)) {
     return
 }
 
-$ScriptVersion = '1.3.1'
+$ScriptVersion = '1.3.2'
 $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss-fff'
 $ReportName = "PreySense-HardwareReport-$Timestamp"
 
