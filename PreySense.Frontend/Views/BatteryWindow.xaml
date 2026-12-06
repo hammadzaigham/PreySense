@@ -80,7 +80,7 @@
                                     AutomationProperties.AutomationId="Battery.StartCalibration"/>
                             <Button x:Name="StopCalibrationButton"
                                     Content="{loc:Translate Battery_Calibration_Stop}"
-                                    Style="{DynamicResource RestrainedDangerButtonStyle}"
+                                    Style="{DynamicResource SubtleDangerButtonStyle}"
                                     Height="{StaticResource StandardActionHeight}"
                                     HorizontalAlignment="Stretch"
                                     Margin="0,10,0,0"

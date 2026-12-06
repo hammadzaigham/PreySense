@@ -209,9 +209,15 @@ public class BatteryWindowTests
             new Uri($"/{assemblyName};component/{themePath}", UriKind.Relative));
         app.Resources.MergedDictionaries.Add(themeDict);
         var window = new BatteryWindow();
+        var stopDialog = BatteryWindow.CreateStopCalibrationDialog(owner: null);
         try
         {
             window.ApplyTemplate();
+            stopDialog.ApplyTemplate();
+            var subtleDangerStyle = app.FindResource("SubtleDangerButtonStyle");
+            Assert.AreSame(subtleDangerStyle, window.StopCalibrationButton.Style);
+            Assert.AreSame(subtleDangerStyle, stopDialog.ConfirmButton.Style);
+
             var startBg = (window.StartCalibrationButton.Background as SolidColorBrush)?.Color;
             var startFg = (window.StartCalibrationButton.Foreground as SolidColorBrush)?.Color;
             var stopBg = (window.StopCalibrationButton.Background as SolidColorBrush)?.Color;
@@ -228,6 +234,7 @@ public class BatteryWindowTests
         }
         finally
         {
+            stopDialog.Close();
             window.Close();
             app.Resources.MergedDictionaries.Remove(themeDict);
         }
