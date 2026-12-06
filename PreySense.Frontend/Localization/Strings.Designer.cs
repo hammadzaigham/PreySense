@@ -259,6 +259,7 @@ public static class Strings
     public static string Efficient_Aggressive => Get(nameof(Efficient_Aggressive));
     public static string Efficient_Aggressive_At_Guaranteed => Get(nameof(Efficient_Aggressive_At_Guaranteed));
     public static string Efficient_Enabled => Get(nameof(Efficient_Enabled));
+    public static string Ember => Get(nameof(Ember));
     public static string Enable_Game_Profile => Get(nameof(Enable_Game_Profile));
     public static string Enable_Game_Profiles => Get(nameof(Enable_Game_Profiles));
     public static string Enable_Metrics_Overlay => Get(nameof(Enable_Metrics_Overlay));
@@ -284,6 +285,7 @@ public static class Strings
     public static string Favorites => Get(nameof(Favorites));
     public static string Fire_Ember => Get(nameof(Fire_Ember));
     public static string Fire_Ice => Get(nameof(Fire_Ice));
+    public static string Forest => Get(nameof(Forest));
     public static string French => Get(nameof(French));
     public static string GPU_Fan => Get(nameof(GPU_Fan));
     public static string GPU_Fan_Boost => Get(nameof(GPU_Fan_Boost));
@@ -414,8 +416,10 @@ public static class Strings
     public static string None => Get(nameof(None));
     public static string Nord => Get(nameof(Nord));
     public static string OK => Get(nameof(OK));
+    public static string Obsidian => Get(nameof(Obsidian));
     public static string Ocean_Blue => Get(nameof(Ocean_Blue));
     public static string Off => Get(nameof(Off));
+    public static string OledBlack => Get(nameof(OledBlack));
     public static string On_AC => Get(nameof(On_AC));
     public static string On_Battery => Get(nameof(On_Battery));
     public static string Open => Get(nameof(Open));
@@ -429,6 +433,7 @@ public static class Strings
     public static string Overlay_Metric_Slots => Get(nameof(Overlay_Metric_Slots));
     public static string Overlay_Settings => Get(nameof(Overlay_Settings));
     public static string Paint_on_Drag => Get(nameof(Paint_on_Drag));
+    public static string Paper => Get(nameof(Paper));
     public static string Per_Key_Keyboard => Get(nameof(Per_Key_Keyboard));
     public static string PerfCap => Get(nameof(PerfCap));
     public static string Performance => Get(nameof(Performance));

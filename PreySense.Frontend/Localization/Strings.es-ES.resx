@@ -1781,4 +1781,19 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Display_RestoreSkipped" xml:space="preserve"><value>No se pudo restaurar la frecuencia de actualización anterior.</value></data>
   <data name="Display_BuiltInDisplay" xml:space="preserve"><value>Pantalla Integrada</value></data>
   <data name="Display_ExternalMonitor" xml:space="preserve"><value>Monitor Externo</value></data>
+  <data name="Forest" xml:space="preserve">
+    <value>Bosque</value>
+  </data>
+  <data name="Obsidian" xml:space="preserve">
+    <value>Obsidiana</value>
+  </data>
+  <data name="Paper" xml:space="preserve">
+    <value>Papel</value>
+  </data>
+  <data name="OledBlack" xml:space="preserve">
+    <value>Negro OLED</value>
+  </data>
+  <data name="Ember" xml:space="preserve">
+    <value>Brasa</value>
+  </data>
 </root>

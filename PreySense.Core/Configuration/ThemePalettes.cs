@@ -24,6 +24,11 @@ public static class ThemePalettes
         ApplicationTheme.Predator => new("#100F1B", "#19172A", "#25223B", "#F3EDFF", "#C4BAE0", "#534A72", "#68E4E5"),
         ApplicationTheme.Nord => new("#252B36", "#2E3440", "#3B4252", "#ECEFF4", "#C6D0E0", "#63738C", "#88C0D0"),
         ApplicationTheme.Mocha => new("#181825", "#1E1E2E", "#313244", "#CDD6F4", "#BAC2DE", "#585B70", "#F5C2B8"),
+        ApplicationTheme.OledBlack => new("#000000", "#08080A", "#121216", "#F4F6FA", "#A3ACB9", "#24262E", "#38BDF8"),
+        ApplicationTheme.Obsidian => new("#0F1014", "#171920", "#222530", "#F0F2F7", "#A9B1C2", "#343948", "#A78BFA"),
+        ApplicationTheme.Ember => new("#171110", "#221917", "#2F2320", "#FAF1EE", "#CEB9B2", "#4E3A34", "#F97316"),
+        ApplicationTheme.Forest => new("#0F1713", "#16221C", "#203028", "#EEF7F2", "#B2C9BC", "#354D40", "#34D399"),
+        ApplicationTheme.Paper => new("#F6F3EC", "#FFFDF9", "#EDE8DD", "#1C1B18", "#59554C", "#D6CFC0", "#2F6F5E"),
         _ => new("#000000", "#080808", "#181818", "#F2F4F8", "#A2AAB8", "#222222", "#00AEC7")
     };
 
@@ -58,6 +63,11 @@ public static class ThemePalettes
             ApplicationTheme.Predator => ("#68E4E5", "#C4A5FF"),
             ApplicationTheme.Nord => ("#88C0D0", "#BBA5DD"),
             ApplicationTheme.Mocha => ("#94E2D5", "#CBA6F7"),
+            ApplicationTheme.OledBlack => ("#38BDF8", "#A78BFA"),
+            ApplicationTheme.Obsidian => ("#A78BFA", "#38BDF8"),
+            ApplicationTheme.Ember => ("#FB923C", "#F472B6"),
+            ApplicationTheme.Forest => ("#34D399", "#60A5FA"),
+            ApplicationTheme.Paper => ("#2F6F5E", "#7C3AED"),
             _ => OverlayGraphs(theme == ApplicationTheme.Light ? OverlayTheme.Light : OverlayTheme.Dark, null)
         };
         return new(app.Background, app.Text, app.Secondary, app.Accent, cpu, gpu, app.Background);

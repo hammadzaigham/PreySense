@@ -6,7 +6,7 @@ The interface is a compact, native Windows hardware and gaming utility. Prioriti
 
 ### Theme system
 
-`Colors.xaml` defines semantic resources; `ThemeManager` supplies the nine application themes. Bind theme-dependent properties with `DynamicResource`. Do not hardcode palette colors in individual views.
+`Colors.xaml` defines semantic resources; `ThemeManager` and `Themes/*.xaml` supply the application themes. Bind theme-dependent properties with `DynamicResource`. Do not hardcode palette colors in individual views.
 
 | Application theme | Window | Card | Accent |
 |---|---|---|---|
@@ -19,6 +19,11 @@ The interface is a compact, native Windows hardware and gaming utility. Prioriti
 | Predator | `#100F1B` | `#19172A` | `#68E4E5` |
 | Nord | `#252B36` | `#2E3440` | `#88C0D0` |
 | Mocha | `#181825` | `#1E1E2E` | `#F5C2B8` |
+| OLED Black | `#000000` | `#08080A` | `#38BDF8` |
+| Obsidian | `#0F1014` | `#171920` | `#A78BFA` |
+| Ember | `#171110` | `#221917` | `#F97316` |
+| Forest | `#0F1713` | `#16221C` | `#34D399` |
+| Paper | `#F6F3EC` | `#FFFDF9` | `#2F6F5E` |
 
 Fresh configurations and Reset to Defaults use Graphite. Existing configurations keep their saved theme, including Dark.
 

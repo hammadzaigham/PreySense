@@ -1781,4 +1781,19 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Display_RestoreSkipped" xml:space="preserve"><value>Önceki yenileme hızı geri yüklenemedi.</value></data>
   <data name="Display_BuiltInDisplay" xml:space="preserve"><value>Yerleşik Ekran</value></data>
   <data name="Display_ExternalMonitor" xml:space="preserve"><value>Harici Monitör</value></data>
+  <data name="Forest" xml:space="preserve">
+    <value>Orman</value>
+  </data>
+  <data name="Obsidian" xml:space="preserve">
+    <value>Obsidyen</value>
+  </data>
+  <data name="Paper" xml:space="preserve">
+    <value>Kağıt</value>
+  </data>
+  <data name="OledBlack" xml:space="preserve">
+    <value>OLED Siyah</value>
+  </data>
+  <data name="Ember" xml:space="preserve">
+    <value>Kor</value>
+  </data>
 </root>

@@ -1781,4 +1781,19 @@
   <data name="Display_RestoreSkipped" xml:space="preserve"><value>无法恢复之前的刷新率。</value></data>
   <data name="Display_BuiltInDisplay" xml:space="preserve"><value>内置显示屏</value></data>
   <data name="Display_ExternalMonitor" xml:space="preserve"><value>外接显示器</value></data>
+  <data name="Forest" xml:space="preserve">
+    <value>森林</value>
+  </data>
+  <data name="Obsidian" xml:space="preserve">
+    <value>黑曜石</value>
+  </data>
+  <data name="Paper" xml:space="preserve">
+    <value>纸张</value>
+  </data>
+  <data name="OledBlack" xml:space="preserve">
+    <value>OLED 纯黑</value>
+  </data>
+  <data name="Ember" xml:space="preserve">
+    <value>余烬</value>
+  </data>
 </root>

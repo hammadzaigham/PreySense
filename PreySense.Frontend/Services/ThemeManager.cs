@@ -9,6 +9,8 @@ namespace PreySense.Frontend.Services;
 
 public static class ThemeManager
 {
+    private static ResourceDictionary? _activeThemeDictionary;
+
     public static ApplicationTheme CurrentTheme { get; private set; } = GeneralConfig.DefaultTheme;
     public static bool IsLightTheme { get; private set; }
     public static bool IsGlassTheme => CurrentTheme == ApplicationTheme.Glass && IsGlassSupported;
@@ -93,7 +95,7 @@ public static class ThemeManager
     {
         if (!Enum.IsDefined(theme)) throw new ArgumentOutOfRangeException(nameof(theme));
         CurrentTheme = theme;
-        bool isLight = IsLightTheme = theme == ApplicationTheme.Light;
+        bool isLight = IsLightTheme = theme is ApplicationTheme.Light or ApplicationTheme.Paper;
         bool glass = IsGlassTheme;
         var config = ConfigurationService.Instance.GetCurrent();
         var palette = theme is not (ApplicationTheme.Dark or ApplicationTheme.Light or ApplicationTheme.Glass)
@@ -111,6 +113,7 @@ public static class ThemeManager
             void ApplyToApp()
             {
                 Motion.SuspendBrushTransitionsForThemeChange();
+                ApplyThemeResourceDictionary(app.Resources, theme);
                 foreach (string key in Palette.Keys)
                 {
                     var color = Resolve(key);
@@ -217,6 +220,41 @@ public static class ThemeManager
     {
         byte Blend(byte x, byte y) => (byte)Math.Round(x + (y - x) * amount);
         return Color.FromRgb(Blend(a.R, b.R), Blend(a.G, b.G), Blend(a.B, b.B));
+    }
+
+    private static void ApplyThemeResourceDictionary(ResourceDictionary appResources, ApplicationTheme theme)
+    {
+        if (_activeThemeDictionary is not null)
+        {
+            appResources.MergedDictionaries.Remove(_activeThemeDictionary);
+            _activeThemeDictionary = null;
+        }
+
+        string? xamlName = theme switch
+        {
+            ApplicationTheme.Graphite => "Graphite",
+            ApplicationTheme.OledBlack => "OledBlack",
+            ApplicationTheme.Midnight => "Midnight",
+            ApplicationTheme.Obsidian => "Obsidian",
+            ApplicationTheme.Ember => "Ember",
+            ApplicationTheme.Forest => "Forest",
+            ApplicationTheme.Paper => "Paper",
+            _ => null
+        };
+        if (xamlName is null)
+            return;
+
+        try
+        {
+            var uri = new Uri($"pack://application:,,,/PreySense;component/Themes/{xamlName}.xaml", UriKind.Absolute);
+            var dict = new ResourceDictionary { Source = uri };
+            appResources.MergedDictionaries.Add(dict);
+            _activeThemeDictionary = dict;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Debug(() => $"Theme dictionary '{xamlName}.xaml' skipped: {ex.Message}");
+        }
     }
 
     private static Color Parse(string value) => (Color)ColorConverter.ConvertFromString(value);

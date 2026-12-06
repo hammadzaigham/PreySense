@@ -1781,4 +1781,19 @@
   <data name="Display_RestoreSkipped" xml:space="preserve"><value>पिछली रीफ़्रेश दर बहाल नहीं हो सकी।</value></data>
   <data name="Display_BuiltInDisplay" xml:space="preserve"><value>अंतर्निर्मित डिस्प्ले</value></data>
   <data name="Display_ExternalMonitor" xml:space="preserve"><value>बाहरी मॉनिटर</value></data>
+  <data name="Forest" xml:space="preserve">
+    <value>फॉरेस्ट</value>
+  </data>
+  <data name="Obsidian" xml:space="preserve">
+    <value>ओब्सीडियन</value>
+  </data>
+  <data name="Paper" xml:space="preserve">
+    <value>पेपर</value>
+  </data>
+  <data name="OledBlack" xml:space="preserve">
+    <value>OLED ब्लैक</value>
+  </data>
+  <data name="Ember" xml:space="preserve">
+    <value>एम्बर</value>
+  </data>
 </root>
