@@ -125,7 +125,7 @@ public static class BatteryCalibrationService
         acquireSleepGuard();
     }
 
-    public static void HandleCalibrationEvent(
+    public static bool HandleCalibrationEvent(
         BatteryCalibrationEventOutcome outcome,
         DateTimeOffset timestampUtc,
         Action<Action<PreySenseConfig>>? updateConfig = null,
@@ -134,16 +134,21 @@ public static class BatteryCalibrationService
         updateConfig ??= cfg => ConfigurationService.Instance.Update(cfg);
         releaseSleepGuard ??= ReleaseSleepGuard;
 
-        ExecuteSerialized(() =>
+        return ExecuteSerialized(() =>
         {
+            bool correlated = false;
             updateConfig(cfg =>
             {
+                if (!cfg.Battery.CalibrationInProgress)
+                    return;
+
                 cfg.Battery.CalibrationInProgress = false;
                 if (outcome == BatteryCalibrationEventOutcome.Succeeded)
                     cfg.Battery.LastCalibratedUtc = timestampUtc;
+                correlated = true;
             });
             releaseSleepGuard();
-            return true;
+            return correlated;
         });
     }
 

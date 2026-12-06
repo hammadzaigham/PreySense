@@ -309,10 +309,16 @@ public sealed class BatteryCalibrationTests
             Assert.IsNull(cfg.Battery.LastCalibratedUtc);
             Assert.IsFalse(BatteryCalibrationService.IsSleepGuardActive);
 
+            // Unrelated or stale 0x0B success event with no active calibration -> ignored, LastCalibratedUtc stays null
+            Assert.IsFalse(BatteryCalibrationService.HandleCalibrationEvent(
+                BatteryCalibrationEventOutcome.Succeeded, completedAt, u => u(cfg)));
+            Assert.IsNull(cfg.Battery.LastCalibratedUtc);
+            Assert.IsFalse(cfg.Battery.CalibrationInProgress);
+
             // Confirmed success event (0x0B, byte1=1) -> persists LastCalibratedUtc, clears CalibrationInProgress, releases sleep guard
             BatteryCalibrationService.RecordCalibrationStarted(u => u(cfg));
-            BatteryCalibrationService.HandleCalibrationEvent(
-                BatteryCalibrationEventOutcome.Succeeded, completedAt, u => u(cfg));
+            Assert.IsTrue(BatteryCalibrationService.HandleCalibrationEvent(
+                BatteryCalibrationEventOutcome.Succeeded, completedAt, u => u(cfg)));
             Assert.IsFalse(cfg.Battery.CalibrationInProgress);
             Assert.AreEqual(completedAt, cfg.Battery.LastCalibratedUtc);
             Assert.IsFalse(BatteryCalibrationService.IsSleepGuardActive);
@@ -320,6 +326,18 @@ public sealed class BatteryCalibrationTests
                 cfg.Battery.LastCalibratedUtc, "Never", CultureInfo.GetCultureInfo("en-US")));
             Assert.AreEqual("Never", BatteryCalibrationService.FormatLastCalibrated(
                 null, "Never", CultureInfo.GetCultureInfo("en-US")));
+
+            // Stale 0x0B success event after completion -> does not overwrite existing LastCalibratedUtc
+            var laterStaleTime = completedAt.AddHours(2);
+            Assert.IsFalse(BatteryCalibrationService.HandleCalibrationEvent(
+                BatteryCalibrationEventOutcome.Succeeded, laterStaleTime, u => u(cfg)));
+            Assert.AreEqual(completedAt, cfg.Battery.LastCalibratedUtc);
+
+            // Disposing TurboKeyWatcher cannot leave the sleep guard active
+            BatteryCalibrationService.AcquireSleepGuard();
+            Assert.IsTrue(BatteryCalibrationService.IsSleepGuardActive);
+            new TurboKeyWatcher(null).Dispose();
+            Assert.IsFalse(BatteryCalibrationService.IsSleepGuardActive);
         }
         finally
         {

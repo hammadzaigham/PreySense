@@ -309,6 +309,7 @@ namespace PreySense
                 _isDisposed = true;
             }
             Stop();
+            Battery.BatteryCalibrationService.ReleaseSleepGuard();
         }
     }
 }
