@@ -96,9 +96,11 @@ public sealed class FanReferenceResolution
     public string? VariantDetail { get; }
     public bool IsCompass => Layout == NativeFanTableLayout.Compass;
     public bool IsMacan => Layout == NativeFanTableLayout.Macan;
+    public bool IsDiscovery => Layout == NativeFanTableLayout.Discovery;
 
     public int? FirmwareMaxCpuRpm => !HasVerifiedReference
         ? null
+        : IsDiscovery ? DiscoveryFanReference.MaxCpuRpm
         : IsCompass
             ? FanHardwareCapabilities.Phn1671Ec105.MaxCpuRpm
             : IsMacan
@@ -106,6 +108,7 @@ public sealed class FanReferenceResolution
                 : FactoryFanReference.GetTable(1, VariantBit).MaxCpuRpm;
     public int? FirmwareMaxGpuRpm => !HasVerifiedReference
         ? null
+        : IsDiscovery ? DiscoveryFanReference.MaxGpuRpm
         : IsCompass
             ? FanHardwareCapabilities.Phn1671Ec105.MaxGpuRpm
             : IsMacan
@@ -116,7 +119,9 @@ public sealed class FanReferenceResolution
         !HasVerifiedReference ? null : GetTable(mode, VariantBit);
 
     public FactoryFanTable GetTable(byte mode, int? variantBit = null) =>
-        IsCompass
+        IsDiscovery
+            ? DiscoveryFanReference.GetFactoryTable(mode, variantBit ?? VariantBit) ?? throw new ArgumentOutOfRangeException(nameof(mode))
+        : IsCompass
             ? FactoryFanReference.CreateCompassTable(mode)
             : IsMacan
                 ? MacanFanReference.GetFactoryTable(mode, variantBit ?? VariantBit)
@@ -275,6 +280,19 @@ public static class FanReferenceResolver
 
         if (CompassFanReference.Matches(identity))
             return ResolveCompass(identity);
+
+        if (DiscoveryFanReference.Matches(identity))
+        {
+            bool groupKnown = directEcVariantBit is >= 0 and < 4;
+            return new FanReferenceResolution(
+                hasVerifiedReference: groupKnown,
+                referenceSource: groupKnown ? "Predator PH16-71 (Discovery_RTX ZGRB-E EC 1.06)"
+                    : "Discovery_RTX native reference; live factory qualification pending",
+                variantBit: directEcVariantBit.GetValueOrDefault(),
+                variantSource: groupKnown ? FanVariantSource.DirectEcXramSelector : FanVariantSource.None,
+                identity: identity, variantDetail: directEcDetail,
+                supportsDirectEcVariantSelector: true, layout: NativeFanTableLayout.Discovery);
+        }
 
         return Unsupported(identity);
     }
