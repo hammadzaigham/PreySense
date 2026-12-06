@@ -57,15 +57,12 @@
                     </Border>
                     <Border x:Name="MaintenanceSection" Style="{StaticResource OriginalSectionPanelStyle}" Visibility="Collapsed">
                         <StackPanel>
-                            <TextBlock Text="{loc:Translate Battery_Calibration}" Style="{StaticResource OriginalSectionTitleStyle}"/>
-                            <Grid Margin="0,4,0,0">
+                            <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Text="{loc:Translate Battery_Calibration_LastCalibrated}"
-                                           Foreground="{DynamicResource TextSecondaryBrush}"
-                                           VerticalAlignment="Center"/>
+                                <TextBlock Text="{loc:Translate Battery_Calibration}" Style="{StaticResource OriginalSectionTitleStyle}" Margin="0"/>
                                 <TextBlock x:Name="LastCalibratedValueText" Grid.Column="1"
                                            Margin="14,0,0,0"
                                            FontWeight="SemiBold"
