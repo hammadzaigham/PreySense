@@ -49,6 +49,7 @@ param(
 
     [switch]$AcquireOfficialFirmware,
     [switch]$IncludeComparisonFirmware,
+    [switch]$IncludeUnrecognizedFirmware,
     [string]$AcerModel,
     [string]$AcerBiosVersion,
     [switch]$NoExtract,
@@ -617,6 +618,22 @@ foreach ($file in $candidateFiles) {
                 $info.container_error = $_.Exception.Message
             }
         }
+    }
+    # Explicit opt-in for an existing update capsule, not a live flash/NVRAM dump.
+    # Only preserve bounded, identified Insyde update images when EC extraction failed.
+    if ($IncludeUnrecognizedFirmware -and $shouldExtract -and
+        $info.status -eq 'inspected' -and @($info.extracted_ec_payloads).Count -eq 0 -and
+        $file.Extension -in @('.fd', '.cap') -and $file.Length -le 64MB -and
+        $info.detected_markers -contains 'Insyde' -and $info.detected_markers -contains '$_IFLASH') {
+        $sourceName = 'unrecognized-update' + $file.Extension.ToLowerInvariant()
+        $sourcePath = Join-Path $imageOutputDir $sourceName
+        Copy-Item -LiteralPath $file.FullName -Destination $sourcePath -Force
+        $copiedHash = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($copiedHash -ne $info.source_sha256) {
+            Remove-Item -LiteralPath $sourcePath -Force
+            throw 'Preserved firmware update hash mismatch.'
+        }
+        $info['preserved_update_file'] = 'images/' + $info.source_sha256 + '/' + $sourceName
     }
     $inspectedImages.Add($info)
 }
