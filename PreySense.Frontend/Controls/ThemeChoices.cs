@@ -9,11 +9,39 @@ internal sealed record ThemeChoice(string Name, Brush Background, Brush Surface,
 
 internal static class ThemeChoices
 {
+    internal static readonly ApplicationTheme[] ApplicationThemeOrder =
+    [
+        ApplicationTheme.Graphite,
+        ApplicationTheme.Dark,
+        ApplicationTheme.Charcoal,
+        ApplicationTheme.Obsidian,
+        ApplicationTheme.Light,
+        ApplicationTheme.Paper,
+        ApplicationTheme.Glass,
+        ApplicationTheme.Ember,
+        ApplicationTheme.Forest,
+        ApplicationTheme.Midnight,
+        ApplicationTheme.Mocha,
+        ApplicationTheme.Nord,
+        ApplicationTheme.Predator
+    ];
+
     private static ThemeChoice[]? _applicationChoices;
     private static string? _applicationLanguage;
     private static ThemeChoice[]? _overlayChoices;
     private static string? _overlayLanguage;
     private static string? _overlayGeneralThemeKey;
+
+    public static int IndexOfApplicationTheme(ApplicationTheme theme)
+    {
+        int index = Array.IndexOf(ApplicationThemeOrder, theme);
+        return index >= 0 ? index : 0;
+    }
+
+    public static ApplicationTheme ApplicationThemeAt(int index) =>
+        (uint)index < (uint)ApplicationThemeOrder.Length
+            ? ApplicationThemeOrder[index]
+            : GeneralConfig.DefaultTheme;
 
     public static void ConfigureApplication(SettingDropdownRow row)
     {
@@ -21,7 +49,7 @@ internal static class ThemeChoices
         if (_applicationChoices is null ||
             !string.Equals(_applicationLanguage, language, StringComparison.Ordinal))
         {
-            _applicationChoices = Enum.GetValues<ApplicationTheme>().Select(theme =>
+            _applicationChoices = ApplicationThemeOrder.Select(theme =>
             {
                 var palette = ThemePalettes.Application(theme);
                 return Create(theme.ToString(), palette.Background, palette.Surface, palette.Text, palette.Accent);

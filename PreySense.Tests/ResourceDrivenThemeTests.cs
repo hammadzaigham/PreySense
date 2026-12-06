@@ -76,4 +76,34 @@ public sealed class ResourceDrivenThemeTests
             }
         });
     }
+
+    [TestMethod]
+    public void ThemeChoices_FollowsRequestedVisualOrderWithoutOledBlack()
+    {
+        ApplicationTheme[] expected =
+        [
+            ApplicationTheme.Graphite,
+            ApplicationTheme.Dark,
+            ApplicationTheme.Charcoal,
+            ApplicationTheme.Obsidian,
+            ApplicationTheme.Light,
+            ApplicationTheme.Paper,
+            ApplicationTheme.Glass,
+            ApplicationTheme.Ember,
+            ApplicationTheme.Forest,
+            ApplicationTheme.Midnight,
+            ApplicationTheme.Mocha,
+            ApplicationTheme.Nord,
+            ApplicationTheme.Predator
+        ];
+
+        CollectionAssert.AreEqual(expected, PreySense.Frontend.Controls.ThemeChoices.ApplicationThemeOrder);
+        Assert.AreEqual(0, PreySense.Frontend.Controls.ThemeChoices.IndexOfApplicationTheme(ApplicationTheme.OledBlack));
+        for (int i = 0; i < expected.Length; i++)
+        {
+            Assert.AreEqual(i, PreySense.Frontend.Controls.ThemeChoices.IndexOfApplicationTheme(expected[i]));
+            Assert.AreEqual(expected[i], PreySense.Frontend.Controls.ThemeChoices.ApplicationThemeAt(i));
+            Assert.IsFalse(string.IsNullOrWhiteSpace(LocalizationService.Get(expected[i].ToString())));
+        }
+    }
 }
