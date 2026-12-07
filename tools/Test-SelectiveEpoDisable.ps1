@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Consolidated elevated A/B validation for Intel EPO DriverData overrides.
 
@@ -21,7 +21,7 @@
 [CmdletBinding()]
 param(
     [switch]$StripOsMap,
-    [switch]$SkipPhaseC,
+    [switch]$IncludeDisableEpoFallback,
     [string]$ReportPath
 )
 
@@ -267,8 +267,8 @@ try {
     Restart-IntelDttServices
     $results.Phases += (Invoke-PhaseValidation "B_ModifiedEpoConfig")
 
-    # Phase C: Selectively disabled EPO via dtt.config
-    if (-not $SkipPhaseC) {
+    # Phase C: Optional fallback — selectively disabled EPO via dtt.config
+    if ($IncludeDisableEpoFallback) {
         & python $OverrideScript --mode restore | Out-Host
         & python $OverrideScript --mode disable-epo | Out-Host
         Restart-IntelDttServices

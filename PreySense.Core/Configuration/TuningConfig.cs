@@ -43,6 +43,11 @@ namespace PreySense.Core.Configuration
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public ProcessorPolicySnapshotState? ProcessorPolicySnapshot { get; set; }
 
+        /// <summary>Persisted state and backup metadata for granular Intel EPO DriverData overrides.</summary>
+        [JsonPropertyOrder(18)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public IntelEpoOverrideState? IntelEpoOverride { get; set; }
+
         /// <summary>
         /// True when all five modes have valid CPU factory limits. GPU ERM4 fields may be
         /// </summary>
@@ -90,6 +95,7 @@ namespace PreySense.Core.Configuration
             AdapterPowerLimitWatts = AdapterPowerLimitWatts,
             AdapterPowerPresetVersion = AdapterPowerPresetVersion,
             ProcessorPolicySnapshot = ProcessorPolicySnapshot?.Clone(),
+            IntelEpoOverride = IntelEpoOverride?.Clone(),
             Quiet = Quiet?.Clone()!,
             Eco = Eco?.Clone()!,
             Balanced = Balanced?.Clone()!,
@@ -245,5 +251,39 @@ namespace PreySense.Core.Configuration
 
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public uint? PriorApplied { get; set; }
+    }
+
+    public sealed class IntelEpoOverrideState
+    {
+        public string SourceDriverStorePath { get; set; } = string.Empty;
+        public string SourceOemSha256 { get; set; } = string.Empty;
+        public string GeneratedOverrideSha256 { get; set; } = string.Empty;
+        public bool HadPreExistingExternalOverride { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public string? PreExistingExternalOverrideBase64 { get; set; }
+
+        public IntelEpoOverrideState Clone() => new()
+        {
+            SourceDriverStorePath = SourceDriverStorePath,
+            SourceOemSha256 = SourceOemSha256,
+            GeneratedOverrideSha256 = GeneratedOverrideSha256,
+            HadPreExistingExternalOverride = HadPreExistingExternalOverride,
+            PreExistingExternalOverrideBase64 = PreExistingExternalOverrideBase64
+        };
+
+        public static bool AreEqual(IntelEpoOverrideState? left, IntelEpoOverrideState? right)
+        {
+            if (ReferenceEquals(left, right))
+                return true;
+            if (left is null || right is null)
+                return false;
+
+            return string.Equals(left.SourceDriverStorePath, right.SourceDriverStorePath, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(left.SourceOemSha256, right.SourceOemSha256, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(left.GeneratedOverrideSha256, right.GeneratedOverrideSha256, StringComparison.OrdinalIgnoreCase)
+                && left.HadPreExistingExternalOverride == right.HadPreExistingExternalOverride
+                && string.Equals(left.PreExistingExternalOverrideBase64, right.PreExistingExternalOverrideBase64, StringComparison.Ordinal);
+        }
     }
 }

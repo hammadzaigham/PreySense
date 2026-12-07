@@ -1934,4 +1934,13 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO veya Windows istenen AC değerinin üzerine yazdı; DC ve zamanlama ayarları etkin kalmaya devam ediyor.</value>
   </data>
+  <data name="Intel_EPO_Override_Stale_Warning" xml:space="preserve">
+    <value>Intel DTT sürücüsü veya OEM yapılandırması güncellendi; ayrıntılı EPO geçersiz kılmasını yeniden uygulayın veya geri yükleyin.</value>
+  </data>
+  <data name="Intel_EPO_Apply_Override" xml:space="preserve">
+    <value>EPO Geçersiz Kılmayı Uygula</value>
+  </data>
+  <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
+    <value>OEM EPO Geri Yükle</value>
+  </data>
 </root>

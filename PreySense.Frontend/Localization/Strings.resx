@@ -1930,4 +1930,13 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO or Windows overwrote the requested AC value; DC and scheduling settings remain active.</value>
   </data>
+  <data name="Intel_EPO_Override_Stale_Warning" xml:space="preserve">
+    <value>Intel DTT driver or OEM configuration was updated; reapply or restore the granular EPO override.</value>
+  </data>
+  <data name="Intel_EPO_Apply_Override" xml:space="preserve">
+    <value>Apply EPO Override</value>
+  </data>
+  <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
+    <value>Restore OEM EPO</value>
+  </data>
 </root>

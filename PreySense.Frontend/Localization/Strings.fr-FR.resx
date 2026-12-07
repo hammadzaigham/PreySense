@@ -1934,4 +1934,13 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO ou Windows a remplacé la valeur secteur demandée ; les paramètres sur batterie et de planification restent actifs.</value>
   </data>
+  <data name="Intel_EPO_Override_Stale_Warning" xml:space="preserve">
+    <value>Le pilote Intel DTT ou la configuration OEM a été mis à jour ; réappliquez ou restaurez le remplacement granulaire EPO.</value>
+  </data>
+  <data name="Intel_EPO_Apply_Override" xml:space="preserve">
+    <value>Appliquer le contournement EPO</value>
+  </data>
+  <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
+    <value>Restaurer EPO OEM</value>
+  </data>
 </root>

@@ -1934,4 +1934,13 @@
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO या Windows ने अनुरोधित AC मान को ओवरराइट कर दिया; DC और शेड्यूलिंग सेटिंग्स सक्रिय रहती हैं।</value>
   </data>
+  <data name="Intel_EPO_Override_Stale_Warning" xml:space="preserve">
+    <value>Intel DTT ड्राइवर या OEM कॉन्फ़िगरेशन अपडेट हो गया है; ग्रैन्युलर EPO ओवरराइड को पुनः लागू या पुनर्स्थापित करें।</value>
+  </data>
+  <data name="Intel_EPO_Apply_Override" xml:space="preserve">
+    <value>EPO ओवरराइड लागू करें</value>
+  </data>
+  <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
+    <value>OEM EPO पुनर्स्थापित करें</value>
+  </data>
 </root>

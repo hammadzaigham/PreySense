@@ -2,6 +2,7 @@ using System;
 using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
 using PreySense.Core.Configuration;
 using PreySense.Core.Services;
 using PreySense.Frontend.Services;
@@ -30,18 +31,49 @@ public partial class MainViewModel
     private object? _processorPolicySync;
     private ProcessorPolicySnapshot? _processorPolicySnapshot;
     private CpuTopologyInfo? _detectedCpuTopology;
+    private IntelEpoOverrideService? _intelEpoOverrideService;
 
     [ObservableProperty] private bool _isIntelEpoConflictDetected;
     [ObservableProperty] private bool _isIntelEpoOverrideObserved;
+    [ObservableProperty] private IntelEpoOverrideStatus _intelEpoOverrideStatus;
+    [ObservableProperty] private bool _isIntelEpoOverrideBusy;
+
+    public bool IsIntelEpoOverrideActive => IntelEpoOverrideStatus == IntelEpoOverrideStatus.ActiveUpToDate;
+    public bool IsIntelEpoOverrideStale => IntelEpoOverrideStatus is IntelEpoOverrideStatus.StaleDriverUpdated or IntelEpoOverrideStatus.ModifiedExternally;
+    public bool CanApplyIntelEpoOverride => !IsIntelEpoOverrideBusy && IntelEpoOverrideStatus is IntelEpoOverrideStatus.Inactive or IntelEpoOverrideStatus.StaleDriverUpdated or IntelEpoOverrideStatus.ModifiedExternally;
+    public bool CanRestoreIntelEpoOverride => !IsIntelEpoOverrideBusy && IntelEpoOverrideStatus is IntelEpoOverrideStatus.ActiveUpToDate or IntelEpoOverrideStatus.StaleDriverUpdated or IntelEpoOverrideStatus.ModifiedExternally;
 
     public string IntelEpoConflictBannerText => LocalizationService.Get(
-        IsIntelEpoOverrideObserved ? "Intel_EPO_Observed_Override_Warning" : "Intel_EPO_Conflict_Warning");
+        IsIntelEpoOverrideStale
+            ? "Intel_EPO_Override_Stale_Warning"
+            : IsIntelEpoOverrideObserved
+                ? "Intel_EPO_Observed_Override_Warning"
+                : "Intel_EPO_Conflict_Warning");
 
     partial void OnIsIntelEpoOverrideObservedChanged(bool value) =>
         OnPropertyChanged(nameof(IntelEpoConflictBannerText));
 
+    partial void OnIntelEpoOverrideStatusChanged(IntelEpoOverrideStatus value)
+    {
+        OnPropertyChanged(nameof(IsIntelEpoOverrideActive));
+        OnPropertyChanged(nameof(IsIntelEpoOverrideStale));
+        OnPropertyChanged(nameof(CanApplyIntelEpoOverride));
+        OnPropertyChanged(nameof(CanRestoreIntelEpoOverride));
+        OnPropertyChanged(nameof(IntelEpoConflictBannerText));
+    }
+
+    partial void OnIsIntelEpoOverrideBusyChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanApplyIntelEpoOverride));
+        OnPropertyChanged(nameof(CanRestoreIntelEpoOverride));
+    }
+
     internal IPowerSchemeStore? ProcessorSchemeStore { get; set; }
     internal CpuTopologyInfo? CpuTopologyOverride { get; set; }
+    internal IntelEpoOverrideService? IntelEpoOverrideServiceOverride { get; set; }
+
+    private IntelEpoOverrideService GetIntelEpoOverrideService() =>
+        IntelEpoOverrideServiceOverride ?? (_intelEpoOverrideService ??= new IntelEpoOverrideService());
 
     public CpuTopologyInfo CpuTopology =>
         CpuTopologyOverride ?? (_detectedCpuTopology ??= CpuEfficiencyTopology.Detect());
@@ -165,9 +197,12 @@ public partial class MainViewModel
             return false;
         }
 
+        var epoStatus = GetIntelEpoOverrideService().GetStatus();
+        bool staleOverride = epoStatus is IntelEpoOverrideStatus.StaleDriverUpdated or IntelEpoOverrideStatus.ModifiedExternally;
         UpdateIntelEpoConflictState(
-            result.IntelEpoConflictDetected || result.ObservedPolicyOverride,
-            result.ObservedPolicyOverride);
+            result.IntelEpoConflictDetected || result.ObservedPolicyOverride || staleOverride,
+            result.ObservedPolicyOverride,
+            epoStatus);
         if (result.Warnings.Count > 0)
             AppLogger.Log($"[ProcessorPolicy] {string.Join(" ", result.Warnings)}");
         if (!result.Success)
@@ -178,12 +213,71 @@ public partial class MainViewModel
         return result.Success;
     }
 
-    private void UpdateIntelEpoConflictState(bool detected, bool observedOverride)
+    [RelayCommand]
+    internal async Task ApplyIntelEpoOverrideAsync()
+    {
+        if (IsIntelEpoOverrideBusy) return;
+        IsIntelEpoOverrideBusy = true;
+        try
+        {
+            var result = await Task.Run(() => GetIntelEpoOverrideService().Apply()).ConfigureAwait(false);
+            UpdateIntelEpoConflictState(
+                !result.Success || result.Status is IntelEpoOverrideStatus.StaleDriverUpdated or IntelEpoOverrideStatus.ModifiedExternally,
+                IsIntelEpoOverrideObserved && !result.Success,
+                result.Status);
+            AppLogger.Log($"[IntelEpoOverride] {result.Message}");
+            DiagnosticMessage = result.Message;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Intel EPO override apply failed: {ex.Message}");
+            DiagnosticMessage = ex.Message;
+        }
+        finally
+        {
+            if (_dispatcher == null || _dispatcher.CheckAccess())
+                IsIntelEpoOverrideBusy = false;
+            else
+                _ = _dispatcher.BeginInvoke(() => IsIntelEpoOverrideBusy = false);
+        }
+    }
+
+    [RelayCommand]
+    internal async Task RestoreIntelEpoOverrideAsync()
+    {
+        if (IsIntelEpoOverrideBusy) return;
+        IsIntelEpoOverrideBusy = true;
+        try
+        {
+            var result = await Task.Run(() => GetIntelEpoOverrideService().Restore()).ConfigureAwait(false);
+            UpdateIntelEpoConflictState(
+                IsIntelEpoConflictDetected,
+                IsIntelEpoOverrideObserved,
+                result.Status);
+            AppLogger.Log($"[IntelEpoOverride] {result.Message}");
+            DiagnosticMessage = result.Message;
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Error($"Intel EPO override restore failed: {ex.Message}");
+            DiagnosticMessage = ex.Message;
+        }
+        finally
+        {
+            if (_dispatcher == null || _dispatcher.CheckAccess())
+                IsIntelEpoOverrideBusy = false;
+            else
+                _ = _dispatcher.BeginInvoke(() => IsIntelEpoOverrideBusy = false);
+        }
+    }
+
+    private void UpdateIntelEpoConflictState(bool detected, bool observedOverride, IntelEpoOverrideStatus epoStatus)
     {
         if (_disposed) return;
         void Apply()
         {
             if (_disposed) return;
+            IntelEpoOverrideStatus = epoStatus;
             IsIntelEpoOverrideObserved = observedOverride;
             IsIntelEpoConflictDetected = detected;
         }

@@ -1934,4 +1934,13 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO o Windows sobrescribió el valor de CA solicitado; los ajustes de CC y programación siguen activos.</value>
   </data>
+  <data name="Intel_EPO_Override_Stale_Warning" xml:space="preserve">
+    <value>Se actualizó el controlador Intel DTT o la configuración OEM; vuelva a aplicar o restaurar la anulación granular de EPO.</value>
+  </data>
+  <data name="Intel_EPO_Apply_Override" xml:space="preserve">
+    <value>Aplicar anulación EPO</value>
+  </data>
+  <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
+    <value>Restaurar EPO OEM</value>
+  </data>
 </root>

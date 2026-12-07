@@ -1934,4 +1934,13 @@
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO 或 Windows 已覆盖请求的 AC 值；DC 和调度设置仍保持有效。</value>
   </data>
+  <data name="Intel_EPO_Override_Stale_Warning" xml:space="preserve">
+    <value>Intel DTT 驱动程序或 OEM 配置已更新；请重新应用或还原细粒度 EPO 覆盖。</value>
+  </data>
+  <data name="Intel_EPO_Apply_Override" xml:space="preserve">
+    <value>应用 EPO 覆盖</value>
+  </data>
+  <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
+    <value>还原 OEM EPO</value>
+  </data>
 </root>
