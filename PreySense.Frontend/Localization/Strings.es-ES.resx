@@ -1892,6 +1892,12 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Core_Preference" xml:space="preserve">
     <value>Preferencia de núcleos</value>
   </data>
+  <data name="Core_Scheduling" xml:space="preserve">
+    <value>Programación de núcleos</value>
+  </data>
+  <data name="Long_Thread_Core_Preference" xml:space="preserve">
+    <value>Preferencia para hilos de larga duración</value>
+  </data>
   <data name="Short_Thread_Core_Preference" xml:space="preserve">
     <value>Preferencia para hilos de corta duración</value>
   </data>

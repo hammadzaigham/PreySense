@@ -18,7 +18,12 @@ public partial class MainViewModel
         bool ApplyGpuLimits,
         int? GpuPowerLimitWatts,
         bool ApplyFanOverride,
-        FanControlMode FanMode);
+        FanControlMode FanMode,
+        bool ApplyCpuProcessorPolicy = false,
+        int? CpuPCoreEpp = null,
+        int? CpuECoreEpp = null,
+        int? CpuSchedulingPolicy = null,
+        int? CpuShortSchedulingPolicy = null);
 
     internal sealed record QuickTuningChange(
         byte? PowerMode = null,
@@ -30,7 +35,16 @@ public partial class MainViewModel
         bool? ApplyGpuLimits = null,
         int? GpuPowerLimitWatts = null,
         bool? ApplyFanOverride = null,
-        FanControlMode? FanMode = null);
+        FanControlMode? FanMode = null,
+        bool? ApplyCpuProcessorPolicy = null,
+        int? CpuPCoreEpp = null,
+        int? CpuECoreEpp = null,
+        int? CpuSchedulingPolicy = null,
+        int? CpuShortSchedulingPolicy = null,
+        bool ClearCpuPCoreEpp = false,
+        bool ClearCpuECoreEpp = false,
+        bool ClearCpuSchedulingPolicy = false,
+        bool ClearCpuShortSchedulingPolicy = false);
 
     private QuickTuningChange _quickTuningEdits = new();
     private readonly Dictionary<Guid, (CpuBoostPolicySnapshot Before, CpuBoostPolicySnapshot Applied)> _quickBoostWrites = [];
@@ -117,16 +131,22 @@ public partial class MainViewModel
         bool profileCpuBoost = activeProfile?.ApplyCpuBoost ?? plan.CpuBoost.HasValue;
         bool profileCpuLimits = activeProfile?.ApplyCpuLimits ?? plan.Apply.ApplyCpuLimits;
         bool profileGpuLimits = activeProfile?.ApplyGpuLimits ?? plan.Apply.GpuPowerCapWatts.HasValue;
+        bool profileProcessorPolicy = activeProfile?.ApplyCpuProcessorPolicy ?? (plan.ProcessorPolicy?.ApplyEnabled == true);
 
         bool applyCpuBoost = _quickTuningEdits.ApplyCpuBoost ?? profileCpuBoost;
         bool applyCpuLimits = _quickTuningEdits.ApplyCpuLimits ?? profileCpuLimits;
         bool applyGpuLimits = _quickTuningEdits.ApplyGpuLimits ?? profileGpuLimits;
+        bool applyCpuProcessorPolicy = _quickTuningEdits.ApplyCpuProcessorPolicy ?? profileProcessorPolicy;
 
         int inheritedBoost = saved.EffectiveCpuBoostMode ?? CpuBoostModeForMode(mode);
         int inheritedPl1 = (saved.ApplyCpuLimits ? saved.CpuPl1Watts : null) ?? factory?.CpuPl1Watts ?? Pl1Watts;
         int inheritedPl2 = (saved.ApplyCpuLimits ? saved.CpuPl2Watts : null) ?? factory?.CpuPl2Watts ?? Pl2Watts;
         int inheritedTau = (saved.ApplyCpuLimits ? saved.TauSeconds : null) ?? factory?.TauSeconds ?? TauSeconds;
         int? inheritedGpu = ResolveQuickTuningInheritedGpuWatts(mode, saved);
+        int? inheritedPCoreEpp = saved.ApplyCpuProcessorPolicy ? saved.CpuPCoreEpp : null;
+        int? inheritedECoreEpp = saved.ApplyCpuProcessorPolicy ? saved.CpuECoreEpp : null;
+        int? inheritedScheduling = saved.ApplyCpuProcessorPolicy ? saved.CpuSchedulingPolicy : null;
+        int? inheritedShortScheduling = saved.ApplyCpuProcessorPolicy ? saved.CpuShortSchedulingPolicy : null;
 
         int cpuBoost = applyCpuBoost
             ? (_quickTuningEdits.CpuBoostMode
@@ -165,6 +185,46 @@ public partial class MainViewModel
         if (gpuWatts is int rawGpu && GetQuickTuningGpuRange() is { } gpuRange)
             gpuWatts = PreySense.Gpu.GpuPowerCap.ClampRequestedWatts(rawGpu, gpuRange.Minimum, gpuRange.Maximum);
 
+        int? ResolveProcessorPolicyField(bool clearEdit, int? editValue, int? planValue, int? profileValue, int? inheritedValue)
+        {
+            if (!applyCpuProcessorPolicy)
+                return inheritedValue;
+            if (clearEdit)
+                return null;
+            if (editValue.HasValue)
+                return editValue;
+            if (originalMode && plan.ProcessorPolicy is { ApplyEnabled: true })
+                return planValue;
+            if (profileProcessorPolicy)
+                return profileValue;
+            return profileValue ?? inheritedValue;
+        }
+
+        int? cpuPCoreEpp = ResolveProcessorPolicyField(
+            _quickTuningEdits.ClearCpuPCoreEpp,
+            _quickTuningEdits.CpuPCoreEpp,
+            plan.ProcessorPolicy?.PCoreEpp,
+            activeProfile?.CpuPCoreEpp,
+            inheritedPCoreEpp);
+        int? cpuECoreEpp = ResolveProcessorPolicyField(
+            _quickTuningEdits.ClearCpuECoreEpp,
+            _quickTuningEdits.CpuECoreEpp,
+            plan.ProcessorPolicy?.ECoreEpp,
+            activeProfile?.CpuECoreEpp,
+            inheritedECoreEpp);
+        int? cpuSchedulingPolicy = ResolveProcessorPolicyField(
+            _quickTuningEdits.ClearCpuSchedulingPolicy,
+            _quickTuningEdits.CpuSchedulingPolicy,
+            plan.ProcessorPolicy?.SchedulingPolicy,
+            activeProfile?.CpuSchedulingPolicy,
+            inheritedScheduling);
+        int? cpuShortSchedulingPolicy = ResolveProcessorPolicyField(
+            _quickTuningEdits.ClearCpuShortSchedulingPolicy,
+            _quickTuningEdits.CpuShortSchedulingPolicy,
+            plan.ProcessorPolicy?.ShortSchedulingPolicy,
+            activeProfile?.CpuShortSchedulingPolicy,
+            inheritedShortScheduling);
+
         bool applyFanOverride = _quickTuningEdits.ApplyFanOverride ?? activeProfile?.ApplyFanOverride ?? false;
         FanControlMode fanMode;
         if (applyFanOverride)
@@ -188,7 +248,12 @@ public partial class MainViewModel
             ApplyGpuLimits: applyGpuLimits,
             GpuPowerLimitWatts: gpuWatts,
             ApplyFanOverride: applyFanOverride,
-            FanMode: fanMode);
+            FanMode: fanMode,
+            ApplyCpuProcessorPolicy: applyCpuProcessorPolicy,
+            CpuPCoreEpp: cpuPCoreEpp,
+            CpuECoreEpp: cpuECoreEpp,
+            CpuSchedulingPolicy: cpuSchedulingPolicy,
+            CpuShortSchedulingPolicy: cpuShortSchedulingPolicy);
     }
 
     internal Task<string?> ApplyQuickTuningAsync(long generation, QuickTuningChange change) =>
@@ -218,6 +283,11 @@ public partial class MainViewModel
                     int? overrideGpu = hadApplyGpuLimits ? current.GpuPowerLimitWatts : null;
                     bool hadApplyFanOverride = current.ApplyFanOverride;
                     FanControlMode? selectedFanMode = hadApplyFanOverride ? current.FanMode : null;
+                    bool hadApplyCpuProcessorPolicy = current.ApplyCpuProcessorPolicy;
+                    int? overridePCoreEpp = hadApplyCpuProcessorPolicy ? current.CpuPCoreEpp : null;
+                    int? overrideECoreEpp = hadApplyCpuProcessorPolicy ? current.CpuECoreEpp : null;
+                    int? overrideSchedulingPolicy = hadApplyCpuProcessorPolicy ? current.CpuSchedulingPolicy : null;
+                    int? overrideShortSchedulingPolicy = hadApplyCpuProcessorPolicy ? current.CpuShortSchedulingPolicy : null;
 
                     var readBoost = GameBoostPolicyReader ?? WindowsCpuBoostPolicy.Read;
                     var before = IsModeCpuBoostTuningEnabled(mode) ? await Task.Run(readBoost) : null;
@@ -226,6 +296,9 @@ public partial class MainViewModel
                         RecordQuickBoostWrite(before, await Task.Run(readBoost));
                     if (!switched)
                         return LocalizationService.Get("Could_not_switch_Acer_mode");
+
+                    if (GameModeSwitcher is not null && !hadApplyCpuProcessorPolicy)
+                        await ApplyCpuProcessorPolicyForModeAsync(mode);
 
                     // An EC mode switch reloads the mode's saved limits, boost, and fans.
                     // Non-overridden settings inherit the new mode's saved profile; active overrides stay active.
@@ -239,7 +312,16 @@ public partial class MainViewModel
                         ApplyGpuLimits: hadApplyGpuLimits,
                         GpuPowerLimitWatts: overrideGpu,
                         ApplyFanOverride: hadApplyFanOverride,
-                        FanMode: selectedFanMode);
+                        FanMode: selectedFanMode,
+                        ApplyCpuProcessorPolicy: hadApplyCpuProcessorPolicy,
+                        CpuPCoreEpp: overridePCoreEpp,
+                        ClearCpuPCoreEpp: hadApplyCpuProcessorPolicy && overridePCoreEpp is null,
+                        CpuECoreEpp: overrideECoreEpp,
+                        ClearCpuECoreEpp: hadApplyCpuProcessorPolicy && overrideECoreEpp is null,
+                        CpuSchedulingPolicy: overrideSchedulingPolicy,
+                        ClearCpuSchedulingPolicy: hadApplyCpuProcessorPolicy && overrideSchedulingPolicy is null,
+                        CpuShortSchedulingPolicy: overrideShortSchedulingPolicy,
+                        ClearCpuShortSchedulingPolicy: hadApplyCpuProcessorPolicy && overrideShortSchedulingPolicy is null);
 
                     if (!IsQuickTuningSessionCurrent(generation))
                         return LocalizationService.Get("Could_not_apply");
@@ -268,6 +350,25 @@ public partial class MainViewModel
                         {
                             ApplyCpuBoost = true,
                             CpuBoostMode = overrideBoost
+                        };
+                    }
+                    if (hadApplyCpuProcessorPolicy && change.ApplyCpuProcessorPolicy != false)
+                    {
+                        bool keepPCoreEpp = !change.ClearCpuPCoreEpp && !change.CpuPCoreEpp.HasValue;
+                        bool keepECoreEpp = !change.ClearCpuECoreEpp && !change.CpuECoreEpp.HasValue;
+                        bool keepScheduling = !change.ClearCpuSchedulingPolicy && !change.CpuSchedulingPolicy.HasValue;
+                        bool keepShortScheduling = !change.ClearCpuShortSchedulingPolicy && !change.CpuShortSchedulingPolicy.HasValue;
+                        change = change with
+                        {
+                            ApplyCpuProcessorPolicy = true,
+                            CpuPCoreEpp = keepPCoreEpp ? overridePCoreEpp : change.CpuPCoreEpp,
+                            ClearCpuPCoreEpp = keepPCoreEpp ? overridePCoreEpp is null : change.ClearCpuPCoreEpp,
+                            CpuECoreEpp = keepECoreEpp ? overrideECoreEpp : change.CpuECoreEpp,
+                            ClearCpuECoreEpp = keepECoreEpp ? overrideECoreEpp is null : change.ClearCpuECoreEpp,
+                            CpuSchedulingPolicy = keepScheduling ? overrideSchedulingPolicy : change.CpuSchedulingPolicy,
+                            ClearCpuSchedulingPolicy = keepScheduling ? overrideSchedulingPolicy is null : change.ClearCpuSchedulingPolicy,
+                            CpuShortSchedulingPolicy = keepShortScheduling ? overrideShortSchedulingPolicy : change.CpuShortSchedulingPolicy,
+                            ClearCpuShortSchedulingPolicy = keepShortScheduling ? overrideShortSchedulingPolicy is null : change.ClearCpuShortSchedulingPolicy
                         };
                     }
                 }
@@ -337,6 +438,27 @@ public partial class MainViewModel
                 if (change.FanMode is { } fan && !Enum.IsDefined(fan))
                     return LocalizationService.Get("Could_not_apply");
 
+                bool disablingProcessorPolicy = change.ApplyCpuProcessorPolicy == false;
+                bool hasProcessorPolicyFieldChange =
+                    change.CpuPCoreEpp.HasValue || change.ClearCpuPCoreEpp ||
+                    change.CpuECoreEpp.HasValue || change.ClearCpuECoreEpp ||
+                    change.CpuSchedulingPolicy.HasValue || change.ClearCpuSchedulingPolicy ||
+                    change.CpuShortSchedulingPolicy.HasValue || change.ClearCpuShortSchedulingPolicy;
+                bool applyingProcessorPolicy = !disablingProcessorPolicy &&
+                    (change.ApplyCpuProcessorPolicy == true || hasProcessorPolicyFieldChange);
+
+                int? targetPCoreEpp = change.ClearCpuPCoreEpp ? null : (change.CpuPCoreEpp ?? current.CpuPCoreEpp);
+                int? targetECoreEpp = change.ClearCpuECoreEpp ? null : (change.CpuECoreEpp ?? current.CpuECoreEpp);
+                int? targetSchedulingPolicy = change.ClearCpuSchedulingPolicy ? null : (change.CpuSchedulingPolicy ?? current.CpuSchedulingPolicy);
+                int? targetShortSchedulingPolicy = change.ClearCpuShortSchedulingPolicy ? null : (change.CpuShortSchedulingPolicy ?? current.CpuShortSchedulingPolicy);
+
+                if (applyingProcessorPolicy && (
+                    targetPCoreEpp is < 0 or > 100 ||
+                    targetECoreEpp is < 0 or > 100 ||
+                    targetSchedulingPolicy is < 0 or > 5 ||
+                    targetShortSchedulingPolicy is < 0 or > 5))
+                    return LocalizationService.Get("Could_not_apply");
+
                 bool writeCpu = disablingCpu || applyingCpu;
                 bool writeGpu = disablingGpu || applyingGpu;
                 if (writeCpu || writeGpu)
@@ -396,6 +518,64 @@ public partial class MainViewModel
                     _quickTuningEdits = _quickTuningEdits with { ApplyCpuBoost = false, CpuBoostMode = null };
                 }
 
+                if (applyingProcessorPolicy)
+                {
+                    if (!IsQuickTuningSessionCurrent(generation))
+                        return LocalizationService.Get("Could_not_apply");
+
+                    var policyRequest = new ProcessorPolicyRequest(
+                        ApplyEnabled: true,
+                        PCoreEpp: targetPCoreEpp,
+                        ECoreEpp: targetECoreEpp,
+                        SchedulingPolicy: targetSchedulingPolicy,
+                        ShortSchedulingPolicy: targetShortSchedulingPolicy);
+                    if ((ProcessorSchemeStore is not null || _hw is ProductionHardwareService) &&
+                        !await ApplyProcessorPolicyRequestAsync(policyRequest))
+                    {
+                        return string.IsNullOrEmpty(DiagnosticMessage)
+                            ? LocalizationService.Get("Could_not_apply")
+                            : DiagnosticMessage;
+                    }
+
+                    _quickTuningEdits = _quickTuningEdits with
+                    {
+                        ApplyCpuProcessorPolicy = true,
+                        CpuPCoreEpp = targetPCoreEpp,
+                        ClearCpuPCoreEpp = targetPCoreEpp is null,
+                        CpuECoreEpp = targetECoreEpp,
+                        ClearCpuECoreEpp = targetECoreEpp is null,
+                        CpuSchedulingPolicy = targetSchedulingPolicy,
+                        ClearCpuSchedulingPolicy = targetSchedulingPolicy is null,
+                        CpuShortSchedulingPolicy = targetShortSchedulingPolicy,
+                        ClearCpuShortSchedulingPolicy = targetShortSchedulingPolicy is null
+                    };
+                }
+                else if (disablingProcessorPolicy)
+                {
+                    if (!IsQuickTuningSessionCurrent(generation))
+                        return LocalizationService.Get("Could_not_apply");
+
+                    if (!await ApplyCpuProcessorPolicyForModeAsync(current.PowerMode))
+                    {
+                        return string.IsNullOrEmpty(DiagnosticMessage)
+                            ? LocalizationService.Get("Could_not_apply")
+                            : DiagnosticMessage;
+                    }
+
+                    _quickTuningEdits = _quickTuningEdits with
+                    {
+                        ApplyCpuProcessorPolicy = false,
+                        CpuPCoreEpp = null,
+                        ClearCpuPCoreEpp = false,
+                        CpuECoreEpp = null,
+                        ClearCpuECoreEpp = false,
+                        CpuSchedulingPolicy = null,
+                        ClearCpuSchedulingPolicy = false,
+                        CpuShortSchedulingPolicy = null,
+                        ClearCpuShortSchedulingPolicy = false
+                    };
+                }
+
                 if (change.ApplyFanOverride == false)
                 {
                     var prevEdits = _quickTuningEdits;
@@ -449,7 +629,9 @@ public partial class MainViewModel
             profile.PowerMode, profile.ApplyCpuBoost, profile.CpuBoostMode,
             profile.ApplyCpuLimits, profile.CpuPl1Watts, profile.CpuPl2Watts,
             profile.ApplyGpuLimits, profile.GpuPowerCapWatts,
-            profile.ApplyFanOverride, profile.FanMode);
+            profile.ApplyFanOverride, profile.FanMode,
+            profile.ApplyCpuProcessorPolicy, profile.CpuPCoreEpp, profile.CpuECoreEpp,
+            profile.CpuSchedulingPolicy, profile.CpuShortSchedulingPolicy);
     }
 
     internal Task<string?> SaveQuickTuningAsync(long generation, bool? profileEnabled = null) =>
@@ -494,6 +676,15 @@ public partial class MainViewModel
         edited.ApplyCpuBoost = current.ApplyCpuBoost;
         if (current.ApplyCpuBoost)
             edited.CpuBoostMode = current.CpuBoostMode;
+
+        edited.ApplyCpuProcessorPolicy = current.ApplyCpuProcessorPolicy;
+        if (current.ApplyCpuProcessorPolicy)
+        {
+            edited.CpuPCoreEpp = current.CpuPCoreEpp;
+            edited.CpuECoreEpp = current.CpuECoreEpp;
+            edited.CpuSchedulingPolicy = current.CpuSchedulingPolicy;
+            edited.CpuShortSchedulingPolicy = current.CpuShortSchedulingPolicy;
+        }
 
         edited.ApplyGpuLimits = current.ApplyGpuLimits;
         if (current.ApplyGpuLimits)

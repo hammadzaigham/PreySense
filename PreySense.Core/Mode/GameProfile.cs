@@ -25,6 +25,11 @@ public sealed class GameProfile
     public int? GpuPowerCapWatts { get; set; }
     public bool ApplyCpuBoost { get; set; }
     public int? CpuBoostMode { get; set; }
+    public bool ApplyCpuProcessorPolicy { get; set; }
+    public int? CpuPCoreEpp { get; set; }
+    public int? CpuECoreEpp { get; set; }
+    public int? CpuSchedulingPolicy { get; set; }
+    public int? CpuShortSchedulingPolicy { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString("D");
     public List<string> RuntimeExecutables { get; set; } = new();
     public string? LaunchTarget { get; set; }

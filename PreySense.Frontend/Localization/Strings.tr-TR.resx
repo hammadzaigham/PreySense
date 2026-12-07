@@ -1892,6 +1892,12 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Core_Preference" xml:space="preserve">
     <value>Çekirdek Tercihi</value>
   </data>
+  <data name="Core_Scheduling" xml:space="preserve">
+    <value>Çekirdek Zamanlaması</value>
+  </data>
+  <data name="Long_Thread_Core_Preference" xml:space="preserve">
+    <value>Uzun Süreli İş Parçacığı Tercihi</value>
+  </data>
   <data name="Short_Thread_Core_Preference" xml:space="preserve">
     <value>Kısa Süreli İş Parçacığı Tercihi</value>
   </data>

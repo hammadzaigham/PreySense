@@ -160,6 +160,7 @@ public static class Strings
     public static string Configure => Get(nameof(Configure));
     public static string CoolBoost => Get(nameof(CoolBoost));
     public static string Core_Preference => Get(nameof(Core_Preference));
+    public static string Core_Scheduling => Get(nameof(Core_Scheduling));
     public static string Could_not_apply => Get(nameof(Could_not_apply));
     public static string Could_not_apply_CPU_boost => Get(nameof(Could_not_apply_CPU_boost));
     public static string Could_not_launch_0 => Get(nameof(Could_not_launch_0));
@@ -397,6 +398,7 @@ public static class Strings
     public static string Lightning_Storm => Get(nameof(Lightning_Storm));
     public static string Logging => Get(nameof(Logging));
     public static string Logo => Get(nameof(Logo));
+    public static string Long_Thread_Core_Preference => Get(nameof(Long_Thread_Core_Preference));
     public static string Manual => Get(nameof(Manual));
     public static string Manufacturer_and_Model => Get(nameof(Manufacturer_and_Model));
     public static string Match_Application => Get(nameof(Match_Application));

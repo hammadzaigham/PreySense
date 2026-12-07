@@ -1892,6 +1892,12 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Core_Preference" xml:space="preserve">
     <value>Préférence de cœurs</value>
   </data>
+  <data name="Core_Scheduling" xml:space="preserve">
+    <value>Planification des cœurs</value>
+  </data>
+  <data name="Long_Thread_Core_Preference" xml:space="preserve">
+    <value>Préférence pour les threads de longue durée</value>
+  </data>
   <data name="Short_Thread_Core_Preference" xml:space="preserve">
     <value>Préférence pour les threads de courte durée</value>
   </data>

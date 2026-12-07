@@ -1888,6 +1888,12 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Core_Preference" xml:space="preserve">
     <value>Core Preference</value>
   </data>
+  <data name="Core_Scheduling" xml:space="preserve">
+    <value>Core Scheduling</value>
+  </data>
+  <data name="Long_Thread_Core_Preference" xml:space="preserve">
+    <value>Long-Running Thread Preference</value>
+  </data>
   <data name="Short_Thread_Core_Preference" xml:space="preserve">
     <value>Short-Running Thread Preference</value>
   </data>

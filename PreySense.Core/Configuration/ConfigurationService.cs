@@ -365,6 +365,14 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException(nameof(profile.TauSeconds));
             if (profile.CpuBoostMode is < 0 or > 6)
                 throw new ArgumentOutOfRangeException(nameof(profile.CpuBoostMode));
+            if (profile.CpuPCoreEpp is < 0 or > 100)
+                throw new ArgumentOutOfRangeException(nameof(profile.CpuPCoreEpp));
+            if (profile.CpuECoreEpp is < 0 or > 100)
+                throw new ArgumentOutOfRangeException(nameof(profile.CpuECoreEpp));
+            if (profile.CpuSchedulingPolicy is < 0 or > 5)
+                throw new ArgumentOutOfRangeException(nameof(profile.CpuSchedulingPolicy));
+            if (profile.CpuShortSchedulingPolicy is < 0 or > 5)
+                throw new ArgumentOutOfRangeException(nameof(profile.CpuShortSchedulingPolicy));
             if (profile.GpuPowerCapWatts is < 5 or > 999)
                 throw new ArgumentOutOfRangeException(nameof(profile.GpuPowerCapWatts));
         }

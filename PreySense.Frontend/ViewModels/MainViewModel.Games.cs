@@ -357,9 +357,16 @@ public partial class MainViewModel
                     return false;
                 try
                 {
-                    if (restoreMode is byte target && PeekPendingOrActiveMode() != target &&
-                        !await SwitchGameModeAsync(target, restoring: true))
-                        throw new InvalidOperationException("Could not restore the previous power mode.");
+                    if (restoreMode is byte target)
+                    {
+                        if (PeekPendingOrActiveMode() != target &&
+                            !await SwitchGameModeAsync(target, restoring: true))
+                            throw new InvalidOperationException("Could not restore the previous power mode.");
+                        if (!await ApplyCpuProcessorPolicyForModeAsync(target))
+                            throw new InvalidOperationException(string.IsNullOrEmpty(DiagnosticMessage)
+                                ? "Could not restore the previous CPU processor policy."
+                                : DiagnosticMessage);
+                    }
                 }
                 finally { ExitModeSwitchGate(); }
             }
@@ -424,7 +431,12 @@ public partial class MainViewModel
             // needs its original bytes restored before leaving that mode behind.
             bool cleaned = await RestoreActiveGameTuningAsync(
                 restore ?? ProfileManager.ResolveFallbackMode(GameRestoreMode(current), SupportedPowerModes, _currentPowerSource));
-            if (!hadTuning && restore is byte mode) cleaned &= await SwitchGameModeAsync(mode, restoring: true);
+            if (!hadTuning && restore is byte mode)
+            {
+                cleaned &= await SwitchGameModeAsync(mode, restoring: true);
+                if (cleaned)
+                    cleaned &= await ApplyCpuProcessorPolicyForModeAsync(mode);
+            }
             if (cleaned) { GameModeSession.End(current); GameModeStatus = ""; }
             return cleaned;
         }

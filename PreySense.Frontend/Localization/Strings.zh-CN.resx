@@ -1892,6 +1892,12 @@
   <data name="Core_Preference" xml:space="preserve">
     <value>核心偏好</value>
   </data>
+  <data name="Core_Scheduling" xml:space="preserve">
+    <value>核心调度</value>
+  </data>
+  <data name="Long_Thread_Core_Preference" xml:space="preserve">
+    <value>长时线程偏好</value>
+  </data>
   <data name="Short_Thread_Core_Preference" xml:space="preserve">
     <value>短时线程偏好</value>
   </data>

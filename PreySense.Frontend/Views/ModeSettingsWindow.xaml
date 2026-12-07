@@ -217,23 +217,24 @@
                                                       AutomationProperties.AutomationId="Tuning.CheckECoreEppUnmodified"/>
                                         </Grid>
 
-                                        <!-- Long-running Thread Scheduling Policy (hybrid only) -->
-                                        <controls:SettingDropdownRow x:Name="DropdownSchedulingPolicy"
-                                                                     Title="{loc:Translate Core_Preference}"
-                                                                     DropdownMinWidth="220"
-                                                                     InputAutomationId="Tuning.DropdownSchedulingPolicy"/>
+                                        <!-- Core Scheduling (hybrid only) -->
+                                        <StackPanel x:Name="SchedulingPanel">
+                                            <Separator Margin="0,6,0,6"/>
+                                            <TextBlock Text="{loc:Translate Core_Scheduling}"
+                                                       Style="{StaticResource OriginalSectionTitleStyle}"
+                                                       Margin="0,2,0,4"/>
+                                            <!-- Long-running Thread Scheduling Policy -->
+                                            <controls:SettingDropdownRow x:Name="DropdownSchedulingPolicy"
+                                                                         Title="{loc:Translate Long_Thread_Core_Preference}"
+                                                                         DropdownMinWidth="220"
+                                                                         InputAutomationId="Tuning.DropdownSchedulingPolicy"/>
 
-                                        <!-- Advanced Scheduling (hybrid only; collapsed by default) -->
-                                        <Expander x:Name="ExpanderAdvancedScheduling"
-                                                  Header="{loc:Translate Advanced_Scheduling}"
-                                                  IsExpanded="False"
-                                                  Margin="0,4,0,0"
-                                                  AutomationProperties.AutomationId="Tuning.ExpanderAdvancedScheduling">
+                                            <!-- Short-running Thread Scheduling Policy -->
                                             <controls:SettingDropdownRow x:Name="DropdownShortSchedulingPolicy"
                                                                          Title="{loc:Translate Short_Thread_Core_Preference}"
                                                                          DropdownMinWidth="220"
                                                                          InputAutomationId="Tuning.DropdownShortSchedulingPolicy"/>
-                                        </Expander>
+                                        </StackPanel>
 
                                         <!-- Intel EPO Conflict Warning Banner -->
                                         <Border x:Name="IntelEpoConflictBanner"

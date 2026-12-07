@@ -333,10 +333,8 @@ namespace PreySense.Frontend.Views
             UpdateProcessorPolicyTitles(isHybrid);
             if (ECoreEppPanel != null)
                 ECoreEppPanel.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
-            if (DropdownSchedulingPolicy != null)
-                DropdownSchedulingPolicy.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
-            if (ExpanderAdvancedScheduling != null)
-                ExpanderAdvancedScheduling.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
+            if (SchedulingPanel != null)
+                SchedulingPanel.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
 
             if (BorderGpuPowerLimit != null)
                 BorderGpuPowerLimit.Visibility = Visibility.Visible;

@@ -97,22 +97,53 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
         return false;
     }
 
-    public bool IsIntelEpoActive()
+    private static bool IsServiceRunning(string serviceName)
     {
-        if (!OperatingSystem.IsWindows())
-            return false;
-
         try
         {
-            using var service = new ServiceController("ipfsvc");
+            using var service = new ServiceController(serviceName);
             return service.Status == ServiceControllerStatus.Running;
         }
         catch (InvalidOperationException ex) when (ex.InnerException is Win32Exception error)
         {
             if (error.NativeErrorCode != ErrorServiceDoesNotExist)
-                AppLogger.Log($"Windows processor policy could not query ipfsvc (Win32 {error.NativeErrorCode}).");
+                AppLogger.Log($"Windows processor policy could not query {serviceName} (Win32 {error.NativeErrorCode}).");
             return false;
         }
+    }
+
+    private static bool HasDttEpoPolicyBinary()
+    {
+        try
+        {
+            string repo = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.System),
+                "DriverStore", "FileRepository");
+            if (!Directory.Exists(repo))
+                return false;
+
+            foreach (string dir in Directory.EnumerateDirectories(repo, "dtt_sw.inf_*"))
+            {
+                if (File.Exists(Path.Combine(dir, "DptfPolicyEnergyPerformanceOptimizer.dll")))
+                    return true;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+
+        return false;
+    }
+
+    public bool IsIntelEpoActive()
+    {
+        if (!OperatingSystem.IsWindows())
+            return false;
+
+        // ipfsvc (ipf_uf.exe) hosts the PowrProf writer, while Intel DTT EPO
+        // (DptfPolicyEnergyPerformanceOptimizer.dll / dptftcs) drives EPO policy.
+        return IsServiceRunning("ipfsvc") && (IsServiceRunning("dptftcs") || HasDttEpoPolicyBinary());
     }
 
     [DllImport("powrprof.dll")]

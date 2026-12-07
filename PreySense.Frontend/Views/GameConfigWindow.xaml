@@ -297,6 +297,92 @@
                                             </StackPanel>
                                         </StackPanel>
                                     </StackPanel>
+
+                                    <StackPanel x:Name="CpuProcessorPolicySection">
+                                        <Separator x:Name="CpuProcessorPolicySeparator"/>
+                                        <controls:SettingSwitchRow x:Name="CpuProcessorPolicySwitch" Title="{loc:Translate CPU_Frequency_And_Cores}"
+                                                                   Icon="{StaticResource Lucide.SlidersHorizontal}"
+                                                                   ToggleButton.Checked="CpuProcessorPolicySwitch_Changed"
+                                                                   ToggleButton.Unchecked="CpuProcessorPolicySwitch_Changed"
+                                                                   InputAutomationId="GameConfiguration.CpuProcessorPolicySwitch"/>
+                                        <StackPanel x:Name="CpuProcessorPolicyPanel" services:Motion.Reveal="True"
+                                                    Visibility="{Binding IsChecked, ElementName=CpuProcessorPolicySwitch, Converter={StaticResource BoolToVis}}">
+                                            <!-- P-Core EPP (or CPU EPP on non-hybrid) -->
+                                            <Grid x:Name="PCoreEppPanel">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <controls:SettingSliderRow x:Name="RowPCoreEpp" Grid.Column="0"
+                                                                           Title="{loc:Translate PCore_EPP}"
+                                                                           Minimum="0" Maximum="100"
+                                                                           SmallChange="1" LargeChange="5" TickFrequency="1"
+                                                                           IsSnapToTickEnabled="True" SliderSnapStep="5"
+                                                                           DraftValueChanged="PCoreEpp_DraftValueChanged"
+                                                                           ValueChanged="PCoreEpp_ValueChanged"
+                                                                           InputAutomationId="GameConfiguration.RowPCoreEpp"/>
+                                                <CheckBox x:Name="CheckPCoreEppUnmodified" Grid.Column="1"
+                                                          Content="{loc:Translate Policy_Unmodified}"
+                                                          VerticalAlignment="Top" Margin="10,4,0,0"
+                                                          Checked="PCoreEppUnmodified_Changed"
+                                                          Unchecked="PCoreEppUnmodified_Changed"
+                                                          AutomationProperties.AutomationId="GameConfiguration.CheckPCoreEppUnmodified"/>
+                                            </Grid>
+
+                                            <!-- E-Core EPP (hybrid only) -->
+                                            <Grid x:Name="ECoreEppPanel">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="Auto"/>
+                                                </Grid.ColumnDefinitions>
+                                                <controls:SettingSliderRow x:Name="RowECoreEpp" Grid.Column="0"
+                                                                           Title="{loc:Translate ECore_EPP}"
+                                                                           Minimum="0" Maximum="100"
+                                                                           SmallChange="1" LargeChange="5" TickFrequency="1"
+                                                                           IsSnapToTickEnabled="True" SliderSnapStep="5"
+                                                                           DraftValueChanged="ECoreEpp_DraftValueChanged"
+                                                                           ValueChanged="ECoreEpp_ValueChanged"
+                                                                           InputAutomationId="GameConfiguration.RowECoreEpp"/>
+                                                <CheckBox x:Name="CheckECoreEppUnmodified" Grid.Column="1"
+                                                          Content="{loc:Translate Policy_Unmodified}"
+                                                          VerticalAlignment="Top" Margin="10,4,0,0"
+                                                          Checked="ECoreEppUnmodified_Changed"
+                                                          Unchecked="ECoreEppUnmodified_Changed"
+                                                          AutomationProperties.AutomationId="GameConfiguration.CheckECoreEppUnmodified"/>
+                                            </Grid>
+
+                                            <!-- Core Scheduling (hybrid only) -->
+                                            <StackPanel x:Name="SchedulingPanel">
+                                                <Separator Margin="0,6,0,6"/>
+                                                <TextBlock Text="{loc:Translate Core_Scheduling}"
+                                                           Style="{StaticResource OriginalSectionTitleStyle}"
+                                                           Margin="0,2,0,4"/>
+                                                <controls:SettingDropdownRow x:Name="DropdownSchedulingPolicy"
+                                                                             Title="{loc:Translate Long_Thread_Core_Preference}"
+                                                                             DropdownMinWidth="220"
+                                                                             SelectionChanged="SchedulingPolicyDropdown_Changed"
+                                                                             InputAutomationId="GameConfiguration.DropdownSchedulingPolicy"/>
+
+                                                <controls:SettingDropdownRow x:Name="DropdownShortSchedulingPolicy"
+                                                                             Title="{loc:Translate Short_Thread_Core_Preference}"
+                                                                             DropdownMinWidth="220"
+                                                                             SelectionChanged="ShortSchedulingPolicyDropdown_Changed"
+                                                                             InputAutomationId="GameConfiguration.DropdownShortSchedulingPolicy"/>
+                                            </StackPanel>
+
+                                            <Border x:Name="IntelEpoConflictBanner"
+                                                    Visibility="Collapsed"
+                                                    Background="{DynamicResource WarningSurfaceBrush}"
+                                                    CornerRadius="6"
+                                                    Padding="10,7"
+                                                    Margin="0,8,0,0">
+                                                <TextBlock Text="{loc:Translate Intel_EPO_Conflict_Warning}"
+                                                           FontSize="{DynamicResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource WarningTextBrush}"
+                                                           TextWrapping="Wrap"/>
+                                            </Border>
+                                        </StackPanel>
+                                    </StackPanel>
                                 </StackPanel>
                             </Border>
 
