@@ -154,7 +154,7 @@ public partial class MainViewModel
         IntelEpoOverrideServiceOverride ?? (_intelEpoOverrideService ??= new IntelEpoOverrideService());
 
     public CpuTopologyInfo CpuTopology =>
-        CpuTopologyOverride ?? (_detectedCpuTopology ??= CpuEfficiencyTopology.Detect());
+        CpuTopologyOverride ?? LazyInitializer.EnsureInitialized(ref _detectedCpuTopology, CpuEfficiencyTopology.Detect);
 
     public bool IsHybridCpuTopology => CpuTopology.IsHybrid;
 
@@ -217,7 +217,14 @@ public partial class MainViewModel
         if (_hw is not ProductionHardwareService || ProcessorSchemeStore is not null)
             return baseline;
 
-        UpdateIntelEpoConflictState(IsIntelEpoConflictDetected, IsIntelEpoOverrideObserved, baseline.IntelEpoOverrideStatus);
+        if (_dispatcher is null || _dispatcher.CheckAccess())
+            UpdateIntelEpoConflictState(IsIntelEpoConflictDetected, IsIntelEpoOverrideObserved, baseline.IntelEpoOverrideStatus);
+        else
+            _ = _dispatcher.BeginInvoke(() =>
+            {
+                if (!_disposed)
+                    UpdateIntelEpoConflictState(IsIntelEpoConflictDetected, IsIntelEpoOverrideObserved, baseline.IntelEpoOverrideStatus);
+            });
         if (_detectedCpuTurboLimits is null && CpuDriverRuntime.InitializedBackend is { } backend)
             _detectedCpuTurboLimits = CpuTurboFrequencyLimits.Read(backend, topology.IsHybrid);
 
@@ -313,13 +320,14 @@ public partial class MainViewModel
 
     private async Task<bool> ApplyProcessorPolicyRequestAsync(ProcessorPolicyRequest request)
     {
-        var topology = CpuTopology;
         var store = ProcessorSchemeStore;
         ProcessorPolicyApplyResult result;
+        IntelEpoOverrideStatus epoStatus;
         try
         {
-            result = await Task.Run(() =>
+            (result, epoStatus) = await Task.Run(() =>
             {
+                var topology = CpuTopology;
                 lock (LazyInitializer.EnsureInitialized(ref _processorPolicySync))
                 {
                     var configStore = ResolveProcessorPolicyConfigStore();
@@ -334,7 +342,8 @@ public partial class MainViewModel
                     if (!ProcessorPolicySnapshotState.AreEqual(persistedState, nextState))
                         PersistProcessorPolicySnapshotState(configStore, nextState);
 
-                    return applyResult;
+                    var status = GetIntelEpoOverrideService().GetStatus();
+                    return (applyResult, status);
                 }
             });
         }
@@ -345,7 +354,6 @@ public partial class MainViewModel
             return false;
         }
 
-        var epoStatus = GetIntelEpoOverrideService().GetStatus();
         bool staleOverride = epoStatus is IntelEpoOverrideStatus.StaleDriverUpdated or IntelEpoOverrideStatus.ModifiedExternally;
         UpdateIntelEpoConflictState(
             result.IntelEpoConflictDetected || result.ObservedPolicyOverride || staleOverride,

@@ -310,13 +310,16 @@ namespace PreySense.Frontend.ViewModels
             }).Task.Unwrap();
         }
 
+        private bool _startupProcessorPolicyApplied;
+
         private async Task ApplyStartupCpuProcessorPolicyAfterSessionAsync(Task tuningStartupTask)
         {
             try
             {
                 await tuningStartupTask;
-                if (_disposed || (_hw is MockHardwareService && ProcessorSchemeStore is null))
+                if (_disposed || _startupProcessorPolicyApplied || (_hw is MockHardwareService && ProcessorSchemeStore is null))
                     return;
+                _startupProcessorPolicyApplied = true;
                 await ApplyCpuProcessorPolicyForModeAsync(ActivePowerMode);
             }
             catch (Exception ex)

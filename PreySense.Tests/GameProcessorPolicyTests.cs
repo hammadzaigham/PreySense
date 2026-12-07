@@ -929,10 +929,10 @@ public class GameProcessorPolicyTests
                 pCoreFreqRow.Value = pCoreFreqRow.Maximum;
                 Assert.AreEqual(LocalizationService.Get("Frequency_Unlimited"), pCoreFreqRow.ValueText);
                 Assert.AreNotEqual("0 MHz", pCoreFreqRow.ValueText);
-                Assert.IsTrue(pCoreFreqRow.CanReset);
+                Assert.IsFalse(pCoreFreqRow.CanReset);
 
                 schedDropdown.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(5);
-                Assert.IsTrue(schedDropdown.CanReset);
+                Assert.IsFalse(schedDropdown.CanReset);
                 schedDropdown.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(2);
                 Assert.IsNull(unchangedDraft.CpuSchedulingPolicy);
                 Assert.IsFalse(schedDropdown.CanReset);
@@ -946,13 +946,8 @@ public class GameProcessorPolicyTests
                 Assert.AreEqual(3600d, eCoreFreqRow.Value);
                 Assert.AreEqual(string.Empty, eCoreFreqRow.StateText);
 
-                // Clicking per-control Reset on P-core restores it to null (Balanced's 4200 MHz).
-                var pCoreResetBtn = (Button)pCoreFreqRow.FindName("BtnReset");
-                pCoreResetBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                Assert.AreEqual(4200d, pCoreFreqRow.Value);
+                // Per-control Reset icons are hidden (global Reset handles clearing); setting P-core to 4500 MHz and saving works.
                 Assert.IsFalse(pCoreFreqRow.CanReset);
-
-                // Re-override P-core to 4500 MHz and save.
                 pCoreFreqRow.Value = 4500;
                 eCoreFreqRow.Value = 3200;
                 window.CommitControlsToDraft();
@@ -1204,8 +1199,8 @@ public class GameProcessorPolicyTests
                 Assert.AreEqual(-1, schedDropdown.SelectedIndex);
                 Assert.Contains(LocalizationService.Get("Tuning_Mixed_Policies"), schedDropdown.StateText);
                 schedDropdown.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(5);
-                Assert.IsTrue(schedDropdown.CanReset);
-                ((Button)schedDropdown.FindName("BtnReset")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Assert.IsFalse(schedDropdown.CanReset);
+                schedDropdown.SelectedIndex = -1;
                 Assert.AreEqual(-1, schedDropdown.SelectedIndex);
                 Assert.IsFalse(pCoreFreq.CanReset);
                 Assert.IsFalse(pCoreEpp.CanReset);
@@ -1227,17 +1222,11 @@ public class GameProcessorPolicyTests
                 Assert.IsFalse(vm.ShowIntelEpoConflictWarning);
                 Assert.IsTrue(vm.CanRestoreIntelEpoOverride);
 
-                // Changing P-core freq to 4500 sets override and enables Reset; Reset returns to null (Unlimited).
+                // Changing P-core freq to 4500 sets override while keeping individual Reset icon hidden (global Reset handles reset).
                 pCoreFreq.Value = 4500;
-                Assert.IsTrue(pCoreFreq.CanReset);
-                Assert.AreEqual(string.Empty, pCoreFreq.StateText);
-                Assert.Contains(LocalizationService.Get("Frequency_Unlimited"), pCoreFreq.ResetToolTip);
-
-                var resetBtn = (Button)pCoreFreq.FindName("BtnReset");
-                resetBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                Assert.AreEqual(pCoreFreq.Maximum, pCoreFreq.Value);
-                Assert.AreEqual(LocalizationService.Get("Frequency_Unlimited"), pCoreFreq.ValueText);
                 Assert.IsFalse(pCoreFreq.CanReset);
+                Assert.AreEqual(string.Empty, pCoreFreq.StateText);
+                Assert.AreEqual("4500 MHz", pCoreFreq.ValueText);
             }
             finally
             {
