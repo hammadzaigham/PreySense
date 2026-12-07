@@ -303,7 +303,8 @@ public class GameProcessorPolicyTests
         Assert.AreEqual((4u, 4u), store.Get(BalancedScheme, ShortSchedulingGuid));
         Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
 
-        // Partial game override: set P-Core EPP and Long-Running Scheduling, leave E-Core EPP and Short-Running unmodified (null).
+        // Partial game override: set P-Core EPP and Long-Running Scheduling, leave E-Core EPP and Short-Running null.
+        // Because Turbo has ApplyCpuProcessorPolicy = true, null fields inherit from Turbo instead of wiping Turbo's settings.
         var partialGame = new GameProfile
         {
             DisplayName = "Partial Game",
@@ -320,6 +321,21 @@ public class GameProcessorPolicyTests
         try
         {
             Assert.AreEqual((10u, 10u), store.Get(BalancedScheme, EppClass1Guid));
+            Assert.AreEqual((65u, 65u), store.Get(BalancedScheme, EppClass0Guid));
+            Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, SchedulingGuid));
+            Assert.AreEqual((4u, 4u), store.Get(BalancedScheme, ShortSchedulingGuid));
+        }
+        finally
+        {
+            Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
+        }
+
+        // When the target mode has ApplyCpuProcessorPolicy = false, null fields stay Unmodified (untouched).
+        config.Tuning.Turbo.ApplyCpuProcessorPolicy = false;
+        Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(partialGame, new GameLaunchContext(3456, null, partialGame.ExecutablePath)));
+        try
+        {
+            Assert.AreEqual((10u, 10u), store.Get(BalancedScheme, EppClass1Guid));
             Assert.AreEqual((55u, 80u), store.Get(BalancedScheme, EppClass0Guid));
             Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, SchedulingGuid));
             Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, ShortSchedulingGuid));
@@ -327,6 +343,161 @@ public class GameProcessorPolicyTests
         finally
         {
             Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public async Task GameOverride_InheritsUnspecifiedFieldsFromTargetMode_AndRestoresUnderlyingModeOrBaselineOnExit(bool balancedHasProcessorPolicy)
+    {
+        var (vm, config, store, _) = CreateSessionVm();
+        store.Seed(BalancedScheme, EppClass1Guid, ac: 33, dc: 66);
+        store.Seed(BalancedScheme, EppClass0Guid, ac: 55, dc: 85);
+        store.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
+        store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
+
+        if (balancedHasProcessorPolicy)
+        {
+            config.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
+            config.Tuning.Balanced.CpuPCoreEpp = 45;
+            config.Tuning.Balanced.CpuECoreEpp = 70;
+            config.Tuning.Balanced.CpuSchedulingPolicy = 5;
+            config.Tuning.Balanced.CpuShortSchedulingPolicy = 1;
+            Assert.IsTrue(await vm.ApplyCpuProcessorPolicyForModeAsync(0x01));
+        }
+
+        config.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
+        config.Tuning.Turbo.CpuPCoreEpp = 20;
+        config.Tuning.Turbo.CpuECoreEpp = 60;
+        config.Tuning.Turbo.CpuSchedulingPolicy = 0;
+        config.Tuning.Turbo.CpuShortSchedulingPolicy = 4;
+
+        var game = new GameProfile
+        {
+            DisplayName = "Inherit Partial Game",
+            ExecutablePath = @"D:\Games\InheritPartial\game.exe",
+            PowerMode = 0x05,
+            ApplyCpuProcessorPolicy = true,
+            CpuPCoreEpp = 12,
+            CpuECoreEpp = null,
+            CpuSchedulingPolicy = 2,
+            CpuShortSchedulingPolicy = null
+        };
+
+        Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, null, game.ExecutablePath)));
+        Assert.AreEqual((12u, 12u), store.Get(BalancedScheme, EppClass1Guid));
+        Assert.AreEqual((60u, 60u), store.Get(BalancedScheme, EppClass0Guid));
+        Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, SchedulingGuid));
+        Assert.AreEqual((4u, 4u), store.Get(BalancedScheme, ShortSchedulingGuid));
+
+        Assert.IsTrue(await vm.EndExclusiveGameSessionAsync(), vm.GameModeStatus);
+        Assert.AreEqual((byte)0x01, vm.ActivePowerMode);
+
+        if (balancedHasProcessorPolicy)
+        {
+            Assert.AreEqual((45u, 45u), store.Get(BalancedScheme, EppClass1Guid));
+            Assert.AreEqual((70u, 70u), store.Get(BalancedScheme, EppClass0Guid));
+            Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, SchedulingGuid));
+            Assert.AreEqual((1u, 1u), store.Get(BalancedScheme, ShortSchedulingGuid));
+        }
+        else
+        {
+            Assert.AreEqual((33u, 66u), store.Get(BalancedScheme, EppClass1Guid));
+            Assert.AreEqual((55u, 85u), store.Get(BalancedScheme, EppClass0Guid));
+            Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, SchedulingGuid));
+            Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, ShortSchedulingGuid));
+            Assert.IsNull(config.Tuning.ProcessorPolicySnapshot);
+        }
+    }
+
+    [TestMethod]
+    public async Task GameProfile_AutomaticFiveVsUnmodifiedNull_SerializeAndBehaveDistinctly()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"preysense-game-sched-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string configPath = Path.Combine(tempDir, ConfigurationService.ConfigFileName);
+
+        try
+        {
+            using (var store1 = new ConfigurationService(configPath))
+            {
+                store1.Update(cfg =>
+                {
+                    cfg.Games.Profiles.Add(new GameProfile
+                    {
+                        Id = "g-auto",
+                        DisplayName = "Automatic Five",
+                        ExecutablePath = @"D:\Games\Auto\game.exe",
+                        PowerMode = 0x05,
+                        ApplyCpuProcessorPolicy = true,
+                        CpuSchedulingPolicy = 5,
+                        CpuShortSchedulingPolicy = null
+                    });
+                    cfg.Games.Profiles.Add(new GameProfile
+                    {
+                        Id = "g-unmod",
+                        DisplayName = "Unmodified Null",
+                        ExecutablePath = @"D:\Games\Unmod\game.exe",
+                        PowerMode = 0x05,
+                        ApplyCpuProcessorPolicy = true,
+                        CpuSchedulingPolicy = null,
+                        CpuShortSchedulingPolicy = 5
+                    });
+                });
+
+                string json = File.ReadAllText(configPath);
+                Assert.Contains("\"CpuSchedulingPolicy\": 5", json);
+                Assert.Contains("\"CpuShortSchedulingPolicy\": null", json);
+                Assert.Contains("\"CpuSchedulingPolicy\": null", json);
+                Assert.Contains("\"CpuShortSchedulingPolicy\": 5", json);
+            }
+
+            using var store2 = new ConfigurationService(configPath);
+            var profiles = store2.GetCurrent().Games.Profiles;
+            var autoGame = profiles.Single(p => p.Id == "g-auto");
+            var unmodGame = profiles.Single(p => p.Id == "g-unmod");
+
+            Assert.AreEqual(5, autoGame.CpuSchedulingPolicy);
+            Assert.IsNull(autoGame.CpuShortSchedulingPolicy);
+            Assert.IsNull(unmodGame.CpuSchedulingPolicy);
+            Assert.AreEqual(5, unmodGame.CpuShortSchedulingPolicy);
+
+            var (vm, config, store, _) = CreateSessionVm();
+            store.Seed(BalancedScheme, SchedulingGuid, ac: 2, dc: 4);
+            store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 1, dc: 3);
+
+            // 1) With Turbo policy disabled, Automatic (5) writes 5 while Unmodified (null) leaves Windows untouched.
+            config.Tuning.Turbo.ApplyCpuProcessorPolicy = false;
+            Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(autoGame, new GameLaunchContext(1111, null, autoGame.ExecutablePath)));
+            Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, SchedulingGuid));
+            Assert.AreEqual((1u, 3u), store.Get(BalancedScheme, ShortSchedulingGuid));
+            Assert.IsFalse(store.Writes.Any(w => w.Setting == ShortSchedulingGuid));
+            Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
+            Assert.AreEqual((2u, 4u), store.Get(BalancedScheme, SchedulingGuid));
+            Assert.AreEqual((1u, 3u), store.Get(BalancedScheme, ShortSchedulingGuid));
+
+            // 2) With Turbo policy enabled (Scheduling = 2), Automatic (5) overrides Turbo while null inherits Turbo.
+            config.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
+            config.Tuning.Turbo.CpuSchedulingPolicy = 2;
+            config.Tuning.Turbo.CpuShortSchedulingPolicy = 4;
+
+            Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(autoGame, new GameLaunchContext(2222, null, autoGame.ExecutablePath)));
+            Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, SchedulingGuid));
+            Assert.AreEqual((4u, 4u), store.Get(BalancedScheme, ShortSchedulingGuid));
+            Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
+
+            Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(unmodGame, new GameLaunchContext(3333, null, unmodGame.ExecutablePath)));
+            Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, SchedulingGuid));
+            Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, ShortSchedulingGuid));
+            Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
+            Assert.AreEqual((2u, 4u), store.Get(BalancedScheme, SchedulingGuid));
+            Assert.AreEqual((1u, 3u), store.Get(BalancedScheme, ShortSchedulingGuid));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
         }
     }
 

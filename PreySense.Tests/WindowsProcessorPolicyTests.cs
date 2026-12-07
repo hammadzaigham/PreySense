@@ -30,6 +30,7 @@ public class WindowsProcessorPolicyTests
     private static readonly Guid CoreParkingMaxCoresGuid = new("ea062031-0e34-4ff1-9b6d-eb1059334028");
 
     private static readonly Guid BalancedScheme = new("381b4222-f694-41f0-9685-ff5bb260df2e");
+    private static readonly Guid HighPerformanceScheme = new("8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c");
 
     private static CpuTopologyInfo SingleClassTopology() =>
         new(
@@ -505,6 +506,123 @@ public class WindowsProcessorPolicyTests
     }
 
     [TestMethod]
+    public void PowrProfSchemeStore_IsIntelEpoActive_RequiresBothServices_BalancedPersonality_AndNonZeroAcPolicy()
+    {
+        var topology = HybridTwoClassTopology();
+        Guid customBalancedScheme = Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        Guid customHighPerfScheme = Guid.Parse("11111111-2222-3333-4444-555555555555");
+
+        // 1) Framework/service presence alone (ipfsvc running, dptftcs stopped) must NOT flag EPO active.
+        var backingBalanced = new FakePowerSchemeStore(BalancedScheme);
+        backingBalanced.SeedAllStandardSettings(BalancedScheme, ac: 50, dc: 75);
+        var onlyIpfSvc = new PowrProfSchemeStore(backingBalanced, name => name == "ipfsvc");
+        Assert.IsFalse(onlyIpfSvc.IsIntelEpoActive());
+
+        ProcessorPolicySnapshot? snapshot = null;
+        var onlyIpfResult = WindowsProcessorPolicy.Apply(
+            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreEpp: 25),
+            topology, onlyIpfSvc, ref snapshot);
+        Assert.IsTrue(onlyIpfResult.Success);
+        Assert.IsFalse(onlyIpfResult.IntelEpoConflictDetected);
+
+        var onlyDptftcs = new PowrProfSchemeStore(backingBalanced, name => name == "dptftcs");
+        Assert.IsFalse(onlyDptftcs.IsIntelEpoActive());
+
+        // 2) Both services running on High Performance or non-Balanced personality must NOT flag EPO active.
+        var highPerfBacking = new FakePowerSchemeStore(HighPerformanceScheme, personality: HighPerformanceScheme);
+        highPerfBacking.SeedAllStandardSettings(HighPerformanceScheme, ac: 50, dc: 75);
+        var highPerfStore = new PowrProfSchemeStore(highPerfBacking, _ => true);
+        Assert.IsFalse(highPerfStore.IsIntelEpoActive());
+
+        var customHighPerfBacking = new FakePowerSchemeStore(customHighPerfScheme, personality: HighPerformanceScheme);
+        customHighPerfBacking.SeedAllStandardSettings(customHighPerfScheme, ac: 50, dc: 75);
+        Assert.IsFalse(new PowrProfSchemeStore(customHighPerfBacking, _ => true).IsIntelEpoActive());
+
+        // 3) Both services running on Balanced, but all frequency/EPP AC values are 0 or absent -> not actively enforced.
+        var zeroBalancedBacking = new FakePowerSchemeStore(BalancedScheme);
+        zeroBalancedBacking.Seed(BalancedScheme, MaxFrequencyGuid, ac: 0, dc: 0);
+        zeroBalancedBacking.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 0, dc: 0);
+        zeroBalancedBacking.Seed(BalancedScheme, EppGuid, ac: 0, dc: 60);
+        zeroBalancedBacking.Seed(BalancedScheme, EppClass1Guid, ac: 0, dc: 60);
+        Assert.IsFalse(new PowrProfSchemeStore(zeroBalancedBacking, _ => true).IsIntelEpoActive());
+
+        // 4) Both services running on Balanced (or custom Balanced-personality scheme) with non-zero AC frequency or EPP -> active.
+        var freqOnlyBacking = new FakePowerSchemeStore(BalancedScheme);
+        freqOnlyBacking.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 3800, dc: 0);
+        var freqOnlyStore = new PowrProfSchemeStore(freqOnlyBacking, _ => true);
+        Assert.IsTrue(freqOnlyStore.IsIntelEpoActive());
+
+        var customBalancedBacking = new FakePowerSchemeStore(customBalancedScheme, personality: BalancedScheme);
+        customBalancedBacking.Seed(customBalancedScheme, EppClass1Guid, ac: 33, dc: 0);
+        var customBalancedStore = new PowrProfSchemeStore(customBalancedBacking, _ => true);
+        Assert.IsTrue(customBalancedStore.IsIntelEpoActive());
+
+        ProcessorPolicySnapshot? epoSnapshot = null;
+        var epoApply = WindowsProcessorPolicy.Apply(
+            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreEpp: 15),
+            topology, customBalancedStore, ref epoSnapshot);
+        Assert.IsTrue(epoApply.Success);
+        Assert.IsTrue(epoApply.IntelEpoConflictDetected);
+    }
+
+    [TestMethod]
+    public async Task SchedulingPolicy_AutomaticFiveVsUnmodifiedNull_SerializeAndApplyRestoreDistinctly()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"preysense-sched-auto-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string configPath = Path.Combine(tempDir, ConfigurationService.ConfigFileName);
+
+        try
+        {
+            var topology = HybridTwoClassTopology();
+            var schemeStore = new FakePowerSchemeStore(BalancedScheme);
+            schemeStore.Seed(BalancedScheme, SchedulingGuid, ac: 2, dc: 4);
+            schemeStore.Seed(BalancedScheme, ShortSchedulingGuid, ac: 1, dc: 3);
+
+            using (var store1 = new ConfigurationService(configPath))
+            {
+                store1.Update(cfg =>
+                {
+                    cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
+                    cfg.Tuning.Turbo.CpuSchedulingPolicy = 5;       // Automatic
+                    cfg.Tuning.Turbo.CpuShortSchedulingPolicy = null; // Unmodified
+                });
+
+                string json = File.ReadAllText(configPath);
+                Assert.Contains("\"CpuSchedulingPolicy\": 5", json);
+                Assert.Contains("\"CpuShortSchedulingPolicy\": null", json);
+
+                var vm1 = CreateProcessorPolicyViewModel(store1, schemeStore, topology);
+                Assert.IsTrue(await vm1.ApplyCpuProcessorPolicyForModeAsync(0x05));
+
+                Assert.AreEqual((5u, 5u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                Assert.AreEqual((1u, 3u), schemeStore.Get(BalancedScheme, ShortSchedulingGuid));
+                Assert.IsFalse(schemeStore.Writes.Any(w => w.Setting == ShortSchedulingGuid));
+            }
+
+            using (var store2 = new ConfigurationService(configPath))
+            {
+                var loaded = store2.GetCurrent().Tuning.Turbo;
+                Assert.AreEqual(5, loaded.CpuSchedulingPolicy);
+                Assert.IsNull(loaded.CpuShortSchedulingPolicy);
+
+                store2.Update(cfg => cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = false);
+                var vm2 = CreateProcessorPolicyViewModel(store2, schemeStore, topology);
+                Assert.IsTrue(await vm2.ApplyCpuProcessorPolicyForModeAsync(0x05));
+
+                Assert.AreEqual((2u, 4u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                Assert.AreEqual((1u, 3u), schemeStore.Get(BalancedScheme, ShortSchedulingGuid));
+                Assert.IsNull(store2.GetCurrent().Tuning.ProcessorPolicySnapshot);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestMethod]
     public void ConfigurationService_ModeTuningProcessorPolicyFields_RoundTripValidValues()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"preysense-procpol-{Guid.NewGuid():N}");
@@ -971,12 +1089,14 @@ public class WindowsProcessorPolicyTests
     {
         private readonly Guid? _activeScheme;
         private readonly Guid? _overlayScheme;
+        private readonly Guid? _personality;
         private readonly Dictionary<(Guid Scheme, Guid Setting), (uint Ac, uint Dc)> _values = new();
 
-        public FakePowerSchemeStore(Guid? activeScheme, Guid? overlayScheme = null)
+        public FakePowerSchemeStore(Guid? activeScheme, Guid? overlayScheme = null, Guid? personality = null)
         {
             _activeScheme = activeScheme;
             _overlayScheme = overlayScheme;
+            _personality = personality;
         }
 
         public bool IntelEpoActive { get; set; }
@@ -1041,6 +1161,12 @@ public class WindowsProcessorPolicyTests
         {
             ApplyActiveSchemeCount++;
             return !FailActiveSchemeRefresh && _activeScheme == scheme;
+        }
+
+        public bool TryGetSchemePersonality(Guid scheme, out Guid personality)
+        {
+            personality = _personality ?? scheme;
+            return _activeScheme.HasValue;
         }
 
         public bool IsIntelEpoActive() => IntelEpoActive;

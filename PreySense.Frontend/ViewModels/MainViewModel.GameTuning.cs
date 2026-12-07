@@ -60,8 +60,28 @@ public partial class MainViewModel
         if (restoreCpu && (pl1 is < 5 or > 1000 || pl2 is < 5 or > 1000 || tau is < 0 or > 449))
         { status = LocalizationService.Get("The_saved_CPU_profile_cannot_be_restored"); return false; }
         ProcessorPolicyRequest? processorPolicy = game.ApplyCpuProcessorPolicy
-            ? BuildProcessorPolicyRequest(game)
+            ? BuildProcessorPolicyRequest(game, saved)
             : null;
+        if (processorPolicy is
+            {
+                PCoreMaxFrequencyMhz: < 0 or > 10000
+            } || processorPolicy is
+            {
+                ECoreMaxFrequencyMhz: < 0 or > 10000
+            } || processorPolicy is
+            {
+                PCoreEpp: < 0 or > 100
+            } || processorPolicy is
+            {
+                ECoreEpp: < 0 or > 100
+            } || processorPolicy is
+            {
+                SchedulingPolicy: < 0 or > 5
+            } || processorPolicy is
+            {
+                ShortSchedulingPolicy: < 0 or > 5
+            })
+        { status = LocalizationService.Get("Could_not_apply"); return false; }
         plan = new(new(game.PowerMode, game.CpuPl1Watts ?? 0, game.CpuPl2Watts ?? 0, game.TauSeconds ?? 0,
                 ApplyCpuLimits: applyCpu,
                 GpuPowerCapWatts: gpuCap, ManageGpuPowerCap: true, AllowGpuWake: gpuCap.HasValue),
@@ -73,13 +93,18 @@ public partial class MainViewModel
         return true;
     }
 
-    internal static ProcessorPolicyRequest BuildProcessorPolicyRequest(GameProfile game) =>
-        new(
+    internal static ProcessorPolicyRequest BuildProcessorPolicyRequest(GameProfile game, ModeTuningConfig? modeProfile = null)
+    {
+        bool inheritMode = modeProfile is { ApplyCpuProcessorPolicy: true };
+        return new(
             ApplyEnabled: game.ApplyCpuProcessorPolicy,
-            PCoreEpp: game.CpuPCoreEpp,
-            ECoreEpp: game.CpuECoreEpp,
-            SchedulingPolicy: game.CpuSchedulingPolicy,
-            ShortSchedulingPolicy: game.CpuShortSchedulingPolicy);
+            PCoreMaxFrequencyMhz: inheritMode ? modeProfile!.CpuPCoreMaxFrequencyMhz : null,
+            ECoreMaxFrequencyMhz: inheritMode ? modeProfile!.CpuECoreMaxFrequencyMhz : null,
+            PCoreEpp: game.CpuPCoreEpp ?? (inheritMode ? modeProfile!.CpuPCoreEpp : null),
+            ECoreEpp: game.CpuECoreEpp ?? (inheritMode ? modeProfile!.CpuECoreEpp : null),
+            SchedulingPolicy: game.CpuSchedulingPolicy ?? (inheritMode ? modeProfile!.CpuSchedulingPolicy : null),
+            ShortSchedulingPolicy: game.CpuShortSchedulingPolicy ?? (inheritMode ? modeProfile!.CpuShortSchedulingPolicy : null));
+    }
 
     private async Task<bool> ApplyGameProcessorPolicyAsync(GameTuningPlan plan, byte mode)
     {
@@ -92,7 +117,7 @@ public partial class MainViewModel
         }
 
         if (GameModeSwitcher is not null)
-            await ApplyCpuProcessorPolicyForModeAsync(mode);
+            return await ApplyCpuProcessorPolicyForModeAsync(mode);
         return true;
     }
 

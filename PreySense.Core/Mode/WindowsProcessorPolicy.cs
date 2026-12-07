@@ -14,16 +14,41 @@ public interface IPowerSchemeStore
     bool TryReadAcDc(Guid scheme, Guid setting, out uint ac, out uint dc);
     bool TryWriteAcDc(Guid scheme, Guid setting, uint ac, uint dc);
     bool TryApplyActiveScheme(Guid scheme);
+    bool TryGetSchemePersonality(Guid scheme, out Guid personality)
+    {
+        personality = scheme;
+        return true;
+    }
     bool IsIntelEpoActive();
 }
 
 public sealed class PowrProfSchemeStore : IPowerSchemeStore
 {
     private static readonly Guid ProcessorSubgroup = new("54533251-82be-4824-96c1-47b60b740d00");
+    private static readonly Guid BalancedScheme = new("381b4222-f694-41f0-9685-ff5bb260df2e");
+    private static readonly Guid NoSubgroup = new("fea3413e-7e05-4911-9a71-700331f1c294");
+    private static readonly Guid PowerSchemePersonality = new("245d8541-3943-4422-b025-13a784f679b7");
     private const int ErrorServiceDoesNotExist = 1060;
+
+    private readonly IPowerSchemeStore? _schemeStore;
+    private readonly Func<string, bool> _isServiceRunning;
+
+    public PowrProfSchemeStore()
+        : this(null, null)
+    {
+    }
+
+    internal PowrProfSchemeStore(IPowerSchemeStore? schemeStore, Func<string, bool>? isServiceRunning = null)
+    {
+        _schemeStore = schemeStore;
+        _isServiceRunning = isServiceRunning ?? IsServiceRunning;
+    }
 
     public bool TryGetActiveScheme(out Guid scheme)
     {
+        if (_schemeStore is not null)
+            return _schemeStore.TryGetActiveScheme(out scheme);
+
         scheme = Guid.Empty;
         if (!OperatingSystem.IsWindows())
             return false;
@@ -45,6 +70,9 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
 
     public bool TryGetEffectiveOverlayScheme(out Guid scheme)
     {
+        if (_schemeStore is not null)
+            return _schemeStore.TryGetEffectiveOverlayScheme(out scheme);
+
         scheme = Guid.Empty;
         if (!OperatingSystem.IsWindows())
             return false;
@@ -62,6 +90,9 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
 
     public bool TryReadAcDc(Guid scheme, Guid setting, out uint ac, out uint dc)
     {
+        if (_schemeStore is not null)
+            return _schemeStore.TryReadAcDc(scheme, setting, out ac, out dc);
+
         ac = dc = 0;
         if (!OperatingSystem.IsWindows())
             return false;
@@ -72,6 +103,9 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
 
     public bool TryWriteAcDc(Guid scheme, Guid setting, uint ac, uint dc)
     {
+        if (_schemeStore is not null)
+            return _schemeStore.TryWriteAcDc(scheme, setting, ac, dc);
+
         if (!OperatingSystem.IsWindows())
             return false;
 
@@ -86,6 +120,9 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
 
     public bool TryApplyActiveScheme(Guid scheme)
     {
+        if (_schemeStore is not null)
+            return _schemeStore.TryApplyActiveScheme(scheme);
+
         if (!OperatingSystem.IsWindows())
             return false;
 
@@ -95,6 +132,30 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
 
         AppLogger.Log($"Windows processor policy could not refresh the active scheme (Win32 {error}).");
         return false;
+    }
+
+    public bool TryGetSchemePersonality(Guid scheme, out Guid personality)
+    {
+        if (_schemeStore is not null)
+            return _schemeStore.TryGetSchemePersonality(scheme, out personality);
+
+        personality = Guid.Empty;
+        if (!OperatingSystem.IsWindows())
+            return false;
+        if (scheme == BalancedScheme)
+        {
+            personality = BalancedScheme;
+            return true;
+        }
+
+        byte[] buffer = new byte[16];
+        uint size = (uint)buffer.Length;
+        uint error = PowerReadACValue(0, in scheme, in NoSubgroup, in PowerSchemePersonality, out _, buffer, ref size);
+        if (error != 0 || size != 16)
+            return false;
+
+        personality = new Guid(buffer);
+        return true;
     }
 
     private static bool IsServiceRunning(string serviceName)
@@ -112,39 +173,32 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
         }
     }
 
-    private static bool HasDttEpoPolicyBinary()
-    {
-        try
-        {
-            string repo = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.System),
-                "DriverStore", "FileRepository");
-            if (!Directory.Exists(repo))
-                return false;
-
-            foreach (string dir in Directory.EnumerateDirectories(repo, "dtt_sw.inf_*"))
-            {
-                if (File.Exists(Path.Combine(dir, "DptfPolicyEnergyPerformanceOptimizer.dll")))
-                    return true;
-            }
-        }
-        catch
-        {
-            return false;
-        }
-
-        return false;
-    }
-
     public bool IsIntelEpoActive()
     {
-        if (!OperatingSystem.IsWindows())
+        if (_schemeStore is null && !OperatingSystem.IsWindows())
             return false;
 
-        // ipfsvc (ipf_uf.exe) hosts the PowrProf writer, while Intel DTT EPO
-        // (DptfPolicyEnergyPerformanceOptimizer.dll / dptftcs) drives EPO policy.
-        return IsServiceRunning("ipfsvc") && (IsServiceRunning("dptftcs") || HasDttEpoPolicyBinary());
+        // ipfsvc (ipf_uf.exe) hosts the PowrProf writer and dptftcs drives Intel DTT EPO.
+        // EPO only applies to Balanced-personality schemes and enforces non-zero AC frequency/EPP settings.
+        if (!_isServiceRunning("ipfsvc") || !_isServiceRunning("dptftcs"))
+            return false;
+
+        if (!TryGetActiveScheme(out Guid activeScheme))
+            return false;
+
+        bool isBalanced = activeScheme == BalancedScheme
+            || (TryGetSchemePersonality(activeScheme, out Guid personality) && personality == BalancedScheme);
+        if (!isBalanced)
+            return false;
+
+        return HasNonZeroAcSetting(activeScheme, WindowsProcessorPolicy.MaxFrequency)
+            || HasNonZeroAcSetting(activeScheme, WindowsProcessorPolicy.MaxFrequencyClass1)
+            || HasNonZeroAcSetting(activeScheme, WindowsProcessorPolicy.Epp)
+            || HasNonZeroAcSetting(activeScheme, WindowsProcessorPolicy.EppClass1);
     }
+
+    private bool HasNonZeroAcSetting(Guid scheme, Guid setting) =>
+        TryReadAcDc(scheme, setting, out uint ac, out _) && ac > 0;
 
     [DllImport("powrprof.dll")]
     private static extern uint PowerGetActiveScheme(nint rootKey, out nint scheme);
@@ -157,6 +211,16 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
 
     [DllImport("powrprof.dll")]
     private static extern uint PowerGetActualOverlayScheme(out Guid scheme);
+
+    [DllImport("powrprof.dll")]
+    private static extern uint PowerReadACValue(
+        nint rootKey,
+        in Guid scheme,
+        in Guid subgroup,
+        in Guid setting,
+        out uint type,
+        [Out] byte[] buffer,
+        ref uint bufferSize);
 
     [DllImport("powrprof.dll")]
     private static extern uint PowerReadACValueIndex(nint rootKey, in Guid scheme, in Guid subgroup, in Guid setting, out uint value);
@@ -276,10 +340,10 @@ public sealed record ProcessorPolicyApplyResult(
 
 public static class WindowsProcessorPolicy
 {
-    private static readonly Guid MaxFrequency = new("75b0ae3f-bce0-45a7-8c89-c9611c25e100");
-    private static readonly Guid MaxFrequencyClass1 = new("75b0ae3f-bce0-45a7-8c89-c9611c25e101");
-    private static readonly Guid Epp = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6863");
-    private static readonly Guid EppClass1 = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6864");
+    internal static readonly Guid MaxFrequency = new("75b0ae3f-bce0-45a7-8c89-c9611c25e100");
+    internal static readonly Guid MaxFrequencyClass1 = new("75b0ae3f-bce0-45a7-8c89-c9611c25e101");
+    internal static readonly Guid Epp = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6863");
+    internal static readonly Guid EppClass1 = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6864");
     private static readonly Guid Scheduling = new("93b8b6dc-0698-4d1c-9ee4-0644e900c85d");
     private static readonly Guid ShortScheduling = new("bae08b81-2d5e-4688-ad6a-13243356654b");
     private static readonly IPowerSchemeStore DefaultStore = new PowrProfSchemeStore();
