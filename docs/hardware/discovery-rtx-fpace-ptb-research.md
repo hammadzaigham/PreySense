@@ -53,3 +53,42 @@ Source: `PreySense-HardwareReport-20261206-231334-314.zip`, collector 1.3.3, UTC
 - The live fans snapshot reports CPU 51°C, GPU 39°C, and 0/0 RPM via WMI. The existing ITE direct path still fails: 1367/FFFF raw IDs, no table, WMI GetGamingFanTable status 1. Do not treat 1367 as a verified EC identity or reuse ITE register writes. A firmware image was found but no EC payload is present in the ZIP.
 - Host bridge 8086:B002 rev 0F remains physically unverified. The current IntelMchbarLayouts catalog already contains B002 and uses the documented MCHBAR address mask; CpuPowerLimitController already reads +59A0/+59A4. No additional allowlist or offset change is justified by this report.
 - Next evidence: compare two distinct OEM performance modes (Quiet and Turbo) with factory settings, AC connected and Auto fans. Export current PreySense Hardware Diagnostics for MSR/MMIO PL1/PL2 plus the existing Probe v1.3.3 CPU JSON for the raw ERAM bytes and stable WMI mode. Restore Balanced afterward. This tests candidate endianness and actual MCHBAR readback without custom power/fan writes. No repeat Balanced collection or new Probe build is needed. Full native fan control still requires an identified EC transport and firmware/table evidence.
+
+## PH16-71 Probe v1.3.3 live + ZGRB-E EC 1.06 disassembly follow-up (issue #106)
+
+Source: `PreySense-HardwareReport-20261207-191908-089.zip` (Probe v1.3.3 with `PreySenseDriver` `Running`, read-only capture; BIOS V1.16, EC 1.06, `Discovery_RTX`, `i9-13900HX`, RTX 4080).
+
+### 1. Live `0x0800` factory match, cooling-group selector, and WMI mode mapping
+
+- Live EC2I probe (`fans.json` -> `liveEcXram`) reported `chipId="0x5570"`, `xram054E="0x31"`, `xram0554Fanm=0`, `slot=5`, `wmiModeBefore=wmiModeAfter=stableWmiMode="0x01"` (Balanced), `tableCoherent=true`, `ACTP=0x09`, `0x05DE=8064`, `EUBC=0x00`, and `raw0800Hex` (132 bytes).
+- Live `raw0800Hex` bytes `0..119` match `BIOS_1.16_ec_0.bin` ROM slot `5` (`0x1017C + 5 * 120 = 0x103D4`, `DiscoveryFanReference.RomTables[4]`) byte-for-byte, followed by 12 trailing zero bytes (`120..131`).
+- Offline verification confirms all 20 ROM slots (`0..19` at `0x1017C..0x10ADB`, 16 unique tables) in `DiscoveryFanReference.cs` match `BIOS_1.16_ec_0.bin` with 0 mismatches, and are identical in `BIOS_1.15_ec_0.bin`.
+- EC 8051 disassembly (`0x10ADD` / `0x11030`, `0x21896` / `0x21CE3`):
+  - Group selector: `group = XRAM[0x054E] & 0x03` (`0..3`); `fanm = XRAM[0x0554] & 0x0F` (clamped `>= 10` to `4`); `slot = group * 5 + fanm` (clamped `>= 20` to `0`), stored at `XRAM[0x016F]`, copying 120 bytes from Bank 2 `0x817C + slot * 120` into `XRAM[0x0800..0x0877]`.
+  - Mode mapping: `0x0554` values `0..4` map to `0x074F` OEM mode values `3 (Balanced)`, `2 (Quiet)`, `4 (Performance)`, `5 (Turbo)`, `1 (Eco)`, confirming WMI-to-`FANM` mapping `0x01->0, 0x00->1, 0x04->2, 0x05->3, 0x06->4` (`DiscoveryFanReference.SlotForMode`).
+  - `DiscoveryFanReference` and `DiscoveryFirmwareFanController` now enforce `XRAM[0x054E] & 0x03 == slot / 5` on snapshot readback and before each XRAM table write.
+
+### 2. Coupled stage progression, independent RPM targets, OEM Max, and incompatible mechanisms
+
+- Stage state machine (`0x10C35..0x10E58`, Bank 4 `0x20C10`): CPU and GPU hysteresis traverse a **single shared thermal stage** `XRAM[0x0555]` (`0..11`, clamped at `0x0B`), copied to `XRAM[0x054F]`, while each stage row specifies **independent big-endian CPU/GPU RPM targets** at `+6..7` and `+8..9`. Stage 11 is reachable on modes whose lower stages leave `CpuRise`/`GpuRise < 127` (e.g. Performance slots `2, 7, 12, 17`).
+- OEM Max (`0x10FAD`, `0x20D8B`): checks `XRAM[0x0563] & 0x10` and drives PWM registers `0x1808`/`0x1807 = 0xFF` directly rather than reading Stage 11 RPM targets.
+- ROM table reload on mode change/init: `0x121FC` (`LCALL 0x8B24`), `0x12243` (`LCALL 0x8B24`), `0x0AF16` (`LCALL 0x6C92`) restore ROM factory bytes when switching WMI modes.
+- Direct EC Boost (`0x0549`/`0x054A`/`0x0AF0`): 0 references to `0x054A` or `0x0AF0`, and only 1 unrelated reference to `0x0549` (`0x0AA2E -> 0x0220`). Direct EC Boost remains incompatible.
+- Native write/restoration gate: Probe v1.3.3 was read-only; live fan table write, zero-RPM physical response, and restoration have **not** been executed on hardware, so `NativeFanTableLayout.Discovery` preserves `NativeRestorationCapability.Unverified`.
+
+### 3. Discovery ACTP and EUBC firmware analysis
+
+- `DSDT_0.bin` maps `ERAM` at `0xFE708500` (`0x100` bytes; `ACTP` at `+0x6D` = `0xFE70856D`), `ERM4` at `0xFE708400`, and `EUBC` at `0xFE708B00` (`ERAM + 0x600`).
+- `BIOS_1.16_ec_0.bin`:
+  - Boot init `0x09DB5` seeds `ACTP (0x056D) = 0x09` and shadow `0x0361 = 0x09`.
+  - Watcher `0x20077` polls `XRAM[0x056D] != XRAM[0x0361]` and invokes `0x6AB2` (`0x0EEF4`).
+  - Charger staging (`0x16E67..0x16ECF`, `0x15C71`): when `XRAM[0x1604].0 == 1 && XRAM[0x0540].0 == 1`, indexes Bank 2 BE `u16` table `0x8168` (file `0x10168`, 10 entries `[1408, 2048, 3072, 896, 1024, 6848, 640, 4480, 5632, 8064]` for `ACTP 0x00..0x09` immediately preceding the fan tables at `0x1017C`) and writes LE `u16` to `XRAM[0x05DE..0x05DF]`: `0x07 -> 4480` (180 W), `0x08 -> 5632` (230 W), `0x09 -> 8064` (330 W), matching live capture `ACTP=0x09, 0x05DE=8064`.
+  - Boot policy `0x16ED7` and platform PECI writers (`0x22206`/`0x22249`) branch on `ACTP == 0x09` (`0x014A = 330 W` vs `0x00E6 = 230 W` at `XRAM[0x012E..0x012F]`).
+- Because live ACTP switching/restoration on `Discovery_RTX` has not been physically tested (and `0x8168` only defines indices `0..9`), ACTP writes remain disabled on `Predator PH16-71`.
+
+### 4. PL1/PL2 tuning, ERM4 factory calibration, and automatic application (`i9-13900HX`)
+
+- Host bridge `PCI\VEN_8086&DEV_A702&SUBSYS_166C1025&REV_01` is already allowlisted in `IntelMchbarLayouts` (`Bits42To17`), matching `PreySenseDriverBackend.TryReadMchbar`.
+- Live `ERM4` (`0xFE708400`, `erm4Coherent=true`) carries the `"Predator"` signature and all 5 valid mode records (`Tau = 56 s`): Quiet `55/157 W`, Balanced `85/157 W`, Performance `95/157 W`, Turbo `140/157 W`, Eco `20/25 W`, with static baseline `140/157 W` (`8C 38 9D` at `+0x99..+0x9B`). Live idle `ERAM +0x14/+0x16` (`eramPl1Pl2Hex="07-D0-07-D0"`) reads `0x07D0` (`250.0 W` BE).
+- `DriverFactoryCalibration` captures all 5 profiles directly from `ERM4` without switching modes. `MainViewModel.ApplySavedDriverTuning` and `CpuPowerLimitController.ExecuteCombinedTransaction` switch Acer WMI mode first, confirm mode readback, and then write + verify both MSR `0x610` (honoring static floor) and MCHBAR `0x59A0`/`0x59A4` with coordinated rollback. Physical MSR/MMIO apply/restore on user hardware has not yet been run in this issue.
+

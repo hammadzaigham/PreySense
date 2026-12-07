@@ -258,7 +258,7 @@ public partial class MainViewModel
             : resolved.VariantSource switch
             {
                 FanVariantSource.DirectEcXramSelector =>
-                    $"Variant {resolved.VariantBit} (direct EC XRAM 0x054E bit 0{(string.IsNullOrWhiteSpace(resolved.VariantDetail) ? "" : $"; {resolved.VariantDetail}")})",
+                    $"Variant {resolved.VariantBit} (direct EC XRAM 0x054E {(resolved.IsDiscovery ? "bits 1:0" : "bit 0")}{(string.IsNullOrWhiteSpace(resolved.VariantDetail) ? "" : $"; {resolved.VariantDetail}")})",
                 FanVariantSource.InferredFromMeasuredMaxRpm =>
                     $"Variant {resolved.VariantBit} (inferred from measured Max RPM)",
                 _ => $"Variant {resolved.VariantBit} (assumed; unmeasured)"

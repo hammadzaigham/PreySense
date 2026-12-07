@@ -3,7 +3,7 @@
   "generated_utc": "2026-12-04T19:35:00Z",
   "scope": "Batch hardware qualification inventory across 22 Acer Predator and Nitro models (2023-2026 primary + 2019-2021 legacy Predator baselines)",
   "summary_counts": {
-    "retail_models_investigated": 22,
+    "retail_models_investigated": 23,
     "unique_ec_images_acquired": 11,
     "protected_sfx_packages_blocked": 4,
     "decoded_ec_architectures": 3,
@@ -126,24 +126,24 @@
     {
       "model": "Predator PHN16-72",
       "family": "Predator",
-      "board_id": "Compal JH63T / JH83T",
-      "bios_version": "V1.20 (Acer SFX extracted)",
-      "ec_version": "Unversioned string (JH63T)",
+      "board_id": "EQE_RTX (SMBIOS) / Compal JH63T / JH83T (EC)",
+      "bios_version": "V1.20 (live capture #117 + Acer SFX extracted)",
+      "ec_version": "1.15 (EnE-NMND---- / KaFAN_HEADJH63T; XRAM 0xF750 selects JH63T/JH83T)",
       "ec_architecture": "Compal-8051 ($_IFLASH_EC_IMG_ 163840 B)",
       "ec_sha256": "b2c8068152176da9a2947435802116debf03419749b31e6b2a35dca6bdf33c9d",
-      "eram_base": "Compal 8051 XRAM (0xF63C / 0x102D / 0x1427)",
-      "erm4_base": "Absent (non-Quanta)",
-      "fan_table_layout": "Compal 8051 thermal tables (monotonic temp steps @ 0x5EB5; FAN_HEADJH63T @ 0xF088)",
-      "cooling_groups_and_selectors": "Compal board IDs JH63T / JH83T @ 0x4000",
-      "direct_ec_boost": "incompatible (Compal 8051; no Quanta 0x0549/0x054A/0x0564)",
-      "software_fan_control": "WMI fallback only",
-      "firmware_fan_control": "Unverified (Compal EC)",
-      "telemetry_registers": "WMI GetGamingSysInfo",
+      "eram_base": "ACPI PECM/ECMM/ECCD SystemMemory 0xFE0B0800 (len 0x1000) -> EC XRAM 0xF400..0xFFFF (C1FR +0x13, G1FR +0x15, OPMS +0x2C, CPUF +0x37, GPUF +0x3A, FTBL +0x5C, ECMM_AB +0xAB, ECCD +0x582)",
+      "erm4_base": "Absent (non-Quanta; Super I/O 0x2E/0x2F and 0x4E/0x4F return 0x0000)",
+      "fan_table_layout": "Immutable EC ROM-only thermal curves (MOVC A, @A+DPTR): 4x 100-byte duty tables @ 0x5E94/0x5EF8 (0xF750==0x08) & 0x5F5C/0x5FC0 (default), 2x 12-pair tables @ 0x6024/0x603C, 4x 6-byte limit tables @ 0x6054..0x606B; FTBL (0xF45C / 0xFE0B085C) has 0 DPTR references in EC 1.15 (GetGamingFanTable returns 0x0)",
+      "cooling_groups_and_selectors": "Compal board IDs JH63T / JH83T @ 0x4000; XRAM 0xF750 (== 0x08 vs default) selects ROM duty curve pair; OPMS (0xF42C) indexes ROM thermal limits",
+      "direct_ec_boost": "incompatible (Compal/ENE 8051; no Quanta 0x0549/0x054A/0x0564)",
+      "software_fan_control": "WMI Auto / Max only (deprecated WMI simulated curves not restored; native XRAM RPM curves absent)",
+      "firmware_fan_control": "Unsupported / gated (ROM-only curves via MOVC; unwired FTBL 0xF45C; CoolBoost APGeAction 0x7/0x207 returns 0xE1)",
+      "telemetry_registers": "WMI GetGamingSysInfo + ACPI PECM/ECMM RPMs (C1FR 0xFE0B0813, G1FR 0xFE0B0815)",
       "actp_status": "unverified",
-      "charging_gpu_display_lighting": "WMI / ACPI",
-      "qualification_status": "wmi_only_incompatible_quanta",
+      "charging_gpu_display_lighting": "WMI / ACPI / HID VID_6243&PID_0001 (4-zone RGB + lightbar)",
+      "qualification_status": "wmi_auto_max_only_rom_curves",
       "blockers": [
-        "Non-Quanta Compal 8051 EC architecture; requires Compal-specific live probe and DSDT capture"
+        "Thermal fan curves reside exclusively in immutable EC ROM (MOVC A, @A+DPTR) with no writable native XRAM RPM table and unwired FTBL (0xF45C); native Firmware/Software Custom RPM curves cannot be safely enabled"
       ]
     },
     {
@@ -172,24 +172,25 @@
     {
       "model": "Predator PH16-71",
       "family": "Predator",
-      "board_id": "Unknown",
+      "board_id": "Discovery_RTX",
       "bios_version": "V1.16",
-      "ec_version": "Unextracted",
-      "ec_architecture": "Unknown (protected Insyde SFX wrapper BIOS_116.exe)",
-      "ec_sha256": null,
-      "eram_base": "Unverified",
-      "erm4_base": "Unverified",
-      "fan_table_layout": "Unverified",
-      "cooling_groups_and_selectors": "Unverified",
-      "direct_ec_boost": "unverified",
-      "software_fan_control": "WMI fallback only",
-      "firmware_fan_control": "Unverified",
-      "telemetry_registers": "WMI GetGamingSysInfo",
-      "actp_status": "unverified",
-      "charging_gpu_display_lighting": "Unverified",
-      "qualification_status": "blocked_protected_sfx",
+      "ec_version": "1.06 (ZGRB-E)",
+      "ec_architecture": "Quanta ITE IT5570",
+      "ec_sha256": "44307d9ddeb65198487c3bb931a6986d9107d3589f4518b277d55d961df03961",
+      "eram_base": "0xFE708500",
+      "erm4_base": "0xFE708400 (verified 5-mode calibration; static baseline 140/157 W)",
+      "fan_table_layout": "12x10 coupled stage (0x0555 -> 0x054F), independent big-endian CPU/GPU RPM words; 20 ROM slots @ 0x1017C; live slot 5 verified at 0x0800..0x0877 (+12 trailing zero bytes)",
+      "cooling_groups_and_selectors": "4 groups via XRAM[0x054E] & 0x03 (live 0x31 -> group 1); FANM via XRAM[0x0554] (0x01->0, 0x00->1, 0x04->2, 0x05->3, 0x06->4); slot at XRAM[0x016F]",
+      "direct_ec_boost": "incompatible (no 0x054A/0x0AF0; OEM Max uses XRAM[0x0563].4 -> 0xFF PWM)",
+      "software_fan_control": "Native 0x0800 table qualified on factory readback (live write/zero-RPM/restore unexecuted)",
+      "firmware_fan_control": "Firmware 12-stage native table implemented (`NativeRestorationCapability.Unverified` pending physical write test)",
+      "telemetry_registers": "ERAM 0xFE708500 + DSDT EUBC 0xFE708B00 + EC2I 0x5570",
+      "actp_status": "read_only_raw_0xFE70856D (live 0x09 / 0x05DE=8064 via ZGRB-E 0x8168[0..9]; live ACTP write/restore untested)",
+      "charging_gpu_display_lighting": "330W barrel adapter + EUBC 0xFE708B00 + Chicony 04F2:0117 Predator HID key (04 81 FF / 04 00 00)",
+      "qualification_status": "native_readback_qualified",
       "blockers": [
-        "Protected Insyde SFX executable wrapper; requires unencrypted capsule or live probe"
+        "Physical native fan table write, zero-RPM response, and restoration not yet run on live hardware",
+        "Physical ACTP write/restore switching and live MSR/MCHBAR 8086:A702 custom apply/restore not yet run"
       ]
     },
     {
@@ -466,6 +467,31 @@
       "qualification_status": "actp_static_wmi_fans",
       "blockers": [
         "No offline EC capsule acquired; live ACTP and fan-table validation pending"
+      ]
+    },
+    {
+      "model": "Predator PHN16S-I51",
+      "family": "Predator",
+      "board_id": "FPACE_PTB",
+      "bios_version": "V1.04 (Panther Lake Core Ultra 7 356H, 8086:B002 rev 0F)",
+      "ec_version": "1.02",
+      "ec_architecture": "Unverified (ERAM MMIO 0xFE800500 / ECIO 0x62/0x66/0x68/0x6A/0x6C/0x6E; non-ITE SIO 0x2E/0x2F=0x1367)",
+      "ec_sha256": null,
+      "eram_base": "0xFE800500",
+      "erm4_base": "0xFE800400",
+      "fan_table_layout": "Unavailable (WMI GetGamingFanTable(0x1) status=1; no EC2I chip; no EC payload extracted from BIOS_V1.04.fd)",
+      "cooling_groups_and_selectors": "Unverified",
+      "direct_ec_boost": "unverified (ERAM +0x49 is ERCT; native fan writes gated)",
+      "software_fan_control": "WMI Boost (Auto / Max / Custom via AcerGamingFunction)",
+      "firmware_fan_control": "Unsupported / Gated",
+      "telemetry_registers": "CTMP 0x0558, GTMP 0x0559, CPUF 0x055C, GPUF 0x056A, VGAF 0x054E.4, UMAS 0x054E.6, EUBC 0xFE800B00 (Barrel); MCHBAR 8086:B002 MMIO +0x59A0/+0x59A4 verified (Quiet 40/80 W, Turbo 70/80 W via DSDT _Q30 -> ERM4); ERAM +0x14..+0x17 (30-02-80-02) & +0xA4 (0x7807) guarded OutOfRange",
+      "actp_status": "read_only_raw (0xFE80056D=0x08; writes gated)",
+      "charging_gpu_display_lighting": "EUBC Barrel adapter; RTX 5070 vBIOS 98.06.5d.00.2c (ERM4 GPU 70/85/100/115 W); DDS/MUX WMI; 1025174B + ENEK5130",
+      "qualification_status": "b002_mmio_and_erm4_verified_wmi_fans",
+      "blockers": [
+        "No uncompressed EC payload extracted from BIOS_V1.04.fd",
+        "No ITE EC2I chip (0x2E/0x2F=0x1367, 0x4E/0x4F=0xFFFF) and WMI GetGamingFanTable returns status 1",
+        "ERAM +0x14..+0x17 (30-02-80-02) invariant across Quiet/Balanced/Turbo; runtime byte order unproven"
       ]
     },
     {

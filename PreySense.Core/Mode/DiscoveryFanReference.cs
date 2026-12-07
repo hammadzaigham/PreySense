@@ -11,12 +11,16 @@ public static class DiscoveryFanReference
     public const int TableSizeBytes = RecordSize * StageCount;
     public const int SnapshotSizeBytes = 132;
     public const ushort TableBaseAddress = 0x0800;
+    public const ushort VariantSelectorAddress = 0x054E;
+    public const byte VariantSelectorMask = 0x03;
     public const ushort FanmAddress = 0x0554;
     public const ushort LoadedSlotAddress = 0x016F;
     public const ushort StageAddress = 0x0555;
     public const int MaxCpuRpm = 5900;
     public const int MaxGpuRpm = 6100;
     public const ushort ExpectedChipId = 0x5570;
+
+    public static int DecodeCoolingGroup(byte selector) => selector & VariantSelectorMask;
 
     public static bool IsModel(string? value) =>
         value?.Trim() is { } model &&
@@ -63,6 +67,10 @@ public static class DiscoveryFanReference
             snapshot.Length != SnapshotSizeBytes) return false;
         return snapshot[..TableSizeBytes].SequenceEqual(GetRawSlot(loadedSlot));
     }
+
+    public static bool MatchesFactory(byte mode, byte fanm, byte loadedSlot, byte variantSelector, ReadOnlySpan<byte> snapshot) =>
+        DecodeCoolingGroup(variantSelector) == loadedSlot / 5 &&
+        MatchesFactory(mode, fanm, loadedSlot, snapshot);
 
     public static bool TryCompile(IReadOnlyList<NativeEcStageConfig>? stages,
         out byte[] bytes, out string? error)

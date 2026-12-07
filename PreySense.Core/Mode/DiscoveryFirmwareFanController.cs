@@ -22,6 +22,8 @@ public sealed class DiscoveryFirmwareFanController
             {
                 var device = backend();
                 return device is { IsInitialized: true } && DiscoveryFanReference.Matches(identity()) &&
+                    device.TryReadIteEcXramByte(DiscoveryFanReference.VariantSelectorAddress, out byte selector, out _) &&
+                    DiscoveryFanReference.DecodeCoolingGroup(selector) == expected.Slot / 5 &&
                     device.TryReadIteEcXramByte(DiscoveryFanReference.FanmAddress, out byte fanm, out _) && fanm == expected.Fanm &&
                     device.TryReadIteEcXramByte(DiscoveryFanReference.LoadedSlotAddress, out byte slot, out _) && slot == expected.Slot &&
                     device.TryWriteIteEcXramBytes(address, [value], out _, requiredChipId: DiscoveryFanReference.ExpectedChipId);
@@ -166,10 +168,13 @@ public sealed class DiscoveryFirmwareFanController
         {
             fanmValue = slotValue = stageValue = 0;
             return getMode(out modeValue) &&
+                backend.TryReadIteEcXramByte(DiscoveryFanReference.VariantSelectorAddress, out byte selectorValue, out _) &&
                 backend.TryReadIteEcXramByte(DiscoveryFanReference.FanmAddress, out fanmValue, out _) &&
                 backend.TryReadIteEcXramByte(DiscoveryFanReference.LoadedSlotAddress, out slotValue, out _) &&
                 backend.TryReadIteEcXramByte(DiscoveryFanReference.StageAddress, out stageValue, out _) &&
-                slotValue < 20 && slotValue % 5 == fanmValue &&
+                slotValue < 20 &&
+                DiscoveryFanReference.DecodeCoolingGroup(selectorValue) == slotValue / 5 &&
+                slotValue % 5 == fanmValue &&
                 DiscoveryFanReference.SlotForMode(modeValue) == fanmValue && stageValue < DiscoveryFanReference.StageCount;
         }
     }

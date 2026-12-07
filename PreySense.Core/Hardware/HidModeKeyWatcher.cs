@@ -38,7 +38,8 @@ namespace PreySense
             Mode = 1,
             BrightnessDown = 2,
             BrightnessUp = 3,
-            Dashboard = 4
+            Dashboard = 4,
+            DashboardRelease = 5
         }
 
         public enum HidReportSource
@@ -63,6 +64,9 @@ namespace PreySense
             private long? _keyboardReleaseAwaitingHidMs;
             private bool _hidPaired;
             private bool _hidAlreadyActivated;
+            private long? _hidDownMs;
+            private bool _hidUsedInCombo;
+            private bool _hidHandledByKeyboard;
 
             public static DashboardActivationDeduplicator Shared { get; } = new(DefaultWindowMs);
 
@@ -78,6 +82,11 @@ namespace PreySense
                     _keyboardDownMs = nowMs;
                     _hidAlreadyActivated = WithinWindow(_unpairedHidMs, nowMs);
                     _hidPaired = _hidAlreadyActivated;
+                    if (IsActiveHold(_hidDownMs, nowMs))
+                    {
+                        _hidHandledByKeyboard = true;
+                        _hidPaired = true;
+                    }
                     _unpairedHidMs = null;
                     _keyboardReleaseAwaitingHidMs = null;
                 }
@@ -101,11 +110,97 @@ namespace PreySense
                     _keyboardDownMs = null;
             }
 
+            public bool HidPressed(long nowMs)
+            {
+                lock (_gate)
+                {
+                    if (IsActiveHold(_hidDownMs, nowMs))
+                        return false;
+
+                    _hidDownMs = nowMs;
+                    _hidUsedInCombo = false;
+                    if (IsActiveHold(_keyboardDownMs, nowMs))
+                    {
+                        _hidPaired = true;
+                        _hidHandledByKeyboard = true;
+                    }
+                    else
+                    {
+                        _hidHandledByKeyboard = false;
+                    }
+                    return true;
+                }
+            }
+
+            public bool IsHidPressed(long nowMs)
+            {
+                lock (_gate)
+                {
+                    if (IsActiveHold(_hidDownMs, nowMs))
+                        return true;
+                    _hidDownMs = null;
+                    _hidUsedInCombo = false;
+                    _hidHandledByKeyboard = false;
+                    return false;
+                }
+            }
+
+            public void MarkHidUsedInCombo(long nowMs)
+            {
+                lock (_gate)
+                {
+                    if (IsActiveHold(_hidDownMs, nowMs))
+                        _hidUsedInCombo = true;
+                }
+            }
+
+            public bool HidReleased(long nowMs)
+            {
+                lock (_gate)
+                {
+                    if (_hidDownMs is null)
+                        return false;
+
+                    bool tap = IsActiveHold(_hidDownMs, nowMs) && !_hidUsedInCombo && !_hidHandledByKeyboard;
+                    _hidDownMs = null;
+                    _hidUsedInCombo = false;
+                    _hidHandledByKeyboard = false;
+
+                    if (!tap)
+                        return false;
+
+                    if (IsActiveHold(_keyboardDownMs, nowMs))
+                    {
+                        _hidPaired = true;
+                        return false;
+                    }
+                    _keyboardDownMs = null;
+                    if (WithinWindow(_keyboardReleaseAwaitingHidMs, nowMs))
+                    {
+                        _keyboardReleaseAwaitingHidMs = null;
+                        return false;
+                    }
+                    _keyboardReleaseAwaitingHidMs = null;
+                    _unpairedHidMs = nowMs;
+                    return true;
+                }
+            }
+
+            public void CancelHidPress()
+            {
+                lock (_gate)
+                {
+                    _hidDownMs = null;
+                    _hidUsedInCombo = false;
+                    _hidHandledByKeyboard = false;
+                }
+            }
+
             public bool TryActivateHid(long nowMs)
             {
                 lock (_gate)
                 {
-                    if (_keyboardDownMs is long down && nowMs >= down && nowMs - down <= KeyboardHoldTimeoutMs)
+                    if (IsActiveHold(_keyboardDownMs, nowMs))
                     {
                         // The keyboard release can distinguish a tap from a chord.
                         _hidPaired = true;
@@ -122,6 +217,9 @@ namespace PreySense
                     return true;
                 }
             }
+
+            private static bool IsActiveHold(long? timestamp, long nowMs) =>
+                timestamp is long down && nowMs >= down && nowMs - down <= KeyboardHoldTimeoutMs;
 
             private bool WithinWindow(long? timestamp, long nowMs) =>
                 timestamp is long then && nowMs >= then && nowMs - then < _windowMs;
@@ -373,14 +471,20 @@ namespace PreySense
                     return HotkeyKind.BrightnessUp;
             }
 
-            // NitroSense HID collection (UsagePage 0x0088, Usage 0x0001, non-Chicony-Mode):
+            // NitroSense HID collection (UsagePage 0x0088, Usage 0x0001, non-Chicony):
             // Press-only discrete report with bytes 1-2 = 81 FF opens/toggles Dashboard.
             if (source == HidReportSource.NitroSpecialKey && length >= 3 && payload == 0x81 && buffer[2] == 0xFF)
                 return HotkeyKind.Dashboard;
 
-            // PHN16-71 Chicony 0x0088 special-key collection: PREDATOR Mode key sends 04 81 FF
-            if (vendorKey && payload == 0x81)
-                return HotkeyKind.Mode;
+            // PH16-71 / PH18-71 Chicony 0x0088 special-key collection (VID 0x04F2, PID 0x0117/0x011A/0x0119):
+            // PredatorSense key sends 04 81 FF on press and 04 00 00 on release (shared with Fn+F11/F12/F10/Esc release).
+            if (source == HidReportSource.ChiconyModeKey)
+            {
+                if (vendorKey && payload == 0x81)
+                    return HotkeyKind.Dashboard;
+                if (id == 0x04 && length >= 3 && payload == 0x00 && buffer[2] == 0x00)
+                    return HotkeyKind.DashboardRelease;
+            }
             // PHN16-73 / PHN16S: report ID 0x04, payload 0x85 0xFF
             if (id == 0x04 && payload == 0x85)
                 return HotkeyKind.Mode;
@@ -442,6 +546,8 @@ namespace PreySense
             }
             finally
             {
+                if (source == HidReportSource.ChiconyModeKey)
+                    _dashboardDeduplicator.CancelHidPress();
                 lock (_pathsLock)
                 {
                     _activePaths.Remove(path);
@@ -528,21 +634,34 @@ namespace PreySense
 
             if (kind == HotkeyKind.Dashboard)
             {
-                lock (_debounceLock)
+                if (source == HidReportSource.ChiconyModeKey)
                 {
-                    if (_lastDashboardTimestamp != 0 && nowMs >= _lastDashboardTimestamp && nowMs - _lastDashboardTimestamp < 80)
+                    if (!_dashboardDeduplicator.HidPressed(nowMs))
                         return false;
-                    _lastDashboardTimestamp = nowMs;
+                    AppLogger.Debug(() => $"TurboKey: Chicony Predator HID press report {ToHex(buffer, length)} ({ShortCollection(path)}).");
+                    return true;
                 }
+
+                if (!TryAcceptDashboardDebounce(nowMs))
+                    return false;
                 if (!_dashboardDeduplicator.TryActivateHid(nowMs))
                 {
                     AppLogger.Debug(() => $"TurboKey: NitroSense HID Dashboard report {ToHex(buffer, length)} deduplicated against KeyboardHook.");
                     return false;
                 }
                 AppLogger.Debug(() => $"TurboKey: NitroSense HID Dashboard report {ToHex(buffer, length)} ({ShortCollection(path)}).");
-                try { _onDashboardKeyPressed?.Invoke(); }
-                catch (Exception ex) { AppLogger.Error($"TurboKey: Dashboard callback failed: {ex.Message}"); }
-                InvokeDashboardHandlers();
+                DispatchDashboardActivation();
+                return true;
+            }
+
+            if (kind == HotkeyKind.DashboardRelease)
+            {
+                if (!_dashboardDeduplicator.HidReleased(nowMs))
+                    return false;
+                if (!TryAcceptDashboardDebounce(nowMs))
+                    return false;
+                AppLogger.Debug(() => $"TurboKey: Chicony Predator HID tap release {ToHex(buffer, length)} ({ShortCollection(path)}) -> Dashboard.");
+                DispatchDashboardActivation();
                 return true;
             }
 
@@ -567,6 +686,24 @@ namespace PreySense
             }
 
             return false;
+        }
+
+        private bool TryAcceptDashboardDebounce(long nowMs)
+        {
+            lock (_debounceLock)
+            {
+                if (_lastDashboardTimestamp != 0 && nowMs >= _lastDashboardTimestamp && nowMs - _lastDashboardTimestamp < 80)
+                    return false;
+                _lastDashboardTimestamp = nowMs;
+                return true;
+            }
+        }
+
+        private void DispatchDashboardActivation()
+        {
+            try { _onDashboardKeyPressed?.Invoke(); }
+            catch (Exception ex) { AppLogger.Error($"TurboKey: Dashboard callback failed: {ex.Message}"); }
+            InvokeDashboardHandlers();
         }
 
         private static void InvokeDashboardHandlers()
@@ -643,6 +780,7 @@ namespace PreySense
                 return;
             _disposed = true;
             Core.Hardware.HidArrivalHub.Arrived -= OnHidArrived;
+            _dashboardDeduplicator.CancelHidPress();
             _cts.Cancel();
             _cts.Dispose();
         }

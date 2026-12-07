@@ -287,8 +287,10 @@ namespace PreySense.Frontend.Services
                 return true;
             }
 
+            bool predatorHeld = _isPredatorKeyPressed || (_dashboardDeduplicator?.IsHidPressed(now) ?? false);
+
             // Predator key + number row (1-5) selects a performance mode directly
-            if (_isPredatorKeyPressed && _onPredatorNumberPressed != null &&
+            if (_onPredatorNumberPressed != null &&
                 ((vkCode >= 0x31 && vkCode <= 0x35) ||   // top-row 1-5
                  (vkCode >= 0x61 && vkCode <= 0x65)))    // numpad 1-5
             {
@@ -296,32 +298,46 @@ namespace PreySense.Frontend.Services
                     ? (int)(vkCode - 0x60)
                     : (int)(vkCode - 0x30);
 
-                if (isKeyDown)
+                if (predatorHeld)
                 {
-                    if (_activePredatorNumber != number)
+                    if (isKeyDown)
                     {
-                        _predatorUsedInCombo = true;
-                        _suppressPredatorReleaseAction = true;
-                        _activePredatorNumber = number;
-                        PreySense.AppLogger.Debug(() => $"KeyboardHook: Predator + {number} mode shortcut.");
-                        SafeInvoke(() => _onPredatorNumberPressed(number));
+                        if (_activePredatorNumber != number)
+                        {
+                            _predatorUsedInCombo = true;
+                            _suppressPredatorReleaseAction = true;
+                            _activePredatorNumber = number;
+                            _dashboardDeduplicator?.MarkHidUsedInCombo(now);
+                            PreySense.AppLogger.Debug(() => $"KeyboardHook: Predator + {number} mode shortcut.");
+                            SafeInvoke(() => _onPredatorNumberPressed(number));
+                        }
                     }
+                    else if (isKeyUp && _activePredatorNumber == number)
+                    {
+                        _activePredatorNumber = null;
+                    }
+                    return true;
                 }
-                else if (isKeyUp && _activePredatorNumber == number)
+
+                if (isKeyUp && _activePredatorNumber == number)
                 {
                     _activePredatorNumber = null;
+                    return true;
                 }
-                return true;
             }
 
+            if (!predatorHeld)
+                _activePredatorNumber = null;
+
             // Predator key + R: triggers refresh rate cycle or overlay
-            if (_isPredatorKeyPressed && vkCode == 0x52)
+            if ((predatorHeld || (_predatorRComboDown && isKeyUp)) && vkCode == 0x52)
             {
                 if (isKeyDown && _onPredatorRPressed != null && !_predatorRComboDown)
                 {
                     _predatorRComboDown = true;
                     _predatorUsedInCombo = true;
                     _suppressPredatorReleaseAction = true;
+                    _dashboardDeduplicator?.MarkHidUsedInCombo(now);
                     PreySense.AppLogger.Debug("KeyboardHook: Predator + R overlay shortcut.");
                     SafeInvoke(_onPredatorRPressed);
                 }
@@ -337,12 +353,13 @@ namespace PreySense.Frontend.Services
             {
                 bool wasDown = _gDown;
                 _gDown = isKeyDown;
-                if (isKeyDown && !wasDown && _isPredatorKeyPressed && _onPredatorGPressed != null)
+                if (isKeyDown && !wasDown && predatorHeld && _onPredatorGPressed != null)
                 {
                     _predatorGComboDown = true;
                     _predatorGUsed = true;
                     _predatorUsedInCombo = true;
                     _suppressPredatorReleaseAction = true;
+                    _dashboardDeduplicator?.MarkHidUsedInCombo(now);
                     PreySense.AppLogger.Debug("KeyboardHook: Predator + G Quick Gaming shortcut.");
                     SafeInvoke(_onPredatorGPressed);
                 }

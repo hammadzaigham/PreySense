@@ -238,6 +238,11 @@ public static class FanReferenceResolver
                 observedFactoryTable);
         }
 
+        if (Phn1672FanReference.MatchesModel(identity))
+        {
+            return Phn1672FanReference.ResolveGated(identity);
+        }
+
         if (identity.Model.Contains("PHN16S-71", StringComparison.OrdinalIgnoreCase) &&
             !IsPhn16s71VerifiedEc(identity.EcVersion))
         {

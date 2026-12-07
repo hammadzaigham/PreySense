@@ -38,18 +38,22 @@ public class ChiconySpecialKeyTests
     }
 
     [TestMethod]
-    public void ClassifyReport_RecognizesPh16ChiconySpecialKeyReportsAndIgnoresRelease()
+    public void ClassifyReport_RecognizesPh16ChiconySpecialKeyReportsAndRelease()
     {
         Assert.AreEqual(HidModeKeyWatcher.HotkeyKind.BrightnessDown,
             HidModeKeyWatcher.ClassifyReport(new byte[] { 0x04, 0x7D, 0xFF }, 3));
         Assert.AreEqual(HidModeKeyWatcher.HotkeyKind.BrightnessUp,
             HidModeKeyWatcher.ClassifyReport(new byte[] { 0x04, 0x7C, 0xFF }, 3));
-        Assert.AreEqual(HidModeKeyWatcher.HotkeyKind.Mode,
+        Assert.AreEqual(HidModeKeyWatcher.HotkeyKind.Dashboard,
             HidModeKeyWatcher.ClassifyReport(new byte[] { 0x04, 0x81, 0xFF }, 3));
-
-        // Release and invalid/truncated reports
-        Assert.AreEqual(HidModeKeyWatcher.HotkeyKind.None,
+        Assert.AreEqual(HidModeKeyWatcher.HotkeyKind.DashboardRelease,
             HidModeKeyWatcher.ClassifyReport(new byte[] { 0x04, 0x00, 0x00 }, 3));
+
+        // Unmapped Fn keys and invalid/truncated reports
+        Assert.AreEqual(HidModeKeyWatcher.HotkeyKind.None,
+            HidModeKeyWatcher.ClassifyReport(new byte[] { 0x04, 0x80, 0xFF }, 3));
+        Assert.AreEqual(HidModeKeyWatcher.HotkeyKind.None,
+            HidModeKeyWatcher.ClassifyReport(new byte[] { 0x04, 0x8A, 0xFF }, 3));
         Assert.AreEqual(HidModeKeyWatcher.HotkeyKind.None,
             HidModeKeyWatcher.ClassifyReport(new byte[] { 0x04, 0x81, 0x00 }, 3));
         Assert.AreEqual(HidModeKeyWatcher.HotkeyKind.None,

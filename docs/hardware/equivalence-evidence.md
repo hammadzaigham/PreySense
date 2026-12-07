@@ -35,9 +35,9 @@ This document records the static binary and physical hardware evidence used to g
 
 ## Group 4: Compal 8051 EC Family (`PHN16-72` ↔ `ANV16-41`)
 
-- **Models:** `Predator PHN16-72` (`JH63T/JH83T`, `sha256=b2c8068152176da9a2947435802116debf03419749b31e6b2a35dca6bdf33c9d`) and `Nitro ANV16-41` (`JH6FH`, `sha256=717924ff9ef7998ad9a91ef2cca75657c5de73591a59109e42a14b4a14992958`).
-- **Static Evidence:** Identical 163,840 B `$_IFLASH_EC_IMG_` layout, identical 32-byte 8051 reset/init stub (`020f2790102de04408f0e490102af0901029f012010f90ec03f090102be0645a`), shared `FAN_HEAD<board>` tag, and matching Compal XRAM DPTRs (`0xF63C`: 178 vs 168 hits; `0x1028`: 45 vs 45; `0x102D`: 42 vs 42; `0x102B`: 36 vs 36).
-- **Qualification Impact:** Both are **incompatible** with Quanta `0xFE800500` / `0x0800` / `0x0549` fan handlers.
+- **Models:** `Predator PHN16-72` (`EQE_RTX` / `JH63T` / `JH83T`, EC `1.15`, `sha256=b2c8068152176da9a2947435802116debf03419749b31e6b2a35dca6bdf33c9d`) and `Nitro ANV16-41` (`JH6FH`, `sha256=717924ff9ef7998ad9a91ef2cca75657c5de73591a59109e42a14b4a14992958`).
+- **Static + Live Evidence (#117):** Identical 163,840 B `$_IFLASH_EC_IMG_` layout, identical 32-byte 8051 reset/init stub (`020f2790102de04408f0e490102af0901029f012010f90ec03f090102be0645a`), `EnE-NMND----` / `FAN_HEAD<board>` tags, and matching Compal XRAM DPTRs (`0xF63C`: 178 vs 168 hits; `0x1028`: 45 vs 45; `0x102D`: 42 vs 42; `0x102B`: 36 vs 36). Live PHN16-72 BIOS V1.20 / EC 1.15 `DSDT`/`SSDT_16` confirms Super I/O `0x2E/0x2F` & `0x4E/0x4F` return `0x0000`, `PECM`/`ECMM`/`ECCD` (`0xFE0B0800`, len `0x1000`) maps linearly to EC XRAM `0xF400..0xFFFF`, `FTBL` (`0xF45C` / `0xFE0B085C`) has 0 DPTR references (`GetGamingFanTable(0x1)` returns `0x0`), CoolBoost (`0x7`/`0x207`) returns `0xE1` unsupported, and all fan curves live in immutable ROM (`MOVC A, @A+DPTR` at `0x5E94`, `0x5EF8`, `0x5F5C`, `0x5FC0`, `0x6024`, `0x603C`, `0x6054..0x606B`).
+- **Qualification Impact:** Both are **incompatible** with Quanta `0xFE800500` / `0x0800` / `0x0549` fan handlers; `PHN16-72` stays gated to WMI `Auto`/`Max` (native EC Firmware/Software Custom RPM curves remain unsupported).
 
 ## Group 5: Compal ProjectHook `0xFC7E0804` (`ANV16-41` ↔ `ANV16-61` ↔ `ANV16-42`)
 

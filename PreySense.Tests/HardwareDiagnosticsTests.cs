@@ -511,6 +511,7 @@ public class HardwareDiagnosticsTests
             EcSnapshot = new(
                 EcRequestedPl1Watts: null,
                 EcRequestedPl2Watts: null,
+                HybridPeciLimit05A4Raw: 0x7807,
                 EcRequestedPl1Raw: 0x3002,
                 EcRequestedPl2Raw: 0x8002,
                 EcRequestedPl1Status: EramPowerReadingStatus.OutOfRange,
@@ -523,12 +524,15 @@ public class HardwareDiagnosticsTests
         Assert.IsNull(report.CpuPower?.EcRequestedPl2Watts);
         Assert.AreEqual((ushort)0x3002, report.CpuPower?.EcRequestedPl1Raw);
         Assert.AreEqual((ushort)0x8002, report.CpuPower?.EcRequestedPl2Raw);
+        Assert.AreEqual(0x7807, report.BatteryAc?.HybridPeciLimit05A4Raw);
         Assert.AreEqual(EramPowerReadingStatus.OutOfRange, report.CpuPower?.EcRequestedPl1Status);
         Assert.AreEqual(EramPowerReadingStatus.OutOfRange, report.CpuPower?.EcRequestedPl2Status);
 
         string markdown = HardwareDiagnosticsService.FormatMarkdownReport(report);
         Assert.IsTrue(markdown.Contains("Out of range (raw 0x3002) / Out of range (raw 0x8002)", StringComparison.Ordinal));
+        Assert.IsTrue(markdown.Contains("Out of range (raw 0x7807; EC staging only)", StringComparison.Ordinal));
         Assert.IsFalse(markdown.Contains("1536", StringComparison.Ordinal));
         Assert.IsFalse(markdown.Contains("4096", StringComparison.Ordinal));
+        Assert.IsFalse(markdown.Contains("3840", StringComparison.Ordinal));
     }
 }

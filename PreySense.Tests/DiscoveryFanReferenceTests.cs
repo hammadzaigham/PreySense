@@ -100,4 +100,53 @@ public sealed class DiscoveryFanReferenceTests
             Assert.IsFalse(caps.IsNativeTargetRpmQualified(5, -1, gpu));
         }
     }
+
+    [TestMethod]
+    public void LiveProbeV133Raw0800SnapshotMatchesSlot5AndRejectsMismatchedSelector054E()
+    {
+        // Verbatim 132-byte liveEcXram.raw0800Hex from Probe v1.3.3 issue #106 capture
+        // (WMI mode=0x01 Balanced, XRAM[0x054E]=0x31 -> group 1, FANM=0, slot=5).
+        byte[] liveCapture = Convert.FromHexString(
+            "00ff370033000000000001053c32382e06d606d6020541373d33076c076c0305463c423808020802" +
+            "04054b41473d0898089805ff50464c4209c409c406ff554b51470a5a0a8c07ff7f50564c0b860b86" +
+            "08ff7f7f7f510ce40ce409ff7f7f7f7f0ce40ce40aff7f7f7f7f0ce40ce40bff7f7f7f7f0ce40ce4" +
+            "000000000000000000000000");
+
+        Assert.AreEqual(DiscoveryFanReference.SnapshotSizeBytes, liveCapture.Length);
+        Assert.AreEqual(1, DiscoveryFanReference.DecodeCoolingGroup(0x31));
+        Assert.IsTrue(DiscoveryFanReference.MatchesFactory(0x01, 0, 5, 0x31, liveCapture));
+        CollectionAssert.AreEqual(
+            DiscoveryFanReference.GetRawSlot(5),
+            liveCapture[..DiscoveryFanReference.TableSizeBytes]);
+
+        Assert.IsFalse(DiscoveryFanReference.MatchesFactory(0x01, 0, 5, 0x30, liveCapture));
+        Assert.IsFalse(DiscoveryFanReference.MatchesFactory(0x01, 0, 5, 0x32, liveCapture));
+        Assert.IsFalse(DiscoveryFanReference.MatchesFactory(0x01, 0, 5, 0x33, liveCapture));
+    }
+
+    [TestMethod]
+    public void CoolingGroupSelectorAndStage11ContractMatchZgrbEc106()
+    {
+        for (int selector = 0; selector < 4; selector++)
+        {
+            Assert.AreEqual(selector, DiscoveryFanReference.DecodeCoolingGroup((byte)(0x30 | selector)));
+        }
+
+        Assert.AreEqual(0, DiscoveryFanReference.SlotForMode(0x01)); // Balanced
+        Assert.AreEqual(1, DiscoveryFanReference.SlotForMode(0x00)); // Quiet
+        Assert.AreEqual(2, DiscoveryFanReference.SlotForMode(0x04)); // Performance
+        Assert.AreEqual(3, DiscoveryFanReference.SlotForMode(0x05)); // Turbo
+        Assert.AreEqual(4, DiscoveryFanReference.SlotForMode(0x06)); // Eco
+
+        // Coupled stages permit independent CPU/GPU RPM targets at Stage 11 while protecting Stage 11 rise=127.
+        var perfGroup1 = DiscoveryFanReference.GetFactoryTable(0x04, 1)!;
+        var stages = FanCurveProfile.CreateDefaultNativeStages(perfGroup1).ToArray();
+        stages[11].CpuTargetRpm = 4900;
+        stages[11].GpuTargetRpm = 5200;
+        Assert.IsTrue(DiscoveryFanReference.TryCompile(stages, out byte[] compiled, out _));
+        Assert.IsTrue(DiscoveryFanReference.IsValidCandidate(compiled));
+
+        stages[11].CpuRiseC = 120;
+        Assert.IsFalse(DiscoveryFanReference.TryCompile(stages, out _, out _));
+    }
 }
