@@ -32,10 +32,13 @@ internal static class ProcessorPolicyDisplayHelper
 
     public static void ApplyFrequencyDisplay(SettingSliderRow row, ProcessorPolicyControlBaseline? control, ResolvedSliderBaselineDisplay resolved)
     {
-        int maximum = control?.HardwareMaximumMhz ?? MaximumWindowsFrequencyPolicyMhz;
+        int maximum = control?.HardwareMaximumMhz is > 0 and <= MaximumWindowsFrequencyPolicyMhz
+            ? control.HardwareMaximumMhz.Value
+            : MaximumWindowsFrequencyPolicyMhz;
         int minimum = control?.HardwareMinimumMhz is > 0 and <= MaximumWindowsFrequencyPolicyMhz
             ? Math.Min(control.HardwareMinimumMhz.Value, maximum)
-            : 1;
+            : 400;
+        row.IsEnabled = true;
         row.Minimum = minimum;
         row.Maximum = maximum + UnlimitedSliderStep;
         row.Value = resolved.DisplayValue == 0 ? row.Maximum : Math.Clamp(resolved.DisplayValue, minimum, maximum);

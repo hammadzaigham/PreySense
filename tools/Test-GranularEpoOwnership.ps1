@@ -21,7 +21,6 @@
 param(
     [ValidateRange(30, 120)]
     [int]$ObservationSeconds = 45,
-    [switch]$IncludeDisableEpoFallback,
     [string]$ReportPath
 )
 
@@ -475,15 +474,6 @@ try {
     Write-Host "Phase B codec output: $codecInfo" -ForegroundColor Gray
     Restart-IntelDttStack
     $results.Phases += (Invoke-PhaseValidation "B_ModifiedEpoConfig")
-
-    # Phase C: Optional fallback — selectively disabled EPO via dtt.config
-    if ($IncludeDisableEpoFallback) {
-        $epoP = Join-Path $DriverDataDir "epo.config"
-        if (Test-Path $epoP) { Remove-Item $epoP -Force }
-        & python $OverrideScript --mode disable-epo | Out-Host
-        Restart-IntelDttStack
-        $results.Phases += (Invoke-PhaseValidation "C_DisabledEpoDttConfig")
-    }
 
     $results | ConvertTo-Json -Depth 8 | Set-Content -Path $ReportPath -Encoding UTF8
     Write-Host "`n=== A/B Summary ===" -ForegroundColor Green
