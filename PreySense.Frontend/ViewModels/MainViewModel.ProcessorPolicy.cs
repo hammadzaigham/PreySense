@@ -32,6 +32,13 @@ public partial class MainViewModel
     private CpuTopologyInfo? _detectedCpuTopology;
 
     [ObservableProperty] private bool _isIntelEpoConflictDetected;
+    [ObservableProperty] private bool _isIntelEpoOverrideObserved;
+
+    public string IntelEpoConflictBannerText => LocalizationService.Get(
+        IsIntelEpoOverrideObserved ? "Intel_EPO_Observed_Override_Warning" : "Intel_EPO_Conflict_Warning");
+
+    partial void OnIsIntelEpoOverrideObservedChanged(bool value) =>
+        OnPropertyChanged(nameof(IntelEpoConflictBannerText));
 
     internal IPowerSchemeStore? ProcessorSchemeStore { get; set; }
     internal CpuTopologyInfo? CpuTopologyOverride { get; set; }
@@ -158,7 +165,9 @@ public partial class MainViewModel
             return false;
         }
 
-        UpdateIntelEpoConflictState(result.IntelEpoConflictDetected);
+        UpdateIntelEpoConflictState(
+            result.IntelEpoConflictDetected || result.ObservedPolicyOverride,
+            result.ObservedPolicyOverride);
         if (result.Warnings.Count > 0)
             AppLogger.Log($"[ProcessorPolicy] {string.Join(" ", result.Warnings)}");
         if (!result.Success)
@@ -169,16 +178,18 @@ public partial class MainViewModel
         return result.Success;
     }
 
-    private void UpdateIntelEpoConflictState(bool detected)
+    private void UpdateIntelEpoConflictState(bool detected, bool observedOverride)
     {
         if (_disposed) return;
-        if (_dispatcher == null || _dispatcher.CheckAccess())
+        void Apply()
+        {
+            if (_disposed) return;
+            IsIntelEpoOverrideObserved = observedOverride;
             IsIntelEpoConflictDetected = detected;
+        }
+        if (_dispatcher == null || _dispatcher.CheckAccess())
+            Apply();
         else
-            _ = _dispatcher.BeginInvoke(() =>
-            {
-                if (!_disposed)
-                    IsIntelEpoConflictDetected = detected;
-            });
+            _ = _dispatcher.BeginInvoke(Apply);
     }
 }

@@ -336,7 +336,8 @@ public sealed record ProcessorPolicyApplyResult(
     bool ReadbackVerified,
     bool IntelEpoConflictDetected,
     IReadOnlyList<string> Warnings,
-    string Summary);
+    string Summary,
+    bool ObservedPolicyOverride = false);
 
 public static class WindowsProcessorPolicy
 {
@@ -431,8 +432,10 @@ public static class WindowsProcessorPolicy
     private sealed class Operation(IPowerSchemeStore store, ProcessorPolicySnapshot state)
     {
         private readonly List<string> _warnings = [];
+        private readonly Dictionary<(Guid Scheme, Guid Setting), uint> _appliedTargets = [];
         private bool _success = true;
         private bool _readbackVerified = true;
+        private bool _observedPolicyOverride;
 
         public bool IntelEpoConflictDetected { get; set; }
 
@@ -456,6 +459,8 @@ public static class WindowsProcessorPolicy
             }
 
             var actual = WriteAndRead(key, (ac, dc), (requested, requested), out bool wrote);
+            if (!optional)
+                _appliedTargets[key] = requested;
             Save(key,
                 CaptureApplied(ownedAc, ac, requested, actual?.Ac, wrote),
                 CaptureApplied(ownedDc, dc, requested, actual?.Dc, wrote));
@@ -500,19 +505,48 @@ public static class WindowsProcessorPolicy
             {
                 // Reload the currently selected plan without reselecting a previous plan or an overlay.
                 if (store.TryGetActiveScheme(out Guid scheme) && store.TryApplyActiveScheme(scheme))
+                {
                     state.RefreshPending = false;
+                    VerifyPostRefreshTargets();
+                }
                 else
+                {
                     ReportFailure("Could not refresh the active Windows power scheme.");
+                }
             }
 
-            if (IntelEpoConflictDetected)
+            if (_observedPolicyOverride)
+                _warnings.Add("Intel EPO or Windows overwrote one or more requested AC processor policy values.");
+            else if (IntelEpoConflictDetected)
                 _warnings.Add("Intel EPO is active and may override Windows processor frequency or EPP.");
 
             snapshot = state.Entries.Count != 0 || state.RefreshPending ? state : null;
             string summary = _success
                 ? "Windows processor policy is up to date."
                 : "Windows processor policy could not be fully applied or restored.";
-            return new ProcessorPolicyApplyResult(_success, _readbackVerified, IntelEpoConflictDetected, _warnings.AsReadOnly(), summary);
+            return new ProcessorPolicyApplyResult(
+                _success,
+                _readbackVerified,
+                IntelEpoConflictDetected,
+                _warnings.AsReadOnly(),
+                summary,
+                _observedPolicyOverride);
+        }
+
+        private void VerifyPostRefreshTargets()
+        {
+            foreach (var (key, expected) in _appliedTargets)
+            {
+                if (!store.TryReadAcDc(key.Scheme, key.Setting, out uint ac, out uint dc))
+                    continue;
+                if (ac == expected && dc == expected)
+                    continue;
+
+                _observedPolicyOverride = true;
+                ReportReadFailure($"Windows processor setting {key.Setting} changed to AC={ac}/DC={dc} after scheme refresh (expected {expected}).");
+                if (state.Entries.TryGetValue(key, out var entry))
+                    Save(key, entry.Ac?.Match(ac), entry.Dc?.Match(dc));
+            }
         }
 
         private (uint Ac, uint Dc)? WriteAndRead(
@@ -523,7 +557,11 @@ public static class WindowsProcessorPolicy
             if (!wrote)
                 ReportFailure($"Windows reported a partial or failed write for processor setting {key.Setting}.");
             if (!read || (ac, dc) != target)
+            {
+                if (wrote && read)
+                    _observedPolicyOverride = true;
                 ReportReadFailure($"Readback did not verify the AC and DC values for processor setting {key.Setting}.");
+            }
             state.RefreshPending |= !read || (ac, dc) != before;
             return read ? (ac, dc) : null;
         }

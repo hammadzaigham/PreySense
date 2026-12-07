@@ -1085,6 +1085,60 @@ public class WindowsProcessorPolicyTests
         return vm;
     }
 
+    [TestMethod]
+    public void ObservedOverride_AfterSchemeRefresh_SetsObservedPolicyOverrideAndFailsSuccess()
+    {
+        var store = new FakePowerSchemeStore(BalancedScheme) { IntelEpoActive = true };
+        store.SeedAllStandardSettings(BalancedScheme, ac: 25, dc: 50);
+        store.ApplyActiveSchemeHandler = (_, values) =>
+        {
+            // Simulate Intel EPO overwriting Balanced AC EPP back to 25 when PowerSetActiveScheme fires.
+            if (values.TryGetValue((BalancedScheme, EppClass1Guid), out var pair))
+                values[(BalancedScheme, EppClass1Guid)] = (25, pair.Dc);
+        };
+
+        ProcessorPolicySnapshot? snapshot = null;
+        var request = new ProcessorPolicyRequest(
+            ApplyEnabled: true,
+            PCoreMaxFrequencyMhz: null,
+            ECoreMaxFrequencyMhz: null,
+            PCoreEpp: 15,
+            ECoreEpp: null,
+            SchedulingPolicy: null,
+            ShortSchedulingPolicy: null);
+
+        var result = WindowsProcessorPolicy.Apply(request, HybridTwoClassTopology(), store, ref snapshot);
+
+        Assert.IsFalse(result.Success);
+        Assert.IsFalse(result.ReadbackVerified);
+        Assert.IsTrue(result.IntelEpoConflictDetected);
+        Assert.IsTrue(result.ObservedPolicyOverride);
+    }
+
+    [TestMethod]
+    public void SuspectedEpoInterference_WithoutOverwrite_LeavesSuccessTrueAndObservedOverrideFalse()
+    {
+        var store = new FakePowerSchemeStore(BalancedScheme) { IntelEpoActive = true };
+        store.SeedAllStandardSettings(BalancedScheme, ac: 25, dc: 50);
+
+        ProcessorPolicySnapshot? snapshot = null;
+        var request = new ProcessorPolicyRequest(
+            ApplyEnabled: true,
+            PCoreMaxFrequencyMhz: null,
+            ECoreMaxFrequencyMhz: null,
+            PCoreEpp: 15,
+            ECoreEpp: null,
+            SchedulingPolicy: null,
+            ShortSchedulingPolicy: null);
+
+        var result = WindowsProcessorPolicy.Apply(request, HybridTwoClassTopology(), store, ref snapshot);
+
+        Assert.IsTrue(result.Success);
+        Assert.IsTrue(result.ReadbackVerified);
+        Assert.IsTrue(result.IntelEpoConflictDetected);
+        Assert.IsFalse(result.ObservedPolicyOverride);
+    }
+
     private sealed class FakePowerSchemeStore : IPowerSchemeStore
     {
         private readonly Guid? _activeScheme;
@@ -1104,6 +1158,7 @@ public class WindowsProcessorPolicyTests
         public int ApplyActiveSchemeCount { get; private set; }
         public List<(Guid Scheme, Guid Setting, uint Ac, uint Dc)> Writes { get; } = [];
         public Func<Guid, Guid, uint, uint, Dictionary<(Guid Scheme, Guid Setting), (uint Ac, uint Dc)>, bool>? WriteHandler { get; set; }
+        public Action<Guid, Dictionary<(Guid Scheme, Guid Setting), (uint Ac, uint Dc)>>? ApplyActiveSchemeHandler { get; set; }
 
         public void Seed(Guid scheme, Guid setting, uint ac, uint dc) =>
             _values[(scheme, setting)] = (ac, dc);
@@ -1160,7 +1215,10 @@ public class WindowsProcessorPolicyTests
         public bool TryApplyActiveScheme(Guid scheme)
         {
             ApplyActiveSchemeCount++;
-            return !FailActiveSchemeRefresh && _activeScheme == scheme;
+            if (FailActiveSchemeRefresh || _activeScheme != scheme)
+                return false;
+            ApplyActiveSchemeHandler?.Invoke(scheme, _values);
+            return true;
         }
 
         public bool TryGetSchemePersonality(Guid scheme, out Guid personality)

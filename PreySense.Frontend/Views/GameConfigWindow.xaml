@@ -376,7 +376,7 @@
                                                     CornerRadius="6"
                                                     Padding="10,7"
                                                     Margin="0,8,0,0">
-                                                <TextBlock Text="{loc:Translate Intel_EPO_Conflict_Warning}"
+                                                <TextBlock Text="{Binding IntelEpoConflictBannerText}"
                                                            FontSize="{DynamicResource FontSizeCaption}"
                                                            Foreground="{DynamicResource WarningTextBrush}"
                                                            TextWrapping="Wrap"/>

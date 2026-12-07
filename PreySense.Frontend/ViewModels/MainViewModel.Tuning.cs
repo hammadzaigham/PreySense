@@ -65,6 +65,7 @@ namespace PreySense.Frontend.ViewModels
             OnPropertyChanged(nameof(TurboModeTooltip));
             OnPropertyChanged(nameof(GameCpuBoostNames));
             OnPropertyChanged(nameof(GpuOverrideWarningText));
+            OnPropertyChanged(nameof(IntelEpoConflictBannerText));
             UpdateModeName(ActivePowerMode);
         }
 
