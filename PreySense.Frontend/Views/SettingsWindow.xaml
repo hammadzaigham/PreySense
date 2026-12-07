@@ -49,6 +49,9 @@
                                 <ComboBoxItem Content="{loc:Translate Language_Turkish}" Tag="tr-TR"/>
                             </controls:SettingDropdownRow>
 
+                            <controls:SettingDropdownRow x:Name="ThemeSelector" Title="{loc:Translate Theme}" DropdownWidth="NaN" DropdownMinWidth="145"
+                                                         SelectedIndex="{Binding SelectedThemeIndex, Mode=TwoWay}"  InputAutomationId="Settings.Theme"/>
+
                             <controls:SettingSwitchRow x:Name="TemperatureUnitToggle"
                                                        Title="{loc:Translate Temperature_Unit}"
                                                        OffText="°C"
@@ -56,9 +59,6 @@
                                                        ToggleButton.Checked="TemperatureUnitToggle_Changed"
                                                        ToggleButton.Unchecked="TemperatureUnitToggle_Changed"
                                                        InputAutomationId="Settings.TemperatureUnit"/>
-
-                            <controls:SettingDropdownRow x:Name="ThemeSelector" Title="{loc:Translate Theme}" DropdownWidth="NaN" DropdownMinWidth="145"
-                                                         SelectedIndex="{Binding SelectedThemeIndex, Mode=TwoWay}"  InputAutomationId="Settings.Theme"/>
 
                             <controls:SettingDropdownRow x:Name="UpdateCheckFrequencySelector"
                                                          Title="{loc:Translate Check_for_Updates}"
