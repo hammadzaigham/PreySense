@@ -59,8 +59,8 @@ using System;
 using System.Runtime.InteropServices;
 
 public static class NativePowerOverlay {
-    [DllImport("powrprof.dll", EntryPoint = "PowerGetEffectiveOverlayPolicy")]
-    public static extern uint PowerGetEffectiveOverlayPolicy(out Guid EffectiveOverlayPolicy);
+    [DllImport("powrprof.dll", EntryPoint = "PowerGetEffectiveOverlayScheme")]
+    public static extern uint PowerGetEffectiveOverlayScheme(out Guid EffectiveOverlayPolicy);
 
     [DllImport("powrprof.dll", EntryPoint = "PowerSetActiveOverlayScheme")]
     public static extern uint PowerSetActiveOverlayScheme(Guid OverlaySchemeGuid);
@@ -96,7 +96,7 @@ function Set-PowerSettingAcValue([string]$SettingGuid, [int]$Value) {
 
 function Get-ProcessorSnapshot {
     $effOverlay = [Guid]::Empty
-    [void][NativePowerOverlay]::PowerGetEffectiveOverlayPolicy([ref]$effOverlay)
+    [void][NativePowerOverlay]::PowerGetEffectiveOverlayScheme([ref]$effOverlay)
     return [ordered]@{
         OverlayGuid   = $effOverlay.ToString()
         PROCFREQMAX   = Get-PowerSettingAcValue $ProcFreqMax
@@ -235,7 +235,7 @@ function Invoke-PhaseValidation([string]$PhaseName) {
 # Save original state
 $origSchemeOutput = & powercfg /getactivescheme
 $origOverlay = [Guid]::Empty
-[void][NativePowerOverlay]::PowerGetEffectiveOverlayPolicy([ref]$origOverlay)
+[void][NativePowerOverlay]::PowerGetEffectiveOverlayScheme([ref]$origOverlay)
 $origSnapshot = Get-ProcessorSnapshot
 
 $hadExistingEpo = Test-Path (Join-Path $DriverDataDir "epo.config")

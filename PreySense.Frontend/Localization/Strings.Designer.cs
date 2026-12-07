@@ -369,8 +369,11 @@ public static class Strings
     public static string Imported_Games_Many => Get(nameof(Imported_Games_Many));
     public static string Initialization_Failures => Get(nameof(Initialization_Failures));
     public static string Install_Directory => Get(nameof(Install_Directory));
+    public static string Intel_EPO_Apply_Override => Get(nameof(Intel_EPO_Apply_Override));
     public static string Intel_EPO_Conflict_Warning => Get(nameof(Intel_EPO_Conflict_Warning));
     public static string Intel_EPO_Observed_Override_Warning => Get(nameof(Intel_EPO_Observed_Override_Warning));
+    public static string Intel_EPO_Override_Stale_Warning => Get(nameof(Intel_EPO_Override_Stale_Warning));
+    public static string Intel_EPO_Restore_OEM => Get(nameof(Intel_EPO_Restore_OEM));
     public static string Invalid_power_mode => Get(nameof(Invalid_power_mode));
     public static string Keyboard => Get(nameof(Keyboard));
     public static string LCD_Overdrive => Get(nameof(LCD_Overdrive));
