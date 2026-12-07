@@ -1864,4 +1864,61 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Battery_Calibration_Never" xml:space="preserve">
     <value>Never</value>
   </data>
+  <data name="CPU_Frequency_And_Cores" xml:space="preserve">
+    <value>CPU Frequency &amp; Cores</value>
+  </data>
+  <data name="PCore_Max_Frequency" xml:space="preserve">
+    <value>P-Core Max Frequency</value>
+  </data>
+  <data name="ECore_Max_Frequency" xml:space="preserve">
+    <value>E-Core Max Frequency</value>
+  </data>
+  <data name="Max_Frequency" xml:space="preserve">
+    <value>Max Frequency</value>
+  </data>
+  <data name="PCore_EPP" xml:space="preserve">
+    <value>P-Core EPP</value>
+  </data>
+  <data name="ECore_EPP" xml:space="preserve">
+    <value>E-Core EPP</value>
+  </data>
+  <data name="CPU_EPP" xml:space="preserve">
+    <value>Energy Performance Preference (EPP)</value>
+  </data>
+  <data name="Core_Preference" xml:space="preserve">
+    <value>Core Preference</value>
+  </data>
+  <data name="Short_Thread_Core_Preference" xml:space="preserve">
+    <value>Short-Running Thread Preference</value>
+  </data>
+  <data name="Advanced_Scheduling" xml:space="preserve">
+    <value>Advanced</value>
+  </data>
+  <data name="Policy_Unmodified" xml:space="preserve">
+    <value>Unmodified</value>
+  </data>
+  <data name="Frequency_Unlimited" xml:space="preserve">
+    <value>Unlimited</value>
+  </data>
+  <data name="Sched_Automatic" xml:space="preserve">
+    <value>Automatic (Default)</value>
+  </data>
+  <data name="Sched_All_Processors" xml:space="preserve">
+    <value>All Processors</value>
+  </data>
+  <data name="Sched_Prefer_PCores" xml:space="preserve">
+    <value>Prefer P-Cores</value>
+  </data>
+  <data name="Sched_PCores_Only" xml:space="preserve">
+    <value>P-Cores Only</value>
+  </data>
+  <data name="Sched_Prefer_ECores" xml:space="preserve">
+    <value>Prefer E-Cores</value>
+  </data>
+  <data name="Sched_ECores_Only" xml:space="preserve">
+    <value>E-Cores Only</value>
+  </data>
+  <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
+    <value>Intel Dynamic Tuning EPO is active and may override balanced AC frequency or EPP values.</value>
+  </data>
 </root>

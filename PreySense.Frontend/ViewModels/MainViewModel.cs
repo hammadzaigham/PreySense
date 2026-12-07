@@ -240,7 +240,8 @@ namespace PreySense.Frontend.ViewModels
             Pl2Watts = startupPl2;
             TauSeconds = TauForMode(ActivePowerMode);
 
-            _ = InitializeTuningAndSessionAsync();
+            var tuningStartupTask = InitializeTuningAndSessionAsync();
+            _ = ApplyStartupCpuProcessorPolicyAfterSessionAsync(tuningStartupTask);
             InitializeGameMode();
             _ = InitializeLcdOverdriveAsync(_hw is MockHardwareService
                 ? null : PreySense.Core.Configuration.ConfigurationService.Instance);
@@ -309,6 +310,21 @@ namespace PreySense.Frontend.ViewModels
             }).Task.Unwrap();
         }
 
+        private async Task ApplyStartupCpuProcessorPolicyAfterSessionAsync(Task tuningStartupTask)
+        {
+            try
+            {
+                await tuningStartupTask;
+                if (_disposed || (_hw is MockHardwareService && ProcessorSchemeStore is null))
+                    return;
+                await ApplyCpuProcessorPolicyForModeAsync(ActivePowerMode);
+            }
+            catch (Exception ex)
+            {
+                AppLogger.Log($"Startup processor policy apply skipped: {ex.Message}");
+            }
+        }
+
         private void OnPowerModeChanged(object? sender, byte mode)
         {
             (_dispatcher ?? App.Current?.Dispatcher)?.InvokeAsync(async () => await ReconcilePowerModeChangeAsync(mode));
@@ -337,6 +353,7 @@ namespace PreySense.Frontend.ViewModels
             await ApplyWindowsPowerPolicyAsync(mode);
             InvalidateSoftwareCpuThermalLimitCache();
             await ApplyCpuBoostForModeAsync(mode);
+            await ApplyCpuProcessorPolicyForModeAsync(mode);
             await Task.Run(RestoreFanMode);
             QueuePersistSessionSettings();
         }

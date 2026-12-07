@@ -37,6 +37,7 @@ public static class Strings
     public static string Added_0 => Get(nameof(Added_0));
     public static string Additional_Executables => Get(nameof(Additional_Executables));
     public static string Advanced_Optimus => Get(nameof(Advanced_Optimus));
+    public static string Advanced_Scheduling => Get(nameof(Advanced_Scheduling));
     public static string Advanced_Stage_Editor => Get(nameof(Advanced_Stage_Editor));
     public static string Aggressive => Get(nameof(Aggressive));
     public static string Aggressive_At_Guaranteed => Get(nameof(Aggressive_At_Guaranteed));
@@ -132,8 +133,10 @@ public static class Strings
     public static string Burst_Peak_Power_PL2 => Get(nameof(Burst_Peak_Power_PL2));
     public static string CPU_Boost => Get(nameof(CPU_Boost));
     public static string CPU_Boost_Tuning => Get(nameof(CPU_Boost_Tuning));
+    public static string CPU_EPP => Get(nameof(CPU_EPP));
     public static string CPU_Fan => Get(nameof(CPU_Fan));
     public static string CPU_Fan_Boost => Get(nameof(CPU_Fan_Boost));
+    public static string CPU_Frequency_And_Cores => Get(nameof(CPU_Frequency_And_Cores));
     public static string CPU_Model => Get(nameof(CPU_Model));
     public static string CPU_Power_Limits => Get(nameof(CPU_Power_Limits));
     public static string CPU_limits_are_out_of_range => Get(nameof(CPU_limits_are_out_of_range));
@@ -156,6 +159,7 @@ public static class Strings
     public static string Columns => Get(nameof(Columns));
     public static string Configure => Get(nameof(Configure));
     public static string CoolBoost => Get(nameof(CoolBoost));
+    public static string Core_Preference => Get(nameof(Core_Preference));
     public static string Could_not_apply => Get(nameof(Could_not_apply));
     public static string Could_not_apply_CPU_boost => Get(nameof(Could_not_apply_CPU_boost));
     public static string Could_not_launch_0 => Get(nameof(Could_not_launch_0));
@@ -279,6 +283,8 @@ public static class Strings
     public static string Dynamic => Get(nameof(Dynamic));
     public static string Dynamic_Bar => Get(nameof(Dynamic_Bar));
     public static string Dynamic_Bar_Front => Get(nameof(Dynamic_Bar_Front));
+    public static string ECore_EPP => Get(nameof(ECore_EPP));
+    public static string ECore_Max_Frequency => Get(nameof(ECore_Max_Frequency));
     public static string Eco => Get(nameof(Eco));
     public static string Effect => Get(nameof(Effect));
     public static string Efficient_Aggressive => Get(nameof(Efficient_Aggressive));
@@ -311,6 +317,7 @@ public static class Strings
     public static string Fire_Ice => Get(nameof(Fire_Ice));
     public static string Forest => Get(nameof(Forest));
     public static string French => Get(nameof(French));
+    public static string Frequency_Unlimited => Get(nameof(Frequency_Unlimited));
     public static string GPU_Fan => Get(nameof(GPU_Fan));
     public static string GPU_Fan_Boost => Get(nameof(GPU_Fan_Boost));
     public static string GPU_Mode => Get(nameof(GPU_Mode));
@@ -361,6 +368,7 @@ public static class Strings
     public static string Imported_Games_Many => Get(nameof(Imported_Games_Many));
     public static string Initialization_Failures => Get(nameof(Initialization_Failures));
     public static string Install_Directory => Get(nameof(Install_Directory));
+    public static string Intel_EPO_Conflict_Warning => Get(nameof(Intel_EPO_Conflict_Warning));
     public static string Invalid_power_mode => Get(nameof(Invalid_power_mode));
     public static string Keyboard => Get(nameof(Keyboard));
     public static string LCD_Overdrive => Get(nameof(LCD_Overdrive));
@@ -395,6 +403,7 @@ public static class Strings
     public static string Matrix_Cascade => Get(nameof(Matrix_Cascade));
     public static string Matrix_Green => Get(nameof(Matrix_Green));
     public static string Max => Get(nameof(Max));
+    public static string Max_Frequency => Get(nameof(Max_Frequency));
     public static string Measure => Get(nameof(Measure));
     public static string Memory => Get(nameof(Memory));
     public static string Memory_Speed => Get(nameof(Memory_Speed));
@@ -456,6 +465,8 @@ public static class Strings
     public static string Overlay => Get(nameof(Overlay));
     public static string Overlay_Metric_Slots => Get(nameof(Overlay_Metric_Slots));
     public static string Overlay_Settings => Get(nameof(Overlay_Settings));
+    public static string PCore_EPP => Get(nameof(PCore_EPP));
+    public static string PCore_Max_Frequency => Get(nameof(PCore_Max_Frequency));
     public static string Paint_on_Drag => Get(nameof(Paint_on_Drag));
     public static string Paper => Get(nameof(Paper));
     public static string Per_Key_Keyboard => Get(nameof(Per_Key_Keyboard));
@@ -464,6 +475,7 @@ public static class Strings
     public static string Performance_Mode => Get(nameof(Performance_Mode));
     public static string Plasma_Orb => Get(nameof(Plasma_Orb));
     public static string Police_Strobe => Get(nameof(Police_Strobe));
+    public static string Policy_Unmodified => Get(nameof(Policy_Unmodified));
     public static string Power => Get(nameof(Power));
     public static string Power_Limit => Get(nameof(Power_Limit));
     public static string Power_Source_AcAdapter => Get(nameof(Power_Source_AcAdapter));
@@ -515,6 +527,12 @@ public static class Strings
     public static string Scan_cancelled => Get(nameof(Scan_cancelled));
     public static string Scan_failed_0 => Get(nameof(Scan_failed_0));
     public static string Scanning_0_folders => Get(nameof(Scanning_0_folders));
+    public static string Sched_All_Processors => Get(nameof(Sched_All_Processors));
+    public static string Sched_Automatic => Get(nameof(Sched_Automatic));
+    public static string Sched_ECores_Only => Get(nameof(Sched_ECores_Only));
+    public static string Sched_PCores_Only => Get(nameof(Sched_PCores_Only));
+    public static string Sched_Prefer_ECores => Get(nameof(Sched_Prefer_ECores));
+    public static string Sched_Prefer_PCores => Get(nameof(Sched_Prefer_PCores));
     public static string Search_games => Get(nameof(Search_games));
     public static string Select_New => Get(nameof(Select_New));
     public static string Select_a_game_executable => Get(nameof(Select_a_game_executable));
@@ -527,6 +545,7 @@ public static class Strings
     public static string Select_working_directory => Get(nameof(Select_working_directory));
     public static string Set_CPU_limits_and_time_limit_before_applying => Get(nameof(Set_CPU_limits_and_time_limit_before_applying));
     public static string Settings => Get(nameof(Settings));
+    public static string Short_Thread_Core_Preference => Get(nameof(Short_Thread_Core_Preference));
     public static string Show_CPU_Metrics => Get(nameof(Show_CPU_Metrics));
     public static string Show_FPS => Get(nameof(Show_FPS));
     public static string Show_GPU_Metrics => Get(nameof(Show_GPU_Metrics));

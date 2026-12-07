@@ -534,6 +534,7 @@ namespace PreySense.Frontend.ViewModels
                     if (IsModeAvailable(ActivePowerMode))
                     {
                         if (applyCpuBoost) await ApplyCpuBoostForModeAsync(ActivePowerMode);
+                        await ApplyCpuProcessorPolicyForModeAsync(ActivePowerMode);
                         await Task.Run(RestoreFanMode);
                     }
                     return false;
@@ -567,6 +568,7 @@ namespace PreySense.Frontend.ViewModels
             NotifyConfirmedPowerMode(mode);
             if (applyCpuBoost && !await ApplyCpuBoostForModeAsync(mode))
                 DiagnosticMessage = "Mode selected, but CPU boost failed.";
+            await ApplyCpuProcessorPolicyForModeAsync(mode);
             // OnPowerModeChanged skips RestoreFanMode while the mode-switch gate is held — load here.
             await Task.Run(RestoreFanMode).ConfigureAwait(true);
             QueuePersistSessionSettings();
@@ -606,6 +608,7 @@ namespace PreySense.Frontend.ViewModels
                 !(source == PowerSourceKind.Battery && _exclusiveGameSession?.IsActive == true))
             {
                 _ = ApplyWindowsPowerPolicyAsync(mode);
+                _ = ApplyCpuProcessorPolicyForModeAsync(mode);
                 if (_exclusiveGameSession?.IsActive != true)
                     _ = ReconcileGpuPowerCapForSourceAsync(source, mode);
                 return;
@@ -628,6 +631,7 @@ namespace PreySense.Frontend.ViewModels
                         if (source != PowerSourceKind.Battery)
                         {
                             await ApplyWindowsPowerPolicyAsync(ActivePowerMode);
+                            await ApplyCpuProcessorPolicyForModeAsync(ActivePowerMode);
                             return false;
                         }
                         bool restored = await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None);

@@ -1868,4 +1868,61 @@
   <data name="Battery_Calibration_Never" xml:space="preserve">
     <value>कभी नहीं</value>
   </data>
+  <data name="CPU_Frequency_And_Cores" xml:space="preserve">
+    <value>CPU आवृत्ति और कोर</value>
+  </data>
+  <data name="PCore_Max_Frequency" xml:space="preserve">
+    <value>P-Core अधिकतम आवृत्ति</value>
+  </data>
+  <data name="ECore_Max_Frequency" xml:space="preserve">
+    <value>E-Core अधिकतम आवृत्ति</value>
+  </data>
+  <data name="Max_Frequency" xml:space="preserve">
+    <value>अधिकतम आवृत्ति</value>
+  </data>
+  <data name="PCore_EPP" xml:space="preserve">
+    <value>P-Core EPP</value>
+  </data>
+  <data name="ECore_EPP" xml:space="preserve">
+    <value>E-Core EPP</value>
+  </data>
+  <data name="CPU_EPP" xml:space="preserve">
+    <value>ऊर्जा प्रदर्शन प्राथमिकता (EPP)</value>
+  </data>
+  <data name="Core_Preference" xml:space="preserve">
+    <value>कोर प्राथमिकता</value>
+  </data>
+  <data name="Short_Thread_Core_Preference" xml:space="preserve">
+    <value>अल्पकालिक थ्रेड प्राथमिकता</value>
+  </data>
+  <data name="Advanced_Scheduling" xml:space="preserve">
+    <value>उन्नत</value>
+  </data>
+  <data name="Policy_Unmodified" xml:space="preserve">
+    <value>अपरिवर्तित</value>
+  </data>
+  <data name="Frequency_Unlimited" xml:space="preserve">
+    <value>असीमित</value>
+  </data>
+  <data name="Sched_Automatic" xml:space="preserve">
+    <value>स्वचालित (डिफ़ॉल्ट)</value>
+  </data>
+  <data name="Sched_All_Processors" xml:space="preserve">
+    <value>सभी प्रोसेसर</value>
+  </data>
+  <data name="Sched_Prefer_PCores" xml:space="preserve">
+    <value>P-Core को प्राथमिकता दें</value>
+  </data>
+  <data name="Sched_PCores_Only" xml:space="preserve">
+    <value>केवल P-Core</value>
+  </data>
+  <data name="Sched_Prefer_ECores" xml:space="preserve">
+    <value>E-Core को प्राथमिकता दें</value>
+  </data>
+  <data name="Sched_ECores_Only" xml:space="preserve">
+    <value>केवल E-Core</value>
+  </data>
+  <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
+    <value>Intel Dynamic Tuning EPO सक्रिय है और AC पर संतुलित आवृत्ति या EPP मानों को ओवरराइड कर सकता है।</value>
+  </data>
 </root>

@@ -151,6 +151,104 @@
                                         </Grid>
                                     </StackPanel>
                                 </StackPanel>
+
+                                <!-- CPU PROCESSOR POLICY (EPP & SCHEDULING) -->
+                                <StackPanel x:Name="BorderCpuProcessorPolicy">
+                                    <Separator/>
+                                    <Grid Margin="0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <controls:ThemedIcon Data="{StaticResource Lucide.SlidersHorizontal}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                            <TextBlock Text="{loc:Translate CPU_Frequency_And_Cores}" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                                        </StackPanel>
+                                        <controls:RectangularSwitch x:Name="SwitchApplyCpuProcessorPolicy" Grid.Column="1"
+                                            Width="56" Height="26" VerticalAlignment="Center"
+                                            AutomationProperties.AutomationId="EnableCpuProcessorPolicy"
+                                            AutomationProperties.Name="{loc:Translate CPU_Frequency_And_Cores}"
+                                            Checked="ApplyLimitsToggle_Changed" Unchecked="ApplyLimitsToggle_Changed"/>
+                                    </Grid>
+
+                                    <StackPanel x:Name="CpuProcessorPolicyPanel" Margin="0,6,0,0" services:Motion.Reveal="True"
+                                                Visibility="{Binding IsChecked, ElementName=SwitchApplyCpuProcessorPolicy, Converter={StaticResource BoolToVis}}">
+                                        <!-- P-Core EPP (or CPU EPP on non-hybrid) -->
+                                        <Grid x:Name="PCoreEppPanel">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <controls:SettingSliderRow x:Name="RowPCoreEpp" Grid.Column="0"
+                                                                       Title="{loc:Translate PCore_EPP}"
+                                                                       Minimum="0" Maximum="100"
+                                                                       SmallChange="1" LargeChange="5" TickFrequency="1"
+                                                                       IsSnapToTickEnabled="True" SliderSnapStep="5"
+                                                                       DraftValueChanged="PCoreEpp_DraftValueChanged"
+                                                                       ValueChanged="PCoreEpp_ValueChanged"
+                                                                       InputAutomationId="Tuning.RowPCoreEpp"/>
+                                            <CheckBox x:Name="CheckPCoreEppUnmodified" Grid.Column="1"
+                                                      Content="{loc:Translate Policy_Unmodified}"
+                                                      VerticalAlignment="Top" Margin="10,4,0,0"
+                                                      Checked="PCoreEppUnmodified_Changed"
+                                                      Unchecked="PCoreEppUnmodified_Changed"
+                                                      AutomationProperties.AutomationId="Tuning.CheckPCoreEppUnmodified"/>
+                                        </Grid>
+
+                                        <!-- E-Core EPP (hybrid only) -->
+                                        <Grid x:Name="ECoreEppPanel">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <controls:SettingSliderRow x:Name="RowECoreEpp" Grid.Column="0"
+                                                                       Title="{loc:Translate ECore_EPP}"
+                                                                       Minimum="0" Maximum="100"
+                                                                       SmallChange="1" LargeChange="5" TickFrequency="1"
+                                                                       IsSnapToTickEnabled="True" SliderSnapStep="5"
+                                                                       DraftValueChanged="ECoreEpp_DraftValueChanged"
+                                                                       ValueChanged="ECoreEpp_ValueChanged"
+                                                                       InputAutomationId="Tuning.RowECoreEpp"/>
+                                            <CheckBox x:Name="CheckECoreEppUnmodified" Grid.Column="1"
+                                                      Content="{loc:Translate Policy_Unmodified}"
+                                                      VerticalAlignment="Top" Margin="10,4,0,0"
+                                                      Checked="ECoreEppUnmodified_Changed"
+                                                      Unchecked="ECoreEppUnmodified_Changed"
+                                                      AutomationProperties.AutomationId="Tuning.CheckECoreEppUnmodified"/>
+                                        </Grid>
+
+                                        <!-- Long-running Thread Scheduling Policy (hybrid only) -->
+                                        <controls:SettingDropdownRow x:Name="DropdownSchedulingPolicy"
+                                                                     Title="{loc:Translate Core_Preference}"
+                                                                     DropdownMinWidth="220"
+                                                                     InputAutomationId="Tuning.DropdownSchedulingPolicy"/>
+
+                                        <!-- Advanced Scheduling (hybrid only; collapsed by default) -->
+                                        <Expander x:Name="ExpanderAdvancedScheduling"
+                                                  Header="{loc:Translate Advanced_Scheduling}"
+                                                  IsExpanded="False"
+                                                  Margin="0,4,0,0"
+                                                  AutomationProperties.AutomationId="Tuning.ExpanderAdvancedScheduling">
+                                            <controls:SettingDropdownRow x:Name="DropdownShortSchedulingPolicy"
+                                                                         Title="{loc:Translate Short_Thread_Core_Preference}"
+                                                                         DropdownMinWidth="220"
+                                                                         InputAutomationId="Tuning.DropdownShortSchedulingPolicy"/>
+                                        </Expander>
+
+                                        <!-- Intel EPO Conflict Warning Banner -->
+                                        <Border x:Name="IntelEpoConflictBanner"
+                                                Visibility="{Binding IsIntelEpoConflictDetected, Converter={StaticResource BoolToVis}}"
+                                                Background="{DynamicResource WarningSurfaceBrush}"
+                                                CornerRadius="6"
+                                                Padding="10,7"
+                                                Margin="0,8,0,0">
+                                            <TextBlock Text="{loc:Translate Intel_EPO_Conflict_Warning}"
+                                                       FontSize="{DynamicResource FontSizeCaption}"
+                                                       Foreground="{DynamicResource WarningTextBrush}"
+                                                       TextWrapping="Wrap"/>
+                                        </Border>
+                                    </StackPanel>
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 
