@@ -265,17 +265,7 @@
                             <!-- Unified CPU Card -->
                             <Border x:Name="CpuCard" Style="{StaticResource OriginalSectionPanelStyle}">
                                 <StackPanel>
-                                    <StackPanel x:Name="CpuBoostSection">
-                                        <controls:SettingSwitchRow x:Name="CpuBoostSwitch" Title="{loc:Translate CPU_Boost_Tuning}"
-                                                                   Icon="{StaticResource Lucide.Rocket}" InputAutomationId="GameConfiguration.CpuBoostSwitch"/>
-                                        <controls:SettingDropdownRow x:Name="CpuBoostDropdown" Title="{loc:Translate CPU_Boost}" DropdownMinWidth="220"
-                                                                     services:Motion.Reveal="True"
-                                                                     Visibility="{Binding IsChecked, ElementName=CpuBoostSwitch, Converter={StaticResource BoolToVis}}"
-                                                                     InputAutomationId="GameConfiguration.CpuBoostDropdown"/>
-                                    </StackPanel>
-
                                     <StackPanel x:Name="CpuLimitsSection">
-                                        <Separator x:Name="CpuSectionsSeparator"/>
                                         <controls:SettingSwitchRow x:Name="CpuLimitsSwitch" Title="{loc:Translate CPU_Power_Limits}"
                                                                    Icon="{StaticResource Lucide.Cpu}" InputAutomationId="GameConfiguration.CpuLimitsSwitch"/>
                                         <StackPanel services:Motion.Reveal="True"
@@ -307,51 +297,35 @@
                                                                    InputAutomationId="GameConfiguration.CpuProcessorPolicySwitch"/>
                                         <StackPanel x:Name="CpuProcessorPolicyPanel" services:Motion.Reveal="True"
                                                     Visibility="{Binding IsChecked, ElementName=CpuProcessorPolicySwitch, Converter={StaticResource BoolToVis}}">
-                                            <!-- P-Core EPP (or CPU EPP on non-hybrid) -->
-                                            <Grid x:Name="PCoreEppPanel">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <controls:SettingSliderRow x:Name="RowPCoreEpp" Grid.Column="0"
-                                                                           Title="{loc:Translate PCore_EPP}"
-                                                                           Minimum="0" Maximum="100"
-                                                                           SmallChange="1" LargeChange="5" TickFrequency="1"
-                                                                           IsSnapToTickEnabled="True" SliderSnapStep="5"
-                                                                           DraftValueChanged="PCoreEpp_DraftValueChanged"
-                                                                           ValueChanged="PCoreEpp_ValueChanged"
-                                                                           InputAutomationId="GameConfiguration.RowPCoreEpp"/>
-                                                <CheckBox x:Name="CheckPCoreEppUnmodified" Grid.Column="1"
-                                                          Content="{loc:Translate Policy_Unmodified}"
-                                                          VerticalAlignment="Top" Margin="10,4,0,0"
-                                                          Checked="PCoreEppUnmodified_Changed"
-                                                          Unchecked="PCoreEppUnmodified_Changed"
-                                                          AutomationProperties.AutomationId="GameConfiguration.CheckPCoreEppUnmodified"/>
-                                            </Grid>
+                                            <!-- P-Core Max Frequency (or CPU Max Frequency on non-hybrid) -->
+                                            <controls:SettingSliderRow x:Name="RowPCoreMaxFrequency"
+                                                                       Title="{loc:Translate PCore_Max_Frequency}"
+                                                                       Minimum="0" Maximum="6500"
+                                                                       SmallChange="50" LargeChange="250" TickFrequency="50"
+                                                                       IsSnapToTickEnabled="True" SliderSnapStep="100"
+                                                                       StepIncrement="50" ShowStepper="True" Unit="MHz"
+                                                                       ZeroValueText="{loc:Translate Frequency_Unlimited}"
+                                                                       DraftValueChanged="PCoreMaxFreq_DraftValueChanged"
+                                                                       ValueChanged="PCoreMaxFreq_ValueChanged"
+                                                                       ResetRequested="PCoreMaxFreq_ResetRequested"
+                                                                       ResetAutomationId="GameConfiguration.ResetPCoreMaxFrequency"
+                                                                       InputAutomationId="GameConfiguration.RowPCoreMaxFrequency"/>
 
-                                            <!-- E-Core EPP (hybrid only) -->
-                                            <Grid x:Name="ECoreEppPanel">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="Auto"/>
-                                                </Grid.ColumnDefinitions>
-                                                <controls:SettingSliderRow x:Name="RowECoreEpp" Grid.Column="0"
-                                                                           Title="{loc:Translate ECore_EPP}"
-                                                                           Minimum="0" Maximum="100"
-                                                                           SmallChange="1" LargeChange="5" TickFrequency="1"
-                                                                           IsSnapToTickEnabled="True" SliderSnapStep="5"
-                                                                           DraftValueChanged="ECoreEpp_DraftValueChanged"
-                                                                           ValueChanged="ECoreEpp_ValueChanged"
-                                                                           InputAutomationId="GameConfiguration.RowECoreEpp"/>
-                                                <CheckBox x:Name="CheckECoreEppUnmodified" Grid.Column="1"
-                                                          Content="{loc:Translate Policy_Unmodified}"
-                                                          VerticalAlignment="Top" Margin="10,4,0,0"
-                                                          Checked="ECoreEppUnmodified_Changed"
-                                                          Unchecked="ECoreEppUnmodified_Changed"
-                                                          AutomationProperties.AutomationId="GameConfiguration.CheckECoreEppUnmodified"/>
-                                            </Grid>
+                                            <!-- E-Core Max Frequency (hybrid only) -->
+                                            <controls:SettingSliderRow x:Name="RowECoreMaxFrequency"
+                                                                       Title="{loc:Translate ECore_Max_Frequency}"
+                                                                       Minimum="0" Maximum="6500"
+                                                                       SmallChange="50" LargeChange="250" TickFrequency="50"
+                                                                       IsSnapToTickEnabled="True" SliderSnapStep="100"
+                                                                       StepIncrement="50" ShowStepper="True" Unit="MHz"
+                                                                       ZeroValueText="{loc:Translate Frequency_Unlimited}"
+                                                                       DraftValueChanged="ECoreMaxFreq_DraftValueChanged"
+                                                                       ValueChanged="ECoreMaxFreq_ValueChanged"
+                                                                       ResetRequested="ECoreMaxFreq_ResetRequested"
+                                                                       ResetAutomationId="GameConfiguration.ResetECoreMaxFrequency"
+                                                                       InputAutomationId="GameConfiguration.RowECoreMaxFrequency"/>
 
-                                            <!-- Core Scheduling (hybrid only) -->
+                                            <!-- Core Scheduling (hybrid only; long-running threads) -->
                                             <StackPanel x:Name="SchedulingPanel">
                                                 <Separator Margin="0,6,0,6"/>
                                                 <TextBlock Text="{loc:Translate Core_Scheduling}"
@@ -359,15 +333,12 @@
                                                            Margin="0,2,0,4"/>
                                                 <controls:SettingDropdownRow x:Name="DropdownSchedulingPolicy"
                                                                              Title="{loc:Translate Long_Thread_Core_Preference}"
+                                                                             ToolTip="{loc:Translate Core_Scheduling_Long_Threads_Tooltip}"
                                                                              DropdownMinWidth="220"
                                                                              SelectionChanged="SchedulingPolicyDropdown_Changed"
+                                                                             ResetRequested="SchedulingPolicy_ResetRequested"
+                                                                             ResetAutomationId="GameConfiguration.ResetSchedulingPolicy"
                                                                              InputAutomationId="GameConfiguration.DropdownSchedulingPolicy"/>
-
-                                                <controls:SettingDropdownRow x:Name="DropdownShortSchedulingPolicy"
-                                                                             Title="{loc:Translate Short_Thread_Core_Preference}"
-                                                                             DropdownMinWidth="220"
-                                                                             SelectionChanged="ShortSchedulingPolicyDropdown_Changed"
-                                                                             InputAutomationId="GameConfiguration.DropdownShortSchedulingPolicy"/>
                                             </StackPanel>
 
                                             <Border x:Name="IntelEpoConflictBanner"

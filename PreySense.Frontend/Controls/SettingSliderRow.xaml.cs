@@ -14,6 +14,65 @@ namespace PreySense.Frontend.Controls
             set => SetValue(InputAutomationIdProperty, value);
         }
 
+        public static readonly DependencyProperty StateTextProperty = DependencyProperty.Register(
+            nameof(StateText), typeof(string), typeof(SettingSliderRow), new PropertyMetadata(string.Empty));
+
+        public string StateText
+        {
+            get => (string)GetValue(StateTextProperty);
+            set => SetValue(StateTextProperty, value);
+        }
+
+        public static readonly DependencyProperty IsOverriddenProperty = DependencyProperty.Register(
+            nameof(IsOverridden), typeof(bool), typeof(SettingSliderRow), new PropertyMetadata(false));
+
+        public bool IsOverridden
+        {
+            get => (bool)GetValue(IsOverriddenProperty);
+            set => SetValue(IsOverriddenProperty, value);
+        }
+
+        public static readonly DependencyProperty CanResetProperty = DependencyProperty.Register(
+            nameof(CanReset), typeof(bool), typeof(SettingSliderRow), new PropertyMetadata(false));
+
+        public bool CanReset
+        {
+            get => (bool)GetValue(CanResetProperty);
+            set => SetValue(CanResetProperty, value);
+        }
+
+        public static readonly DependencyProperty ResetToolTipProperty = DependencyProperty.Register(
+            nameof(ResetToolTip), typeof(string), typeof(SettingSliderRow), new PropertyMetadata(string.Empty));
+
+        public string ResetToolTip
+        {
+            get => (string)GetValue(ResetToolTipProperty);
+            set => SetValue(ResetToolTipProperty, value);
+        }
+
+        public static readonly DependencyProperty ResetAutomationIdProperty = DependencyProperty.Register(
+            nameof(ResetAutomationId), typeof(string), typeof(SettingSliderRow), new PropertyMetadata(string.Empty));
+
+        public string ResetAutomationId
+        {
+            get => (string)GetValue(ResetAutomationIdProperty);
+            set => SetValue(ResetAutomationIdProperty, value);
+        }
+
+        public static readonly DependencyProperty ZeroValueTextProperty = DependencyProperty.Register(
+            nameof(ZeroValueText), typeof(string), typeof(SettingSliderRow), new PropertyMetadata(string.Empty));
+
+        public string ZeroValueText
+        {
+            get => (string)GetValue(ZeroValueTextProperty);
+            set => SetValue(ZeroValueTextProperty, value);
+        }
+
+        public event EventHandler? ResetRequested;
+
+        private void Reset_Click(object sender, RoutedEventArgs e) =>
+            ResetRequested?.Invoke(this, EventArgs.Empty);
+
         public SettingSliderRow()
         {
             InitializeComponent();
@@ -316,7 +375,10 @@ namespace PreySense.Frontend.Controls
                 !string.IsNullOrEmpty(Unit) &&
                 System.Windows.Data.BindingOperations.GetBinding(this, ValueTextProperty) is null)
             {
-                ValueText = $"{Math.Round(next):0} {Unit}".TrimEnd();
+                long rounded = (long)Math.Round(next);
+                ValueText = rounded == 0 && !string.IsNullOrEmpty(ZeroValueText)
+                    ? ZeroValueText
+                    : $"{rounded:0} {Unit}".TrimEnd();
             }
         }
 

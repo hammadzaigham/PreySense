@@ -15,7 +15,6 @@ public partial class MainViewModel
     public ObservableCollection<string> ScanDirectories { get; } = new();
     public double GameListHeight => 5 * 32 + 2;
     public IReadOnlyList<string> GameModeNames => ProfileManager.SourceProfileNames;
-    public IReadOnlyList<string> GameCpuBoostNames => CpuBoostModeNames.Select(LocalizationService.Get).ToArray();
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(FooterBottomRowColumns))]
     private bool _isGameModeEnabled = true;
@@ -223,10 +222,7 @@ public partial class MainViewModel
             !await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None))
             return false;
 
-        var globalSnapshot = CaptureGlobalTuningSnapshot() with
-        {
-            CpuBoostPolicy = await Task.Run(GameBoostPolicyReader ?? WindowsCpuBoostPolicy.Read)
-        };
+        var globalSnapshot = CaptureGlobalTuningSnapshot();
         if (_disposed || _gameModeStopping)
             return false;
         if (!_exclusiveGameSession.TryBegin(profile, context.ProcessId, context.StartTimeUtc, context.ExecutablePath, globalSnapshot))
@@ -339,13 +335,6 @@ public partial class MainViewModel
         {
             byte? restoreMode = snapshot is null ? null :
                 ProfileManager.ResolveFallbackMode(snapshot.PowerMode, SupportedPowerModes, _currentPowerSource);
-            foreach (var (scheme, owned) in _quickBoostWrites.ToArray())
-            {
-                if (!await Task.Run(() => GameBoostPolicyRestorer?.Invoke(owned.Before) ??
-                    WindowsCpuBoostPolicy.RestoreTemporary(owned.Before, owned.Applied), cancellationToken))
-                    throw new InvalidOperationException("Could not restore the previous CPU boost mode.");
-                _quickBoostWrites.Remove(scheme);
-            }
             if (_activeGameTuning.HasValue)
             {
                 if (!await RestoreModeAfterGameAsync(ignoreManualModeChange: true))
@@ -552,7 +541,6 @@ public partial class MainViewModel
         profile.CpuPl2Watts ??= saved.CpuPl2Watts ?? factory?.CpuPl2Watts;
         profile.TauSeconds ??= saved.TauSeconds ?? factory?.TauSeconds;
         profile.GpuPowerCapWatts ??= saved.GpuPowerCapWatts;
-        profile.CpuBoostMode ??= saved.EffectiveCpuBoostMode ?? 1;
     }
 
     internal bool SaveEditedGameProfile(GameProfile original, GameProfile edited, out string errorStatus)

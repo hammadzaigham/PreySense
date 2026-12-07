@@ -603,7 +603,6 @@ public class QuickGamingCardSyncTests
             modelType.GetField("_isHardwareTuningEnabled", flags)!.SetValue(vm, true);
             modelType.GetField("_activePowerMode", flags)!.SetValue(vm, (byte)5);
             modelType.GetField("_showGameCpuPowerLimitControl", flags)!.SetValue(vm, true);
-            modelType.GetField("_showGameCpuBoostControl", flags)!.SetValue(vm, true);
             modelType.GetField("_showGameGpuPowerLimitControl", flags)!.SetValue(vm, true);
             modelType.GetProperty("GpuPowerCapState")!.SetValue(vm,
                 new GpuPowerCapState("fixture", 140, null, null, true, 5));
@@ -614,7 +613,7 @@ public class QuickGamingCardSyncTests
                 DisplayName = "Init Game",
                 ExecutablePath = @"C:\Games\init.exe",
                 PowerMode = 5,
-                ApplyCpuBoost = false,
+                ApplyCpuProcessorPolicy = false,
                 ApplyCpuLimits = false,
                 ApplyGpuLimits = false
             };
@@ -639,12 +638,13 @@ public class QuickGamingCardSyncTests
             try
             {
                 Assert.AreEqual(0, hardwareWrites, "Opening Game Tuning must not trigger hardware writes during initialization.");
-                var cpuBoostSwitch = (SettingSwitchRow)window.FindName("CpuBoostSwitch")!;
+                Assert.IsNull(window.FindName("CpuBoostSwitch"));
+                var cpuPolicySwitch = (SettingSwitchRow)window.FindName("CpuProcessorPolicySwitch")!;
                 var cpuLimitsSwitch = (SettingSwitchRow)window.FindName("CpuLimitsSwitch")!;
                 var gpuLimitsSwitch = (SettingSwitchRow)window.FindName("GpuLimitsSwitch")!;
                 var gpuRow = (SettingSliderRow)window.FindName("GpuRow")!;
 
-                Assert.AreNotEqual(true, cpuBoostSwitch.IsChecked);
+                Assert.AreNotEqual(true, cpuPolicySwitch.IsChecked);
                 Assert.AreNotEqual(true, cpuLimitsSwitch.IsChecked);
                 Assert.AreNotEqual(true, gpuLimitsSwitch.IsChecked);
                 Assert.AreEqual(120d, gpuRow.Value, "GPU Power Limit must inherit saved mode profile (120 W), never 5 W.");

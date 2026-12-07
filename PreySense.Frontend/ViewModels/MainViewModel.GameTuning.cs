@@ -11,13 +11,9 @@ public partial class MainViewModel
     internal readonly record struct GameTuningPlan(
         DriverTuningRequest Apply,
         DriverTuningRequest Restore,
-        int? CpuBoost,
         ProcessorPolicyRequest? ProcessorPolicy = null);
     private GameTuningPlan? _activeGameTuning;
-    private CpuBoostPolicySnapshot? _gameBoostBefore;
     private byte? _gameRollbackMode;
-    internal Func<CpuBoostPolicySnapshot?>? GameBoostPolicyReader { get; set; }
-    internal Func<CpuBoostPolicySnapshot, bool>? GameBoostPolicyRestorer { get; set; }
     internal Func<byte, Task<bool>>? GameModeSwitcher { get; set; }
 
     internal int? GetGameGpuCapTarget(GameProfile game) =>
@@ -32,7 +28,6 @@ public partial class MainViewModel
         bool applyCpu = game.ApplyCpuLimits;
         bool applyGpu = game.ApplyGpuLimits;
         int? gpuCap = applyGpu ? game.GpuPowerCapWatts : null;
-        bool applyBoost = game.ApplyCpuBoost;
         tuning.FactoryDefaults.TryGetValue(ProfileManager.ModeToProfileName(game.PowerMode), out var factory);
         if ((applyCpu || applyGpu) && (!IsHardwareTuningEnabled || !tuning.HasFactoryDefaults || factory is null))
         { status = LocalizationService.Get("Tuning_is_unavailable_until_factory_defaults_are_ready"); return false; }
@@ -43,13 +38,10 @@ public partial class MainViewModel
             game.CpuPl2Watts is not (>= CpuPowerLimitConfiguration.MinPowerLimitWatts and <= CpuPowerLimitConfiguration.MaxPowerLimitWatts) ||
             game.TauSeconds is not (>= 0 and <= 449)))
         { status = LocalizationService.Get("CPU_limits_are_out_of_range"); return false; }
-        if (applyBoost && game.CpuBoostMode is < 0 or > 6)
-        { status = LocalizationService.Get("Choose_a_CPU_boost_option"); return false; }
         if (game.ApplyCpuProcessorPolicy && (
-            game.CpuPCoreEpp is < 0 or > 100 ||
-            game.CpuECoreEpp is < 0 or > 100 ||
-            game.CpuSchedulingPolicy is < 0 or > 5 ||
-            game.CpuShortSchedulingPolicy is < 0 or > 5))
+            game.CpuPCoreMaxFrequencyMhz is < 0 or > 10000 ||
+            game.CpuECoreMaxFrequencyMhz is < 0 or > 10000 ||
+            game.CpuSchedulingPolicy is < 0 or > 5))
         { status = LocalizationService.Get("Could_not_apply"); return false; }
         if (gpuCap is < 5 or > 999)
         { status = LocalizationService.Get("GPU_power_limit_is_out_of_range"); return false; }
@@ -60,7 +52,7 @@ public partial class MainViewModel
         if (restoreCpu && (pl1 is < 5 or > 1000 || pl2 is < 5 or > 1000 || tau is < 0 or > 449))
         { status = LocalizationService.Get("The_saved_CPU_profile_cannot_be_restored"); return false; }
         ProcessorPolicyRequest? processorPolicy = game.ApplyCpuProcessorPolicy
-            ? BuildProcessorPolicyRequest(game, saved)
+            ? BuildProcessorPolicyRequest(game, saved, includeBoost: CpuBoostWriter is null)
             : null;
         if (processorPolicy is
             {
@@ -76,10 +68,10 @@ public partial class MainViewModel
                 ECoreEpp: < 0 or > 100
             } || processorPolicy is
             {
-                SchedulingPolicy: < 0 or > 5
+                BoostMode: < 0 or > 6
             } || processorPolicy is
             {
-                ShortSchedulingPolicy: < 0 or > 5
+                SchedulingPolicy: < 0 or > 5
             })
         { status = LocalizationService.Get("Could_not_apply"); return false; }
         plan = new(new(game.PowerMode, game.CpuPl1Watts ?? 0, game.CpuPl2Watts ?? 0, game.TauSeconds ?? 0,
@@ -88,22 +80,28 @@ public partial class MainViewModel
             new(game.PowerMode, pl1, pl2, tau, ApplyCpuLimits: restoreCpu,
                 GpuPowerCapWatts: saved.GpuPowerCapWatts,
                 ManageGpuPowerCap: true),
-            applyBoost ? game.CpuBoostMode ?? CpuBoostModeForMode(game.PowerMode) : null,
             processorPolicy);
         return true;
     }
 
-    internal static ProcessorPolicyRequest BuildProcessorPolicyRequest(GameProfile game, ModeTuningConfig? modeProfile = null)
+    internal static ProcessorPolicyRequest BuildProcessorPolicyRequest(
+        GameProfile game, ModeTuningConfig? modeProfile = null, bool includeBoost = true)
     {
         bool inheritMode = modeProfile is { ApplyCpuProcessorPolicy: true };
+        int? modeBoost = includeBoost && modeProfile is { ApplyCpuBoost: true }
+            ? modeProfile.EffectiveCpuBoostMode
+            : null;
         return new(
-            ApplyEnabled: game.ApplyCpuProcessorPolicy,
-            PCoreMaxFrequencyMhz: inheritMode ? modeProfile!.CpuPCoreMaxFrequencyMhz : null,
-            ECoreMaxFrequencyMhz: inheritMode ? modeProfile!.CpuECoreMaxFrequencyMhz : null,
-            PCoreEpp: game.CpuPCoreEpp ?? (inheritMode ? modeProfile!.CpuPCoreEpp : null),
-            ECoreEpp: game.CpuECoreEpp ?? (inheritMode ? modeProfile!.CpuECoreEpp : null),
-            SchedulingPolicy: game.CpuSchedulingPolicy ?? (inheritMode ? modeProfile!.CpuSchedulingPolicy : null),
-            ShortSchedulingPolicy: game.CpuShortSchedulingPolicy ?? (inheritMode ? modeProfile!.CpuShortSchedulingPolicy : null));
+            ApplyEnabled: game.ApplyCpuProcessorPolicy || inheritMode || modeBoost.HasValue,
+            PCoreMaxFrequencyMhz: (game.ApplyCpuProcessorPolicy ? game.CpuPCoreMaxFrequencyMhz : null)
+                ?? (inheritMode ? modeProfile!.CpuPCoreMaxFrequencyMhz : null),
+            ECoreMaxFrequencyMhz: (game.ApplyCpuProcessorPolicy ? game.CpuECoreMaxFrequencyMhz : null)
+                ?? (inheritMode ? modeProfile!.CpuECoreMaxFrequencyMhz : null),
+            PCoreEpp: inheritMode ? modeProfile!.CpuPCoreEpp : null,
+            ECoreEpp: inheritMode ? modeProfile!.CpuECoreEpp : null,
+            BoostMode: modeBoost,
+            SchedulingPolicy: (game.ApplyCpuProcessorPolicy ? game.CpuSchedulingPolicy : null)
+                ?? (inheritMode ? modeProfile!.CpuSchedulingPolicy : null));
     }
 
     private async Task<bool> ApplyGameProcessorPolicyAsync(GameTuningPlan plan, byte mode)
@@ -116,22 +114,14 @@ public partial class MainViewModel
             return await ApplyProcessorPolicyRequestAsync(gamePolicy);
         }
 
-        if (GameModeSwitcher is not null)
-            return await ApplyCpuProcessorPolicyForModeAsync(mode);
-        return true;
+        return await ApplyCpuProcessorPolicyForModeAsync(mode);
     }
 
-    private Task<bool> SwitchGameModeAsync(byte mode, bool restoring = false, bool explicitBoost = false) =>
-        GameModeSwitcher?.Invoke(mode) ?? ApplyModeSwitchCoreAsync(mode, applyCpuBoost: !restoring && !explicitBoost);
+    private Task<bool> SwitchGameModeAsync(byte mode, bool restoring = false) =>
+        GameModeSwitcher?.Invoke(mode) ?? ApplyModeSwitchCoreAsync(mode, applyCpuBoost: !restoring);
 
-    internal DriverTuningResult ExecuteGameTuningPlan(GameTuningPlan plan)
-    {
-        var applied = ExecuteRequestedTuning(plan.Apply);
-        if (!applied.Success) return applied;
-        if (plan.CpuBoost is int boost && !(CpuBoostWriter ?? PowerLimitController.SetCpuBoost)(boost))
-            return new(false, LocalizationService.Get("Could_not_apply_CPU_boost"));
-        return new(true, LocalizationService.Get("Applied_and_read_back_successfully"));
-    }
+    internal DriverTuningResult ExecuteGameTuningPlan(GameTuningPlan plan) =>
+        ExecuteRequestedTuning(plan.Apply);
 
     internal async Task<bool> ApplyGameProfileWithOverridesAsync(GameProfile game)
     {
@@ -153,24 +143,11 @@ public partial class MainViewModel
                 GameModeSession.End(originalMode);
                 originalMode = restore;
             }
-            var boostBefore = plan.CpuBoost.HasValue ? await Task.Run(GameBoostPolicyReader ?? WindowsCpuBoostPolicy.Read) : null;
-            if (plan.CpuBoost.HasValue && boostBefore == null)
-            { GameModeStatus = LocalizationService.Get("Could_not_read_the_current_CPU_boost_policy"); return false; }
             _activeGameTuning = plan;
-            _gameBoostBefore = boostBefore;
             _gameRollbackMode = originalMode;
             changedMode = true;
-            var readBoost = GameBoostPolicyReader ?? WindowsCpuBoostPolicy.Read;
-            var modeBoostBefore = !plan.CpuBoost.HasValue && IsModeCpuBoostTuningEnabled(game.PowerMode)
-                ? await Task.Run(readBoost) : null;
-            if (!await SwitchGameModeAsync(game.PowerMode, explicitBoost: plan.CpuBoost.HasValue))
+            if (!await SwitchGameModeAsync(game.PowerMode))
                 throw new InvalidOperationException(string.IsNullOrEmpty(DiagnosticMessage) ? LocalizationService.Get("Could_not_switch_Acer_mode") : DiagnosticMessage);
-            if (modeBoostBefore is not null)
-            {
-                var appliedModeBoost = await Task.Run(readBoost);
-                if (appliedModeBoost is { } written && written.Scheme == modeBoostBefore.Value.Scheme && written != modeBoostBefore.Value)
-                    _gameModeBoostWrite = (modeBoostBefore.Value, written);
-            }
             var result = await Task.Run(() => ExecuteGameTuningPlan(plan));
             if (!result.Success) throw new InvalidOperationException(result.Status);
             if (!await ApplyGameProcessorPolicyAsync(plan, game.PowerMode))
@@ -199,49 +176,31 @@ public partial class MainViewModel
         finally { ExitModeSwitchGate(); }
     }
 
-    internal DriverTuningResult RestoreGameTuningPlan(GameTuningPlan plan, CpuBoostPolicySnapshot? boost)
+    internal DriverTuningResult RestoreGameTuningPlan(GameTuningPlan plan)
     {
-        var errors = new List<string>();
         try
         {
-            var cpu = ExecuteRequestedTuning(plan.Restore);
-            if (!cpu.Success) errors.Add(cpu.Status);
+            return ExecuteRequestedTuning(plan.Restore);
         }
-        catch (Exception ex) { errors.Add(ex.Message); }
-        try
+        catch (Exception ex)
         {
-            if (plan.CpuBoost is int appliedBoost && boost is { } previous && !(GameBoostPolicyRestorer ?? (snapshot => WindowsCpuBoostPolicy.RestoreTemporary(snapshot, appliedBoost)))(previous))
-                errors.Add(LocalizationService.Get("Could_not_restore_the_previous_CPU_boost_policy"));
+            return new(false, ex.Message);
         }
-        catch (Exception ex) { errors.Add(ex.Message); }
-        return new(errors.Count == 0, string.Join(" ", errors));
     }
-
-    private (CpuBoostPolicySnapshot Before, CpuBoostPolicySnapshot Applied)? _gameModeBoostWrite;
 
     private async Task<bool> RestoreActiveGameTuningAsync(byte finalMode)
     {
         if (_activeGameTuning is not { } plan) return true;
         if (!IsModeAvailable(plan.Restore.Mode))
             plan = plan with { Restore = plan.Restore with { ApplyCpuLimits = false, GpuPowerCapWatts = null } };
-        var cleanup = await Task.Run(() => RestoreGameTuningPlan(plan, _gameBoostBefore));
-        if (_gameModeBoostWrite is { } modeBoost)
-        {
-            if (!await Task.Run(() => GameBoostPolicyRestorer?.Invoke(modeBoost.Before) ??
-                WindowsCpuBoostPolicy.RestoreTemporary(modeBoost.Before, modeBoost.Applied)))
-            {
-                GameModeStatus = LocalizationService.Get("Could_not_restore_the_previous_CPU_boost_policy");
-                return false;
-            }
-            _gameModeBoostWrite = null;
-        }
+        var cleanup = await Task.Run(() => RestoreGameTuningPlan(plan));
         bool modeRestored;
         try { modeRestored = await SwitchGameModeAsync(finalMode, restoring: true); }
         catch (Exception ex) { GameModeStatus = ex.Message; return false; }
         bool processorPolicyRestored = modeRestored && await ApplyCpuProcessorPolicyForModeAsync(finalMode);
         if (cleanup.Success && modeRestored && processorPolicyRestored)
         {
-            _activeGameTuning = null; _gameBoostBefore = null;
+            _activeGameTuning = null;
             _gameRollbackMode = null;
             return true;
         }

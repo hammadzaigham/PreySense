@@ -540,7 +540,7 @@ namespace PreySense.Frontend.ViewModels
                     await RefreshModeAfterFailedSwitchAsync();
                     if (IsModeAvailable(ActivePowerMode))
                     {
-                        if (applyCpuBoost) await ApplyCpuBoostForModeAsync(ActivePowerMode);
+                        if (applyCpuBoost && CpuBoostWriter is not null) await ApplyCpuBoostForModeAsync(ActivePowerMode);
                         if (WindowsPowerPolicyApplier is not null)
                             await ApplyWindowsPowerPolicyAsync(ActivePowerMode);
                         await ApplyCpuProcessorPolicyForModeAsync(ActivePowerMode);
@@ -575,7 +575,7 @@ namespace PreySense.Frontend.ViewModels
                 return false;
             }
             NotifyConfirmedPowerMode(mode);
-            if (applyCpuBoost && !await ApplyCpuBoostForModeAsync(mode))
+            if (applyCpuBoost && CpuBoostWriter is not null && !await ApplyCpuBoostForModeAsync(mode))
                 DiagnosticMessage = "Mode selected, but CPU boost failed.";
             if (WindowsPowerPolicyApplier is not null)
                 await ApplyWindowsPowerPolicyAsync(mode);

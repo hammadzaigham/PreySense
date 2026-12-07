@@ -12,26 +12,57 @@
             <ColumnDefinition Width="Auto" />
         </Grid.ColumnDefinitions>
 
-        <TextBlock Grid.Column="0"
-                   Text="{Binding Title, ElementName=RootDropdownRow}"
-                   Style="{DynamicResource SettingLabelStyle}"
-                   VerticalAlignment="Center"
-                   Margin="0,0,12,0" />
+        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,12,0">
+            <TextBlock Text="{Binding Title, ElementName=RootDropdownRow}"
+                       Style="{DynamicResource SettingLabelStyle}" />
+            <TextBlock x:Name="StateTextBlock"
+                       Text="{Binding StateText, ElementName=RootDropdownRow}"
+                       FontSize="{DynamicResource FontSizeCaption}"
+                       TextWrapping="Wrap"
+                       Margin="0,1,0,0">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding StateText, ElementName=RootDropdownRow}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsOverridden, ElementName=RootDropdownRow}" Value="True">
+                                <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+        </StackPanel>
 
-        <ComboBox x:Name="InnerComboBox" AutomationProperties.AutomationId="{Binding InputAutomationId, ElementName=RootDropdownRow}" AutomationProperties.Name="{Binding Title, ElementName=RootDropdownRow}" Grid.Column="1" VerticalAlignment="Center"
-                  Width="{Binding DropdownWidth, ElementName=RootDropdownRow}"
-                  MinWidth="{Binding DropdownMinWidth, ElementName=RootDropdownRow}"
-                  Height="30" FontSize="{DynamicResource FontSizeControl}"
-                  VerticalContentAlignment="Center"
-                  ItemsSource="{Binding ItemsSource, ElementName=RootDropdownRow}"
-                  SelectedItem="{Binding SelectedItem, ElementName=RootDropdownRow, Mode=TwoWay}"
-                  SelectedIndex="{Binding SelectedIndex, ElementName=RootDropdownRow, Mode=TwoWay}"
-                  SelectionChanged="InnerComboBox_SelectionChanged">
-            <ComboBox.ItemTemplate>
-                <DataTemplate>
-                    <TextBlock Text="{Binding Converter={StaticResource TranslateConverter}}" />
-                </DataTemplate>
-            </ComboBox.ItemTemplate>
-        </ComboBox>
+        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="BtnReset"
+                    Margin="0,0,6,0"
+                    VerticalAlignment="Center"
+                    Style="{DynamicResource InlineResetButtonStyle}"
+                    Content="{DynamicResource Lucide.RotateCcw}"
+                    Visibility="{Binding CanReset, ElementName=RootDropdownRow, Converter={StaticResource BoolToVis}}"
+                    ToolTip="{Binding ResetToolTip, ElementName=RootDropdownRow}"
+                    AutomationProperties.Name="{Binding ResetToolTip, ElementName=RootDropdownRow}"
+                    AutomationProperties.AutomationId="{Binding ResetAutomationId, ElementName=RootDropdownRow}"
+                    Click="Reset_Click" />
+            <ComboBox x:Name="InnerComboBox" AutomationProperties.AutomationId="{Binding InputAutomationId, ElementName=RootDropdownRow}" AutomationProperties.Name="{Binding Title, ElementName=RootDropdownRow}" VerticalAlignment="Center"
+                      Width="{Binding DropdownWidth, ElementName=RootDropdownRow}"
+                      MinWidth="{Binding DropdownMinWidth, ElementName=RootDropdownRow}"
+                      Height="30" FontSize="{DynamicResource FontSizeControl}"
+                      VerticalContentAlignment="Center"
+                      ItemsSource="{Binding ItemsSource, ElementName=RootDropdownRow}"
+                      SelectedItem="{Binding SelectedItem, ElementName=RootDropdownRow, Mode=TwoWay}"
+                      SelectedIndex="{Binding SelectedIndex, ElementName=RootDropdownRow, Mode=TwoWay}"
+                      SelectionChanged="InnerComboBox_SelectionChanged">
+                <ComboBox.ItemTemplate>
+                    <DataTemplate>
+                        <TextBlock Text="{Binding Converter={StaticResource TranslateConverter}}" />
+                    </DataTemplate>
+                </ComboBox.ItemTemplate>
+            </ComboBox>
+        </StackPanel>
     </Grid>
 </UserControl>

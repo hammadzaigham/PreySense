@@ -37,7 +37,6 @@ public static class Strings
     public static string Added_0 => Get(nameof(Added_0));
     public static string Additional_Executables => Get(nameof(Additional_Executables));
     public static string Advanced_Optimus => Get(nameof(Advanced_Optimus));
-    public static string Advanced_Scheduling => Get(nameof(Advanced_Scheduling));
     public static string Advanced_Stage_Editor => Get(nameof(Advanced_Stage_Editor));
     public static string Aggressive => Get(nameof(Aggressive));
     public static string Aggressive_At_Guaranteed => Get(nameof(Aggressive_At_Guaranteed));
@@ -77,6 +76,11 @@ public static class Strings
     public static string Background_Opacity => Get(nameof(Background_Opacity));
     public static string Backlight_Timeout => Get(nameof(Backlight_Timeout));
     public static string Balanced => Get(nameof(Balanced));
+    public static string Baseline_Inherited_From_0 => Get(nameof(Baseline_Inherited_From_0));
+    public static string Baseline_OEM_Default => Get(nameof(Baseline_OEM_Default));
+    public static string Baseline_OEM_Default_Dynamic => Get(nameof(Baseline_OEM_Default_Dynamic));
+    public static string Baseline_Override => Get(nameof(Baseline_Override));
+    public static string Baseline_System_Managed => Get(nameof(Baseline_System_Managed));
     public static string Battery => Get(nameof(Battery));
     public static string Battery_AC => Get(nameof(Battery_AC));
     public static string Battery_Calibration => Get(nameof(Battery_Calibration));
@@ -159,8 +163,8 @@ public static class Strings
     public static string Columns => Get(nameof(Columns));
     public static string Configure => Get(nameof(Configure));
     public static string CoolBoost => Get(nameof(CoolBoost));
-    public static string Core_Preference => Get(nameof(Core_Preference));
     public static string Core_Scheduling => Get(nameof(Core_Scheduling));
+    public static string Core_Scheduling_Long_Threads_Tooltip => Get(nameof(Core_Scheduling_Long_Threads_Tooltip));
     public static string Could_not_apply => Get(nameof(Could_not_apply));
     public static string Could_not_apply_CPU_boost => Get(nameof(Could_not_apply_CPU_boost));
     public static string Could_not_launch_0 => Get(nameof(Could_not_launch_0));
@@ -371,6 +375,7 @@ public static class Strings
     public static string Install_Directory => Get(nameof(Install_Directory));
     public static string Intel_EPO_Apply_Override => Get(nameof(Intel_EPO_Apply_Override));
     public static string Intel_EPO_Conflict_Warning => Get(nameof(Intel_EPO_Conflict_Warning));
+    public static string Intel_EPO_Dynamic_Range_Tooltip_0 => Get(nameof(Intel_EPO_Dynamic_Range_Tooltip_0));
     public static string Intel_EPO_Observed_Override_Warning => Get(nameof(Intel_EPO_Observed_Override_Warning));
     public static string Intel_EPO_Override_Stale_Warning => Get(nameof(Intel_EPO_Override_Stale_Warning));
     public static string Intel_EPO_Restore_OEM => Get(nameof(Intel_EPO_Restore_OEM));
@@ -515,6 +520,7 @@ public static class Strings
     public static string Reset_0_to_factory_power_settings_and_apply_them_now => Get(nameof(Reset_0_to_factory_power_settings_and_apply_them_now));
     public static string Reset_Apply => Get(nameof(Reset_Apply));
     public static string Reset_Mode => Get(nameof(Reset_Mode));
+    public static string Reset_To_Default => Get(nameof(Reset_To_Default));
     public static string Reset_to_Defaults => Get(nameof(Reset_to_Defaults));
     public static string Retry => Get(nameof(Retry));
     public static string Right => Get(nameof(Right));
@@ -551,7 +557,6 @@ public static class Strings
     public static string Select_working_directory => Get(nameof(Select_working_directory));
     public static string Set_CPU_limits_and_time_limit_before_applying => Get(nameof(Set_CPU_limits_and_time_limit_before_applying));
     public static string Settings => Get(nameof(Settings));
-    public static string Short_Thread_Core_Preference => Get(nameof(Short_Thread_Core_Preference));
     public static string Show_CPU_Metrics => Get(nameof(Show_CPU_Metrics));
     public static string Show_FPS => Get(nameof(Show_FPS));
     public static string Show_GPU_Metrics => Get(nameof(Show_GPU_Metrics));

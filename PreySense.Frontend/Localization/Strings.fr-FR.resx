@@ -1889,20 +1889,14 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="CPU_EPP" xml:space="preserve">
     <value>Préférence de performance énergétique (EPP)</value>
   </data>
-  <data name="Core_Preference" xml:space="preserve">
-    <value>Préférence de cœurs</value>
-  </data>
   <data name="Core_Scheduling" xml:space="preserve">
     <value>Planification des cœurs</value>
   </data>
   <data name="Long_Thread_Core_Preference" xml:space="preserve">
     <value>Préférence pour les threads de longue durée</value>
   </data>
-  <data name="Short_Thread_Core_Preference" xml:space="preserve">
-    <value>Préférence pour les threads de courte durée</value>
-  </data>
-  <data name="Advanced_Scheduling" xml:space="preserve">
-    <value>Avancé</value>
+  <data name="Core_Scheduling_Long_Threads_Tooltip" xml:space="preserve">
+    <value>Contrôle la manière dont Windows planifie les threads de longue durée sur les P-Core et E-Core. Non modifié laisse le contrôle à Windows ou Intel Thread Director ; Automatique applique la stratégie hétérogène par défaut de Windows.</value>
   </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>Non modifié</value>
@@ -1942,5 +1936,26 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   </data>
   <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
     <value>Restaurer EPO OEM</value>
+  </data>
+  <data name="Baseline_OEM_Default" xml:space="preserve">
+    <value>OEM par défaut</value>
+  </data>
+  <data name="Baseline_OEM_Default_Dynamic" xml:space="preserve">
+    <value>OEM par défaut (Dynamique)</value>
+  </data>
+  <data name="Baseline_System_Managed" xml:space="preserve">
+    <value>Géré par le système</value>
+  </data>
+  <data name="Baseline_Inherited_From_0" xml:space="preserve">
+    <value>Hérité de {0}</value>
+  </data>
+  <data name="Baseline_Override" xml:space="preserve">
+    <value>Remplacement</value>
+  </data>
+  <data name="Reset_To_Default" xml:space="preserve">
+    <value>Réinitialiser par défaut</value>
+  </data>
+  <data name="Intel_EPO_Dynamic_Range_Tooltip_0" xml:space="preserve">
+    <value>Géré dynamiquement par Intel EPO (plage OEM : {0}).</value>
   </data>
 </root>

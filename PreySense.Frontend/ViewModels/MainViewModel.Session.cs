@@ -313,6 +313,7 @@ namespace PreySense.Frontend.ViewModels
                     UpdateModeName(mode);
                     NotifyModeSelectionsChanged();
                     if (source == PowerSourceKind.Unknown) { DiagnosticMessage = restoreWarning; return; }
+                    _ = ApplyCpuProcessorPolicyForModeAsync(mode);
                     ScheduleHotkeyLightingRestoreAfterModeSwitch();
                     bool onAc = source == PowerSourceKind.Ac;
                     _lastAcState = onAc;

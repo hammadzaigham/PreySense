@@ -101,7 +101,7 @@ public class BugFixAndOptimizationRegressionTests
             LedColors = new Dictionary<int, string> { [0] = "#778899" }
         };
         original.Overlay.Slots.Add(new OverlaySlotConfig { CpuMetric = "Temperature", GpuMetric = "Temperature" });
-        original.Games.Profiles.Add(new GameProfile { ExecutablePath = @"C:\Games\test.exe", PowerMode = 5, ApplyCpuBoost = true });
+        original.Games.Profiles.Add(new GameProfile { ExecutablePath = @"C:\Games\test.exe", PowerMode = 5, ApplyCpuProcessorPolicy = true, CpuPCoreMaxFrequencyMhz = 4500 });
 
         var clone = original.Clone();
         clone.Tuning.Turbo.CpuPl1Watts = 50;
@@ -110,7 +110,8 @@ public class BugFixAndOptimizationRegressionTests
         clone.Lighting.PowerModeColors["5"] = "#FFFFFF";
         clone.Lighting.Devices["kbd"].LedColors[0] = "#000000";
         clone.Overlay.Slots[0].CpuMetric = "None";
-        clone.Games.Profiles[0].ApplyCpuBoost = false;
+        clone.Games.Profiles[0].ApplyCpuProcessorPolicy = false;
+        clone.Games.Profiles[0].CpuPCoreMaxFrequencyMhz = 3800;
 
         Assert.AreEqual(95, original.Tuning.Turbo.CpuPl1Watts);
         Assert.AreEqual(85, original.Tuning.FactoryDefaults["Turbo"].CpuPl1Watts);
@@ -118,7 +119,8 @@ public class BugFixAndOptimizationRegressionTests
         Assert.AreEqual("#112233", original.Lighting.PowerModeColors["5"]);
         Assert.AreEqual("#778899", original.Lighting.Devices["kbd"].LedColors[0]);
         Assert.AreNotEqual("None", original.Overlay.Slots[0].CpuMetric);
-        Assert.IsTrue(original.Games.Profiles[0].ApplyCpuBoost);
+        Assert.IsTrue(original.Games.Profiles[0].ApplyCpuProcessorPolicy);
+        Assert.AreEqual(4500, original.Games.Profiles[0].CpuPCoreMaxFrequencyMhz);
     }
 
     [TestMethod]

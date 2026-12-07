@@ -59,8 +59,10 @@
               "TauSeconds": { "type": ["integer", "null"], "minimum": 0, "maximum": 449 },
               "ApplyGpuLimits": { "type": "boolean", "default": false },
               "GpuPowerCapWatts": { "type": ["integer", "null"], "minimum": 5, "maximum": 999 },
-              "ApplyCpuBoost": { "type": "boolean", "default": false },
-              "CpuBoostMode": { "type": ["integer", "null"], "minimum": 0, "maximum": 6 },
+              "ApplyCpuProcessorPolicy": { "type": "boolean", "default": false },
+              "CpuPCoreMaxFrequencyMhz": { "type": ["integer", "null"], "minimum": 0, "maximum": 10000, "description": "Maximum P-core frequency in MHz; 0 means unlimited." },
+              "CpuECoreMaxFrequencyMhz": { "type": ["integer", "null"], "minimum": 0, "maximum": 10000, "description": "Maximum E-core frequency in MHz; 0 means unlimited." },
+              "CpuSchedulingPolicy": { "type": ["integer", "null"], "minimum": 0, "maximum": 5, "description": "Windows SCHEDPOLICY for long-running threads; null leaves unmodified." },
               "FanMode": { "type": "integer", "enum": [0, 1, 2], "default": 0, "description": "Auto (0), Max (1), or the existing custom fan profile for the selected power mode (2)." },
               "ApplyFanOverride": { "type": "boolean", "default": false },
               "IsFavorite": { "type": "boolean", "default": false },
@@ -696,7 +698,14 @@
           "type": "boolean",
           "default": false,
           "description": "Apply the Windows CPU boost policy independently of CPU/GPU power limits."
-        }
+        },
+        "ApplyCpuProcessorPolicy": { "type": "boolean", "default": false },
+        "CpuPCoreMaxFrequencyMhz": { "type": ["integer", "null"], "minimum": 0, "maximum": 10000, "description": "Maximum P-core frequency in MHz; 0 means unlimited." },
+        "CpuECoreMaxFrequencyMhz": { "type": ["integer", "null"], "minimum": 0, "maximum": 10000, "description": "Maximum E-core frequency in MHz; 0 means unlimited." },
+        "CpuPCoreEpp": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+        "CpuECoreEpp": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+        "CpuSchedulingPolicy": { "type": ["integer", "null"], "minimum": 0, "maximum": 5, "description": "Windows SCHEDPOLICY for long-running threads; null leaves unmodified." },
+        "ApplyWindowsPowerMode": { "type": "boolean", "default": true }
       }
     },
     "ModeFanCurve": {

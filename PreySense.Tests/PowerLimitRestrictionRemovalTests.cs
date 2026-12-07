@@ -37,7 +37,7 @@ public class PowerLimitRestrictionRemovalTests
             CpuPl1Watts = 120,
             CpuPl2Watts = 80,
             TauSeconds = 56,
-            CpuBoostMode = 1
+            CpuPCoreMaxFrequencyMhz = 4500
         };
         ConfigurationService.ValidateGameProfile(game);
 

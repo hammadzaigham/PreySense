@@ -1885,20 +1885,14 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="CPU_EPP" xml:space="preserve">
     <value>Energy Performance Preference (EPP)</value>
   </data>
-  <data name="Core_Preference" xml:space="preserve">
-    <value>Core Preference</value>
-  </data>
   <data name="Core_Scheduling" xml:space="preserve">
     <value>Core Scheduling</value>
   </data>
   <data name="Long_Thread_Core_Preference" xml:space="preserve">
     <value>Long-Running Thread Preference</value>
   </data>
-  <data name="Short_Thread_Core_Preference" xml:space="preserve">
-    <value>Short-Running Thread Preference</value>
-  </data>
-  <data name="Advanced_Scheduling" xml:space="preserve">
-    <value>Advanced</value>
+  <data name="Core_Scheduling_Long_Threads_Tooltip" xml:space="preserve">
+    <value>Controls how Windows schedules long-running threads across P-cores and E-cores. Unmodified leaves Windows or Intel Thread Director in control; Automatic applies Windows' default heterogeneous policy.</value>
   </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>Unmodified</value>
@@ -1938,5 +1932,26 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
     <value>Restore OEM EPO</value>
+  </data>
+  <data name="Baseline_OEM_Default" xml:space="preserve">
+    <value>OEM Default</value>
+  </data>
+  <data name="Baseline_OEM_Default_Dynamic" xml:space="preserve">
+    <value>OEM Default (Dynamic)</value>
+  </data>
+  <data name="Baseline_System_Managed" xml:space="preserve">
+    <value>System Managed</value>
+  </data>
+  <data name="Baseline_Inherited_From_0" xml:space="preserve">
+    <value>Inherited from {0}</value>
+  </data>
+  <data name="Baseline_Override" xml:space="preserve">
+    <value>Override</value>
+  </data>
+  <data name="Reset_To_Default" xml:space="preserve">
+    <value>Reset to default</value>
+  </data>
+  <data name="Intel_EPO_Dynamic_Range_Tooltip_0" xml:space="preserve">
+    <value>Managed dynamically by Intel EPO (OEM range: {0}).</value>
   </data>
 </root>

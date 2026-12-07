@@ -1889,20 +1889,14 @@
   <data name="CPU_EPP" xml:space="preserve">
     <value>能效偏好 (EPP)</value>
   </data>
-  <data name="Core_Preference" xml:space="preserve">
-    <value>核心偏好</value>
-  </data>
   <data name="Core_Scheduling" xml:space="preserve">
     <value>核心调度</value>
   </data>
   <data name="Long_Thread_Core_Preference" xml:space="preserve">
     <value>长时线程偏好</value>
   </data>
-  <data name="Short_Thread_Core_Preference" xml:space="preserve">
-    <value>短时线程偏好</value>
-  </data>
-  <data name="Advanced_Scheduling" xml:space="preserve">
-    <value>高级</value>
+  <data name="Core_Scheduling_Long_Threads_Tooltip" xml:space="preserve">
+    <value>控制 Windows 如何在 P-Core 与 E-Core 之间调度长时运行线程。“未修改”将控制权保留给 Windows 或 Intel Thread Director；“自动”应用 Windows 默认异构策略。</value>
   </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>未修改</value>
@@ -1942,5 +1936,26 @@
   </data>
   <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
     <value>还原 OEM EPO</value>
+  </data>
+  <data name="Baseline_OEM_Default" xml:space="preserve">
+    <value>OEM 默认</value>
+  </data>
+  <data name="Baseline_OEM_Default_Dynamic" xml:space="preserve">
+    <value>OEM 默认（动态）</value>
+  </data>
+  <data name="Baseline_System_Managed" xml:space="preserve">
+    <value>系统托管</value>
+  </data>
+  <data name="Baseline_Inherited_From_0" xml:space="preserve">
+    <value>继承自 {0}</value>
+  </data>
+  <data name="Baseline_Override" xml:space="preserve">
+    <value>覆盖</value>
+  </data>
+  <data name="Reset_To_Default" xml:space="preserve">
+    <value>重置为默认</value>
+  </data>
+  <data name="Intel_EPO_Dynamic_Range_Tooltip_0" xml:space="preserve">
+    <value>由 Intel EPO 动态管理（OEM 范围：{0}）。</value>
   </data>
 </root>

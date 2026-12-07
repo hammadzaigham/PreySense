@@ -363,16 +363,12 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException(nameof(profile.CpuPl2Watts));
             if (profile.TauSeconds is < 0 or > 449)
                 throw new ArgumentOutOfRangeException(nameof(profile.TauSeconds));
-            if (profile.CpuBoostMode is < 0 or > 6)
-                throw new ArgumentOutOfRangeException(nameof(profile.CpuBoostMode));
-            if (profile.CpuPCoreEpp is < 0 or > 100)
-                throw new ArgumentOutOfRangeException(nameof(profile.CpuPCoreEpp));
-            if (profile.CpuECoreEpp is < 0 or > 100)
-                throw new ArgumentOutOfRangeException(nameof(profile.CpuECoreEpp));
+            if (profile.CpuPCoreMaxFrequencyMhz is < 0 or > 10000)
+                throw new ArgumentOutOfRangeException(nameof(profile.CpuPCoreMaxFrequencyMhz));
+            if (profile.CpuECoreMaxFrequencyMhz is < 0 or > 10000)
+                throw new ArgumentOutOfRangeException(nameof(profile.CpuECoreMaxFrequencyMhz));
             if (profile.CpuSchedulingPolicy is < 0 or > 5)
                 throw new ArgumentOutOfRangeException(nameof(profile.CpuSchedulingPolicy));
-            if (profile.CpuShortSchedulingPolicy is < 0 or > 5)
-                throw new ArgumentOutOfRangeException(nameof(profile.CpuShortSchedulingPolicy));
             if (profile.GpuPowerCapWatts is < 5 or > 999)
                 throw new ArgumentOutOfRangeException(nameof(profile.GpuPowerCapWatts));
         }
@@ -409,7 +405,6 @@ namespace PreySense.Core.Configuration
             ValidateProcessorPolicyValue(mode.CpuPCoreEpp, nameof(mode.CpuPCoreEpp), 100);
             ValidateProcessorPolicyValue(mode.CpuECoreEpp, nameof(mode.CpuECoreEpp), 100);
             ValidateProcessorPolicyValue(mode.CpuSchedulingPolicy, nameof(mode.CpuSchedulingPolicy), 5);
-            ValidateProcessorPolicyValue(mode.CpuShortSchedulingPolicy, nameof(mode.CpuShortSchedulingPolicy), 5);
             if (mode.GpuWatts is < 1 or > 999)
                 throw new ArgumentOutOfRangeException($"Tuning.{modeName}.GpuWatts", $"GPU target watts for {modeName} must be between 1W and 999W.");
             if (mode.GpuPowerCapWatts is < 5 or > 999)
@@ -443,6 +438,11 @@ namespace PreySense.Core.Configuration
 
         private static void NormalizeModeTuning(ModeTuningConfig mode, byte? acerMode = null)
         {
+            // Strip retired short-running thread scheduling property so legacy configs do not retain it in AdditionalSettings.
+            mode.AdditionalSettings?.Remove("CpuShortSchedulingPolicy");
+            if (mode.AdditionalSettings is { Count: 0 })
+                mode.AdditionalSettings = null;
+
             if (mode.CpuBoostMode is null && mode.CpuBoost is bool legacyBoost)
                 mode.CpuBoostMode = legacyBoost ? 1 : 0;
             if (mode.CpuBoostMode is int boost)
