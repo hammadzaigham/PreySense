@@ -105,18 +105,66 @@ public partial class MainViewModel
         draft.CpuPCoreEpp = saved.CpuPCoreEpp;
         draft.CpuECoreEpp = saved.CpuECoreEpp;
         draft.CpuSchedulingPolicy = saved.CpuSchedulingPolicy;
-        draft.CpuShortSchedulingPolicy = saved.CpuShortSchedulingPolicy;
     }
 
-    internal static ProcessorPolicyRequest BuildProcessorPolicyRequest(ModeTuningConfig profile) =>
-        new(
-            ApplyEnabled: profile.ApplyCpuProcessorPolicy,
-            PCoreMaxFrequencyMhz: profile.CpuPCoreMaxFrequencyMhz,
-            ECoreMaxFrequencyMhz: profile.CpuECoreMaxFrequencyMhz,
-            PCoreEpp: profile.CpuPCoreEpp,
-            ECoreEpp: profile.CpuECoreEpp,
-            SchedulingPolicy: profile.CpuSchedulingPolicy,
-            ShortSchedulingPolicy: profile.CpuShortSchedulingPolicy);
+    internal static ProcessorPolicyRequest BuildProcessorPolicyRequest(ModeTuningConfig profile, bool includeBoost = true)
+    {
+        int? boost = includeBoost && profile.ApplyCpuBoost ? profile.EffectiveCpuBoostMode : null;
+        bool applyEnabled = profile.ApplyCpuProcessorPolicy || boost.HasValue;
+        return new(
+            ApplyEnabled: applyEnabled,
+            PCoreMaxFrequencyMhz: profile.ApplyCpuProcessorPolicy ? profile.CpuPCoreMaxFrequencyMhz : null,
+            ECoreMaxFrequencyMhz: profile.ApplyCpuProcessorPolicy ? profile.CpuECoreMaxFrequencyMhz : null,
+            PCoreEpp: profile.ApplyCpuProcessorPolicy ? profile.CpuPCoreEpp : null,
+            ECoreEpp: profile.ApplyCpuProcessorPolicy ? profile.CpuECoreEpp : null,
+            BoostMode: boost,
+            SchedulingPolicy: profile.ApplyCpuProcessorPolicy ? profile.CpuSchedulingPolicy : null);
+    }
+
+    internal ProcessorPolicyBaselineInfo ReadProcessorPolicyBaseline()
+    {
+        var topology = CpuTopology;
+        if (ProcessorSchemeStore is null && _hw is not ProductionHardwareService)
+        {
+            return CreateFallbackProcessorPolicyBaseline(topology, GetIntelEpoOverrideService().GetStatus());
+        }
+
+        var configStore = ResolveProcessorPolicyConfigStore();
+        var persistedState = ReadProcessorPolicySnapshotState(configStore);
+        var snapshot = _processorPolicySnapshot ?? ProcessorPolicySnapshot.FromState(persistedState);
+        var store = ProcessorSchemeStore ?? new PowrProfSchemeStore();
+        return WindowsProcessorPolicy.ReadBaseline(topology, store, snapshot, GetIntelEpoOverrideService());
+    }
+
+    private static ProcessorPolicyBaselineInfo CreateFallbackProcessorPolicyBaseline(
+        CpuTopologyInfo topology, IntelEpoOverrideStatus epoStatus)
+    {
+        ProcessorPolicyControlBaseline Make(Guid setting, bool supported, bool zeroUnlimited) =>
+            new(
+                SettingGuid: setting,
+                IsSupportedOnTopology: supported,
+                IsZeroUnlimited: zeroUnlimited,
+                IsOwnedByPreySense: false,
+                EffectiveAc: null,
+                EffectiveDc: null,
+                WindowsBaselineAc: null,
+                WindowsBaselineDc: null,
+                BaselineSource: ProcessorPolicyBaselineSource.Unknown);
+
+        return new(
+            ActiveScheme: Guid.Empty,
+            EffectiveOverlay: null,
+            IsIntelEpoActive: false,
+            IntelEpoOverrideStatus: epoStatus,
+            DetectedCpuId: null,
+            MatchedEpoCpuIdSegment: null,
+            PCoreMaxFrequencyMhz: Make(new("75b0ae3f-bce0-45a7-8c89-c9611c25e101"), true, true),
+            ECoreMaxFrequencyMhz: Make(new("75b0ae3f-bce0-45a7-8c89-c9611c25e100"), topology.IsHybrid, true),
+            PCoreEpp: Make(new("36687f9e-e3a5-4dbf-b1dc-15eb381c6864"), true, false),
+            ECoreEpp: Make(new("36687f9e-e3a5-4dbf-b1dc-15eb381c6863"), topology.IsHybrid, false),
+            BoostMode: Make(new("be337238-0d82-4146-a960-4f3749d470c7"), true, false),
+            SchedulingPolicy: Make(new("93b8b6dc-0698-4d1c-9ee4-0644e900c85d"), topology.IsHybrid, false));
+    }
 
     internal async Task<bool> ApplyCpuProcessorPolicyForModeAsync(byte mode)
     {
@@ -126,7 +174,7 @@ public partial class MainViewModel
         var configStore = ResolveProcessorPolicyConfigStore();
         var tuning = (TuningConfigurationReader?.Invoke() ?? configStore?.GetCurrent() ?? TuningStore.GetCurrent()).Tuning;
         var profile = ProfileForMode(tuning, mode);
-        return await ApplyProcessorPolicyRequestAsync(BuildProcessorPolicyRequest(profile));
+        return await ApplyProcessorPolicyRequestAsync(BuildProcessorPolicyRequest(profile, includeBoost: CpuBoostWriter is null));
     }
 
     internal Task<bool> ApplyProcessorPolicyDraftAsync(ModeTuningConfig draft)
@@ -134,7 +182,7 @@ public partial class MainViewModel
         if (ProcessorSchemeStore is null && _hw is not ProductionHardwareService)
             return Task.FromResult(true);
 
-        return ApplyProcessorPolicyRequestAsync(BuildProcessorPolicyRequest(draft));
+        return ApplyProcessorPolicyRequestAsync(BuildProcessorPolicyRequest(draft, includeBoost: CpuBoostWriter is null));
     }
 
     private ConfigurationService? ResolveProcessorPolicyConfigStore()

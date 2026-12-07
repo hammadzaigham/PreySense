@@ -16,12 +16,10 @@ namespace PreySense.Frontend.Views
 {
     public partial class ModeSettingsWindow : Window
     {
-        private const int DefaultSchedulingPolicy = 5; // Sched_Automatic
         private int _selectedModeIndex = 2; // 0=Eco, 1=Quiet, 2=Balanced, 3=Perf, 4=Turbo
         private bool _isUpdatingUi;
         private readonly Dictionary<int, ModeTuningConfig> _drafts = new();
-        private readonly HashSet<int> _explicitUnmodifiedScheduling = new();
-        private readonly HashSet<int> _explicitUnmodifiedShortScheduling = new();
+        private ProcessorPolicyBaselineInfo? _baseline;
         private bool _processorPolicyAppliedInSession;
         private ModeTuningConfig Draft => _drafts[_selectedModeIndex];
         private readonly System.Windows.Threading.DispatcherTimer _verificationTimer = new()
@@ -46,9 +44,7 @@ namespace PreySense.Frontend.Views
             PopulateWindowsPowerModeChoices();
             DropdownWindowsPowerMode.SelectionChanged += WindowsPowerModeDropdown_Changed;
             DropdownSchedulingPolicy.ItemsSource = MainViewModel.SchedulingPolicyOptionKeys;
-            DropdownShortSchedulingPolicy.ItemsSource = MainViewModel.SchedulingPolicyOptionKeys;
             DropdownSchedulingPolicy.SelectionChanged += SchedulingPolicyDropdown_Changed;
-            DropdownShortSchedulingPolicy.SelectionChanged += ShortSchedulingPolicyDropdown_Changed;
             Services.LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
             Closed += (_, _) =>
             {
@@ -58,7 +54,6 @@ namespace PreySense.Frontend.Views
                 DropdownCpuBoost.SelectionChanged -= CpuBoostDropdown_Changed;
                 DropdownWindowsPowerMode.SelectionChanged -= WindowsPowerModeDropdown_Changed;
                 DropdownSchedulingPolicy.SelectionChanged -= SchedulingPolicyDropdown_Changed;
-                DropdownShortSchedulingPolicy.SelectionChanged -= ShortSchedulingPolicyDropdown_Changed;
                 Services.LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
                 DataContext = null;
             };
@@ -83,10 +78,12 @@ namespace PreySense.Frontend.Views
                 {
                     vm.PropertyChanged -= OnTuningVmPropertyChanged;
                     vm.PropertyChanged += OnTuningVmPropertyChanged;
+                    await RefreshBaselineAsync(vm);
                     await vm.RefreshGpuPowerCapAsync(allowWake: true);
                     await vm.RefreshAdapterPowerLimitAsync();
                     if (IsLoaded)
                     {
+                        LoadProcessorPolicyRows(vm);
                         UpdateApplyLimitPanels();
                         UpdateActionButtonsEnabled();
                     }
@@ -131,6 +128,11 @@ namespace PreySense.Frontend.Views
             }
             else if (e.PropertyName == nameof(MainViewModel.IsHardwareTuningEnabled) && IsLoaded)
                 LoadModeData();
+            else if ((e.PropertyName is nameof(MainViewModel.IntelEpoOverrideStatus)
+                or nameof(MainViewModel.IsIntelEpoConflictDetected)) && IsLoaded && sender is MainViewModel epoVm)
+            {
+                _ = RefreshBaselineAndReloadAsync(epoVm);
+            }
             else if ((e.PropertyName is nameof(MainViewModel.GpuBasePowerWatts)
                 or nameof(MainViewModel.GpuPowerCapState)
                 or nameof(MainViewModel.IsModeGpuPowerTuningAvailable)
@@ -159,6 +161,9 @@ namespace PreySense.Frontend.Views
             PopulateModeCombo();
             if (DataContext is MainViewModel vm)
             {
+                if (vm.ProcessorSchemeStore is not null)
+                    _baseline = vm.ReadProcessorPolicyBaseline();
+
                 byte active = vm.IsModeSupported(vm.ActivePowerMode)
                     ? vm.ActivePowerMode
                     : vm.SupportedProfileMode(0);
@@ -166,6 +171,32 @@ namespace PreySense.Frontend.Views
             }
 
             LoadModeData();
+        }
+
+        private async System.Threading.Tasks.Task RefreshBaselineAsync(MainViewModel vm)
+        {
+            var baseline = vm.ProcessorSchemeStore is not null
+                ? vm.ReadProcessorPolicyBaseline()
+                : await System.Threading.Tasks.Task.Run(() => vm.ReadProcessorPolicyBaseline());
+            if (IsLoaded)
+                _baseline = baseline;
+        }
+
+        private async System.Threading.Tasks.Task RefreshBaselineAndReloadAsync(MainViewModel vm)
+        {
+            await RefreshBaselineAsync(vm);
+            if (!IsLoaded || DataContext is not MainViewModel)
+                return;
+            bool wasUpdating = _isUpdatingUi;
+            _isUpdatingUi = true;
+            try
+            {
+                LoadProcessorPolicyRows(vm);
+            }
+            finally
+            {
+                _isUpdatingUi = wasUpdating;
+            }
         }
 
         private void PopulateModeCombo()
@@ -270,8 +301,6 @@ namespace PreySense.Frontend.Views
                 if (LabelTau != null) LabelTau.Text = FormatTau(tau);
             }
 
-            if (DropdownCpuBoost != null)
-                DropdownCpuBoost.SelectedIndex = Math.Clamp(Draft.EffectiveCpuBoostMode ?? vm.CpuBoostForModeIndex(_selectedModeIndex), 0, 6);
             if (SwitchApplyCpuBoost != null)
                 SwitchApplyCpuBoost.IsChecked = Draft.ApplyCpuBoost;
 
@@ -304,14 +333,11 @@ namespace PreySense.Frontend.Views
         private void ApplyLimitsToggle_Changed(object sender, RoutedEventArgs e)
         {
             if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex)) return;
-            bool wasApplyProcessorPolicy = Draft.ApplyCpuProcessorPolicy;
             Draft.ApplyCpuBoost = SwitchApplyCpuBoost?.IsChecked == true;
             Draft.ApplyCpuLimits = SwitchApplyCpuLimits?.IsChecked == true;
             Draft.ApplyCpuProcessorPolicy = SwitchApplyCpuProcessorPolicy?.IsChecked == true;
             Draft.ApplyGpuLimits = SwitchApplyGpuLimits?.IsChecked == true;
             Draft.ApplyWindowsPowerMode = SwitchApplyWindowsPowerMode?.IsChecked == true;
-            if (!wasApplyProcessorPolicy && Draft.ApplyCpuProcessorPolicy)
-                ApplyDefaultSchedulingPoliciesIfUnset();
             UpdateApplyLimitPanels();
             UpdateActionButtonsEnabled();
         }
@@ -331,8 +357,10 @@ namespace PreySense.Frontend.Views
 
             bool isHybrid = vm.IsHybridCpuTopology;
             UpdateProcessorPolicyTitles(isHybrid);
-            if (ECoreEppPanel != null)
-                ECoreEppPanel.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
+            if (RowECoreMaxFrequency != null)
+                RowECoreMaxFrequency.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
+            if (RowECoreEpp != null)
+                RowECoreEpp.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
             if (SchedulingPanel != null)
                 SchedulingPanel.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
 
@@ -351,10 +379,14 @@ namespace PreySense.Frontend.Views
             bool processorPolicyEnabled = SwitchApplyCpuProcessorPolicy?.IsChecked == true;
             if (CpuProcessorPolicyPanel != null)
                 CpuProcessorPolicyPanel.IsEnabled = processorPolicyEnabled;
+            if (RowPCoreMaxFrequency != null)
+                RowPCoreMaxFrequency.IsEnabled = processorPolicyEnabled;
+            if (RowECoreMaxFrequency != null)
+                RowECoreMaxFrequency.IsEnabled = processorPolicyEnabled;
             if (RowPCoreEpp != null)
-                RowPCoreEpp.IsEnabled = processorPolicyEnabled && CheckPCoreEppUnmodified?.IsChecked != true;
+                RowPCoreEpp.IsEnabled = processorPolicyEnabled;
             if (RowECoreEpp != null)
-                RowECoreEpp.IsEnabled = processorPolicyEnabled && CheckECoreEppUnmodified?.IsChecked != true;
+                RowECoreEpp.IsEnabled = processorPolicyEnabled;
             if (WindowsPowerModePanel != null)
                 WindowsPowerModePanel.IsEnabled = SwitchApplyWindowsPowerMode?.IsChecked == true;
             if (DataContext is not MainViewModel vm || !_drafts.ContainsKey(_selectedModeIndex)) return;
@@ -364,7 +396,9 @@ namespace PreySense.Frontend.Views
         }
 
         private bool HasActiveProcessorPolicyToRestore(MainViewModel vm) =>
-            _processorPolicyAppliedInSession || vm.SavedTuningMode(_selectedModeIndex).ApplyCpuProcessorPolicy;
+            _processorPolicyAppliedInSession ||
+            vm.SavedTuningMode(_selectedModeIndex).ApplyCpuProcessorPolicy ||
+            vm.SavedTuningMode(_selectedModeIndex).ApplyCpuBoost;
 
         private void UpdateActionButtonsEnabled()
         {
@@ -541,9 +575,9 @@ namespace PreySense.Frontend.Views
             _drafts[_selectedModeIndex] = vm.FactoryTuningMode(_selectedModeIndex) ?? new();
             Draft.ApplyCpuLimits = false;
             Draft.ApplyCpuBoost = false;
+            Draft.CpuBoostMode = null;
+            Draft.CpuBoost = null;
             ClearProcessorPolicyDraft(Draft);
-            _explicitUnmodifiedScheduling.Remove(_selectedModeIndex);
-            _explicitUnmodifiedShortScheduling.Remove(_selectedModeIndex);
             _processorPolicyAppliedInSession = false;
             Draft.ApplyGpuLimits = false;
             Draft.ApplyWindowsPowerMode = true;
@@ -570,15 +604,22 @@ namespace PreySense.Frontend.Views
                     {
                         profile.ApplyWindowsPowerMode = true;
                         profile.WindowsPowerMode = null;
+                        profile.ApplyCpuBoost = false;
+                        profile.CpuBoostMode = null;
+                        profile.CpuBoost = null;
                         ClearProcessorPolicyDraft(profile);
                     }
                 });
                 await vm.ApplyWindowsPowerPolicyAsync(mode);
                 await vm.ApplyCpuProcessorPolicyForModeAsync(mode);
                 Draft.ApplyCpuLimits = false;
+                Draft.ApplyCpuBoost = false;
+                Draft.CpuBoostMode = null;
+                Draft.CpuBoost = null;
                 ClearProcessorPolicyDraft(Draft);
                 Draft.ApplyWindowsPowerMode = true;
                 Draft.WindowsPowerMode = WindowsPowerPolicy.DefaultFor(mode);
+                await RefreshBaselineAsync(vm);
                 LoadModeData();
                 string message = verified
                     ? Services.LocalizationService.Get("Applied_and_read_back_successfully")
@@ -662,7 +703,7 @@ namespace PreySense.Frontend.Views
             try
             {
                 bool verified;
-                if (!persist && !applyCpuLimits && gpuPowerCapWatts is null && !applyCpuBoost)
+                if (!persist && !applyCpuLimits && gpuPowerCapWatts is null && (vm.CpuBoostWriter is null || !applyCpuBoost))
                 {
                     verified = true;
                     if (vm.ActivePowerMode == mode)
@@ -670,7 +711,7 @@ namespace PreySense.Frontend.Views
                         if (applyWindowsPowerMode)
                             verified &= await System.Threading.Tasks.Task.Run(() =>
                                 WindowsPowerModeService.Apply(selectedWinPowerMode, vm.IsAcConnected ? PowerSourceKind.Ac : PowerSourceKind.Battery));
-                        verified &= await ApplyAndTrackProcessorPolicyDraftAsync(vm, applyCpuProcessorPolicy);
+                        verified &= await ApplyAndTrackProcessorPolicyDraftAsync(vm, applyCpuProcessorPolicy || applyCpuBoost);
                     }
                 }
                 else
@@ -689,6 +730,9 @@ namespace PreySense.Frontend.Views
                             {
                                 profile.ApplyWindowsPowerMode = applyWindowsPowerMode;
                                 profile.WindowsPowerMode = selectedWinPowerMode;
+                                profile.ApplyCpuBoost = applyCpuBoost;
+                                profile.CpuBoostMode = Draft.CpuBoostMode;
+                                profile.CpuBoost = Draft.CpuBoostMode is int b ? b > 0 : null;
                                 CopyProcessorPolicyFields(Draft, profile);
                             }
                         });
@@ -701,7 +745,7 @@ namespace PreySense.Frontend.Views
                                 : await vm.ApplyProcessorPolicyDraftAsync(Draft);
                             verified &= policyVerified;
                             if (policyVerified)
-                                _processorPolicyAppliedInSession = applyCpuProcessorPolicy;
+                                _processorPolicyAppliedInSession = applyCpuProcessorPolicy || applyCpuBoost;
                         }
                     }
                     else if (verified && vm.ActivePowerMode == mode)
@@ -710,7 +754,7 @@ namespace PreySense.Frontend.Views
                             verified &= await System.Threading.Tasks.Task.Run(() =>
                                 WindowsPowerModeService.Apply(selectedWinPowerMode, vm.IsAcConnected ? PowerSourceKind.Ac : PowerSourceKind.Battery));
                         if (verified)
-                            verified &= await ApplyAndTrackProcessorPolicyDraftAsync(vm, applyCpuProcessorPolicy);
+                            verified &= await ApplyAndTrackProcessorPolicyDraftAsync(vm, applyCpuProcessorPolicy || applyCpuBoost);
                     }
                 }
                 bool hadAnyAction = applyCpuLimits || gpuPowerCapWatts is not null || applyCpuBoost
@@ -751,8 +795,6 @@ namespace PreySense.Frontend.Views
             StoreModeLimits(pl1, pl2);
             vm.SetTauForModeIndex(_selectedModeIndex, tau);
             StoreCpuBoost(vm);
-            Draft.CpuBoostMode = vm.CpuBoostForModeIndex(_selectedModeIndex);
-            Draft.CpuBoost = Draft.CpuBoostMode > 0;
             if (updateActiveValues)
             {
                 vm.Pl1Watts = pl1;
@@ -763,74 +805,75 @@ namespace PreySense.Frontend.Views
 
         private void StoreCpuBoost(MainViewModel vm)
         {
-            int boost = Math.Clamp(DropdownCpuBoost?.SelectedIndex ?? 1, 0, 6);
-            vm.SetCpuBoostForModeIndex(_selectedModeIndex, boost);
-            Draft.CpuBoostMode = boost;
-            Draft.CpuBoost = boost > 0;
+            if (SwitchApplyCpuBoost?.IsChecked == true)
+            {
+                int boost = Math.Clamp(DropdownCpuBoost?.SelectedIndex ?? 1, 0, 6);
+                vm.SetCpuBoostForModeIndex(_selectedModeIndex, boost);
+                Draft.CpuBoostMode = boost;
+                Draft.CpuBoost = boost > 0;
+            }
+            else if (Draft.CpuBoostMode is int existing)
+            {
+                vm.SetCpuBoostForModeIndex(_selectedModeIndex, existing);
+            }
         }
 
         private void CpuBoostDropdown_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         {
-            if (_isUpdatingUi)
+            if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex))
                 return;
             int boost = Math.Clamp(DropdownCpuBoost.SelectedIndex, 0, 6);
             Draft.CpuBoostMode = boost;
             Draft.CpuBoost = boost > 0;
+            if (DataContext is MainViewModel vm)
+                RefreshBoostControl(vm);
+        }
+
+        private void CpuBoost_ResetRequested(object? sender, EventArgs e)
+        {
+            if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex) || DataContext is not MainViewModel vm)
+                return;
+            Draft.CpuBoostMode = null;
+            Draft.CpuBoost = null;
+            RefreshBoostControl(vm);
+            UpdateActionButtonsEnabled();
         }
 
         private void OnLanguageChanged(object? sender, EventArgs e)
         {
             PopulateWindowsPowerModeChoices();
-            UpdateProcessorPolicyTitles((DataContext as MainViewModel)?.IsHybridCpuTopology ?? true);
+            if (DataContext is MainViewModel vm)
+            {
+                bool wasUpdating = _isUpdatingUi;
+                _isUpdatingUi = true;
+                try { LoadProcessorPolicyRows(vm); }
+                finally { _isUpdatingUi = wasUpdating; }
+            }
+            else
+            {
+                UpdateProcessorPolicyTitles(true);
+            }
         }
 
         private void LoadProcessorPolicyRows(MainViewModel vm)
         {
-            if (SwitchApplyCpuProcessorPolicy != null)
-                SwitchApplyCpuProcessorPolicy.IsChecked = Draft.ApplyCpuProcessorPolicy;
+            if (!_drafts.ContainsKey(_selectedModeIndex))
+                return;
 
-            bool sectionEnabled = Draft.ApplyCpuProcessorPolicy;
-            LoadEppControl(RowPCoreEpp, CheckPCoreEppUnmodified, Draft.CpuPCoreEpp, sectionEnabled);
-            LoadEppControl(RowECoreEpp, CheckECoreEppUnmodified, Draft.CpuECoreEpp, sectionEnabled);
-
-            LoadSchedulingDropdown(
-                DropdownSchedulingPolicy,
-                Draft.CpuSchedulingPolicy,
-                sectionEnabled,
-                _explicitUnmodifiedScheduling.Contains(_selectedModeIndex),
-                v => Draft.CpuSchedulingPolicy = v);
-            LoadSchedulingDropdown(
-                DropdownShortSchedulingPolicy,
-                Draft.CpuShortSchedulingPolicy,
-                sectionEnabled,
-                _explicitUnmodifiedShortScheduling.Contains(_selectedModeIndex),
-                v => Draft.CpuShortSchedulingPolicy = v);
-        }
-
-        private async System.Threading.Tasks.Task<bool> ApplyAndTrackProcessorPolicyDraftAsync(MainViewModel vm, bool applyCpuProcessorPolicy)
-        {
-            bool verified = await vm.ApplyProcessorPolicyDraftAsync(Draft);
-            if (verified)
-                _processorPolicyAppliedInSession = applyCpuProcessorPolicy;
-            return verified;
-        }
-
-        private void ApplyDefaultSchedulingPoliciesIfUnset()
-        {
             bool wasUpdating = _isUpdatingUi;
             _isUpdatingUi = true;
             try
             {
-                ApplyDefaultSchedulingIfUnset(
-                    DropdownSchedulingPolicy,
-                    Draft.CpuSchedulingPolicy,
-                    _explicitUnmodifiedScheduling.Contains(_selectedModeIndex),
-                    v => Draft.CpuSchedulingPolicy = v);
-                ApplyDefaultSchedulingIfUnset(
-                    DropdownShortSchedulingPolicy,
-                    Draft.CpuShortSchedulingPolicy,
-                    _explicitUnmodifiedShortScheduling.Contains(_selectedModeIndex),
-                    v => Draft.CpuShortSchedulingPolicy = v);
+                if (SwitchApplyCpuProcessorPolicy != null)
+                    SwitchApplyCpuProcessorPolicy.IsChecked = Draft.ApplyCpuProcessorPolicy;
+
+                RefreshBoostControl(vm);
+                RefreshFrequencyRow(RowPCoreMaxFrequency, _baseline?.PCoreMaxFrequencyMhz, Draft.CpuPCoreMaxFrequencyMhz);
+                RefreshFrequencyRow(RowECoreMaxFrequency, _baseline?.ECoreMaxFrequencyMhz, Draft.CpuECoreMaxFrequencyMhz);
+                RefreshEppRow(RowPCoreEpp, _baseline?.PCoreEpp, Draft.CpuPCoreEpp);
+                RefreshEppRow(RowECoreEpp, _baseline?.ECoreEpp, Draft.CpuECoreEpp);
+                RefreshSchedulingRow();
+                UpdateProcessorPolicyTitles(vm.IsHybridCpuTopology);
             }
             finally
             {
@@ -838,89 +881,120 @@ namespace PreySense.Frontend.Views
             }
         }
 
-        private static void ApplyDefaultSchedulingIfUnset(
-            SettingDropdownRow? dropdown,
-            int? currentValue,
-            bool keepExplicitUnmodified,
-            Action<int?> setDraftValue)
+        private void RefreshBoostControl(MainViewModel vm)
         {
-            if (keepExplicitUnmodified || currentValue.HasValue)
-                return;
-            setDraftValue(DefaultSchedulingPolicy);
-            if (dropdown != null)
-                dropdown.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(DefaultSchedulingPolicy);
+            if (DropdownCpuBoost == null) return;
+            bool wasUpdating = _isUpdatingUi;
+            _isUpdatingUi = true;
+            try
+            {
+                var resolved = Services.ProcessorPolicyDisplayHelper.ResolveModeBoost(
+                    _baseline?.BoostMode,
+                    Draft.ApplyCpuBoost,
+                    Draft.CpuBoostMode,
+                    vm.CpuBoostForModeIndex(_selectedModeIndex));
+                DropdownCpuBoost.SelectedIndex = resolved.SelectedIndex;
+                DropdownCpuBoost.StateText = resolved.StateText;
+                DropdownCpuBoost.IsOverridden = resolved.IsOverridden;
+                DropdownCpuBoost.CanReset = resolved.CanReset;
+                DropdownCpuBoost.ResetToolTip = Services.LocalizationService.Get("Reset_To_Default");
+                DropdownCpuBoost.ToolTip = resolved.ToolTip;
+            }
+            finally
+            {
+                _isUpdatingUi = wasUpdating;
+            }
         }
 
-        private static void LoadSchedulingDropdown(
-            SettingDropdownRow? dropdown,
-            int? currentValue,
-            bool applyEnabled,
-            bool keepExplicitUnmodified,
-            Action<int?> setDraftValue)
+        private void RefreshFrequencyRow(SettingSliderRow? row, ProcessorPolicyControlBaseline? control, int? explicitValue)
         {
-            int? resolved = keepExplicitUnmodified ? currentValue : (currentValue ?? DefaultSchedulingPolicy);
-            if (applyEnabled && !keepExplicitUnmodified && !currentValue.HasValue)
-                setDraftValue(resolved);
-            if (dropdown != null)
-                dropdown.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(resolved);
+            if (row == null) return;
+            bool wasUpdating = _isUpdatingUi;
+            _isUpdatingUi = true;
+            try
+            {
+                var resolved = Services.ProcessorPolicyDisplayHelper.ResolveModeSlider(
+                    control, explicitValue, fallbackValue: 0, Services.ProcessorPolicyDisplayHelper.FormatFrequencyMhz);
+                row.Minimum = 0;
+                row.Maximum = Math.Max(6500, Math.Max(resolved.DisplayValue, explicitValue ?? 0));
+                row.Value = resolved.DisplayValue;
+                row.ValueText = resolved.ValueText;
+                row.StateText = resolved.StateText;
+                row.IsOverridden = resolved.IsOverridden;
+                row.CanReset = resolved.CanReset;
+                row.ResetToolTip = Services.LocalizationService.Get("Reset_To_Default");
+                row.ToolTip = resolved.ToolTip;
+            }
+            finally
+            {
+                _isUpdatingUi = wasUpdating;
+            }
         }
 
-        private static int? ReadSchedulingDropdownValue(SettingDropdownRow? dropdown)
+        private void RefreshEppRow(SettingSliderRow? row, ProcessorPolicyControlBaseline? control, int? explicitValue)
         {
-            if (dropdown is null || dropdown.SelectedIndex < 0)
-                return DefaultSchedulingPolicy;
-            return MainViewModel.DropdownIndexToSchedulingPolicy(dropdown.SelectedIndex);
+            if (row == null) return;
+            bool wasUpdating = _isUpdatingUi;
+            _isUpdatingUi = true;
+            try
+            {
+                var resolved = Services.ProcessorPolicyDisplayHelper.ResolveModeSlider(
+                    control, explicitValue, fallbackValue: 50, Services.ProcessorPolicyDisplayHelper.FormatEppPercent);
+                row.Value = Math.Clamp(resolved.DisplayValue, 0, 100);
+                row.ValueText = resolved.ValueText;
+                row.StateText = resolved.StateText;
+                row.IsOverridden = resolved.IsOverridden;
+                row.CanReset = resolved.CanReset;
+                row.ResetToolTip = Services.LocalizationService.Get("Reset_To_Default");
+                row.ToolTip = resolved.ToolTip;
+            }
+            finally
+            {
+                _isUpdatingUi = wasUpdating;
+            }
+        }
+
+        private void RefreshSchedulingRow()
+        {
+            if (DropdownSchedulingPolicy == null) return;
+            bool wasUpdating = _isUpdatingUi;
+            _isUpdatingUi = true;
+            try
+            {
+                var resolved = Services.ProcessorPolicyDisplayHelper.ResolveModeScheduling(
+                    _baseline?.SchedulingPolicy, Draft.CpuSchedulingPolicy);
+                DropdownSchedulingPolicy.SelectedIndex = resolved.SelectedIndex;
+                DropdownSchedulingPolicy.StateText = resolved.StateText;
+                DropdownSchedulingPolicy.IsOverridden = resolved.IsOverridden;
+                DropdownSchedulingPolicy.CanReset = resolved.CanReset;
+                DropdownSchedulingPolicy.ResetToolTip = Services.LocalizationService.Get("Reset_To_Default");
+                DropdownSchedulingPolicy.ToolTip = resolved.ToolTip;
+            }
+            finally
+            {
+                _isUpdatingUi = wasUpdating;
+            }
+        }
+
+        private async System.Threading.Tasks.Task<bool> ApplyAndTrackProcessorPolicyDraftAsync(MainViewModel vm, bool active)
+        {
+            bool verified = await vm.ApplyProcessorPolicyDraftAsync(Draft);
+            if (verified)
+                _processorPolicyAppliedInSession = active;
+            return verified;
         }
 
         private void UpdateProcessorPolicyTitles(bool isHybrid)
         {
-            string pCoreTitle = Services.LocalizationService.Get(isHybrid ? "PCore_EPP" : "CPU_EPP");
-            string eCoreTitle = Services.LocalizationService.Get("ECore_EPP");
-            string unmodified = Services.LocalizationService.Get("Policy_Unmodified");
-
+            if (RowPCoreMaxFrequency != null)
+                RowPCoreMaxFrequency.Title = Services.LocalizationService.Get(isHybrid ? "PCore_Max_Frequency" : "Max_Frequency");
             if (RowPCoreEpp != null)
-                RowPCoreEpp.Title = pCoreTitle;
-            if (CheckPCoreEppUnmodified != null)
-                System.Windows.Automation.AutomationProperties.SetName(CheckPCoreEppUnmodified, $"{pCoreTitle} - {unmodified}");
-            if (CheckECoreEppUnmodified != null)
-                System.Windows.Automation.AutomationProperties.SetName(CheckECoreEppUnmodified, $"{eCoreTitle} - {unmodified}");
-        }
-
-        private static void LoadEppControl(SettingSliderRow? sliderRow, System.Windows.Controls.CheckBox? unmodifiedCheck, int? value, bool sectionEnabled)
-        {
-            bool isUnmodified = !value.HasValue;
-            if (unmodifiedCheck != null)
-                unmodifiedCheck.IsChecked = isUnmodified;
-
-            if (sliderRow == null)
-                return;
-
-            int clamped = Math.Clamp(value ?? 50, 0, 100);
-            sliderRow.Value = clamped;
-            sliderRow.ValueText = isUnmodified ? "—" : $"{clamped}%";
-            sliderRow.IsEnabled = sectionEnabled && !isUnmodified;
-        }
-
-        private static int? ReadEppSliderValue(SettingSliderRow? sliderRow, System.Windows.Controls.CheckBox? unmodifiedCheck)
-        {
-            if (unmodifiedCheck?.IsChecked == true || sliderRow == null)
-                return null;
-            return Math.Clamp((int)Math.Round(sliderRow.Value), 0, 100);
+                RowPCoreEpp.Title = Services.LocalizationService.Get(isHybrid ? "PCore_EPP" : "CPU_EPP");
         }
 
         private void SyncProcessorPolicyToDraft(MainViewModel vm, bool applyCpuProcessorPolicy)
         {
             Draft.ApplyCpuProcessorPolicy = applyCpuProcessorPolicy;
-            Draft.CpuPCoreEpp = ReadEppSliderValue(RowPCoreEpp, CheckPCoreEppUnmodified);
-            if (vm.IsHybridCpuTopology)
-            {
-                Draft.CpuECoreEpp = ReadEppSliderValue(RowECoreEpp, CheckECoreEppUnmodified);
-                if (applyCpuProcessorPolicy)
-                {
-                    Draft.CpuSchedulingPolicy = ReadSchedulingDropdownValue(DropdownSchedulingPolicy);
-                    Draft.CpuShortSchedulingPolicy = ReadSchedulingDropdownValue(DropdownShortSchedulingPolicy);
-                }
-            }
         }
 
         private static void ClearProcessorPolicyDraft(ModeTuningConfig target)
@@ -931,7 +1005,6 @@ namespace PreySense.Frontend.Views
             target.CpuPCoreEpp = null;
             target.CpuECoreEpp = null;
             target.CpuSchedulingPolicy = null;
-            target.CpuShortSchedulingPolicy = null;
         }
 
         private static void CopyProcessorPolicyFields(ModeTuningConfig source, ModeTuningConfig destination)
@@ -942,89 +1015,122 @@ namespace PreySense.Frontend.Views
             destination.CpuPCoreEpp = source.CpuPCoreEpp;
             destination.CpuECoreEpp = source.CpuECoreEpp;
             destination.CpuSchedulingPolicy = source.CpuSchedulingPolicy;
-            destination.CpuShortSchedulingPolicy = source.CpuShortSchedulingPolicy;
         }
 
-        private void HandleEppUnmodifiedChanged(SettingSliderRow? sliderRow, System.Windows.Controls.CheckBox? unmodifiedCheck, Action<int?> setDraftValue)
+        private void HandleFreqDraft(SettingSliderRow? row, double newValue)
         {
-            if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex) || sliderRow == null || unmodifiedCheck == null)
-                return;
-
-            bool isUnmodified = unmodifiedCheck.IsChecked == true;
-            if (isUnmodified)
-            {
-                setDraftValue(null);
-                sliderRow.IsEnabled = false;
-                sliderRow.ValueText = "—";
-            }
-            else
-            {
-                int value = Math.Clamp((int)Math.Round(sliderRow.Value), 0, 100);
-                setDraftValue(value);
-                sliderRow.IsEnabled = SwitchApplyCpuProcessorPolicy?.IsChecked == true;
-                sliderRow.ValueText = $"{value}%";
-            }
+            if (_isUpdatingUi || row == null) return;
+            int mhz = Math.Max(0, (int)Math.Round(newValue));
+            row.ValueText = Services.ProcessorPolicyDisplayHelper.FormatFrequencyMhz(mhz);
         }
 
-        private void HandleEppSliderDraft(SettingSliderRow? sliderRow, System.Windows.Controls.CheckBox? unmodifiedCheck, double newValue)
+        private void HandleFreqCommitted(
+            SettingSliderRow? row,
+            ProcessorPolicyControlBaseline? control,
+            double newValue,
+            Func<int?> getDraft,
+            Action<int?> setDraft)
         {
-            if (_isUpdatingUi || sliderRow == null || unmodifiedCheck?.IsChecked == true)
-                return;
-
-            int value = Math.Clamp((int)Math.Round(newValue), 0, 100);
-            sliderRow.ValueText = $"{value}%";
+            if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex) || row == null) return;
+            int mhz = Math.Max(0, (int)Math.Round(newValue));
+            var resolved = Services.ProcessorPolicyDisplayHelper.ResolveModeSlider(
+                control, getDraft(), 0, Services.ProcessorPolicyDisplayHelper.FormatFrequencyMhz);
+            setDraft(resolved.StaticBaselineForAutoClear == mhz ? null : mhz);
+            RefreshFrequencyRow(row, control, getDraft());
         }
 
-        private void HandleEppSliderCommitted(SettingSliderRow? sliderRow, System.Windows.Controls.CheckBox? unmodifiedCheck, double newValue, Action<int?> setDraftValue)
+        private void HandleEppDraft(SettingSliderRow? row, double newValue)
         {
-            if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex) || sliderRow == null || unmodifiedCheck?.IsChecked == true)
-                return;
-
-            int value = Math.Clamp((int)Math.Round(newValue), 0, 100);
-            setDraftValue(value);
-            sliderRow.ValueText = $"{value}%";
+            if (_isUpdatingUi || row == null) return;
+            int epp = Math.Clamp((int)Math.Round(newValue), 0, 100);
+            row.ValueText = Services.ProcessorPolicyDisplayHelper.FormatEppPercent(epp);
         }
 
-        private void PCoreEppUnmodified_Changed(object sender, RoutedEventArgs e) =>
-            HandleEppUnmodifiedChanged(RowPCoreEpp, CheckPCoreEppUnmodified, v => Draft.CpuPCoreEpp = v);
+        private void HandleEppCommitted(
+            SettingSliderRow? row,
+            ProcessorPolicyControlBaseline? control,
+            double newValue,
+            Func<int?> getDraft,
+            Action<int?> setDraft)
+        {
+            if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex) || row == null) return;
+            int epp = Math.Clamp((int)Math.Round(newValue), 0, 100);
+            var resolved = Services.ProcessorPolicyDisplayHelper.ResolveModeSlider(
+                control, getDraft(), 50, Services.ProcessorPolicyDisplayHelper.FormatEppPercent);
+            setDraft(resolved.StaticBaselineForAutoClear == epp ? null : epp);
+            RefreshEppRow(row, control, getDraft());
+        }
 
-        private void ECoreEppUnmodified_Changed(object sender, RoutedEventArgs e) =>
-            HandleEppUnmodifiedChanged(RowECoreEpp, CheckECoreEppUnmodified, v => Draft.CpuECoreEpp = v);
+        private void PCoreMaxFreq_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
+            HandleFreqDraft(RowPCoreMaxFrequency, e.NewValue);
+
+        private void PCoreMaxFreq_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
+            HandleFreqCommitted(RowPCoreMaxFrequency, _baseline?.PCoreMaxFrequencyMhz, e.NewValue,
+                () => Draft.CpuPCoreMaxFrequencyMhz, v => Draft.CpuPCoreMaxFrequencyMhz = v);
+
+        private void PCoreMaxFreq_ResetRequested(object? sender, EventArgs e)
+        {
+            if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex)) return;
+            Draft.CpuPCoreMaxFrequencyMhz = null;
+            RefreshFrequencyRow(RowPCoreMaxFrequency, _baseline?.PCoreMaxFrequencyMhz, null);
+        }
+
+        private void ECoreMaxFreq_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
+            HandleFreqDraft(RowECoreMaxFrequency, e.NewValue);
+
+        private void ECoreMaxFreq_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
+            HandleFreqCommitted(RowECoreMaxFrequency, _baseline?.ECoreMaxFrequencyMhz, e.NewValue,
+                () => Draft.CpuECoreMaxFrequencyMhz, v => Draft.CpuECoreMaxFrequencyMhz = v);
+
+        private void ECoreMaxFreq_ResetRequested(object? sender, EventArgs e)
+        {
+            if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex)) return;
+            Draft.CpuECoreMaxFrequencyMhz = null;
+            RefreshFrequencyRow(RowECoreMaxFrequency, _baseline?.ECoreMaxFrequencyMhz, null);
+        }
 
         private void PCoreEpp_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
-            HandleEppSliderDraft(RowPCoreEpp, CheckPCoreEppUnmodified, e.NewValue);
+            HandleEppDraft(RowPCoreEpp, e.NewValue);
 
         private void PCoreEpp_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
-            HandleEppSliderCommitted(RowPCoreEpp, CheckPCoreEppUnmodified, e.NewValue, v => Draft.CpuPCoreEpp = v);
+            HandleEppCommitted(RowPCoreEpp, _baseline?.PCoreEpp, e.NewValue,
+                () => Draft.CpuPCoreEpp, v => Draft.CpuPCoreEpp = v);
+
+        private void PCoreEpp_ResetRequested(object? sender, EventArgs e)
+        {
+            if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex)) return;
+            Draft.CpuPCoreEpp = null;
+            RefreshEppRow(RowPCoreEpp, _baseline?.PCoreEpp, null);
+        }
 
         private void ECoreEpp_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
-            HandleEppSliderDraft(RowECoreEpp, CheckECoreEppUnmodified, e.NewValue);
+            HandleEppDraft(RowECoreEpp, e.NewValue);
 
         private void ECoreEpp_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
-            HandleEppSliderCommitted(RowECoreEpp, CheckECoreEppUnmodified, e.NewValue, v => Draft.CpuECoreEpp = v);
+            HandleEppCommitted(RowECoreEpp, _baseline?.ECoreEpp, e.NewValue,
+                () => Draft.CpuECoreEpp, v => Draft.CpuECoreEpp = v);
+
+        private void ECoreEpp_ResetRequested(object? sender, EventArgs e)
+        {
+            if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex)) return;
+            Draft.CpuECoreEpp = null;
+            RefreshEppRow(RowECoreEpp, _baseline?.ECoreEpp, null);
+        }
 
         private void SchedulingPolicyDropdown_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         {
             if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex))
                 return;
-            int? selected = MainViewModel.DropdownIndexToSchedulingPolicy(DropdownSchedulingPolicy.SelectedIndex);
-            Draft.CpuSchedulingPolicy = selected;
-            if (selected.HasValue)
-                _explicitUnmodifiedScheduling.Remove(_selectedModeIndex);
-            else
-                _explicitUnmodifiedScheduling.Add(_selectedModeIndex);
+            Draft.CpuSchedulingPolicy = MainViewModel.DropdownIndexToSchedulingPolicy(DropdownSchedulingPolicy.SelectedIndex);
+            RefreshSchedulingRow();
         }
 
-        private void ShortSchedulingPolicyDropdown_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
+        private void SchedulingPolicy_ResetRequested(object? sender, EventArgs e)
         {
             if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex))
                 return;
-            int? selected = MainViewModel.DropdownIndexToSchedulingPolicy(DropdownShortSchedulingPolicy.SelectedIndex);
-            Draft.CpuShortSchedulingPolicy = selected;
-            if (selected.HasValue)
-                _explicitUnmodifiedShortScheduling.Remove(_selectedModeIndex);
-            else
-                _explicitUnmodifiedShortScheduling.Add(_selectedModeIndex);
+            Draft.CpuSchedulingPolicy = null;
+            RefreshSchedulingRow();
         }
 
         private void PopulateWindowsPowerModeChoices()

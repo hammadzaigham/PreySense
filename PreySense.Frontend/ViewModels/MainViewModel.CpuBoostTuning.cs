@@ -16,7 +16,6 @@ public partial class MainViewModel
             // A draft for an inactive mode is saved without changing the current Windows policy.
             // Mode switches restore it later when this independent section is enabled.
             bool active = await Task.Run(() => _hw.CurrentPowerMode == mode);
-            if (active && !await WriteCpuBoostAsync(mode)) return false;
             if (persist)
             {
                 int boost = CpuBoostModeForMode(mode);
@@ -25,10 +24,31 @@ public partial class MainViewModel
                 {
                     var profile = ProfileForMode(config.Tuning, mode);
                     profile.ApplyCpuBoost = persistApplySwitches;
-                    profile.CpuBoostMode = boost;
-                    profile.CpuBoost = boost > 0;
+                    if (persistApplySwitches)
+                    {
+                        profile.CpuBoostMode = boost;
+                        profile.CpuBoost = boost > 0;
+                    }
                     profile.ApplyCpuLimits = profile.ApplyGpuLimits = false;
                 }));
+            }
+            if (active)
+            {
+                if (CpuBoostWriter is not null)
+                {
+                    if (!await WriteCpuBoostAsync(mode)) return false;
+                }
+                else if (persist)
+                {
+                    if (!await ApplyCpuProcessorPolicyForModeAsync(mode)) return false;
+                }
+                else
+                {
+                    var profile = SavedTuningMode(ModeByteToIndex(mode)).Clone();
+                    profile.ApplyCpuBoost = persistApplySwitches;
+                    profile.CpuBoostMode = CpuBoostModeForMode(mode);
+                    if (!await ApplyProcessorPolicyDraftAsync(profile)) return false;
+                }
             }
             DiagnosticMessage = persist ? "CPU boost saved." : active ? "CPU boost applied." : "Select this power mode before applying CPU boost.";
             return persist || active;

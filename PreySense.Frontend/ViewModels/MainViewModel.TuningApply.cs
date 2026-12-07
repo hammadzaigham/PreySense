@@ -181,6 +181,12 @@ public partial class MainViewModel
                 profile.CpuBoost = null;
                 profile.CpuBoostMode = null;
                 profile.ApplyCpuBoost = false;
+                profile.ApplyCpuProcessorPolicy = false;
+                profile.CpuPCoreMaxFrequencyMhz = null;
+                profile.CpuECoreMaxFrequencyMhz = null;
+                profile.CpuPCoreEpp = null;
+                profile.CpuECoreEpp = null;
+                profile.CpuSchedulingPolicy = null;
                 profile.GpuWatts = null;
                 profile.GpuPowerCapWatts = null;
                 profile.ApplyCpuLimits = false;
@@ -256,7 +262,7 @@ public partial class MainViewModel
             ActivePowerMode = await Task.Run(() => _hw.CurrentPowerMode);
             UpdateModeName(ActivePowerMode);
             NotifyModeSelectionsChanged();
-            bool boostOk = !applyCpuBoost || ActivePowerMode != mode || await WriteCpuBoostAsync(mode);
+            bool boostOk = !applyCpuBoost || ActivePowerMode != mode || CpuBoostWriter is null || await WriteCpuBoostAsync(mode);
             if (persist)
             {
                 int boost = CpuBoostModeForMode(mode);

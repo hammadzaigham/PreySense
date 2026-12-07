@@ -18,7 +18,6 @@ namespace PreySense.Frontend.Views;
 
 public partial class QuickGamingWindow : Window
 {
-    private const int DefaultSchedulingPolicy = 5; // Sched_Automatic
     private readonly MainViewModel _viewModel;
     private readonly GameLauncher _launcher = new();
     private readonly GameArtworkService _artworkService = new(imageDecodeValidator: ArtworkDecodeHelper.CanDecode);
@@ -35,8 +34,7 @@ public partial class QuickGamingWindow : Window
     private bool _allowImmediateClose;
     private int? _pendingGpuWatts;
     private int _gpuApplyGeneration;
-    private bool _explicitUnmodifiedScheduling;
-    private bool _explicitUnmodifiedShortScheduling;
+    private ProcessorPolicyBaselineInfo? _baseline;
     private string? _statusKey;
     private object[] _statusArguments = [];
     private GameCardItem? _lastFailedCard;
@@ -70,7 +68,8 @@ public partial class QuickGamingWindow : Window
             Pl1Row.WattsCommitted += CpuLimitsChanged;
             Pl2Row.WattsCommitted += CpuLimitsChanged;
             DropdownSchedulingPolicy.ItemsSource = MainViewModel.SchedulingPolicyOptionKeys;
-            DropdownShortSchedulingPolicy.ItemsSource = MainViewModel.SchedulingPolicyOptionKeys;
+            if (_viewModel.ProcessorSchemeStore is not null)
+                _baseline = _viewModel.ReadProcessorPolicyBaseline();
             _viewModel.QuickTuningSessionChanged += SessionChanged;
             _viewModel.PropertyChanged += OnTuningVmPropertyChanged;
             RefreshTuning();
@@ -80,6 +79,15 @@ public partial class QuickGamingWindow : Window
                     ModeRow.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
                 else
                     ProfileEnabledSwitch.Focus();
+                if (_viewModel.ProcessorSchemeStore is null)
+                {
+                    var baseline = await Task.Run(() => _viewModel.ReadProcessorPolicyBaseline());
+                    if (!_closed)
+                    {
+                        _baseline = baseline;
+                        RefreshTuning();
+                    }
+                }
                 if (_viewModel.GpuPowerCapState is null)
                 {
                     await _viewModel.RefreshGpuPowerCapAsync(allowWake: true);
@@ -547,13 +555,29 @@ public partial class QuickGamingWindow : Window
             or nameof(MainViewModel.IsGpuPowerLimitAvailable)
             or nameof(MainViewModel.IsGpuPowerLimitSupported)
             or nameof(MainViewModel.GpuPowerLimitUnavailableTooltip)
-            or nameof(MainViewModel.IsIntelEpoConflictDetected))
+            or nameof(MainViewModel.IsIntelEpoConflictDetected)
+            or nameof(MainViewModel.IntelEpoOverrideStatus))
         {
-            if (Dispatcher.CheckAccess())
+            if (e.PropertyName is nameof(MainViewModel.IsIntelEpoConflictDetected) or nameof(MainViewModel.IntelEpoOverrideStatus))
+                _ = RefreshBaselineAndTuningAsync();
+            else if (Dispatcher.CheckAccess())
                 RefreshTuning();
             else
                 _ = Dispatcher.BeginInvoke(RefreshTuning);
         }
+    }
+
+    private async Task RefreshBaselineAndTuningAsync()
+    {
+        var baseline = _viewModel.ProcessorSchemeStore is not null
+            ? _viewModel.ReadProcessorPolicyBaseline()
+            : await Task.Run(() => _viewModel.ReadProcessorPolicyBaseline());
+        if (_closed) return;
+        _baseline = baseline;
+        if (Dispatcher.CheckAccess())
+            RefreshTuning();
+        else
+            _ = Dispatcher.BeginInvoke(RefreshTuning);
     }
 
     private void RefreshTuning()
@@ -568,19 +592,13 @@ public partial class QuickGamingWindow : Window
             ModeRow.ItemsSource = _viewModel.AvailableProfileNames.Select(LocalizationService.Get).ToArray();
             ModeRow.SelectedIndex = _viewModel.AvailableProfileIndex(state.PowerMode);
 
-            CpuBoostSection.Visibility = VisibilityFor(_viewModel.CanQuickTuneCpuBoost);
-            CpuBoostSwitch.IsChecked = state.ApplyCpuBoost;
-            BoostRow.ItemsSource = _viewModel.GameCpuBoostNames;
-            BoostRow.SelectedIndex = state.CpuBoostMode;
-
             bool canCpuLimits = _viewModel.CanQuickTuneCpuLimits &&
                 state.CpuPl1Watts >= Pl1Row.Minimum && state.CpuPl2Watts >= Pl2Row.Minimum;
             CpuLimitsSection.Visibility = VisibilityFor(canCpuLimits);
-            CpuSectionsSeparator.Visibility = VisibilityFor(_viewModel.CanQuickTuneCpuBoost && canCpuLimits);
             CpuLimitsSwitch.IsChecked = state.ApplyCpuLimits;
             Pl1Row.Watts = state.CpuPl1Watts;
             Pl2Row.Watts = state.CpuPl2Watts;
-            CpuProcessorPolicySeparator.Visibility = VisibilityFor(_viewModel.CanQuickTuneCpuBoost || canCpuLimits);
+            CpuProcessorPolicySeparator.Visibility = VisibilityFor(canCpuLimits);
 
             var availability = _viewModel.GetGpuPowerLimitAvailability(state.PowerMode, state.GpuPowerLimitWatts.HasValue);
             var range = _viewModel.GetQuickTuningGpuRange();
@@ -631,21 +649,6 @@ public partial class QuickGamingWindow : Window
             return;
         if (ModeRow.SelectedIndex >= 0)
             await Apply(new(PowerMode: _viewModel.AvailableProfileMode(ModeRow.SelectedIndex)));
-    }
-
-    private async void CpuBoostSwitch_Changed(object sender, RoutedEventArgs e)
-    {
-        if (_refreshing || _busy || _closed || !_isTuning)
-            return;
-        await Apply(new(ApplyCpuBoost: CpuBoostSwitch.IsChecked == true));
-    }
-
-    private async void BoostChanged(object sender, SelectionChangedEventArgs e)
-    {
-        if (_refreshing || _busy || _closed || !_isTuning || CpuBoostSwitch.IsChecked != true)
-            return;
-        if (BoostRow.SelectedIndex >= 0)
-            await Apply(new(ApplyCpuBoost: true, CpuBoostMode: BoostRow.SelectedIndex));
     }
 
     private async void CpuLimitsSwitch_Changed(object sender, RoutedEventArgs e)
@@ -725,60 +728,70 @@ public partial class QuickGamingWindow : Window
     {
         bool isHybrid = _viewModel.IsHybridCpuTopology;
         UpdateProcessorPolicyTitles(isHybrid);
-        ECoreEppPanel.Visibility = VisibilityFor(isHybrid);
+        RowECoreMaxFrequency.Visibility = VisibilityFor(isHybrid);
         SchedulingPanel.Visibility = VisibilityFor(isHybrid);
         IntelEpoConflictBanner.Visibility = VisibilityFor(_viewModel.IsIntelEpoConflictDetected);
 
-        bool sectionEnabled = state.ApplyCpuProcessorPolicy;
-        CpuProcessorPolicySwitch.IsChecked = sectionEnabled;
-        LoadEppControl(RowPCoreEpp, CheckPCoreEppUnmodified, state.CpuPCoreEpp, sectionEnabled);
-        LoadEppControl(RowECoreEpp, CheckECoreEppUnmodified, state.CpuECoreEpp, sectionEnabled);
+        CpuProcessorPolicySwitch.IsChecked = state.ApplyCpuProcessorPolicy;
+        var modeProfile = _viewModel.SavedTuningMode(MainViewModel.ModeByteToIndex(state.PowerMode));
 
-        _explicitUnmodifiedScheduling = sectionEnabled && !state.CpuSchedulingPolicy.HasValue;
-        _explicitUnmodifiedShortScheduling = sectionEnabled && !state.CpuShortSchedulingPolicy.HasValue;
-        LoadSchedulingDropdown(DropdownSchedulingPolicy, state.CpuSchedulingPolicy, _explicitUnmodifiedScheduling);
-        LoadSchedulingDropdown(DropdownShortSchedulingPolicy, state.CpuShortSchedulingPolicy, _explicitUnmodifiedShortScheduling);
+        RefreshFrequencyRow(
+            RowPCoreMaxFrequency,
+            _baseline?.PCoreMaxFrequencyMhz,
+            state.PowerMode,
+            modeProfile,
+            modeProfile.CpuPCoreMaxFrequencyMhz,
+            state.CpuPCoreMaxFrequencyMhz);
+        RefreshFrequencyRow(
+            RowECoreMaxFrequency,
+            _baseline?.ECoreMaxFrequencyMhz,
+            state.PowerMode,
+            modeProfile,
+            modeProfile.CpuECoreMaxFrequencyMhz,
+            state.CpuECoreMaxFrequencyMhz);
+        RefreshSchedulingRow(state.PowerMode, modeProfile, state.CpuSchedulingPolicy);
     }
 
     private void UpdateProcessorPolicyTitles(bool isHybrid)
     {
-        string pCoreTitle = LocalizationService.Get(isHybrid ? "PCore_EPP" : "CPU_EPP");
-        string eCoreTitle = LocalizationService.Get("ECore_EPP");
-        string unmodified = LocalizationService.Get("Policy_Unmodified");
-
-        RowPCoreEpp.Title = pCoreTitle;
-        System.Windows.Automation.AutomationProperties.SetName(CheckPCoreEppUnmodified, $"{pCoreTitle} - {unmodified}");
-        System.Windows.Automation.AutomationProperties.SetName(CheckECoreEppUnmodified, $"{eCoreTitle} - {unmodified}");
+        RowPCoreMaxFrequency.Title = LocalizationService.Get(isHybrid ? "PCore_Max_Frequency" : "Max_Frequency");
     }
 
-    private static void LoadEppControl(SettingSliderRow sliderRow, CheckBox unmodifiedCheck, int? value, bool sectionEnabled)
+    private void RefreshFrequencyRow(
+        SettingSliderRow row,
+        ProcessorPolicyControlBaseline? control,
+        byte powerMode,
+        Core.Configuration.ModeTuningConfig modeProfile,
+        int? modeValue,
+        int? gameValue)
     {
-        bool isUnmodified = !value.HasValue;
-        unmodifiedCheck.IsChecked = isUnmodified;
-        int clamped = Math.Clamp(value ?? 50, 0, 100);
-        sliderRow.Value = clamped;
-        sliderRow.ValueText = isUnmodified ? "—" : $"{clamped}%";
-        sliderRow.IsEnabled = sectionEnabled && !isUnmodified;
+        var resolved = ProcessorPolicyDisplayHelper.ResolveGameSlider(
+            control, powerMode, modeProfile, modeValue, gameValue, 0,
+            ProcessorPolicyDisplayHelper.FormatFrequencyMhz);
+        row.Minimum = 0;
+        row.Maximum = Math.Max(6500, Math.Max(resolved.DisplayValue, gameValue ?? 0));
+        row.Value = resolved.DisplayValue;
+        row.ValueText = resolved.ValueText;
+        row.StateText = resolved.StateText;
+        row.IsOverridden = resolved.IsOverridden;
+        row.CanReset = resolved.CanReset;
+        row.ResetToolTip = LocalizationService.Get("Reset_To_Default");
+        row.ToolTip = resolved.ToolTip;
     }
 
-    private static int? ReadEppSliderValue(SettingSliderRow sliderRow, CheckBox unmodifiedCheck)
+    private void RefreshSchedulingRow(
+        byte powerMode,
+        Core.Configuration.ModeTuningConfig modeProfile,
+        int? gameValue)
     {
-        if (unmodifiedCheck.IsChecked == true)
-            return null;
-        return Math.Clamp((int)Math.Round(sliderRow.Value), 0, 100);
-    }
-
-    private static void LoadSchedulingDropdown(SettingDropdownRow dropdown, int? currentValue, bool keepExplicitUnmodified)
-    {
-        int? resolved = keepExplicitUnmodified ? currentValue : (currentValue ?? DefaultSchedulingPolicy);
-        dropdown.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(resolved);
-    }
-
-    private static int? ReadSchedulingDropdownValue(SettingDropdownRow dropdown)
-    {
-        if (dropdown.SelectedIndex < 0)
-            return DefaultSchedulingPolicy;
-        return MainViewModel.DropdownIndexToSchedulingPolicy(dropdown.SelectedIndex);
+        var resolved = ProcessorPolicyDisplayHelper.ResolveGameScheduling(
+            _baseline?.SchedulingPolicy, powerMode, modeProfile, gameValue);
+        DropdownSchedulingPolicy.SelectedIndex = resolved.SelectedIndex;
+        DropdownSchedulingPolicy.StateText = resolved.StateText;
+        DropdownSchedulingPolicy.IsOverridden = resolved.IsOverridden;
+        DropdownSchedulingPolicy.CanReset = resolved.CanReset;
+        DropdownSchedulingPolicy.ResetToolTip = LocalizationService.Get("Reset_To_Default");
+        DropdownSchedulingPolicy.ToolTip = resolved.ToolTip;
     }
 
     private async void CpuProcessorPolicySwitch_Changed(object sender, RoutedEventArgs e)
@@ -786,103 +799,73 @@ public partial class QuickGamingWindow : Window
         if (_refreshing || _busy || _closed || !_isTuning)
             return;
 
-        bool enabled = CpuProcessorPolicySwitch.IsChecked == true;
-        if (!enabled)
-        {
-            await Apply(new(ApplyCpuProcessorPolicy: false));
-            return;
-        }
-
-        bool isHybrid = _viewModel.IsHybridCpuTopology;
-        int? pCoreEpp = ReadEppSliderValue(RowPCoreEpp, CheckPCoreEppUnmodified);
-        int? eCoreEpp = isHybrid ? ReadEppSliderValue(RowECoreEpp, CheckECoreEppUnmodified) : null;
-        int? scheduling = isHybrid
-            ? (_explicitUnmodifiedScheduling ? null : ReadSchedulingDropdownValue(DropdownSchedulingPolicy))
-            : null;
-        int? shortScheduling = isHybrid
-            ? (_explicitUnmodifiedShortScheduling ? null : ReadSchedulingDropdownValue(DropdownShortSchedulingPolicy))
-            : null;
-
-        await Apply(new(
-            ApplyCpuProcessorPolicy: true,
-            CpuPCoreEpp: pCoreEpp,
-            ClearCpuPCoreEpp: !pCoreEpp.HasValue,
-            CpuECoreEpp: eCoreEpp,
-            ClearCpuECoreEpp: isHybrid && !eCoreEpp.HasValue,
-            CpuSchedulingPolicy: scheduling,
-            ClearCpuSchedulingPolicy: isHybrid && !scheduling.HasValue,
-            CpuShortSchedulingPolicy: shortScheduling,
-            ClearCpuShortSchedulingPolicy: isHybrid && !shortScheduling.HasValue));
+        await Apply(new(ApplyCpuProcessorPolicy: CpuProcessorPolicySwitch.IsChecked == true));
     }
 
-    private async Task HandleEppUnmodifiedChangedAsync(SettingSliderRow sliderRow, CheckBox unmodifiedCheck, bool isECore)
-    {
-        if (_refreshing || _busy || _closed || !_isTuning ||
-            ProfileEnabledSwitch.IsChecked != true || CpuProcessorPolicySwitch.IsChecked != true)
-            return;
-
-        bool isUnmodified = unmodifiedCheck.IsChecked == true;
-        int? target = null;
-        if (isUnmodified)
-        {
-            sliderRow.IsEnabled = false;
-            sliderRow.ValueText = "—";
-        }
-        else
-        {
-            int value = Math.Clamp((int)Math.Round(sliderRow.Value), 0, 100);
-            target = value;
-            sliderRow.IsEnabled = true;
-            sliderRow.ValueText = $"{value}%";
-        }
-
-        Change change = isECore
-            ? new(ApplyCpuProcessorPolicy: true, CpuECoreEpp: target, ClearCpuECoreEpp: isUnmodified)
-            : new(ApplyCpuProcessorPolicy: true, CpuPCoreEpp: target, ClearCpuPCoreEpp: isUnmodified);
-        await Apply(change);
-    }
-
-    private void HandleEppSliderDraft(SettingSliderRow sliderRow, CheckBox unmodifiedCheck, double newValue)
+    private void HandleFreqDraft(SettingSliderRow row, double newValue)
     {
         if (_refreshing || _closed || !_isTuning || ProfileEnabledSwitch.IsChecked != true ||
-            CpuProcessorPolicySwitch.IsChecked != true || unmodifiedCheck.IsChecked == true)
+            CpuProcessorPolicySwitch.IsChecked != true)
             return;
-
-        int value = Math.Clamp((int)Math.Round(newValue), 0, 100);
-        sliderRow.ValueText = $"{value}%";
+        int mhz = Math.Max(0, (int)Math.Round(newValue));
+        row.ValueText = ProcessorPolicyDisplayHelper.FormatFrequencyMhz(mhz);
     }
 
-    private async Task HandleEppSliderCommittedAsync(SettingSliderRow sliderRow, CheckBox unmodifiedCheck, double newValue, bool isECore)
+    private async Task HandleFreqCommittedAsync(
+        SettingSliderRow row,
+        ProcessorPolicyControlBaseline? control,
+        double newValue,
+        bool isECore)
     {
         if (_refreshing || _busy || _closed || !_isTuning || ProfileEnabledSwitch.IsChecked != true ||
-            CpuProcessorPolicySwitch.IsChecked != true || unmodifiedCheck.IsChecked == true)
+            CpuProcessorPolicySwitch.IsChecked != true)
             return;
 
-        int value = Math.Clamp((int)Math.Round(newValue), 0, 100);
-        sliderRow.ValueText = $"{value}%";
+        if (_viewModel.GetQuickTuningState(_generation) is not { } state)
+            return;
+
+        int mhz = Math.Max(0, (int)Math.Round(newValue));
+        var modeProfile = _viewModel.SavedTuningMode(MainViewModel.ModeByteToIndex(state.PowerMode));
+        int? modeVal = isECore ? modeProfile.CpuECoreMaxFrequencyMhz : modeProfile.CpuPCoreMaxFrequencyMhz;
+        int? currentVal = isECore ? state.CpuECoreMaxFrequencyMhz : state.CpuPCoreMaxFrequencyMhz;
+        var resolved = ProcessorPolicyDisplayHelper.ResolveGameSlider(
+            control, state.PowerMode, modeProfile, modeVal, currentVal, 0,
+            ProcessorPolicyDisplayHelper.FormatFrequencyMhz);
+
+        bool clear = resolved.StaticBaselineForAutoClear == mhz;
         Change change = isECore
-            ? new(ApplyCpuProcessorPolicy: true, CpuECoreEpp: value)
-            : new(ApplyCpuProcessorPolicy: true, CpuPCoreEpp: value);
+            ? new(ApplyCpuProcessorPolicy: true, CpuECoreMaxFrequencyMhz: clear ? null : mhz, ClearCpuECoreMaxFrequencyMhz: clear)
+            : new(ApplyCpuProcessorPolicy: true, CpuPCoreMaxFrequencyMhz: clear ? null : mhz, ClearCpuPCoreMaxFrequencyMhz: clear);
         await Apply(change);
     }
 
-    private async void PCoreEppUnmodified_Changed(object sender, RoutedEventArgs e) =>
-        await HandleEppUnmodifiedChangedAsync(RowPCoreEpp, CheckPCoreEppUnmodified, isECore: false);
+    private void PCoreMaxFreq_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
+        HandleFreqDraft(RowPCoreMaxFrequency, e.NewValue);
 
-    private async void ECoreEppUnmodified_Changed(object sender, RoutedEventArgs e) =>
-        await HandleEppUnmodifiedChangedAsync(RowECoreEpp, CheckECoreEppUnmodified, isECore: true);
+    private async void PCoreMaxFreq_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
+        await HandleFreqCommittedAsync(RowPCoreMaxFrequency, _baseline?.PCoreMaxFrequencyMhz, e.NewValue, isECore: false);
 
-    private void PCoreEpp_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
-        HandleEppSliderDraft(RowPCoreEpp, CheckPCoreEppUnmodified, e.NewValue);
+    private async void PCoreMaxFreq_ResetRequested(object? sender, EventArgs e)
+    {
+        if (_refreshing || _busy || _closed || !_isTuning || ProfileEnabledSwitch.IsChecked != true ||
+            CpuProcessorPolicySwitch.IsChecked != true)
+            return;
+        await Apply(new(ApplyCpuProcessorPolicy: true, ClearCpuPCoreMaxFrequencyMhz: true));
+    }
 
-    private async void PCoreEpp_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
-        await HandleEppSliderCommittedAsync(RowPCoreEpp, CheckPCoreEppUnmodified, e.NewValue, isECore: false);
+    private void ECoreMaxFreq_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
+        HandleFreqDraft(RowECoreMaxFrequency, e.NewValue);
 
-    private void ECoreEpp_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
-        HandleEppSliderDraft(RowECoreEpp, CheckECoreEppUnmodified, e.NewValue);
+    private async void ECoreMaxFreq_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
+        await HandleFreqCommittedAsync(RowECoreMaxFrequency, _baseline?.ECoreMaxFrequencyMhz, e.NewValue, isECore: true);
 
-    private async void ECoreEpp_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
-        await HandleEppSliderCommittedAsync(RowECoreEpp, CheckECoreEppUnmodified, e.NewValue, isECore: true);
+    private async void ECoreMaxFreq_ResetRequested(object? sender, EventArgs e)
+    {
+        if (_refreshing || _busy || _closed || !_isTuning || ProfileEnabledSwitch.IsChecked != true ||
+            CpuProcessorPolicySwitch.IsChecked != true)
+            return;
+        await Apply(new(ApplyCpuProcessorPolicy: true, ClearCpuECoreMaxFrequencyMhz: true));
+    }
 
     private async void SchedulingPolicyDropdown_Changed(object sender, SelectionChangedEventArgs e)
     {
@@ -891,25 +874,18 @@ public partial class QuickGamingWindow : Window
             return;
 
         int? selected = MainViewModel.DropdownIndexToSchedulingPolicy(DropdownSchedulingPolicy.ComboBox.SelectedIndex);
-        _explicitUnmodifiedScheduling = !selected.HasValue;
         await Apply(new(
             ApplyCpuProcessorPolicy: true,
             CpuSchedulingPolicy: selected,
             ClearCpuSchedulingPolicy: !selected.HasValue));
     }
 
-    private async void ShortSchedulingPolicyDropdown_Changed(object sender, SelectionChangedEventArgs e)
+    private async void SchedulingPolicy_ResetRequested(object? sender, EventArgs e)
     {
         if (_refreshing || _busy || _closed || !_isTuning ||
             ProfileEnabledSwitch.IsChecked != true || CpuProcessorPolicySwitch.IsChecked != true)
             return;
-
-        int? selected = MainViewModel.DropdownIndexToSchedulingPolicy(DropdownShortSchedulingPolicy.ComboBox.SelectedIndex);
-        _explicitUnmodifiedShortScheduling = !selected.HasValue;
-        await Apply(new(
-            ApplyCpuProcessorPolicy: true,
-            CpuShortSchedulingPolicy: selected,
-            ClearCpuShortSchedulingPolicy: !selected.HasValue));
+        await Apply(new(ApplyCpuProcessorPolicy: true, ClearCpuSchedulingPolicy: true));
     }
 
     private async void SaveProfile(object sender, RoutedEventArgs e) => await Apply(new(), save: true);

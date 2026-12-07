@@ -9,8 +9,31 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="{Binding Title, ElementName=RootSliderRow}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left" Margin="0,0,12,0" />
+            <StackPanel Grid.Column="0" HorizontalAlignment="Left" Margin="0,0,12,0" VerticalAlignment="Center">
+                <TextBlock Text="{Binding Title, ElementName=RootSliderRow}" Style="{DynamicResource SettingLabelStyle}" />
+                <TextBlock x:Name="StateTextBlock"
+                           Text="{Binding StateText, ElementName=RootSliderRow}"
+                           FontSize="{DynamicResource FontSizeCaption}"
+                           TextWrapping="Wrap"
+                           Margin="0,1,0,0">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+                            <Setter Property="Visibility" Value="Visible" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding StateText, ElementName=RootSliderRow}" Value="">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding IsOverridden, ElementName=RootSliderRow}" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </TextBlock.Style>
+                </TextBlock>
+            </StackPanel>
             <TextBlock x:Name="ValueTextBlock" Grid.Column="1">
                 <TextBlock.Style>
                     <Style TargetType="TextBlock">
@@ -71,6 +94,17 @@
                     <controls:ThemedIcon Data="{DynamicResource Lucide.ChevronDown}" Width="8" Height="8"/>
                 </RepeatButton>
             </StackPanel>
+            <Button x:Name="BtnReset"
+                    Grid.Column="3"
+                    Margin="6,0,0,0"
+                    VerticalAlignment="Center"
+                    Style="{DynamicResource InlineResetButtonStyle}"
+                    Content="{DynamicResource Lucide.RotateCcw}"
+                    Visibility="{Binding CanReset, ElementName=RootSliderRow, Converter={StaticResource BoolToVis}}"
+                    ToolTip="{Binding ResetToolTip, ElementName=RootSliderRow}"
+                    AutomationProperties.Name="{Binding ResetToolTip, ElementName=RootSliderRow}"
+                    AutomationProperties.AutomationId="{Binding ResetAutomationId, ElementName=RootSliderRow}"
+                    Click="Reset_Click" />
         </Grid>
         <Slider x:Name="InnerSlider"
                 AutomationProperties.AutomationId="{Binding InputAutomationId, ElementName=RootSliderRow}"

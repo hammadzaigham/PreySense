@@ -108,6 +108,8 @@
                                     <StackPanel x:Name="CpuBoostPanel" Margin="0,6,0,0" services:Motion.Reveal="True"
                                                 Visibility="{Binding IsChecked, ElementName=SwitchApplyCpuBoost, Converter={StaticResource BoolToVis}}">
                                         <controls:SettingDropdownRow x:Name="DropdownCpuBoost" Title="{loc:Translate CPU_Boost}" DropdownMinWidth="220"
+                                            ResetRequested="CpuBoost_ResetRequested"
+                                            ResetAutomationId="Tuning.ResetCpuBoost"
                                             InputAutomationId="Tuning.DropdownCpuBoost"/>
                                     </StackPanel>
                                     <Separator/>
@@ -173,67 +175,71 @@
 
                                     <StackPanel x:Name="CpuProcessorPolicyPanel" Margin="0,6,0,0" services:Motion.Reveal="True"
                                                 Visibility="{Binding IsChecked, ElementName=SwitchApplyCpuProcessorPolicy, Converter={StaticResource BoolToVis}}">
+                                        <!-- P-Core Max Frequency (or CPU Max Frequency on non-hybrid) -->
+                                        <controls:SettingSliderRow x:Name="RowPCoreMaxFrequency"
+                                                                   Title="{loc:Translate PCore_Max_Frequency}"
+                                                                   Minimum="0" Maximum="6500"
+                                                                   SmallChange="50" LargeChange="250" TickFrequency="50"
+                                                                   IsSnapToTickEnabled="True" SliderSnapStep="100"
+                                                                   StepIncrement="50" ShowStepper="True" Unit="MHz"
+                                                                   ZeroValueText="{loc:Translate Frequency_Unlimited}"
+                                                                   DraftValueChanged="PCoreMaxFreq_DraftValueChanged"
+                                                                   ValueChanged="PCoreMaxFreq_ValueChanged"
+                                                                   ResetRequested="PCoreMaxFreq_ResetRequested"
+                                                                   ResetAutomationId="Tuning.ResetPCoreMaxFrequency"
+                                                                   InputAutomationId="Tuning.RowPCoreMaxFrequency"/>
+
+                                        <!-- E-Core Max Frequency (hybrid only) -->
+                                        <controls:SettingSliderRow x:Name="RowECoreMaxFrequency"
+                                                                   Title="{loc:Translate ECore_Max_Frequency}"
+                                                                   Minimum="0" Maximum="6500"
+                                                                   SmallChange="50" LargeChange="250" TickFrequency="50"
+                                                                   IsSnapToTickEnabled="True" SliderSnapStep="100"
+                                                                   StepIncrement="50" ShowStepper="True" Unit="MHz"
+                                                                   ZeroValueText="{loc:Translate Frequency_Unlimited}"
+                                                                   DraftValueChanged="ECoreMaxFreq_DraftValueChanged"
+                                                                   ValueChanged="ECoreMaxFreq_ValueChanged"
+                                                                   ResetRequested="ECoreMaxFreq_ResetRequested"
+                                                                   ResetAutomationId="Tuning.ResetECoreMaxFrequency"
+                                                                   InputAutomationId="Tuning.RowECoreMaxFrequency"/>
+
                                         <!-- P-Core EPP (or CPU EPP on non-hybrid) -->
-                                        <Grid x:Name="PCoreEppPanel">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <controls:SettingSliderRow x:Name="RowPCoreEpp" Grid.Column="0"
-                                                                       Title="{loc:Translate PCore_EPP}"
-                                                                       Minimum="0" Maximum="100"
-                                                                       SmallChange="1" LargeChange="5" TickFrequency="1"
-                                                                       IsSnapToTickEnabled="True" SliderSnapStep="5"
-                                                                       DraftValueChanged="PCoreEpp_DraftValueChanged"
-                                                                       ValueChanged="PCoreEpp_ValueChanged"
-                                                                       InputAutomationId="Tuning.RowPCoreEpp"/>
-                                            <CheckBox x:Name="CheckPCoreEppUnmodified" Grid.Column="1"
-                                                      Content="{loc:Translate Policy_Unmodified}"
-                                                      VerticalAlignment="Top" Margin="10,4,0,0"
-                                                      Checked="PCoreEppUnmodified_Changed"
-                                                      Unchecked="PCoreEppUnmodified_Changed"
-                                                      AutomationProperties.AutomationId="Tuning.CheckPCoreEppUnmodified"/>
-                                        </Grid>
+                                        <controls:SettingSliderRow x:Name="RowPCoreEpp"
+                                                                   Title="{loc:Translate PCore_EPP}"
+                                                                   Minimum="0" Maximum="100"
+                                                                   SmallChange="1" LargeChange="5" TickFrequency="1"
+                                                                   IsSnapToTickEnabled="True" SliderSnapStep="5"
+                                                                   DraftValueChanged="PCoreEpp_DraftValueChanged"
+                                                                   ValueChanged="PCoreEpp_ValueChanged"
+                                                                   ResetRequested="PCoreEpp_ResetRequested"
+                                                                   ResetAutomationId="Tuning.ResetPCoreEpp"
+                                                                   InputAutomationId="Tuning.RowPCoreEpp"/>
 
                                         <!-- E-Core EPP (hybrid only) -->
-                                        <Grid x:Name="ECoreEppPanel">
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <controls:SettingSliderRow x:Name="RowECoreEpp" Grid.Column="0"
-                                                                       Title="{loc:Translate ECore_EPP}"
-                                                                       Minimum="0" Maximum="100"
-                                                                       SmallChange="1" LargeChange="5" TickFrequency="1"
-                                                                       IsSnapToTickEnabled="True" SliderSnapStep="5"
-                                                                       DraftValueChanged="ECoreEpp_DraftValueChanged"
-                                                                       ValueChanged="ECoreEpp_ValueChanged"
-                                                                       InputAutomationId="Tuning.RowECoreEpp"/>
-                                            <CheckBox x:Name="CheckECoreEppUnmodified" Grid.Column="1"
-                                                      Content="{loc:Translate Policy_Unmodified}"
-                                                      VerticalAlignment="Top" Margin="10,4,0,0"
-                                                      Checked="ECoreEppUnmodified_Changed"
-                                                      Unchecked="ECoreEppUnmodified_Changed"
-                                                      AutomationProperties.AutomationId="Tuning.CheckECoreEppUnmodified"/>
-                                        </Grid>
+                                        <controls:SettingSliderRow x:Name="RowECoreEpp"
+                                                                   Title="{loc:Translate ECore_EPP}"
+                                                                   Minimum="0" Maximum="100"
+                                                                   SmallChange="1" LargeChange="5" TickFrequency="1"
+                                                                   IsSnapToTickEnabled="True" SliderSnapStep="5"
+                                                                   DraftValueChanged="ECoreEpp_DraftValueChanged"
+                                                                   ValueChanged="ECoreEpp_ValueChanged"
+                                                                   ResetRequested="ECoreEpp_ResetRequested"
+                                                                   ResetAutomationId="Tuning.ResetECoreEpp"
+                                                                   InputAutomationId="Tuning.RowECoreEpp"/>
 
-                                        <!-- Core Scheduling (hybrid only) -->
+                                        <!-- Core Scheduling (hybrid only; long-running threads) -->
                                         <StackPanel x:Name="SchedulingPanel">
                                             <Separator Margin="0,6,0,6"/>
                                             <TextBlock Text="{loc:Translate Core_Scheduling}"
                                                        Style="{StaticResource OriginalSectionTitleStyle}"
                                                        Margin="0,2,0,4"/>
-                                            <!-- Long-running Thread Scheduling Policy -->
                                             <controls:SettingDropdownRow x:Name="DropdownSchedulingPolicy"
                                                                          Title="{loc:Translate Long_Thread_Core_Preference}"
+                                                                         ToolTip="{loc:Translate Core_Scheduling_Long_Threads_Tooltip}"
                                                                          DropdownMinWidth="220"
+                                                                         ResetRequested="SchedulingPolicy_ResetRequested"
+                                                                         ResetAutomationId="Tuning.ResetSchedulingPolicy"
                                                                          InputAutomationId="Tuning.DropdownSchedulingPolicy"/>
-
-                                            <!-- Short-running Thread Scheduling Policy -->
-                                            <controls:SettingDropdownRow x:Name="DropdownShortSchedulingPolicy"
-                                                                         Title="{loc:Translate Short_Thread_Core_Preference}"
-                                                                         DropdownMinWidth="220"
-                                                                         InputAutomationId="Tuning.DropdownShortSchedulingPolicy"/>
                                         </StackPanel>
 
                                         <!-- Intel EPO Conflict Warning Banner -->

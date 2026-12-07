@@ -608,6 +608,19 @@
       </Setter.Value>
     </Setter>
   </Style>
+  <Style x:Key="InlineResetButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource OriginalRButtonActionStyle}">
+    <Setter Property="Width" Value="24" />
+    <Setter Property="Height" Value="24" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="ContentTemplate">
+      <Setter.Value>
+        <DataTemplate>
+          <controls:ThemedIcon Data="{Binding}" Width="12" Height="12"
+                               Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+        </DataTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
 
   <Style x:Key="GameFavoriteButtonStyle" TargetType="{x:Type Button}" BasedOn="{StaticResource SettingIconButtonStyle}">
     <Setter Property="Width" Value="32" />

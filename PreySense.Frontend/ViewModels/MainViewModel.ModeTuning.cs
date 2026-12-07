@@ -70,7 +70,12 @@ public partial class MainViewModel
         int boost = CpuBoostModeForMode(mode);
         if (_dispatcher == null || _dispatcher.CheckAccess()) CpuBoostMode = boost;
         else _ = _dispatcher.BeginInvoke(() => CpuBoostMode = boost);
-        _lastCpuBoostApplySucceeded = (CpuBoostWriter ?? PowerLimitController.SetCpuBoost)(boost);
+        if (CpuBoostWriter is null)
+        {
+            _lastCpuBoostApplySucceeded = true;
+            return true;
+        }
+        _lastCpuBoostApplySucceeded = CpuBoostWriter(boost);
         if (!_lastCpuBoostApplySucceeded) DiagnosticMessage = "Could not apply CPU boost.";
         return _lastCpuBoostApplySucceeded;
     }
@@ -86,7 +91,12 @@ public partial class MainViewModel
         int boost = CpuBoostModeForMode(mode);
         if (_dispatcher == null || _dispatcher.CheckAccess()) CpuBoostMode = boost;
         else _ = _dispatcher.BeginInvoke(() => CpuBoostMode = boost);
-        bool applied = await System.Threading.Tasks.Task.Run(() => (CpuBoostWriter ?? PowerLimitController.SetCpuBoost)(boost));
+        if (CpuBoostWriter is null)
+        {
+            _lastCpuBoostApplySucceeded = await ApplyCpuProcessorPolicyForModeAsync(mode);
+            return _lastCpuBoostApplySucceeded;
+        }
+        bool applied = await System.Threading.Tasks.Task.Run(() => CpuBoostWriter(boost));
         _lastCpuBoostApplySucceeded = applied;
         if (!applied) DiagnosticMessage = "Could not apply CPU boost.";
         return applied;

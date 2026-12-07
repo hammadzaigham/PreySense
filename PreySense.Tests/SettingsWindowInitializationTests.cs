@@ -616,7 +616,6 @@ public class SettingsWindowInitializationTests
         modelType.GetField("_activePowerMode", fields)!.SetValue(vm, (byte)1);
         modelType.GetField("_isHardwareTuningEnabled", fields)!.SetValue(vm, true);
         modelType.GetField("_showGameCpuPowerLimitControl", fields)!.SetValue(vm, true);
-        modelType.GetField("_showGameCpuBoostControl", fields)!.SetValue(vm, true);
         modelType.GetField("_showGameGpuPowerLimitControl", fields)!.SetValue(vm, true);
         modelType.GetProperty("GpuPowerCapState")!.SetValue(vm,
             new PreySense.Gpu.GpuPowerCapState("fixture", 140, 115000, 115000, true, 40));
@@ -649,21 +648,26 @@ public class SettingsWindowInitializationTests
             var save = (System.Windows.Controls.Button)window.FindName("Save");
             Assert.IsFalse(save.IsEnabled);
             AssertFanModeOptions(window, expectedEnabled: false);
-            var cpuBoostSwitch = (SettingSwitchRow)window.FindName("CpuBoostSwitch");
+            Assert.IsNull(window.FindName("CpuBoostSwitch"));
+            Assert.IsNull(window.FindName("BoostRow"));
+            Assert.IsNull(window.FindName("RowPCoreEpp"));
+            Assert.IsNull(window.FindName("RowECoreEpp"));
+            Assert.IsNull(window.FindName("DropdownShortSchedulingPolicy"));
             var cpuLimitsSwitch = (SettingSwitchRow)window.FindName("CpuLimitsSwitch");
+            var cpuPolicySwitch = (SettingSwitchRow)window.FindName("CpuProcessorPolicySwitch");
+            var pCoreMaxFreqRow = (SettingSliderRow)window.FindName("RowPCoreMaxFrequency");
             var gpuLimitsSwitch = (SettingSwitchRow)window.FindName("GpuLimitsSwitch");
             var gpuRow = (SettingSliderRow)window.FindName("GpuRow");
-            var boostRow = (SettingDropdownRow)window.FindName("BoostRow");
             var fanOverride = (SettingSwitchRow)window.FindName("FanOverrideSwitch");
             var fanOption = (System.Windows.Controls.RadioButton)window.FindName("FanAutoOption");
-            Assert.IsFalse(cpuBoostSwitch.IsChecked);
             Assert.IsFalse(cpuLimitsSwitch.IsChecked);
+            Assert.IsFalse(cpuPolicySwitch.IsChecked);
             Assert.IsFalse(gpuLimitsSwitch.IsChecked);
             Assert.IsFalse(gpuRow.IsVisible);
-            Assert.IsFalse(boostRow.IsVisible);
+            Assert.IsFalse(pCoreMaxFreqRow.IsVisible);
             var pl1 = (CpuPowerLimitSliderRow)window.FindName("Pl1Row");
             Assert.IsFalse(gpuRow.IsEnabled);
-            Assert.IsFalse(boostRow.IsEnabled);
+            Assert.IsFalse(pCoreMaxFreqRow.IsEnabled);
             Assert.IsFalse(pl1.IsVisible);
             Assert.IsFalse(pl1.IsEnabled);
             Assert.IsFalse(fanOption.IsVisible);
@@ -674,17 +678,17 @@ public class SettingsWindowInitializationTests
             refreshing.SetValue(window, true);
             try
             {
-                cpuBoostSwitch.IsChecked = true;
                 cpuLimitsSwitch.IsChecked = true;
+                cpuPolicySwitch.IsChecked = true;
                 gpuLimitsSwitch.IsChecked = true;
                 fanOverride.IsChecked = true;
                 window.UpdateLayout();
                 Assert.IsTrue(gpuRow.IsVisible && gpuRow.IsEnabled);
-                Assert.IsTrue(boostRow.IsVisible && boostRow.IsEnabled);
+                Assert.IsTrue(pCoreMaxFreqRow.IsVisible && pCoreMaxFreqRow.IsEnabled);
                 Assert.IsTrue(pl1.IsVisible && pl1.IsEnabled);
                 Assert.IsTrue(fanOption.IsVisible);
                 AssertFanModeOptions(window);
-                Assert.IsTrue(((FrameworkElement)window.FindName("CpuSectionsSeparator")).IsVisible);
+                Assert.IsTrue(((FrameworkElement)window.FindName("CpuProcessorPolicySeparator")).IsVisible);
                 Assert.AreEqual(440d, window.ActualWidth, 1);
                 if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PREYSENSE_QUICK_GAMING_CAPTURES")))
                 {
@@ -695,8 +699,8 @@ public class SettingsWindowInitializationTests
             }
             finally
             {
-                cpuBoostSwitch.IsChecked = false;
                 cpuLimitsSwitch.IsChecked = false;
+                cpuPolicySwitch.IsChecked = false;
                 gpuLimitsSwitch.IsChecked = false;
                 fanOverride.IsChecked = false;
                 refreshing.SetValue(window, false);

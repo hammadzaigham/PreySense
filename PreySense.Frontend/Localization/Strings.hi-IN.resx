@@ -1889,20 +1889,14 @@
   <data name="CPU_EPP" xml:space="preserve">
     <value>ऊर्जा प्रदर्शन प्राथमिकता (EPP)</value>
   </data>
-  <data name="Core_Preference" xml:space="preserve">
-    <value>कोर प्राथमिकता</value>
-  </data>
   <data name="Core_Scheduling" xml:space="preserve">
     <value>कोर शेड्यूलिंग</value>
   </data>
   <data name="Long_Thread_Core_Preference" xml:space="preserve">
     <value>दीर्घकालिक थ्रेड प्राथमिकता</value>
   </data>
-  <data name="Short_Thread_Core_Preference" xml:space="preserve">
-    <value>अल्पकालिक थ्रेड प्राथमिकता</value>
-  </data>
-  <data name="Advanced_Scheduling" xml:space="preserve">
-    <value>उन्नत</value>
+  <data name="Core_Scheduling_Long_Threads_Tooltip" xml:space="preserve">
+    <value>यह नियंत्रित करता है कि Windows लंबे समय तक चलने वाले थ्रेड्स को P-Core और E-Core पर कैसे शेड्यूल करता है। अपरिवर्तित Windows या Intel Thread Director को नियंत्रण में रखता है; स्वचालित Windows की डिफ़ॉल्ट हेटेरोजेनस नीति लागू करता है।</value>
   </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>अपरिवर्तित</value>
@@ -1942,5 +1936,26 @@
   </data>
   <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
     <value>OEM EPO पुनर्स्थापित करें</value>
+  </data>
+  <data name="Baseline_OEM_Default" xml:space="preserve">
+    <value>OEM डिफ़ॉल्ट</value>
+  </data>
+  <data name="Baseline_OEM_Default_Dynamic" xml:space="preserve">
+    <value>OEM डिफ़ॉल्ट (डायनेमिक)</value>
+  </data>
+  <data name="Baseline_System_Managed" xml:space="preserve">
+    <value>सिस्टम प्रबंधित</value>
+  </data>
+  <data name="Baseline_Inherited_From_0" xml:space="preserve">
+    <value>{0} से विरासत में मिला</value>
+  </data>
+  <data name="Baseline_Override" xml:space="preserve">
+    <value>ओवरराइड</value>
+  </data>
+  <data name="Reset_To_Default" xml:space="preserve">
+    <value>डिफ़ॉल्ट पर रीसेट करें</value>
+  </data>
+  <data name="Intel_EPO_Dynamic_Range_Tooltip_0" xml:space="preserve">
+    <value>Intel EPO द्वारा गतिशील रूप से प्रबंधित (OEM सीमा: {0})।</value>
   </data>
 </root>
