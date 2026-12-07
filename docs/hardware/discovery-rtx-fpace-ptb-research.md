@@ -51,8 +51,25 @@ Source: `PreySense-HardwareReport-20261206-231334-314.zip`, collector 1.3.3, UTC
 | Eco | C0 | 19 37 1C 50 00 00 19 | 55/80 |
 
 - The live fans snapshot reports CPU 51°C, GPU 39°C, and 0/0 RPM via WMI. The existing ITE direct path still fails: 1367/FFFF raw IDs, no table, WMI GetGamingFanTable status 1. Do not treat 1367 as a verified EC identity or reuse ITE register writes. A firmware image was found but no EC payload is present in the ZIP.
-- Host bridge 8086:B002 rev 0F remains physically unverified. The current IntelMchbarLayouts catalog already contains B002 and uses the documented MCHBAR address mask; CpuPowerLimitController already reads +59A0/+59A4. No additional allowlist or offset change is justified by this report.
-- Next evidence: compare two distinct OEM performance modes (Quiet and Turbo) with factory settings, AC connected and Auto fans. Export current PreySense Hardware Diagnostics for MSR/MMIO PL1/PL2 plus the existing Probe v1.3.3 CPU JSON for the raw ERAM bytes and stable WMI mode. Restore Balanced afterward. This tests candidate endianness and actual MCHBAR readback without custom power/fan writes. No repeat Balanced collection or new Probe build is needed. Full native fan control still requires an identified EC transport and firmware/table evidence.
+- Host bridge 8086:B002 rev 0F was unverified in Probe alone (Probe checks PCI/driver presence without executing an MMIO readback).
+- Next evidence (collected below): compare Quiet (`0x00`) and Turbo (`0x05`) with factory settings, AC connected and Auto fans.
+
+## PHN16S-I51 Quiet vs Turbo comparison (issue #104)
+
+Source: `PHN16S-I51-Quiet-vs-Turbo.zip` (`PreySense v3.3.7.0 (ee5ff310)` + `Probe v1.3.3`, AC, Auto fans, 2026-12-07 15:13–15:17 UTC), cross-checked against `DSDT_0.bin` and `hardware.json` from the Probe v1.3.3 bundle.
+
+- **B002 MCHBAR discovery & RAPL readback verified live in v3.3.7.0:**
+  - **Quiet (`stableWmiMode: 0x00`):** `MMIO MCHBAR +0x59A0/+0x59A4` read **`40 W / 80 W / 0.03 s`** (`On/On / Unlocked`); `MSR 0x610` read `70 W / 80 W / 28 s` (`On/On / Unlocked`); `Factory GPU Limit` was `70 W` (`Enforced 75 W`, vBIOS `70 W`).
+  - **Turbo (`stableWmiMode: 0x05`):** `MMIO MCHBAR +0x59A0/+0x59A4` read **`70 W / 80 W / 0.03 s`** (`On/On / Unlocked`); `MSR 0x610` stayed `70 W / 80 W / 28 s` (`On/On / Unlocked`); `Factory GPU Limit` was `115 W` (`Enforced 115 W`, vBIOS `70 W`).
+  - Both MMIO CPU limits (`40/80 W` Quiet, `70/80 W` Turbo) and GPU limits (`70 W` Quiet, `115 W` Turbo) match the `ERM4` records (`M1` and `M4`) captured by `DriverFactoryCalibration`.
+- **DSDT AML (`_Q30` + `CPWR`) confirms firmware mode-switching path:**
+  - `_Q30` reads the active mode's `ERM4` record (`M1..M5`) and writes `PPL1` / `PPL2` directly to `CPWR` (`GMHB() + 0x5000 + 0x9A0/+0x9A4` = `MCHBAR +0x59A0/+0x59A4` in `0.125 W` units) alongside `FANT` (`ERAM +0x54` low nibble: `0` Turbo, `1` Perf, `2` Bal, `3` Quiet, `4` Eco).
+- **ERAM `+0x14..+0x17` (`30 02 80 02`) and `+0xA4` (`0x7807`) remain guarded:**
+  - `ERAM +0x14..+0x17` (`PL1H/L`, `PL2H/L`) stayed byte-identical (`30-02-80-02`) across Quiet (`0x00`), Balanced (`0x01`), and Turbo (`0x05`), and DSDT disassembly confirms `PL1H/L` and `PL2H/L` have **0 AML references** in `DSDT` or `SSDT`s. Even at `0.125 W` little-endian (`0x0230 = 70 W`, `0x0280 = 80 W`), it does not track Quiet (`40/80 W`) or Balanced (`50/80 W`).
+  - `ERAM +0xA4..+0xA5` (`0x7807`) lies in an undeclared gap between `B1MA` (`+0x96`) and `TARU` (`+0xBB`) in `FPACE_PTB`'s `ERAM` field list. Keeping both guarded as `OutOfRange` in `EcDiagnosticsReader` is confirmed correct.
+- **EC 1.02 controller clues & remaining gates (distinct from D3cold wake-stutter):**
+  - `DSDT` declares `ECIO` (`SystemIO 0x60..0x6F`: `EDAT 0x62`, `CMDS 0x66`, `EDT8 0x68`, `EDTA 0x6A`, `ECMC 0x6C`, `ECME 0x6E`) alongside `ACPI\PNP0C09`, `HID\VEN_1025&DEV_174B`, and `HID\VEN_ENEK&DEV_5130` (`VID_0CF2&PID_5130`).
+  - Native EC fan tables (`0x2E/0x2F = 0x1367`, `0x4E/0x4F = 0xFFFF`, `WMI GetGamingFanTable(0x1)` status `1`, no uncompressed EC payload in `BIOS_V1.04.fd`) and `ACTP` (`0xFE80056D = 0x08` read-only) remain gated. D3cold wakeup behavior remains tracked separately from EC 1.02 qualification.
 
 ## PH16-71 Probe v1.3.3 live + ZGRB-E EC 1.06 disassembly follow-up (issue #106)
 

@@ -87,6 +87,12 @@ public class PantherLakeI51QualificationTests
                     bytesReturned = 8;
                     return true;
                 }
+                case PreySenseDriverBackend.IOCTL_MSR_WRITE when inBuffer.Length == 12:
+                {
+                    uint msr = MemoryMarshal.Read<uint>(inBuffer[..4]);
+                    MsrRegisters[msr] = MemoryMarshal.Read<ulong>(inBuffer[4..12]);
+                    return true;
+                }
                 case PreySenseDriverBackend.IOCTL_PHYS_READ when inBuffer.Length == 8 && outBuffer.Length == 1:
                 {
                     ulong addr = MemoryMarshal.Read<ulong>(inBuffer);
@@ -101,6 +107,12 @@ public class PantherLakeI51QualificationTests
                     if (!PhysicalDwords.TryGetValue(addr, out uint dw)) return false;
                     MemoryMarshal.Write(outBuffer, in dw);
                     bytesReturned = 4;
+                    return true;
+                }
+                case PreySenseDriverBackend.IOCTL_PHYS_WRITE when inBuffer.Length == 12:
+                {
+                    ulong addr = MemoryMarshal.Read<ulong>(inBuffer[..8]);
+                    PhysicalDwords[addr] = MemoryMarshal.Read<uint>(inBuffer[8..12]);
                     return true;
                 }
                 case PreySenseDriverBackend.IOCTL_PORT_WRITE when inBuffer.Length == 5:
@@ -311,5 +323,98 @@ public class PantherLakeI51QualificationTests
         Assert.IsTrue(inlet.Supported);
         Assert.AreEqual(PowerInletKind.Barrel, inlet.Inlet);
         Assert.AreEqual("Barrel adapter", EcPowerInletTelemetrySelection.FormatInletLabel(inlet.Inlet, inlet.Contract));
+    }
+
+    [TestMethod]
+    public void Phn16sI51_SnapshotAndCombinedB002Transaction_RespectStaticFloorAndGatedFields()
+    {
+        byte[] erm4 = Convert.FromHexString(Phn16sI51Erm4Hex.Replace("-", string.Empty));
+        using var ops = new FakePantherLakeDriverOps();
+        ops.PciRegisters[0] = 0xB0028086u;
+        ops.PciRegisters[0x48UL << 32] = 0xFEDC8001u;
+        ops.PciRegisters[0x4CUL << 32] = 0x80000002u; // 0x2FEDC0000UL
+        ops.Port2eRegisters[0x20] = 0x13;
+        ops.Port2eRegisters[0x21] = 0x67;
+        ops.Port4eRegisters[0x20] = 0xFF;
+        ops.Port4eRegisters[0x21] = 0xFF;
+
+        ops.SeedBytes(AcerErm4Table.Phn16s71Base, erm4);
+        ops.SeedBytes(AcerEramRegion.Phn16s71Base + 0x14, [0x30, 0x02, 0x80, 0x02]);
+        ops.SeedBytes(AcerEramRegion.Phn16s71Base + 0xA4, [0x78, 0x07]);
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + 0x4E] = 0x10;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + 0x55] = 0x00;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + 0x58] = 40;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + 0x59] = 36;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + 0x5C] = 0x00;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + 0x5D] = 0x00;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + 0x6A] = 0x00;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + 0x6B] = 0x00;
+        ops.PhysicalBytes[AcerEramRegion.Phn16s71Base + 0x6D] = 0x08;
+
+        ulong eubc = AcerEramRegion.Phn16s71Base + EcDiagnosticsReader.EubcOffsetFromEram;
+        ops.PhysicalBytes[eubc + 0x16] = 0x00;
+        ops.PhysicalBytes[eubc + 0x27] = 0x00;
+        ops.SeedBytes(eubc + 0x40, new byte[10]);
+        ops.PhysicalBytes[eubc + 0x4A] = EcPowerInletTelemetrySelection.SourceBarrel;
+        ops.PhysicalBytes[eubc + 0x4C] = 0x00;
+        ops.PhysicalBytes[eubc + 0x4D] = EcPowerInletTelemetrySelection.SourceBarrel;
+
+        ops.MsrRegisters[CpuPowerLimitController.MSR_RAPL_POWER_UNIT] = (10UL << 16) | 3UL;
+        ops.MsrRegisters[CpuPowerLimitController.MSR_PKG_POWER_LIMIT] =
+            (70UL * 8UL) | CpuPowerLimitController.MSR_610_PL1_ENABLE_BIT | (0x62UL << 17) |
+            ((80UL * 8UL) << 32) | CpuPowerLimitController.MSR_610_PL2_ENABLE_BIT;
+
+        using var backend = new PreySenseDriverBackend("PreySenseDriver", ops);
+        Assert.IsTrue(backend.Initialize(out string? err), err);
+        Assert.IsTrue(backend.TryReadMchbar(out ulong mchbar));
+        ops.PhysicalDwords[mchbar + CpuPowerLimitController.MMIO_PL1_OFFSET] =
+            (50U * 8U) | CpuPowerLimitController.MMIO_ENABLE_BIT | (0x05U << 17);
+        ops.PhysicalDwords[mchbar + CpuPowerLimitController.MMIO_PL2_OFFSET] =
+            (80U * 8U) | CpuPowerLimitController.MMIO_ENABLE_BIT;
+
+        var snapshot = EcDiagnosticsReader.ReadSnapshot(backend, "Predator PHN16S-I51");
+        Assert.IsNull(snapshot.EcChipId);
+        Assert.AreEqual("ERAM MMIO (0xFE800500)", snapshot.AccessMechanism);
+        Assert.AreEqual((byte?)0x08, snapshot.RawActpCode);
+        Assert.IsNull(snapshot.AdapterWattageWatts);
+        Assert.AreEqual((ushort)0x3002, snapshot.EcRequestedPl1Raw);
+        Assert.AreEqual((ushort)0x8002, snapshot.EcRequestedPl2Raw);
+        Assert.AreEqual(EramPowerReadingStatus.OutOfRange, snapshot.EcRequestedPl1Status);
+        Assert.AreEqual(EramPowerReadingStatus.OutOfRange, snapshot.EcRequestedPl2Status);
+        Assert.IsNull(snapshot.EcRequestedPl1Watts);
+        Assert.IsNull(snapshot.EcRequestedPl2Watts);
+        Assert.AreEqual(0x7807, snapshot.HybridPeciLimit05A4Raw);
+        Assert.AreEqual(PowerInletKind.Barrel, snapshot.PowerInlet?.Inlet);
+
+        var controller = new CpuPowerLimitController(backend);
+        var quietApply = controller.ExecuteCombinedTransaction(
+            mchbar,
+            pl1Watts: 40,
+            pl2Watts: 80,
+            pl2Enable: true,
+            tauSeconds: 28,
+            staticPl1FloorWatts: 70,
+            staticPl2FloorWatts: 80);
+        Assert.IsTrue(quietApply.Success, quietApply.Status);
+        Assert.IsFalse(quietApply.MsrUpdated);
+        Assert.IsTrue(quietApply.MmioUpdated);
+        Assert.AreEqual(40, controller.ReadMmioPowerLimits(mchbar).Pl1Watts);
+        Assert.AreEqual(70, controller.ReadMsrPowerLimits().Pl1Watts);
+
+        var aboveFloorApply = controller.ExecuteCombinedTransaction(
+            mchbar,
+            pl1Watts: 90,
+            pl2Watts: 100,
+            pl2Enable: true,
+            tauSeconds: 28,
+            staticPl1FloorWatts: 70,
+            staticPl2FloorWatts: 80);
+        Assert.IsTrue(aboveFloorApply.Success, aboveFloorApply.Status);
+        Assert.IsTrue(aboveFloorApply.MsrUpdated);
+        Assert.IsTrue(aboveFloorApply.MmioUpdated);
+        Assert.AreEqual(90, controller.ReadMmioPowerLimits(mchbar).Pl1Watts);
+        Assert.AreEqual(100, controller.ReadMmioPowerLimits(mchbar).Pl2Watts);
+        Assert.AreEqual(90, controller.ReadMsrPowerLimits().Pl1Watts);
+        Assert.AreEqual(100, controller.ReadMsrPowerLimits().Pl2Watts);
     }
 }
