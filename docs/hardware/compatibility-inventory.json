@@ -483,14 +483,14 @@
       "direct_ec_boost": "unverified (ERAM +0x49 is ERCT; native fan writes gated)",
       "software_fan_control": "WMI Boost (Auto / Max / Custom via AcerGamingFunction)",
       "firmware_fan_control": "Unsupported / Gated",
-      "telemetry_registers": "CTMP 0x0558, GTMP 0x0559, CPUF 0x055C, GPUF 0x056A, VGAF 0x054E.4, UMAS 0x054E.6, EUBC 0xFE800B00 (Barrel); MCHBAR 8086:B002 MMIO +0x59A0/+0x59A4 verified (Quiet 40/80 W, Turbo 70/80 W via DSDT _Q30 -> ERM4); ERAM +0x14..+0x17 (30-02-80-02) & +0xA4 (0x7807) guarded OutOfRange",
+      "telemetry_registers": "CTMP 0x0558, GTMP 0x0559, CPUF 0x055C, GPUF 0x056A, VGAF 0x054E.4, UMAS 0x054E.6, EUBC 0xFE800B00 (Barrel); MCHBAR 8086:B002 MMIO +0x59A0/+0x59A4 verified live in v3.3.7.0 (Quiet 40/80 W, Turbo 70/80 W via DSDT _Q30 -> CPWR; MSR 0x610 70/80 W); ERAM +0x14..+0x17 (30-02-80-02, 0 AML refs) & +0xA4 (0x7807, undeclared in DSDT) guarded OutOfRange",
       "actp_status": "read_only_raw (0xFE80056D=0x08; writes gated)",
-      "charging_gpu_display_lighting": "EUBC Barrel adapter; RTX 5070 vBIOS 98.06.5d.00.2c (ERM4 GPU 70/85/100/115 W); DDS/MUX WMI; 1025174B + ENEK5130",
+      "charging_gpu_display_lighting": "EUBC Barrel adapter; RTX 5070 vBIOS 98.06.5d.00.2c (ERM4 GPU 70/85/100/115 W); DDS/MUX WMI; HID 1025:174B + ENEK5130 (0CF2:5130)",
       "qualification_status": "b002_mmio_and_erm4_verified_wmi_fans",
       "blockers": [
         "No uncompressed EC payload extracted from BIOS_V1.04.fd",
         "No ITE EC2I chip (0x2E/0x2F=0x1367, 0x4E/0x4F=0xFFFF) and WMI GetGamingFanTable returns status 1",
-        "ERAM +0x14..+0x17 (30-02-80-02) invariant across Quiet/Balanced/Turbo; runtime byte order unproven"
+        "ERAM +0x14..+0x17 (30-02-80-02) invariant across Quiet/Balanced/Turbo with 0 AML references; does not track active mode"
       ]
     },
     {

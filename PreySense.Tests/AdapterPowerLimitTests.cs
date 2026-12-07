@@ -294,7 +294,8 @@ public class AdapterPowerLimitTests
             root = root.Parent;
         Assert.IsNotNull(root);
 
-        var document = XDocument.Load(Path.Combine(root.FullName, "PreySense.Frontend", "Views", "TuningSettingsWindow.xaml"));
+        using var stream = File.OpenRead(Path.Combine(root.FullName, "PreySense.Frontend", "Views", "TuningSettingsWindow.xaml"));
+        var document = XDocument.Load(stream);
         XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
 
         var slider = document.Descendants().Single(e => (string?)e.Attribute(x + "Name") == "AdapterPowerLimitSlider");

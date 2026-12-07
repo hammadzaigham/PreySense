@@ -44,6 +44,16 @@ This document records the static binary and physical hardware evidence used to g
 - **Models:** `Nitro ANV16-41` (live-verified), `Nitro ANV16-61` (statically confirmed), and `Nitro ANV16-42` (candidate; early read timeout reported).
 - **Evidence:** Shared Compal ProjectHook EC offset `0x04` (`0xFC7E0804`, `0x06` = 135 W, `0x0A` = 230 W).
 
+## Non-equivalent / Guarded Platform: Predator PHN16S-I51 (`FPACE_PTB` EC 1.02)
+
+- **Model:** `Predator PHN16S-I51` (`FPACE_PTB`, Core Ultra 7 356H, `8086:B002 rev 0F`, BIOS `V1.04`, EC `1.02`, issue `#104`).
+- **Shared Read-Only & RAPL Behavior:**
+  - Shares Predator `ERM4` (`0xFE800400`, 5 factory CPU/GPU records: `Quiet 40/80 W`, `Balanced 50/80 W`, `Performance 60/80 W`, `Turbo 70/80 W`, `Eco 55/80 W`; GPU `70/70/85/100/115 W`), `ERAM` (`0xFE800500`) thermal/battery/VGAF/UMAS readback, and `EUBC` (`0xFE800B00`) power-inlet telemetry.
+  - `PHN16S-I51-Quiet-vs-Turbo.zip` (`PreySense v3.3.7.0` + `Probe v1.3.3`) verifies `8086:B002` MCHBAR discovery and package RAPL `+0x59A0/+0x59A4` readback live: `40/80 W` (`0.03 s` Tau) in Quiet (`0x00`) and `70/80 W` (`0.03 s` Tau) in Turbo (`0x05`), matching `DSDT _Q30 -> CPWR` while `MSR 0x610` stays `70/80 W` (`28 s` Tau).
+- **Intentionally Non-Equivalent / Gated Mechanisms:**
+  - **EC & Native Fan Control:** Super I/O probes `0x2E/0x2F = 0x1367` and `0x4E/0x4F = 0xFFFF` (not an ITE IT5570/8987 chip; DSDT uses `ECIO` `0x60..0x6F` + `HID\1025174B`), `WMI GetGamingFanTable(0x1)` returns `status=1`, and no EC payload could be extracted from `BIOS_V1.04.fd`. Native EC fan tables and Direct EC Boost remain gated (`WMI Auto/Max/Custom` only).
+  - **Uncalibrated ERAM Power Bytes & ACTP:** `ERAM +0x14..+0x17` (`PL1H/L`, `PL2H/L`) has `0` AML references in `DSDT`/`SSDT`s and stayed invariant (`30-02-80-02`) across Quiet, Balanced, and Turbo; `ERAM +0xA4` (`0x7807`) is undeclared in `DSDT`. Both remain guarded as `OutOfRange`, and `ACTP` (`0xFE80056D = 0x08`) remains read-only.
+
 ## Factory tuning calibration availability
 
 The startup tuning editor uses complete mode and static CPU defaults, including schema-4 captures from v3.3.5.x. Those releases could leave the legacy `General.HardwareTuningEnabled` flag false while allowing tuning, so startup derives availability from calibration across all families. Per-mode apply settings and the existing write qualification still govern changes.
