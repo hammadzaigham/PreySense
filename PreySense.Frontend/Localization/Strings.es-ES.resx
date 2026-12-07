@@ -1895,9 +1895,6 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Core_Scheduling_Preference" xml:space="preserve">
     <value>Preferencia de planificación de núcleos</value>
   </data>
-  <data name="Core_Scheduling_Long_Threads_Tooltip" xml:space="preserve">
-    <value>Se aplica a hilos cortos y largos. Automático aplica la planificación automática de Windows. Restablecer recupera ambas directivas heredadas.</value>
-  </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>Sin modificar</value>
   </data>

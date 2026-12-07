@@ -1895,9 +1895,6 @@
   <data name="Core_Scheduling_Preference" xml:space="preserve">
     <value>核心调度偏好</value>
   </data>
-  <data name="Core_Scheduling_Long_Threads_Tooltip" xml:space="preserve">
-    <value>适用于短时间和长时间运行的线程。自动会明确应用 Windows 自动调度。重置会恢复两项继承的策略。</value>
-  </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>未修改</value>
   </data>

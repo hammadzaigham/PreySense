@@ -270,6 +270,7 @@ public sealed record ProcessorPolicyControlBaseline(
     IntelEpoControlReference? OemEpoReference = null)
 {
     public int? HardwareMaximumMhz { get; init; }
+    public int? HardwareMinimumMhz { get; init; }
 }
 
 public sealed record ProcessorPolicyBaselineInfo(

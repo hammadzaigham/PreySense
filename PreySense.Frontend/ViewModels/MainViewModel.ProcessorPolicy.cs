@@ -223,8 +223,16 @@ public partial class MainViewModel
 
         return baseline with
         {
-            PCoreMaxFrequencyMhz = baseline.PCoreMaxFrequencyMhz with { HardwareMaximumMhz = _detectedCpuTurboLimits?.PerformanceMhz },
-            ECoreMaxFrequencyMhz = baseline.ECoreMaxFrequencyMhz with { HardwareMaximumMhz = _detectedCpuTurboLimits?.EfficiencyMhz }
+            PCoreMaxFrequencyMhz = baseline.PCoreMaxFrequencyMhz with
+            {
+                HardwareMaximumMhz = _detectedCpuTurboLimits?.PerformanceMhz,
+                HardwareMinimumMhz = _detectedCpuTurboLimits?.PerformanceBaseMhz
+            },
+            ECoreMaxFrequencyMhz = baseline.ECoreMaxFrequencyMhz with
+            {
+                HardwareMaximumMhz = _detectedCpuTurboLimits?.EfficiencyMhz,
+                HardwareMinimumMhz = _detectedCpuTurboLimits?.EfficiencyBaseMhz
+            }
         };
     }
 

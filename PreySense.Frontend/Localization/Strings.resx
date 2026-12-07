@@ -1891,9 +1891,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Core_Scheduling_Preference" xml:space="preserve">
     <value>Core Scheduling Preference</value>
   </data>
-  <data name="Core_Scheduling_Long_Threads_Tooltip" xml:space="preserve">
-    <value>Applies to short- and long-running threads. Automatic explicitly applies Windows automatic scheduling. Reset restores both inherited policies.</value>
-  </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>Unmodified</value>
   </data>

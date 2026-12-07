@@ -33,9 +33,12 @@ internal static class ProcessorPolicyDisplayHelper
     public static void ApplyFrequencyDisplay(SettingSliderRow row, ProcessorPolicyControlBaseline? control, ResolvedSliderBaselineDisplay resolved)
     {
         int maximum = control?.HardwareMaximumMhz ?? MaximumWindowsFrequencyPolicyMhz;
-        row.Minimum = 1;
+        int minimum = control?.HardwareMinimumMhz is > 0 and <= MaximumWindowsFrequencyPolicyMhz
+            ? Math.Min(control.HardwareMinimumMhz.Value, maximum)
+            : 1;
+        row.Minimum = minimum;
         row.Maximum = maximum + UnlimitedSliderStep;
-        row.Value = resolved.DisplayValue == 0 ? row.Maximum : Math.Min(resolved.DisplayValue, maximum);
+        row.Value = resolved.DisplayValue == 0 ? row.Maximum : Math.Clamp(resolved.DisplayValue, minimum, maximum);
         row.ValueText = resolved.ValueText;
         row.StateText = resolved.StateText;
         row.IsOverridden = resolved.IsOverridden;
@@ -45,9 +48,9 @@ internal static class ProcessorPolicyDisplayHelper
     }
 
     public static int FrequencyFromSlider(SettingSliderRow row, double value) =>
-        value >= row.Maximum ? 0 : Math.Clamp((int)Math.Round(value), 1, (int)row.Maximum - UnlimitedSliderStep);
+        value >= row.Maximum ? 0 : Math.Clamp((int)Math.Round(value), (int)row.Minimum, (int)row.Maximum - UnlimitedSliderStep);
 
-    public static int? FrequencyOverride(int mhz, int? baseline) => mhz != 0 && mhz == baseline ? null : mhz;
+    public static int? FrequencyOverride(int mhz, int? baseline) => mhz == baseline ? null : mhz;
 
     public static string FormatFrequencyMhz(int mhz) =>
         mhz <= 0

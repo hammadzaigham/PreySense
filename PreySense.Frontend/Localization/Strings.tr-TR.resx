@@ -1895,9 +1895,6 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Core_Scheduling_Preference" xml:space="preserve">
     <value>Çekirdek Zamanlama Tercihi</value>
   </data>
-  <data name="Core_Scheduling_Long_Threads_Tooltip" xml:space="preserve">
-    <value>Kısa ve uzun süreli iş parçacıklarına uygulanır. Otomatik, Windows’un otomatik zamanlamasını uygular. Sıfırla, devralınan iki ilkeyi geri getirir.</value>
-  </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>Değiştirilmemiş</value>
   </data>

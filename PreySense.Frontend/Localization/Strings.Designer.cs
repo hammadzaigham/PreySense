@@ -164,7 +164,6 @@ public static class Strings
     public static string Configure => Get(nameof(Configure));
     public static string CoolBoost => Get(nameof(CoolBoost));
     public static string Core_Scheduling => Get(nameof(Core_Scheduling));
-    public static string Core_Scheduling_Long_Threads_Tooltip => Get(nameof(Core_Scheduling_Long_Threads_Tooltip));
     public static string Core_Scheduling_Preference => Get(nameof(Core_Scheduling_Preference));
     public static string Could_not_apply => Get(nameof(Could_not_apply));
     public static string Could_not_apply_CPU_boost => Get(nameof(Could_not_apply_CPU_boost));

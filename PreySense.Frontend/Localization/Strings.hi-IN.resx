@@ -1895,9 +1895,6 @@
   <data name="Core_Scheduling_Preference" xml:space="preserve">
     <value>कोर शेड्यूलिंग प्राथमिकता</value>
   </data>
-  <data name="Core_Scheduling_Long_Threads_Tooltip" xml:space="preserve">
-    <value>छोटे और लंबे समय तक चलने वाले थ्रेड पर लागू होता है। स्वचालित से Windows की स्वचालित शेड्यूलिंग लागू होती है। रीसेट दोनों विरासत में मिली नीतियाँ लौटाता है।</value>
-  </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>अपरिवर्तित</value>
   </data>
