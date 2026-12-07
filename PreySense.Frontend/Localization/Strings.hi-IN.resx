@@ -1974,7 +1974,7 @@
     <value>निर्माता का EPO कॉन्फ़िगरेशन इस्तेमाल हो रहा है।</value>
   </data>
   <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
-    <value>PreySense को फ़्रीक्वेंसी सीमाएँ और EPP संभालने देता है। अन्य Intel Dynamic Tuning नीतियाँ सक्रिय रहती हैं।</value>
+    <value>Intel द्वारा EPP और अन्य Dynamic Tuning नीतियों का प्रबंधन जारी रखते हुए PreySense को CPU फ़्रीक्वेंसी सीमाएँ संभालने दें।</value>
   </data>
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Intel EPO अपडेट हो रहा है…</value>

@@ -1970,7 +1970,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>OEM EPO configuration is in use.</value>
   </data>
   <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
-    <value>Lets PreySense manage frequency limits and EPP. Other Intel Dynamic Tuning policies continue to run.</value>
+    <value>Let PreySense manage CPU frequency limits while Intel continues managing EPP and other Dynamic Tuning policies.</value>
   </data>
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Updating Intel EPO…</value>
