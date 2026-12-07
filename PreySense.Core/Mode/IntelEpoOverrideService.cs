@@ -340,11 +340,7 @@ public sealed class IntelEpoOverrideService
 
         IntelEpoOverrideState? state = _loadState();
         if (state is null || string.IsNullOrEmpty(state.GeneratedOverrideSha256))
-            return IntelEpoOverrideStatus.Inactive;
-
-        string currentOemSha = ComputeFileSha256Hex(driverStorePath);
-        if (!string.Equals(currentOemSha, state.SourceOemSha256, StringComparison.OrdinalIgnoreCase))
-            return IntelEpoOverrideStatus.StaleDriverUpdated;
+            return _serviceController.IsAnyServiceInstalled() ? IntelEpoOverrideStatus.Inactive : IntelEpoOverrideStatus.NotAvailable;
 
         if (!File.Exists(_driverDataPath))
             return IntelEpoOverrideStatus.ModifiedExternally;
@@ -353,7 +349,10 @@ public sealed class IntelEpoOverrideService
         if (!string.Equals(currentDriverDataSha, state.GeneratedOverrideSha256, StringComparison.OrdinalIgnoreCase))
             return IntelEpoOverrideStatus.ModifiedExternally;
 
-        return IntelEpoOverrideStatus.ActiveUpToDate;
+        string currentOemSha = ComputeFileSha256Hex(driverStorePath);
+        return string.Equals(currentOemSha, state.SourceOemSha256, StringComparison.OrdinalIgnoreCase)
+            ? IntelEpoOverrideStatus.ActiveUpToDate
+            : IntelEpoOverrideStatus.StaleDriverUpdated;
     }
 
     public IntelEpoOverrideOperationResult Apply(IReadOnlySet<string>? targetCpuIds = null)
@@ -398,12 +397,6 @@ public sealed class IntelEpoOverrideService
         else
         {
             sourceBytes = driverStoreBytes;
-            if (currentStatus == IntelEpoOverrideStatus.StaleDriverUpdated)
-            {
-                // DriverStore updated: drop stale pre-existing override backup if it came from an older driver
-                hadPreExistingExternal = false;
-                preExistingExternalBase64 = null;
-            }
         }
 
         IReadOnlyList<string> segments = IntelDttConfigCodec.DecodeSegments(sourceBytes);
@@ -425,10 +418,8 @@ public sealed class IntelEpoOverrideService
 
         if (!_serviceController.RestartRunningServices(out string? svcError))
         {
-            // Roll back DriverData file on service restart failure
-            RestoreFileState(existingDriverDataBytes);
-            return new(false, false, false, GetStatus(),
-                svcError ?? "Failed to restart Intel DTT services after writing epo.config.");
+            string message = RollBackAfterRestartFailure(existingDriverDataBytes, svcError);
+            return new(false, false, false, GetStatus(), message);
         }
 
         var nextState = new IntelEpoOverrideState
@@ -454,20 +445,23 @@ public sealed class IntelEpoOverrideService
                 "No PreySense Intel EPO override is active.");
         }
 
-        if (state.HadPreExistingExternalOverride && !string.IsNullOrEmpty(state.PreExistingExternalOverrideBase64))
+        byte[]? currentBytes = File.Exists(_driverDataPath) ? File.ReadAllBytes(_driverDataPath) : null;
+        if (currentBytes is not null &&
+            !string.Equals(ComputeSha256Hex(currentBytes), state.GeneratedOverrideSha256, StringComparison.OrdinalIgnoreCase))
         {
-            byte[] backupBytes = Convert.FromBase64String(state.PreExistingExternalOverrideBase64);
-            WriteFileAtomic(_driverDataPath, backupBytes);
+            return new(false, false, false, IntelEpoOverrideStatus.ModifiedExternally,
+                "Intel EPO configuration changed outside PreySense. The current file and saved backup were preserved.");
         }
-        else if (File.Exists(_driverDataPath))
-        {
-            File.Delete(_driverDataPath);
-        }
+
+        byte[]? backupBytes = state.HadPreExistingExternalOverride && !string.IsNullOrEmpty(state.PreExistingExternalOverrideBase64)
+            ? Convert.FromBase64String(state.PreExistingExternalOverrideBase64)
+            : null;
+        RestoreFileState(backupBytes);
 
         if (!_serviceController.RestartRunningServices(out string? svcError))
         {
-            return new(false, true, false, GetStatus(),
-                svcError ?? "Restored DriverData state, but failed to restart Intel DTT services.");
+            string message = RollBackAfterRestartFailure(currentBytes, svcError);
+            return new(false, false, false, GetStatus(), message);
         }
 
         _saveState(null);
@@ -477,19 +471,28 @@ public sealed class IntelEpoOverrideService
                 : "Removed PreySense Intel EPO override and restored OEM configuration.");
     }
 
-    private void RestoreFileState(byte[]? previousBytes)
+    private string RollBackAfterRestartFailure(byte[]? previousBytes, string? error)
     {
+        string failure = error ?? "Failed to restart the Intel DTT stack.";
         try
         {
-            if (previousBytes is not null)
-                WriteFileAtomic(_driverDataPath, previousBytes);
-            else if (File.Exists(_driverDataPath))
-                File.Delete(_driverDataPath);
+            RestoreFileState(previousBytes);
+            return _serviceController.RestartRunningServices(out string? rollbackError)
+                ? $"{failure} Restored and reloaded the previous EPO configuration."
+                : $"{failure} Restored the previous EPO file, but reload failed: {rollbackError}";
         }
-        catch
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            // Best-effort rollback
+            return $"{failure} Could not restore the previous EPO file: {ex.Message}";
         }
+    }
+
+    private void RestoreFileState(byte[]? previousBytes)
+    {
+        if (previousBytes is not null)
+            WriteFileAtomic(_driverDataPath, previousBytes);
+        else if (File.Exists(_driverDataPath))
+            File.Delete(_driverDataPath);
     }
 
     private static void WriteFileAtomic(string path, byte[] bytes)

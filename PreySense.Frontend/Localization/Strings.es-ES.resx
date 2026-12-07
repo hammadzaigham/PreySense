@@ -1868,8 +1868,8 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Battery_Calibration_Never" xml:space="preserve">
     <value>Nunca</value>
   </data>
-  <data name="CPU_Frequency_And_Cores" xml:space="preserve">
-    <value>Eficiencia y programación de CPU</value>
+  <data name="CPU_Frequency_And_Scheduling" xml:space="preserve">
+    <value>Frecuencia y planificación de CPU</value>
   </data>
   <data name="PCore_Max_Frequency" xml:space="preserve">
     <value>Frecuencia máxima de P-Core</value>
@@ -1892,11 +1892,11 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Core_Scheduling" xml:space="preserve">
     <value>Programación de núcleos</value>
   </data>
-  <data name="Long_Thread_Core_Preference" xml:space="preserve">
-    <value>Preferencia para hilos de larga duración</value>
+  <data name="Core_Scheduling_Preference" xml:space="preserve">
+    <value>Preferencia de planificación de núcleos</value>
   </data>
   <data name="Core_Scheduling_Long_Threads_Tooltip" xml:space="preserve">
-    <value>Controla cómo Windows programa los hilos de larga duración entre P-Cores y E-Cores. Sin modificar deja el control a Windows o Intel Thread Director; Automático aplica la directiva heterogénea predeterminada de Windows.</value>
+    <value>Se aplica a hilos cortos y largos. Automático aplica la planificación automática de Windows. Restablecer recupera ambas directivas heredadas.</value>
   </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>Sin modificar</value>
@@ -1905,7 +1905,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Sin límite</value>
   </data>
   <data name="Sched_Automatic" xml:space="preserve">
-    <value>Automático (predeterminado)</value>
+    <value>Automático</value>
   </data>
   <data name="Sched_All_Processors" xml:space="preserve">
     <value>Todos los procesadores</value>
@@ -1934,6 +1934,9 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Intel_EPO_Apply_Override" xml:space="preserve">
     <value>Aplicar anulación EPO</value>
   </data>
+  <data name="Intel_EPO_Override_Active" xml:space="preserve">
+    <value>La invalidación de la directiva del procesador de Intel EPO está activa.</value>
+  </data>
   <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
     <value>Restaurar EPO OEM</value>
   </data>
@@ -1957,5 +1960,26 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   </data>
   <data name="Intel_EPO_Dynamic_Range_Tooltip_0" xml:space="preserve">
     <value>Gestionado dinámicamente por Intel EPO (rango OEM: {0}).</value>
+  </data>
+  <data name="Efficiency" xml:space="preserve">
+    <value>Eficiencia</value>
+  </data>
+  <data name="Intel_EPO_Ownership" xml:space="preserve">
+    <value>Anulación de Intel EPO</value>
+  </data>
+  <data name="Intel_EPO_Override_Off" xml:space="preserve">
+    <value>Se está usando la configuración EPO del fabricante.</value>
+  </data>
+  <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
+    <value>Permite que PreySense gestione los límites de frecuencia y EPP. Las demás directivas de Intel Dynamic Tuning siguen activas.</value>
+  </data>
+  <data name="Intel_EPO_Updating" xml:space="preserve">
+    <value>Actualizando Intel EPO…</value>
+  </data>
+  <data name="Tuning_Default_0" xml:space="preserve">
+    <value>Valor predeterminado: {0}</value>
+  </data>
+  <data name="Tuning_Mixed_Policies" xml:space="preserve">
+    <value>Mixto</value>
   </data>
 </root>

@@ -342,6 +342,17 @@ namespace PreySense.Frontend.Views
             UpdateActionButtonsEnabled();
         }
 
+        private async void IntelEpoOwnership_Changed(object sender, RoutedEventArgs e)
+        {
+            if (DataContext is MainViewModel vm &&
+                e.OriginalSource is System.Windows.Controls.Primitives.ToggleButton toggle &&
+                toggle.IsChecked.HasValue && toggle.IsChecked.Value != vm.IsIntelEpoOwnershipEnabled &&
+                vm.ToggleIntelEpoOwnershipCommand.CanExecute(null))
+            {
+                await vm.ToggleIntelEpoOwnershipCommand.ExecuteAsync(null);
+            }
+        }
+
         private void UpdateTuningSectionsVisibility()
         {
             if (DataContext is not MainViewModel vm) return;
@@ -805,28 +816,22 @@ namespace PreySense.Frontend.Views
 
         private void StoreCpuBoost(MainViewModel vm)
         {
-            if (SwitchApplyCpuBoost?.IsChecked == true)
-            {
-                int boost = Math.Clamp(DropdownCpuBoost?.SelectedIndex ?? 1, 0, 6);
+            if (Draft.CpuBoostMode is int boost)
                 vm.SetCpuBoostForModeIndex(_selectedModeIndex, boost);
-                Draft.CpuBoostMode = boost;
-                Draft.CpuBoost = boost > 0;
-            }
-            else if (Draft.CpuBoostMode is int existing)
-            {
-                vm.SetCpuBoostForModeIndex(_selectedModeIndex, existing);
-            }
         }
 
         private void CpuBoostDropdown_Changed(object sender, System.Windows.Controls.SelectionChangedEventArgs e)
         {
             if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex))
                 return;
-            int boost = Math.Clamp(DropdownCpuBoost.SelectedIndex, 0, 6);
-            Draft.CpuBoostMode = boost;
-            Draft.CpuBoost = boost > 0;
+            int boost = DropdownCpuBoost.SelectedIndex;
+            if (boost < 0 || boost > 6) return;
+            var resolved = Services.ProcessorPolicyDisplayHelper.ResolveModeBoost(_baseline?.BoostMode, Draft.ApplyCpuBoost, Draft.CpuBoostMode);
+            Draft.CpuBoostMode = boost == resolved.InheritedValue ? null : boost;
+            Draft.CpuBoost = Draft.CpuBoostMode is int mode ? mode > 0 : null;
             if (DataContext is MainViewModel vm)
                 RefreshBoostControl(vm);
+            UpdateActionButtonsEnabled();
         }
 
         private void CpuBoost_ResetRequested(object? sender, EventArgs e)
@@ -891,8 +896,7 @@ namespace PreySense.Frontend.Views
                 var resolved = Services.ProcessorPolicyDisplayHelper.ResolveModeBoost(
                     _baseline?.BoostMode,
                     Draft.ApplyCpuBoost,
-                    Draft.CpuBoostMode,
-                    vm.CpuBoostForModeIndex(_selectedModeIndex));
+                    Draft.CpuBoostMode);
                 DropdownCpuBoost.SelectedIndex = resolved.SelectedIndex;
                 DropdownCpuBoost.StateText = resolved.StateText;
                 DropdownCpuBoost.IsOverridden = resolved.IsOverridden;
@@ -915,15 +919,7 @@ namespace PreySense.Frontend.Views
             {
                 var resolved = Services.ProcessorPolicyDisplayHelper.ResolveModeSlider(
                     control, explicitValue, fallbackValue: 0, Services.ProcessorPolicyDisplayHelper.FormatFrequencyMhz);
-                row.Minimum = 0;
-                row.Maximum = Math.Max(6500, Math.Max(resolved.DisplayValue, explicitValue ?? 0));
-                row.Value = resolved.DisplayValue;
-                row.ValueText = resolved.ValueText;
-                row.StateText = resolved.StateText;
-                row.IsOverridden = resolved.IsOverridden;
-                row.CanReset = resolved.CanReset;
-                row.ResetToolTip = Services.LocalizationService.Get("Reset_To_Default");
-                row.ToolTip = resolved.ToolTip;
+                Services.ProcessorPolicyDisplayHelper.ApplyFrequencyDisplay(row, control, resolved);
             }
             finally
             {
@@ -962,7 +958,7 @@ namespace PreySense.Frontend.Views
             try
             {
                 var resolved = Services.ProcessorPolicyDisplayHelper.ResolveModeScheduling(
-                    _baseline?.SchedulingPolicy, Draft.CpuSchedulingPolicy);
+                    _baseline, Draft.CpuSchedulingPolicy);
                 DropdownSchedulingPolicy.SelectedIndex = resolved.SelectedIndex;
                 DropdownSchedulingPolicy.StateText = resolved.StateText;
                 DropdownSchedulingPolicy.IsOverridden = resolved.IsOverridden;
@@ -1020,7 +1016,7 @@ namespace PreySense.Frontend.Views
         private void HandleFreqDraft(SettingSliderRow? row, double newValue)
         {
             if (_isUpdatingUi || row == null) return;
-            int mhz = Math.Max(0, (int)Math.Round(newValue));
+            int mhz = Services.ProcessorPolicyDisplayHelper.FrequencyFromSlider(row, newValue);
             row.ValueText = Services.ProcessorPolicyDisplayHelper.FormatFrequencyMhz(mhz);
         }
 
@@ -1032,10 +1028,10 @@ namespace PreySense.Frontend.Views
             Action<int?> setDraft)
         {
             if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex) || row == null) return;
-            int mhz = Math.Max(0, (int)Math.Round(newValue));
+            int mhz = Services.ProcessorPolicyDisplayHelper.FrequencyFromSlider(row, newValue);
             var resolved = Services.ProcessorPolicyDisplayHelper.ResolveModeSlider(
                 control, getDraft(), 0, Services.ProcessorPolicyDisplayHelper.FormatFrequencyMhz);
-            setDraft(resolved.StaticBaselineForAutoClear == mhz ? null : mhz);
+            setDraft(Services.ProcessorPolicyDisplayHelper.FrequencyOverride(mhz, resolved.StaticBaselineForAutoClear));
             RefreshFrequencyRow(row, control, getDraft());
         }
 
@@ -1121,7 +1117,10 @@ namespace PreySense.Frontend.Views
         {
             if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex))
                 return;
-            Draft.CpuSchedulingPolicy = MainViewModel.DropdownIndexToSchedulingPolicy(DropdownSchedulingPolicy.SelectedIndex);
+            if (MainViewModel.DropdownIndexToSchedulingPolicy(DropdownSchedulingPolicy.SelectedIndex) is not int selected)
+                return;
+            var resolved = Services.ProcessorPolicyDisplayHelper.ResolveModeScheduling(_baseline, Draft.CpuSchedulingPolicy);
+            Draft.CpuSchedulingPolicy = selected == resolved.InheritedValue ? null : selected;
             RefreshSchedulingRow();
         }
 

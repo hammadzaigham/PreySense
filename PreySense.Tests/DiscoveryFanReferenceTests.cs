@@ -112,7 +112,7 @@ public sealed class DiscoveryFanReferenceTests
             "08ff7f7f7f510ce40ce409ff7f7f7f7f0ce40ce40aff7f7f7f7f0ce40ce40bff7f7f7f7f0ce40ce4" +
             "000000000000000000000000");
 
-        Assert.AreEqual(DiscoveryFanReference.SnapshotSizeBytes, liveCapture.Length);
+        Assert.HasCount(DiscoveryFanReference.SnapshotSizeBytes, liveCapture);
         Assert.AreEqual(1, DiscoveryFanReference.DecodeCoolingGroup(0x31));
         Assert.IsTrue(DiscoveryFanReference.MatchesFactory(0x01, 0, 5, 0x31, liveCapture));
         CollectionAssert.AreEqual(

@@ -122,5 +122,24 @@
                 MinHeight="30"
                 Margin="{DynamicResource SliderTrackMargin}"
                 ValueChanged="InnerSlider_ValueChanged" />
+        <DockPanel LastChildFill="False" Margin="0,-4,0,0"
+                   TextElement.FontSize="{DynamicResource FontSizeCaption}"
+                   TextElement.Foreground="{DynamicResource TextSecondaryBrush}">
+            <DockPanel.Style>
+                <Style TargetType="DockPanel">
+                    <Style.Triggers>
+                        <MultiDataTrigger>
+                            <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding MinimumLabel, ElementName=RootSliderRow}" Value=""/>
+                                <Condition Binding="{Binding MaximumLabel, ElementName=RootSliderRow}" Value=""/>
+                            </MultiDataTrigger.Conditions>
+                            <Setter Property="Visibility" Value="Collapsed"/>
+                        </MultiDataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </DockPanel.Style>
+            <TextBlock DockPanel.Dock="Left" Text="{Binding MinimumLabel, ElementName=RootSliderRow}"/>
+            <TextBlock DockPanel.Dock="Right" Text="{Binding MaximumLabel, ElementName=RootSliderRow}"/>
+        </DockPanel>
     </StackPanel>
 </UserControl>

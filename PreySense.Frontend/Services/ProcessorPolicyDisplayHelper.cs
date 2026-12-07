@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using PreySense.Core.Configuration;
+using PreySense.Frontend.Controls;
 using PreySense.Frontend.ViewModels;
 using PreySense.Mode;
 
@@ -21,10 +22,33 @@ internal readonly record struct ResolvedDropdownBaselineDisplay(
     string StateText,
     bool IsOverridden,
     bool CanReset,
-    string? ToolTip);
+    string? ToolTip,
+    int? InheritedValue);
 
 internal static class ProcessorPolicyDisplayHelper
 {
+    private const int UnlimitedSliderStep = 50;
+    private const int MaximumWindowsFrequencyPolicyMhz = 10000;
+
+    public static void ApplyFrequencyDisplay(SettingSliderRow row, ProcessorPolicyControlBaseline? control, ResolvedSliderBaselineDisplay resolved)
+    {
+        int maximum = control?.HardwareMaximumMhz ?? MaximumWindowsFrequencyPolicyMhz;
+        row.Minimum = 1;
+        row.Maximum = maximum + UnlimitedSliderStep;
+        row.Value = resolved.DisplayValue == 0 ? row.Maximum : Math.Min(resolved.DisplayValue, maximum);
+        row.ValueText = resolved.ValueText;
+        row.StateText = resolved.StateText;
+        row.IsOverridden = resolved.IsOverridden;
+        row.CanReset = resolved.CanReset;
+        row.ResetToolTip = LocalizationService.Get("Reset_To_Default");
+        row.ToolTip = resolved.ToolTip;
+    }
+
+    public static int FrequencyFromSlider(SettingSliderRow row, double value) =>
+        value >= row.Maximum ? 0 : Math.Clamp((int)Math.Round(value), 1, (int)row.Maximum - UnlimitedSliderStep);
+
+    public static int? FrequencyOverride(int mhz, int? baseline) => mhz != 0 && mhz == baseline ? null : mhz;
+
     public static string FormatFrequencyMhz(int mhz) =>
         mhz <= 0
             ? LocalizationService.Get("Frequency_Unlimited")
@@ -36,8 +60,7 @@ internal static class ProcessorPolicyDisplayHelper
     public static string FormatSchedulingPolicy(int? policy)
     {
         int idx = MainViewModel.SchedulingPolicyToDropdownIndex(policy);
-        string key = MainViewModel.SchedulingPolicyOptionKeys[idx];
-        return LocalizationService.Get(key);
+        return LocalizationService.Get(idx >= 0 ? MainViewModel.SchedulingPolicyOptionKeys[idx] : "Baseline_System_Managed");
     }
 
     public static string FormatBoostMode(int? mode)
@@ -54,7 +77,7 @@ internal static class ProcessorPolicyDisplayHelper
         int fallbackValue,
         Func<int, string> formatValue)
     {
-        var (baselineVal, stateText, isDynamic, tooltip) = ResolveSystemBaseline(control, fallbackValue, formatValue);
+        var (baselineVal, isDynamic, tooltip) = ResolveSystemBaseline(control, fallbackValue, formatValue);
         int? autoClear = isDynamic ? null : baselineVal;
 
         if (explicitValue is int overridden)
@@ -62,7 +85,7 @@ internal static class ProcessorPolicyDisplayHelper
             return new(
                 DisplayValue: overridden,
                 ValueText: formatValue(overridden),
-                StateText: LocalizationService.Get("Baseline_Override"),
+                StateText: FormatDefault(formatValue(baselineVal)),
                 IsOverridden: true,
                 CanReset: true,
                 ToolTip: tooltip,
@@ -72,7 +95,7 @@ internal static class ProcessorPolicyDisplayHelper
         return new(
             DisplayValue: baselineVal,
             ValueText: formatValue(baselineVal),
-            StateText: stateText,
+            StateText: string.Empty,
             IsOverridden: false,
             CanReset: false,
             ToolTip: tooltip,
@@ -81,7 +104,6 @@ internal static class ProcessorPolicyDisplayHelper
 
     public static ResolvedSliderBaselineDisplay ResolveGameSlider(
         ProcessorPolicyControlBaseline? control,
-        byte gameMode,
         ModeTuningConfig? modeProfile,
         int? modeValue,
         int? gameValue,
@@ -90,19 +112,16 @@ internal static class ProcessorPolicyDisplayHelper
     {
         bool inheritsMode = modeProfile is { ApplyCpuProcessorPolicy: true } && modeValue.HasValue;
         int baselineVal;
-        string stateText;
         bool isDynamic = false;
         string? tooltip = null;
 
         if (inheritsMode)
         {
             baselineVal = modeValue!.Value;
-            string modeName = LocalizationService.Get(ProfileManager.ModeToProfileName(gameMode));
-            stateText = LocalizationService.Format("Baseline_Inherited_From_0", modeName);
         }
         else
         {
-            (baselineVal, stateText, isDynamic, tooltip) = ResolveSystemBaseline(control, fallbackValue, formatValue);
+            (baselineVal, isDynamic, tooltip) = ResolveSystemBaseline(control, fallbackValue, formatValue);
         }
 
         int? autoClear = isDynamic ? null : baselineVal;
@@ -112,7 +131,7 @@ internal static class ProcessorPolicyDisplayHelper
             return new(
                 DisplayValue: overridden,
                 ValueText: formatValue(overridden),
-                StateText: LocalizationService.Get("Baseline_Override"),
+                StateText: FormatDefault(formatValue(baselineVal)),
                 IsOverridden: true,
                 CanReset: true,
                 ToolTip: tooltip,
@@ -122,7 +141,7 @@ internal static class ProcessorPolicyDisplayHelper
         return new(
             DisplayValue: baselineVal,
             ValueText: formatValue(baselineVal),
-            StateText: stateText,
+            StateText: string.Empty,
             IsOverridden: false,
             CanReset: false,
             ToolTip: tooltip,
@@ -132,102 +151,65 @@ internal static class ProcessorPolicyDisplayHelper
     public static ResolvedDropdownBaselineDisplay ResolveModeBoost(
         ProcessorPolicyControlBaseline? control,
         bool applyBoost,
-        int? explicitValue,
-        int fallbackValue)
+        int? explicitValue)
     {
-        var (baselineVal, stateText, _, tooltip) = ResolveSystemBaseline(
-            control,
-            fallbackValue,
-            v => FormatBoostMode(v));
-
-        if (applyBoost && explicitValue is int overridden and >= 0 and <= 6)
-        {
-            return new(
-                SelectedIndex: overridden,
-                StateText: LocalizationService.Get("Baseline_Override"),
-                IsOverridden: true,
-                CanReset: true,
-                ToolTip: tooltip);
-        }
-
-        int displayIdx = Math.Clamp(explicitValue ?? baselineVal, 0, 6);
+        int? baseline = ReadWindowsDropdownBaseline(control, 6);
+        bool overridden = applyBoost && explicitValue.HasValue;
         return new(
-            SelectedIndex: displayIdx,
-            StateText: stateText,
-            IsOverridden: false,
+            SelectedIndex: (applyBoost ? explicitValue ?? baseline : baseline) ?? -1,
+            StateText: overridden && baseline.HasValue ? FormatDefault(FormatBoostMode(baseline)) : string.Empty,
+            IsOverridden: overridden,
             CanReset: explicitValue.HasValue,
-            ToolTip: tooltip);
+            ToolTip: null,
+            InheritedValue: baseline);
     }
 
     public static ResolvedDropdownBaselineDisplay ResolveModeScheduling(
-        ProcessorPolicyControlBaseline? control,
+        ProcessorPolicyBaselineInfo? baseline,
         int? explicitValue)
     {
-        string tooltip = LocalizationService.Get("Core_Scheduling_Long_Threads_Tooltip");
-        if (explicitValue is int overridden and >= 0 and <= 5)
-        {
-            return new(
-                SelectedIndex: MainViewModel.SchedulingPolicyToDropdownIndex(overridden),
-                StateText: LocalizationService.Get("Baseline_Override"),
-                IsOverridden: true,
-                CanReset: true,
-                ToolTip: tooltip);
-        }
-
-        string baselineSuffix = control?.WindowsBaselineAc is uint wb and <= 5
-            ? $" ({FormatSchedulingPolicy((int)wb)})"
-            : string.Empty;
-
-        return new(
-            SelectedIndex: 0, // Policy_Unmodified (distinct from Sched_Automatic = 5)
-            StateText: LocalizationService.Get("Baseline_System_Managed") + baselineSuffix,
-            IsOverridden: false,
-            CanReset: false,
-            ToolTip: tooltip);
+        var longPolicy = baseline?.SchedulingPolicy;
+        var shortPolicy = baseline?.ShortSchedulingPolicy;
+        int? longAc = ReadWindowsDropdownBaseline(longPolicy, 5);
+        int? shortAc = ReadWindowsDropdownBaseline(shortPolicy, 5);
+        bool mixed = (longAc.HasValue && shortAc.HasValue && longAc != shortAc) ||
+            (longPolicy?.WindowsBaselineDc is uint longDc && shortPolicy?.WindowsBaselineDc is uint shortDc &&
+             longDc <= 5 && shortDc <= 5 && longDc != shortDc);
+        int? inherited = !mixed && longAc == shortAc ? longAc : null;
+        return ResolveScheduling(inherited, explicitValue, mixed);
     }
 
     public static ResolvedDropdownBaselineDisplay ResolveGameScheduling(
-        ProcessorPolicyControlBaseline? control,
-        byte gameMode,
+        ProcessorPolicyBaselineInfo? baseline,
         ModeTuningConfig? modeProfile,
         int? gameValue)
     {
-        string tooltip = LocalizationService.Get("Core_Scheduling_Long_Threads_Tooltip");
-        if (gameValue is int overridden and >= 0 and <= 5)
-        {
-            return new(
-                SelectedIndex: MainViewModel.SchedulingPolicyToDropdownIndex(overridden),
-                StateText: LocalizationService.Get("Baseline_Override"),
-                IsOverridden: true,
-                CanReset: true,
-                ToolTip: tooltip);
-        }
-
         if (modeProfile is { ApplyCpuProcessorPolicy: true } && modeProfile.CpuSchedulingPolicy is int mv and >= 0 and <= 5)
-        {
-            string modeName = LocalizationService.Get(ProfileManager.ModeToProfileName(gameMode));
-            string inherited = LocalizationService.Format("Baseline_Inherited_From_0", modeName);
-            return new(
-                SelectedIndex: 0,
-                StateText: $"{inherited} ({FormatSchedulingPolicy(mv)})",
-                IsOverridden: false,
-                CanReset: false,
-                ToolTip: tooltip);
-        }
+            return ResolveScheduling(mv, gameValue);
 
-        string baselineSuffix = control?.WindowsBaselineAc is uint wb and <= 5
-            ? $" ({FormatSchedulingPolicy((int)wb)})"
-            : string.Empty;
-
-        return new(
-            SelectedIndex: 0,
-            StateText: LocalizationService.Get("Baseline_System_Managed") + baselineSuffix,
-            IsOverridden: false,
-            CanReset: false,
-            ToolTip: tooltip);
+        return ResolveModeScheduling(baseline, gameValue);
     }
 
-    private static (int Value, string StateText, bool IsDynamic, string? ToolTip) ResolveSystemBaseline(
+    private static ResolvedDropdownBaselineDisplay ResolveScheduling(int? inherited, int? explicitValue, bool mixed = false)
+    {
+        string caption = mixed ? FormatDefault(LocalizationService.Get("Tuning_Mixed_Policies"))
+            : explicitValue.HasValue && inherited.HasValue ? FormatDefault(FormatSchedulingPolicy(inherited))
+            : string.Empty;
+        return new(
+            SelectedIndex: MainViewModel.SchedulingPolicyToDropdownIndex(explicitValue ?? inherited),
+            StateText: caption,
+            IsOverridden: explicitValue.HasValue,
+            CanReset: explicitValue.HasValue,
+            ToolTip: LocalizationService.Get("Core_Scheduling_Long_Threads_Tooltip"),
+            InheritedValue: inherited);
+    }
+
+    private static int? ReadWindowsDropdownBaseline(ProcessorPolicyControlBaseline? control, uint maximum) =>
+        control?.WindowsBaselineAc is uint value && value <= maximum ? (int)value : null;
+
+    private static string FormatDefault(string value) => LocalizationService.Format("Tuning_Default_0", value);
+
+    private static (int Value, bool IsDynamic, string? ToolTip) ResolveSystemBaseline(
         ProcessorPolicyControlBaseline? control,
         int fallbackValue,
         Func<int, string> formatValue)
@@ -242,14 +224,12 @@ internal static class ProcessorPolicyDisplayHelper
 
             bool isDynamic = epo.IsDynamic &&
                 (epo.AcMin != epo.AcMax || epo.AcDistinctValues.Count > 1);
-            string stateText = LocalizationService.Get(
-                isDynamic ? "Baseline_OEM_Default_Dynamic" : "Baseline_OEM_Default");
             string? tooltip = isDynamic ? FormatDynamicEpoTooltip(epo, formatValue) : null;
-            return (resolved, stateText, isDynamic, tooltip);
+            return (resolved, isDynamic, tooltip);
         }
 
         int winBaseline = (int?)(control?.WindowsBaselineAc ?? control?.EffectiveAc) ?? fallbackValue;
-        return (winBaseline, LocalizationService.Get("Baseline_System_Managed"), false, null);
+        return (winBaseline, false, null);
     }
 
     private static string? FormatDynamicEpoTooltip(IntelEpoControlReference epo, Func<int, string> formatValue)

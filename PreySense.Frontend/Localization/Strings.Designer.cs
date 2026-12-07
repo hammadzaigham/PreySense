@@ -140,7 +140,7 @@ public static class Strings
     public static string CPU_EPP => Get(nameof(CPU_EPP));
     public static string CPU_Fan => Get(nameof(CPU_Fan));
     public static string CPU_Fan_Boost => Get(nameof(CPU_Fan_Boost));
-    public static string CPU_Frequency_And_Cores => Get(nameof(CPU_Frequency_And_Cores));
+    public static string CPU_Frequency_And_Scheduling => Get(nameof(CPU_Frequency_And_Scheduling));
     public static string CPU_Model => Get(nameof(CPU_Model));
     public static string CPU_Power_Limits => Get(nameof(CPU_Power_Limits));
     public static string CPU_limits_are_out_of_range => Get(nameof(CPU_limits_are_out_of_range));
@@ -165,6 +165,7 @@ public static class Strings
     public static string CoolBoost => Get(nameof(CoolBoost));
     public static string Core_Scheduling => Get(nameof(Core_Scheduling));
     public static string Core_Scheduling_Long_Threads_Tooltip => Get(nameof(Core_Scheduling_Long_Threads_Tooltip));
+    public static string Core_Scheduling_Preference => Get(nameof(Core_Scheduling_Preference));
     public static string Could_not_apply => Get(nameof(Could_not_apply));
     public static string Could_not_apply_CPU_boost => Get(nameof(Could_not_apply_CPU_boost));
     public static string Could_not_launch_0 => Get(nameof(Could_not_launch_0));
@@ -292,6 +293,7 @@ public static class Strings
     public static string ECore_Max_Frequency => Get(nameof(ECore_Max_Frequency));
     public static string Eco => Get(nameof(Eco));
     public static string Effect => Get(nameof(Effect));
+    public static string Efficiency => Get(nameof(Efficiency));
     public static string Efficient_Aggressive => Get(nameof(Efficient_Aggressive));
     public static string Efficient_Aggressive_At_Guaranteed => Get(nameof(Efficient_Aggressive_At_Guaranteed));
     public static string Efficient_Enabled => Get(nameof(Efficient_Enabled));
@@ -377,8 +379,13 @@ public static class Strings
     public static string Intel_EPO_Conflict_Warning => Get(nameof(Intel_EPO_Conflict_Warning));
     public static string Intel_EPO_Dynamic_Range_Tooltip_0 => Get(nameof(Intel_EPO_Dynamic_Range_Tooltip_0));
     public static string Intel_EPO_Observed_Override_Warning => Get(nameof(Intel_EPO_Observed_Override_Warning));
+    public static string Intel_EPO_Override_Active => Get(nameof(Intel_EPO_Override_Active));
+    public static string Intel_EPO_Override_Off => Get(nameof(Intel_EPO_Override_Off));
     public static string Intel_EPO_Override_Stale_Warning => Get(nameof(Intel_EPO_Override_Stale_Warning));
+    public static string Intel_EPO_Ownership => Get(nameof(Intel_EPO_Ownership));
+    public static string Intel_EPO_Ownership_Tooltip => Get(nameof(Intel_EPO_Ownership_Tooltip));
     public static string Intel_EPO_Restore_OEM => Get(nameof(Intel_EPO_Restore_OEM));
+    public static string Intel_EPO_Updating => Get(nameof(Intel_EPO_Updating));
     public static string Invalid_power_mode => Get(nameof(Invalid_power_mode));
     public static string Keyboard => Get(nameof(Keyboard));
     public static string LCD_Overdrive => Get(nameof(LCD_Overdrive));
@@ -407,7 +414,6 @@ public static class Strings
     public static string Lightning_Storm => Get(nameof(Lightning_Storm));
     public static string Logging => Get(nameof(Logging));
     public static string Logo => Get(nameof(Logo));
-    public static string Long_Thread_Core_Preference => Get(nameof(Long_Thread_Core_Preference));
     public static string Manual => Get(nameof(Manual));
     public static string Manufacturer_and_Model => Get(nameof(Manufacturer_and_Model));
     public static string Match_Application => Get(nameof(Match_Application));
@@ -614,6 +620,8 @@ public static class Strings
     public static string Toxic_Lime => Get(nameof(Toxic_Lime));
     public static string Try_a_different_search_term_or_clear_your_search_filter => Get(nameof(Try_a_different_search_term_or_clear_your_search_filter));
     public static string Tuning => Get(nameof(Tuning));
+    public static string Tuning_Default_0 => Get(nameof(Tuning_Default_0));
+    public static string Tuning_Mixed_Policies => Get(nameof(Tuning_Mixed_Policies));
     public static string Tuning_Settings => Get(nameof(Tuning_Settings));
     public static string Tuning_is_busy_Try_again_in_a_moment => Get(nameof(Tuning_is_busy_Try_again_in_a_moment));
     public static string Tuning_is_unavailable_until_factory_defaults_are_ready => Get(nameof(Tuning_is_unavailable_until_factory_defaults_are_ready));

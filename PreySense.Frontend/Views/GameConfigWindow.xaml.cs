@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.IO;
 using System.Diagnostics;
 using System.Windows.Media;
@@ -37,6 +37,7 @@ public partial class GameConfigWindow : Window
         _draft = _originalProfile.Copy();
 
         InitializeComponent();
+        IntelEpoConflictBanner.DataContext = _viewModel;
         Closed += (_, _) =>
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -707,18 +708,11 @@ public partial class GameConfigWindow : Window
             modeProfile.CpuECoreMaxFrequencyMhz,
             _draft.CpuECoreMaxFrequencyMhz);
         RefreshSchedulingRow(modeProfile);
-        UpdateIntelEpoBanner();
     }
 
     private void UpdateProcessorPolicyTitles(bool isHybrid)
     {
         RowPCoreMaxFrequency.Title = LocalizationService.Get(isHybrid ? "PCore_Max_Frequency" : "Max_Frequency");
-    }
-
-    private void UpdateIntelEpoBanner()
-    {
-        if (IntelEpoConflictBanner is null) return;
-        IntelEpoConflictBanner.Visibility = _viewModel.IsIntelEpoConflictDetected ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void RefreshFrequencyRow(
@@ -733,17 +727,9 @@ public partial class GameConfigWindow : Window
         try
         {
             var resolved = ProcessorPolicyDisplayHelper.ResolveGameSlider(
-                control, _draft.PowerMode, modeProfile, modeValue, gameValue, 0,
+                control, modeProfile, modeValue, gameValue, 0,
                 ProcessorPolicyDisplayHelper.FormatFrequencyMhz);
-            row.Minimum = 0;
-            row.Maximum = Math.Max(6500, Math.Max(resolved.DisplayValue, gameValue ?? 0));
-            row.Value = resolved.DisplayValue;
-            row.ValueText = resolved.ValueText;
-            row.StateText = resolved.StateText;
-            row.IsOverridden = resolved.IsOverridden;
-            row.CanReset = resolved.CanReset;
-            row.ResetToolTip = LocalizationService.Get("Reset_To_Default");
-            row.ToolTip = resolved.ToolTip;
+            ProcessorPolicyDisplayHelper.ApplyFrequencyDisplay(row, control, resolved);
         }
         finally
         {
@@ -758,7 +744,7 @@ public partial class GameConfigWindow : Window
         try
         {
             var resolved = ProcessorPolicyDisplayHelper.ResolveGameScheduling(
-                _baseline?.SchedulingPolicy, _draft.PowerMode, modeProfile, _draft.CpuSchedulingPolicy);
+                _baseline, modeProfile, _draft.CpuSchedulingPolicy);
             DropdownSchedulingPolicy.SelectedIndex = resolved.SelectedIndex;
             DropdownSchedulingPolicy.StateText = resolved.StateText;
             DropdownSchedulingPolicy.IsOverridden = resolved.IsOverridden;
@@ -781,7 +767,7 @@ public partial class GameConfigWindow : Window
     private void HandleFreqDraft(Controls.SettingSliderRow row, double newValue)
     {
         if (_updatingControls) return;
-        int mhz = Math.Max(0, (int)Math.Round(newValue));
+        int mhz = ProcessorPolicyDisplayHelper.FrequencyFromSlider(row, newValue);
         row.ValueText = ProcessorPolicyDisplayHelper.FormatFrequencyMhz(mhz);
     }
 
@@ -794,12 +780,12 @@ public partial class GameConfigWindow : Window
         Action<int?> setDraft)
     {
         if (_updatingControls) return;
-        int mhz = Math.Max(0, (int)Math.Round(newValue));
+        int mhz = ProcessorPolicyDisplayHelper.FrequencyFromSlider(row, newValue);
         var modeProfile = ResolveSelectedModeProfile();
         var resolved = ProcessorPolicyDisplayHelper.ResolveGameSlider(
-            control, _draft.PowerMode, modeProfile, modeValue, getDraft(), 0,
+            control, modeProfile, modeValue, getDraft(), 0,
             ProcessorPolicyDisplayHelper.FormatFrequencyMhz);
-        setDraft(resolved.StaticBaselineForAutoClear == mhz ? null : mhz);
+        setDraft(ProcessorPolicyDisplayHelper.FrequencyOverride(mhz, resolved.StaticBaselineForAutoClear));
         RefreshFrequencyRow(row, control, modeProfile, modeValue, getDraft());
     }
 
@@ -842,8 +828,12 @@ public partial class GameConfigWindow : Window
     private void SchedulingPolicyDropdown_Changed(object sender, SelectionChangedEventArgs e)
     {
         if (_updatingControls) return;
-        _draft.CpuSchedulingPolicy = MainViewModel.DropdownIndexToSchedulingPolicy(DropdownSchedulingPolicy.ComboBox.SelectedIndex);
-        RefreshSchedulingRow(ResolveSelectedModeProfile());
+        if (MainViewModel.DropdownIndexToSchedulingPolicy(DropdownSchedulingPolicy.ComboBox.SelectedIndex) is not int selected)
+            return;
+        var modeProfile = ResolveSelectedModeProfile();
+        var resolved = ProcessorPolicyDisplayHelper.ResolveGameScheduling(_baseline, modeProfile, _draft.CpuSchedulingPolicy);
+        _draft.CpuSchedulingPolicy = selected == resolved.InheritedValue ? null : selected;
+        RefreshSchedulingRow(modeProfile);
     }
 
     private void SchedulingPolicy_ResetRequested(object? sender, EventArgs e)

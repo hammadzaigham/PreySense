@@ -290,7 +290,7 @@ public class GameTuningTests
         var document = XDocument.Load(Path.Combine(root, "PreySense.Frontend", "Views", "GameConfigWindow.xaml"));
         string source = document.ToString();
         Assert.IsLessThan(source.IndexOf("Title=\"{loc:Translate GPU_Power_Limit}\"", StringComparison.Ordinal), source.IndexOf("Title=\"{loc:Translate CPU_Power_Limits}\"", StringComparison.Ordinal));
-        Assert.IsLessThan(source.IndexOf("Title=\"{loc:Translate CPU_Frequency_And_Cores}\"", StringComparison.Ordinal), source.IndexOf("Title=\"{loc:Translate CPU_Power_Limits}\"", StringComparison.Ordinal));
+        Assert.IsLessThan(source.IndexOf("Title=\"{loc:Translate CPU_Frequency_And_Scheduling}\"", StringComparison.Ordinal), source.IndexOf("Title=\"{loc:Translate CPU_Power_Limits}\"", StringComparison.Ordinal));
         Assert.DoesNotContain("Name=\"CpuBoostSwitch\"", source);
         Assert.DoesNotContain("Name=\"CpuBoostDropdown\"", source);
         Assert.DoesNotContain("Name=\"RowPCoreEpp\"", source);

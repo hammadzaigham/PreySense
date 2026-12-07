@@ -13,14 +13,16 @@ public class IntelEpoOverrideTests
     {
         public bool Installed { get; set; } = true;
         public bool ShouldSucceed { get; set; } = true;
+        public bool FailNextRestart { get; set; }
         public int RestartCount { get; private set; }
 
         public bool IsAnyServiceInstalled() => Installed;
 
         public bool RestartRunningServices(out string? error)
         {
-            if (!ShouldSucceed)
+            if (!ShouldSucceed || FailNextRestart)
             {
+                FailNextRestart = false;
                 error = "Simulated service restart failure.";
                 return false;
             }
@@ -51,7 +53,7 @@ public class IntelEpoOverrideTests
 
         var (stripped, strippedCount) = IntelDttConfigCodec.StripConflictingEpoProcessorSettings(segments);
         Assert.IsGreaterThan(0, strippedCount);
-        Assert.AreEqual(segments.Count, stripped.Count);
+        Assert.HasCount(segments.Count, stripped);
 
         byte[] encoded = IntelDttConfigCodec.EncodeSegments(stripped);
         Assert.IsTrue(
@@ -145,23 +147,29 @@ public class IntelEpoOverrideTests
             Assert.IsTrue(apply3.Changed);
             Assert.AreEqual(2, svcCtrl.RestartCount);
             Assert.AreEqual(IntelEpoOverrideStatus.ActiveUpToDate, service.GetStatus());
-            Assert.IsFalse(state!.HadPreExistingExternalOverride);
+            Assert.IsTrue(state!.HadPreExistingExternalOverride);
 
             // 4. Service restart failure rolls back DriverData file
             byte[] beforeRollback = File.ReadAllBytes(driverDataEpo);
             File.WriteAllBytes(driverStoreEpo, BuildSyntheticEpoConfig(freqCap: 5100, epp: 25));
-            svcCtrl.ShouldSucceed = false;
+            svcCtrl.FailNextRestart = true;
             var failedApply = service.Apply();
             Assert.IsFalse(failedApply.Success);
+            Assert.AreEqual(3, svcCtrl.RestartCount);
             CollectionAssert.AreEqual(beforeRollback, File.ReadAllBytes(driverDataEpo));
 
             // 5. Restore removes PreySense override and restarts services
-            svcCtrl.ShouldSucceed = true;
+            svcCtrl.FailNextRestart = true;
+            var failedRestore = service.Restore();
+            Assert.IsFalse(failedRestore.Success);
+            Assert.AreEqual(4, svcCtrl.RestartCount);
+            CollectionAssert.AreEqual(beforeRollback, File.ReadAllBytes(driverDataEpo));
+            Assert.IsNotNull(state);
             var restore = service.Restore();
             Assert.IsTrue(restore.Success, restore.Message);
             Assert.IsTrue(restore.Changed);
             Assert.IsTrue(restore.ServicesRestarted);
-            Assert.IsFalse(File.Exists(driverDataEpo));
+            CollectionAssert.AreEqual(externalBytes, File.ReadAllBytes(driverDataEpo));
             Assert.IsNull(state);
         }
         finally
@@ -197,7 +205,15 @@ public class IntelEpoOverrideTests
                 svcCtrl);
 
             Assert.IsTrue(service.Apply().Success);
-            Assert.IsFalse(SHA256.HashData(File.ReadAllBytes(driverDataEpo)).SequenceEqual(SHA256.HashData(externalBytes)));
+            byte[] ownedBytes = File.ReadAllBytes(driverDataEpo);
+            Assert.IsFalse(SHA256.HashData(ownedBytes).SequenceEqual(SHA256.HashData(externalBytes)));
+
+            byte[] externalReplacement = BuildSyntheticEpoConfig(freqCap: 4900, epp: 30);
+            File.WriteAllBytes(driverDataEpo, externalReplacement);
+            Assert.IsFalse(service.Restore().Success);
+            CollectionAssert.AreEqual(externalReplacement, File.ReadAllBytes(driverDataEpo));
+            Assert.IsNotNull(state);
+            File.WriteAllBytes(driverDataEpo, ownedBytes);
 
             var restore = service.Restore();
             Assert.IsTrue(restore.Success, restore.Message);

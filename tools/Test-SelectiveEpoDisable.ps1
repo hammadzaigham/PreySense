@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Consolidated elevated A/B validation for Intel EPO DriverData overrides.
 
@@ -416,11 +416,20 @@ function Invoke-PhaseValidation([string]$PhaseName) {
 }
 
 # Save original state
-& powercfg /setactive $BalancedScheme | Out-Null
 $origSchemeOutput = & powercfg /getactivescheme
+if ($LASTEXITCODE -ne 0 -or $origSchemeOutput -notmatch $BalancedScheme) {
+    throw "Activate the Windows Balanced scheme before running this validation."
+}
 $origOverlay = [Guid]::Empty
-[void][NativePowerOverlay]::PowerGetEffectiveOverlayScheme([ref]$origOverlay)
+if ([NativePowerOverlay]::PowerGetEffectiveOverlayScheme([ref]$origOverlay) -ne 0) {
+    throw "Cannot read the original Windows Power Mode overlay."
+}
 $origSnapshot = Get-ProcessorSnapshot
+$backupHashes = @{}
+$restoreKeys = @("PROCFREQMAX", "PROCFREQMAX_DC", "PROCFREQMAX1", "PROCFREQMAX1_DC", "PERFEPP", "PERFEPP_DC", "PERFEPP1", "PERFEPP1_DC")
+foreach ($key in $restoreKeys) {
+    if ($null -eq $origSnapshot[$key]) { throw "Cannot back up processor policy setting $key." }
+}
 
 $hadExistingEpo = Test-Path (Join-Path $DriverDataDir "epo.config")
 $hadExistingDtt = Test-Path (Join-Path $DriverDataDir "dtt.config")
@@ -429,6 +438,15 @@ if ($hadExistingEpo) {
 }
 if ($hadExistingDtt) {
     Copy-Item (Join-Path $DriverDataDir "dtt.config") (Join-Path $BackupDir "dtt.config") -Force
+}
+foreach ($name in @("epo.config", "dtt.config")) {
+    $source = Join-Path $DriverDataDir $name
+    if (Test-Path $source) {
+        $backupHashes[$name] = (Get-FileHash -LiteralPath $source).Hash
+        if ((Get-FileHash -LiteralPath (Join-Path $BackupDir $name)).Hash -ne $backupHashes[$name]) {
+            throw "Backup integrity check failed for $name."
+        }
+    }
 }
 
 $results = [ordered]@{
@@ -439,6 +457,7 @@ $results = [ordered]@{
     OriginalState      = $origSnapshot
     Phases             = @()
     RestoredState      = $null
+    RestorationVerified = $false
 }
 
 try {
@@ -498,19 +517,34 @@ finally {
     if ($hadExistingDtt) {
         Copy-Item (Join-Path $BackupDir "dtt.config") (Join-Path $DriverDataDir "dtt.config") -Force
     }
-    Restart-IntelDttStack
-
-    [void][NativePowerOverlay]::PowerSetActiveOverlayScheme($origOverlay)
-    if ($null -ne $origSnapshot.PROCFREQMAX)  { Set-PowerSettingAcDcValue $BalancedScheme $ProcFreqMax  $origSnapshot.PROCFREQMAX  $origSnapshot.PROCFREQMAX_DC }
-    if ($null -ne $origSnapshot.PROCFREQMAX1) { Set-PowerSettingAcDcValue $BalancedScheme $ProcFreqMax1 $origSnapshot.PROCFREQMAX1 $origSnapshot.PROCFREQMAX1_DC }
-    if ($null -ne $origSnapshot.PERFEPP)      { Set-PowerSettingAcDcValue $BalancedScheme $PerfEpp      $origSnapshot.PERFEPP      $origSnapshot.PERFEPP_DC }
-    if ($null -ne $origSnapshot.PERFEPP1)     { Set-PowerSettingAcDcValue $BalancedScheme $PerfEpp1     $origSnapshot.PERFEPP1     $origSnapshot.PERFEPP1_DC }
-
-    $restored = Get-ProcessorSnapshot
-    $results.RestoredState = $restored
-    if (Test-Path $ReportPath) {
-        $results | ConvertTo-Json -Depth 8 | Set-Content -Path $ReportPath -Encoding UTF8
+    try {
+        Restart-IntelDttStack
     }
-    Write-Host "Restored Balanced: Freq=$($restored.PROCFREQMAX)/$($restored.PROCFREQMAX_DC) & $($restored.PROCFREQMAX1)/$($restored.PROCFREQMAX1_DC), EPP=$($restored.PERFEPP)/$($restored.PERFEPP_DC) & $($restored.PERFEPP1)/$($restored.PERFEPP1_DC), CPMin=$($restored.CPMINCORES)"
-    Write-Host "Restoration complete."
+    finally {
+        $overlayRestored = [NativePowerOverlay]::PowerSetActiveOverlayScheme($origOverlay) -eq 0
+        if ($null -ne $origSnapshot.PROCFREQMAX)  { Set-PowerSettingAcDcValue $BalancedScheme $ProcFreqMax  $origSnapshot.PROCFREQMAX  $origSnapshot.PROCFREQMAX_DC }
+        if ($null -ne $origSnapshot.PROCFREQMAX1) { Set-PowerSettingAcDcValue $BalancedScheme $ProcFreqMax1 $origSnapshot.PROCFREQMAX1 $origSnapshot.PROCFREQMAX1_DC }
+        if ($null -ne $origSnapshot.PERFEPP)      { Set-PowerSettingAcDcValue $BalancedScheme $PerfEpp      $origSnapshot.PERFEPP      $origSnapshot.PERFEPP_DC }
+        if ($null -ne $origSnapshot.PERFEPP1)     { Set-PowerSettingAcDcValue $BalancedScheme $PerfEpp1     $origSnapshot.PERFEPP1     $origSnapshot.PERFEPP1_DC }
+
+        $restored = Get-ProcessorSnapshot
+        $results.RestoredState = $restored
+        $matches = $overlayRestored -and $restored.OverlayGuid -eq $origOverlay.ToString()
+        foreach ($key in $restoreKeys) {
+            $matches = $matches -and $restored[$key] -eq $origSnapshot[$key]
+        }
+        foreach ($name in @("epo.config", "dtt.config")) {
+            $path = Join-Path $DriverDataDir $name
+            if ($backupHashes.ContainsKey($name)) {
+                $matches = $matches -and (Test-Path $path) -and (Get-FileHash -LiteralPath $path).Hash -eq $backupHashes[$name]
+            } else {
+                $matches = $matches -and -not (Test-Path $path)
+            }
+        }
+        $results.RestorationVerified = $matches
+        $results | ConvertTo-Json -Depth 8 | Set-Content -Path $ReportPath -Encoding UTF8
+        if (-not $matches) { throw "EPO rollback readback differs from the original state. See $ReportPath." }
+        Write-Host "Restored Balanced: Freq=$($restored.PROCFREQMAX)/$($restored.PROCFREQMAX_DC) & $($restored.PROCFREQMAX1)/$($restored.PROCFREQMAX1_DC), EPP=$($restored.PERFEPP)/$($restored.PERFEPP_DC) & $($restored.PERFEPP1)/$($restored.PERFEPP1_DC), CPMin=$($restored.CPMINCORES)"
+        Write-Host "Restoration complete."
+    }
 }

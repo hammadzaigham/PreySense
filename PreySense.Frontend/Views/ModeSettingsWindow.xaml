@@ -164,12 +164,12 @@
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                                             <controls:ThemedIcon Data="{StaticResource Lucide.SlidersHorizontal}" Width="14" Height="14" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                                            <TextBlock Text="{loc:Translate CPU_Frequency_And_Cores}" Style="{StaticResource OriginalSectionTitleStyle}"/>
+                                            <TextBlock Text="{loc:Translate CPU_Frequency_And_Scheduling}" Style="{StaticResource OriginalSectionTitleStyle}"/>
                                         </StackPanel>
                                         <controls:RectangularSwitch x:Name="SwitchApplyCpuProcessorPolicy" Grid.Column="1"
                                             Width="56" Height="26" VerticalAlignment="Center"
                                             AutomationProperties.AutomationId="EnableCpuProcessorPolicy"
-                                            AutomationProperties.Name="{loc:Translate CPU_Frequency_And_Cores}"
+                                            AutomationProperties.Name="{loc:Translate CPU_Frequency_And_Scheduling}"
                                             Checked="ApplyLimitsToggle_Changed" Unchecked="ApplyLimitsToggle_Changed"/>
                                     </Grid>
 
@@ -178,7 +178,6 @@
                                         <!-- P-Core Max Frequency (or CPU Max Frequency on non-hybrid) -->
                                         <controls:SettingSliderRow x:Name="RowPCoreMaxFrequency"
                                                                    Title="{loc:Translate PCore_Max_Frequency}"
-                                                                   Minimum="0" Maximum="6500"
                                                                    SmallChange="50" LargeChange="250" TickFrequency="50"
                                                                    IsSnapToTickEnabled="True" SliderSnapStep="100"
                                                                    StepIncrement="50" ShowStepper="True" Unit="MHz"
@@ -192,7 +191,6 @@
                                         <!-- E-Core Max Frequency (hybrid only) -->
                                         <controls:SettingSliderRow x:Name="RowECoreMaxFrequency"
                                                                    Title="{loc:Translate ECore_Max_Frequency}"
-                                                                   Minimum="0" Maximum="6500"
                                                                    SmallChange="50" LargeChange="250" TickFrequency="50"
                                                                    IsSnapToTickEnabled="True" SliderSnapStep="100"
                                                                    StepIncrement="50" ShowStepper="True" Unit="MHz"
@@ -207,6 +205,7 @@
                                         <controls:SettingSliderRow x:Name="RowPCoreEpp"
                                                                    Title="{loc:Translate PCore_EPP}"
                                                                    Minimum="0" Maximum="100"
+                                                                   MinimumLabel="{loc:Translate Performance}" MaximumLabel="{loc:Translate Efficiency}"
                                                                    SmallChange="1" LargeChange="5" TickFrequency="1"
                                                                    IsSnapToTickEnabled="True" SliderSnapStep="5"
                                                                    DraftValueChanged="PCoreEpp_DraftValueChanged"
@@ -219,6 +218,7 @@
                                         <controls:SettingSliderRow x:Name="RowECoreEpp"
                                                                    Title="{loc:Translate ECore_EPP}"
                                                                    Minimum="0" Maximum="100"
+                                                                   MinimumLabel="{loc:Translate Performance}" MaximumLabel="{loc:Translate Efficiency}"
                                                                    SmallChange="1" LargeChange="5" TickFrequency="1"
                                                                    IsSnapToTickEnabled="True" SliderSnapStep="5"
                                                                    DraftValueChanged="ECoreEpp_DraftValueChanged"
@@ -230,11 +230,8 @@
                                         <!-- Core Scheduling (hybrid only; long-running threads) -->
                                         <StackPanel x:Name="SchedulingPanel">
                                             <Separator Margin="0,6,0,6"/>
-                                            <TextBlock Text="{loc:Translate Core_Scheduling}"
-                                                       Style="{StaticResource OriginalSectionTitleStyle}"
-                                                       Margin="0,2,0,4"/>
                                             <controls:SettingDropdownRow x:Name="DropdownSchedulingPolicy"
-                                                                         Title="{loc:Translate Long_Thread_Core_Preference}"
+                                                                         Title="{loc:Translate Core_Scheduling_Preference}"
                                                                          ToolTip="{loc:Translate Core_Scheduling_Long_Threads_Tooltip}"
                                                                          DropdownMinWidth="220"
                                                                          ResetRequested="SchedulingPolicy_ResetRequested"
@@ -242,9 +239,8 @@
                                                                          InputAutomationId="Tuning.DropdownSchedulingPolicy"/>
                                         </StackPanel>
 
-                                        <!-- Intel EPO Conflict Warning Banner -->
                                         <Border x:Name="IntelEpoConflictBanner"
-                                                Visibility="{Binding IsIntelEpoConflictDetected, Converter={StaticResource BoolToVis}}"
+                                                Visibility="{Binding ShowIntelEpoConflictWarning, Converter={StaticResource BoolToVis}}"
                                                 Background="{DynamicResource WarningSurfaceBrush}"
                                                 CornerRadius="6"
                                                 Padding="10,7"
@@ -260,10 +256,6 @@
                                                             Visibility="{Binding CanApplyIntelEpoOverride, Converter={StaticResource BoolToVis}}"
                                                             Style="{StaticResource WindowFooterButtonStyle}"
                                                             Margin="0,0,8,0"/>
-                                                    <Button Content="{loc:Translate Intel_EPO_Restore_OEM}"
-                                                            Command="{Binding RestoreIntelEpoOverrideCommand}"
-                                                            Visibility="{Binding CanRestoreIntelEpoOverride, Converter={StaticResource BoolToVis}}"
-                                                            Style="{StaticResource WindowFooterButtonStyle}"/>
                                                 </StackPanel>
                                             </StackPanel>
                                         </Border>
@@ -317,9 +309,40 @@
 
                         <!-- ADVANCED HARDWARE SETTINGS (Collapsed by default; global ACTP) -->
                         <Border Style="{StaticResource OriginalSectionPanelStyle}" Margin="0">
-                            <Expander Header="{loc:Translate Tuning_Settings}" IsExpanded="False"
+                            <Expander Header="{loc:Translate Tuning_Settings}" IsExpanded="False" Focusable="False"
                                       AutomationProperties.AutomationId="Tuning.ExpanderSettings">
                                 <StackPanel>
+                                    <StackPanel Visibility="{Binding HasIntelEpoSupport, Converter={StaticResource BoolToVis}}">
+                                        <controls:SettingSwitchRow Title="{loc:Translate Intel_EPO_Ownership}"
+                                                                   ToolTip="{loc:Translate Intel_EPO_Ownership_Tooltip}"
+                                                                   IsChecked="{Binding IsIntelEpoOwnershipEnabled, Mode=OneWay}"
+                                                                   IsEnabled="{Binding CanToggleIntelEpoOwnership}"
+                                                                   ToggleButton.Checked="IntelEpoOwnership_Changed"
+                                                                   ToggleButton.Unchecked="IntelEpoOwnership_Changed"
+                                                                   InputAutomationId="Tuning.IntelEpoOwnership"/>
+                                        <TextBlock Text="{Binding IntelEpoOwnershipStatusText}"
+                                                   FontSize="{DynamicResource FontSizeCaption}"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,2,0,4">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers>
+                                                        <Trigger Property="Text" Value="">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </Trigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <Button Content="{loc:Translate Intel_EPO_Apply_Override}"
+                                                Command="{Binding ApplyIntelEpoOverrideCommand}"
+                                                IsEnabled="{Binding CanApplyIntelEpoOverride}"
+                                                Visibility="{Binding IsIntelEpoOverrideStale, Converter={StaticResource BoolToVis}}"
+                                                Style="{StaticResource WindowFooterButtonStyle}"
+                                                HorizontalAlignment="Left"
+                                                Margin="{DynamicResource StandardRowMargin}"/>
+                                    </StackPanel>
                                     <controls:SettingSliderRow x:Name="AdapterPowerLimitSlider"
                                                                Title="{Binding AdapterPowerLimitTitle}"
                                                                Minimum="0"

@@ -1868,8 +1868,8 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Battery_Calibration_Never" xml:space="preserve">
     <value>Hiç</value>
   </data>
-  <data name="CPU_Frequency_And_Cores" xml:space="preserve">
-    <value>CPU Verimliliği ve Zamanlama</value>
+  <data name="CPU_Frequency_And_Scheduling" xml:space="preserve">
+    <value>CPU Frekansı ve Zamanlama</value>
   </data>
   <data name="PCore_Max_Frequency" xml:space="preserve">
     <value>P-Core Maksimum Frekansı</value>
@@ -1892,11 +1892,11 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Core_Scheduling" xml:space="preserve">
     <value>Çekirdek Zamanlaması</value>
   </data>
-  <data name="Long_Thread_Core_Preference" xml:space="preserve">
-    <value>Uzun Süreli İş Parçacığı Tercihi</value>
+  <data name="Core_Scheduling_Preference" xml:space="preserve">
+    <value>Çekirdek Zamanlama Tercihi</value>
   </data>
   <data name="Core_Scheduling_Long_Threads_Tooltip" xml:space="preserve">
-    <value>Windows'un uzun süreli iş parçacıklarını P-Core ve E-Core'lara nasıl zamanladığını denetler. Değiştirilmemiş, denetimi Windows veya Intel Thread Director'a bırakır; Otomatik, Windows'un varsayılan heterojen ilkesini uygular.</value>
+    <value>Kısa ve uzun süreli iş parçacıklarına uygulanır. Otomatik, Windows’un otomatik zamanlamasını uygular. Sıfırla, devralınan iki ilkeyi geri getirir.</value>
   </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>Değiştirilmemiş</value>
@@ -1905,7 +1905,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>Sınırsız</value>
   </data>
   <data name="Sched_Automatic" xml:space="preserve">
-    <value>Otomatik (Varsayılan)</value>
+    <value>Otomatik</value>
   </data>
   <data name="Sched_All_Processors" xml:space="preserve">
     <value>Tüm İşlemciler</value>
@@ -1934,6 +1934,9 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Intel_EPO_Apply_Override" xml:space="preserve">
     <value>EPO Geçersiz Kılmayı Uygula</value>
   </data>
+  <data name="Intel_EPO_Override_Active" xml:space="preserve">
+    <value>Intel EPO işlemci ilkesi geçersiz kılma işlemi etkin.</value>
+  </data>
   <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
     <value>OEM EPO Geri Yükle</value>
   </data>
@@ -1957,5 +1960,26 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   </data>
   <data name="Intel_EPO_Dynamic_Range_Tooltip_0" xml:space="preserve">
     <value>Intel EPO tarafından dinamik olarak yönetilir (OEM aralığı: {0}).</value>
+  </data>
+  <data name="Efficiency" xml:space="preserve">
+    <value>Verimlilik</value>
+  </data>
+  <data name="Intel_EPO_Ownership" xml:space="preserve">
+    <value>Intel EPO Geçersiz Kılma</value>
+  </data>
+  <data name="Intel_EPO_Override_Off" xml:space="preserve">
+    <value>OEM EPO yapılandırması kullanılıyor.</value>
+  </data>
+  <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
+    <value>PreySense’in frekans sınırlarını ve EPP’yi yönetmesini sağlar. Diğer Intel Dynamic Tuning ilkeleri çalışmaya devam eder.</value>
+  </data>
+  <data name="Intel_EPO_Updating" xml:space="preserve">
+    <value>Intel EPO güncelleniyor…</value>
+  </data>
+  <data name="Tuning_Default_0" xml:space="preserve">
+    <value>Varsayılan: {0}</value>
+  </data>
+  <data name="Tuning_Mixed_Policies" xml:space="preserve">
+    <value>Karma</value>
   </data>
 </root>

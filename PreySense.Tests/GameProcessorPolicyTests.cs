@@ -32,6 +32,7 @@ public class GameProcessorPolicyTests
     private static readonly Guid EppClass1Guid = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6864");
     private static readonly Guid BoostModeGuid = new("be337238-0d82-4146-a960-4f3749d470c7");
     private static readonly Guid SchedulingGuid = new("93b8b6dc-0698-4d1c-9ee4-0644e900c85d");
+    private static readonly Guid ShortSchedulingGuid = new("bae08b81-2d5e-4688-ad6a-13243356654b");
     private static readonly Guid BalancedScheme = new("381b4222-f694-41f0-9685-ff5bb260df2e");
 
     private sealed class PolicyHardwareService : MockHardwareService, IHardwareService
@@ -61,6 +62,7 @@ public class GameProcessorPolicyTests
             Seed(scheme, EppClass1Guid, ac, dc);
             Seed(scheme, BoostModeGuid, 2, 2);
             Seed(scheme, SchedulingGuid, 5, 5);
+            Seed(scheme, ShortSchedulingGuid, 5, 5);
         }
 
         public (uint Ac, uint Dc) Get(Guid scheme, Guid setting) => _values[(scheme, setting)];
@@ -368,6 +370,7 @@ public class GameProcessorPolicyTests
         store.Seed(BalancedScheme, EppClass1Guid, ac: 33, dc: 66);
         store.Seed(BalancedScheme, EppClass0Guid, ac: 55, dc: 85);
         store.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
+        store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
 
         if (balancedHasProcessorPolicy)
         {
@@ -481,6 +484,7 @@ public class GameProcessorPolicyTests
 
             var (vm, config, store, _) = CreateSessionVm();
             store.Seed(BalancedScheme, SchedulingGuid, ac: 2, dc: 4);
+            store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 2, dc: 4);
 
             // 1) With Turbo policy disabled, Automatic (5) writes 5 while Unmodified (null) leaves Windows untouched.
             config.Tuning.Turbo.ApplyCpuProcessorPolicy = false;
@@ -524,6 +528,7 @@ public class GameProcessorPolicyTests
         store.Seed(BalancedScheme, MaxFreqClass1Guid, ac: 9999, dc: 9999);
         store.Seed(BalancedScheme, EppClass0Guid, ac: 40, dc: 70);
         store.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
+        store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
 
         var game = new GameProfile
         {
@@ -551,6 +556,7 @@ public class GameProcessorPolicyTests
         var (vm, config, store, _) = CreateSessionVm();
         store.Seed(BalancedScheme, MaxFreqClass1Guid, ac: 4500, dc: 3500);
         store.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
+        store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
         if (balancedHasProcessorPolicy)
         {
             config.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
@@ -593,6 +599,7 @@ public class GameProcessorPolicyTests
         var (vm, config, store, _) = CreateSessionVm();
         store.Seed(BalancedScheme, MaxFreqClass1Guid, ac: 4500, dc: 3500);
         store.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
+        store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
 
         config.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
         config.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 4400;
@@ -650,6 +657,7 @@ public class GameProcessorPolicyTests
             schemeStore.Seed(BalancedScheme, MaxFreqClass0Guid, ac: 3200, dc: 2600);
             schemeStore.Seed(BalancedScheme, MaxFreqClass1Guid, ac: 4500, dc: 3500);
             schemeStore.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
+            schemeStore.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
 
             using (var store1 = new ConfigurationService(configPath))
             {
@@ -901,12 +909,12 @@ public class GameProcessorPolicyTests
                 // Unconfigured game controls display inherited values from Turbo without storing overrides.
                 Assert.AreEqual(4800d, pCoreFreqRow.Value);
                 Assert.AreEqual("4800 MHz", pCoreFreqRow.ValueText);
-                Assert.Contains("Turbo", pCoreFreqRow.StateText);
+                Assert.AreEqual(string.Empty, pCoreFreqRow.StateText);
                 Assert.IsFalse(pCoreFreqRow.CanReset);
                 Assert.AreEqual(3900d, eCoreFreqRow.Value);
                 Assert.AreEqual("3900 MHz", eCoreFreqRow.ValueText);
-                Assert.AreEqual(0, schedDropdown.SelectedIndex); // Unmodified (inheriting Turbo's Prefer P-Cores)
-                Assert.Contains("Turbo", schedDropdown.StateText);
+                Assert.AreEqual(MainViewModel.SchedulingPolicyToDropdownIndex(2), schedDropdown.SelectedIndex);
+                Assert.AreEqual(string.Empty, schedDropdown.StateText);
 
                 // Saving unchanged writes zero overrides.
                 window.CommitControlsToDraft();
@@ -918,21 +926,25 @@ public class GameProcessorPolicyTests
 
                 // Enable section, set P-core freq to 0 (must display "Unlimited", never "0 MHz"), and set Scheduling to Automatic (5).
                 ((ToggleButton)policySwitch.FindName("InnerSwitch")).IsChecked = true;
-                pCoreFreqRow.Value = 0;
+                pCoreFreqRow.Value = pCoreFreqRow.Maximum;
                 Assert.AreEqual(LocalizationService.Get("Frequency_Unlimited"), pCoreFreqRow.ValueText);
                 Assert.AreNotEqual("0 MHz", pCoreFreqRow.ValueText);
                 Assert.IsTrue(pCoreFreqRow.CanReset);
 
-                schedDropdown.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(5); // Automatic (5) distinct from Unmodified (0)
+                schedDropdown.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(5);
                 Assert.IsTrue(schedDropdown.CanReset);
+                schedDropdown.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(2);
+                Assert.IsNull(unchangedDraft.CpuSchedulingPolicy);
+                Assert.IsFalse(schedDropdown.CanReset);
+                schedDropdown.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(5);
 
                 // Changing Performance Mode to Balanced updates unconfigured E-core baseline to System Managed (3600 MHz),
                 // without overwriting explicit P-core override (0 = Unlimited)!
                 perfModeDropdown.ComboBox.SelectedItem = "Balanced";
-                Assert.AreEqual(0d, pCoreFreqRow.Value);
+                Assert.AreEqual(pCoreFreqRow.Maximum, pCoreFreqRow.Value);
                 Assert.AreEqual(LocalizationService.Get("Frequency_Unlimited"), pCoreFreqRow.ValueText);
                 Assert.AreEqual(3600d, eCoreFreqRow.Value);
-                Assert.AreEqual(LocalizationService.Get("Baseline_System_Managed"), eCoreFreqRow.StateText);
+                Assert.AreEqual(string.Empty, eCoreFreqRow.StateText);
 
                 // Clicking per-control Reset on P-core restores it to null (Balanced's 4200 MHz).
                 var pCoreResetBtn = (Button)pCoreFreqRow.FindName("BtnReset");
@@ -1085,17 +1097,23 @@ public class GameProcessorPolicyTests
                 ((ToggleButton)policySwitch.FindName("InnerSwitch")).IsChecked = true;
                 WaitNotBusy();
                 quickWindow.UpdateLayout();
-                Assert.AreEqual(0, schedDropdown.SelectedIndex); // Unmodified while inheriting Turbo
+                Assert.AreEqual(MainViewModel.SchedulingPolicyToDropdownIndex(0), schedDropdown.SelectedIndex);
 
                 pCoreFreqRow.Value = 4700;
                 WaitNotBusy();
                 Assert.AreEqual((4700u, 4700u), schemeStore.Get(BalancedScheme, MaxFreqClass1Guid));
                 Assert.AreEqual((20u, 20u), schemeStore.Get(BalancedScheme, EppClass1Guid)); // Turbo EPP preserved!
 
-                Assert.HasCount(7, schedDropdown.ComboBox.Items);
+                Assert.HasCount(6, schedDropdown.ComboBox.Items);
                 schedDropdown.ComboBox.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(2);
                 WaitNotBusy();
                 Assert.AreEqual((2u, 2u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                schedDropdown.ComboBox.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(0);
+                WaitNotBusy();
+                Assert.AreEqual((0u, 0u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                Assert.IsFalse(schedDropdown.CanReset);
+                schedDropdown.ComboBox.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(2);
+                WaitNotBusy();
                 Assert.IsTrue(saveButton.IsEnabled);
 
                 WaitWithDispatcherPump((Task)applyMethod.Invoke(quickWindow, [new MainViewModel.QuickTuningChange(), true, null])!);
@@ -1137,8 +1155,17 @@ public class GameProcessorPolicyTests
             schemeStore.Seed(BalancedScheme, MaxFreqClass1Guid, ac: 0, dc: 0);
             schemeStore.Seed(BalancedScheme, MaxFreqClass0Guid, ac: 3400, dc: 2800);
             schemeStore.Seed(BalancedScheme, BoostModeGuid, ac: 2, dc: 1);
+            schemeStore.Seed(BalancedScheme, ShortSchedulingGuid, ac: 4, dc: 3);
 
             using var store = new ConfigurationService(configPath);
+            store.Update(config =>
+            {
+                foreach (string mode in new[] { "Eco", "Quiet", "Balanced", "Performance", "Turbo" })
+                    config.Tuning.FactoryDefaults[mode] = new()
+                    {
+                        CpuPl1Watts = 45, CpuPl2Watts = 80, TauSeconds = 56, CpuBoostMode = 1
+                    };
+            });
             var hw = new PolicyHardwareService { SupportedPowerModes = ProfileManager.AllModes };
             hw.SetPowerMode(0x01);
 
@@ -1167,26 +1194,47 @@ public class GameProcessorPolicyTests
                 var schedDropdown = (SettingDropdownRow)window.FindName("DropdownSchedulingPolicy");
 
                 // Unconfigured controls show resolved baseline numerically without creating overrides.
-                Assert.AreEqual(0d, pCoreFreq.Value);
+                Assert.AreEqual(pCoreFreq.Maximum, pCoreFreq.Value);
                 Assert.AreEqual(LocalizationService.Get("Frequency_Unlimited"), pCoreFreq.ValueText);
                 Assert.AreEqual(3400d, eCoreFreq.Value);
                 Assert.AreEqual("3400 MHz", eCoreFreq.ValueText);
                 Assert.AreEqual(35d, pCoreEpp.Value);
                 Assert.AreEqual("35%", pCoreEpp.ValueText);
                 Assert.AreEqual(2, boostDropdown.SelectedIndex);
-                Assert.AreEqual(0, schedDropdown.SelectedIndex);
+                Assert.AreEqual(-1, schedDropdown.SelectedIndex);
+                Assert.Contains(LocalizationService.Get("Tuning_Mixed_Policies"), schedDropdown.StateText);
+                schedDropdown.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(5);
+                Assert.IsTrue(schedDropdown.CanReset);
+                ((Button)schedDropdown.FindName("BtnReset")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Assert.AreEqual(-1, schedDropdown.SelectedIndex);
                 Assert.IsFalse(pCoreFreq.CanReset);
                 Assert.IsFalse(pCoreEpp.CanReset);
                 Assert.IsEmpty(schemeStore.Writes);
+                var boostSwitch = (RectangularSwitch)window.FindName("SwitchApplyCpuBoost");
+                boostSwitch.IsChecked = true;
+                boostDropdown.SelectedIndex = 3;
+                Assert.IsTrue(boostDropdown.CanReset);
+                boostDropdown.SelectedIndex = 2;
+                Assert.IsFalse(boostDropdown.CanReset);
+                typeof(ModeSettingsWindow).GetMethod("StoreCpuBoost", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [vm]);
+                typeof(ModeSettingsWindow).GetMethod("RefreshBoostControl", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [vm]);
+                Assert.IsFalse(boostDropdown.CanReset, "Storing a draft must leave the displayed Windows baseline unmodified.");
+                vm.IsIntelEpoConflictDetected = false;
+                vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.ActiveUpToDate;
+                var epoBanner = (Border)window.FindName("IntelEpoConflictBanner");
+                var visibilityBinding = epoBanner.GetBindingExpression(UIElement.VisibilityProperty);
+                Assert.AreEqual(nameof(vm.ShowIntelEpoConflictWarning), visibilityBinding?.ParentBinding.Path.Path);
+                Assert.IsFalse(vm.ShowIntelEpoConflictWarning);
+                Assert.IsTrue(vm.CanRestoreIntelEpoOverride);
 
                 // Changing P-core freq to 4500 sets override and enables Reset; Reset returns to null (Unlimited).
                 pCoreFreq.Value = 4500;
                 Assert.IsTrue(pCoreFreq.CanReset);
-                Assert.AreEqual(LocalizationService.Get("Baseline_Override"), pCoreFreq.StateText);
+                Assert.Contains(LocalizationService.Get("Frequency_Unlimited"), pCoreFreq.StateText);
 
                 var resetBtn = (Button)pCoreFreq.FindName("BtnReset");
                 resetBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                Assert.AreEqual(0d, pCoreFreq.Value);
+                Assert.AreEqual(pCoreFreq.Maximum, pCoreFreq.Value);
                 Assert.AreEqual(LocalizationService.Get("Frequency_Unlimited"), pCoreFreq.ValueText);
                 Assert.IsFalse(pCoreFreq.CanReset);
             }

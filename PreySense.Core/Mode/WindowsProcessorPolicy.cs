@@ -267,7 +267,10 @@ public sealed record ProcessorPolicyControlBaseline(
     uint? WindowsBaselineAc,
     uint? WindowsBaselineDc,
     ProcessorPolicyBaselineSource BaselineSource,
-    IntelEpoControlReference? OemEpoReference = null);
+    IntelEpoControlReference? OemEpoReference = null)
+{
+    public int? HardwareMaximumMhz { get; init; }
+}
 
 public sealed record ProcessorPolicyBaselineInfo(
     Guid ActiveScheme,
@@ -281,7 +284,10 @@ public sealed record ProcessorPolicyBaselineInfo(
     ProcessorPolicyControlBaseline PCoreEpp,
     ProcessorPolicyControlBaseline ECoreEpp,
     ProcessorPolicyControlBaseline BoostMode,
-    ProcessorPolicyControlBaseline SchedulingPolicy);
+    ProcessorPolicyControlBaseline SchedulingPolicy)
+{
+    public ProcessorPolicyControlBaseline? ShortSchedulingPolicy { get; init; }
+}
 
 public sealed class ProcessorPolicySnapshot
 {
@@ -383,6 +389,7 @@ public static class WindowsProcessorPolicy
     internal static readonly Guid EppClass1 = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6864");
     internal static readonly Guid BoostMode = new("be337238-0d82-4146-a960-4f3749d470c7");
     internal static readonly Guid Scheduling = new("93b8b6dc-0698-4d1c-9ee4-0644e900c85d");
+    internal static readonly Guid ShortScheduling = new("bae08b81-2d5e-4688-ad6a-13243356654b");
     private static readonly IPowerSchemeStore DefaultStore = new PowrProfSchemeStore();
     private static readonly object Gate = new();
 
@@ -408,6 +415,7 @@ public static class WindowsProcessorPolicy
             Add(MaxFrequency, request.ECoreMaxFrequencyMhz, 10000, nameof(request.ECoreMaxFrequencyMhz));
             Add(Epp, request.ECoreEpp, 100, nameof(request.ECoreEpp));
             Add(Scheduling, request.SchedulingPolicy, 5, nameof(request.SchedulingPolicy));
+            Add(ShortScheduling, request.SchedulingPolicy, 5, nameof(request.SchedulingPolicy));
         }
 
         lock (Gate)
@@ -424,9 +432,16 @@ public static class WindowsProcessorPolicy
             if (store.TryGetActiveScheme(out Guid scheme))
             {
                 bool hasOverlay = TryGetEditableOverlayScheme(store, scheme, out Guid overlay);
+                bool schedulingSupported = !settings.ContainsKey(Scheduling) ||
+                    (store.TryReadAcDc(scheme, Scheduling, out _, out _) &&
+                     store.TryReadAcDc(scheme, ShortScheduling, out _, out _));
+                if (!schedulingSupported)
+                    operation.ReportReadFailure("Windows does not expose both long- and short-thread scheduling policies.");
 
                 foreach (var (setting, value) in settings)
                 {
+                    if (!schedulingSupported && (setting == Scheduling || setting == ShortScheduling))
+                        continue;
                     operation.ApplySetting(scheme, setting, value, optional: false);
                     if (hasOverlay)
                         operation.ApplySetting(overlay, setting, value, optional: true);
@@ -459,6 +474,17 @@ public static class WindowsProcessorPolicy
         {
             var operation = new Operation(store, snapshot ?? new());
             operation.RestoreUnrequested();
+            return operation.Finish(ref snapshot);
+        }
+    }
+
+    public static ProcessorPolicyApplyResult RestoreFrequencyAndEpp(IPowerSchemeStore? store, ref ProcessorPolicySnapshot? snapshot)
+    {
+        lock (Gate)
+        {
+            var operation = new Operation(store ?? DefaultStore, snapshot ?? new());
+            operation.RestoreUnrequested(only: setting =>
+                setting == MaxFrequency || setting == MaxFrequencyClass1 || setting == Epp || setting == EppClass1);
             return operation.Finish(ref snapshot);
         }
     }
@@ -535,7 +561,11 @@ public static class WindowsProcessorPolicy
                 Scheduling,
                 isSupported: topology.IsHybrid,
                 isZeroUnlimited: false,
-                oemEpoRef: null));
+                oemEpoRef: null))
+        {
+            ShortSchedulingPolicy = ReadControlBaseline(
+                ShortScheduling, isSupported: topology.IsHybrid, isZeroUnlimited: false, oemEpoRef: null)
+        };
 
         ProcessorPolicyControlBaseline ReadControlBaseline(
             Guid settingGuid,
@@ -664,6 +694,9 @@ public static class WindowsProcessorPolicy
             var previous = state.Entries.GetValueOrDefault(key);
             var ownedAc = previous.Ac?.Match(ac);
             var ownedDc = previous.Dc?.Match(dc);
+            bool isScheduling = setting == Scheduling || setting == ShortScheduling;
+            if (isScheduling)
+                _expectedPostRefreshTargets[key] = (requested, requested);
             if (ac == requested && dc == requested)
             {
                 Save(key, ownedAc, ownedDc);
@@ -678,11 +711,11 @@ public static class WindowsProcessorPolicy
                 CaptureApplied(ownedDc, dc, requested, actual?.Dc, wrote));
         }
 
-        public void RestoreUnrequested(IReadOnlyDictionary<Guid, uint>? requested = null)
+        public void RestoreUnrequested(IReadOnlyDictionary<Guid, uint>? requested = null, Predicate<Guid>? only = null)
         {
             foreach (var (key, previous) in state.Entries.ToArray())
             {
-                if (requested?.ContainsKey(key.Setting) == true)
+                if (requested?.ContainsKey(key.Setting) == true || only?.Invoke(key.Setting) == false)
                     continue;
                 if (!store.TryReadAcDc(key.Scheme, key.Setting, out uint ac, out uint dc))
                 {

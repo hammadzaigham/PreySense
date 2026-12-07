@@ -1868,8 +1868,8 @@
   <data name="Battery_Calibration_Never" xml:space="preserve">
     <value>从未</value>
   </data>
-  <data name="CPU_Frequency_And_Cores" xml:space="preserve">
-    <value>CPU 能效与调度</value>
+  <data name="CPU_Frequency_And_Scheduling" xml:space="preserve">
+    <value>CPU 频率与调度</value>
   </data>
   <data name="PCore_Max_Frequency" xml:space="preserve">
     <value>P-Core 最大频率</value>
@@ -1892,11 +1892,11 @@
   <data name="Core_Scheduling" xml:space="preserve">
     <value>核心调度</value>
   </data>
-  <data name="Long_Thread_Core_Preference" xml:space="preserve">
-    <value>长时线程偏好</value>
+  <data name="Core_Scheduling_Preference" xml:space="preserve">
+    <value>核心调度偏好</value>
   </data>
   <data name="Core_Scheduling_Long_Threads_Tooltip" xml:space="preserve">
-    <value>控制 Windows 如何在 P-Core 与 E-Core 之间调度长时运行线程。“未修改”将控制权保留给 Windows 或 Intel Thread Director；“自动”应用 Windows 默认异构策略。</value>
+    <value>适用于短时间和长时间运行的线程。自动会明确应用 Windows 自动调度。重置会恢复两项继承的策略。</value>
   </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>未修改</value>
@@ -1905,7 +1905,7 @@
     <value>不受限制</value>
   </data>
   <data name="Sched_Automatic" xml:space="preserve">
-    <value>自动（默认）</value>
+    <value>自动</value>
   </data>
   <data name="Sched_All_Processors" xml:space="preserve">
     <value>所有处理器</value>
@@ -1934,6 +1934,9 @@
   <data name="Intel_EPO_Apply_Override" xml:space="preserve">
     <value>应用 EPO 覆盖</value>
   </data>
+  <data name="Intel_EPO_Override_Active" xml:space="preserve">
+    <value>Intel EPO 处理器策略覆盖已启用。</value>
+  </data>
   <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
     <value>还原 OEM EPO</value>
   </data>
@@ -1957,5 +1960,26 @@
   </data>
   <data name="Intel_EPO_Dynamic_Range_Tooltip_0" xml:space="preserve">
     <value>由 Intel EPO 动态管理（OEM 范围：{0}）。</value>
+  </data>
+  <data name="Efficiency" xml:space="preserve">
+    <value>效率</value>
+  </data>
+  <data name="Intel_EPO_Ownership" xml:space="preserve">
+    <value>Intel EPO 覆盖</value>
+  </data>
+  <data name="Intel_EPO_Override_Off" xml:space="preserve">
+    <value>正在使用 OEM EPO 配置。</value>
+  </data>
+  <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
+    <value>允许 PreySense 管理频率限制和 EPP。其他 Intel Dynamic Tuning 策略继续运行。</value>
+  </data>
+  <data name="Intel_EPO_Updating" xml:space="preserve">
+    <value>正在更新 Intel EPO…</value>
+  </data>
+  <data name="Tuning_Default_0" xml:space="preserve">
+    <value>默认值：{0}</value>
+  </data>
+  <data name="Tuning_Mixed_Policies" xml:space="preserve">
+    <value>混合</value>
   </data>
 </root>

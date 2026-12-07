@@ -14,6 +14,24 @@ namespace PreySense.Frontend.Controls
             set => SetValue(InputAutomationIdProperty, value);
         }
 
+        public static readonly DependencyProperty MinimumLabelProperty = DependencyProperty.Register(
+            nameof(MinimumLabel), typeof(string), typeof(SettingSliderRow), new PropertyMetadata(string.Empty));
+
+        public string MinimumLabel
+        {
+            get => (string)GetValue(MinimumLabelProperty);
+            set => SetValue(MinimumLabelProperty, value);
+        }
+
+        public static readonly DependencyProperty MaximumLabelProperty = DependencyProperty.Register(
+            nameof(MaximumLabel), typeof(string), typeof(SettingSliderRow), new PropertyMetadata(string.Empty));
+
+        public string MaximumLabel
+        {
+            get => (string)GetValue(MaximumLabelProperty);
+            set => SetValue(MaximumLabelProperty, value);
+        }
+
         public static readonly DependencyProperty StateTextProperty = DependencyProperty.Register(
             nameof(StateText), typeof(string), typeof(SettingSliderRow), new PropertyMetadata(string.Empty));
 

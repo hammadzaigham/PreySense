@@ -232,7 +232,7 @@
                                     </StackPanel>
                                     <Separator x:Name="CpuProcessorPolicySeparator"/>
                                     <StackPanel x:Name="CpuProcessorPolicySection">
-                                        <controls:SettingSwitchRow x:Name="CpuProcessorPolicySwitch" Title="{loc:Translate CPU_Frequency_And_Cores}"
+                                        <controls:SettingSwitchRow x:Name="CpuProcessorPolicySwitch" Title="{loc:Translate CPU_Frequency_And_Scheduling}"
                                                                    Icon="{StaticResource Lucide.SlidersHorizontal}"
                                                                    ToggleButton.Checked="CpuProcessorPolicySwitch_Changed"
                                                                    ToggleButton.Unchecked="CpuProcessorPolicySwitch_Changed"
@@ -243,7 +243,6 @@
                                             <!-- P-Core Max Frequency (or CPU Max Frequency on non-hybrid) -->
                                             <controls:SettingSliderRow x:Name="RowPCoreMaxFrequency"
                                                                        Title="{loc:Translate PCore_Max_Frequency}"
-                                                                       Minimum="0" Maximum="6500"
                                                                        SmallChange="50" LargeChange="250" TickFrequency="50"
                                                                        IsSnapToTickEnabled="True" SliderSnapStep="100"
                                                                        StepIncrement="50" ShowStepper="True" Unit="MHz"
@@ -257,7 +256,6 @@
                                             <!-- E-Core Max Frequency (hybrid only) -->
                                             <controls:SettingSliderRow x:Name="RowECoreMaxFrequency"
                                                                        Title="{loc:Translate ECore_Max_Frequency}"
-                                                                       Minimum="0" Maximum="6500"
                                                                        SmallChange="50" LargeChange="250" TickFrequency="50"
                                                                        IsSnapToTickEnabled="True" SliderSnapStep="100"
                                                                        StepIncrement="50" ShowStepper="True" Unit="MHz"
@@ -271,11 +269,8 @@
                                             <!-- Core Scheduling (hybrid only; long-running threads) -->
                                             <StackPanel x:Name="SchedulingPanel">
                                                 <Separator Margin="0,6,0,6"/>
-                                                <TextBlock Text="{loc:Translate Core_Scheduling}"
-                                                           Style="{StaticResource OriginalSectionTitleStyle}"
-                                                           Margin="0,2,0,4"/>
                                                 <controls:SettingDropdownRow x:Name="DropdownSchedulingPolicy"
-                                                                             Title="{loc:Translate Long_Thread_Core_Preference}"
+                                                                             Title="{loc:Translate Core_Scheduling_Preference}"
                                                                              ToolTip="{loc:Translate Core_Scheduling_Long_Threads_Tooltip}"
                                                                              DropdownMinWidth="152"
                                                                              Margin="0"
@@ -286,7 +281,7 @@
                                             </StackPanel>
 
                                             <Border x:Name="IntelEpoConflictBanner"
-                                                    Visibility="Collapsed"
+                                                    Visibility="{Binding ShowIntelEpoConflictWarning, Converter={StaticResource BoolToVis}}"
                                                     Background="{DynamicResource WarningSurfaceBrush}"
                                                     CornerRadius="6"
                                                     Padding="10,7"
@@ -302,10 +297,6 @@
                                                                 Visibility="{Binding CanApplyIntelEpoOverride, Converter={StaticResource BoolToVis}}"
                                                                 Style="{StaticResource WindowFooterButtonStyle}"
                                                                 Margin="0,0,8,0"/>
-                                                        <Button Content="{loc:Translate Intel_EPO_Restore_OEM}"
-                                                                Command="{Binding RestoreIntelEpoOverrideCommand}"
-                                                                Visibility="{Binding CanRestoreIntelEpoOverride, Converter={StaticResource BoolToVis}}"
-                                                                Style="{StaticResource WindowFooterButtonStyle}"/>
                                                     </StackPanel>
                                                 </StackPanel>
                                             </Border>

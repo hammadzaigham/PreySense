@@ -1868,8 +1868,8 @@
   <data name="Battery_Calibration_Never" xml:space="preserve">
     <value>कभी नहीं</value>
   </data>
-  <data name="CPU_Frequency_And_Cores" xml:space="preserve">
-    <value>CPU दक्षता और शेड्यूलिंग</value>
+  <data name="CPU_Frequency_And_Scheduling" xml:space="preserve">
+    <value>CPU फ़्रीक्वेंसी और शेड्यूलिंग</value>
   </data>
   <data name="PCore_Max_Frequency" xml:space="preserve">
     <value>P-Core अधिकतम आवृत्ति</value>
@@ -1892,11 +1892,11 @@
   <data name="Core_Scheduling" xml:space="preserve">
     <value>कोर शेड्यूलिंग</value>
   </data>
-  <data name="Long_Thread_Core_Preference" xml:space="preserve">
-    <value>दीर्घकालिक थ्रेड प्राथमिकता</value>
+  <data name="Core_Scheduling_Preference" xml:space="preserve">
+    <value>कोर शेड्यूलिंग प्राथमिकता</value>
   </data>
   <data name="Core_Scheduling_Long_Threads_Tooltip" xml:space="preserve">
-    <value>यह नियंत्रित करता है कि Windows लंबे समय तक चलने वाले थ्रेड्स को P-Core और E-Core पर कैसे शेड्यूल करता है। अपरिवर्तित Windows या Intel Thread Director को नियंत्रण में रखता है; स्वचालित Windows की डिफ़ॉल्ट हेटेरोजेनस नीति लागू करता है।</value>
+    <value>छोटे और लंबे समय तक चलने वाले थ्रेड पर लागू होता है। स्वचालित से Windows की स्वचालित शेड्यूलिंग लागू होती है। रीसेट दोनों विरासत में मिली नीतियाँ लौटाता है।</value>
   </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>अपरिवर्तित</value>
@@ -1905,7 +1905,7 @@
     <value>असीमित</value>
   </data>
   <data name="Sched_Automatic" xml:space="preserve">
-    <value>स्वचालित (डिफ़ॉल्ट)</value>
+    <value>स्वचालित</value>
   </data>
   <data name="Sched_All_Processors" xml:space="preserve">
     <value>सभी प्रोसेसर</value>
@@ -1934,6 +1934,9 @@
   <data name="Intel_EPO_Apply_Override" xml:space="preserve">
     <value>EPO ओवरराइड लागू करें</value>
   </data>
+  <data name="Intel_EPO_Override_Active" xml:space="preserve">
+    <value>Intel EPO प्रोसेसर नीति का ओवरराइड सक्रिय है।</value>
+  </data>
   <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
     <value>OEM EPO पुनर्स्थापित करें</value>
   </data>
@@ -1957,5 +1960,26 @@
   </data>
   <data name="Intel_EPO_Dynamic_Range_Tooltip_0" xml:space="preserve">
     <value>Intel EPO द्वारा गतिशील रूप से प्रबंधित (OEM सीमा: {0})।</value>
+  </data>
+  <data name="Efficiency" xml:space="preserve">
+    <value>दक्षता</value>
+  </data>
+  <data name="Intel_EPO_Ownership" xml:space="preserve">
+    <value>Intel EPO ओवरराइड</value>
+  </data>
+  <data name="Intel_EPO_Override_Off" xml:space="preserve">
+    <value>निर्माता का EPO कॉन्फ़िगरेशन इस्तेमाल हो रहा है।</value>
+  </data>
+  <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
+    <value>PreySense को फ़्रीक्वेंसी सीमाएँ और EPP संभालने देता है। अन्य Intel Dynamic Tuning नीतियाँ सक्रिय रहती हैं।</value>
+  </data>
+  <data name="Intel_EPO_Updating" xml:space="preserve">
+    <value>Intel EPO अपडेट हो रहा है…</value>
+  </data>
+  <data name="Tuning_Default_0" xml:space="preserve">
+    <value>डिफ़ॉल्ट: {0}</value>
+  </data>
+  <data name="Tuning_Mixed_Policies" xml:space="preserve">
+    <value>मिश्रित</value>
   </data>
 </root>
