@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.ServiceProcess;
+using PreySense.Core.Configuration;
 using PreySense.Core.Services;
 using PreySense.Helpers;
 
@@ -161,6 +162,78 @@ public sealed class ProcessorPolicySnapshot
         internal OwnedValue? Match(uint current) =>
             current == Applied || current == PriorApplied ? new(Original, current) : null;
     }
+
+    public static ProcessorPolicySnapshotState? ToState(ProcessorPolicySnapshot? snapshot)
+    {
+        if (snapshot is null)
+            return null;
+
+        var entries = snapshot.Entries
+            .Where(kvp => kvp.Value.Ac is not null || kvp.Value.Dc is not null)
+            .OrderBy(kvp => kvp.Key.Scheme)
+            .ThenBy(kvp => kvp.Key.Setting)
+            .Select(kvp => new ProcessorPolicySnapshotEntryState
+            {
+                Scheme = kvp.Key.Scheme,
+                Setting = kvp.Key.Setting,
+                Ac = ToOwnedValueState(kvp.Value.Ac),
+                Dc = ToOwnedValueState(kvp.Value.Dc)
+            })
+            .ToList();
+
+        if (entries.Count == 0 && !snapshot.RefreshPending)
+            return null;
+
+        return new ProcessorPolicySnapshotState
+        {
+            Entries = entries,
+            RefreshPending = snapshot.RefreshPending
+        };
+    }
+
+    public static ProcessorPolicySnapshot? FromState(ProcessorPolicySnapshotState? state)
+    {
+        if (state is null)
+            return null;
+
+        var snapshot = new ProcessorPolicySnapshot
+        {
+            RefreshPending = state.RefreshPending
+        };
+
+        if (state.Entries is not null)
+        {
+            foreach (var entry in state.Entries)
+            {
+                if (entry is null || entry.Scheme == Guid.Empty || entry.Setting == Guid.Empty)
+                    continue;
+
+                var ac = FromOwnedValueState(entry.Ac);
+                var dc = FromOwnedValueState(entry.Dc);
+                if (ac is null && dc is null)
+                    continue;
+
+                snapshot.Entries[(entry.Scheme, entry.Setting)] = (ac, dc);
+            }
+        }
+
+        return snapshot.Entries.Count != 0 || snapshot.RefreshPending ? snapshot : null;
+    }
+
+    private static ProcessorPolicyOwnedValueState? ToOwnedValueState(OwnedValue? value) =>
+        value is { } owned
+            ? new ProcessorPolicyOwnedValueState
+            {
+                Original = owned.Original,
+                Applied = owned.Applied,
+                PriorApplied = owned.PriorApplied
+            }
+            : null;
+
+    private static OwnedValue? FromOwnedValueState(ProcessorPolicyOwnedValueState? state) =>
+        state is not null
+            ? new OwnedValue(state.Original, state.Applied, state.PriorApplied)
+            : null;
 }
 
 public sealed record ProcessorPolicyApplyResult(

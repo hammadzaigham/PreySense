@@ -22,6 +22,8 @@ namespace PreySense.Frontend.ViewModels
         private byte _pendingHardwareMode = 0xFF;
         private byte _lastAppliedHardwareMode = 0xFF;
         private bool _modeSwitchCooldownActive;
+        internal Task LastPowerSourceTransitionTask { get; private set; } = Task.CompletedTask;
+        internal Func<byte, PowerSourceKind, Task>? WindowsPowerPolicyApplier { get; set; }
         internal Action<byte, string>? ModeToastPresenter { get; set; }
 
         internal void NotifyConfirmedPowerMode(byte mode)
@@ -424,17 +426,22 @@ namespace PreySense.Frontend.ViewModels
             if (!await TryEnterModeSwitchGateAsync()) return false;
             try
             {
-                bool applied = await ApplyModeSwitchCoreAsync(mode, applyCustomLimits);
-                lock (_modeSwitchLock)
-                {
-                    if (applied)
-                        _lastAppliedHardwareMode = mode;
-                }
-                if (applied && waitForTransition)
-                    await Task.Delay(AcerOperatingModeTiming.TransitionDelay);
-                return applied;
+                return await ApplyModeSwitchUnderGateAsync(mode, applyCustomLimits, waitForTransition);
             }
             finally { ExitModeSwitchGate(); }
+        }
+
+        private async Task<bool> ApplyModeSwitchUnderGateAsync(byte mode, bool applyCustomLimits = true, bool waitForTransition = false)
+        {
+            bool applied = await ApplyModeSwitchCoreAsync(mode, applyCustomLimits);
+            lock (_modeSwitchLock)
+            {
+                if (applied)
+                    _lastAppliedHardwareMode = mode;
+            }
+            if (applied && waitForTransition)
+                await Task.Delay(AcerOperatingModeTiming.TransitionDelay);
+            return applied;
         }
 
         private void CancelPendingModeSwitch()
@@ -534,6 +541,8 @@ namespace PreySense.Frontend.ViewModels
                     if (IsModeAvailable(ActivePowerMode))
                     {
                         if (applyCpuBoost) await ApplyCpuBoostForModeAsync(ActivePowerMode);
+                        if (WindowsPowerPolicyApplier is not null)
+                            await ApplyWindowsPowerPolicyAsync(ActivePowerMode);
                         await ApplyCpuProcessorPolicyForModeAsync(ActivePowerMode);
                         await Task.Run(RestoreFanMode);
                     }
@@ -568,6 +577,8 @@ namespace PreySense.Frontend.ViewModels
             NotifyConfirmedPowerMode(mode);
             if (applyCpuBoost && !await ApplyCpuBoostForModeAsync(mode))
                 DiagnosticMessage = "Mode selected, but CPU boost failed.";
+            if (WindowsPowerPolicyApplier is not null)
+                await ApplyWindowsPowerPolicyAsync(mode);
             await ApplyCpuProcessorPolicyForModeAsync(mode);
             // OnPowerModeChanged skips RestoreFanMode while the mode-switch gate is held — load here.
             await Task.Run(RestoreFanMode).ConfigureAwait(true);
@@ -593,10 +604,13 @@ namespace PreySense.Frontend.ViewModels
                 await _dispatcher.InvokeAsync(UpdateUi);
         }
 
-        internal void ApplyPowerProfileForSource(PowerSourceKind source)
+        internal void ApplyPowerProfileForSource(PowerSourceKind source) =>
+            LastPowerSourceTransitionTask = ApplyPowerProfileForSourceAsync(source);
+
+        internal Task ApplyPowerProfileForSourceAsync(PowerSourceKind source)
         {
             if (source == PowerSourceKind.Unknown || _suppressPowerProfile || _isRestoringSession || _disposed)
-                return;
+                return Task.CompletedTask;
 
             byte requested = source == PowerSourceKind.Battery
                 ? ProfileManager.BatterySourceProfileModeOrDefault(BatteryPowerModeIndex)
@@ -604,56 +618,113 @@ namespace PreySense.Frontend.ViewModels
                     ? ProfileManager.SourceProfileMode(AcPowerModeIndex)
                     : (byte)0x01);
             byte mode = ProfileManager.ResolveFallbackMode(requested, SupportedPowerModes, source);
-            if (PeekPendingOrActiveMode() == mode &&
-                !(source == PowerSourceKind.Battery && _exclusiveGameSession?.IsActive == true))
-            {
-                _ = ApplyWindowsPowerPolicyAsync(mode);
-                _ = ApplyCpuProcessorPolicyForModeAsync(mode);
-                if (_exclusiveGameSession?.IsActive != true)
-                    _ = ReconcileGpuPowerCapForSourceAsync(source, mode);
-                return;
-            }
+            bool sameMode = PeekPendingOrActiveMode() == mode &&
+                !(source == PowerSourceKind.Battery && _exclusiveGameSession?.IsActive == true);
+            if (!sameMode)
+                CancelPendingModeSwitch();
 
-            CancelPendingModeSwitch();
-            _ = ApplySourceModeAsync(source, mode);
+            return ApplySourceModeAsync(source, mode, sameMode);
         }
 
-        private async Task ApplySourceModeAsync(PowerSourceKind source, byte mode)
+        private async Task ApplySourceModeAsync(PowerSourceKind source, byte mode, bool sameMode)
         {
             try
             {
-                if (_exclusiveGameSession is null) { await ApplyModeSwitchAsync(mode); return; }
-                await _exclusiveGameSession.ExecuteAsync(async () =>
+                if (_exclusiveGameSession is null)
                 {
-                    if (_disposed || source != _currentPowerSource) return false;
-                    if (_exclusiveGameSession.IsActive)
-                    {
-                        if (source != PowerSourceKind.Battery)
-                        {
-                            await ApplyWindowsPowerPolicyAsync(ActivePowerMode);
-                            await ApplyCpuProcessorPolicyForModeAsync(ActivePowerMode);
-                            return false;
-                        }
-                        bool restored = await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None);
-                        if (!restored && IsModeAvailable(ActivePowerMode))
-                            return false;
-                        // An incompatible AC-only mode must still yield to the battery profile.
-                        // The session keeps its restoration state if cleanup failed.
-                    }
-                    return source == _currentPowerSource && await ApplyModeSwitchAsync(mode);
-                });
+                    await ExecuteSourceTransitionAsync(source, mode, sameMode);
+                    return;
+                }
+
+                await _exclusiveGameSession.ExecuteAsync(() => ExecuteSourceTransitionAsync(source, mode, sameMode));
             }
             catch (Exception ex) { AppLogger.Error($"Power source transition failed: {ex.Message}"); }
         }
 
-        internal Task ApplyWindowsPowerPolicyAsync(byte mode) => _hw is ProductionHardwareService
-            ? Task.Run(() =>
+        private async Task<bool> ExecuteSourceTransitionAsync(PowerSourceKind source, byte mode, bool sameMode)
+        {
+            if (_disposed || source != _currentPowerSource)
+                return false;
+
+            if (_exclusiveGameSession?.IsActive == true)
             {
-                var source = _hw.GetPowerSource();
-                if (_hw.TryGetPowerMode(out byte current) && current == mode)
-                    PreySense.Core.Hardware.WindowsPowerModeService.ApplyForMode(mode, source);
-            })
-            : Task.CompletedTask;
+                if (source != PowerSourceKind.Battery)
+                {
+                    if (!await TryEnterModeSwitchGateAsync())
+                        return false;
+                    try
+                    {
+                        if (_disposed || source != _currentPowerSource)
+                            return false;
+                        await ApplyWindowsPowerPolicyAsync(ActivePowerMode);
+                        if (_disposed || source != _currentPowerSource)
+                            return false;
+                        await ApplyCpuProcessorPolicyForModeAsync(ActivePowerMode);
+                    }
+                    finally { ExitModeSwitchGate(); }
+                    return false;
+                }
+
+                bool restored = await RestoreGlobalTuningSnapshotAsync(endSession: true, CancellationToken.None);
+                if (!restored && IsModeAvailable(ActivePowerMode))
+                    return false;
+                // An incompatible AC-only mode must still yield to the battery profile.
+                // The session keeps its restoration state if cleanup failed.
+                sameMode = false;
+            }
+
+            if (!sameMode)
+                return source == _currentPowerSource && await ApplyModeSwitchAsync(mode);
+
+            if (!await TryEnterModeSwitchGateAsync())
+                return false;
+            try
+            {
+                if (_disposed || source != _currentPowerSource)
+                    return false;
+                if (ActivePowerMode != mode)
+                {
+                    CancelPendingModeSwitch();
+                    return await ApplyModeSwitchUnderGateAsync(mode);
+                }
+
+                await ApplyWindowsPowerPolicyAsync(mode);
+                if (_disposed || source != _currentPowerSource)
+                    return false;
+                await ApplyCpuProcessorPolicyForModeAsync(mode);
+            }
+            finally { ExitModeSwitchGate(); }
+
+            if (_disposed || source != _currentPowerSource)
+                return false;
+            if (_exclusiveGameSession?.IsActive != true)
+                await ReconcileGpuPowerCapForSourceAsync(source, mode);
+            return true;
+        }
+
+        internal Task ApplyWindowsPowerPolicyAsync(byte mode)
+        {
+            if (WindowsPowerPolicyApplier is { } applier)
+            {
+                var source = _currentPowerSource != PowerSourceKind.Unknown
+                    ? _currentPowerSource
+                    : _hw.GetPowerSource();
+                return Task.Run(async () =>
+                {
+                    if (_hw is not null && _hw.TryGetPowerMode(out byte current) && current == mode)
+                        await applier(mode, source).ConfigureAwait(false);
+                });
+            }
+
+            return _hw is ProductionHardwareService
+                ? Task.Run(() =>
+                {
+                    var source = _hw.GetPowerSource();
+                    if (_hw.TryGetPowerMode(out byte current) && current == mode)
+                        PreySense.Core.Hardware.WindowsPowerModeService.ApplyForMode(mode, source);
+                })
+                : Task.CompletedTask;
+        }
 
         private void RememberSourceProfile(byte mode)
         {

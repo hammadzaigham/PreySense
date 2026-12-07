@@ -1865,7 +1865,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Never</value>
   </data>
   <data name="CPU_Frequency_And_Cores" xml:space="preserve">
-    <value>CPU Frequency &amp; Cores</value>
+    <value>CPU Efficiency &amp; Scheduling</value>
   </data>
   <data name="PCore_Max_Frequency" xml:space="preserve">
     <value>P-Core Max Frequency</value>

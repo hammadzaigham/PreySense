@@ -1869,7 +1869,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>Hiç</value>
   </data>
   <data name="CPU_Frequency_And_Cores" xml:space="preserve">
-    <value>CPU Frekansı ve Çekirdekler</value>
+    <value>CPU Verimliliği ve Zamanlama</value>
   </data>
   <data name="PCore_Max_Frequency" xml:space="preserve">
     <value>P-Core Maksimum Frekansı</value>

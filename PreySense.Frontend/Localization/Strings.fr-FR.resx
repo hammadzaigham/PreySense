@@ -1869,7 +1869,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Jamais</value>
   </data>
   <data name="CPU_Frequency_And_Cores" xml:space="preserve">
-    <value>Fréquence et cœurs du CPU</value>
+    <value>Efficacité et planification du CPU</value>
   </data>
   <data name="PCore_Max_Frequency" xml:space="preserve">
     <value>Fréquence maximale des P-Core</value>

@@ -1869,7 +1869,7 @@
     <value>कभी नहीं</value>
   </data>
   <data name="CPU_Frequency_And_Cores" xml:space="preserve">
-    <value>CPU आवृत्ति और कोर</value>
+    <value>CPU दक्षता और शेड्यूलिंग</value>
   </data>
   <data name="PCore_Max_Frequency" xml:space="preserve">
     <value>P-Core अधिकतम आवृत्ति</value>

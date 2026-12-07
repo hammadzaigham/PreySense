@@ -2,8 +2,11 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
+using System.Threading.Tasks;
 using Microsoft.VisualStudio.TestTools.UnitTesting;
 using PreySense.Core.Configuration;
+using PreySense.Frontend.ViewModels;
 using PreySense.Helpers;
 using PreySense.Mode;
 
@@ -580,6 +583,388 @@ public class WindowsProcessorPolicyTests
 
         var ex = Assert.ThrowsExactly<ArgumentOutOfRangeException>(() => ConfigurationService.Validate(config));
         Assert.Contains(propertyName, ex.ParamName ?? string.Empty);
+    }
+
+    [TestMethod]
+    public async Task RestartLifecycle_ApplyOverrides_ReloadAndDisableApplyCpuProcessorPolicy_RestoresOriginalAcDcValues()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"preysense-procpol-restart-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string configPath = Path.Combine(tempDir, ConfigurationService.ConfigFileName);
+
+        try
+        {
+            var topology = HybridTwoClassTopology();
+            Guid overlay = AcerWmi.WindowsPowerOverlayPerformance;
+            var schemeStore = new FakePowerSchemeStore(BalancedScheme, overlay);
+            schemeStore.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4700, dc: 2900);
+            schemeStore.Seed(BalancedScheme, EppClass1Guid, ac: 33, dc: 70);
+            schemeStore.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
+            schemeStore.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
+            schemeStore.Seed(overlay, MaxFrequencyClass1Guid, ac: 4900, dc: 3100);
+
+            using (var store1 = new ConfigurationService(configPath))
+            {
+                store1.Update(cfg =>
+                {
+                    cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
+                    cfg.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 3700;
+                    cfg.Tuning.Turbo.CpuPCoreEpp = 15;
+                    cfg.Tuning.Turbo.CpuSchedulingPolicy = 2;
+                    cfg.Tuning.Turbo.CpuShortSchedulingPolicy = 4;
+                });
+
+                var vm1 = CreateProcessorPolicyViewModel(store1, schemeStore, topology);
+                Assert.IsTrue(await vm1.ApplyCpuProcessorPolicyForModeAsync(0x05));
+
+                Assert.AreEqual((3700u, 3700u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
+                Assert.AreEqual((15u, 15u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.AreEqual((2u, 2u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                Assert.AreEqual((4u, 4u), schemeStore.Get(BalancedScheme, ShortSchedulingGuid));
+                Assert.AreEqual((3700u, 3700u), schemeStore.Get(overlay, MaxFrequencyClass1Guid));
+                Assert.IsNotNull(store1.GetCurrent().Tuning.ProcessorPolicySnapshot);
+            }
+
+            // Simulate app restart with a fresh ConfigurationService and MainViewModel.
+            using (var store2 = new ConfigurationService(configPath))
+            {
+                Assert.IsNotNull(store2.GetCurrent().Tuning.ProcessorPolicySnapshot);
+
+                store2.Update(cfg => cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = false);
+
+                var vm2 = CreateProcessorPolicyViewModel(store2, schemeStore, topology);
+                Assert.IsTrue(await vm2.ApplyCpuProcessorPolicyForModeAsync(0x05));
+
+                Assert.AreEqual((4700u, 2900u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
+                Assert.AreEqual((33u, 70u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.AreEqual((5u, 5u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                Assert.AreEqual((5u, 5u), schemeStore.Get(BalancedScheme, ShortSchedulingGuid));
+                Assert.AreEqual((4900u, 3100u), schemeStore.Get(overlay, MaxFrequencyClass1Guid));
+                Assert.IsNull(store2.GetCurrent().Tuning.ProcessorPolicySnapshot);
+            }
+
+            using var store3 = new ConfigurationService(configPath);
+            Assert.IsNull(store3.GetCurrent().Tuning.ProcessorPolicySnapshot);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task RestartLifecycle_SwitchToModeWithoutOverridesOrDisableDraft_RestoresAndClearsSnapshot()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"preysense-procpol-switch-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string configPath = Path.Combine(tempDir, ConfigurationService.ConfigFileName);
+
+        try
+        {
+            var topology = HybridTwoClassTopology();
+            var schemeStore = new FakePowerSchemeStore(BalancedScheme);
+            schemeStore.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4800, dc: 3000);
+            schemeStore.Seed(BalancedScheme, EppClass1Guid, ac: 35, dc: 65);
+
+            // 1) Apply in Turbo, restart, then switch to Balanced (ApplyCpuProcessorPolicy == false).
+            using (var store1 = new ConfigurationService(configPath))
+            {
+                store1.Update(cfg =>
+                {
+                    cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
+                    cfg.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 3900;
+                    cfg.Tuning.Turbo.CpuPCoreEpp = 10;
+
+                    cfg.Tuning.Balanced.ApplyCpuProcessorPolicy = false;
+                    cfg.Tuning.Balanced.CpuPCoreEpp = 40;
+                });
+
+                var vm1 = CreateProcessorPolicyViewModel(store1, schemeStore, topology);
+                Assert.IsTrue(await vm1.ApplyCpuProcessorPolicyForModeAsync(0x05));
+                Assert.AreEqual((3900u, 3900u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
+                Assert.AreEqual((10u, 10u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+            }
+
+            using (var store2 = new ConfigurationService(configPath))
+            {
+                var vm2 = CreateProcessorPolicyViewModel(store2, schemeStore, topology);
+                Assert.IsTrue(await vm2.ApplyCpuProcessorPolicyForModeAsync(0x01));
+
+                Assert.AreEqual((4800u, 3000u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
+                Assert.AreEqual((35u, 65u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.IsNull(store2.GetCurrent().Tuning.ProcessorPolicySnapshot);
+            }
+
+            // 2) Re-apply via draft, restart, then disable via ApplyProcessorPolicyDraftAsync.
+            using (var store3 = new ConfigurationService(configPath))
+            {
+                var vm3 = CreateProcessorPolicyViewModel(store3, schemeStore, topology);
+                var applyDraft = new ModeTuningConfig
+                {
+                    ApplyCpuProcessorPolicy = true,
+                    CpuPCoreEpp = 20
+                };
+                Assert.IsTrue(await vm3.ApplyProcessorPolicyDraftAsync(applyDraft));
+                Assert.AreEqual((20u, 20u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.IsNotNull(store3.GetCurrent().Tuning.ProcessorPolicySnapshot);
+            }
+
+            using (var store4 = new ConfigurationService(configPath))
+            {
+                var vm4 = CreateProcessorPolicyViewModel(store4, schemeStore, topology);
+                var disabledDraft = new ModeTuningConfig
+                {
+                    ApplyCpuProcessorPolicy = false,
+                    CpuPCoreEpp = 20
+                };
+                Assert.IsTrue(await vm4.ApplyProcessorPolicyDraftAsync(disabledDraft));
+
+                Assert.AreEqual((35u, 65u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.IsNull(store4.GetCurrent().Tuning.ProcessorPolicySnapshot);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task RestartLifecycle_PreservesExternalModificationsMadeBeforeRestart()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"preysense-procpol-extbefore-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string configPath = Path.Combine(tempDir, ConfigurationService.ConfigFileName);
+
+        try
+        {
+            var topology = HybridTwoClassTopology();
+            var schemeStore = new FakePowerSchemeStore(BalancedScheme);
+            schemeStore.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4800, dc: 3200);
+            schemeStore.Seed(BalancedScheme, EppClass1Guid, ac: 30, dc: 60);
+            schemeStore.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
+
+            using (var store1 = new ConfigurationService(configPath))
+            {
+                store1.Update(cfg =>
+                {
+                    cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
+                    cfg.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 3600;
+                    cfg.Tuning.Turbo.CpuPCoreEpp = 15;
+                    cfg.Tuning.Turbo.CpuSchedulingPolicy = 2;
+                });
+
+                var vm1 = CreateProcessorPolicyViewModel(store1, schemeStore, topology);
+                Assert.IsTrue(await vm1.ApplyCpuProcessorPolicyForModeAsync(0x05));
+            }
+
+            // External tool modifies MaxFrequencyClass1 completely and EppClass1 AC before restart.
+            schemeStore.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 5100, dc: 2500);
+            schemeStore.Seed(BalancedScheme, EppClass1Guid, ac: 80, dc: 15);
+            schemeStore.ClearRecordedCalls();
+
+            using (var store2 = new ConfigurationService(configPath))
+            {
+                store2.Update(cfg => cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = false);
+
+                var vm2 = CreateProcessorPolicyViewModel(store2, schemeStore, topology);
+                Assert.IsTrue(await vm2.ApplyCpuProcessorPolicyForModeAsync(0x05));
+
+                Assert.IsFalse(schemeStore.Writes.Any(w => w.Setting == MaxFrequencyClass1Guid));
+                Assert.AreEqual((5100u, 2500u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
+                Assert.AreEqual((80u, 60u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.AreEqual((5u, 5u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                Assert.IsNull(store2.GetCurrent().Tuning.ProcessorPolicySnapshot);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task RestartLifecycle_PreservesExternalModificationsMadeAfterRestart()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"preysense-procpol-extafter-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string configPath = Path.Combine(tempDir, ConfigurationService.ConfigFileName);
+
+        try
+        {
+            var topology = HybridTwoClassTopology();
+            var schemeStore = new FakePowerSchemeStore(BalancedScheme);
+            schemeStore.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4800, dc: 3200);
+            schemeStore.Seed(BalancedScheme, EppClass1Guid, ac: 30, dc: 60);
+            schemeStore.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
+
+            using (var store1 = new ConfigurationService(configPath))
+            {
+                store1.Update(cfg =>
+                {
+                    cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
+                    cfg.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 3600;
+                    cfg.Tuning.Turbo.CpuPCoreEpp = 15;
+                    cfg.Tuning.Turbo.CpuSchedulingPolicy = 2;
+                });
+
+                var vm1 = CreateProcessorPolicyViewModel(store1, schemeStore, topology);
+                Assert.IsTrue(await vm1.ApplyCpuProcessorPolicyForModeAsync(0x05));
+            }
+
+            using (var store2 = new ConfigurationService(configPath))
+            {
+                var vm2 = CreateProcessorPolicyViewModel(store2, schemeStore, topology);
+
+                // External tool modifies MaxFrequencyClass1 AC and Scheduling completely after restart.
+                schemeStore.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 5000, dc: 3600);
+                schemeStore.Seed(BalancedScheme, SchedulingGuid, ac: 1, dc: 3);
+                schemeStore.ClearRecordedCalls();
+
+                Assert.IsTrue(await vm2.ApplyProcessorPolicyDraftAsync(new ModeTuningConfig
+                {
+                    ApplyCpuProcessorPolicy = false
+                }));
+
+                Assert.AreEqual((5000u, 3200u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
+                Assert.IsFalse(schemeStore.Writes.Any(w => w.Setting == SchedulingGuid));
+                Assert.AreEqual((1u, 3u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                Assert.AreEqual((30u, 60u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.IsNull(store2.GetCurrent().Tuning.ProcessorPolicySnapshot);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public async Task RestartLifecycle_UpdatingOverridesAcrossRestart_PreservesOriginalPrePreySenseBaseline()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"preysense-procpol-baseline-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string configPath = Path.Combine(tempDir, ConfigurationService.ConfigFileName);
+
+        try
+        {
+            var topology = HybridTwoClassTopology();
+            var schemeStore = new FakePowerSchemeStore(BalancedScheme);
+            schemeStore.Seed(BalancedScheme, EppClass1Guid, ac: 33, dc: 70);
+            schemeStore.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
+
+            using (var store1 = new ConfigurationService(configPath))
+            {
+                store1.Update(cfg =>
+                {
+                    cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
+                    cfg.Tuning.Turbo.CpuPCoreEpp = 15;
+                    cfg.Tuning.Turbo.CpuSchedulingPolicy = 2;
+
+                    cfg.Tuning.Quiet.ApplyCpuProcessorPolicy = true;
+                    cfg.Tuning.Quiet.CpuPCoreEpp = 55;
+                    cfg.Tuning.Quiet.CpuSchedulingPolicy = null;
+                });
+
+                var vm1 = CreateProcessorPolicyViewModel(store1, schemeStore, topology);
+                Assert.IsTrue(await vm1.ApplyCpuProcessorPolicyForModeAsync(0x05));
+                Assert.AreEqual((15u, 15u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.AreEqual((2u, 2u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+            }
+
+            // Restart and switch to Quiet (different EPP, Scheduling unmodified).
+            using (var store2 = new ConfigurationService(configPath))
+            {
+                var vm2 = CreateProcessorPolicyViewModel(store2, schemeStore, topology);
+                Assert.IsTrue(await vm2.ApplyCpuProcessorPolicyForModeAsync(0x00));
+
+                Assert.AreEqual((55u, 55u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.AreEqual((5u, 5u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                Assert.HasCount(1, store2.GetCurrent().Tuning.ProcessorPolicySnapshot!.Entries);
+            }
+
+            // Second restart and disable policy -> must restore original (33, 70), not 15 or 55.
+            using (var store3 = new ConfigurationService(configPath))
+            {
+                store3.Update(cfg => cfg.Tuning.Quiet.ApplyCpuProcessorPolicy = false);
+                var vm3 = CreateProcessorPolicyViewModel(store3, schemeStore, topology);
+                Assert.IsTrue(await vm3.ApplyCpuProcessorPolicyForModeAsync(0x00));
+
+                Assert.AreEqual((33u, 70u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.IsNull(store3.GetCurrent().Tuning.ProcessorPolicySnapshot);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [TestMethod]
+    public void ProcessorPolicySnapshotState_RoundTripsThroughConfigurationServiceAndClone()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"preysense-procpol-state-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string configPath = Path.Combine(tempDir, ConfigurationService.ConfigFileName);
+
+        try
+        {
+            var originalState = new ProcessorPolicySnapshotState
+            {
+                RefreshPending = true,
+                Entries =
+                [
+                    new ProcessorPolicySnapshotEntryState
+                    {
+                        Scheme = BalancedScheme,
+                        Setting = EppClass1Guid,
+                        Ac = new ProcessorPolicyOwnedValueState { Original = 33, Applied = 15, PriorApplied = 20 },
+                        Dc = new ProcessorPolicyOwnedValueState { Original = 70, Applied = 15 }
+                    }
+                ]
+            };
+
+            var cloned = originalState.Clone();
+            Assert.IsTrue(ProcessorPolicySnapshotState.AreEqual(originalState, cloned));
+            cloned.Entries[0].Ac!.Applied = 99;
+            Assert.IsFalse(ProcessorPolicySnapshotState.AreEqual(originalState, cloned));
+
+            using (var store1 = new ConfigurationService(configPath))
+            {
+                store1.Update(cfg => cfg.Tuning.ProcessorPolicySnapshot = originalState);
+            }
+
+            using var store2 = new ConfigurationService(configPath);
+            var reloaded = store2.GetCurrent().Tuning.ProcessorPolicySnapshot;
+            Assert.IsTrue(ProcessorPolicySnapshotState.AreEqual(originalState, reloaded));
+
+            var snapshot = ProcessorPolicySnapshot.FromState(reloaded);
+            Assert.IsNotNull(snapshot);
+            var roundTrippedState = ProcessorPolicySnapshot.ToState(snapshot);
+            Assert.IsTrue(ProcessorPolicySnapshotState.AreEqual(originalState, roundTrippedState));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private static MainViewModel CreateProcessorPolicyViewModel(
+        ConfigurationService configStore,
+        IPowerSchemeStore schemeStore,
+        CpuTopologyInfo topology)
+    {
+        var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
+        vm.TuningConfigurationStore = configStore;
+        vm.ProcessorSchemeStore = schemeStore;
+        vm.CpuTopologyOverride = topology;
+        return vm;
     }
 
     private sealed class FakePowerSchemeStore : IPowerSchemeStore

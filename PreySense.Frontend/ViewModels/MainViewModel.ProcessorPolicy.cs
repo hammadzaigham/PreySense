@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using PreySense.Core.Configuration;
@@ -26,7 +27,7 @@ public partial class MainViewModel
         null, 5, 0, 2, 1, 4, 3
     ];
 
-    private readonly object _processorPolicySync = new();
+    private object? _processorPolicySync;
     private ProcessorPolicySnapshot? _processorPolicySnapshot;
     private CpuTopologyInfo? _detectedCpuTopology;
 
@@ -83,7 +84,8 @@ public partial class MainViewModel
         if (ProcessorSchemeStore is null && _hw is not ProductionHardwareService)
             return true;
 
-        var tuning = (TuningConfigurationReader?.Invoke() ?? TuningStore.GetCurrent()).Tuning;
+        var configStore = ResolveProcessorPolicyConfigStore();
+        var tuning = (TuningConfigurationReader?.Invoke() ?? configStore?.GetCurrent() ?? TuningStore.GetCurrent()).Tuning;
         var profile = ProfileForMode(tuning, mode);
         return await ApplyProcessorPolicyRequestAsync(BuildProcessorPolicyRequest(profile));
     }
@@ -96,6 +98,32 @@ public partial class MainViewModel
         return ApplyProcessorPolicyRequestAsync(BuildProcessorPolicyRequest(draft));
     }
 
+    private ConfigurationService? ResolveProcessorPolicyConfigStore()
+    {
+        if (TuningConfigurationStore is not null)
+            return TuningConfigurationStore;
+        if (ProfileManager.ConfigurationStore is not null)
+            return ProfileManager.ConfigurationStore;
+        return TuningConfigurationReader is null ? ConfigurationService.Instance : null;
+    }
+
+    private ProcessorPolicySnapshotState? ReadProcessorPolicySnapshotState(ConfigurationService? configStore) =>
+        (configStore is not null
+            ? configStore.GetCurrent()
+            : TuningConfigurationReader?.Invoke())?.Tuning.ProcessorPolicySnapshot;
+
+    private void PersistProcessorPolicySnapshotState(ConfigurationService? configStore, ProcessorPolicySnapshotState? nextState)
+    {
+        if (configStore is not null)
+        {
+            configStore.Update(cfg => cfg.Tuning.ProcessorPolicySnapshot = nextState?.Clone());
+            return;
+        }
+
+        if (TuningConfigurationReader?.Invoke() is { } config)
+            config.Tuning.ProcessorPolicySnapshot = nextState?.Clone();
+    }
+
     private async Task<bool> ApplyProcessorPolicyRequestAsync(ProcessorPolicyRequest request)
     {
         var topology = CpuTopology;
@@ -105,11 +133,21 @@ public partial class MainViewModel
         {
             result = await Task.Run(() =>
             {
-                lock (_processorPolicySync)
+                lock (LazyInitializer.EnsureInitialized(ref _processorPolicySync))
                 {
-                    return store is null
+                    var configStore = ResolveProcessorPolicyConfigStore();
+                    var persistedState = ReadProcessorPolicySnapshotState(configStore);
+                    _processorPolicySnapshot ??= ProcessorPolicySnapshot.FromState(persistedState);
+
+                    var applyResult = store is null
                         ? WindowsProcessorPolicy.Apply(request, topology, ref _processorPolicySnapshot)
                         : WindowsProcessorPolicy.Apply(request, topology, store, ref _processorPolicySnapshot);
+
+                    var nextState = ProcessorPolicySnapshot.ToState(_processorPolicySnapshot);
+                    if (!ProcessorPolicySnapshotState.AreEqual(persistedState, nextState))
+                        PersistProcessorPolicySnapshotState(configStore, nextState);
+
+                    return applyResult;
                 }
             });
         }

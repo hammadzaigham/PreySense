@@ -1869,7 +1869,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Nunca</value>
   </data>
   <data name="CPU_Frequency_And_Cores" xml:space="preserve">
-    <value>Frecuencia y núcleos de CPU</value>
+    <value>Eficiencia y programación de CPU</value>
   </data>
   <data name="PCore_Max_Frequency" xml:space="preserve">
     <value>Frecuencia máxima de P-Core</value>

@@ -38,6 +38,11 @@ namespace PreySense.Core.Configuration
         [JsonPropertyOrder(16)]
         public int AdapterPowerPresetVersion { get; set; }
 
+        /// <summary>Persisted ownership snapshot of Windows processor policy values modified by PreySense.</summary>
+        [JsonPropertyOrder(17)]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ProcessorPolicySnapshotState? ProcessorPolicySnapshot { get; set; }
+
         /// <summary>
         /// True when all five modes have valid CPU factory limits. GPU ERM4 fields may be
         /// </summary>
@@ -84,6 +89,7 @@ namespace PreySense.Core.Configuration
             FactoryDefaults = FactoryDefaults?.ToDictionary(kvp => kvp.Key, kvp => kvp.Value?.Clone()!)!,
             AdapterPowerLimitWatts = AdapterPowerLimitWatts,
             AdapterPowerPresetVersion = AdapterPowerPresetVersion,
+            ProcessorPolicySnapshot = ProcessorPolicySnapshot?.Clone(),
             Quiet = Quiet?.Clone()!,
             Eco = Eco?.Clone()!,
             Balanced = Balanced?.Clone()!,
@@ -185,5 +191,59 @@ namespace PreySense.Core.Configuration
         public bool ApplyWindowsPowerMode { get; set; } = true;
 
         public int? GpuPowerCapWatts { get; set => field = value is >= 1 and < 5 ? 5 : value; }
+    }
+
+    public sealed class ProcessorPolicySnapshotState
+    {
+        public List<ProcessorPolicySnapshotEntryState> Entries { get; set; } = new();
+        public bool RefreshPending { get; set; }
+
+        public ProcessorPolicySnapshotState Clone() => new()
+        {
+            Entries = Entries?
+                .Where(e => e is not null)
+                .Select(e => e with
+                {
+                    Ac = e.Ac is null ? null : e.Ac with { },
+                    Dc = e.Dc is null ? null : e.Dc with { }
+                })
+                .ToList() ?? new(),
+            RefreshPending = RefreshPending
+        };
+
+        public static bool AreEqual(ProcessorPolicySnapshotState? left, ProcessorPolicySnapshotState? right)
+        {
+            if (ReferenceEquals(left, right))
+                return true;
+            if (left is null || right is null)
+                return false;
+            if (left.RefreshPending != right.RefreshPending)
+                return false;
+
+            var leftEntries = left.Entries ?? [];
+            var rightEntries = right.Entries ?? [];
+            return leftEntries.SequenceEqual(rightEntries);
+        }
+    }
+
+    public sealed record ProcessorPolicySnapshotEntryState
+    {
+        public Guid Scheme { get; set; }
+        public Guid Setting { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ProcessorPolicyOwnedValueState? Ac { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public ProcessorPolicyOwnedValueState? Dc { get; set; }
+    }
+
+    public sealed record ProcessorPolicyOwnedValueState
+    {
+        public uint Original { get; set; }
+        public uint Applied { get; set; }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public uint? PriorApplied { get; set; }
     }
 }
