@@ -43,9 +43,11 @@ Live 120-second testing (`task-445`, `task-470`) confirmed that on `Balanced` AC
 1. **`DriverData\Intel\DTT\configuration\epo.config` Override (Key 3 > Key 2):**
    - `Dptf.dll` (`ConfigurationFileManager`, `0x180100760`) loads `C:\Windows\System32\drivers\DriverData\Intel\DTT\configuration\epo.config` over the DriverStore copy, and checks only FNV-1a (no signature).
    - **Limitation:** `Dptf.dll` has no file watcher and ESIF Shell `ConfigReloadCommand` is disabled in `PRODUCTION` builds, so changes require restarting `ipfsvc`/`dptftcs` (unsuitable for dynamic Game Tuning) and elevated write access to `DriverData`.
-2. **`/features/epo_customization_disabled` DataVault Key:**
-   - Disables EPO PPM customizations globally, but requires elevated/SYSTEM ESIF `override.dv` mutation + `ipfsvc` restart.
-3. **Non-Balanced Windows Power Scheme Personality (Dynamic, Zero Service Restart):**
+2. **`/features/epo_customization_disabled` DataVault Key (Partial Only):**
+   - Binary RE (`EPO!0x1800d3800`) shows setting this key to `1` only disables `PolicyCustomizations` (`[rsi + 0x690]`); core EPO (`DynamicEfficiency`, `PpmSet`, `SocAssist`) continues executing normally.
+3. **`DriverData\Intel\DTT\configuration\dtt.config` Override (Cleanest Service-Restart Path):**
+   - `Dptf.dll` (`SupportedPolicyList::update`, `0x1801d0a70`) loads policies from ACPI `IDSP` (`GET_SUPPORTED_POLICIES`), falling back to `dtt.config` `/Configuration/DefaultPolicies` only when `IDSP` is empty (`0x1801d1180`). Removing EPO (`64BA264E-AEDE-E244-8796-95E7D0584890`) from a `DriverData` `dtt.config` override prevents `DptfPolicyEnergyPerformanceOptimizer.dll` from loading when `IDSP` is empty (while preserving `APO`, `Passive*`, `Active*`, `Critical`, `PowerBoss`, `PowerShare*`, `ITM*`), but requires `ipfsvc`/`dptftcs` restart.
+4. **Non-Balanced Windows Power Scheme Personality (Dynamic, Zero Service Restart):**
    - `ipf_uf.exe` (`EsifSetActionDelegatePpmParamValuesSettingWin`, `0x140122300`) **rejects** `SET_PPM_PARAM_VALUES` whenever the active scheme's personality is not `Balanced` (`"Power scheme personality is not Balanced. Unable to Set PPM param values."`), and Segment 9 (`0xC066`) defines **no** `PerformanceGameMode` (`SET_PPM_NON_BALANCED_VALUES`) entries.
    - Switching to a PreySense-managed non-Balanced scheme (e.g. cloned from `High performance` `8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c`) immediately stops EPO PPM overwrites dynamically without restarting `ipfsvc`/`dptftcs`, while preserving DTT thermal policies, Intel APO, and XTU.
    - **Trade-off:** Windows 11 Power Mode overlays (`Efficiency` / `Balanced` / `Best Performance`) only apply on `Balanced` schemes, so this should be an **optional, opt-in PreySense-managed CPU policy mode** rather than enabled globally by default before elevated qualification.
