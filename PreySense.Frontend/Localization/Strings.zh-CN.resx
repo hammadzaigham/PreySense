@@ -1608,9 +1608,6 @@
   <data name="Fan_Method_NativeEc" xml:space="preserve">
     <value>固件</value>
   </data>
-  <data name="Fan_Curve_Edit_Hint" xml:space="preserve">
-    <value>拖动控制点进行调整。按住 Shift 吸附至 5°C / 5%。双击添加，右键删除。</value>
-  </data>
   <data name="Native_Transition_Delay" xml:space="preserve">
     <value>切换延迟</value>
   </data>

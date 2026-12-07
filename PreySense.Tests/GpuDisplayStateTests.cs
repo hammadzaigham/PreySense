@@ -568,7 +568,8 @@ public class GpuDisplayStateTests
 
             Assert.IsTrue(vm.IsGpuAutoActive);
             Assert.AreEqual(GpuModeAvailability.Supported, vm.GpuCapabilities.Optimus.Availability);
-            Assert.AreEqual("48°C", vm.GpuTemperatureText);
+            Assert.AreEqual(PreySense.Core.Services.TemperatureDisplay.Current.Format(48), vm.GpuTemperatureText);
+            Assert.AreEqual(48, vm.GpuTemperatureC);
             Assert.AreEqual("1800 RPM", vm.GpuFanText);
         }
         finally

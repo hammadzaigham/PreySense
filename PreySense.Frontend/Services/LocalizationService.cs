@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Globalization;
 using PreySense.Core.Configuration;
-using PreySense.Core.Services;
 using PreySense.Frontend.Localization;
 
 namespace PreySense.Frontend.Services;
@@ -55,9 +54,7 @@ public sealed class LocalizationService : INotifyPropertyChanged
     {
         if (string.IsNullOrEmpty(key))
             return string.Empty;
-        string localized = Strings.Get(key);
-        return key == "Fan_Curve_Edit_Hint"
-            ? localized.Replace("5°C", TemperatureDisplay.Current.FormatDifference(5)) : localized;
+        return Strings.Get(key);
     }
 
     public static string Format(string key, params object?[] args)

@@ -103,6 +103,8 @@ public sealed record FansThermalDiagnosticsSection(
     PreySense.Mode.FanVariantSource CoolingVariantSource = PreySense.Mode.FanVariantSource.None)
 {
     public string? MacanLiveTable { get; init; }
+    public int? VerifiedCpuTemperatureC { get; init; }
+    public int? VerifiedGpuTemperatureC { get; init; }
 }
 
 public sealed record BatteryAcDiagnosticsSection(

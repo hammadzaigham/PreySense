@@ -42,11 +42,15 @@ public class MainWindowTelemetryTests
             });
             Assert.AreEqual(PreySense.Core.Services.TemperatureDisplay.Current.Format(67), vm.CpuTemperatureText);
             Assert.AreEqual("—", vm.GpuTemperatureText);
+            Assert.AreEqual(67, vm.CpuTemperatureC);
+            Assert.IsNull(vm.GpuTemperatureC);
             Assert.AreEqual("0 RPM", vm.CpuFanText);
             Assert.AreEqual("3500 RPM", vm.GpuFanText);
             vm.SetMainWindowTelemetryVisible(false);
             vm.ApplyMainWindowTelemetry(TelemetrySnapshot.Empty with { IsValid = true, CpuTemp = 99 });
             Assert.AreEqual("—", vm.CpuTemperatureText);
+            Assert.IsNull(vm.CpuTemperatureC);
+            Assert.IsNull(vm.GpuTemperatureC);
             vm.SetMainWindowTelemetryVisible(true);
             Assert.AreEqual("—", vm.GpuFanText);
         }

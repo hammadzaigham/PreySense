@@ -373,8 +373,8 @@ public partial class DiagnosticsWindow : Window
             FanAppliedGpuPercent = fanDiag.GpuRequestPercent,
             NativeFanTableActive = fanDiag.Backend == FanControlBackend.NativeFanTable,
             NativeFanTableSupported = fanDiag.NativeFanTableSupported,
-            CpuTemperatureC = TryParseTempC(vm.CpuTemperatureText),
-            GpuTemperatureC = TryParseTempC(vm.GpuTemperatureText),
+            CpuTemperatureC = vm.CpuTemperatureC,
+            GpuTemperatureC = vm.GpuTemperatureC,
             SupportedPerformanceModes = vm.SourceProfileNames.Count > 0
                 ? vm.SourceProfileNames
                 : ProfileManager.BuildProfileNames(vm.SupportedPowerModes),
@@ -476,8 +476,9 @@ public partial class DiagnosticsWindow : Window
                 fanRows.Add(new(L("Diag_NativeFanControl"), LocalStatus(fans.NativeFanControlStatus)));
             if (!string.IsNullOrWhiteSpace(fans.CoolBoostStatus))
                 fanRows.Add(new(LocalizationService.Get("Diag_Label_CoolBoost"), fans.CoolBoostStatus));
-            if (!string.IsNullOrWhiteSpace(fans.VerifiedTemperaturesSummary))
-                fanRows.Add(new(LocalizationService.Get("Diag_Label_VerifiedTemps"), fans.VerifiedTemperaturesSummary.Replace(" (EC CTMP)", "").Replace(" (EC GTMP)", "")));
+            string verifiedTemperatures = FormatVerifiedTemperatures(fans, TemperatureDisplay.Current);
+            if (verifiedTemperatures.Length > 0)
+                fanRows.Add(new(LocalizationService.Get("Diag_Label_VerifiedTemps"), verifiedTemperatures));
             FansThermalRowsList.ItemsSource = fanRows;
 
         }
@@ -687,11 +688,14 @@ public partial class DiagnosticsWindow : Window
 
     private static string FmtWh(int? mwh) => mwh is int m ? $"{m / 1000.0:F2} Wh" : Unavailable;
 
-    private static int? TryParseTempC(string? text)
+    internal static string FormatVerifiedTemperatures(FansThermalDiagnosticsSection fans, TemperatureDisplay display)
     {
-        if (string.IsNullOrWhiteSpace(text)) return null;
-        string digits = new(text.TakeWhile(c => char.IsDigit(c) || c == '-').ToArray());
-        return int.TryParse(digits, out int val) ? val : null;
+        var temperatures = new List<string>(2);
+        if (fans.VerifiedCpuTemperatureC is int cpu and > 0)
+            temperatures.Add($"CPU {display.Format(cpu)}");
+        if (fans.VerifiedGpuTemperatureC is int gpu and > 0)
+            temperatures.Add($"GPU {display.Format(gpu)}");
+        return string.Join(" / ", temperatures);
     }
 
     private static string FmtW(int? watts) => watts is int w ? $"{w} W" : Unavailable;

@@ -5,7 +5,7 @@ namespace PreySense.Tests;
 [TestClass]
 public class TemperatureDisplayTests
 {
-    [DataTestMethod]
+    [TestMethod]
     [DataRow("0", false)]
     [DataRow("1", true)]
     [DataRow("2", false)]
@@ -15,7 +15,7 @@ public class TemperatureDisplayTests
         Assert.AreEqual(fahrenheit, TemperatureDisplay.FromMeasurementSystem(preference).UseFahrenheit);
     }
 
-    [DataTestMethod]
+    [TestMethod]
     [DataRow(0, 32)]
     [DataRow(25, 77)]
     [DataRow(50, 122)]
@@ -36,6 +36,21 @@ public class TemperatureDisplayTests
         var display = new TemperatureDisplay(true);
         for (int celsius = 0; celsius <= 127; celsius++)
             Assert.AreEqual(celsius, display.ToWholeCelsius(Math.Round(display.ToDisplay(celsius))));
+    }
+
+    [TestMethod]
+    [DataRow(false, "CPU 65°C / GPU 48°C")]
+    [DataRow(true, "CPU 149°F / GPU 118°F")]
+    public void VerifiedDiagnosticsFormatRawCelsiusInSelectedUnit(bool fahrenheit, string expected)
+    {
+        var fans = new PreySense.Core.Diagnostics.FansThermalDiagnosticsSection
+        {
+            VerifiedCpuTemperatureC = 65,
+            VerifiedGpuTemperatureC = 48
+        };
+        var display = new TemperatureDisplay(fahrenheit);
+        Assert.AreEqual(expected, PreySense.Frontend.Views.DiagnosticsWindow.FormatVerifiedTemperatures(fans, display));
+        Assert.AreEqual(string.Empty, PreySense.Frontend.Views.DiagnosticsWindow.FormatVerifiedTemperatures(new(), display));
     }
 
     [TestMethod]

@@ -158,6 +158,7 @@ public class HardwareDiagnosticsTests
         {
             EcSnapshot = new(
                 ActiveFanStage: 4,
+                CpuTemperatureC: 65,
                 CpuFanRpm: 2530,
                 GpuFanRpm: 2410,
                 BatteryCellVoltagesMv: Array.Empty<int>(),
@@ -169,6 +170,8 @@ public class HardwareDiagnosticsTests
             BundledFanTable = table,
             LiveFanTable = table,
             FanAppliedCpuPercent = 10,
+            CpuTemperatureC = 80,
+            GpuTemperatureC = 48,
             NativeFanTableSupported = true,
             NativeFanTableActive = true,
             ConfiguredRgbBrightness = 37,
@@ -177,6 +180,9 @@ public class HardwareDiagnosticsTests
         });
         var fans = report.FansThermal!;
         Assert.AreEqual("Live EC XRAM", fans.LiveTableSourceStatus);
+        Assert.AreEqual(65, fans.VerifiedCpuTemperatureC);
+        Assert.AreEqual(48, fans.VerifiedGpuTemperatureC);
+        Assert.AreEqual("CPU 65 °C (EC CTMP) / GPU 48 °C", fans.VerifiedTemperaturesSummary);
         Assert.AreEqual("Enabled", fans.NativeFanControlStatus);
         Assert.AreEqual(2530, fans.CurrentCpuRpm);
         Assert.AreEqual(table.FactoryTargetRpm(4), fans.StageTargetCpuRpm);
