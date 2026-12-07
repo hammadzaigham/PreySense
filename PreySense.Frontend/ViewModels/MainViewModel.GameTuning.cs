@@ -97,11 +97,10 @@ public partial class MainViewModel
                 ?? (inheritMode ? modeProfile!.CpuPCoreMaxFrequencyMhz : null),
             ECoreMaxFrequencyMhz: (game.ApplyCpuProcessorPolicy ? game.CpuECoreMaxFrequencyMhz : null)
                 ?? (inheritMode ? modeProfile!.CpuECoreMaxFrequencyMhz : null),
-            PCoreEpp: inheritMode ? modeProfile!.CpuPCoreEpp : null,
-            ECoreEpp: inheritMode ? modeProfile!.CpuECoreEpp : null,
+            PCoreEpp: null,
+            ECoreEpp: null,
             BoostMode: modeBoost,
-            SchedulingPolicy: (game.ApplyCpuProcessorPolicy ? game.CpuSchedulingPolicy : null)
-                ?? (inheritMode ? modeProfile!.CpuSchedulingPolicy : null));
+            SchedulingPolicy: null);
     }
 
     private async Task<bool> ApplyGameProcessorPolicyAsync(GameTuningPlan plan, byte mode)

@@ -403,10 +403,10 @@ public partial class MainViewModel
                         ApplyEnabled: true,
                         PCoreMaxFrequencyMhz: targetPCoreMaxFreq ?? (inheritMode ? saved.CpuPCoreMaxFrequencyMhz : null),
                         ECoreMaxFrequencyMhz: targetECoreMaxFreq ?? (inheritMode ? saved.CpuECoreMaxFrequencyMhz : null),
-                        PCoreEpp: inheritMode ? saved.CpuPCoreEpp : null,
-                        ECoreEpp: inheritMode ? saved.CpuECoreEpp : null,
+                        PCoreEpp: null,
+                        ECoreEpp: null,
                         BoostMode: modeBoost,
-                        SchedulingPolicy: targetSchedulingPolicy ?? (inheritMode ? saved.CpuSchedulingPolicy : null));
+                        SchedulingPolicy: null);
                     if ((ProcessorSchemeStore is not null || _hw is ProductionHardwareService) &&
                         !await ApplyProcessorPolicyRequestAsync(policyRequest))
                     {

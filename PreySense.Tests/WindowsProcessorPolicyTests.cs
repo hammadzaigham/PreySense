@@ -677,8 +677,30 @@ public class WindowsProcessorPolicyTests
                 store1.Update(cfg =>
                 {
                     cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
-                    cfg.Tuning.Turbo.CpuSchedulingPolicy = 5;       // Automatic
+                    cfg.Tuning.Turbo.CpuSchedulingPolicy = 5;       // Legacy saved value; MainViewModel must not write it
+                    cfg.Tuning.ProcessorPolicySnapshot = new ProcessorPolicySnapshotState
+                    {
+                        Entries =
+                        [
+                            new ProcessorPolicySnapshotEntryState
+                            {
+                                Scheme = BalancedScheme,
+                                Setting = SchedulingGuid,
+                                Ac = new ProcessorPolicyOwnedValueState { Original = 2, Applied = 5 },
+                                Dc = new ProcessorPolicyOwnedValueState { Original = 4, Applied = 5 }
+                            },
+                            new ProcessorPolicySnapshotEntryState
+                            {
+                                Scheme = BalancedScheme,
+                                Setting = ShortSchedulingGuid,
+                                Ac = new ProcessorPolicyOwnedValueState { Original = 1, Applied = 5 },
+                                Dc = new ProcessorPolicyOwnedValueState { Original = 3, Applied = 5 }
+                            }
+                        ]
+                    };
                 });
+                schemeStore.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
+                schemeStore.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
 
                 string json = File.ReadAllText(configPath);
                 Assert.Contains("\"CpuSchedulingPolicy\": 5", json);
@@ -686,8 +708,9 @@ public class WindowsProcessorPolicyTests
                 var vm1 = CreateProcessorPolicyViewModel(store1, schemeStore, topology);
                 Assert.IsTrue(await vm1.ApplyCpuProcessorPolicyForModeAsync(0x05));
 
-                Assert.AreEqual((5u, 5u), schemeStore.Get(BalancedScheme, SchedulingGuid));
-                Assert.AreEqual((5u, 5u), schemeStore.Get(BalancedScheme, ShortSchedulingGuid));
+                Assert.AreEqual((2u, 4u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                Assert.AreEqual((1u, 3u), schemeStore.Get(BalancedScheme, ShortSchedulingGuid));
+                Assert.IsNull(store1.GetCurrent().Tuning.ProcessorPolicySnapshot);
             }
 
             using (var store2 = new ConfigurationService(configPath))
@@ -695,13 +718,13 @@ public class WindowsProcessorPolicyTests
                 var loaded = store2.GetCurrent().Tuning.Turbo;
                 Assert.AreEqual(5, loaded.CpuSchedulingPolicy);
 
-                store2.Update(cfg => cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = false);
+                schemeStore.ClearRecordedCalls();
                 var vm2 = CreateProcessorPolicyViewModel(store2, schemeStore, topology);
                 Assert.IsTrue(await vm2.ApplyCpuProcessorPolicyForModeAsync(0x05));
 
+                Assert.IsFalse(schemeStore.Writes.Any(w => w.Setting == SchedulingGuid || w.Setting == ShortSchedulingGuid));
                 Assert.AreEqual((2u, 4u), schemeStore.Get(BalancedScheme, SchedulingGuid));
                 Assert.AreEqual((1u, 3u), schemeStore.Get(BalancedScheme, ShortSchedulingGuid));
-                Assert.IsNull(store2.GetCurrent().Tuning.ProcessorPolicySnapshot);
             }
         }
         finally
@@ -805,9 +828,7 @@ public class WindowsProcessorPolicyTests
             Guid overlay = AcerWmi.WindowsPowerOverlayPerformance;
             var schemeStore = new FakePowerSchemeStore(BalancedScheme, overlay);
             schemeStore.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4700, dc: 2900);
-            schemeStore.Seed(BalancedScheme, EppClass1Guid, ac: 33, dc: 70);
-            schemeStore.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
-            schemeStore.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
+            schemeStore.Seed(BalancedScheme, MaxFrequencyGuid, ac: 3800, dc: 2400);
             schemeStore.Seed(overlay, MaxFrequencyClass1Guid, ac: 4900, dc: 3100);
 
             using (var store1 = new ConfigurationService(configPath))
@@ -816,17 +837,14 @@ public class WindowsProcessorPolicyTests
                 {
                     cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
                     cfg.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 3700;
-                    cfg.Tuning.Turbo.CpuPCoreEpp = 15;
-                    cfg.Tuning.Turbo.CpuSchedulingPolicy = 2;
+                    cfg.Tuning.Turbo.CpuECoreMaxFrequencyMhz = 2800;
                 });
 
                 var vm1 = CreateProcessorPolicyViewModel(store1, schemeStore, topology);
                 Assert.IsTrue(await vm1.ApplyCpuProcessorPolicyForModeAsync(0x05));
 
                 Assert.AreEqual((3700u, 3700u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
-                Assert.AreEqual((15u, 15u), schemeStore.Get(BalancedScheme, EppClass1Guid));
-                Assert.AreEqual((2u, 2u), schemeStore.Get(BalancedScheme, SchedulingGuid));
-                Assert.AreEqual((2u, 2u), schemeStore.Get(BalancedScheme, ShortSchedulingGuid));
+                Assert.AreEqual((2800u, 2800u), schemeStore.Get(BalancedScheme, MaxFrequencyGuid));
                 Assert.AreEqual((3700u, 3700u), schemeStore.Get(overlay, MaxFrequencyClass1Guid));
                 Assert.IsNotNull(store1.GetCurrent().Tuning.ProcessorPolicySnapshot);
             }
@@ -842,9 +860,7 @@ public class WindowsProcessorPolicyTests
                 Assert.IsTrue(await vm2.ApplyCpuProcessorPolicyForModeAsync(0x05));
 
                 Assert.AreEqual((4700u, 2900u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
-                Assert.AreEqual((33u, 70u), schemeStore.Get(BalancedScheme, EppClass1Guid));
-                Assert.AreEqual((5u, 5u), schemeStore.Get(BalancedScheme, SchedulingGuid));
-                Assert.AreEqual((5u, 5u), schemeStore.Get(BalancedScheme, ShortSchedulingGuid));
+                Assert.AreEqual((3800u, 2400u), schemeStore.Get(BalancedScheme, MaxFrequencyGuid));
                 Assert.AreEqual((4900u, 3100u), schemeStore.Get(overlay, MaxFrequencyClass1Guid));
                 Assert.IsNull(store2.GetCurrent().Tuning.ProcessorPolicySnapshot);
             }
@@ -871,7 +887,7 @@ public class WindowsProcessorPolicyTests
             var topology = HybridTwoClassTopology();
             var schemeStore = new FakePowerSchemeStore(BalancedScheme);
             schemeStore.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4800, dc: 3000);
-            schemeStore.Seed(BalancedScheme, EppClass1Guid, ac: 35, dc: 65);
+            schemeStore.Seed(BalancedScheme, MaxFrequencyGuid, ac: 3600, dc: 2400);
 
             // 1) Apply in Turbo, restart, then switch to Balanced (ApplyCpuProcessorPolicy == false).
             using (var store1 = new ConfigurationService(configPath))
@@ -880,16 +896,16 @@ public class WindowsProcessorPolicyTests
                 {
                     cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
                     cfg.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 3900;
-                    cfg.Tuning.Turbo.CpuPCoreEpp = 10;
+                    cfg.Tuning.Turbo.CpuECoreMaxFrequencyMhz = 2800;
 
                     cfg.Tuning.Balanced.ApplyCpuProcessorPolicy = false;
-                    cfg.Tuning.Balanced.CpuPCoreEpp = 40;
+                    cfg.Tuning.Balanced.CpuECoreMaxFrequencyMhz = 3200;
                 });
 
                 var vm1 = CreateProcessorPolicyViewModel(store1, schemeStore, topology);
                 Assert.IsTrue(await vm1.ApplyCpuProcessorPolicyForModeAsync(0x05));
                 Assert.AreEqual((3900u, 3900u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
-                Assert.AreEqual((10u, 10u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.AreEqual((2800u, 2800u), schemeStore.Get(BalancedScheme, MaxFrequencyGuid));
             }
 
             using (var store2 = new ConfigurationService(configPath))
@@ -898,7 +914,7 @@ public class WindowsProcessorPolicyTests
                 Assert.IsTrue(await vm2.ApplyCpuProcessorPolicyForModeAsync(0x01));
 
                 Assert.AreEqual((4800u, 3000u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
-                Assert.AreEqual((35u, 65u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.AreEqual((3600u, 2400u), schemeStore.Get(BalancedScheme, MaxFrequencyGuid));
                 Assert.IsNull(store2.GetCurrent().Tuning.ProcessorPolicySnapshot);
             }
 
@@ -909,10 +925,10 @@ public class WindowsProcessorPolicyTests
                 var applyDraft = new ModeTuningConfig
                 {
                     ApplyCpuProcessorPolicy = true,
-                    CpuPCoreEpp = 20
+                    CpuPCoreMaxFrequencyMhz = 4100
                 };
                 Assert.IsTrue(await vm3.ApplyProcessorPolicyDraftAsync(applyDraft));
-                Assert.AreEqual((20u, 20u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.AreEqual((4100u, 4100u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
                 Assert.IsNotNull(store3.GetCurrent().Tuning.ProcessorPolicySnapshot);
             }
 
@@ -922,11 +938,11 @@ public class WindowsProcessorPolicyTests
                 var disabledDraft = new ModeTuningConfig
                 {
                     ApplyCpuProcessorPolicy = false,
-                    CpuPCoreEpp = 20
+                    CpuPCoreMaxFrequencyMhz = 4100
                 };
                 Assert.IsTrue(await vm4.ApplyProcessorPolicyDraftAsync(disabledDraft));
 
-                Assert.AreEqual((35u, 65u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.AreEqual((4800u, 3000u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
                 Assert.IsNull(store4.GetCurrent().Tuning.ProcessorPolicySnapshot);
             }
         }
@@ -949,9 +965,7 @@ public class WindowsProcessorPolicyTests
             var topology = HybridTwoClassTopology();
             var schemeStore = new FakePowerSchemeStore(BalancedScheme);
             schemeStore.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4800, dc: 3200);
-            schemeStore.Seed(BalancedScheme, EppClass1Guid, ac: 30, dc: 60);
-            schemeStore.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
-            schemeStore.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
+            schemeStore.Seed(BalancedScheme, MaxFrequencyGuid, ac: 3600, dc: 2400);
 
             using (var store1 = new ConfigurationService(configPath))
             {
@@ -959,17 +973,16 @@ public class WindowsProcessorPolicyTests
                 {
                     cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
                     cfg.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 3600;
-                    cfg.Tuning.Turbo.CpuPCoreEpp = 15;
-                    cfg.Tuning.Turbo.CpuSchedulingPolicy = 2;
+                    cfg.Tuning.Turbo.CpuECoreMaxFrequencyMhz = 2800;
                 });
 
                 var vm1 = CreateProcessorPolicyViewModel(store1, schemeStore, topology);
                 Assert.IsTrue(await vm1.ApplyCpuProcessorPolicyForModeAsync(0x05));
             }
 
-            // External tool modifies MaxFrequencyClass1 completely and EppClass1 AC before restart.
+            // External tool modifies MaxFrequencyClass1 completely and MaxFrequencyGuid AC before restart.
             schemeStore.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 5100, dc: 2500);
-            schemeStore.Seed(BalancedScheme, EppClass1Guid, ac: 80, dc: 15);
+            schemeStore.Seed(BalancedScheme, MaxFrequencyGuid, ac: 4000, dc: 2800);
             schemeStore.ClearRecordedCalls();
 
             using (var store2 = new ConfigurationService(configPath))
@@ -981,8 +994,7 @@ public class WindowsProcessorPolicyTests
 
                 Assert.IsFalse(schemeStore.Writes.Any(w => w.Setting == MaxFrequencyClass1Guid));
                 Assert.AreEqual((5100u, 2500u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
-                Assert.AreEqual((80u, 60u), schemeStore.Get(BalancedScheme, EppClass1Guid));
-                Assert.AreEqual((5u, 5u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                Assert.AreEqual((4000u, 2400u), schemeStore.Get(BalancedScheme, MaxFrequencyGuid));
                 Assert.IsNull(store2.GetCurrent().Tuning.ProcessorPolicySnapshot);
             }
         }
@@ -1063,48 +1075,47 @@ public class WindowsProcessorPolicyTests
         {
             var topology = HybridTwoClassTopology();
             var schemeStore = new FakePowerSchemeStore(BalancedScheme);
-            schemeStore.Seed(BalancedScheme, EppClass1Guid, ac: 33, dc: 70);
-            schemeStore.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
-            schemeStore.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
+            schemeStore.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4700, dc: 3200);
+            schemeStore.Seed(BalancedScheme, MaxFrequencyGuid, ac: 3600, dc: 2400);
 
             using (var store1 = new ConfigurationService(configPath))
             {
                 store1.Update(cfg =>
                 {
                     cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
-                    cfg.Tuning.Turbo.CpuPCoreEpp = 15;
-                    cfg.Tuning.Turbo.CpuSchedulingPolicy = 2;
+                    cfg.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 4200;
+                    cfg.Tuning.Turbo.CpuECoreMaxFrequencyMhz = 3100;
 
                     cfg.Tuning.Quiet.ApplyCpuProcessorPolicy = true;
-                    cfg.Tuning.Quiet.CpuPCoreEpp = 55;
-                    cfg.Tuning.Quiet.CpuSchedulingPolicy = null;
+                    cfg.Tuning.Quiet.CpuPCoreMaxFrequencyMhz = 3300;
+                    cfg.Tuning.Quiet.CpuECoreMaxFrequencyMhz = null;
                 });
 
                 var vm1 = CreateProcessorPolicyViewModel(store1, schemeStore, topology);
                 Assert.IsTrue(await vm1.ApplyCpuProcessorPolicyForModeAsync(0x05));
-                Assert.AreEqual((15u, 15u), schemeStore.Get(BalancedScheme, EppClass1Guid));
-                Assert.AreEqual((2u, 2u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                Assert.AreEqual((4200u, 4200u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
+                Assert.AreEqual((3100u, 3100u), schemeStore.Get(BalancedScheme, MaxFrequencyGuid));
             }
 
-            // Restart and switch to Quiet (different EPP, Scheduling unmodified).
+            // Restart and switch to Quiet (different P-core cap, E-core unmodified).
             using (var store2 = new ConfigurationService(configPath))
             {
                 var vm2 = CreateProcessorPolicyViewModel(store2, schemeStore, topology);
                 Assert.IsTrue(await vm2.ApplyCpuProcessorPolicyForModeAsync(0x00));
 
-                Assert.AreEqual((55u, 55u), schemeStore.Get(BalancedScheme, EppClass1Guid));
-                Assert.AreEqual((5u, 5u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                Assert.AreEqual((3300u, 3300u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
+                Assert.AreEqual((3600u, 2400u), schemeStore.Get(BalancedScheme, MaxFrequencyGuid));
                 Assert.HasCount(1, store2.GetCurrent().Tuning.ProcessorPolicySnapshot!.Entries);
             }
 
-            // Second restart and disable policy -> must restore original (33, 70), not 15 or 55.
+            // Second restart and disable policy -> must restore original (4700, 3200), not 4200 or 3300.
             using (var store3 = new ConfigurationService(configPath))
             {
                 store3.Update(cfg => cfg.Tuning.Quiet.ApplyCpuProcessorPolicy = false);
                 var vm3 = CreateProcessorPolicyViewModel(store3, schemeStore, topology);
                 Assert.IsTrue(await vm3.ApplyCpuProcessorPolicyForModeAsync(0x00));
 
-                Assert.AreEqual((33u, 70u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.AreEqual((4700u, 3200u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
                 Assert.IsNull(store3.GetCurrent().Tuning.ProcessorPolicySnapshot);
             }
         }

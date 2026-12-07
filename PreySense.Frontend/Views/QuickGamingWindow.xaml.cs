@@ -51,7 +51,6 @@ public partial class QuickGamingWindow : Window
         _ = openGames;
         _artworkLoader = new GameCardArtworkLoader(_artworkService);
         InitializeComponent();
-        IntelEpoConflictBanner.DataContext = _viewModel;
         _isTuning = viewModel.TryGetQuickTuningSession(out _generation, out var profile) && profile is not null;
 
         if (_isTuning)
@@ -68,7 +67,6 @@ public partial class QuickGamingWindow : Window
             UpdateProfileControls();
             Pl1Row.WattsCommitted += CpuLimitsChanged;
             Pl2Row.WattsCommitted += CpuLimitsChanged;
-            DropdownSchedulingPolicy.ItemsSource = MainViewModel.SchedulingPolicyOptionKeys;
             if (_viewModel.ProcessorSchemeStore is not null)
                 _baseline = _viewModel.ReadProcessorPolicyBaseline();
             _viewModel.QuickTuningSessionChanged += SessionChanged;
@@ -730,7 +728,6 @@ public partial class QuickGamingWindow : Window
         bool isHybrid = _viewModel.IsHybridCpuTopology;
         UpdateProcessorPolicyTitles(isHybrid);
         RowECoreMaxFrequency.Visibility = VisibilityFor(isHybrid);
-        SchedulingPanel.Visibility = VisibilityFor(isHybrid);
 
         CpuProcessorPolicySwitch.IsChecked = state.ApplyCpuProcessorPolicy;
         var modeProfile = _viewModel.SavedTuningMode(MainViewModel.ModeByteToIndex(state.PowerMode));
@@ -747,7 +744,6 @@ public partial class QuickGamingWindow : Window
             modeProfile,
             modeProfile.CpuECoreMaxFrequencyMhz,
             state.CpuECoreMaxFrequencyMhz);
-        RefreshSchedulingRow(modeProfile, state.CpuSchedulingPolicy);
     }
 
     private void UpdateProcessorPolicyTitles(bool isHybrid)
@@ -766,20 +762,6 @@ public partial class QuickGamingWindow : Window
             control, modeProfile, modeValue, gameValue, 0,
             ProcessorPolicyDisplayHelper.FormatFrequencyMhz);
         ProcessorPolicyDisplayHelper.ApplyFrequencyDisplay(row, control, resolved);
-    }
-
-    private void RefreshSchedulingRow(
-        Core.Configuration.ModeTuningConfig modeProfile,
-        int? gameValue)
-    {
-        var resolved = ProcessorPolicyDisplayHelper.ResolveGameScheduling(
-            _baseline, modeProfile, gameValue);
-        DropdownSchedulingPolicy.SelectedIndex = resolved.SelectedIndex;
-        DropdownSchedulingPolicy.StateText = resolved.StateText;
-        DropdownSchedulingPolicy.IsOverridden = resolved.IsOverridden;
-        DropdownSchedulingPolicy.CanReset = resolved.CanReset;
-        DropdownSchedulingPolicy.ResetToolTip = LocalizationService.Get("Reset_To_Default");
-        DropdownSchedulingPolicy.ToolTip = resolved.ToolTip;
     }
 
     private async void CpuProcessorPolicySwitch_Changed(object sender, RoutedEventArgs e)
@@ -853,34 +835,6 @@ public partial class QuickGamingWindow : Window
             CpuProcessorPolicySwitch.IsChecked != true)
             return;
         await Apply(new(ApplyCpuProcessorPolicy: true, ClearCpuECoreMaxFrequencyMhz: true));
-    }
-
-    private async void SchedulingPolicyDropdown_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (_refreshing || _busy || _closed || !_isTuning ||
-            ProfileEnabledSwitch.IsChecked != true || CpuProcessorPolicySwitch.IsChecked != true)
-            return;
-
-        if (MainViewModel.DropdownIndexToSchedulingPolicy(DropdownSchedulingPolicy.ComboBox.SelectedIndex) is not int selected ||
-            _viewModel.GetQuickTuningState(_generation) is not { } state)
-            return;
-        var modeProfile = _viewModel.SavedTuningMode(MainViewModel.ModeByteToIndex(state.PowerMode));
-        var resolved = ProcessorPolicyDisplayHelper.ResolveGameScheduling(_baseline, modeProfile, state.CpuSchedulingPolicy);
-        int? requested = selected == resolved.InheritedValue ? null : selected;
-        if (requested == state.CpuSchedulingPolicy)
-            return;
-        await Apply(new(
-            ApplyCpuProcessorPolicy: true,
-            CpuSchedulingPolicy: requested,
-            ClearCpuSchedulingPolicy: !requested.HasValue));
-    }
-
-    private async void SchedulingPolicy_ResetRequested(object? sender, EventArgs e)
-    {
-        if (_refreshing || _busy || _closed || !_isTuning ||
-            ProfileEnabledSwitch.IsChecked != true || CpuProcessorPolicySwitch.IsChecked != true)
-            return;
-        await Apply(new(ApplyCpuProcessorPolicy: true, ClearCpuSchedulingPolicy: true));
     }
 
     private async void SaveProfile(object sender, RoutedEventArgs e) => await Apply(new(), save: true);

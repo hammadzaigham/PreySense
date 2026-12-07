@@ -37,7 +37,6 @@ public partial class GameConfigWindow : Window
         _draft = _originalProfile.Copy();
 
         InitializeComponent();
-        IntelEpoConflictBanner.DataContext = _viewModel;
         Closed += (_, _) =>
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
@@ -50,7 +49,6 @@ public partial class GameConfigWindow : Window
         RuntimeExecutablesList.ItemsSource = _runtimeExecutables;
         _runtimeExecutables.CollectionChanged += (_, _) => UpdateRuntimeExecutablesVisibility();
         PerfModeDropdown.ItemsSource = _viewModel.AvailableProfileNames;
-        DropdownSchedulingPolicy.ItemsSource = MainViewModel.SchedulingPolicyOptionKeys;
         LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
 
@@ -691,7 +689,6 @@ public partial class GameConfigWindow : Window
         bool isHybrid = _viewModel.IsHybridCpuTopology;
         UpdateProcessorPolicyTitles(isHybrid);
         RowECoreMaxFrequency.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
-        SchedulingPanel.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
 
         CpuProcessorPolicySwitch.IsChecked = _draft.ApplyCpuProcessorPolicy;
         var modeProfile = ResolveSelectedModeProfile();
@@ -707,7 +704,6 @@ public partial class GameConfigWindow : Window
             modeProfile,
             modeProfile.CpuECoreMaxFrequencyMhz,
             _draft.CpuECoreMaxFrequencyMhz);
-        RefreshSchedulingRow(modeProfile);
     }
 
     private void UpdateProcessorPolicyTitles(bool isHybrid)
@@ -730,27 +726,6 @@ public partial class GameConfigWindow : Window
                 control, modeProfile, modeValue, gameValue, 0,
                 ProcessorPolicyDisplayHelper.FormatFrequencyMhz);
             ProcessorPolicyDisplayHelper.ApplyFrequencyDisplay(row, control, resolved);
-        }
-        finally
-        {
-            _updatingControls = wasUpdating;
-        }
-    }
-
-    private void RefreshSchedulingRow(ModeTuningConfig modeProfile)
-    {
-        bool wasUpdating = _updatingControls;
-        _updatingControls = true;
-        try
-        {
-            var resolved = ProcessorPolicyDisplayHelper.ResolveGameScheduling(
-                _baseline, modeProfile, _draft.CpuSchedulingPolicy);
-            DropdownSchedulingPolicy.SelectedIndex = resolved.SelectedIndex;
-            DropdownSchedulingPolicy.StateText = resolved.StateText;
-            DropdownSchedulingPolicy.IsOverridden = resolved.IsOverridden;
-            DropdownSchedulingPolicy.CanReset = resolved.CanReset;
-            DropdownSchedulingPolicy.ResetToolTip = LocalizationService.Get("Reset_To_Default");
-            DropdownSchedulingPolicy.ToolTip = resolved.ToolTip;
         }
         finally
         {
@@ -823,24 +798,6 @@ public partial class GameConfigWindow : Window
         _draft.CpuECoreMaxFrequencyMhz = null;
         var modeProfile = ResolveSelectedModeProfile();
         RefreshFrequencyRow(RowECoreMaxFrequency, _baseline?.ECoreMaxFrequencyMhz, modeProfile, modeProfile.CpuECoreMaxFrequencyMhz, null);
-    }
-
-    private void SchedulingPolicyDropdown_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (_updatingControls) return;
-        if (MainViewModel.DropdownIndexToSchedulingPolicy(DropdownSchedulingPolicy.ComboBox.SelectedIndex) is not int selected)
-            return;
-        var modeProfile = ResolveSelectedModeProfile();
-        var resolved = ProcessorPolicyDisplayHelper.ResolveGameScheduling(_baseline, modeProfile, _draft.CpuSchedulingPolicy);
-        _draft.CpuSchedulingPolicy = selected == resolved.InheritedValue ? null : selected;
-        RefreshSchedulingRow(modeProfile);
-    }
-
-    private void SchedulingPolicy_ResetRequested(object? sender, EventArgs e)
-    {
-        if (_updatingControls) return;
-        _draft.CpuSchedulingPolicy = null;
-        RefreshSchedulingRow(ResolveSelectedModeProfile());
     }
 
     private void RemoveGame_Click(object sender, RoutedEventArgs e)

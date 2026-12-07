@@ -195,10 +195,10 @@ public partial class MainViewModel
             ApplyEnabled: applyEnabled,
             PCoreMaxFrequencyMhz: profile.ApplyCpuProcessorPolicy ? profile.CpuPCoreMaxFrequencyMhz : null,
             ECoreMaxFrequencyMhz: profile.ApplyCpuProcessorPolicy ? profile.CpuECoreMaxFrequencyMhz : null,
-            PCoreEpp: profile.ApplyCpuProcessorPolicy ? profile.CpuPCoreEpp : null,
-            ECoreEpp: profile.ApplyCpuProcessorPolicy ? profile.CpuECoreEpp : null,
+            PCoreEpp: null,
+            ECoreEpp: null,
             BoostMode: boost,
-            SchedulingPolicy: profile.ApplyCpuProcessorPolicy ? profile.CpuSchedulingPolicy : null);
+            SchedulingPolicy: null);
     }
 
     internal ProcessorPolicyBaselineInfo ReadProcessorPolicyBaseline()
@@ -206,14 +206,16 @@ public partial class MainViewModel
         var topology = CpuTopology;
         if (ProcessorSchemeStore is null && _hw is not ProductionHardwareService)
         {
-            return CreateFallbackProcessorPolicyBaseline(topology, GetIntelEpoOverrideService().GetStatus());
+            return CreateFallbackProcessorPolicyBaseline(
+                topology,
+                IntelEpoOverrideServiceOverride?.GetStatus() ?? IntelEpoOverrideStatus.NotAvailable);
         }
 
         var configStore = ResolveProcessorPolicyConfigStore();
         var persistedState = ReadProcessorPolicySnapshotState(configStore);
         var snapshot = _processorPolicySnapshot ?? ProcessorPolicySnapshot.FromState(persistedState);
         var store = ProcessorSchemeStore ?? new PowrProfSchemeStore();
-        var baseline = WindowsProcessorPolicy.ReadBaseline(topology, store, snapshot, GetIntelEpoOverrideService());
+        var baseline = WindowsProcessorPolicy.ReadBaseline(topology, store, snapshot, IntelEpoOverrideServiceOverride);
         if (_hw is not ProductionHardwareService || ProcessorSchemeStore is not null)
             return baseline;
 
@@ -342,7 +344,23 @@ public partial class MainViewModel
                     if (!ProcessorPolicySnapshotState.AreEqual(persistedState, nextState))
                         PersistProcessorPolicySnapshotState(configStore, nextState);
 
-                    var status = GetIntelEpoOverrideService().GetStatus();
+                    // Restore any pre-existing Intel EPO override left by an earlier build without interfering going forward.
+                    if (IntelEpoOverrideServiceOverride is null &&
+                        !string.IsNullOrEmpty(configStore?.GetCurrent().Tuning.IntelEpoOverride?.GeneratedOverrideSha256))
+                    {
+                        try
+                        {
+                            var restored = GetIntelEpoOverrideService().Restore();
+                            if (restored.Success)
+                                AppLogger.Log($"[IntelEpoOverride] Restored OEM configuration: {restored.Message}");
+                        }
+                        catch (Exception ex)
+                        {
+                            AppLogger.Log($"[IntelEpoOverride] Restore skipped: {ex.Message}");
+                        }
+                    }
+
+                    var status = IntelEpoOverrideServiceOverride?.GetStatus() ?? IntelEpoOverrideStatus.NotAvailable;
                     return (applyResult, status);
                 }
             });

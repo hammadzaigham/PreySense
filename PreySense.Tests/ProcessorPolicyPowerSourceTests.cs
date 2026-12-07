@@ -20,8 +20,8 @@ public class ProcessorPolicyPowerSourceTests
     private static readonly Guid BalancedScheme = new("381b4222-f694-41f0-9685-ff5bb260df2e");
     private static readonly Guid AcOverlay = new("ded574b5-45a0-4f42-8737-46345c09c238");
     private static readonly Guid BatteryOverlay = new("961cc777-2547-4f9d-8174-7d86181b8a7a");
-    private static readonly Guid EppClass1Guid = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6864");
-    private static readonly Guid EppClass0Guid = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6863");
+    private static readonly Guid MaxFreqClass1Guid = new("75b0ae3f-bce0-45a7-8c89-c9611c25e101");
+    private static readonly Guid MaxFreqClass0Guid = new("75b0ae3f-bce0-45a7-8c89-c9611c25e100");
 
     private static readonly MethodInfo TransitionMethod =
         typeof(MainViewModel).GetMethod("ApplyPowerSourceTransition", BindingFlags.NonPublic | BindingFlags.Instance)!;
@@ -61,9 +61,9 @@ public class ProcessorPolicyPowerSourceTests
         public RecordingPowerSchemeStore(Guid initialOverlay)
         {
             EffectiveOverlay = initialOverlay;
-            SeedOverlayAndBase(BalancedScheme, 50, 50);
-            SeedOverlayAndBase(AcOverlay, 25, 25);
-            SeedOverlayAndBase(BatteryOverlay, 75, 75);
+            SeedOverlayAndBase(BalancedScheme, 0, 0);
+            SeedOverlayAndBase(AcOverlay, 5000, 5000);
+            SeedOverlayAndBase(BatteryOverlay, 3600, 3600);
         }
 
         public Guid EffectiveOverlay { get; set; }
@@ -76,8 +76,8 @@ public class ProcessorPolicyPowerSourceTests
 
         private void SeedOverlayAndBase(Guid scheme, uint ac, uint dc)
         {
-            _values[(scheme, EppClass1Guid)] = (ac, dc);
-            _values[(scheme, EppClass0Guid)] = (ac, dc);
+            _values[(scheme, MaxFreqClass1Guid)] = (ac, dc);
+            _values[(scheme, MaxFreqClass0Guid)] = (ac, dc);
         }
 
         public void RecordEvent(string label)
@@ -208,8 +208,8 @@ public class ProcessorPolicyPowerSourceTests
         try
         {
             config.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
-            config.Tuning.Balanced.CpuPCoreEpp = 35;
-            config.Tuning.Balanced.CpuECoreEpp = 70;
+            config.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 4500;
+            config.Tuning.Balanced.CpuECoreMaxFrequencyMhz = 3200;
 
             vm.WindowsPowerPolicyApplier = async (mode, source) =>
             {
@@ -241,14 +241,14 @@ public class ProcessorPolicyPowerSourceTests
             Assert.IsGreaterThan(readOverlay, firstWrite);
             Assert.IsGreaterThan(firstWrite, applyBase);
 
-            Assert.IsTrue(store.Writes.Any(w => w.Scheme == BalancedScheme && w.Setting == EppClass1Guid && w.Ac == 35 && w.Dc == 35));
-            Assert.IsTrue(store.Writes.Any(w => w.Scheme == BatteryOverlay && w.Setting == EppClass1Guid && w.Ac == 35 && w.Dc == 35));
+            Assert.IsTrue(store.Writes.Any(w => w.Scheme == BalancedScheme && w.Setting == MaxFreqClass1Guid && w.Ac == 4500 && w.Dc == 4500));
+            Assert.IsTrue(store.Writes.Any(w => w.Scheme == BatteryOverlay && w.Setting == MaxFreqClass1Guid && w.Ac == 4500 && w.Dc == 4500));
             Assert.IsFalse(store.Writes.Any(w => w.Scheme == AcOverlay));
 
             // Transition back to AC and verify overlay updates to AC before processor policy writes.
             store.Events.Clear();
             store.Writes.Clear();
-            config.Tuning.Balanced.CpuPCoreEpp = 20;
+            config.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 4800;
 
             hw.PowerSource = PowerSourceKind.Ac;
             TriggerTransition(vm, PowerSourceKind.Ac);
@@ -264,7 +264,7 @@ public class ProcessorPolicyPowerSourceTests
             Assert.IsGreaterThan(acOverlayStart, acOverlayEnd);
             Assert.IsGreaterThan(acOverlayEnd, acReadOverlay);
             Assert.IsGreaterThan(acReadOverlay, acFirstWrite);
-            Assert.IsTrue(store.Writes.Any(w => w.Scheme == AcOverlay && w.Setting == EppClass1Guid && w.Ac == 20 && w.Dc == 20));
+            Assert.IsTrue(store.Writes.Any(w => w.Scheme == AcOverlay && w.Setting == MaxFreqClass1Guid && w.Ac == 4800 && w.Dc == 4800));
             Assert.IsFalse(store.Writes.Any(w => w.Scheme == BatteryOverlay));
         }
         finally
@@ -280,7 +280,7 @@ public class ProcessorPolicyPowerSourceTests
         try
         {
             config.Tuning.Eco.ApplyCpuProcessorPolicy = true;
-            config.Tuning.Eco.CpuPCoreEpp = 65;
+            config.Tuning.Eco.CpuPCoreMaxFrequencyMhz = 3500;
 
             vm.WindowsPowerPolicyApplier = async (mode, source) =>
             {
@@ -306,7 +306,7 @@ public class ProcessorPolicyPowerSourceTests
             int overlayStart = store.Events.IndexOf("overlay-start:6:Battery");
             int overlayEnd = store.Events.IndexOf("overlay-end:6:Battery");
             int readOverlay = store.Events.IndexOf("read-overlay:dc-overlay");
-            int writeOverlay = store.Events.IndexOf("write:dc-overlay:65");
+            int writeOverlay = store.Events.IndexOf("write:dc-overlay:3500");
 
             Assert.IsGreaterThanOrEqualTo(0, overlayStart);
             Assert.IsGreaterThan(overlayStart, overlayEnd);
@@ -326,7 +326,7 @@ public class ProcessorPolicyPowerSourceTests
         try
         {
             config.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
-            config.Tuning.Balanced.CpuPCoreEpp = 40;
+            config.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 4000;
 
             var switchEntered = new ManualResetEventSlim(false);
             var releaseSwitch = new ManualResetEventSlim(false);
@@ -396,7 +396,7 @@ public class ProcessorPolicyPowerSourceTests
         try
         {
             config.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
-            config.Tuning.Balanced.CpuPCoreEpp = 30;
+            config.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 4300;
 
             var batteryOverlayEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var releaseBatteryOverlay = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -436,12 +436,12 @@ public class ProcessorPolicyPowerSourceTests
             Assert.AreEqual(0, store.ConcurrentOverlapCount);
             Assert.IsFalse(store.Writes.Any(w => w.Scheme == BatteryOverlay),
                 "Stale Battery transition must not write processor policy after power source returned to AC.");
-            Assert.IsTrue(store.Writes.Any(w => w.Scheme == AcOverlay && w.Setting == EppClass1Guid && w.Ac == 30));
+            Assert.IsTrue(store.Writes.Any(w => w.Scheme == AcOverlay && w.Setting == MaxFreqClass1Guid && w.Ac == 4300));
 
             int batteryEnd = store.Events.IndexOf("overlay-end:1:Battery");
             int acStart = store.Events.IndexOf("overlay-start:1:Ac");
             int acEnd = store.Events.IndexOf("overlay-end:1:Ac");
-            int acWrite = store.Events.IndexOf("write:ac-overlay:30");
+            int acWrite = store.Events.IndexOf("write:ac-overlay:4300");
             Assert.IsGreaterThan(batteryEnd, acStart);
             Assert.IsGreaterThan(acStart, acEnd);
             Assert.IsGreaterThan(acEnd, acWrite);
@@ -461,11 +461,11 @@ public class ProcessorPolicyPowerSourceTests
         try
         {
             config.Tuning.Performance.ApplyCpuProcessorPolicy = true;
-            config.Tuning.Performance.CpuPCoreEpp = 15;
+            config.Tuning.Performance.CpuPCoreMaxFrequencyMhz = 4900;
             config.Tuning.Eco.ApplyCpuProcessorPolicy = true;
-            config.Tuning.Eco.CpuPCoreEpp = 80;
+            config.Tuning.Eco.CpuPCoreMaxFrequencyMhz = 3100;
             config.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
-            config.Tuning.Balanced.CpuPCoreEpp = 50;
+            config.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 4400;
 
             vm.DriverTuningExecutor = _ => new(true, "ok");
             vm.WindowsPowerPolicyApplier = async (mode, source) =>
@@ -500,7 +500,7 @@ public class ProcessorPolicyPowerSourceTests
             store.Events.Clear();
             store.Writes.Clear();
             store.EffectiveOverlay = BatteryOverlay;
-            config.Tuning.Performance.CpuPCoreEpp = 18;
+            config.Tuning.Performance.CpuPCoreMaxFrequencyMhz = 4700;
             hw.SetCalls.Clear();
             hw.PowerSource = PowerSourceKind.Ac;
             TriggerTransition(vm, PowerSourceKind.Ac);
@@ -514,7 +514,7 @@ public class ProcessorPolicyPowerSourceTests
             int acOverlayStart = store.Events.IndexOf("overlay-start:4:Ac");
             int acOverlayEnd = store.Events.IndexOf("overlay-end:4:Ac");
             int acRead = store.Events.IndexOf("read-overlay:ac-overlay");
-            int acWrite = store.Events.IndexOf("write:ac-overlay:18");
+            int acWrite = store.Events.IndexOf("write:ac-overlay:4700");
             Assert.IsGreaterThanOrEqualTo(0, acOverlayStart);
             Assert.IsGreaterThan(acOverlayStart, acOverlayEnd);
             Assert.IsGreaterThan(acOverlayEnd, acRead);
@@ -536,7 +536,7 @@ public class ProcessorPolicyPowerSourceTests
             int dcOverlayStart = store.Events.IndexOf("overlay-start:6:Battery");
             int dcOverlayEnd = store.Events.IndexOf("overlay-end:6:Battery");
             int dcRead = store.Events.FindIndex(dcOverlayEnd + 1, e => e == "read-overlay:dc-overlay");
-            int dcWrite = store.Events.IndexOf("write:dc-overlay:80");
+            int dcWrite = store.Events.IndexOf("write:dc-overlay:3100");
             Assert.IsGreaterThanOrEqualTo(0, dcOverlayStart);
             Assert.IsGreaterThan(dcOverlayStart, dcOverlayEnd);
             Assert.IsGreaterThan(dcOverlayEnd, dcRead);

@@ -255,8 +255,8 @@ public class GameProcessorPolicyTests
 
         Assert.IsTrue(await vm.ApplyCpuProcessorPolicyForModeAsync(0x01));
         Assert.AreEqual((4200u, 4200u), store.Get(BalancedScheme, MaxFreqClass1Guid));
-        Assert.AreEqual((45u, 45u), store.Get(BalancedScheme, EppClass1Guid));
         Assert.AreEqual((1u, 1u), store.Get(BalancedScheme, BoostModeGuid));
+        Assert.IsFalse(store.Writes.Any(w => w.Setting == EppClass1Guid || w.Setting == EppClass0Guid || w.Setting == SchedulingGuid || w.Setting == ShortSchedulingGuid));
 
         var game = new GameProfile
         {
@@ -275,10 +275,8 @@ public class GameProcessorPolicyTests
             Assert.AreEqual((byte)0x05, vm.ActivePowerMode);
             Assert.AreEqual((4700u, 4700u), store.Get(BalancedScheme, MaxFreqClass1Guid));
             Assert.AreEqual((3600u, 3600u), store.Get(BalancedScheme, MaxFreqClass0Guid));
-            Assert.AreEqual((25u, 25u), store.Get(BalancedScheme, EppClass1Guid));
-            Assert.AreEqual((60u, 60u), store.Get(BalancedScheme, EppClass0Guid));
             Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, BoostModeGuid));
-            Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, SchedulingGuid));
+            Assert.IsFalse(store.Writes.Any(w => w.Setting == EppClass1Guid || w.Setting == EppClass0Guid || w.Setting == SchedulingGuid || w.Setting == ShortSchedulingGuid));
         }
         finally
         {
@@ -312,12 +310,10 @@ public class GameProcessorPolicyTests
         Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(inheritGame, new GameLaunchContext(1234, null, inheritGame.ExecutablePath)));
         Assert.AreEqual((5000u, 5000u), store.Get(BalancedScheme, MaxFreqClass1Guid));
         Assert.AreEqual((3800u, 3800u), store.Get(BalancedScheme, MaxFreqClass0Guid));
-        Assert.AreEqual((20u, 20u), store.Get(BalancedScheme, EppClass1Guid));
-        Assert.AreEqual((65u, 65u), store.Get(BalancedScheme, EppClass0Guid));
-        Assert.AreEqual((0u, 0u), store.Get(BalancedScheme, SchedulingGuid));
+        Assert.IsFalse(store.Writes.Any(w => w.Setting == EppClass1Guid || w.Setting == EppClass0Guid || w.Setting == SchedulingGuid || w.Setting == ShortSchedulingGuid));
         Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
 
-        // Partial game override: set P-Core Max Frequency and Long-Running Scheduling, leave E-Core Max Frequency null.
+        // Partial game override: set P-Core Max Frequency, leave E-Core Max Frequency null.
         // Because Turbo has ApplyCpuProcessorPolicy = true, null fields inherit from Turbo instead of wiping Turbo's settings.
         var partialGame = new GameProfile
         {
@@ -335,8 +331,7 @@ public class GameProcessorPolicyTests
         {
             Assert.AreEqual((4600u, 4600u), store.Get(BalancedScheme, MaxFreqClass1Guid));
             Assert.AreEqual((3800u, 3800u), store.Get(BalancedScheme, MaxFreqClass0Guid));
-            Assert.AreEqual((20u, 20u), store.Get(BalancedScheme, EppClass1Guid));
-            Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, SchedulingGuid));
+            Assert.IsFalse(store.Writes.Any(w => w.Setting == EppClass1Guid || w.Setting == EppClass0Guid || w.Setting == SchedulingGuid || w.Setting == ShortSchedulingGuid));
         }
         finally
         {
@@ -351,7 +346,6 @@ public class GameProcessorPolicyTests
             Assert.AreEqual((4600u, 4600u), store.Get(BalancedScheme, MaxFreqClass1Guid));
             Assert.AreEqual((3200u, 2800u), store.Get(BalancedScheme, MaxFreqClass0Guid));
             Assert.AreEqual((55u, 80u), store.Get(BalancedScheme, EppClass0Guid));
-            Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, SchedulingGuid));
         }
         finally
         {
@@ -404,9 +398,9 @@ public class GameProcessorPolicyTests
         Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, null, game.ExecutablePath)));
         Assert.AreEqual((4800u, 4800u), store.Get(BalancedScheme, MaxFreqClass1Guid));
         Assert.AreEqual((4000u, 4000u), store.Get(BalancedScheme, MaxFreqClass0Guid));
-        Assert.AreEqual((20u, 20u), store.Get(BalancedScheme, EppClass1Guid));
-        Assert.AreEqual((60u, 60u), store.Get(BalancedScheme, EppClass0Guid));
-        Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, SchedulingGuid));
+        Assert.AreEqual((33u, 66u), store.Get(BalancedScheme, EppClass1Guid));
+        Assert.AreEqual((55u, 85u), store.Get(BalancedScheme, EppClass0Guid));
+        Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, SchedulingGuid));
 
         Assert.IsTrue(await vm.EndExclusiveGameSessionAsync(), vm.GameModeStatus);
         Assert.AreEqual((byte)0x01, vm.ActivePowerMode);
@@ -415,8 +409,8 @@ public class GameProcessorPolicyTests
         {
             Assert.AreEqual((4400u, 4400u), store.Get(BalancedScheme, MaxFreqClass1Guid));
             Assert.AreEqual((3500u, 3500u), store.Get(BalancedScheme, MaxFreqClass0Guid));
-            Assert.AreEqual((45u, 45u), store.Get(BalancedScheme, EppClass1Guid));
-            Assert.AreEqual((70u, 70u), store.Get(BalancedScheme, EppClass0Guid));
+            Assert.AreEqual((33u, 66u), store.Get(BalancedScheme, EppClass1Guid));
+            Assert.AreEqual((55u, 85u), store.Get(BalancedScheme, EppClass0Guid));
             Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, SchedulingGuid));
         }
         else
@@ -483,33 +477,37 @@ public class GameProcessorPolicyTests
             Assert.IsNull(unmodGame.CpuPCoreMaxFrequencyMhz);
 
             var (vm, config, store, _) = CreateSessionVm();
+            store.Seed(BalancedScheme, MaxFreqClass1Guid, ac: 4200, dc: 3000);
             store.Seed(BalancedScheme, SchedulingGuid, ac: 2, dc: 4);
             store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 2, dc: 4);
 
-            // 1) With Turbo policy disabled, Automatic (5) writes 5 while Unmodified (null) leaves Windows untouched.
+            // 1) With Turbo policy disabled, explicit 0 (Unlimited) writes 0 while Unmodified (null) leaves Windows untouched;
+            //    legacy CpuSchedulingPolicy is never written.
             config.Tuning.Turbo.ApplyCpuProcessorPolicy = false;
             Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(autoGame, new GameLaunchContext(1111, null, autoGame.ExecutablePath)));
-            Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, SchedulingGuid));
+            Assert.AreEqual((0u, 0u), store.Get(BalancedScheme, MaxFreqClass1Guid));
+            Assert.IsFalse(store.Writes.Any(w => w.Setting == SchedulingGuid || w.Setting == ShortSchedulingGuid));
             Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
-            Assert.AreEqual((2u, 4u), store.Get(BalancedScheme, SchedulingGuid));
+            Assert.AreEqual((4200u, 3000u), store.Get(BalancedScheme, MaxFreqClass1Guid));
 
             store.Writes.Clear();
             Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(unmodGame, new GameLaunchContext(2222, null, unmodGame.ExecutablePath)));
-            Assert.AreEqual((2u, 4u), store.Get(BalancedScheme, SchedulingGuid));
-            Assert.IsFalse(store.Writes.Any(w => w.Setting == SchedulingGuid));
+            Assert.AreEqual((4200u, 3000u), store.Get(BalancedScheme, MaxFreqClass1Guid));
+            Assert.IsFalse(store.Writes.Any(w => w.Setting == MaxFreqClass1Guid || w.Setting == SchedulingGuid));
             Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
 
-            // 2) With Turbo policy enabled (Scheduling = 2), Automatic (5) overrides Turbo while null inherits Turbo.
+            // 2) With Turbo policy enabled (P-core 4900 MHz), explicit 0 overrides Turbo while null inherits Turbo.
             config.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
-            config.Tuning.Turbo.CpuSchedulingPolicy = 2;
+            config.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 4900;
 
             Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(autoGame, new GameLaunchContext(3333, null, autoGame.ExecutablePath)));
-            Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, SchedulingGuid));
+            Assert.AreEqual((0u, 0u), store.Get(BalancedScheme, MaxFreqClass1Guid));
             Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
 
             Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(unmodGame, new GameLaunchContext(4444, null, unmodGame.ExecutablePath)));
-            Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, SchedulingGuid));
+            Assert.AreEqual((4900u, 4900u), store.Get(BalancedScheme, MaxFreqClass1Guid));
             Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
+            Assert.AreEqual((4200u, 3000u), store.Get(BalancedScheme, MaxFreqClass1Guid));
             Assert.AreEqual((2u, 4u), store.Get(BalancedScheme, SchedulingGuid));
         }
         finally
@@ -555,21 +553,20 @@ public class GameProcessorPolicyTests
     {
         var (vm, config, store, _) = CreateSessionVm();
         store.Seed(BalancedScheme, MaxFreqClass1Guid, ac: 4500, dc: 3500);
-        store.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
-        store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
+        store.Seed(BalancedScheme, MaxFreqClass0Guid, ac: 3200, dc: 2600);
         if (balancedHasProcessorPolicy)
         {
             config.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
             config.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 4400;
-            config.Tuning.Balanced.CpuSchedulingPolicy = 5;
+            config.Tuning.Balanced.CpuECoreMaxFrequencyMhz = 3100;
             Assert.IsTrue(await vm.ApplyCpuProcessorPolicyForModeAsync(0x01));
         }
 
-        // Simulate processor policy write failure on a later setting after MaxFreqClass1 was already written.
+        // Simulate processor policy write failure on E-core frequency after P-core frequency was already written.
         bool failGamePolicyWrite = true;
         store.WriteHandler = (scheme, setting, ac, dc, backing) =>
         {
-            if (failGamePolicyWrite && setting == SchedulingGuid && ac == 2)
+            if (failGamePolicyWrite && setting == MaxFreqClass0Guid && ac == 3600)
                 return false;
             backing[(scheme, setting)] = (ac, dc);
             return true;
@@ -580,7 +577,7 @@ public class GameProcessorPolicyTests
             PowerMode = 0x05,
             ApplyCpuProcessorPolicy = true,
             CpuPCoreMaxFrequencyMhz = 4900,
-            CpuSchedulingPolicy = 2
+            CpuECoreMaxFrequencyMhz = 3600
         };
 
         failGamePolicyWrite = true;
@@ -588,7 +585,7 @@ public class GameProcessorPolicyTests
         Assert.IsFalse(vm.IsExclusiveGameSessionActive);
         Assert.AreEqual((byte)0x01, vm.ActivePowerMode);
         Assert.AreEqual(balancedHasProcessorPolicy ? (4400u, 4400u) : (4500u, 3500u), store.Get(BalancedScheme, MaxFreqClass1Guid));
-        Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, SchedulingGuid));
+        Assert.AreEqual(balancedHasProcessorPolicy ? (3100u, 3100u) : (3200u, 2600u), store.Get(BalancedScheme, MaxFreqClass0Guid));
         if (!balancedHasProcessorPolicy)
             Assert.IsNull(config.Tuning.ProcessorPolicySnapshot);
     }
@@ -667,7 +664,7 @@ public class GameProcessorPolicyTests
                     {
                         cfg.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
                         cfg.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 4400;
-                        cfg.Tuning.Balanced.CpuSchedulingPolicy = 0;
+                        cfg.Tuning.Balanced.CpuECoreMaxFrequencyMhz = 3100;
                     });
                 }
 
@@ -681,12 +678,12 @@ public class GameProcessorPolicyTests
                     PowerMode = 0x05,
                     ApplyCpuProcessorPolicy = true,
                     CpuPCoreMaxFrequencyMhz = 4900,
-                    CpuSchedulingPolicy = 2
+                    CpuECoreMaxFrequencyMhz = 3600
                 };
 
                 Assert.IsTrue(await vm1.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, null, null)));
                 Assert.AreEqual((4900u, 4900u), schemeStore.Get(BalancedScheme, MaxFreqClass1Guid));
-                Assert.AreEqual((2u, 2u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                Assert.AreEqual((3600u, 3600u), schemeStore.Get(BalancedScheme, MaxFreqClass0Guid));
                 Assert.IsNotNull(store1.GetCurrent().Tuning.ProcessorPolicySnapshot);
                 // Simulate abrupt termination without calling EndExclusiveGameSessionAsync.
             }
@@ -700,13 +697,13 @@ public class GameProcessorPolicyTests
             if (balancedHasProcessorPolicy)
             {
                 Assert.AreEqual((4400u, 4400u), schemeStore.Get(BalancedScheme, MaxFreqClass1Guid));
-                Assert.AreEqual((0u, 0u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                Assert.AreEqual((3100u, 3100u), schemeStore.Get(BalancedScheme, MaxFreqClass0Guid));
                 Assert.IsNotNull(store2.GetCurrent().Tuning.ProcessorPolicySnapshot);
             }
             else
             {
                 Assert.AreEqual((4500u, 3500u), schemeStore.Get(BalancedScheme, MaxFreqClass1Guid));
-                Assert.AreEqual((5u, 5u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+                Assert.AreEqual((3200u, 2600u), schemeStore.Get(BalancedScheme, MaxFreqClass0Guid));
                 Assert.IsNull(store2.GetCurrent().Tuning.ProcessorPolicySnapshot);
             }
         }
@@ -892,18 +889,17 @@ public class GameProcessorPolicyTests
                 Assert.IsNull(window.FindName("CpuBoostDropdown"));
                 Assert.IsNull(window.FindName("RowPCoreEpp"));
                 Assert.IsNull(window.FindName("RowECoreEpp"));
+                Assert.IsNull(window.FindName("DropdownSchedulingPolicy"));
+                Assert.IsNull(window.FindName("IntelEpoConflictBanner"));
                 Assert.IsNull(window.FindName("DropdownShortSchedulingPolicy"));
 
                 var policySwitch = (SettingSwitchRow)window.FindName("CpuProcessorPolicySwitch");
                 var pCoreFreqRow = (SettingSliderRow)window.FindName("RowPCoreMaxFrequency");
                 var eCoreFreqRow = (SettingSliderRow)window.FindName("RowECoreMaxFrequency");
-                var schedulingPanel = (FrameworkElement)window.FindName("SchedulingPanel");
-                var schedDropdown = (SettingDropdownRow)window.FindName("DropdownSchedulingPolicy");
                 var perfModeDropdown = (SettingDropdownRow)window.FindName("PerfModeDropdown");
 
                 Assert.AreEqual(LocalizationService.Get("PCore_Max_Frequency"), pCoreFreqRow.Title);
                 Assert.AreEqual(Visibility.Visible, eCoreFreqRow.Visibility);
-                Assert.AreEqual(Visibility.Visible, schedulingPanel.Visibility);
                 Assert.AreNotEqual(true, policySwitch.IsChecked);
 
                 // Unconfigured game controls display inherited values from Turbo without storing overrides.
@@ -913,8 +909,6 @@ public class GameProcessorPolicyTests
                 Assert.IsFalse(pCoreFreqRow.CanReset);
                 Assert.AreEqual(3900d, eCoreFreqRow.Value);
                 Assert.AreEqual("3900 MHz", eCoreFreqRow.ValueText);
-                Assert.AreEqual(MainViewModel.SchedulingPolicyToDropdownIndex(2), schedDropdown.SelectedIndex);
-                Assert.AreEqual(string.Empty, schedDropdown.StateText);
 
                 // Saving unchanged writes zero overrides.
                 window.CommitControlsToDraft();
@@ -924,19 +918,12 @@ public class GameProcessorPolicyTests
                 Assert.IsNull(unchangedDraft.CpuECoreMaxFrequencyMhz);
                 Assert.IsNull(unchangedDraft.CpuSchedulingPolicy);
 
-                // Enable section, set P-core freq to 0 (must display "Unlimited", never "0 MHz"), and set Scheduling to Automatic (5).
+                // Enable section, set P-core freq to 0 (must display "Unlimited", never "0 MHz").
                 ((ToggleButton)policySwitch.FindName("InnerSwitch")).IsChecked = true;
                 pCoreFreqRow.Value = pCoreFreqRow.Maximum;
                 Assert.AreEqual(LocalizationService.Get("Frequency_Unlimited"), pCoreFreqRow.ValueText);
                 Assert.AreNotEqual("0 MHz", pCoreFreqRow.ValueText);
                 Assert.IsFalse(pCoreFreqRow.CanReset);
-
-                schedDropdown.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(5);
-                Assert.IsFalse(schedDropdown.CanReset);
-                schedDropdown.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(2);
-                Assert.IsNull(unchangedDraft.CpuSchedulingPolicy);
-                Assert.IsFalse(schedDropdown.CanReset);
-                schedDropdown.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(5);
 
                 // Changing Performance Mode to Balanced updates unconfigured E-core baseline to System Managed (3600 MHz),
                 // without overwriting explicit P-core override (0 = Unlimited)!
@@ -957,26 +944,22 @@ public class GameProcessorPolicyTests
                 Assert.IsTrue(saved.ApplyCpuProcessorPolicy);
                 Assert.AreEqual(4500, saved.CpuPCoreMaxFrequencyMhz);
                 Assert.AreEqual(3200, saved.CpuECoreMaxFrequencyMhz);
-                Assert.AreEqual(5, saved.CpuSchedulingPolicy);
 
-                // Non-hybrid topology uses Max_Frequency title, collapses E-core/Scheduling panels, and preserves saved hybrid values.
+                // Non-hybrid topology uses Max_Frequency title, collapses E-core panel, and preserves saved hybrid values.
                 vm.CpuTopologyOverride = SingleClassTopology();
                 var nonHybrid = new GameConfigWindow(vm, saved) { ShowActivated = false, ShowInTaskbar = false };
                 try
                 {
                     var nhPCore = (SettingSliderRow)nonHybrid.FindName("RowPCoreMaxFrequency");
                     var nhECore = (SettingSliderRow)nonHybrid.FindName("RowECoreMaxFrequency");
-                    var nhSchedPanel = (FrameworkElement)nonHybrid.FindName("SchedulingPanel");
                     Assert.AreEqual(LocalizationService.Get("Max_Frequency"), nhPCore.Title);
                     Assert.AreEqual(Visibility.Collapsed, nhECore.Visibility);
-                    Assert.AreEqual(Visibility.Collapsed, nhSchedPanel.Visibility);
                     nhPCore.Value = 4300;
                     nonHybrid.CommitControlsToDraft();
                     var nhDraft = (GameProfile)typeof(GameConfigWindow)
                         .GetField("_draft", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(nonHybrid)!;
                     Assert.AreEqual(4300, nhDraft.CpuPCoreMaxFrequencyMhz);
                     Assert.AreEqual(3200, nhDraft.CpuECoreMaxFrequencyMhz);
-                    Assert.AreEqual(5, nhDraft.CpuSchedulingPolicy);
                 }
                 finally
                 {
@@ -1065,11 +1048,12 @@ public class GameProcessorPolicyTests
                 Assert.IsNull(quickWindow.FindName("BoostRow"));
                 Assert.IsNull(quickWindow.FindName("RowPCoreEpp"));
                 Assert.IsNull(quickWindow.FindName("RowECoreEpp"));
+                Assert.IsNull(quickWindow.FindName("DropdownSchedulingPolicy"));
+                Assert.IsNull(quickWindow.FindName("IntelEpoConflictBanner"));
                 Assert.IsNull(quickWindow.FindName("DropdownShortSchedulingPolicy"));
 
                 var policySwitch = (SettingSwitchRow)quickWindow.FindName("CpuProcessorPolicySwitch");
                 var pCoreFreqRow = (SettingSliderRow)quickWindow.FindName("RowPCoreMaxFrequency");
-                var schedDropdown = (SettingDropdownRow)quickWindow.FindName("DropdownSchedulingPolicy");
                 var saveButton = (Button)quickWindow.FindName("Save");
 
                 Assert.AreNotEqual(true, policySwitch.IsChecked);
@@ -1092,23 +1076,11 @@ public class GameProcessorPolicyTests
                 ((ToggleButton)policySwitch.FindName("InnerSwitch")).IsChecked = true;
                 WaitNotBusy();
                 quickWindow.UpdateLayout();
-                Assert.AreEqual(MainViewModel.SchedulingPolicyToDropdownIndex(0), schedDropdown.SelectedIndex);
 
                 pCoreFreqRow.Value = 4700;
                 WaitNotBusy();
                 Assert.AreEqual((4700u, 4700u), schemeStore.Get(BalancedScheme, MaxFreqClass1Guid));
-                Assert.AreEqual((20u, 20u), schemeStore.Get(BalancedScheme, EppClass1Guid)); // Turbo EPP preserved!
-
-                Assert.HasCount(6, schedDropdown.ComboBox.Items);
-                schedDropdown.ComboBox.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(2);
-                WaitNotBusy();
-                Assert.AreEqual((2u, 2u), schemeStore.Get(BalancedScheme, SchedulingGuid));
-                schedDropdown.ComboBox.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(0);
-                WaitNotBusy();
-                Assert.AreEqual((0u, 0u), schemeStore.Get(BalancedScheme, SchedulingGuid));
-                Assert.IsFalse(schedDropdown.CanReset);
-                schedDropdown.ComboBox.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(2);
-                WaitNotBusy();
+                Assert.IsFalse(schemeStore.Writes.Any(w => w.Setting == EppClass1Guid || w.Setting == SchedulingGuid));
                 Assert.IsTrue(saveButton.IsEnabled);
 
                 WaitWithDispatcherPump((Task)applyMethod.Invoke(quickWindow, [new MainViewModel.QuickTuningChange(), true, null])!);
@@ -1117,7 +1089,6 @@ public class GameProcessorPolicyTests
                 Assert.IsTrue(saved.ApplyCpuProcessorPolicy);
                 Assert.AreEqual(4700, saved.CpuPCoreMaxFrequencyMhz);
                 Assert.IsNull(saved.CpuECoreMaxFrequencyMhz);
-                Assert.AreEqual(2, saved.CpuSchedulingPolicy);
             }
             finally
             {
@@ -1127,8 +1098,7 @@ public class GameProcessorPolicyTests
 
             Assert.AreEqual((byte)0x01, vm.ActivePowerMode);
             Assert.AreEqual((4400u, 4400u), schemeStore.Get(BalancedScheme, MaxFreqClass1Guid));
-            Assert.AreEqual((45u, 45u), schemeStore.Get(BalancedScheme, EppClass1Guid));
-            Assert.AreEqual((5u, 5u), schemeStore.Get(BalancedScheme, SchedulingGuid));
+            Assert.IsFalse(schemeStore.Writes.Any(w => w.Setting == EppClass1Guid || w.Setting == SchedulingGuid));
         }
         finally
         {
@@ -1176,6 +1146,10 @@ public class GameProcessorPolicyTests
             try
             {
                 Assert.IsNull(window.FindName("DropdownShortSchedulingPolicy"));
+                Assert.IsNull(window.FindName("DropdownSchedulingPolicy"));
+                Assert.IsNull(window.FindName("RowPCoreEpp"));
+                Assert.IsNull(window.FindName("RowECoreEpp"));
+                Assert.IsNull(window.FindName("IntelEpoConflictBanner"));
                 Assert.IsNull(window.FindName("CheckPCoreEppUnmodified"));
                 Assert.IsNull(window.FindName("CheckECoreEppUnmodified"));
 
@@ -1183,27 +1157,15 @@ public class GameProcessorPolicyTests
 
                 var pCoreFreq = (SettingSliderRow)window.FindName("RowPCoreMaxFrequency");
                 var eCoreFreq = (SettingSliderRow)window.FindName("RowECoreMaxFrequency");
-                var pCoreEpp = (SettingSliderRow)window.FindName("RowPCoreEpp");
-                var eCoreEpp = (SettingSliderRow)window.FindName("RowECoreEpp");
                 var boostDropdown = (SettingDropdownRow)window.FindName("DropdownCpuBoost");
-                var schedDropdown = (SettingDropdownRow)window.FindName("DropdownSchedulingPolicy");
 
                 // Unconfigured controls show resolved baseline numerically without creating overrides.
                 Assert.AreEqual(pCoreFreq.Maximum, pCoreFreq.Value);
                 Assert.AreEqual(LocalizationService.Get("Frequency_Unlimited"), pCoreFreq.ValueText);
                 Assert.AreEqual(3400d, eCoreFreq.Value);
                 Assert.AreEqual("3400 MHz", eCoreFreq.ValueText);
-                Assert.AreEqual(35d, pCoreEpp.Value);
-                Assert.AreEqual("35%", pCoreEpp.ValueText);
                 Assert.AreEqual(2, boostDropdown.SelectedIndex);
-                Assert.AreEqual(-1, schedDropdown.SelectedIndex);
-                Assert.Contains(LocalizationService.Get("Tuning_Mixed_Policies"), schedDropdown.StateText);
-                schedDropdown.SelectedIndex = MainViewModel.SchedulingPolicyToDropdownIndex(5);
-                Assert.IsFalse(schedDropdown.CanReset);
-                schedDropdown.SelectedIndex = -1;
-                Assert.AreEqual(-1, schedDropdown.SelectedIndex);
                 Assert.IsFalse(pCoreFreq.CanReset);
-                Assert.IsFalse(pCoreEpp.CanReset);
                 Assert.IsEmpty(schemeStore.Writes);
                 var boostSwitch = (RectangularSwitch)window.FindName("SwitchApplyCpuBoost");
                 boostSwitch.IsChecked = true;
@@ -1214,13 +1176,6 @@ public class GameProcessorPolicyTests
                 typeof(ModeSettingsWindow).GetMethod("StoreCpuBoost", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [vm]);
                 typeof(ModeSettingsWindow).GetMethod("RefreshBoostControl", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [vm]);
                 Assert.IsFalse(boostDropdown.CanReset, "Storing a draft must leave the displayed Windows baseline unmodified.");
-                vm.IsIntelEpoConflictDetected = false;
-                vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.ActiveUpToDate;
-                var epoBanner = (Border)window.FindName("IntelEpoConflictBanner");
-                var visibilityBinding = epoBanner.GetBindingExpression(UIElement.VisibilityProperty);
-                Assert.AreEqual(nameof(vm.ShowIntelEpoConflictWarning), visibilityBinding?.ParentBinding.Path.Path);
-                Assert.IsFalse(vm.ShowIntelEpoConflictWarning);
-                Assert.IsTrue(vm.CanRestoreIntelEpoOverride);
 
                 // Changing P-core freq to 4500 sets override while keeping individual Reset icon hidden (global Reset handles reset).
                 pCoreFreq.Value = 4500;
