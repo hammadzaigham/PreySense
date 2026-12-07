@@ -1,122 +1,313 @@
 <#
 .SYNOPSIS
-    Consolidated elevated A/B validation for selective Intel EPO bypass via a temporary
-    non-Balanced Windows power scheme personality (preserving ipfsvc/dptftcs/DTT thermal/APO/XTU).
+    Consolidated elevated A/B validation for Intel EPO DriverData overrides.
+
 .DESCRIPTION
-    Run from an elevated Administrator PowerShell prompt:
-      powershell -NoProfile -ExecutionPolicy Bypass -File .\tools\Test-SelectiveEpoDisable.ps1
-    Creates a temporary duplicate of High Performance (non-Balanced personality), applies
-    distinct P-core/E-core PROCFREQMAX (3600/2600 MHz) and PERFEPP (15/70%), monitors
-    readback + loaded CPU clocks + ipfsvc/dptftcs service health for HoldSeconds (default 120s),
-    then restores the original Balanced scheme and deletes the temporary scheme.
+    Compares three configurations on Balanced power scheme:
+      (A) Original OEM EPO (no DriverData overrides)
+      (B) Modified epo.config (FrequencyCap* and EnergyPerfPreference* stripped via intel_dtt_override.py --mode strip-epo-proc)
+      (C) Selectively disabled EPO (EPO GUID removed from dtt.config via intel_dtt_override.py --mode disable-epo)
+
+    Measures frequency/EPP persistence, Windows Power Mode overlay behavior,
+    core parking settings, idle & loaded CPU frequency/performance counters,
+    and Intel DTT/IPF service & policy state, then restores exact original state
+    in finally.
+
+    Requires an elevated (Administrator) PowerShell session to write to
+    C:\Windows\System32\drivers\DriverData\Intel\DTT\configuration and restart
+    dptftcs / ipfsvc.
 #>
+
+[CmdletBinding()]
 param(
-    [int]$HoldSeconds = 120
+    [switch]$StripOsMap,
+    [switch]$SkipPhaseC,
+    [string]$ReportPath
 )
 
-$ErrorActionPreference = 'Stop'
-$id = [Security.Principal.WindowsIdentity]::GetCurrent()
-if (-not (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    throw "Elevation required to create/activate temporary test power scheme and inspect DriverData."
+$ErrorActionPreference = "Stop"
+
+function Test-IsAdministrator {
+    $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $principal = [Security.Principal.WindowsPrincipal]::new($identity)
+    return $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+if (-not (Test-IsAdministrator)) {
+    Write-Error "This script must be run from an elevated Administrator PowerShell session (DriverData and Intel services require Admin)."
+    exit 1
+}
+
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+$OverrideScript = Join-Path $PSScriptRoot "intel_dtt_override.py"
+$DriverDataDir = "C:\Windows\System32\drivers\DriverData\Intel\DTT\configuration"
+$Timestamp = Get-Date -Format "yyyyMMdd-HHmmss"
+$ArtifactDir = Join-Path $RepoRoot ".artifacts\dev"
+if (-not (Test-Path $ArtifactDir)) {
+    New-Item -ItemType Directory -Path $ArtifactDir -Force | Out-Null
+}
+if (-not $ReportPath) {
+    $ReportPath = Join-Path $ArtifactDir "epo-ab-validation-$Timestamp.json"
+}
+
+$BackupDir = Join-Path $ArtifactDir "epo-ab-backup-$Timestamp"
+New-Item -ItemType Directory -Path $BackupDir -Force | Out-Null
+
+# P/Invoke for Windows Power Mode overlay
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 
-public static class SelectiveEpoTest {
-    [DllImport("powrprof.dll")] public static extern uint PowerGetActiveScheme(IntPtr r, out IntPtr p);
-    [DllImport("powrprof.dll")] public static extern uint PowerSetActiveScheme(IntPtr r, ref Guid g);
-    [DllImport("powrprof.dll")] public static extern uint PowerDuplicateScheme(IntPtr r, ref Guid src, out IntPtr dstPtr);
-    [DllImport("powrprof.dll")] public static extern uint PowerDeleteScheme(IntPtr r, ref Guid g);
-    [DllImport("powrprof.dll")] public static extern uint PowerReadACValueIndex(IntPtr r, ref Guid s, ref Guid sub, ref Guid set, out uint v);
-    [DllImport("powrprof.dll")] public static extern uint PowerReadDCValueIndex(IntPtr r, ref Guid s, ref Guid sub, ref Guid set, out uint v);
-    [DllImport("powrprof.dll")] public static extern uint PowerWriteACValueIndex(IntPtr r, ref Guid s, ref Guid sub, ref Guid set, uint v);
-    [DllImport("powrprof.dll")] public static extern uint PowerWriteDCValueIndex(IntPtr r, ref Guid s, ref Guid sub, ref Guid set, uint v);
-    [DllImport("kernel32.dll")] public static extern IntPtr LocalFree(IntPtr p);
+public static class NativePowerOverlay {
+    [DllImport("powrprof.dll", EntryPoint = "PowerGetEffectiveOverlayPolicy")]
+    public static extern uint PowerGetEffectiveOverlayPolicy(out Guid EffectiveOverlayPolicy);
 
-    public static Guid GetActive() {
-        IntPtr p;
-        uint rc = PowerGetActiveScheme(IntPtr.Zero, out p);
-        if (rc != 0) throw new InvalidOperationException("PowerGetActiveScheme failed: " + rc);
-        try { return Marshal.PtrToStructure<Guid>(p); } finally { LocalFree(p); }
-    }
-
-    public static Guid Duplicate(Guid src) {
-        IntPtr p;
-        uint rc = PowerDuplicateScheme(IntPtr.Zero, ref src, out p);
-        if (rc != 0) throw new InvalidOperationException("PowerDuplicateScheme failed: " + rc);
-        try { return Marshal.PtrToStructure<Guid>(p); } finally { LocalFree(p); }
-    }
+    [DllImport("powrprof.dll", EntryPoint = "PowerSetActiveOverlayScheme")]
+    public static extern uint PowerSetActiveOverlayScheme(Guid OverlaySchemeGuid);
 }
 "@
 
-$sub   = [Guid]"54533251-82be-4824-96c1-47b60b740d00"
-$f0    = [Guid]"75b0ae3f-bce0-45a7-8c89-c9611c25e100" # E-core max freq
-$f1    = [Guid]"75b0ae3f-bce0-45a7-8c89-c9611c25e101" # P-core max freq
-$epp0  = [Guid]"36687f9e-e3a5-4dbf-b1dc-15eb381c6863" # E-core EPP
-$epp1  = [Guid]"36687f9e-e3a5-4dbf-b1dc-15eb381c6864" # P-core EPP
-$hiPerf = [Guid]"8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c"
+$OverlayBalanced = [Guid]"00000000-0000-0000-0000-000000000000"
+$OverlayBestEfficiency = [Guid]"961cc777-2547-4f9d-8174-7d86181b8a7a"
+$OverlayBestPerformance = [Guid]"ded574b5-45a0-4f42-8737-46345c09c238"
 
-$origScheme = [SelectiveEpoTest]::GetActive()
-$tempScheme = [Guid]::Empty
+$SubProcessor = "54533251-82be-4824-96c1-47b60b740d00"
+$ProcFreqMax = "75b0ae3f-bce0-45a7-8c89-c9611c25e100"
+$ProcFreqMax1 = "75b0ae3f-bce0-45a7-8c89-c9611c25e101"
+$PerfEpp = "36687f9e-e3a5-4dbf-b1dc-15eb381c6863"
+$PerfEpp1 = "36687f9e-e3a5-4dbf-b1dc-15eb381c6864"
+$CpMinCores = "0cc5b647-c1df-4637-891a-dec35c318583"
+$CpMinCores1 = "0cc5b647-c1df-4637-891a-dec35c318584"
+$CpMaxCores = "ea062031-0e34-4ff1-9b6d-eb1059334028"
+$CpMaxCores1 = "ea062031-0e34-4ff1-9b6d-eb1059334029"
 
-function Read-Scheme($g) {
-    $res = @{}
-    foreach ($pair in @(@("F0",$f0), @("F1",$f1), @("Epp0",$epp0), @("Epp1",$epp1))) {
-        [uint32]$ac=0; [uint32]$dc=0
-        [void][SelectiveEpoTest]::PowerReadACValueIndex([IntPtr]::Zero, [ref]$g, [ref]$sub, [ref]$pair[1], [ref]$ac)
-        [void][SelectiveEpoTest]::PowerReadDCValueIndex([IntPtr]::Zero, [ref]$g, [ref]$sub, [ref]$pair[1], [ref]$dc)
-        $res[$pair[0]] = "$ac/$dc"
+function Get-PowerSettingAcValue([string]$SettingGuid) {
+    $output = & powercfg /qh SCHEME_CURRENT $SubProcessor $SettingGuid 2>&1 | Out-String
+    if ($output -match "Current AC Power Setting Index:\s*0x([0-9a-fA-F]+)") {
+        return [Convert]::ToInt32($Matches[1], 16)
     }
-    return $res
+    return $null
 }
 
-function Sample-Clock {
-    $c = Get-Counter '\Processor Information(_Total)\% Processor Performance','\Processor Information(_Total)\Processor Frequency' -ErrorAction SilentlyContinue
-    $perf = [math]::Round($c.CounterSamples[0].CookedValue, 1)
-    $freq = [math]::Round($c.CounterSamples[1].CookedValue, 0)
-    return "Perf=${perf}% Base=${freq}MHz Est=$([math]::Round($freq * $perf / 100, 0))MHz"
+function Set-PowerSettingAcValue([string]$SettingGuid, [int]$Value) {
+    & powercfg /setacvalueindex SCHEME_CURRENT $SubProcessor $SettingGuid $Value | Out-Null
+    & powercfg /setactive SCHEME_CURRENT | Out-Null
 }
 
-Write-Output "Original Active Scheme: $origScheme"
-Write-Output "Services before: ipfsvc=$((Get-Service ipfsvc).Status) dptftcs=$((Get-Service dptftcs).Status)"
-Write-Output "DriverData\Intel\DTT\configuration exists: $(Test-Path 'C:\Windows\System32\drivers\DriverData\Intel\DTT\configuration')"
+function Get-ProcessorSnapshot {
+    $effOverlay = [Guid]::Empty
+    [void][NativePowerOverlay]::PowerGetEffectiveOverlayPolicy([ref]$effOverlay)
+    return [ordered]@{
+        OverlayGuid   = $effOverlay.ToString()
+        PROCFREQMAX   = Get-PowerSettingAcValue $ProcFreqMax
+        PROCFREQMAX1  = Get-PowerSettingAcValue $ProcFreqMax1
+        PERFEPP       = Get-PowerSettingAcValue $PerfEpp
+        PERFEPP1      = Get-PowerSettingAcValue $PerfEpp1
+        CPMINCORES    = Get-PowerSettingAcValue $CpMinCores
+        CPMINCORES1   = Get-PowerSettingAcValue $CpMinCores1
+        CPMAXCORES    = Get-PowerSettingAcValue $CpMaxCores
+        CPMAXCORES1   = Get-PowerSettingAcValue $CpMaxCores1
+    }
+}
+
+function Restart-IntelDttServices {
+    $services = @("dptftcs", "ipfsvc")
+    foreach ($svc in $services) {
+        $s = Get-Service -Name $svc -ErrorAction SilentlyContinue
+        if ($s -and $s.Status -eq "Running") {
+            Stop-Service -Name $svc -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Start-Sleep -Seconds 2
+    foreach ($svc in @("ipfsvc", "dptftcs")) {
+        $s = Get-Service -Name $svc -ErrorAction SilentlyContinue
+        if ($s) {
+            Start-Service -Name $svc -ErrorAction SilentlyContinue
+            $s.WaitForStatus("Running", [TimeSpan]::FromSeconds(15))
+        }
+    }
+    Start-Sleep -Seconds 3
+}
+
+function Sample-IdleAndLoadedMetrics {
+    # 4s idle sample
+    $idleSamples = (Get-Counter -Counter @(
+        "\Processor Information(_Total)\% Processor Performance",
+        "\Processor Information(_Total)\Processor Frequency",
+        "\Processor Information(_Total)\% Processor Utility"
+    ) -SampleInterval 1 -MaxSamples 4 -ErrorAction SilentlyContinue).CounterSamples
+
+    $idlePerf = ($idleSamples | Where-Object { $_.Path -like "*% Processor Performance" } | Measure-Object -Property CookedValue -Average).Average
+    $idleFreq = ($idleSamples | Where-Object { $_.Path -like "*Processor Frequency" } | Measure-Object -Property CookedValue -Average).Average
+
+    # 3s lightweight single-thread CPU burst
+    $job = Start-Job -ScriptBlock {
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $x = 1.0001
+        while ($sw.Elapsed.TotalSeconds -lt 3.5) {
+            for ($i = 0; $i -lt 50000; $i++) { $x = [Math]::Sqrt($x * 1.000001 + 1.0) }
+        }
+    }
+    Start-Sleep -Milliseconds 500
+    $loadSamples = (Get-Counter -Counter @(
+        "\Processor Information(_Total)\% Processor Performance",
+        "\Processor Information(_Total)\Processor Frequency"
+    ) -SampleInterval 1 -MaxSamples 3 -ErrorAction SilentlyContinue).CounterSamples
+    Wait-Job $job | Out-Null
+    Remove-Job $job -Force | Out-Null
+
+    $loadPerf = ($loadSamples | Where-Object { $_.Path -like "*% Processor Performance" } | Measure-Object -Property CookedValue -Average).Average
+    $loadFreq = ($loadSamples | Where-Object { $_.Path -like "*Processor Frequency" } | Measure-Object -Property CookedValue -Average).Average
+
+    return [ordered]@{
+        IdleAvgPerfPct  = if ($idlePerf) { [Math]::Round($idlePerf, 1) } else { $null }
+        IdleAvgFreqMHz  = if ($idleFreq) { [Math]::Round($idleFreq, 1) } else { $null }
+        LoadAvgPerfPct  = if ($loadPerf) { [Math]::Round($loadPerf, 1) } else { $null }
+        LoadAvgFreqMHz  = if ($loadFreq) { [Math]::Round($loadFreq, 1) } else { $null }
+    }
+}
+
+function Invoke-PhaseValidation([string]$PhaseName) {
+    Write-Host "`n=== Phase: $PhaseName ===" -ForegroundColor Cyan
+
+    # 1. Start on Balanced overlay
+    [void][NativePowerOverlay]::PowerSetActiveOverlayScheme($OverlayBalanced)
+    Start-Sleep -Seconds 2
+    $baseline = Get-ProcessorSnapshot
+
+    # 2. Apply PreySense-style processor policy test values (3500 MHz cap, EPP 10)
+    Set-PowerSettingAcValue $ProcFreqMax 3500
+    Set-PowerSettingAcValue $ProcFreqMax1 3500
+    Set-PowerSettingAcValue $PerfEpp 10
+    Set-PowerSettingAcValue $PerfEpp1 10
+    Start-Sleep -Seconds 5
+    $afterWriteWait = Get-ProcessorSnapshot
+
+    # 3. Trigger Windows Power Mode overlay change (Best Power Efficiency -> Best Performance -> Balanced)
+    [void][NativePowerOverlay]::PowerSetActiveOverlayScheme($OverlayBestEfficiency)
+    Start-Sleep -Seconds 3
+    $afterEfficiencyOverlay = Get-ProcessorSnapshot
+
+    [void][NativePowerOverlay]::PowerSetActiveOverlayScheme($OverlayBestPerformance)
+    Start-Sleep -Seconds 3
+    $afterPerfOverlay = Get-ProcessorSnapshot
+
+    [void][NativePowerOverlay]::PowerSetActiveOverlayScheme($OverlayBalanced)
+    Start-Sleep -Seconds 3
+    $afterBalancedReturn = Get-ProcessorSnapshot
+
+    # 4. Sample idle & loaded counters
+    $perfMetrics = Sample-IdleAndLoadedMetrics
+
+    $svcStatus = @{}
+    foreach ($svc in @("ipfsvc", "dptftcs")) {
+        $s = Get-Service -Name $svc -ErrorAction SilentlyContinue
+        $svcStatus[$svc] = if ($s) { $s.Status.ToString() } else { "NotFound" }
+    }
+
+    $persistedAfterWait = (
+        $afterWriteWait.PROCFREQMAX -eq 3500 -and
+        $afterWriteWait.PROCFREQMAX1 -eq 3500 -and
+        $afterWriteWait.PERFEPP -eq 10 -and
+        $afterWriteWait.PERFEPP1 -eq 10
+    )
+    $persistedAfterOverlay = (
+        $afterBalancedReturn.PROCFREQMAX -eq 3500 -and
+        $afterBalancedReturn.PROCFREQMAX1 -eq 3500 -and
+        $afterBalancedReturn.PERFEPP -eq 10 -and
+        $afterBalancedReturn.PERFEPP1 -eq 10
+    )
+
+    return [ordered]@{
+        Phase                    = $PhaseName
+        Services                 = $svcStatus
+        PersistedAfter5sWait     = $persistedAfterWait
+        PersistedAcrossOverlays  = $persistedAfterOverlay
+        Baseline                 = $baseline
+        AfterWriteWait           = $afterWriteWait
+        AfterEfficiencyOverlay   = $afterEfficiencyOverlay
+        AfterPerfOverlay         = $afterPerfOverlay
+        AfterBalancedReturn      = $afterBalancedReturn
+        PerformanceCounters      = $perfMetrics
+    }
+}
+
+# Save original state
+$origSchemeOutput = & powercfg /getactivescheme
+$origOverlay = [Guid]::Empty
+[void][NativePowerOverlay]::PowerGetEffectiveOverlayPolicy([ref]$origOverlay)
+$origSnapshot = Get-ProcessorSnapshot
+
+$hadExistingEpo = Test-Path (Join-Path $DriverDataDir "epo.config")
+$hadExistingDtt = Test-Path (Join-Path $DriverDataDir "dtt.config")
+if ($hadExistingEpo) {
+    Copy-Item (Join-Path $DriverDataDir "epo.config") (Join-Path $BackupDir "epo.config") -Force
+}
+if ($hadExistingDtt) {
+    Copy-Item (Join-Path $DriverDataDir "dtt.config") (Join-Path $BackupDir "dtt.config") -Force
+}
+
+$results = [ordered]@{
+    Timestamp      = $Timestamp
+    OriginalScheme = $origSchemeOutput
+    OriginalState  = $origSnapshot
+    Phases         = @()
+}
 
 try {
-    $tempScheme = [SelectiveEpoTest]::Duplicate($hiPerf)
-    Write-Output "Created temporary non-Balanced scheme: $tempScheme"
+    # Phase A: Original OEM EPO
+    & python $OverrideScript --mode restore | Out-Host
+    Restart-IntelDttServices
+    $results.Phases += (Invoke-PhaseValidation "A_OriginalOemEpo")
 
-    [void][SelectiveEpoTest]::PowerWriteACValueIndex([IntPtr]::Zero, [ref]$tempScheme, [ref]$sub, [ref]$f0, 2600)
-    [void][SelectiveEpoTest]::PowerWriteDCValueIndex([IntPtr]::Zero, [ref]$tempScheme, [ref]$sub, [ref]$f0, 2600)
-    [void][SelectiveEpoTest]::PowerWriteACValueIndex([IntPtr]::Zero, [ref]$tempScheme, [ref]$sub, [ref]$f1, 3600)
-    [void][SelectiveEpoTest]::PowerWriteDCValueIndex([IntPtr]::Zero, [ref]$tempScheme, [ref]$sub, [ref]$f1, 3600)
-    [void][SelectiveEpoTest]::PowerWriteACValueIndex([IntPtr]::Zero, [ref]$tempScheme, [ref]$sub, [ref]$epp0, 70)
-    [void][SelectiveEpoTest]::PowerWriteDCValueIndex([IntPtr]::Zero, [ref]$tempScheme, [ref]$sub, [ref]$epp0, 75)
-    [void][SelectiveEpoTest]::PowerWriteACValueIndex([IntPtr]::Zero, [ref]$tempScheme, [ref]$sub, [ref]$epp1, 15)
-    [void][SelectiveEpoTest]::PowerWriteDCValueIndex([IntPtr]::Zero, [ref]$tempScheme, [ref]$sub, [ref]$epp1, 20)
+    # Phase B: Modified epo.config
+    $stripArgs = @($OverrideScript, "--mode", "strip-epo-proc")
+    if ($StripOsMap) { $stripArgs += "--strip-os-map" }
+    & python @stripArgs | Out-Host
+    Restart-IntelDttServices
+    $results.Phases += (Invoke-PhaseValidation "B_ModifiedEpoConfig")
 
-    $rcSet = [SelectiveEpoTest]::PowerSetActiveScheme([IntPtr]::Zero, [ref]$tempScheme)
-    Write-Output "Activated temp scheme rc=$rcSet"
-
-    $j = 1..4 | ForEach-Object { Start-Job { $sw = [Diagnostics.Stopwatch]::StartNew(); while ($sw.ElapsedMilliseconds -lt 2500) { $null = [math]::Sqrt(123456.789) } } }
-    Start-Sleep -Milliseconds 1200
-    Write-Output "Loaded clock under 3600/2600 MHz cap: $(Sample-Clock)"
-    $j | Wait-Job | Remove-Job
-
-    $steps = [math]::Max(1, [int]($HoldSeconds / 30))
-    for ($s = 0; $s -le $steps; $s++) {
-        if ($s -gt 0) { Start-Sleep -Seconds 30 }
-        $r = Read-Scheme $tempScheme
-        Write-Output ("T+{0}s: F0(E)={1} F1(P)={2} Epp0(E)={3} Epp1(P)={4}" -f ($s*30), $r.F0, $r.F1, $r.Epp0, $r.Epp1)
+    # Phase C: Selectively disabled EPO via dtt.config
+    if (-not $SkipPhaseC) {
+        & python $OverrideScript --mode restore | Out-Host
+        & python $OverrideScript --mode disable-epo | Out-Host
+        Restart-IntelDttServices
+        $results.Phases += (Invoke-PhaseValidation "C_DisabledEpoDttConfig")
     }
 
-    Write-Output "Services after: ipfsvc=$((Get-Service ipfsvc).Status) dptftcs=$((Get-Service dptftcs).Status)"
+    $results | ConvertTo-Json -Depth 6 | Set-Content -Path $ReportPath -Encoding UTF8
+    Write-Host "`n=== A/B Summary ===" -ForegroundColor Green
+    $results.Phases | ForEach-Object {
+        [PSCustomObject]@{
+            Phase                  = $_.Phase
+            Persisted5s            = $_.PersistedAfter5sWait
+            PersistedAcrossOverlay = $_.PersistedAcrossOverlays
+            AfterWrite_Freq        = "$($_.AfterWriteWait.PROCFREQMAX)/$($_.AfterWriteWait.PROCFREQMAX1)"
+            AfterWrite_EPP         = "$($_.AfterWriteWait.PERFEPP)/$($_.AfterWriteWait.PERFEPP1)"
+            AfterOverlay_Freq      = "$($_.AfterBalancedReturn.PROCFREQMAX)/$($_.AfterBalancedReturn.PROCFREQMAX1)"
+            AfterOverlay_EPP       = "$($_.AfterBalancedReturn.PERFEPP)/$($_.AfterBalancedReturn.PERFEPP1)"
+            CPMinCores             = "$($_.Baseline.CPMINCORES)/$($_.Baseline.CPMINCORES1)"
+            IdleFreqMHz            = $_.PerformanceCounters.IdleAvgFreqMHz
+            LoadFreqMHz            = $_.PerformanceCounters.LoadAvgFreqMHz
+        }
+    } | Format-Table -AutoSize
+    Write-Host "Report saved to: $ReportPath"
 }
 finally {
-    [void][SelectiveEpoTest]::PowerSetActiveScheme([IntPtr]::Zero, [ref]$origScheme)
-    if ($tempScheme -ne [Guid]::Empty) {
-        [void][SelectiveEpoTest]::PowerDeleteScheme([IntPtr]::Zero, [ref]$tempScheme)
+    Write-Host "`nRestoring original DriverData, Intel services, and power settings..." -ForegroundColor Yellow
+    & python $OverrideScript --mode restore | Out-Host
+    if ($hadExistingEpo) {
+        Copy-Item (Join-Path $BackupDir "epo.config") (Join-Path $DriverDataDir "epo.config") -Force
     }
-    Write-Output "Restored active scheme: $([SelectiveEpoTest]::GetActive())"
+    if ($hadExistingDtt) {
+        Copy-Item (Join-Path $BackupDir "dtt.config") (Join-Path $DriverDataDir "dtt.config") -Force
+    }
+    Restart-IntelDttServices
+
+    [void][NativePowerOverlay]::PowerSetActiveOverlayScheme($origOverlay)
+    if ($null -ne $origSnapshot.PROCFREQMAX)  { Set-PowerSettingAcValue $ProcFreqMax  $origSnapshot.PROCFREQMAX }
+    if ($null -ne $origSnapshot.PROCFREQMAX1) { Set-PowerSettingAcValue $ProcFreqMax1 $origSnapshot.PROCFREQMAX1 }
+    if ($null -ne $origSnapshot.PERFEPP)      { Set-PowerSettingAcValue $PerfEpp      $origSnapshot.PERFEPP }
+    if ($null -ne $origSnapshot.PERFEPP1)     { Set-PowerSettingAcValue $PerfEpp1     $origSnapshot.PERFEPP1 }
+    Write-Host "Restoration complete."
 }

@@ -40,22 +40,22 @@ Live 120-second testing (`task-445`, `task-470`) confirmed that on `Balanced` AC
 
 ## 3. Selective EPO Disable Mechanisms Evaluated
 
-1. **`DriverData\Intel\DTT\configuration\epo.config` Override (Key 3 > Key 2):**
-   - `Dptf.dll` (`ConfigurationFileManager`, `0x180100760`) loads `C:\Windows\System32\drivers\DriverData\Intel\DTT\configuration\epo.config` over the DriverStore copy, and checks only FNV-1a (no signature).
-   - **Limitation:** `Dptf.dll` has no file watcher and ESIF Shell `ConfigReloadCommand` is disabled in `PRODUCTION` builds, so changes require restarting `ipfsvc`/`dptftcs` (unsuitable for dynamic Game Tuning) and elevated write access to `DriverData`.
-2. **`/features/epo_customization_disabled` DataVault Key (Partial Only):**
-   - Binary RE (`EPO!0x1800d3800`) shows setting this key to `1` only disables `PolicyCustomizations` (`[rsi + 0x690]`); core EPO (`DynamicEfficiency`, `PpmSet`, `SocAssist`) continues executing normally.
-3. **`DriverData\Intel\DTT\configuration\dtt.config` Override (Cleanest Service-Restart Path):**
-   - `Dptf.dll` (`SupportedPolicyList::update`, `0x1801d0a70`) loads policies from ACPI `IDSP` (`GET_SUPPORTED_POLICIES`), falling back to `dtt.config` `/Configuration/DefaultPolicies` only when `IDSP` is empty (`0x1801d1180`). Removing EPO (`64BA264E-AEDE-E244-8796-95E7D0584890`) from a `DriverData` `dtt.config` override prevents `DptfPolicyEnergyPerformanceOptimizer.dll` from loading when `IDSP` is empty (while preserving `APO`, `Passive*`, `Active*`, `Critical`, `PowerBoss`, `PowerShare*`, `ITM*`), but requires `ipfsvc`/`dptftcs` restart.
-4. **Non-Balanced Windows Power Scheme Personality (Dynamic, Zero Service Restart):**
-   - `ipf_uf.exe` (`EsifSetActionDelegatePpmParamValuesSettingWin`, `0x140122300`) **rejects** `SET_PPM_PARAM_VALUES` whenever the active scheme's personality is not `Balanced` (`"Power scheme personality is not Balanced. Unable to Set PPM param values."`), and Segment 9 (`0xC066`) defines **no** `PerformanceGameMode` (`SET_PPM_NON_BALANCED_VALUES`) entries.
-   - Switching to a PreySense-managed non-Balanced scheme (e.g. cloned from `High performance` `8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c`) immediately stops EPO PPM overwrites dynamically without restarting `ipfsvc`/`dptftcs`, while preserving DTT thermal policies, Intel APO, and XTU.
-   - **Trade-off:** Windows 11 Power Mode overlays (`Efficiency` / `Balanced` / `Best Performance`) only apply on `Balanced` schemes, so this should be an **optional, opt-in PreySense-managed CPU policy mode** rather than enabled globally by default before elevated qualification.
+1. **External `DriverData\Intel\DTT\configuration\epo.config` Override (`tools/intel_dtt_override.py --mode strip-epo-proc`):**
+   - `Dptf.dll` (`ConfigurationFileManager`, `0x18020c4a0`–`0x18020c858`) loads `C:\Windows\System32\drivers\DriverData\Intel\DTT\configuration\` (`Key 3`) last-wins over DriverStore (`Key 2`), checking only the 16-byte `<HHHHII` header (`magic=0xD07F`, `flags=1` LZMA-Alone, 32-bit FNV-1a checksum seed `0`), with no cryptographic signature.
+   - `strip-epo-proc` removes `FrequencyCapAtom`, `FrequencyCapCore`, `EnergyPerfPreferenceAtom`, and `EnergyPerfPreferenceCore` from `Configuration.PPMSettings` (`AC`/`DC` packages `P1..P12`), while preserving `CPMinCoresAtom`, `CPMaxCoresAtom`, `SoftParkLatency`, `ParkingPolicy`, `CLMT`, `SocGear`, and all unrelated platform segments.
+   - Optional `--strip-os-map` additionally removes those 4 keys from Segment 0 `CommonConfiguration.WindowsOsSettings.Settings` in case `EPO.dll` falls back to default values when only `PPMSettings` entries are omitted.
+2. **External `DriverData\Intel\DTT\configuration\dtt.config` Override (`tools/intel_dtt_override.py --mode disable-epo`):**
+   - Fallback if granular `epo.config` stripping still triggers EPO defaults: removes the `EPO` policy GUID (`64BA264E-AEDE-E244-8796-95E7D0584890`) from `DefaultPolicies` in `dtt.config` while preserving `APO` (`3BD73919-B7E7-4ACB-BA23-72C39B9BC3BD`), `Passive*`, `Active*`, `Critical`, `PowerBoss`, `PowerShare*`, `ITM*`, and XTU.
+   - **Service lifecycle:** `dptftcs`/`ipfsvc` do not hot-reload `.config` overrides without an explicit service restart during install/A-B validation; routine PreySense mode/game transitions must never restart Intel services.
+3. **Why Non-Balanced Power-Scheme Switching Is Rejected:**
+   - Do **not** switch away from the Windows **Balanced** power scheme (`381b4222-f694-41f0-9685-ff5bb260df2e`) as an EPO workaround, because Windows 11 Power Mode overlays (`Best Power Efficiency` / `Balanced` / `Best Performance`) and standard Balanced scheduling/parking rely on `Balanced`.
+4. **What Windows & Hardware Already Handle Adequately:**
+   - Windows Balanced power scheme + Power Mode overlays + Intel HWP/Hardware Feedback Interface already manage baseline core parking and frequency scaling without reproducing Intel's dynamic `CLMT`/`SocGear` policies.
 
 ---
 
-## 4. Consolidated Elevated Validation
+## 4. Consolidated Elevated A/B Validation
 
-When back at the laptop, run the two consolidated elevated validation scripts from an Administrator PowerShell prompt:
-1. [tools/Test-SelectiveEpoDisable.ps1](file:///D:/Development/PreySense/tools/Test-SelectiveEpoDisable.ps1) — A/B tests a temporary non-Balanced scheme (`High performance` personality) with `ipfsvc`/`dptftcs` running: verifies `PROCFREQMAX`/`1` + `PERFEPP`/`1` persistence for 120s, actual loaded clocks, thermal/fan/PL1/PL2 stability, AC/DC transitions, and full restoration of the original `Balanced` scheme and overlay.
-2. [tools/Test-HardwareTurboRatioLimits.ps1](file:///D:/Development/PreySense/tools/Test-HardwareTurboRatioLimits.ps1) — Probes `MSR 0x0CE`, `0x194`, `0x1AD`, `0x1AE`, `0x650`, `0x651` via `PreySenseDriver` and tests reversible downward P/E ratio capping.
+When back at the laptop, run the consolidated elevated validation scripts from an Administrator PowerShell prompt:
+1. [tools/Test-SelectiveEpoDisable.ps1](file:///D:/Development/PreySense/tools/Test-SelectiveEpoDisable.ps1) — A/B compares **(A) Original OEM EPO**, **(B) Modified `epo.config`** (`--mode strip-epo-proc`, or with `-StripOsMap`), and **(C) Selectively disabled EPO (`dtt.config`, `--mode disable-epo`)** on the Balanced power scheme (restarting `ipfsvc`/`dptftcs` only between phases), verifying `PROCFREQMAX`/`1` + `PERFEPP`/`1` persistence over 5s and across Windows Power Mode overlays, core parking (`CPMINCORES*`/`CPMAXCORES*`), idle/loaded CPU performance counters, and exact restoration in `finally`.
+2. [tools/Test-HardwareTurboRatioLimits.ps1](file:///D:/Development\PreySense/tools/Test-HardwareTurboRatioLimits.ps1) — Probes `MSR 0x0CE`, `0x194`, `0x1AD`, `0x1AE`, `0x650`, `0x651` via `PreySenseDriver` and tests reversible downward P/E ratio capping.
