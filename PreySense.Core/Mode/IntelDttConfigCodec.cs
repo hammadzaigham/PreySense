@@ -78,9 +78,9 @@ public static class IntelDttConfigCodec
                 throw new InvalidDataException($"Unsupported DTT segment version {version} at 0x{pos:X}.");
 
             int payloadStart = pos + headerLen;
-            int payloadEnd = checked(payloadStart + (int)payloadLen);
-            if (payloadEnd > raw.Length)
+            if (payloadLen > (uint)(raw.Length - payloadStart))
                 throw new InvalidDataException($"Truncated DTT payload at 0x{pos:X}: expected {payloadLen} bytes.");
+            int payloadEnd = payloadStart + (int)payloadLen;
 
             ReadOnlySpan<byte> payload = raw.Slice(payloadStart, (int)payloadLen);
             uint actualCrc = ComputeFnv1a32Seed0(payload);

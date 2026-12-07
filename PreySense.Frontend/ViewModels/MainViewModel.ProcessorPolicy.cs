@@ -41,10 +41,10 @@ public partial class MainViewModel
         var config = ResolveProcessorPolicyConfigStore()?.GetCurrent() ?? TuningConfigurationReader?.Invoke();
         if (config?.Tuning is { } tuning)
         {
-            ModeTuningConfig?[] modes = [tuning.Quiet, tuning.Balanced, tuning.Performance, tuning.Turbo];
+            ModeTuningConfig?[] modes = [tuning.Eco, tuning.Quiet, tuning.Balanced, tuning.Performance, tuning.Turbo];
             foreach (var m in modes)
             {
-                if (m is not null &&
+                if (m is { ApplyCpuProcessorPolicy: true } &&
                     (m.CpuPCoreMaxFrequencyMhz.HasValue ||
                      m.CpuECoreMaxFrequencyMhz.HasValue))
                 {
@@ -231,7 +231,10 @@ public partial class MainViewModel
             BoostMode: Make(new("be337238-0d82-4146-a960-4f3749d470c7"), true, false));
     }
 
-    internal async Task<bool> ApplyCpuProcessorPolicyForModeAsync(byte mode)
+    internal Task<bool> ApplyCpuProcessorPolicyForModeAsync(byte mode) =>
+        ApplyCpuProcessorPolicyForModeAsync(mode, shouldApply: null);
+
+    private async Task<bool> ApplyCpuProcessorPolicyForModeAsync(byte mode, Func<bool>? shouldApply)
     {
         if (ProcessorSchemeStore is null && _hw is not ProductionHardwareService)
             return true;
@@ -239,14 +242,18 @@ public partial class MainViewModel
         var configStore = ResolveProcessorPolicyConfigStore();
         var tuning = (TuningConfigurationReader?.Invoke() ?? configStore?.GetCurrent() ?? TuningStore.GetCurrent()).Tuning;
         var profile = ProfileForMode(tuning, mode);
-        return await ApplyProcessorPolicyRequestAsync(BuildProcessorPolicyRequest(profile, includeBoost: CpuBoostWriter is null));
+        return await ApplyProcessorPolicyRequestAsync(
+            BuildProcessorPolicyRequest(profile, includeBoost: CpuBoostWriter is null),
+            shouldApply);
     }
 
     internal async Task ApplyStartupCpuProcessorPolicyIfCurrentAsync(byte mode)
     {
         if (_disposed || _exclusiveGameSession?.IsActive == true || ActivePowerMode != mode)
             return;
-        await ApplyCpuProcessorPolicyForModeAsync(mode);
+        await ApplyCpuProcessorPolicyForModeAsync(
+            mode,
+            () => !_disposed && _exclusiveGameSession?.IsActive != true && ActivePowerMode == mode);
     }
 
     internal Task<bool> ApplyProcessorPolicyDraftAsync(ModeTuningConfig draft)
@@ -283,10 +290,10 @@ public partial class MainViewModel
             config.Tuning.ProcessorPolicySnapshot = nextState?.Clone();
     }
 
-    private async Task<bool> ApplyProcessorPolicyRequestAsync(ProcessorPolicyRequest request)
+    private async Task<bool> ApplyProcessorPolicyRequestAsync(ProcessorPolicyRequest request, Func<bool>? shouldApply = null)
     {
         var store = ProcessorSchemeStore;
-        ProcessorPolicyApplyResult result;
+        ProcessorPolicyApplyResult? result;
         IntelEpoOverrideStatus epoStatus;
         try
         {
@@ -295,6 +302,9 @@ public partial class MainViewModel
                 var topology = CpuTopology;
                 lock (LazyInitializer.EnsureInitialized(ref _processorPolicySync))
                 {
+                    if (shouldApply is not null && !shouldApply())
+                        return ((ProcessorPolicyApplyResult?)null, default(IntelEpoOverrideStatus));
+
                     var configStore = ResolveProcessorPolicyConfigStore();
                     var persistedState = ReadProcessorPolicySnapshotState(configStore);
                     _processorPolicySnapshot ??= ProcessorPolicySnapshot.FromState(persistedState);
@@ -318,6 +328,9 @@ public partial class MainViewModel
             DiagnosticMessage = $"Could not apply CPU processor policy: {ex.Message}";
             return false;
         }
+
+        if (result is null)
+            return true;
 
         bool staleOverride = epoStatus is IntelEpoOverrideStatus.StaleDriverUpdated or IntelEpoOverrideStatus.ModifiedExternally;
         UpdateIntelEpoConflictState(
@@ -400,10 +413,17 @@ public partial class MainViewModel
                 }
             });
             IntelEpoOperationError = result.Success ? null : result.Message;
-            UpdateIntelEpoConflictState(
-                false,
-                false,
-                result.Status);
+            if (result.Success)
+            {
+                UpdateIntelEpoConflictState(false, false, result.Status);
+            }
+            else
+            {
+                UpdateIntelEpoConflictState(
+                    IsIntelEpoConflictDetected || result.Status is IntelEpoOverrideStatus.StaleDriverUpdated or IntelEpoOverrideStatus.ModifiedExternally,
+                    IsIntelEpoOverrideObserved,
+                    result.Status);
+            }
             AppLogger.Log($"[IntelEpoOverride] {result.Message}");
             DiagnosticMessage = result.Message;
         }
