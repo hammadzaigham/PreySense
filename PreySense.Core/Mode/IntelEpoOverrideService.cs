@@ -69,9 +69,25 @@ public sealed class WindowsIntelDttServiceController : IIntelDttServiceControlle
             return false;
         }
 
-        var stopped = new List<string>();
         try
         {
+            // Dptf.dll and DptfPolicyEnergyPerformanceOptimizer.dll run inside WUDFHost.exe
+            // under the DTTEXTCOMPONENT UMDF PnP device (WUDFRd), not inside dptftcs/ipfsvc.
+            // Restarting only the UMDF device reloads epo.config without redundant service restarts.
+            IReadOnlyList<string> umdfDevices = FindIntelDttUmdfDeviceIds();
+            if (umdfDevices.Count > 0)
+            {
+                foreach (string deviceId in umdfDevices)
+                {
+                    if (!RestartPnpDevice(deviceId, out error))
+                        return false;
+                }
+
+                error = null;
+                return true;
+            }
+
+            var stopped = new List<string>();
             foreach (string name in ServiceNames)
             {
                 try
@@ -98,14 +114,6 @@ public sealed class WindowsIntelDttServiceController : IIntelDttServiceControlle
                 using var sc = new ServiceController(name);
                 sc.Start();
                 sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(15));
-            }
-
-            // Dptf.dll and DptfPolicyEnergyPerformanceOptimizer.dll run inside WUDFHost.exe
-            // under the DTTEXTCOMPONENT UMDF PnP device (WUDFRd), not inside dptftcs/ipfsvc.
-            foreach (string deviceId in FindIntelDttUmdfDeviceIds())
-            {
-                if (!RestartPnpDevice(deviceId, out error))
-                    return false;
             }
 
             error = null;
@@ -150,38 +158,24 @@ public sealed class WindowsIntelDttServiceController : IIntelDttServiceControlle
 
     private static bool RestartPnpDevice(string deviceId, out string? error)
     {
-        string pnpUtilPath = Path.Combine(Environment.SystemDirectory, "pnputil.exe");
-        var psi = new ProcessStartInfo
+        int locateResult = CM_Locate_DevNodeW(out uint devInst, deviceId, 0);
+        if (locateResult != CrSuccess)
         {
-            FileName = pnpUtilPath,
-            ArgumentList = { "/restart-device", deviceId },
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            CreateNoWindow = true
-        };
-
-        using var process = Process.Start(psi);
-        if (process is null)
-        {
-            error = $"Could not start pnputil.exe to restart Intel DTT device '{deviceId}'.";
+            error = $"CM_Locate_DevNodeW failed with code 0x{locateResult:X} for '{deviceId}'.";
             return false;
         }
 
-        if (!process.WaitForExit(20000))
+        int disableResult = CM_Disable_DevNode(devInst, 0);
+        if (disableResult != CrSuccess)
         {
-            try { process.Kill(entireProcessTree: true); } catch { }
-            error = $"Timed out restarting Intel DTT device '{deviceId}'.";
+            error = $"CM_Disable_DevNode failed with code 0x{disableResult:X} for '{deviceId}'.";
             return false;
         }
 
-        if (process.ExitCode != 0)
+        int enableResult = CM_Enable_DevNode(devInst, 0);
+        if (enableResult != CrSuccess)
         {
-            string details = process.StandardError.ReadToEnd().Trim();
-            if (string.IsNullOrEmpty(details))
-                details = process.StandardOutput.ReadToEnd().Trim();
-            error = $"pnputil /restart-device exited with code {process.ExitCode} for '{deviceId}'" +
-                    (string.IsNullOrEmpty(details) ? "." : $": {details}");
+            error = $"CM_Enable_DevNode failed with code 0x{enableResult:X} for '{deviceId}'.";
             return false;
         }
 
@@ -194,6 +188,15 @@ public sealed class WindowsIntelDttServiceController : IIntelDttServiceControlle
 
     [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
     private static extern int CM_Get_Device_ID_ListW(string pszFilter, [Out] char[] buffer, uint bufferLen, uint ulFlags);
+
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    private static extern int CM_Locate_DevNodeW(out uint pdnDevInst, string pDeviceID, uint ulFlags);
+
+    [DllImport("cfgmgr32.dll")]
+    private static extern int CM_Disable_DevNode(uint dnDevInst, uint ulFlags);
+
+    [DllImport("cfgmgr32.dll")]
+    private static extern int CM_Enable_DevNode(uint dnDevInst, uint ulFlags);
 }
 
 /// <summary>

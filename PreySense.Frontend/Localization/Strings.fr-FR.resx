@@ -1923,7 +1923,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>E-Core uniquement</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO est actif et peut remplacer les valeurs de fréquence ou d’EPP équilibrées sur secteur.</value>
+    <value>Intel Dynamic Tuning EPO est actif et peut remplacer les paramètres de fréquence CPU et d’EPP.</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO ou Windows a remplacé la valeur secteur demandée ; les paramètres sur batterie et de planification restent actifs.</value>

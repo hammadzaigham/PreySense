@@ -1923,7 +1923,7 @@
     <value>仅使用 E-Core</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO 已启用，可能会覆盖交流供电下的均衡频率或 EPP 值。</value>
+    <value>Intel Dynamic Tuning EPO 已启用，可能会覆盖 CPU 频率和 EPP 设置。</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO 或 Windows 已覆盖请求的 AC 值；DC 和调度设置仍保持有效。</value>

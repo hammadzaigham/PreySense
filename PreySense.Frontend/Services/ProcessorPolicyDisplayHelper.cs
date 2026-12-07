@@ -200,7 +200,7 @@ internal static class ProcessorPolicyDisplayHelper
             StateText: caption,
             IsOverridden: explicitValue.HasValue,
             CanReset: explicitValue.HasValue,
-            ToolTip: LocalizationService.Get("Core_Scheduling_Long_Threads_Tooltip"),
+            ToolTip: null,
             InheritedValue: inherited);
     }
 

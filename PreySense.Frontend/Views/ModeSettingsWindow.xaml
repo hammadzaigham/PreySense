@@ -232,7 +232,6 @@
                                             <Separator Margin="0,6,0,6"/>
                                             <controls:SettingDropdownRow x:Name="DropdownSchedulingPolicy"
                                                                          Title="{loc:Translate Core_Scheduling_Preference}"
-                                                                         ToolTip="{loc:Translate Core_Scheduling_Long_Threads_Tooltip}"
                                                                          DropdownMinWidth="220"
                                                                          ResetRequested="SchedulingPolicy_ResetRequested"
                                                                          ResetAutomationId="Tuning.ResetSchedulingPolicy"
@@ -313,13 +312,28 @@
                                       AutomationProperties.AutomationId="Tuning.ExpanderSettings">
                                 <StackPanel>
                                     <StackPanel Visibility="{Binding HasIntelEpoSupport, Converter={StaticResource BoolToVis}}">
-                                        <controls:SettingSwitchRow Title="{loc:Translate Intel_EPO_Ownership}"
-                                                                   ToolTip="{loc:Translate Intel_EPO_Ownership_Tooltip}"
-                                                                   IsChecked="{Binding IsIntelEpoOwnershipEnabled, Mode=OneWay}"
-                                                                   IsEnabled="{Binding CanToggleIntelEpoOwnership}"
-                                                                   ToggleButton.Checked="IntelEpoOwnership_Changed"
-                                                                   ToggleButton.Unchecked="IntelEpoOwnership_Changed"
-                                                                   InputAutomationId="Tuning.IntelEpoOwnership"/>
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="Auto"/>
+                                            </Grid.ColumnDefinitions>
+                                            <controls:SettingSwitchRow Grid.Column="0"
+                                                                       Title="{loc:Translate Intel_EPO_Ownership}"
+                                                                       ToolTip="{loc:Translate Intel_EPO_Ownership_Tooltip}"
+                                                                       IsChecked="{Binding IsIntelEpoOwnershipEnabled, Mode=OneWay}"
+                                                                       IsEnabled="{Binding CanToggleIntelEpoOwnership}"
+                                                                       ToggleButton.Checked="IntelEpoOwnership_Changed"
+                                                                       ToggleButton.Unchecked="IntelEpoOwnership_Changed"
+                                                                       InputAutomationId="Tuning.IntelEpoOwnership"/>
+                                            <ProgressBar Grid.Column="1"
+                                                         IsIndeterminate="True"
+                                                         Width="28"
+                                                         Height="4"
+                                                         VerticalAlignment="Center"
+                                                         Margin="8,0,0,0"
+                                                         Visibility="{Binding IsIntelEpoOverrideBusy, Converter={StaticResource BoolToVis}}"
+                                                         AutomationProperties.Name="{loc:Translate Intel_EPO_Updating}"/>
+                                        </Grid>
                                         <TextBlock Text="{Binding IntelEpoOwnershipStatusText}"
                                                    FontSize="{DynamicResource FontSizeCaption}"
                                                    Foreground="{DynamicResource TextSecondaryBrush}"

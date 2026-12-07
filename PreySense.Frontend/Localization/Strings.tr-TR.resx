@@ -1923,7 +1923,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>Yalnızca E-Core</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO etkin ve AC güçteki dengeli frekans veya EPP değerlerini geçersiz kılabilir.</value>
+    <value>Intel Dynamic Tuning EPO etkin ve CPU frekansı ile EPP ayarlarını geçersiz kılabilir.</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO veya Windows istenen AC değerinin üzerine yazdı; DC ve zamanlama ayarları etkin kalmaya devam ediyor.</value>

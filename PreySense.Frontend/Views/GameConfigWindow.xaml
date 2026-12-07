@@ -328,7 +328,6 @@
                                                 <Separator Margin="0,6,0,6"/>
                                                 <controls:SettingDropdownRow x:Name="DropdownSchedulingPolicy"
                                                                              Title="{loc:Translate Core_Scheduling_Preference}"
-                                                                             ToolTip="{loc:Translate Core_Scheduling_Long_Threads_Tooltip}"
                                                                              DropdownMinWidth="220"
                                                                              SelectionChanged="SchedulingPolicyDropdown_Changed"
                                                                              ResetRequested="SchedulingPolicy_ResetRequested"

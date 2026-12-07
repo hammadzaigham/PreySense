@@ -1919,7 +1919,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>E-Cores Only</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO is active and may override balanced AC frequency or EPP values.</value>
+    <value>Intel Dynamic Tuning EPO is active and may override CPU frequency and EPP settings.</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO or Windows overwrote the requested AC value; DC and scheduling settings remain active.</value>

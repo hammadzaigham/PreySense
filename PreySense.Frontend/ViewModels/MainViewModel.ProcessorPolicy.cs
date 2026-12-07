@@ -44,7 +44,47 @@ public partial class MainViewModel
     public bool IsIntelEpoOverrideStale => IntelEpoOverrideStatus is IntelEpoOverrideStatus.StaleDriverUpdated or IntelEpoOverrideStatus.ModifiedExternally;
     public bool HasIntelEpoSupport => IntelEpoOverrideStatus != IntelEpoOverrideStatus.NotAvailable;
     public bool IsIntelEpoOwnershipEnabled => IsIntelEpoOverrideActive || IntelEpoOverrideStatus == IntelEpoOverrideStatus.StaleDriverUpdated;
-    public bool ShowIntelEpoConflictWarning => HasIntelEpoSupport && (!IsIntelEpoOverrideActive || IsIntelEpoOverrideObserved);
+    public bool ShowIntelEpoConflictWarning =>
+        HasIntelEpoSupport &&
+        (IsIntelEpoOverrideObserved || (!IsIntelEpoOverrideActive && HasExplicitFrequencyOrEppOverride()));
+
+    internal void NotifyIntelEpoConflictWarningChanged() =>
+        OnPropertyChanged(nameof(ShowIntelEpoConflictWarning));
+
+    private bool HasExplicitFrequencyOrEppOverride()
+    {
+        var config = ResolveProcessorPolicyConfigStore()?.GetCurrent() ?? TuningConfigurationReader?.Invoke();
+        if (config?.Tuning is { } tuning)
+        {
+            ModeTuningConfig?[] modes = [tuning.Quiet, tuning.Balanced, tuning.Performance, tuning.Turbo];
+            foreach (var m in modes)
+            {
+                if (m is not null &&
+                    (m.CpuPCoreMaxFrequencyMhz.HasValue ||
+                     m.CpuECoreMaxFrequencyMhz.HasValue ||
+                     m.CpuPCoreEpp.HasValue ||
+                     m.CpuECoreEpp.HasValue))
+                {
+                    return true;
+                }
+            }
+        }
+
+        if (config?.Games.Profiles is { } games)
+        {
+            foreach (var g in games)
+            {
+                if (g.ApplyCpuProcessorPolicy &&
+                    (g.CpuPCoreMaxFrequencyMhz.HasValue ||
+                     g.CpuECoreMaxFrequencyMhz.HasValue))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
     public bool CanToggleIntelEpoOwnership => HasIntelEpoSupport && !IsIntelEpoOverrideBusy;
     public bool CanApplyIntelEpoOverride => !IsIntelEpoOverrideBusy && IntelEpoOverrideStatus is IntelEpoOverrideStatus.Inactive or IntelEpoOverrideStatus.StaleDriverUpdated or IntelEpoOverrideStatus.ModifiedExternally;
     public bool CanRestoreIntelEpoOverride => !IsIntelEpoOverrideBusy && IntelEpoOverrideStatus is IntelEpoOverrideStatus.ActiveUpToDate or IntelEpoOverrideStatus.StaleDriverUpdated or IntelEpoOverrideStatus.ModifiedExternally;

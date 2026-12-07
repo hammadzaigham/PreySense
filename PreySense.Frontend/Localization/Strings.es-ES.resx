@@ -1923,7 +1923,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Solo E-Cores</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO está activo y puede sobrescribir los valores equilibrados de frecuencia o EPP con alimentación de CA.</value>
+    <value>Intel Dynamic Tuning EPO está activo y puede sobrescribir la configuración de frecuencia de CPU y EPP.</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO o Windows sobrescribió el valor de CA solicitado; los ajustes de CC y programación siguen activos.</value>

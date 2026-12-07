@@ -1923,7 +1923,7 @@
     <value>केवल E-Core</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO सक्रिय है और AC पर संतुलित आवृत्ति या EPP मानों को ओवरराइड कर सकता है।</value>
+    <value>Intel Dynamic Tuning EPO सक्रिय है और CPU फ़्रीक्वेंसी और EPP सेटिंग्स को ओवरराइड कर सकता है।</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO या Windows ने अनुरोधित AC मान को ओवरराइट कर दिया; DC और शेड्यूलिंग सेटिंग्स सक्रिय रहती हैं।</value>
