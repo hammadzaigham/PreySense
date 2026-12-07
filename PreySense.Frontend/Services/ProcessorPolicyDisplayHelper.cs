@@ -227,14 +227,13 @@ internal static class ProcessorPolicyDisplayHelper
             control.BaselineSource is ProcessorPolicyBaselineSource.IntelEpoStatic or ProcessorPolicyBaselineSource.IntelEpoDynamic &&
             control.OemEpoReference is { } epo)
         {
-            int resolved = epo.AcValue
-                ?? (int?)(control.WindowsBaselineAc ?? control.EffectiveAc)
+            int resolved = (int?)(control.EffectiveAc ?? control.WindowsBaselineAc)
+                ?? epo.AcValue
                 ?? fallbackValue;
 
             bool isDynamic = epo.IsDynamic &&
                 (epo.AcMin != epo.AcMax || epo.AcDistinctValues.Count > 1);
-            string? tooltip = isDynamic ? FormatDynamicEpoTooltip(epo, formatValue) : null;
-            return (resolved, isDynamic, tooltip);
+            return (resolved, isDynamic, null);
         }
 
         int winBaseline = (int?)(control?.WindowsBaselineAc ?? control?.EffectiveAc) ?? fallbackValue;
