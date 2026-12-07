@@ -23,7 +23,7 @@
             <TextBlock Grid.Column="1" Text="PreySense" Style="{DynamicResource WindowTitleTextStyle}"/>
             <TextBlock Grid.Column="2" x:Name="TitleText" Style="{DynamicResource WindowSubtitleTextStyle}"/>
             <TextBlock Grid.Column="3" x:Name="SubtitleText" Style="{DynamicResource WindowSubtitleTextStyle}"
-                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                       TextTrimming="CharacterEllipsis"/>
         </Grid>
 
         <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Stretch">
