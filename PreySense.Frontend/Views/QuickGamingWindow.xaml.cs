@@ -816,27 +816,11 @@ public partial class QuickGamingWindow : Window
     private async void PCoreMaxFreq_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
         await HandleFreqCommittedAsync(RowPCoreMaxFrequency, _baseline?.PCoreMaxFrequencyMhz, e.NewValue, isECore: false);
 
-    private async void PCoreMaxFreq_ResetRequested(object? sender, EventArgs e)
-    {
-        if (_refreshing || _busy || _closed || !_isTuning || ProfileEnabledSwitch.IsChecked != true ||
-            CpuProcessorPolicySwitch.IsChecked != true)
-            return;
-        await Apply(new(ApplyCpuProcessorPolicy: true, ClearCpuPCoreMaxFrequencyMhz: true));
-    }
-
     private void ECoreMaxFreq_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
         HandleFreqDraft(RowECoreMaxFrequency, e.NewValue);
 
     private async void ECoreMaxFreq_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
         await HandleFreqCommittedAsync(RowECoreMaxFrequency, _baseline?.ECoreMaxFrequencyMhz, e.NewValue, isECore: true);
-
-    private async void ECoreMaxFreq_ResetRequested(object? sender, EventArgs e)
-    {
-        if (_refreshing || _busy || _closed || !_isTuning || ProfileEnabledSwitch.IsChecked != true ||
-            CpuProcessorPolicySwitch.IsChecked != true)
-            return;
-        await Apply(new(ApplyCpuProcessorPolicy: true, ClearCpuECoreMaxFrequencyMhz: true));
-    }
 
     private async void SaveProfile(object sender, RoutedEventArgs e) => await Apply(new(), save: true);
 

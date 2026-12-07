@@ -306,8 +306,6 @@
                                                                        ZeroValueText="{loc:Translate Frequency_Unlimited}"
                                                                        DraftValueChanged="PCoreMaxFreq_DraftValueChanged"
                                                                        ValueChanged="PCoreMaxFreq_ValueChanged"
-                                                                       ResetRequested="PCoreMaxFreq_ResetRequested"
-                                                                       ResetAutomationId="GameConfiguration.ResetPCoreMaxFrequency"
                                                                        InputAutomationId="GameConfiguration.RowPCoreMaxFrequency"/>
 
                                             <!-- E-Core Max Frequency (hybrid only) -->
@@ -319,8 +317,6 @@
                                                                        ZeroValueText="{loc:Translate Frequency_Unlimited}"
                                                                        DraftValueChanged="ECoreMaxFreq_DraftValueChanged"
                                                                        ValueChanged="ECoreMaxFreq_ValueChanged"
-                                                                       ResetRequested="ECoreMaxFreq_ResetRequested"
-                                                                       ResetAutomationId="GameConfiguration.ResetECoreMaxFrequency"
                                                                        InputAutomationId="GameConfiguration.RowECoreMaxFrequency"/>
 
                                             <Border x:Name="IntelEpoConflictBanner"

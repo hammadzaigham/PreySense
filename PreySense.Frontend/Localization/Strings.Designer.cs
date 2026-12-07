@@ -76,11 +76,6 @@ public static class Strings
     public static string Background_Opacity => Get(nameof(Background_Opacity));
     public static string Backlight_Timeout => Get(nameof(Backlight_Timeout));
     public static string Balanced => Get(nameof(Balanced));
-    public static string Baseline_Inherited_From_0 => Get(nameof(Baseline_Inherited_From_0));
-    public static string Baseline_OEM_Default => Get(nameof(Baseline_OEM_Default));
-    public static string Baseline_OEM_Default_Dynamic => Get(nameof(Baseline_OEM_Default_Dynamic));
-    public static string Baseline_Override => Get(nameof(Baseline_Override));
-    public static string Baseline_System_Managed => Get(nameof(Baseline_System_Managed));
     public static string Battery => Get(nameof(Battery));
     public static string Battery_AC => Get(nameof(Battery_AC));
     public static string Battery_Calibration => Get(nameof(Battery_Calibration));
@@ -288,7 +283,6 @@ public static class Strings
     public static string ECore_Max_Frequency => Get(nameof(ECore_Max_Frequency));
     public static string Eco => Get(nameof(Eco));
     public static string Effect => Get(nameof(Effect));
-    public static string Efficiency => Get(nameof(Efficiency));
     public static string Efficient_Aggressive => Get(nameof(Efficient_Aggressive));
     public static string Efficient_Aggressive_At_Guaranteed => Get(nameof(Efficient_Aggressive_At_Guaranteed));
     public static string Efficient_Enabled => Get(nameof(Efficient_Enabled));
@@ -372,14 +366,11 @@ public static class Strings
     public static string Install_Directory => Get(nameof(Install_Directory));
     public static string Intel_EPO_Apply_Override => Get(nameof(Intel_EPO_Apply_Override));
     public static string Intel_EPO_Conflict_Warning => Get(nameof(Intel_EPO_Conflict_Warning));
-    public static string Intel_EPO_Dynamic_Range_Tooltip_0 => Get(nameof(Intel_EPO_Dynamic_Range_Tooltip_0));
     public static string Intel_EPO_Observed_Override_Warning => Get(nameof(Intel_EPO_Observed_Override_Warning));
     public static string Intel_EPO_Override_Active => Get(nameof(Intel_EPO_Override_Active));
-    public static string Intel_EPO_Override_Off => Get(nameof(Intel_EPO_Override_Off));
     public static string Intel_EPO_Override_Stale_Warning => Get(nameof(Intel_EPO_Override_Stale_Warning));
     public static string Intel_EPO_Ownership => Get(nameof(Intel_EPO_Ownership));
     public static string Intel_EPO_Ownership_Tooltip => Get(nameof(Intel_EPO_Ownership_Tooltip));
-    public static string Intel_EPO_Restore_OEM => Get(nameof(Intel_EPO_Restore_OEM));
     public static string Intel_EPO_Updating => Get(nameof(Intel_EPO_Updating));
     public static string Invalid_power_mode => Get(nameof(Invalid_power_mode));
     public static string Keyboard => Get(nameof(Keyboard));
@@ -486,7 +477,6 @@ public static class Strings
     public static string Performance_Mode => Get(nameof(Performance_Mode));
     public static string Plasma_Orb => Get(nameof(Plasma_Orb));
     public static string Police_Strobe => Get(nameof(Police_Strobe));
-    public static string Policy_Unmodified => Get(nameof(Policy_Unmodified));
     public static string Power => Get(nameof(Power));
     public static string Power_Limit => Get(nameof(Power_Limit));
     public static string Power_Source_AcAdapter => Get(nameof(Power_Source_AcAdapter));
@@ -609,7 +599,6 @@ public static class Strings
     public static string Toxic_Lime => Get(nameof(Toxic_Lime));
     public static string Try_a_different_search_term_or_clear_your_search_filter => Get(nameof(Try_a_different_search_term_or_clear_your_search_filter));
     public static string Tuning => Get(nameof(Tuning));
-    public static string Tuning_Default_0 => Get(nameof(Tuning_Default_0));
     public static string Tuning_Settings => Get(nameof(Tuning_Settings));
     public static string Tuning_is_busy_Try_again_in_a_moment => Get(nameof(Tuning_is_busy_Try_again_in_a_moment));
     public static string Tuning_is_unavailable_until_factory_defaults_are_ready => Get(nameof(Tuning_is_unavailable_until_factory_defaults_are_ready));

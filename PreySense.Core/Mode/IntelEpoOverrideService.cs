@@ -413,7 +413,7 @@ public sealed class IntelEpoOverrideService
         if (strippedCount == 0)
         {
             return new(false, false, false, currentStatus,
-                "No conflicting FrequencyCap* or EnergyPerfPreference* entries were found in OEM epo.config.");
+                "No conflicting FrequencyCap* entries were found in OEM epo.config.");
         }
 
         byte[] encoded = IntelDttConfigCodec.EncodeSegments(modifiedSegments);

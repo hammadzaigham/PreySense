@@ -775,14 +775,6 @@ public partial class GameConfigWindow : Window
             e.NewValue, () => _draft.CpuPCoreMaxFrequencyMhz, v => _draft.CpuPCoreMaxFrequencyMhz = v);
     }
 
-    private void PCoreMaxFreq_ResetRequested(object? sender, EventArgs e)
-    {
-        if (_updatingControls) return;
-        _draft.CpuPCoreMaxFrequencyMhz = null;
-        var modeProfile = ResolveSelectedModeProfile();
-        RefreshFrequencyRow(RowPCoreMaxFrequency, _baseline?.PCoreMaxFrequencyMhz, modeProfile, modeProfile.CpuPCoreMaxFrequencyMhz, null);
-    }
-
     private void ECoreMaxFreq_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
         HandleFreqDraft(RowECoreMaxFrequency, e.NewValue);
 
@@ -791,14 +783,6 @@ public partial class GameConfigWindow : Window
         var modeProfile = ResolveSelectedModeProfile();
         HandleFreqCommitted(RowECoreMaxFrequency, _baseline?.ECoreMaxFrequencyMhz, modeProfile.CpuECoreMaxFrequencyMhz,
             e.NewValue, () => _draft.CpuECoreMaxFrequencyMhz, v => _draft.CpuECoreMaxFrequencyMhz = v);
-    }
-
-    private void ECoreMaxFreq_ResetRequested(object? sender, EventArgs e)
-    {
-        if (_updatingControls) return;
-        _draft.CpuECoreMaxFrequencyMhz = null;
-        var modeProfile = ResolveSelectedModeProfile();
-        RefreshFrequencyRow(RowECoreMaxFrequency, _baseline?.ECoreMaxFrequencyMhz, modeProfile, modeProfile.CpuECoreMaxFrequencyMhz, null);
     }
 
     private void RemoveGame_Click(object sender, RoutedEventArgs e)

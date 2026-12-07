@@ -125,9 +125,9 @@ public static class IntelDttConfigCodec
     }
 
     /// <summary>
-    /// Removes only <c>FrequencyCapAtom</c>, <c>FrequencyCapCore</c>,
-    /// <c>EnergyPerfPreferenceAtom</c>, and <c>EnergyPerfPreferenceCore</c>
+    /// Removes only <c>FrequencyCapAtom</c> and <c>FrequencyCapCore</c>
     /// from <c>Configuration.PPMSettings.AC/DC</c> packages while preserving
+    /// <c>EnergyPerfPreferenceAtom</c>, <c>EnergyPerfPreferenceCore</c>,
     /// <c>CommonConfiguration.WindowsOsSettings.Settings</c>, core parking,
     /// SoC optimization, CLMT, and all unrelated platform segments.
     /// </summary>
@@ -312,9 +312,8 @@ public static class IntelDttConfigCodec
             var result = new Dictionary<string, IntelEpoControlReference>(StringComparer.Ordinal);
             foreach (string key in ConflictingEpoProcessorSettings)
             {
-                bool isFreq = key.StartsWith("FrequencyCap", StringComparison.Ordinal);
-                var acStats = SummarizeSource(acPackages, acPkg, key, isFreq);
-                var dcStats = SummarizeSource(dcPackages, dcPkg, key, isFreq);
+                var acStats = SummarizeSource(acPackages, acPkg, key);
+                var dcStats = SummarizeSource(dcPackages, dcPkg, key);
                 if (acStats.Distinct.Count == 0 && dcStats.Distinct.Count == 0)
                     continue;
 
@@ -330,7 +329,7 @@ public static class IntelDttConfigCodec
                     DcMax: dcStats.Max,
                     AcDistinctValues: acStats.Distinct,
                     DcDistinctValues: dcStats.Distinct,
-                    ContainsUnlimited: isFreq && (acStats.ContainsZero || dcStats.ContainsZero));
+                    ContainsUnlimited: acStats.ContainsZero || dcStats.ContainsZero);
             }
 
             references = result;
@@ -420,8 +419,7 @@ public static class IntelDttConfigCodec
     private static (int? Representative, int? Min, int? Max, IReadOnlyList<int> Distinct, bool ContainsZero) SummarizeSource(
         List<(string PackageName, JsonObject Body)> packages,
         string? representativePkg,
-        string settingKey,
-        bool isFreq)
+        string settingKey)
     {
         var distinct = new SortedSet<int>();
         int? representative = null;
@@ -447,27 +445,9 @@ public static class IntelDttConfigCodec
 
         bool containsZero = distinct.Contains(0);
         int[] ordered = distinct.ToArray();
-        int? min;
-        int? max;
-        if (isFreq)
-        {
-            int[] nonZero = ordered.Where(v => v > 0).ToArray();
-            if (nonZero.Length > 0)
-            {
-                min = nonZero[0];
-                max = nonZero[^1];
-            }
-            else
-            {
-                min = 0;
-                max = 0;
-            }
-        }
-        else
-        {
-            min = ordered[0];
-            max = ordered[^1];
-        }
+        int[] nonZero = ordered.Where(v => v > 0).ToArray();
+        int min = nonZero.Length > 0 ? nonZero[0] : 0;
+        int max = nonZero.Length > 0 ? nonZero[^1] : 0;
 
         return (representative, min, max, Array.AsReadOnly(ordered), containsZero);
     }

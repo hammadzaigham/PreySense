@@ -179,7 +179,7 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
             return false;
 
         // ipfsvc (ipf_uf.exe) hosts the PowrProf writer and dptftcs drives Intel DTT EPO.
-        // EPO only applies to Balanced-personality schemes and enforces non-zero AC frequency/EPP settings.
+        // EPO only applies to Balanced-personality schemes and enforces non-zero AC frequency settings.
         if (!_isServiceRunning("ipfsvc") || !_isServiceRunning("dptftcs"))
             return false;
 
@@ -715,7 +715,7 @@ public static class WindowsProcessorPolicy
             if (_observedPolicyOverride)
                 _warnings.Add("Intel EPO or Windows overwrote one or more requested AC processor policy values.");
             else if (IntelEpoConflictDetected)
-                _warnings.Add("Intel EPO is active and may override Windows processor frequency or EPP.");
+                _warnings.Add("Intel EPO is active and may override Windows processor frequency limits.");
 
             snapshot = state.Entries.Count != 0 || state.RefreshPending ? state : null;
             string summary = _success

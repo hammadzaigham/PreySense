@@ -13,8 +13,6 @@ internal readonly record struct ResolvedSliderBaselineDisplay(
     string ValueText,
     string StateText,
     bool IsOverridden,
-    bool CanReset,
-    string? ToolTip,
     int? StaticBaselineForAutoClear);
 
 internal readonly record struct ResolvedDropdownBaselineDisplay(
@@ -46,11 +44,6 @@ internal static class ProcessorPolicyDisplayHelper
         row.ValueText = effectivelyUnlimited ? LocalizationService.Get("Frequency_Unlimited") : resolved.ValueText;
         row.StateText = string.Empty;
         row.IsOverridden = resolved.IsOverridden;
-        row.CanReset = false;
-        row.ResetToolTip = resolved.StaticBaselineForAutoClear is int baselineMhz
-            ? $"{LocalizationService.Get("Reset_To_Default")} ({FormatFrequencyMhz(baselineMhz)})"
-            : LocalizationService.Get("Reset_To_Default");
-        row.ToolTip = resolved.ToolTip;
     }
 
     public static int FrequencyFromSlider(SettingSliderRow row, double value) =>
@@ -63,21 +56,13 @@ internal static class ProcessorPolicyDisplayHelper
             ? LocalizationService.Get("Frequency_Unlimited")
             : $"{mhz} MHz";
 
-    public static string FormatBoostMode(int? mode)
-    {
-        if (mode is < 0 or > 6 || mode is null)
-            return LocalizationService.Get("Policy_Unmodified");
-        string key = MainViewModel.CpuBoostModeNames[mode.Value];
-        return LocalizationService.Get(key);
-    }
-
     public static ResolvedSliderBaselineDisplay ResolveModeSlider(
         ProcessorPolicyControlBaseline? control,
         int? explicitValue,
         int fallbackValue,
         Func<int, string> formatValue)
     {
-        var (baselineVal, isDynamic, tooltip) = ResolveSystemBaseline(control, fallbackValue, formatValue);
+        var (baselineVal, isDynamic) = ResolveSystemBaseline(control, fallbackValue);
         int? autoClear = isDynamic ? null : baselineVal;
 
         if (explicitValue is int overridden)
@@ -87,8 +72,6 @@ internal static class ProcessorPolicyDisplayHelper
                 ValueText: formatValue(overridden),
                 StateText: string.Empty,
                 IsOverridden: true,
-                CanReset: true,
-                ToolTip: tooltip,
                 StaticBaselineForAutoClear: autoClear);
         }
 
@@ -97,8 +80,6 @@ internal static class ProcessorPolicyDisplayHelper
             ValueText: formatValue(baselineVal),
             StateText: string.Empty,
             IsOverridden: false,
-            CanReset: false,
-            ToolTip: tooltip,
             StaticBaselineForAutoClear: autoClear);
     }
 
@@ -113,7 +94,6 @@ internal static class ProcessorPolicyDisplayHelper
         bool inheritsMode = modeProfile is { ApplyCpuProcessorPolicy: true } && modeValue.HasValue;
         int baselineVal;
         bool isDynamic = false;
-        string? tooltip = null;
 
         if (inheritsMode)
         {
@@ -121,7 +101,7 @@ internal static class ProcessorPolicyDisplayHelper
         }
         else
         {
-            (baselineVal, isDynamic, tooltip) = ResolveSystemBaseline(control, fallbackValue, formatValue);
+            (baselineVal, isDynamic) = ResolveSystemBaseline(control, fallbackValue);
         }
 
         int? autoClear = isDynamic ? null : baselineVal;
@@ -133,8 +113,6 @@ internal static class ProcessorPolicyDisplayHelper
                 ValueText: formatValue(overridden),
                 StateText: string.Empty,
                 IsOverridden: true,
-                CanReset: true,
-                ToolTip: tooltip,
                 StaticBaselineForAutoClear: autoClear);
         }
 
@@ -143,8 +121,6 @@ internal static class ProcessorPolicyDisplayHelper
             ValueText: formatValue(baselineVal),
             StateText: string.Empty,
             IsOverridden: false,
-            CanReset: false,
-            ToolTip: tooltip,
             StaticBaselineForAutoClear: autoClear);
     }
 
@@ -167,10 +143,9 @@ internal static class ProcessorPolicyDisplayHelper
     private static int? ReadWindowsDropdownBaseline(ProcessorPolicyControlBaseline? control, uint maximum) =>
         control?.WindowsBaselineAc is uint value && value <= maximum ? (int)value : null;
 
-    private static (int Value, bool IsDynamic, string? ToolTip) ResolveSystemBaseline(
+    private static (int Value, bool IsDynamic) ResolveSystemBaseline(
         ProcessorPolicyControlBaseline? control,
-        int fallbackValue,
-        Func<int, string> formatValue)
+        int fallbackValue)
     {
         if (control is not null &&
             control.BaselineSource is ProcessorPolicyBaselineSource.IntelEpoStatic or ProcessorPolicyBaselineSource.IntelEpoDynamic &&
@@ -182,10 +157,10 @@ internal static class ProcessorPolicyDisplayHelper
 
             bool isDynamic = epo.IsDynamic &&
                 (epo.AcMin != epo.AcMax || epo.AcDistinctValues.Count > 1);
-            return (resolved, isDynamic, null);
+            return (resolved, isDynamic);
         }
 
         int winBaseline = (int?)(control?.WindowsBaselineAc ?? control?.EffectiveAc) ?? fallbackValue;
-        return (winBaseline, false, null);
+        return (winBaseline, false);
     }
 }

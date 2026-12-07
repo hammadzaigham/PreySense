@@ -12,7 +12,6 @@
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
                 <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel Grid.Column="0" HorizontalAlignment="Left" Margin="0,0,12,0" VerticalAlignment="Center">
                 <TextBlock Text="{Binding Title, ElementName=RootSliderRow}" Style="{DynamicResource SettingLabelStyle}" />
@@ -97,27 +96,6 @@
                     <controls:ThemedIcon Data="{DynamicResource Lucide.ChevronDown}" Width="8" Height="8"/>
                 </RepeatButton>
             </StackPanel>
-            <Grid Grid.Column="3"
-                  Margin="6,0,0,0"
-                  VerticalAlignment="Center">
-                <Grid.Style>
-                    <Style TargetType="Grid">
-                        <Setter Property="Visibility" Value="Hidden"/>
-                        <Style.Triggers>
-                            <DataTrigger Binding="{Binding CanReset, ElementName=RootSliderRow}" Value="True">
-                                <Setter Property="Visibility" Value="Visible"/>
-                            </DataTrigger>
-                        </Style.Triggers>
-                    </Style>
-                </Grid.Style>
-                <Button x:Name="BtnReset"
-                        Style="{DynamicResource InlineResetButtonStyle}"
-                        Content="{DynamicResource Lucide.RotateCcw}"
-                        ToolTip="{Binding ResetToolTip, ElementName=RootSliderRow}"
-                        AutomationProperties.Name="{Binding ResetToolTip, ElementName=RootSliderRow}"
-                        AutomationProperties.AutomationId="{Binding ResetAutomationId, ElementName=RootSliderRow}"
-                        Click="Reset_Click" />
-            </Grid>
         </Grid>
         <Slider x:Name="InnerSlider"
                 AutomationProperties.AutomationId="{Binding InputAutomationId, ElementName=RootSliderRow}"
@@ -132,24 +110,5 @@
                 MinHeight="30"
                 Margin="{DynamicResource SliderTrackMargin}"
                 ValueChanged="InnerSlider_ValueChanged" />
-        <DockPanel LastChildFill="False" Margin="0,-4,0,0"
-                   TextElement.FontSize="{DynamicResource FontSizeCaption}"
-                   TextElement.Foreground="{DynamicResource TextSecondaryBrush}">
-            <DockPanel.Style>
-                <Style TargetType="DockPanel">
-                    <Style.Triggers>
-                        <MultiDataTrigger>
-                            <MultiDataTrigger.Conditions>
-                                <Condition Binding="{Binding MinimumLabel, ElementName=RootSliderRow}" Value=""/>
-                                <Condition Binding="{Binding MaximumLabel, ElementName=RootSliderRow}" Value=""/>
-                            </MultiDataTrigger.Conditions>
-                            <Setter Property="Visibility" Value="Collapsed"/>
-                        </MultiDataTrigger>
-                    </Style.Triggers>
-                </Style>
-            </DockPanel.Style>
-            <TextBlock DockPanel.Dock="Left" Text="{Binding MinimumLabel, ElementName=RootSliderRow}"/>
-            <TextBlock DockPanel.Dock="Right" Text="{Binding MaximumLabel, ElementName=RootSliderRow}"/>
-        </DockPanel>
     </StackPanel>
 </UserControl>

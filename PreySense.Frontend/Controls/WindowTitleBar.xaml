@@ -30,7 +30,6 @@
             <ContentPresenter Content="{Binding Actions, ElementName=Root}"/>
             <Button AutomationProperties.AutomationId="BtnClose"
                     AutomationProperties.Name="{loc:Translate Close}"
-                    ToolTip="{loc:Translate Close}"
                     Style="{DynamicResource TitleBarCloseButtonStyle}"
                     Click="CloseButton_Click">
                 <controls:ThemedIcon Data="{DynamicResource Lucide.X}"

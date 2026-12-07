@@ -184,8 +184,6 @@
                                                                    ZeroValueText="{loc:Translate Frequency_Unlimited}"
                                                                    DraftValueChanged="PCoreMaxFreq_DraftValueChanged"
                                                                    ValueChanged="PCoreMaxFreq_ValueChanged"
-                                                                   ResetRequested="PCoreMaxFreq_ResetRequested"
-                                                                   ResetAutomationId="Tuning.ResetPCoreMaxFrequency"
                                                                    InputAutomationId="Tuning.RowPCoreMaxFrequency"/>
 
                                         <!-- E-Core Max Frequency (hybrid only) -->
@@ -197,8 +195,6 @@
                                                                    ZeroValueText="{loc:Translate Frequency_Unlimited}"
                                                                    DraftValueChanged="ECoreMaxFreq_DraftValueChanged"
                                                                    ValueChanged="ECoreMaxFreq_ValueChanged"
-                                                                   ResetRequested="ECoreMaxFreq_ResetRequested"
-                                                                   ResetAutomationId="Tuning.ResetECoreMaxFrequency"
                                                                    InputAutomationId="Tuning.RowECoreMaxFrequency"/>
 
                                     </StackPanel>

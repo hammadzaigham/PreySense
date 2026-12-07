@@ -830,7 +830,6 @@ public class GameProcessorPolicyTests
                 Assert.AreEqual(4800d, pCoreFreqRow.Value);
                 Assert.AreEqual("4800 MHz", pCoreFreqRow.ValueText);
                 Assert.AreEqual(string.Empty, pCoreFreqRow.StateText);
-                Assert.IsFalse(pCoreFreqRow.CanReset);
                 Assert.AreEqual(3900d, eCoreFreqRow.Value);
                 Assert.AreEqual("3900 MHz", eCoreFreqRow.ValueText);
 
@@ -846,7 +845,6 @@ public class GameProcessorPolicyTests
                 pCoreFreqRow.Value = pCoreFreqRow.Maximum;
                 Assert.AreEqual(LocalizationService.Get("Frequency_Unlimited"), pCoreFreqRow.ValueText);
                 Assert.AreNotEqual("0 MHz", pCoreFreqRow.ValueText);
-                Assert.IsFalse(pCoreFreqRow.CanReset);
 
                 // Changing Performance Mode to Balanced updates unconfigured E-core baseline to System Managed (3600 MHz),
                 // without overwriting explicit P-core override (0 = Unlimited)!
@@ -856,8 +854,7 @@ public class GameProcessorPolicyTests
                 Assert.AreEqual(3600d, eCoreFreqRow.Value);
                 Assert.AreEqual(string.Empty, eCoreFreqRow.StateText);
 
-                // Per-control Reset icons are hidden (global Reset handles clearing); setting P-core to 4500 MHz and saving works.
-                Assert.IsFalse(pCoreFreqRow.CanReset);
+                // Setting P-core to 4500 MHz and saving works.
                 pCoreFreqRow.Value = 4500;
                 eCoreFreqRow.Value = 3200;
                 window.CommitControlsToDraft();
@@ -1080,7 +1077,6 @@ public class GameProcessorPolicyTests
                 Assert.AreEqual(3400d, eCoreFreq.Value);
                 Assert.AreEqual("3400 MHz", eCoreFreq.ValueText);
                 Assert.AreEqual(2, boostDropdown.SelectedIndex);
-                Assert.IsFalse(pCoreFreq.CanReset);
                 Assert.IsEmpty(schemeStore.Writes);
                 var boostSwitch = (RectangularSwitch)window.FindName("SwitchApplyCpuBoost");
                 boostSwitch.IsChecked = true;
@@ -1099,9 +1095,8 @@ public class GameProcessorPolicyTests
                 Assert.IsFalse(vm.ShowIntelEpoConflictWarning);
                 Assert.IsTrue(vm.CanRestoreIntelEpoOverride);
 
-                // Changing P-core freq to 4500 sets override while keeping individual Reset icon hidden (global Reset handles reset).
+                // Changing P-core freq to 4500 sets override.
                 pCoreFreq.Value = 4500;
-                Assert.IsFalse(pCoreFreq.CanReset);
                 Assert.AreEqual(string.Empty, pCoreFreq.StateText);
                 Assert.AreEqual("4500 MHz", pCoreFreq.ValueText);
             }

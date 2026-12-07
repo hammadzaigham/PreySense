@@ -682,7 +682,7 @@ namespace PreySense.Frontend.Views
 
             bool applyCpuProcessorPolicy = SwitchApplyCpuProcessorPolicy?.IsChecked == true;
             bool shouldRestoreProcessorPolicy = !applyCpuProcessorPolicy && HasActiveProcessorPolicyToRestore(vm);
-            SyncProcessorPolicyToDraft(vm, applyCpuProcessorPolicy);
+            SyncProcessorPolicyToDraft(applyCpuProcessorPolicy);
 
             if (!persist && !applyCpuLimits && gpuPowerCapWatts is null && !applyCpuBoost && !applyWindowsPowerMode && !applyCpuProcessorPolicy && !shouldRestoreProcessorPolicy)
             {
@@ -927,7 +927,7 @@ namespace PreySense.Frontend.Views
                 RowPCoreMaxFrequency.Title = Services.LocalizationService.Get(isHybrid ? "PCore_Max_Frequency" : "Max_Frequency");
         }
 
-        private void SyncProcessorPolicyToDraft(MainViewModel vm, bool applyCpuProcessorPolicy)
+        private void SyncProcessorPolicyToDraft(bool applyCpuProcessorPolicy)
         {
             Draft.ApplyCpuProcessorPolicy = applyCpuProcessorPolicy;
         }
@@ -975,26 +975,12 @@ namespace PreySense.Frontend.Views
             HandleFreqCommitted(RowPCoreMaxFrequency, _baseline?.PCoreMaxFrequencyMhz, e.NewValue,
                 () => Draft.CpuPCoreMaxFrequencyMhz, v => Draft.CpuPCoreMaxFrequencyMhz = v);
 
-        private void PCoreMaxFreq_ResetRequested(object? sender, EventArgs e)
-        {
-            if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex)) return;
-            Draft.CpuPCoreMaxFrequencyMhz = null;
-            RefreshFrequencyRow(RowPCoreMaxFrequency, _baseline?.PCoreMaxFrequencyMhz, null);
-        }
-
         private void ECoreMaxFreq_DraftValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
             HandleFreqDraft(RowECoreMaxFrequency, e.NewValue);
 
         private void ECoreMaxFreq_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) =>
             HandleFreqCommitted(RowECoreMaxFrequency, _baseline?.ECoreMaxFrequencyMhz, e.NewValue,
                 () => Draft.CpuECoreMaxFrequencyMhz, v => Draft.CpuECoreMaxFrequencyMhz = v);
-
-        private void ECoreMaxFreq_ResetRequested(object? sender, EventArgs e)
-        {
-            if (_isUpdatingUi || !_drafts.ContainsKey(_selectedModeIndex)) return;
-            Draft.CpuECoreMaxFrequencyMhz = null;
-            RefreshFrequencyRow(RowECoreMaxFrequency, _baseline?.ECoreMaxFrequencyMhz, null);
-        }
 
         private void PopulateWindowsPowerModeChoices()
         {

@@ -433,8 +433,6 @@ namespace PreySense.Core.Configuration
 
         private static void NormalizeModeTuning(ModeTuningConfig mode, byte? acerMode = null)
         {
-            // Strip retired short-running thread scheduling property so legacy configs do not retain it in AdditionalSettings.
-            mode.AdditionalSettings?.Remove("CpuShortSchedulingPolicy");
             if (mode.AdditionalSettings is { Count: 0 })
                 mode.AdditionalSettings = null;
 

@@ -1869,7 +1869,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Jamais</value>
   </data>
   <data name="CPU_Frequency_And_Scheduling" xml:space="preserve">
-    <value>Fréquence et planification du processeur</value>
+    <value>Fréquence du processeur</value>
   </data>
   <data name="PCore_Max_Frequency" xml:space="preserve">
     <value>Fréquence maximale des P-Core</value>
@@ -1881,19 +1881,16 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Fréquence maximale</value>
   </data>
   <data name="Temperature_Unit" xml:space="preserve">
-    <value>Utiliser Fahrenheit (°F)</value>
-  </data>
-  <data name="Policy_Unmodified" xml:space="preserve">
-    <value>Non modifié</value>
+    <value>Unité de température</value>
   </data>
   <data name="Frequency_Unlimited" xml:space="preserve">
     <value>Illimité</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO est actif et peut remplacer les paramètres de fréquence CPU et d’EPP.</value>
+    <value>Intel Dynamic Tuning EPO est actif et peut remplacer les limites de fréquence du processeur.</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO ou Windows a remplacé la valeur secteur demandée ; les paramètres sur batterie et de planification restent actifs.</value>
+    <value>Intel Dynamic Tuning EPO ou Windows a remplacé la limite de fréquence secteur demandée ; les paramètres batterie restent actifs.</value>
   </data>
   <data name="Intel_EPO_Override_Stale_Warning" xml:space="preserve">
     <value>Le pilote Intel DTT ou la configuration OEM a été mis à jour ; réappliquez ou restaurez le remplacement granulaire EPO.</value>
@@ -1904,46 +1901,16 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Intel_EPO_Override_Active" xml:space="preserve">
     <value>Le remplacement de la stratégie processeur Intel EPO est actif.</value>
   </data>
-  <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
-    <value>Restaurer EPO OEM</value>
-  </data>
-  <data name="Baseline_OEM_Default" xml:space="preserve">
-    <value>OEM par défaut</value>
-  </data>
-  <data name="Baseline_OEM_Default_Dynamic" xml:space="preserve">
-    <value>OEM par défaut (Dynamique)</value>
-  </data>
-  <data name="Baseline_System_Managed" xml:space="preserve">
-    <value>Géré par le système</value>
-  </data>
-  <data name="Baseline_Inherited_From_0" xml:space="preserve">
-    <value>Hérité de {0}</value>
-  </data>
-  <data name="Baseline_Override" xml:space="preserve">
-    <value>Remplacement</value>
-  </data>
   <data name="Reset_To_Default" xml:space="preserve">
     <value>Réinitialiser par défaut</value>
   </data>
-  <data name="Intel_EPO_Dynamic_Range_Tooltip_0" xml:space="preserve">
-    <value>Géré dynamiquement par Intel EPO (plage OEM : {0}).</value>
-  </data>
-  <data name="Efficiency" xml:space="preserve">
-    <value>Efficacité</value>
-  </data>
   <data name="Intel_EPO_Ownership" xml:space="preserve">
     <value>Dérogation Intel EPO</value>
-  </data>
-  <data name="Intel_EPO_Override_Off" xml:space="preserve">
-    <value>La configuration EPO du fabricant est utilisée.</value>
   </data>
   <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
     <value>Permet à PreySense de gérer les limites de fréquence CPU pendant qu’Intel continue de gérer l’EPP et les autres stratégies Dynamic Tuning.</value>
   </data>
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Mise à jour d’Intel EPO…</value>
-  </data>
-  <data name="Tuning_Default_0" xml:space="preserve">
-    <value>Par défaut : {0}</value>
   </data>
 </root>

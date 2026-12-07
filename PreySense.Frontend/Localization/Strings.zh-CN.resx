@@ -1869,7 +1869,7 @@
     <value>从未</value>
   </data>
   <data name="CPU_Frequency_And_Scheduling" xml:space="preserve">
-    <value>CPU 频率与调度</value>
+    <value>CPU 频率</value>
   </data>
   <data name="PCore_Max_Frequency" xml:space="preserve">
     <value>P-Core 最大频率</value>
@@ -1880,17 +1880,14 @@
   <data name="Max_Frequency" xml:space="preserve">
     <value>最大频率</value>
   </data>
-  <data name="Policy_Unmodified" xml:space="preserve">
-    <value>未修改</value>
-  </data>
   <data name="Frequency_Unlimited" xml:space="preserve">
     <value>不受限制</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO 已启用，可能会覆盖 CPU 频率和 EPP 设置。</value>
+    <value>Intel Dynamic Tuning EPO 处于活动状态，可能会覆盖 CPU 频率限制。</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO 或 Windows 已覆盖请求的 AC 值；DC 和调度设置仍保持有效。</value>
+    <value>Intel Dynamic Tuning EPO 或 Windows 覆盖了请求的交流频率限制；直流设置仍然有效。</value>
   </data>
   <data name="Intel_EPO_Override_Stale_Warning" xml:space="preserve">
     <value>Intel DTT 驱动程序或 OEM 配置已更新；请重新应用或还原细粒度 EPO 覆盖。</value>
@@ -1901,38 +1898,11 @@
   <data name="Intel_EPO_Override_Active" xml:space="preserve">
     <value>Intel EPO 处理器策略覆盖已启用。</value>
   </data>
-  <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
-    <value>还原 OEM EPO</value>
-  </data>
-  <data name="Baseline_OEM_Default" xml:space="preserve">
-    <value>OEM 默认</value>
-  </data>
-  <data name="Baseline_OEM_Default_Dynamic" xml:space="preserve">
-    <value>OEM 默认（动态）</value>
-  </data>
-  <data name="Baseline_System_Managed" xml:space="preserve">
-    <value>系统托管</value>
-  </data>
-  <data name="Baseline_Inherited_From_0" xml:space="preserve">
-    <value>继承自 {0}</value>
-  </data>
-  <data name="Baseline_Override" xml:space="preserve">
-    <value>覆盖</value>
-  </data>
   <data name="Reset_To_Default" xml:space="preserve">
     <value>重置为默认</value>
   </data>
-  <data name="Intel_EPO_Dynamic_Range_Tooltip_0" xml:space="preserve">
-    <value>由 Intel EPO 动态管理（OEM 范围：{0}）。</value>
-  </data>
-  <data name="Efficiency" xml:space="preserve">
-    <value>效率</value>
-  </data>
   <data name="Intel_EPO_Ownership" xml:space="preserve">
     <value>Intel EPO 覆盖</value>
-  </data>
-  <data name="Intel_EPO_Override_Off" xml:space="preserve">
-    <value>正在使用 OEM EPO 配置。</value>
   </data>
   <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
     <value>允许 PreySense 管理 CPU 频率限制，同时 Intel 继续管理 EPP 和其他 Dynamic Tuning 策略。</value>
@@ -1940,10 +1910,7 @@
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>正在更新 Intel EPO…</value>
   </data>
-  <data name="Tuning_Default_0" xml:space="preserve">
-    <value>默认值：{0}</value>
-  </data>
   <data name="Temperature_Unit" xml:space="preserve">
-    <value>使用华氏度 (°F)</value>
+    <value>温度单位</value>
   </data>
 </root>

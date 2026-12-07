@@ -1869,7 +1869,7 @@
     <value>कभी नहीं</value>
   </data>
   <data name="CPU_Frequency_And_Scheduling" xml:space="preserve">
-    <value>CPU फ़्रीक्वेंसी और शेड्यूलिंग</value>
+    <value>CPU फ़्रीक्वेंसी</value>
   </data>
   <data name="PCore_Max_Frequency" xml:space="preserve">
     <value>P-Core अधिकतम आवृत्ति</value>
@@ -1881,19 +1881,16 @@
     <value>अधिकतम आवृत्ति</value>
   </data>
   <data name="Temperature_Unit" xml:space="preserve">
-    <value>फ़ारेनहाइट (°F) उपयोग करें</value>
-  </data>
-  <data name="Policy_Unmodified" xml:space="preserve">
-    <value>अपरिवर्तित</value>
+    <value>तापमान इकाई</value>
   </data>
   <data name="Frequency_Unlimited" xml:space="preserve">
     <value>असीमित</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO सक्रिय है और CPU फ़्रीक्वेंसी और EPP सेटिंग्स को ओवरराइड कर सकता है।</value>
+    <value>Intel Dynamic Tuning EPO सक्रिय है और CPU फ़्रीक्वेंसी सीमाओं को ओवरराइड कर सकता है।</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO या Windows ने अनुरोधित AC मान को ओवरराइट कर दिया; DC और शेड्यूलिंग सेटिंग्स सक्रिय रहती हैं।</value>
+    <value>Intel Dynamic Tuning EPO या Windows ने अनुरोधित AC फ़्रीक्वेंसी सीमा को ओवरराइड कर दिया; DC सेटिंग्स सक्रिय रहेंगी।</value>
   </data>
   <data name="Intel_EPO_Override_Stale_Warning" xml:space="preserve">
     <value>Intel DTT ड्राइवर या OEM कॉन्फ़िगरेशन अपडेट हो गया है; ग्रैन्युलर EPO ओवरराइड को पुनः लागू या पुनर्स्थापित करें।</value>
@@ -1904,46 +1901,16 @@
   <data name="Intel_EPO_Override_Active" xml:space="preserve">
     <value>Intel EPO प्रोसेसर नीति का ओवरराइड सक्रिय है।</value>
   </data>
-  <data name="Intel_EPO_Restore_OEM" xml:space="preserve">
-    <value>OEM EPO पुनर्स्थापित करें</value>
-  </data>
-  <data name="Baseline_OEM_Default" xml:space="preserve">
-    <value>OEM डिफ़ॉल्ट</value>
-  </data>
-  <data name="Baseline_OEM_Default_Dynamic" xml:space="preserve">
-    <value>OEM डिफ़ॉल्ट (डायनेमिक)</value>
-  </data>
-  <data name="Baseline_System_Managed" xml:space="preserve">
-    <value>सिस्टम प्रबंधित</value>
-  </data>
-  <data name="Baseline_Inherited_From_0" xml:space="preserve">
-    <value>{0} से विरासत में मिला</value>
-  </data>
-  <data name="Baseline_Override" xml:space="preserve">
-    <value>ओवरराइड</value>
-  </data>
   <data name="Reset_To_Default" xml:space="preserve">
     <value>डिफ़ॉल्ट पर रीसेट करें</value>
   </data>
-  <data name="Intel_EPO_Dynamic_Range_Tooltip_0" xml:space="preserve">
-    <value>Intel EPO द्वारा गतिशील रूप से प्रबंधित (OEM सीमा: {0})।</value>
-  </data>
-  <data name="Efficiency" xml:space="preserve">
-    <value>दक्षता</value>
-  </data>
   <data name="Intel_EPO_Ownership" xml:space="preserve">
     <value>Intel EPO ओवरराइड</value>
-  </data>
-  <data name="Intel_EPO_Override_Off" xml:space="preserve">
-    <value>निर्माता का EPO कॉन्फ़िगरेशन इस्तेमाल हो रहा है।</value>
   </data>
   <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
     <value>Intel द्वारा EPP और अन्य Dynamic Tuning नीतियों का प्रबंधन जारी रखते हुए PreySense को CPU फ़्रीक्वेंसी सीमाएँ संभालने दें।</value>
   </data>
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Intel EPO अपडेट हो रहा है…</value>
-  </data>
-  <data name="Tuning_Default_0" xml:space="preserve">
-    <value>डिफ़ॉल्ट: {0}</value>
   </data>
 </root>
