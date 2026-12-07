@@ -44,7 +44,7 @@ for (const x of paths) {
     const h = open(Memory.allocUtf16String(x.path), 0, 3, NULL, 3, 0, NULL);
     if (!h.equals(invalid)) {
         const name = objectName(h);
-        if (name) labels.set(name, x.label);
+        if (name) labels.set(name, labels.has(name) && labels.get(name) !== x.label ? null : x.label);
         close(h);
     }
 }
@@ -123,7 +123,7 @@ hook(k, 'DeviceIoControl', {
         if (!this.label) return;
         this.code = args[1].toUInt32();
         // Only HID device-type IOCTLs, never generic unrelated input.
-        if ((this.code >>> 16) !== 0x0b) { this.label = null; return; }
+        if (![0x000b0191, 0x000b0192, 0x000b0195].includes(this.code)) { this.label = null; return; }
         this.length = args[3].toUInt32(); this.data = bytes(args[2], this.length);
         this.out = args[4]; this.outLength = args[5].toUInt32(); this.returned = args[6];
     },
@@ -135,7 +135,7 @@ hook(k, 'DeviceIoControl', {
         emit('DeviceIoControl', this.label, this.length, this.data, ok, {code:'0x'+this.code.toString(16), output});
     }
 });
-send({status:'ready', resolvedCollections:Array.from(new Set(labels.values())), hooked:hooked.size});
+send({status:'ready', resolvedCollections:Array.from(new Set(labels.values())).filter(Boolean), hooked:hooked.size});
 """
 
 def interfaces():

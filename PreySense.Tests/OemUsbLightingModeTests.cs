@@ -153,6 +153,37 @@ public class OemUsbLightingModeTests
     }
 
     [TestMethod]
+    public void Ph1673ColorCycleReplacesNativeNeonAndMatchesOemCapture()
+    {
+        var family = OemUsbKeyboardFamily.Sunrex;
+        var mode = OemUsbLightingProtocol.GetEditorModes(family, 0x667b)
+            .Single(m => m.Id == OemUsbLightingProtocol.Ph1673ColorCycleModeId);
+        Assert.AreEqual("Color Cycle", mode.Name);
+        Assert.IsFalse(mode.SupportsSpeed);
+        Assert.IsFalse(mode.SupportsRandomColors);
+        Assert.IsFalse(mode.SupportsColor);
+        var steps = OemUsbLightingProtocol.BuildModeTransfer(family, 0x667b, mode.Id, Color.Red, 100, speed: 5);
+        CollectionAssert.AreEqual(new byte[] { 0, 0xb1, 0, 0, 0, 0, 0, 0, 0x4e }, steps[0].Report);
+        CollectionAssert.AreEqual(new byte[] { 0, 8, 2, 0, 0, 0, 0, 0, 0xf5 }, steps[1].Report);
+        CollectionAssert.AreEqual(new byte[] { 0, 8, 2, 2, 1, 0x32, 0xe0, 0, 0xe0 }, steps[2].Report);
+        CollectionAssert.AreEqual(new byte[] { 0, 0x14, 0, 0, 0, 0, 0, 0, 0xeb }, steps[3].Report);
+        Assert.AreEqual((byte)8, OemUsbLightingProtocol.ResolveWireModeId(family, 0x666a, 8));
+    }
+
+    [TestMethod]
+    public void Ph1673OffUsesExistingZeroBrightnessDirectTransfer()
+    {
+        var family = OemUsbKeyboardFamily.Sunrex;
+        var transfer = OemUsbLightingProtocol.BuildTransfer(family, 0x667b, Array.Empty<Color>(), 0);
+        CollectionAssert.AreEqual(new byte[] { 0, 0x12, 0, 0, 8, 0, 0, 0, 0xe5 }, transfer.BeginFeatureReport);
+        Assert.HasCount(8, transfer.BodyWriteReports);
+        Assert.IsTrue(transfer.BodyWriteReports.All(report => report.All(b => b == 0)));
+        CollectionAssert.AreEqual(new byte[] { 0, 8, 2, 0x33, 5, 0, 8, 1, 0xb4 }, transfer.CommitFeatureReport);
+        Assert.ThrowsExactly<NotSupportedException>(() =>
+            OemUsbLightingProtocol.BuildModeTransfer(family, 0x667b, 0, Color.Black, 100));
+    }
+
+    [TestMethod]
     public void SunrexRandomEffectPlacesModeBeforeColorAndOffIsSingleReport()
     {
         var steps = OemUsbLightingProtocol.BuildModeTransfer(OemUsbKeyboardFamily.Sunrex, 0x666a, 2, Color.Red, 100, 5, randomColors: true);
