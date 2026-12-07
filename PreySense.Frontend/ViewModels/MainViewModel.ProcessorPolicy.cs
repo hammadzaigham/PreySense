@@ -90,7 +90,7 @@ public partial class MainViewModel
     public bool CanRestoreIntelEpoOverride => !IsIntelEpoOverrideBusy && IntelEpoOverrideStatus is IntelEpoOverrideStatus.ActiveUpToDate or IntelEpoOverrideStatus.StaleDriverUpdated or IntelEpoOverrideStatus.ModifiedExternally;
 
     public string IntelEpoOwnershipStatusText => IsIntelEpoOverrideBusy
-        ? LocalizationService.Get("Intel_EPO_Updating")
+        ? string.Empty
         : IntelEpoOperationError ?? (IsIntelEpoOverrideStale
             ? LocalizationService.Get("Intel_EPO_Override_Stale_Warning")
             : string.Empty);
