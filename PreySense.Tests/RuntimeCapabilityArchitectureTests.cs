@@ -182,7 +182,7 @@ public class RuntimeCapabilityArchitectureTests
     }
 
     [TestMethod]
-    public async Task WriteRejection_UnqualifiedModelRemainsUnavailableAndNeverWrites()
+    public async Task WriteRejection_UnqualifiedDiscoveryIdentityRemainsRetryableAndNeverWrites()
     {
         using var memory = new FakePhysicalMemory();
         memory.Bytes[AdapterPowerLimitService.ActpPhysicalAddress] = AdapterPowerLimitService.Preset230WCode;
@@ -191,16 +191,17 @@ public class RuntimeCapabilityArchitectureTests
         vm.AdapterPowerLimitServiceFactory = () => new AdapterPowerLimitService(
             () => memory,
             () => "Predator PH16-71",
-            () => new FanReferenceIdentity("Predator PH16-71", "V1.20", "1.06") { BoardProduct = "Discovery_RTX" });
+            () => new FanReferenceIdentity("Predator PH16-71", "V1.20", "1.99") { BoardProduct = "Discovery_RTX" });
 
         await vm.EnsureAdapterPowerLimitProbedAsync();
-        Assert.IsTrue(vm.AdapterPowerLimitCapability.IsPermanentlyUnsupported);
+        Assert.AreEqual(RuntimeCapabilityState.TemporarilyInaccessible, vm.AdapterPowerLimitCapability.State);
+        Assert.IsFalse(vm.AdapterPowerLimitCapability.IsWriteQualified);
         Assert.IsFalse(vm.AdapterPowerLimitCapability.CanWrite);
 
         var service = new AdapterPowerLimitService(
             () => memory,
             () => "Predator PH16-71",
-            () => new FanReferenceIdentity("Predator PH16-71", "V1.20", "1.06") { BoardProduct = "Discovery_RTX" });
+            () => new FanReferenceIdentity("Predator PH16-71", "V1.20", "1.99") { BoardProduct = "Discovery_RTX" });
         var apply = service.ApplyPreset(230);
         Assert.IsFalse(apply.Success);
         Assert.AreEqual(0, memory.WriteCount);

@@ -3,6 +3,9 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:PreySense.Frontend.Controls"
              x:Name="RootSliderRow">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </UserControl.Resources>
     <StackPanel Margin="{DynamicResource StandardRowMargin}" HorizontalAlignment="Stretch">
         <Grid>
             <Grid.ColumnDefinitions>

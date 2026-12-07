@@ -7,6 +7,8 @@ public partial class MainViewModel
         0x06 => 0, 0x00 => 1, 0x04 => 3, 0x05 => 4, _ => 2
     };
 
+    internal static int ModeByteToIndex(byte mode) => GpuModeIndex(mode);
+
     public static byte ModeIndexToByte(int modeIndex) => modeIndex switch
     {
         0 => 0x06,

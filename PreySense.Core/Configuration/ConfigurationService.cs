@@ -445,11 +445,8 @@ namespace PreySense.Core.Configuration
 
             if (mode.CpuBoostMode is null && mode.CpuBoost is bool legacyBoost)
                 mode.CpuBoostMode = legacyBoost ? 1 : 0;
-            if (mode.CpuBoostMode is int boost)
-            {
-                mode.CpuBoostMode = Math.Clamp(boost, 0, 6);
+            if (mode.CpuBoostMode is >= 0 and <= 6)
                 mode.CpuBoost = mode.CpuBoostMode > 0;
-            }
             if (mode.WindowsPowerMode == PreySense.Mode.WindowsPowerMode.Unchanged)
             {
                 mode.ApplyWindowsPowerMode = false;

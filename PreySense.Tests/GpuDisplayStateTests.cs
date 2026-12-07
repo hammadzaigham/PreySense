@@ -118,7 +118,7 @@ public class GpuDisplayStateTests
     [DoNotParallelize]
     public async Task DisplaySwitchWaitsForSensorReadsAndPreventsNewOnes()
     {
-        var reader = HardwareOperationGate.TryEnterTelemetry();
+        using var reader = HardwareOperationGate.TryEnterTelemetry(1000);
         Assert.IsNotNull(reader);
         var switching = HardwareOperationGate.EnterDisplaySwitchAsync();
         Assert.IsFalse(switching.IsCompleted);

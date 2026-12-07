@@ -1138,41 +1138,6 @@ public class WindowsProcessorPolicyTests
         Assert.IsFalse(result.ObservedPolicyOverride);
     }
 
-    private sealed class FakePowerSchemeStore : IPowerSchemeStore
-    {
-        private readonly Guid? _activeScheme;
-        private readonly Guid? _overlayScheme;
-        private readonly Guid? _personality;
-        private readonly Dictionary<(Guid Scheme, Guid Setting), (uint Ac, uint Dc)> _values = new();
-
-        public FakePowerSchemeStore(Guid? activeScheme, Guid? overlayScheme = null, Guid? personality = null)
-        {
-            _activeScheme = activeScheme;
-            _overlayScheme = overlayScheme;
-            _personality = personality;
-        }
-
-        public bool IntelEpoActive { get; set; }
-        public bool FailActiveSchemeRefresh { get; set; }
-        public int ApplyActiveSchemeCount { get; private set; }
-        public List<(Guid Scheme, Guid Setting, uint Ac, uint Dc)> Writes { get; } = [];
-        public Func<Guid, Guid, uint, uint, Dictionary<(Guid Scheme, Guid Setting), (uint Ac, uint Dc)>, bool>? WriteHandler { get; set; }
-        public Action<Guid, Dictionary<(Guid Scheme, Guid Setting), (uint Ac, uint Dc)>>? ApplyActiveSchemeHandler { get; set; }
-
-        public void Seed(Guid scheme, Guid setting, uint ac, uint dc) =>
-            _values[(scheme, setting)] = (ac, dc);
-
-        public void SeedAllStandardSettings(Guid scheme, uint ac, uint dc)
-        {
-            Seed(scheme, MaxFrequencyGuid, ac, dc);
-            Seed(scheme, MaxFrequencyClass1Guid, ac, dc);
-            Seed(scheme, EppGuid, ac, dc);
-            Seed(scheme, EppClass1Guid, ac, dc);
-            Seed(scheme, BoostModeGuid, ac, dc);
-            Seed(scheme, SchedulingGuid, ac, dc);
-            Seed(scheme, ShortSchedulingGuid, ac, dc);
-        }
-
     [TestMethod]
     public void LegacySnapshotRestore_RestoresPreviouslyOwnedShortSchedulingBoostAndEpp_BeforeDroppingOwnership()
     {
@@ -1359,6 +1324,41 @@ public class WindowsProcessorPolicyTests
         public bool IsAnyServiceInstalled() => true;
         public bool RestartRunningServices(out string? error) { error = null; return true; }
     }
+
+    private sealed class FakePowerSchemeStore : IPowerSchemeStore
+    {
+        private readonly Guid? _activeScheme;
+        private readonly Guid? _overlayScheme;
+        private readonly Guid? _personality;
+        private readonly Dictionary<(Guid Scheme, Guid Setting), (uint Ac, uint Dc)> _values = new();
+
+        public FakePowerSchemeStore(Guid? activeScheme, Guid? overlayScheme = null, Guid? personality = null)
+        {
+            _activeScheme = activeScheme;
+            _overlayScheme = overlayScheme;
+            _personality = personality;
+        }
+
+        public bool IntelEpoActive { get; set; }
+        public bool FailActiveSchemeRefresh { get; set; }
+        public int ApplyActiveSchemeCount { get; private set; }
+        public List<(Guid Scheme, Guid Setting, uint Ac, uint Dc)> Writes { get; } = [];
+        public Func<Guid, Guid, uint, uint, Dictionary<(Guid Scheme, Guid Setting), (uint Ac, uint Dc)>, bool>? WriteHandler { get; set; }
+        public Action<Guid, Dictionary<(Guid Scheme, Guid Setting), (uint Ac, uint Dc)>>? ApplyActiveSchemeHandler { get; set; }
+
+        public void Seed(Guid scheme, Guid setting, uint ac, uint dc) =>
+            _values[(scheme, setting)] = (ac, dc);
+
+        public void SeedAllStandardSettings(Guid scheme, uint ac, uint dc)
+        {
+            Seed(scheme, MaxFrequencyGuid, ac, dc);
+            Seed(scheme, MaxFrequencyClass1Guid, ac, dc);
+            Seed(scheme, EppGuid, ac, dc);
+            Seed(scheme, EppClass1Guid, ac, dc);
+            Seed(scheme, BoostModeGuid, ac, dc);
+            Seed(scheme, SchedulingGuid, ac, dc);
+            Seed(scheme, ShortSchedulingGuid, ac, dc);
+        }
 
         public (uint Ac, uint Dc) Get(Guid scheme, Guid setting) => _values[(scheme, setting)];
 

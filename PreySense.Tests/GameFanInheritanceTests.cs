@@ -61,7 +61,6 @@ public class GameFanInheritanceTests
         Set("_fanFollower", new FanCurveFollower());
         Set("_softwareCpuTempFilter", new SoftwareCpuTempFilter());
         Set("_quickTuningEdits", new MainViewModel.QuickTuningChange());
-        Set("_quickBoostWrites", new Dictionary<Guid, (CpuBoostPolicySnapshot Before, CpuBoostPolicySnapshot Applied)>());
         Set("_isHardwareTuningEnabled", true);
         Set("_pendingHardwareMode", (byte)0xFF);
         void Select(byte mode)
@@ -73,8 +72,6 @@ public class GameFanInheritanceTests
         Select(initialMode);
         vm.TuningConfigurationReader = () => store.GetCurrent();
         vm.GameModeSwitcher = mode => { Select(mode); return Task.FromResult(true); };
-        vm.GameBoostPolicyReader = () => new CpuBoostPolicySnapshot(Guid.NewGuid(), 2, 2);
-        vm.GameBoostPolicyRestorer = _ => true;
         vm.CpuBoostWriter = _ => true;
         vm.DriverTuningExecutor = _ => new(true, "ok");
         return (vm, hardware, original);

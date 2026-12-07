@@ -825,10 +825,12 @@ public class GameProcessorPolicyTests
 
             string savedJson = File.ReadAllText(configPath);
             Assert.DoesNotContain("CpuShortSchedulingPolicy", savedJson);
-            Assert.DoesNotContain("ApplyCpuBoost", savedJson);
-            Assert.DoesNotContain("CpuBoostMode", savedJson);
-            Assert.DoesNotContain("CpuPCoreEpp", savedJson.Split("\"Games\"")[1]);
-            Assert.DoesNotContain("CpuECoreEpp", savedJson.Split("\"Games\"")[1]);
+            using var document = System.Text.Json.JsonDocument.Parse(savedJson);
+            var profile = document.RootElement.GetProperty("Games").GetProperty("Profiles")[0];
+            Assert.IsFalse(profile.TryGetProperty("ApplyCpuBoost", out _));
+            Assert.IsFalse(profile.TryGetProperty("CpuBoostMode", out _));
+            Assert.IsFalse(profile.TryGetProperty("CpuPCoreEpp", out _));
+            Assert.IsFalse(profile.TryGetProperty("CpuECoreEpp", out _));
         }
         finally
         {

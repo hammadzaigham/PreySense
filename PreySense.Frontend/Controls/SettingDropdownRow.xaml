@@ -6,6 +6,9 @@
              mc:Ignorable="d" 
              d:DesignWidth="400"
              x:Name="RootDropdownRow">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVis" />
+    </UserControl.Resources>
     <Grid HorizontalAlignment="Stretch" MinHeight="28" Margin="{DynamicResource StandardRowMargin}">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="*" />
