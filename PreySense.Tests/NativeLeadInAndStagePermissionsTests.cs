@@ -41,7 +41,7 @@ public class NativeLeadInAndStagePermissionsTests
             Assert.AreEqual(46d, leadInPos.X, 0.01, "Stage 0 lead-in handle must sit on the left plot edge without inventing a temperature.");
 
             string readout = NativeFanStageGraph.FormatPointReadout(stages[0], gpu: false, stages[0].CpuRpm);
-            Assert.AreEqual($"{WpfFanCurveControl.MinCelsius}°C · {stages[0].CpuRpm:N0} RPM", readout,
+            Assert.AreEqual($"{PreySense.Core.Services.TemperatureDisplay.Current.Format(WpfFanCurveControl.MinCelsius)} · {stages[0].CpuRpm:N0} RPM", readout,
                 "Stage 0 uses the normal point readout at the visual 0°C handle (no Initial label).");
             Assert.DoesNotContain(LocalizationService.Get("Fan_LeadIn_Label"), readout);
 

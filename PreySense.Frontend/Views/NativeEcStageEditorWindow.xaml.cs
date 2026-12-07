@@ -1,4 +1,5 @@
 using System;
+using PreySense.Core.Services;
 using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
@@ -111,7 +112,7 @@ public partial class NativeEcStageEditorWindow : Window
         bool IsActive);
 
     private static string FmtEcTemp(int tempC) =>
-        tempC >= FactoryFanReference.DisabledTransitionCelsius ? LocalizationService.Get("Off") : $"{tempC}°";
+        tempC >= FactoryFanReference.DisabledTransitionCelsius ? LocalizationService.Get("Off") : TemperatureDisplay.Current.Format(tempC);
 
     private static string FmtCounter(int counter) =>
         counter <= 0 || counter >= 0xFF ? LocalizationService.Get("Off") : $"{counter}s";

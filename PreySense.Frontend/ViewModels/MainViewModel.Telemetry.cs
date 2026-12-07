@@ -58,8 +58,8 @@ public partial class MainViewModel
     {
         if (!_mainWindowTelemetryVisible || _disposed) return;
         static string Format(int? value, string unit) => value is >= 0 ? $"{value}{unit}" : "—";
-        CpuTemperatureText = Format(snapshot.IsValid ? snapshot.CpuTemp : null, "°C");
-        GpuTemperatureText = Format(snapshot.IsValid ? snapshot.GpuTemp : null, "°C");
+        CpuTemperatureText = TemperatureDisplay.Current.FormatReading(snapshot.IsValid ? snapshot.CpuTemp : null);
+        GpuTemperatureText = TemperatureDisplay.Current.FormatReading(snapshot.IsValid ? snapshot.GpuTemp : null);
         CpuFanText = Format(snapshot.IsValid ? snapshot.CpuRpm : null, " RPM");
         GpuFanText = Format(snapshot.IsValid ? snapshot.GpuRpm : null, " RPM");
 

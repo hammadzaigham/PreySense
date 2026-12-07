@@ -40,7 +40,7 @@ public class MainWindowTelemetryTests
             {
                 IsValid = true, CpuTemp = 67, GpuTemp = null, CpuRpm = 0, GpuRpm = 3500
             });
-            Assert.AreEqual("67°C", vm.CpuTemperatureText);
+            Assert.AreEqual(PreySense.Core.Services.TemperatureDisplay.Current.Format(67), vm.CpuTemperatureText);
             Assert.AreEqual("—", vm.GpuTemperatureText);
             Assert.AreEqual("0 RPM", vm.CpuFanText);
             Assert.AreEqual("3500 RPM", vm.GpuFanText);

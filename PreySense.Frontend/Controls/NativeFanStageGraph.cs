@@ -1,4 +1,5 @@
 using System.Globalization;
+using PreySense.Core.Services;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -170,7 +171,7 @@ public sealed class NativeFanStageGraph : FrameworkElement
         {
             double x = Position(new(0, temp, 0, 0), false).X;
             dc.DrawLine(grid, new Point(x, plot.Top), new Point(x, plot.Bottom));
-            DrawLabel($"{temp}°", x, plot.Bottom + 6, centered: true);
+            DrawLabel(TemperatureDisplay.Current.Format(temp), x, plot.Bottom + 6, centered: true);
         }
 
         int clipPad = Radius + 10;
@@ -299,8 +300,8 @@ public sealed class NativeFanStageGraph : FrameworkElement
     internal static string FormatPointReadout(NativeFanPlotPoint point, bool gpu, int rpm) =>
         // Stage 0 is a visual 0°C RPM handle only; use the same readout style as normal points.
         point.IsLeadIn
-            ? $"{WpfFanCurveControl.MinCelsius}°C · {rpm:N0} RPM"
-            : $"{point.TemperatureFor(gpu)}°C · {rpm:N0} RPM";
+            ? $"{TemperatureDisplay.Current.Format(WpfFanCurveControl.MinCelsius)} · {rpm:N0} RPM"
+            : $"{TemperatureDisplay.Current.Format(point.TemperatureFor(gpu))} · {rpm:N0} RPM";
 
     internal bool MoveDragTo(Point current, bool? snapOverride = null)
     {

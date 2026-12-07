@@ -1,4 +1,5 @@
 using System;
+using PreySense.Core.Services;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Windows;
@@ -234,7 +235,7 @@ public sealed class WpfFanCurveControl : FrameworkElement
             dc.DrawLine(thin, new(x, plot.Top), new(x, plot.Bottom));
             if (!_cachedTempLabels.TryGetValue(temp, out var label))
             {
-                label = CreateLabel(temp + "°", dpi);
+                label = CreateLabel(TemperatureDisplay.Current.Format(temp), dpi);
                 _cachedTempLabels[temp] = label;
             }
             dc.DrawText(label, new(x - label.Width / 2, plot.Bottom + 6));
@@ -415,8 +416,8 @@ public sealed class WpfFanCurveControl : FrameworkElement
         {
             var pt = At(badgeIndex, Values[badgeIndex]);
             string readout = UseRpmMode
-                ? $"{Temperatures[badgeIndex]}°C · {Values[badgeIndex]:N0} RPM"
-                : $"{Temperatures[badgeIndex]}°C · {Values[badgeIndex]}%";
+                ? $"{TemperatureDisplay.Current.Format(Temperatures[badgeIndex])} · {Values[badgeIndex]:N0} RPM"
+                : $"{TemperatureDisplay.Current.Format(Temperatures[badgeIndex])} · {Values[badgeIndex]}%";
             DrawPointReadout(dc, plot, pt, readout, thin, dpi,
                 TryFindResource("TextPrimaryBrush") as Brush ?? TextBrush,
                 TryFindResource("ElevatedCardBgBrush") as Brush ?? Surface);

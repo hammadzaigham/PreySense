@@ -498,7 +498,7 @@ public partial class DiagnosticsWindow : Window
             if (bat.BatteryHealthPercent is double hp)
                 batRows.Add(new(LocalizationService.Get("Diag_Label_BatteryHealth"), $"{hp:F1}%"));
             if (bat.BatteryTemperatureC is double bt)
-                batRows.Add(new(LocalizationService.Get("Diag_Label_BatteryTemp"), $"{bt:F1} °C"));
+                batRows.Add(new(LocalizationService.Get("Diag_Label_BatteryTemp"), TemperatureDisplay.Current.Format(bt, 1)));
             if (bat.BatteryVoltageMv.HasValue || bat.BatteryCurrentMa.HasValue)
                 batRows.Add(new(LocalizationService.Get("Diag_Label_BatteryVoltageCurrent"),
                     $"{(bat.BatteryVoltageMv is int bv ? $"{bv / 1000.0:F3} V" : Unavailable)} / {(bat.BatteryCurrentMa is int ba ? $"{ba / 1000.0:F2} A" : Unavailable)}"));

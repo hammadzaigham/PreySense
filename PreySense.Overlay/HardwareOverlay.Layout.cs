@@ -1,4 +1,5 @@
 using PreySense.Core.Configuration;
+using PreySense.Core.Services;
 using System.Drawing;
 
 namespace PreySense.Overlay;
@@ -62,7 +63,7 @@ public partial class HardwareOverlay
     private static (string Value, string Unit)? MetricWidthTemplate(string metric) => metric switch
     {
         "Usage" => ("000", "%"),
-        "Temperature" => ("000", "°C"),
+        "Temperature" => ("000", TemperatureDisplay.Current.Unit),
         "Clock" or "Effective Clock" => ("0000", "MHz"),
         "Memory Speed" => ("00000", "MHz"),
         "Voltage" => ("0.000", "v"),
@@ -378,7 +379,7 @@ public partial class HardwareOverlay
     }
 
     private static int S(float sc, int v) => (int)(v * sc);
-    private static string FmtTemp(double? t) => TelemetryText.Format(t, "°C", allowZero: false);
+    private static string FmtTemp(double? t) => TemperatureDisplay.Current.FormatReading(t, allowZero: false);
     private static string FmtPow(double? p) => TelemetryText.Format(p, "W", 1);
 
     private static string FormatFan(int? fan)
