@@ -41,12 +41,15 @@ internal static class ProcessorPolicyDisplayHelper
         row.IsEnabled = true;
         row.Minimum = minimum;
         row.Maximum = maximum + UnlimitedSliderStep;
-        row.Value = resolved.DisplayValue == 0 ? row.Maximum : Math.Clamp(resolved.DisplayValue, minimum, maximum);
-        row.ValueText = resolved.ValueText;
-        row.StateText = resolved.StateText;
+        bool effectivelyUnlimited = resolved.DisplayValue == 0 || resolved.DisplayValue > maximum;
+        row.Value = effectivelyUnlimited ? row.Maximum : Math.Clamp(resolved.DisplayValue, minimum, maximum);
+        row.ValueText = effectivelyUnlimited ? LocalizationService.Get("Frequency_Unlimited") : resolved.ValueText;
+        row.StateText = string.Empty;
         row.IsOverridden = resolved.IsOverridden;
         row.CanReset = resolved.CanReset;
-        row.ResetToolTip = LocalizationService.Get("Reset_To_Default");
+        row.ResetToolTip = resolved.StaticBaselineForAutoClear is int baselineMhz
+            ? $"{LocalizationService.Get("Reset_To_Default")} ({FormatFrequencyMhz(baselineMhz)})"
+            : LocalizationService.Get("Reset_To_Default");
         row.ToolTip = resolved.ToolTip;
     }
 
@@ -91,7 +94,7 @@ internal static class ProcessorPolicyDisplayHelper
             return new(
                 DisplayValue: overridden,
                 ValueText: formatValue(overridden),
-                StateText: FormatDefault(formatValue(baselineVal)),
+                StateText: string.Empty,
                 IsOverridden: true,
                 CanReset: true,
                 ToolTip: tooltip,
@@ -137,7 +140,7 @@ internal static class ProcessorPolicyDisplayHelper
             return new(
                 DisplayValue: overridden,
                 ValueText: formatValue(overridden),
-                StateText: FormatDefault(formatValue(baselineVal)),
+                StateText: string.Empty,
                 IsOverridden: true,
                 CanReset: true,
                 ToolTip: tooltip,
@@ -163,7 +166,7 @@ internal static class ProcessorPolicyDisplayHelper
         bool overridden = applyBoost && explicitValue.HasValue;
         return new(
             SelectedIndex: (applyBoost ? explicitValue ?? baseline : baseline) ?? -1,
-            StateText: overridden && baseline.HasValue ? FormatDefault(FormatBoostMode(baseline)) : string.Empty,
+            StateText: string.Empty,
             IsOverridden: overridden,
             CanReset: explicitValue.HasValue,
             ToolTip: null,
@@ -203,7 +206,7 @@ internal static class ProcessorPolicyDisplayHelper
             : string.Empty;
         return new(
             SelectedIndex: MainViewModel.SchedulingPolicyToDropdownIndex(explicitValue ?? inherited),
-            StateText: caption,
+            StateText: mixed ? caption : string.Empty,
             IsOverridden: explicitValue.HasValue,
             CanReset: explicitValue.HasValue,
             ToolTip: null,

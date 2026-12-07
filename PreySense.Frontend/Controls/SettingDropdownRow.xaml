@@ -44,13 +44,22 @@
             <Button x:Name="BtnReset"
                     Margin="0,0,6,0"
                     VerticalAlignment="Center"
-                    Style="{DynamicResource InlineResetButtonStyle}"
                     Content="{DynamicResource Lucide.RotateCcw}"
-                    Visibility="{Binding CanReset, ElementName=RootDropdownRow, Converter={StaticResource BoolToVis}}"
                     ToolTip="{Binding ResetToolTip, ElementName=RootDropdownRow}"
                     AutomationProperties.Name="{Binding ResetToolTip, ElementName=RootDropdownRow}"
                     AutomationProperties.AutomationId="{Binding ResetAutomationId, ElementName=RootDropdownRow}"
-                    Click="Reset_Click" />
+                    Click="Reset_Click">
+                <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource InlineResetButtonStyle}">
+                        <Setter Property="Visibility" Value="Hidden"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding CanReset, ElementName=RootDropdownRow}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+            </Button>
             <ComboBox x:Name="InnerComboBox" AutomationProperties.AutomationId="{Binding InputAutomationId, ElementName=RootDropdownRow}" AutomationProperties.Name="{Binding Title, ElementName=RootDropdownRow}" VerticalAlignment="Center"
                       Width="{Binding DropdownWidth, ElementName=RootDropdownRow}"
                       MinWidth="{Binding DropdownMinWidth, ElementName=RootDropdownRow}"

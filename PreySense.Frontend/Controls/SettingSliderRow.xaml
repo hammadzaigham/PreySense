@@ -101,13 +101,22 @@
                     Grid.Column="3"
                     Margin="6,0,0,0"
                     VerticalAlignment="Center"
-                    Style="{DynamicResource InlineResetButtonStyle}"
                     Content="{DynamicResource Lucide.RotateCcw}"
-                    Visibility="{Binding CanReset, ElementName=RootSliderRow, Converter={StaticResource BoolToVis}}"
                     ToolTip="{Binding ResetToolTip, ElementName=RootSliderRow}"
                     AutomationProperties.Name="{Binding ResetToolTip, ElementName=RootSliderRow}"
                     AutomationProperties.AutomationId="{Binding ResetAutomationId, ElementName=RootSliderRow}"
-                    Click="Reset_Click" />
+                    Click="Reset_Click">
+                <Button.Style>
+                    <Style TargetType="Button" BasedOn="{StaticResource InlineResetButtonStyle}">
+                        <Setter Property="Visibility" Value="Hidden"/>
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding CanReset, ElementName=RootSliderRow}" Value="True">
+                                <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Button.Style>
+            </Button>
         </Grid>
         <Slider x:Name="InnerSlider"
                 AutomationProperties.AutomationId="{Binding InputAutomationId, ElementName=RootSliderRow}"

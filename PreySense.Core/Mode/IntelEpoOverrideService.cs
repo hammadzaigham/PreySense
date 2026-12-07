@@ -404,6 +404,12 @@ public sealed class IntelEpoOverrideService
 
         IReadOnlyList<string> segments = IntelDttConfigCodec.DecodeSegments(sourceBytes);
         var (modifiedSegments, strippedCount) = IntelDttConfigCodec.StripConflictingEpoProcessorSettings(segments, targetCpuIds);
+        if (strippedCount == 0 && !sourceBytes.AsSpan().SequenceEqual(driverStoreBytes))
+        {
+            sourceBytes = driverStoreBytes;
+            segments = IntelDttConfigCodec.DecodeSegments(sourceBytes);
+            (modifiedSegments, strippedCount) = IntelDttConfigCodec.StripConflictingEpoProcessorSettings(segments, targetCpuIds);
+        }
         if (strippedCount == 0)
         {
             return new(false, false, false, currentStatus,

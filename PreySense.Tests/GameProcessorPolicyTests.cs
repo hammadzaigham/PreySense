@@ -1230,7 +1230,8 @@ public class GameProcessorPolicyTests
                 // Changing P-core freq to 4500 sets override and enables Reset; Reset returns to null (Unlimited).
                 pCoreFreq.Value = 4500;
                 Assert.IsTrue(pCoreFreq.CanReset);
-                Assert.Contains(LocalizationService.Get("Frequency_Unlimited"), pCoreFreq.StateText);
+                Assert.AreEqual(string.Empty, pCoreFreq.StateText);
+                Assert.Contains(LocalizationService.Get("Frequency_Unlimited"), pCoreFreq.ResetToolTip);
 
                 var resetBtn = (Button)pCoreFreq.FindName("BtnReset");
                 resetBtn.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
