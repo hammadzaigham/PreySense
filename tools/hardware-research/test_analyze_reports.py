@@ -2,7 +2,7 @@ import copy
 import json
 import tempfile
 import unittest
-from analyze_reports import compass_mode_evidence
+from analyze_reports import compass_mode_evidence, acpi_power_evidence
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -10,6 +10,30 @@ from analyze_reports import ReportData, compare_compass_fan_snapshots, enforced_
 
 
 class ReportCompatibilityTests(unittest.TestCase):
+    def test_acpi_power_evidence_preserves_coherent_candidates_without_qualifying(self):
+        profiles = bytearray([255] * 256)
+        profiles[:8] = b"Predator"
+        profiles[0xA8:0xAF] = bytes.fromhex("23 32 1c 50 0f 00 23")
+        hex_dump = profiles.hex("-")
+        capture = {
+            "stableWmiMode": "0x01", "eramPowerCoherent": True,
+            "eramPl1Pl2Hex": "30-02-80-02", "eramPl1Pl2SecondHex": "30-02-80-02",
+            "erm4Coherent": True, "erm4Hex": hex_dump, "erm4SecondHex": hex_dump,
+        }
+        evidence = acpi_power_evidence({"acpiEcMemory": capture})
+        self.assertEqual(evidence["status"], "unverified")
+        self.assertEqual(evidence["eram_candidate_watts_at_1_8_w"],
+                         {"big": [1536.25, 4096.25], "little": [70.0, 80.0]})
+        self.assertEqual(evidence["erm4_candidate_records"]["Balanced"], "23 32 1C 50 0F 00 23")
+        for changed in ({"eramPowerCoherent": False}, {"eramPl1Pl2SecondHex": "00-00-00-00"}):
+            self.assertNotIn("eram_raw_hex", acpi_power_evidence({"acpiEcMemory": capture | changed}))
+        for changed in ({"erm4Coherent": False}, {"erm4Hex": "<REDACTED_MAC>"},
+                        {"erm4SecondHex": "FF-" * 255 + "FF"}):
+            self.assertNotIn("erm4_candidate_records", acpi_power_evidence({"acpiEcMemory": capture | changed}))
+        self.assertEqual(acpi_power_evidence({"acpiEcMemory": capture | {"stableWmiMode": None}}), {})
+        report = ReportData("fixture", {"cpu.json": json.dumps({"acpiEcMemory": capture}).encode()})
+        self.assertEqual(extract_report_summary(report)["wmi_and_tuning"]["acpi_power_evidence"], evidence)
+
     def test_summary_recognizes_current_collector_fields(self):
         files = {
             "fans.json": {

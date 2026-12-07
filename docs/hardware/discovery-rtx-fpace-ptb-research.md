@@ -33,3 +33,23 @@ Probe collected with driver stopped, so no live XRAM evidence. Native WMI fan ta
 ## Validation
 
 Source and mock tests for B002, Discovery native writes/restoration, and the universal zero-RPM request policy are proposed on this branch. All native absolute-RPM backends accept a zero target without model-specific opt-in. Physical stop/restart observations remain distinct from target eligibility. No physical results or successful test execution are claimed. Existing GPU sleep, lighting and fan-control policies are unchanged.
+
+## PHN16S-I51 Probe v1.3.3 follow-up (issue #104)
+
+Source: `PreySense-HardwareReport-20261206-231334-314.zip`, collector 1.3.3, UTC 2026-12-06 22:13:34, reported AC/Balanced/Auto. [Reporter attachment](https://github.com/hammadzaigham/PreySense/issues/104#issuecomment-7465961242). Reviewed the actual archive, including its DSDT binary and CPU/fan JSON. No hardware commands were executed in this analysis.
+
+- Both 256-byte ERM4 reads match exactly, preserve the Predator signature and model string, and retain all five records. The prior redaction problem is resolved in this bundle.
+- DSDT OpRegions: ERAM 0xFE800500, ERM4 0xFE800400 (each 0x100 bytes). AML Field parsing independently confirms PL1H/L at +14/+15 and PL2H/L at +16/+17. ERM4 M1–M5 fields start at A0/A8/B0/B8/C0; names N1, M1, T1, P2, DB, CT, CP, respectively. The field at ERAM +49 is named ERCT, not a verified fan boost register.
+- Stable WMI mode 0x01. ERAM bytes `30 02 80 02` are identical across reads. At a hypothetical 1/8 W scale, BE gives 1536.25/4096.25 W; LE gives 70/80 W. These are candidate interpretations, not calibrated measurements. The Balanced ERM4 PM/P2 candidate is 50/80 W, not 70/80 W. Do not infer little-endian semantics from plausibility alone.
+
+| Candidate mode (existing ERM4 mapping) | Offset | Raw seven-byte record | Existing decoder PM/P2 candidate (W) |
+| --- | --- | --- | --- |
+| Quiet | A0 | 19 28 1C 50 00 00 19 | 40/80 |
+| Balanced | A8 | 23 32 1C 50 0F 00 23 | 50/80 |
+| Performance | B0 | 23 3C 1C 50 0F 0F 23 | 60/80 |
+| Turbo | B8 | 23 46 1C 50 0F 1E 23 | 70/80 |
+| Eco | C0 | 19 37 1C 50 00 00 19 | 55/80 |
+
+- The live fans snapshot reports CPU 51°C, GPU 39°C, and 0/0 RPM via WMI. The existing ITE direct path still fails: 1367/FFFF raw IDs, no table, WMI GetGamingFanTable status 1. Do not treat 1367 as a verified EC identity or reuse ITE register writes. A firmware image was found but no EC payload is present in the ZIP.
+- Host bridge 8086:B002 rev 0F remains physically unverified. The current IntelMchbarLayouts catalog already contains B002 and uses the documented MCHBAR address mask; CpuPowerLimitController already reads +59A0/+59A4. No additional allowlist or offset change is justified by this report.
+- Next evidence: compare two distinct OEM performance modes (Quiet and Turbo) with factory settings, AC connected and Auto fans. Export current PreySense Hardware Diagnostics for MSR/MMIO PL1/PL2 plus the existing Probe v1.3.3 CPU JSON for the raw ERAM bytes and stable WMI mode. Restore Balanced afterward. This tests candidate endianness and actual MCHBAR readback without custom power/fan writes. No repeat Balanced collection or new Probe build is needed. Full native fan control still requires an identified EC transport and firmware/table evidence.

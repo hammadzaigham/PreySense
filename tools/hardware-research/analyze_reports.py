@@ -249,6 +249,44 @@ def compare_compass_fan_snapshots(
         }
 
 
+def acpi_power_evidence(cpu: dict[str, Any]) -> dict[str, Any]:
+    """Expose coherent raw observations, never qualify hardware or choose byte order."""
+    capture = cpu.get("acpiEcMemory")
+    if not isinstance(capture, dict):
+        return {}
+    mode = capture.get("stableWmiMode")
+    if mode not in ("0x00", "0x01", "0x04", "0x05", "0x06"):
+        return {}
+
+    def coherent(first: str, second: str, flag: str, length: int) -> bytes | None:
+        if capture.get(flag) is not True:
+            return None
+        def decode(key: str) -> bytes | None:
+            raw = capture.get(key)
+            if not isinstance(raw, str) or not re.fullmatch(r"[0-9a-fA-F]{2}(?:-[0-9a-fA-F]{2}){" + str(length - 1) + r"}", raw):
+                return None
+            return bytes.fromhex(raw.replace("-", " "))
+        a, b = decode(first), decode(second)
+        return a if a is not None and a == b else None
+
+    evidence: dict[str, Any] = {}
+    power = coherent("eramPl1Pl2Hex", "eramPl1Pl2SecondHex", "eramPowerCoherent", 4)
+    if power is not None:
+        evidence["eram_raw_hex"] = power.hex(" ").upper()
+        evidence["eram_candidate_watts_at_1_8_w"] = {
+            order: [int.from_bytes(power[i:i+2], order) / 8 for i in (0, 2)]
+            for order in ("big", "little")
+        }
+    profiles = coherent("erm4Hex", "erm4SecondHex", "erm4Coherent", 256)
+    if profiles is not None and profiles.startswith(b"Predator"):
+        evidence["erm4_candidate_records"] = {
+            name: profiles[offset:offset+7].hex(" ").upper()
+            for name, offset in (("Quiet", 0xA0), ("Balanced", 0xA8),
+                                 ("Performance", 0xB0), ("Turbo", 0xB8), ("Eco", 0xC0))
+        }
+    return {"stable_wmi_mode": mode, "status": "unverified", **evidence} if evidence else {}
+
+
 def extract_report_summary(report: ReportData) -> dict[str, Any]:
     hardware = report.read_json("hardware.json") or {}
     capabilities = report.read_json("capabilities.json") or {}
@@ -460,6 +498,7 @@ def extract_report_summary(report: ReportData) -> dict[str, Any]:
         "wmi_and_tuning": {
             "acer_wmi_classes": sorted(set(wmi_class_names)),
             "cpu_tuning": summarize_status_value(cpu_tuning),
+            "acpi_power_evidence": acpi_power_evidence(cpu),
             "gpu_tuning": summarize_status_value(gpu_tuning),
             "gpu_enforced_limits_watts": enforced_gpu_limits(gpu),
             "mux_dds": summarize_status_value(mux_dds),
