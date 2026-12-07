@@ -17,6 +17,9 @@ public static partial class OemUsbLightingProtocol
 {
     public const byte OrdinaryWaveModeId = 0x03;
     public const byte RowWaveModeId = 0x31;
+    public const byte Ph1673ColorCycleModeId = 0x08;
+    private const byte OemRandomBreathingModeId = 0x02;
+    private const byte Ph1673ColorCycleRawSpeed = 9;
     /// <summary>Sunrex keyboard on Predator PH16-73 (Emira_ARX). OEM WAVE selection serializes as ROWWAVE.</summary>
     public const ushort Ph1673SunrexProductId = 0x667b;
 
@@ -35,8 +38,13 @@ public static partial class OemUsbLightingProtocol
 
     /// <summary>Resolves a persisted/editor mode id to the wire effect id for this keyboard.</summary>
     public static byte ResolveWireModeId(OemUsbKeyboardFamily family, ushort productId, byte logicalModeId) =>
-        UsesWaveToRowWaveTranslation(family, productId) && logicalModeId == OrdinaryWaveModeId
-            ? RowWaveModeId
+        UsesWaveToRowWaveTranslation(family, productId)
+            ? logicalModeId switch
+            {
+                OrdinaryWaveModeId => RowWaveModeId,
+                Ph1673ColorCycleModeId => OemRandomBreathingModeId,
+                _ => logicalModeId
+            }
             : logicalModeId;
 
     /// <summary>
@@ -82,6 +90,14 @@ public static partial class OemUsbLightingProtocol
                 continue;
             }
 
+            if (mode.Id == Ph1673ColorCycleModeId)
+            {
+                // The OEM UI has Activo, not NEON. Retain the saved logical ID, but expose
+                // the actual color cycle; the OEM capture proves speed 9 and random flag E0.
+                projected.Add(mode with { Name = "Color Cycle", Flags = 0,
+                    DefaultSpeed = Ph1673ColorCycleRawSpeed, DefaultDirection = 0 });
+                continue;
+            }
             projected.Add(mode);
         }
 
@@ -96,7 +112,16 @@ public static partial class OemUsbLightingProtocol
         byte modeId, Color color, byte brightnessPercent, byte? speed = null, byte direction = 0, bool randomColors = false)
     {
         byte wireModeId = ResolveWireModeId(family, productId, modeId);
-        if (wireModeId != modeId)
+        bool ph1673 = UsesWaveToRowWaveTranslation(family, productId);
+        if (ph1673 && modeId == 0)
+            throw new NotSupportedException("PH16-73 OFF uses the direct per-key zero-brightness transfer.");
+        if (ph1673 && modeId == Ph1673ColorCycleModeId)
+        {
+            speed = Ph1673ColorCycleRawSpeed;
+            direction = 0;
+            randomColors = true;
+        }
+        else if (wireModeId != modeId)
         {
             // ROWWAVE rejects direction and color overrides; keep saved WAVE prefs out of the wire request.
             direction = 0;
@@ -157,6 +182,9 @@ public sealed partial class OemUsbLightingDevice
     public bool TryApplyMode(byte modeId, Color color, byte brightnessPercent, byte? speed = null,
         byte direction = 0, bool randomColors = false)
     {
+        if (modeId == 0 && OemUsbLightingProtocol.UsesWaveToRowWaveTranslation(Family, ProductId))
+            // OEM OFF is a direct per-key frame committed at brightness zero, not effect 00.
+            return ApplyColors(Array.Empty<Color>(), 0);
         var steps = OemUsbLightingProtocol.BuildModeTransfer(Family, ProductId, modeId, color, brightnessPercent, speed, direction, randomColors);
         lock (_gate)
         {
