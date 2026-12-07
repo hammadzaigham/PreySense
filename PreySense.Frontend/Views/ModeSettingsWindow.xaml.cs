@@ -611,6 +611,7 @@ namespace PreySense.Frontend.Views
                     }
                 });
                 await vm.ApplyWindowsPowerPolicyAsync(mode);
+                await vm.ResetCpuProcessorPolicyToUnlimitedAsync();
                 await vm.ApplyCpuProcessorPolicyForModeAsync(mode);
                 Draft.ApplyCpuLimits = false;
                 Draft.ApplyCpuBoost = false;

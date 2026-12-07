@@ -231,6 +231,39 @@ public partial class MainViewModel
             BoostMode: Make(new("be337238-0d82-4146-a960-4f3749d470c7"), true, false));
     }
 
+    internal async Task<bool> ResetCpuProcessorPolicyToUnlimitedAsync()
+    {
+        if (ProcessorSchemeStore is null && _hw is not ProductionHardwareService)
+            return true;
+
+        var store = ProcessorSchemeStore;
+        var (result, epoStatus) = await Task.Run(() =>
+        {
+            var topology = CpuTopology;
+            lock (LazyInitializer.EnsureInitialized(ref _processorPolicySync))
+            {
+                var configStore = ResolveProcessorPolicyConfigStore();
+                var persistedState = ReadProcessorPolicySnapshotState(configStore);
+                _processorPolicySnapshot ??= ProcessorPolicySnapshot.FromState(persistedState);
+
+                var resetResult = WindowsProcessorPolicy.ResetFrequencyToUnlimited(topology, store, ref _processorPolicySnapshot);
+                var nextState = ProcessorPolicySnapshot.ToState(_processorPolicySnapshot);
+                if (!ProcessorPolicySnapshotState.AreEqual(persistedState, nextState))
+                    PersistProcessorPolicySnapshotState(configStore, nextState);
+
+                var status = GetIntelEpoOverrideService().GetStatus();
+                return (resetResult, status);
+            }
+        });
+
+        bool staleOverride = epoStatus is IntelEpoOverrideStatus.StaleDriverUpdated or IntelEpoOverrideStatus.ModifiedExternally;
+        UpdateIntelEpoConflictState(
+            result.IntelEpoConflictDetected || result.ObservedPolicyOverride || staleOverride,
+            result.ObservedPolicyOverride,
+            epoStatus);
+        return result.Success;
+    }
+
     internal Task<bool> ApplyCpuProcessorPolicyForModeAsync(byte mode) =>
         ApplyCpuProcessorPolicyForModeAsync(mode, shouldApply: null);
 

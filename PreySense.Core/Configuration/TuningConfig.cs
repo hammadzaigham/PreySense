@@ -256,13 +256,17 @@ namespace PreySense.Core.Configuration
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public string? PreExistingExternalOverrideBase64 { get; set; }
 
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool PendingApply { get; set; }
+
         public IntelEpoOverrideState Clone() => new()
         {
             SourceDriverStorePath = SourceDriverStorePath,
             SourceOemSha256 = SourceOemSha256,
             GeneratedOverrideSha256 = GeneratedOverrideSha256,
             HadPreExistingExternalOverride = HadPreExistingExternalOverride,
-            PreExistingExternalOverrideBase64 = PreExistingExternalOverrideBase64
+            PreExistingExternalOverrideBase64 = PreExistingExternalOverrideBase64,
+            PendingApply = PendingApply
         };
 
         public static bool AreEqual(IntelEpoOverrideState? left, IntelEpoOverrideState? right)
@@ -276,7 +280,8 @@ namespace PreySense.Core.Configuration
                 && string.Equals(left.SourceOemSha256, right.SourceOemSha256, StringComparison.OrdinalIgnoreCase)
                 && string.Equals(left.GeneratedOverrideSha256, right.GeneratedOverrideSha256, StringComparison.OrdinalIgnoreCase)
                 && left.HadPreExistingExternalOverride == right.HadPreExistingExternalOverride
-                && string.Equals(left.PreExistingExternalOverrideBase64, right.PreExistingExternalOverrideBase64, StringComparison.Ordinal);
+                && string.Equals(left.PreExistingExternalOverrideBase64, right.PreExistingExternalOverrideBase64, StringComparison.Ordinal)
+                && left.PendingApply == right.PendingApply;
         }
     }
 }

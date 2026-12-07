@@ -369,6 +369,13 @@ public sealed class IntelEpoOverrideService
 
         if (currentStatus == IntelEpoOverrideStatus.ActiveUpToDate)
         {
+            if (_loadState() is { PendingApply: true } pending)
+            {
+                var completed = pending.Clone();
+                completed.PendingApply = false;
+                _saveState(completed);
+            }
+
             return new(true, false, false, currentStatus,
                 "Granular Intel EPO override is already active and up to date.");
         }
@@ -385,8 +392,16 @@ public sealed class IntelEpoOverrideService
         string? preExistingExternalBase64 = existingState?.PreExistingExternalOverrideBase64;
 
         // If DriverData has an unowned/external override (or was modified externally), preserve it as source + backup.
+        // When recovering from an interrupted pre-write journal (PendingApply), preserve the original pre-apply backup.
         byte[] sourceBytes;
-        if (existingDriverDataBytes is not null &&
+        bool matchesRecordedPendingPreState = existingState is { PendingApply: true } && MatchesPreApplyBackup(existingDriverDataBytes, existingState);
+        if (matchesRecordedPendingPreState)
+        {
+            sourceBytes = hadPreExistingExternal && !string.IsNullOrEmpty(preExistingExternalBase64)
+                ? Convert.FromBase64String(preExistingExternalBase64)
+                : driverStoreBytes;
+        }
+        else if (existingDriverDataBytes is not null &&
             (existingState is null || !string.Equals(ComputeSha256Hex(existingDriverDataBytes), existingState.GeneratedOverrideSha256, StringComparison.OrdinalIgnoreCase)))
         {
             hadPreExistingExternal = true;
@@ -423,22 +438,29 @@ public sealed class IntelEpoOverrideService
                 $"Generated epo.config failed validation: {validationError}");
         }
 
+        string encodedSha = ComputeSha256Hex(encoded);
+        var pendingState = new IntelEpoOverrideState
+        {
+            SourceDriverStorePath = driverStorePath,
+            SourceOemSha256 = driverStoreSha,
+            GeneratedOverrideSha256 = encodedSha,
+            HadPreExistingExternalOverride = hadPreExistingExternal,
+            PreExistingExternalOverrideBase64 = preExistingExternalBase64,
+            PendingApply = true
+        };
+        _saveState(pendingState);
+
         WriteFileAtomic(_driverDataPath, encoded);
 
         if (!_serviceController.RestartRunningServices(out string? svcError))
         {
             string message = RollBackAfterRestartFailure(existingDriverDataBytes, svcError);
+            _saveState(existingState);
             return new(false, false, false, GetStatus(), message);
         }
 
-        var nextState = new IntelEpoOverrideState
-        {
-            SourceDriverStorePath = driverStorePath,
-            SourceOemSha256 = driverStoreSha,
-            GeneratedOverrideSha256 = ComputeSha256Hex(encoded),
-            HadPreExistingExternalOverride = hadPreExistingExternal,
-            PreExistingExternalOverrideBase64 = preExistingExternalBase64
-        };
+        var nextState = pendingState.Clone();
+        nextState.PendingApply = false;
         _saveState(nextState);
 
         return new(true, true, true, IntelEpoOverrideStatus.ActiveUpToDate,
@@ -455,6 +477,13 @@ public sealed class IntelEpoOverrideService
         }
 
         byte[]? currentBytes = File.Exists(_driverDataPath) ? File.ReadAllBytes(_driverDataPath) : null;
+        if (state.PendingApply && MatchesPreApplyBackup(currentBytes, state))
+        {
+            _saveState(null);
+            return new(true, false, false, GetStatus(),
+                "No PreySense Intel EPO override is active.");
+        }
+
         if (currentBytes is not null &&
             !string.Equals(ComputeSha256Hex(currentBytes), state.GeneratedOverrideSha256, StringComparison.OrdinalIgnoreCase))
         {
@@ -478,6 +507,16 @@ public sealed class IntelEpoOverrideService
             state.HadPreExistingExternalOverride
                 ? "Restored pre-existing external Intel EPO configuration override."
                 : "Removed PreySense Intel EPO override and restored OEM configuration.");
+    }
+
+    private static bool MatchesPreApplyBackup(byte[]? currentBytes, IntelEpoOverrideState state)
+    {
+        if (!state.HadPreExistingExternalOverride)
+            return currentBytes is null;
+        if (currentBytes is null || string.IsNullOrEmpty(state.PreExistingExternalOverrideBase64))
+            return false;
+        byte[] expected = Convert.FromBase64String(state.PreExistingExternalOverrideBase64);
+        return currentBytes.AsSpan().SequenceEqual(expected);
     }
 
     private string RollBackAfterRestartFailure(byte[]? previousBytes, string? error)

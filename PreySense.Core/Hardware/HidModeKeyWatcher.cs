@@ -268,9 +268,14 @@ namespace PreySense
                 return;
 
             Core.Hardware.HidArrivalHub.Arrived += OnHidArrived;
-            int readers = StartNewReaders();
-            if (readers == 0)
-                AppLogger.Debug("TurboKey: no 1025174B, Chicony 0x0088, or Nitro 0x0088 HID collections found for special keys.");
+            _ = Task.Run(() =>
+            {
+                if (_disposed)
+                    return;
+                int readers = StartNewReaders();
+                if (readers == 0)
+                    AppLogger.Debug("TurboKey: no 1025174B, Chicony 0x0088, or Nitro 0x0088 HID collections found for special keys.");
+            });
         }
 
         private void OnHidArrived()

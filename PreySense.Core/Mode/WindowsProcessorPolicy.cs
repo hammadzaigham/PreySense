@@ -463,6 +463,57 @@ public static class WindowsProcessorPolicy
         }
     }
 
+    /// <summary>
+    /// Restores any snapshot-owned frequency entries and clears any remaining non-zero
+    /// <c>PROCFREQMAX</c> / <c>PROCFREQMAX1</c> caps on the active scheme and editable overlay.
+    /// Used by explicit user Reset so stuck Windows frequency caps are cleared even if
+    /// no ownership snapshot is present.
+    /// </summary>
+    public static ProcessorPolicyApplyResult ResetFrequencyToUnlimited(
+        CpuTopologyInfo topology, IPowerSchemeStore? store, ref ProcessorPolicySnapshot? snapshot)
+    {
+        IPowerSchemeStore effectiveStore = store ?? DefaultStore;
+        lock (Gate)
+        {
+            var state = snapshot ?? new();
+            var operation = new Operation(effectiveStore, state);
+            operation.RestoreUnrequested(only: setting =>
+                setting == MaxFrequency || setting == MaxFrequencyClass1);
+
+            if (effectiveStore.TryGetActiveScheme(out Guid scheme))
+            {
+                ClearNonZeroFrequency(scheme, optional: false);
+                if (TryGetEditableOverlayScheme(effectiveStore, scheme, out Guid overlay))
+                    ClearNonZeroFrequency(overlay, optional: true);
+            }
+
+            return operation.Finish(ref snapshot);
+
+            void ClearNonZeroFrequency(Guid targetScheme, bool optional)
+            {
+                ClearSettingIfNonZero(targetScheme, MaxFrequency, optional);
+                if (topology.IsHybrid)
+                    ClearSettingIfNonZero(targetScheme, MaxFrequencyClass1, optional);
+            }
+
+            void ClearSettingIfNonZero(Guid targetScheme, Guid setting, bool optional)
+            {
+                if (!effectiveStore.TryReadAcDc(targetScheme, setting, out uint ac, out uint dc) || (ac == 0 && dc == 0))
+                    return;
+
+                if (effectiveStore.TryWriteAcDc(targetScheme, setting, 0, 0))
+                {
+                    state.Entries.Remove((targetScheme, setting));
+                    state.RefreshPending = true;
+                }
+                else if (!optional)
+                {
+                    operation.ReportReadFailure($"Could not reset Windows processor frequency setting {setting} to Unlimited.");
+                }
+            }
+        }
+    }
+
     public static ProcessorPolicyBaselineInfo ReadBaseline(
         ProcessorPolicySnapshot? snapshot = null,
         IntelEpoOverrideService? epoService = null) =>

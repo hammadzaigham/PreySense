@@ -227,6 +227,71 @@ public class IntelEpoOverrideTests
         }
     }
 
+    [TestMethod]
+    public void ServiceLifecycle_DurablePreApplyJournal_RecoversFromCrashAndRollback()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"preysense_epo_wal_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        try
+        {
+            string driverStoreDir = Path.Combine(tempRoot, "DriverStore", "dtt_sw.inf_amd64_test", "configuration");
+            Directory.CreateDirectory(driverStoreDir);
+            byte[] oemBytes = BuildSyntheticEpoConfig(freqCap: 4500, epp: 50);
+            File.WriteAllBytes(Path.Combine(driverStoreDir, "epo.config"), oemBytes);
+
+            string driverDataEpo = Path.Combine(tempRoot, "DriverData", "epo.config");
+            IntelEpoOverrideState? state = null;
+            var savedHistory = new List<IntelEpoOverrideState?>();
+            var svcCtrl = new FakeIntelDttServiceController();
+            var service = new IntelEpoOverrideService(
+                driverDataEpo,
+                Path.Combine(tempRoot, "DriverStore"),
+                () => state,
+                s =>
+                {
+                    state = s?.Clone();
+                    savedHistory.Add(state);
+                },
+                svcCtrl);
+
+            // 1. Apply persists PendingApply=true before writing, then PendingApply=false after restart.
+            Assert.IsTrue(service.Apply().Success);
+            Assert.HasCount(2, savedHistory);
+            Assert.IsTrue(savedHistory[0]!.PendingApply);
+            Assert.IsFalse(savedHistory[1]!.PendingApply);
+            byte[] ownedBytes = File.ReadAllBytes(driverDataEpo);
+
+            // 2. Simulate crash between WriteFileAtomic and PendingApply=false clearing:
+            //    state already records HadPreExistingExternalOverride=false and GeneratedOverrideSha256.
+            state = savedHistory[0]!.Clone();
+            Assert.IsTrue(service.Apply().Success);
+            Assert.IsFalse(state!.HadPreExistingExternalOverride);
+            Assert.IsFalse(state.PendingApply);
+
+            // 3. Simulate crash between saving PendingApply=true and WriteFileAtomic (file absent on disk):
+            //    Restore cleans up pending state without error.
+            File.Delete(driverDataEpo);
+            state = savedHistory[0]!.Clone();
+            var restoreAfterPreWriteCrash = service.Restore();
+            Assert.IsTrue(restoreAfterPreWriteCrash.Success);
+            Assert.IsNull(state);
+
+            // 4. Restart failure rolls back both DriverData and saved state.
+            svcCtrl.ShouldSucceed = false;
+            var failedApply = service.Apply();
+            Assert.IsFalse(failedApply.Success);
+            Assert.IsFalse(File.Exists(driverDataEpo));
+            Assert.IsNull(state);
+            svcCtrl.ShouldSucceed = true;
+            _ = ownedBytes;
+        }
+        finally
+        {
+            if (Directory.Exists(tempRoot))
+                Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
     private static byte[] BuildSyntheticEpoConfig(int freqCap, int epp)
     {
         string seg0 = """

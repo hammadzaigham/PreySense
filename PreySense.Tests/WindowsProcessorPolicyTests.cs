@@ -1125,6 +1125,29 @@ public class WindowsProcessorPolicyTests
         }
     }
 
+    [TestMethod]
+    public void ResetFrequencyToUnlimited_ClearsStuckNonZeroCapsWithoutOwnershipSnapshot()
+    {
+        var store = new FakePowerSchemeStore(BalancedScheme);
+        store.Seed(BalancedScheme, MaxFrequencyGuid, 2100, 2100);
+        store.Seed(BalancedScheme, MaxFrequencyClass1Guid, 3100, 3100);
+
+        ProcessorPolicySnapshot? snapshot = null;
+        var topology = HybridTwoClassTopology();
+
+        var result = WindowsProcessorPolicy.ResetFrequencyToUnlimited(topology, store, ref snapshot);
+
+        Assert.IsTrue(result.Success, result.Summary);
+        Assert.IsNull(snapshot);
+        Assert.IsTrue(store.TryReadAcDc(BalancedScheme, MaxFrequencyGuid, out uint ac0, out uint dc0));
+        Assert.IsTrue(store.TryReadAcDc(BalancedScheme, MaxFrequencyClass1Guid, out uint ac1, out uint dc1));
+        Assert.AreEqual(0u, ac0);
+        Assert.AreEqual(0u, dc0);
+        Assert.AreEqual(0u, ac1);
+        Assert.AreEqual(0u, dc1);
+        Assert.AreEqual(1, store.ApplyActiveSchemeCount);
+    }
+
     private sealed class DummyDttServiceController : IIntelDttServiceController
     {
         public bool IsAnyServiceInstalled() => true;
