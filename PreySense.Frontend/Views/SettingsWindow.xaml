@@ -51,6 +51,8 @@
 
                             <controls:SettingSwitchRow x:Name="TemperatureUnitToggle"
                                                        Title="{loc:Translate Temperature_Unit}"
+                                                       OffText="°C"
+                                                       OnText="°F"
                                                        ToggleButton.Checked="TemperatureUnitToggle_Changed"
                                                        ToggleButton.Unchecked="TemperatureUnitToggle_Changed"
                                                        InputAutomationId="Settings.TemperatureUnit"/>

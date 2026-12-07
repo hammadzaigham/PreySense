@@ -46,7 +46,7 @@ internal static class ProcessorPolicyDisplayHelper
         row.ValueText = effectivelyUnlimited ? LocalizationService.Get("Frequency_Unlimited") : resolved.ValueText;
         row.StateText = string.Empty;
         row.IsOverridden = resolved.IsOverridden;
-        row.CanReset = resolved.CanReset;
+        row.CanReset = false;
         row.ResetToolTip = resolved.StaticBaselineForAutoClear is int baselineMhz
             ? $"{LocalizationService.Get("Reset_To_Default")} ({FormatFrequencyMhz(baselineMhz)})"
             : LocalizationService.Get("Reset_To_Default");
@@ -208,7 +208,7 @@ internal static class ProcessorPolicyDisplayHelper
             SelectedIndex: MainViewModel.SchedulingPolicyToDropdownIndex(explicitValue ?? inherited),
             StateText: mixed ? caption : string.Empty,
             IsOverridden: explicitValue.HasValue,
-            CanReset: explicitValue.HasValue,
+            CanReset: false,
             ToolTip: null,
             InheritedValue: inherited);
     }
