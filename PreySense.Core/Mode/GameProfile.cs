@@ -26,7 +26,6 @@ public sealed class GameProfile
     public bool ApplyCpuProcessorPolicy { get; set; }
     public int? CpuPCoreMaxFrequencyMhz { get; set; }
     public int? CpuECoreMaxFrequencyMhz { get; set; }
-    public int? CpuSchedulingPolicy { get; set; }
     public string Id { get; set; } = Guid.NewGuid().ToString("D");
     public List<string> RuntimeExecutables { get; set; } = new();
     public string? LaunchTarget { get; set; }

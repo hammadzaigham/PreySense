@@ -192,9 +192,7 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
             return false;
 
         return HasNonZeroAcSetting(activeScheme, WindowsProcessorPolicy.MaxFrequency)
-            || HasNonZeroAcSetting(activeScheme, WindowsProcessorPolicy.MaxFrequencyClass1)
-            || HasNonZeroAcSetting(activeScheme, WindowsProcessorPolicy.Epp)
-            || HasNonZeroAcSetting(activeScheme, WindowsProcessorPolicy.EppClass1);
+            || HasNonZeroAcSetting(activeScheme, WindowsProcessorPolicy.MaxFrequencyClass1);
     }
 
     private bool HasNonZeroAcSetting(Guid scheme, Guid setting) =>
@@ -242,10 +240,7 @@ public sealed record ProcessorPolicyRequest(
     bool ApplyEnabled,
     int? PCoreMaxFrequencyMhz = null,
     int? ECoreMaxFrequencyMhz = null,
-    int? PCoreEpp = null,
-    int? ECoreEpp = null,
-    int? BoostMode = null,
-    int? SchedulingPolicy = null);
+    int? BoostMode = null);
 
 public enum ProcessorPolicyBaselineSource
 {
@@ -282,13 +277,7 @@ public sealed record ProcessorPolicyBaselineInfo(
     string? MatchedEpoCpuIdSegment,
     ProcessorPolicyControlBaseline PCoreMaxFrequencyMhz,
     ProcessorPolicyControlBaseline ECoreMaxFrequencyMhz,
-    ProcessorPolicyControlBaseline PCoreEpp,
-    ProcessorPolicyControlBaseline ECoreEpp,
-    ProcessorPolicyControlBaseline BoostMode,
-    ProcessorPolicyControlBaseline SchedulingPolicy)
-{
-    public ProcessorPolicyControlBaseline? ShortSchedulingPolicy { get; init; }
-}
+    ProcessorPolicyControlBaseline BoostMode);
 
 public sealed class ProcessorPolicySnapshot
 {
@@ -386,11 +375,7 @@ public static class WindowsProcessorPolicy
 {
     internal static readonly Guid MaxFrequency = new("75b0ae3f-bce0-45a7-8c89-c9611c25e100");
     internal static readonly Guid MaxFrequencyClass1 = new("75b0ae3f-bce0-45a7-8c89-c9611c25e101");
-    internal static readonly Guid Epp = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6863");
-    internal static readonly Guid EppClass1 = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6864");
     internal static readonly Guid BoostMode = new("be337238-0d82-4146-a960-4f3749d470c7");
-    internal static readonly Guid Scheduling = new("93b8b6dc-0698-4d1c-9ee4-0644e900c85d");
-    internal static readonly Guid ShortScheduling = new("bae08b81-2d5e-4688-ad6a-13243356654b");
     private static readonly IPowerSchemeStore DefaultStore = new PowrProfSchemeStore();
     private static readonly object Gate = new();
 
@@ -409,22 +394,17 @@ public static class WindowsProcessorPolicy
 
         var settings = new Dictionary<Guid, uint>();
         Add(topology.IsHybrid ? MaxFrequencyClass1 : MaxFrequency, request.PCoreMaxFrequencyMhz, 10000, nameof(request.PCoreMaxFrequencyMhz));
-        Add(topology.IsHybrid ? EppClass1 : Epp, request.PCoreEpp, 100, nameof(request.PCoreEpp));
         Add(BoostMode, request.BoostMode, 6, nameof(request.BoostMode));
         if (topology.IsHybrid)
         {
             Add(MaxFrequency, request.ECoreMaxFrequencyMhz, 10000, nameof(request.ECoreMaxFrequencyMhz));
-            Add(Epp, request.ECoreEpp, 100, nameof(request.ECoreEpp));
-            Add(Scheduling, request.SchedulingPolicy, 5, nameof(request.SchedulingPolicy));
-            Add(ShortScheduling, request.SchedulingPolicy, 5, nameof(request.SchedulingPolicy));
         }
 
         lock (Gate)
         {
             var operation = new Operation(store, snapshot ?? new());
             operation.IntelEpoConflictDetected =
-                (request.PCoreMaxFrequencyMhz.HasValue || request.ECoreMaxFrequencyMhz.HasValue
-                || request.PCoreEpp.HasValue || request.ECoreEpp.HasValue)
+                (request.PCoreMaxFrequencyMhz.HasValue || request.ECoreMaxFrequencyMhz.HasValue)
                 && store.IsIntelEpoActive();
             operation.RestoreUnrequested(settings);
             if (settings.Count == 0)
@@ -433,16 +413,9 @@ public static class WindowsProcessorPolicy
             if (store.TryGetActiveScheme(out Guid scheme))
             {
                 bool hasOverlay = TryGetEditableOverlayScheme(store, scheme, out Guid overlay);
-                bool schedulingSupported = !settings.ContainsKey(Scheduling) ||
-                    (store.TryReadAcDc(scheme, Scheduling, out _, out _) &&
-                     store.TryReadAcDc(scheme, ShortScheduling, out _, out _));
-                if (!schedulingSupported)
-                    operation.ReportReadFailure("Windows does not expose both long- and short-thread scheduling policies.");
 
                 foreach (var (setting, value) in settings)
                 {
-                    if (!schedulingSupported && (setting == Scheduling || setting == ShortScheduling))
-                        continue;
                     operation.ApplySetting(scheme, setting, value, optional: false);
                     if (hasOverlay)
                         operation.ApplySetting(overlay, setting, value, optional: true);
@@ -479,13 +452,13 @@ public static class WindowsProcessorPolicy
         }
     }
 
-    public static ProcessorPolicyApplyResult RestoreFrequencyAndEpp(IPowerSchemeStore? store, ref ProcessorPolicySnapshot? snapshot)
+    public static ProcessorPolicyApplyResult RestoreFrequency(IPowerSchemeStore? store, ref ProcessorPolicySnapshot? snapshot)
     {
         lock (Gate)
         {
             var operation = new Operation(store ?? DefaultStore, snapshot ?? new());
             operation.RestoreUnrequested(only: setting =>
-                setting == MaxFrequency || setting == MaxFrequencyClass1 || setting == Epp || setting == EppClass1);
+                setting == MaxFrequency || setting == MaxFrequencyClass1);
             return operation.Finish(ref snapshot);
         }
     }
@@ -517,13 +490,10 @@ public static class WindowsProcessorPolicy
 
         oemRefs.TryGetValue(topology.IsHybrid ? "FrequencyCapCore" : "FrequencyCapAtom", out var pFreqRef);
         oemRefs.TryGetValue("FrequencyCapAtom", out var eFreqRef);
-        oemRefs.TryGetValue(topology.IsHybrid ? "EnergyPerfPreferenceCore" : "EnergyPerfPreferenceAtom", out var pEppRef);
-        oemRefs.TryGetValue("EnergyPerfPreferenceAtom", out var eEppRef);
 
         if (!topology.IsHybrid)
         {
             pFreqRef ??= oemRefs.GetValueOrDefault("FrequencyCapCore");
-            pEppRef ??= oemRefs.GetValueOrDefault("EnergyPerfPreferenceCore");
         }
 
         return new ProcessorPolicyBaselineInfo(
@@ -543,30 +513,11 @@ public static class WindowsProcessorPolicy
                 isSupported: topology.IsHybrid,
                 isZeroUnlimited: true,
                 topology.IsHybrid ? eFreqRef : null),
-            PCoreEpp: ReadControlBaseline(
-                topology.IsHybrid ? EppClass1 : Epp,
-                isSupported: true,
-                isZeroUnlimited: false,
-                pEppRef),
-            ECoreEpp: ReadControlBaseline(
-                Epp,
-                isSupported: topology.IsHybrid,
-                isZeroUnlimited: false,
-                topology.IsHybrid ? eEppRef : null),
             BoostMode: ReadControlBaseline(
                 BoostMode,
                 isSupported: true,
                 isZeroUnlimited: false,
-                oemEpoRef: null),
-            SchedulingPolicy: ReadControlBaseline(
-                Scheduling,
-                isSupported: topology.IsHybrid,
-                isZeroUnlimited: false,
-                oemEpoRef: null))
-        {
-            ShortSchedulingPolicy = ReadControlBaseline(
-                ShortScheduling, isSupported: topology.IsHybrid, isZeroUnlimited: false, oemEpoRef: null)
-        };
+                oemEpoRef: null));
 
         ProcessorPolicyControlBaseline ReadControlBaseline(
             Guid settingGuid,
@@ -695,9 +646,6 @@ public static class WindowsProcessorPolicy
             var previous = state.Entries.GetValueOrDefault(key);
             var ownedAc = previous.Ac?.Match(ac);
             var ownedDc = previous.Dc?.Match(dc);
-            bool isScheduling = setting == Scheduling || setting == ShortScheduling;
-            if (isScheduling)
-                _expectedPostRefreshTargets[key] = (requested, requested);
             if (ac == requested && dc == requested)
             {
                 Save(key, ownedAc, ownedDc);

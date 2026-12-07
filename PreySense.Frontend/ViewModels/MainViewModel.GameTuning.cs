@@ -40,8 +40,7 @@ public partial class MainViewModel
         { status = LocalizationService.Get("CPU_limits_are_out_of_range"); return false; }
         if (game.ApplyCpuProcessorPolicy && (
             game.CpuPCoreMaxFrequencyMhz is < 0 or > 10000 ||
-            game.CpuECoreMaxFrequencyMhz is < 0 or > 10000 ||
-            game.CpuSchedulingPolicy is < 0 or > 5))
+            game.CpuECoreMaxFrequencyMhz is < 0 or > 10000))
         { status = LocalizationService.Get("Could_not_apply"); return false; }
         if (gpuCap is < 5 or > 999)
         { status = LocalizationService.Get("GPU_power_limit_is_out_of_range"); return false; }
@@ -62,16 +61,7 @@ public partial class MainViewModel
                 ECoreMaxFrequencyMhz: < 0 or > 10000
             } || processorPolicy is
             {
-                PCoreEpp: < 0 or > 100
-            } || processorPolicy is
-            {
-                ECoreEpp: < 0 or > 100
-            } || processorPolicy is
-            {
                 BoostMode: < 0 or > 6
-            } || processorPolicy is
-            {
-                SchedulingPolicy: < 0 or > 5
             })
         { status = LocalizationService.Get("Could_not_apply"); return false; }
         plan = new(new(game.PowerMode, game.CpuPl1Watts ?? 0, game.CpuPl2Watts ?? 0, game.TauSeconds ?? 0,
@@ -97,10 +87,7 @@ public partial class MainViewModel
                 ?? (inheritMode ? modeProfile!.CpuPCoreMaxFrequencyMhz : null),
             ECoreMaxFrequencyMhz: (game.ApplyCpuProcessorPolicy ? game.CpuECoreMaxFrequencyMhz : null)
                 ?? (inheritMode ? modeProfile!.CpuECoreMaxFrequencyMhz : null),
-            PCoreEpp: null,
-            ECoreEpp: null,
-            BoostMode: modeBoost,
-            SchedulingPolicy: null);
+            BoostMode: modeBoost);
     }
 
     private async Task<bool> ApplyGameProcessorPolicyAsync(GameTuningPlan plan, byte mode)

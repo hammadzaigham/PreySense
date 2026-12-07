@@ -296,9 +296,9 @@ public class GameTuningTests
         Assert.DoesNotContain("Name=\"RowPCoreEpp\"", source);
         Assert.DoesNotContain("Name=\"RowECoreEpp\"", source);
         Assert.DoesNotContain("Name=\"DropdownShortSchedulingPolicy\"", source);
+        Assert.DoesNotContain("Name=\"DropdownSchedulingPolicy\"", source);
         Assert.Contains("Name=\"RowPCoreMaxFrequency\"", source);
         Assert.Contains("Name=\"RowECoreMaxFrequency\"", source);
-        Assert.Contains("Name=\"DropdownSchedulingPolicy\"", source);
         foreach (string view in new[] { "GameConfigWindow.xaml", "ModeSettingsWindow.xaml", "QuickGamingWindow.xaml" })
         {
             var xaml = XDocument.Load(Path.Combine(root, "PreySense.Frontend", "Views", view));

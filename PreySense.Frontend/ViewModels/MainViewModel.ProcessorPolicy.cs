@@ -149,9 +149,6 @@ public partial class MainViewModel
         draft.ApplyCpuProcessorPolicy = saved.ApplyCpuProcessorPolicy;
         draft.CpuPCoreMaxFrequencyMhz = saved.CpuPCoreMaxFrequencyMhz;
         draft.CpuECoreMaxFrequencyMhz = saved.CpuECoreMaxFrequencyMhz;
-        draft.CpuPCoreEpp = saved.CpuPCoreEpp;
-        draft.CpuECoreEpp = saved.CpuECoreEpp;
-        draft.CpuSchedulingPolicy = saved.CpuSchedulingPolicy;
     }
 
     internal static ProcessorPolicyRequest BuildProcessorPolicyRequest(ModeTuningConfig profile, bool includeBoost = true)
@@ -162,10 +159,7 @@ public partial class MainViewModel
             ApplyEnabled: applyEnabled,
             PCoreMaxFrequencyMhz: profile.ApplyCpuProcessorPolicy ? profile.CpuPCoreMaxFrequencyMhz : null,
             ECoreMaxFrequencyMhz: profile.ApplyCpuProcessorPolicy ? profile.CpuECoreMaxFrequencyMhz : null,
-            PCoreEpp: null,
-            ECoreEpp: null,
-            BoostMode: boost,
-            SchedulingPolicy: null);
+            BoostMode: boost);
     }
 
     internal ProcessorPolicyBaselineInfo ReadProcessorPolicyBaseline()
@@ -234,10 +228,7 @@ public partial class MainViewModel
             MatchedEpoCpuIdSegment: null,
             PCoreMaxFrequencyMhz: Make(new("75b0ae3f-bce0-45a7-8c89-c9611c25e101"), true, true),
             ECoreMaxFrequencyMhz: Make(new("75b0ae3f-bce0-45a7-8c89-c9611c25e100"), topology.IsHybrid, true),
-            PCoreEpp: Make(new("36687f9e-e3a5-4dbf-b1dc-15eb381c6864"), true, false),
-            ECoreEpp: Make(new("36687f9e-e3a5-4dbf-b1dc-15eb381c6863"), topology.IsHybrid, false),
-            BoostMode: Make(new("be337238-0d82-4146-a960-4f3749d470c7"), true, false),
-            SchedulingPolicy: Make(new("93b8b6dc-0698-4d1c-9ee4-0644e900c85d"), topology.IsHybrid, false));
+            BoostMode: Make(new("be337238-0d82-4146-a960-4f3749d470c7"), true, false));
     }
 
     internal async Task<bool> ApplyCpuProcessorPolicyForModeAsync(byte mode)
@@ -401,7 +392,7 @@ public partial class MainViewModel
                     if (_processorPolicySnapshot is null)
                         return restored;
 
-                    var policy = WindowsProcessorPolicy.RestoreFrequencyAndEpp(ProcessorSchemeStore, ref _processorPolicySnapshot);
+                    var policy = WindowsProcessorPolicy.RestoreFrequency(ProcessorSchemeStore, ref _processorPolicySnapshot);
                     var next = ProcessorPolicySnapshot.ToState(_processorPolicySnapshot);
                     if (!ProcessorPolicySnapshotState.AreEqual(previous, next))
                         PersistProcessorPolicySnapshotState(configStore, next);

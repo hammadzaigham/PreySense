@@ -132,9 +132,7 @@ namespace PreySense.Core.Configuration
 
         [JsonIgnore]
         public bool HasProcessorPolicyValues =>
-            CpuPCoreMaxFrequencyMhz.HasValue || CpuECoreMaxFrequencyMhz.HasValue
-            || CpuPCoreEpp.HasValue || CpuECoreEpp.HasValue
-            || CpuSchedulingPolicy.HasValue;
+            CpuPCoreMaxFrequencyMhz.HasValue || CpuECoreMaxFrequencyMhz.HasValue;
 
         /// <summary>Windows PERFBOOSTMODE 0–6 from <see cref="CpuBoostMode"/>, or legacy on/off <see cref="CpuBoost"/>.</summary>
         [JsonIgnore]
@@ -184,10 +182,6 @@ namespace PreySense.Core.Configuration
 
         /// <summary>Maximum E-core frequency in MHz. Zero is unlimited; null leaves the setting unchanged.</summary>
         public int? CpuECoreMaxFrequencyMhz { get; set; }
-
-        public int? CpuPCoreEpp { get; set; }
-        public int? CpuECoreEpp { get; set; }
-        public int? CpuSchedulingPolicy { get; set; }
 
         /// <summary>Apply the independent ERM4 GPU offsets for this mode.</summary>
         public bool ApplyGpuLimits { get; set; }

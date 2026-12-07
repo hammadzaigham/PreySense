@@ -367,8 +367,6 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException(nameof(profile.CpuPCoreMaxFrequencyMhz));
             if (profile.CpuECoreMaxFrequencyMhz is < 0 or > 10000)
                 throw new ArgumentOutOfRangeException(nameof(profile.CpuECoreMaxFrequencyMhz));
-            if (profile.CpuSchedulingPolicy is < 0 or > 5)
-                throw new ArgumentOutOfRangeException(nameof(profile.CpuSchedulingPolicy));
             if (profile.GpuPowerCapWatts is < 5 or > 999)
                 throw new ArgumentOutOfRangeException(nameof(profile.GpuPowerCapWatts));
         }
@@ -402,9 +400,6 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException($"Tuning.{modeName}.CpuBoostMode", $"CpuBoostMode for {modeName} must be between 0 and 6.");
             ValidateProcessorPolicyValue(mode.CpuPCoreMaxFrequencyMhz, nameof(mode.CpuPCoreMaxFrequencyMhz), 10000);
             ValidateProcessorPolicyValue(mode.CpuECoreMaxFrequencyMhz, nameof(mode.CpuECoreMaxFrequencyMhz), 10000);
-            ValidateProcessorPolicyValue(mode.CpuPCoreEpp, nameof(mode.CpuPCoreEpp), 100);
-            ValidateProcessorPolicyValue(mode.CpuECoreEpp, nameof(mode.CpuECoreEpp), 100);
-            ValidateProcessorPolicyValue(mode.CpuSchedulingPolicy, nameof(mode.CpuSchedulingPolicy), 5);
             if (mode.GpuWatts is < 1 or > 999)
                 throw new ArgumentOutOfRangeException($"Tuning.{modeName}.GpuWatts", $"GPU target watts for {modeName} must be between 1W and 999W.");
             if (mode.GpuPowerCapWatts is < 5 or > 999)

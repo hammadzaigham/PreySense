@@ -238,25 +238,18 @@ public class GameProcessorPolicyTests
         config.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
         config.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 4200;
         config.Tuning.Balanced.CpuECoreMaxFrequencyMhz = 3400;
-        config.Tuning.Balanced.CpuPCoreEpp = 45;
-        config.Tuning.Balanced.CpuECoreEpp = 70;
-        config.Tuning.Balanced.CpuSchedulingPolicy = 5;
         config.Tuning.Balanced.ApplyCpuBoost = true;
         config.Tuning.Balanced.CpuBoostMode = 1;
 
         config.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
         config.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 5100;
         config.Tuning.Turbo.CpuECoreMaxFrequencyMhz = 4100;
-        config.Tuning.Turbo.CpuPCoreEpp = 25;
-        config.Tuning.Turbo.CpuECoreEpp = 60;
-        config.Tuning.Turbo.CpuSchedulingPolicy = 0;
         config.Tuning.Turbo.ApplyCpuBoost = true;
         config.Tuning.Turbo.CpuBoostMode = 2;
 
         Assert.IsTrue(await vm.ApplyCpuProcessorPolicyForModeAsync(0x01));
         Assert.AreEqual((4200u, 4200u), store.Get(BalancedScheme, MaxFreqClass1Guid));
         Assert.AreEqual((1u, 1u), store.Get(BalancedScheme, BoostModeGuid));
-        Assert.IsFalse(store.Writes.Any(w => w.Setting == EppClass1Guid || w.Setting == EppClass0Guid || w.Setting == SchedulingGuid || w.Setting == ShortSchedulingGuid));
 
         var game = new GameProfile
         {
@@ -265,8 +258,7 @@ public class GameProcessorPolicyTests
             PowerMode = 0x05,
             ApplyCpuProcessorPolicy = true,
             CpuPCoreMaxFrequencyMhz = 4700,
-            CpuECoreMaxFrequencyMhz = 3600,
-            CpuSchedulingPolicy = 2
+            CpuECoreMaxFrequencyMhz = 3600
         };
 
         Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, null, game.ExecutablePath)));
@@ -276,7 +268,6 @@ public class GameProcessorPolicyTests
             Assert.AreEqual((4700u, 4700u), store.Get(BalancedScheme, MaxFreqClass1Guid));
             Assert.AreEqual((3600u, 3600u), store.Get(BalancedScheme, MaxFreqClass0Guid));
             Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, BoostModeGuid));
-            Assert.IsFalse(store.Writes.Any(w => w.Setting == EppClass1Guid || w.Setting == EppClass0Guid || w.Setting == SchedulingGuid || w.Setting == ShortSchedulingGuid));
         }
         finally
         {
@@ -290,14 +281,10 @@ public class GameProcessorPolicyTests
         var (vm, config, store, _) = CreateSessionVm();
         store.Seed(BalancedScheme, MaxFreqClass1Guid, ac: 0, dc: 0);
         store.Seed(BalancedScheme, MaxFreqClass0Guid, ac: 3200, dc: 2800);
-        store.Seed(BalancedScheme, EppClass0Guid, ac: 55, dc: 80);
 
         config.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
         config.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 5000;
         config.Tuning.Turbo.CpuECoreMaxFrequencyMhz = 3800;
-        config.Tuning.Turbo.CpuPCoreEpp = 20;
-        config.Tuning.Turbo.CpuECoreEpp = 65;
-        config.Tuning.Turbo.CpuSchedulingPolicy = 0;
 
         var inheritGame = new GameProfile
         {
@@ -310,7 +297,6 @@ public class GameProcessorPolicyTests
         Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(inheritGame, new GameLaunchContext(1234, null, inheritGame.ExecutablePath)));
         Assert.AreEqual((5000u, 5000u), store.Get(BalancedScheme, MaxFreqClass1Guid));
         Assert.AreEqual((3800u, 3800u), store.Get(BalancedScheme, MaxFreqClass0Guid));
-        Assert.IsFalse(store.Writes.Any(w => w.Setting == EppClass1Guid || w.Setting == EppClass0Guid || w.Setting == SchedulingGuid || w.Setting == ShortSchedulingGuid));
         Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
 
         // Partial game override: set P-Core Max Frequency, leave E-Core Max Frequency null.
@@ -322,8 +308,7 @@ public class GameProcessorPolicyTests
             PowerMode = 0x05,
             ApplyCpuProcessorPolicy = true,
             CpuPCoreMaxFrequencyMhz = 4600,
-            CpuECoreMaxFrequencyMhz = null,
-            CpuSchedulingPolicy = 2
+            CpuECoreMaxFrequencyMhz = null
         };
 
         Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(partialGame, new GameLaunchContext(2345, null, partialGame.ExecutablePath)));
@@ -331,7 +316,6 @@ public class GameProcessorPolicyTests
         {
             Assert.AreEqual((4600u, 4600u), store.Get(BalancedScheme, MaxFreqClass1Guid));
             Assert.AreEqual((3800u, 3800u), store.Get(BalancedScheme, MaxFreqClass0Guid));
-            Assert.IsFalse(store.Writes.Any(w => w.Setting == EppClass1Guid || w.Setting == EppClass0Guid || w.Setting == SchedulingGuid || w.Setting == ShortSchedulingGuid));
         }
         finally
         {
@@ -345,7 +329,6 @@ public class GameProcessorPolicyTests
         {
             Assert.AreEqual((4600u, 4600u), store.Get(BalancedScheme, MaxFreqClass1Guid));
             Assert.AreEqual((3200u, 2800u), store.Get(BalancedScheme, MaxFreqClass0Guid));
-            Assert.AreEqual((55u, 80u), store.Get(BalancedScheme, EppClass0Guid));
         }
         finally
         {
@@ -361,28 +344,18 @@ public class GameProcessorPolicyTests
         var (vm, config, store, _) = CreateSessionVm();
         store.Seed(BalancedScheme, MaxFreqClass1Guid, ac: 0, dc: 0);
         store.Seed(BalancedScheme, MaxFreqClass0Guid, ac: 3100, dc: 2700);
-        store.Seed(BalancedScheme, EppClass1Guid, ac: 33, dc: 66);
-        store.Seed(BalancedScheme, EppClass0Guid, ac: 55, dc: 85);
-        store.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
-        store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
 
         if (balancedHasProcessorPolicy)
         {
             config.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
             config.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 4400;
             config.Tuning.Balanced.CpuECoreMaxFrequencyMhz = 3500;
-            config.Tuning.Balanced.CpuPCoreEpp = 45;
-            config.Tuning.Balanced.CpuECoreEpp = 70;
-            config.Tuning.Balanced.CpuSchedulingPolicy = 5;
             Assert.IsTrue(await vm.ApplyCpuProcessorPolicyForModeAsync(0x01));
         }
 
         config.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
         config.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 5200;
         config.Tuning.Turbo.CpuECoreMaxFrequencyMhz = 4000;
-        config.Tuning.Turbo.CpuPCoreEpp = 20;
-        config.Tuning.Turbo.CpuECoreEpp = 60;
-        config.Tuning.Turbo.CpuSchedulingPolicy = 0;
 
         var game = new GameProfile
         {
@@ -391,16 +364,12 @@ public class GameProcessorPolicyTests
             PowerMode = 0x05,
             ApplyCpuProcessorPolicy = true,
             CpuPCoreMaxFrequencyMhz = 4800,
-            CpuECoreMaxFrequencyMhz = null,
-            CpuSchedulingPolicy = 2
+            CpuECoreMaxFrequencyMhz = null
         };
 
         Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, null, game.ExecutablePath)));
         Assert.AreEqual((4800u, 4800u), store.Get(BalancedScheme, MaxFreqClass1Guid));
         Assert.AreEqual((4000u, 4000u), store.Get(BalancedScheme, MaxFreqClass0Guid));
-        Assert.AreEqual((33u, 66u), store.Get(BalancedScheme, EppClass1Guid));
-        Assert.AreEqual((55u, 85u), store.Get(BalancedScheme, EppClass0Guid));
-        Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, SchedulingGuid));
 
         Assert.IsTrue(await vm.EndExclusiveGameSessionAsync(), vm.GameModeStatus);
         Assert.AreEqual((byte)0x01, vm.ActivePowerMode);
@@ -409,17 +378,11 @@ public class GameProcessorPolicyTests
         {
             Assert.AreEqual((4400u, 4400u), store.Get(BalancedScheme, MaxFreqClass1Guid));
             Assert.AreEqual((3500u, 3500u), store.Get(BalancedScheme, MaxFreqClass0Guid));
-            Assert.AreEqual((33u, 66u), store.Get(BalancedScheme, EppClass1Guid));
-            Assert.AreEqual((55u, 85u), store.Get(BalancedScheme, EppClass0Guid));
-            Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, SchedulingGuid));
         }
         else
         {
             Assert.AreEqual((0u, 0u), store.Get(BalancedScheme, MaxFreqClass1Guid));
             Assert.AreEqual((3100u, 2700u), store.Get(BalancedScheme, MaxFreqClass0Guid));
-            Assert.AreEqual((33u, 66u), store.Get(BalancedScheme, EppClass1Guid));
-            Assert.AreEqual((55u, 85u), store.Get(BalancedScheme, EppClass0Guid));
-            Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, SchedulingGuid));
             Assert.IsNull(config.Tuning.ProcessorPolicySnapshot);
         }
     }
@@ -440,12 +403,11 @@ public class GameProcessorPolicyTests
                     cfg.Games.Profiles.Add(new GameProfile
                     {
                         Id = "g-auto",
-                        DisplayName = "Automatic Five",
+                        DisplayName = "Zero Unlimited",
                         ExecutablePath = @"D:\Games\Auto\game.exe",
                         PowerMode = 0x05,
                         ApplyCpuProcessorPolicy = true,
-                        CpuPCoreMaxFrequencyMhz = 0, // 0 = Unlimited
-                        CpuSchedulingPolicy = 5
+                        CpuPCoreMaxFrequencyMhz = 0 // 0 = Unlimited
                     });
                     cfg.Games.Profiles.Add(new GameProfile
                     {
@@ -454,14 +416,11 @@ public class GameProcessorPolicyTests
                         ExecutablePath = @"D:\Games\Unmod\game.exe",
                         PowerMode = 0x05,
                         ApplyCpuProcessorPolicy = true,
-                        CpuPCoreMaxFrequencyMhz = null,
-                        CpuSchedulingPolicy = null
+                        CpuPCoreMaxFrequencyMhz = null
                     });
                 });
 
                 string json = File.ReadAllText(configPath);
-                Assert.Contains("\"CpuSchedulingPolicy\": 5", json);
-                Assert.Contains("\"CpuSchedulingPolicy\": null", json);
                 Assert.Contains("\"CpuPCoreMaxFrequencyMhz\": 0", json);
                 Assert.Contains("\"CpuPCoreMaxFrequencyMhz\": null", json);
             }
@@ -471,29 +430,23 @@ public class GameProcessorPolicyTests
             var autoGame = profiles.Single(p => p.Id == "g-auto");
             var unmodGame = profiles.Single(p => p.Id == "g-unmod");
 
-            Assert.AreEqual(5, autoGame.CpuSchedulingPolicy);
             Assert.AreEqual(0, autoGame.CpuPCoreMaxFrequencyMhz);
-            Assert.IsNull(unmodGame.CpuSchedulingPolicy);
             Assert.IsNull(unmodGame.CpuPCoreMaxFrequencyMhz);
 
             var (vm, config, store, _) = CreateSessionVm();
             store.Seed(BalancedScheme, MaxFreqClass1Guid, ac: 4200, dc: 3000);
-            store.Seed(BalancedScheme, SchedulingGuid, ac: 2, dc: 4);
-            store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 2, dc: 4);
 
-            // 1) With Turbo policy disabled, explicit 0 (Unlimited) writes 0 while Unmodified (null) leaves Windows untouched;
-            //    legacy CpuSchedulingPolicy is never written.
+            // 1) With Turbo policy disabled, explicit 0 (Unlimited) writes 0 while Unmodified (null) leaves Windows untouched.
             config.Tuning.Turbo.ApplyCpuProcessorPolicy = false;
             Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(autoGame, new GameLaunchContext(1111, null, autoGame.ExecutablePath)));
             Assert.AreEqual((0u, 0u), store.Get(BalancedScheme, MaxFreqClass1Guid));
-            Assert.IsFalse(store.Writes.Any(w => w.Setting == SchedulingGuid || w.Setting == ShortSchedulingGuid));
             Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
             Assert.AreEqual((4200u, 3000u), store.Get(BalancedScheme, MaxFreqClass1Guid));
 
             store.Writes.Clear();
             Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(unmodGame, new GameLaunchContext(2222, null, unmodGame.ExecutablePath)));
             Assert.AreEqual((4200u, 3000u), store.Get(BalancedScheme, MaxFreqClass1Guid));
-            Assert.IsFalse(store.Writes.Any(w => w.Setting == MaxFreqClass1Guid || w.Setting == SchedulingGuid));
+            Assert.IsFalse(store.Writes.Any(w => w.Setting == MaxFreqClass1Guid));
             Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
 
             // 2) With Turbo policy enabled (P-core 4900 MHz), explicit 0 overrides Turbo while null inherits Turbo.
@@ -508,7 +461,6 @@ public class GameProcessorPolicyTests
             Assert.AreEqual((4900u, 4900u), store.Get(BalancedScheme, MaxFreqClass1Guid));
             Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
             Assert.AreEqual((4200u, 3000u), store.Get(BalancedScheme, MaxFreqClass1Guid));
-            Assert.AreEqual((2u, 4u), store.Get(BalancedScheme, SchedulingGuid));
         }
         finally
         {
@@ -524,23 +476,18 @@ public class GameProcessorPolicyTests
         config.Tuning.Balanced.ApplyCpuProcessorPolicy = false;
         store.Seed(BalancedScheme, MaxFreqClass0Guid, ac: 4200, dc: 3000);
         store.Seed(BalancedScheme, MaxFreqClass1Guid, ac: 9999, dc: 9999);
-        store.Seed(BalancedScheme, EppClass0Guid, ac: 40, dc: 70);
-        store.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
-        store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
 
         var game = new GameProfile
         {
             PowerMode = 0x05,
             ApplyCpuProcessorPolicy = true,
             CpuPCoreMaxFrequencyMhz = 3800,
-            CpuECoreMaxFrequencyMhz = 2900,
-            CpuSchedulingPolicy = 2
+            CpuECoreMaxFrequencyMhz = 2900
         };
 
         Assert.IsTrue(await vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext(1234, null, null)));
         Assert.AreEqual((3800u, 3800u), store.Get(BalancedScheme, MaxFreqClass0Guid));
         Assert.IsFalse(store.Writes.Any(w => w.Setting == MaxFreqClass1Guid));
-        Assert.IsFalse(store.Writes.Any(w => w.Setting == SchedulingGuid));
 
         Assert.IsTrue(await vm.EndExclusiveGameSessionAsync());
         Assert.AreEqual((4200u, 3000u), store.Get(BalancedScheme, MaxFreqClass0Guid));
@@ -595,20 +542,16 @@ public class GameProcessorPolicyTests
     {
         var (vm, config, store, _) = CreateSessionVm();
         store.Seed(BalancedScheme, MaxFreqClass1Guid, ac: 4500, dc: 3500);
-        store.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
-        store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
 
         config.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
         config.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 4400;
-        config.Tuning.Balanced.CpuSchedulingPolicy = 5;
         Assert.IsTrue(await vm.ApplyCpuProcessorPolicyForModeAsync(0x01));
 
         var game = new GameProfile
         {
             PowerMode = 0x05,
             ApplyCpuProcessorPolicy = true,
-            CpuPCoreMaxFrequencyMhz = 4900,
-            CpuSchedulingPolicy = 2
+            CpuPCoreMaxFrequencyMhz = 4900
         };
 
         // 1) Failed restore leaves session in RecoveryRequired, then subsequent recovery restores Balanced policy.
@@ -636,7 +579,6 @@ public class GameProcessorPolicyTests
         Assert.IsFalse(vm.IsExclusiveGameSessionActive);
         Assert.AreEqual((byte)0x01, vm.ActivePowerMode);
         Assert.AreEqual((4400u, 4400u), store.Get(BalancedScheme, MaxFreqClass1Guid));
-        Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, SchedulingGuid));
     }
 
     [TestMethod]
@@ -734,8 +676,7 @@ public class GameProcessorPolicyTests
                         PowerMode = 0x05,
                         ApplyCpuProcessorPolicy = true,
                         CpuPCoreMaxFrequencyMhz = 0,
-                        CpuECoreMaxFrequencyMhz = 4500,
-                        CpuSchedulingPolicy = 5
+                        CpuECoreMaxFrequencyMhz = 4500
                     });
                 });
             }
@@ -745,7 +686,6 @@ public class GameProcessorPolicyTests
             Assert.IsTrue(loaded.ApplyCpuProcessorPolicy);
             Assert.AreEqual(0, loaded.CpuPCoreMaxFrequencyMhz);
             Assert.AreEqual(4500, loaded.CpuECoreMaxFrequencyMhz);
-            Assert.AreEqual(5, loaded.CpuSchedulingPolicy);
 
             var (vm, _, _, _) = CreateSessionVm();
             foreach (Action<GameProfile> mutate in new Action<GameProfile>[]
@@ -753,9 +693,7 @@ public class GameProcessorPolicyTests
                 p => p.CpuPCoreMaxFrequencyMhz = -1,
                 p => p.CpuPCoreMaxFrequencyMhz = 10001,
                 p => p.CpuECoreMaxFrequencyMhz = -1,
-                p => p.CpuECoreMaxFrequencyMhz = 10001,
-                p => p.CpuSchedulingPolicy = -1,
-                p => p.CpuSchedulingPolicy = 6
+                p => p.CpuECoreMaxFrequencyMhz = 10001
             })
             {
                 var invalidProfile = new GameProfile
@@ -780,7 +718,7 @@ public class GameProcessorPolicyTests
     }
 
     [TestMethod]
-    public void LegacyConfigMigration_StripsRetiredShortSchedulingAndGameBoostEppFields()
+    public void Config_PreservesFrequencyFields_AndIgnoresRetiredGameBoostFields()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"preysense-legacy-mig-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -794,10 +732,7 @@ public class GameProcessorPolicyTests
                   "Tuning": {
                     "Turbo": {
                       "ApplyCpuProcessorPolicy": true,
-                      "CpuPCoreMaxFrequencyMhz": 4800,
-                      "CpuPCoreEpp": 20,
-                      "CpuSchedulingPolicy": 2,
-                      "CpuShortSchedulingPolicy": 4
+                      "CpuPCoreMaxFrequencyMhz": 4800
                     }
                   },
                   "Games": {
@@ -810,10 +745,7 @@ public class GameProcessorPolicyTests
                         "ApplyCpuBoost": true,
                         "CpuBoostMode": 2,
                         "ApplyCpuProcessorPolicy": true,
-                        "CpuPCoreEpp": 10,
-                        "CpuECoreEpp": 30,
-                        "CpuSchedulingPolicy": 2,
-                        "CpuShortSchedulingPolicy": 3
+                        "CpuPCoreMaxFrequencyMhz": 4400
                       }
                     ]
                   }
@@ -823,19 +755,13 @@ public class GameProcessorPolicyTests
             using var store = new ConfigurationService(configPath);
             var cfg = store.GetCurrent();
             Assert.AreEqual(4800, cfg.Tuning.Turbo.CpuPCoreMaxFrequencyMhz);
-            Assert.AreEqual(20, cfg.Tuning.Turbo.CpuPCoreEpp);
-            Assert.AreEqual(2, cfg.Tuning.Turbo.CpuSchedulingPolicy);
-            Assert.IsNull(cfg.Tuning.Turbo.AdditionalSettings);
-            Assert.AreEqual(2, cfg.Games.Profiles.Single().CpuSchedulingPolicy);
+            Assert.AreEqual(4400, cfg.Games.Profiles.Single().CpuPCoreMaxFrequencyMhz);
 
             string savedJson = File.ReadAllText(configPath);
-            Assert.DoesNotContain("CpuShortSchedulingPolicy", savedJson);
             using var document = System.Text.Json.JsonDocument.Parse(savedJson);
             var profile = document.RootElement.GetProperty("Games").GetProperty("Profiles")[0];
             Assert.IsFalse(profile.TryGetProperty("ApplyCpuBoost", out _));
             Assert.IsFalse(profile.TryGetProperty("CpuBoostMode", out _));
-            Assert.IsFalse(profile.TryGetProperty("CpuPCoreEpp", out _));
-            Assert.IsFalse(profile.TryGetProperty("CpuECoreEpp", out _));
         }
         finally
         {
@@ -860,7 +786,6 @@ public class GameProcessorPolicyTests
             config.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
             config.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 4800;
             config.Tuning.Turbo.CpuECoreMaxFrequencyMhz = 3900;
-            config.Tuning.Turbo.CpuSchedulingPolicy = 2;
 
             config.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
             config.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 4200;
@@ -915,7 +840,6 @@ public class GameProcessorPolicyTests
                     .GetField("_draft", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
                 Assert.IsNull(unchangedDraft.CpuPCoreMaxFrequencyMhz);
                 Assert.IsNull(unchangedDraft.CpuECoreMaxFrequencyMhz);
-                Assert.IsNull(unchangedDraft.CpuSchedulingPolicy);
 
                 // Enable section, set P-core freq to 0 (must display "Unlimited", never "0 MHz").
                 ((ToggleButton)policySwitch.FindName("InnerSwitch")).IsChecked = true;
@@ -999,13 +923,9 @@ public class GameProcessorPolicyTests
             }
             config.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
             config.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 4400;
-            config.Tuning.Balanced.CpuPCoreEpp = 45;
-            config.Tuning.Balanced.CpuSchedulingPolicy = 5;
 
             config.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
             config.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 5100;
-            config.Tuning.Turbo.CpuPCoreEpp = 20;
-            config.Tuning.Turbo.CpuSchedulingPolicy = 0;
 
             var hw = new PolicyHardwareService { SupportedPowerModes = ProfileManager.AllModes };
             using MainViewModel vm = new MainViewModel(hw)
@@ -1078,7 +998,6 @@ public class GameProcessorPolicyTests
                 pCoreFreqRow.Value = 4700;
                 WaitNotBusy();
                 Assert.AreEqual((4700u, 4700u), schemeStore.Get(BalancedScheme, MaxFreqClass1Guid));
-                Assert.IsFalse(schemeStore.Writes.Any(w => w.Setting == EppClass1Guid || w.Setting == SchedulingGuid));
                 Assert.IsTrue(saveButton.IsEnabled);
 
                 WaitWithDispatcherPump((Task)applyMethod.Invoke(quickWindow, [new MainViewModel.QuickTuningChange(), true, null])!);
@@ -1096,7 +1015,6 @@ public class GameProcessorPolicyTests
 
             Assert.AreEqual((byte)0x01, vm.ActivePowerMode);
             Assert.AreEqual((4400u, 4400u), schemeStore.Get(BalancedScheme, MaxFreqClass1Guid));
-            Assert.IsFalse(schemeStore.Writes.Any(w => w.Setting == EppClass1Guid || w.Setting == SchedulingGuid));
         }
         finally
         {

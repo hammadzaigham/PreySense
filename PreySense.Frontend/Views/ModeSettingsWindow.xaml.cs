@@ -937,9 +937,6 @@ namespace PreySense.Frontend.Views
             target.ApplyCpuProcessorPolicy = false;
             target.CpuPCoreMaxFrequencyMhz = null;
             target.CpuECoreMaxFrequencyMhz = null;
-            target.CpuPCoreEpp = null;
-            target.CpuECoreEpp = null;
-            target.CpuSchedulingPolicy = null;
         }
 
         private static void CopyProcessorPolicyFields(ModeTuningConfig source, ModeTuningConfig destination)
@@ -947,9 +944,6 @@ namespace PreySense.Frontend.Views
             destination.ApplyCpuProcessorPolicy = source.ApplyCpuProcessorPolicy;
             destination.CpuPCoreMaxFrequencyMhz = source.CpuPCoreMaxFrequencyMhz;
             destination.CpuECoreMaxFrequencyMhz = source.CpuECoreMaxFrequencyMhz;
-            destination.CpuPCoreEpp = source.CpuPCoreEpp;
-            destination.CpuECoreEpp = source.CpuECoreEpp;
-            destination.CpuSchedulingPolicy = source.CpuSchedulingPolicy;
         }
 
         private void HandleFreqDraft(SettingSliderRow? row, double newValue)

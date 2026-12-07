@@ -16,22 +16,18 @@ namespace PreySense.Tests;
 public class WindowsProcessorPolicyTests
 {
     [TestMethod]
-    public void RestoringOemOwnershipReleasesFrequencyAndEppOnly()
+    public void RestoringOemOwnershipReleasesFrequencyOnly()
     {
         var store = new FakePowerSchemeStore(BalancedScheme);
         store.SeedAllStandardSettings(BalancedScheme, ac: 5, dc: 4);
         ProcessorPolicySnapshot? snapshot = null;
-        var requested = new ProcessorPolicyRequest(true, 4800, 4200, 10, 30, 2, 1);
+        var requested = new ProcessorPolicyRequest(true, 4800, 4200, 2);
         Assert.IsTrue(WindowsProcessorPolicy.Apply(requested, HybridTwoClassTopology(), store, ref snapshot).Success);
 
-        store.Seed(BalancedScheme, EppClass1Guid, ac: 25, dc: 10);
-        Assert.IsTrue(WindowsProcessorPolicy.RestoreFrequencyAndEpp(store, ref snapshot).Success);
+        Assert.IsTrue(WindowsProcessorPolicy.RestoreFrequency(store, ref snapshot).Success);
         Assert.AreEqual((5u, 4u), store.Get(BalancedScheme, MaxFrequencyClass1Guid));
         Assert.AreEqual((5u, 4u), store.Get(BalancedScheme, MaxFrequencyGuid));
-        Assert.AreEqual((25u, 4u), store.Get(BalancedScheme, EppClass1Guid));
-        Assert.AreEqual((5u, 4u), store.Get(BalancedScheme, EppGuid));
         Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, BoostModeGuid));
-        Assert.AreEqual((1u, 1u), store.Get(BalancedScheme, SchedulingGuid));
         Assert.IsTrue(WindowsProcessorPolicy.RestoreAll(store, ref snapshot).Success);
         Assert.IsNull(snapshot);
     }
@@ -128,24 +124,21 @@ public class WindowsProcessorPolicyTests
             ApplyEnabled: true,
             PCoreMaxFrequencyMhz: 3800,
             ECoreMaxFrequencyMhz: 2400,
-            PCoreEpp: 25,
-            ECoreEpp: 75,
-            BoostMode: 4,
-            SchedulingPolicy: 2);
+            BoostMode: 4);
 
         var result = WindowsProcessorPolicy.Apply(request, topology, store, ref snapshot);
 
         Assert.IsTrue(result.Success);
         Assert.IsTrue(result.ReadbackVerified);
         Assert.AreEqual((3800u, 3800u), store.Get(BalancedScheme, MaxFrequencyGuid));
-        Assert.AreEqual((25u, 25u), store.Get(BalancedScheme, EppGuid));
         Assert.AreEqual((4u, 4u), store.Get(BalancedScheme, BoostModeGuid));
 
         Guid[] writtenSettings = store.Writes.Select(w => w.Setting).Distinct().ToArray();
-        CollectionAssert.AreEquivalent(new[] { MaxFrequencyGuid, EppGuid, BoostModeGuid }, writtenSettings);
+        CollectionAssert.AreEquivalent(new[] { MaxFrequencyGuid, BoostModeGuid }, writtenSettings);
 
         Assert.IsFalse(store.Writes.Any(w => w.Setting == MaxFrequencyClass1Guid));
         Assert.IsFalse(store.Writes.Any(w => w.Setting == EppClass1Guid));
+        Assert.IsFalse(store.Writes.Any(w => w.Setting == EppGuid));
         Assert.IsFalse(store.Writes.Any(w => w.Setting == SchedulingGuid));
         Assert.IsFalse(store.Writes.Any(w => w.Setting == ShortSchedulingGuid));
         AssertForbiddenGuidsUntouched(store);
@@ -169,21 +162,15 @@ public class WindowsProcessorPolicyTests
             ApplyEnabled: true,
             PCoreMaxFrequencyMhz: 4800,
             ECoreMaxFrequencyMhz: 3200,
-            PCoreEpp: 15,
-            ECoreEpp: 70,
-            BoostMode: 2,
-            SchedulingPolicy: 2);
+            BoostMode: 2);
 
         var result = WindowsProcessorPolicy.Apply(request, topology, store, ref snapshot);
 
         Assert.IsTrue(result.Success);
         Assert.IsTrue(result.ReadbackVerified);
         Assert.AreEqual((4800u, 4800u), store.Get(BalancedScheme, MaxFrequencyClass1Guid));
-        Assert.AreEqual((15u, 15u), store.Get(BalancedScheme, EppClass1Guid));
         Assert.AreEqual((3200u, 3200u), store.Get(BalancedScheme, MaxFrequencyGuid));
-        Assert.AreEqual((70u, 70u), store.Get(BalancedScheme, EppGuid));
         Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, BoostModeGuid));
-        Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, SchedulingGuid));
         AssertForbiddenGuidsUntouched(store);
     }
 
@@ -204,9 +191,7 @@ public class WindowsProcessorPolicyTests
         var request = new ProcessorPolicyRequest(
             ApplyEnabled: true,
             PCoreMaxFrequencyMhz: 4500,
-            ECoreMaxFrequencyMhz: 3000,
-            PCoreEpp: 20,
-            ECoreEpp: 60);
+            ECoreMaxFrequencyMhz: 3000);
 
         var result = WindowsProcessorPolicy.Apply(request, topology, store, ref snapshot);
 
@@ -222,133 +207,28 @@ public class WindowsProcessorPolicyTests
         var topology = HybridTwoClassTopology();
         var store = new FakePowerSchemeStore(BalancedScheme);
         store.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4200, dc: 3100);
-        store.Seed(BalancedScheme, EppClass1Guid, ac: 33, dc: 60);
+        store.Seed(BalancedScheme, BoostModeGuid, ac: 1, dc: 1);
 
         ProcessorPolicySnapshot? snapshot = null;
 
         // PCoreMaxFrequencyMhz = null leaves PROCFREQMAX1 untouched.
         var nullResult = WindowsProcessorPolicy.Apply(
-            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: null, PCoreEpp: 20),
+            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: null, BoostMode: 2),
             topology, store, ref snapshot);
 
         Assert.IsTrue(nullResult.Success);
         Assert.IsFalse(store.Writes.Any(w => w.Setting == MaxFrequencyClass1Guid));
         Assert.AreEqual((4200u, 3100u), store.Get(BalancedScheme, MaxFrequencyClass1Guid));
-        Assert.AreEqual((20u, 20u), store.Get(BalancedScheme, EppClass1Guid));
+        Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, BoostModeGuid));
 
         // PCoreMaxFrequencyMhz = 0 explicitly writes 0 (Unlimited) to PROCFREQMAX1.
         var zeroResult = WindowsProcessorPolicy.Apply(
-            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 0, PCoreEpp: 20),
+            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 0, BoostMode: 2),
             topology, store, ref snapshot);
 
         Assert.IsTrue(zeroResult.Success);
         Assert.IsTrue(store.Writes.Any(w => w.Setting == MaxFrequencyClass1Guid && w.Ac == 0 && w.Dc == 0));
         Assert.AreEqual((0u, 0u), store.Get(BalancedScheme, MaxFrequencyClass1Guid));
-    }
-
-    [TestMethod]
-    public void SchedulingPoliciesAndBoostMode_WriteIndependently()
-    {
-        var topology = HybridTwoClassTopology();
-        var store = new FakePowerSchemeStore(BalancedScheme);
-        store.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
-        store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
-        store.Seed(BalancedScheme, BoostModeGuid, ac: 1, dc: 1);
-
-        ProcessorPolicySnapshot? snapshot = null;
-
-        // The scheduling override updates both policies independently of BoostMode.
-        var first = WindowsProcessorPolicy.Apply(
-            new ProcessorPolicyRequest(ApplyEnabled: true, SchedulingPolicy: 2),
-            topology, store, ref snapshot);
-
-        Assert.IsTrue(first.Success);
-        Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, SchedulingGuid));
-        Assert.AreEqual((2u, 2u), store.Get(BalancedScheme, ShortSchedulingGuid));
-        Assert.AreEqual((1u, 1u), store.Get(BalancedScheme, BoostModeGuid));
-        AssertForbiddenGuidsUntouched(store);
-
-        // Setting BoostMode = 4 updates PERFBOOSTMODE independently.
-        store.ClearRecordedCalls();
-        var second = WindowsProcessorPolicy.Apply(
-            new ProcessorPolicyRequest(ApplyEnabled: true, BoostMode: 4, SchedulingPolicy: 3),
-            topology, store, ref snapshot);
-
-        Assert.IsTrue(second.Success);
-        Assert.AreEqual((3u, 3u), store.Get(BalancedScheme, SchedulingGuid));
-        Assert.AreEqual((4u, 4u), store.Get(BalancedScheme, BoostModeGuid));
-        CollectionAssert.AreEquivalent(
-            new[] { SchedulingGuid, ShortSchedulingGuid, BoostModeGuid },
-            store.Writes.Select(w => w.Setting).Distinct().ToArray());
-        AssertForbiddenGuidsUntouched(store);
-    }
-
-    [TestMethod]
-    public void SchedulingPolicies_KeepSeparateBaselinesAndRestoreBoth()
-    {
-        var topology = HybridTwoClassTopology();
-        var store = new FakePowerSchemeStore(BalancedScheme);
-        store.Seed(BalancedScheme, SchedulingGuid, ac: 2, dc: 5);
-        store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 4, dc: 1);
-        ProcessorPolicySnapshot? snapshot = null;
-        Assert.IsTrue(WindowsProcessorPolicy.Apply(new(true), topology, store, ref snapshot).Success);
-        Assert.IsEmpty(store.Writes);
-        var result = WindowsProcessorPolicy.Apply(new(true, SchedulingPolicy: 3), topology, store, ref snapshot);
-        Assert.IsTrue(result.Success && result.ReadbackVerified);
-        var baseline = WindowsProcessorPolicy.ReadBaseline(topology, store, snapshot);
-        Assert.AreEqual(2u, baseline.SchedulingPolicy.WindowsBaselineAc);
-        Assert.AreEqual(4u, baseline.ShortSchedulingPolicy!.WindowsBaselineAc);
-        Assert.AreEqual((3u, 3u), store.Get(BalancedScheme, SchedulingGuid));
-        Assert.AreEqual((3u, 3u), store.Get(BalancedScheme, ShortSchedulingGuid));
-        Assert.IsTrue(WindowsProcessorPolicy.Apply(new(true), topology, store, ref snapshot).Success);
-        Assert.AreEqual((2u, 5u), store.Get(BalancedScheme, SchedulingGuid));
-        Assert.AreEqual((4u, 1u), store.Get(BalancedScheme, ShortSchedulingGuid));
-        Assert.IsNull(snapshot);
-    }
-
-    [TestMethod]
-    [DataRow(false)]
-    [DataRow(true)]
-    public void SchedulingPolicies_ReportMissingSupportOrFailedShortPolicyWrite(bool shortPolicyExists)
-    {
-        var store = new FakePowerSchemeStore(BalancedScheme);
-        store.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
-        if (shortPolicyExists)
-        {
-            store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 4, dc: 5);
-            store.WriteHandler = (scheme, setting, ac, dc, values) =>
-            {
-                if (setting == ShortSchedulingGuid)
-                    return false;
-                values[(scheme, setting)] = (ac, dc);
-                return true;
-            };
-        }
-
-        ProcessorPolicySnapshot? snapshot = null;
-        var result = WindowsProcessorPolicy.Apply(
-            new(true, SchedulingPolicy: 2), HybridTwoClassTopology(), store, ref snapshot);
-        Assert.IsFalse(result.Success);
-        Assert.IsFalse(result.ReadbackVerified);
-        if (!shortPolicyExists)
-            Assert.IsEmpty(store.Writes);
-        Assert.IsTrue(WindowsProcessorPolicy.RestoreAll(store, ref snapshot).Success);
-        Assert.AreEqual((5u, 5u), store.Get(BalancedScheme, SchedulingGuid));
-    }
-
-    [TestMethod]
-    public void SchedulingPolicies_VerifyShortPolicyAfterRefreshEvenWhenItAlreadyMatched()
-    {
-        var store = new FakePowerSchemeStore(BalancedScheme);
-        store.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
-        store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 2, dc: 2);
-        store.ApplyActiveSchemeHandler = (scheme, values) => values[(scheme, ShortSchedulingGuid)] = (5, 5);
-
-        ProcessorPolicySnapshot? snapshot = null;
-        var result = WindowsProcessorPolicy.Apply(
-            new(true, SchedulingPolicy: 2), HybridTwoClassTopology(), store, ref snapshot);
-        Assert.IsFalse(result.Success);
-        Assert.IsFalse(result.ReadbackVerified);
     }
 
     [TestMethod]
@@ -363,22 +243,22 @@ public class WindowsProcessorPolicyTests
         var topology = HybridTwoClassTopology();
         var store = new FakePowerSchemeStore(BalancedScheme, overlay);
         store.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4600, dc: 2900);
-        store.Seed(BalancedScheme, EppClass1Guid, ac: 33, dc: 70);
+        store.Seed(BalancedScheme, BoostModeGuid, ac: 1, dc: 2);
         store.Seed(overlay, MaxFrequencyClass1Guid, ac: 4900, dc: 3100);
-        // Intentionally omit EppClass1Guid from overlay so we verify skipping undefined overlay settings in parallel.
+        // Intentionally omit BoostModeGuid from overlay so we verify skipping undefined overlay settings in parallel.
 
         ProcessorPolicySnapshot? snapshot = null;
         var result = WindowsProcessorPolicy.Apply(
-            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 3700, PCoreEpp: 15),
+            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 3700, BoostMode: 4),
             topology, store, ref snapshot);
 
         Assert.IsTrue(result.Success);
         Assert.IsTrue(result.ReadbackVerified);
         Assert.IsEmpty(result.Warnings);
         Assert.AreEqual((3700u, 3700u), store.Get(BalancedScheme, MaxFrequencyClass1Guid));
-        Assert.AreEqual((15u, 15u), store.Get(BalancedScheme, EppClass1Guid));
+        Assert.AreEqual((4u, 4u), store.Get(BalancedScheme, BoostModeGuid));
         Assert.AreEqual((3700u, 3700u), store.Get(overlay, MaxFrequencyClass1Guid));
-        Assert.IsFalse(store.Writes.Any(w => w.Scheme == overlay && w.Setting == EppClass1Guid));
+        Assert.IsFalse(store.Writes.Any(w => w.Scheme == overlay && w.Setting == BoostModeGuid));
         Assert.AreEqual(1, store.ApplyActiveSchemeCount);
 
         var restore = WindowsProcessorPolicy.RestoreAll(store, ref snapshot);
@@ -387,7 +267,7 @@ public class WindowsProcessorPolicyTests
         Assert.IsTrue(restore.ReadbackVerified);
         Assert.IsNull(snapshot);
         Assert.AreEqual((4600u, 2900u), store.Get(BalancedScheme, MaxFrequencyClass1Guid));
-        Assert.AreEqual((33u, 70u), store.Get(BalancedScheme, EppClass1Guid));
+        Assert.AreEqual((1u, 2u), store.Get(BalancedScheme, BoostModeGuid));
         Assert.AreEqual((4900u, 3100u), store.Get(overlay, MaxFrequencyClass1Guid));
         Assert.AreEqual(2, store.ApplyActiveSchemeCount);
     }
@@ -397,24 +277,23 @@ public class WindowsProcessorPolicyTests
     {
         var topology = HybridTwoClassTopology();
         var store = new FakePowerSchemeStore(BalancedScheme, AcerWmi.WindowsPowerOverlayEfficiency);
-        store.Seed(BalancedScheme, SchedulingGuid, ac: 2, dc: 5);
-        store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 2, dc: 5);
-        // Overlay does not define SchedulingGuid.
+        store.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4200, dc: 2800);
+        // Overlay does not define MaxFrequencyClass1Guid.
 
         ProcessorPolicySnapshot? snapshot = null;
         var result = WindowsProcessorPolicy.Apply(
-            new ProcessorPolicyRequest(ApplyEnabled: true, SchedulingPolicy: 3),
+            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 3700),
             topology, store, ref snapshot);
 
         Assert.IsTrue(result.Success);
         Assert.IsTrue(result.ReadbackVerified);
         Assert.IsEmpty(result.Warnings);
-        Assert.AreEqual((3u, 3u), store.Get(BalancedScheme, SchedulingGuid));
+        Assert.AreEqual((3700u, 3700u), store.Get(BalancedScheme, MaxFrequencyClass1Guid));
         Assert.IsFalse(store.Writes.Any(w => w.Scheme == AcerWmi.WindowsPowerOverlayEfficiency));
 
         var restore = WindowsProcessorPolicy.RestoreAll(store, ref snapshot);
         Assert.IsTrue(restore.Success);
-        Assert.AreEqual((2u, 5u), store.Get(BalancedScheme, SchedulingGuid));
+        Assert.AreEqual((4200u, 2800u), store.Get(BalancedScheme, MaxFrequencyClass1Guid));
         Assert.IsNull(snapshot);
     }
 
@@ -424,48 +303,47 @@ public class WindowsProcessorPolicyTests
         var topology = HybridTwoClassTopology();
         var store = new FakePowerSchemeStore(BalancedScheme);
         store.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4800, dc: 3200);
-        store.Seed(BalancedScheme, EppClass1Guid, ac: 35, dc: 65);
-        store.Seed(BalancedScheme, SchedulingGuid, ac: 2, dc: 5);
-        store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 2, dc: 5);
+        store.Seed(BalancedScheme, MaxFrequencyGuid, ac: 3600, dc: 2400);
+        store.Seed(BalancedScheme, BoostModeGuid, ac: 1, dc: 2);
 
         ProcessorPolicySnapshot? snapshot = null;
         var apply = WindowsProcessorPolicy.Apply(
             new ProcessorPolicyRequest(
                 ApplyEnabled: true,
                 PCoreMaxFrequencyMhz: 3900,
-                PCoreEpp: 10,
-                SchedulingPolicy: 4),
+                ECoreMaxFrequencyMhz: 2900,
+                BoostMode: 4),
             topology, store, ref snapshot);
 
         Assert.IsTrue(apply.Success);
         Assert.IsNotNull(snapshot);
 
-        // 1) Setting PCoreEpp back to null restores only EppClass1 while keeping the others applied.
+        // 1) Setting ECoreMaxFrequencyMhz back to null restores only ECore while keeping the others applied.
         var partialNull = WindowsProcessorPolicy.Apply(
             new ProcessorPolicyRequest(
                 ApplyEnabled: true,
                 PCoreMaxFrequencyMhz: 3900,
-                PCoreEpp: null,
-                SchedulingPolicy: 4),
+                ECoreMaxFrequencyMhz: null,
+                BoostMode: 4),
             topology, store, ref snapshot);
 
         Assert.IsTrue(partialNull.Success);
-        Assert.AreEqual((35u, 65u), store.Get(BalancedScheme, EppClass1Guid));
+        Assert.AreEqual((3600u, 2400u), store.Get(BalancedScheme, MaxFrequencyGuid));
         Assert.AreEqual((3900u, 3900u), store.Get(BalancedScheme, MaxFrequencyClass1Guid));
-        Assert.AreEqual((4u, 4u), store.Get(BalancedScheme, SchedulingGuid));
+        Assert.AreEqual((4u, 4u), store.Get(BalancedScheme, BoostModeGuid));
 
         // 2) ApplyEnabled = false restores remaining owned settings and clears snapshot.
         var disabled = WindowsProcessorPolicy.Apply(
             new ProcessorPolicyRequest(
                 ApplyEnabled: false,
                 PCoreMaxFrequencyMhz: 3900,
-                SchedulingPolicy: 4),
+                BoostMode: 4),
             topology, store, ref snapshot);
 
         Assert.IsTrue(disabled.Success);
         Assert.IsNull(snapshot);
         Assert.AreEqual((4800u, 3200u), store.Get(BalancedScheme, MaxFrequencyClass1Guid));
-        Assert.AreEqual((2u, 5u), store.Get(BalancedScheme, SchedulingGuid));
+        Assert.AreEqual((1u, 2u), store.Get(BalancedScheme, BoostModeGuid));
 
         // 3) Re-apply and test RestoreAll directly.
         WindowsProcessorPolicy.Apply(
@@ -485,18 +363,18 @@ public class WindowsProcessorPolicyTests
         var topology = HybridTwoClassTopology();
         var store = new FakePowerSchemeStore(BalancedScheme);
         store.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4800, dc: 3200);
-        store.Seed(BalancedScheme, EppClass1Guid, ac: 30, dc: 60);
+        store.Seed(BalancedScheme, MaxFrequencyGuid, ac: 3600, dc: 2400);
 
         ProcessorPolicySnapshot? snapshot = null;
         var apply = WindowsProcessorPolicy.Apply(
-            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 3600, PCoreEpp: 15),
+            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 3600, ECoreMaxFrequencyMhz: 2800),
             topology, store, ref snapshot);
 
         Assert.IsTrue(apply.Success);
 
-        // External agent modifies MaxFrequencyClass1 entirely, and modifies only AC of EppClass1.
+        // External agent modifies MaxFrequencyClass1 entirely, and modifies only AC of MaxFrequencyGuid.
         store.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 5100, dc: 2500);
-        store.Seed(BalancedScheme, EppClass1Guid, ac: 80, dc: 15);
+        store.Seed(BalancedScheme, MaxFrequencyGuid, ac: 4000, dc: 2800);
         store.ClearRecordedCalls();
 
         var restore = WindowsProcessorPolicy.RestoreAll(store, ref snapshot);
@@ -505,8 +383,8 @@ public class WindowsProcessorPolicyTests
         Assert.IsNull(snapshot);
         Assert.IsFalse(store.Writes.Any(w => w.Setting == MaxFrequencyClass1Guid));
         Assert.AreEqual((5100u, 2500u), store.Get(BalancedScheme, MaxFrequencyClass1Guid));
-        // External AC (80) preserved; owned DC restored to 60.
-        Assert.AreEqual((80u, 60u), store.Get(BalancedScheme, EppClass1Guid));
+        // External AC (4000) preserved; owned DC restored to 2400.
+        Assert.AreEqual((4000u, 2400u), store.Get(BalancedScheme, MaxFrequencyGuid));
     }
 
     [TestMethod]
@@ -515,7 +393,7 @@ public class WindowsProcessorPolicyTests
         var topology = HybridTwoClassTopology();
         var store = new FakePowerSchemeStore(BalancedScheme);
         store.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4800, dc: 3200);
-        store.Seed(BalancedScheme, EppClass1Guid, ac: 30, dc: 60);
+        store.Seed(BalancedScheme, MaxFrequencyGuid, ac: 3600, dc: 2400);
         // Simulate partial write: TryWriteAcDc writes only AC and returns false.
         store.WriteHandler = (scheme, setting, ac, dc, backing) =>
         {
@@ -531,14 +409,14 @@ public class WindowsProcessorPolicyTests
 
         ProcessorPolicySnapshot? snapshot = null;
         var result = WindowsProcessorPolicy.Apply(
-            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 3600, PCoreEpp: 20),
+            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 3600, ECoreMaxFrequencyMhz: 2800),
             topology, store, ref snapshot);
 
         Assert.IsFalse(result.Success);
         Assert.IsFalse(result.ReadbackVerified);
         Assert.IsNotEmpty(result.Warnings);
         Assert.IsTrue(result.Warnings.Any(w => w.Contains("partial or failed write", StringComparison.OrdinalIgnoreCase)));
-        Assert.AreEqual((20u, 20u), store.Get(BalancedScheme, EppClass1Guid));
+        Assert.AreEqual((2800u, 2800u), store.Get(BalancedScheme, MaxFrequencyGuid));
     }
 
     [TestMethod]
@@ -546,7 +424,7 @@ public class WindowsProcessorPolicyTests
     {
         var topology = HybridTwoClassTopology();
         var store = new FakePowerSchemeStore(BalancedScheme);
-        store.Seed(BalancedScheme, EppClass1Guid, ac: 30, dc: 60);
+        store.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4800, dc: 3200);
         // Write reports success, but hardware/OS clamps or ignores the written value on readback.
         store.WriteHandler = (scheme, setting, ac, dc, backing) =>
         {
@@ -556,7 +434,7 @@ public class WindowsProcessorPolicyTests
 
         ProcessorPolicySnapshot? snapshot = null;
         var result = WindowsProcessorPolicy.Apply(
-            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreEpp: 20),
+            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 4200),
             topology, store, ref snapshot);
 
         Assert.IsFalse(result.Success);
@@ -565,7 +443,7 @@ public class WindowsProcessorPolicyTests
     }
 
     [TestMethod]
-    public void IntelEpoConflictDetection_FlagsFrequencyAndEpp_ButNotSchedulingOnly()
+    public void IntelEpoConflictDetection_FlagsFrequency_ButNotBoostOnly()
     {
         var topology = HybridTwoClassTopology();
         var store = new FakePowerSchemeStore(BalancedScheme) { IntelEpoActive = true };
@@ -573,29 +451,29 @@ public class WindowsProcessorPolicyTests
 
         ProcessorPolicySnapshot? snapshot = null;
 
-        var eppResult = WindowsProcessorPolicy.Apply(
-            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreEpp: 25),
+        var pFreqResult = WindowsProcessorPolicy.Apply(
+            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 4200),
             topology, store, ref snapshot);
 
-        Assert.IsTrue(eppResult.Success);
-        Assert.IsTrue(eppResult.IntelEpoConflictDetected);
-        Assert.IsTrue(eppResult.Warnings.Any(w => w.Contains("Intel EPO", StringComparison.OrdinalIgnoreCase)));
+        Assert.IsTrue(pFreqResult.Success);
+        Assert.IsTrue(pFreqResult.IntelEpoConflictDetected);
+        Assert.IsTrue(pFreqResult.Warnings.Any(w => w.Contains("Intel EPO", StringComparison.OrdinalIgnoreCase)));
 
-        var freqResult = WindowsProcessorPolicy.Apply(
+        var eFreqResult = WindowsProcessorPolicy.Apply(
             new ProcessorPolicyRequest(ApplyEnabled: true, ECoreMaxFrequencyMhz: 2800),
             topology, store, ref snapshot);
 
-        Assert.IsTrue(freqResult.Success);
-        Assert.IsTrue(freqResult.IntelEpoConflictDetected);
-        Assert.IsTrue(freqResult.Warnings.Any(w => w.Contains("Intel EPO", StringComparison.OrdinalIgnoreCase)));
+        Assert.IsTrue(eFreqResult.Success);
+        Assert.IsTrue(eFreqResult.IntelEpoConflictDetected);
+        Assert.IsTrue(eFreqResult.Warnings.Any(w => w.Contains("Intel EPO", StringComparison.OrdinalIgnoreCase)));
 
-        var schedOnlyResult = WindowsProcessorPolicy.Apply(
-            new ProcessorPolicyRequest(ApplyEnabled: true, BoostMode: 4, SchedulingPolicy: 2),
+        var boostOnlyResult = WindowsProcessorPolicy.Apply(
+            new ProcessorPolicyRequest(ApplyEnabled: true, BoostMode: 4),
             topology, store, ref snapshot);
 
-        Assert.IsTrue(schedOnlyResult.Success);
-        Assert.IsFalse(schedOnlyResult.IntelEpoConflictDetected);
-        Assert.IsEmpty(schedOnlyResult.Warnings);
+        Assert.IsTrue(boostOnlyResult.Success);
+        Assert.IsFalse(boostOnlyResult.IntelEpoConflictDetected);
+        Assert.IsEmpty(boostOnlyResult.Warnings);
     }
 
     [TestMethod]
@@ -613,7 +491,7 @@ public class WindowsProcessorPolicyTests
 
         ProcessorPolicySnapshot? snapshot = null;
         var onlyIpfResult = WindowsProcessorPolicy.Apply(
-            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreEpp: 25),
+            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 4200),
             topology, onlyIpfSvc, ref snapshot);
         Assert.IsTrue(onlyIpfResult.Success);
         Assert.IsFalse(onlyIpfResult.IntelEpoConflictDetected);
@@ -631,107 +509,29 @@ public class WindowsProcessorPolicyTests
         customHighPerfBacking.SeedAllStandardSettings(customHighPerfScheme, ac: 50, dc: 75);
         Assert.IsFalse(new PowrProfSchemeStore(customHighPerfBacking, _ => true).IsIntelEpoActive());
 
-        // 3) Both services running on Balanced, but all frequency/EPP AC values are 0 or absent -> not actively enforced.
+        // 3) Both services running on Balanced, but all frequency AC values are 0 or absent -> not actively enforced.
         var zeroBalancedBacking = new FakePowerSchemeStore(BalancedScheme);
         zeroBalancedBacking.Seed(BalancedScheme, MaxFrequencyGuid, ac: 0, dc: 0);
         zeroBalancedBacking.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 0, dc: 0);
-        zeroBalancedBacking.Seed(BalancedScheme, EppGuid, ac: 0, dc: 60);
-        zeroBalancedBacking.Seed(BalancedScheme, EppClass1Guid, ac: 0, dc: 60);
         Assert.IsFalse(new PowrProfSchemeStore(zeroBalancedBacking, _ => true).IsIntelEpoActive());
 
-        // 4) Both services running on Balanced (or custom Balanced-personality scheme) with non-zero AC frequency or EPP -> active.
+        // 4) Both services running on Balanced (or custom Balanced-personality scheme) with non-zero AC frequency -> active.
         var freqOnlyBacking = new FakePowerSchemeStore(BalancedScheme);
         freqOnlyBacking.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 3800, dc: 0);
         var freqOnlyStore = new PowrProfSchemeStore(freqOnlyBacking, _ => true);
         Assert.IsTrue(freqOnlyStore.IsIntelEpoActive());
 
         var customBalancedBacking = new FakePowerSchemeStore(customBalancedScheme, personality: BalancedScheme);
-        customBalancedBacking.Seed(customBalancedScheme, EppClass1Guid, ac: 33, dc: 0);
+        customBalancedBacking.Seed(customBalancedScheme, MaxFrequencyClass1Guid, ac: 4200, dc: 0);
         var customBalancedStore = new PowrProfSchemeStore(customBalancedBacking, _ => true);
         Assert.IsTrue(customBalancedStore.IsIntelEpoActive());
 
         ProcessorPolicySnapshot? epoSnapshot = null;
         var epoApply = WindowsProcessorPolicy.Apply(
-            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreEpp: 15),
+            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 3800),
             topology, customBalancedStore, ref epoSnapshot);
         Assert.IsTrue(epoApply.Success);
         Assert.IsTrue(epoApply.IntelEpoConflictDetected);
-    }
-
-    [TestMethod]
-    public async Task SchedulingPolicy_AutomaticFiveVsUnmodifiedNull_SerializeAndApplyRestoreDistinctly()
-    {
-        string tempDir = Path.Combine(Path.GetTempPath(), $"preysense-sched-auto-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempDir);
-        string configPath = Path.Combine(tempDir, ConfigurationService.ConfigFileName);
-
-        try
-        {
-            var topology = HybridTwoClassTopology();
-            var schemeStore = new FakePowerSchemeStore(BalancedScheme);
-            schemeStore.Seed(BalancedScheme, SchedulingGuid, ac: 2, dc: 4);
-            schemeStore.Seed(BalancedScheme, ShortSchedulingGuid, ac: 1, dc: 3);
-
-            using (var store1 = new ConfigurationService(configPath))
-            {
-                store1.Update(cfg =>
-                {
-                    cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
-                    cfg.Tuning.Turbo.CpuSchedulingPolicy = 5;       // Legacy saved value; MainViewModel must not write it
-                    cfg.Tuning.ProcessorPolicySnapshot = new ProcessorPolicySnapshotState
-                    {
-                        Entries =
-                        [
-                            new ProcessorPolicySnapshotEntryState
-                            {
-                                Scheme = BalancedScheme,
-                                Setting = SchedulingGuid,
-                                Ac = new ProcessorPolicyOwnedValueState { Original = 2, Applied = 5 },
-                                Dc = new ProcessorPolicyOwnedValueState { Original = 4, Applied = 5 }
-                            },
-                            new ProcessorPolicySnapshotEntryState
-                            {
-                                Scheme = BalancedScheme,
-                                Setting = ShortSchedulingGuid,
-                                Ac = new ProcessorPolicyOwnedValueState { Original = 1, Applied = 5 },
-                                Dc = new ProcessorPolicyOwnedValueState { Original = 3, Applied = 5 }
-                            }
-                        ]
-                    };
-                });
-                schemeStore.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
-                schemeStore.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
-
-                string json = File.ReadAllText(configPath);
-                Assert.Contains("\"CpuSchedulingPolicy\": 5", json);
-
-                var vm1 = CreateProcessorPolicyViewModel(store1, schemeStore, topology);
-                Assert.IsTrue(await vm1.ApplyCpuProcessorPolicyForModeAsync(0x05));
-
-                Assert.AreEqual((2u, 4u), schemeStore.Get(BalancedScheme, SchedulingGuid));
-                Assert.AreEqual((1u, 3u), schemeStore.Get(BalancedScheme, ShortSchedulingGuid));
-                Assert.IsNull(store1.GetCurrent().Tuning.ProcessorPolicySnapshot);
-            }
-
-            using (var store2 = new ConfigurationService(configPath))
-            {
-                var loaded = store2.GetCurrent().Tuning.Turbo;
-                Assert.AreEqual(5, loaded.CpuSchedulingPolicy);
-
-                schemeStore.ClearRecordedCalls();
-                var vm2 = CreateProcessorPolicyViewModel(store2, schemeStore, topology);
-                Assert.IsTrue(await vm2.ApplyCpuProcessorPolicyForModeAsync(0x05));
-
-                Assert.IsFalse(schemeStore.Writes.Any(w => w.Setting == SchedulingGuid || w.Setting == ShortSchedulingGuid));
-                Assert.AreEqual((2u, 4u), schemeStore.Get(BalancedScheme, SchedulingGuid));
-                Assert.AreEqual((1u, 3u), schemeStore.Get(BalancedScheme, ShortSchedulingGuid));
-            }
-        }
-        finally
-        {
-            if (Directory.Exists(tempDir))
-                Directory.Delete(tempDir, recursive: true);
-        }
     }
 
     [TestMethod]
@@ -750,18 +550,12 @@ public class WindowsProcessorPolicyTests
                     cfg.Tuning.Quiet.ApplyCpuProcessorPolicy = true;
                     cfg.Tuning.Quiet.CpuPCoreMaxFrequencyMhz = 0;      // Unlimited
                     cfg.Tuning.Quiet.CpuECoreMaxFrequencyMhz = 10000;  // Upper boundary
-                    cfg.Tuning.Quiet.CpuPCoreEpp = 0;                  // Lower boundary
-                    cfg.Tuning.Quiet.CpuECoreEpp = 100;                // Upper boundary
                     cfg.Tuning.Quiet.CpuBoostMode = 6;                 // Upper boundary
-                    cfg.Tuning.Quiet.CpuSchedulingPolicy = 0;          // Lower boundary
 
                     cfg.Tuning.Balanced.ApplyCpuProcessorPolicy = false;
                     cfg.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 4200;
                     cfg.Tuning.Balanced.CpuECoreMaxFrequencyMhz = null;
-                    cfg.Tuning.Balanced.CpuPCoreEpp = 35;
-                    cfg.Tuning.Balanced.CpuECoreEpp = 65;
                     cfg.Tuning.Balanced.CpuBoostMode = null;
-                    cfg.Tuning.Balanced.CpuSchedulingPolicy = 2;
                 });
             }
 
@@ -771,19 +565,13 @@ public class WindowsProcessorPolicyTests
             Assert.IsTrue(loaded.Tuning.Quiet.ApplyCpuProcessorPolicy);
             Assert.AreEqual(0, loaded.Tuning.Quiet.CpuPCoreMaxFrequencyMhz);
             Assert.AreEqual(10000, loaded.Tuning.Quiet.CpuECoreMaxFrequencyMhz);
-            Assert.AreEqual(0, loaded.Tuning.Quiet.CpuPCoreEpp);
-            Assert.AreEqual(100, loaded.Tuning.Quiet.CpuECoreEpp);
             Assert.AreEqual(6, loaded.Tuning.Quiet.CpuBoostMode);
-            Assert.AreEqual(0, loaded.Tuning.Quiet.CpuSchedulingPolicy);
             Assert.IsTrue(loaded.Tuning.Quiet.HasProcessorPolicyValues);
 
             Assert.IsFalse(loaded.Tuning.Balanced.ApplyCpuProcessorPolicy);
             Assert.AreEqual(4200, loaded.Tuning.Balanced.CpuPCoreMaxFrequencyMhz);
             Assert.IsNull(loaded.Tuning.Balanced.CpuECoreMaxFrequencyMhz);
-            Assert.AreEqual(35, loaded.Tuning.Balanced.CpuPCoreEpp);
-            Assert.AreEqual(65, loaded.Tuning.Balanced.CpuECoreEpp);
             Assert.IsNull(loaded.Tuning.Balanced.CpuBoostMode);
-            Assert.AreEqual(2, loaded.Tuning.Balanced.CpuSchedulingPolicy);
             Assert.IsFalse(loaded.Tuning.Turbo.HasProcessorPolicyValues);
         }
         finally
@@ -798,12 +586,6 @@ public class WindowsProcessorPolicyTests
     [DataRow(nameof(ModeTuningConfig.CpuPCoreMaxFrequencyMhz), 10001)]
     [DataRow(nameof(ModeTuningConfig.CpuECoreMaxFrequencyMhz), -1)]
     [DataRow(nameof(ModeTuningConfig.CpuECoreMaxFrequencyMhz), 10001)]
-    [DataRow(nameof(ModeTuningConfig.CpuPCoreEpp), -1)]
-    [DataRow(nameof(ModeTuningConfig.CpuPCoreEpp), 101)]
-    [DataRow(nameof(ModeTuningConfig.CpuECoreEpp), -1)]
-    [DataRow(nameof(ModeTuningConfig.CpuECoreEpp), 101)]
-    [DataRow(nameof(ModeTuningConfig.CpuSchedulingPolicy), -1)]
-    [DataRow(nameof(ModeTuningConfig.CpuSchedulingPolicy), 6)]
     [DataRow(nameof(ModeTuningConfig.CpuBoostMode), -1)]
     [DataRow(nameof(ModeTuningConfig.CpuBoostMode), 7)]
     public void ConfigurationService_Validate_RejectsOutOfRangeProcessorPolicyValues(string propertyName, int invalidValue)
@@ -1017,9 +799,7 @@ public class WindowsProcessorPolicyTests
             var topology = HybridTwoClassTopology();
             var schemeStore = new FakePowerSchemeStore(BalancedScheme);
             schemeStore.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 4800, dc: 3200);
-            schemeStore.Seed(BalancedScheme, EppClass1Guid, ac: 30, dc: 60);
-            schemeStore.Seed(BalancedScheme, SchedulingGuid, ac: 5, dc: 5);
-            schemeStore.Seed(BalancedScheme, ShortSchedulingGuid, ac: 5, dc: 5);
+            schemeStore.Seed(BalancedScheme, MaxFrequencyGuid, ac: 3600, dc: 2400);
 
             using (var store1 = new ConfigurationService(configPath))
             {
@@ -1027,8 +807,7 @@ public class WindowsProcessorPolicyTests
                 {
                     cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
                     cfg.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 3600;
-                    cfg.Tuning.Turbo.CpuPCoreEpp = 15;
-                    cfg.Tuning.Turbo.CpuSchedulingPolicy = 2;
+                    cfg.Tuning.Turbo.CpuECoreMaxFrequencyMhz = 2800;
                 });
 
                 var vm1 = CreateProcessorPolicyViewModel(store1, schemeStore, topology);
@@ -1039,10 +818,8 @@ public class WindowsProcessorPolicyTests
             {
                 var vm2 = CreateProcessorPolicyViewModel(store2, schemeStore, topology);
 
-                // External tool modifies MaxFrequencyClass1 AC and Scheduling completely after restart.
+                // External tool modifies MaxFrequencyClass1 AC completely after restart.
                 schemeStore.Seed(BalancedScheme, MaxFrequencyClass1Guid, ac: 5000, dc: 3600);
-                schemeStore.Seed(BalancedScheme, SchedulingGuid, ac: 1, dc: 3);
-                schemeStore.Seed(BalancedScheme, ShortSchedulingGuid, ac: 1, dc: 3);
                 schemeStore.ClearRecordedCalls();
 
                 Assert.IsTrue(await vm2.ApplyProcessorPolicyDraftAsync(new ModeTuningConfig
@@ -1051,9 +828,7 @@ public class WindowsProcessorPolicyTests
                 }));
 
                 Assert.AreEqual((5000u, 3200u), schemeStore.Get(BalancedScheme, MaxFrequencyClass1Guid));
-                Assert.IsFalse(schemeStore.Writes.Any(w => w.Setting == SchedulingGuid));
-                Assert.AreEqual((1u, 3u), schemeStore.Get(BalancedScheme, SchedulingGuid));
-                Assert.AreEqual((30u, 60u), schemeStore.Get(BalancedScheme, EppClass1Guid));
+                Assert.AreEqual((3600u, 2400u), schemeStore.Get(BalancedScheme, MaxFrequencyGuid));
                 Assert.IsNull(store2.GetCurrent().Tuning.ProcessorPolicySnapshot);
             }
         }
@@ -1195,20 +970,15 @@ public class WindowsProcessorPolicyTests
         store.SeedAllStandardSettings(BalancedScheme, ac: 25, dc: 50);
         store.ApplyActiveSchemeHandler = (_, values) =>
         {
-            // Simulate Intel EPO overwriting Balanced AC EPP back to 25 when PowerSetActiveScheme fires.
-            if (values.TryGetValue((BalancedScheme, EppClass1Guid), out var pair))
-                values[(BalancedScheme, EppClass1Guid)] = (25, pair.Dc);
+            // Simulate Intel EPO overwriting Balanced AC MaxFrequencyClass1 back to 5300 when PowerSetActiveScheme fires.
+            if (values.TryGetValue((BalancedScheme, MaxFrequencyClass1Guid), out var pair))
+                values[(BalancedScheme, MaxFrequencyClass1Guid)] = (5300, pair.Dc);
         };
 
         ProcessorPolicySnapshot? snapshot = null;
         var request = new ProcessorPolicyRequest(
             ApplyEnabled: true,
-            PCoreMaxFrequencyMhz: null,
-            ECoreMaxFrequencyMhz: null,
-            PCoreEpp: 15,
-            ECoreEpp: null,
-            BoostMode: null,
-            SchedulingPolicy: null);
+            PCoreMaxFrequencyMhz: 4200);
 
         var result = WindowsProcessorPolicy.Apply(request, HybridTwoClassTopology(), store, ref snapshot);
 
@@ -1222,17 +992,12 @@ public class WindowsProcessorPolicyTests
     public void SuspectedEpoInterference_WithoutOverwrite_LeavesSuccessTrueAndObservedOverrideFalse()
     {
         var store = new FakePowerSchemeStore(BalancedScheme) { IntelEpoActive = true };
-        store.SeedAllStandardSettings(BalancedScheme, ac: 25, dc: 50);
+        store.SeedAllStandardSettings(BalancedScheme, ac: 5300, dc: 0);
 
         ProcessorPolicySnapshot? snapshot = null;
         var request = new ProcessorPolicyRequest(
             ApplyEnabled: true,
-            PCoreMaxFrequencyMhz: null,
-            ECoreMaxFrequencyMhz: null,
-            PCoreEpp: 15,
-            ECoreEpp: null,
-            BoostMode: null,
-            SchedulingPolicy: null);
+            PCoreMaxFrequencyMhz: 4200);
 
         var result = WindowsProcessorPolicy.Apply(request, HybridTwoClassTopology(), store, ref snapshot);
 
@@ -1240,63 +1005,6 @@ public class WindowsProcessorPolicyTests
         Assert.IsTrue(result.ReadbackVerified);
         Assert.IsTrue(result.IntelEpoConflictDetected);
         Assert.IsFalse(result.ObservedPolicyOverride);
-    }
-
-    [TestMethod]
-    public void LegacySnapshotRestore_RestoresPreviouslyOwnedShortSchedulingBoostAndEpp_BeforeDroppingOwnership()
-    {
-        var topology = HybridTwoClassTopology();
-        var store = new FakePowerSchemeStore(BalancedScheme);
-        store.Seed(BalancedScheme, ShortSchedulingGuid, ac: 3, dc: 3);
-        store.Seed(BalancedScheme, BoostModeGuid, ac: 0, dc: 0);
-        store.Seed(BalancedScheme, EppGuid, ac: 20, dc: 20);
-        store.Seed(BalancedScheme, EppClass1Guid, ac: 25, dc: 50);
-
-        var legacyState = new ProcessorPolicySnapshotState
-        {
-            Entries =
-            [
-                new ProcessorPolicySnapshotEntryState
-                {
-                    Scheme = BalancedScheme,
-                    Setting = ShortSchedulingGuid,
-                    Ac = new ProcessorPolicyOwnedValueState { Original = 5, Applied = 3 },
-                    Dc = new ProcessorPolicyOwnedValueState { Original = 1, Applied = 3 }
-                },
-                new ProcessorPolicySnapshotEntryState
-                {
-                    Scheme = BalancedScheme,
-                    Setting = BoostModeGuid,
-                    Ac = new ProcessorPolicyOwnedValueState { Original = 1, Applied = 0 },
-                    Dc = new ProcessorPolicyOwnedValueState { Original = 2, Applied = 0 }
-                },
-                new ProcessorPolicySnapshotEntryState
-                {
-                    Scheme = BalancedScheme,
-                    Setting = EppGuid,
-                    Ac = new ProcessorPolicyOwnedValueState { Original = 33, Applied = 20 },
-                    Dc = new ProcessorPolicyOwnedValueState { Original = 60, Applied = 20 }
-                }
-            ]
-        };
-
-        var snapshot = ProcessorPolicySnapshot.FromState(legacyState);
-        // Apply a new request that only owns PCoreEpp -> legacy ShortScheduling, BoostMode, and ECoreEpp are restored & dropped.
-        var apply = WindowsProcessorPolicy.Apply(
-            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreEpp: 15),
-            topology, store, ref snapshot);
-
-        Assert.IsTrue(apply.Success);
-        Assert.AreEqual((5u, 1u), store.Get(BalancedScheme, ShortSchedulingGuid));
-        Assert.AreEqual((1u, 2u), store.Get(BalancedScheme, BoostModeGuid));
-        Assert.AreEqual((33u, 60u), store.Get(BalancedScheme, EppGuid));
-        Assert.AreEqual((15u, 15u), store.Get(BalancedScheme, EppClass1Guid));
-        Assert.IsNotNull(snapshot);
-
-        var restoreAll = WindowsProcessorPolicy.RestoreAll(store, ref snapshot);
-        Assert.IsTrue(restoreAll.Success);
-        Assert.IsNull(snapshot);
-        Assert.AreEqual((25u, 50u), store.Get(BalancedScheme, EppClass1Guid));
     }
 
     [TestMethod]
@@ -1387,10 +1095,10 @@ public class WindowsProcessorPolicyTests
             Assert.AreEqual(1u, before.BoostMode.WindowsBaselineAc);
             Assert.AreEqual(ProcessorPolicyBaselineSource.WindowsScheme, before.BoostMode.BaselineSource);
 
-            // 2. After applying PreySense override (0 = Unlimited P-Core, 15 P-Core EPP, Boost 4):
+            // 2. After applying PreySense override (0 = Unlimited P-Core, Boost 4):
             // Effective reflects overrides, while WindowsBaseline preserves original pre-PreySense defaults.
             var apply = WindowsProcessorPolicy.Apply(
-                new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 0, PCoreEpp: 15, BoostMode: 4),
+                new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 0, BoostMode: 4),
                 HybridTwoClassTopology(), store, ref snapshot);
             Assert.IsTrue(apply.Success);
 
@@ -1401,20 +1109,13 @@ public class WindowsProcessorPolicyTests
             Assert.AreEqual(0u, during.PCoreMaxFrequencyMhz.WindowsBaselineDc);
             Assert.AreEqual(ProcessorPolicyBaselineSource.PreySenseSnapshot, during.PCoreMaxFrequencyMhz.BaselineSource);
 
-            Assert.IsTrue(during.PCoreEpp.IsOwnedByPreySense);
-            Assert.AreEqual(15u, during.PCoreEpp.EffectiveAc);
-            Assert.AreEqual(25u, during.PCoreEpp.WindowsBaselineAc);
-            Assert.AreEqual(50u, during.PCoreEpp.WindowsBaselineDc);
-
             Assert.IsTrue(during.BoostMode.IsOwnedByPreySense);
             Assert.AreEqual(4u, during.BoostMode.EffectiveAc);
             Assert.AreEqual(1u, during.BoostMode.WindowsBaselineAc);
 
-            // Non-hybrid topology marks E-core & Scheduling controls unsupported while keeping BoostMode supported.
+            // Non-hybrid topology marks E-core control unsupported while keeping BoostMode supported.
             var nonHybrid = WindowsProcessorPolicy.ReadBaseline(SingleClassTopology(), store, snapshot, epoService, cpuIdOverride: "0xC066");
             Assert.IsFalse(nonHybrid.ECoreMaxFrequencyMhz.IsSupportedOnTopology);
-            Assert.IsFalse(nonHybrid.ECoreEpp.IsSupportedOnTopology);
-            Assert.IsFalse(nonHybrid.SchedulingPolicy.IsSupportedOnTopology);
             Assert.IsTrue(nonHybrid.BoostMode.IsSupportedOnTopology);
         }
         finally
