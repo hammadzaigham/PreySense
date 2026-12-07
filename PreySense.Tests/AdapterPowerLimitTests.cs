@@ -556,6 +556,18 @@ public class AdapterPowerLimitTests
                 SetStagingFor(code);
         }
 
+        public void SeedDiscoveryActp(byte code)
+        {
+            ReadOnlySpan<byte> signature = "Predator"u8;
+            for (int i = 0; i < signature.Length; i++)
+                _phys[AcerErm4Table.Phn1671Base + (ulong)i] = signature[i];
+            _phys[AdapterPowerLimitService.QuantaNitroActpPhysicalAddress] = code;
+            _xram[0x1604] = 0x01;
+            _xram[0x0540] = 0x01;
+            if (AutoUpdateStaging)
+                SetStagingFor(code);
+        }
+
         public byte GetActp() => _phys.GetValueOrDefault(AdapterPowerLimitService.ActpPhysicalAddress);
 
         public void SetStagingFor(byte code)
@@ -626,7 +638,8 @@ public class AdapterPowerLimitTests
                 byte value = inBuffer[8];
                 PhysWriteCount++;
                 _phys[addr] = value;
-                if (addr == AdapterPowerLimitService.ActpPhysicalAddress)
+                if (addr == AdapterPowerLimitService.ActpPhysicalAddress ||
+                    addr == AdapterPowerLimitService.QuantaNitroActpPhysicalAddress)
                 {
                     if (AutoUpdateStaging)
                         SetStagingFor(value);
@@ -788,5 +801,40 @@ public class AdapterPowerLimitTests
                 Contract: new UsbCPdContractTelemetry(1, 20, 5, 100, true)));
         Assert.IsFalse(applicability.CanApply);
         StringAssert.Contains(applicability.Reason, "USB-C PD");
+    }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void DiscoveryPh1671Actp_DriverPath_WritesAndVerifiesStaging()
+    {
+        AcerEramRegion.Reset();
+        try
+        {
+            var ops = new FakeActpDriverOps();
+            ops.SeedEubc(source: 3, mirror: 3);
+            ops.SeedDiscoveryActp(AdapterPowerLimitService.Preset330WCode);
+            using var backend = new PreySenseDriverBackend("PreySenseDriver", ops);
+            Assert.IsTrue(backend.Initialize(out string? err, attemptStartService: false), err);
+
+            var identity = new PreySense.Mode.FanReferenceIdentity("Predator PH16-71", "V1.16", "1.06")
+            {
+                BoardProduct = "Discovery_RTX"
+            };
+            var service = new AdapterPowerLimitService(() => backend, () => "Predator PH16-71", () => identity);
+            var profile = service.CurrentProfile;
+            Assert.IsNotNull(profile);
+            Assert.AreEqual("PH16-71", profile.ModelId);
+            Assert.AreEqual(AdapterPowerLimitService.QuantaNitroActpPhysicalAddress, profile.PhysicalAddress);
+            Assert.AreEqual(330, profile.FactoryDefaultWatts);
+
+            var apply = service.ApplyPreset(230, ratedAdapterConfirmed: true);
+            Assert.IsTrue(apply.Success, apply.Status);
+            Assert.AreEqual((byte)AdapterPowerLimitService.Preset230WCode, apply.ReadbackCode);
+            Assert.AreEqual(230, apply.ReadbackWatts);
+        }
+        finally
+        {
+            AcerEramRegion.Reset();
+        }
     }
 }

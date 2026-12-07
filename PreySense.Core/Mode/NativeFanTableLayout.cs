@@ -322,7 +322,7 @@ public sealed record NativeFanTableLayout
         customCeilingSource: "Highest normal stage; no separate custom ceiling established.",
         supportedControlMethods: NativeFanControlMethods.NativeEcFanTable | NativeFanControlMethods.OfflineTableCompilation,
         writeCapability: NativeWriteCapability.FactoryQualifiedRpmTargets,
-        restorationCapability: NativeRestorationCapability.Unverified,
+        restorationCapability: NativeRestorationCapability.VerifiedXramAndModeRestore,
         leadInPermissions: Compass.LeadInPermissions,
         normalPermissions: Compass.NormalPermissions,
         terminalPermissions: Compass.TerminalPermissions with

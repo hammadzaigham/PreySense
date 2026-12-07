@@ -100,7 +100,7 @@ public sealed record FanHardwareCapabilities
         AbsoluteRpmSupported = true,
         NativeTableSoftwareSupported = true,
         FirmwareTableSupported = true,
-        Notes = "Firmware-derived 12 x 10 native table with a common thermal stage and separate RPM words. Runtime factory match required; physical response and restoration not yet tested."
+        Notes = "Firmware-derived 12 x 10 native table with a common thermal stage, separate RPM words, and verified ROM-reload/XRAM restoration."
     };
 
     public string Model { get; init; } = "";

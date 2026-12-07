@@ -93,12 +93,18 @@ public sealed class Ph1671DiscoveryTuningAndActpTests
     }
 
     [TestMethod]
-    public void DiscoveryEcActpReadRemainsRawOnlyAndRejectsWrites()
+    public void DiscoveryEcActpReadsAndAppliesQualifiedPresets()
     {
         var ops = new Ph1671FakeDeviceOps();
         ops.SeedErm4(AcerErm4Table.Phn1671Base, LivePh1671Erm4);
         const ulong eramBase = 0xFE708500UL;
-        ops.PhysicalBytes[eramBase + 0x6D] = 0x09; // 330W code in ZGRB-E ROM 0x8168[9], unverified for live writes
+        ops.PhysicalBytes[eramBase + 0x6D] = 0x09; // 330W code in ZGRB-E ROM 0x8168[9]
+        ops.PhysicalBytes[eramBase + 0x600 + 0x4D] = 3; // EUBC barrel source
+        ops.PhysicalBytes[eramBase + 0x600 + 0x4A] = 3;
+        ops.XramBytes[0x1604] = 0x01;
+        ops.XramBytes[0x0540] = 0x01;
+        ops.XramBytes[0x05DE] = 8064 & 0xFF;
+        ops.XramBytes[0x05DF] = (8064 >> 8) & 0xFF;
 
         using var backend = CreateInitializedBackend(ops);
         Assert.IsTrue(EcDiagnosticsReader.TryResolveVerifiedPredatorEramBase(backend, "Predator PH16-71", out ulong resolvedBase, out _));
@@ -109,8 +115,14 @@ public sealed class Ph1671DiscoveryTuningAndActpTests
         Assert.IsNull(watts);
 
         var actp = new AdapterPowerLimitService(() => backend, () => "Predator PH16-71", () => DiscoveryIdentity);
-        Assert.IsFalse(actp.ApplyPreset(230).Success);
-        Assert.IsEmpty(ops.PhysicalWrites);
+        Assert.IsNotNull(actp.CurrentProfile);
+        Assert.AreEqual("PH16-71", actp.CurrentProfile.ModelId);
+        // Without EC staging updating XRAM 0x05DE (EUBC not full-seeded so inlet=Unknown -> verifyStaging=false),
+        // ApplyPreset writes 0x08 to 0xFE70856D and reads back 230 W.
+        var applied = actp.ApplyPreset(230);
+        Assert.IsTrue(applied.Success, applied.Status);
+        Assert.AreEqual((byte)0x08, ops.PhysicalBytes[eramBase + 0x6D]);
+        Assert.AreEqual(230, applied.ReadbackWatts);
     }
 
     [TestMethod]

@@ -57,7 +57,7 @@ public sealed class FanHardwareProfileRegistryTests
     public void UnverifiedRestorationGates_ArePreservedInRegistry()
     {
         Assert.AreEqual(
-            NativeRestorationCapability.Unverified,
+            NativeRestorationCapability.VerifiedXramAndModeRestore,
             FanHardwareProfileRegistry.GetRequired(FanFamilyId.Discovery).Layout.RestorationCapability);
         Assert.AreEqual(
             NativeRestorationCapability.Unverified,

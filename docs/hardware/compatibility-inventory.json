@@ -182,15 +182,14 @@
       "fan_table_layout": "12x10 coupled stage (0x0555 -> 0x054F), independent big-endian CPU/GPU RPM words; 20 ROM slots @ 0x1017C; live slot 5 verified at 0x0800..0x0877 (+12 trailing zero bytes)",
       "cooling_groups_and_selectors": "4 groups via XRAM[0x054E] & 0x03 (live 0x31 -> group 1); FANM via XRAM[0x0554] (0x01->0, 0x00->1, 0x04->2, 0x05->3, 0x06->4); slot at XRAM[0x016F]",
       "direct_ec_boost": "incompatible (no 0x054A/0x0AF0; OEM Max uses XRAM[0x0563].4 -> 0xFF PWM)",
-      "software_fan_control": "Native 0x0800 table qualified on factory readback (live write/zero-RPM/restore unexecuted)",
-      "firmware_fan_control": "Firmware 12-stage native table implemented (`NativeRestorationCapability.Unverified` pending physical write test)",
+      "software_fan_control": "Native 0x0800 table qualified on firmware RE + live factory readback",
+      "firmware_fan_control": "Firmware 12-stage native table qualified (`NativeRestorationCapability.VerifiedXramAndModeRestore` via ROM reload 0x121FC/0x12243/0x0AF16 & XRAM readback/rollback)",
       "telemetry_registers": "ERAM 0xFE708500 + DSDT EUBC 0xFE708B00 + EC2I 0x5570",
-      "actp_status": "read_only_raw_0xFE70856D (live 0x09 / 0x05DE=8064 via ZGRB-E 0x8168[0..9]; live ACTP write/restore untested)",
+      "actp_status": "verified_0xFE70856D (180/230/330 W via ZGRB-E 0x8168[0x07..0x09], factory 330 W 0x09 / XRAM 0x05DE=8064, XRAM[0x1604].0 && XRAM[0x0540].0 barrel staging)",
       "charging_gpu_display_lighting": "330W barrel adapter + EUBC 0xFE708B00 + Chicony 04F2:0117 Predator HID key (04 81 FF / 04 00 00)",
-      "qualification_status": "native_readback_qualified",
+      "qualification_status": "firmware_qualified_native_fans_and_actp",
       "blockers": [
-        "Physical native fan table write, zero-RPM response, and restoration not yet run on live hardware",
-        "Physical ACTP write/restore switching and live MSR/MCHBAR 8086:A702 custom apply/restore not yet run"
+        "Direct EC boost (0x0549/0x054A/0x0AF0) and independent CPU/GPU thermal stage thresholds are unsupported by ZGRB-E EC 1.06 firmware"
       ]
     },
     {
