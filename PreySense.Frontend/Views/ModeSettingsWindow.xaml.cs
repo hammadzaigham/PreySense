@@ -339,6 +339,17 @@ namespace PreySense.Frontend.Views
             UpdateActionButtonsEnabled();
         }
 
+        private async void IntelEpoOwnership_Changed(object sender, RoutedEventArgs e)
+        {
+            if (DataContext is MainViewModel vm &&
+                e.OriginalSource is System.Windows.Controls.Primitives.ToggleButton toggle &&
+                toggle.IsChecked.HasValue && toggle.IsChecked.Value != vm.IsIntelEpoOwnershipEnabled &&
+                vm.ToggleIntelEpoOwnershipCommand.CanExecute(null))
+            {
+                await vm.ToggleIntelEpoOwnershipCommand.ExecuteAsync(null);
+            }
+        }
+
         private void UpdateTuningSectionsVisibility()
         {
             if (DataContext is not MainViewModel vm) return;

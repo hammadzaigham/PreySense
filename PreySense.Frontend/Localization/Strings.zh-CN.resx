@@ -1880,44 +1880,11 @@
   <data name="Max_Frequency" xml:space="preserve">
     <value>最大频率</value>
   </data>
-  <data name="PCore_EPP" xml:space="preserve">
-    <value>P-Core EPP</value>
-  </data>
-  <data name="ECore_EPP" xml:space="preserve">
-    <value>E-Core EPP</value>
-  </data>
-  <data name="CPU_EPP" xml:space="preserve">
-    <value>能效偏好 (EPP)</value>
-  </data>
-  <data name="Core_Scheduling" xml:space="preserve">
-    <value>核心调度</value>
-  </data>
-  <data name="Core_Scheduling_Preference" xml:space="preserve">
-    <value>核心调度偏好</value>
-  </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>未修改</value>
   </data>
   <data name="Frequency_Unlimited" xml:space="preserve">
     <value>不受限制</value>
-  </data>
-  <data name="Sched_Automatic" xml:space="preserve">
-    <value>自动</value>
-  </data>
-  <data name="Sched_All_Processors" xml:space="preserve">
-    <value>所有处理器</value>
-  </data>
-  <data name="Sched_Prefer_PCores" xml:space="preserve">
-    <value>优先使用 P-Core</value>
-  </data>
-  <data name="Sched_PCores_Only" xml:space="preserve">
-    <value>仅使用 P-Core</value>
-  </data>
-  <data name="Sched_Prefer_ECores" xml:space="preserve">
-    <value>优先使用 E-Core</value>
-  </data>
-  <data name="Sched_ECores_Only" xml:space="preserve">
-    <value>仅使用 E-Core</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO 已启用，可能会覆盖 CPU 频率和 EPP 设置。</value>
@@ -1975,12 +1942,6 @@
   </data>
   <data name="Tuning_Default_0" xml:space="preserve">
     <value>默认值：{0}</value>
-  </data>
-  <data name="Tuning_Mixed_Policies" xml:space="preserve">
-    <value>混合</value>
-  </data>
-  <data name="Advanced_CPU_Settings" xml:space="preserve">
-    <value>高级 CPU 设置</value>
   </data>
   <data name="Temperature_Unit" xml:space="preserve">
     <value>使用华氏度 (°F)</value>

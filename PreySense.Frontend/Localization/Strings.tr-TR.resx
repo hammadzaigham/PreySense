@@ -1880,24 +1880,6 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Max_Frequency" xml:space="preserve">
     <value>Maksimum Frekans</value>
   </data>
-  <data name="PCore_EPP" xml:space="preserve">
-    <value>P-Core EPP</value>
-  </data>
-  <data name="ECore_EPP" xml:space="preserve">
-    <value>E-Core EPP</value>
-  </data>
-  <data name="CPU_EPP" xml:space="preserve">
-    <value>Enerji Performans Tercihi (EPP)</value>
-  </data>
-  <data name="Core_Scheduling" xml:space="preserve">
-    <value>Çekirdek Zamanlaması</value>
-  </data>
-  <data name="Core_Scheduling_Preference" xml:space="preserve">
-    <value>Çekirdek Zamanlama Tercihi</value>
-  </data>
-  <data name="Advanced_CPU_Settings" xml:space="preserve">
-    <value>Gelişmiş CPU Ayarları</value>
-  </data>
   <data name="Temperature_Unit" xml:space="preserve">
     <value>Fahrenheit (°F) Kullan</value>
   </data>
@@ -1906,24 +1888,6 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   </data>
   <data name="Frequency_Unlimited" xml:space="preserve">
     <value>Sınırsız</value>
-  </data>
-  <data name="Sched_Automatic" xml:space="preserve">
-    <value>Otomatik</value>
-  </data>
-  <data name="Sched_All_Processors" xml:space="preserve">
-    <value>Tüm İşlemciler</value>
-  </data>
-  <data name="Sched_Prefer_PCores" xml:space="preserve">
-    <value>P-Core'ları Tercih Et</value>
-  </data>
-  <data name="Sched_PCores_Only" xml:space="preserve">
-    <value>Yalnızca P-Core</value>
-  </data>
-  <data name="Sched_Prefer_ECores" xml:space="preserve">
-    <value>E-Core'ları Tercih Et</value>
-  </data>
-  <data name="Sched_ECores_Only" xml:space="preserve">
-    <value>Yalnızca E-Core</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO etkin ve CPU frekansı ile EPP ayarlarını geçersiz kılabilir.</value>
@@ -1981,8 +1945,5 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   </data>
   <data name="Tuning_Default_0" xml:space="preserve">
     <value>Varsayılan: {0}</value>
-  </data>
-  <data name="Tuning_Mixed_Policies" xml:space="preserve">
-    <value>Karma</value>
   </data>
 </root>

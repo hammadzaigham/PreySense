@@ -1880,44 +1880,11 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Max_Frequency" xml:space="preserve">
     <value>Frecuencia máxima</value>
   </data>
-  <data name="PCore_EPP" xml:space="preserve">
-    <value>EPP de P-Core</value>
-  </data>
-  <data name="ECore_EPP" xml:space="preserve">
-    <value>EPP de E-Core</value>
-  </data>
-  <data name="CPU_EPP" xml:space="preserve">
-    <value>Preferencia de rendimiento energético (EPP)</value>
-  </data>
-  <data name="Core_Scheduling" xml:space="preserve">
-    <value>Programación de núcleos</value>
-  </data>
-  <data name="Core_Scheduling_Preference" xml:space="preserve">
-    <value>Preferencia de planificación de núcleos</value>
-  </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>Sin modificar</value>
   </data>
   <data name="Frequency_Unlimited" xml:space="preserve">
     <value>Sin límite</value>
-  </data>
-  <data name="Sched_Automatic" xml:space="preserve">
-    <value>Automático</value>
-  </data>
-  <data name="Sched_All_Processors" xml:space="preserve">
-    <value>Todos los procesadores</value>
-  </data>
-  <data name="Sched_Prefer_PCores" xml:space="preserve">
-    <value>Preferir P-Cores</value>
-  </data>
-  <data name="Sched_PCores_Only" xml:space="preserve">
-    <value>Solo P-Cores</value>
-  </data>
-  <data name="Sched_Prefer_ECores" xml:space="preserve">
-    <value>Preferir E-Cores</value>
-  </data>
-  <data name="Sched_ECores_Only" xml:space="preserve">
-    <value>Solo E-Cores</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO está activo y puede sobrescribir la configuración de frecuencia de CPU y EPP.</value>
@@ -1975,12 +1942,6 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   </data>
   <data name="Tuning_Default_0" xml:space="preserve">
     <value>Valor predeterminado: {0}</value>
-  </data>
-  <data name="Tuning_Mixed_Policies" xml:space="preserve">
-    <value>Mixto</value>
-  </data>
-  <data name="Advanced_CPU_Settings" xml:space="preserve">
-    <value>Configuracion avanzada de CPU</value>
   </data>
   <data name="Temperature_Unit" xml:space="preserve">
     <value>Usar Fahrenheit (°F)</value>

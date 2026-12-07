@@ -202,6 +202,27 @@
                                                                    InputAutomationId="Tuning.RowECoreMaxFrequency"/>
 
                                     </StackPanel>
+
+                                    <Border x:Name="IntelEpoConflictBanner"
+                                            Visibility="{Binding ShowIntelEpoConflictWarning, Converter={StaticResource BoolToVis}}"
+                                            Background="{DynamicResource WarningSurfaceBrush}"
+                                            CornerRadius="6"
+                                            Padding="10,7"
+                                            Margin="0,8,0,0">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding IntelEpoConflictBannerText}"
+                                                       FontSize="{DynamicResource FontSizeCaption}"
+                                                       Foreground="{DynamicResource WarningTextBrush}"
+                                                       TextWrapping="Wrap"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                                <Button Content="{loc:Translate Intel_EPO_Apply_Override}"
+                                                        Command="{Binding ApplyIntelEpoOverrideCommand}"
+                                                        Visibility="{Binding CanApplyIntelEpoOverride, Converter={StaticResource BoolToVis}}"
+                                                        Style="{StaticResource WindowFooterButtonStyle}"
+                                                        Margin="0,0,8,0"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
                             </StackPanel>
                         </Border>
@@ -254,6 +275,40 @@
                             <Expander Header="{loc:Translate Tuning_Settings}" IsExpanded="False" Focusable="False"
                                       AutomationProperties.AutomationId="Tuning.ExpanderSettings">
                                 <StackPanel>
+                                    <StackPanel Visibility="{Binding HasIntelEpoSupport, Converter={StaticResource BoolToVis}}">
+                                        <controls:SettingSwitchRow Title="{loc:Translate Intel_EPO_Ownership}"
+                                                                   ToolTip="{loc:Translate Intel_EPO_Ownership_Tooltip}"
+                                                                   IsChecked="{Binding IsIntelEpoOwnershipEnabled, Mode=OneWay}"
+                                                                   IsEnabled="{Binding CanToggleIntelEpoOwnership}"
+                                                                   ToggleButton.Checked="IntelEpoOwnership_Changed"
+                                                                   ToggleButton.Unchecked="IntelEpoOwnership_Changed"
+                                                                   InputAutomationId="Tuning.IntelEpoOwnership"/>
+                                        <controls:SettingProgressIndicator StatusText="{loc:Translate Intel_EPO_Updating}"
+                                                                           IsActive="{Binding IsIntelEpoOverrideBusy}"
+                                                                           Visibility="{Binding IsIntelEpoOverrideBusy, Converter={StaticResource BoolToVis}}"/>
+                                        <TextBlock Text="{Binding IntelEpoOwnershipStatusText}"
+                                                   FontSize="{DynamicResource FontSizeCaption}"
+                                                   Foreground="{DynamicResource TextSecondaryBrush}"
+                                                   TextWrapping="Wrap"
+                                                   Margin="0,2,0,4">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Style.Triggers>
+                                                        <Trigger Property="Text" Value="">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                        </Trigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <Button Content="{loc:Translate Intel_EPO_Apply_Override}"
+                                                Command="{Binding ApplyIntelEpoOverrideCommand}"
+                                                IsEnabled="{Binding CanApplyIntelEpoOverride}"
+                                                Visibility="{Binding IsIntelEpoOverrideStale, Converter={StaticResource BoolToVis}}"
+                                                Style="{StaticResource WindowFooterButtonStyle}"
+                                                HorizontalAlignment="Left"
+                                                Margin="{DynamicResource StandardRowMargin}"/>
+                                    </StackPanel>
                                     <controls:SettingSliderRow x:Name="AdapterPowerLimitSlider"
                                                                Title="{Binding AdapterPowerLimitTitle}"
                                                                Minimum="0"

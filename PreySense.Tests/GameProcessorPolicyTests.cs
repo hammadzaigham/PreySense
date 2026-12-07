@@ -890,7 +890,6 @@ public class GameProcessorPolicyTests
                 Assert.IsNull(window.FindName("RowPCoreEpp"));
                 Assert.IsNull(window.FindName("RowECoreEpp"));
                 Assert.IsNull(window.FindName("DropdownSchedulingPolicy"));
-                Assert.IsNull(window.FindName("IntelEpoConflictBanner"));
                 Assert.IsNull(window.FindName("DropdownShortSchedulingPolicy"));
 
                 var policySwitch = (SettingSwitchRow)window.FindName("CpuProcessorPolicySwitch");
@@ -1049,7 +1048,6 @@ public class GameProcessorPolicyTests
                 Assert.IsNull(quickWindow.FindName("RowPCoreEpp"));
                 Assert.IsNull(quickWindow.FindName("RowECoreEpp"));
                 Assert.IsNull(quickWindow.FindName("DropdownSchedulingPolicy"));
-                Assert.IsNull(quickWindow.FindName("IntelEpoConflictBanner"));
                 Assert.IsNull(quickWindow.FindName("DropdownShortSchedulingPolicy"));
 
                 var policySwitch = (SettingSwitchRow)quickWindow.FindName("CpuProcessorPolicySwitch");
@@ -1149,7 +1147,6 @@ public class GameProcessorPolicyTests
                 Assert.IsNull(window.FindName("DropdownSchedulingPolicy"));
                 Assert.IsNull(window.FindName("RowPCoreEpp"));
                 Assert.IsNull(window.FindName("RowECoreEpp"));
-                Assert.IsNull(window.FindName("IntelEpoConflictBanner"));
                 Assert.IsNull(window.FindName("CheckPCoreEppUnmodified"));
                 Assert.IsNull(window.FindName("CheckECoreEppUnmodified"));
 
@@ -1176,6 +1173,13 @@ public class GameProcessorPolicyTests
                 typeof(ModeSettingsWindow).GetMethod("StoreCpuBoost", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [vm]);
                 typeof(ModeSettingsWindow).GetMethod("RefreshBoostControl", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [vm]);
                 Assert.IsFalse(boostDropdown.CanReset, "Storing a draft must leave the displayed Windows baseline unmodified.");
+                vm.IsIntelEpoConflictDetected = false;
+                vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.ActiveUpToDate;
+                var epoBanner = (Border)window.FindName("IntelEpoConflictBanner");
+                var visibilityBinding = epoBanner.GetBindingExpression(UIElement.VisibilityProperty);
+                Assert.AreEqual(nameof(vm.ShowIntelEpoConflictWarning), visibilityBinding?.ParentBinding.Path.Path);
+                Assert.IsFalse(vm.ShowIntelEpoConflictWarning);
+                Assert.IsTrue(vm.CanRestoreIntelEpoOverride);
 
                 // Changing P-core freq to 4500 sets override while keeping individual Reset icon hidden (global Reset handles reset).
                 pCoreFreq.Value = 4500;

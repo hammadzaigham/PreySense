@@ -36,7 +36,6 @@ public static class Strings
     public static string Add_to_Favorites => Get(nameof(Add_to_Favorites));
     public static string Added_0 => Get(nameof(Added_0));
     public static string Additional_Executables => Get(nameof(Additional_Executables));
-    public static string Advanced_CPU_Settings => Get(nameof(Advanced_CPU_Settings));
     public static string Advanced_Optimus => Get(nameof(Advanced_Optimus));
     public static string Advanced_Stage_Editor => Get(nameof(Advanced_Stage_Editor));
     public static string Aggressive => Get(nameof(Aggressive));
@@ -138,7 +137,6 @@ public static class Strings
     public static string Burst_Peak_Power_PL2 => Get(nameof(Burst_Peak_Power_PL2));
     public static string CPU_Boost => Get(nameof(CPU_Boost));
     public static string CPU_Boost_Tuning => Get(nameof(CPU_Boost_Tuning));
-    public static string CPU_EPP => Get(nameof(CPU_EPP));
     public static string CPU_Fan => Get(nameof(CPU_Fan));
     public static string CPU_Fan_Boost => Get(nameof(CPU_Fan_Boost));
     public static string CPU_Frequency_And_Scheduling => Get(nameof(CPU_Frequency_And_Scheduling));
@@ -164,8 +162,6 @@ public static class Strings
     public static string Columns => Get(nameof(Columns));
     public static string Configure => Get(nameof(Configure));
     public static string CoolBoost => Get(nameof(CoolBoost));
-    public static string Core_Scheduling => Get(nameof(Core_Scheduling));
-    public static string Core_Scheduling_Preference => Get(nameof(Core_Scheduling_Preference));
     public static string Could_not_apply => Get(nameof(Could_not_apply));
     public static string Could_not_apply_CPU_boost => Get(nameof(Could_not_apply_CPU_boost));
     public static string Could_not_launch_0 => Get(nameof(Could_not_launch_0));
@@ -289,7 +285,6 @@ public static class Strings
     public static string Dynamic => Get(nameof(Dynamic));
     public static string Dynamic_Bar => Get(nameof(Dynamic_Bar));
     public static string Dynamic_Bar_Front => Get(nameof(Dynamic_Bar_Front));
-    public static string ECore_EPP => Get(nameof(ECore_EPP));
     public static string ECore_Max_Frequency => Get(nameof(ECore_Max_Frequency));
     public static string Eco => Get(nameof(Eco));
     public static string Effect => Get(nameof(Effect));
@@ -482,7 +477,6 @@ public static class Strings
     public static string Overlay => Get(nameof(Overlay));
     public static string Overlay_Metric_Slots => Get(nameof(Overlay_Metric_Slots));
     public static string Overlay_Settings => Get(nameof(Overlay_Settings));
-    public static string PCore_EPP => Get(nameof(PCore_EPP));
     public static string PCore_Max_Frequency => Get(nameof(PCore_Max_Frequency));
     public static string Paint_on_Drag => Get(nameof(Paint_on_Drag));
     public static string Paper => Get(nameof(Paper));
@@ -545,12 +539,6 @@ public static class Strings
     public static string Scan_cancelled => Get(nameof(Scan_cancelled));
     public static string Scan_failed_0 => Get(nameof(Scan_failed_0));
     public static string Scanning_0_folders => Get(nameof(Scanning_0_folders));
-    public static string Sched_All_Processors => Get(nameof(Sched_All_Processors));
-    public static string Sched_Automatic => Get(nameof(Sched_Automatic));
-    public static string Sched_ECores_Only => Get(nameof(Sched_ECores_Only));
-    public static string Sched_PCores_Only => Get(nameof(Sched_PCores_Only));
-    public static string Sched_Prefer_ECores => Get(nameof(Sched_Prefer_ECores));
-    public static string Sched_Prefer_PCores => Get(nameof(Sched_Prefer_PCores));
     public static string Search_games => Get(nameof(Search_games));
     public static string Select_New => Get(nameof(Select_New));
     public static string Select_a_game_executable => Get(nameof(Select_a_game_executable));
@@ -622,7 +610,6 @@ public static class Strings
     public static string Try_a_different_search_term_or_clear_your_search_filter => Get(nameof(Try_a_different_search_term_or_clear_your_search_filter));
     public static string Tuning => Get(nameof(Tuning));
     public static string Tuning_Default_0 => Get(nameof(Tuning_Default_0));
-    public static string Tuning_Mixed_Policies => Get(nameof(Tuning_Mixed_Policies));
     public static string Tuning_Settings => Get(nameof(Tuning_Settings));
     public static string Tuning_is_busy_Try_again_in_a_moment => Get(nameof(Tuning_is_busy_Try_again_in_a_moment));
     public static string Tuning_is_unavailable_until_factory_defaults_are_ready => Get(nameof(Tuning_is_unavailable_until_factory_defaults_are_ready));

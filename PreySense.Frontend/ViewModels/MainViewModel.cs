@@ -320,7 +320,7 @@ namespace PreySense.Frontend.ViewModels
                 if (_disposed || _startupProcessorPolicyApplied || (_hw is MockHardwareService && ProcessorSchemeStore is null))
                     return;
                 _startupProcessorPolicyApplied = true;
-                await ApplyCpuProcessorPolicyForModeAsync(ActivePowerMode);
+                await ApplyStartupCpuProcessorPolicyIfCurrentAsync(ActivePowerMode);
             }
             catch (Exception ex)
             {

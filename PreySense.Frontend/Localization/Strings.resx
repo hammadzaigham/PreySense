@@ -1876,24 +1876,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Max_Frequency" xml:space="preserve">
     <value>Max Frequency</value>
   </data>
-  <data name="PCore_EPP" xml:space="preserve">
-    <value>P-Core EPP</value>
-  </data>
-  <data name="ECore_EPP" xml:space="preserve">
-    <value>E-Core EPP</value>
-  </data>
-  <data name="CPU_EPP" xml:space="preserve">
-    <value>Energy Performance Preference (EPP)</value>
-  </data>
-  <data name="Core_Scheduling" xml:space="preserve">
-    <value>Core Scheduling</value>
-  </data>
-  <data name="Core_Scheduling_Preference" xml:space="preserve">
-    <value>Core Scheduling Preference</value>
-  </data>
-  <data name="Advanced_CPU_Settings" xml:space="preserve">
-    <value>Advanced CPU Settings</value>
-  </data>
   <data name="Temperature_Unit" xml:space="preserve">
     <value>Use Fahrenheit (°F)</value>
   </data>
@@ -1902,24 +1884,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Frequency_Unlimited" xml:space="preserve">
     <value>Unlimited</value>
-  </data>
-  <data name="Sched_Automatic" xml:space="preserve">
-    <value>Automatic</value>
-  </data>
-  <data name="Sched_All_Processors" xml:space="preserve">
-    <value>All Processors</value>
-  </data>
-  <data name="Sched_Prefer_PCores" xml:space="preserve">
-    <value>Prefer P-Cores</value>
-  </data>
-  <data name="Sched_PCores_Only" xml:space="preserve">
-    <value>P-Cores Only</value>
-  </data>
-  <data name="Sched_Prefer_ECores" xml:space="preserve">
-    <value>Prefer E-Cores</value>
-  </data>
-  <data name="Sched_ECores_Only" xml:space="preserve">
-    <value>E-Cores Only</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO is active and may override CPU frequency and EPP settings.</value>
@@ -1977,8 +1941,5 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   </data>
   <data name="Tuning_Default_0" xml:space="preserve">
     <value>Default: {0}</value>
-  </data>
-  <data name="Tuning_Mixed_Policies" xml:space="preserve">
-    <value>Mixed</value>
   </data>
 </root>

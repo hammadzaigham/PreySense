@@ -1880,24 +1880,6 @@
   <data name="Max_Frequency" xml:space="preserve">
     <value>अधिकतम आवृत्ति</value>
   </data>
-  <data name="PCore_EPP" xml:space="preserve">
-    <value>P-Core EPP</value>
-  </data>
-  <data name="ECore_EPP" xml:space="preserve">
-    <value>E-Core EPP</value>
-  </data>
-  <data name="CPU_EPP" xml:space="preserve">
-    <value>ऊर्जा प्रदर्शन प्राथमिकता (EPP)</value>
-  </data>
-  <data name="Core_Scheduling" xml:space="preserve">
-    <value>कोर शेड्यूलिंग</value>
-  </data>
-  <data name="Core_Scheduling_Preference" xml:space="preserve">
-    <value>कोर शेड्यूलिंग प्राथमिकता</value>
-  </data>
-  <data name="Advanced_CPU_Settings" xml:space="preserve">
-    <value>उन्नत CPU सेटिंग्स</value>
-  </data>
   <data name="Temperature_Unit" xml:space="preserve">
     <value>फ़ारेनहाइट (°F) उपयोग करें</value>
   </data>
@@ -1906,24 +1888,6 @@
   </data>
   <data name="Frequency_Unlimited" xml:space="preserve">
     <value>असीमित</value>
-  </data>
-  <data name="Sched_Automatic" xml:space="preserve">
-    <value>स्वचालित</value>
-  </data>
-  <data name="Sched_All_Processors" xml:space="preserve">
-    <value>सभी प्रोसेसर</value>
-  </data>
-  <data name="Sched_Prefer_PCores" xml:space="preserve">
-    <value>P-Core को प्राथमिकता दें</value>
-  </data>
-  <data name="Sched_PCores_Only" xml:space="preserve">
-    <value>केवल P-Core</value>
-  </data>
-  <data name="Sched_Prefer_ECores" xml:space="preserve">
-    <value>E-Core को प्राथमिकता दें</value>
-  </data>
-  <data name="Sched_ECores_Only" xml:space="preserve">
-    <value>केवल E-Core</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO सक्रिय है और CPU फ़्रीक्वेंसी और EPP सेटिंग्स को ओवरराइड कर सकता है।</value>
@@ -1981,8 +1945,5 @@
   </data>
   <data name="Tuning_Default_0" xml:space="preserve">
     <value>डिफ़ॉल्ट: {0}</value>
-  </data>
-  <data name="Tuning_Mixed_Policies" xml:space="preserve">
-    <value>मिश्रित</value>
   </data>
 </root>

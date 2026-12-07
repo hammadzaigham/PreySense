@@ -13,21 +13,6 @@ namespace PreySense.Frontend.ViewModels;
 
 public partial class MainViewModel
 {
-    public static readonly string[] SchedulingPolicyOptionKeys =
-    [
-        "Sched_Automatic",
-        "Sched_All_Processors",
-        "Sched_Prefer_PCores",
-        "Sched_PCores_Only",
-        "Sched_Prefer_ECores",
-        "Sched_ECores_Only"
-    ];
-
-    private static readonly int?[] SchedulingPolicyValuesByIndex =
-    [
-        5, 0, 2, 1, 4, 3
-    ];
-
     private object? _processorPolicySync;
     private ProcessorPolicySnapshot? _processorPolicySnapshot;
     private CpuTopologyInfo? _detectedCpuTopology;
@@ -46,12 +31,12 @@ public partial class MainViewModel
     public bool IsIntelEpoOwnershipEnabled => IsIntelEpoOverrideActive || IntelEpoOverrideStatus == IntelEpoOverrideStatus.StaleDriverUpdated;
     public bool ShowIntelEpoConflictWarning =>
         HasIntelEpoSupport &&
-        (IsIntelEpoOverrideObserved || (!IsIntelEpoOverrideActive && HasExplicitFrequencyOrEppOverride()));
+        (IsIntelEpoOverrideObserved || (!IsIntelEpoOverrideActive && HasExplicitFrequencyOverride()));
 
     internal void NotifyIntelEpoConflictWarningChanged() =>
         OnPropertyChanged(nameof(ShowIntelEpoConflictWarning));
 
-    private bool HasExplicitFrequencyOrEppOverride()
+    private bool HasExplicitFrequencyOverride()
     {
         var config = ResolveProcessorPolicyConfigStore()?.GetCurrent() ?? TuningConfigurationReader?.Invoke();
         if (config?.Tuning is { } tuning)
@@ -61,9 +46,7 @@ public partial class MainViewModel
             {
                 if (m is not null &&
                     (m.CpuPCoreMaxFrequencyMhz.HasValue ||
-                     m.CpuECoreMaxFrequencyMhz.HasValue ||
-                     m.CpuPCoreEpp.HasValue ||
-                     m.CpuECoreEpp.HasValue))
+                     m.CpuECoreMaxFrequencyMhz.HasValue))
                 {
                     return true;
                 }
@@ -158,22 +141,6 @@ public partial class MainViewModel
 
     public bool IsHybridCpuTopology => CpuTopology.IsHybrid;
 
-    internal static int SchedulingPolicyToDropdownIndex(int? policy) => policy switch
-    {
-        5 => 0,
-        0 => 1,
-        2 => 2,
-        1 => 3,
-        4 => 4,
-        3 => 5,
-        _ => -1
-    };
-
-    internal static int? DropdownIndexToSchedulingPolicy(int index) =>
-        index >= 0 && index < SchedulingPolicyValuesByIndex.Length
-            ? SchedulingPolicyValuesByIndex[index]
-            : null;
-
     internal void PopulateProcessorPolicyDraft(int modeIndex, ModeTuningConfig draft)
     {
         var saved = SavedTuningMode(modeIndex);
@@ -206,16 +173,14 @@ public partial class MainViewModel
         var topology = CpuTopology;
         if (ProcessorSchemeStore is null && _hw is not ProductionHardwareService)
         {
-            return CreateFallbackProcessorPolicyBaseline(
-                topology,
-                IntelEpoOverrideServiceOverride?.GetStatus() ?? IntelEpoOverrideStatus.NotAvailable);
+            return CreateFallbackProcessorPolicyBaseline(topology, GetIntelEpoOverrideService().GetStatus());
         }
 
         var configStore = ResolveProcessorPolicyConfigStore();
         var persistedState = ReadProcessorPolicySnapshotState(configStore);
         var snapshot = _processorPolicySnapshot ?? ProcessorPolicySnapshot.FromState(persistedState);
         var store = ProcessorSchemeStore ?? new PowrProfSchemeStore();
-        var baseline = WindowsProcessorPolicy.ReadBaseline(topology, store, snapshot, IntelEpoOverrideServiceOverride);
+        var baseline = WindowsProcessorPolicy.ReadBaseline(topology, store, snapshot, GetIntelEpoOverrideService());
         if (_hw is not ProductionHardwareService || ProcessorSchemeStore is not null)
             return baseline;
 
@@ -286,6 +251,13 @@ public partial class MainViewModel
         return await ApplyProcessorPolicyRequestAsync(BuildProcessorPolicyRequest(profile, includeBoost: CpuBoostWriter is null));
     }
 
+    internal async Task ApplyStartupCpuProcessorPolicyIfCurrentAsync(byte mode)
+    {
+        if (_disposed || _exclusiveGameSession?.IsActive == true || ActivePowerMode != mode)
+            return;
+        await ApplyCpuProcessorPolicyForModeAsync(mode);
+    }
+
     internal Task<bool> ApplyProcessorPolicyDraftAsync(ModeTuningConfig draft)
     {
         if (ProcessorSchemeStore is null && _hw is not ProductionHardwareService)
@@ -344,23 +316,7 @@ public partial class MainViewModel
                     if (!ProcessorPolicySnapshotState.AreEqual(persistedState, nextState))
                         PersistProcessorPolicySnapshotState(configStore, nextState);
 
-                    // Restore any pre-existing Intel EPO override left by an earlier build without interfering going forward.
-                    if (IntelEpoOverrideServiceOverride is null &&
-                        !string.IsNullOrEmpty(configStore?.GetCurrent().Tuning.IntelEpoOverride?.GeneratedOverrideSha256))
-                    {
-                        try
-                        {
-                            var restored = GetIntelEpoOverrideService().Restore();
-                            if (restored.Success)
-                                AppLogger.Log($"[IntelEpoOverride] Restored OEM configuration: {restored.Message}");
-                        }
-                        catch (Exception ex)
-                        {
-                            AppLogger.Log($"[IntelEpoOverride] Restore skipped: {ex.Message}");
-                        }
-                    }
-
-                    var status = IntelEpoOverrideServiceOverride?.GetStatus() ?? IntelEpoOverrideStatus.NotAvailable;
+                    var status = GetIntelEpoOverrideService().GetStatus();
                     return (applyResult, status);
                 }
             });
