@@ -100,7 +100,7 @@ function hid(mod, api, read) {
     });
 }
 // Module observer also catches HID DLLs loaded after attachment.
-Process.attachModuleObserver({onAdded(mod) {
+const observer = Process.attachModuleObserver({onAdded(mod) {
     if (mod.name.toLowerCase() !== 'hid.dll') return;
     hid(mod, 'HidD_SetFeature', false);
     hid(mod, 'HidD_GetFeature', true);
@@ -173,6 +173,7 @@ def main():
         parser.error("No OEM service candidates. Use --pid with the lighting service PID.")
     names = {p.pid: p.name for p in processes}
     sessions = []
+    scripts = []
     mutex = threading.Lock()
     counts = [0]
     stage = ["baseline"]
@@ -199,10 +200,11 @@ def main():
                     script = session.create_script(AGENT.replace("__PATHS__", json.dumps(paths)))
                     script.on("message", lambda message, data, pid=pid: receive(pid, message))
                     script.load()
+                    scripts.append(script)
                     print("Attached", pid, names.get(pid, ""))
                 except Exception as exc:
                     print("Could not attach", pid, type(exc).__name__)
-            if not sessions:
+            if not scripts:
                 raise RuntimeError("No processes attached; run elevated or specify the OEM service PID.")
             print("Only matched ENEK5130 collections are logged. No input reports or device paths are collected.")
             print("Enter a stage name BEFORE each OEM lighting change; enter done to finish.")
