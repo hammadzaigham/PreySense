@@ -1895,6 +1895,12 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Core_Scheduling_Preference" xml:space="preserve">
     <value>Çekirdek Zamanlama Tercihi</value>
   </data>
+  <data name="Advanced_CPU_Settings" xml:space="preserve">
+    <value>Gelişmiş CPU Ayarları</value>
+  </data>
+  <data name="Temperature_Unit" xml:space="preserve">
+    <value>Fahrenheit (°F) Kullan</value>
+  </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>Değiştirilmemiş</value>
   </data>

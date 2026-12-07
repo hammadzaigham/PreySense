@@ -75,8 +75,8 @@ public class IntelEpoOverrideTests
             var p1 = arlSeg["Configuration"]!["PPMSettings"]!["AC"]![0]!["P1"]!.AsObject();
             Assert.IsFalse(p1.ContainsKey("FrequencyCapAtom"));
             Assert.IsFalse(p1.ContainsKey("FrequencyCapCore"));
-            Assert.IsFalse(p1.ContainsKey("EnergyPerfPreferenceAtom"));
-            Assert.IsFalse(p1.ContainsKey("EnergyPerfPreferenceCore"));
+            Assert.IsTrue(p1.ContainsKey("EnergyPerfPreferenceAtom"));
+            Assert.IsTrue(p1.ContainsKey("EnergyPerfPreferenceCore"));
             Assert.IsTrue(p1.ContainsKey("CPMinCoresAtom"));
             Assert.IsTrue(p1.ContainsKey("SoftParkLatency"));
         }
@@ -340,21 +340,14 @@ public class IntelEpoOverrideTests
         Assert.AreEqual(4700, freqCore.AcMin);
         Assert.AreEqual(5300, freqCore.AcMax);
 
-        var eppCore = refs["EnergyPerfPreferenceCore"];
-        Assert.IsTrue(eppCore.IsDynamic);
-        Assert.IsFalse(eppCore.ContainsUnlimited);
-        Assert.AreEqual(33, eppCore.AcValue);
-        Assert.AreEqual(52, eppCore.DcValue);
-        Assert.AreEqual(25, eppCore.AcMin);
-        Assert.AreEqual(33, eppCore.AcMax);
+        Assert.IsFalse(refs.ContainsKey("EnergyPerfPreferenceCore"));
 
         // Static config (single P1 entry across AC and DC with identical values) reports IsDynamic = false.
         byte[] staticBytes = BuildSyntheticEpoConfig(freqCap: 4800, epp: 30);
         Assert.IsTrue(IntelDttConfigCodec.TryReadOemEpoReferences(staticBytes, "0xC066", out _, out var staticRefs));
         Assert.IsFalse(staticRefs["FrequencyCapAtom"].IsDynamic);
         Assert.AreEqual(4800, staticRefs["FrequencyCapAtom"].AcValue);
-        Assert.IsFalse(staticRefs["EnergyPerfPreferenceAtom"].IsDynamic);
-        Assert.AreEqual(30, staticRefs["EnergyPerfPreferenceAtom"].AcValue);
+        Assert.IsFalse(staticRefs.ContainsKey("EnergyPerfPreferenceAtom"));
     }
 
     [TestMethod]
@@ -378,6 +371,6 @@ public class IntelEpoOverrideTests
         Assert.IsTrue(refs["FrequencyCapCore"].IsDynamic);
         Assert.IsTrue(refs["FrequencyCapCore"].ContainsUnlimited);
         Assert.AreEqual(5300, refs["FrequencyCapCore"].AcValue);
-        Assert.AreEqual(25, refs["EnergyPerfPreferenceCore"].AcValue);
+        Assert.IsFalse(refs.ContainsKey("EnergyPerfPreferenceCore"));
     }
 }

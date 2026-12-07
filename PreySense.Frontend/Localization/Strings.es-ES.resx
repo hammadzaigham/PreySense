@@ -1979,4 +1979,10 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Tuning_Mixed_Policies" xml:space="preserve">
     <value>Mixto</value>
   </data>
+  <data name="Advanced_CPU_Settings" xml:space="preserve">
+    <value>Configuracion avanzada de CPU</value>
+  </data>
+  <data name="Temperature_Unit" xml:space="preserve">
+    <value>Usar Fahrenheit (°F)</value>
+  </data>
 </root>

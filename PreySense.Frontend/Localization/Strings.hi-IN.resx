@@ -1895,6 +1895,12 @@
   <data name="Core_Scheduling_Preference" xml:space="preserve">
     <value>कोर शेड्यूलिंग प्राथमिकता</value>
   </data>
+  <data name="Advanced_CPU_Settings" xml:space="preserve">
+    <value>उन्नत CPU सेटिंग्स</value>
+  </data>
+  <data name="Temperature_Unit" xml:space="preserve">
+    <value>फ़ारेनहाइट (°F) उपयोग करें</value>
+  </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>अपरिवर्तित</value>
   </data>

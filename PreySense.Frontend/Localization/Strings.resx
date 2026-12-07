@@ -1891,6 +1891,12 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Core_Scheduling_Preference" xml:space="preserve">
     <value>Core Scheduling Preference</value>
   </data>
+  <data name="Advanced_CPU_Settings" xml:space="preserve">
+    <value>Advanced CPU Settings</value>
+  </data>
+  <data name="Temperature_Unit" xml:space="preserve">
+    <value>Use Fahrenheit (°F)</value>
+  </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>Unmodified</value>
   </data>

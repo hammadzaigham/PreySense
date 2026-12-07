@@ -203,6 +203,7 @@
 
                                         <!-- P-Core EPP (or CPU EPP on non-hybrid) -->
                                         <controls:SettingSliderRow x:Name="RowPCoreEpp"
+                                                                   Visibility="Collapsed"
                                                                    Title="{loc:Translate PCore_EPP}"
                                                                    Minimum="0" Maximum="100"
                                                                    MinimumLabel="{loc:Translate Performance}" MaximumLabel="{loc:Translate Efficiency}"
@@ -216,6 +217,7 @@
 
                                         <!-- E-Core EPP (hybrid only) -->
                                         <controls:SettingSliderRow x:Name="RowECoreEpp"
+                                                                   Visibility="Collapsed"
                                                                    Title="{loc:Translate ECore_EPP}"
                                                                    Minimum="0" Maximum="100"
                                                                    MinimumLabel="{loc:Translate Performance}" MaximumLabel="{loc:Translate Efficiency}"
@@ -228,15 +230,17 @@
                                                                    InputAutomationId="Tuning.RowECoreEpp"/>
 
                                         <!-- Core Scheduling (hybrid only; long-running threads) -->
-                                        <StackPanel x:Name="SchedulingPanel">
-                                            <Separator Margin="0,6,0,6"/>
-                                            <controls:SettingDropdownRow x:Name="DropdownSchedulingPolicy"
-                                                                         Title="{loc:Translate Core_Scheduling_Preference}"
-                                                                         DropdownMinWidth="220"
-                                                                         ResetRequested="SchedulingPolicy_ResetRequested"
-                                                                         ResetAutomationId="Tuning.ResetSchedulingPolicy"
-                                                                         InputAutomationId="Tuning.DropdownSchedulingPolicy"/>
-                                        </StackPanel>
+                                        <Expander Header="{loc:Translate Advanced_CPU_Settings}" IsExpanded="False" Focusable="False"
+                                                  Margin="0,6,0,0">
+                                            <StackPanel x:Name="SchedulingPanel">
+                                                <controls:SettingDropdownRow x:Name="DropdownSchedulingPolicy"
+                                                                             Title="{loc:Translate Core_Scheduling_Preference}"
+                                                                             DropdownMinWidth="220"
+                                                                             ResetRequested="SchedulingPolicy_ResetRequested"
+                                                                             ResetAutomationId="Tuning.ResetSchedulingPolicy"
+                                                                             InputAutomationId="Tuning.DropdownSchedulingPolicy"/>
+                                            </StackPanel>
+                                        </Expander>
 
                                         <Border x:Name="IntelEpoConflictBanner"
                                                 Visibility="{Binding ShowIntelEpoConflictWarning, Converter={StaticResource BoolToVis}}"
@@ -312,28 +316,16 @@
                                       AutomationProperties.AutomationId="Tuning.ExpanderSettings">
                                 <StackPanel>
                                     <StackPanel Visibility="{Binding HasIntelEpoSupport, Converter={StaticResource BoolToVis}}">
-                                        <Grid>
-                                            <Grid.ColumnDefinitions>
-                                                <ColumnDefinition Width="*"/>
-                                                <ColumnDefinition Width="Auto"/>
-                                            </Grid.ColumnDefinitions>
-                                            <controls:SettingSwitchRow Grid.Column="0"
-                                                                       Title="{loc:Translate Intel_EPO_Ownership}"
-                                                                       ToolTip="{loc:Translate Intel_EPO_Ownership_Tooltip}"
-                                                                       IsChecked="{Binding IsIntelEpoOwnershipEnabled, Mode=OneWay}"
-                                                                       IsEnabled="{Binding CanToggleIntelEpoOwnership}"
-                                                                       ToggleButton.Checked="IntelEpoOwnership_Changed"
-                                                                       ToggleButton.Unchecked="IntelEpoOwnership_Changed"
-                                                                       InputAutomationId="Tuning.IntelEpoOwnership"/>
-                                            <ProgressBar Grid.Column="1"
-                                                         IsIndeterminate="True"
-                                                         Width="28"
-                                                         Height="4"
-                                                         VerticalAlignment="Center"
-                                                         Margin="8,0,0,0"
-                                                         Visibility="{Binding IsIntelEpoOverrideBusy, Converter={StaticResource BoolToVis}}"
-                                                         AutomationProperties.Name="{loc:Translate Intel_EPO_Updating}"/>
-                                        </Grid>
+                                        <controls:SettingSwitchRow Title="{loc:Translate Intel_EPO_Ownership}"
+                                                                   ToolTip="{loc:Translate Intel_EPO_Ownership_Tooltip}"
+                                                                   IsChecked="{Binding IsIntelEpoOwnershipEnabled, Mode=OneWay}"
+                                                                   IsEnabled="{Binding CanToggleIntelEpoOwnership}"
+                                                                   ToggleButton.Checked="IntelEpoOwnership_Changed"
+                                                                   ToggleButton.Unchecked="IntelEpoOwnership_Changed"
+                                                                   InputAutomationId="Tuning.IntelEpoOwnership"/>
+                                        <controls:SettingProgressIndicator StatusText="{loc:Translate Intel_EPO_Updating}"
+                                                                           IsActive="{Binding IsIntelEpoOverrideBusy}"
+                                                                           Visibility="{Binding IsIntelEpoOverrideBusy, Converter={StaticResource BoolToVis}}"/>
                                         <TextBlock Text="{Binding IntelEpoOwnershipStatusText}"
                                                    FontSize="{DynamicResource FontSizeCaption}"
                                                    Foreground="{DynamicResource TextSecondaryBrush}"

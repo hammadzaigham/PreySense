@@ -1895,6 +1895,12 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Core_Scheduling_Preference" xml:space="preserve">
     <value>Préférence de planification des cœurs</value>
   </data>
+  <data name="Advanced_CPU_Settings" xml:space="preserve">
+    <value>Paramètres CPU avancés</value>
+  </data>
+  <data name="Temperature_Unit" xml:space="preserve">
+    <value>Utiliser Fahrenheit (°F)</value>
+  </data>
   <data name="Policy_Unmodified" xml:space="preserve">
     <value>Non modifié</value>
   </data>

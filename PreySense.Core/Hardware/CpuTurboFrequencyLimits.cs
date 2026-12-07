@@ -68,35 +68,16 @@ public readonly record struct CpuTurboFrequencyLimits(
                 if (CallNtPowerInformation(ProcessorInformationLevel, IntPtr.Zero, 0, buffer, (uint)(structSize * count)) != 0)
                     return (null, null);
 
-                var topology = CpuEfficiencyTopology.Detect();
-                int? perfBase = null;
-                int? effBase = null;
-
+                var logicalMaxMhz = new Dictionary<int, int>(count);
                 for (int i = 0; i < count; i++)
                 {
                     var info = Marshal.PtrToStructure<ProcessorPowerInformation>(buffer + (i * structSize));
-                    if (info.MaxMhz == 0 || info.MaxMhz > 10000)
-                        continue;
-
-                    int mhz = (int)info.MaxMhz;
-                    if (!isHybrid)
-                    {
-                        perfBase ??= mhz;
-                        continue;
-                    }
-
-                    // On hybrid CPUs, efficiency class 0 is E-core (or lower-efficiency) and higher class is P-core.
-                    // Compare against topology if available; otherwise P-cores have the higher MaxMhz.
-                    if (topology.EfficiencyClasses.Count >= 2)
-                    {
-                        if (perfBase is null || mhz > perfBase.Value)
-                            perfBase = mhz;
-                        if (effBase is null || mhz < effBase.Value)
-                            effBase = mhz;
-                    }
+                    if (info.MaxMhz is > 0 and <= 10000)
+                        logicalMaxMhz[(int)info.Number] = (int)info.MaxMhz;
                 }
 
-                return (perfBase, effBase);
+                var logicalClasses = CpuEfficiencyTopology.TryReadLogicalProcessorEfficiencyClasses();
+                return MapBaseFrequenciesByClass(logicalClasses, logicalMaxMhz, isHybrid);
             }
             finally
             {
@@ -107,6 +88,52 @@ public readonly record struct CpuTurboFrequencyLimits(
         {
             return (null, null);
         }
+    }
+
+    internal static (int? PerfBaseMhz, int? EffBaseMhz) MapBaseFrequenciesByClass(
+        IReadOnlyDictionary<int, byte>? logicalClasses,
+        IReadOnlyDictionary<int, int> logicalMaxMhz,
+        bool isHybrid)
+    {
+        if (logicalMaxMhz.Count == 0)
+            return (null, null);
+
+        if (!isHybrid)
+        {
+            int? first = logicalMaxMhz.Values.FirstOrDefault(v => v > 0);
+            return (first > 0 ? first : null, null);
+        }
+
+        if (logicalClasses is null || logicalClasses.Count == 0)
+            return (null, null);
+
+        byte? maxClass = null;
+        byte? minClass = null;
+        foreach (byte cls in logicalClasses.Values)
+        {
+            if (maxClass is null || cls > maxClass.Value)
+                maxClass = cls;
+            if (minClass is null || cls < minClass.Value)
+                minClass = cls;
+        }
+
+        if (maxClass is null || minClass is null || maxClass.Value == minClass.Value)
+            return (null, null);
+
+        int? perfBase = null;
+        int? effBase = null;
+        foreach (var (procNumber, mhz) in logicalMaxMhz)
+        {
+            if (!logicalClasses.TryGetValue(procNumber, out byte cls))
+                continue;
+
+            if (cls == maxClass.Value)
+                perfBase ??= mhz;
+            else if (cls == minClass.Value)
+                effBase ??= mhz;
+        }
+
+        return (perfBase, effBase);
     }
 
     [DllImport("powrprof.dll")]

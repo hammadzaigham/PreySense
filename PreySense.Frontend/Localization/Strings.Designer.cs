@@ -36,6 +36,7 @@ public static class Strings
     public static string Add_to_Favorites => Get(nameof(Add_to_Favorites));
     public static string Added_0 => Get(nameof(Added_0));
     public static string Additional_Executables => Get(nameof(Additional_Executables));
+    public static string Advanced_CPU_Settings => Get(nameof(Advanced_CPU_Settings));
     public static string Advanced_Optimus => Get(nameof(Advanced_Optimus));
     public static string Advanced_Stage_Editor => Get(nameof(Advanced_Stage_Editor));
     public static string Aggressive => Get(nameof(Aggressive));
@@ -606,6 +607,7 @@ public static class Strings
     public static string Temp => Get(nameof(Temp));
     public static string Temperature => Get(nameof(Temperature));
     public static string Temperature_Hysteresis => Get(nameof(Temperature_Hysteresis));
+    public static string Temperature_Unit => Get(nameof(Temperature_Unit));
     public static string Temporary_session_tuning => Get(nameof(Temporary_session_tuning));
     public static string Terminal => Get(nameof(Terminal));
     public static string Text_Opacity => Get(nameof(Text_Opacity));

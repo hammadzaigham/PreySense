@@ -34,9 +34,7 @@ public static class IntelDttConfigCodec
     public static readonly IReadOnlyList<string> ConflictingEpoProcessorSettings =
     [
         "FrequencyCapAtom",
-        "FrequencyCapCore",
-        "EnergyPerfPreferenceAtom",
-        "EnergyPerfPreferenceCore"
+        "FrequencyCapCore"
     ];
 
     private static readonly HashSet<string> ConflictingKeySet =

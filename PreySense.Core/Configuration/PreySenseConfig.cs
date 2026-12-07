@@ -153,6 +153,7 @@ namespace PreySense.Core.Configuration
 
         /// <summary>UI Language code (e.g., 'en-US', 'zh-CN', 'hi-IN', 'es-ES', 'fr-FR', 'tr-TR').</summary>
         public string Language { get; set; } = "en-US";
+        public Services.TemperatureUnitPreference TemperatureUnit { get; set; } = Services.TemperatureUnitPreference.Celsius;
 
         /// <summary>Selected built-in appearance. Defaults to Graphite.</summary>
         public ApplicationTheme? Theme { get; set; } = DefaultTheme;

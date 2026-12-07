@@ -1250,4 +1250,28 @@ public class GameProcessorPolicyTests
                 Directory.Delete(tempDir, recursive: true);
         }
     });
+
+    [TestMethod]
+    public void CpuTurboFrequencyLimits_MapBaseFrequenciesByClass_MapsHybridNonHybridAndFailures()
+    {
+        var hybridClasses = new Dictionary<int, byte>
+        {
+            [0] = 1, [1] = 1, [8] = 0, [9] = 0
+        };
+        var hybridMaxMhz = new Dictionary<int, int>
+        {
+            [0] = 2700, [1] = 2700, [8] = 2100, [9] = 2100
+        };
+        var (perfBase, effBase) = PreySense.Core.Hardware.CpuTurboFrequencyLimits.MapBaseFrequenciesByClass(hybridClasses, hybridMaxMhz, isHybrid: true);
+        Assert.AreEqual(2700, perfBase);
+        Assert.AreEqual(2100, effBase);
+
+        var (nonHybridPerf, nonHybridEff) = PreySense.Core.Hardware.CpuTurboFrequencyLimits.MapBaseFrequenciesByClass(null, new Dictionary<int, int> { [0] = 3200 }, isHybrid: false);
+        Assert.AreEqual(3200, nonHybridPerf);
+        Assert.IsNull(nonHybridEff);
+
+        var (missingPerf, missingEff) = PreySense.Core.Hardware.CpuTurboFrequencyLimits.MapBaseFrequenciesByClass(null, hybridMaxMhz, isHybrid: true);
+        Assert.IsNull(missingPerf);
+        Assert.IsNull(missingEff);
+    }
 }

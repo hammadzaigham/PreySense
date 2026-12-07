@@ -97,17 +97,11 @@
                     <controls:ThemedIcon Data="{DynamicResource Lucide.ChevronDown}" Width="8" Height="8"/>
                 </RepeatButton>
             </StackPanel>
-            <Button x:Name="BtnReset"
-                    Grid.Column="3"
-                    Margin="6,0,0,0"
-                    VerticalAlignment="Center"
-                    Content="{DynamicResource Lucide.RotateCcw}"
-                    ToolTip="{Binding ResetToolTip, ElementName=RootSliderRow}"
-                    AutomationProperties.Name="{Binding ResetToolTip, ElementName=RootSliderRow}"
-                    AutomationProperties.AutomationId="{Binding ResetAutomationId, ElementName=RootSliderRow}"
-                    Click="Reset_Click">
-                <Button.Style>
-                    <Style TargetType="Button" BasedOn="{StaticResource InlineResetButtonStyle}">
+            <Grid Grid.Column="3"
+                  Margin="6,0,0,0"
+                  VerticalAlignment="Center">
+                <Grid.Style>
+                    <Style TargetType="Grid">
                         <Setter Property="Visibility" Value="Hidden"/>
                         <Style.Triggers>
                             <DataTrigger Binding="{Binding CanReset, ElementName=RootSliderRow}" Value="True">
@@ -115,8 +109,15 @@
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
-                </Button.Style>
-            </Button>
+                </Grid.Style>
+                <Button x:Name="BtnReset"
+                        Style="{DynamicResource InlineResetButtonStyle}"
+                        Content="{DynamicResource Lucide.RotateCcw}"
+                        ToolTip="{Binding ResetToolTip, ElementName=RootSliderRow}"
+                        AutomationProperties.Name="{Binding ResetToolTip, ElementName=RootSliderRow}"
+                        AutomationProperties.AutomationId="{Binding ResetAutomationId, ElementName=RootSliderRow}"
+                        Click="Reset_Click" />
+            </Grid>
         </Grid>
         <Slider x:Name="InnerSlider"
                 AutomationProperties.AutomationId="{Binding InputAutomationId, ElementName=RootSliderRow}"

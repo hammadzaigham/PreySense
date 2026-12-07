@@ -1979,4 +1979,10 @@
   <data name="Tuning_Mixed_Policies" xml:space="preserve">
     <value>混合</value>
   </data>
+  <data name="Advanced_CPU_Settings" xml:space="preserve">
+    <value>高级 CPU 设置</value>
+  </data>
+  <data name="Temperature_Unit" xml:space="preserve">
+    <value>使用华氏度 (°F)</value>
+  </data>
 </root>

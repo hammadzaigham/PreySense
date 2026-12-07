@@ -4,12 +4,22 @@ using System.Text;
 
 namespace PreySense.Core.Services;
 
+public enum TemperatureUnitPreference
+{
+    Celsius = 0,
+    Fahrenheit = 1
+}
+
 /// <summary>Presentation only. Sensors, persisted profiles and thermal control remain Celsius.</summary>
 public readonly record struct TemperatureDisplay(bool UseFahrenheit)
 {
-    // Snapshot once per process so open editors, graph caches and overlay agree.
-    // Restart PreySense after changing the Windows regional measurement system.
-    public static TemperatureDisplay Current { get; } = ReadWindowsPreference();
+    // Snapshot once per process or updated when the user toggles TemperatureUnitPreference.
+    public static TemperatureDisplay Current { get; private set; } = new(false);
+
+    public static void SetPreference(TemperatureUnitPreference preference)
+    {
+        Current = new(preference == TemperatureUnitPreference.Fahrenheit);
+    }
 
     public string Unit => UseFahrenheit ? "°F" : "°C";
     public double ToDisplay(double celsius) => UseFahrenheit ? celsius * 9 / 5 + 32 : celsius;

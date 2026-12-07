@@ -371,7 +371,7 @@ namespace PreySense.Frontend.Views
             if (RowECoreMaxFrequency != null)
                 RowECoreMaxFrequency.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
             if (RowECoreEpp != null)
-                RowECoreEpp.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
+                RowECoreEpp.Visibility = Visibility.Collapsed;
             if (SchedulingPanel != null)
                 SchedulingPanel.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
 

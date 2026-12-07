@@ -137,3 +137,21 @@ SteamGridDB rejected the old fixed-dimension grid query for the local Modern War
 ### Processor frequency controls
 
 - The frequency editors use the static one-core turbo ratio from Intel primary and secondary turbo registers on the documented Alder Lake, Raptor Lake, Meteor Lake and Arrow Lake client families. The PHN16S-71 readback was 54 and 46, corresponding to 5400 and 4600 MHz. Windows `PROCESSOR_POWER_INFORMATION.MaxMhz` returned 2700 and 2100 MHz on this laptop, so it did not establish the turbo ceilings. When firmware ratios are unavailable, the editor retains the Windows policy input range. [Intel SDM Vol. 4](https://cdrdv2-public.intel.com/874253/335592-090-sdm-vol-4.pdf) [Microsoft processor power information](https://learn.microsoft.com/en-us/windows/win32/power/processor-power-information-str)
+
+## CPU Frequency Detection & Granular Intel EPO Ownership (v3.4.0)
+
+### Frequency Detection Sources & Distinctions
+1. **Base Frequency:**
+   - **P-core base:** `MSR_PLATFORM_INFO` (`0xCE`, bits `15:8` × `100 MHz`), with fallback to Windows `CallNtPowerInformation(ProcessorInformation)` (`PROCESSOR_POWER_INFORMATION.MaxMhz`) mapped by core-class affinity.
+   - **E-core base:** `CallNtPowerInformation(ProcessorInformation)` (`MaxMhz`) mapped to the lower `EfficiencyClass` via `GetLogicalProcessorInformationEx(RelationProcessorCore)` group affinity masks.
+2. **Maximum Single-Core Turbo Ratio:**
+   - **P-core max turbo:** `MSR_TURBO_RATIO_LIMIT` (`0x1AD`, bits `7:0` × `100 MHz`).
+   - **E-core max turbo:** `MSR_SECONDARY_TURBO_RATIO_LIMIT` (`0x650`, bits `7:0` × `100 MHz`) on hybrid Intel client families.
+3. **Windows Maximum-Frequency Policy Cap:**
+   - Configured per power scheme (`PROCFREQMAX` / `PROCFREQMAX1`) via `PowrProf` (`PowerWriteACValueIndex` / `PowerWriteDCValueIndex`). `0 MHz` represents `Unlimited`.
+4. **Actual Operating Clock:**
+   - Live telemetry (instantaneous core frequency) is kept strictly separate from hardware capability bounds and Windows policy caps.
+
+### Granular Intel EPO Override
+- `IntelEpoOverrideService` strips only `FrequencyCap*` and `EnergyPerfPreference*` entries for the detected CPU ID from `DriverData\Intel\DTT\configuration\epo.config`, leaving all other Intel Dynamic Tuning thermal, power, and acoustic policies untouched.
+- Reloads `Dptf.dll` / `DptfPolicyEnergyPerformanceOptimizer.dll` by restarting only the `DTTEXTCOMPONENT` UMDF device via native `cfgmgr32.dll` (`CM_Locate_DevNodeW`, `CM_Disable_DevNode`, `CM_Enable_DevNode`).

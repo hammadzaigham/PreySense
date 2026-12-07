@@ -102,6 +102,80 @@ public static class CpuEfficiencyTopology
         }
     }
 
+    internal static IReadOnlyDictionary<int, byte>? TryReadLogicalProcessorEfficiencyClasses()
+    {
+        if (!OperatingSystem.IsWindows())
+            return null;
+
+        uint size = 0;
+        if (GetLogicalProcessorInformationEx(RelationProcessorCore, 0, ref size) ||
+            Marshal.GetLastWin32Error() != ErrorInsufficientBuffer ||
+            size == 0)
+        {
+            return null;
+        }
+
+        nint buffer = Marshal.AllocHGlobal((int)size);
+        try
+        {
+            uint returnedSize = size;
+            if (!GetLogicalProcessorInformationEx(RelationProcessorCore, buffer, ref returnedSize) ||
+                returnedSize > int.MaxValue)
+            {
+                return null;
+            }
+
+            var map = new Dictionary<int, byte>();
+            int length = (int)returnedSize;
+            int offset = 0;
+            const int GroupCountOffset = RecordHeaderSize + 22;
+            const int GroupMaskOffset = RecordHeaderSize + 24;
+            int groupAffinitySize = IntPtr.Size + 8;
+
+            while (offset < length)
+            {
+                int remaining = length - offset;
+                if (remaining < RecordHeaderSize)
+                    return null;
+
+                int relationship = Marshal.ReadInt32(buffer, offset);
+                int recordSize = Marshal.ReadInt32(buffer, offset + sizeof(int));
+                if (recordSize < RecordHeaderSize || recordSize > remaining)
+                    return null;
+
+                if (relationship == RelationProcessorCore &&
+                    recordSize >= GroupMaskOffset)
+                {
+                    byte efficiencyClass = Marshal.ReadByte(buffer, offset + EfficiencyClassOffset);
+                    ushort groupCount = (ushort)Marshal.ReadInt16(buffer, offset + GroupCountOffset);
+                    for (int g = 0; g < groupCount; g++)
+                    {
+                        int entryOffset = offset + GroupMaskOffset + (g * groupAffinitySize);
+                        if (entryOffset + groupAffinitySize > offset + recordSize)
+                            break;
+
+                        ulong mask = unchecked((ulong)Marshal.ReadIntPtr(buffer, entryOffset).ToInt64());
+                        ushort group = (ushort)Marshal.ReadInt16(buffer, entryOffset + IntPtr.Size);
+                        int baseIndex = group * 64;
+                        for (int bit = 0; bit < 64; bit++)
+                        {
+                            if ((mask & (1UL << bit)) != 0)
+                                map[baseIndex + bit] = efficiencyClass;
+                        }
+                    }
+                }
+
+                offset += recordSize;
+            }
+
+            return map.Count > 0 ? map : null;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool GetLogicalProcessorInformationEx(uint relationshipType, nint buffer, ref uint returnedLength);
