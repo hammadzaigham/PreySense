@@ -244,8 +244,44 @@ public sealed record ProcessorPolicyRequest(
     int? ECoreMaxFrequencyMhz = null,
     int? PCoreEpp = null,
     int? ECoreEpp = null,
-    int? SchedulingPolicy = null,
-    int? ShortSchedulingPolicy = null);
+    int? BoostMode = null,
+    int? SchedulingPolicy = null);
+
+public enum ProcessorPolicyBaselineSource
+{
+    Unknown = 0,
+    WindowsScheme = 1,
+    WindowsOverlay = 2,
+    IntelEpoStatic = 3,
+    IntelEpoDynamic = 4,
+    PreySenseSnapshot = 5
+}
+
+public sealed record ProcessorPolicyControlBaseline(
+    Guid SettingGuid,
+    bool IsSupportedOnTopology,
+    bool IsZeroUnlimited,
+    bool IsOwnedByPreySense,
+    uint? EffectiveAc,
+    uint? EffectiveDc,
+    uint? WindowsBaselineAc,
+    uint? WindowsBaselineDc,
+    ProcessorPolicyBaselineSource BaselineSource,
+    IntelEpoControlReference? OemEpoReference = null);
+
+public sealed record ProcessorPolicyBaselineInfo(
+    Guid ActiveScheme,
+    Guid? EffectiveOverlay,
+    bool IsIntelEpoActive,
+    IntelEpoOverrideStatus IntelEpoOverrideStatus,
+    string? DetectedCpuId,
+    string? MatchedEpoCpuIdSegment,
+    ProcessorPolicyControlBaseline PCoreMaxFrequencyMhz,
+    ProcessorPolicyControlBaseline ECoreMaxFrequencyMhz,
+    ProcessorPolicyControlBaseline PCoreEpp,
+    ProcessorPolicyControlBaseline ECoreEpp,
+    ProcessorPolicyControlBaseline BoostMode,
+    ProcessorPolicyControlBaseline SchedulingPolicy);
 
 public sealed class ProcessorPolicySnapshot
 {
@@ -345,8 +381,8 @@ public static class WindowsProcessorPolicy
     internal static readonly Guid MaxFrequencyClass1 = new("75b0ae3f-bce0-45a7-8c89-c9611c25e101");
     internal static readonly Guid Epp = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6863");
     internal static readonly Guid EppClass1 = new("36687f9e-e3a5-4dbf-b1dc-15eb381c6864");
-    private static readonly Guid Scheduling = new("93b8b6dc-0698-4d1c-9ee4-0644e900c85d");
-    private static readonly Guid ShortScheduling = new("bae08b81-2d5e-4688-ad6a-13243356654b");
+    internal static readonly Guid BoostMode = new("be337238-0d82-4146-a960-4f3749d470c7");
+    internal static readonly Guid Scheduling = new("93b8b6dc-0698-4d1c-9ee4-0644e900c85d");
     private static readonly IPowerSchemeStore DefaultStore = new PowrProfSchemeStore();
     private static readonly object Gate = new();
 
@@ -366,12 +402,12 @@ public static class WindowsProcessorPolicy
         var settings = new Dictionary<Guid, uint>();
         Add(topology.IsHybrid ? MaxFrequencyClass1 : MaxFrequency, request.PCoreMaxFrequencyMhz, 10000, nameof(request.PCoreMaxFrequencyMhz));
         Add(topology.IsHybrid ? EppClass1 : Epp, request.PCoreEpp, 100, nameof(request.PCoreEpp));
+        Add(BoostMode, request.BoostMode, 6, nameof(request.BoostMode));
         if (topology.IsHybrid)
         {
             Add(MaxFrequency, request.ECoreMaxFrequencyMhz, 10000, nameof(request.ECoreMaxFrequencyMhz));
             Add(Epp, request.ECoreEpp, 100, nameof(request.ECoreEpp));
             Add(Scheduling, request.SchedulingPolicy, 5, nameof(request.SchedulingPolicy));
-            Add(ShortScheduling, request.ShortSchedulingPolicy, 5, nameof(request.ShortSchedulingPolicy));
         }
 
         lock (Gate)
@@ -387,9 +423,7 @@ public static class WindowsProcessorPolicy
 
             if (store.TryGetActiveScheme(out Guid scheme))
             {
-                bool hasOverlay = store.TryGetEffectiveOverlayScheme(out Guid overlay)
-                    && overlay != scheme
-                    && (overlay == AcerWmi.WindowsPowerOverlayEfficiency || overlay == AcerWmi.WindowsPowerOverlayPerformance);
+                bool hasOverlay = TryGetEditableOverlayScheme(store, scheme, out Guid overlay);
 
                 foreach (var (setting, value) in settings)
                 {
@@ -429,10 +463,188 @@ public static class WindowsProcessorPolicy
         }
     }
 
+    public static ProcessorPolicyBaselineInfo ReadBaseline(
+        ProcessorPolicySnapshot? snapshot = null,
+        IntelEpoOverrideService? epoService = null) =>
+        ReadBaseline(CpuEfficiencyTopology.Detect(), DefaultStore, snapshot, epoService);
+
+    public static ProcessorPolicyBaselineInfo ReadBaseline(
+        CpuTopologyInfo topology,
+        IPowerSchemeStore store,
+        ProcessorPolicySnapshot? snapshot = null,
+        IntelEpoOverrideService? epoService = null,
+        string? cpuIdOverride = null)
+    {
+        ArgumentNullException.ThrowIfNull(topology);
+        ArgumentNullException.ThrowIfNull(store);
+
+        Guid activeScheme = store.TryGetActiveScheme(out Guid active) ? active : Guid.Empty;
+        Guid? effectiveOverlay = activeScheme != Guid.Empty && TryGetEditableOverlayScheme(store, activeScheme, out Guid overlay)
+            ? overlay
+            : null;
+
+        bool isEpoActive = store.IsIntelEpoActive();
+        IntelEpoOverrideService resolvedEpo = epoService ?? new IntelEpoOverrideService();
+        IntelEpoOverrideStatus epoStatus = resolvedEpo.GetStatus();
+        var oemRefs = resolvedEpo.ReadOemEpoReferences(out string? detectedCpuId, out string? matchedCpuId, cpuIdOverride);
+
+        oemRefs.TryGetValue(topology.IsHybrid ? "FrequencyCapCore" : "FrequencyCapAtom", out var pFreqRef);
+        oemRefs.TryGetValue("FrequencyCapAtom", out var eFreqRef);
+        oemRefs.TryGetValue(topology.IsHybrid ? "EnergyPerfPreferenceCore" : "EnergyPerfPreferenceAtom", out var pEppRef);
+        oemRefs.TryGetValue("EnergyPerfPreferenceAtom", out var eEppRef);
+
+        if (!topology.IsHybrid)
+        {
+            pFreqRef ??= oemRefs.GetValueOrDefault("FrequencyCapCore");
+            pEppRef ??= oemRefs.GetValueOrDefault("EnergyPerfPreferenceCore");
+        }
+
+        return new ProcessorPolicyBaselineInfo(
+            ActiveScheme: activeScheme,
+            EffectiveOverlay: effectiveOverlay,
+            IsIntelEpoActive: isEpoActive,
+            IntelEpoOverrideStatus: epoStatus,
+            DetectedCpuId: detectedCpuId,
+            MatchedEpoCpuIdSegment: matchedCpuId,
+            PCoreMaxFrequencyMhz: ReadControlBaseline(
+                topology.IsHybrid ? MaxFrequencyClass1 : MaxFrequency,
+                isSupported: true,
+                isZeroUnlimited: true,
+                pFreqRef),
+            ECoreMaxFrequencyMhz: ReadControlBaseline(
+                MaxFrequency,
+                isSupported: topology.IsHybrid,
+                isZeroUnlimited: true,
+                topology.IsHybrid ? eFreqRef : null),
+            PCoreEpp: ReadControlBaseline(
+                topology.IsHybrid ? EppClass1 : Epp,
+                isSupported: true,
+                isZeroUnlimited: false,
+                pEppRef),
+            ECoreEpp: ReadControlBaseline(
+                Epp,
+                isSupported: topology.IsHybrid,
+                isZeroUnlimited: false,
+                topology.IsHybrid ? eEppRef : null),
+            BoostMode: ReadControlBaseline(
+                BoostMode,
+                isSupported: true,
+                isZeroUnlimited: false,
+                oemEpoRef: null),
+            SchedulingPolicy: ReadControlBaseline(
+                Scheduling,
+                isSupported: topology.IsHybrid,
+                isZeroUnlimited: false,
+                oemEpoRef: null));
+
+        ProcessorPolicyControlBaseline ReadControlBaseline(
+            Guid settingGuid,
+            bool isSupported,
+            bool isZeroUnlimited,
+            IntelEpoControlReference? oemEpoRef)
+        {
+            if (!isSupported || activeScheme == Guid.Empty)
+            {
+                return new ProcessorPolicyControlBaseline(
+                    SettingGuid: settingGuid,
+                    IsSupportedOnTopology: isSupported,
+                    IsZeroUnlimited: isZeroUnlimited,
+                    IsOwnedByPreySense: false,
+                    EffectiveAc: null,
+                    EffectiveDc: null,
+                    WindowsBaselineAc: null,
+                    WindowsBaselineDc: null,
+                    BaselineSource: ProcessorPolicyBaselineSource.Unknown,
+                    OemEpoReference: oemEpoRef);
+            }
+
+            bool hasActive = store.TryReadAcDc(activeScheme, settingGuid, out uint activeAc, out uint activeDc);
+            uint ovAc = 0, ovDc = 0;
+            bool hasOverlay = effectiveOverlay is Guid ov && store.TryReadAcDc(ov, settingGuid, out ovAc, out ovDc);
+
+            uint? effectiveAc = hasOverlay ? ovAc : hasActive ? activeAc : null;
+            uint? effectiveDc = hasOverlay ? ovDc : hasActive ? activeDc : null;
+
+            ProcessorPolicySnapshot.OwnedValue? ownedAc = null;
+            ProcessorPolicySnapshot.OwnedValue? ownedDc = null;
+            if (snapshot is not null)
+            {
+                if (hasOverlay && effectiveOverlay is Guid ovScheme &&
+                    snapshot.Entries.TryGetValue((ovScheme, settingGuid), out var ovEntry))
+                {
+                    ownedAc = ovEntry.Ac?.Match(ovAc);
+                    ownedDc = ovEntry.Dc?.Match(ovDc);
+                }
+                else if (hasActive &&
+                         snapshot.Entries.TryGetValue((activeScheme, settingGuid), out var actEntry))
+                {
+                    ownedAc = actEntry.Ac?.Match(activeAc);
+                    ownedDc = actEntry.Dc?.Match(activeDc);
+                }
+            }
+
+            bool isOwned = ownedAc.HasValue || ownedDc.HasValue;
+            uint? baselineAc = isOwned ? (ownedAc?.Original ?? effectiveAc) : effectiveAc;
+            uint? baselineDc = isOwned ? (ownedDc?.Original ?? effectiveDc) : effectiveDc;
+
+            ProcessorPolicyBaselineSource source;
+            if (isOwned)
+            {
+                source = ProcessorPolicyBaselineSource.PreySenseSnapshot;
+            }
+            else if (oemEpoRef is not null && isEpoActive && !hasOverlay)
+            {
+                source = oemEpoRef.IsDynamic
+                    ? ProcessorPolicyBaselineSource.IntelEpoDynamic
+                    : ProcessorPolicyBaselineSource.IntelEpoStatic;
+            }
+            else if (hasOverlay)
+            {
+                source = ProcessorPolicyBaselineSource.WindowsOverlay;
+            }
+            else if (hasActive)
+            {
+                source = ProcessorPolicyBaselineSource.WindowsScheme;
+            }
+            else
+            {
+                source = ProcessorPolicyBaselineSource.Unknown;
+            }
+
+            return new ProcessorPolicyControlBaseline(
+                SettingGuid: settingGuid,
+                IsSupportedOnTopology: isSupported,
+                IsZeroUnlimited: isZeroUnlimited,
+                IsOwnedByPreySense: isOwned,
+                EffectiveAc: effectiveAc,
+                EffectiveDc: effectiveDc,
+                WindowsBaselineAc: baselineAc,
+                WindowsBaselineDc: baselineDc,
+                BaselineSource: source,
+                OemEpoReference: oemEpoRef);
+        }
+    }
+
+    private static bool TryGetEditableOverlayScheme(IPowerSchemeStore store, Guid activeScheme, out Guid overlay)
+    {
+        if (store.TryGetEffectiveOverlayScheme(out overlay)
+            && overlay != activeScheme
+            && IsKnownEditableOverlay(overlay))
+        {
+            return true;
+        }
+
+        overlay = Guid.Empty;
+        return false;
+    }
+
+    private static bool IsKnownEditableOverlay(Guid scheme) =>
+        scheme == AcerWmi.WindowsPowerOverlayEfficiency || scheme == AcerWmi.WindowsPowerOverlayPerformance;
+
     private sealed class Operation(IPowerSchemeStore store, ProcessorPolicySnapshot state)
     {
         private readonly List<string> _warnings = [];
-        private readonly Dictionary<(Guid Scheme, Guid Setting), uint> _appliedTargets = [];
+        private readonly Dictionary<(Guid Scheme, Guid Setting), (uint Ac, uint Dc)> _expectedPostRefreshTargets = [];
         private bool _success = true;
         private bool _readbackVerified = true;
         private bool _observedPolicyOverride;
@@ -460,7 +672,7 @@ public static class WindowsProcessorPolicy
 
             var actual = WriteAndRead(key, (ac, dc), (requested, requested), out bool wrote);
             if (!optional)
-                _appliedTargets[key] = requested;
+                _expectedPostRefreshTargets[key] = (requested, requested);
             Save(key,
                 CaptureApplied(ownedAc, ac, requested, actual?.Ac, wrote),
                 CaptureApplied(ownedDc, dc, requested, actual?.Dc, wrote));
@@ -482,7 +694,10 @@ public static class WindowsProcessorPolicy
                 var ownedDc = previous.Dc?.Match(dc);
                 if (ownedAc is not null || ownedDc is not null)
                 {
-                    var actual = WriteAndRead(key, (ac, dc), (ownedAc?.Original ?? ac, ownedDc?.Original ?? dc), out _);
+                    var target = (Ac: ownedAc?.Original ?? ac, Dc: ownedDc?.Original ?? dc);
+                    var actual = WriteAndRead(key, (ac, dc), target, out _);
+                    if (!IsKnownEditableOverlay(key.Scheme))
+                        _expectedPostRefreshTargets[key] = target;
                     if (actual is { } readback)
                     {
                         ownedAc = ownedAc?.Match(readback.Ac);
@@ -535,15 +750,18 @@ public static class WindowsProcessorPolicy
 
         private void VerifyPostRefreshTargets()
         {
-            foreach (var (key, expected) in _appliedTargets)
+            foreach (var (key, expected) in _expectedPostRefreshTargets)
             {
                 if (!store.TryReadAcDc(key.Scheme, key.Setting, out uint ac, out uint dc))
+                {
+                    ReportReadFailure($"Could not verify Windows processor setting {key.Setting} after scheme refresh.");
                     continue;
-                if (ac == expected && dc == expected)
+                }
+                if ((ac, dc) == expected)
                     continue;
 
                 _observedPolicyOverride = true;
-                ReportReadFailure($"Windows processor setting {key.Setting} changed to AC={ac}/DC={dc} after scheme refresh (expected {expected}).");
+                ReportReadFailure($"Windows processor setting {key.Setting} changed to AC={ac}/DC={dc} after scheme refresh (expected AC={expected.Ac}/DC={expected.Dc}).");
                 if (state.Entries.TryGetValue(key, out var entry))
                     Save(key, entry.Ac?.Match(ac), entry.Dc?.Match(dc));
             }

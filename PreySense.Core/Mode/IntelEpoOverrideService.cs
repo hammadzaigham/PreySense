@@ -1,5 +1,8 @@
+using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.ServiceProcess;
+using Microsoft.Win32;
 using PreySense.Core.Configuration;
 
 namespace PreySense.Mode;
@@ -30,11 +33,17 @@ public sealed class WindowsIntelDttServiceController : IIntelDttServiceControlle
 {
     private static readonly string[] ServiceNames = ["dptftcs", "ipfsvc"];
     private static readonly string[] StartOrder = ["ipfsvc", "dptftcs"];
+    private const uint CmGetIdListFilterService = 0x00000002;
+    private const uint CmGetIdListFilterPresent = 0x00000100;
+    private const int CrSuccess = 0;
 
     public bool IsAnyServiceInstalled()
     {
         if (!OperatingSystem.IsWindows())
             return false;
+
+        if (FindIntelDttUmdfDeviceIds().Count > 0)
+            return true;
 
         foreach (string name in ServiceNames)
         {
@@ -91,6 +100,14 @@ public sealed class WindowsIntelDttServiceController : IIntelDttServiceControlle
                 sc.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(15));
             }
 
+            // Dptf.dll and DptfPolicyEnergyPerformanceOptimizer.dll run inside WUDFHost.exe
+            // under the DTTEXTCOMPONENT UMDF PnP device (WUDFRd), not inside dptftcs/ipfsvc.
+            foreach (string deviceId in FindIntelDttUmdfDeviceIds())
+            {
+                if (!RestartPnpDevice(deviceId, out error))
+                    return false;
+            }
+
             error = null;
             return true;
         }
@@ -100,6 +117,83 @@ public sealed class WindowsIntelDttServiceController : IIntelDttServiceControlle
             return false;
         }
     }
+
+    internal static IReadOnlyList<string> FindIntelDttUmdfDeviceIds()
+    {
+        if (!OperatingSystem.IsWindows())
+            return [];
+
+        if (CM_Get_Device_ID_List_SizeW(out uint len, "WUDFRd", CmGetIdListFilterService | CmGetIdListFilterPresent) != CrSuccess || len <= 1)
+            return [];
+
+        char[] buffer = new char[len];
+        if (CM_Get_Device_ID_ListW("WUDFRd", buffer, len, CmGetIdListFilterService | CmGetIdListFilterPresent) != CrSuccess)
+            return [];
+
+        var matches = new List<string>();
+        int start = 0;
+        for (int i = 0; i < buffer.Length; i++)
+        {
+            if (buffer[i] != '\0')
+                continue;
+            if (i == start)
+                break;
+
+            string id = new(buffer, start, i - start);
+            if (id.Contains("DTTEXTCOMPONENT", StringComparison.OrdinalIgnoreCase))
+                matches.Add(id);
+            start = i + 1;
+        }
+
+        return matches;
+    }
+
+    private static bool RestartPnpDevice(string deviceId, out string? error)
+    {
+        string pnpUtilPath = Path.Combine(Environment.SystemDirectory, "pnputil.exe");
+        var psi = new ProcessStartInfo
+        {
+            FileName = pnpUtilPath,
+            ArgumentList = { "/restart-device", deviceId },
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true
+        };
+
+        using var process = Process.Start(psi);
+        if (process is null)
+        {
+            error = $"Could not start pnputil.exe to restart Intel DTT device '{deviceId}'.";
+            return false;
+        }
+
+        if (!process.WaitForExit(20000))
+        {
+            try { process.Kill(entireProcessTree: true); } catch { }
+            error = $"Timed out restarting Intel DTT device '{deviceId}'.";
+            return false;
+        }
+
+        if (process.ExitCode != 0)
+        {
+            string details = process.StandardError.ReadToEnd().Trim();
+            if (string.IsNullOrEmpty(details))
+                details = process.StandardOutput.ReadToEnd().Trim();
+            error = $"pnputil /restart-device exited with code {process.ExitCode} for '{deviceId}'" +
+                    (string.IsNullOrEmpty(details) ? "." : $": {details}");
+            return false;
+        }
+
+        error = null;
+        return true;
+    }
+
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    private static extern int CM_Get_Device_ID_List_SizeW(out uint pulLen, string pszFilter, uint ulFlags);
+
+    [DllImport("cfgmgr32.dll", CharSet = CharSet.Unicode)]
+    private static extern int CM_Get_Device_ID_ListW(string pszFilter, [Out] char[] buffer, uint bufferLen, uint ulFlags);
 }
 
 /// <summary>
@@ -147,6 +241,13 @@ public sealed class IntelEpoOverrideService
         if (!Directory.Exists(_driverStoreRoot))
             return null;
 
+        if (OperatingSystem.IsWindows() &&
+            string.Equals(_driverStoreRoot, DefaultDriverStoreRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            if (TryFindActiveServiceEpoConfig() is { } activePath)
+                return activePath;
+        }
+
         string? bestPath = null;
         DateTime bestTime = DateTime.MinValue;
 
@@ -165,6 +266,70 @@ public sealed class IntelEpoOverrideService
         }
 
         return bestPath;
+    }
+
+    public IReadOnlyDictionary<string, IntelEpoControlReference> ReadOemEpoReferences(
+        out string? detectedCpuId,
+        out string? matchedCpuId,
+        string? cpuIdOverride = null)
+    {
+        detectedCpuId = !string.IsNullOrWhiteSpace(cpuIdOverride)
+            ? cpuIdOverride.Trim()
+            : IntelDttConfigCodec.GetCurrentPlatformCpuId();
+        matchedCpuId = null;
+
+        byte[]? oemBytes = null;
+        IntelEpoOverrideState? state = _loadState();
+        if (state is { HadPreExistingExternalOverride: true } &&
+            !string.IsNullOrEmpty(state.PreExistingExternalOverrideBase64))
+        {
+            try { oemBytes = Convert.FromBase64String(state.PreExistingExternalOverrideBase64); }
+            catch { oemBytes = null; }
+        }
+
+        if (oemBytes is null)
+        {
+            string? driverStorePath = FindInstalledDriverStoreEpoConfig();
+            if (driverStorePath is not null && File.Exists(driverStorePath))
+            {
+                try { oemBytes = File.ReadAllBytes(driverStorePath); }
+                catch { oemBytes = null; }
+            }
+        }
+
+        if (oemBytes is not null &&
+            IntelDttConfigCodec.TryReadOemEpoReferences(oemBytes, detectedCpuId, out matchedCpuId, out var refs))
+        {
+            return refs;
+        }
+
+        return new Dictionary<string, IntelEpoControlReference>(StringComparer.Ordinal);
+    }
+
+    private string? TryFindActiveServiceEpoConfig()
+    {
+        if (!OperatingSystem.IsWindows())
+            return null;
+
+        try
+        {
+            using var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\dptftcs");
+            string? imagePath = key?.GetValue("ImagePath") as string;
+            if (string.IsNullOrWhiteSpace(imagePath))
+                return null;
+
+            string expanded = Environment.ExpandEnvironmentVariables(imagePath).Trim().Trim('"');
+            string? dir = Path.GetDirectoryName(expanded);
+            if (string.IsNullOrEmpty(dir))
+                return null;
+
+            string candidate = Path.Combine(dir, "configuration", "epo.config");
+            return File.Exists(candidate) ? candidate : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public IntelEpoOverrideStatus GetStatus()

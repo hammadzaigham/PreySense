@@ -488,7 +488,6 @@ public class ProcessorPolicyPowerSourceTests
                 Enabled = true,
                 ApplyCpuLimits = false,
                 ApplyGpuLimits = false,
-                ApplyCpuBoost = false,
                 ApplyFanOverride = false
             };
 

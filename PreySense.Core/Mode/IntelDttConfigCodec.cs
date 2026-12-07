@@ -1,9 +1,23 @@
 using System.Buffers.Binary;
+using System.Runtime.Intrinsics.X86;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace PreySense.Mode;
+
+public sealed record IntelEpoControlReference(
+    string SettingName,
+    bool IsDynamic,
+    int? AcValue,
+    int? DcValue,
+    int? AcMin,
+    int? AcMax,
+    int? DcMin,
+    int? DcMax,
+    IReadOnlyList<int> AcDistinctValues,
+    IReadOnlyList<int> DcDistinctValues,
+    bool ContainsUnlimited);
 
 /// <summary>
 /// Decodes, validates, and modifies Intel DTT/EPO <c>.config</c> containers
@@ -242,6 +256,222 @@ public static class IntelDttConfigCodec
             error = ex.Message;
             return false;
         }
+    }
+
+    public static string? GetCurrentPlatformCpuId()
+    {
+        if (!X86Base.IsSupported)
+            return null;
+
+        int eax = X86Base.CpuId(1, 0).Eax;
+        uint modelId = ((uint)eax >> 4) & 0x0FFFFFFFu;
+        return modelId == 0 ? null : $"0x{modelId:X}";
+    }
+
+    public static bool TryReadOemEpoReferences(
+        ReadOnlySpan<byte> rawEpoBytes,
+        string? targetCpuId,
+        out string? matchedCpuId,
+        out IReadOnlyDictionary<string, IntelEpoControlReference> references)
+    {
+        matchedCpuId = null;
+        references = new Dictionary<string, IntelEpoControlReference>(StringComparer.Ordinal);
+        if (rawEpoBytes.IsEmpty || string.IsNullOrWhiteSpace(targetCpuId))
+            return false;
+
+        IReadOnlyList<string> segments;
+        try
+        {
+            segments = DecodeSegments(rawEpoBytes);
+        }
+        catch
+        {
+            return false;
+        }
+
+        string normalizedCpuId = targetCpuId.Trim();
+        var cpuIdFilter = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { normalizedCpuId };
+
+        foreach (string segText in segments)
+        {
+            JsonNode? root;
+            try { root = JsonNode.Parse(segText); }
+            catch { continue; }
+
+            if (root is null || !MatchesTargetCpuIds(root, cpuIdFilter))
+                continue;
+
+            matchedCpuId = FindMatchingCpuIdString(root, normalizedCpuId) ?? normalizedCpuId;
+            if (root["Configuration"]?["PPMSettings"] is not JsonObject ppm)
+                return false;
+
+            string? acPkg = ResolveBalancedDefaultPackageName(root["Configuration"], "AC");
+            string? dcPkg = ResolveBalancedDefaultPackageName(root["Configuration"], "DC");
+
+            var acPackages = CollectPackageValues(ppm["AC"] as JsonArray);
+            var dcPackages = CollectPackageValues(ppm["DC"] as JsonArray);
+
+            var result = new Dictionary<string, IntelEpoControlReference>(StringComparer.Ordinal);
+            foreach (string key in ConflictingEpoProcessorSettings)
+            {
+                bool isFreq = key.StartsWith("FrequencyCap", StringComparison.Ordinal);
+                var acStats = SummarizeSource(acPackages, acPkg, key, isFreq);
+                var dcStats = SummarizeSource(dcPackages, dcPkg, key, isFreq);
+                if (acStats.Distinct.Count == 0 && dcStats.Distinct.Count == 0)
+                    continue;
+
+                bool isDynamic = acStats.Distinct.Count > 1 || dcStats.Distinct.Count > 1;
+                result[key] = new IntelEpoControlReference(
+                    SettingName: key,
+                    IsDynamic: isDynamic,
+                    AcValue: acStats.Representative,
+                    DcValue: dcStats.Representative,
+                    AcMin: acStats.Min,
+                    AcMax: acStats.Max,
+                    DcMin: dcStats.Min,
+                    DcMax: dcStats.Max,
+                    AcDistinctValues: acStats.Distinct,
+                    DcDistinctValues: dcStats.Distinct,
+                    ContainsUnlimited: isFreq && (acStats.ContainsZero || dcStats.ContainsZero));
+            }
+
+            references = result;
+            return result.Count > 0;
+        }
+
+        return false;
+    }
+
+    private static string? FindMatchingCpuIdString(JsonNode root, string targetCpuId)
+    {
+        if (root["ApplicableEnvironment"]?["PlatformCpuIds"] is not JsonArray cpuIds)
+            return null;
+
+        foreach (JsonNode? item in cpuIds)
+        {
+            string? val = item?.GetValue<string>();
+            if (!string.IsNullOrWhiteSpace(val) && string.Equals(val, targetCpuId, StringComparison.OrdinalIgnoreCase))
+                return val;
+        }
+
+        return null;
+    }
+
+    private static string? ResolveBalancedDefaultPackageName(JsonNode? config, string powerSource)
+    {
+        if (config is null)
+            return null;
+
+        int? defaultGear = null;
+        if (config["Tables"] is JsonArray tables)
+        {
+            foreach (JsonNode? table in tables)
+            {
+                if (!string.Equals(table?["Name"]?.GetValue<string>(), "EPOT", StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (table?["Rows"] is not JsonArray rows)
+                    continue;
+
+                foreach (JsonNode? row in rows)
+                {
+                    string? src = row?["PowerSource"]?["Value"]?.GetValue<string>();
+                    string? mode = row?["Mode"]?["Value"]?.GetValue<string>();
+                    if (string.Equals(src, powerSource, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(mode, "Balanced", StringComparison.OrdinalIgnoreCase))
+                    {
+                        defaultGear = row?["DefaultGear"]?["Value"]?.GetValue<int>();
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (defaultGear is int gear && gear > 0)
+        {
+            JsonNode? gearNode = config["Gears"]?[powerSource]?["Balanced"]?[gear.ToString()];
+            string? pkg = gearNode?["BurPPM"]?.GetValue<string>() ?? gearNode?["SusPPM"]?.GetValue<string>();
+            if (!string.IsNullOrWhiteSpace(pkg))
+                return pkg;
+        }
+
+        return null;
+    }
+
+    private static List<(string PackageName, JsonObject Body)> CollectPackageValues(JsonArray? packages)
+    {
+        var list = new List<(string, JsonObject)>();
+        if (packages is null)
+            return list;
+
+        foreach (JsonNode? pkgEntry in packages)
+        {
+            if (pkgEntry is not JsonObject pkgObj)
+                continue;
+
+            foreach (var kv in pkgObj)
+            {
+                if (kv.Value is JsonObject body)
+                    list.Add((kv.Key, body));
+            }
+        }
+
+        return list;
+    }
+
+    private static (int? Representative, int? Min, int? Max, IReadOnlyList<int> Distinct, bool ContainsZero) SummarizeSource(
+        List<(string PackageName, JsonObject Body)> packages,
+        string? representativePkg,
+        string settingKey,
+        bool isFreq)
+    {
+        var distinct = new SortedSet<int>();
+        int? representative = null;
+        int? first = null;
+
+        foreach (var (pkgName, body) in packages)
+        {
+            if (body[settingKey] is not JsonValue val || !val.TryGetValue<int>(out int num))
+                continue;
+
+            first ??= num;
+            if (!string.IsNullOrEmpty(representativePkg)
+                && string.Equals(pkgName, representativePkg, StringComparison.OrdinalIgnoreCase))
+            {
+                representative = num;
+            }
+            distinct.Add(num);
+        }
+
+        representative ??= first;
+        if (distinct.Count == 0)
+            return (null, null, null, Array.Empty<int>(), false);
+
+        bool containsZero = distinct.Contains(0);
+        int[] ordered = distinct.ToArray();
+        int? min;
+        int? max;
+        if (isFreq)
+        {
+            int[] nonZero = ordered.Where(v => v > 0).ToArray();
+            if (nonZero.Length > 0)
+            {
+                min = nonZero[0];
+                max = nonZero[^1];
+            }
+            else
+            {
+                min = 0;
+                max = 0;
+            }
+        }
+        else
+        {
+            min = ordered[0];
+            max = ordered[^1];
+        }
+
+        return (representative, min, max, Array.AsReadOnly(ordered), containsZero);
     }
 
     private static bool MatchesTargetCpuIds(JsonNode root, IReadOnlySet<string>? targetCpuIds)

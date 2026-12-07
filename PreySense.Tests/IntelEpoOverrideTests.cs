@@ -264,4 +264,104 @@ public class IntelEpoOverrideTests
 
         return IntelDttConfigCodec.EncodeSegments([seg0, seg1]);
     }
+
+    [TestMethod]
+    public void TryReadOemEpoReferences_DistinguishesDynamicRangesFromStaticValues_AndUsesBalancedDefaultGear()
+    {
+        string seg0 = """
+        {
+          "CommonConfiguration": {
+            "WindowsOsSettings": {
+              "Settings": [
+                { "Name": "FrequencyCapAtom", "Guid": "75b0ae3f-bce0-45a7-8c89-c9611c25e100", "Subgroup": "Processor" }
+              ]
+            }
+          }
+        }
+        """;
+
+        string seg1 = """
+        {
+          "ApplicableEnvironment": { "PlatformCpuIds": ["0xC066", "0xC06A"] },
+          "Configuration": {
+            "Tables": [
+              {
+                "Name": "EPOT",
+                "Rows": [
+                  { "PowerSource": { "Value": "AC" }, "Mode": { "Value": "Balanced" }, "DefaultGear": { "Value": 2 } },
+                  { "PowerSource": { "Value": "DC" }, "Mode": { "Value": "Balanced" }, "DefaultGear": { "Value": 5 } }
+                ]
+              }
+            ],
+            "Gears": {
+              "AC": { "Balanced": { "2": { "BurPPM": "P2" } } },
+              "DC": { "Balanced": { "5": { "BurPPM": "P7" } } }
+            },
+            "PPMSettings": {
+              "AC": [
+                { "P1": { "FrequencyCapAtom": 0, "FrequencyCapCore": 0, "EnergyPerfPreferenceAtom": 25, "EnergyPerfPreferenceCore": 25 } },
+                { "P2": { "FrequencyCapAtom": 5300, "FrequencyCapCore": 5300, "EnergyPerfPreferenceAtom": 33, "EnergyPerfPreferenceCore": 33 } },
+                { "P4": { "FrequencyCapAtom": 4700, "FrequencyCapCore": 4700, "EnergyPerfPreferenceAtom": 33, "EnergyPerfPreferenceCore": 33 } }
+              ],
+              "DC": [
+                { "P1": { "FrequencyCapAtom": 0, "FrequencyCapCore": 0, "EnergyPerfPreferenceAtom": 33, "EnergyPerfPreferenceCore": 33 } },
+                { "P7": { "FrequencyCapAtom": 3500, "FrequencyCapCore": 3500, "EnergyPerfPreferenceAtom": 52, "EnergyPerfPreferenceCore": 52 } }
+              ]
+            }
+          }
+        }
+        """;
+
+        byte[] epoBytes = IntelDttConfigCodec.EncodeSegments([seg0, seg1]);
+        Assert.IsTrue(IntelDttConfigCodec.TryReadOemEpoReferences(epoBytes, "0xC066", out string? matched, out var refs));
+        Assert.AreEqual("0xC066", matched);
+
+        var freqCore = refs["FrequencyCapCore"];
+        Assert.IsTrue(freqCore.IsDynamic);
+        Assert.IsTrue(freqCore.ContainsUnlimited);
+        Assert.AreEqual(5300, freqCore.AcValue);
+        Assert.AreEqual(3500, freqCore.DcValue);
+        Assert.AreEqual(4700, freqCore.AcMin);
+        Assert.AreEqual(5300, freqCore.AcMax);
+
+        var eppCore = refs["EnergyPerfPreferenceCore"];
+        Assert.IsTrue(eppCore.IsDynamic);
+        Assert.IsFalse(eppCore.ContainsUnlimited);
+        Assert.AreEqual(33, eppCore.AcValue);
+        Assert.AreEqual(52, eppCore.DcValue);
+        Assert.AreEqual(25, eppCore.AcMin);
+        Assert.AreEqual(33, eppCore.AcMax);
+
+        // Static config (single P1 entry across AC and DC with identical values) reports IsDynamic = false.
+        byte[] staticBytes = BuildSyntheticEpoConfig(freqCap: 4800, epp: 30);
+        Assert.IsTrue(IntelDttConfigCodec.TryReadOemEpoReferences(staticBytes, "0xC066", out _, out var staticRefs));
+        Assert.IsFalse(staticRefs["FrequencyCapAtom"].IsDynamic);
+        Assert.AreEqual(4800, staticRefs["FrequencyCapAtom"].AcValue);
+        Assert.IsFalse(staticRefs["EnergyPerfPreferenceAtom"].IsDynamic);
+        Assert.AreEqual(30, staticRefs["EnergyPerfPreferenceAtom"].AcValue);
+    }
+
+    [TestMethod]
+    public void RealDriverStoreEpoConfig_ReadsMatchedPlatformReferences()
+    {
+        var probe = new IntelEpoOverrideService(
+            Path.Combine(Path.GetTempPath(), "unused_epo.config"),
+            IntelEpoOverrideService.DefaultDriverStoreRoot,
+            () => null,
+            _ => { },
+            new FakeIntelDttServiceController());
+
+        string? oemPath = probe.FindInstalledDriverStoreEpoConfig();
+        if (oemPath is null)
+            Assert.Inconclusive("Intel DTT DriverStore epo.config is not installed on this machine.");
+
+        var refs = probe.ReadOemEpoReferences(out string? detected, out string? matched, cpuIdOverride: "0xC066");
+        Assert.AreEqual("0xC066", detected);
+        Assert.AreEqual("0xC066", matched);
+        Assert.IsTrue(refs.ContainsKey("FrequencyCapCore"));
+        Assert.IsTrue(refs["FrequencyCapCore"].IsDynamic);
+        Assert.IsTrue(refs["FrequencyCapCore"].ContainsUnlimited);
+        Assert.AreEqual(5300, refs["FrequencyCapCore"].AcValue);
+        Assert.AreEqual(25, refs["EnergyPerfPreferenceCore"].AcValue);
+    }
 }
