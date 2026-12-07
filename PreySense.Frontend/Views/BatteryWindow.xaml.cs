@@ -217,7 +217,7 @@ public partial class BatteryWindow : Window
             Add(live, "Battery_Runtime", $"{runtime / 3600}:{runtime / 60 % 60:00}");
         if (DataContext is MainViewModel vm && battery?.HasBattery == true)
             Add(electrical, "Battery_Charge_Limit", $"{vm.BatteryLimitPercent}%");
-        if (ec.TemperatureC is double temp) Add(live, "Diag_Label_BatteryTemp", $"{temp:F1} °C");
+        if (ec.TemperatureC is double temp) Add(live, "Diag_Label_BatteryTemp", TemperatureDisplay.Current.Format(temp, 1));
         Add(info, "Battery_Manufacturer", _details?.Manufacturer);
         Add(info, "Battery_Model", _details?.Model);
         Add(info, "Battery_Chemistry", _details?.Chemistry);

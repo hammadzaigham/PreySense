@@ -61,7 +61,7 @@
                             SelectionChanged="FanTab_Changed" AutomationProperties.AutomationId="Fans.FanTabs"/>
 
                         <StackPanel x:Name="CurveEditor">
-                            <controls:WpfFanCurveControl x:Name="Curve" Height="360" ToolTip="{loc:Translate Fan_Curve_Edit_Hint}"/>
+                            <controls:WpfFanCurveControl x:Name="Curve" Height="360"/>
                         </StackPanel>
 
                         <StackPanel x:Name="NativeEcEditor" Visibility="Collapsed">
@@ -128,7 +128,7 @@
                                 <StackPanel Margin="{StaticResource StandardRowMargin}">
                                     <Grid Margin="0,0,0,4">
                                         <TextBlock Text="{loc:Translate Temperature_Hysteresis}" Style="{DynamicResource SettingLabelStyle}" HorizontalAlignment="Left"/>
-                                        <TextBlock x:Name="HysteresisValueText" Text="3°C" Style="{DynamicResource SettingValueStyle}"/>
+                                        <TextBlock x:Name="HysteresisValueText" Text="—" Style="{DynamicResource SettingValueStyle}"/>
                                     </Grid>
                                     <Slider x:Name="HysteresisSlider" Minimum="0" Maximum="5" SmallChange="1" LargeChange="1"
                                             TickFrequency="1" IsSnapToTickEnabled="True" IsMoveToPointEnabled="True"

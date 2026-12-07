@@ -280,6 +280,8 @@ public sealed class HardwareDiagnosticsService
         string telemetryBackend,
         DiagnosticHardwareContext? context)
     {
+        int? verifiedCpu = ec.CpuTemperatureC is > 0 ? ec.CpuTemperatureC : context?.CpuTemperatureC is > 0 ? context.CpuTemperatureC : null;
+        int? verifiedGpu = ec.GpuTemperatureC is > 0 ? ec.GpuTemperatureC : context?.GpuTemperatureC is > 0 ? context.GpuTemperatureC : null;
         var temps = new List<string>(2);
         if (ec.CpuTemperatureC is int ect and > 0) temps.Add($"CPU {ect} °C (EC CTMP)");
         else if (context?.CpuTemperatureC is int ct and > 0) temps.Add($"CPU {ct} °C");
@@ -337,7 +339,11 @@ public sealed class HardwareDiagnosticsService
             NativeFanControlStatus: nativeStatus,
             VerifiedTemperaturesSummary: temps.Count > 0 ? string.Join(" / ", temps) : null,
             TelemetryBackend: telemetryBackend,
-            ConfiguredFanBackend: context?.ConfiguredFanBackend ?? context?.FanControlBackend);
+            ConfiguredFanBackend: context?.ConfiguredFanBackend ?? context?.FanControlBackend)
+        {
+            VerifiedCpuTemperatureC = verifiedCpu,
+            VerifiedGpuTemperatureC = verifiedGpu
+        };
     }
 
     private static BatteryAcDiagnosticsSection BuildBatteryAcSection(

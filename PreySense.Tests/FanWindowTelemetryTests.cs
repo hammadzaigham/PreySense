@@ -59,7 +59,7 @@ public class FanWindowTelemetryTests
             IsValid = true, CpuTemp = 75, GpuTemp = 52, CpuRpm = 0, GpuRpm = 4780,
             CpuFanMaxRpm = 6400, GpuFanMaxRpm = 6400
         });
-        Assert.AreEqual(("75°C", "0 RPM", "52°C", "4780 RPM"), measured);
+        Assert.AreEqual((PreySense.Core.Services.TemperatureDisplay.Current.Format(75), "0 RPM", PreySense.Core.Services.TemperatureDisplay.Current.Format(52), "4780 RPM"), measured);
         Assert.AreEqual(("—", "—", "—", "—"), FanWindowTelemetry.Format(TelemetrySnapshot.Empty));
         Assert.AreEqual(("—", "—", "—", "—"), FanWindowTelemetry.Format(TelemetrySnapshot.Empty with
             { IsValid = true, CpuTemp = 0, GpuTemp = 127, CpuRpm = -1, GpuRpm = null }));

@@ -1,4 +1,5 @@
 using System;
+using PreySense.Core.Services;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
@@ -313,7 +314,7 @@ namespace PreySense.Overlay
 
             string unit = metric switch
             {
-                "Temperature" => "°C",
+                "Temperature" => TemperatureDisplay.Current.Unit,
                 "Power" or "Power Limit" => "W",
                 _ => ""
             };

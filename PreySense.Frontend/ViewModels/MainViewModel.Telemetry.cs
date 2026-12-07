@@ -23,6 +23,10 @@ public partial class MainViewModel
     private int _mainWindowTelemetryRevision;
     private int _latestUiSnapshotRevision;
 
+    // Diagnostics consume the same accepted raw sample, never formatted UI text.
+    internal int? CpuTemperatureC { get; private set; }
+    internal int? GpuTemperatureC { get; private set; }
+
     internal void SetMainWindowTelemetryVisible(bool visible)
     {
         if (_disposed) visible = false;
@@ -33,6 +37,7 @@ public partial class MainViewModel
         else TelemetryCoordinator.SnapshotAvailable -= OnMainWindowTelemetrySnapshot;
         TelemetryCoordinator.SetDemand(TelemetryDemand.MainWindow, visible);
         // Reopening waits for a new shared sample rather than displaying stale readings.
+        CpuTemperatureC = GpuTemperatureC = null;
         CpuTemperatureText = GpuTemperatureText = CpuFanText = GpuFanText =
             BatteryPowerText = BatteryInletText = BatteryStatusSummaryText = BatteryPercentText = "—";
         BatteryPercentValue = 0;
@@ -58,8 +63,10 @@ public partial class MainViewModel
     {
         if (!_mainWindowTelemetryVisible || _disposed) return;
         static string Format(int? value, string unit) => value is >= 0 ? $"{value}{unit}" : "—";
-        CpuTemperatureText = Format(snapshot.IsValid ? snapshot.CpuTemp : null, "°C");
-        GpuTemperatureText = Format(snapshot.IsValid ? snapshot.GpuTemp : null, "°C");
+        CpuTemperatureC = snapshot.IsValid && snapshot.CpuTemp is >= 0 ? snapshot.CpuTemp : null;
+        GpuTemperatureC = snapshot.IsValid && snapshot.GpuTemp is >= 0 ? snapshot.GpuTemp : null;
+        CpuTemperatureText = TemperatureDisplay.Current.FormatReading(CpuTemperatureC);
+        GpuTemperatureText = TemperatureDisplay.Current.FormatReading(GpuTemperatureC);
         CpuFanText = Format(snapshot.IsValid ? snapshot.CpuRpm : null, " RPM");
         GpuFanText = Format(snapshot.IsValid ? snapshot.GpuRpm : null, " RPM");
 

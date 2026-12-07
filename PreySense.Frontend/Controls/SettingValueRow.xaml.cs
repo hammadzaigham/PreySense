@@ -1,4 +1,5 @@
 using System;
+using PreySense.Core.Services;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
@@ -11,6 +12,19 @@ namespace PreySense.Frontend.Controls
         private bool _syncingText;
         private bool _committingFromEnter;
         public bool AllowEmpty { get; set; }
+        private bool _isTemperature;
+
+        // Value, bounds, step and events always use Celsius; only the text box uses the display unit.
+        public bool IsTemperature
+        {
+            get => _isTemperature;
+            set
+            {
+                _isTemperature = value;
+                if (value) Unit = TemperatureDisplay.Current.Unit;
+                SyncTextFromValue();
+            }
+        }
         public string UnavailableText { get; set; } = string.Empty;
 
         public SettingValueRow()
@@ -304,15 +318,23 @@ namespace PreySense.Frontend.Controls
             return value;
         }
 
-        private static bool TryParse(string? text, out double value)
+        private bool TryParse(string? text, out double value)
         {
-            return double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out value)
+            bool parsed = double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out value)
                 || double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+            if (parsed && IsTemperature)
+            {
+                if (!double.IsFinite(value)) return false;
+                // Round to a whole hardware Celsius step before applying the existing bounds.
+                value = Math.Round(TemperatureDisplay.Current.ToCelsius(value), MidpointRounding.AwayFromZero);
+            }
+            return parsed;
         }
 
         private string Format(double value)
         {
             if (AllowEmpty && double.IsNaN(value)) return string.Empty;
+            if (IsTemperature) return TemperatureDisplay.Current.FormatNumber(value);
             int places = Math.Clamp(DecimalPlaces, 0, 6);
             if (places == 0)
             {

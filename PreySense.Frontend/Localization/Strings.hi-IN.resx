@@ -1608,9 +1608,6 @@
   <data name="Fan_Method_NativeEc" xml:space="preserve">
     <value>फ़र्मवेयर</value>
   </data>
-  <data name="Fan_Curve_Edit_Hint" xml:space="preserve">
-    <value>समायोजित करने के लिए बिंदुओं को खींचें। 5°C / 5% पर स्नैप करने के लिए Shift दबाए रखें। जोड़ने के लिए डबल-क्लिक करें, हटाने के लिए राइट-क्लिक करें।</value>
-  </data>
   <data name="Native_Transition_Delay" xml:space="preserve">
     <value>संक्रमण विलंब</value>
   </data>

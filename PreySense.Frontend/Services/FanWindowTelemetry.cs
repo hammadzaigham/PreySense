@@ -26,7 +26,7 @@ internal sealed class FanWindowTelemetry : IDisposable
 
     internal static (string CpuTemperature, string CpuFan, string GpuTemperature, string GpuFan) Format(TelemetrySnapshot snapshot)
     {
-        static string Temperature(int? value) => value is > 0 and <= 125 ? $"{value}°C" : "—";
+        static string Temperature(int? value) => value is > 0 and <= 125 ? TemperatureDisplay.Current.Format(value.Value) : "—";
         static string Rpm(int? value) => value is >= 0 ? $"{value} RPM" : "—";
         return snapshot.IsValid
             ? (Temperature(snapshot.CpuTemp), Rpm(snapshot.CpuRpm), Temperature(snapshot.GpuTemp), Rpm(snapshot.GpuRpm))

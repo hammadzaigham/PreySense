@@ -310,7 +310,7 @@ public partial class FanCurveWindow : Window
             int hyst = Math.Clamp(_profile.HysteresisCelsius, 0, FanCurveProfile.MaxHysteresisCelsius);
             HysteresisSlider.Value = Math.Clamp(hyst, 0, FanCurveProfile.MaxSoftwareHysteresisCelsius);
             if (HysteresisValueText is not null)
-                HysteresisValueText.Text = $"{hyst}°C";
+                HysteresisValueText.Text = TemperatureDisplay.Current.FormatDifference(hyst);
         }
         if (DecreaseDelaySlider is not null)
         {
@@ -722,7 +722,7 @@ public partial class FanCurveWindow : Window
         if (_loading || _applying) return;
         int hyst = Math.Clamp((int)Math.Round(e.NewValue), 0, FanCurveProfile.MaxSoftwareHysteresisCelsius);
         if (HysteresisValueText is not null)
-            HysteresisValueText.Text = $"{hyst}°C";
+            HysteresisValueText.Text = TemperatureDisplay.Current.FormatDifference(hyst);
     }
 
     private void HysteresisSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
