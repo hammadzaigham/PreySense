@@ -214,24 +214,7 @@
                             </Border>
                             <Border x:Name="CpuCard" Style="{StaticResource OriginalSectionPanelStyle}" Margin="{StaticResource StandardSectionMargin}">
                                 <StackPanel>
-                                    <StackPanel x:Name="CpuLimitsSection">
-                                        <controls:SettingSwitchRow x:Name="CpuLimitsSwitch" Title="{loc:Translate CPU_Power_Limits}"
-                                                                   Icon="{StaticResource Lucide.Cpu}"
-                                                                   ToggleButton.Checked="CpuLimitsSwitch_Changed"
-                                                                   ToggleButton.Unchecked="CpuLimitsSwitch_Changed"
-                                                                   InputAutomationId="QuickGaming.CpuLimitsSwitch"/>
-                                        <StackPanel services:Motion.Reveal="True"
-                                                    IsEnabled="{Binding IsChecked, ElementName=CpuLimitsSwitch}"
-                                                    Visibility="{Binding IsChecked, ElementName=CpuLimitsSwitch, Converter={StaticResource BoolToVis}}">
-                                            <controls:CpuPowerLimitSliderRow x:Name="Pl1Row" Title="{loc:Translate Sustained_Long_Power_PL1}"
-                                                                             InputAutomationId="QuickGaming.Pl1"/>
-                                            <controls:CpuPowerLimitSliderRow x:Name="Pl2Row" Title="{loc:Translate Burst_Peak_Power_PL2}"
-                                                                             Margin="0"
-                                                                             InputAutomationId="QuickGaming.Pl2"/>
-                                        </StackPanel>
-                                    </StackPanel>
                                     <StackPanel x:Name="CpuBoostSection">
-                                        <Separator x:Name="CpuBoostSeparator"/>
                                         <controls:SettingSwitchRow x:Name="CpuBoostSwitch" Title="{loc:Translate CPU_Boost_Tuning}"
                                                                    Icon="{StaticResource Lucide.Rocket}"
                                                                    ToggleButton.Checked="CpuBoostSwitch_Changed"
@@ -245,6 +228,23 @@
                                                                          ResetRequested="CpuBoost_ResetRequested"
                                                                          ResetAutomationId="QuickGaming.ResetCpuBoost"
                                                                          InputAutomationId="QuickGaming.DropdownCpuBoost"/>
+                                        </StackPanel>
+                                    </StackPanel>
+                                    <StackPanel x:Name="CpuLimitsSection">
+                                        <Separator x:Name="CpuLimitsSeparator"/>
+                                        <controls:SettingSwitchRow x:Name="CpuLimitsSwitch" Title="{loc:Translate CPU_Power_Limits}"
+                                                                   Icon="{StaticResource Lucide.Cpu}"
+                                                                   ToggleButton.Checked="CpuLimitsSwitch_Changed"
+                                                                   ToggleButton.Unchecked="CpuLimitsSwitch_Changed"
+                                                                   InputAutomationId="QuickGaming.CpuLimitsSwitch"/>
+                                        <StackPanel services:Motion.Reveal="True"
+                                                    IsEnabled="{Binding IsChecked, ElementName=CpuLimitsSwitch}"
+                                                    Visibility="{Binding IsChecked, ElementName=CpuLimitsSwitch, Converter={StaticResource BoolToVis}}">
+                                            <controls:CpuPowerLimitSliderRow x:Name="Pl1Row" Title="{loc:Translate Sustained_Long_Power_PL1}"
+                                                                             InputAutomationId="QuickGaming.Pl1"/>
+                                            <controls:CpuPowerLimitSliderRow x:Name="Pl2Row" Title="{loc:Translate Burst_Peak_Power_PL2}"
+                                                                             Margin="0"
+                                                                             InputAutomationId="QuickGaming.Pl2"/>
                                         </StackPanel>
                                     </StackPanel>
                                     <Separator x:Name="CpuProcessorPolicySeparator"/>

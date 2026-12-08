@@ -605,7 +605,6 @@ public partial class QuickGamingWindow : Window
             CpuLimitsSwitch.IsChecked = state.ApplyCpuLimits;
             Pl1Row.Watts = state.CpuPl1Watts;
             Pl2Row.Watts = state.CpuPl2Watts;
-            CpuBoostSeparator.Visibility = VisibilityFor(canCpuLimits);
 
             var availability = _viewModel.GetGpuPowerLimitAvailability(state.PowerMode, state.GpuPowerLimitWatts.HasValue);
             var range = _viewModel.GetQuickTuningGpuRange();
