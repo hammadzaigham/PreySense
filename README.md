@@ -155,7 +155,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\Collect-HardwareReport.ps1
 4. Review the generated `SUMMARY.md` and diagnostic ZIP for personal information.
 5. Open a [Hardware Support Request](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml), describe exactly what works and what does not, and attach the ZIP.
 
-The default collector is read-only, includes available ACPI binaries (excluding licensing tables), and does not upload your data. It redacts identifiers such as serial numbers, UUIDs, usernames and personal paths. Review reports before sharing.
+The default collector is read-only, includes available ACPI binaries (excluding licensing tables), and does not upload your data. The current standalone Probe (v1.3.3) preserves hardware identifiers and does not automatically redact its report. Review the entire ZIP for serial numbers, UUIDs, usernames, personal paths and other sensitive information before posting; preserve firmware evidence needed for diagnosis.
 
 See the [Hardware Probe user guide](tools/hardware-research/USER-GUIDE.md) for optional measurements, targeted PHN16-71 follow-up captures and official firmware collection. Maintainers can consult the [field-level toolkit reference](tools/hardware-research/README.md).
 
