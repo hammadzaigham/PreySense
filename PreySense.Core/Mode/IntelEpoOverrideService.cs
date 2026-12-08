@@ -357,7 +357,28 @@ public sealed class IntelEpoOverrideService
         }
     }
 
-    public bool IsEpoStackRunning() => _serviceController.IsAnyServiceRunning();
+    internal bool? ReadConfiguredEpoPolicy()
+    {
+        try
+        {
+            string? external = Path.Combine(Path.GetDirectoryName(_driverDataPath)!, "dtt.config");
+            string? oem = FindInstalledDriverStoreEpoConfig();
+            string? source = File.Exists(external) ? external :
+                oem is null ? null : Path.Combine(Path.GetDirectoryName(oem)!, "dtt.config");
+            if (source is null || !File.Exists(source))
+                return null;
+            var segments = IntelDttConfigCodec.DecodeSegments(File.ReadAllBytes(source));
+            return IntelDttConfigCodec.ReadEpoDefaultPolicy(segments, IntelDttConfigCodec.GetCurrentPlatformCpuId());
+        }
+        catch
+        {
+            // An unreadable or unfamiliar policy file is not proof EPO is absent.
+            return null;
+        }
+    }
+
+    public bool IsEpoStackRunning() =>
+        _serviceController.IsAnyServiceRunning() && ReadConfiguredEpoPolicy() != false;
 
     public IntelEpoOverrideStatus GetStatus()
     {
@@ -367,7 +388,8 @@ public sealed class IntelEpoOverrideService
 
         IntelEpoOverrideState? state = _loadState();
         if (state is null || string.IsNullOrEmpty(state.GeneratedOverrideSha256))
-            return _serviceController.IsAnyServiceInstalled() ? IntelEpoOverrideStatus.Inactive : IntelEpoOverrideStatus.NotAvailable;
+            return _serviceController.IsAnyServiceInstalled() && ReadConfiguredEpoPolicy() != false
+                ? IntelEpoOverrideStatus.Inactive : IntelEpoOverrideStatus.NotAvailable;
 
         if (!File.Exists(_driverDataPath))
             return IntelEpoOverrideStatus.ModifiedExternally;
@@ -388,7 +410,7 @@ public sealed class IntelEpoOverrideService
         if (currentStatus == IntelEpoOverrideStatus.NotAvailable)
         {
             return new(false, false, false, currentStatus,
-                "Installed Intel DTT OEM epo.config was not found in DriverStore.");
+                "Intel EPO override is unavailable: no installed EPO policy or OEM epo.config was found.");
         }
 
         if (currentStatus == IntelEpoOverrideStatus.ActiveUpToDate)
