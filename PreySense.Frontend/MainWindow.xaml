@@ -238,18 +238,6 @@
                 </StackPanel>
               </Button>
             </UniformGrid>
-            <Grid Margin="0,6,0,0" Visibility="{Binding ShowGpuModeRefresh, Converter={StaticResource BoolToVis}}">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="Auto"/>
-              </Grid.ColumnDefinitions>
-              <TextBlock Text="{loc:Translate Gpu_Mode_Unknown}" Style="{StaticResource OriginalStatusTextStyle}" TextWrapping="Wrap" VerticalAlignment="Center"/>
-              <Button Grid.Column="1" Content="{loc:Translate Refresh}"
-                      Style="{StaticResource WindowFooterButtonStyle}" Margin="8,0,0,0"
-                      Command="{Binding RefreshGpuModeSelectionCommand}"
-                      ToolTip="{loc:Translate Gpu_Mode_Refresh_Tooltip}"
-                      AutomationProperties.AutomationId="Dashboard.RefreshGpuMode"/>
-            </Grid>
           </StackPanel>
         </Border>
         <Border x:Name="DashboardDisplaySection" Style="{StaticResource OriginalSectionPanelStyle}" Margin="{DynamicResource MainSectionMargin}">

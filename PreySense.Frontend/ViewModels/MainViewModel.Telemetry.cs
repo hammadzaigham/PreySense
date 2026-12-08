@@ -97,6 +97,7 @@ public partial class MainViewModel
         BatteryPercentText = battery.PercentText;
         BatteryPercentValue = battery.PercentValue;
         BatteryPowerState = battery.State;
+        RetryGpuDiscoveryFromTelemetry(snapshot);
     }
 
     internal Func<EcPowerInletTelemetry?>? PowerInletReader { get; set; }

@@ -1913,6 +1913,4 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Mise à jour d’Intel EPO…</value>
   </data>
-  <data name="Gpu_Mode_Unknown" xml:space="preserve"><value>Mode GPU actuel indisponible</value></data>
-  <data name="Gpu_Mode_Refresh_Tooltip" xml:space="preserve"><value>Actualiser le mode GPU sélectionné. Cette lecture peut réveiller brièvement le GPU dédié.</value></data>
 </root>

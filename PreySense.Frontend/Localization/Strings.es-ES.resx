@@ -1913,6 +1913,4 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
   <data name="Temperature_Unit" xml:space="preserve">
     <value>Unidad de temperatura</value>
   </data>
-  <data name="Gpu_Mode_Unknown" xml:space="preserve"><value>Modo de GPU actual no disponible</value></data>
-  <data name="Gpu_Mode_Refresh_Tooltip" xml:space="preserve"><value>Actualizar el modo de GPU seleccionado. Esta consulta puede activar brevemente la GPU dedicada.</value></data>
 </root>

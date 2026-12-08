@@ -44,7 +44,7 @@ public class GpuCapabilityDetectionTests
     }
 
     [TestMethod]
-    public async Task PassiveGpuModeDiscoveryDoesNotWakeAndExplicitRefreshRecoversSelection()
+    public async Task PassiveGpuModeDiscoveryRecoversWhenGpuNaturallyWakes()
     {
         var hw = new CapabilityProbeHardware(
             biosMuxMode: 1, isDdsAvailable: true,
@@ -55,13 +55,12 @@ public class GpuCapabilityDetectionTests
         await vm.RefreshGpuCapabilitiesAsync(passive: true);
         Assert.AreEqual(0, hw.DdsAvailabilityReads);
         Assert.AreEqual(0, hw.DdsStatusReads);
-        Assert.IsTrue(vm.ShowGpuModeRefresh);
         Assert.IsFalse(vm.IsGpuAutoActive);
         Assert.IsFalse(vm.IsGpuOptimusActive);
 
-        await vm.RefreshGpuCapabilitiesAsync();
+        hw.GpuAwake = true;
+        await vm.RefreshGpuCapabilitiesAsync(passive: true);
         Assert.IsTrue(vm.IsGpuOptimusActive);
-        Assert.IsFalse(vm.ShowGpuModeRefresh);
         Assert.AreEqual(1, hw.DdsStatusReads);
         Assert.AreEqual(0, hw.DdsWrites);
     }

@@ -118,9 +118,6 @@ namespace PreySense.Frontend.ViewModels
             ddsInitializationMayRecover: Volatile.Read(ref _ddsInitializationMayRecover));
 
         public bool IsGpuDetectionPending => _isGpuDetectionPending;
-        public bool ShowGpuModeRefresh => !_isGpuDetectionPending &&
-            ActiveGpuMuxMode < 0 && !IsBiosDiscreteGpuActive && !IsGpuIgpuOnlyActive &&
-            Volatile.Read(ref _nvidiaAdapterPresent);
         public bool? IsDdsHardwareSupported => GpuCapabilities.IsDdsSupported;
         public bool? IsBiosMuxHardwareSupported => GpuCapabilities.IsBiosMuxSupported;
         public bool IsGpuIgpuOnlyActive => NvidiaDisplayDisabled == true;
@@ -224,15 +221,32 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
+        private long _nextPassiveGpuDiscoveryTick;
+
         internal void RetryGpuDiscoveryIfUnknown()
         {
-            if (ActiveGpuMuxMode < 0 && !IsBiosDiscreteGpuActive && !IsGpuIgpuOnlyActive &&
-                Volatile.Read(ref _nvidiaAdapterPresent) && !IsDdsUnsupported(_lastDdsStatus))
-                _ = RefreshGpuCapabilitiesAsync(passive: true);
+            if (_disposed || _isGpuDetectionPending || ActiveGpuMuxMode >= 0 ||
+                IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive ||
+                !Volatile.Read(ref _nvidiaAdapterPresent) || IsDdsUnsupported(_lastDdsStatus) ||
+                Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
+                Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0)
+                return;
+
+            long now = Environment.TickCount64;
+            if (now < _nextPassiveGpuDiscoveryTick) return;
+            _nextPassiveGpuDiscoveryTick = now + 10_000;
+            _ = RefreshGpuCapabilitiesAsync(passive: true);
         }
 
-        [RelayCommand]
-        private Task RefreshGpuModeSelectionAsync() => RefreshGpuCapabilitiesAsync();
+        // The visible dashboard already receives GPU telemetry. Retry only when that
+        // snapshot suggests D0, and still require a fresh passive power check before DDS.
+        internal void RetryGpuDiscoveryFromTelemetry(PreySense.Core.Services.TelemetrySnapshot snapshot)
+        {
+            if (snapshot.IsValid && (snapshot.GpuInUse ||
+                snapshot.GpuSensorSupply is GpuSensorSupply.Measured or
+                    GpuSensorSupply.IdleSuppressed or GpuSensorSupply.ActiveMissingTemperature))
+                RetryGpuDiscoveryIfUnknown();
+        }
 
         public async Task RefreshGpuCapabilitiesAsync(bool passive = false)
         {
@@ -344,7 +358,6 @@ namespace PreySense.Frontend.ViewModels
         {
             OnPropertyChanged(nameof(GpuCapabilities));
             OnPropertyChanged(nameof(IsGpuDetectionPending));
-            OnPropertyChanged(nameof(ShowGpuModeRefresh));
             OnPropertyChanged(nameof(IsDdsHardwareSupported));
             OnPropertyChanged(nameof(IsBiosMuxHardwareSupported));
             OnPropertyChanged(nameof(ShowAutoTile));

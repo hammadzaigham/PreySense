@@ -1913,6 +1913,4 @@
   <data name="Temperature_Unit" xml:space="preserve">
     <value>温度单位</value>
   </data>
-  <data name="Gpu_Mode_Unknown" xml:space="preserve"><value>当前 GPU 模式不可用</value></data>
-  <data name="Gpu_Mode_Refresh_Tooltip" xml:space="preserve"><value>刷新已选 GPU 模式。此操作可能短暂唤醒独立显卡。</value></data>
 </root>
