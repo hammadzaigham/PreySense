@@ -1888,7 +1888,7 @@
     <value>不受限制</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO 当前正在运行。请先应用 Intel EPO 覆盖，然后再更改 CPU 频率。</value>
+    <value>Intel Dynamic Tuning EPO 当前正在运行。请在调优设置中应用 Intel EPO 覆盖。</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO 或 Windows 覆盖了请求的交流频率限制；直流设置仍然有效。</value>

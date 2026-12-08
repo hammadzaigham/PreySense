@@ -1891,7 +1891,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Illimité</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO est actuellement en cours d’exécution. Appliquez d’abord la dérogation Intel EPO pour autoriser les modifications de fréquence du processeur.</value>
+    <value>Intel Dynamic Tuning EPO est actuellement en cours d’exécution. Appliquez la dérogation Intel EPO dans les paramètres de réglage.</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO ou Windows a remplacé la limite de fréquence secteur demandée ; les paramètres batterie restent actifs.</value>
