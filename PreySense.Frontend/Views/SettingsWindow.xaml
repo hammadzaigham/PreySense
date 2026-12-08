@@ -64,8 +64,7 @@
                                                 VerticalAlignment="Center" Margin="0,0,8,0">
                                         <Border Background="{DynamicResource AccentBrush}" CornerRadius="3" Width="22" Height="22"
                                                 BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" Margin="0,0,6,0"/>
-                                        <TextBox x:Name="AccentHexInput" Width="85" Height="30" MaxLength="7"
-                                                 Style="{StaticResource HexTextBoxStyle}" Padding="8,0"
+                                        <TextBox x:Name="AccentHexInput" Width="96" Height="30" MaxLength="7"
                                                  HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                                  AutomationProperties.AutomationId="Settings.AccentHex"
                                                  AutomationProperties.Name="{loc:Translate Accent_Color}"
