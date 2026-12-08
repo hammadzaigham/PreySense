@@ -718,7 +718,7 @@ public class GameProcessorPolicyTests
     }
 
     [TestMethod]
-    public void Config_PreservesFrequencyFields_AndIgnoresRetiredGameBoostFields()
+    public void Config_PreservesFrequencyAndGameBoostFields()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), $"preysense-legacy-mig-{Guid.NewGuid():N}");
         Directory.CreateDirectory(tempDir);
@@ -756,12 +756,14 @@ public class GameProcessorPolicyTests
             var cfg = store.GetCurrent();
             Assert.AreEqual(4800, cfg.Tuning.Turbo.CpuPCoreMaxFrequencyMhz);
             Assert.AreEqual(4400, cfg.Games.Profiles.Single().CpuPCoreMaxFrequencyMhz);
+            Assert.IsTrue(cfg.Games.Profiles.Single().ApplyCpuBoost);
+            Assert.AreEqual(2, cfg.Games.Profiles.Single().CpuBoostMode);
 
             string savedJson = File.ReadAllText(configPath);
             using var document = System.Text.Json.JsonDocument.Parse(savedJson);
             var profile = document.RootElement.GetProperty("Games").GetProperty("Profiles")[0];
-            Assert.IsFalse(profile.TryGetProperty("ApplyCpuBoost", out _));
-            Assert.IsFalse(profile.TryGetProperty("CpuBoostMode", out _));
+            Assert.IsTrue(profile.GetProperty("ApplyCpuBoost").GetBoolean());
+            Assert.AreEqual(2, profile.GetProperty("CpuBoostMode").GetInt32());
         }
         finally
         {
@@ -810,8 +812,8 @@ public class GameProcessorPolicyTests
             var window = new GameConfigWindow(vm, profile) { ShowActivated = false, ShowInTaskbar = false };
             try
             {
-                Assert.IsNull(window.FindName("CpuBoostSwitch"));
-                Assert.IsNull(window.FindName("CpuBoostDropdown"));
+                Assert.IsNotNull(window.FindName("CpuBoostSwitch"));
+                Assert.IsNotNull(window.FindName("DropdownCpuBoost"));
                 Assert.IsNull(window.FindName("RowPCoreEpp"));
                 Assert.IsNull(window.FindName("RowECoreEpp"));
                 Assert.IsNull(window.FindName("DropdownSchedulingPolicy"));
@@ -864,6 +866,21 @@ public class GameProcessorPolicyTests
                 Assert.IsTrue(saved.ApplyCpuProcessorPolicy);
                 Assert.AreEqual(4500, saved.CpuPCoreMaxFrequencyMhz);
                 Assert.AreEqual(3200, saved.CpuECoreMaxFrequencyMhz);
+
+                // Verify GameConfigWindow CPU Boost inheritance, override, and reset.
+                var boostSwitch = (SettingSwitchRow)window.FindName("CpuBoostSwitch");
+                var boostDropdown = (SettingDropdownRow)window.FindName("DropdownCpuBoost");
+                Assert.IsNotNull(boostSwitch);
+                Assert.IsNotNull(boostDropdown);
+                ((ToggleButton)boostSwitch.FindName("InnerSwitch")).IsChecked = true;
+                boostDropdown.SelectedIndex = 3;
+                Assert.IsTrue(boostDropdown.CanReset);
+                window.CommitControlsToDraft();
+                Assert.IsTrue(unchangedDraft.ApplyCpuBoost);
+                Assert.AreEqual(3, unchangedDraft.CpuBoostMode);
+                var reqWithBoost = MainViewModel.BuildProcessorPolicyRequest(unchangedDraft, config.Tuning.Balanced, includeBoost: true);
+                Assert.IsTrue(reqWithBoost.ApplyEnabled);
+                Assert.AreEqual(3, reqWithBoost.BoostMode);
 
                 // Non-hybrid topology uses Max_Frequency title, collapses E-core panel, and preserves saved hybrid values.
                 vm.CpuTopologyOverride = SingleClassTopology();
@@ -960,8 +977,8 @@ public class GameProcessorPolicyTests
             {
                 quickWindow.Show();
                 PumpDispatcher();
-                Assert.IsNull(quickWindow.FindName("CpuBoostSwitch"));
-                Assert.IsNull(quickWindow.FindName("BoostRow"));
+                Assert.IsNotNull(quickWindow.FindName("CpuBoostSwitch"));
+                Assert.IsNotNull(quickWindow.FindName("DropdownCpuBoost"));
                 Assert.IsNull(quickWindow.FindName("RowPCoreEpp"));
                 Assert.IsNull(quickWindow.FindName("RowECoreEpp"));
                 Assert.IsNull(quickWindow.FindName("DropdownSchedulingPolicy"));

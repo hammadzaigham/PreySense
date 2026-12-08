@@ -363,6 +363,8 @@ namespace PreySense.Core.Configuration
                 throw new ArgumentOutOfRangeException(nameof(profile.CpuPl2Watts));
             if (profile.TauSeconds is < 0 or > 449)
                 throw new ArgumentOutOfRangeException(nameof(profile.TauSeconds));
+            if (profile.CpuBoostMode is < 0 or > 6)
+                throw new ArgumentOutOfRangeException(nameof(profile.CpuBoostMode));
             if (profile.CpuPCoreMaxFrequencyMhz is < 0 or > 10000)
                 throw new ArgumentOutOfRangeException(nameof(profile.CpuPCoreMaxFrequencyMhz));
             if (profile.CpuECoreMaxFrequencyMhz is < 0 or > 10000)

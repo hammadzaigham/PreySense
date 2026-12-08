@@ -291,8 +291,8 @@ public class GameTuningTests
         string source = document.ToString();
         Assert.IsLessThan(source.IndexOf("Title=\"{loc:Translate GPU_Power_Limit}\"", StringComparison.Ordinal), source.IndexOf("Title=\"{loc:Translate CPU_Power_Limits}\"", StringComparison.Ordinal));
         Assert.IsLessThan(source.IndexOf("Title=\"{loc:Translate CPU_Frequency_And_Scheduling}\"", StringComparison.Ordinal), source.IndexOf("Title=\"{loc:Translate CPU_Power_Limits}\"", StringComparison.Ordinal));
-        Assert.DoesNotContain("Name=\"CpuBoostSwitch\"", source);
-        Assert.DoesNotContain("Name=\"CpuBoostDropdown\"", source);
+        Assert.Contains("Name=\"CpuBoostSwitch\"", source);
+        Assert.Contains("Name=\"DropdownCpuBoost\"", source);
         Assert.DoesNotContain("Name=\"RowPCoreEpp\"", source);
         Assert.DoesNotContain("Name=\"RowECoreEpp\"", source);
         Assert.DoesNotContain("Name=\"DropdownShortSchedulingPolicy\"", source);

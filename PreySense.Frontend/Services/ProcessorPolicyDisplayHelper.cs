@@ -140,6 +140,25 @@ internal static class ProcessorPolicyDisplayHelper
             InheritedValue: baseline);
     }
 
+    public static ResolvedDropdownBaselineDisplay ResolveGameBoost(
+        ProcessorPolicyControlBaseline? control,
+        ModeTuningConfig? modeProfile,
+        bool applyBoost,
+        int? explicitValue)
+    {
+        int? baseline = modeProfile is { ApplyCpuBoost: true } && modeProfile.EffectiveCpuBoostMode is int modeBoost
+            ? modeBoost
+            : ReadWindowsDropdownBaseline(control, 6);
+        bool overridden = applyBoost && explicitValue.HasValue;
+        return new(
+            SelectedIndex: (applyBoost ? explicitValue ?? baseline : baseline) ?? -1,
+            StateText: string.Empty,
+            IsOverridden: overridden,
+            CanReset: explicitValue.HasValue,
+            ToolTip: null,
+            InheritedValue: baseline);
+    }
+
     private static int? ReadWindowsDropdownBaseline(ProcessorPolicyControlBaseline? control, uint maximum) =>
         control?.WindowsBaselineAc is uint value && value <= maximum ? (int)value : null;
 

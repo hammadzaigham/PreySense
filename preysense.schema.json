@@ -59,6 +59,8 @@
               "TauSeconds": { "type": ["integer", "null"], "minimum": 0, "maximum": 449 },
               "ApplyGpuLimits": { "type": "boolean", "default": false },
               "GpuPowerCapWatts": { "type": ["integer", "null"], "minimum": 5, "maximum": 999 },
+              "ApplyCpuBoost": { "type": "boolean", "default": false },
+              "CpuBoostMode": { "type": ["integer", "null"], "minimum": 0, "maximum": 6 },
               "ApplyCpuProcessorPolicy": { "type": "boolean", "default": false },
               "CpuPCoreMaxFrequencyMhz": { "type": ["integer", "null"], "minimum": 0, "maximum": 10000, "description": "Maximum P-core frequency in MHz; 0 means unlimited." },
               "CpuECoreMaxFrequencyMhz": { "type": ["integer", "null"], "minimum": 0, "maximum": 10000, "description": "Maximum E-core frequency in MHz; 0 means unlimited." },

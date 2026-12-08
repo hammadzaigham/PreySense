@@ -288,6 +288,23 @@
                                         </StackPanel>
                                     </StackPanel>
 
+                                    <StackPanel x:Name="CpuBoostSection">
+                                        <Separator x:Name="CpuBoostSeparator"/>
+                                        <controls:SettingSwitchRow x:Name="CpuBoostSwitch" Title="{loc:Translate CPU_Boost_Tuning}"
+                                                                   Icon="{StaticResource Lucide.Rocket}"
+                                                                   ToggleButton.Checked="CpuBoostSwitch_Changed"
+                                                                   ToggleButton.Unchecked="CpuBoostSwitch_Changed"
+                                                                   InputAutomationId="GameConfiguration.CpuBoostSwitch"/>
+                                        <StackPanel x:Name="CpuBoostPanel" services:Motion.Reveal="True"
+                                                    Visibility="{Binding IsChecked, ElementName=CpuBoostSwitch, Converter={StaticResource BoolToVis}}">
+                                            <controls:SettingDropdownRow x:Name="DropdownCpuBoost" Title="{loc:Translate CPU_Boost}" DropdownMinWidth="180"
+                                                                         SelectionChanged="CpuBoostDropdown_Changed"
+                                                                         ResetRequested="CpuBoost_ResetRequested"
+                                                                         ResetAutomationId="GameConfiguration.ResetCpuBoost"
+                                                                         InputAutomationId="GameConfiguration.DropdownCpuBoost"/>
+                                        </StackPanel>
+                                    </StackPanel>
+
                                     <StackPanel x:Name="CpuProcessorPolicySection">
                                         <Separator x:Name="CpuProcessorPolicySeparator"/>
                                         <controls:SettingSwitchRow x:Name="CpuProcessorPolicySwitch" Title="{loc:Translate CPU_Frequency_And_Scheduling}"

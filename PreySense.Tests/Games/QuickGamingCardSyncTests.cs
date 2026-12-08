@@ -638,7 +638,7 @@ public class QuickGamingCardSyncTests
             try
             {
                 Assert.AreEqual(0, hardwareWrites, "Opening Game Tuning must not trigger hardware writes during initialization.");
-                Assert.IsNull(window.FindName("CpuBoostSwitch"));
+                var cpuBoostSwitch = (SettingSwitchRow)window.FindName("CpuBoostSwitch")!;
                 var cpuPolicySwitch = (SettingSwitchRow)window.FindName("CpuProcessorPolicySwitch")!;
                 var cpuLimitsSwitch = (SettingSwitchRow)window.FindName("CpuLimitsSwitch")!;
                 var gpuLimitsSwitch = (SettingSwitchRow)window.FindName("GpuLimitsSwitch")!;

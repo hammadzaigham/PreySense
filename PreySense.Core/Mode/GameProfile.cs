@@ -23,6 +23,8 @@ public sealed class GameProfile
     public int? TauSeconds { get; set; }
     public bool ApplyGpuLimits { get; set; }
     public int? GpuPowerCapWatts { get; set; }
+    public bool ApplyCpuBoost { get; set; }
+    public int? CpuBoostMode { get; set; }
     public bool ApplyCpuProcessorPolicy { get; set; }
     public int? CpuPCoreMaxFrequencyMhz { get; set; }
     public int? CpuECoreMaxFrequencyMhz { get; set; }

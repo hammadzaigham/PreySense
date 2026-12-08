@@ -68,6 +68,8 @@ public partial class QuickGamingWindow : Window
             UpdateProfileControls();
             Pl1Row.WattsCommitted += CpuLimitsChanged;
             Pl2Row.WattsCommitted += CpuLimitsChanged;
+            foreach (string name in MainViewModel.CpuBoostModeNames)
+                DropdownCpuBoost.Items.Add(name);
             if (_viewModel.ProcessorSchemeStore is not null)
                 _baseline = _viewModel.ReadProcessorPolicyBaseline();
             _viewModel.QuickTuningSessionChanged += SessionChanged;
@@ -598,7 +600,7 @@ public partial class QuickGamingWindow : Window
             CpuLimitsSwitch.IsChecked = state.ApplyCpuLimits;
             Pl1Row.Watts = state.CpuPl1Watts;
             Pl2Row.Watts = state.CpuPl2Watts;
-            CpuProcessorPolicySeparator.Visibility = VisibilityFor(canCpuLimits);
+            CpuBoostSeparator.Visibility = VisibilityFor(canCpuLimits);
 
             var availability = _viewModel.GetGpuPowerLimitAvailability(state.PowerMode, state.GpuPowerLimitWatts.HasValue);
             var range = _viewModel.GetQuickTuningGpuRange();
@@ -731,7 +733,9 @@ public partial class QuickGamingWindow : Window
         RowECoreMaxFrequency.Visibility = VisibilityFor(isHybrid);
 
         CpuProcessorPolicySwitch.IsChecked = state.ApplyCpuProcessorPolicy;
+        CpuBoostSwitch.IsChecked = state.ApplyCpuBoost;
         var modeProfile = _viewModel.SavedTuningMode(MainViewModel.ModeByteToIndex(state.PowerMode));
+        RefreshBoostControl(modeProfile, state);
 
         RefreshFrequencyRow(
             RowPCoreMaxFrequency,
@@ -745,6 +749,53 @@ public partial class QuickGamingWindow : Window
             modeProfile,
             modeProfile.CpuECoreMaxFrequencyMhz,
             state.CpuECoreMaxFrequencyMhz);
+    }
+
+    private void RefreshBoostControl(Core.Configuration.ModeTuningConfig modeProfile, MainViewModel.QuickTuningState state)
+    {
+        var resolved = ProcessorPolicyDisplayHelper.ResolveGameBoost(
+            _baseline?.BoostMode,
+            modeProfile,
+            state.ApplyCpuBoost,
+            state.CpuBoostMode);
+        DropdownCpuBoost.SelectedIndex = resolved.SelectedIndex;
+        DropdownCpuBoost.StateText = resolved.StateText;
+        DropdownCpuBoost.IsOverridden = resolved.IsOverridden;
+        DropdownCpuBoost.CanReset = resolved.CanReset;
+        DropdownCpuBoost.ResetToolTip = LocalizationService.Get("Reset_To_Default");
+        DropdownCpuBoost.ToolTip = resolved.ToolTip;
+    }
+
+    private async void CpuBoostSwitch_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_refreshing || _busy || _closed || !_isTuning)
+            return;
+        await Apply(new(ApplyCpuBoost: CpuBoostSwitch.IsChecked == true));
+    }
+
+    private async void CpuBoostDropdown_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_refreshing || _busy || _closed || !_isTuning || ProfileEnabledSwitch.IsChecked != true ||
+            CpuBoostSwitch.IsChecked != true)
+            return;
+        int boost = DropdownCpuBoost.SelectedIndex;
+        if (boost < 0 || boost > 6) return;
+        var state = _viewModel.GetQuickTuningState(_generation);
+        var modeProfile = state is not null ? _viewModel.SavedTuningMode(MainViewModel.ModeByteToIndex(state.PowerMode)) : null;
+        var resolved = ProcessorPolicyDisplayHelper.ResolveGameBoost(
+            _baseline?.BoostMode, modeProfile, applyBoost: true, explicitValue: state?.CpuBoostMode);
+        if (boost == resolved.InheritedValue)
+            await Apply(new(ApplyCpuBoost: true, ClearCpuBoostMode: true));
+        else
+            await Apply(new(ApplyCpuBoost: true, CpuBoostMode: boost));
+    }
+
+    private async void CpuBoost_ResetRequested(object? sender, EventArgs e)
+    {
+        if (_refreshing || _busy || _closed || !_isTuning || ProfileEnabledSwitch.IsChecked != true ||
+            CpuBoostSwitch.IsChecked != true)
+            return;
+        await Apply(new(ApplyCpuBoost: true, ClearCpuBoostMode: true));
     }
 
     private void UpdateProcessorPolicyTitles(bool isHybrid)

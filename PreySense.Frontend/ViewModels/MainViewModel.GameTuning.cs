@@ -38,6 +38,8 @@ public partial class MainViewModel
             game.CpuPl2Watts is not (>= CpuPowerLimitConfiguration.MinPowerLimitWatts and <= CpuPowerLimitConfiguration.MaxPowerLimitWatts) ||
             game.TauSeconds is not (>= 0 and <= 449)))
         { status = LocalizationService.Get("CPU_limits_are_out_of_range"); return false; }
+        if (game.ApplyCpuBoost && game.CpuBoostMode is < 0 or > 6)
+        { status = LocalizationService.Get("Could_not_apply"); return false; }
         if (game.ApplyCpuProcessorPolicy && (
             game.CpuPCoreMaxFrequencyMhz is < 0 or > 10000 ||
             game.CpuECoreMaxFrequencyMhz is < 0 or > 10000))
@@ -50,7 +52,7 @@ public partial class MainViewModel
         int tau = (saved.ApplyCpuLimits ? saved.TauSeconds ?? factory.TauSeconds : factory.TauSeconds) ?? 0;
         if (restoreCpu && (pl1 is < 5 or > 1000 || pl2 is < 5 or > 1000 || tau is < 0 or > 449))
         { status = LocalizationService.Get("The_saved_CPU_profile_cannot_be_restored"); return false; }
-        ProcessorPolicyRequest? processorPolicy = game.ApplyCpuProcessorPolicy
+        ProcessorPolicyRequest? processorPolicy = game.ApplyCpuProcessorPolicy || game.ApplyCpuBoost
             ? BuildProcessorPolicyRequest(game, saved, includeBoost: CpuBoostWriter is null)
             : null;
         if (processorPolicy is
@@ -81,13 +83,17 @@ public partial class MainViewModel
         int? modeBoost = includeBoost && modeProfile is { ApplyCpuBoost: true }
             ? modeProfile.EffectiveCpuBoostMode
             : null;
+        int? gameBoost = includeBoost && game.ApplyCpuBoost
+            ? game.CpuBoostMode
+            : null;
+        int? boost = gameBoost ?? modeBoost;
         return new(
-            ApplyEnabled: game.ApplyCpuProcessorPolicy || inheritMode || modeBoost.HasValue,
+            ApplyEnabled: game.ApplyCpuProcessorPolicy || inheritMode || boost.HasValue,
             PCoreMaxFrequencyMhz: (game.ApplyCpuProcessorPolicy ? game.CpuPCoreMaxFrequencyMhz : null)
                 ?? (inheritMode ? modeProfile!.CpuPCoreMaxFrequencyMhz : null),
             ECoreMaxFrequencyMhz: (game.ApplyCpuProcessorPolicy ? game.CpuECoreMaxFrequencyMhz : null)
                 ?? (inheritMode ? modeProfile!.CpuECoreMaxFrequencyMhz : null),
-            BoostMode: modeBoost);
+            BoostMode: boost);
     }
 
     private async Task<bool> ApplyGameProcessorPolicyAsync(GameTuningPlan plan, byte mode)

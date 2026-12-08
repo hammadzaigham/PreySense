@@ -648,8 +648,8 @@ public class SettingsWindowInitializationTests
             var save = (System.Windows.Controls.Button)window.FindName("Save");
             Assert.IsFalse(save.IsEnabled);
             AssertFanModeOptions(window, expectedEnabled: false);
-            Assert.IsNull(window.FindName("CpuBoostSwitch"));
-            Assert.IsNull(window.FindName("BoostRow"));
+            Assert.IsNotNull(window.FindName("CpuBoostSwitch"));
+            Assert.IsNotNull(window.FindName("DropdownCpuBoost"));
             Assert.IsNull(window.FindName("RowPCoreEpp"));
             Assert.IsNull(window.FindName("RowECoreEpp"));
             Assert.IsNull(window.FindName("DropdownShortSchedulingPolicy"));

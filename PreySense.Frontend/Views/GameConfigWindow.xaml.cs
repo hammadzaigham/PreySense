@@ -50,6 +50,8 @@ public partial class GameConfigWindow : Window
         RuntimeExecutablesList.ItemsSource = _runtimeExecutables;
         _runtimeExecutables.CollectionChanged += (_, _) => UpdateRuntimeExecutablesVisibility();
         PerfModeDropdown.ItemsSource = _viewModel.AvailableProfileNames;
+        foreach (string name in MainViewModel.CpuBoostModeNames)
+            DropdownCpuBoost.Items.Add(name);
         LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
 
@@ -245,6 +247,7 @@ public partial class GameConfigWindow : Window
         _draft.CpuPl2Watts = Pl2Row.Watts;
         _draft.TauSeconds = CpuPowerLimitConfiguration.TauSecondsForIndex((int)Math.Round(TauSlider.Value));
 
+        _draft.ApplyCpuBoost = CpuBoostSwitch.IsChecked == true;
         _draft.ApplyCpuProcessorPolicy = CpuProcessorPolicySwitch.IsChecked == true;
 
         _draft.ApplyGpuLimits = GpuLimitsSwitch.IsChecked == true;
@@ -692,7 +695,9 @@ public partial class GameConfigWindow : Window
         RowECoreMaxFrequency.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
 
         CpuProcessorPolicySwitch.IsChecked = _draft.ApplyCpuProcessorPolicy;
+        CpuBoostSwitch.IsChecked = _draft.ApplyCpuBoost;
         var modeProfile = ResolveSelectedModeProfile();
+        RefreshBoostControl(modeProfile);
         RefreshFrequencyRow(
             RowPCoreMaxFrequency,
             _baseline?.PCoreMaxFrequencyMhz,
@@ -705,6 +710,56 @@ public partial class GameConfigWindow : Window
             modeProfile,
             modeProfile.CpuECoreMaxFrequencyMhz,
             _draft.CpuECoreMaxFrequencyMhz);
+    }
+
+    private void RefreshBoostControl(ModeTuningConfig modeProfile)
+    {
+        bool wasUpdating = _updatingControls;
+        _updatingControls = true;
+        try
+        {
+            var resolved = ProcessorPolicyDisplayHelper.ResolveGameBoost(
+                _baseline?.BoostMode,
+                modeProfile,
+                _draft.ApplyCpuBoost,
+                _draft.CpuBoostMode);
+            DropdownCpuBoost.SelectedIndex = resolved.SelectedIndex;
+            DropdownCpuBoost.StateText = resolved.StateText;
+            DropdownCpuBoost.IsOverridden = resolved.IsOverridden;
+            DropdownCpuBoost.CanReset = resolved.CanReset;
+            DropdownCpuBoost.ResetToolTip = LocalizationService.Get("Reset_To_Default");
+            DropdownCpuBoost.ToolTip = resolved.ToolTip;
+        }
+        finally
+        {
+            _updatingControls = wasUpdating;
+        }
+    }
+
+    private void CpuBoostSwitch_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_updatingControls) return;
+        _draft.ApplyCpuBoost = CpuBoostSwitch.IsChecked == true;
+        RefreshBoostControl(ResolveSelectedModeProfile());
+    }
+
+    private void CpuBoostDropdown_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingControls) return;
+        int boost = DropdownCpuBoost.SelectedIndex;
+        if (boost < 0 || boost > 6) return;
+        var modeProfile = ResolveSelectedModeProfile();
+        var resolved = ProcessorPolicyDisplayHelper.ResolveGameBoost(
+            _baseline?.BoostMode, modeProfile, _draft.ApplyCpuBoost, _draft.CpuBoostMode);
+        _draft.CpuBoostMode = boost == resolved.InheritedValue ? null : boost;
+        RefreshBoostControl(modeProfile);
+    }
+
+    private void CpuBoost_ResetRequested(object? sender, EventArgs e)
+    {
+        if (_updatingControls) return;
+        _draft.CpuBoostMode = null;
+        RefreshBoostControl(ResolveSelectedModeProfile());
     }
 
     private void UpdateProcessorPolicyTitles(bool isHybrid)
@@ -737,6 +792,7 @@ public partial class GameConfigWindow : Window
     private void CpuProcessorPolicySwitch_Changed(object sender, RoutedEventArgs e)
     {
         if (_updatingControls) return;
+        _draft.ApplyCpuBoost = CpuBoostSwitch.IsChecked == true;
         _draft.ApplyCpuProcessorPolicy = CpuProcessorPolicySwitch.IsChecked == true;
     }
 

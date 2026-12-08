@@ -58,9 +58,9 @@ public class TuningLayoutTests
         }
 
         var gameConfigDoc = XDocument.Load(Path.Combine(root.FullName, "PreySense.Frontend", "Views", "GameConfigWindow.xaml"));
-        Assert.IsFalse(gameConfigDoc.Descendants().Any(e => (string?)e.Attribute(x + "Name") == "CpuBoostSwitch"),
-            "GameConfigWindow must not expose game-specific CPU boost overrides.");
-        foreach (var switchName in new[] { "CpuLimitsSwitch", "CpuProcessorPolicySwitch", "GpuLimitsSwitch" })
+        Assert.IsTrue(gameConfigDoc.Descendants().Any(e => (string?)e.Attribute(x + "Name") == "CpuBoostSwitch"),
+            "GameConfigWindow must expose CpuBoostSwitch.");
+        foreach (var switchName in new[] { "CpuLimitsSwitch", "CpuBoostSwitch", "CpuProcessorPolicySwitch", "GpuLimitsSwitch" })
         {
             Assert.IsTrue(
                 gameConfigDoc.Descendants().Any(e =>

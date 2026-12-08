@@ -19,7 +19,9 @@ public partial class MainViewModel
         FanControlMode FanMode,
         bool ApplyCpuProcessorPolicy = false,
         int? CpuPCoreMaxFrequencyMhz = null,
-        int? CpuECoreMaxFrequencyMhz = null);
+        int? CpuECoreMaxFrequencyMhz = null,
+        bool ApplyCpuBoost = false,
+        int? CpuBoostMode = null);
 
     internal sealed record QuickTuningChange(
         byte? PowerMode = null,
@@ -34,7 +36,10 @@ public partial class MainViewModel
         int? CpuPCoreMaxFrequencyMhz = null,
         int? CpuECoreMaxFrequencyMhz = null,
         bool ClearCpuPCoreMaxFrequencyMhz = false,
-        bool ClearCpuECoreMaxFrequencyMhz = false);
+        bool ClearCpuECoreMaxFrequencyMhz = false,
+        bool? ApplyCpuBoost = null,
+        int? CpuBoostMode = null,
+        bool ClearCpuBoostMode = false);
 
     private QuickTuningChange _quickTuningEdits = new();
 
@@ -103,10 +108,12 @@ public partial class MainViewModel
         bool profileCpuLimits = activeProfile?.ApplyCpuLimits ?? plan.Apply.ApplyCpuLimits;
         bool profileGpuLimits = activeProfile?.ApplyGpuLimits ?? plan.Apply.GpuPowerCapWatts.HasValue;
         bool profileProcessorPolicy = activeProfile?.ApplyCpuProcessorPolicy ?? false;
+        bool profileCpuBoost = activeProfile?.ApplyCpuBoost ?? false;
 
         bool applyCpuLimits = _quickTuningEdits.ApplyCpuLimits ?? profileCpuLimits;
         bool applyGpuLimits = _quickTuningEdits.ApplyGpuLimits ?? profileGpuLimits;
         bool applyCpuProcessorPolicy = _quickTuningEdits.ApplyCpuProcessorPolicy ?? profileProcessorPolicy;
+        bool applyCpuBoost = _quickTuningEdits.ApplyCpuBoost ?? profileCpuBoost;
 
         int inheritedPl1 = (saved.ApplyCpuLimits ? saved.CpuPl1Watts : null) ?? factory?.CpuPl1Watts ?? Pl1Watts;
         int inheritedPl2 = (saved.ApplyCpuLimits ? saved.CpuPl2Watts : null) ?? factory?.CpuPl2Watts ?? Pl2Watts;
@@ -160,6 +167,9 @@ public partial class MainViewModel
             _quickTuningEdits.ClearCpuECoreMaxFrequencyMhz,
             _quickTuningEdits.CpuECoreMaxFrequencyMhz,
             activeProfile?.CpuECoreMaxFrequencyMhz);
+        int? cpuBoostMode = !applyCpuBoost || _quickTuningEdits.ClearCpuBoostMode
+            ? null
+            : (_quickTuningEdits.CpuBoostMode ?? activeProfile?.CpuBoostMode);
 
         bool applyFanOverride = _quickTuningEdits.ApplyFanOverride ?? activeProfile?.ApplyFanOverride ?? false;
         FanControlMode fanMode;
@@ -185,7 +195,9 @@ public partial class MainViewModel
             FanMode: fanMode,
             ApplyCpuProcessorPolicy: applyCpuProcessorPolicy,
             CpuPCoreMaxFrequencyMhz: cpuPCoreMaxFreq,
-            CpuECoreMaxFrequencyMhz: cpuECoreMaxFreq);
+            CpuECoreMaxFrequencyMhz: cpuECoreMaxFreq,
+            ApplyCpuBoost: applyCpuBoost,
+            CpuBoostMode: cpuBoostMode);
     }
 
     internal Task<string?> ApplyQuickTuningAsync(long generation, QuickTuningChange change) =>
@@ -216,12 +228,14 @@ public partial class MainViewModel
                     bool hadApplyCpuProcessorPolicy = current.ApplyCpuProcessorPolicy;
                     int? overridePCoreMaxFreq = hadApplyCpuProcessorPolicy ? current.CpuPCoreMaxFrequencyMhz : null;
                     int? overrideECoreMaxFreq = hadApplyCpuProcessorPolicy ? current.CpuECoreMaxFrequencyMhz : null;
+                    bool hadApplyCpuBoost = current.ApplyCpuBoost;
+                    int? overrideCpuBoostMode = hadApplyCpuBoost ? current.CpuBoostMode : null;
 
                     bool switched = await SwitchGameModeAsync(mode);
                     if (!switched)
                         return LocalizationService.Get("Could_not_switch_Acer_mode");
 
-                    if (GameModeSwitcher is not null && !hadApplyCpuProcessorPolicy)
+                    if (GameModeSwitcher is not null && !hadApplyCpuProcessorPolicy && !hadApplyCpuBoost)
                         await ApplyCpuProcessorPolicyForModeAsync(mode);
 
                     // An EC mode switch reloads the mode's saved limits, boost, and fans.
@@ -239,7 +253,10 @@ public partial class MainViewModel
                         CpuPCoreMaxFrequencyMhz: overridePCoreMaxFreq,
                         ClearCpuPCoreMaxFrequencyMhz: hadApplyCpuProcessorPolicy && overridePCoreMaxFreq is null,
                         CpuECoreMaxFrequencyMhz: overrideECoreMaxFreq,
-                        ClearCpuECoreMaxFrequencyMhz: hadApplyCpuProcessorPolicy && overrideECoreMaxFreq is null);
+                        ClearCpuECoreMaxFrequencyMhz: hadApplyCpuProcessorPolicy && overrideECoreMaxFreq is null,
+                        ApplyCpuBoost: hadApplyCpuBoost,
+                        CpuBoostMode: overrideCpuBoostMode,
+                        ClearCpuBoostMode: hadApplyCpuBoost && overrideCpuBoostMode is null);
 
                     if (!IsQuickTuningSessionCurrent(generation))
                         return LocalizationService.Get("Could_not_apply");
@@ -273,6 +290,16 @@ public partial class MainViewModel
                             ClearCpuPCoreMaxFrequencyMhz = keepPCoreMaxFreq ? overridePCoreMaxFreq is null : change.ClearCpuPCoreMaxFrequencyMhz,
                             CpuECoreMaxFrequencyMhz = keepECoreMaxFreq ? overrideECoreMaxFreq : change.CpuECoreMaxFrequencyMhz,
                             ClearCpuECoreMaxFrequencyMhz = keepECoreMaxFreq ? overrideECoreMaxFreq is null : change.ClearCpuECoreMaxFrequencyMhz
+                        };
+                    }
+                    if (hadApplyCpuBoost && change.ApplyCpuBoost != false)
+                    {
+                        bool keepBoost = !change.ClearCpuBoostMode && !change.CpuBoostMode.HasValue;
+                        change = change with
+                        {
+                            ApplyCpuBoost = true,
+                            CpuBoostMode = keepBoost ? overrideCpuBoostMode : change.CpuBoostMode,
+                            ClearCpuBoostMode = keepBoost ? overrideCpuBoostMode is null : change.ClearCpuBoostMode
                         };
                     }
                 }
@@ -331,12 +358,20 @@ public partial class MainViewModel
                 bool applyingProcessorPolicy = !disablingProcessorPolicy &&
                     (change.ApplyCpuProcessorPolicy == true || hasProcessorPolicyFieldChange);
 
+                bool disablingCpuBoost = change.ApplyCpuBoost == false;
+                bool hasCpuBoostFieldChange = change.CpuBoostMode.HasValue || change.ClearCpuBoostMode;
+                bool applyingCpuBoost = !disablingCpuBoost &&
+                    (change.ApplyCpuBoost == true || hasCpuBoostFieldChange);
+
                 int? targetPCoreMaxFreq = change.ClearCpuPCoreMaxFrequencyMhz ? null : (change.CpuPCoreMaxFrequencyMhz ?? current.CpuPCoreMaxFrequencyMhz);
                 int? targetECoreMaxFreq = change.ClearCpuECoreMaxFrequencyMhz ? null : (change.CpuECoreMaxFrequencyMhz ?? current.CpuECoreMaxFrequencyMhz);
+                int? targetCpuBoostMode = change.ClearCpuBoostMode ? null : (change.CpuBoostMode ?? current.CpuBoostMode);
 
                 if (applyingProcessorPolicy && (
                     targetPCoreMaxFreq is < 0 or > 10000 ||
                     targetECoreMaxFreq is < 0 or > 10000))
+                    return LocalizationService.Get("Could_not_apply");
+                if (applyingCpuBoost && targetCpuBoostMode is < 0 or > 6)
                     return LocalizationService.Get("Could_not_apply");
 
                 bool writeCpu = disablingCpu || applyingCpu;
@@ -375,55 +410,86 @@ public partial class MainViewModel
                 if (!IsQuickTuningSessionCurrent(generation))
                     return LocalizationService.Get("Could_not_apply");
 
-                if (applyingProcessorPolicy)
+                if (applyingProcessorPolicy || disablingProcessorPolicy || applyingCpuBoost || disablingCpuBoost)
                 {
                     if (!IsQuickTuningSessionCurrent(generation))
                         return LocalizationService.Get("Could_not_apply");
 
-                    bool inheritMode = saved.ApplyCpuProcessorPolicy;
-                    int? modeBoost = CpuBoostWriter is null && saved.ApplyCpuBoost ? saved.EffectiveCpuBoostMode : null;
-                    var policyRequest = new ProcessorPolicyRequest(
-                        ApplyEnabled: true,
-                        PCoreMaxFrequencyMhz: targetPCoreMaxFreq ?? (inheritMode ? saved.CpuPCoreMaxFrequencyMhz : null),
-                        ECoreMaxFrequencyMhz: targetECoreMaxFreq ?? (inheritMode ? saved.CpuECoreMaxFrequencyMhz : null),
-                        BoostMode: modeBoost);
-                    if ((ProcessorSchemeStore is not null || _hw is ProductionHardwareService) &&
-                        !await ApplyProcessorPolicyRequestAsync(policyRequest))
+                    bool effectiveApplyFreq = applyingProcessorPolicy || (!disablingProcessorPolicy && current.ApplyCpuProcessorPolicy);
+                    bool effectiveApplyBoost = applyingCpuBoost || (!disablingCpuBoost && current.ApplyCpuBoost);
+                    int? effectivePCore = effectiveApplyFreq ? targetPCoreMaxFreq : null;
+                    int? effectiveECore = effectiveApplyFreq ? targetECoreMaxFreq : null;
+                    int? effectiveBoost = effectiveApplyBoost ? targetCpuBoostMode : null;
+
+                    if (effectiveApplyFreq || effectiveApplyBoost)
                     {
-                        return string.IsNullOrEmpty(DiagnosticMessage)
-                            ? LocalizationService.Get("Could_not_apply")
-                            : DiagnosticMessage;
+                        bool inheritMode = saved.ApplyCpuProcessorPolicy;
+                        int? modeBoost = CpuBoostWriter is null && saved.ApplyCpuBoost ? saved.EffectiveCpuBoostMode : null;
+                        int? resolvedBoost = CpuBoostWriter is null ? (effectiveBoost ?? modeBoost) : null;
+                        var policyRequest = new ProcessorPolicyRequest(
+                            ApplyEnabled: effectiveApplyFreq || inheritMode || resolvedBoost.HasValue,
+                            PCoreMaxFrequencyMhz: effectiveApplyFreq ? (effectivePCore ?? (inheritMode ? saved.CpuPCoreMaxFrequencyMhz : null)) : (inheritMode ? saved.CpuPCoreMaxFrequencyMhz : null),
+                            ECoreMaxFrequencyMhz: effectiveApplyFreq ? (effectiveECore ?? (inheritMode ? saved.CpuECoreMaxFrequencyMhz : null)) : (inheritMode ? saved.CpuECoreMaxFrequencyMhz : null),
+                            BoostMode: resolvedBoost);
+                        if ((ProcessorSchemeStore is not null || _hw is ProductionHardwareService) &&
+                            !await ApplyProcessorPolicyRequestAsync(policyRequest))
+                        {
+                            return string.IsNullOrEmpty(DiagnosticMessage)
+                                ? LocalizationService.Get("Could_not_apply")
+                                : DiagnosticMessage;
+                        }
+                    }
+                    else
+                    {
+                        if (!await ApplyCpuProcessorPolicyForModeAsync(current.PowerMode))
+                        {
+                            return string.IsNullOrEmpty(DiagnosticMessage)
+                                ? LocalizationService.Get("Could_not_apply")
+                                : DiagnosticMessage;
+                        }
                     }
 
-                    _quickTuningEdits = _quickTuningEdits with
+                    if (applyingProcessorPolicy)
                     {
-                        ApplyCpuProcessorPolicy = true,
-                        CpuPCoreMaxFrequencyMhz = targetPCoreMaxFreq,
-                        ClearCpuPCoreMaxFrequencyMhz = targetPCoreMaxFreq is null,
-                        CpuECoreMaxFrequencyMhz = targetECoreMaxFreq,
-                        ClearCpuECoreMaxFrequencyMhz = targetECoreMaxFreq is null
-                    };
-                }
-                else if (disablingProcessorPolicy)
-                {
-                    if (!IsQuickTuningSessionCurrent(generation))
-                        return LocalizationService.Get("Could_not_apply");
-
-                    if (!await ApplyCpuProcessorPolicyForModeAsync(current.PowerMode))
+                        _quickTuningEdits = _quickTuningEdits with
+                        {
+                            ApplyCpuProcessorPolicy = true,
+                            CpuPCoreMaxFrequencyMhz = targetPCoreMaxFreq,
+                            ClearCpuPCoreMaxFrequencyMhz = targetPCoreMaxFreq is null,
+                            CpuECoreMaxFrequencyMhz = targetECoreMaxFreq,
+                            ClearCpuECoreMaxFrequencyMhz = targetECoreMaxFreq is null
+                        };
+                    }
+                    else if (disablingProcessorPolicy)
                     {
-                        return string.IsNullOrEmpty(DiagnosticMessage)
-                            ? LocalizationService.Get("Could_not_apply")
-                            : DiagnosticMessage;
+                        _quickTuningEdits = _quickTuningEdits with
+                        {
+                            ApplyCpuProcessorPolicy = false,
+                            CpuPCoreMaxFrequencyMhz = null,
+                            ClearCpuPCoreMaxFrequencyMhz = false,
+                            CpuECoreMaxFrequencyMhz = null,
+                            ClearCpuECoreMaxFrequencyMhz = false
+                        };
                     }
 
-                    _quickTuningEdits = _quickTuningEdits with
+                    if (applyingCpuBoost)
                     {
-                        ApplyCpuProcessorPolicy = false,
-                        CpuPCoreMaxFrequencyMhz = null,
-                        ClearCpuPCoreMaxFrequencyMhz = false,
-                        CpuECoreMaxFrequencyMhz = null,
-                        ClearCpuECoreMaxFrequencyMhz = false
-                    };
+                        _quickTuningEdits = _quickTuningEdits with
+                        {
+                            ApplyCpuBoost = true,
+                            CpuBoostMode = targetCpuBoostMode,
+                            ClearCpuBoostMode = targetCpuBoostMode is null
+                        };
+                    }
+                    else if (disablingCpuBoost)
+                    {
+                        _quickTuningEdits = _quickTuningEdits with
+                        {
+                            ApplyCpuBoost = false,
+                            CpuBoostMode = null,
+                            ClearCpuBoostMode = false
+                        };
+                    }
                 }
 
                 if (change.ApplyFanOverride == false)
@@ -480,7 +546,8 @@ public partial class MainViewModel
             profile.ApplyCpuLimits, profile.CpuPl1Watts, profile.CpuPl2Watts,
             profile.ApplyGpuLimits, profile.GpuPowerCapWatts,
             profile.ApplyFanOverride, profile.FanMode,
-            profile.ApplyCpuProcessorPolicy, profile.CpuPCoreMaxFrequencyMhz, profile.CpuECoreMaxFrequencyMhz);
+            profile.ApplyCpuProcessorPolicy, profile.CpuPCoreMaxFrequencyMhz, profile.CpuECoreMaxFrequencyMhz,
+            ApplyCpuBoost: profile.ApplyCpuBoost, CpuBoostMode: profile.CpuBoostMode);
     }
 
     internal Task<string?> SaveQuickTuningAsync(long generation, bool? profileEnabled = null) =>
@@ -528,6 +595,10 @@ public partial class MainViewModel
             edited.CpuPCoreMaxFrequencyMhz = current.CpuPCoreMaxFrequencyMhz;
             edited.CpuECoreMaxFrequencyMhz = current.CpuECoreMaxFrequencyMhz;
         }
+
+        edited.ApplyCpuBoost = current.ApplyCpuBoost;
+        if (current.ApplyCpuBoost)
+            edited.CpuBoostMode = current.CpuBoostMode;
 
         edited.ApplyGpuLimits = current.ApplyGpuLimits;
         if (current.ApplyGpuLimits)
