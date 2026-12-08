@@ -26,6 +26,7 @@ public sealed record IntelEpoOverrideOperationResult(
 public interface IIntelDttServiceController
 {
     bool IsAnyServiceInstalled();
+    bool IsAnyServiceRunning() => false;
     bool RestartRunningServices(out string? error);
 }
 
@@ -59,6 +60,27 @@ public sealed class WindowsIntelDttServiceController : IIntelDttServiceControlle
             }
         }
         return false;
+    }
+
+    public bool IsAnyServiceRunning()
+    {
+        if (!OperatingSystem.IsWindows())
+            return false;
+
+        foreach (string name in ServiceNames)
+        {
+            try
+            {
+                using var sc = new ServiceController(name);
+                if (sc.Status != ServiceControllerStatus.Running)
+                    return false;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     public bool RestartRunningServices(out string? error)
@@ -334,6 +356,8 @@ public sealed class IntelEpoOverrideService
             return null;
         }
     }
+
+    public bool IsEpoStackRunning() => _serviceController.IsAnyServiceRunning();
 
     public IntelEpoOverrideStatus GetStatus()
     {

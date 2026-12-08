@@ -190,13 +190,15 @@ public partial class MainViewModel
         if (_hw is not ProductionHardwareService || ProcessorSchemeStore is not null)
             return baseline;
 
+        var resolvedEpoService = GetIntelEpoOverrideService();
+        bool epoActive = baseline.IsIntelEpoActive || resolvedEpoService.IsEpoStackRunning();
         if (_dispatcher is null || _dispatcher.CheckAccess())
-            UpdateIntelEpoConflictState(IsIntelEpoConflictDetected, IsIntelEpoOverrideObserved, baseline.IntelEpoOverrideStatus, baseline.IsIntelEpoActive);
+            UpdateIntelEpoConflictState(IsIntelEpoConflictDetected, IsIntelEpoOverrideObserved, baseline.IntelEpoOverrideStatus, epoActive);
         else
             _ = _dispatcher.BeginInvoke(() =>
             {
                 if (!_disposed)
-                    UpdateIntelEpoConflictState(IsIntelEpoConflictDetected, IsIntelEpoOverrideObserved, baseline.IntelEpoOverrideStatus, baseline.IsIntelEpoActive);
+                    UpdateIntelEpoConflictState(IsIntelEpoConflictDetected, IsIntelEpoOverrideObserved, baseline.IntelEpoOverrideStatus, epoActive);
             });
         if (_detectedCpuTurboLimits is null && CpuDriverRuntime.InitializedBackend is { } backend)
             _detectedCpuTurboLimits = CpuTurboFrequencyLimits.Read(backend, topology.IsHybrid);
@@ -363,8 +365,9 @@ public partial class MainViewModel
                     if (!ProcessorPolicySnapshotState.AreEqual(persistedState, nextState))
                         PersistProcessorPolicySnapshotState(configStore, nextState);
 
-                    var status = GetIntelEpoOverrideService().GetStatus();
-                    bool active = (store ?? new PowrProfSchemeStore()).IsIntelEpoActive();
+                    var epoService = GetIntelEpoOverrideService();
+                    var status = epoService.GetStatus();
+                    bool active = (store ?? new PowrProfSchemeStore()).IsIntelEpoActive() || epoService.IsEpoStackRunning();
                     return (applyResult, status, active);
                 }
             });
@@ -443,8 +446,10 @@ public partial class MainViewModel
             {
                 lock (LazyInitializer.EnsureInitialized(ref _processorPolicySync))
                 {
-                    var restored = GetIntelEpoOverrideService().Restore();
-                    bool active = (ProcessorSchemeStore ?? (_hw is ProductionHardwareService ? new PowrProfSchemeStore() : null))?.IsIntelEpoActive() ?? IsIntelEpoActive;
+                    var epoService = GetIntelEpoOverrideService();
+                    var restored = epoService.Restore();
+                    bool active = ((ProcessorSchemeStore ?? (_hw is ProductionHardwareService ? new PowrProfSchemeStore() : null))?.IsIntelEpoActive() ?? IsIntelEpoActive)
+                        || epoService.IsEpoStackRunning();
                     if (!restored.Success)
                         return (restored, active);
 
