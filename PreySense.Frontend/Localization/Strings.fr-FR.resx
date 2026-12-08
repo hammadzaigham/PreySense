@@ -1908,7 +1908,7 @@ Vous pouvez le réactiver à tout moment en sélectionnant Auto. Aucun redémarr
     <value>Dérogation Intel EPO</value>
   </data>
   <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
-    <value>Permet à PreySense de gérer les limites de fréquence CPU pendant qu’Intel continue de gérer l’EPP et les autres stratégies Dynamic Tuning.</value>
+    <value>Laissez PreySense gérer les limites de fréquence du processeur pendant qu’Intel continue de gérer les autres stratégies Dynamic Tuning.</value>
   </data>
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Mise à jour d’Intel EPO…</value>

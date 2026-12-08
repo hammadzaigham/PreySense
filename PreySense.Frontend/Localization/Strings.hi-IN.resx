@@ -1908,7 +1908,7 @@
     <value>Intel EPO ओवरराइड</value>
   </data>
   <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
-    <value>Intel द्वारा EPP और अन्य Dynamic Tuning नीतियों का प्रबंधन जारी रखते हुए PreySense को CPU फ़्रीक्वेंसी सीमाएँ संभालने दें।</value>
+    <value>जब Intel अन्य Dynamic Tuning नीतियों को प्रबंधित करना जारी रखे, तब PreySense को CPU फ़्रीक्वेंसी सीमाएं प्रबंधित करने दें।</value>
   </data>
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Intel EPO अपडेट हो रहा है…</value>

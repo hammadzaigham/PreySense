@@ -1905,7 +1905,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Anulación de Intel EPO</value>
   </data>
   <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
-    <value>Permite que PreySense gestione los límites de frecuencia de la CPU mientras Intel sigue gestionando EPP y otras directivas de Dynamic Tuning.</value>
+    <value>Permite que PreySense administre los límites de frecuencia de CPU mientras Intel sigue administrando otras políticas de Dynamic Tuning.</value>
   </data>
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Actualizando Intel EPO…</value>

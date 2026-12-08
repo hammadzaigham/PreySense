@@ -1904,7 +1904,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Intel EPO Override</value>
   </data>
   <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
-    <value>Let PreySense manage CPU frequency limits while Intel continues managing EPP and other Dynamic Tuning policies.</value>
+    <value>Let PreySense manage CPU Frequency Limits while Intel continues managing other Dynamic Tuning policies.</value>
   </data>
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Updating Intel EPO…</value>

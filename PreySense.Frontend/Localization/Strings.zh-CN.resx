@@ -1905,7 +1905,7 @@
     <value>Intel EPO 覆盖</value>
   </data>
   <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
-    <value>允许 PreySense 管理 CPU 频率限制，同时 Intel 继续管理 EPP 和其他 Dynamic Tuning 策略。</value>
+    <value>允许 PreySense 管理 CPU 频率限制，同时 Intel 继续管理其他 Dynamic Tuning 策略。</value>
   </data>
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>正在更新 Intel EPO…</value>

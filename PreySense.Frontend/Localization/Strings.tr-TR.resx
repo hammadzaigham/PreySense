@@ -1908,7 +1908,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>Intel EPO Geçersiz Kılma</value>
   </data>
   <data name="Intel_EPO_Ownership_Tooltip" xml:space="preserve">
-    <value>Intel EPP ve diğer Dynamic Tuning ilkelerini yönetmeye devam ederken PreySense’in CPU frekans sınırlarını yönetmesini sağlar.</value>
+    <value>Intel diğer Dynamic Tuning ilkelerini yönetmeye devam ederken PreySense’in CPU Frekans Sınırlarını yönetmesine izin verin.</value>
   </data>
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Intel EPO güncelleniyor…</value>
