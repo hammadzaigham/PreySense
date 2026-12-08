@@ -103,6 +103,12 @@ public partial class FanCurveWindow
         }
     }
 
+    internal static void ClampDiscoveryFallToRise(NativeEcStageConfig stage, bool gpu)
+    {
+        if (gpu) stage.GpuFallC = Math.Min(stage.GpuFallC, stage.GpuRiseC);
+        else stage.CpuFallC = Math.Min(stage.CpuFallC, stage.CpuRiseC);
+    }
+
     internal static (int Cpu, int Gpu) NativeTargetsForLevel(
         int level, int maxCpu, int maxGpu, int minCpu = 0, int minGpu = 0)
     {
@@ -175,6 +181,8 @@ public partial class FanCurveWindow
             return;
         }
         SetNativeTrigger(stages, index, gpu, temperature);
+        if (factory.Layout == NativeFanTableLayout.Discovery)
+            ClampDiscoveryFallToRise(stages[index - 1], gpu);
         if (delta == 0)
         {
             stages[index].CpuTargetRpm = startCpu;
@@ -258,6 +266,11 @@ public partial class FanCurveWindow
             inserted.FilterEnabled = NativeEcFanTableController.ResolveFactoryAlignedFilter(factory, next, inserted.CpuRiseC);
             previous.CpuRiseC = cpuTrigger;
             previous.GpuRiseC = gpuTrigger;
+            if (factory.Layout == NativeFanTableLayout.Discovery)
+            {
+                ClampDiscoveryFallToRise(previous, false);
+                ClampDiscoveryFallToRise(previous, true);
+            }
             stages.RemoveAt(spare);
             stages.Insert(next, inserted);
             return next;
@@ -277,6 +290,11 @@ public partial class FanCurveWindow
         var removed = stages[index];
         stages[index - 1].CpuRiseC = removed.CpuRiseC;
         stages[index - 1].GpuRiseC = removed.GpuRiseC;
+        if (factory.Layout == NativeFanTableLayout.Discovery)
+        {
+            ClampDiscoveryFallToRise(stages[index - 1], false);
+            ClampDiscoveryFallToRise(stages[index - 1], true);
+        }
         stages.RemoveAt(index);
         var unused = stages[^1].Copy();
         unused.CpuRiseC = unused.GpuRiseC = DisabledTrigger;

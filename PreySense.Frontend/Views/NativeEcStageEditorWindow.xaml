@@ -193,9 +193,13 @@
                 </StackPanel>
             </ScrollViewer>
             <Border Grid.Row="2" Style="{DynamicResource WindowFooterSurfaceStyle}">
-                <UniformGrid Columns="1" Style="{StaticResource WindowFooterPanelStyle}">
-                    <Button Content="{loc:Translate Save}" Click="Save_Click" Style="{DynamicResource PrimaryButtonStyle}"/>
-                </UniformGrid>
+                <StackPanel>
+                    <TextBlock x:Name="StageValidationError" Foreground="{DynamicResource DangerBrush}"
+                               TextWrapping="Wrap" Visibility="Collapsed" Margin="8,4"/>
+                    <UniformGrid Columns="1" Style="{StaticResource WindowFooterPanelStyle}">
+                        <Button Content="{loc:Translate Save}" Click="Save_Click" Style="{DynamicResource PrimaryButtonStyle}"/>
+                    </UniformGrid>
+                </StackPanel>
             </Border>
         </Grid>
     </Border>
