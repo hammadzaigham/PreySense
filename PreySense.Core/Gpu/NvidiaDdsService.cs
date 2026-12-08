@@ -268,6 +268,7 @@ namespace PreySense.Gpu
 
                 // Log generic failures too, rate-limited below, so an unavailable selection
                 // can be distinguished from an intentional sleeping-GPU skip.
+
                 if (ret != _lastGetInfoRet || (DateTime.UtcNow - _lastGetInfoLogTime).TotalSeconds >= 30)
                 {
                     _lastGetInfoRet = ret;
