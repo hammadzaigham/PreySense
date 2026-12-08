@@ -90,7 +90,9 @@ public sealed record GpuModeCapabilities(
             if (NvidiaDisplayDisabled == true) return "iGPU Only (NVIDIA display adapter disabled)";
             if (IsDdsSupported == true && IsBiosMuxSupported == true) return "NVIDIA DDS + BIOS MUX";
             if (IsDdsSupported == true) return "NVIDIA DDS (no BIOS MUX)";
-            if (IsBiosMuxSupported == true) return "BIOS MUX only (no DDS)";
+            if (IsBiosMuxSupported == true)
+                return IsDdsSupported == false ? "BIOS MUX only (no DDS)" : "BIOS MUX; DDS support unconfirmed";
+            if (IsDdsSupported is null || IsBiosMuxSupported is null) return "GPU MUX/DDS support unconfirmed";
             return "No switchable display MUX";
         }
     }

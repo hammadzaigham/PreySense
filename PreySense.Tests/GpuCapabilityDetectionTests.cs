@@ -158,6 +158,14 @@ public class GpuCapabilityDetectionTests
     }
 
     [TestMethod]
+    public void UnknownDdsStatusIsNotReportedAsUnsupported()
+    {
+        var caps = GpuModeCapabilityEvaluator.Evaluate(false, false, false, true, true, null, null, false);
+        Assert.IsNull(caps.IsDdsSupported);
+        Assert.AreEqual("BIOS MUX; DDS support unconfirmed", caps.DiagnosticsSummary);
+    }
+
+    [TestMethod]
     public void Evaluate_StandardOptimus_NoBiosMuxNoDds_DisablesAllModesWithoutHiding()
     {
         var caps = GpuModeCapabilityEvaluator.Evaluate(
