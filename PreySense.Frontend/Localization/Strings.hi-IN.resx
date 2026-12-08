@@ -715,6 +715,10 @@
   <data name="Text_Opacity" xml:space="preserve">
     <value>पाठ अपारदर्शिता</value>
   </data>
+  <data name="Accent_Color" xml:space="preserve"><value>ऐक्सेंट रंग</value></data>
+  <data name="Accent_Theme_Default" xml:space="preserve"><value>थीम डिफ़ॉल्ट</value></data>
+  <data name="Accent_Follow_Windows" xml:space="preserve"><value>Windows के अनुसार</value></data>
+  <data name="Accent_Invalid_Hex" xml:space="preserve"><value>रंग #RRGGBB प्रारूप में दर्ज करें।</value></data>
   <data name="Theme" xml:space="preserve">
     <value>थीम</value>
   </data>

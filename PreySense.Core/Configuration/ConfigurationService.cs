@@ -244,6 +244,10 @@ namespace PreySense.Core.Configuration
         {
             if (config.General.Theme is { } theme && !Enum.IsDefined(theme))
                 throw new ArgumentOutOfRangeException("General.Theme", "Choose a supported application theme.");
+            if (!Enum.IsDefined(config.General.AccentMode))
+                throw new ArgumentOutOfRangeException("General.AccentMode", "Choose a supported accent mode.");
+            if (!ThemePalettes.IsRgb(config.General.CustomAccentColor))
+                throw new ArgumentException("Custom accent color must be #RRGGBB.", "General.CustomAccentColor");
             if (config.SchemaVersion != PreySenseConfig.CurrentSchemaVersion)
                 throw new ArgumentOutOfRangeException(nameof(config.SchemaVersion),
                     $"This build requires SchemaVersion {PreySenseConfig.CurrentSchemaVersion}.");
@@ -525,6 +529,14 @@ namespace PreySense.Core.Configuration
         private static void NormalizeLoaded(PreySenseConfig loaded)
         {
             loaded.General ??= new GeneralConfig();
+            if (!Enum.IsDefined(loaded.General.AccentMode))
+                loaded.General.AccentMode = AccentColorMode.ThemeDefault;
+            if (!ThemePalettes.IsRgb(loaded.General.CustomAccentColor))
+            {
+                loaded.General.CustomAccentColor = "#00AEC7";
+                if (loaded.General.AccentMode == AccentColorMode.Custom)
+                    loaded.General.AccentMode = AccentColorMode.ThemeDefault;
+            }
             loaded.Display ??= new DisplayConfig();
             loaded.Battery ??= new BatteryConfig();
             loaded.Session ??= new SessionConfig();

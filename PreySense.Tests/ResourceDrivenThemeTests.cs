@@ -78,6 +78,45 @@ public sealed class ResourceDrivenThemeTests
     }
 
     [TestMethod]
+    [TestCategory("UI")]
+    public void IndependentAccentChangesResourcesWithoutChangingBaseTheme()
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            var service = ConfigurationService.Instance;
+            var original = service.GetCurrent().General.Clone();
+            var previous = ThemeManager.CurrentTheme;
+            try
+            {
+                service.Update(cfg => cfg.General.AccentMode = AccentColorMode.ThemeDefault);
+                ThemeManager.Apply(ApplicationTheme.Graphite, persist: false);
+                var background = (Color)Application.Current.Resources["WindowBgColor"];
+                var defaultAccent = (Color)Application.Current.Resources["AccentColor"];
+                service.Update(cfg =>
+                {
+                    cfg.General.AccentMode = AccentColorMode.Custom;
+                    cfg.General.CustomAccentColor = "#FFA500";
+                });
+                ThemeManager.Apply(ApplicationTheme.Graphite, persist: false);
+                var accent = Color.FromRgb(255, 165, 0);
+                Assert.AreEqual(background, (Color)Application.Current.Resources["WindowBgColor"]);
+                Assert.AreEqual(ApplicationTheme.Graphite, ThemeManager.CurrentTheme);
+                foreach (string key in new[] { "AccentBrush", "ControlTrackFillBrush", "ControlActiveBrush", "ControlFocusedBorderBrush" })
+                    Assert.AreEqual(accent, ((SolidColorBrush)Application.Current.Resources[key]).Color, key);
+                Assert.AreEqual(Colors.Black, ((SolidColorBrush)Application.Current.Resources["TextOnAccentBrush"]).Color);
+                service.Update(cfg => cfg.General.AccentMode = AccentColorMode.ThemeDefault);
+                ThemeManager.Apply(ApplicationTheme.Graphite, persist: false);
+                Assert.AreEqual(defaultAccent, (Color)Application.Current.Resources["AccentColor"]);
+            }
+            finally
+            {
+                service.Update(cfg => cfg.General = original);
+                ThemeManager.Apply(previous, persist: false);
+            }
+        });
+    }
+
+    [TestMethod]
     public void ThemeChoices_FollowsRequestedVisualOrderWithoutOledBlack()
     {
         ApplicationTheme[] expected =

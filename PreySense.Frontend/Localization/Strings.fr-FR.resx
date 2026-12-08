@@ -715,6 +715,10 @@
   <data name="Text_Opacity" xml:space="preserve">
     <value>Opacité du texte</value>
   </data>
+  <data name="Accent_Color" xml:space="preserve"><value>Couleur d’accentuation</value></data>
+  <data name="Accent_Theme_Default" xml:space="preserve"><value>Par défaut du thème</value></data>
+  <data name="Accent_Follow_Windows" xml:space="preserve"><value>Suivre Windows</value></data>
+  <data name="Accent_Invalid_Hex" xml:space="preserve"><value>Saisissez une couleur au format #RRGGBB.</value></data>
   <data name="Theme" xml:space="preserve">
     <value>Thème</value>
   </data>

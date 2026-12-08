@@ -715,6 +715,10 @@
   <data name="Text_Opacity" xml:space="preserve">
     <value>文字不透明度</value>
   </data>
+  <data name="Accent_Color" xml:space="preserve"><value>强调色</value></data>
+  <data name="Accent_Theme_Default" xml:space="preserve"><value>主题默认</value></data>
+  <data name="Accent_Follow_Windows" xml:space="preserve"><value>跟随 Windows</value></data>
+  <data name="Accent_Invalid_Hex" xml:space="preserve"><value>请输入 #RRGGBB 格式的颜色。</value></data>
   <data name="Theme" xml:space="preserve">
     <value>主题</value>
   </data>

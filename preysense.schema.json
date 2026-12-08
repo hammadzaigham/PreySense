@@ -111,6 +111,17 @@
           "title": "Theme",
           "description": "Built-in application appearance. Graphite is the default palette. Dark is true black. Charcoal is an optional darker-gray palette. Glass uses Windows 11 Desktop Acrylic."
         },
+        "AccentMode": {
+          "type": "integer",
+          "enum": [0, 1, 2],
+          "default": 0,
+          "description": "0 = theme default, 1 = follow Windows, 2 = custom color."
+        },
+        "CustomAccentColor": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$",
+          "default": "#00AEC7"
+        },
         "UpdateCheckFrequency": {
           "type": "string",
           "enum": ["OnStartup", "Daily", "Weekly", "Never"],
