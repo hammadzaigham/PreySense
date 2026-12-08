@@ -571,7 +571,12 @@ public partial class QuickGamingWindow : Window
                 if (Dispatcher.CheckAccess())
                 {
                     UpdateProcessorPolicyEnabledState();
-                    _ = RefreshBaselineAndTuningAsync();
+                    if (_baseline is null ||
+                        _baseline.IntelEpoOverrideStatus != _viewModel.IntelEpoOverrideStatus ||
+                        _baseline.IsIntelEpoActive != _viewModel.IsIntelEpoActive)
+                    {
+                        _ = RefreshBaselineAndTuningAsync();
+                    }
                 }
                 else
                 {
@@ -579,7 +584,12 @@ public partial class QuickGamingWindow : Window
                     {
                         if (_closed) return;
                         UpdateProcessorPolicyEnabledState();
-                        _ = RefreshBaselineAndTuningAsync();
+                        if (_baseline is null ||
+                            _baseline.IntelEpoOverrideStatus != _viewModel.IntelEpoOverrideStatus ||
+                            _baseline.IsIntelEpoActive != _viewModel.IsIntelEpoActive)
+                        {
+                            _ = RefreshBaselineAndTuningAsync();
+                        }
                     });
                 }
             }

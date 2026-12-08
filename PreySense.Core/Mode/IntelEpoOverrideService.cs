@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -27,6 +28,7 @@ public interface IIntelDttServiceController
 {
     bool IsAnyServiceInstalled();
     bool IsAnyServiceRunning() => false;
+    bool? IsEpoPolicyLoaded() => null;
     bool RestartRunningServices(out string? error);
 }
 
@@ -83,6 +85,45 @@ public sealed class WindowsIntelDttServiceController : IIntelDttServiceControlle
         return true;
     }
 
+    public bool? IsEpoPolicyLoaded()
+    {
+        if (!OperatingSystem.IsWindows())
+            return null;
+
+        bool sawDptfHost = false;
+        foreach (Process process in Process.GetProcessesByName("WUDFHost"))
+        {
+            using (process)
+            {
+                try
+                {
+                    bool hasDptf = false;
+                    bool hasEpo = false;
+                    foreach (ProcessModule module in process.Modules)
+                    {
+                        string name = module.ModuleName;
+                        if (string.Equals(name, "dptf.dll", StringComparison.OrdinalIgnoreCase))
+                            hasDptf = true;
+                        else if (string.Equals(name, "DptfPolicyEnergyPerformanceOptimizer.dll", StringComparison.OrdinalIgnoreCase))
+                            hasEpo = true;
+
+                        if (hasDptf && hasEpo)
+                            return true;
+                    }
+
+                    if (hasDptf)
+                        sawDptfHost = true;
+                }
+                catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or NotSupportedException)
+                {
+                    // Process exited or module list is inaccessible without elevation.
+                }
+            }
+        }
+
+        return sawDptfHost ? false : null;
+    }
+
     public bool RestartRunningServices(out string? error)
     {
         if (!OperatingSystem.IsWindows())
@@ -103,6 +144,13 @@ public sealed class WindowsIntelDttServiceController : IIntelDttServiceControlle
                 {
                     if (!RestartPnpDevice(deviceId, out error))
                         return false;
+                }
+
+                // Wait briefly for WUDFHost.exe to finish reloading Dptf.dll and its active policies.
+                if (IsAnyServiceRunning())
+                {
+                    for (int attempt = 0; attempt < 20 && IsEpoPolicyLoaded() is null; attempt++)
+                        Thread.Sleep(50);
                 }
 
                 error = null;
@@ -236,6 +284,9 @@ public sealed class IntelEpoOverrideService
     private readonly Func<IntelEpoOverrideState?> _loadState;
     private readonly Action<IntelEpoOverrideState?> _saveState;
     private readonly IIntelDttServiceController _serviceController;
+    private readonly object _cacheLock = new();
+    private (string SourcePath, long LastWriteUtcTicks, long Length, string? CpuId, bool? Value)? _policyCache;
+    private (string SourceKey, string? CpuId, string? MatchedCpuId, IReadOnlyDictionary<string, IntelEpoControlReference> Refs)? _oemRefsCache;
 
     public IntelEpoOverrideService()
         : this(
@@ -303,11 +354,27 @@ public sealed class IntelEpoOverrideService
             : IntelDttConfigCodec.GetCurrentPlatformCpuId();
         matchedCpuId = null;
 
+        if (string.IsNullOrWhiteSpace(detectedCpuId))
+            return new Dictionary<string, IntelEpoControlReference>(StringComparer.Ordinal);
+
+        string? sourceKey = null;
         byte[]? oemBytes = null;
         IntelEpoOverrideState? state = _loadState();
         if (state is { HadPreExistingExternalOverride: true } &&
             !string.IsNullOrEmpty(state.PreExistingExternalOverrideBase64))
         {
+            sourceKey = "ext:" + ComputeSha256Hex(System.Text.Encoding.UTF8.GetBytes(state.PreExistingExternalOverrideBase64));
+            lock (_cacheLock)
+            {
+                if (_oemRefsCache is { } cached &&
+                    string.Equals(cached.SourceKey, sourceKey, StringComparison.Ordinal) &&
+                    string.Equals(cached.CpuId, detectedCpuId, StringComparison.OrdinalIgnoreCase))
+                {
+                    matchedCpuId = cached.MatchedCpuId;
+                    return cached.Refs;
+                }
+            }
+
             try { oemBytes = Convert.FromBase64String(state.PreExistingExternalOverrideBase64); }
             catch { oemBytes = null; }
         }
@@ -317,6 +384,19 @@ public sealed class IntelEpoOverrideService
             string? driverStorePath = FindInstalledDriverStoreEpoConfig();
             if (driverStorePath is not null && File.Exists(driverStorePath))
             {
+                var info = new FileInfo(driverStorePath);
+                sourceKey = $"file:{driverStorePath}|{info.LastWriteTimeUtc.Ticks}|{info.Length}";
+                lock (_cacheLock)
+                {
+                    if (_oemRefsCache is { } cached &&
+                        string.Equals(cached.SourceKey, sourceKey, StringComparison.Ordinal) &&
+                        string.Equals(cached.CpuId, detectedCpuId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchedCpuId = cached.MatchedCpuId;
+                        return cached.Refs;
+                    }
+                }
+
                 try { oemBytes = File.ReadAllBytes(driverStorePath); }
                 catch { oemBytes = null; }
             }
@@ -325,6 +405,11 @@ public sealed class IntelEpoOverrideService
         if (oemBytes is not null &&
             IntelDttConfigCodec.TryReadOemEpoReferences(oemBytes, detectedCpuId, out matchedCpuId, out var refs))
         {
+            if (sourceKey is not null)
+            {
+                lock (_cacheLock)
+                    _oemRefsCache = (sourceKey, detectedCpuId, matchedCpuId, refs);
+            }
             return refs;
         }
 
@@ -357,18 +442,42 @@ public sealed class IntelEpoOverrideService
         }
     }
 
-    internal bool? ReadConfiguredEpoPolicy()
+    internal bool? ReadConfiguredEpoPolicy(string? knownDriverStoreEpoPath = null)
     {
         try
         {
             string? external = Path.Combine(Path.GetDirectoryName(_driverDataPath)!, "dtt.config");
-            string? oem = FindInstalledDriverStoreEpoConfig();
-            string? source = File.Exists(external) ? external :
-                oem is null ? null : Path.Combine(Path.GetDirectoryName(oem)!, "dtt.config");
+            string? source = File.Exists(external) ? external : null;
+            if (source is null)
+            {
+                string? oem = knownDriverStoreEpoPath ?? FindInstalledDriverStoreEpoConfig();
+                if (oem is not null)
+                    source = Path.Combine(Path.GetDirectoryName(oem)!, "dtt.config");
+            }
             if (source is null || !File.Exists(source))
                 return null;
+
+            string? cpuId = IntelDttConfigCodec.GetCurrentPlatformCpuId();
+            var info = new FileInfo(source);
+            long mtimeTicks = info.LastWriteTimeUtc.Ticks;
+            long length = info.Length;
+            lock (_cacheLock)
+            {
+                if (_policyCache is { } cached &&
+                    string.Equals(cached.SourcePath, source, StringComparison.OrdinalIgnoreCase) &&
+                    cached.LastWriteUtcTicks == mtimeTicks &&
+                    cached.Length == length &&
+                    string.Equals(cached.CpuId, cpuId, StringComparison.OrdinalIgnoreCase))
+                {
+                    return cached.Value;
+                }
+            }
+
             var segments = IntelDttConfigCodec.DecodeSegments(File.ReadAllBytes(source));
-            return IntelDttConfigCodec.ReadEpoDefaultPolicy(segments, IntelDttConfigCodec.GetCurrentPlatformCpuId());
+            bool? configured = IntelDttConfigCodec.ReadEpoDefaultPolicy(segments, cpuId);
+            lock (_cacheLock)
+                _policyCache = (source, mtimeTicks, length, cpuId, configured);
+            return configured;
         }
         catch
         {
@@ -377,8 +486,11 @@ public sealed class IntelEpoOverrideService
         }
     }
 
+    internal bool? IsEpoPolicyEffective(string? knownDriverStoreEpoPath = null) =>
+        _serviceController.IsEpoPolicyLoaded() ?? ReadConfiguredEpoPolicy(knownDriverStoreEpoPath);
+
     public bool IsEpoStackRunning() =>
-        _serviceController.IsAnyServiceRunning() && ReadConfiguredEpoPolicy() != false;
+        _serviceController.IsAnyServiceRunning() && IsEpoPolicyEffective() != false;
 
     public IntelEpoOverrideStatus GetStatus()
     {
@@ -388,7 +500,7 @@ public sealed class IntelEpoOverrideService
 
         IntelEpoOverrideState? state = _loadState();
         if (state is null || string.IsNullOrEmpty(state.GeneratedOverrideSha256))
-            return _serviceController.IsAnyServiceInstalled() && ReadConfiguredEpoPolicy() != false
+            return _serviceController.IsAnyServiceInstalled() && IsEpoPolicyEffective(driverStorePath) != false
                 ? IntelEpoOverrideStatus.Inactive : IntelEpoOverrideStatus.NotAvailable;
 
         if (!File.Exists(_driverDataPath))

@@ -35,7 +35,12 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
     private readonly Func<bool?> _isEpoConfigured;
 
     public PowrProfSchemeStore()
-        : this(null, null)
+        : this(null, null, null)
+    {
+    }
+
+    public PowrProfSchemeStore(IntelEpoOverrideService epoService)
+        : this(null, null, () => epoService.IsEpoPolicyEffective())
     {
     }
 
@@ -45,7 +50,7 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
         _schemeStore = schemeStore;
         _isServiceRunning = isServiceRunning ?? IsServiceRunning;
         _isEpoConfigured = isEpoConfigured ?? (schemeStore is null
-            ? new IntelEpoOverrideService().ReadConfiguredEpoPolicy
+            ? () => new IntelEpoOverrideService().IsEpoPolicyEffective()
             : () => null);
     }
 
@@ -540,8 +545,8 @@ public static class WindowsProcessorPolicy
             ? overlay
             : null;
 
-        bool isEpoActive = store.IsIntelEpoActive();
         IntelEpoOverrideService resolvedEpo = epoService ?? new IntelEpoOverrideService();
+        bool isEpoActive = store.IsIntelEpoActive();
         IntelEpoOverrideStatus epoStatus = resolvedEpo.GetStatus();
         var oemRefs = resolvedEpo.ReadOemEpoReferences(out string? detectedCpuId, out string? matchedCpuId, cpuIdOverride);
 

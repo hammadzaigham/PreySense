@@ -1382,4 +1382,172 @@ public class GameProcessorPolicyTests
                 Directory.Delete(tempDir, recursive: true);
         }
     });
+
+    private sealed class ApoOnlyController : IIntelDttServiceController
+    {
+        public bool IsAnyServiceInstalled() => true;
+        public bool IsAnyServiceRunning() => true;
+        public bool? IsEpoPolicyLoaded() => false;
+        public bool RestartRunningServices(out string? error) { error = null; return true; }
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
+    public void ApoOnlyPlatform_UnlocksFrequencyControlsAcrossAllThreeWindows_WithoutEpoOverride() => RunWithFrontendResources(() =>
+    {
+        var originalConfig = ConfigurationService.Instance.GetCurrent();
+        string tempDir = Path.Combine(Path.GetTempPath(), $"preysense-apo-ui-{Guid.NewGuid():N}");
+        string oemDir = Path.Combine(tempDir, "DriverStore", "dtt_sw.inf_amd64_apo", "configuration");
+        string driverDataEpo = Path.Combine(tempDir, "DriverData", "epo.config");
+        Directory.CreateDirectory(oemDir);
+        string configPath = Path.Combine(tempDir, ConfigurationService.ConfigFileName);
+
+        try
+        {
+            File.WriteAllBytes(Path.Combine(oemDir, "epo.config"), IntelDttConfigCodec.EncodeSegments([
+                """{"Version":4,"Platform":{"Desktop":{"PPMSettings":{"AC":{"P1":{"ProcPower":{"FrequencyCapAtom":{"GUID":"75b0ae3f-bce0-45a7-8c89-c9611c25e100","value":0},"FrequencyCapCore":{"GUID":"75b0ae3f-bce0-45a7-8c89-c9611c25e101","value":0}}}}}}}}"""
+            ]));
+            File.WriteAllBytes(Path.Combine(oemDir, "dtt.config"), IntelDttConfigCodec.EncodeSegments([
+                """{"Platform":{"Desktop":{"DefaultPolicies":[{"APO":"3BD73919-B7E7-4ACB-BA23-72C39B9BC3BD"}]}}}"""
+            ]));
+
+            var epoService = new IntelEpoOverrideService(
+                driverDataEpo,
+                Path.Combine(tempDir, "DriverStore"),
+                () => null,
+                _ => { },
+                new ApoOnlyController());
+
+            var backing = new FakePowerSchemeStore(BalancedScheme);
+            backing.SeedAllStandardSettings(BalancedScheme, ac: 50, dc: 75);
+            backing.Seed(BalancedScheme, MaxFreqClass1Guid, ac: 3500, dc: 0);
+            backing.Seed(BalancedScheme, MaxFreqClass0Guid, ac: 2600, dc: 0);
+            var schemeStore = new PowrProfSchemeStore(backing, _ => true, () => epoService.IsEpoPolicyEffective());
+            Assert.IsFalse(schemeStore.IsIntelEpoActive());
+            Assert.AreEqual(IntelEpoOverrideStatus.NotAvailable, epoService.GetStatus());
+            Assert.IsFalse(epoService.IsEpoStackRunning());
+
+            using var store = new ConfigurationService(configPath);
+            store.Update(cfg =>
+            {
+                foreach (string mode in new[] { "Eco", "Quiet", "Balanced", "Performance", "Turbo" })
+                {
+                    cfg.Tuning.FactoryDefaults[mode] = new()
+                    {
+                        CpuPl1Watts = 45, CpuPl2Watts = 80, TauSeconds = 56, GpuWatts = 140, CpuBoostMode = 1
+                    };
+                }
+                cfg.Tuning.GpuBasePowerWatts = 85;
+                cfg.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
+                cfg.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 3500;
+                cfg.Tuning.Balanced.CpuECoreMaxFrequencyMhz = 2600;
+                cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
+                cfg.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 4400;
+                cfg.Tuning.Turbo.CpuECoreMaxFrequencyMhz = 3300;
+            });
+
+            var hw = new PolicyHardwareService { SupportedPowerModes = ProfileManager.AllModes };
+            hw.SetPowerMode(0x01);
+
+            using var vm = new MainViewModel(hw)
+            {
+                TuningConfigurationStore = store,
+                ProcessorSchemeStore = schemeStore,
+                CpuTopologyOverride = HybridTwoClassTopology(),
+                IntelEpoOverrideServiceOverride = epoService,
+                DriverTuningExecutor = _ => new(true, "ok")
+            };
+            vm.GameModeSwitcher = mode =>
+            {
+                typeof(MainViewModel).GetField("_activePowerMode", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, mode);
+                hw.SetPowerMode(mode);
+                return Task.FromResult(true);
+            };
+            typeof(MainViewModel).GetField("_isHardwareTuningEnabled", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, true);
+
+            // Applying global mode policy on an APO-only host with running DTT services must keep controls unlocked.
+            Assert.IsTrue(WaitWithDispatcherPump(vm.ApplyCpuProcessorPolicyForModeAsync(0x01)));
+            Assert.IsFalse(vm.HasIntelEpoSupport);
+            Assert.IsFalse(vm.IsIntelEpoActive);
+            Assert.IsTrue(vm.CanModifyCpuFrequency);
+            Assert.IsFalse(vm.ShowIntelEpoConflictWarning);
+
+            var game = new GameProfile
+            {
+                Id = "g-apo-only",
+                DisplayName = "APO Only Game",
+                ExecutablePath = @"D:\Games\ApoOnly\game.exe",
+                PowerMode = 0x05,
+                ApplyCpuProcessorPolicy = true,
+                CpuPCoreMaxFrequencyMhz = 4100,
+                CpuECoreMaxFrequencyMhz = 3100
+            };
+            vm.GameProfiles.Add(game);
+
+            var modeWindow = new ModeSettingsWindow { DataContext = vm, ShowActivated = false, ShowInTaskbar = false };
+            try
+            {
+                modeWindow.Show();
+                PumpDispatcher();
+                var modeSwitch = (RectangularSwitch)modeWindow.FindName("SwitchApplyCpuProcessorPolicy");
+                var modePCore = (SettingSliderRow)modeWindow.FindName("RowPCoreMaxFrequency");
+                var modeECore = (SettingSliderRow)modeWindow.FindName("RowECoreMaxFrequency");
+                var modeBanner = (Border)modeWindow.FindName("IntelEpoConflictBanner");
+                Assert.IsTrue(modeSwitch.IsEnabled);
+                Assert.IsTrue(modePCore.IsEnabled);
+                Assert.IsTrue(modeECore.IsEnabled);
+                Assert.AreEqual(Visibility.Collapsed, modeBanner.Visibility);
+            }
+            finally { modeWindow.Close(); }
+
+            var gameWindow = new GameConfigWindow(vm, game) { ShowActivated = false, ShowInTaskbar = false };
+            try
+            {
+                gameWindow.Show();
+                PumpDispatcher();
+                var gameSwitch = (SettingSwitchRow)gameWindow.FindName("CpuProcessorPolicySwitch");
+                var gamePCore = (SettingSliderRow)gameWindow.FindName("RowPCoreMaxFrequency");
+                var gameECore = (SettingSliderRow)gameWindow.FindName("RowECoreMaxFrequency");
+                var gameBanner = (Border)gameWindow.FindName("IntelEpoConflictBanner");
+                Assert.IsTrue(gameSwitch.IsEnabled);
+                Assert.IsTrue(gamePCore.IsEnabled);
+                Assert.IsTrue(gameECore.IsEnabled);
+                Assert.AreEqual(Visibility.Collapsed, gameBanner.Visibility);
+            }
+            finally { gameWindow.Close(); }
+
+            Assert.IsTrue(WaitWithDispatcherPump(
+                vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext((uint)Environment.ProcessId, null, game.ExecutablePath))));
+            Assert.AreEqual((4100u, 4100u), backing.Get(BalancedScheme, MaxFreqClass1Guid));
+            Assert.AreEqual((3100u, 3100u), backing.Get(BalancedScheme, MaxFreqClass0Guid));
+
+            var quickWindow = new QuickGamingWindow(vm, () => { }) { ShowActivated = false, ShowInTaskbar = false };
+            try
+            {
+                quickWindow.Show();
+                PumpDispatcher();
+                var quickSwitch = (SettingSwitchRow)quickWindow.FindName("CpuProcessorPolicySwitch");
+                var quickPCore = (SettingSliderRow)quickWindow.FindName("RowPCoreMaxFrequency");
+                var quickECore = (SettingSliderRow)quickWindow.FindName("RowECoreMaxFrequency");
+                var quickBanner = (Border)quickWindow.FindName("IntelEpoConflictBanner");
+                Assert.IsTrue(quickSwitch.IsEnabled);
+                Assert.IsTrue(quickPCore.IsEnabled);
+                Assert.IsTrue(quickECore.IsEnabled);
+                Assert.AreEqual(Visibility.Collapsed, quickBanner.Visibility);
+            }
+            finally
+            {
+                quickWindow.CloseImmediately(suppressFocusRestore: true);
+                Assert.IsTrue(WaitWithDispatcherPump(vm.EndExclusiveGameSessionAsync()));
+                Assert.AreEqual((3500u, 3500u), backing.Get(BalancedScheme, MaxFreqClass1Guid));
+                Assert.AreEqual((2600u, 2600u), backing.Get(BalancedScheme, MaxFreqClass0Guid));
+            }
+        }
+        finally
+        {
+            ConfigurationService.Instance.Save(originalConfig);
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    });
 }

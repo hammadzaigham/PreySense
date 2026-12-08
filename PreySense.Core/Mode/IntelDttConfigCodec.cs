@@ -182,23 +182,31 @@ public static class IntelDttConfigCodec
                 return false;
             }
 
-            var nodes = decoded.Select(s => JsonNode.Parse(s)).ToArray();
-            bool hasLegacy = nodes.Any(IsLegacyProcessorConfig);
-            bool requiresModernMap = !hasLegacy ||
-                nodes.Any(n => n?["Configuration"]?["PPMSettings"] is JsonObject) ||
-                nodes[0]?["CommonConfiguration"] is JsonObject;
-
-            for (int i = 0; i < nodes.Length; i++)
+            var nodes = new JsonNode?[decoded.Count];
+            bool hasLegacy = false;
+            bool requiresModernMap = false;
+            for (int i = 0; i < decoded.Count; i++)
             {
-                JsonNode? node = nodes[i];
-                if (node is null)
+                JsonNode? parsed = JsonNode.Parse(decoded[i]);
+                if (parsed is null)
                 {
                     error = $"Segment {i} parsed to null.";
                     return false;
                 }
 
-                // Modern containers require their shared OS setting map; legacy containers
-                // have GUID-bearing entries in ProcPower instead of a shared map.
+                nodes[i] = parsed;
+                hasLegacy |= IsLegacyProcessorConfig(parsed);
+                requiresModernMap |= parsed["Configuration"]?["PPMSettings"] is JsonObject;
+            }
+
+            // Modern containers require their shared OS setting map; legacy containers
+            // have GUID-bearing entries in ProcPower instead of a shared map.
+            requiresModernMap |= !hasLegacy || nodes[0]?["CommonConfiguration"] is JsonObject;
+
+            for (int i = 0; i < nodes.Length; i++)
+            {
+                JsonNode node = nodes[i]!;
+
                 if (i == 0 && requiresModernMap &&
                     (node["CommonConfiguration"]?["WindowsOsSettings"]?["Settings"] is not JsonArray osSettings ||
                      osSettings.Count == 0))
@@ -235,8 +243,7 @@ public static class IntelDttConfigCodec
 
     private static bool IsLegacyProcessorConfig(JsonNode? root) =>
         root is JsonObject && root["Platform"] is JsonObject platforms &&
-        (platforms["Desktop"]?["PPMSettings"] is JsonObject ||
-         platforms["Mobile"]?["PPMSettings"] is JsonObject);
+        platforms.Any(p => p.Value?["PPMSettings"] is JsonObject);
 
     private static IEnumerable<(string PackageName, JsonObject Body)> EnumerateProcessorPackages(
         JsonNode root, string sourceKey, IReadOnlySet<string>? targetCpuIds)
@@ -248,22 +255,41 @@ public static class IntelDttConfigCodec
                 yield return entry;
         }
 
-        // Legacy v4/v5/v6 files have no per-CPUID segment selector. Both OEM
-        // platform variants are in the same file; remove only the two cap keys
+        // Legacy v4/v5/v6+ files store per-variant settings under Platform.<Variant>
+        // (and optional ".cpuid" arrays on each variant). Remove only the two cap keys
         // in each ProcPower package, never unrelated controls or GUID mappings.
-        if (!IsLegacyProcessorConfig(root) ||
+        if (root["Platform"] is not JsonObject platforms ||
             (root["ApplicableEnvironment"]?["PlatformCpuIds"] is JsonArray &&
              !MatchesTargetCpuIds(root, targetCpuIds)))
             yield break;
 
-        foreach (string platform in new[] { "Mobile", "Desktop" })
+        foreach (var variant in platforms)
         {
-            if (root["Platform"]?[platform]?["PPMSettings"]?[sourceKey] is not JsonObject packages)
+            if (variant.Value is not JsonObject variantObj)
                 continue;
-            foreach (var package in packages)
+            if (variantObj[".cpuid"] is JsonArray variantCpuIds &&
+                targetCpuIds is not null && targetCpuIds.Count > 0 &&
+                !MatchesCpuIdArray(variantCpuIds, targetCpuIds, out _))
+                continue;
+            if (variantObj["PPMSettings"] is not JsonObject ppm)
+                continue;
+
+            if (ppm[sourceKey] is JsonObject packages)
             {
-                if (package.Value?["ProcPower"] is JsonObject body)
-                    yield return (package.Key, body);
+                foreach (var package in packages)
+                {
+                    if (package.Value is not JsonObject pkgObj)
+                        continue;
+                    if (pkgObj["ProcPower"] is JsonObject procPower)
+                        yield return (package.Key, procPower);
+                    else
+                        yield return (package.Key, pkgObj);
+                }
+            }
+            else if (ppm[sourceKey] is JsonArray packageArray)
+            {
+                foreach (var entry in CollectPackageValues(packageArray))
+                    yield return entry;
             }
         }
     }
@@ -283,8 +309,21 @@ public static class IntelDttConfigCodec
                 (target is null || !MatchesTargetCpuIds(root, target)))
                 continue;
 
-            foreach (JsonNode? scope in new[] { root, root["Configuration"],
-                         root["Platform"]?["Mobile"], root["Platform"]?["Desktop"] })
+            var scopes = new List<JsonNode?> { root, root["Configuration"] };
+            if (root["Platform"] is JsonObject platforms)
+            {
+                foreach (var variant in platforms)
+                {
+                    if (variant.Value is not JsonObject variantObj)
+                        continue;
+                    if (variantObj[".cpuid"] is JsonArray variantCpuIds &&
+                        (target is null || !MatchesCpuIdArray(variantCpuIds, target, out _)))
+                        continue;
+                    scopes.Add(variantObj);
+                }
+            }
+
+            foreach (JsonNode? scope in scopes)
             {
                 if (scope is not JsonObject || scope["DefaultPolicies"] is not JsonArray policies)
                     continue;
@@ -361,10 +400,10 @@ public static class IntelDttConfigCodec
             if (acPackages.Count == 0 && dcPackages.Count == 0)
                 continue;
 
-            bool legacy = IsLegacyProcessorConfig(root);
-            matchedCpuId = FindMatchingCpuIdString(root, normalizedCpuId);
-            string? acPkg = legacy ? null : ResolveBalancedDefaultPackageName(root["Configuration"], "AC");
-            string? dcPkg = legacy ? null : ResolveBalancedDefaultPackageName(root["Configuration"], "DC");
+            matchedCpuId = FindMatchingCpuIdString(root, cpuIdFilter, out JsonObject? matchedLegacyPlatform);
+            JsonNode? policyRoot = matchedLegacyPlatform ?? root["Configuration"];
+            string? acPkg = ResolveBalancedDefaultPackageName(policyRoot, "AC");
+            string? dcPkg = ResolveBalancedDefaultPackageName(policyRoot, "DC");
 
             var result = new Dictionary<string, IntelEpoControlReference>(StringComparer.Ordinal);
             foreach (string key in ConflictingEpoProcessorSettings)
@@ -396,16 +435,27 @@ public static class IntelDttConfigCodec
         return false;
     }
 
-    private static string? FindMatchingCpuIdString(JsonNode root, string targetCpuId)
+    private static string? FindMatchingCpuIdString(
+        JsonNode root,
+        IReadOnlySet<string> targetCpuIds,
+        out JsonObject? matchedLegacyPlatform)
     {
-        if (root["ApplicableEnvironment"]?["PlatformCpuIds"] is not JsonArray cpuIds)
-            return null;
+        matchedLegacyPlatform = null;
 
-        foreach (JsonNode? item in cpuIds)
+        if (MatchesCpuIdArray(root["ApplicableEnvironment"]?["PlatformCpuIds"] as JsonArray, targetCpuIds, out string? matched))
+            return matched;
+
+        if (root["Platform"] is JsonObject platforms)
         {
-            string? val = item?.GetValue<string>();
-            if (!string.IsNullOrWhiteSpace(val) && string.Equals(val, targetCpuId, StringComparison.OrdinalIgnoreCase))
-                return val;
+            foreach (var variant in platforms)
+            {
+                if (variant.Value is JsonObject variantObj &&
+                    MatchesCpuIdArray(variantObj[".cpuid"] as JsonArray, targetCpuIds, out string? variantMatched))
+                {
+                    matchedLegacyPlatform = variantObj;
+                    return variantMatched;
+                }
+            }
         }
 
         return null;
@@ -517,16 +567,53 @@ public static class IntelDttConfigCodec
         if (targetCpuIds is null || targetCpuIds.Count == 0)
             return true;
 
-        if (root["ApplicableEnvironment"]?["PlatformCpuIds"] is not JsonArray cpuIds)
+        return MatchesCpuIdArray(root["ApplicableEnvironment"]?["PlatformCpuIds"] as JsonArray, targetCpuIds, out _);
+    }
+
+    private static bool MatchesCpuIdArray(
+        JsonArray? cpuIds,
+        IReadOnlySet<string> targetCpuIds,
+        out string? matchedCpuId)
+    {
+        matchedCpuId = null;
+        if (cpuIds is null)
             return false;
 
         foreach (JsonNode? item in cpuIds)
         {
-            string? val = item?.GetValue<string>();
-            if (!string.IsNullOrWhiteSpace(val) && targetCpuIds.Contains(val))
+            if (item is not JsonValue value || !value.TryGetValue<string>(out string? val) || string.IsNullOrWhiteSpace(val))
+                continue;
+
+            string trimmed = val.Trim();
+            if (targetCpuIds.Contains(trimmed) || MatchesNormalizedHexCpuId(trimmed, targetCpuIds))
+            {
+                matchedCpuId = trimmed;
                 return true;
+            }
         }
 
         return false;
+    }
+
+    private static bool MatchesNormalizedHexCpuId(string candidate, IReadOnlySet<string> targets)
+    {
+        if (!TryParseCpuId(candidate, out uint candidateId))
+            return false;
+
+        foreach (string target in targets)
+        {
+            if (TryParseCpuId(target, out uint targetId) && targetId == candidateId)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool TryParseCpuId(string raw, out uint value)
+    {
+        string trimmed = raw.Trim();
+        if (trimmed.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed[2..];
+        return uint.TryParse(trimmed, System.Globalization.NumberStyles.HexNumber,
+            System.Globalization.CultureInfo.InvariantCulture, out value);
     }
 }
