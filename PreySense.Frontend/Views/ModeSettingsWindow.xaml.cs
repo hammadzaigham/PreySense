@@ -130,6 +130,7 @@ namespace PreySense.Frontend.Views
                 or nameof(MainViewModel.IsIntelEpoActive)
                 or nameof(MainViewModel.CanModifyCpuFrequency)) && IsLoaded && sender is MainViewModel epoVm)
             {
+                UpdateApplyLimitPanels();
                 _ = RefreshBaselineAndReloadAsync(epoVm);
             }
             else if ((e.PropertyName is nameof(MainViewModel.GpuBasePowerWatts)
@@ -191,6 +192,7 @@ namespace PreySense.Frontend.Views
             try
             {
                 LoadProcessorPolicyRows(vm);
+                UpdateApplyLimitPanels();
             }
             finally
             {
