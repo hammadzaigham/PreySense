@@ -365,7 +365,7 @@ public sealed class DiscoveryFanAdapter : IFanHardwareAdapter
     }
 
     public bool TryEncodeFirmwareProfile(FanCurveProfile profile, FactoryFanTable factory, out byte[] bytes, out string? error) =>
-        DiscoveryFanReference.TryCompile(profile.NativeStages ?? FanCurveProfile.CreateDefaultNativeStages(factory), out bytes, out error);
+        DiscoveryFanReference.TryCompile(profile.ResolveNativeStages(factory), out bytes, out error);
 
     public bool VerifyOwnedTableAfterResume(byte wmiMode, int variantBit, ReadOnlySpan<byte> expectedOwnedTable132) => false;
 }

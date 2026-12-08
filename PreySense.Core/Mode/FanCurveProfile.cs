@@ -168,6 +168,23 @@ public sealed class FanCurveProfile
     }
 
     /// <summary>
+    /// Resolves the native stages against the qualified factory layout. Older Discovery
+    /// builds persisted only stages 0..10; recover the missing stage 11 from this mode
+    /// and cooling group's factory table without changing existing user edits.
+    /// </summary>
+    public List<NativeEcStageConfig> ResolveNativeStages(FactoryFanTable factory)
+    {
+        var stages = NativeStages ?? CreateDefaultNativeStages(factory);
+        if (factory.Layout == NativeFanTableLayout.Discovery &&
+            stages.Count == DiscoveryFanReference.StageCount - 1 &&
+            factory.Stages.Count == DiscoveryFanReference.StageCount)
+        {
+            return [.. stages, CreateDefaultNativeStages(factory)[^1]];
+        }
+        return stages;
+    }
+
+    /// <summary>
     /// Derives coordinated Software control points from factory cooling stages,
     /// respecting hardware-specific minimum sustainable RPM, zero-RPM support, and maximum RPM.
     /// </summary>
@@ -616,6 +633,8 @@ public static class FanCurveStorage
         {
             AppLogger.Log($"FanCurveProfile.Load(0x{mode:X2}) error: {ex.Message}");
         }
+        if (factoryTable is { Layout: var layout } && layout == NativeFanTableLayout.Discovery)
+            profile.NativeStages = profile.ResolveNativeStages(factoryTable);
         profile.Normalize(mode, factoryTable?.Layout == NativeFanTableLayout.Discovery ? DiscoveryFanReference.StageCount : null);
         return profile;
     }
@@ -623,6 +642,8 @@ public static class FanCurveStorage
     public static void Save(byte mode, FanCurveProfile profile, FactoryFanTable? factoryTable = null)
     {
         var saved = profile.Copy();
+        if (factoryTable is { Layout: var layout } && layout == NativeFanTableLayout.Discovery)
+            saved.NativeStages = saved.ResolveNativeStages(factoryTable);
         saved.Normalize(mode, factoryTable?.Layout == NativeFanTableLayout.Discovery ? DiscoveryFanReference.StageCount : null);
         PreySense.Core.Configuration.ConfigurationService.Instance.Update(cfg =>
         {
