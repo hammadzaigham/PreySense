@@ -1913,4 +1913,6 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Intel EPO güncelleniyor…</value>
   </data>
+  <data name="Gpu_Mode_Unknown" xml:space="preserve"><value>Geçerli GPU modu kullanılamıyor</value></data>
+  <data name="Gpu_Mode_Refresh_Tooltip" xml:space="preserve"><value>Seçili GPU modunu yenile. Bu sorgu harici GPU'yu kısa süreliğine uyandırabilir.</value></data>
 </root>

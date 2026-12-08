@@ -118,6 +118,9 @@ namespace PreySense.Frontend.ViewModels
             ddsInitializationMayRecover: Volatile.Read(ref _ddsInitializationMayRecover));
 
         public bool IsGpuDetectionPending => _isGpuDetectionPending;
+        public bool ShowGpuModeRefresh => !_isGpuDetectionPending &&
+            ActiveGpuMuxMode < 0 && !IsBiosDiscreteGpuActive && !IsGpuIgpuOnlyActive &&
+            Volatile.Read(ref _nvidiaAdapterPresent);
         public bool? IsDdsHardwareSupported => GpuCapabilities.IsDdsSupported;
         public bool? IsBiosMuxHardwareSupported => GpuCapabilities.IsBiosMuxSupported;
         public bool IsGpuIgpuOnlyActive => NvidiaDisplayDisabled == true;
@@ -225,10 +228,13 @@ namespace PreySense.Frontend.ViewModels
         {
             if (ActiveGpuMuxMode < 0 && !IsBiosDiscreteGpuActive && !IsGpuIgpuOnlyActive &&
                 Volatile.Read(ref _nvidiaAdapterPresent) && !IsDdsUnsupported(_lastDdsStatus))
-                _ = RefreshGpuCapabilitiesAsync();
+                _ = RefreshGpuCapabilitiesAsync(passive: true);
         }
 
-        public async Task RefreshGpuCapabilitiesAsync()
+        [RelayCommand]
+        private Task RefreshGpuModeSelectionAsync() => RefreshGpuCapabilitiesAsync();
+
+        public async Task RefreshGpuCapabilitiesAsync(bool passive = false)
         {
             if (_disposed || _isGpuDetectionPending) return;
             _isGpuDetectionPending = true;
@@ -248,14 +254,15 @@ namespace PreySense.Frontend.ViewModels
                         if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision))
                             return ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)?)null;
 
-                        var state = ReadGpuDisplayState(passive: false);
+                        var state = ReadGpuDisplayState(passive);
                         if (_isBiosMuxSupported == null)
                             ReadFirmwareDiscrete();
                         return state;
                     }).ConfigureAwait(false);
 
                     if (result is not { } state || state.biosDiscrete || state.nvidiaDisabled == true ||
-                        HasKnownDdsSelection(state.dds) || IsDdsUnsupported(state.dds))
+                        HasKnownDdsSelection(state.dds) || IsDdsUnsupported(state.dds) ||
+                        (passive && !_hw.IsNvidiaGpuAwake()))
                         break;
 
                     if (attempt + 1 < attempts)
@@ -337,6 +344,7 @@ namespace PreySense.Frontend.ViewModels
         {
             OnPropertyChanged(nameof(GpuCapabilities));
             OnPropertyChanged(nameof(IsGpuDetectionPending));
+            OnPropertyChanged(nameof(ShowGpuModeRefresh));
             OnPropertyChanged(nameof(IsDdsHardwareSupported));
             OnPropertyChanged(nameof(IsBiosMuxHardwareSupported));
             OnPropertyChanged(nameof(ShowAutoTile));

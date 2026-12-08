@@ -44,6 +44,29 @@ public class GpuCapabilityDetectionTests
     }
 
     [TestMethod]
+    public async Task PassiveGpuModeDiscoveryDoesNotWakeAndExplicitRefreshRecoversSelection()
+    {
+        var hw = new CapabilityProbeHardware(
+            biosMuxMode: 1, isDdsAvailable: true,
+            ddsStatus: new DdsStatus(true, false, DdsActiveMux.Optimus, 0, 0),
+            nvidiaDisabled: false) { GpuAwake = false };
+        var vm = CreateViewModel(hw);
+
+        await vm.RefreshGpuCapabilitiesAsync(passive: true);
+        Assert.AreEqual(0, hw.DdsAvailabilityReads);
+        Assert.AreEqual(0, hw.DdsStatusReads);
+        Assert.IsTrue(vm.ShowGpuModeRefresh);
+        Assert.IsFalse(vm.IsGpuAutoActive);
+        Assert.IsFalse(vm.IsGpuOptimusActive);
+
+        await vm.RefreshGpuCapabilitiesAsync();
+        Assert.IsTrue(vm.IsGpuOptimusActive);
+        Assert.IsFalse(vm.ShowGpuModeRefresh);
+        Assert.AreEqual(1, hw.DdsStatusReads);
+        Assert.AreEqual(0, hw.DdsWrites);
+    }
+
+    [TestMethod]
     public void Evaluate_Pending_DisablesModesWithoutHiding()
     {
         var caps = GpuModeCapabilityEvaluator.Evaluate(

@@ -1913,4 +1913,6 @@
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Intel EPO अपडेट हो रहा है…</value>
   </data>
+  <data name="Gpu_Mode_Unknown" xml:space="preserve"><value>वर्तमान GPU मोड उपलब्ध नहीं है</value></data>
+  <data name="Gpu_Mode_Refresh_Tooltip" xml:space="preserve"><value>चुने गए GPU मोड को रीफ़्रेश करें। इससे डिस्क्रीट GPU थोड़ी देर के लिए जाग सकता है।</value></data>
 </root>

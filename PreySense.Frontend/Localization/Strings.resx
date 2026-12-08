@@ -1909,4 +1909,6 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
   <data name="Intel_EPO_Updating" xml:space="preserve">
     <value>Updating Intel EPO…</value>
   </data>
+  <data name="Gpu_Mode_Unknown" xml:space="preserve"><value>Current GPU mode unavailable</value></data>
+  <data name="Gpu_Mode_Refresh_Tooltip" xml:space="preserve"><value>Refresh the selected GPU mode. This explicit read may briefly wake the discrete GPU.</value></data>
 </root>
