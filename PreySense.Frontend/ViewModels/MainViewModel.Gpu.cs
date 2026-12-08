@@ -221,14 +221,34 @@ namespace PreySense.Frontend.ViewModels
             }
         }
 
+        private long _nextPassiveGpuDiscoveryTick;
+
         internal void RetryGpuDiscoveryIfUnknown()
         {
-            if (ActiveGpuMuxMode < 0 && !IsBiosDiscreteGpuActive && !IsGpuIgpuOnlyActive &&
-                Volatile.Read(ref _nvidiaAdapterPresent) && !IsDdsUnsupported(_lastDdsStatus))
-                _ = RefreshGpuCapabilitiesAsync();
+            if (_disposed || _isGpuDetectionPending || ActiveGpuMuxMode >= 0 ||
+                IsBiosDiscreteGpuActive || IsGpuIgpuOnlyActive ||
+                !Volatile.Read(ref _nvidiaAdapterPresent) || IsDdsUnsupported(_lastDdsStatus) ||
+                Volatile.Read(ref _gpuSwitchInProgress) != 0 ||
+                Volatile.Read(ref _awaitingDisplayReturnAfterGameExit) != 0)
+                return;
+
+            long now = Environment.TickCount64;
+            if (now < _nextPassiveGpuDiscoveryTick) return;
+            _nextPassiveGpuDiscoveryTick = now + 10_000;
+            _ = RefreshGpuCapabilitiesAsync(passive: true);
         }
 
-        public async Task RefreshGpuCapabilitiesAsync()
+        // The visible dashboard already receives GPU telemetry. Retry only when that
+        // snapshot suggests D0, and still require a fresh passive power check before DDS.
+        internal void RetryGpuDiscoveryFromTelemetry(PreySense.Core.Services.TelemetrySnapshot snapshot)
+        {
+            if (snapshot.IsValid && (snapshot.GpuInUse ||
+                snapshot.GpuSensorSupply is GpuSensorSupply.Measured or
+                    GpuSensorSupply.IdleSuppressed or GpuSensorSupply.ActiveMissingTemperature))
+                RetryGpuDiscoveryIfUnknown();
+        }
+
+        public async Task RefreshGpuCapabilitiesAsync(bool passive = false)
         {
             if (_disposed || _isGpuDetectionPending) return;
             _isGpuDetectionPending = true;
@@ -248,14 +268,15 @@ namespace PreySense.Frontend.ViewModels
                         if (_disposed || revision != Volatile.Read(ref _gpuDisplayRevision))
                             return ((bool biosDiscrete, DdsStatus? dds, bool? nvidiaDisabled)?)null;
 
-                        var state = ReadGpuDisplayState(passive: false);
+                        var state = ReadGpuDisplayState(passive);
                         if (_isBiosMuxSupported == null)
                             ReadFirmwareDiscrete();
                         return state;
                     }).ConfigureAwait(false);
 
                     if (result is not { } state || state.biosDiscrete || state.nvidiaDisabled == true ||
-                        HasKnownDdsSelection(state.dds) || IsDdsUnsupported(state.dds))
+                        HasKnownDdsSelection(state.dds) || IsDdsUnsupported(state.dds) ||
+                        (passive && !_hw.IsNvidiaGpuAwake()))
                         break;
 
                     if (attempt + 1 < attempts)

@@ -44,6 +44,28 @@ public class GpuCapabilityDetectionTests
     }
 
     [TestMethod]
+    public async Task PassiveGpuModeDiscoveryRecoversWhenGpuNaturallyWakes()
+    {
+        var hw = new CapabilityProbeHardware(
+            biosMuxMode: 1, isDdsAvailable: true,
+            ddsStatus: new DdsStatus(true, false, DdsActiveMux.Optimus, 0, 0),
+            nvidiaDisabled: false) { GpuAwake = false };
+        var vm = CreateViewModel(hw);
+
+        await vm.RefreshGpuCapabilitiesAsync(passive: true);
+        Assert.AreEqual(0, hw.DdsAvailabilityReads);
+        Assert.AreEqual(0, hw.DdsStatusReads);
+        Assert.IsFalse(vm.IsGpuAutoActive);
+        Assert.IsFalse(vm.IsGpuOptimusActive);
+
+        hw.GpuAwake = true;
+        await vm.RefreshGpuCapabilitiesAsync(passive: true);
+        Assert.IsTrue(vm.IsGpuOptimusActive);
+        Assert.AreEqual(1, hw.DdsStatusReads);
+        Assert.AreEqual(0, hw.DdsWrites);
+    }
+
+    [TestMethod]
     public void Evaluate_Pending_DisablesModesWithoutHiding()
     {
         var caps = GpuModeCapabilityEvaluator.Evaluate(
@@ -132,6 +154,14 @@ public class GpuCapabilityDetectionTests
         Assert.AreEqual(GpuModeAvailability.Unsupported, caps.Optimus.Availability);
         Assert.AreEqual(GpuModeAvailability.Unsupported, caps.AdvancedOptimus.Availability);
         Assert.AreEqual("BIOS MUX only (no DDS)", caps.DiagnosticsSummary);
+    }
+
+    [TestMethod]
+    public void UnknownDdsStatusIsNotReportedAsUnsupported()
+    {
+        var caps = GpuModeCapabilityEvaluator.Evaluate(false, false, false, true, true, null, null, false);
+        Assert.IsNull(caps.IsDdsSupported);
+        Assert.AreEqual("BIOS MUX; DDS support unconfirmed", caps.DiagnosticsSummary);
     }
 
     [TestMethod]

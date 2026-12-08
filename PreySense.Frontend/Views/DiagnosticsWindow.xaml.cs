@@ -334,7 +334,7 @@ public partial class DiagnosticsWindow : Window
             GpuMuxModeName = vm.GpuMuxModeName,
             AvailableGpuModesSummary = availableModes,
             NvidiaDisplayDisabled = vm.NvidiaDisplayDisabled,
-            IsDdsAvailable = vm.IsDdsHardwareSupported ?? (vm.ActiveGpuMuxMode is >= 0 and <= 2 || vm.ShowDdsGpuTiles),
+            IsDdsAvailable = vm.IsDdsHardwareSupported,
             IsGpuDetectionPending = vm.IsGpuDetectionPending,
             IsDdsHardwareSupported = vm.IsDdsHardwareSupported,
             IsBiosMuxHardwareSupported = vm.IsBiosMuxHardwareSupported,
