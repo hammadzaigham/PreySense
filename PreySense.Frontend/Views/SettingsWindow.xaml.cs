@@ -42,6 +42,7 @@ namespace PreySense.Frontend.Views
                 UpdateUsbChargingLabel();
                 LanguageSelector.SelectedIndex = Services.LocalizationService.LanguageIndex;
                 TemperatureUnitToggle.IsChecked = Core.Configuration.ConfigurationService.Instance.GetCurrent().General.TemperatureUnit == Core.Services.TemperatureUnitPreference.Fahrenheit;
+                SyncAccentPreferences();
                 SyncUpdateCheckFrequencySelection();
                 ApplyLocalizedUpdateLabels();
             }
@@ -49,6 +50,42 @@ namespace PreySense.Frontend.Views
             {
                 _syncingPreferences = false;
             }
+        }
+
+        private void SyncAccentPreferences()
+        {
+            var general = Core.Configuration.ConfigurationService.Instance.GetCurrent().General;
+            AccentModeSelector.SelectedIndex = (int)general.AccentMode;
+            AccentHexInput.Text = general.CustomAccentColor;
+            AccentCustomPanel.Visibility = general.AccentMode == Core.Configuration.AccentColorMode.Custom
+                ? Visibility.Visible : Visibility.Collapsed;
+            AccentHexError.Visibility = Visibility.Collapsed;
+        }
+
+        private void AccentModeSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_syncingPreferences || AccentCustomPanel is null || AccentModeSelector is null) return;
+            var mode = (Core.Configuration.AccentColorMode)AccentModeSelector.SelectedIndex;
+            if (!Enum.IsDefined(mode)) return;
+            Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.General.AccentMode = mode);
+            Services.ThemeManager.Apply(Services.ThemeManager.CurrentTheme, persist: false);
+            AccentCustomPanel.Visibility = mode == Core.Configuration.AccentColorMode.Custom
+                ? Visibility.Visible : Visibility.Collapsed;
+            AccentHexError.Visibility = Visibility.Collapsed;
+        }
+
+        private void AccentHex_Apply_Click(object sender, RoutedEventArgs e)
+        {
+            string color = AccentHexInput.Text.Trim().ToUpperInvariant();
+            if (!Core.Configuration.ThemePalettes.IsRgb(color))
+            {
+                AccentHexError.Visibility = Visibility.Visible;
+                return;
+            }
+            Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.General.CustomAccentColor = color);
+            AccentHexInput.Text = color;
+            AccentHexError.Visibility = Visibility.Collapsed;
+            Services.ThemeManager.Apply(Services.ThemeManager.CurrentTheme, persist: false);
         }
 
         private void SyncUpdateCheckFrequencySelection()

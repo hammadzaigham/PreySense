@@ -40,7 +40,10 @@ public sealed class NativeFanStageGraph : FrameworkElement
     private int? _activeStage;
     private int _hoverStage = -1;
     private bool _dragged;
-    private Brush CpuBrush => (Brush)FindResource("AccentBrush");
+    private static readonly DependencyProperty AccentBrushProperty = DependencyProperty.Register(
+        "AccentBrush", typeof(Brush), typeof(NativeFanStageGraph),
+        new FrameworkPropertyMetadata(Brushes.SkyBlue, FrameworkPropertyMetadataOptions.AffectsRender));
+    private Brush CpuBrush => (Brush)GetValue(AccentBrushProperty);
     internal bool IsGpu { get; set; }
     private Rect Plot => new(46, 12, Math.Max(1, ActualWidth - 62), Math.Max(1, ActualHeight - 38));
 
@@ -52,7 +55,11 @@ public sealed class NativeFanStageGraph : FrameworkElement
     internal bool CanRemove { get; set; } = true;
     internal int MaximumRpm { get; private set; } = 6800;
 
-    public NativeFanStageGraph() => Focusable = true;
+    public NativeFanStageGraph()
+    {
+        Focusable = true;
+        SetResourceReference(AccentBrushProperty, "AccentBrush");
+    }
 
     internal void SetActiveStage(int? stage)
     {

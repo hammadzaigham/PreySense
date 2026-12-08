@@ -151,6 +151,28 @@ public sealed class DiscoveryFanReferenceTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void DiscoveryGraphThresholdRepairPreservesOtherChannelAndValidatesPayload(bool gpu)
+    {
+        var factory = DiscoveryFanReference.GetFactoryTable(1, 1)!;
+        var stages = FanCurveProfile.CreateDefaultNativeStages(factory);
+        var stage = stages[1];
+        var original = stage.Copy();
+        if (gpu) stage.GpuRiseC = stage.GpuFallC - 1;
+        else stage.CpuRiseC = stage.CpuFallC - 1;
+        Assert.IsFalse(DiscoveryFanReference.TryCompile(stages, out _, out string? error));
+        StringAssert.Contains(error!, $"stage 1: {(gpu ? "GPU" : "CPU")} fall temperature");
+        PreySense.Frontend.Views.FanCurveWindow.ClampDiscoveryFallToRise(stage, gpu);
+        Assert.IsTrue(DiscoveryFanReference.TryCompile(stages, out byte[] encoded, out error), error);
+        Assert.HasCount(120, encoded);
+        Assert.AreEqual(gpu ? original.CpuRiseC : original.GpuRiseC, gpu ? stage.CpuRiseC : stage.GpuRiseC);
+        Assert.AreEqual(gpu ? original.CpuFallC : original.GpuFallC, gpu ? stage.CpuFallC : stage.GpuFallC);
+        Assert.AreEqual(original.CpuTargetRpm, stage.CpuTargetRpm);
+        Assert.AreEqual(original.GpuTargetRpm, stage.GpuTargetRpm);
+    }
+
+    [TestMethod]
     public void FanCurveProfile_Normalize_PreservesTwelveDiscoveryStagesWithoutFactoryCount()
     {
         var perfGroup1 = DiscoveryFanReference.GetFactoryTable(0x04, 1)!;

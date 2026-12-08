@@ -116,6 +116,28 @@ public class ThemeConfigurationTests
     }
 
     [TestMethod]
+    public void IndependentAccentPreferenceRoundTripsAndResolvesWindowsOrCustom()
+    {
+        var general = new GeneralConfig { Theme = ApplicationTheme.Glass,
+            AccentMode = AccentColorMode.Custom, CustomAccentColor = "#FFA500" };
+        var restored = JsonSerializer.Deserialize<GeneralConfig>(JsonSerializer.Serialize(general))!;
+        Assert.AreEqual(ApplicationTheme.Glass, restored.Theme);
+        Assert.AreEqual(AccentColorMode.Custom, restored.AccentMode);
+        var windows = System.Windows.Media.Color.FromArgb(100, 12, 34, 56);
+        Assert.AreEqual<System.Windows.Media.Color?>(System.Windows.Media.Color.FromRgb(255, 165, 0),
+            ThemeManager.ResolveAccentOverride(restored, windows));
+        restored.AccentMode = AccentColorMode.Windows;
+        Assert.AreEqual<System.Windows.Media.Color?>(System.Windows.Media.Color.FromRgb(12, 34, 56),
+            ThemeManager.ResolveAccentOverride(restored, windows));
+        restored.AccentMode = AccentColorMode.ThemeDefault;
+        Assert.IsNull(ThemeManager.ResolveAccentOverride(restored, windows));
+        restored.AccentMode = AccentColorMode.Custom;
+        restored.CustomAccentColor = "invalid";
+        Assert.IsNull(ThemeManager.ResolveAccentOverride(restored, windows));
+        Assert.AreEqual(AccentColorMode.ThemeDefault, JsonSerializer.Deserialize<GeneralConfig>("{}")!.AccentMode);
+    }
+
+    [TestMethod]
     public void ResolveTheme_DefaultsToGraphiteWhenThemeIsNull()
     {
         Assert.AreEqual(ApplicationTheme.Graphite, ThemeManager.ResolveTheme(new() { Theme = null }));

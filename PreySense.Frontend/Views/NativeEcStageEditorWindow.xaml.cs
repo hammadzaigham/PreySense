@@ -368,6 +368,15 @@ public partial class NativeEcStageEditorWindow : Window
         NativeGpuFallRow.CommitText();
         NativeCpuRpmRow.CommitText();
         NativeGpuRpmRow.CommitText();
+        SavedStages = null;
+        if (_layout == NativeFanTableLayout.Discovery &&
+            !DiscoveryFanReference.TryCompile(_stages, out _, out string? error))
+        {
+            StageValidationError.Text = error;
+            StageValidationError.Visibility = Visibility.Visible;
+            return;
+        }
+        StageValidationError.Visibility = Visibility.Collapsed;
         SavedStages = _stages.Take(_editableStageCount).Select(s => s.Copy()).ToList();
         if (_factory is not null && _stages.Count > _editableStageCount)
         {
@@ -384,6 +393,7 @@ public partial class NativeEcStageEditorWindow : Window
     private void Save_Click(object sender, RoutedEventArgs e)
     {
         CommitAndSave();
-        DialogResult = true;
+        if (SavedStages is not null)
+            DialogResult = true;
     }
 }
