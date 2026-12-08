@@ -521,6 +521,16 @@ public class WindowsProcessorPolicyTests
         var freqOnlyStore = new PowrProfSchemeStore(freqOnlyBacking, _ => true);
         Assert.IsTrue(freqOnlyStore.IsIntelEpoActive());
 
+        // An explicit APO-only DTT policy overrides the non-zero cap heuristic.
+        var apoOnlyStore = new PowrProfSchemeStore(freqOnlyBacking, _ => true, () => false);
+        Assert.IsFalse(apoOnlyStore.IsIntelEpoActive());
+        ProcessorPolicySnapshot? apoSnapshot = null;
+        var apoApply = WindowsProcessorPolicy.Apply(
+            new ProcessorPolicyRequest(ApplyEnabled: true, PCoreMaxFrequencyMhz: 3500),
+            topology, apoOnlyStore, ref apoSnapshot);
+        Assert.IsTrue(apoApply.Success);
+        Assert.IsFalse(apoApply.IntelEpoConflictDetected);
+
         var customBalancedBacking = new FakePowerSchemeStore(customBalancedScheme, personality: BalancedScheme);
         customBalancedBacking.Seed(customBalancedScheme, MaxFrequencyClass1Guid, ac: 4200, dc: 0);
         var customBalancedStore = new PowrProfSchemeStore(customBalancedBacking, _ => true);
