@@ -189,6 +189,76 @@ public class FanCurveStorageTests
     }
 
     [TestMethod]
+    [DoNotParallelize]
+    public void DiscoveryFirmwareSaveMigratesAllModesAndCoolingGroups()
+    {
+        var service = ConfigurationService.Instance;
+        var original = service.GetCurrent().Fans.Clone();
+        byte[] modes = [0, 1, 4, 5, 6];
+        try
+        {
+            foreach (byte mode in modes)
+            {
+                int fanm = DiscoveryFanReference.SlotForMode(mode);
+                Assert.IsGreaterThanOrEqualTo(0, fanm);
+                for (int group = 0; group <= 3; group++)
+                {
+                    var factory = DiscoveryFanReference.GetFactoryTable(mode, group)!;
+                    Assert.AreSame(NativeFanTableLayout.Discovery, factory.Layout);
+
+                    var legacyStages = FanCurveProfile.CreateDefaultNativeStages(factory);
+                    legacyStages[1].CpuTargetRpm = 3000;
+                    legacyStages[1].GpuTargetRpm = 3100;
+                    legacyStages.RemoveAt(DiscoveryFanReference.StageCount - 1);
+                    Assert.HasCount(DiscoveryFanReference.StageCount - 1, legacyStages);
+
+                    service.Update(cfg =>
+                    {
+                        cfg.Fans = new FanConfig
+                        {
+                            CustomMethod = (int)CustomFanControlMethod.NativeEc
+                        };
+                        var modeCfg = mode switch
+                        {
+                            0 => cfg.Fans.Quiet,
+                            4 => cfg.Fans.Performance,
+                            5 => cfg.Fans.Turbo,
+                            6 => cfg.Fans.Eco,
+                            _ => cfg.Fans.Balanced
+                        };
+                        modeCfg.ControlMode = (int)FanControlMode.Custom;
+                        modeCfg.NativeStages = legacyStages.Select(stage => stage.Copy()).ToArray();
+                    });
+                    service.Reload();
+
+                    var loaded = FanCurveStorage.Load(mode, factory);
+                    Assert.HasCount(DiscoveryFanReference.StageCount, loaded.NativeStages!);
+                    Assert.AreEqual(3000, loaded.NativeStages![1].CpuTargetRpm);
+                    Assert.AreEqual(3100, loaded.NativeStages![1].GpuTargetRpm);
+
+                    var expected = DiscoveryFanReference.GetRawSlot(group * 5 + fanm);
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(expected.AsSpan(16, 2), 3000);
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(expected.AsSpan(18, 2), 3100);
+
+                    Assert.IsTrue(MainViewModel.TryEncodeFirmwareProfile(loaded, factory, out byte[] payload, out string? error), error);
+                    Assert.HasCount(DiscoveryFanReference.TableSizeBytes, payload);
+                    CollectionAssert.AreEqual(expected, payload);
+
+                    var staleDraft = loaded.Copy();
+                    staleDraft.NativeStages!.RemoveAt(DiscoveryFanReference.StageCount - 1);
+                    FanCurveStorage.Save(mode, staleDraft, factory);
+                    service.Reload();
+                    var reloaded = FanCurveStorage.Load(mode, factory);
+                    Assert.HasCount(DiscoveryFanReference.StageCount, reloaded.NativeStages!);
+                    Assert.IsTrue(MainViewModel.TryEncodeFirmwareProfile(reloaded, factory, out byte[] savedPayload, out error), error);
+                    CollectionAssert.AreEqual(expected, savedPayload);
+                }
+            }
+        }
+        finally { service.Update(config => config.Fans = original); }
+    }
+
+    [TestMethod]
     public void DiscoveryFirmwareEncoderRejectsOtherInvalidStageCountsAndTerminalTransitions()
     {
         var factory = DiscoveryFanReference.GetFactoryTable(1, 1)!;
