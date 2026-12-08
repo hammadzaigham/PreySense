@@ -839,10 +839,13 @@ public partial class FanCurveWindow : Window
                     throw new InvalidOperationException($"Firmware fan table validation failed: {validationError}");
             }
         }
+        var saveItems = new List<(byte Mode, FanCurveProfile Profile, FactoryFanTable? Factory)>();
+        foreach (var entry in snapshots)
+            saveItems.Add((entry.Key, entry.Profile, vm.TryGetFactoryFanTable(entry.Key)));
         await System.Threading.Tasks.Task.Run(() =>
         {
-                foreach (var (mode, profile) in snapshots)
-                    FanCurveStorage.Save(mode, profile);
+                foreach (var (mode, profile, factory) in saveItems)
+                    FanCurveStorage.Save(mode, profile, factory);
         });
         _drafts.Clear();
         if (snapshots.Any(entry => entry.Key == vm.ActivePowerMode))

@@ -32,16 +32,26 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
 
     private readonly IPowerSchemeStore? _schemeStore;
     private readonly Func<string, bool> _isServiceRunning;
+    private readonly Func<bool?> _isEpoConfigured;
 
     public PowrProfSchemeStore()
-        : this(null, null)
+        : this(null, null, null)
     {
     }
 
-    internal PowrProfSchemeStore(IPowerSchemeStore? schemeStore, Func<string, bool>? isServiceRunning = null)
+    public PowrProfSchemeStore(IntelEpoOverrideService epoService)
+        : this(null, null, () => epoService.IsEpoPolicyEffective())
+    {
+    }
+
+    internal PowrProfSchemeStore(IPowerSchemeStore? schemeStore, Func<string, bool>? isServiceRunning = null,
+        Func<bool?>? isEpoConfigured = null)
     {
         _schemeStore = schemeStore;
         _isServiceRunning = isServiceRunning ?? IsServiceRunning;
+        _isEpoConfigured = isEpoConfigured ?? (schemeStore is null
+            ? () => new IntelEpoOverrideService().IsEpoPolicyEffective()
+            : () => null);
     }
 
     public bool TryGetActiveScheme(out Guid scheme)
@@ -180,7 +190,8 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
 
         // ipfsvc (ipf_uf.exe) hosts the PowrProf writer and dptftcs drives Intel DTT EPO.
         // EPO only applies to Balanced-personality schemes and enforces non-zero AC frequency settings.
-        if (!_isServiceRunning("ipfsvc") || !_isServiceRunning("dptftcs"))
+        if (!_isServiceRunning("ipfsvc") || !_isServiceRunning("dptftcs") ||
+            _isEpoConfigured() == false)
             return false;
 
         if (!TryGetActiveScheme(out Guid activeScheme))
@@ -534,8 +545,8 @@ public static class WindowsProcessorPolicy
             ? overlay
             : null;
 
-        bool isEpoActive = store.IsIntelEpoActive();
         IntelEpoOverrideService resolvedEpo = epoService ?? new IntelEpoOverrideService();
+        bool isEpoActive = store.IsIntelEpoActive();
         IntelEpoOverrideStatus epoStatus = resolvedEpo.GetStatus();
         var oemRefs = resolvedEpo.ReadOemEpoReferences(out string? detectedCpuId, out string? matchedCpuId, cpuIdOverride);
 

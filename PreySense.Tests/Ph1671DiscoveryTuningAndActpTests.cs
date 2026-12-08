@@ -116,6 +116,7 @@ public sealed class Ph1671DiscoveryTuningAndActpTests
 
         var actp = new AdapterPowerLimitService(() => backend, () => "Predator PH16-71", () => DiscoveryIdentity);
         Assert.IsNotNull(actp.CurrentProfile);
+        Assert.IsTrue(actp.CurrentProfile.IsLiveTested);
         Assert.AreEqual("PH16-71", actp.CurrentProfile.ModelId);
         // Without EC staging updating XRAM 0x05DE (EUBC not full-seeded so inlet=Unknown -> verifyStaging=false),
         // ApplyPreset writes 0x08 to 0xFE70856D and reads back 230 W.

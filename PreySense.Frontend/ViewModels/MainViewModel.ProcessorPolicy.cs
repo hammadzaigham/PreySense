@@ -18,6 +18,7 @@ public partial class MainViewModel
     private CpuTopologyInfo? _detectedCpuTopology;
     private CpuTurboFrequencyLimits? _detectedCpuTurboLimits;
     private IntelEpoOverrideService? _intelEpoOverrideService;
+    private PowrProfSchemeStore? _powrProfSchemeStore;
 
     [ObservableProperty] private bool _isIntelEpoConflictDetected;
     [ObservableProperty] private bool _isIntelEpoOverrideObserved;
@@ -115,6 +116,9 @@ public partial class MainViewModel
     private IntelEpoOverrideService GetIntelEpoOverrideService() =>
         IntelEpoOverrideServiceOverride ?? (_intelEpoOverrideService ??= new IntelEpoOverrideService());
 
+    private IPowerSchemeStore GetPowerSchemeStore() =>
+        ProcessorSchemeStore ?? (_powrProfSchemeStore ??= new PowrProfSchemeStore(GetIntelEpoOverrideService()));
+
     public CpuTopologyInfo CpuTopology =>
         CpuTopologyOverride ?? LazyInitializer.EnsureInitialized(ref _detectedCpuTopology, CpuEfficiencyTopology.Detect);
 
@@ -152,12 +156,12 @@ public partial class MainViewModel
         var configStore = ResolveProcessorPolicyConfigStore();
         var persistedState = ReadProcessorPolicySnapshotState(configStore);
         var snapshot = _processorPolicySnapshot ?? ProcessorPolicySnapshot.FromState(persistedState);
-        var store = ProcessorSchemeStore ?? new PowrProfSchemeStore();
-        var baseline = WindowsProcessorPolicy.ReadBaseline(topology, store, snapshot, GetIntelEpoOverrideService());
+        var resolvedEpoService = GetIntelEpoOverrideService();
+        var store = GetPowerSchemeStore();
+        var baseline = WindowsProcessorPolicy.ReadBaseline(topology, store, snapshot, resolvedEpoService);
         if (_hw is not ProductionHardwareService || ProcessorSchemeStore is not null)
             return baseline;
 
-        var resolvedEpoService = GetIntelEpoOverrideService();
         bool epoActive = baseline.IsIntelEpoActive || resolvedEpoService.IsEpoStackRunning();
         if (_dispatcher is null || _dispatcher.CheckAccess())
             UpdateIntelEpoConflictState(IsIntelEpoConflictDetected, IsIntelEpoOverrideObserved, baseline.IntelEpoOverrideStatus, epoActive);
@@ -172,6 +176,7 @@ public partial class MainViewModel
 
         return baseline with
         {
+            IsIntelEpoActive = epoActive,
             PCoreMaxFrequencyMhz = baseline.PCoreMaxFrequencyMhz with
             {
                 HardwareMaximumMhz = _detectedCpuTurboLimits?.PerformanceMhz,
@@ -334,7 +339,7 @@ public partial class MainViewModel
 
                     var epoService = GetIntelEpoOverrideService();
                     var status = epoService.GetStatus();
-                    bool active = (store ?? new PowrProfSchemeStore()).IsIntelEpoActive() || epoService.IsEpoStackRunning();
+                    bool active = GetPowerSchemeStore().IsIntelEpoActive() || epoService.IsEpoStackRunning();
                     return (applyResult, status, active);
                 }
             });
@@ -380,7 +385,7 @@ public partial class MainViewModel
                     var epoService = GetIntelEpoOverrideService();
                     var applyResult = epoService.Apply();
                     bool? active = _hw is ProductionHardwareService && ProcessorSchemeStore is null
-                        ? (new PowrProfSchemeStore().IsIntelEpoActive() || epoService.IsEpoStackRunning())
+                        ? (GetPowerSchemeStore().IsIntelEpoActive() || epoService.IsEpoStackRunning())
                         : null;
                     return (applyResult, active);
                 }
@@ -423,7 +428,7 @@ public partial class MainViewModel
                 {
                     var epoService = GetIntelEpoOverrideService();
                     var restored = epoService.Restore();
-                    bool active = ((ProcessorSchemeStore ?? (_hw is ProductionHardwareService ? new PowrProfSchemeStore() : null))?.IsIntelEpoActive() ?? IsIntelEpoActive)
+                    bool active = ((ProcessorSchemeStore ?? (_hw is ProductionHardwareService ? GetPowerSchemeStore() : null))?.IsIntelEpoActive() ?? IsIntelEpoActive)
                         || epoService.IsEpoStackRunning();
                     if (!restored.Success)
                         return (restored, active);

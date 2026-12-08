@@ -65,8 +65,9 @@ public partial class GameConfigWindow : Window
             {
                 if (_viewModel.ProcessorSchemeStore is null)
                 {
+                    int generation = ++_baselineRefreshGeneration;
                     var baseline = await Task.Run(() => _viewModel.ReadProcessorPolicyBaseline());
-                    if (IsLoaded)
+                    if (IsLoaded && generation == _baselineRefreshGeneration)
                     {
                         _baseline = baseline;
                         _updatingControls = true;
@@ -189,7 +190,12 @@ public partial class GameConfigWindow : Window
             or nameof(MainViewModel.CanModifyCpuFrequency))
         {
             UpdateProcessorPolicyEnabledState();
-            _ = RefreshBaselineAndReloadAsync();
+            if (_baseline is null ||
+                _baseline.IntelEpoOverrideStatus != _viewModel.IntelEpoOverrideStatus ||
+                _baseline.IsIntelEpoActive != _viewModel.IsIntelEpoActive)
+            {
+                _ = RefreshBaselineAndReloadAsync();
+            }
         }
         else if (e.PropertyName is nameof(MainViewModel.GpuPowerCapState)
             or nameof(MainViewModel.IsGpuPowerLimitDetecting)

@@ -314,8 +314,8 @@ public sealed class FanCurveProfile
         NativeHysteresisCelsius = Math.Clamp(NativeHysteresisCelsius, 0, MaxHysteresisCelsius);
         DecreaseDelaySeconds = Math.Clamp(DecreaseDelaySeconds, 0, MaxDecreaseDelaySeconds);
         NativeTransitionCounter = Math.Clamp(NativeTransitionCounter, 1, MaxNativeTransitionCounter);
-        // Firmware: Stage 0..10 editable staging (11 entries); Stage 11 stays immutable outside this list.
-        int stageLimit = nativeStageCount ?? MaxFirmwareUserStages + 1;
+        // Firmware: Stage 0..10 editable staging (11 entries) on Macan/Predator, or 12 stages on Discovery.
+        int stageLimit = nativeStageCount ?? Math.Max(MaxFirmwareUserStages + 1, DiscoveryFanReference.StageCount);
         if (NativeStages is { } native && native.Count > stageLimit)
             NativeStages = native.Take(stageLimit).ToList();
         if (NativeCustomCpuCeilingRpm is int cpuCeil)

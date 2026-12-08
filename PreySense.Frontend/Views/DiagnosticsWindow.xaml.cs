@@ -492,6 +492,12 @@ public partial class DiagnosticsWindow : Window
                 batRows.Add(new(L("Diag_Label_UsbCNegotiatedContract"), bat.UsbCContractSummary));
             AddWatts(batRows, "Diag_FactoryAdapter", bat.FactoryAdapterWatts);
             AddWatts(batRows, "Diag_Label_ConfiguredAdapterLimit", bat.ConfiguredAdapterLimitWatts);
+            if (bat.EcActpPowerClassWatts is int actpWatts)
+                batRows.Add(new("EC ACTP Class", bat.RawActpCode is byte code ? $"{actpWatts} W (0x{code:X2})" : $"{actpWatts} W"));
+            else if (bat.RawActpCode is byte rawActp)
+                batRows.Add(new("EC ACTP Class", $"0x{rawActp:X2}"));
+            if (bat.ChargerInputCurrentRegister is int inputCurrent)
+                batRows.Add(new("Charger InputCurrent (0x05DE)", inputCurrent.ToString()));
             if (bat.BatteryChargeLimitPercent is int cl)
                 batRows.Add(new(L("Battery_Charge_Limit"), $"{cl}%"));
             if (bat.DesignCapacityMwh.HasValue || bat.FullChargeCapacityMwh.HasValue)
