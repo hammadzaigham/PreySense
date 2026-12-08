@@ -542,6 +542,79 @@ public class FirmwareStageEditorTests
 
     [TestMethod]
     [TestCategory("UI")]
+    [DoNotParallelize]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void DiscoveryFirmwareEditorRepairsLegacyProfileAndEncodesBothEditPaths(bool advanced)
+    {
+        WpfTestApplication.Invoke(() =>
+        {
+            EnsureFrontendResources();
+            var store = ConfigurationService.Instance;
+            var originalConfig = store.GetCurrent();
+            var hw = DispatchProxy.Create<IHardwareService, NoOpHardwareProxy>();
+            var vm = new MainViewModel(hw);
+            var identity = new FanReferenceIdentity("Predator PH16-71", "V1.16", "1.06")
+                { BoardProduct = "Discovery_RTX" };
+            SetField(vm, "_fanReferenceResolution", FanReferenceResolver.Resolve(identity, directEcVariantBit: 1));
+            var window = new FanCurveWindow { DataContext = vm };
+            try
+            {
+                var factory = vm.TryGetFactoryFanTable(1)!;
+                Assert.AreSame(NativeFanTableLayout.Discovery, factory.Layout);
+                var profile = FanCurveProfile.CreateDefault(1, factory);
+                profile.ControlMode = FanControlMode.Custom;
+                profile.CustomMethod = CustomFanControlMethod.NativeEc;
+                profile.NativeStages!.RemoveAt(DiscoveryFanReference.StageCount - 1);
+                SetField(window, "_mode", (byte)1);
+                SetField(window, "_profile", profile);
+                InvokePrivate(window, "EnsureNativeAuthoritativeTable");
+                var stages = profile.NativeStages!;
+                Assert.HasCount(DiscoveryFanReference.StageCount, stages);
+
+                if (advanced)
+                {
+                    var editor = new NativeEcStageEditorWindow(stages, factory);
+                    try
+                    {
+                        editor.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+                        ((ListBox)editor.FindName("NativeStageList")!).SelectedIndex = 1;
+                        var rpm = (SettingValueRow)editor.FindName("NativeCpuRpmRow")!;
+                        rpm.Value = 3000;
+                        // Use the actual editor commit handler rather than changing the model directly.
+                        typeof(NativeEcStageEditorWindow).GetMethod("NativeStageField_Committed",
+                            BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(editor, [rpm, EventArgs.Empty]);
+                        editor.CommitAndSave();
+                        profile.NativeStages = editor.SavedStages!.Select(stage => stage.Copy()).ToList();
+                    }
+                    finally { editor.Close(); }
+                }
+                else
+                {
+                    window.DragNativeStage(1, stages[0].CpuRiseC, false, 3000, stages[1].GpuTargetRpm, 0);
+                }
+
+                Assert.AreEqual(3000, profile.NativeStages![1].CpuTargetRpm);
+                Assert.IsTrue(MainViewModel.TryEncodeFirmwareProfile(profile, factory, out byte[] encoded, out string? error), error);
+                var expected = DiscoveryFanReference.GetRawSlot(5);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(expected.AsSpan(16, 2), 3000);
+                CollectionAssert.AreEqual(expected, encoded);
+            }
+            finally
+            {
+                window.Close();
+                vm.Dispose();
+                store.Update(cfg =>
+                {
+                    cfg.Fans = originalConfig.Fans;
+                    cfg.Session = originalConfig.Session;
+                });
+            }
+        });
+    }
+
+    [TestMethod]
+    [TestCategory("UI")]
     public void NativeEcStageEditorWindow_ActiveStageIndicator_UpdatesLiveWithoutResettingSelection()
     {
         WpfTestApplication.Invoke(() =>
