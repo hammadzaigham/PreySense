@@ -1324,6 +1324,14 @@ public class GameProcessorPolicyTests
             // 3. QuickGamingWindow: disables BOTH switch and frequency sliders even when ApplyCpuProcessorPolicy == true.
             Assert.IsTrue(WaitWithDispatcherPump(
                 vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext((uint)Environment.ProcessId, null, game.ExecutablePath))));
+
+            // Starting the game session refreshes EPO state from the host. CI runners do not have
+            // Intel DTT installed, so re-establish the deterministic active/inactive state used
+            // by this UI test after session startup and before constructing Quick Gaming.
+            vm.IsIntelEpoActive = true;
+            vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.Inactive;
+            Assert.IsFalse(vm.CanModifyCpuFrequency);
+
             var quickWindow = new QuickGamingWindow(vm, () => { }) { ShowActivated = false, ShowInTaskbar = false };
             try
             {
