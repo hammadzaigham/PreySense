@@ -10,6 +10,7 @@ public partial class UpdateWindow : Window
 {
     private string? _renderedReleaseNotes;
     private string? _renderedReleaseTag;
+    private bool _closed;
 
     internal int NotesRenderCount { get; private set; }
     internal System.Windows.Documents.FlowDocument? CurrentNotesDocument => NotesViewer.Document;
@@ -25,6 +26,7 @@ public partial class UpdateWindow : Window
         UpdateCheckService.StateChanged += OnUpdateStateChanged;
         Closed += (_, _) =>
         {
+            _closed = true;
             UpdateCheckService.StateChanged -= OnUpdateStateChanged;
             NotesViewer.Document = null;
             _renderedReleaseNotes = null;
@@ -37,12 +39,14 @@ public partial class UpdateWindow : Window
 
     private void OnUpdateStateChanged(object? sender, EventArgs e)
     {
-        if (!Dispatcher.HasShutdownStarted)
+        if (!_closed && !Dispatcher.HasShutdownStarted)
             Dispatcher.InvokeAsync(RefreshUi);
     }
 
     private void RefreshUi()
     {
+        if (_closed)
+            return;
         var state = UpdateCheckService.State;
         var release = UpdateCheckService.AvailableRelease;
 

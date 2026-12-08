@@ -3,6 +3,7 @@ using PreySense.Core.Hardware;
 namespace PreySense.Tests;
 
 [TestClass]
+[DoNotParallelize]
 public class EcDiagnosticsReaderTests
 {
     private sealed class FakeEramMemory : IPhysicalMemoryByteAccess
@@ -106,6 +107,7 @@ public class EcDiagnosticsReaderTests
 
         // Seed Predator signature at ERM4 (base - 0x100).
         WritePredatorSignature(mem, AcerErm4Table.Phn16s71Base);
+        AcerEramRegion.Reset();
         Assert.IsTrue(EcDiagnosticsReader.TryReadThermalTelemetryEram(mem, "Predator PHN16S-71", out var asleep));
         Assert.AreEqual(62, asleep.CpuTempC);
         Assert.IsNull(asleep.GpuTempC);
@@ -149,6 +151,7 @@ public class EcDiagnosticsReaderTests
         Assert.IsFalse(EcDiagnosticsReader.TryReadPowerInletTelemetry(mem, "Predator PHN16S-71", out _));
 
         WritePredatorSignature(mem, AcerErm4Table.Phn16s71Base);
+        AcerEramRegion.Reset();
         ulong eubc = AcerEramRegion.Phn16s71Base + EcDiagnosticsReader.EubcOffsetFromEram;
         // Live-verified USB-C Port1 20 V / 5 A / 100 W snapshot shape.
         mem.WritePhysicalByte(eubc + 0x4D, EcPowerInletTelemetrySelection.SourceUsbCPort1);
@@ -229,6 +232,43 @@ public class EcDiagnosticsReaderTests
         Assert.IsTrue(AcerEramRegion.TryResolve(unsignedMem, out ulong fallbackBase, out _));
         Assert.AreEqual(AcerEramRegion.Phn16s71Base, fallbackBase);
         Assert.IsFalse(EcDiagnosticsReader.TryResolveVerifiedPredatorEramBase(unsignedMem, null, out _, out _));
+    }
+
+    [TestMethod]
+    public void TryResolveVerified_CachesNegativeResultPerBackendAndModel()
+    {
+        AcerEramRegion.Reset();
+        try
+        {
+            var mem = new CountingUnverifiedMemory();
+            Assert.IsFalse(AcerEramRegion.TryResolveVerified(mem, "Unknown Model", out _, out _));
+            int firstReads = mem.ReadCount;
+            Assert.IsGreaterThan(0, firstReads);
+
+            Assert.IsFalse(AcerEramRegion.TryResolveVerified(mem, "Unknown Model", out _, out _));
+            Assert.AreEqual(firstReads, mem.ReadCount, "Repeated unverified check must use negative cache without re-probing memory.");
+
+            AcerEramRegion.Reset();
+            Assert.IsFalse(AcerEramRegion.TryResolveVerified(mem, "Unknown Model", out _, out _));
+            Assert.IsGreaterThan(firstReads, mem.ReadCount, "Reset must clear the negative cache.");
+        }
+        finally
+        {
+            AcerEramRegion.Reset();
+        }
+    }
+
+    private sealed class CountingUnverifiedMemory : IPhysicalMemoryByteAccess
+    {
+        public int ReadCount { get; private set; }
+        public bool ReadPhysicalByte(ulong address, out byte value)
+        {
+            ReadCount++;
+            value = 0;
+            return false;
+        }
+        public bool WritePhysicalByte(ulong address, byte value) => false;
+        public void Dispose() { }
     }
 
     private static void WritePredatorSignature(FakeEramMemory mem, ulong erm4Base)

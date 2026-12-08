@@ -71,13 +71,15 @@ public sealed class GameSessionCoordinator
         }
         finally
         {
+            bool shouldEnd;
             lock (_gate)
             {
-                if (restored && _endRequested)
-                    End();
-                else
+                shouldEnd = restored && _endRequested;
+                if (!shouldEnd)
                     _phase = restored ? GameSessionPhase.Active : GameSessionPhase.RecoveryRequired;
             }
+            if (shouldEnd)
+                End();
             if (!restored)
                 AppLogger.Warn("Game session restoration failed; recovery required.");
         }

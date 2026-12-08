@@ -59,9 +59,11 @@ public static class UpdateCheckService
         "github-releases.githubusercontent.com"
     ];
 
-    private static readonly HttpClient SharedClient = CreateClient(null);
+    private static readonly HttpClient SharedClient = CreateClient(null, TimeSpan.FromSeconds(15));
+    private static readonly HttpClient SharedDownloadClient = CreateClient(null, Timeout.InfiniteTimeSpan);
     private static readonly SemaphoreSlim OperationLock = new(1, 1);
     private static readonly object OperationStartGate = new();
+    private static readonly object ActiveCtsGate = new();
     private static readonly object ScheduleGate = new();
     private static Task<UpdateState>? _inFlightCheck;
     private static Task<UpdateState>? _inFlightDownload;
@@ -91,17 +93,17 @@ public static class UpdateCheckService
 
     public static event EventHandler? StateChanged;
 
-    private static HttpClient CreateClient(HttpMessageHandler? handler)
+    private static HttpClient CreateClient(HttpMessageHandler? handler, TimeSpan? timeout = null)
     {
         var client = handler is null ? new HttpClient() : new HttpClient(handler, disposeHandler: true);
-        client.Timeout = TimeSpan.FromSeconds(15);
+        client.Timeout = timeout ?? TimeSpan.FromSeconds(15);
         client.DefaultRequestHeaders.UserAgent.ParseAdd("PreySense");
         client.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return client;
     }
 
-    private static HttpClient GetClient() =>
-        TestHandlerFactory is { } factory ? CreateClient(factory()) : SharedClient;
+    private static HttpClient GetClient(TimeSpan? timeout = null) =>
+        TestHandlerFactory is { } factory ? CreateClient(factory(), timeout) : SharedClient;
 
     private static string EffectiveCurrentVersion => TestCurrentVersionProvider?.Invoke() ?? CurrentVersion;
 
@@ -306,22 +308,28 @@ public static class UpdateCheckService
     private static async Task<UpdateState> RunCheckCoreAsync(bool userInitiated, CancellationToken externalToken)
     {
         await OperationLock.WaitAsync(externalToken);
+        CancellationTokenSource? opCts = null;
         CancellationTokenSource? linkedCts = null;
+        var ct = externalToken;
         try
         {
             if (State == UpdateState.Installing)
                 return State;
 
-            _activeCts?.Dispose();
-            _activeCts = new CancellationTokenSource();
-            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_activeCts.Token, externalToken);
-            var ct = linkedCts.Token;
+            opCts = new CancellationTokenSource();
+            lock (ActiveCtsGate)
+            {
+                _activeCts?.Dispose();
+                _activeCts = opCts;
+            }
+            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(opCts.Token, externalToken);
+            ct = linkedCts.Token;
 
             ErrorMessage = null;
             SetState(UpdateState.Checking);
 
-            using var client = TestHandlerFactory is not null ? GetClient() : null;
-            var http = client ?? SharedClient;
+            using var client = TestHandlerFactory is not null ? GetClient(Timeout.InfiniteTimeSpan) : null;
+            var http = client ?? SharedDownloadClient;
             using var response = await http.GetAsync(LatestReleaseApi, HttpCompletionOption.ResponseHeadersRead, ct);
 
             if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
@@ -373,6 +381,11 @@ public static class UpdateCheckService
             AvailableRelease = parsed;
             return SetState(UpdateState.UpdateAvailable);
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            AppLogger.Warn("Update check timed out.");
+            return Fail(Loc("Update_Error_Offline", "Could not connect to GitHub. Check your internet connection and try again."));
+        }
         catch (OperationCanceledException)
         {
             return SetState(UpdateState.Cancelled);
@@ -390,6 +403,15 @@ public static class UpdateCheckService
         finally
         {
             linkedCts?.Dispose();
+            if (opCts is not null)
+            {
+                lock (ActiveCtsGate)
+                {
+                    if (ReferenceEquals(_activeCts, opCts))
+                        _activeCts = null;
+                    opCts.Dispose();
+                }
+            }
             OperationLock.Release();
         }
     }
@@ -400,7 +422,9 @@ public static class UpdateCheckService
     private static async Task<UpdateState> DownloadUpdateCoreAsync(CancellationToken cancellationToken)
     {
         await OperationLock.WaitAsync(cancellationToken);
+        CancellationTokenSource? opCts = null;
         CancellationTokenSource? linkedCts = null;
+        var ct = cancellationToken;
         string? partPath = null;
         try
         {
@@ -415,10 +439,14 @@ public static class UpdateCheckService
             if (release.ExpectedSha256 is not { Length: 64 } digest || !digest.All(Uri.IsHexDigit))
                 return Fail(Loc("Update_Error_VerifyFailed", "The GitHub release did not provide a valid SHA-256 digest."));
 
-            _activeCts?.Dispose();
-            _activeCts = new CancellationTokenSource();
-            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(_activeCts.Token, cancellationToken);
-            var ct = linkedCts.Token;
+            opCts = new CancellationTokenSource();
+            lock (ActiveCtsGate)
+            {
+                _activeCts?.Dispose();
+                _activeCts = opCts;
+            }
+            linkedCts = CancellationTokenSource.CreateLinkedTokenSource(opCts.Token, cancellationToken);
+            ct = linkedCts.Token;
 
             string updateDir = Path.Combine(Path.GetTempPath(), "PreySense-Update");
             Directory.CreateDirectory(updateDir);
@@ -441,8 +469,8 @@ public static class UpdateCheckService
             ErrorMessage = null;
             SetState(UpdateState.Downloading);
 
-            using var client = TestHandlerFactory is not null ? GetClient() : null;
-            var http = client ?? SharedClient;
+            using var client = TestHandlerFactory is not null ? GetClient(Timeout.InfiniteTimeSpan) : null;
+            var http = client ?? SharedDownloadClient;
             using var response = await http.GetAsync(release.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, ct);
             if (!response.IsSuccessStatusCode)
                 return Fail(LocalizationService.Format("Update_Error_DownloadFailed_0", (int)response.StatusCode));
@@ -494,6 +522,12 @@ public static class UpdateCheckService
             EstimatedRemaining = TimeSpan.Zero;
             return SetState(UpdateState.ReadyToInstall);
         }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            TryDeleteFile(partPath);
+            AppLogger.Warn("Update download timed out.");
+            return Fail(Loc("Update_Error_Interrupted", "The update download was interrupted. Please try again."));
+        }
         catch (OperationCanceledException)
         {
             TryDeleteFile(partPath);
@@ -514,6 +548,15 @@ public static class UpdateCheckService
         finally
         {
             linkedCts?.Dispose();
+            if (opCts is not null)
+            {
+                lock (ActiveCtsGate)
+                {
+                    if (ReferenceEquals(_activeCts, opCts))
+                        _activeCts = null;
+                    opCts.Dispose();
+                }
+            }
             OperationLock.Release();
         }
     }
@@ -523,8 +566,11 @@ public static class UpdateCheckService
         if (State == UpdateState.Installing)
             return;
 
-        try { _activeCts?.Cancel(); }
-        catch { }
+        lock (ActiveCtsGate)
+        {
+            try { _activeCts?.Cancel(); }
+            catch (ObjectDisposedException) { }
+        }
     }
 
     public static void DismissAvailableUpdate()
@@ -891,9 +937,22 @@ public static class UpdateCheckService
     {
         if (TestIsGameSessionActiveProvider is { } provider)
             return provider();
-        return App.Current?.MainWindow is MainWindow main &&
-               main.DataContext is ViewModels.MainViewModel vm &&
-               vm.IsExclusiveGameSessionActive;
+        var app = Application.Current;
+        if (app is null)
+            return false;
+        var dispatcher = app.Dispatcher;
+        if (dispatcher.CheckAccess())
+        {
+            return app.MainWindow is MainWindow main &&
+                   main.DataContext is ViewModels.MainViewModel vm &&
+                   vm.IsExclusiveGameSessionActive;
+        }
+        if (dispatcher.HasShutdownStarted)
+            return false;
+        return dispatcher.Invoke(() =>
+            app.MainWindow is MainWindow main &&
+            main.DataContext is ViewModels.MainViewModel vm &&
+            vm.IsExclusiveGameSessionActive);
     }
 
     internal static string BuildPortableReplaceScript(int pid, string sourceExe, string targetExe, string digest, bool inline = false)

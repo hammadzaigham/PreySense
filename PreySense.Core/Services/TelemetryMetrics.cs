@@ -27,7 +27,7 @@ public enum TelemetryMetrics
     GpuMemoryTemperature = 1 << 21,
     GpuActiveClock = 1 << 22,
     Temperatures = CpuTemperature | GpuTemperature,
-    Gpu = GpuTemperature | GpuUsage | GpuActiveClock | GpuVoltage | GpuPower | GpuMemory | GpuMemoryClock | GpuThrottleReasons | GpuPowerLimit,
+    Gpu = GpuTemperature | GpuHotspot | GpuMemoryTemperature | GpuUsage | GpuActiveClock | GpuVoltage | GpuPower | GpuMemory | GpuMemoryClock | GpuThrottleReasons | GpuPowerLimit,
     FrameRate = 1 << 23,
     CpuThrottleReasons = 1 << 25,
     BatteryPower = 1 << 26,

@@ -278,4 +278,16 @@ public class SelectedTelemetryTests
         Assert.IsNull(metrics.Temperature);
         Assert.IsNull(metrics.PowerWatts);
     }
+
+    [TestMethod]
+    public void TelemetryMetricsGpu_IncludesHotspotAndMemoryTemperature()
+    {
+        Assert.IsTrue(TelemetryMetrics.Gpu.HasFlag(TelemetryMetrics.GpuHotspot));
+        Assert.IsTrue(TelemetryMetrics.Gpu.HasFlag(TelemetryMetrics.GpuMemoryTemperature));
+
+        var sources = new RecordingSources();
+        TelemetryCollector.Read(TelemetryMetrics.GpuHotspot | TelemetryMetrics.GpuMemoryTemperature, sources);
+        CollectionAssert.Contains(sources.Calls, "gpu");
+        Assert.AreEqual(TelemetryMetrics.GpuHotspot | TelemetryMetrics.GpuMemoryTemperature, sources.GpuRequest);
+    }
 }

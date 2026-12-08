@@ -22,6 +22,10 @@ public static class Strings
         ResourceManager.GetString(name, CultureInfo.CurrentUICulture) ?? name;
 
     public static string AC_Adapter_Power_Limit => Get(nameof(AC_Adapter_Power_Limit));
+    public static string Accent_Color => Get(nameof(Accent_Color));
+    public static string Accent_Follow_Windows => Get(nameof(Accent_Follow_Windows));
+    public static string Accent_Invalid_Hex => Get(nameof(Accent_Invalid_Hex));
+    public static string Accent_Theme_Default => Get(nameof(Accent_Theme_Default));
     public static string Active => Get(nameof(Active));
     public static string AdapterPreset_ConfirmRatedAdapter => Get(nameof(AdapterPreset_ConfirmRatedAdapter));
     public static string Add => Get(nameof(Add));

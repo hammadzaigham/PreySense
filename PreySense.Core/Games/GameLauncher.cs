@@ -161,7 +161,7 @@ public sealed class GameLauncher
                 Verb = "runas"
             };
 
-            var process = Process.Start(psi);
+            using var process = Process.Start(psi);
             return new GameLaunchResult(true, ProcessId: process is { HasExited: false } ? (uint)process.Id : null);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)
@@ -207,7 +207,7 @@ public sealed class GameLauncher
                 WorkingDirectory = request.WorkingDirectory ?? string.Empty,
                 UseShellExecute = true
             };
-            var process = Process.Start(psi);
+            using var process = Process.Start(psi);
             return new GameLaunchResult(true, ProcessId: process is { HasExited: false } ? (uint)process.Id : null);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == ErrorCancelled)

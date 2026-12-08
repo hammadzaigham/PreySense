@@ -9,6 +9,7 @@ using PreySense.Mode;
 namespace PreySense.Tests;
 
 [TestClass]
+[DoNotParallelize]
 public class ZpcActpDiagnosticsTests
 {
     [TestMethod]
@@ -400,6 +401,7 @@ public class ZpcActpDiagnosticsTests
         ReadOnlySpan<byte> signature = "Predator"u8;
         for (int i = 0; i < signature.Length; i++)
             mem.Bytes[eramBase - 0x100 + (ulong)i] = signature[i];
+        AcerEramRegion.Reset();
 
         Assert.IsTrue(EcDiagnosticsReader.TryResolveVerifiedPredatorEramBase(mem, model, out ulong resolvedBase, out _));
         Assert.AreEqual(eramBase, resolvedBase);
@@ -427,6 +429,7 @@ public class ZpcActpDiagnosticsTests
 
         // Non-ZPC model (PHN16S-71) is not a read-only ZPC diagnostic profile.
         SeedPredatorErm4(mem);
+        AcerEramRegion.Reset();
         Assert.IsFalse(EcDiagnosticsReader.TryReadZpcActpDiagnostic(
             mem, "Predator PHN16S-71", null, null, out _));
 

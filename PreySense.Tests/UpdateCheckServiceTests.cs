@@ -865,4 +865,53 @@ public class UpdateCheckServiceTests
         Assert.Contains("Software", plain);
         Assert.Contains("Firmware", plain);
     }
+
+    [TestMethod]
+    public async Task CheckNowAsync_HttpTimeoutReportsFailedInsteadOfCancelled()
+    {
+        UpdateCheckService.TestCurrentVersionProvider = () => "3.4.0.2";
+        UpdateCheckService.TestHandlerFactory = () => new StubHttpHandler((_, _) =>
+            Task.FromException<HttpResponseMessage>(new TaskCanceledException("Simulated HttpClient timeout.")));
+
+        var state = await UpdateCheckService.CheckNowAsync(userInitiated: true);
+
+        Assert.AreEqual(UpdateState.Failed, state);
+        Assert.IsFalse(string.IsNullOrWhiteSpace(UpdateCheckService.ErrorMessage));
+    }
+
+    [TestMethod]
+    public async Task DownloadUpdateAsync_HttpTimeoutReportsFailedInsteadOfCancelled()
+    {
+        byte[] bytes = Encoding.UTF8.GetBytes("dummy");
+        string sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        string json = $$"""
+        {
+          "tag_name": "v9.9.9",
+          "html_url": "https://github.com/hammadzaigham/PreySense/releases/tag/v9.9.9",
+          "assets": [
+            {
+              "name": "PreySense.exe",
+              "browser_download_url": "https://github.com/hammadzaigham/PreySense/releases/download/v9.9.9/PreySense.exe",
+              "digest": "sha256:{{sha256}}",
+              "size": {{bytes.Length}}
+            }
+          ]
+        }
+        """;
+
+        UpdateCheckService.TestCurrentVersionProvider = () => "3.4.0.2";
+        UpdateCheckService.TestHandlerFactory = () => new StubHttpHandler((req, _) =>
+        {
+            if (req.RequestUri!.AbsoluteUri.EndsWith(".exe", StringComparison.Ordinal))
+                return Task.FromException<HttpResponseMessage>(new TaskCanceledException("Simulated download timeout."));
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, Encoding.UTF8, "application/json")
+            });
+        });
+
+        Assert.AreEqual(UpdateState.UpdateAvailable, await UpdateCheckService.CheckNowAsync(userInitiated: true));
+        var state = await UpdateCheckService.DownloadUpdateAsync();
+        Assert.AreEqual(UpdateState.Failed, state);
+    }
 }

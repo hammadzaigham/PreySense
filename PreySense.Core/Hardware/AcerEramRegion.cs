@@ -15,7 +15,7 @@ public static class AcerEramRegion
     public static readonly ulong[] CandidateBases = [Phn16s71Base, Phn1671Base];
     public const byte ActpOffset = HardwareDefinitions.Eram.ActpOffset;
 
-    private sealed record VerifiedEramCacheEntry(ulong EramBase, string Evidence, string? ModelHint);
+    private sealed record VerifiedEramCacheEntry(ulong EramBase, string Evidence, string? ModelHint, bool Verified = true);
 
     private static readonly object Gate = new();
     private static ulong? _resolvedBase;
@@ -106,12 +106,22 @@ public static class AcerEramRegion
     {
         lock (Gate)
         {
-            if (_verifiedCache.TryGetValue(memory, out var cached) &&
-                (cached.ModelHint is null || string.Equals(cached.ModelHint, model, StringComparison.OrdinalIgnoreCase)))
+            if (_verifiedCache.TryGetValue(memory, out var cached))
             {
-                eramBase = cached.EramBase;
-                evidence = cached.Evidence;
-                return true;
+                if (cached.Verified &&
+                    (cached.ModelHint is null || string.Equals(cached.ModelHint, model, StringComparison.OrdinalIgnoreCase)))
+                {
+                    eramBase = cached.EramBase;
+                    evidence = cached.Evidence;
+                    return true;
+                }
+                if (!cached.Verified &&
+                    string.Equals(cached.ModelHint, model, StringComparison.OrdinalIgnoreCase))
+                {
+                    eramBase = 0;
+                    evidence = cached.Evidence;
+                    return false;
+                }
             }
         }
 
@@ -148,6 +158,8 @@ public static class AcerEramRegion
 
         eramBase = 0;
         evidence = "Predator Quanta ERAM unverified";
+        lock (Gate)
+            _verifiedCache.AddOrUpdate(memory, new VerifiedEramCacheEntry(0, evidence, ModelHint: model, Verified: false));
         return false;
     }
 

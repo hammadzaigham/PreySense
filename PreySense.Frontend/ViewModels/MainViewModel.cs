@@ -408,6 +408,11 @@ namespace PreySense.Frontend.ViewModels
             PreySense.Core.Hardware.CpuDriverRuntime.Dispose();
             DetachSessionLifecycleHooks();
             _hw.PowerModeChanged -= OnPowerModeChanged;
+            if (_lightingCapabilitiesHooked)
+            {
+                _hw.CapabilitiesChanged -= OnHardwareCapabilitiesChanged;
+                _lightingCapabilitiesHooked = false;
+            }
             SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
             DisposeDisplaySettingsWatcher();
             _turboKeyWatcher.TurboKeyPressed -= OnTurboKeyPressed;

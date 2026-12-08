@@ -201,6 +201,28 @@ public class ExclusiveGameSessionTests
     }
 
     [TestMethod]
+    public async Task RestoreAsync_WithPendingEnd_InvokesSessionActiveChangedOutsideLock()
+    {
+        var session = new GameSessionCoordinator();
+        var game = new GameProfile { Id = "game" };
+        var original = new GlobalTuningSnapshot { PowerMode = 1 };
+        Assert.IsTrue(session.TryBegin(game, 100, null, null, original));
+        long generation = session.Generation;
+        session.CompleteActivation();
+
+        bool? activeEvent = null;
+        bool subscriberObservedOutsideLock = false;
+        session.SessionActiveChanged += (_, isActive) =>
+        {
+            activeEvent = isActive;
+            subscriberObservedOutsideLock = Task.Run(() => !session.IsActive && !session.AcceptsCommands(generation)).GetAwaiter().GetResult();
+        };
+        Assert.IsTrue(await session.RestoreAsync(() => Task.FromResult(true), endSession: true));
+        Assert.IsFalse(activeEvent);
+        Assert.IsTrue(subscriberObservedOutsideLock);
+    }
+
+    [TestMethod]
     public void GameProfileMatcher_MatchesFullPathFirstThenRuntimeExecutableName()
     {
         var gameA = new GameProfile
