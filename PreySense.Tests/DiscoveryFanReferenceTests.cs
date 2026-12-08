@@ -149,4 +149,16 @@ public sealed class DiscoveryFanReferenceTests
         stages[11].CpuRiseC = 120;
         Assert.IsFalse(DiscoveryFanReference.TryCompile(stages, out _, out _));
     }
+
+    [TestMethod]
+    public void FanCurveProfile_Normalize_PreservesTwelveDiscoveryStagesWithoutFactoryCount()
+    {
+        var perfGroup1 = DiscoveryFanReference.GetFactoryTable(0x04, 1)!;
+        var profile = FanCurveProfile.CreateDefault(0x04, perfGroup1);
+        Assert.HasCount(DiscoveryFanReference.StageCount, profile.NativeStages!);
+
+        profile.Normalize(0x04);
+
+        Assert.HasCount(DiscoveryFanReference.StageCount, profile.NativeStages!);
+    }
 }

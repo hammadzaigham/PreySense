@@ -96,7 +96,7 @@ public sealed class AdapterPowerLimitService
         "PHN16-71", "Predator ZGRJ ACTP", "ACTP (0x6D)", QuantaNitroActpPhysicalAddress, FactoryDefaultWatts, "230 W", false,
         [new(Preset230WCode, FactoryDefaultWatts), new(Preset330WCode, Preset330WWatts, IsExperimental: true)]);
     private static readonly AdapterPowerLimitProfile DiscoveryProfile = new(
-        "PH16-71", "Predator Discovery ACTP", "ACTP (0x6D)", QuantaNitroActpPhysicalAddress, Preset330WWatts, "330 W", false,
+        "PH16-71", "Predator Discovery ACTP", "ACTP (0x6D)", QuantaNitroActpPhysicalAddress, Preset330WWatts, "330 W", true,
         [new(Preset180WCode, Preset180WWatts), new(Preset230WCode, FactoryDefaultWatts), new(Preset330WCode, Preset330WWatts)]);
 
     private ulong? _resolvedAddress;
