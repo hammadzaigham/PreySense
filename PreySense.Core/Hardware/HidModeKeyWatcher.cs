@@ -291,9 +291,13 @@ namespace PreySense
 
         private int StartNewReaders()
         {
-            if (_disposed)
-                return 0;
-            var token = _cts.Token;
+            CancellationToken token;
+            lock (_pathsLock)
+            {
+                if (_disposed)
+                    return 0;
+                token = _cts.Token;
+            }
             int started = 0;
             foreach (var (path, source) in EnumerateWatchedHidDevices())
             {
@@ -781,13 +785,16 @@ namespace PreySense
 
         public void Dispose()
         {
-            if (_disposed)
-                return;
-            _disposed = true;
+            lock (_pathsLock)
+            {
+                if (_disposed)
+                    return;
+                _disposed = true;
+                _cts.Cancel();
+                _cts.Dispose();
+            }
             Core.Hardware.HidArrivalHub.Arrived -= OnHidArrived;
             _dashboardDeduplicator.CancelHidPress();
-            _cts.Cancel();
-            _cts.Dispose();
         }
     }
 }

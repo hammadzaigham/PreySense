@@ -1003,9 +1003,10 @@ public partial class MainViewModel
         if (_hw.TryVerifyNativeEcFactoryTable(variant, out _))
             return true;
         return liveMode == mode && _ownedNeo16sTable is { } owned &&
-            _hw.TryReadLiveEcFanTable(mode, variant, out var table, out _) &&
-            table is { Layout: var layout } && (layout == NativeFanTableLayout.Neo16S || layout == NativeFanTableLayout.Macan) &&
-            NativeEcFanTableController.EncodeFactoryTable(table).AsSpan().SequenceEqual(owned);
+            (_hw.VerifyOwnedNativeFanTableAfterResume(mode, variant, owned) ||
+             (_hw.TryReadLiveEcFanTable(mode, variant, out var table, out _) &&
+              table is { Layout: var layout } && (layout == NativeFanTableLayout.Neo16S || layout == NativeFanTableLayout.Macan) &&
+              NativeEcFanTableController.EncodeFactoryTable(table).AsSpan().SequenceEqual(owned)));
     }
 
     private void ReleaseCustomFans()

@@ -16,9 +16,15 @@ public readonly record struct TemperatureDisplay(bool UseFahrenheit)
     // Snapshot once per process or updated when the user toggles TemperatureUnitPreference.
     public static TemperatureDisplay Current { get; private set; } = new(false);
 
+    public static event EventHandler? PreferenceChanged;
+
     public static void SetPreference(TemperatureUnitPreference preference)
     {
-        Current = new(preference == TemperatureUnitPreference.Fahrenheit);
+        var next = new TemperatureDisplay(preference == TemperatureUnitPreference.Fahrenheit);
+        if (Current == next)
+            return;
+        Current = next;
+        PreferenceChanged?.Invoke(null, EventArgs.Empty);
     }
 
     public string Unit => UseFahrenheit ? "°F" : "°C";

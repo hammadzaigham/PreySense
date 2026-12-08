@@ -20,6 +20,7 @@ namespace PreySense.Frontend.Views
         private bool _isUpdatingUi;
         private readonly Dictionary<int, ModeTuningConfig> _drafts = new();
         private ProcessorPolicyBaselineInfo? _baseline;
+        private int _baselineRefreshGeneration;
         private bool _processorPolicyAppliedInSession;
         private ModeTuningConfig Draft => _drafts[_selectedModeIndex];
         private readonly System.Windows.Threading.DispatcherTimer _verificationTimer = new()
@@ -175,17 +176,19 @@ namespace PreySense.Frontend.Views
 
         private async System.Threading.Tasks.Task RefreshBaselineAsync(MainViewModel vm)
         {
+            int generation = ++_baselineRefreshGeneration;
             var baseline = vm.ProcessorSchemeStore is not null
                 ? vm.ReadProcessorPolicyBaseline()
                 : await System.Threading.Tasks.Task.Run(() => vm.ReadProcessorPolicyBaseline());
-            if (IsLoaded)
+            if (IsLoaded && generation == _baselineRefreshGeneration)
                 _baseline = baseline;
         }
 
         private async System.Threading.Tasks.Task RefreshBaselineAndReloadAsync(MainViewModel vm)
         {
+            int generation = _baselineRefreshGeneration + 1;
             await RefreshBaselineAsync(vm);
-            if (!IsLoaded || DataContext is not MainViewModel)
+            if (!IsLoaded || DataContext is not MainViewModel || generation != _baselineRefreshGeneration)
                 return;
             bool wasUpdating = _isUpdatingUi;
             _isUpdatingUi = true;

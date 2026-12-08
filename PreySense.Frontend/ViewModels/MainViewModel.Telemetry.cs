@@ -44,6 +44,22 @@ public partial class MainViewModel
         BatteryPowerState = BatteryPowerState.Unavailable;
     }
 
+    private void OnTemperaturePreferenceChanged(object? sender, EventArgs e)
+    {
+        if (!_mainWindowTelemetryVisible || _disposed || _dispatcher.HasShutdownStarted) return;
+        if (_dispatcher.CheckAccess())
+            RefreshTemperatureTexts();
+        else
+            _ = _dispatcher.BeginInvoke(RefreshTemperatureTexts);
+    }
+
+    private void RefreshTemperatureTexts()
+    {
+        if (!_mainWindowTelemetryVisible || _disposed) return;
+        CpuTemperatureText = TemperatureDisplay.Current.FormatReading(CpuTemperatureC);
+        GpuTemperatureText = TemperatureDisplay.Current.FormatReading(GpuTemperatureC);
+    }
+
     private void OnMainWindowTelemetrySnapshot(TelemetrySnapshot snapshot)
     {
         if (!_mainWindowTelemetryVisible || _disposed || _dispatcher.HasShutdownStarted) return;

@@ -270,7 +270,9 @@ namespace PreySense.Frontend
             _configuration = Core.Configuration.ConfigurationService.Instance;
             Services.LocalizationService.Initialize();
             _configuration.ConfigurationChanged += OnConfigurationChanged;
-            AppLogger.SetDebugLogging(_configuration.GetCurrent().General.DebugLogging);
+            var initialGeneral = _configuration.GetCurrent().General;
+            AppLogger.SetDebugLogging(initialGeneral.DebugLogging);
+            Core.Services.TemperatureDisplay.SetPreference(initialGeneral.TemperatureUnit);
             Services.ThemeManager.LoadAndApply();
             Services.DashboardNavigationFocus.Initialize();
 
@@ -348,6 +350,7 @@ namespace PreySense.Frontend
         private static void OnConfigurationChanged(object? sender, Core.Configuration.ConfigurationChangeEventArgs e)
         {
             AppLogger.SetDebugLogging(e.Snapshot.General.DebugLogging);
+            Core.Services.TemperatureDisplay.SetPreference(e.Snapshot.General.TemperatureUnit);
         }
 
         protected override void OnSessionEnding(SessionEndingCancelEventArgs e)

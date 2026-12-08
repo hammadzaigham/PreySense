@@ -506,6 +506,10 @@ namespace PreySense.Frontend.Services
             GetFanAdapter(FanHardwareProfileRegistry.TryResolve(_wmi.GetSystemIdentity())?.Family)
                 .TryReadLiveFactoryTable(wmiMode, variantBit, out table, out sourceDetail);
 
+        public bool VerifyOwnedNativeFanTableAfterResume(byte wmiMode, int variantBit, ReadOnlySpan<byte> expectedOwnedTable132) =>
+            GetFanAdapter(FanHardwareProfileRegistry.TryResolve(_wmi.GetSystemIdentity())?.Family)
+                .VerifyOwnedTableAfterResume(wmiMode, variantBit, expectedOwnedTable132);
+
         public bool TryReadEcFanTableVariant(out int variantBit, out string? sourceDetail)
         {
             variantBit = 0;

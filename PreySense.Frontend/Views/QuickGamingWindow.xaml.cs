@@ -35,6 +35,7 @@ public partial class QuickGamingWindow : Window
     private int? _pendingGpuWatts;
     private int _gpuApplyGeneration;
     private ProcessorPolicyBaselineInfo? _baseline;
+    private int _baselineRefreshGeneration;
     private string? _statusKey;
     private object[] _statusArguments = [];
     private GameCardItem? _lastFailedCard;
@@ -566,7 +567,22 @@ public partial class QuickGamingWindow : Window
                 or nameof(MainViewModel.IsIntelEpoActive)
                 or nameof(MainViewModel.CanModifyCpuFrequency)
                 or nameof(MainViewModel.IntelEpoOverrideStatus))
-                _ = RefreshBaselineAndTuningAsync();
+            {
+                if (Dispatcher.CheckAccess())
+                {
+                    UpdateProcessorPolicyEnabledState();
+                    _ = RefreshBaselineAndTuningAsync();
+                }
+                else
+                {
+                    _ = Dispatcher.BeginInvoke(() =>
+                    {
+                        if (_closed) return;
+                        UpdateProcessorPolicyEnabledState();
+                        _ = RefreshBaselineAndTuningAsync();
+                    });
+                }
+            }
             else if (Dispatcher.CheckAccess())
                 RefreshTuning();
             else
@@ -576,10 +592,11 @@ public partial class QuickGamingWindow : Window
 
     private async Task RefreshBaselineAndTuningAsync()
     {
+        int generation = ++_baselineRefreshGeneration;
         var baseline = _viewModel.ProcessorSchemeStore is not null
             ? _viewModel.ReadProcessorPolicyBaseline()
             : await Task.Run(() => _viewModel.ReadProcessorPolicyBaseline());
-        if (_closed) return;
+        if (_closed || generation != _baselineRefreshGeneration) return;
         _baseline = baseline;
         if (Dispatcher.CheckAccess())
             RefreshTuning();
@@ -730,16 +747,22 @@ public partial class QuickGamingWindow : Window
         await Apply(new(ApplyFanOverride: true, FanMode: mode));
     }
 
+    private void UpdateProcessorPolicyEnabledState()
+    {
+        bool isHybrid = _viewModel.IsHybridCpuTopology;
+        bool canModifyCpuFrequency = _viewModel.CanModifyCpuFrequency;
+        CpuProcessorPolicySwitch.IsEnabled = canModifyCpuFrequency;
+        RowPCoreMaxFrequency.IsEnabled = canModifyCpuFrequency;
+        RowECoreMaxFrequency.IsEnabled = canModifyCpuFrequency && isHybrid;
+    }
+
     private void LoadProcessorPolicyControls(MainViewModel.QuickTuningState state)
     {
         bool isHybrid = _viewModel.IsHybridCpuTopology;
         UpdateProcessorPolicyTitles(isHybrid);
         RowECoreMaxFrequency.Visibility = VisibilityFor(isHybrid);
 
-        bool canModifyCpuFrequency = _viewModel.CanModifyCpuFrequency;
-        CpuProcessorPolicySwitch.IsEnabled = canModifyCpuFrequency;
-        RowPCoreMaxFrequency.IsEnabled = canModifyCpuFrequency;
-        RowECoreMaxFrequency.IsEnabled = canModifyCpuFrequency && isHybrid;
+        UpdateProcessorPolicyEnabledState();
         CpuProcessorPolicySwitch.IsChecked = state.ApplyCpuProcessorPolicy;
         CpuBoostSwitch.IsChecked = state.ApplyCpuBoost;
         var modeProfile = _viewModel.SavedTuningMode(MainViewModel.ModeByteToIndex(state.PowerMode));

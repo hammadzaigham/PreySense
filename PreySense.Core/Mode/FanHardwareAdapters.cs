@@ -63,7 +63,10 @@ public sealed class Neo16SMacanFanAdapter : IFanHardwareAdapter
             out detail,
             allowWrite: false);
 
-    public bool TryReadLiveFactoryTable(byte wmiMode, int variantBit, out FactoryFanTable? table, out string? sourceDetail)
+    public bool TryReadLiveFactoryTable(byte wmiMode, int variantBit, out FactoryFanTable? table, out string? sourceDetail) =>
+        TryReadLiveTable(wmiMode, variantBit, allowCustomTerminalCeiling: false, out table, out sourceDetail);
+
+    private bool TryReadLiveTable(byte wmiMode, int variantBit, bool allowCustomTerminalCeiling, out FactoryFanTable? table, out string? sourceDetail)
     {
         table = null;
         sourceDetail = null;
@@ -105,7 +108,7 @@ public sealed class Neo16SMacanFanAdapter : IFanHardwareAdapter
 
             if (first.AsSpan().SequenceEqual(second))
             {
-                if (FactoryFanReference.TryDecodeLiveXramTable(first, wmiMode, variantBit, out table, out string? decodeError))
+                if (FactoryFanReference.TryDecodeLiveXramTable(first, wmiMode, variantBit, out table, out string? decodeError, allowCustomTerminalCeiling))
                 {
                     sourceDetail = $"{d1} FANM={ecModeAfter} XRAM[0x0800..0x0883]";
                     return true;
@@ -129,7 +132,7 @@ public sealed class Neo16SMacanFanAdapter : IFanHardwareAdapter
             profile.NativeCustomGpuCeilingRpm);
 
     public bool VerifyOwnedTableAfterResume(byte wmiMode, int variantBit, ReadOnlySpan<byte> expectedOwnedTable132) =>
-        TryReadLiveFactoryTable(wmiMode, variantBit, out var table, out _) &&
+        TryReadLiveTable(wmiMode, variantBit, allowCustomTerminalCeiling: true, out var table, out _) &&
         table is { Layout: var layout } &&
         (layout == NativeFanTableLayout.Neo16S || layout == NativeFanTableLayout.Macan) &&
         NativeEcFanTableController.EncodeFactoryTable(table).AsSpan().SequenceEqual(expectedOwnedTable132);

@@ -207,6 +207,17 @@ public class ConfigurationJsonUsabilityTests
         Assert.Contains("not an enforced", mode.GetProperty("GpuNominalPowerWatts").GetProperty("description").GetString()!);
         Assert.AreEqual(PreySenseConfig.CurrentSchemaVersion,
             schema.RootElement.GetProperty("properties").GetProperty("SchemaVersion").GetProperty("const").GetInt32());
+
+        var generalProps = schema.RootElement.GetProperty("properties").GetProperty("General").GetProperty("properties");
+        Assert.IsTrue(generalProps.TryGetProperty("TemperatureUnit", out _));
+        Assert.IsTrue(generalProps.TryGetProperty("UpdateCheckFrequency", out _));
+        var themeEnum = generalProps.GetProperty("Theme").GetProperty("enum").EnumerateArray().Select(v => v.GetString()).ToHashSet();
+        foreach (string theme in Enum.GetNames<ApplicationTheme>())
+            Assert.Contains(theme, themeEnum, $"Missing theme '{theme}' in preysense.schema.json.");
+
+        var tuningProps = schema.RootElement.GetProperty("properties").GetProperty("Tuning").GetProperty("properties");
+        Assert.IsTrue(tuningProps.TryGetProperty("ProcessorPolicySnapshot", out _));
+        Assert.IsTrue(tuningProps.TryGetProperty("IntelEpoOverride", out _));
     }
 
     [TestMethod]

@@ -1165,4 +1165,213 @@ public class GameProcessorPolicyTests
         Assert.IsNull(missingPerf);
         Assert.IsNull(missingEff);
     }
+
+    [TestMethod]
+    [TestCategory("UI")]
+    public void IntelEpoStateChanges_ImmediatelyGateAndUnlockFrequencyControlsAcrossAllThreeWindows() => RunWithFrontendResources(() =>
+    {
+        var originalConfig = ConfigurationService.Instance.GetCurrent();
+        string tempDir = Path.Combine(Path.GetTempPath(), $"preysense-epo-ui-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        string configPath = Path.Combine(tempDir, ConfigurationService.ConfigFileName);
+
+        try
+        {
+            var schemeStore = new FakePowerSchemeStore(BalancedScheme);
+            schemeStore.SeedAllStandardSettings(BalancedScheme, ac: 50, dc: 75);
+            schemeStore.Seed(BalancedScheme, MaxFreqClass1Guid, ac: 0, dc: 0);
+            schemeStore.Seed(BalancedScheme, MaxFreqClass0Guid, ac: 3500, dc: 2800);
+
+            using var store = new ConfigurationService(configPath);
+            store.Update(cfg =>
+            {
+                foreach (string mode in new[] { "Eco", "Quiet", "Balanced", "Performance", "Turbo" })
+                {
+                    cfg.Tuning.FactoryDefaults[mode] = new()
+                    {
+                        CpuPl1Watts = 45, CpuPl2Watts = 80, TauSeconds = 56, GpuWatts = 140, CpuBoostMode = 1
+                    };
+                }
+                cfg.Tuning.GpuBasePowerWatts = 85;
+                cfg.Tuning.Balanced.ApplyCpuProcessorPolicy = true;
+                cfg.Tuning.Balanced.CpuPCoreMaxFrequencyMhz = 4400;
+                cfg.Tuning.Balanced.CpuECoreMaxFrequencyMhz = 3200;
+                cfg.Tuning.Turbo.ApplyCpuProcessorPolicy = true;
+                cfg.Tuning.Turbo.CpuPCoreMaxFrequencyMhz = 4900;
+                cfg.Tuning.Turbo.CpuECoreMaxFrequencyMhz = 3700;
+            });
+
+            var hw = new PolicyHardwareService { SupportedPowerModes = ProfileManager.AllModes };
+            hw.SetPowerMode(0x01);
+
+            using var vm = new MainViewModel(hw)
+            {
+                TuningConfigurationStore = store,
+                ProcessorSchemeStore = schemeStore,
+                CpuTopologyOverride = HybridTwoClassTopology(),
+                DriverTuningExecutor = _ => new(true, "ok")
+            };
+            vm.GameModeSwitcher = mode =>
+            {
+                typeof(MainViewModel).GetField("_activePowerMode", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, mode);
+                hw.SetPowerMode(mode);
+                return Task.FromResult(true);
+            };
+            typeof(MainViewModel).GetField("_isHardwareTuningEnabled", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, true);
+
+            // When DTT services are stopped (IsIntelEpoActive == false), saved frequency overrides must NOT falsely show running-EPO warning.
+            vm.IsIntelEpoActive = false;
+            vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.Inactive;
+            Assert.IsTrue(vm.CanModifyCpuFrequency);
+            Assert.IsFalse(vm.ShowIntelEpoConflictWarning);
+
+            // When EPO stack is running and Inactive, frequency controls are blocked and warning is visible.
+            vm.IsIntelEpoActive = true;
+            vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.Inactive;
+            Assert.IsFalse(vm.CanModifyCpuFrequency);
+            Assert.IsTrue(vm.ShowIntelEpoConflictWarning);
+
+            var game = new GameProfile
+            {
+                Id = "g-epo-ui-sync",
+                DisplayName = "EPO Sync Game",
+                ExecutablePath = @"D:\Games\EpoSync\game.exe",
+                PowerMode = 0x05,
+                ApplyCpuProcessorPolicy = true,
+                CpuPCoreMaxFrequencyMhz = 4600,
+                CpuECoreMaxFrequencyMhz = 3400
+            };
+            vm.GameProfiles.Add(game);
+
+            // 1. ModeSettingsWindow: live Loaded window reacts immediately without manual reflection calls.
+            var modeWindow = new ModeSettingsWindow { DataContext = vm, ShowActivated = false, ShowInTaskbar = false };
+            try
+            {
+                modeWindow.Show();
+                PumpDispatcher();
+                var modeSwitch = (RectangularSwitch)modeWindow.FindName("SwitchApplyCpuProcessorPolicy");
+                var modePCore = (SettingSliderRow)modeWindow.FindName("RowPCoreMaxFrequency");
+                var modeECore = (SettingSliderRow)modeWindow.FindName("RowECoreMaxFrequency");
+                var modeBanner = (Border)modeWindow.FindName("IntelEpoConflictBanner");
+
+                Assert.IsTrue(modeSwitch.IsChecked);
+                Assert.IsFalse(modeSwitch.IsEnabled);
+                Assert.IsFalse(modePCore.IsEnabled);
+                Assert.IsFalse(modeECore.IsEnabled);
+                Assert.AreEqual(Visibility.Visible, modeBanner.Visibility);
+
+                // Apply EPO override -> immediately unlocks without reopening.
+                vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.ActiveUpToDate;
+                PumpDispatcher();
+                Assert.IsTrue(modeSwitch.IsEnabled);
+                Assert.IsTrue(modePCore.IsEnabled);
+                Assert.IsTrue(modeECore.IsEnabled);
+                Assert.AreEqual(Visibility.Collapsed, modeBanner.Visibility);
+
+                // Restore EPO override -> immediately re-gates without reopening.
+                vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.Inactive;
+                PumpDispatcher();
+                Assert.IsFalse(modeSwitch.IsEnabled);
+                Assert.IsFalse(modePCore.IsEnabled);
+                Assert.IsFalse(modeECore.IsEnabled);
+                Assert.AreEqual(Visibility.Visible, modeBanner.Visibility);
+            }
+            finally
+            {
+                modeWindow.Close();
+            }
+
+            // 2. GameConfigWindow: reacts immediately to EPO override apply and restore without reopening.
+            var gameWindow = new GameConfigWindow(vm, game) { ShowActivated = false, ShowInTaskbar = false };
+            try
+            {
+                gameWindow.Show();
+                PumpDispatcher();
+                var gameSwitch = (SettingSwitchRow)gameWindow.FindName("CpuProcessorPolicySwitch");
+                var gamePanel = (FrameworkElement)gameWindow.FindName("CpuProcessorPolicyPanel");
+                var gamePCore = (SettingSliderRow)gameWindow.FindName("RowPCoreMaxFrequency");
+                var gameECore = (SettingSliderRow)gameWindow.FindName("RowECoreMaxFrequency");
+                var gameBanner = (Border)gameWindow.FindName("IntelEpoConflictBanner");
+
+                Assert.IsTrue(gameSwitch.IsChecked);
+                Assert.IsFalse(gameSwitch.IsEnabled);
+                Assert.IsFalse(gamePanel.IsEnabled);
+                Assert.IsFalse(gamePCore.IsEnabled);
+                Assert.IsFalse(gameECore.IsEnabled);
+                Assert.AreEqual(Visibility.Visible, gameBanner.Visibility);
+
+                vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.ActiveUpToDate;
+                PumpDispatcher();
+                Assert.IsTrue(gameSwitch.IsEnabled);
+                Assert.IsTrue(gamePanel.IsEnabled);
+                Assert.IsTrue(gamePCore.IsEnabled);
+                Assert.IsTrue(gameECore.IsEnabled);
+                Assert.AreEqual(Visibility.Collapsed, gameBanner.Visibility);
+
+                vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.Inactive;
+                PumpDispatcher();
+                Assert.IsFalse(gameSwitch.IsEnabled);
+                Assert.IsFalse(gamePanel.IsEnabled);
+                Assert.IsFalse(gamePCore.IsEnabled);
+                Assert.IsFalse(gameECore.IsEnabled);
+                Assert.AreEqual(Visibility.Visible, gameBanner.Visibility);
+            }
+            finally
+            {
+                gameWindow.Close();
+            }
+
+            // 3. QuickGamingWindow: disables BOTH switch and frequency sliders even when ApplyCpuProcessorPolicy == true.
+            Assert.IsTrue(WaitWithDispatcherPump(
+                vm.StartExclusiveGameSessionAsync(game, new GameLaunchContext((uint)Environment.ProcessId, null, game.ExecutablePath))));
+            var quickWindow = new QuickGamingWindow(vm, () => { }) { ShowActivated = false, ShowInTaskbar = false };
+            try
+            {
+                quickWindow.Show();
+                PumpDispatcher();
+                var quickSwitch = (SettingSwitchRow)quickWindow.FindName("CpuProcessorPolicySwitch");
+                var quickPCore = (SettingSliderRow)quickWindow.FindName("RowPCoreMaxFrequency");
+                var quickECore = (SettingSliderRow)quickWindow.FindName("RowECoreMaxFrequency");
+                var quickBanner = (Border)quickWindow.FindName("IntelEpoConflictBanner");
+
+                Assert.IsTrue(quickSwitch.IsChecked);
+                Assert.IsFalse(quickSwitch.IsEnabled);
+                Assert.IsFalse(quickPCore.IsEnabled);
+                Assert.IsFalse(quickECore.IsEnabled);
+                Assert.AreEqual(Visibility.Visible, quickBanner.Visibility);
+
+                vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.ActiveUpToDate;
+                PumpDispatcher();
+                Assert.IsTrue(quickSwitch.IsEnabled);
+                Assert.IsTrue(quickPCore.IsEnabled);
+                Assert.IsTrue(quickECore.IsEnabled);
+                Assert.AreEqual(Visibility.Collapsed, quickBanner.Visibility);
+
+                vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.Inactive;
+                PumpDispatcher();
+                Assert.IsFalse(quickSwitch.IsEnabled);
+                Assert.IsFalse(quickPCore.IsEnabled);
+                Assert.IsFalse(quickECore.IsEnabled);
+                Assert.AreEqual(Visibility.Visible, quickBanner.Visibility);
+
+                // Stale override status continues to show warning even if services are stopped.
+                vm.IsIntelEpoActive = false;
+                vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.StaleDriverUpdated;
+                PumpDispatcher();
+                Assert.IsTrue(vm.ShowIntelEpoConflictWarning);
+                Assert.AreEqual(Visibility.Visible, quickBanner.Visibility);
+            }
+            finally
+            {
+                quickWindow.CloseImmediately(suppressFocusRestore: true);
+                Assert.IsTrue(WaitWithDispatcherPump(vm.EndExclusiveGameSessionAsync()));
+            }
+        }
+        finally
+        {
+            ConfigurationService.Instance.Save(originalConfig);
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, recursive: true);
+        }
+    });
 }

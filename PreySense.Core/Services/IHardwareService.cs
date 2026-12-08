@@ -109,6 +109,7 @@ namespace PreySense.Core.Services
             detail = "Factory table verification unavailable.";
             return false;
         }
+        bool VerifyOwnedNativeFanTableAfterResume(byte wmiMode, int variantBit, ReadOnlySpan<byte> expectedOwnedTable132) => false;
 
         // Battery Control
         int GetBatteryChargeLimit();

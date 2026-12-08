@@ -108,4 +108,20 @@ public class WindowsPowerModeRelocationTests
 
         Assert.IsTrue(tuningDoc.Descendants().Any(e => (string?)e.Attribute(x + "Name") == "DropdownWindowsPowerMode"));
     }
+
+    [TestMethod]
+    public void TuningEditorMode_PreservesSavedWindowsPowerModeAndApplyToggle()
+    {
+        var config = new PreySenseConfig();
+        config.Tuning.Turbo.ApplyWindowsPowerMode = false;
+        config.Tuning.Turbo.WindowsPowerMode = WindowsPowerMode.Balanced;
+
+        var vm = (PreySense.Frontend.ViewModels.MainViewModel)System.Runtime.CompilerServices.RuntimeHelpers
+            .GetUninitializedObject(typeof(PreySense.Frontend.ViewModels.MainViewModel));
+        vm.TuningConfigurationReader = () => config;
+
+        var draft = vm.TuningEditorMode(4); // Turbo
+        Assert.IsFalse(draft.ApplyWindowsPowerMode);
+        Assert.AreEqual(WindowsPowerMode.Balanced, draft.WindowsPowerMode);
+    }
 }

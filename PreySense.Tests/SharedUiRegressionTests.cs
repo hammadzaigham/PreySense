@@ -554,4 +554,15 @@ public class SharedUiRegressionTests
         Assert.IsTrue(double.IsNaN(panel.Height));
         Assert.AreEqual(1.0, panel.Opacity, 0.001);
     });
+
+    [TestMethod]
+    public void SettingProgressIndicator_UsesDefinedControlTrackBrush()
+    {
+        var root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", ".."));
+        string indicatorXaml = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Controls", "SettingProgressIndicator.xaml"));
+        string colorsXaml = File.ReadAllText(Path.Combine(root, "PreySense.Frontend", "Styles", "Colors.xaml"));
+        Assert.IsFalse(indicatorXaml.Contains("ControlBackgroundBrush", StringComparison.Ordinal));
+        StringAssert.Contains(indicatorXaml, "{DynamicResource ControlTrackBrush}");
+        StringAssert.Contains(colorsXaml, "x:Key=\"ControlTrackBrush\"");
+    }
 }

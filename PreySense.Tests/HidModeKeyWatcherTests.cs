@@ -363,4 +363,34 @@ public class HidModeKeyWatcherTests
         Assert.IsFalse(watcher.ProcessReport(new byte[] { 0x04, 0x00, 0x00 }, 3, HidModeKeyWatcher.HidReportSource.ChiconyModeKey, nowMs: 2055));
         Assert.AreEqual(2, dashboardCount);
     }
+
+    [TestMethod]
+    public async Task StartWatchersAndImmediateDispose_DoesNotThrowUnobservedException()
+    {
+        Exception? unobserved = null;
+        void Handler(object? sender, UnobservedTaskExceptionEventArgs e)
+        {
+            unobserved = e.Exception;
+            e.SetObserved();
+        }
+
+        TaskScheduler.UnobservedTaskException += Handler;
+        try
+        {
+            for (int i = 0; i < 10; i++)
+            {
+                using var watcher = new HidModeKeyWatcher(() => { });
+            }
+
+            await Task.Delay(100);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            Assert.IsNull(unobserved);
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= Handler;
+        }
+    }
 }

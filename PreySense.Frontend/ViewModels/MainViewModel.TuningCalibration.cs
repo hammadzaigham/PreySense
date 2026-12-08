@@ -244,7 +244,9 @@ public partial class MainViewModel
             GpuPowerCapWatts = saved.GpuPowerCapWatts,
             ApplyCpuLimits = saved.ApplyCpuLimits,
             ApplyGpuLimits = saved.ApplyGpuLimits,
-            ApplyCpuBoost = saved.ApplyCpuBoost
+            ApplyCpuBoost = saved.ApplyCpuBoost,
+            ApplyWindowsPowerMode = saved.ApplyWindowsPowerMode,
+            WindowsPowerMode = saved.WindowsPowerMode
         };
     }
 

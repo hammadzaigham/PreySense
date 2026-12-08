@@ -66,4 +66,35 @@ public class TemperatureDisplayTests
         Assert.AreEqual("32°F", display.FormatReading(0));
         Assert.AreEqual("122°F", display.FormatReading(50));
     }
+
+    [TestMethod]
+    [DoNotParallelize]
+    public void SetPreference_RaisesPreferenceChangedOnlyWhenUnitChanges()
+    {
+        var previous = TemperatureDisplay.Current.UseFahrenheit
+            ? TemperatureUnitPreference.Fahrenheit
+            : TemperatureUnitPreference.Celsius;
+        int events = 0;
+        void Handler(object? sender, EventArgs args) => events++;
+        TemperatureDisplay.PreferenceChanged += Handler;
+        try
+        {
+            TemperatureDisplay.SetPreference(TemperatureUnitPreference.Celsius);
+            events = 0;
+            TemperatureDisplay.SetPreference(TemperatureUnitPreference.Celsius);
+            Assert.AreEqual(0, events);
+
+            TemperatureDisplay.SetPreference(TemperatureUnitPreference.Fahrenheit);
+            Assert.IsTrue(TemperatureDisplay.Current.UseFahrenheit);
+            Assert.AreEqual(1, events);
+
+            TemperatureDisplay.SetPreference(TemperatureUnitPreference.Fahrenheit);
+            Assert.AreEqual(1, events);
+        }
+        finally
+        {
+            TemperatureDisplay.PreferenceChanged -= Handler;
+            TemperatureDisplay.SetPreference(previous);
+        }
+    }
 }

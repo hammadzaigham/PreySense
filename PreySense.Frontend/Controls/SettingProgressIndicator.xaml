@@ -13,7 +13,7 @@
         <Border x:Name="TrackBorder"
                 Height="4"
                 CornerRadius="2"
-                Background="{DynamicResource ControlBackgroundBrush}"
+                Background="{DynamicResource ControlTrackBrush}"
                 ClipToBounds="True"
                 SizeChanged="TrackBorder_SizeChanged">
             <Border x:Name="IndeterminateSegment"

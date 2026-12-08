@@ -82,7 +82,8 @@
               "StoreId": { "type": ["string", "null"], "description": "Identifier assigned by the source store, when available." },
               "InstallDirectory": { "type": ["string", "null"] },
               "CustomArtworkPath": { "type": ["string", "null"] },
-              "CachedArtworkPath": { "type": ["string", "null"] }
+              "CachedArtworkPath": { "type": ["string", "null"] },
+              "CachedLandscapeArtworkPath": { "type": ["string", "null"] }
             }
           }
         }
@@ -97,16 +98,41 @@
           "description": "Supported UI language code (e.g., en-US, zh-CN, hi-IN, es-ES, fr-FR, tr-TR).",
           "title": "Language"
         },
+        "TemperatureUnit": {
+          "type": "integer",
+          "enum": [0, 1],
+          "default": 0,
+          "title": "Temperature Unit",
+          "description": "0 = Celsius, 1 = Fahrenheit."
+        },
         "Theme": {
           "type": ["string", "null"],
-          "enum": ["Dark", "Light", "Glass", "Charcoal", "Graphite", "Midnight", "Predator", "Nord", "Mocha", null],
+          "enum": ["Dark", "Light", "Glass", "Charcoal", "Graphite", "Midnight", "Predator", "Nord", "Mocha", "OledBlack", "Obsidian", "Ember", "Forest", "Paper", null],
           "title": "Theme",
           "description": "Built-in application appearance. Graphite is the default palette. Dark is true black. Charcoal is an optional darker-gray palette. Glass uses Windows 11 Desktop Acrylic."
+        },
+        "UpdateCheckFrequency": {
+          "type": "string",
+          "enum": ["OnStartup", "Daily", "Weekly", "Never"],
+          "default": "Daily",
+          "title": "Update Check Frequency"
         },
         "HardwareTuningEnabled": {
           "type": "boolean",
           "description": "Enables optional driver-based tuning controls; this is not a measured hardware state.",
           "title": "Hardware Tuning Enabled"
+        },
+        "DebugLogging": {
+          "type": "boolean",
+          "default": false,
+          "title": "Debug Logging"
+        },
+        "LastUpdateCheckUtc": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "LastUpdateCheckVersion": {
+          "type": ["string", "null"]
         }
       },
       "title": "General"
@@ -145,6 +171,14 @@
           "default": true,
           "description": "Acer 80% battery charge care limit toggle. Default true (80%).",
           "title": "Charge Limit Enabled"
+        },
+        "LastCalibratedUtc": {
+          "type": ["string", "null"],
+          "format": "date-time"
+        },
+        "CalibrationInProgress": {
+          "type": "boolean",
+          "default": false
         }
       },
       "title": "Battery"
@@ -234,14 +268,43 @@
         "FactoryStaticCpuPl1Watts": {
           "type": ["integer", "null"],
           "minimum": 5,
-          "maximum": 300,
+          "maximum": 1000,
           "description": "Calibrated global static CPU PL1 floor in watts."
         },
         "FactoryStaticCpuPl2Watts": {
           "type": ["integer", "null"],
           "minimum": 5,
-          "maximum": 300,
+          "maximum": 1000,
           "description": "Calibrated global static CPU PL2 floor in watts."
+        },
+        "AdapterPowerLimitWatts": {
+          "type": ["integer", "null"],
+          "enum": [180, 230, 330, null],
+          "description": "Requested EC ACTP adapter power-limit preset in watts."
+        },
+        "AdapterPowerPresetVersion": {
+          "type": "integer",
+          "default": 0
+        },
+        "ProcessorPolicySnapshot": {
+          "type": ["object", "null"],
+          "description": "Persisted ownership snapshot of Windows processor policy values modified by PreySense.",
+          "properties": {
+            "Entries": { "type": "array" },
+            "RefreshPending": { "type": "boolean" }
+          }
+        },
+        "IntelEpoOverride": {
+          "type": ["object", "null"],
+          "description": "Persisted state and backup metadata for granular Intel EPO DriverData overrides.",
+          "properties": {
+            "SourceDriverStorePath": { "type": "string" },
+            "SourceOemSha256": { "type": "string" },
+            "GeneratedOverrideSha256": { "type": "string" },
+            "HadPreExistingExternalOverride": { "type": "boolean" },
+            "PreExistingExternalOverrideBase64": { "type": ["string", "null"] },
+            "PendingApply": { "type": "boolean" }
+          }
         },
         "GpuBasePowerWatts": {
           "type": [

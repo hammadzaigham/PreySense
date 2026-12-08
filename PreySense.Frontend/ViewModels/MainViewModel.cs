@@ -165,6 +165,7 @@ namespace PreySense.Frontend.ViewModels
 
             _dispatcher = Dispatcher.CurrentDispatcher;
             LocalizationService.Instance.LanguageChanged += OnLanguageChanged;
+            TemperatureDisplay.PreferenceChanged += OnTemperaturePreferenceChanged;
             _hw.PowerModeChanged += OnPowerModeChanged;
             SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
             _turboKeyWatcher = new TurboKeyWatcher();
@@ -189,6 +190,7 @@ namespace PreySense.Frontend.ViewModels
             {
                 initialConfig = PreySense.Core.Configuration.ConfigurationService.Instance.GetCurrent();
                 var cfg = initialConfig;
+                TemperatureDisplay.SetPreference(cfg.General.TemperatureUnit);
                 _isHardwareTuningEnabled = HasCompleteFactoryDefaults(cfg.Tuning);
             }
             catch
@@ -414,6 +416,7 @@ namespace PreySense.Frontend.ViewModels
             _turboKeyWatcher.Dispose();
             PreySense.Battery.BatteryCalibrationService.ReleaseSleepGuard();
             LocalizationService.Instance.LanguageChanged -= OnLanguageChanged;
+            TemperatureDisplay.PreferenceChanged -= OnTemperaturePreferenceChanged;
             _hidModeKeyWatcher.Dispose();
             _lightingDebouncer.Dispose();
             if (_coverSyncFrameHooked && _hw is ProductionHardwareService hooked)

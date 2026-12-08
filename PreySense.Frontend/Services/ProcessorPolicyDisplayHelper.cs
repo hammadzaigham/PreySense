@@ -36,7 +36,6 @@ internal static class ProcessorPolicyDisplayHelper
         int minimum = control?.HardwareMinimumMhz is > 0 and <= MaximumWindowsFrequencyPolicyMhz
             ? Math.Min(control.HardwareMinimumMhz.Value, maximum)
             : 400;
-        row.IsEnabled = true;
         row.Minimum = minimum;
         row.Maximum = maximum + UnlimitedSliderStep;
         bool effectivelyUnlimited = resolved.DisplayValue == 0 || resolved.DisplayValue > maximum;

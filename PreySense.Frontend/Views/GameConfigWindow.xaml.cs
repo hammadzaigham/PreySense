@@ -21,6 +21,7 @@ public partial class GameConfigWindow : Window
     private readonly ObservableCollection<string> _runtimeExecutables = new();
     private bool _updatingControls;
     private ProcessorPolicyBaselineInfo? _baseline;
+    private int _baselineRefreshGeneration;
     private int _previewRevision;
     private bool _launchTargetFollowsPrimary;
     private readonly CancellationTokenSource _artworkLifetime = new();
@@ -163,6 +164,11 @@ public partial class GameConfigWindow : Window
 
     private void OnViewModelPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => OnViewModelPropertyChanged(sender, e));
+            return;
+        }
         if (!IsLoaded) return;
         if (e.PropertyName is nameof(MainViewModel.AvailablePowerModes)
             or nameof(MainViewModel.SupportedPowerModes)
@@ -182,6 +188,7 @@ public partial class GameConfigWindow : Window
             or nameof(MainViewModel.IsIntelEpoActive)
             or nameof(MainViewModel.CanModifyCpuFrequency))
         {
+            UpdateProcessorPolicyEnabledState();
             _ = RefreshBaselineAndReloadAsync();
         }
         else if (e.PropertyName is nameof(MainViewModel.GpuPowerCapState)
@@ -193,11 +200,6 @@ public partial class GameConfigWindow : Window
             _updatingControls = true;
             try { UpdateGpuPowerCapControls(); }
             finally { _updatingControls = false; }
-        }
-        else if (e.PropertyName is nameof(MainViewModel.IsIntelEpoConflictDetected)
-            or nameof(MainViewModel.IntelEpoOverrideStatus))
-        {
-            _ = RefreshBaselineAndReloadAsync();
         }
     }
 
@@ -682,10 +684,11 @@ public partial class GameConfigWindow : Window
 
     private async Task RefreshBaselineAndReloadAsync()
     {
+        int generation = ++_baselineRefreshGeneration;
         var baseline = _viewModel.ProcessorSchemeStore is not null
             ? _viewModel.ReadProcessorPolicyBaseline()
             : await Task.Run(() => _viewModel.ReadProcessorPolicyBaseline());
-        if (!IsLoaded) return;
+        if (!IsLoaded || generation != _baselineRefreshGeneration) return;
         _baseline = baseline;
         _updatingControls = true;
         try { LoadProcessorPolicyControls(); }
@@ -695,17 +698,23 @@ public partial class GameConfigWindow : Window
     private ModeTuningConfig ResolveSelectedModeProfile() =>
         _viewModel.SavedTuningMode(MainViewModel.ModeByteToIndex(_draft.PowerMode));
 
+    private void UpdateProcessorPolicyEnabledState()
+    {
+        bool isHybrid = _viewModel.IsHybridCpuTopology;
+        bool canModifyCpuFrequency = _viewModel.CanModifyCpuFrequency;
+        CpuProcessorPolicySwitch.IsEnabled = canModifyCpuFrequency;
+        CpuProcessorPolicyPanel.IsEnabled = canModifyCpuFrequency;
+        RowPCoreMaxFrequency.IsEnabled = canModifyCpuFrequency;
+        RowECoreMaxFrequency.IsEnabled = canModifyCpuFrequency && isHybrid;
+    }
+
     private void LoadProcessorPolicyControls()
     {
         bool isHybrid = _viewModel.IsHybridCpuTopology;
         UpdateProcessorPolicyTitles(isHybrid);
         RowECoreMaxFrequency.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
 
-        bool canModifyCpuFrequency = _viewModel.CanModifyCpuFrequency;
-        CpuProcessorPolicySwitch.IsEnabled = canModifyCpuFrequency;
-        CpuProcessorPolicyPanel.IsEnabled = canModifyCpuFrequency;
-        RowPCoreMaxFrequency.IsEnabled = canModifyCpuFrequency;
-        RowECoreMaxFrequency.IsEnabled = canModifyCpuFrequency && isHybrid;
+        UpdateProcessorPolicyEnabledState();
         CpuProcessorPolicySwitch.IsChecked = _draft.ApplyCpuProcessorPolicy;
         CpuBoostSwitch.IsChecked = _draft.ApplyCpuBoost;
         var modeProfile = ResolveSelectedModeProfile();

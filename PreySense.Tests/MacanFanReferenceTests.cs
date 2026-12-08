@@ -342,6 +342,49 @@ public sealed class MacanFanReferenceTests
         NativeEcFanTableController.ClearTrackedOwnershipForTests();
     }
 
+    [TestMethod]
+    [DoNotParallelize]
+    public void Neo16SMacanFanAdapter_VerifyOwnedTableAfterResume_AllowsZeroRpmTerminalCeiling()
+    {
+        NativeEcFanTableController.ClearTrackedOwnershipForTests();
+        var ops = new MockMacanOps();
+        using var backend = CreateInitializedBackend(ops);
+        var factory = MacanFanReference.GetFactoryTable(0x04, 1)!;
+        byte[] baseline = NativeEcFanTableController.EncodeFactoryTable(factory);
+        SeedNativeState(ops, selector054E: 0x21, fanm: 1, slot016F: 6, baseline);
+
+        var stages = FanCurveProfile.CreateDefaultNativeStages(factory);
+        foreach (var s in stages)
+        {
+            s.CpuTargetRpm = 0;
+            s.GpuTargetRpm = 0;
+        }
+        Assert.IsTrue(NativeEcFanTableController.TryEncodeNativeStages(
+            stages, factory, out byte[] zeroCeilingTable, out string? encodeError,
+            customCpuCeilingRpm: 0, customGpuCeilingRpm: 0), encodeError);
+
+        var adapter = new Neo16SMacanFanAdapter(
+            FanFamilyId.Macan, () => backend, () => Identity, () => (true, (byte)0x04));
+        var coordinator = new FanControlCoordinator();
+
+        try
+        {
+            Assert.IsTrue(coordinator.TryApplyNativeTable(adapter, wmiMode: 0x04, zeroCeilingTable, out string applyDetail), applyDetail);
+            // Factory-table reads must still reject a 0-RPM terminal ceiling.
+            Assert.IsFalse(adapter.TryReadLiveFactoryTable(wmiMode: 0x04, variantBit: 1, out _, out _));
+            // Resume ownership verification must accept the PreySense-owned 0-RPM ceiling table and restore factory.
+            Assert.IsTrue(adapter.VerifyOwnedTableAfterResume(wmiMode: 0x04, variantBit: 1, zeroCeilingTable));
+            Assert.IsTrue(coordinator.ReconcileAfterResume(adapter, activeMode: 0x04, variantBit: 1, () => true, out string restoreDetail), restoreDetail);
+            Assert.IsFalse(coordinator.IsNativeEcTableApplied);
+            for (int i = 0; i < baseline.Length; i++)
+                Assert.AreEqual(baseline[i], ops.XramBytes[(ushort)(NativeEcFanTableController.TableBaseAddress + i)]);
+        }
+        finally
+        {
+            NativeEcFanTableController.ClearTrackedOwnershipForTests();
+        }
+    }
+
     private static void SeedNativeState(MockMacanOps ops, byte selector054E, byte fanm, byte slot016F, byte[] table132)
     {
         ops.XramBytes[NativeEcFanTableController.VariantSelectorAddress] = selector054E;

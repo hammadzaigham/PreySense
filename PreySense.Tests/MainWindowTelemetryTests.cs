@@ -75,6 +75,48 @@ public class MainWindowTelemetryTests
         finally { vm.SetMainWindowTelemetryVisible(false); TelemetryCoordinator.Reset(); }
     }
 
+    [TestMethod]
+    public void StartupLoadsSavedTemperatureUnitAndPreferenceChangeUpdatesDashboardImmediately()
+    {
+        var previous = TemperatureDisplay.Current.UseFahrenheit
+            ? TemperatureUnitPreference.Fahrenheit
+            : TemperatureUnitPreference.Celsius;
+        var configService = PreySense.Core.Configuration.ConfigurationService.Instance;
+        var original = configService.GetCurrent();
+        try
+        {
+            configService.Update(cfg => cfg.General.TemperatureUnit = TemperatureUnitPreference.Fahrenheit);
+            TemperatureDisplay.SetPreference(TemperatureUnitPreference.Celsius);
+
+            WpfTestApplication.Invoke(() =>
+            {
+                using var vm = new MainViewModel(new MockHardwareService());
+                Assert.IsTrue(TemperatureDisplay.Current.UseFahrenheit,
+                    "MainViewModel startup should apply persisted TemperatureUnit.");
+
+                vm.SetMainWindowTelemetryVisible(true);
+                vm.ApplyMainWindowTelemetry(TelemetrySnapshot.Empty with
+                {
+                    IsValid = true,
+                    CpuTemp = 50,
+                    GpuTemp = 25
+                });
+                Assert.AreEqual("122°F", vm.CpuTemperatureText);
+                Assert.AreEqual("77°F", vm.GpuTemperatureText);
+
+                TemperatureDisplay.SetPreference(TemperatureUnitPreference.Celsius);
+                Assert.AreEqual("50°C", vm.CpuTemperatureText);
+                Assert.AreEqual("25°C", vm.GpuTemperatureText);
+            });
+        }
+        finally
+        {
+            configService.Save(original);
+            TemperatureDisplay.SetPreference(previous);
+            TelemetryCoordinator.Reset();
+        }
+    }
+
     private static MainViewModel Create()
     {
         var vm = (MainViewModel)RuntimeHelpers.GetUninitializedObject(typeof(MainViewModel));
