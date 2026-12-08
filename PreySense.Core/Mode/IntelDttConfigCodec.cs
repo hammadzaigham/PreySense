@@ -126,7 +126,8 @@ public static class IntelDttConfigCodec
 
     /// <summary>
     /// Removes only <c>FrequencyCapAtom</c> and <c>FrequencyCapCore</c>
-    /// from <c>Configuration.PPMSettings.AC/DC</c> packages while preserving
+    /// from modern <c>Configuration.PPMSettings.AC/DC</c> and legacy
+    /// <c>Platform.Mobile/Desktop.PPMSettings.AC/DC</c> ProcPower packages while preserving
     /// <c>EnergyPerfPreferenceAtom</c>, <c>EnergyPerfPreferenceCore</c>,
     /// <c>CommonConfiguration.WindowsOsSettings.Settings</c>, core parking,
     /// SoC optimization, CLMT, and all unrelated platform segments.
@@ -181,9 +182,15 @@ public static class IntelDttConfigCodec
                 return false;
             }
 
-            for (int i = 0; i < decoded.Count; i++)
+            var nodes = decoded.Select(s => JsonNode.Parse(s)).ToArray();
+            bool hasLegacy = nodes.Any(IsLegacyProcessorConfig);
+            bool requiresModernMap = !hasLegacy ||
+                nodes.Any(n => n?["Configuration"]?["PPMSettings"] is JsonObject) ||
+                nodes[0]?["CommonConfiguration"] is JsonObject;
+
+            for (int i = 0; i < nodes.Length; i++)
             {
-                JsonNode? node = JsonNode.Parse(decoded[i]);
+                JsonNode? node = nodes[i];
                 if (node is null)
                 {
                     error = $"Segment {i} parsed to null.";
@@ -192,7 +199,7 @@ public static class IntelDttConfigCodec
 
                 // Modern containers require their shared OS setting map; legacy containers
                 // have GUID-bearing entries in ProcPower instead of a shared map.
-                if (i == 0 && !decoded.Any(s => IsLegacyProcessorConfig(JsonNode.Parse(s))) &&
+                if (i == 0 && requiresModernMap &&
                     (node["CommonConfiguration"]?["WindowsOsSettings"]?["Settings"] is not JsonArray osSettings ||
                      osSettings.Count == 0))
                 {
