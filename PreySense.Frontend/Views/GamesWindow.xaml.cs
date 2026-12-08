@@ -3,8 +3,10 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using PreySense.Core.Configuration;
 using PreySense.Core.Games;
@@ -26,6 +28,7 @@ public partial class GamesWindow : Window
     private const int FixedColumns = 5;
     private bool _isClosed;
     private bool _isLoadingSteamGridDbKey;
+    private bool _steamGridDbKeyDirty;
     private bool _librarySizingQueued;
     private bool _libraryPrimed;
     private GameConfigWindow? _configurationWindow;
@@ -34,6 +37,7 @@ public partial class GamesWindow : Window
     {
         _artworkLoader = new GameCardArtworkLoader(_artworkService);
         InitializeComponent();
+        LibrarySettingsPopup.CustomPopupPlacementCallback = PlaceLibrarySettingsPopup;
         GameRowsControl.ItemsSource = _cardRows;
         ApplyContentBasedHeight();
 
@@ -45,11 +49,35 @@ public partial class GamesWindow : Window
             if (IsVisible)
             {
                 QueueLibrarySizing();
-                LoadSteamGridDbApiKey();
             }
         };
-        LocationChanged += (_, _) => QueueLibrarySizing();
-        DpiChanged += (_, _) => QueueLibrarySizing();
+        LocationChanged += (_, _) => { LibrarySettingsPopup.IsOpen = false; QueueLibrarySizing(); };
+        DpiChanged += (_, e) =>
+        {
+            // DpiChanged is a bubbling routed event; ignore child visual/popup DPI notifications.
+            if (!ReferenceEquals(e.OriginalSource, this))
+                return;
+            LibrarySettingsPopup.IsOpen = false;
+            QueueLibrarySizing();
+        };
+        Deactivated += (_, _) =>
+        {
+            // Focusing a control inside the Popup activates its HWND and deactivates this window;
+            // only dismiss when focus did not move into the popup itself.
+            if (!LibrarySettingsHost.IsKeyboardFocusWithin)
+                LibrarySettingsPopup.IsOpen = false;
+        };
+        LibrarySettingsHost.IsKeyboardFocusWithinChanged += (_, e) =>
+        {
+            if (LibrarySettingsPopup.IsOpen && e.NewValue is false && !IsActive)
+                LibrarySettingsPopup.IsOpen = false;
+        };
+        PreviewMouseDown += (_, _) =>
+        {
+            // Keep the gear itself clickable when open; close on other window clicks.
+            if (LibrarySettingsPopup.IsOpen && !BtnLibrarySettings.IsMouseOver && !LibrarySettingsHost.IsMouseOver)
+                LibrarySettingsPopup.IsOpen = false;
+        };
         LibraryToolbar.SizeChanged += (_, _) => QueueLibrarySizing();
         LibraryStatus.SizeChanged += (_, _) => QueueLibrarySizing();
 
@@ -60,10 +88,10 @@ public partial class GamesWindow : Window
                 if (!_libraryPrimed)
                     return;
                 QueueLibrarySizing();
-                LoadSteamGridDbApiKey();
             }
             else
             {
+                LibrarySettingsPopup.IsOpen = false;
                 FlushSteamGridDbApiKey();
                 _artworkLoader.Pause();
             }
@@ -71,6 +99,7 @@ public partial class GamesWindow : Window
 
         DataContextChanged += (_, _) => AttachViewModel(DataContext as MainViewModel);
 
+        Closing += (_, _) => LibrarySettingsPopup.IsOpen = false;
         Closed += (_, _) =>
         {
             FlushSteamGridDbApiKey();
@@ -274,20 +303,51 @@ public partial class GamesWindow : Window
         }
     }
 
+    private static CustomPopupPlacement[] PlaceLibrarySettingsPopup(Size popupSize, Size targetSize, Point offset) =>
+    [
+        new(new Point(targetSize.Width - popupSize.Width + offset.X, targetSize.Height + 4 + offset.Y),
+            PopupPrimaryAxis.Horizontal),
+        new(new Point(targetSize.Width - popupSize.Width + offset.X, -popupSize.Height - 4 + offset.Y),
+            PopupPrimaryAxis.Horizontal)
+    ];
+
     private void LibrarySettings_Click(object sender, RoutedEventArgs e)
     {
-        bool expand = !(Motion.GetIsExpanded(LibrarySettingsPanel) ?? (LibrarySettingsPanel.Visibility == Visibility.Visible));
-        if (expand)
-            LoadSteamGridDbApiKey();
-        else
-            FlushSteamGridDbApiKey();
+        LibrarySettingsPopup.IsOpen = !LibrarySettingsPopup.IsOpen;
+    }
 
-        Motion.SetIsExpanded(LibrarySettingsPanel, expand);
+    private void LibrarySettingsPopup_Opened(object? sender, EventArgs e)
+    {
+        LoadSteamGridDbApiKey();
+        if (Motion.IsAllowed(LibrarySettingsHost))
+        {
+            LibrarySettingsHost.BeginAnimation(OpacityProperty,
+                new DoubleAnimation(0.78, 1, Motion.Popup) { EasingFunction = Motion.EaseOut, FillBehavior = FillBehavior.Stop });
+            LibrarySettingsShift.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(-4, 0, Motion.Popup) { EasingFunction = Motion.EaseOut, FillBehavior = FillBehavior.Stop });
+        }
+        SteamGridDbApiKeyBox.Focus();
+    }
+
+    private void LibrarySettingsPopup_Closed(object? sender, EventArgs e)
+    {
+        FlushSteamGridDbApiKey();
+        LibrarySettingsHost.BeginAnimation(OpacityProperty, null);
+        LibrarySettingsShift.BeginAnimation(TranslateTransform.YProperty, null);
+    }
+
+    private void LibrarySettingsPopup_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || !LibrarySettingsPopup.IsOpen) return;
+        LibrarySettingsPopup.IsOpen = false;
+        BtnLibrarySettings.Focus();
+        e.Handled = true;
     }
 
     private void LoadSteamGridDbApiKey()
     {
         _steamGridDbKeyDebouncer.Cancel();
+        _steamGridDbKeyDirty = false;
         _isLoadingSteamGridDbKey = true;
         try
         {
@@ -304,6 +364,7 @@ public partial class GamesWindow : Window
         if (_isLoadingSteamGridDbKey || _isClosed)
             return;
 
+        _steamGridDbKeyDirty = true;
         _steamGridDbKeyDebouncer.Debounce(CommitSteamGridDbApiKey);
     }
 
@@ -327,7 +388,7 @@ public partial class GamesWindow : Window
 
     private void CommitSteamGridDbApiKey()
     {
-        if (_isClosed)
+        if (_isClosed || !_steamGridDbKeyDirty)
             return;
 
         string trimmed = SteamGridDbApiKeyBox.Password?.Trim() ?? string.Empty;
@@ -350,9 +411,13 @@ public partial class GamesWindow : Window
         string? normalizedCurrent = string.IsNullOrWhiteSpace(currentKey) ? null : currentKey.Trim();
 
         if (string.Equals(nextKey, normalizedCurrent, StringComparison.Ordinal))
+        {
+            _steamGridDbKeyDirty = false;
             return;
+        }
 
         ConfigurationService.Instance.SetSteamGridDbApiKey(nextKey);
+        _steamGridDbKeyDirty = false;
         if (nextKey is not null)
         {
             foreach (var item in _allCardItems)
@@ -428,6 +493,13 @@ public partial class GamesWindow : Window
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
+        if (!e.Handled && e.Key == Key.Escape && LibrarySettingsPopup.IsOpen)
+        {
+            LibrarySettingsPopup.IsOpen = false;
+            BtnLibrarySettings.Focus();
+            e.Handled = true;
+            return;
+        }
         if (!e.Handled && e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
         {
             SearchBox.Focus();

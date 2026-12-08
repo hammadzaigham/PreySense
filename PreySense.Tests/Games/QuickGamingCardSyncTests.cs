@@ -91,6 +91,24 @@ public class QuickGamingCardSyncTests
     }
 
     [TestMethod]
+    public void ClosingUnshownGamesWindowPreservesSavedArtworkKey()
+    {
+        RunIsolatedSta(nameof(ClosingUnshownGamesWindowPreservesSavedArtworkKey), () =>
+        {
+            var service = PreySense.Core.Configuration.ConfigurationService.Instance;
+            string? original = service.GetCurrent().Games.SteamGridDbApiKey;
+            try
+            {
+                service.SetSteamGridDbApiKey("test-artwork-key");
+                var games = new GamesWindow();
+                games.Close();
+                Assert.AreEqual("test-artwork-key", service.GetCurrent().Games.SteamGridDbApiKey);
+            }
+            finally { service.SetSteamGridDbApiKey(original); }
+        });
+    }
+
+    [TestMethod]
     public void LastPlayedUpdatePreservesFocusedLaunchButton()
     {
         RunIsolatedSta(nameof(LastPlayedUpdatePreservesFocusedLaunchButton), () =>
@@ -937,23 +955,23 @@ public class QuickGamingCardSyncTests
                     }
                 }
 
-                var settings = (FrameworkElement)gamesWin.FindName("LibrarySettingsPanel");
-                Motion.SetIsExpanded(settings, null);
-                Motion.SetIsExpanded(settings, true); // Open without animation for a deterministic layout check.
-                gamesWin.UpdateLayout();
-                gamesWin.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-                gamesWin.UpdateLayout();
-                Assert.IsTrue(settings.IsVisible);
-                int expandedRows = GamesLibraryViewport.FitVisibleRows(libraryViewport.ActualHeight, libraryViewport.RowHeight);
-                Assert.IsInRange(1, fittedRows, expandedRows);
-                Assert.IsLessThanOrEqualTo(gamesWin.MaxHeight, gamesWin.ActualHeight);
-                AssertCompleteGameRows(gamesScroll, rowsControl, expandedRows * 5);
+                var settings = (System.Windows.Controls.Primitives.Popup)gamesWin.FindName("LibrarySettingsPopup");
+                var gear = (Button)gamesWin.FindName("BtnLibrarySettings");
+                Assert.AreSame(gear, settings.PlacementTarget);
+                for (int toggle = 0; toggle < 4; toggle++)
+                {
+                    gear.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    gamesWin.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+                    gamesWin.UpdateLayout();
+                    Assert.AreEqual(toggle % 2 == 0, settings.IsOpen);
+                    Assert.AreEqual(expectedGamesHeight, gamesWin.ActualHeight, 2);
+                    Assert.AreEqual(expectedViewport, libraryViewport.ActualHeight, 1.5);
+                    Assert.AreEqual(fittedRows, GamesLibraryViewport.FitVisibleRows(libraryViewport.ActualHeight, libraryViewport.RowHeight));
+                    Assert.IsLessThanOrEqualTo(gamesWin.MaxHeight, gamesWin.ActualHeight);
+                }
+                AssertCompleteGameRows(gamesScroll, rowsControl, fittedRows * 5);
                 AssertWheelMovesOneRow(gamesScroll);
 
-                Motion.SetIsExpanded(settings, null);
-                Motion.SetIsExpanded(settings, false);
-                gamesWin.UpdateLayout();
-                gamesWin.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
                 gamesSearch.Text = "Game 16";
                 gamesWin.UpdateLayout();
                 Assert.AreEqual(expectedGamesHeight, gamesWin.ActualHeight, 2);
