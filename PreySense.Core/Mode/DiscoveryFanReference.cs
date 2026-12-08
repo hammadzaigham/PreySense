@@ -86,10 +86,15 @@ public static class DiscoveryFanReference
         for (int i = 0; i < StageCount; i++)
         {
             var s = stages[i];
+            if (s.CpuFallC > s.CpuRiseC || s.GpuFallC > s.GpuRiseC)
+            {
+                string channel = s.CpuFallC > s.CpuRiseC ? "CPU" : "GPU";
+                error = $"Invalid Discovery fan stage {i}: {channel} fall temperature must not exceed its rise temperature.";
+                return false;
+            }
             if (s.TransitionCounter is < 1 or > 255 ||
                 s.CpuRiseC is < 0 or > 127 || s.CpuFallC is < 0 or > 127 ||
                 s.GpuRiseC is < 0 or > 127 || s.GpuFallC is < 0 or > 127 ||
-                s.CpuFallC > s.CpuRiseC || s.GpuFallC > s.GpuRiseC ||
                 s.CpuTargetRpm is < 0 or > MaxCpuRpm || s.GpuTargetRpm is < 0 or > MaxGpuRpm ||
                 (i == StageCount - 1 && (s.CpuRiseC != 127 || s.GpuRiseC != 127)))
             {
