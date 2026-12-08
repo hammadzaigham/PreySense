@@ -32,16 +32,21 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
 
     private readonly IPowerSchemeStore? _schemeStore;
     private readonly Func<string, bool> _isServiceRunning;
+    private readonly Func<bool?> _isEpoConfigured;
 
     public PowrProfSchemeStore()
         : this(null, null)
     {
     }
 
-    internal PowrProfSchemeStore(IPowerSchemeStore? schemeStore, Func<string, bool>? isServiceRunning = null)
+    internal PowrProfSchemeStore(IPowerSchemeStore? schemeStore, Func<string, bool>? isServiceRunning = null,
+        Func<bool?>? isEpoConfigured = null)
     {
         _schemeStore = schemeStore;
         _isServiceRunning = isServiceRunning ?? IsServiceRunning;
+        _isEpoConfigured = isEpoConfigured ?? (schemeStore is null
+            ? new IntelEpoOverrideService().ReadConfiguredEpoPolicy
+            : () => null);
     }
 
     public bool TryGetActiveScheme(out Guid scheme)
@@ -180,7 +185,8 @@ public sealed class PowrProfSchemeStore : IPowerSchemeStore
 
         // ipfsvc (ipf_uf.exe) hosts the PowrProf writer and dptftcs drives Intel DTT EPO.
         // EPO only applies to Balanced-personality schemes and enforces non-zero AC frequency settings.
-        if (!_isServiceRunning("ipfsvc") || !_isServiceRunning("dptftcs"))
+        if (!_isServiceRunning("ipfsvc") || !_isServiceRunning("dptftcs") ||
+            _isEpoConfigured() == false)
             return false;
 
         if (!TryGetActiveScheme(out Guid activeScheme))
