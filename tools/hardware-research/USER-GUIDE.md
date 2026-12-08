@@ -1,6 +1,6 @@
 # PreySense Probe
 
-Standalone PowerShell toolkit for Acer Predator and Nitro laptops. Use it to collect a **redacted** hardware report that helps expand PreySense support on models the maintainer does not own.
+Standalone PowerShell toolkit for Acer Predator and Nitro laptops. Use it to collect a hardware report that helps expand PreySense support on models the maintainer does not own.
 
 This package does **not** require the PreySense desktop app. It uses built-in Windows CIM/WMI, Registry, PnP, and Win32 APIs.
 
@@ -41,7 +41,7 @@ The lighting section reports Acer WMI declarations and HID candidates separately
 
 ## Privacy
 
-Automatically redacted: serial numbers, UUIDs, Windows usernames and personal paths, MAC/IP addresses, monitor serials, and battery unique IDs.
+The current standalone Probe (v1.3.3) does not automatically redact reports. Hardware identifiers and raw firmware evidence are preserved. Review all files in the ZIP for serial numbers, UUIDs, Windows usernames and personal paths, MAC/IP addresses, monitor serials, battery unique IDs, and other sensitive information before sharing.
 
 Never collected: Windows product keys, SPI flash dumps, arbitrary memory, TPM secrets, credentials, or NVRAM variables.
 
@@ -49,7 +49,7 @@ No network uploads — nothing leaves your PC unless you attach the report yours
 
 ## Submit a report
 
-1. Confirm redaction in `SUMMARY.md`.
+1. Review `SUMMARY.md` and the entire diagnostic ZIP for sensitive information; remove personal identifiers before posting while preserving relevant hardware and firmware evidence.
 2. Open a [Hardware Support Request](https://github.com/hammadzaigham/PreySense/issues/new?template=hardware_support.yml).
 3. Attach the diagnostic ZIP. You can also paste `SUMMARY.md`.
 

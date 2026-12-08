@@ -70,7 +70,7 @@ public static class UpdateCheckService
     private static CancellationTokenSource? _scheduleCts;
     private static CancellationToken _appLifetimeToken;
     private static bool _schedulerActive;
-    private static bool _hasCheckedOnStartup;
+    private static volatile bool _hasCheckedOnStartup;
 
     internal static Func<HttpMessageHandler>? TestHandlerFactory { get; set; }
     internal static Func<string>? TestCurrentVersionProvider { get; set; }
@@ -197,14 +197,17 @@ public static class UpdateCheckService
     {
         if (_scheduleCts is null)
             return;
-        try { _scheduleCts.Cancel(); } catch { }
-        try { _scheduleCts.Dispose(); } catch { }
+        var previous = _scheduleCts;
         _scheduleCts = null;
+        // The worker owns disposal. A replacement can be requested before
+        // its predecessor has even started running on the thread pool.
+        try { previous.Cancel(); } catch { }
     }
 
     private static async Task RunScheduledAutoCheckAsync(TimeSpan delay, CancellationTokenSource cts)
     {
         var token = cts.Token;
+        bool finished = false;
         try
         {
             if (delay > TimeSpan.Zero)
@@ -214,29 +217,34 @@ public static class UpdateCheckService
                 return;
 
             await CheckForUpdatesOnStartupAsync().ConfigureAwait(false);
+            finished = true;
         }
-        catch (OperationCanceledException)
-        {
-            return;
-        }
+        catch (OperationCanceledException) { }
         catch (Exception ex)
         {
             AppLogger.Log($"Scheduled update check skipped: {ex.Message}");
-            return;
         }
-
-        bool shouldReschedule;
-        lock (ScheduleGate)
+        finally
         {
-            shouldReschedule = ReferenceEquals(_scheduleCts, cts) && !token.IsCancellationRequested && _schedulerActive;
-        }
+            lock (ScheduleGate)
+            {
+                bool isCurrent = ReferenceEquals(_scheduleCts, cts);
+                bool shouldReschedule = isCurrent && finished &&
+                    !token.IsCancellationRequested && _schedulerActive;
+                if (isCurrent)
+                    _scheduleCts = null;
+                cts.Dispose();
 
-        if (shouldReschedule)
-        {
-            var nextDelay = GetDelayUntilNextAutoCheck(
-                ConfigurationService.Instance.GetCurrent().General, UtcNow(), _hasCheckedOnStartup, EffectiveCurrentVersion);
-            if (nextDelay is { } nd)
-                RescheduleAutoCheck(initialDelay: nd > TimeSpan.Zero ? null : FailedCheckRetryDelay);
+                // Check ownership and replace the schedule under the same lock
+                // so a completed stale worker cannot replace a newer schedule.
+                if (shouldReschedule)
+                {
+                    var nextDelay = GetDelayUntilNextAutoCheck(
+                        ConfigurationService.Instance.GetCurrent().General, UtcNow(), _hasCheckedOnStartup, EffectiveCurrentVersion);
+                    if (nextDelay is { } nd)
+                        RescheduleAutoCheck(initialDelay: nd > TimeSpan.Zero ? null : FailedCheckRetryDelay);
+                }
+            }
         }
     }
 
@@ -251,7 +259,8 @@ public static class UpdateCheckService
             return;
 
         var state = await CheckNowAsync(userInitiated: false).ConfigureAwait(false);
-        if (general.UpdateCheckFrequency == UpdateCheckFrequency.OnStartup && state != UpdateState.Failed)
+        if (general.UpdateCheckFrequency == UpdateCheckFrequency.OnStartup &&
+            state is UpdateState.UpToDate or UpdateState.UpdateAvailable)
             _hasCheckedOnStartup = true;
         if (state != UpdateState.UpdateAvailable || AvailableRelease is null)
             return;
@@ -335,7 +344,9 @@ public static class UpdateCheckService
                 });
                 bool reschedule;
                 lock (ScheduleGate) { reschedule = _schedulerActive; }
-                if (reschedule)
+                // A scheduled check reschedules after it commits its startup state.
+                // Rescheduling here as well can queue a second On Startup check.
+                if (reschedule && userInitiated)
                     RescheduleAutoCheck(initialDelay: null);
             }
             catch (Exception ex)

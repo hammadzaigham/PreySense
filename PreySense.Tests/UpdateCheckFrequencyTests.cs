@@ -179,6 +179,59 @@ public class UpdateCheckFrequencyTests
     }
 
     [TestMethod]
+    public async Task ScheduledStartupCheck_RemainsSingleAfterCompletion()
+    {
+        var store = ConfigurationService.Instance;
+        var original = store.GetCurrent().General;
+        var originalFreq = original.UpdateCheckFrequency;
+        var originalLastCheck = original.LastUpdateCheckUtc;
+        var originalLastVersion = original.LastUpdateCheckVersion;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int requests = 0;
+        using var lifetime = new CancellationTokenSource();
+        try
+        {
+            UpdateCheckService.TestCurrentVersionProvider = () => "3.1.6";
+            UpdateCheckService.TestHandlerFactory = () => new StubHttpHandler((_, _) =>
+            {
+                Interlocked.Increment(ref requests);
+                started.TrySetResult();
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(UpToDateReleaseJson, Encoding.UTF8, "application/json")
+                });
+            });
+            store.Update(c =>
+            {
+                c.General.UpdateCheckFrequency = UpdateCheckFrequency.OnStartup;
+                c.General.LastUpdateCheckUtc = null;
+                c.General.LastUpdateCheckVersion = null;
+            });
+            // Replace delayed schedules repeatedly, then allow only the newest to run.
+            for (int i = 0; i < 20; i++)
+                UpdateCheckService.StartAutoCheckScheduler(lifetime.Token, TimeSpan.FromMinutes(1));
+            UpdateCheckService.StartAutoCheckScheduler(lifetime.Token, TimeSpan.Zero);
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await UpdateCheckService.CheckForUpdatesOnStartupAsync();
+            await Task.Delay(100);
+            Assert.AreEqual(1, Volatile.Read(ref requests));
+            Assert.AreEqual(UpdateState.UpToDate, UpdateCheckService.State);
+        }
+        finally
+        {
+            lifetime.Cancel();
+            UpdateCheckService.ResetForTests();
+            store.Update(c =>
+            {
+                c.General.UpdateCheckFrequency = originalFreq;
+                c.General.LastUpdateCheckUtc = originalLastCheck;
+                c.General.LastUpdateCheckVersion = originalLastVersion;
+            });
+            store.Flush();
+        }
+    }
+
+    [TestMethod]
     public async Task WeeklyFrequency_SkipsWithinSevenDays_AndRunsWhenElapsed()
     {
         var store = ConfigurationService.Instance;
