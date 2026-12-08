@@ -52,8 +52,26 @@ public partial class GamesWindow : Window
             }
         };
         LocationChanged += (_, _) => { LibrarySettingsPopup.IsOpen = false; QueueLibrarySizing(); };
-        DpiChanged += (_, _) => { LibrarySettingsPopup.IsOpen = false; QueueLibrarySizing(); };
-        Deactivated += (_, _) => LibrarySettingsPopup.IsOpen = false;
+        DpiChanged += (_, e) =>
+        {
+            // DpiChanged is a bubbling routed event; ignore child visual/popup DPI notifications.
+            if (!ReferenceEquals(e.OriginalSource, this))
+                return;
+            LibrarySettingsPopup.IsOpen = false;
+            QueueLibrarySizing();
+        };
+        Deactivated += (_, _) =>
+        {
+            // Focusing a control inside the Popup activates its HWND and deactivates this window;
+            // only dismiss when focus did not move into the popup itself.
+            if (!LibrarySettingsHost.IsKeyboardFocusWithin)
+                LibrarySettingsPopup.IsOpen = false;
+        };
+        LibrarySettingsHost.IsKeyboardFocusWithinChanged += (_, e) =>
+        {
+            if (LibrarySettingsPopup.IsOpen && e.NewValue is false && !IsActive)
+                LibrarySettingsPopup.IsOpen = false;
+        };
         PreviewMouseDown += (_, _) =>
         {
             // Keep the gear itself clickable when open; close on other window clicks.
