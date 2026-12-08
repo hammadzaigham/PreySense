@@ -16,6 +16,7 @@ namespace PreySense.Frontend.Views
             InitializeComponent();
             Controls.ThemeChoices.ConfigureApplication(ThemeSelector);
             Services.UpdateCheckService.StateChanged += OnUpdateStateChanged;
+            Closing += (_, _) => CommitAccentHex();
             Closed += (_, _) =>
             {
                 Services.UpdateCheckService.StateChanged -= OnUpdateStateChanged;
@@ -59,7 +60,8 @@ namespace PreySense.Frontend.Views
             AccentHexInput.Text = general.CustomAccentColor;
             AccentCustomPanel.Visibility = general.AccentMode == Core.Configuration.AccentColorMode.Custom
                 ? Visibility.Visible : Visibility.Collapsed;
-            AccentHexError.Visibility = Visibility.Collapsed;
+            AccentHexInput.ClearValue(ToolTipProperty);
+            AccentHexInput.ClearValue(BorderBrushProperty);
         }
 
         private void AccentModeSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -71,20 +73,32 @@ namespace PreySense.Frontend.Views
             Services.ThemeManager.Apply(Services.ThemeManager.CurrentTheme, persist: false);
             AccentCustomPanel.Visibility = mode == Core.Configuration.AccentColorMode.Custom
                 ? Visibility.Visible : Visibility.Collapsed;
-            AccentHexError.Visibility = Visibility.Collapsed;
+            AccentHexInput.ClearValue(ToolTipProperty);
+            AccentHexInput.ClearValue(BorderBrushProperty);
         }
 
-        private void AccentHex_Apply_Click(object sender, RoutedEventArgs e)
+        private void AccentHex_LostKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e) => CommitAccentHex();
+
+        private void CommitAccentHex()
         {
+            if (_syncingPreferences || AccentHexInput is null ||
+                AccentModeSelector.SelectedIndex != (int)Core.Configuration.AccentColorMode.Custom)
+                return;
+
             string color = AccentHexInput.Text.Trim().ToUpperInvariant();
             if (!Core.Configuration.ThemePalettes.IsRgb(color))
             {
-                AccentHexError.Visibility = Visibility.Visible;
+                AccentHexInput.SetResourceReference(BorderBrushProperty, "DangerBrush");
+                AccentHexInput.ToolTip = Loc("Accent_Invalid_Hex", "Enter a color in #RRGGBB format.");
                 return;
             }
-            Core.Configuration.ConfigurationService.Instance.Update(cfg => cfg.General.CustomAccentColor = color);
+
             AccentHexInput.Text = color;
-            AccentHexError.Visibility = Visibility.Collapsed;
+            AccentHexInput.ClearValue(ToolTipProperty);
+            AccentHexInput.ClearValue(BorderBrushProperty);
+            var service = Core.Configuration.ConfigurationService.Instance;
+            if (service.GetCurrent().General.CustomAccentColor == color) return;
+            service.Update(cfg => cfg.General.CustomAccentColor = color);
             Services.ThemeManager.Apply(Services.ThemeManager.CurrentTheme, persist: false);
         }
 
