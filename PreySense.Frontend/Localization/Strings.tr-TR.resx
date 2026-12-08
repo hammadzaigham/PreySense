@@ -715,6 +715,10 @@
   <data name="Text_Opacity" xml:space="preserve">
     <value>Metin Opaklığı</value>
   </data>
+  <data name="Accent_Color" xml:space="preserve"><value>Vurgu Rengi</value></data>
+  <data name="Accent_Theme_Default" xml:space="preserve"><value>Tema Varsayılanı</value></data>
+  <data name="Accent_Follow_Windows" xml:space="preserve"><value>Windows'u İzle</value></data>
+  <data name="Accent_Invalid_Hex" xml:space="preserve"><value>Rengi #RRGGBB biçiminde girin.</value></data>
   <data name="Theme" xml:space="preserve">
     <value>Tema</value>
   </data>

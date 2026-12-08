@@ -147,6 +147,8 @@ namespace PreySense.Core.Configuration
             writer.WriteStringValue(value.ToString());
     }
 
+    public enum AccentColorMode { ThemeDefault, Windows, Custom }
+
     public sealed class GeneralConfig
     {
         public const ApplicationTheme DefaultTheme = ApplicationTheme.Graphite;
@@ -157,6 +159,8 @@ namespace PreySense.Core.Configuration
 
         /// <summary>Selected built-in appearance. Defaults to Graphite.</summary>
         public ApplicationTheme? Theme { get; set; } = DefaultTheme;
+        public AccentColorMode AccentMode { get; set; } = AccentColorMode.ThemeDefault;
+        public string CustomAccentColor { get; set; } = "#00AEC7";
 
         /// <summary>Automatic update check frequency. Defaults to Daily.</summary>
         public UpdateCheckFrequency UpdateCheckFrequency { get; set; } = UpdateCheckFrequency.Daily;

@@ -10,6 +10,8 @@ namespace PreySense.Frontend.Services;
 public static class ThemeManager
 {
     private static ResourceDictionary? _activeThemeDictionary;
+    private static bool _watchingSystemAccent;
+    private static Color? _lastWindowsAccent;
 
     public static ApplicationTheme CurrentTheme { get; private set; } = GeneralConfig.DefaultTheme;
     public static bool IsLightTheme { get; private set; }
@@ -101,17 +103,43 @@ public static class ThemeManager
         var palette = theme is not (ApplicationTheme.Dark or ApplicationTheme.Light or ApplicationTheme.Glass)
             ? Expand(ThemePalettes.Application(theme))
             : null;
-        Color Resolve(string key)
+        Color ResolveBase(string key)
         {
             if (glass && GlassPalette.TryGetValue(key, out var translucent)) return translucent;
             if (palette is not null && palette.TryGetValue(key, out var themed)) return themed;
             return isLight ? Palette[key].Light : Palette[key].Dark;
+        }
+
+        // The accent is a separate layer; do not change the chosen theme's surfaces,
+        // typography, warning/error colors, or overlay's independent palette.
+        Color? accentOverride = null;
+        Color Resolve(string key)
+        {
+            if (accentOverride is not { } accent) return ResolveBase(key);
+            return key switch
+            {
+                "AccentColor" or "ControlTrackFillColor" or "ControlThumbPressedColor" or
+                    "ControlFocusedBorderColor" or "ControlActiveColor" => accent,
+                "TextOnAccentColor" => Luminance(accent) > 0.179 ? Colors.Black : Colors.White,
+                "ControlSelectedColor" => glass ? Color.FromArgb(0x48, accent.R, accent.G, accent.B)
+                    : Mix(ResolveBase("ButtonMainColor"), accent, 0.18),
+                "ControlSelectedBorderColor" => Color.FromArgb(0x8C, accent.R, accent.G, accent.B),
+                _ => ResolveBase(key)
+            };
         }
         TrayIconManager.ApplyMenuTheme(isLight);
         if (Application.Current is { } app)
         {
             void ApplyToApp()
             {
+                if (!_watchingSystemAccent)
+                {
+                    SystemParameters.StaticPropertyChanged += OnSystemAccentChanged;
+                    _watchingSystemAccent = true;
+                }
+                _lastWindowsAccent = config.General.AccentMode == AccentColorMode.Windows
+                    ? SystemParameters.WindowGlassColor : null;
+                accentOverride = ResolveAccentOverride(config.General, _lastWindowsAccent);
                 Motion.SuspendBrushTransitionsForThemeChange();
                 ApplyThemeResourceDictionary(app.Resources, theme);
                 foreach (string key in Palette.Keys)
@@ -121,6 +149,8 @@ public static class ThemeManager
                     SetBrush(key.Replace("Color", "Brush", StringComparison.Ordinal), color);
                 }
 
+                var accent = Resolve("AccentColor");
+                app.Resources["AccentSubtleColor"] = Color.FromArgb(0x24, accent.R, accent.G, accent.B);
                 SetBrush("SelectedTileGradientBrush", Resolve("ControlSelectedColor"));
                 SetBrush("ButtonRaisedBgBrush", Resolve("ButtonMainColor"));
                 SetBrush("ButtonRaisedBorderBrush", Resolve("BorderMainColor"));
@@ -175,6 +205,32 @@ public static class ThemeManager
 
         if (config.Overlay.Theme == OverlayTheme.MatchApplication)
             HardwareOverlayManager.RefreshAppearance();
+    }
+
+    internal static Color? ResolveAccentOverride(GeneralConfig config, Color? windowsAccent)
+    {
+        Color? color = config.AccentMode switch
+        {
+            AccentColorMode.Windows => windowsAccent,
+            AccentColorMode.Custom when ThemePalettes.IsRgb(config.CustomAccentColor) => Parse(config.CustomAccentColor),
+            _ => null
+        };
+        return color is { } value ? Color.FromRgb(value.R, value.G, value.B) : null;
+    }
+
+    private static void OnSystemAccentChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(SystemParameters.WindowGlassColor) ||
+            Application.Current is not { } app || app.Dispatcher.HasShutdownStarted)
+            return;
+        void Refresh()
+        {
+            var general = ConfigurationService.Instance.GetCurrent().General;
+            if (general.AccentMode == AccentColorMode.Windows && _lastWindowsAccent != SystemParameters.WindowGlassColor)
+                Apply(CurrentTheme, persist: false);
+        }
+        if (app.Dispatcher.CheckAccess()) Refresh();
+        else _ = app.Dispatcher.InvokeAsync(Refresh);
     }
 
     private static Dictionary<string, Color> Expand(ApplicationPalette seed)
