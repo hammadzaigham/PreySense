@@ -1884,7 +1884,7 @@ Puedes volver a activarla en cualquier momento seleccionando Auto. No se requier
     <value>Sin límite</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO está activo y puede anular los límites de frecuencia de la CPU.</value>
+    <value>Intel Dynamic Tuning EPO se está ejecutando actualmente. Aplique primero la anulación de Intel EPO para habilitar los cambios de frecuencia de la CPU.</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO o Windows sobrescribió el límite de frecuencia de CA solicitado; la configuración de CC sigue activa.</value>

@@ -177,6 +177,13 @@ public partial class GameConfigWindow : Window
             }
             finally { _updatingControls = false; }
         }
+        else if (e.PropertyName is nameof(MainViewModel.IntelEpoOverrideStatus)
+            or nameof(MainViewModel.IsIntelEpoConflictDetected)
+            or nameof(MainViewModel.IsIntelEpoActive)
+            or nameof(MainViewModel.CanModifyCpuFrequency))
+        {
+            _ = RefreshBaselineAndReloadAsync();
+        }
         else if (e.PropertyName is nameof(MainViewModel.GpuPowerCapState)
             or nameof(MainViewModel.IsGpuPowerLimitDetecting)
             or nameof(MainViewModel.IsGpuPowerLimitAvailable)
@@ -694,6 +701,11 @@ public partial class GameConfigWindow : Window
         UpdateProcessorPolicyTitles(isHybrid);
         RowECoreMaxFrequency.Visibility = isHybrid ? Visibility.Visible : Visibility.Collapsed;
 
+        bool canModifyCpuFrequency = _viewModel.CanModifyCpuFrequency;
+        CpuProcessorPolicySwitch.IsEnabled = canModifyCpuFrequency;
+        CpuProcessorPolicyPanel.IsEnabled = canModifyCpuFrequency;
+        RowPCoreMaxFrequency.IsEnabled = canModifyCpuFrequency;
+        RowECoreMaxFrequency.IsEnabled = canModifyCpuFrequency && isHybrid;
         CpuProcessorPolicySwitch.IsChecked = _draft.ApplyCpuProcessorPolicy;
         CpuBoostSwitch.IsChecked = _draft.ApplyCpuBoost;
         var modeProfile = ResolveSelectedModeProfile();

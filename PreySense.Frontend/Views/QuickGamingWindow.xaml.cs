@@ -558,9 +558,14 @@ public partial class QuickGamingWindow : Window
             or nameof(MainViewModel.IsGpuPowerLimitSupported)
             or nameof(MainViewModel.GpuPowerLimitUnavailableTooltip)
             or nameof(MainViewModel.IsIntelEpoConflictDetected)
+            or nameof(MainViewModel.IsIntelEpoActive)
+            or nameof(MainViewModel.CanModifyCpuFrequency)
             or nameof(MainViewModel.IntelEpoOverrideStatus))
         {
-            if (e.PropertyName is nameof(MainViewModel.IsIntelEpoConflictDetected) or nameof(MainViewModel.IntelEpoOverrideStatus))
+            if (e.PropertyName is nameof(MainViewModel.IsIntelEpoConflictDetected)
+                or nameof(MainViewModel.IsIntelEpoActive)
+                or nameof(MainViewModel.CanModifyCpuFrequency)
+                or nameof(MainViewModel.IntelEpoOverrideStatus))
                 _ = RefreshBaselineAndTuningAsync();
             else if (Dispatcher.CheckAccess())
                 RefreshTuning();
@@ -732,6 +737,10 @@ public partial class QuickGamingWindow : Window
         UpdateProcessorPolicyTitles(isHybrid);
         RowECoreMaxFrequency.Visibility = VisibilityFor(isHybrid);
 
+        bool canModifyCpuFrequency = _viewModel.CanModifyCpuFrequency;
+        CpuProcessorPolicySwitch.IsEnabled = canModifyCpuFrequency;
+        RowPCoreMaxFrequency.IsEnabled = canModifyCpuFrequency;
+        RowECoreMaxFrequency.IsEnabled = canModifyCpuFrequency && isHybrid;
         CpuProcessorPolicySwitch.IsChecked = state.ApplyCpuProcessorPolicy;
         CpuBoostSwitch.IsChecked = state.ApplyCpuBoost;
         var modeProfile = _viewModel.SavedTuningMode(MainViewModel.ModeByteToIndex(state.PowerMode));

@@ -1887,7 +1887,7 @@
     <value>असीमित</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO सक्रिय है और CPU फ़्रीक्वेंसी सीमाओं को ओवरराइड कर सकता है।</value>
+    <value>Intel Dynamic Tuning EPO वर्तमान में चल रहा है। CPU फ़्रीक्वेंसी परिवर्तन सक्षम करने के लिए पहले Intel EPO ओवरराइड लागू करें।</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO या Windows ने अनुरोधित AC फ़्रीक्वेंसी सीमा को ओवरराइड कर दिया; DC सेटिंग्स सक्रिय रहेंगी।</value>

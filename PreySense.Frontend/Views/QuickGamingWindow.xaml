@@ -278,28 +278,28 @@
                                                                        DraftValueChanged="ECoreMaxFreq_DraftValueChanged"
                                                                        ValueChanged="ECoreMaxFreq_ValueChanged"
                                                                        InputAutomationId="QuickGaming.RowECoreMaxFrequency"/>
-
-                                            <Border x:Name="IntelEpoConflictBanner"
-                                                    Visibility="{Binding ShowIntelEpoConflictWarning, Converter={StaticResource BoolToVis}}"
-                                                    Background="{DynamicResource WarningSurfaceBrush}"
-                                                    CornerRadius="6"
-                                                    Padding="10,7"
-                                                    Margin="0,8,0,0">
-                                                <StackPanel>
-                                                    <TextBlock Text="{Binding IntelEpoConflictBannerText}"
-                                                               FontSize="{DynamicResource FontSizeCaption}"
-                                                               Foreground="{DynamicResource WarningTextBrush}"
-                                                               TextWrapping="Wrap"/>
-                                                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                                                        <Button Content="{loc:Translate Intel_EPO_Apply_Override}"
-                                                                Command="{Binding ApplyIntelEpoOverrideCommand}"
-                                                                Visibility="{Binding CanApplyIntelEpoOverride, Converter={StaticResource BoolToVis}}"
-                                                                Style="{StaticResource WindowFooterButtonStyle}"
-                                                                Margin="0,0,8,0"/>
-                                                    </StackPanel>
-                                                </StackPanel>
-                                            </Border>
                                         </StackPanel>
+
+                                        <Border x:Name="IntelEpoConflictBanner"
+                                                Visibility="{Binding ShowIntelEpoConflictWarning, Converter={StaticResource BoolToVis}}"
+                                                Background="{DynamicResource WarningSurfaceBrush}"
+                                                CornerRadius="6"
+                                                Padding="10,7"
+                                                Margin="0,8,0,0">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding IntelEpoConflictBannerText}"
+                                                           FontSize="{DynamicResource FontSizeCaption}"
+                                                           Foreground="{DynamicResource WarningTextBrush}"
+                                                           TextWrapping="Wrap"/>
+                                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                                    <Button Content="{loc:Translate Intel_EPO_Apply_Override}"
+                                                            Command="{Binding ApplyIntelEpoOverrideCommand}"
+                                                            Visibility="{Binding CanApplyIntelEpoOverride, Converter={StaticResource BoolToVis}}"
+                                                            Style="{StaticResource WindowFooterButtonStyle}"
+                                                            Margin="0,0,8,0"/>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
                                     </StackPanel>
                                 </StackPanel>
                             </Border>

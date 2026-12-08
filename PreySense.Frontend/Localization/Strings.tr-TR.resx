@@ -1887,7 +1887,7 @@ Otomatik seçeneğini seçerek istediğiniz zaman yeniden etkinleştirebilirsini
     <value>Sınırsız</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO etkin ve CPU frekans sınırlarını geçersiz kılabilir.</value>
+    <value>Intel Dynamic Tuning EPO şu anda çalışıyor. CPU frekans değişikliklerini etkinleştirmek için önce Intel EPO Geçersiz Kılmayı uygulayın.</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO veya Windows istenen AC frekans sınırının üzerine yazdı; DC ayarları etkin kalır.</value>

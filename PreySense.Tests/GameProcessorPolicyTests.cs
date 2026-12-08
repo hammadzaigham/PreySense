@@ -1104,8 +1104,21 @@ public class GameProcessorPolicyTests
                 typeof(ModeSettingsWindow).GetMethod("StoreCpuBoost", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [vm]);
                 typeof(ModeSettingsWindow).GetMethod("RefreshBoostControl", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, [vm]);
                 Assert.IsFalse(boostDropdown.CanReset, "Storing a draft must leave the displayed Windows baseline unmodified.");
+                vm.IsIntelEpoActive = true;
+                vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.Inactive;
+                Assert.IsFalse(vm.CanModifyCpuFrequency);
+                Assert.IsTrue(vm.ShowIntelEpoConflictWarning);
+                var updatePanels = typeof(ModeSettingsWindow).GetMethod("UpdateApplyLimitPanels", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                updatePanels.Invoke(window, null);
+                var policySwitch = (RectangularSwitch)window.FindName("SwitchApplyCpuProcessorPolicy");
+                Assert.IsFalse(policySwitch.IsEnabled);
+                Assert.IsFalse(pCoreFreq.IsEnabled);
+
                 vm.IsIntelEpoConflictDetected = false;
                 vm.IntelEpoOverrideStatus = IntelEpoOverrideStatus.ActiveUpToDate;
+                Assert.IsTrue(vm.CanModifyCpuFrequency);
+                updatePanels.Invoke(window, null);
+                Assert.IsTrue(policySwitch.IsEnabled);
                 var epoBanner = (Border)window.FindName("IntelEpoConflictBanner");
                 var visibilityBinding = epoBanner.GetBindingExpression(UIElement.VisibilityProperty);
                 Assert.AreEqual(nameof(vm.ShowIntelEpoConflictWarning), visibilityBinding?.ParentBinding.Path.Path);

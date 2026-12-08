@@ -126,7 +126,9 @@ namespace PreySense.Frontend.Views
             else if (e.PropertyName == nameof(MainViewModel.IsHardwareTuningEnabled) && IsLoaded)
                 LoadModeData();
             else if ((e.PropertyName is nameof(MainViewModel.IntelEpoOverrideStatus)
-                or nameof(MainViewModel.IsIntelEpoConflictDetected)) && IsLoaded && sender is MainViewModel epoVm)
+                or nameof(MainViewModel.IsIntelEpoConflictDetected)
+                or nameof(MainViewModel.IsIntelEpoActive)
+                or nameof(MainViewModel.CanModifyCpuFrequency)) && IsLoaded && sender is MainViewModel epoVm)
             {
                 _ = RefreshBaselineAndReloadAsync(epoVm);
             }
@@ -380,7 +382,10 @@ namespace PreySense.Frontend.Views
                 CpuBoostPanel.IsEnabled = SwitchApplyCpuBoost?.IsChecked == true;
             if (CpuLimitsPanel != null)
                 CpuLimitsPanel.IsEnabled = SwitchApplyCpuLimits?.IsChecked == true;
-            bool processorPolicyEnabled = SwitchApplyCpuProcessorPolicy?.IsChecked == true;
+            bool canModifyCpuFrequency = DataContext is not MainViewModel policyVm || policyVm.CanModifyCpuFrequency;
+            if (SwitchApplyCpuProcessorPolicy != null)
+                SwitchApplyCpuProcessorPolicy.IsEnabled = canModifyCpuFrequency;
+            bool processorPolicyEnabled = canModifyCpuFrequency && SwitchApplyCpuProcessorPolicy?.IsChecked == true;
             if (CpuProcessorPolicyPanel != null)
                 CpuProcessorPolicyPanel.IsEnabled = processorPolicyEnabled;
             if (RowPCoreMaxFrequency != null)

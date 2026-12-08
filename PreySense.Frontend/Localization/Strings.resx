@@ -1883,7 +1883,7 @@ You can re-enable it at any time by selecting Auto. No restart is required.</val
     <value>Unlimited</value>
   </data>
   <data name="Intel_EPO_Conflict_Warning" xml:space="preserve">
-    <value>Intel Dynamic Tuning EPO is active and may override CPU frequency limits.</value>
+    <value>Intel Dynamic Tuning EPO is currently running. Apply the Intel EPO Override first to enable CPU frequency changes.</value>
   </data>
   <data name="Intel_EPO_Observed_Override_Warning" xml:space="preserve">
     <value>Intel Dynamic Tuning EPO or Windows overwrote the requested AC frequency limit; DC settings remain active.</value>
