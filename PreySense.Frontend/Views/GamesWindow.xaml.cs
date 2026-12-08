@@ -3,8 +3,10 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using PreySense.Core.Configuration;
 using PreySense.Core.Games;
@@ -35,6 +37,7 @@ public partial class GamesWindow : Window
     {
         _artworkLoader = new GameCardArtworkLoader(_artworkService);
         InitializeComponent();
+        LibrarySettingsPopup.CustomPopupPlacementCallback = PlaceLibrarySettingsPopup;
         GameRowsControl.ItemsSource = _cardRows;
         ApplyContentBasedHeight();
 
@@ -46,11 +49,17 @@ public partial class GamesWindow : Window
             if (IsVisible)
             {
                 QueueLibrarySizing();
-                LoadSteamGridDbApiKey();
             }
         };
-        LocationChanged += (_, _) => QueueLibrarySizing();
-        DpiChanged += (_, _) => QueueLibrarySizing();
+        LocationChanged += (_, _) => { LibrarySettingsPopup.IsOpen = false; QueueLibrarySizing(); };
+        DpiChanged += (_, _) => { LibrarySettingsPopup.IsOpen = false; QueueLibrarySizing(); };
+        Deactivated += (_, _) => LibrarySettingsPopup.IsOpen = false;
+        PreviewMouseDown += (_, _) =>
+        {
+            // Keep the gear itself clickable when open; close on other window clicks.
+            if (LibrarySettingsPopup.IsOpen && !BtnLibrarySettings.IsMouseOver && !LibrarySettingsHost.IsMouseOver)
+                LibrarySettingsPopup.IsOpen = false;
+        };
         LibraryToolbar.SizeChanged += (_, _) => QueueLibrarySizing();
         LibraryStatus.SizeChanged += (_, _) => QueueLibrarySizing();
 
@@ -61,10 +70,10 @@ public partial class GamesWindow : Window
                 if (!_libraryPrimed)
                     return;
                 QueueLibrarySizing();
-                LoadSteamGridDbApiKey();
             }
             else
             {
+                LibrarySettingsPopup.IsOpen = false;
                 FlushSteamGridDbApiKey();
                 _artworkLoader.Pause();
             }
@@ -72,6 +81,7 @@ public partial class GamesWindow : Window
 
         DataContextChanged += (_, _) => AttachViewModel(DataContext as MainViewModel);
 
+        Closing += (_, _) => LibrarySettingsPopup.IsOpen = false;
         Closed += (_, _) =>
         {
             FlushSteamGridDbApiKey();
@@ -110,15 +120,7 @@ public partial class GamesWindow : Window
             : 152;
         double scale = VisualTreeHelper.GetDpi(this).DpiScaleY;
         double rowHeight = GamesLibraryViewport.RowHeightForDpi(scale);
-        // Budget for the entire settings panel in both states. Its animated height
-        // must not participate in the integer row-count decision on every frame.
-        double settingsHeight = LibrarySettingsPanel.Visibility == Visibility.Visible
-            ? LibrarySettingsPanel.ActualHeight : 0;
-        double settingsWidth = LibrarySettingsPanel.Parent is FrameworkElement parent && parent.ActualWidth > 0
-            ? parent.ActualWidth : Math.Max(1, Math.Min(Width, MaxWidth) - 64);
-        LibrarySettingsContent.Measure(new Size(settingsWidth, double.PositiveInfinity));
-        int rows = GamesLibraryViewport.FitStableRows(MaxHeight - chrome, settingsHeight,
-            LibrarySettingsContent.DesiredSize.Height, rowHeight);
+        int rows = GamesLibraryViewport.FitVisibleRows(MaxHeight - chrome, rowHeight);
         LibraryViewport.RowHeight = rowHeight;
         LibraryViewport.Height = rows * rowHeight;
         UpdateScrollbarVisibility();
@@ -283,15 +285,45 @@ public partial class GamesWindow : Window
         }
     }
 
+    private static CustomPopupPlacement[] PlaceLibrarySettingsPopup(Size popupSize, Size targetSize, Point offset) =>
+    [
+        new(new Point(targetSize.Width - popupSize.Width + offset.X, targetSize.Height + 4 + offset.Y),
+            PopupPrimaryAxis.Horizontal),
+        new(new Point(targetSize.Width - popupSize.Width + offset.X, -popupSize.Height - 4 + offset.Y),
+            PopupPrimaryAxis.Horizontal)
+    ];
+
     private void LibrarySettings_Click(object sender, RoutedEventArgs e)
     {
-        bool expand = !(Motion.GetIsExpanded(LibrarySettingsPanel) ?? (LibrarySettingsPanel.Visibility == Visibility.Visible));
-        if (expand)
-            LoadSteamGridDbApiKey();
-        else
-            FlushSteamGridDbApiKey();
+        LibrarySettingsPopup.IsOpen = !LibrarySettingsPopup.IsOpen;
+    }
 
-        Motion.SetIsExpanded(LibrarySettingsPanel, expand);
+    private void LibrarySettingsPopup_Opened(object? sender, EventArgs e)
+    {
+        LoadSteamGridDbApiKey();
+        if (Motion.IsAllowed(LibrarySettingsHost))
+        {
+            LibrarySettingsHost.BeginAnimation(OpacityProperty,
+                new DoubleAnimation(0.78, 1, Motion.Popup) { EasingFunction = Motion.EaseOut, FillBehavior = FillBehavior.Stop });
+            LibrarySettingsShift.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(-4, 0, Motion.Popup) { EasingFunction = Motion.EaseOut, FillBehavior = FillBehavior.Stop });
+        }
+        SteamGridDbApiKeyBox.Focus();
+    }
+
+    private void LibrarySettingsPopup_Closed(object? sender, EventArgs e)
+    {
+        FlushSteamGridDbApiKey();
+        LibrarySettingsHost.BeginAnimation(OpacityProperty, null);
+        LibrarySettingsShift.BeginAnimation(TranslateTransform.YProperty, null);
+    }
+
+    private void LibrarySettingsPopup_PreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || !LibrarySettingsPopup.IsOpen) return;
+        LibrarySettingsPopup.IsOpen = false;
+        BtnLibrarySettings.Focus();
+        e.Handled = true;
     }
 
     private void LoadSteamGridDbApiKey()
@@ -443,6 +475,13 @@ public partial class GamesWindow : Window
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
+        if (!e.Handled && e.Key == Key.Escape && LibrarySettingsPopup.IsOpen)
+        {
+            LibrarySettingsPopup.IsOpen = false;
+            BtnLibrarySettings.Focus();
+            e.Handled = true;
+            return;
+        }
         if (!e.Handled && e.Key == Key.F && Keyboard.Modifiers == ModifierKeys.Control)
         {
             SearchBox.Focus();
