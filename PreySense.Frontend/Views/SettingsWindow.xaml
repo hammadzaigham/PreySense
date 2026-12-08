@@ -52,29 +52,35 @@
                             <controls:SettingDropdownRow x:Name="ThemeSelector" Title="{loc:Translate Theme}" DropdownWidth="NaN" DropdownMinWidth="145"
                                                          SelectedIndex="{Binding SelectedThemeIndex, Mode=TwoWay}"  InputAutomationId="Settings.Theme"/>
 
-                            <controls:SettingDropdownRow x:Name="AccentModeSelector" Title="{loc:Translate Accent_Color}"
-                                                         DropdownWidth="NaN" DropdownMinWidth="145"
-                                                         SelectionChanged="AccentModeSelector_SelectionChanged"
-                                                         InputAutomationId="Settings.AccentMode">
-                                <ComboBoxItem Content="{loc:Translate Accent_Theme_Default}"/>
-                                <ComboBoxItem Content="{loc:Translate Accent_Follow_Windows}"/>
-                                <ComboBoxItem Content="{loc:Translate Custom}"/>
-                            </controls:SettingDropdownRow>
-                            <StackPanel x:Name="AccentCustomPanel" Margin="0,2,0,8" Visibility="Collapsed">
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                    <Border Background="{DynamicResource AccentBrush}" CornerRadius="3" Width="22" Height="22"
-                                            BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" Margin="0,0,8,0"/>
-                                    <TextBox x:Name="AccentHexInput" Width="90" Height="26" MaxLength="7"
-                                             Style="{StaticResource HexTextBoxStyle}" HorizontalContentAlignment="Center"
-                                             VerticalContentAlignment="Center" AutomationProperties.AutomationId="Settings.AccentHex"
-                                             AutomationProperties.Name="{loc:Translate Accent_Color}"/>
-                                    <Button Content="{loc:Translate Apply}" Click="AccentHex_Apply_Click"
-                                            Style="{StaticResource OriginalRButtonActionStyle}" Margin="8,0,0,0" Padding="10,0"/>
+                            <Grid MinHeight="28" Margin="{DynamicResource StandardRowMargin}">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Text="{loc:Translate Accent_Color}" Style="{DynamicResource SettingLabelStyle}"
+                                           VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,12,0"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <StackPanel x:Name="AccentCustomPanel" Orientation="Horizontal" Visibility="Collapsed"
+                                                VerticalAlignment="Center" Margin="0,0,8,0">
+                                        <Border Background="{DynamicResource AccentBrush}" CornerRadius="3" Width="22" Height="22"
+                                                BorderBrush="{DynamicResource BorderMainBrush}" BorderThickness="1" Margin="0,0,6,0"/>
+                                        <TextBox x:Name="AccentHexInput" Width="85" Height="26" MaxLength="7"
+                                                 Style="{StaticResource HexTextBoxStyle}" HorizontalContentAlignment="Center"
+                                                 VerticalContentAlignment="Center" AutomationProperties.AutomationId="Settings.AccentHex"
+                                                 AutomationProperties.Name="{loc:Translate Accent_Color}"
+                                                 LostKeyboardFocus="AccentHex_LostKeyboardFocus"/>
+                                    </StackPanel>
+                                    <ComboBox x:Name="AccentModeSelector" MinWidth="145" Height="30"
+                                              FontSize="{DynamicResource FontSizeControl}" VerticalContentAlignment="Center"
+                                              SelectionChanged="AccentModeSelector_SelectionChanged"
+                                              AutomationProperties.AutomationId="Settings.AccentMode"
+                                              AutomationProperties.Name="{loc:Translate Accent_Color}">
+                                        <ComboBoxItem Content="{loc:Translate Accent_Theme_Default}"/>
+                                        <ComboBoxItem Content="{loc:Translate Accent_Follow_Windows}"/>
+                                        <ComboBoxItem Content="{loc:Translate Custom}"/>
+                                    </ComboBox>
                                 </StackPanel>
-                                <TextBlock x:Name="AccentHexError" Text="{loc:Translate Accent_Invalid_Hex}"
-                                           Foreground="{DynamicResource DangerBrush}" TextWrapping="Wrap"
-                                           Visibility="Collapsed" Margin="0,4,0,0"/>
-                            </StackPanel>
+                            </Grid>
 
                             <controls:SettingSwitchRow x:Name="TemperatureUnitToggle"
                                                        Title="{loc:Translate Temperature_Unit}"
